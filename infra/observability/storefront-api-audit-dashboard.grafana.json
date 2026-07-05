@@ -1,0 +1,43 @@
+{
+  "uid": "storefront-api-audit-v2-004",
+  "title": "Storefront API Audit",
+  "schemaVersion": 39,
+  "version": 1,
+  "tags": ["V2-004", "storefront-api", "security"],
+  "timezone": "utc",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Audit write latency",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(storefront_api_audit_write_duration_seconds_bucket[5m])) by (le, event_class))",
+          "legendFormat": "{{event_class}} p95"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Audit write failures",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(rate(storefront_api_audit_write_failures_total[5m])) by (event_class)",
+          "legendFormat": "{{event_class}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "High-risk event volume",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(rate(storefront_api_audit_events_total{risk=\"high\",event_class=~\"auth|tenant|money|inventory|privacy|admin|provider|state_transition\"}[5m])) by (event_class, risk)",
+          "legendFormat": "{{event_class}}"
+        }
+      ]
+    }
+  ]
+}

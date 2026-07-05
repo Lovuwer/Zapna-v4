@@ -1,0 +1,122 @@
+
+> @zapna/repo@0.0.0 api:check-drift C:\Users\Joel\Documents\Zapna v3
+> node --experimental-strip-types scripts/repo/api-gate.ts check-drift "--report" "json" "--spec" "V2-026"
+
+{
+  "schema_version": "gate-output.v1",
+  "gate": "api:check-drift",
+  "gate_id": "api-check-drift",
+  "status_check_name": "api-check-drift",
+  "command": "C:\\Users\\Joel\\.local\\bin\\node.exe C:\\Users\\Joel\\Documents\\Zapna v3\\scripts\\repo\\api-gate.ts check-drift --report json --spec V2-026",
+  "exit_code": 0,
+  "result": "passed",
+  "mode": "blocking",
+  "status": "pass",
+  "generated_at": "2026-07-01T22:39:42.301Z",
+  "started_at": "2026-07-01T22:39:42.301Z",
+  "ended_at": "2026-07-01T22:39:42.301Z",
+  "duration_ms": 0,
+  "commit_sha": "local-uncommitted",
+  "branch": "local",
+  "ci_run_id": "local",
+  "correlation_id": "local-api:check-drift",
+  "owner": "Backend",
+  "artifacts": [],
+  "errors": [],
+  "privacy_classification": "internal_operational",
+  "owner_resolution_pending": false,
+  "summary": {
+    "passed": 8,
+    "failed": 0,
+    "warnings": 0
+  },
+  "checks": [
+    {
+      "code": "DRIFT-OPENAPI-SNAPSHOT",
+      "status": "pass",
+      "message": "Committed OpenAPI snapshot matches Go emitter.",
+      "owner": "Backend",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+        "services/core"
+      ]
+    },
+    {
+      "code": "DRIFT-OPENAPI-LEGACY-ALIAS",
+      "status": "pass",
+      "message": "Legacy core.v1 OpenAPI alias matches V2-050 source artifact.",
+      "owner": "Backend",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-contracts/openapi/core.v1.json",
+        "packages/api-contracts/openapi/storefront-api.v1.openapi.json"
+      ]
+    },
+    {
+      "code": "DRIFT-OPENAPI-COMPAT-ALIAS",
+      "status": "pass",
+      "message": "Legacy core.v1 compatibility baseline alias matches V2-050 baseline.",
+      "owner": "Backend",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-contracts/openapi/core.v1.compat-baseline.json",
+        "packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json"
+      ]
+    },
+    {
+      "code": "DRIFT-API-CLIENT",
+      "status": "pass",
+      "message": "Generated TypeScript client is current.",
+      "owner": "Backend",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-client-ts/src/generated/core.ts"
+      ]
+    },
+    {
+      "code": "DRIFT-API-MANIFEST",
+      "status": "pass",
+      "message": "OpenAPI client manifest is current.",
+      "owner": "Backend",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-client-ts/openapi-client-manifest.json"
+      ]
+    },
+    {
+      "code": "API-LINT-V2-026-STEP-UP-ACTIONS",
+      "status": "pass",
+      "message": "V2-026 step-up action fixture matches the generated registry source of truth.",
+      "owner": "Backend",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-contracts/fixtures/v2-026-step-up-actions.valid.json"
+      ]
+    },
+    {
+      "code": "API-LINT-V2-026-AUTH-PROBLEM-CODES",
+      "status": "pass",
+      "message": "V2-026 auth problem-code fixture matches the stable source of truth.",
+      "owner": "Backend",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-contracts/fixtures/v2-026-auth-problem-codes.valid.json"
+      ]
+    },
+    {
+      "code": "DRIFT-V2-026-GENERATED-AUTH-METADATA",
+      "status": "pass",
+      "message": "Generated V2-026 auth metadata contains exact TypeScript rows, every Go key/code, no blocked action, and no backend handwritten action literals.",
+      "owner": "Backend",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/authstepup",
+        "packages/api-client-ts/src/auth-step-up-actions.ts"
+      ],
+      "findings": []
+    }
+  ]
+}
+(node:24188) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)

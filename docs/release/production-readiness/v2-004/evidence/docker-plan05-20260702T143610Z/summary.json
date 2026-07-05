@@ -1,0 +1,23 @@
+{
+    "started_at":  "20260702T143610Z",
+    "container":  "zapna-v2004-plan05-20260702T143610Z",
+    "status":  "error",
+    "database_url":  "redacted",
+    "commands":  [
+                     {
+                         "name":  "docker run postgres",
+                         "command":  "docker run -d --name zapna-v2004-plan05-20260702T143610Z -e POSTGRES_PASSWORD=postgres -e POSTGRES_USER=postgres -e POSTGRES_DB=postgres -p 127.0.0.1::5432 postgres:16.8-alpine",
+                         "exit_code":  0,
+                         "log":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-plan05-20260702T143610Z\\docker-run.log"
+                     },
+                     {
+                         "name":  "bootstrap non-bypass role",
+                         "command":  "docker exec -e PGPASSWORD=postgres zapna-v2004-plan05-20260702T143610Z psql -U postgres -v ON_ERROR_STOP=1 -c \u003ccreate zapna_test role/db\u003e",
+                         "exit_code":  0,
+                         "log":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-plan05-20260702T143610Z\\postgres-bootstrap.log"
+                     }
+                 ],
+    "port":  "61392",
+    "error":  "(node:40616) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time",
+    "ended_at":  "20260702T143643Z"
+}

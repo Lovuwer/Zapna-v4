@@ -1,0 +1,61 @@
+{
+  "schema_version": "release-manifest.v1",
+  "release_candidate_id": "fixture-v2-004",
+  "spec_id": "V2-004",
+  "environment": "staging",
+  "commit_sha": "local-uncommitted",
+  "created_at": "2026-06-28T00:00:00Z",
+  "rollout_gates": {
+    "route_registration_allowlist": "base-only-or-approved-operation-ids",
+    "generated_client_publication_state": "held-until-contract-gates-pass",
+    "openapi_exposure_policy": "public-negative-internal-token-positive",
+    "rate_limit_policy_version": "v2-004-last-passing",
+    "webhook_dispatch_gate": "provider-scoped-dispatch-can-be-disabled",
+    "evidence_preservation": [
+      "api_audit_log",
+      "idempotency_record",
+      "api_webhook_receipt",
+      "api_rate_limit_policy"
+    ]
+  },
+  "artifacts": [
+    {
+      "name": "alerts",
+      "path": "infra/observability/alerts/storefront-api-base.yml",
+      "privacy_classification": "internal_operational"
+    },
+    {
+      "name": "runbook",
+      "path": "ops/runbooks/storefront-api-base.md",
+      "privacy_classification": "internal_operational"
+    },
+    {
+      "name": "staging-smoke-fixture",
+      "path": "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json",
+      "privacy_classification": "internal_operational"
+    },
+    {
+      "name": "rollback-drill-fixture",
+      "path": "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json",
+      "privacy_classification": "internal_operational"
+    }
+  ],
+  "telemetry_links": [
+    "infra/observability/storefront-api-health-dashboard.grafana.json",
+    "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json",
+    "infra/observability/storefront-api-idempotency-dashboard.grafana.json",
+    "infra/observability/storefront-api-webhooks-dashboard.grafana.json",
+    "infra/observability/storefront-api-audit-dashboard.grafana.json",
+    "infra/observability/storefront-api-rate-limits-dashboard.grafana.json",
+    "infra/observability/storefront-api-generated-client-dashboard.grafana.json"
+  ],
+  "smoke_links": [
+    "docs/release/production-readiness/v2-004/evidence/smoke.fixture-v2-004-dashboard.dashboard.json",
+    "docs/release/production-readiness/v2-004/evidence/smoke.fixture-v2-004-rollback.rollback.json"
+  ],
+  "rollback_pointer": {
+    "type": "fixture",
+    "path": "docs/release/production-readiness/v2-004/evidence/rollback-pointer.fixture-v2-004.json"
+  },
+  "waivers": []
+}

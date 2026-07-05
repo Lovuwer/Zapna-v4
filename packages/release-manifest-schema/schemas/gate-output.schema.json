@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zapna.local/schemas/gate-output.schema.json",
+  "title": "Zapna Gate Output",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "gate",
+    "gate_id",
+    "status_check_name",
+    "command",
+    "exit_code",
+    "result",
+    "mode",
+    "status",
+    "generated_at",
+    "started_at",
+    "ended_at",
+    "duration_ms",
+    "commit_sha",
+    "branch",
+    "ci_run_id",
+    "correlation_id",
+    "owner",
+    "artifacts",
+    "errors",
+    "privacy_classification",
+    "summary",
+    "checks"
+  ],
+  "properties": {
+    "schema_version": { "const": "gate-output.v1" },
+    "gate": { "type": "string", "minLength": 1 },
+    "gate_id": { "type": "string", "minLength": 1 },
+    "status_check_name": { "type": "string", "minLength": 1 },
+    "command": { "type": "string", "minLength": 1 },
+    "exit_code": { "enum": [0, 10, 20, 30, 40, 50, 60] },
+    "result": {
+      "enum": ["passed", "failed", "report_only_failed", "not_applicable"]
+    },
+    "mode": { "enum": ["blocking", "report-only", "warning"] },
+    "status": {
+      "enum": ["pass", "fail", "report_only_failure", "not_applicable"]
+    },
+    "generated_at": { "type": "string" },
+    "started_at": { "type": "string" },
+    "ended_at": { "type": "string" },
+    "duration_ms": { "type": "integer", "minimum": 0 },
+    "commit_sha": { "type": "string", "minLength": 1 },
+    "branch": { "type": "string", "minLength": 1 },
+    "ci_run_id": { "type": "string", "minLength": 1 },
+    "correlation_id": { "type": "string", "minLength": 1 },
+    "owner": { "type": "string", "minLength": 1 },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "privacy_classification"],
+        "properties": {
+          "path": { "type": "string" },
+          "privacy_classification": {
+            "enum": ["public_build_metadata", "internal_operational", "confidential_security", "restricted_secret_response"]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["code", "message", "paths"],
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^(V2-001-POLICY-|DRIFT-|EVIDENCE-|TOOLCHAIN-|PROVIDER-|AUTHZ-|API-LINT-|API-CHANGE-|STOREFRONT-API-).+"
+          },
+          "message": { "type": "string" },
+          "paths": { "type": "array", "items": { "type": "string" } }
+        },
+        "additionalProperties": false
+      }
+    },
+    "privacy_classification": {
+      "enum": ["public_build_metadata", "internal_operational", "confidential_security", "restricted_secret_response"]
+    },
+    "owner_resolution_pending": { "type": "boolean" },
+    "summary": {
+      "type": "object",
+      "required": ["passed", "failed", "warnings"],
+      "properties": {
+        "passed": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "warnings": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["code", "status", "message", "owner", "action"],
+        "properties": {
+          "code": { "type": "string", "minLength": 1 },
+          "status": { "enum": ["pass", "fail", "warn", "not_applicable"] },
+          "message": { "type": "string" },
+          "owner": { "type": "string" },
+          "action": { "type": "string" },
+          "command": { "type": "string" },
+          "paths": { "type": "array", "items": { "type": "string" } },
+          "report_only": { "type": "boolean" },
+          "detected_change_class": { "type": "string" },
+          "breaking_change_allowed_by": { "type": "string" },
+          "changes": {
+            "type": "array",
+            "items": { "type": "object", "additionalProperties": true }
+          },
+          "changed_paths": { "type": "array", "items": { "type": "string" } },
+          "declared_trailer": { "type": ["string", "null"] },
+          "declared_trailers": {
+            "type": "array",
+            "items": { "type": "object", "additionalProperties": true }
+          },
+          "required_owner_approval": { "type": "boolean" },
+          "findings": {
+            "type": "array",
+            "items": { "type": "object", "additionalProperties": true }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

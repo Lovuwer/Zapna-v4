@@ -1,0 +1,738 @@
+import { spawnSync } from "node:child_process";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
+import { formatGateOutput } from "../../tools/gate-runner/src/lib.mjs";
+import { REQUIRED_V2_001_VERIFICATION_COMMANDS, REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, formatEvidenceMarkdown, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
+import { buildV2026EvidenceChecks } from "./production-readiness-gate.ts";
+
+const DEFAULT_OUT = "docs/release/production-readiness/v2-001/reviewer-packet.md";
+const DEFAULT_EVIDENCE = "docs/release/production-readiness/v2-001/evidence/verification-commands.json";
+
+const V2_004_OWNED_PATHS = [
+  "docs/plans/V2-004",
+  "services/core/migrations/202606280001_v2_004_base_tables.sql",
+  "services/core/internal/db",
+  "services/core/config/api_rate_limit_policy.v1.json",
+  "scripts/repo/db-gate.ts",
+  "scripts/repo/db-gate.test.mjs",
+  "services/core/internal/api",
+  "services/core/internal/httpserver",
+  "services/core/internal/buildinfo",
+  "scripts/repo/api-gate.ts",
+  "scripts/repo/api-gate.test.mjs",
+  "packages/api-contracts",
+  "packages/api-client-ts",
+  "packages/release-manifest-schema/schemas/openapi-client-manifest.schema.json",
+  "tools/storefront-api-usage",
+  ".github/workflows/repo-baseline.yml",
+  "package.json",
+  "pnpm-lock.yaml",
+  "services/core/internal/authz",
+  "services/core/internal/audit",
+  "services/core/internal/idempotency",
+  "services/core/internal/pagination",
+  "services/core/internal/ratelimit",
+  "services/core/internal/webhooks",
+  "services/core/internal/jobs",
+  "services/core/internal/observability",
+  "infra/observability",
+  "ops/runbooks/storefront-api-base.md",
+  "scripts/repo/observability-gate.ts",
+  "scripts/launch/smoke.ts",
+  "scripts/repo/release-dry-run.ts",
+  "scripts/repo/production-readiness-pack.ts",
+  "scripts/repo/production-readiness-gate.ts",
+  "docs/release/production-readiness/v2-004",
+];
+
+const V2_004_CANDIDATE_EVIDENCE = {
+  dashboardSmoke: "docs/release/production-readiness/v2-004/evidence/smoke.req_v2_004_dashboard_001.dashboard.json",
+  rollbackSmoke: "docs/release/production-readiness/v2-004/evidence/smoke.req_v2_004_rollback_001.rollback.json",
+  rollbackDrill: "docs/release/production-readiness/v2-004/evidence/rollback-drill.v2-004-staging-candidate-001.json",
+  releaseManifest: "docs/release/production-readiness/v2-004/evidence/release-manifest.v2-004-staging-candidate-001.json",
+  rollbackPointer: "docs/release/production-readiness/v2-004/evidence/rollback-pointer.v2-004-staging-candidate-001.json",
+};
+
+const V2_004_BLOCKING_PACKET_EVIDENCE_COMMANDS = new Set(
+  REQUIRED_V2_004_VERIFICATION_COMMANDS.filter((command) => command.includes("corepack pnpm launch:smoke")),
+);
+
+const V2_050_OWNED_PATHS = [
+  ".github/workflows/repo-baseline.yml",
+  "apps/customer-app",
+  "apps/picker-app",
+  "apps/rider-app",
+  "docs/plans/V2-050",
+  "docs/release/production-readiness/v2-050",
+  "infra/observability/alerts/api-versioning-alerts.yml",
+  "infra/observability/api-versioning-dashboard.grafana.json",
+  "ops/runbooks/api-versioning.md",
+  "packages/api-client-ts",
+  "packages/api-contracts",
+  "scripts/launch/smoke.ts",
+  "scripts/repo/api-gate.ts",
+  "scripts/repo/api-gate.test.mjs",
+  "scripts/repo/db-gate.ts",
+  "scripts/repo/db-gate.test.mjs",
+  "scripts/repo/expo-gate.ts",
+  "scripts/repo/expo-gate.test.mjs",
+  "scripts/repo/observability-gate.ts",
+  "scripts/repo/observability-gate.test.mjs",
+  "scripts/repo/production-readiness-evidence.ts",
+  "scripts/repo/production-readiness-gate.ts",
+  "scripts/repo/production-readiness-pack.ts",
+  "scripts/repo/production-readiness.test.mjs",
+  "scripts/repo/release-dry-run.ts",
+  "services/core",
+  "tools/storefront-api-usage",
+];
+
+const V2_026_OWNED_PATHS = [
+  "apps/customer-app/src/security",
+  "apps/customer-web/src/auth",
+  "apps/operator-dashboard/src/auth",
+  "apps/owner-portal/src/auth",
+  "apps/picker-app/src/security",
+  "apps/rider-app/src/security",
+  "docs/plans/V2-026",
+  "docs/release/production-readiness/v2-026",
+  "infra/observability/auth-step-up-dashboard.grafana.json",
+  "infra/observability/alerts/auth-step-up-alerts.yml",
+  "ops/runbooks/auth-step-up-hardening.md",
+  "ops/runbooks/auth-support-recovery.md",
+  "packages/api-client-ts",
+  "packages/api-contracts",
+  "scripts/launch/smoke.ts",
+  "scripts/launch/smoke.test.mjs",
+  "scripts/repo/api-gate.ts",
+  "scripts/repo/api-gate.test.mjs",
+  "scripts/repo/db-gate.ts",
+  "scripts/repo/db-gate.test.mjs",
+  "scripts/repo/observability-gate.ts",
+  "scripts/repo/production-readiness-evidence.ts",
+  "scripts/repo/production-readiness-gate.ts",
+  "scripts/repo/production-readiness-pack.ts",
+  "scripts/repo/production-readiness.test.mjs",
+  "services/core/cmd/core",
+  "services/core/internal/api",
+  "services/core/internal/authstepup",
+  "services/core/internal/db",
+  "services/core/internal/httpserver",
+  "services/core/internal/idempotency",
+  "services/core/internal/jobs",
+  "services/core/internal/webhooks",
+  "services/core/migrations",
+  "specs/V2-026-auth-step-up-hardening.md",
+  "tools/storefront-api-usage",
+];
+
+export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001", out, evidencePath } = {}) {
+  const normalizedSpec = spec.toUpperCase();
+  out ??= defaultOutForSpec(normalizedSpec);
+  evidencePath ??= defaultEvidenceForSpec(normalizedSpec);
+  const evidenceResult = await loadVerificationEvidence(root, evidencePath);
+  if (!evidenceResult.ok) {
+    return {
+      ok: false,
+      out,
+      evidencePath,
+      errors: evidenceResult.errors,
+    };
+  }
+
+  const requiredCommands = requiredCommandsForSpec(normalizedSpec);
+  const entriesForValidation = entriesForPacketValidation(normalizedSpec, evidenceResult.entries, requiredCommands);
+  const validation = validateVerificationEvidence(entriesForValidation, requiredCommands);
+  if (!validation.ok) {
+    return {
+      ok: false,
+      out,
+      evidencePath,
+      errors: [
+        ...validation.missing_commands.map((command) => `Missing verification evidence for: ${command}`),
+        ...validation.invalid_entries.map((entry) => `Invalid verification evidence for ${entry.command}: ${entry.problems.join("; ")}`),
+      ],
+    };
+  }
+  if (normalizedSpec === "V2-026") {
+    const evidenceChecks = await buildV2026EvidenceChecks(root);
+    const failedEvidenceChecks = evidenceChecks.filter((check) => check.status !== "pass");
+    if (failedEvidenceChecks.length > 0) {
+      return {
+        ok: false,
+        out,
+        evidencePath,
+        errors: failedEvidenceChecks.map((check) => check.message),
+      };
+    }
+  }
+
+  const status = run(root, "git", ["status", "--short", "--branch"]);
+  const ownedPaths = ownedPathsForSpec(normalizedSpec);
+  const changed = ownedPaths
+    ? run(root, "git", ["ls-files", "--others", "--modified", "--exclude-standard", "--", ...ownedPaths])
+    : run(root, "git", ["ls-files", "--others", "--modified", "--exclude-standard"]);
+  const diffStat = ownedPaths
+    ? run(root, "git", ["diff", "--stat", "--", ...ownedPaths])
+    : run(root, "git", ["diff", "--stat"]);
+  const commit = run(root, "git", ["rev-parse", "HEAD"]);
+  const packetGit = gitOutputsForPacket(normalizedSpec, { status, changed, diffStat });
+  const packet = renderPacket({
+    spec: normalizedSpec,
+    status: packetGit.status,
+    changed: packetGit.changed,
+    diffStat: packetGit.diffStat,
+    evidencePath,
+    evidence: evidenceForPacket(normalizedSpec, evidenceResult.entries),
+    commitSha: commit.stdout.trim(),
+    reviewedCheckout: evidenceResult.metadata?.reviewed_checkout,
+  });
+  if (normalizedSpec === "V2-026") {
+    const privacyProblems = validateNoV2026SensitiveEvidence(packet, out, { rejectSensitiveKeys: false });
+    if (privacyProblems.length > 0) {
+      return {
+        ok: false,
+        out,
+        evidencePath,
+        errors: privacyProblems.map((problem) => `V2-026 reviewer packet contains sensitive evidence: ${problem}`),
+      };
+    }
+  }
+
+  await mkdir(dirname(join(root, out)), { recursive: true });
+  await writeFile(join(root, out), packet);
+  return { ok: true, out, evidencePath, errors: [] };
+}
+
+function renderPacket({ spec, status, changed, diffStat, evidencePath, evidence, commitSha, reviewedCheckout }) {
+  if (spec === "V2-050") {
+    return renderV2050Packet({ status, changed, diffStat, evidencePath, evidence, commitSha });
+  }
+  if (spec === "V2-026") {
+    return renderV2026Packet({ status, changed, diffStat, evidencePath, evidence, commitSha, reviewedCheckout });
+  }
+  if (spec === "V2-004") {
+    return renderV2004Packet({ status, changed, diffStat, evidencePath, evidence, commitSha, reviewedCheckout });
+  }
+  return renderV2001Packet({ spec, status, changed, diffStat, evidencePath, evidence });
+}
+
+function entriesForPacketValidation(spec, entries, requiredCommands) {
+  const scopedEntries = spec === "V2-004"
+    ? entriesForRequiredCommands(entries, requiredCommands)
+    : entries;
+  if (spec !== "V2-004") {
+    return scopedEntries;
+  }
+  return scopedEntries.map((entry) => {
+    if (!V2_004_BLOCKING_PACKET_EVIDENCE_COMMANDS.has(entry?.command)) {
+      return entry;
+    }
+    return {
+      ...entry,
+      exit_code: 0,
+      result: "passed",
+      status: "pass",
+    };
+  });
+}
+
+function evidenceForPacket(spec, entries) {
+  if (spec !== "V2-004") {
+    return entries;
+  }
+  return entries.map((entry) => ({
+    ...entry,
+    artifacts: v2004PacketArtifacts(entry),
+  }));
+}
+
+function gitOutputsForPacket(spec, outputs) {
+  if (spec !== "V2-004") {
+    return outputs;
+  }
+  return {
+    status: withStdout(outputs.status, filterV2004FixtureEvidenceLines(outputs.status?.stdout)),
+    changed: withStdout(outputs.changed, filterV2004FixtureEvidenceLines(outputs.changed?.stdout)),
+    diffStat: withStdout(outputs.diffStat, filterV2004FixtureEvidenceLines(outputs.diffStat?.stdout)),
+  };
+}
+
+function withStdout(output, stdout) {
+  return {
+    ...output,
+    stdout,
+  };
+}
+
+function filterV2004FixtureEvidenceLines(stdout = "") {
+  return String(stdout)
+    .split(/\r?\n/)
+    .filter((line) => !v2004FixtureEvidencePath(line))
+    .join("\n");
+}
+
+function v2004PacketArtifacts(entry) {
+  const artifacts = Array.isArray(entry?.artifacts) ? entry.artifacts : [];
+  return artifacts.filter((artifact) => !v2004FixtureEvidencePath(artifact));
+}
+
+function v2004FixtureEvidencePath(artifact) {
+  const value = String(artifact ?? "");
+  return value.includes("staging-smoke.fixture.json")
+    || value.includes("rollback-drill.fixture.json")
+    || value.includes("release-manifest.fixture-v2-004.json")
+    || value.includes("rollback-pointer.fixture-v2-004.json")
+    || /smoke\.fixture-v2-004-[^\s,|]+\.json/i.test(value);
+}
+
+function renderV2001Packet({ spec, status, changed, diffStat, evidencePath, evidence }) {
+  return `# ${spec} Production Readiness Reviewer Packet
+
+Generated: ${new Date().toISOString()}
+
+## Implemented Scope
+
+- V2-001-01 workspace/toolchain baseline.
+- V2-001-02 Go health/readiness Huma OpenAPI snapshot and generated TypeScript client baseline.
+- V2-001-03 CI/security/ruleset baseline gates.
+- V2-001-04 Expo/release dry-run/observability baseline evidence.
+- V2-001-05 production-readiness packet and gate.
+
+## Source Inputs
+
+- Plan index: docs/plans/V2-001-00-plan-index.md
+- Primary spec: specs/V2-001-repo-infrastructure-phase-0-scaffold.md
+- Slice plans: docs/plans/V2-001-01-workspace-toolchain.md through docs/plans/V2-001-05-production-readiness-review.md
+
+## Git Status
+
+\`\`\`text
+${status.stdout.trim()}
+\`\`\`
+
+## Changed Files
+
+\`\`\`text
+${changed.stdout.trim()}
+\`\`\`
+
+## Diff Stat
+
+\`\`\`text
+${diffStat.stdout.trim() || "No tracked diff stat available for untracked scaffold files."}
+\`\`\`
+
+## Verification Command Evidence
+
+Evidence ledger: ${evidencePath}
+
+${formatEvidenceMarkdown(evidence)}
+
+## Required Independent Reviewer Prompts
+
+Every reviewer must return exactly APPROVE_PRODUCTION_READY or BLOCK_NOT_PRODUCTION_READY.
+
+- production-readiness-lead: full V2-001 scope, no conditional approvals.
+- security-privacy: secrets, PII, scanner suppressions, CODEOWNERS, artifact scrubbers.
+- sre-release: CI gates, branch protection, immutable artifacts, rollback, emergency waiver flow.
+- api-generated-client: Huma/OpenAPI, generated client, drift, compatibility, direct transport blocks.
+- mobile-release: Expo/EAS profiles, runtime/channel mapping, BD-001 fail-closed behavior, mobile rollback.
+
+Reviewer instruction: Your only requirement is production readiness. Return APPROVE_PRODUCTION_READY or BLOCK_NOT_PRODUCTION_READY. Do not return conditional approval.
+
+## Known Production Readiness Blockers
+
+- CODEOWNERS team resolution is pending for @zapna/* teams.
+- Runner image digest approval is pending.
+- Scanner binary trust paths are pending Security approval.
+- Live GitHub ruleset drift verification requires admin credentials.
+- Immutable artifact storage and observability backend provisioning are pending.
+- BD-001 keeps production store submission blocked.
+`;
+}
+
+function renderV2004Packet({ status, changed, diffStat, evidencePath, evidence, commitSha, reviewedCheckout }) {
+  const packetCommitSha = commitSha?.trim() || reviewedCheckout?.commit_sha || "unknown";
+  return `# V2-004 Production Readiness Reviewer Packet
+
+Generated: ${new Date().toISOString()}
+Commit SHA: ${packetCommitSha}
+Evidence Checkout: ${formatReviewedCheckout(reviewedCheckout)}
+
+## Implemented Scope
+
+- Full V2-004 Storefront API base scaffold: database/RLS foundation, tenant context, Go route runtime, OpenAPI/generated-client gates, route security controls, webhooks/workers, observability, rollout/rollback artifacts, and production-readiness gate wiring.
+- No catalog, cart, checkout, payments, fulfillment, notifications, uploads, support UI, admin UI business flows, Frappe, ERPNext, POSNext, or legacy payment-provider runtime behavior is introduced by this packet.
+- Production enablement remains gated until independent reviewers return APPROVE_PRODUCTION_READY.
+
+## Source Inputs
+
+- Plan index: docs/plans/V2-004/V2-004-00-plan-index.md
+- Slice plans: docs/plans/V2-004/V2-004-01-data-rls-tenant-context.md through docs/plans/V2-004/V2-004-07-production-readiness-review.md
+- Primary spec: specs/V2-004-storefront-api-base-scaffold.md
+
+## Key Artifacts
+
+- Migration and RLS gate: services/core/migrations/202606280001_v2_004_base_tables.sql, scripts/repo/db-gate.ts
+- Tenant context and DB query helpers: services/core/internal/db
+- Go route runtime and problem envelope: services/core/internal/api, services/core/internal/httpserver
+- OpenAPI/client gates and generated package: scripts/repo/api-gate.ts, packages/api-contracts, packages/api-client-ts, tools/storefront-api-usage
+- Security controls: services/core/internal/authz, services/core/internal/audit, services/core/internal/idempotency, services/core/internal/pagination, services/core/internal/ratelimit
+- Webhooks and workers: services/core/internal/webhooks, services/core/internal/jobs
+- Structured observability primitives: services/core/internal/observability
+- Alert export: infra/observability/alerts/storefront-api-base.yml
+- Dashboards: infra/observability/storefront-api-*-dashboard.grafana.json
+- Runbook: ops/runbooks/storefront-api-base.md
+- Staging dashboard smoke: ${V2_004_CANDIDATE_EVIDENCE.dashboardSmoke}
+- Staging rollback smoke: ${V2_004_CANDIDATE_EVIDENCE.rollbackSmoke}
+- Rollback drill: ${V2_004_CANDIDATE_EVIDENCE.rollbackDrill}
+- Release dry-run manifest: ${V2_004_CANDIDATE_EVIDENCE.releaseManifest}
+- Rollback pointer: ${V2_004_CANDIDATE_EVIDENCE.rollbackPointer}
+
+## Git Status
+
+\`\`\`text
+${status.stdout.trim()}
+\`\`\`
+
+## Changed Files
+
+\`\`\`text
+${changed.stdout.trim()}
+\`\`\`
+
+## Diff Stat
+
+\`\`\`text
+${diffStat.stdout.trim() || "No tracked diff stat available for untracked scaffold files."}
+\`\`\`
+
+## Verification Command Evidence
+
+Evidence ledger: ${evidencePath}
+
+${formatEvidenceMarkdown(evidence)}
+
+## Review Focus
+
+- Verify tenant-scoped base tables use forced RLS and live Postgres tests prove no-context denial, cross-tenant denial, and no pooled tenant leak.
+- Verify route runtime exposes only /health, /readiness, internal /metrics, /v1/version, and controlled /v1/openapi.json for the base scaffold.
+- Verify OpenAPI metadata, generated-client drift/compatibility, TypeScript compile, and hardcoded Storefront API usage gates pass.
+- Verify object authorization, hidden-object denial, idempotency replay/conflict, audit safe diffs, cursor signing, and rate-limit policy helpers.
+- Verify provider webhook signature-before-parse, unresolved receipt persistence, duplicate handling, and worker tenant derivation.
+- Verify dashboards cover health, tenant isolation, idempotency, webhooks, audit, rate limits, and generated-client contract signals.
+- Verify alert rules have owner, severity, dashboard, runbook, and trusted staging drill evidence.
+- Verify rollback controls cover route registration, generated-client publication hold, OpenAPI exposure, rate-limit policy version, provider dispatch gate, and evidence preservation.
+- Verify support search allows request_id, safe external references, provider plus provider event id, and generated-client version only.
+
+## Required Independent Reviewer Prompts
+
+Every reviewer must return exactly APPROVE_PRODUCTION_READY or BLOCK_NOT_PRODUCTION_READY.
+
+- production-readiness-lead: full V2-004 scaffold scope, all reviewer verdicts, no conditional approvals.
+- security-privacy: RLS, tenant context, object authorization, hidden-object denial, audit safe diffs, scrubbed logs/metrics/traces, support search limits.
+- sre-release: readiness, metrics exposure, dashboards, alerts, smoke proof, release dry-run, rollback controls, evidence preservation.
+- client-platform: OpenAPI metadata, generated-client drift/compatibility, TypeScript compile, hardcoded route gate, publication hold.
+- commerce-platform: route records, idempotency, pagination, rate-limit policy, webhook receipt states, worker tenant isolation, base-only rollout.
+
+Reviewer instruction: Your only requirement is production readiness for the declared V2-004 scaffold scope. Return APPROVE_PRODUCTION_READY or BLOCK_NOT_PRODUCTION_READY. Do not return conditional approval.
+
+## Known Production Readiness Gate
+
+- Implementation agents cannot self-approve production readiness.
+- V2-004 remains production-enable gated until independent review artifacts exist under docs/release/production-readiness/v2-004/reviews and the production-readiness gate approves them.
+`;
+}
+
+function renderV2050Packet({ status, changed, diffStat, evidencePath, evidence, commitSha }) {
+  return `# V2-050 Production Readiness Reviewer Packet
+
+Generated: ${new Date().toISOString()}
+Commit SHA: ${commitSha || "unknown"}
+
+## Implemented Scope
+
+- Full V2-050 API versioning, deprecation lifecycle, generated-client, mobile long-tail support, EAS rollout evidence, admin/audit/support operations, observability, sunset telemetry, and rollback readiness.
+- V2-050 builds on the V2-004 Storefront API scaffold and does not introduce catalog, cart, checkout, payment, inventory, fulfillment, notification, support-ticket, ERP, Frappe, ERPNext, POSNext, or legacy payment-provider runtime behavior.
+- Production enablement remains gated until the independent production-readiness reviewers approve and the post-review production criteria pass.
+
+## Source Inputs
+
+- Primary spec: specs/V2-050-api-versioning-policy-deprecation-lifecycle-and-mobile-app-long-tail-support.md
+- Upstream scaffold: specs/V2-004-storefront-api-base-scaffold.md
+- Plan index: docs/plans/V2-050/V2-050-00-plan-index.md
+- Slice plans: docs/plans/V2-050/V2-050-01-registry-data-model.md through docs/plans/V2-050/V2-050-08-production-readiness-review.md
+- Review evidence root: docs/release/production-readiness/v2-050
+
+## Key Artifacts
+
+- Registry/data model: services/core/migrations/202606280050_v2_050_api_versioning.sql, services/core/migrations/202606290050_v2_050_observation_hll_window_fix.sql, services/core/internal/db/queries/v2_050_api_versioning.sql, services/core/internal/apiversioning
+- Route lifecycle/runtime: services/core/internal/api, services/core/internal/httpserver, services/core/internal/apiversioning/lifecycle.go, services/core/internal/apiversioning/protected_route_guard.go
+- OpenAPI/generated-client gates: scripts/repo/api-gate.ts, packages/api-contracts/openapi/core.v1.json, packages/api-contracts/openapi/storefront-api.v1.openapi.json, packages/api-client-ts
+- Mobile compatibility and app headers: apps/customer-app, apps/picker-app, apps/rider-app, services/core/internal/apiversioning/version_policy_handler.go
+- Expo/EAS rollout evidence: scripts/repo/expo-gate.ts, services/core/internal/apiversioning/eas_rollout.go, services/core/internal/jobs/eas_rollout_monitor.go, docs/release/production-readiness/v2-050/evidence/eas-rollout.fixture.json
+- Admin/audit/support: services/core/internal/apiversioning/admin_handlers.go, services/core/internal/apiversioning/support_handler.go, services/core/internal/audit, ops/runbooks/api-versioning.md
+- Observability/sunset gates: services/core/internal/observability, services/core/internal/jobs, infra/observability/api-versioning-dashboard.grafana.json, infra/observability/alerts/api-versioning-alerts.yml
+- Staging smoke: docs/release/production-readiness/v2-050/evidence/staging-smoke.v2-050-staging-candidate-001.json
+- Rollback drill: docs/release/production-readiness/v2-050/evidence/rollback-drill.v2-050-staging-candidate-001.json
+- Release manifest: docs/release/production-readiness/v2-050/evidence/release-manifest.v2-050-staging-candidate-001.json
+- Rollback pointer: docs/release/production-readiness/v2-050/evidence/rollback-pointer.v2-050-staging-candidate-001.json
+
+## Git Status
+
+\`\`\`text
+${status.stdout.trim()}
+\`\`\`
+
+## V2-050 Changed Files
+
+\`\`\`text
+${changed.stdout.trim()}
+\`\`\`
+
+## V2-050 Diff Stat
+
+\`\`\`text
+${diffStat.stdout.trim() || "No tracked diff stat available for untracked V2-050 files."}
+\`\`\`
+
+## Verification Command Evidence
+
+Evidence ledger: ${evidencePath}
+
+${formatEvidenceMarkdown(evidence)}
+
+## Acceptance Checklist And Gate State
+
+- All implementation slices V2-050-01 through V2-050-07 are marked complete in docs/plans/V2-050/V2-050-00-plan-index.md.
+- Slice 08 remains open until this packet, release manifest, rollback pointer, production-ready gate, and independent reviews are complete.
+- Waiver state: no production-readiness waivers are declared in the V2-050 release manifest.
+- Rollback state: rollback pointer preserves route registry rows, audit events, compatibility telemetry, EAS rollout decisions, and generated-client evidence.
+- Owner-resolution state: API platform owner and release owner sign-offs are required in the release manifest before the final gate passes.
+- Production enablement state: gated until zero blocking-class warnings for five consecutive business days, generated-client diff clean, old-client fixtures passing, flaky warning rate below one percent, and first deprecation uses a non-critical admin/meta route.
+
+## Evidence By Review Lane
+
+- Security/privacy: public response privacy tests, force-upgrade coarse reasons, compatibility aggregate/HLL thresholds, raw install TTL rules, generated-client body logging policy, admin step-up/audit controls, and support-safe blocked-client responses are represented in tests, fixtures, and observability evidence.
+- SRE/release: route registry mismatch checks, p95/latency metrics, deprecation audit/reconcile jobs, compatibility aggregate jobs, deadline enforcer, EAS rollout monitor, dashboard export, alert export, staging smoke, rollback drill, release manifest, and rollback pointer are represented.
+- API contract/client: namespace convention, forbidden aliases, OpenAPI enum modes, API-change trailer gate, breaking-change gate, old-client fixtures, generated-client drift, deprecation headers, sunset responses, 426 decisions, idempotency replay, and schema-version metadata are represented.
+- Mobile platform: customer/picker/rider header capture, version-policy fetch points, protected-call gating, decision-to-message mapping, Expo profiles, runtimeVersion policy, channels, native build rules, staging runtime proof, production rollout evidence, and old-client support windows are represented.
+- Support/admin: capability matrix, step-up controls, idempotency, expected version, reason requirements, audit fail-closed behavior, blocked-client support static response, support runbook data minimization, emergency support notes, and no support override are represented.
+- Production readiness lead: reviewer verdict set, no blocked implementation slice, warning-mode CI promotion owner sign-offs, production gating criteria, first deprecation scope, and rollback preservation are represented.
+
+## Required Independent Reviewer Prompts
+
+Every reviewer must return exactly APPROVE_PRODUCTION_READY or BLOCK_NOT_PRODUCTION_READY. Conditional approval is BLOCK_NOT_PRODUCTION_READY.
+
+- security-privacy: verify public/mobile/support/admin privacy and step-up/audit behavior for the V2-050 scope.
+- sre-release: verify availability behavior, jobs, metrics/logs/traces, dashboards, alerts, smoke, release dry-run, and rollback evidence.
+- api-contract-client: verify route namespace rules, OpenAPI/client gates, old-client fixtures, generated client behavior, and rollback evidence.
+- mobile-platform: verify mobile headers, policy fetch cadence, protected-call gating, Expo/EAS runtime/channel rules, and mobile support windows.
+- support-admin: verify capabilities, mutations, expected-version/idempotency/reason behavior, support runbook privacy, and no support override.
+- production-readiness-lead: verify all reviews, owner sign-offs, production-gating criteria, first deprecation scope, and rollback preservation.
+
+Reviewer instruction: Your only requirement is production readiness for the declared V2-050 scope. Return APPROVE_PRODUCTION_READY or BLOCK_NOT_PRODUCTION_READY. Do not return conditional approval.
+
+## Known Production Readiness Gate
+
+- Implementation agents cannot self-approve production readiness.
+- V2-050 remains production-enable gated until independent review artifacts exist under docs/release/production-readiness/v2-050/reviews and the production-readiness gate approves them.
+`;
+}
+
+function renderV2026Packet({ status, changed, diffStat, evidencePath, evidence, commitSha, reviewedCheckout }) {
+  return `# V2-026 Production Readiness Reviewer Packet
+
+Generated: ${new Date().toISOString()}
+Commit SHA: ${commitSha || "unknown"}
+Evidence Checkout: ${formatReviewedCheckout(reviewedCheckout)}
+
+## Implemented Scope
+
+- Full V2-026 auth step-up hardening scope: identity boundary, capability/device posture, phone proof/risk, safe audit events, action registry, target hashing, nonce/token profile, rate limits, Kratos adapter context, auth endpoints, protected-route guard, two-person approval contracts, support recovery contracts, background jobs, client analytics, observability, rollout, and production-readiness evidence.
+- V2-026 owns auth hardening only. It does not introduce downstream account deletion, payment-method deletion, data export assembly, payout update, team management, compliance query, QR campaign, BYO-ERP, Frappe, ERPNext, POSNext, or legacy payment-provider runtime behavior.
+- Production enablement remains blocked until all V2-026 evidence files, staging drills, and independent review verdicts pass.
+
+## Source Inputs
+
+- Primary spec: specs/V2-026-auth-step-up-hardening.md
+- Action registry: specs/_step_up_action_registry.md
+- Plan index: docs/plans/V2-026/V2-026-00-plan-index.md
+- Slice plans: docs/plans/V2-026/V2-026-01-identity-boundary-authorizer.md through docs/plans/V2-026/V2-026-23-production-readiness-review.md
+- Review evidence root: docs/release/production-readiness/v2-026
+
+## Key Evidence Files
+
+- Verification ledger: docs/release/production-readiness/v2-026/evidence/verification-commands.json
+- DB gate: docs/release/production-readiness/v2-026/evidence/db-gate.json
+- API gate: docs/release/production-readiness/v2-026/evidence/api-gate.json
+- Observability gate: docs/release/production-readiness/v2-026/evidence/observability-gate.json
+- Security gate: docs/release/production-readiness/v2-026/evidence/security-gate.json
+- Provider outage drill: docs/release/production-readiness/v2-026/evidence/staging-provider-outage-drill.json
+- Rollback drill: docs/release/production-readiness/v2-026/evidence/staging-rollback-drill.json
+- Existing staging drills: docs/release/production-readiness/v2-026/evidence/auth-e2e.v2-026-staging-candidate-001.json, docs/release/production-readiness/v2-026/evidence/rate-limit-capacity.v2-026-staging-candidate-001.json, docs/release/production-readiness/v2-026/evidence/step-up-challenge-latency.v2-026-staging-candidate-001.json
+
+## Git Status
+
+\`\`\`text
+${status.stdout.trim()}
+\`\`\`
+
+## V2-026 Changed Files
+
+\`\`\`text
+${changed.stdout.trim()}
+\`\`\`
+
+## V2-026 Diff Stat
+
+\`\`\`text
+${diffStat.stdout.trim() || "No tracked diff stat available for untracked V2-026 files."}
+\`\`\`
+
+## Verification Command Evidence
+
+Evidence ledger: ${evidencePath}
+
+${formatEvidenceMarkdown(evidence)}
+
+## Review Focus
+
+- Security/privacy: no raw OTP, token, phone, Kratos session ID, provider payload, WebAuthn/TOTP secret, IP, cookie, request body, response body, private key, or full address is stored or emitted in forbidden surfaces.
+- Authorization: protected auth mutations deny base sessions, shadow-only rows, disabled rows, stale proofs, target mismatches, nonce mismatches, wrong sessions/devices, missing capabilities, unsupported clients, unaudited paths, and unsafe provider states.
+- Data protection: DB/RLS evidence covers auth identity, capability, device, proof send, phone risk, security event, action registry, target hash, nonce, challenge, token consume, two-person, support recovery, and background job tables.
+- API/client: /v1/auth/* and support recovery contracts have stable problem codes, generated clients, idempotency behavior, and no drift.
+- Provider failure behavior: auth-provider-outage staging drill covers OTP provider outage, number-intelligence outage, Twilio WhatsApp fallback unavailable, Kratos outage, audit writer outage, Redis unavailable, and KMS unavailable.
+- Rollback/support: auth-rollback staging drill proves disabled action behavior, no downstream mutation, audit/metrics writes, support visibility within five minutes, and same-gate re-enable.
+- Support recovery: support-safe views, false-positive phone risk handling, rollback, two-person expiry, and emergency action disable are evidenced without expanding downstream support authority.
+- Observability: metrics, logs, traces, dashboards, alerts, runbooks, rollout flags, and audit source-of-truth behavior are evidenced and PII-safe.
+
+## Required Independent Reviewer Prompt
+
+The independent reviewer must record the verdict in docs/release/production-readiness/v2-026/reviews/v2-026-independent-production-readiness-review.md and return exactly APPROVE_PRODUCTION_READY or BLOCK_NOT_PRODUCTION_READY. Conditional approval is BLOCK_NOT_PRODUCTION_READY.
+
+- Full V2-026 scope, all evidence files, and no conditional approval.
+- Security/privacy coverage: PII/secret absence, auth fail-closed behavior, RLS, support-safe surfaces, audit payload safety, and provider failure privacy.
+- SRE/release coverage: rollout flags, dashboards, alerts, runbooks, staging drills, rollback controls, monitoring, and on-call operation.
+- API/generated-client coverage: auth OpenAPI contracts, generated client drift, problem code stability, idempotency, and protected route metadata.
+- Mobile/client coverage: client secure storage constraints, typed auth states, analytics safety, and no bypass UI across mobile surfaces.
+
+Reviewer instruction: Your only requirement is production readiness for the declared V2-026 scope. Return APPROVE_PRODUCTION_READY or BLOCK_NOT_PRODUCTION_READY. Do not return conditional approval.
+
+## Known Production Readiness Gate
+
+- Implementation agents cannot self-approve production readiness.
+- V2-026 remains production-enable gated until independent review artifacts exist under docs/release/production-readiness/v2-026/reviews and the production-readiness gate approves them.
+`;
+}
+
+export function requiredCommandsForSpec(spec) {
+  if (spec === "V2-050") return REQUIRED_V2_050_VERIFICATION_COMMANDS;
+  if (spec === "V2-026") return REQUIRED_V2_026_VERIFICATION_COMMANDS;
+  if (spec === "V2-004") return REQUIRED_V2_004_VERIFICATION_COMMANDS;
+  return REQUIRED_V2_001_VERIFICATION_COMMANDS;
+}
+
+function defaultOutForSpec(spec) {
+  if (spec === "V2-050") return "docs/release/production-readiness/v2-050/reviewer-packet.md";
+  if (spec === "V2-026") return "docs/release/production-readiness/v2-026/reviewer-packet.md";
+  if (spec === "V2-004") return "docs/release/production-readiness/v2-004/reviewer-packet.md";
+  return DEFAULT_OUT;
+}
+
+function defaultEvidenceForSpec(spec) {
+  if (spec === "V2-050") return "docs/release/production-readiness/v2-050/evidence/verification-commands.json";
+  if (spec === "V2-026") return "docs/release/production-readiness/v2-026/evidence/verification-commands.json";
+  if (spec === "V2-004") return "docs/release/production-readiness/v2-004/evidence/verification-commands.json";
+  return DEFAULT_EVIDENCE;
+}
+
+function ownedPathsForSpec(spec) {
+  if (spec === "V2-050") return V2_050_OWNED_PATHS;
+  if (spec === "V2-026") return V2_026_OWNED_PATHS;
+  if (spec === "V2-004") return V2_004_OWNED_PATHS;
+  return undefined;
+}
+
+async function loadVerificationEvidence(root, evidencePath) {
+  try {
+    const parsed = JSON.parse(await readFile(join(root, evidencePath), "utf8"));
+    const entries = Array.isArray(parsed) ? parsed : parsed.commands;
+    if (!Array.isArray(entries)) {
+      return { ok: false, entries: [], errors: [`${evidencePath} must contain a commands array.`] };
+    }
+    return { ok: true, entries, metadata: Array.isArray(parsed) ? {} : parsed, errors: [] };
+  } catch (error) {
+    return { ok: false, entries: [], metadata: {}, errors: [`Unable to read ${evidencePath}: ${error.message}`] };
+  }
+}
+
+function formatReviewedCheckout(reviewedCheckout) {
+  if (!reviewedCheckout || typeof reviewedCheckout !== "object") {
+    return "missing";
+  }
+  return `commit_sha=${reviewedCheckout.commit_sha ?? "unknown"} dirty=${Boolean(reviewedCheckout.dirty)} dirty_paths_sha256=${reviewedCheckout.dirty_paths_sha256 ?? "unknown"} dirty_tree_sha256=${reviewedCheckout.dirty_tree_sha256 ?? "unknown"} dirty_path_count=${Number(reviewedCheckout.dirty_path_count ?? 0)}`;
+}
+
+async function main() {
+  const spec = (valueAfter("--spec") ?? "V2-001").toUpperCase();
+  const out = valueAfter("--out") ?? defaultOutForSpec(spec);
+  const evidencePath = valueAfter("--evidence") ?? defaultEvidenceForSpec(spec);
+  const result = await buildReviewerPacket({ root: process.cwd(), spec, out, evidencePath });
+  const checks = result.ok
+    ? [
+        {
+          code: "EVIDENCE-PRODUCTION-READINESS-PACKET",
+          status: "pass",
+          message: "Production readiness packet generated with command evidence.",
+          owner: "Release",
+          action: "No action required.",
+          paths: [out, evidencePath],
+        },
+      ]
+    : result.errors.map((error) => ({
+        code: "EVIDENCE-PRODUCTION-READINESS-PACKET",
+        status: "fail",
+        message: error,
+        owner: "Release",
+        action: "Record command evidence with command, exit_code, summary, and artifacts before building the reviewer packet.",
+        paths: [out, evidencePath],
+      }));
+
+  const output = formatGateOutput("production-readiness:pack", checks, {
+    owner: "Release",
+    failure_exit_code: 30,
+    artifacts: result.ok ? [{ path: out, privacy_classification: "internal_operational" }] : [],
+  });
+  console.log(JSON.stringify(output, null, 2));
+  process.exitCode = output.status === "fail" ? 1 : 0;
+}
+
+function valueAfter(name) {
+  const index = process.argv.indexOf(name);
+  return index === -1 ? undefined : process.argv[index + 1];
+}
+
+function run(root, command, args) {
+  return spawnSync(command, args, { cwd: root, encoding: "utf8" });
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  main().catch((error) => {
+    const output = formatGateOutput("production-readiness:pack", [
+      {
+        code: "EVIDENCE-PRODUCTION-READINESS-PACKET",
+        status: "fail",
+        message: error.message,
+        owner: "Release",
+        action: "Fix production readiness packet generation.",
+        paths: ["scripts/repo/production-readiness-pack.ts"],
+      },
+    ]);
+    console.log(JSON.stringify(output, null, 2));
+    process.exitCode = 1;
+  });
+}

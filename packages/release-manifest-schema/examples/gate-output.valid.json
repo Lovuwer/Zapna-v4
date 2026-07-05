@@ -1,0 +1,39 @@
+{
+  "schema_version": "gate-output.v1",
+  "gate": "repo:layout",
+  "gate_id": "repo-layout",
+  "status_check_name": "repo-layout",
+  "command": "corepack pnpm repo:layout --report json",
+  "exit_code": 0,
+  "result": "passed",
+  "mode": "blocking",
+  "status": "pass",
+  "generated_at": "2026-06-27T00:00:00.000Z",
+  "started_at": "2026-06-27T00:00:00.000Z",
+  "ended_at": "2026-06-27T00:00:00.000Z",
+  "duration_ms": 0,
+  "commit_sha": "local-uncommitted",
+  "branch": "local",
+  "ci_run_id": "local",
+  "correlation_id": "local-repo-layout",
+  "owner": "Platform/SRE",
+  "artifacts": [],
+  "errors": [],
+  "privacy_classification": "internal_operational",
+  "owner_resolution_pending": false,
+  "summary": {
+    "passed": 1,
+    "failed": 0,
+    "warnings": 0
+  },
+  "checks": [
+    {
+      "code": "V2-001-POLICY-EXAMPLE",
+      "status": "pass",
+      "message": "Example check passed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": ["package.json"]
+    }
+  ]
+}

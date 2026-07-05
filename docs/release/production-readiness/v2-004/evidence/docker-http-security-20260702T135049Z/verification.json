@@ -1,0 +1,33 @@
+﻿{
+    "generated_at":  "2026-07-02T13:55:05.1847747Z",
+    "container":  "zapna-v2-004-http-55700",
+    "port":  55700,
+    "database_url_redacted":  "postgres://zapna_test:***@127.0.0.1:55700/zapna_test?sslmode=disable\u0026connect_timeout=5",
+    "commands":  [
+                     {
+                         "command":  "docker run -d --name zapna-v2-004-http-55700 -e POSTGRES_PASSWORD=*** -e POSTGRES_DB=postgres -p 127.0.0.1:55700:5432 postgres:16.8-alpine",
+                         "exit_code":  0,
+                         "artifact":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-http-security-20260702T135049Z\\docker-run.txt"
+                     },
+                     {
+                         "command":  "docker exec zapna-v2-004-http-55700 pg_isready -U postgres",
+                         "exit_code":  0,
+                         "artifact":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-http-security-20260702T135049Z\\pg-isready.txt"
+                     },
+                     {
+                         "command":  "docker exec zapna-v2-004-http-55700 psql ... CREATE ROLE zapna_test ... CREATE DATABASE zapna_test",
+                         "exit_code":  0,
+                         "artifact":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-http-security-20260702T135049Z\\create-role-db.txt"
+                     },
+                     {
+                         "command":  "corepack pnpm db:migration:check --report json",
+                         "exit_code":  0,
+                         "artifact":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-http-security-20260702T135049Z\\db-migration-check.txt"
+                     },
+                     {
+                         "command":  "Push-Location services/core; go test -tags=integration -p=1 ./internal/db ./internal/webhooks ./internal/idempotency ./internal/api ./internal/authstepup ./internal/httpserver ./internal/ratelimit ./cmd/core -count=1; Pop-Location",
+                         "exit_code":  1,
+                         "artifact":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-http-security-20260702T135049Z\\go-integration-http-security.txt"
+                     }
+                 ]
+}

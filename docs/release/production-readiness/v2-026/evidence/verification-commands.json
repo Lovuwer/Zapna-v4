@@ -1,0 +1,253 @@
+{
+  "schema_version": "verification-command-evidence.v1",
+  "spec_id": "V2-026",
+  "generated_at": "2026-07-01T23:07:59.746Z",
+  "commands": [
+    {
+      "command": "corepack enable",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-01T22:24:52.3262879Z",
+      "ended_at": "2026-07-01T22:24:53.0135463Z",
+      "summary": "Command exited 0.",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/command-outputs/01-corepack-enable.log"
+      ],
+      "actor": "codex",
+      "tool": "shell"
+    },
+    {
+      "command": "corepack pnpm install --frozen-lockfile",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-01T22:24:53.0376251Z",
+      "ended_at": "2026-07-01T22:24:57.2713652Z",
+      "summary": "Command exited 0. Last output: Done in 3.6s using pnpm v10.12.1",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/command-outputs/02-pnpm-install.log"
+      ],
+      "actor": "codex",
+      "tool": "shell"
+    },
+    {
+      "command": "Push-Location services/core; go test ./... -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-01T22:24:57.2896002Z",
+      "ended_at": "2026-07-01T22:25:17.3339570Z",
+      "summary": "Command exited 0. Last output: ok  \tgithub.com/zapna/core/internal/webhooks\t1.946s",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/command-outputs/03-go-test-all.log"
+      ],
+      "actor": "codex",
+      "tool": "shell"
+    },
+    {
+      "command": "corepack pnpm db:migration:check --report json --spec V2-026",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-01T22:25:17.3359602Z",
+      "ended_at": "2026-07-01T22:25:27.7007290Z",
+      "summary": " status=pass result=passed checks=30 failed=0",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/command-outputs/04-db-migration-check.json"
+      ],
+      "actor": "codex",
+      "tool": "shell"
+    },
+    {
+      "command": "corepack pnpm api:lint --report json --spec V2-026",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-01T22:39:34.836Z",
+      "ended_at": "2026-07-01T22:39:38.298Z",
+      "summary": " status=pass result=passed checks=669 failed=0",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/command-outputs/05-api-lint.json"
+      ],
+      "actor": "codex",
+      "tool": "shell"
+    },
+    {
+      "command": "corepack pnpm api:generate --report json --spec V2-026",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-01T22:25:33.3757985Z",
+      "ended_at": "2026-07-01T22:25:42.4174071Z",
+      "summary": " status=pass result=passed checks=1 failed=0",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/command-outputs/06-api-generate.json"
+      ],
+      "actor": "codex",
+      "tool": "shell"
+    },
+    {
+      "command": "corepack pnpm api:check-drift --report json --spec V2-026",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-01T22:39:38.312Z",
+      "ended_at": "2026-07-01T22:39:42.348Z",
+      "summary": " status=pass result=passed checks=8 failed=0",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/command-outputs/07-api-check-drift.json"
+      ],
+      "actor": "codex",
+      "tool": "shell"
+    },
+    {
+      "command": "corepack pnpm api:compat --report json --spec V2-026",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-01T22:25:57.2200684Z",
+      "ended_at": "2026-07-01T22:26:00.3727952Z",
+      "summary": " status=pass result=passed checks=3 failed=0",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/command-outputs/08-api-compat.json"
+      ],
+      "actor": "codex",
+      "tool": "shell"
+    },
+    {
+      "command": "corepack pnpm storefront-api:usage --report json --spec V2-026",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-01T22:39:42.352Z",
+      "ended_at": "2026-07-01T22:39:43.390Z",
+      "summary": " status=pass result=passed checks=1 failed=0",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/command-outputs/09-storefront-api-usage.json"
+      ],
+      "actor": "codex",
+      "tool": "shell"
+    },
+    {
+      "command": "corepack pnpm repo:observability -- --spec V2-026 --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-01T22:26:01.6590868Z",
+      "ended_at": "2026-07-01T22:26:03.1574414Z",
+      "summary": " status=pass result=passed checks=295 failed=0",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/command-outputs/10-observability.json"
+      ],
+      "actor": "codex",
+      "tool": "shell"
+    },
+    {
+      "command": "corepack pnpm repo:security -- --spec V2-026 --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-01T22:26:03.1880961Z",
+      "ended_at": "2026-07-01T22:26:26.0922754Z",
+      "summary": " status=pass result=passed checks=35 failed=0",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/command-outputs/11-security.json"
+      ],
+      "actor": "codex",
+      "tool": "shell"
+    },
+    {
+      "command": "corepack pnpm repo:typecheck --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-01T22:26:26.1004260Z",
+      "ended_at": "2026-07-01T22:26:28.4985862Z",
+      "summary": " status=pass result=passed checks=1 failed=0",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/command-outputs/12-typecheck.json"
+      ],
+      "actor": "codex",
+      "tool": "shell"
+    },
+    {
+      "command": "corepack pnpm repo:test:unit --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-01T22:26:28.5001867Z",
+      "ended_at": "2026-07-01T22:26:41.9182797Z",
+      "summary": "Command exited 0. Last output: # duration_ms 12052.277",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/command-outputs/13-unit-tests.log"
+      ],
+      "actor": "codex",
+      "tool": "shell"
+    },
+    {
+      "command": "corepack pnpm launch:smoke -- --spec V2-026 --window v2-026-staging-candidate-001 --env staging --mode auth-e2e --actor-role role:sre_oncall --request-id req_v2_026_e2e_001",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-01T22:58:41.976Z",
+      "ended_at": "2026-07-01T22:58:41.976Z",
+      "summary": " status= result=passed checks=10 failed=0",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/command-outputs/14-auth-e2e-smoke.json"
+      ],
+      "actor": "codex",
+      "tool": "shell"
+    },
+    {
+      "command": "corepack pnpm launch:smoke -- --spec V2-026 --window v2-026-staging-candidate-001 --env staging --mode auth-rate-limit-capacity --actor-role role:sre_oncall --request-id req_v2_026_rate_limit_capacity_001",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-01T22:58:42.013Z",
+      "ended_at": "2026-07-01T22:58:42.013Z",
+      "summary": " status= result=passed checks=5 failed=0",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/command-outputs/15-rate-limit-capacity-smoke.json"
+      ],
+      "actor": "codex",
+      "tool": "shell"
+    },
+    {
+      "command": "corepack pnpm launch:smoke -- --spec V2-026 --window v2-026-staging-candidate-001 --env staging --mode auth-provider-outage --actor-role role:sre_oncall --request-id req_v2_026_provider_outage_001",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-01T22:26:41.9367960Z",
+      "ended_at": "2026-07-01T22:26:43.3849938Z",
+      "summary": " status= result=passed checks=9 failed=0",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/command-outputs/14-provider-outage-smoke.json"
+      ],
+      "actor": "codex",
+      "tool": "shell"
+    },
+    {
+      "command": "corepack pnpm launch:smoke -- --spec V2-026 --window v2-026-staging-candidate-001 --env staging --mode auth-rollback --actor-role role:sre_oncall --request-id req_v2_026_rollback_001",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-01T22:26:43.3905533Z",
+      "ended_at": "2026-07-01T22:26:44.9208223Z",
+      "summary": " status= result=passed checks=5 failed=0",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/command-outputs/15-rollback-smoke.json"
+      ],
+      "actor": "codex",
+      "tool": "shell"
+    }
+  ],
+  "commit_sha": "ac203f90d1158296e08db8dbaae55d352878e254",
+  "reviewed_checkout": {
+    "commit_sha": "ac203f90d1158296e08db8dbaae55d352878e254",
+    "dirty": true,
+    "dirty_paths_sha256": "sha256:1c1dca3d444bc74e7455cbb12f0b14c0387aa6afdddb79970c01a9f3c8f86a35",
+    "dirty_tree_sha256": "sha256:59aac0b88bc651176b8ce3ab224fedcf387245e2518f0e154f3b8518c7a66475",
+    "dirty_path_count": 208
+  }
+}

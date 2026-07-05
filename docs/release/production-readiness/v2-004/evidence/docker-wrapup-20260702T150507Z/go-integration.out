@@ -1,0 +1,6 @@
+﻿ok  	github.com/zapna/core/internal/db	6.521s
+ok  	github.com/zapna/core/internal/webhooks	2.926s
+ok  	github.com/zapna/core/internal/idempotency	2.984s
+ok  	github.com/zapna/core/internal/jobs	1.382s
+ok  	github.com/zapna/core/cmd/core	3.086s
+

@@ -1,0 +1,53 @@
+$ corepack pnpm repo:typecheck --report json
+
+[stdout]
+
+> @zapna/repo@0.0.0 repo:typecheck C:\Users\Joel\Documents\Zapna v3
+> node tools/repo-toolchain/src/typecheck-cli.mjs "--report" "json"
+
+{
+  "schema_version": "gate-output.v1",
+  "gate": "repo:typecheck",
+  "gate_id": "repo-typecheck",
+  "status_check_name": "repo-typecheck",
+  "command": "C:\\Users\\Joel\\.local\\bin\\node.exe C:\\Users\\Joel\\Documents\\Zapna v3\\tools\\repo-toolchain\\src\\typecheck-cli.mjs --report json",
+  "exit_code": 0,
+  "result": "passed",
+  "mode": "blocking",
+  "status": "pass",
+  "generated_at": "2026-07-02T16:32:11.633Z",
+  "started_at": "2026-07-02T16:32:11.633Z",
+  "ended_at": "2026-07-02T16:32:11.633Z",
+  "duration_ms": 0,
+  "commit_sha": "local-uncommitted",
+  "branch": "local",
+  "ci_run_id": "local",
+  "correlation_id": "local-repo:typecheck",
+  "owner": "Platform/SRE",
+  "artifacts": [],
+  "errors": [],
+  "privacy_classification": "internal_operational",
+  "owner_resolution_pending": false,
+  "summary": {
+    "passed": 1,
+    "failed": 0,
+    "warnings": 0
+  },
+  "checks": [
+    {
+      "code": "TOOLCHAIN-TYPESCRIPT-TYPECHECK",
+      "status": "pass",
+      "message": "TypeScript typecheck completed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "tsconfig.base.json",
+        "tools/"
+      ]
+    }
+  ]
+}
+
+
+[stderr]
+

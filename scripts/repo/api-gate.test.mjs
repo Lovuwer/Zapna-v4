@@ -1,0 +1,2150 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+const apiGate = await import("./api-gate.ts");
+
+test("generates deterministic client output and manifest hashes", async () => {
+  const root = join(tmpdir(), "zapna-api-gate-test");
+  await mkdir(join(root, "packages/api-contracts/openapi"), { recursive: true });
+  await mkdir(join(root, "packages/api-client-ts/src/generated"), { recursive: true });
+  await writeClientPackage(root);
+  await writeFile(
+    join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"),
+    JSON.stringify({
+      openapi: "3.1.0",
+      info: { title: "Zapna Core API", version: "v1", "x-owner": "Backend/SRE" },
+      paths: {
+        "/health": {
+          get: {
+            operationId: "getHealth",
+            "x-zapna-tenant-source": "none",
+            "x-zapna-auth-class": "none",
+            "x-zapna-capability": "public.read",
+            "x-zapna-object-auth": "none",
+            "x-zapna-rate-limit": "public.read.default.v1",
+            "x-zapna-audit-event": "api.base.read",
+            "x-zapna-error-codes": ["system.internal"],
+            "x-zapna-generated-client-tag": "system",
+            "x-zapna-package-export": "getHealth",
+            responses: {
+              200: { content: { "application/json": { schema: { $ref: "#/components/schemas/HealthResponse" } } } },
+              default: { content: { "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemEnvelope" } } } },
+            },
+          },
+        },
+      },
+      components: {
+        schemas: {
+          HealthResponse: {
+            type: "object",
+            required: ["service"],
+            properties: { service: { type: "string" } },
+          },
+          ProblemEnvelope: {
+            type: "object",
+            required: ["type", "title", "status", "code", "detail", "request_id", "retryable", "fields", "meta"],
+            properties: {
+              type: { type: "string" },
+              title: { type: "string" },
+              status: { type: "integer" },
+              code: { type: "string" },
+              detail: { type: "string" },
+              request_id: { type: "string" },
+              retryable: { type: "boolean" },
+              fields: { type: "array", items: { type: "object" } },
+              meta: { type: "object" },
+            },
+          },
+        },
+      },
+    }),
+  );
+
+  const generated = await apiGate.buildGeneratedClient(root);
+
+  assert.match(generated.clientSource, /export interface paths/);
+  assert.match(generated.clientSource, /getHealth/);
+  assert.equal(generated.manifest.source, "packages/api-contracts/openapi/storefront-api.v1.openapi.json");
+  assert.equal(generated.manifest.generator.name, "openapi-typescript");
+  assert.equal(generated.manifest.generator.version, "7.8.0");
+  assert.equal(generated.manifest.package.version, "1.0.0");
+  assert.equal(generated.manifest.api_major, 1);
+  assert.equal(generated.manifest.output_files.length, 1);
+  assert.equal(generated.manifest.operation_count, 1);
+  assert.equal(generated.manifest.publication_state, "generated");
+});
+
+test("compatibility check passes unchanged operation baseline and old-client fixtures", async () => {
+  const root = join(tmpdir(), "zapna-api-compat-pass");
+  const snapshot = {
+    openapi: "3.1.0",
+    info: { title: "Zapna Core API", version: "v1", "x-owner": "Backend/SRE" },
+    paths: {
+      "/health": {
+        get: {
+          operationId: "getHealth",
+          responses: { 200: { content: { "application/json": { schema: { $ref: "#/components/schemas/HealthResponse" } } } } },
+        },
+      },
+    },
+    components: { schemas: { HealthResponse: { type: "object" } } },
+  };
+  await mkdir(join(root, "packages/api-contracts/openapi"), { recursive: true });
+  await writeOldClientFixture(root);
+  await writeFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), JSON.stringify(snapshot));
+  await writeFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json"), JSON.stringify(snapshot));
+
+  const checks = await apiGate.checkCompatibility(root);
+
+  assert.equal(checks[0].status, "pass");
+  assert.equal(checks[2].status, "pass");
+});
+
+test("compatibility check blocks removed operations", async () => {
+  const root = join(tmpdir(), "zapna-api-compat-fail");
+  await mkdir(join(root, "packages/api-contracts/openapi"), { recursive: true });
+  await writeOldClientFixture(root);
+  await writeFile(
+    join(root, "packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json"),
+    JSON.stringify({
+      openapi: "3.1.0",
+      info: { title: "Zapna Core API", version: "v1" },
+      paths: { "/health": { get: { operationId: "getHealth", responses: {} } } },
+    }),
+  );
+  await writeFile(
+    join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"),
+    JSON.stringify({
+      openapi: "3.1.0",
+      info: { title: "Zapna Core API", version: "v1" },
+      paths: {},
+    }),
+  );
+
+  const checks = await apiGate.checkCompatibility(root);
+
+  assert.equal(checks[0].status, "fail");
+  assert.match(checks[0].message, /getHealth/);
+});
+
+test("compatibility check does not allow breaking v1 changes just because v2 exists", async () => {
+  const root = join(tmpdir(), "zapna-api-compat-v2-does-not-mask-v1-break");
+  await mkdir(join(root, "packages/api-contracts/openapi"), { recursive: true });
+  await writeOldClientFixture(root);
+  await writeFile(
+    join(root, "packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json"),
+    JSON.stringify({
+      openapi: "3.1.0",
+      info: { title: "Zapna Core API", version: "v1" },
+      paths: { "/v1/customer/profile": { get: { operationId: "getProfile", responses: {} } } },
+    }),
+  );
+  await writeFile(
+    join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"),
+    JSON.stringify({
+      openapi: "3.1.0",
+      info: { title: "Zapna Core API", version: "v1" },
+      paths: { "/v2/customer/profile": { get: { operationId: "getProfileV2", responses: {} } } },
+    }),
+  );
+
+  const checks = await apiGate.checkCompatibility(root, "V2-050");
+
+  assert.equal(checks[0].status, "fail");
+  assert.match(checks[0].message, /getProfile/);
+});
+
+test("V2-050 compatibility check rejects env-only emergency exception for same-major breaking changes", async () => {
+  const root = join(tmpdir(), "zapna-api-compat-emergency-env-bypass");
+  await writeBreakingCompatibilityFixture(root);
+  const previousEmergency = process.env.API_VERSION_EMERGENCY_EXCEPTION_ID;
+  process.env.API_VERSION_EMERGENCY_EXCEPTION_ID = "env-only-not-evidence";
+  try {
+    const checks = await apiGate.checkCompatibility(root, "V2-050");
+
+    assert.equal(checks[0].status, "fail");
+    assert.notEqual(checks[0].breaking_change_allowed_by, "api_version_emergency_exception_env");
+  } finally {
+    restoreEnv("API_VERSION_EMERGENCY_EXCEPTION_ID", previousEmergency);
+  }
+});
+
+test("V2-050 compatibility check rejects empty emergency exception evidence for same-major breaking changes", async () => {
+  const root = join(tmpdir(), "zapna-api-compat-emergency-empty-evidence");
+  await writeBreakingCompatibilityFixture(root);
+  await mkdir(join(root, "docs/release/production-readiness/v2-050/evidence"), { recursive: true });
+  await writeFile(join(root, "docs/release/production-readiness/v2-050/evidence/api-version-emergency-exception.json"), "{}");
+
+  const checks = await apiGate.checkCompatibility(root, "V2-050");
+
+  assert.equal(checks[0].status, "fail");
+  assert.notEqual(checks[0].breaking_change_allowed_by, "api_version_emergency_exception_evidence");
+});
+
+test("V2-050 compatibility check allows same-major breaking changes with approved emergency evidence", async () => {
+  const root = join(tmpdir(), "zapna-api-compat-emergency-approved-evidence");
+  await writeBreakingCompatibilityFixture(root);
+  await writeApprovedEmergencyExceptionEvidence(root);
+
+  const checks = await apiGate.checkCompatibility(root, "V2-050");
+
+  assert.equal(checks[0].status, "pass");
+  assert.equal(checks[0].breaking_change_allowed_by, "api_version_emergency_exception_evidence");
+  assert.ok(checks[0].paths.includes("docs/release/production-readiness/v2-050/evidence/api-version-emergency-exception.json"));
+});
+
+test("V2-050 compatibility check ignores retired version endpoint alias only", async () => {
+  const root = join(tmpdir(), "zapna-api-compat-v2-050-retired-alias");
+  await mkdir(join(root, "packages/api-contracts/openapi"), { recursive: true });
+  await writeOldClientFixture(root);
+  await writeFile(
+    join(root, "packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json"),
+    JSON.stringify({
+      openapi: "3.1.0",
+      info: { title: "Zapna Core API", version: "v1" },
+      paths: {
+        "/health": { get: { operationId: "getHealth", responses: {} } },
+        "/v1/version": { get: { operationId: "getVersion", responses: {} } },
+      },
+    }),
+  );
+  await writeFile(
+    join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"),
+    JSON.stringify({
+      openapi: "3.1.0",
+      info: { title: "Zapna Core API", version: "v1" },
+      paths: {
+        "/health": { get: { operationId: "getHealth", responses: {} } },
+      },
+    }),
+  );
+
+  const checks = await apiGate.checkCompatibility(root, "V2-050");
+
+  assert.equal(checks[0].status, "pass");
+});
+
+test("V2-050 compatibility check exempts internal non-client response shape changes", async () => {
+  const root = join(tmpdir(), "zapna-api-compat-v2-050-internal-non-client");
+  await mkdir(join(root, "packages/api-contracts/openapi"), { recursive: true });
+  await writeOldClientFixture(root);
+  const baseline = {
+    openapi: "3.1.0",
+    info: { title: "Zapna Core API", version: "v1" },
+    paths: {
+      "/metrics": {
+        get: {
+          operationId: "getInternalMetrics",
+          "x-zapna-auth-class": "internal_network",
+          responses: {
+            200: { content: { "application/json": { schema: { $ref: "#/components/schemas/MetricsEnvelope" } } } },
+            400: { content: { "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemEnvelope" } } } },
+          },
+        },
+      },
+      "/v1/openapi.json": {
+        get: {
+          operationId: "getOpenAPI",
+          "x-zapna-auth-class": "internal_network",
+          responses: {
+            200: { content: { "application/json": { schema: { type: "object" } } } },
+            400: { content: { "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemEnvelope" } } } },
+          },
+        },
+      },
+    },
+    components: {
+      schemas: {
+        MetricsEnvelope: { type: "object", required: ["body"], properties: { body: { type: "string" } } },
+        ProblemEnvelope: { type: "object" },
+      },
+    },
+  };
+  const current = structuredClone(baseline);
+  current.paths["/metrics"].get.responses = {
+    200: { content: { "text/plain": { schema: { type: "string" } } } },
+    400: baseline.paths["/metrics"].get.responses[400],
+    426: { content: { "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemEnvelope" } } } },
+  };
+  current.paths["/v1/openapi.json"].get.responses = {
+    ...baseline.paths["/v1/openapi.json"].get.responses,
+    426: { content: { "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemEnvelope" } } } },
+  };
+  await writeFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json"), JSON.stringify(baseline));
+  await writeFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), JSON.stringify(current));
+
+  const checks = await apiGate.checkCompatibility(root, "V2-050");
+
+  assert.equal(checks[0].status, "pass");
+  assert(checks[0].changes.some((change) => change.path === "/metrics" && change.compatibility_exempt));
+  assert(checks[0].changes.some((change) => change.path === "/v1/openapi.json" && change.compatibility_exempt));
+});
+
+test("V2-004 compatibility check exempts version metadata response shape changes", async () => {
+  const root = join(tmpdir(), "zapna-api-compat-v2-004-version-metadata");
+  await mkdir(join(root, "packages/api-contracts/openapi"), { recursive: true });
+  await writeOldClientFixture(root);
+  const baseline = {
+    openapi: "3.1.0",
+    info: { title: "Zapna Core API", version: "v1" },
+    paths: {
+      "/v1/version": {
+        get: {
+          operationId: "getVersion",
+          responses: {
+            200: { content: { "application/json": { schema: { $ref: "#/components/schemas/SuccessEnvelope" } } } },
+            400: { content: { "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemEnvelope" } } } },
+          },
+        },
+      },
+    },
+    components: {
+      schemas: {
+        SuccessEnvelope: { type: "object", properties: { data: { type: "object" } } },
+        VersionEnvelope: {
+          type: "object",
+          required: ["data"],
+          properties: {
+            data: {
+              type: "object",
+              required: ["api_version", "build_sha", "schema_version", "service", "version"],
+              properties: {
+                api_version: { type: "string" },
+                build_sha: { type: "string" },
+                schema_version: { type: "string" },
+                service: { type: "string" },
+                version: { type: "string" },
+              },
+            },
+          },
+        },
+        ProblemEnvelope: { type: "object" },
+      },
+    },
+  };
+  const current = structuredClone(baseline);
+  current.paths["/v1/version"].get.responses = {
+    ...baseline.paths["/v1/version"].get.responses,
+    200: { content: { "application/json": { schema: { $ref: "#/components/schemas/VersionEnvelope" } } } },
+    429: { content: { "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemEnvelope" } } } },
+  };
+  await writeFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json"), JSON.stringify(baseline));
+  await writeFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), JSON.stringify(current));
+
+  const checks = await apiGate.checkCompatibility(root, "V2-004");
+
+  assert.equal(checks[0].status, "pass");
+  assert(checks[0].changes.some((change) => change.path === "/v1/version" && change.compatibility_exempt));
+  assert(checks[0].changes.some((change) => change.path === "get /v1/version response.data" && change.compatibility_exempt));
+});
+
+test("V2-026 compatibility check inherits retired version endpoint alias exemption", async () => {
+  const root = join(tmpdir(), "zapna-api-compat-v2-026-retired-v2050-alias");
+  await mkdir(join(root, "packages/api-contracts/openapi"), { recursive: true });
+  await writeOldClientFixture(root);
+  await writeFile(
+    join(root, "packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json"),
+    JSON.stringify({
+      openapi: "3.1.0",
+      info: { title: "Zapna Core API", version: "v1" },
+      paths: {
+        "/health": { get: { operationId: "getHealth", responses: {} } },
+        "/v1/version": { get: { operationId: "getVersion", responses: {} } },
+      },
+    }),
+  );
+  await writeFile(
+    join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"),
+    JSON.stringify({
+      openapi: "3.1.0",
+      info: { title: "Zapna Core API", version: "v1" },
+      paths: {
+        "/health": { get: { operationId: "getHealth", responses: {} } },
+      },
+    }),
+  );
+
+  const checks = await apiGate.checkCompatibility(root, "V2-026");
+
+  assert.equal(checks[0].status, "pass");
+});
+
+test("V2-050 API lint allows canonical meta roots and rejects forbidden aliases", () => {
+  assert.equal(apiGate.isAllowedAPIPath("/v1/_meta/version-policy", "V2-050"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/_meta/version-policy", "V2-026"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/_meta/routes", "V2-050"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/_meta/api-namespaces", "V2-050"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/_meta/support/blocked-client", "V2-050"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/mobile/customer/bootstrap", "V2-050"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/webhooks/{provider}", "V2-004"), false);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/webhooks/{provider}", "V2-050"), false);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/webhooks/{provider}/payments", "V2-050"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/webhooks/razorpay/payments", "V2-050"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/admin/api-versioning/routes/{route_version_id}", "V2-050"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/admin/api-versioning/routes/{route_version_id}/emergency-sunset", "V2-050"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/admin/api-versioning/eas-rollouts/{rollout_id}/decision", "V2-050"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/admin/auth-support-recovery/{case_id}/risk-unlock", "V2-026"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/auth/step-up/challenges/{challenge_id}/verify", "V2-026"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/_meta/api-namespaces", "V2-004"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/_meta/routes", "V2-004"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/_meta/support/blocked-client", "V2-004"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/_meta/version-policy", "V2-004"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/_meta/web-build", "V2-004"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/op/orders", "V2-050"), false);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/version", "V2-050"), false);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/platform/config", "V2-050"), false);
+  assert.equal(apiGate.isAllowedAPIPath("/operator/orders", "V2-050"), false);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/webhooks/{provider}/{event_family}", "V2-050"), false);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/admin/auth-support-recovery/{case}/risk-unlock", "V2-026"), false);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/admin/auth-support-recovery/{case_id}/risk-unlock/", "V2-026"), false);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/admin/auth-support-recovery/{case_id}/risk-unlock/approve", "V2-026"), false);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/admin/auth-support/{case_id}/risk-unlock", "V2-026"), false);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/auth/step-up/challenges/{id}/verify", "V2-026"), false);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/auth/step-up/challenges/{challenge_id}/verify/", "V2-026"), false);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/auth/step-up/challenges/{challenge_id}/verify/complete", "V2-026"), false);
+});
+
+test("V2-050 API lint allows only exact retired version compatibility alias", async () => {
+  const originalArgv = [...process.argv];
+  try {
+    process.argv.push("--spec", "V2-050");
+
+    const allowedRoot = join(tmpdir(), `zapna-api-lint-v2-050-retired-version-${process.pid}-${Date.now()}`);
+    await writeLintFixture(allowedRoot, {
+      path: "/v1/version",
+      operation: {
+        ...validLintOperation(),
+        operationId: "getVersion",
+        "x-zapna-package-export": "getVersion",
+      },
+    });
+
+    const allowedChecks = await apiGate.lintOpenAPI(allowedRoot);
+    const allowedRouteRoot = allowedChecks.find((check) => check.code === "API-LINT-V2-050-ROUTE-ROOT" && check.message.startsWith("/v1/version "));
+    assert.equal(allowedRouteRoot?.status, "pass");
+
+    const blockedRoot = join(tmpdir(), `zapna-api-lint-v2-050-block-version-${process.pid}-${Date.now()}`);
+    await writeLintFixture(blockedRoot, {
+      path: "/v1/version",
+      operation: {
+        ...validLintOperation(),
+        operationId: "getBuildVersion",
+        "x-zapna-package-export": "getBuildVersion",
+      },
+    });
+
+    const blockedChecks = await apiGate.lintOpenAPI(blockedRoot);
+    const blockedRouteRoot = blockedChecks.find((check) => check.code === "API-LINT-V2-050-ROUTE-ROOT" && check.message.startsWith("/v1/version "));
+    assert.equal(blockedRouteRoot?.status, "fail");
+  } finally {
+    process.argv.splice(0, process.argv.length, ...originalArgv);
+  }
+});
+
+test("V2-004 OpenAPI lint rejects empty or unstable metadata extension values", async () => {
+  const root = join(tmpdir(), `zapna-api-lint-metadata-values-${process.pid}-${Date.now()}`);
+  await writeLintFixture(root, {
+    operation: {
+      ...validLintOperation(),
+      "x-zapna-tenant-source": "tenant_slug",
+      "x-zapna-auth-class": "session_cookie",
+      "x-zapna-capability": "",
+      "x-zapna-object-auth": "object auth",
+      "x-zapna-audit-event": "audit event",
+      "x-zapna-error-codes": [],
+      "x-zapna-generated-client-tag": "bad tag",
+      "x-zapna-package-export": "bad export",
+    },
+  });
+
+  const checks = await apiGate.lintOpenAPI(root);
+  const metadataCheck = checks.find((check) => check.code === "API-LINT-V2-004-METADATA-VALUE");
+
+  assert.equal(metadataCheck?.status, "fail");
+  assert.match(metadataCheck.message, /x-zapna-tenant-source/);
+  assert.match(metadataCheck.message, /x-zapna-auth-class/);
+  assert.match(metadataCheck.message, /x-zapna-capability/);
+  assert.match(metadataCheck.message, /x-zapna-object-auth/);
+  assert.match(metadataCheck.message, /x-zapna-audit-event/);
+  assert.match(metadataCheck.message, /x-zapna-error-codes/);
+  assert.match(metadataCheck.message, /x-zapna-generated-client-tag/);
+  assert.match(metadataCheck.message, /x-zapna-package-export/);
+});
+
+test("V2-004 OpenAPI lint rejects protected routes without matching security", async () => {
+  const root = join(tmpdir(), `zapna-api-lint-security-${process.pid}-${Date.now()}`);
+  await writeLintFixture(root, {
+    path: "/v1/auth/session/context",
+    operation: {
+      ...validLintOperation(),
+      operationId: "getAuthSessionContext",
+      "x-zapna-tenant-source": "jwt_membership",
+      "x-zapna-auth-class": "bearer",
+      "x-zapna-capability": "auth.session.context",
+      security: [],
+    },
+  });
+
+  const checks = await apiGate.lintOpenAPI(root);
+  const securityCheck = checks.find((check) => check.code === "API-LINT-V2-004-SECURITY");
+
+  assert.equal(securityCheck?.status, "fail");
+  assert.match(securityCheck.message, /BearerAuth/);
+});
+
+test("V2-004 OpenAPI lint rejects protected routes with optional OR security alternatives", async () => {
+  const root = join(tmpdir(), `zapna-api-lint-security-or-bypass-${process.pid}-${Date.now()}`);
+  await writeLintFixture(root, {
+    path: "/v1/customer/orders",
+    operation: {
+      ...validLintOperation(),
+      operationId: "listCustomerOrders",
+      "x-zapna-tenant-source": "jwt_membership",
+      "x-zapna-auth-class": "bearer",
+      "x-zapna-capability": "customer.order.read",
+      "x-zapna-object-auth": "order.customer_id == auth.sub",
+      "x-zapna-generated-client-tag": "customer",
+      "x-zapna-package-export": "listCustomerOrders",
+      security: [{}, { BearerAuth: [] }],
+    },
+  });
+
+  const checks = await apiGate.lintOpenAPI(root);
+  const securityCheck = checks.find((check) => check.code === "API-LINT-V2-004-SECURITY");
+
+  assert.equal(securityCheck?.status, "fail");
+  assert.match(securityCheck.message, /alternative/i);
+  assert.match(securityCheck.message, /BearerAuth/);
+});
+
+test("V2-004 OpenAPI lint allows provider webhook subpaths with provider signature auth", async () => {
+  const root = join(tmpdir(), `zapna-api-lint-provider-webhook-subpath-${process.pid}-${Date.now()}`);
+  await writeLintFixture(root, {
+    method: "post",
+    path: "/v1/webhooks/razorpay/payments",
+    operation: {
+      ...validProviderWebhookOperation(),
+      operationId: "receiveRazorpayPaymentWebhook",
+      "x-zapna-package-export": "receiveRazorpayPaymentWebhook",
+    },
+  });
+
+  const checks = await apiGate.lintOpenAPI(root);
+  const providerChecks = checks.filter((check) => check.code.startsWith("API-LINT-PROVIDER-"));
+
+  assert.deepEqual(providerChecks.filter((check) => check.status === "fail"), []);
+});
+
+test("V2-004 OpenAPI lint rejects provider webhook exact root", async () => {
+  const originalArgv = [...process.argv];
+  try {
+    process.argv.push("--spec", "V2-004");
+    const root = join(tmpdir(), `zapna-api-lint-provider-webhook-root-${process.pid}-${Date.now()}`);
+    await writeLintFixture(root, {
+      method: "post",
+      path: "/v1/webhooks/{provider}",
+      operation: {
+        ...validProviderWebhookOperation(),
+        operationId: "receiveProviderWebhookRoot",
+        "x-zapna-package-export": "receiveProviderWebhookRoot",
+      },
+    });
+
+    const checks = await apiGate.lintOpenAPI(root);
+
+    assert.equal(checks.find((check) => check.code === "API-LINT-V2-004-ROUTE-ROOT")?.status, "fail");
+    assert.equal(checks.find((check) => check.code === "API-LINT-PROVIDER-WEBHOOK-PATH")?.status, "fail");
+  } finally {
+    process.argv.splice(0, process.argv.length, ...originalArgv);
+  }
+});
+
+test("V2-004 OpenAPI lint rejects provider webhook catch-all paths and bearer auth", async () => {
+  const root = join(tmpdir(), `zapna-api-lint-provider-webhook-catchall-${process.pid}-${Date.now()}`);
+  await writeLintFixture(root, {
+    method: "post",
+    path: "/v1/webhooks/{provider}/{event_family}",
+    operation: {
+      ...validProviderWebhookOperation(),
+      operationId: "receiveGenericProviderWebhook",
+      "x-zapna-auth-class": "bearer",
+      "x-zapna-package-export": "receiveGenericProviderWebhook",
+      security: [{ BearerAuth: [] }],
+    },
+  });
+
+  const checks = await apiGate.lintOpenAPI(root);
+
+  assert.equal(checks.find((check) => check.code === "API-LINT-PROVIDER-NO-CATCHALL")?.status, "fail");
+  assert.equal(checks.find((check) => check.code === "API-LINT-PROVIDER-NO-BEARER")?.status, "fail");
+  assert.equal(checks.find((check) => check.code === "API-LINT-PROVIDER-SIGNATURE")?.status, "fail");
+});
+
+test("V2-004 OpenAPI lint rejects unversioned idempotency scopes", async () => {
+  const root = join(tmpdir(), `zapna-api-lint-idempotency-scope-format-${process.pid}-${Date.now()}`);
+  await writeLintFixture(root, {
+    method: "post",
+    path: "/v1/webhooks/razorpay/payments",
+    operation: {
+      ...validProviderWebhookOperation(),
+      operationId: "receiveRazorpayPaymentWebhook",
+      "x-zapna-package-export": "receiveRazorpayPaymentWebhook",
+      "x-zapna-idempotency-scope": "webhook.provider.event",
+    },
+  });
+
+  const checks = await apiGate.lintOpenAPI(root);
+
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-004-IDEMPOTENCY")?.status, "fail");
+});
+
+test("V2-004 OpenAPI lint rejects mutating bearer operations without a required Idempotency-Key header", async () => {
+  const root = join(tmpdir(), `zapna-api-lint-idempotency-header-${process.pid}-${Date.now()}`);
+  await writeLintFixture(root, {
+    method: "post",
+    path: "/v1/admin/api-versioning/routes",
+    operation: {
+      ...validLintOperation(),
+      operationId: "registerAPIVersioningRoute",
+      "x-zapna-tenant-source": "platform",
+      "x-zapna-auth-class": "bearer",
+      "x-zapna-capability": "api.versioning.route.write",
+      "x-zapna-object-auth": "admin_scope",
+      "x-zapna-rate-limit": "admin.api-versioning.write.v1",
+      "x-zapna-audit-event": "api_version.route_registered",
+      "x-zapna-error-codes": ["idempotency.key_reuse", "auth.forbidden"],
+      "x-zapna-generated-client-tag": "admin",
+      "x-zapna-package-export": "registerAPIVersioningRoute",
+      "x-zapna-idempotency-scope": "api.versioning.route.write.v1",
+      security: [{ BearerAuth: [] }],
+    },
+    policies: [
+      ...validRateLimitPolicies(),
+      {
+        policy_key: "admin.api-versioning.write.v1",
+        policy_version: 1,
+        route_pattern: "/v1/admin/api-versioning/*",
+        method: "POST",
+      },
+    ],
+  });
+
+  const checks = await apiGate.lintOpenAPI(root);
+
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-004-IDEMPOTENCY-KEY")?.status, "fail");
+});
+
+test("V2-004 OpenAPI lint allows provider-signature webhooks to use provider event keys instead of Idempotency-Key", async () => {
+  const root = join(tmpdir(), `zapna-api-lint-provider-event-idempotency-${process.pid}-${Date.now()}`);
+  await writeLintFixture(root, {
+    method: "post",
+    path: "/v1/webhooks/razorpay/payments",
+    operation: {
+      ...validProviderWebhookOperation(),
+      operationId: "receiveRazorpayPaymentWebhook",
+      "x-zapna-package-export": "receiveRazorpayPaymentWebhook",
+    },
+  });
+
+  const checks = await apiGate.lintOpenAPI(root);
+
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-004-IDEMPOTENCY")?.status, "pass");
+  assert.equal(checks.some((check) => check.code === "API-LINT-V2-004-IDEMPOTENCY-KEY"), false);
+});
+
+test("V2-004 OpenAPI lint rejects operations without a problem envelope response", async () => {
+  const root = join(tmpdir(), `zapna-api-lint-missing-problem-response-${process.pid}-${Date.now()}`);
+  await writeLintFixture(root, {
+    operation: {
+      ...validLintOperation(),
+      responses: {
+        200: { content: { "application/json": { schema: { $ref: "#/components/schemas/HealthResponse" } } } },
+      },
+    },
+  });
+
+  const checks = await apiGate.lintOpenAPI(root);
+  const problemCheck = checks.find((check) => check.code === "API-LINT-PROBLEM-REF");
+
+  assert.equal(problemCheck?.status, "fail");
+  assert.match(problemCheck.message, /default or non-2xx/);
+});
+
+test("V2-004 OpenAPI lint rejects route error codes missing from ProblemEnvelope code enum", async () => {
+  const root = join(tmpdir(), `zapna-api-lint-problem-code-schema-${process.pid}-${Date.now()}`);
+  await writeLintFixture(root, {
+    operation: {
+      ...validLintOperation(),
+      "x-zapna-error-codes": ["system.internal", "api.unregistered_contract_code"],
+    },
+  });
+
+  const checks = await apiGate.lintOpenAPI(root);
+  const problemCodeCheck = checks.find((check) => check.code === "API-LINT-V2-004-PROBLEM-CODE-SCHEMA");
+
+  assert.equal(problemCodeCheck?.status, "fail");
+  assert.match(problemCodeCheck.message, /api\.unregistered_contract_code/);
+});
+
+test("V2-004 OpenAPI lint rejects operations without operation and media examples", async () => {
+  const root = join(tmpdir(), `zapna-api-lint-missing-examples-${process.pid}-${Date.now()}`);
+  const operation = validLintOperation();
+  delete operation["x-zapna-example"];
+  delete operation.responses[200].content["application/json"].example;
+  delete operation.responses.default.content["application/problem+json"].example;
+  await writeLintFixture(root, { operation });
+
+  const checks = await apiGate.lintOpenAPI(root);
+  const examplesCheck = checks.find((check) => check.code === "API-LINT-V2-004-EXAMPLES");
+
+  assert.equal(examplesCheck?.status, "fail");
+  assert.match(examplesCheck.message, /x-zapna-example/);
+  assert.match(examplesCheck.message, /200 application\/json/);
+  assert.match(examplesCheck.message, /default application\/problem\+json/);
+});
+
+test("V2-004 OpenAPI lint rejects unsafe raw secret or PII examples", async () => {
+  const root = join(tmpdir(), `zapna-api-lint-unsafe-examples-${process.pid}-${Date.now()}`);
+  await writeLintFixture(root, {
+    operation: {
+      ...validLintOperation(),
+      "x-zapna-example": { phone: "+919876543210" },
+      responses: {
+        ...validLintOperation().responses,
+        200: {
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/HealthResponse" },
+              example: { authorization: "Bearer example-secret" },
+            },
+          },
+        },
+      },
+    },
+  });
+
+  const checks = await apiGate.lintOpenAPI(root);
+  const examplesCheck = checks.find((check) => check.code === "API-LINT-V2-004-EXAMPLES");
+
+  assert.equal(examplesCheck?.status, "fail");
+  assert.match(examplesCheck.message, /unsafe/);
+  assert.match(examplesCheck.message, /phone/);
+  assert.match(examplesCheck.message, /authorization/);
+});
+
+test("V2-004 OpenAPI lint rejects rate-limit policy keys without version evidence", async () => {
+  const root = join(tmpdir(), `zapna-api-lint-policy-version-${process.pid}-${Date.now()}`);
+  await writeLintFixture(root, {
+    policies: [
+      {
+        policy_key: "public.read.default.v1",
+        route_pattern: "/v1/public/*",
+        method: "GET",
+      },
+    ],
+  });
+
+  const checks = await apiGate.lintOpenAPI(root);
+  const versionCheck = checks.find((check) => check.code === "API-LINT-RATE-LIMIT-POLICY-VERSION");
+
+  assert.equal(versionCheck?.status, "fail");
+  assert.match(versionCheck.message, /public\.read\.default\.v1/);
+  assert.match(versionCheck.message, /policy_version/);
+});
+
+test("V2-026 auth surface checks accept committed generated registry fixtures", async () => {
+  const root = await v2026AuthFixtureRoot("zapna-v2-026-auth-surface-pass");
+  const checks = await apiGate.collectV2026AuthSurfaceChecks(root, minimalV2026AuthOpenAPI());
+
+  assert.deepEqual(checks.filter((check) => check.status === "fail"), []);
+});
+
+test("V2-026 auth problem-code fixture matches the stable spec table", async () => {
+  const fixture = JSON.parse(await readFixture("packages/api-contracts/fixtures/v2-026-auth-problem-codes.valid.json"));
+  const specRows = parseV2026StableProblemCodeRows(await readFixture("specs/V2-026-auth-step-up-hardening.md"));
+
+  assert.deepEqual(fixture.codes, specRows);
+});
+
+test("V2-026 auth surface checks reject unregistered auth problem codes", async () => {
+  const root = await v2026AuthFixtureRoot("zapna-v2-026-auth-code-fail");
+  const fixturePath = join(root, "packages/api-contracts/fixtures/v2-026-auth-problem-codes.valid.json");
+  const fixture = JSON.parse(await readFixture(fixturePath));
+  fixture.codes.push({ code: "auth.not_registered", http_status: 403, producer: "test", description: "test" });
+  await writeFile(fixturePath, JSON.stringify(fixture, null, 2));
+
+  const checks = await apiGate.collectV2026AuthSurfaceChecks(root, minimalV2026AuthOpenAPI());
+
+  assert(checks.some((check) => check.code === "API-LINT-V2-026-AUTH-PROBLEM-CODES" && check.status === "fail"));
+});
+
+test("V2-026 auth surface checks reject extra auth codes in ProblemEnvelope", async () => {
+  const root = await v2026AuthFixtureRoot("zapna-v2-026-problem-envelope-extra-auth-code");
+  const openapi = minimalV2026AuthOpenAPI();
+  openapi.components.schemas.ProblemEnvelope.properties.code.enum.push("auth.invalid_token");
+
+  const checks = await apiGate.collectV2026AuthSurfaceChecks(root, openapi);
+  const problemCheck = checks.find((check) => check.code === "API-LINT-V2-026-PROBLEM-CODE-ENUM");
+
+  assert.equal(problemCheck?.status, "fail");
+  assert(problemCheck.findings.some((finding) => /auth\.invalid_token/.test(finding.message)));
+});
+
+test("V2-026 auth surface checks reject backend handwritten action literals", async () => {
+  const root = await v2026AuthFixtureRoot("zapna-v2-026-backend-action-literal");
+  await mkdir(join(root, "services/core/internal/authstepup"), { recursive: true });
+  await writeFile(join(root, "services/core/internal/authstepup/guard_test.go"), `package authstepup
+
+func handwrittenActionKey() string {
+  return "account_delete"
+}
+`);
+
+  const checks = await apiGate.collectV2026AuthSurfaceChecks(root, minimalV2026AuthOpenAPI());
+  const metadataCheck = checks.find((check) => check.code === "DRIFT-V2-026-GENERATED-AUTH-METADATA");
+
+  assert.equal(metadataCheck?.status, "fail");
+  assert(metadataCheck.findings.some((finding) => /handwritten step-up action literal account_delete/.test(finding.message)));
+});
+
+test("V2-026 auth surface checks reject raw Go step-up action literals", async () => {
+  const root = await v2026AuthFixtureRoot("zapna-v2-026-backend-raw-action-literal");
+  await mkdir(join(root, "services/core/internal/authstepup"), { recursive: true });
+  await writeFile(join(root, "services/core/internal/authstepup/raw_string_test.go"), "package authstepup\n\nfunc rawActionKey() string {\n  return `account_delete`\n}\n");
+
+  const checks = await apiGate.collectV2026AuthSurfaceChecks(root, minimalV2026AuthOpenAPI());
+  const metadataCheck = checks.find((check) => check.code === "DRIFT-V2-026-GENERATED-AUTH-METADATA");
+
+  assert.equal(metadataCheck?.status, "fail");
+  assert(metadataCheck.findings.some((finding) => /raw_string_test\.go.*account_delete/.test(finding.message)));
+});
+
+test("V2-026 auth surface checks reject backend unregistered auth problem literals", async () => {
+  const root = await v2026AuthFixtureRoot("zapna-v2-026-backend-auth-code-literal");
+  await mkdir(join(root, "services/core/internal/httpserver"), { recursive: true });
+  await writeFile(join(root, "services/core/internal/httpserver/server.go"), `package httpserver
+
+func legacyAuthCode() string {
+  return "auth.missing"
+}
+`);
+  await mkdir(join(root, "services/core/internal/authstepup"), { recursive: true });
+  await writeFile(join(root, "services/core/internal/authstepup/problem.go"), `package authstepup
+
+func unregisteredStepUpAuthCode() string {
+  return "auth.step_up.missing"
+}
+`);
+
+  const checks = await apiGate.collectV2026AuthSurfaceChecks(root, minimalV2026AuthOpenAPI());
+  const authCodeCheck = checks.find((check) => check.code === "API-LINT-V2-026-BACKEND-AUTH-PROBLEM-CODES");
+
+  assert.equal(authCodeCheck?.status, "fail");
+  assert(authCodeCheck.findings.some((finding) => /auth\.missing/.test(finding.message)));
+  assert(authCodeCheck.findings.some((finding) => /auth\.step_up\.missing/.test(finding.message)));
+});
+
+test("V2-026 auth surface checks allow backend telemetry operation literals", async () => {
+  const root = await v2026AuthFixtureRoot("zapna-v2-026-backend-auth-telemetry-literals");
+  await writeFile(join(root, "services/core/internal/authstepup/telemetry.go"), `package authstepup
+
+func authTelemetryOperations() []string {
+  return []string{
+    "auth.step_up.challenge.create",
+    "auth.step_up.token.consume",
+    "auth.audit.write",
+    "auth.number_intelligence.check",
+  }
+}
+`);
+
+  const checks = await apiGate.collectV2026AuthSurfaceChecks(root, minimalV2026AuthOpenAPI());
+  const authCodeCheck = checks.find((check) => check.code === "API-LINT-V2-026-BACKEND-AUTH-PROBLEM-CODES");
+
+  assert.equal(authCodeCheck?.status, "pass");
+});
+
+test("V2-026 auth surface checks reject missing adapter metadata and blocked actions", async () => {
+  const root = await v2026AuthFixtureRoot("zapna-v2-026-auth-route-fail");
+  const checks = await apiGate.collectV2026AuthSurfaceChecks(root, {
+    paths: {
+      "/v1/auth/logout-all": {
+        post: {
+          operationId: "logoutAll",
+          "x-zapna-step-up-action": "account_merge",
+          "x-zapna-error-codes": ["auth.step_up_required"],
+          responses: {}
+        }
+      }
+    },
+    components: {}
+  });
+
+  assert(checks.some((check) => check.code === "API-LINT-V2-026-AUTH-ROUTE-METADATA" && check.status === "fail"));
+});
+
+test("V2-026 auth surface checks reject live registry routes without step-up metadata", async () => {
+  const root = await v2026AuthFixtureRoot("zapna-v2-026-live-registry-route-fail");
+  const checks = await apiGate.collectV2026AuthSurfaceChecks(root, {
+    paths: {
+      "/v1/users/me": {
+        delete: {
+          operationId: "deleteOwnAccount",
+          "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+          "x-zapna-error-codes": ["auth.step_up_required"],
+          responses: {}
+        }
+      }
+    },
+    components: {}
+  });
+
+  assert(checks.some((check) => check.code === "API-LINT-V2-026-AUTH-ROUTE-METADATA" && check.status === "fail"));
+});
+
+test("V2-026 auth surface checks reject inferred protected routes without registered action metadata", async () => {
+  const root = await v2026AuthFixtureRoot("zapna-v2-026-inferred-protected-route-fail");
+  const checks = await apiGate.collectV2026AuthSurfaceChecks(root, {
+    paths: {
+      "/v1/customer/high-risk-profile-change": {
+        post: {
+          operationId: "highRiskProfileChange",
+          "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+          "x-zapna-error-codes": ["auth.step_up_required"],
+          responses: {}
+        }
+      }
+    },
+    components: {}
+  });
+
+  const routeCheck = checks.find((check) => check.code === "API-LINT-V2-026-AUTH-ROUTE-METADATA");
+  assert.equal(routeCheck?.status, "fail");
+  assert(routeCheck.findings.some((finding) => /auth\.step_up_required/.test(finding.message)));
+});
+
+test("V2-026 auth surface checks reject local refresh-token authority routes", async () => {
+  const root = await v2026AuthFixtureRoot("zapna-v2-026-refresh-authority-fail");
+  const checks = await apiGate.collectV2026AuthSurfaceChecks(root, {
+    paths: {
+      "/v1/auth/session/refresh": {
+        post: {
+          operationId: "refreshSession",
+          "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+          "x-zapna-error-codes": ["auth.identity_session_invalid", "auth.identity_adapter_unavailable"],
+          responses: {}
+        }
+      }
+    },
+    components: {}
+  });
+
+  const routeCheck = checks.find((check) => check.code === "API-LINT-V2-026-AUTH-ROUTE-METADATA");
+  assert.equal(routeCheck?.status, "fail");
+  assert(routeCheck.findings.some((finding) => /local refresh-token authority/.test(finding.message)));
+});
+
+test("V2-026 auth surface checks reject required auth routes without stable error metadata", async () => {
+  const root = await v2026AuthFixtureRoot("zapna-v2-026-empty-auth-error-metadata");
+  const openapi = minimalV2026AuthOpenAPI();
+  openapi.paths["/v1/auth/otp/send"].post["x-zapna-error-codes"] = [];
+
+  const checks = await apiGate.collectV2026AuthSurfaceChecks(root, openapi);
+  const routeCheck = checks.find((check) => check.code === "API-LINT-V2-026-AUTH-ROUTE-METADATA");
+
+  assert.equal(routeCheck?.status, "fail");
+  assert(routeCheck.findings.some((finding) => /x-zapna-error-codes/.test(finding.message)));
+});
+
+test("V2-026 auth surface checks reject raw secret examples", async () => {
+  const root = await v2026AuthFixtureRoot("zapna-v2-026-raw-secret-fail");
+  const checks = await apiGate.collectV2026AuthSurfaceChecks(root, {
+    paths: {},
+    components: {
+      examples: {
+        Unsafe: {
+          value: { refresh_token: "example-refresh-token" }
+        }
+      }
+    }
+  });
+
+  assert(checks.some((check) => check.code === "API-LINT-V2-026-RAW-SECRET-EXAMPLES" && check.status === "fail"));
+});
+
+test("V2-026 auth surface checks reject per-route protected action setup outside shared helpers", async () => {
+  const root = await v2026AuthFixtureRoot("zapna-v2-026-copy-pasted-authz-setup");
+  await mkdir(join(root, "services/core/internal/authstepup"), { recursive: true });
+  await writeFile(join(root, "services/core/internal/authstepup/per_route_authz_setup_test.go"), `package authstepup
+
+func copiedPerRouteAuthorizationSetup() ProtectedActionChecks {
+  return ProtectedActionChecks{
+    ActionKey: StepUpActionSessionLogoutAll,
+    Capability: CapabilityAuthSessionLogoutAllOwn,
+  }
+}
+`);
+
+  const checks = await apiGate.collectV2026AuthSurfaceChecks(root, minimalV2026AuthOpenAPI());
+  const sharedHelperCheck = checks.find((check) => check.code === "API-LINT-V2-026-SHARED-AUTHZ-HELPERS");
+
+  assert.equal(sharedHelperCheck?.status, "fail");
+  assert(sharedHelperCheck.findings.some((finding) => /per_route_authz_setup_test\.go/.test(finding.message)));
+});
+
+test("V2-026 auth surface checks reject copied target-loader authorization setup outside shared helpers", async () => {
+  const root = await v2026AuthFixtureRoot("zapna-v2-026-copy-pasted-target-loader-setup");
+  await mkdir(join(root, "services/core/internal/authstepup"), { recursive: true });
+  await writeFile(join(root, "services/core/internal/authstepup/per_route_target_setup_test.go"), `package authstepup
+
+func copiedPerRouteTargetSetup() TargetLoader {
+  return NewTargetLoader(TargetSources{})
+}
+`);
+
+  const checks = await apiGate.collectV2026AuthSurfaceChecks(root, minimalV2026AuthOpenAPI());
+  const sharedHelperCheck = checks.find((check) => check.code === "API-LINT-V2-026-SHARED-AUTHZ-HELPERS");
+
+  assert.equal(sharedHelperCheck?.status, "fail");
+  assert(sharedHelperCheck.findings.some((finding) => /per_route_target_setup_test\.go/.test(finding.message)));
+});
+
+test("V2-026 auth surface checks reject invalid client analytics payloads with raw auth values", async () => {
+  const root = await v2026AuthFixtureRoot("zapna-v2-026-client-analytics-invalid-pass");
+  const checks = await apiGate.collectV2026AuthSurfaceChecks(root, minimalV2026AuthOpenAPI());
+  const analyticsCheck = checks.find((check) => check.code === "API-LINT-V2-026-CLIENT-ANALYTICS-REJECTION");
+
+  assert.equal(analyticsCheck?.status, "pass");
+  assert.equal(apiGate.rejectV2026ClientAnalyticsPayload({ step_up_token: "raw" }), "raw_step_up_token_disallowed");
+  assert.equal(apiGate.rejectV2026ClientAnalyticsPayload({ queued_step_up_token: "raw" }), "offline_high_risk_queue_disallowed");
+  assert.equal(apiGate.rejectV2026ClientAnalyticsPayload({ properties: { phone_number: "invalid-fixture-phone-value" } }), "raw_phone_disallowed");
+  assert.equal(apiGate.rejectV2026ClientAnalyticsPayload({ raw_device_secret: "secret" }), "raw_device_secret_disallowed");
+  assert.equal(apiGate.rejectV2026ClientAnalyticsPayload({ unknown_problem_code: "auth.invalid_token" }), "unknown_auth_problem_code_requires_upgrade");
+  assert.equal(apiGate.rejectV2026ClientAnalyticsPayload({ otp: "invalid-fixture-otp-code" }), "raw_otp_disallowed");
+  assert.equal(apiGate.rejectV2026ClientAnalyticsPayload({ target_id: "invalid-fixture-target-id" }), "raw_target_id_disallowed");
+  assert.equal(apiGate.rejectV2026ClientAnalyticsPayload({ nonce: "invalid-fixture-nonce" }), "raw_nonce_disallowed");
+  assert.equal(apiGate.rejectV2026ClientAnalyticsPayload({ webauthn_payload: { raw: "invalid-fixture-webauthn" } }), "raw_webauthn_payload_disallowed");
+  assert.equal(apiGate.rejectV2026ClientAnalyticsPayload({ full_ip: "invalid-fixture-ip-address" }), "full_ip_disallowed");
+});
+
+test("V2-026 auth surface checks fail when invalid client analytics fixture stops exercising rejection", async () => {
+  const root = await v2026AuthFixtureRoot("zapna-v2-026-client-analytics-invalid-fail");
+  const fixturePath = join(root, "packages/api-contracts/fixtures/v2-026-client-analytics.invalid.json");
+  const fixture = JSON.parse(await readFixture(fixturePath));
+  fixture.invalid_events[0].payload = { storage_reference: "secure://step-up/token-ref" };
+  await writeFile(fixturePath, `${JSON.stringify(fixture, null, 2)}\n`);
+
+  const checks = await apiGate.collectV2026AuthSurfaceChecks(root, minimalV2026AuthOpenAPI());
+  const analyticsCheck = checks.find((check) => check.code === "API-LINT-V2-026-CLIENT-ANALYTICS-REJECTION");
+
+  assert.equal(analyticsCheck?.status, "fail");
+  assert(analyticsCheck.findings.some((finding) => /secure_storage_only/.test(finding.message)));
+});
+
+test("V2-026 auth surface checks reject phone-like values in invalid client analytics fixtures", async () => {
+  const root = await v2026AuthFixtureRoot("zapna-v2-026-client-analytics-phone-like-fail");
+  const fixturePath = join(root, "packages/api-contracts/fixtures/v2-026-client-analytics.invalid.json");
+  const fixture = JSON.parse(await readFixture(fixturePath));
+  fixture.invalid_events.find((event) => event.name === "local_cache_raw_phone_rejection").payload.phone_number = "+91" + "98765" + "43210";
+  await writeFile(fixturePath, `${JSON.stringify(fixture, null, 2)}\n`);
+
+  const checks = await apiGate.collectV2026AuthSurfaceChecks(root, minimalV2026AuthOpenAPI());
+  const analyticsCheck = checks.find((check) => check.code === "API-LINT-V2-026-CLIENT-ANALYTICS-REJECTION");
+
+  assert.equal(analyticsCheck?.status, "fail");
+  assert(analyticsCheck.findings.some((finding) => /phone-like value/.test(finding.message)));
+});
+
+test("classifies additive and breaking schema changes", () => {
+  const baseline = openapiWithSchema({
+    type: "object",
+    required: ["id", "status"],
+    properties: {
+      id: { type: "string" },
+      status: { type: "string", enum: ["active"], "x-zapna-enum-mode": "closed" },
+    },
+  });
+  const additive = openapiWithSchema({
+    type: "object",
+    required: ["id", "status"],
+    properties: {
+      id: { type: "string" },
+      status: { type: "string", enum: ["active"], "x-zapna-enum-mode": "closed" },
+      note: { type: "string" },
+    },
+  });
+  const breaking = openapiWithSchema({
+    type: "object",
+    required: ["id", "status", "note"],
+    properties: {
+      id: { type: "string" },
+      status: { type: "string", enum: ["active", "removed"], "x-zapna-enum-mode": "closed" },
+      note: { type: "string" },
+    },
+  });
+
+  assert.equal(apiGate.classifyOpenAPIChange(baseline, additive, "V2-050").change_class, "additive");
+  assert.equal(apiGate.classifyOpenAPIChange(baseline, breaking, "V2-050").change_class, "breaking");
+});
+
+test("classifies OpenAPI parameter additions, removals, schema changes, and requiredness changes", () => {
+  const cases = [
+    {
+      name: "required query parameter addition",
+      baseline: openapiWithParameters([]),
+      current: openapiWithParameters([{ name: "store_id", in: "query", required: true, schema: { type: "string", format: "uuid" } }]),
+      pattern: /query parameter store_id was added as required/,
+    },
+    {
+      name: "required header parameter addition",
+      baseline: openapiWithParameters([]),
+      current: openapiWithParameters([{ name: "X-Zapna-Tenant-ID", in: "header", required: true, schema: { type: "string", format: "uuid" } }]),
+      pattern: /header parameter X-Zapna-Tenant-ID was added as required/,
+    },
+    {
+      name: "path parameter removal",
+      baseline: openapiWithParameters([{ name: "order_id", in: "path", required: true, schema: { type: "string" } }]),
+      current: openapiWithParameters([]),
+      pattern: /path parameter order_id was removed/,
+    },
+    {
+      name: "query parameter schema change",
+      baseline: openapiWithParameters([{ name: "cursor", in: "query", required: false, schema: { type: "string" } }]),
+      current: openapiWithParameters([{ name: "cursor", in: "query", required: false, schema: { type: "integer" } }]),
+      pattern: /query parameter cursor schema field type, format, or unit changed/,
+    },
+    {
+      name: "header parameter requiredness change",
+      baseline: openapiWithParameters([{ name: "X-Zapna-Preview", in: "header", required: false, schema: { type: "string" } }]),
+      current: openapiWithParameters([{ name: "X-Zapna-Preview", in: "header", required: true, schema: { type: "string" } }]),
+      pattern: /header parameter X-Zapna-Preview requiredness changed/,
+    },
+    {
+      name: "path parameter schema change",
+      baseline: openapiWithParameters([{ name: "order_id", in: "path", required: true, schema: { type: "string" } }]),
+      current: openapiWithParameters([{ name: "order_id", in: "path", required: true, schema: { type: "integer" } }]),
+      pattern: /path parameter order_id schema field type, format, or unit changed/,
+    },
+  ];
+
+  for (const item of cases) {
+    const classification = apiGate.classifyOpenAPIChange(item.baseline, item.current, "V2-050");
+    assert.equal(classification.change_class, "breaking", item.name);
+    assert.match(classification.changes.map((change) => change.message).join("\n"), item.pattern, item.name);
+  }
+});
+
+test("old-client fixture gate verifies required compatibility cases", async () => {
+  const root = join(tmpdir(), "zapna-old-client-fixtures");
+  await writeOldClientFixture(root);
+
+  const check = await apiGate.checkOldClientCompatibilityFixtures(root);
+
+  assert.equal(check.status, "pass");
+});
+
+test("old-client fixture gate requires executable supported old generated client parsers", async () => {
+  const root = join(tmpdir(), "zapna-old-client-executable-missing");
+  await writeOldClientFixture(root, { supported_old_clients: [] });
+
+  const check = await apiGate.checkOldClientCompatibilityFixtures(root);
+
+  assert.equal(check.status, "fail");
+  assert.match(check.message, /supported_old_clients/);
+});
+
+test("old-client fixture gate rejects parser-only modules without a frozen generated client runner", async () => {
+  const root = join(tmpdir(), "zapna-old-client-parser-only-module");
+  await writeOldClientFixture(root, {
+    supported_old_clients: [
+      {
+        client_package_version: "1.0.0",
+        parser_module: "packages/api-contracts/fixtures/old-clients/api-client-ts-1.0.0.mjs",
+        fixtures: [
+          {
+            name: "parse-unknown-response-fields",
+            source_category: "unknown_optional_response_fields",
+            source_name: "unknown",
+            expected_result: { decision: "supported", schema_version: "1.1.0" },
+          },
+        ],
+      },
+    ],
+  });
+
+  const check = await apiGate.checkOldClientCompatibilityFixtures(root);
+
+  assert.equal(check.status, "fail");
+  assert.match(check.message, /frozen generated client/i);
+});
+
+test("old-client fixture gate rejects generated-client snapshots without the frozen client public surface", async () => {
+  const root = join(tmpdir(), "zapna-old-client-marker-only-module");
+  await writeOldClientFixture(root);
+  await writeFile(join(root, "packages/api-contracts/fixtures/old-clients/api-client-ts-1.0.0.mjs"), `export const OLD_GENERATED_CLIENT_SNAPSHOT = {
+  package_name: "@zapna/api-client-ts",
+  package_version: "1.0.0",
+  generated_client_snapshot: true,
+  api_major: 1,
+  generated_core_sha256: "sha256:test",
+  public_exports: [
+    "API_CLIENT_VERSION",
+    "createZapnaApiClient",
+    "metadataFromResponse",
+    "blockKindForStatus",
+  ],
+  exercised_behaviors: [
+    "unknown_optional_response_fields",
+    "new_optional_request_defaults",
+    "deprecated_route_headers",
+    "sunset_route_problems",
+    "blocked_client_problems",
+  ],
+};
+
+export function createOldGeneratedClientFixtureRunner() {
+  return {
+    async executeFixture(fixture) {
+      switch (fixture.kind) {
+        case "unknown_optional_response_fields":
+          return { decision: fixture.current_response.data.decision, schema_version: fixture.current_response.meta.schema_version };
+        case "new_optional_request_defaults":
+          return { update_channel: fixture.server_defaulted_body.update_channel };
+        case "deprecated_route_headers":
+          return { route_status: fixture.client_warning_metadata.route_status };
+        case "sunset_route_problems":
+          return { status: fixture.status, successor: fixture.problem.meta.successor, migration_doc: fixture.problem.meta.migration_doc };
+        case "blocked_client_problems":
+          return { status: fixture.status, support_route: fixture.support_route };
+        default:
+          throw new Error(\`unsupported old-client fixture kind \${fixture.kind}\`);
+      }
+    },
+  };
+}
+`);
+
+  const check = await apiGate.checkOldClientCompatibilityFixtures(root);
+
+  assert.equal(check.status, "fail");
+  assert.match(check.message, /frozen generated client public surface/i);
+});
+
+test("old-client fixture gate requires mandatory categories", async () => {
+  const root = join(tmpdir(), "zapna-old-client-empty-fixtures");
+  await mkdir(join(root, "packages/api-contracts/fixtures"), { recursive: true });
+  await writeFile(join(root, "packages/api-contracts/fixtures/old-client-compatibility.v1.json"), JSON.stringify({ schema_version: "old-client-compatibility-fixtures.v1" }));
+
+  const check = await apiGate.checkOldClientCompatibilityFixtures(root);
+
+  assert.equal(check.status, "fail");
+  assert.match(check.message, /unknown_optional_response_fields/);
+  assert.match(check.message, /blocked_client_problems/);
+});
+
+test("old-client support windows stay open until two compatible production cycles exist", async () => {
+  const root = join(tmpdir(), "zapna-old-client-support-open");
+  await writeOldClientFixture(root, {
+    support_windows: [
+      {
+        name: "missing-second-compatible-release",
+        policy_or_route_support_started_at: "2026-01-01T00:00:00.000Z",
+        production_releases: [
+          { production_release_sequence: 1, released_at: "2026-07-01T00:00:00.000Z", compatible: true, api_client_version: "1.0.0" },
+        ],
+        expected_support_until_at: "2026-06-30T00:00:00.000Z",
+      },
+    ],
+  });
+
+  const check = await apiGate.checkOldClientCompatibilityFixtures(root);
+
+  assert.equal(check.status, "fail");
+  assert.match(check.message, /expected_support_continues=true/);
+});
+
+test("API change trailer gate rejects understated declarations", () => {
+  const previousPaths = process.env.API_GATE_CHANGED_PATHS;
+  const previousTrailer = process.env.API_CHANGE_TRAILER;
+  process.env.API_GATE_CHANGED_PATHS = "services/core/internal/api/openapi.go";
+  process.env.API_CHANGE_TRAILER = "Api-Change: patch";
+  try {
+    const check = apiGate.apiChangeTrailerCheck(process.cwd(), "breaking", false);
+    assert.equal(check.status, "fail");
+    assert.match(check.message, /understates/);
+  } finally {
+    restoreEnv("API_GATE_CHANGED_PATHS", previousPaths);
+    restoreEnv("API_CHANGE_TRAILER", previousTrailer);
+  }
+});
+
+test("API change trailer gate fails closed in CI when diff context is unavailable", () => {
+  const previousActions = process.env.GITHUB_ACTIONS;
+  const previousBase = process.env.GITHUB_BASE_REF;
+  const previousBaseRef = process.env.API_GATE_BASE_REF;
+  const previousPaths = process.env.API_GATE_CHANGED_PATHS;
+  process.env.GITHUB_ACTIONS = "true";
+  delete process.env.GITHUB_BASE_REF;
+  delete process.env.API_GATE_BASE_REF;
+  delete process.env.API_GATE_CHANGED_PATHS;
+  try {
+    const check = apiGate.apiChangeTrailerCheck(join(tmpdir(), "missing-git-root"), "additive", false);
+    assert.equal(check.status, "fail");
+    assert.match(check.message, /diff context/);
+  } finally {
+    restoreEnv("GITHUB_ACTIONS", previousActions);
+    restoreEnv("GITHUB_BASE_REF", previousBase);
+    restoreEnv("API_GATE_BASE_REF", previousBaseRef);
+    restoreEnv("API_GATE_CHANGED_PATHS", previousPaths);
+  }
+});
+
+test("API change trailer gate audits every API-surface commit in a CI range", async () => {
+  const root = await createGitFixture("zapna-api-trailer-range-missing");
+  const base = git(root, ["rev-parse", "HEAD"]);
+  await writeFile(join(root, "services/core/internal/api/openapi.go"), "package api\n");
+  git(root, ["add", "services/core/internal/api/openapi.go"]);
+  git(root, ["commit", "-m", "change api without trailer"]);
+  await mkdir(join(root, "docs"), { recursive: true });
+  await writeFile(join(root, "docs/readme.md"), "docs\n");
+  git(root, ["add", "docs/readme.md"]);
+  git(root, ["commit", "-m", "document change\n\nApi-Change: additive"]);
+
+  const previousActions = process.env.GITHUB_ACTIONS;
+  const previousBaseRef = process.env.API_GATE_BASE_REF;
+  const previousHeadRef = process.env.API_GATE_HEAD_REF;
+  const previousPaths = process.env.API_GATE_CHANGED_PATHS;
+  const previousTrailer = process.env.API_CHANGE_TRAILER;
+  process.env.GITHUB_ACTIONS = "true";
+  process.env.API_GATE_BASE_REF = base;
+  process.env.API_GATE_HEAD_REF = "HEAD";
+  delete process.env.API_GATE_CHANGED_PATHS;
+  delete process.env.API_CHANGE_TRAILER;
+  try {
+    const check = apiGate.apiChangeTrailerCheck(root, "additive", false);
+    assert.equal(check.status, "fail");
+    assert.match(check.message, /missing/);
+    assert.equal(check.declared_trailers.length, 1);
+    assert.equal(check.declared_trailers[0].declared_trailer, null);
+  } finally {
+    restoreEnv("GITHUB_ACTIONS", previousActions);
+    restoreEnv("API_GATE_BASE_REF", previousBaseRef);
+    restoreEnv("API_GATE_HEAD_REF", previousHeadRef);
+    restoreEnv("API_GATE_CHANGED_PATHS", previousPaths);
+    restoreEnv("API_CHANGE_TRAILER", previousTrailer);
+  }
+});
+
+test("API change trailer gate passes when API-surface CI range commits carry adequate trailers", async () => {
+  const root = await createGitFixture("zapna-api-trailer-range-present");
+  const base = git(root, ["rev-parse", "HEAD"]);
+  await writeFile(join(root, "services/core/internal/api/openapi.go"), "package api\n");
+  git(root, ["add", "services/core/internal/api/openapi.go"]);
+  git(root, ["commit", "-m", "change api\n\nApi-Change: additive"]);
+
+  const previousActions = process.env.GITHUB_ACTIONS;
+  const previousBaseRef = process.env.API_GATE_BASE_REF;
+  const previousHeadRef = process.env.API_GATE_HEAD_REF;
+  const previousPaths = process.env.API_GATE_CHANGED_PATHS;
+  const previousTrailer = process.env.API_CHANGE_TRAILER;
+  process.env.GITHUB_ACTIONS = "true";
+  process.env.API_GATE_BASE_REF = base;
+  process.env.API_GATE_HEAD_REF = "HEAD";
+  delete process.env.API_GATE_CHANGED_PATHS;
+  delete process.env.API_CHANGE_TRAILER;
+  try {
+    const check = apiGate.apiChangeTrailerCheck(root, "additive", false);
+    assert.equal(check.status, "pass");
+    assert.equal(check.declared_trailer, "additive");
+  } finally {
+    restoreEnv("GITHUB_ACTIONS", previousActions);
+    restoreEnv("API_GATE_BASE_REF", previousBaseRef);
+    restoreEnv("API_GATE_HEAD_REF", previousHeadRef);
+    restoreEnv("API_GATE_CHANGED_PATHS", previousPaths);
+    restoreEnv("API_CHANGE_TRAILER", previousTrailer);
+  }
+});
+
+test("V2-050 API gates stay in warning mode until promotion evidence is complete", async () => {
+  const root = join(tmpdir(), "zapna-api-promotion-warning");
+
+  const mode = await apiGate.apiGateMode(root, "V2-050");
+
+  assert.equal(mode, "warning");
+});
+
+test("V2-050 API gates do not allow environment bypass of promotion evidence", async () => {
+  const root = join(tmpdir(), "zapna-api-promotion-env-bypass");
+  const previousForce = process.env.API_GATE_FORCE_BLOCKING;
+  process.env.API_GATE_FORCE_BLOCKING = "true";
+  try {
+    const mode = await apiGate.apiGateMode(root, "V2-050");
+
+    assert.equal(mode, "warning");
+  } finally {
+    restoreEnv("API_GATE_FORCE_BLOCKING", previousForce);
+  }
+});
+
+test("V2-050 API gates stay in warning mode when numeric promotion evidence is missing", async () => {
+  const root = join(tmpdir(), "zapna-api-promotion-missing-numeric-evidence");
+  const evidencePath = join(root, "docs/release/production-readiness/v2-050/evidence/api-ci-promotion.json");
+  await mkdir(join(root, "docs/release/production-readiness/v2-050/evidence"), { recursive: true });
+  await writeFile(evidencePath, JSON.stringify({
+    schema_version: "api-ci-promotion.v1",
+    spec_id: "V2-050",
+    warning_mode_started_at: "2026-06-01T00:00:00.000Z",
+    blocking_promoted_at: "2026-06-08T00:00:00.000Z",
+    signoffs: {
+      api_platform_owner: { approved: true, approved_at: "2026-06-08T00:00:00.000Z" },
+      release_owner: { approved: true, approved_at: "2026-06-08T00:00:00.000Z" },
+    },
+    generated_client_diff_clean: true,
+    old_client_fixtures_passing: true,
+    no_request_or_response_bodies: true,
+  }));
+
+  const mode = await apiGate.apiGateMode(root, "V2-050");
+
+  assert.equal(mode, "warning");
+});
+
+test("V2-050 API gates stay in warning mode when numeric promotion evidence is null", async () => {
+  const root = join(tmpdir(), "zapna-api-promotion-null-numeric-evidence");
+  const evidencePath = join(root, "docs/release/production-readiness/v2-050/evidence/api-ci-promotion.json");
+  await mkdir(join(root, "docs/release/production-readiness/v2-050/evidence"), { recursive: true });
+  await writeFile(evidencePath, JSON.stringify({
+    schema_version: "api-ci-promotion.v1",
+    spec_id: "V2-050",
+    warning_mode_started_at: "2026-06-01T00:00:00.000Z",
+    blocking_promoted_at: "2026-06-08T00:00:00.000Z",
+    signoffs: {
+      api_platform_owner: { approved: true, approved_at: "2026-06-08T00:00:00.000Z" },
+      release_owner: { approved: true, approved_at: "2026-06-08T00:00:00.000Z" },
+    },
+    zero_blocking_warnings_business_days: 5,
+    generated_client_diff_clean: true,
+    old_client_fixtures_passing: true,
+    non_blocking_flaky_warning_rate: null,
+    no_request_or_response_bodies: true,
+  }));
+
+  const mode = await apiGate.apiGateMode(root, "V2-050");
+
+  assert.equal(mode, "warning");
+});
+
+test("V2-050 API gates promote to blocking when promotion evidence is complete", async () => {
+  const root = join(tmpdir(), "zapna-api-promotion-blocking");
+  const evidencePath = join(root, "docs/release/production-readiness/v2-050/evidence/api-ci-promotion.json");
+  await mkdir(join(root, "docs/release/production-readiness/v2-050/evidence"), { recursive: true });
+  await writeFile(evidencePath, JSON.stringify({
+    schema_version: "api-ci-promotion.v1",
+    spec_id: "V2-050",
+    warning_mode_started_at: "2026-06-01T00:00:00.000Z",
+    blocking_promoted_at: "2026-06-08T00:00:00.000Z",
+    signoffs: {
+      api_platform_owner: { approved: true, approved_at: "2026-06-08T00:00:00.000Z" },
+      release_owner: { approved: true, approved_at: "2026-06-08T00:00:00.000Z" },
+    },
+    zero_blocking_warnings_business_days: 5,
+    generated_client_diff_clean: true,
+    old_client_fixtures_passing: true,
+    non_blocking_flaky_warning_rate: 0.009,
+    no_request_or_response_bodies: true,
+  }));
+
+  const mode = await apiGate.apiGateMode(root, "V2-050");
+
+  assert.equal(mode, "blocking");
+});
+
+function openapiWithSchema(schema) {
+  return {
+    openapi: "3.1.0",
+    info: { title: "Zapna Core API", version: "v1", "x-owner": "Backend/SRE" },
+    paths: {
+      "/v1/_meta/version-policy": {
+        get: {
+          operationId: "getVersionPolicy",
+          "x-zapna-auth-class": "none",
+          "x-zapna-tenant-source": "none",
+          responses: { 200: { content: { "application/json": { schema } } } },
+        },
+      },
+    },
+  };
+}
+
+function openapiWithParameters(parameters) {
+  return {
+    openapi: "3.1.0",
+    info: { title: "Zapna Core API", version: "v1", "x-owner": "Backend/SRE" },
+    paths: {
+      "/v1/customer/orders/{order_id}": {
+        get: {
+          operationId: "getCustomerOrder",
+          "x-zapna-auth-class": "bearer",
+          "x-zapna-tenant-source": "jwt_membership",
+          parameters,
+          responses: {
+            200: {
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    required: ["id"],
+                    properties: { id: { type: "string" } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+}
+
+async function writeBreakingCompatibilityFixture(root) {
+  await mkdir(join(root, "packages/api-contracts/openapi"), { recursive: true });
+  await writeOldClientFixture(root);
+  await writeFile(
+    join(root, "packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json"),
+    JSON.stringify({
+      openapi: "3.1.0",
+      info: { title: "Zapna Core API", version: "v1" },
+      paths: { "/v1/customer/profile": { get: { operationId: "getProfile", responses: {} } } },
+    }),
+  );
+  await writeFile(
+    join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"),
+    JSON.stringify({
+      openapi: "3.1.0",
+      info: { title: "Zapna Core API", version: "v1" },
+      paths: {},
+    }),
+  );
+}
+
+async function writeLintFixture(root, { method = "get", path = "/health", operation = validLintOperation(), policies = validRateLimitPolicies() } = {}) {
+  await mkdir(join(root, "packages/api-contracts/openapi"), { recursive: true });
+  await mkdir(join(root, "services/core/config"), { recursive: true });
+  await writeFile(
+    join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"),
+    JSON.stringify({
+      openapi: "3.1.0",
+      info: { title: "Zapna Core API", version: "v1", "x-owner": "Backend/SRE" },
+      paths: {
+        [path]: {
+          [method]: operation,
+        },
+      },
+      components: {
+        securitySchemes: {
+          BearerAuth: { type: "http", scheme: "bearer" },
+          InternalNetworkAuth: { type: "apiKey", in: "header", name: "X-Internal-Network" },
+          InternalContractTokenAuth: { type: "apiKey", in: "header", name: "X-Internal-Contract-Token" },
+          ServiceTokenAuth: { type: "apiKey", in: "header", name: "X-Service-Token" },
+          ProviderSignatureAuth: { type: "apiKey", in: "header", name: "X-Provider-Signature" },
+        },
+        schemas: {
+          HealthResponse: { type: "object" },
+          ProblemEnvelope: {
+            type: "object",
+            properties: {
+              code: { type: "string", enum: validProblemCodeEnum() },
+            },
+          },
+        },
+      },
+    }),
+  );
+  await writeFile(
+    join(root, "services/core/config/api_rate_limit_policy.v1.json"),
+    JSON.stringify({
+      schema_version: "api_rate_limit_policy.v1",
+      policies,
+    }),
+  );
+}
+
+function validLintOperation() {
+  return {
+    operationId: "getHealth",
+    "x-zapna-example": { status: "ok" },
+    "x-zapna-tenant-source": "none",
+    "x-zapna-auth-class": "none",
+    "x-zapna-capability": "public.read",
+    "x-zapna-object-auth": "none",
+    "x-zapna-rate-limit": "public.read.default.v1",
+    "x-zapna-audit-event": "api.base.read",
+    "x-zapna-error-codes": ["system.internal"],
+    "x-zapna-generated-client-tag": "system",
+    "x-zapna-package-export": "getHealth",
+    responses: {
+      200: { content: { "application/json": { schema: { $ref: "#/components/schemas/HealthResponse" }, example: { status: "ok" } } } },
+      default: { content: { "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemEnvelope" }, example: validProblemExample() } } },
+    },
+  };
+}
+
+function validProblemExample() {
+  return {
+    type: "https://api.zapna.invalid/problems/system.internal",
+    title: "Internal error",
+    status: 500,
+    code: "system.internal",
+    detail: "An internal system error occurred.",
+    request_id: "req_example_0000000000000000",
+    retryable: false,
+    fields: [],
+    meta: {},
+  };
+}
+
+function validProblemCodeEnum() {
+  return [
+    "api.expected_version_conflict",
+    "api.internal_version_unsupported",
+    "audit.write_unavailable",
+    "auth.capability_denied",
+    "auth.forbidden",
+    "auth.identity_session_invalid",
+    "idempotency.key_reuse",
+    "object.not_found",
+    "rate.limit_exceeded",
+    "request.validation_failed",
+    "system.dependency_unready",
+    "system.internal",
+    "webhook.signature_invalid",
+    "webhook.tenant_unresolved",
+  ];
+}
+
+function validProviderWebhookOperation() {
+  return {
+    ...validLintOperation(),
+    operationId: "receiveProviderWebhook",
+    "x-zapna-tenant-source": "provider_mapping",
+    "x-zapna-auth-class": "provider_signature",
+    "x-zapna-capability": "webhooks.receive",
+    "x-zapna-object-auth": "provider_event_maps_to_server_owned_tenant",
+    "x-zapna-rate-limit": "provider.webhook.default.v1",
+    "x-zapna-audit-event": "webhook.received",
+    "x-zapna-error-codes": ["webhook.signature_invalid", "webhook.tenant_unresolved", "idempotency.key_reuse"],
+    "x-zapna-generated-client-tag": "webhooks",
+    "x-zapna-package-export": "receiveProviderWebhook",
+    "x-zapna-idempotency-scope": "webhook.provider.event.v1",
+    security: [{ ProviderSignatureAuth: [] }],
+  };
+}
+
+function validRateLimitPolicies() {
+  return [
+    {
+      policy_key: "public.read.default.v1",
+      policy_version: 1,
+      route_pattern: "/v1/public/*",
+      method: "GET",
+    },
+    {
+      policy_key: "provider.webhook.default.v1",
+      policy_version: 1,
+      route_pattern: "/v1/webhooks/{provider}/*",
+      method: "POST",
+    },
+  ];
+}
+
+async function writeApprovedEmergencyExceptionEvidence(root) {
+  const evidenceDir = join(root, "docs/release/production-readiness/v2-050/evidence");
+  await mkdir(evidenceDir, { recursive: true });
+  await writeFile(join(evidenceDir, "api-version-emergency-exception.json"), JSON.stringify({
+    schema_version: "api-version-emergency-exception.v1",
+    spec_id: "V2-050",
+    emergency_exception_id: "11111111-1111-4111-8111-111111111111",
+    incident_id: "INC-2026-0601-API",
+    scope: "route",
+    route_version_id: "22222222-2222-4222-8222-222222222222",
+    reason_code: "incident_public_api_break_fix",
+    user_impact_note: "Old generated clients receive an incompatible response during an incident.",
+    support_note: "Use the documented fallback route while the incident is open.",
+    fallback_plan: "Forward-fix generated clients or restore the previous response field.",
+    status: "open",
+    created_at: "2026-06-01T00:00:00.000Z",
+    post_incident_review_due_at: "2026-06-08T00:00:00.000Z",
+    approvals: {
+      api_platform_owner: {
+        approved: true,
+        actor_id: "33333333-3333-4333-8333-333333333333",
+        approved_at: "2026-06-01T00:30:00.000Z",
+      },
+      security_sre: {
+        approved: true,
+        actor_id: "44444444-4444-4444-8444-444444444444",
+        approved_at: "2026-06-01T00:35:00.000Z",
+      },
+    },
+    no_request_or_response_bodies: true,
+  }));
+}
+
+async function v2026AuthFixtureRoot(name) {
+  const root = join(tmpdir(), `${name}-${process.pid}-${Date.now()}`);
+  await mkdir(join(root, "packages/api-contracts/fixtures"), { recursive: true });
+  await mkdir(join(root, "packages/api-client-ts/src"), { recursive: true });
+  await mkdir(join(root, "services/core/internal/authstepup"), { recursive: true });
+  for (const file of [
+    "packages/api-contracts/fixtures/v2-026-step-up-actions.valid.json",
+    "packages/api-contracts/fixtures/v2-026-auth-problem-codes.valid.json",
+    "packages/api-contracts/fixtures/v2-026-client-analytics.invalid.json",
+    "packages/api-client-ts/src/auth-step-up-actions.ts",
+    "services/core/internal/authstepup/generated_actions.go",
+  ]) {
+    await writeFile(join(root, file), await readFixture(join(process.cwd(), file)));
+  }
+  return root;
+}
+
+function minimalV2026AuthOpenAPI() {
+  return {
+    paths: {
+      "/v1/auth/otp/send": {
+        post: {
+          operationId: "sendOtp",
+          "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+          "x-zapna-error-codes": ["auth.rate_limited", "auth.invalid_phone_format", "auth.audit_unavailable", "idempotency.key_reuse"],
+          responses: {}
+        }
+      },
+      "/v1/auth/otp/verify": {
+        post: {
+          operationId: "verifyOtp",
+          "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+          "x-zapna-error-codes": ["auth.otp_invalid", "auth.otp_expired", "auth.device_binding_failed", "auth.audit_unavailable", "idempotency.key_reuse"],
+          responses: {}
+        }
+      },
+      "/v1/auth/session/context": {
+        post: {
+          operationId: "getAuthSessionContext",
+          "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+          "x-zapna-error-codes": ["auth.identity_session_invalid", "auth.identity_adapter_unavailable", "auth.identity_reauthentication_required", "auth.device_binding_failed", "auth.audit_unavailable"],
+          responses: {}
+        }
+      },
+      "/v1/auth/logout": {
+        post: {
+          operationId: "logoutAuthSession",
+          "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+          "x-zapna-error-codes": ["auth.identity_session_invalid", "auth.identity_adapter_unavailable", "auth.audit_unavailable", "idempotency.key_reuse"],
+          responses: {}
+        }
+      },
+      "/v1/auth/logout-all": {
+        post: {
+          operationId: "logoutAllAuthSessions",
+          "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+          "x-zapna-step-up-action": "session_logout_all",
+          "x-zapna-step-up-actions": ["session_logout_all", "session_revoke_any"],
+          "x-zapna-error-codes": ["auth.step_up_required", "auth.capability_denied", "auth.case_required", "auth.audit_unavailable", "idempotency.key_reuse"],
+          responses: {}
+        }
+      },
+      "/v1/auth/sessions": {
+        get: {
+          operationId: "listAuthSessions",
+          "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+          "x-zapna-step-up-action": "session_read_any",
+          "x-zapna-step-up-actions": ["session_read_any"],
+          "x-zapna-error-codes": ["auth.step_up_required", "auth.capability_denied", "auth.case_required", "auth.audit_unavailable"],
+          responses: {}
+        }
+      },
+      "/v1/auth/sessions/{session_id}": {
+        delete: {
+          operationId: "revokeAuthSession",
+          "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+          "x-zapna-step-up-action": "session_revoke_any",
+          "x-zapna-step-up-actions": ["session_logout_all", "session_revoke_any"],
+          "x-zapna-error-codes": ["auth.step_up_required", "auth.capability_denied", "auth.case_required", "auth.audit_unavailable", "idempotency.key_reuse"],
+          responses: {}
+        }
+      },
+      "/v1/admin/auth-support-recovery/{case_id}/risk-unlock": {
+        post: {
+          operationId: "unlockAuthSupportRecoveryRisk",
+          "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+          "x-zapna-step-up-action": "support_recovery_risk_unlock",
+          "x-zapna-step-up-actions": ["support_recovery_risk_unlock"],
+          "x-zapna-error-codes": [
+            "auth.step_up_required",
+            "auth.capability_denied",
+            "auth.case_required",
+            "auth.two_person_required",
+            "auth.two_person_same_actor_denied",
+            "auth.support_recovery_not_approved",
+            "auth.rate_limited",
+            "auth.audit_unavailable",
+            "auth.identity_session_invalid",
+            "auth.identity_adapter_unavailable",
+            "auth.provider_unavailable_fail_closed",
+            "idempotency.key_reuse"
+          ],
+          responses: {}
+        }
+      }
+    },
+    components: {
+      schemas: {
+        ProblemEnvelope: {
+          type: "object",
+          properties: {
+            code: {
+              type: "string",
+              enum: [
+                "auth.rate_limited",
+                "auth.provider_unavailable_fail_closed",
+                "auth.device_risk_locked",
+                "auth.invalid_phone_format",
+                "auth.unsupported_client_version",
+                "auth.otp_invalid",
+                "auth.otp_expired",
+                "auth.otp_max_attempts",
+                "auth.otp_risk_denied",
+                "auth.device_binding_failed",
+                "auth.audit_unavailable",
+                "idempotency.key_reuse",
+                "auth.identity_session_invalid",
+                "auth.identity_adapter_unavailable",
+                "auth.identity_reauthentication_required",
+                "auth.step_up_required",
+                "auth.step_up_action_not_registered",
+                "auth.step_up_action_disabled",
+                "auth.capability_denied",
+                "auth.step_up_target_not_owned",
+                "auth.step_up_target_mismatch",
+                "auth.step_up_fresh_proof_required",
+                "auth.step_up_fresh_proof_unavailable",
+                "auth.step_up_nonce_mismatch",
+                "auth.step_up_proof_invalid",
+                "auth.step_up_token_consumed",
+                "auth.step_up_token_expired",
+                "auth.step_up_unavailable",
+                "auth.sim_swap_risk",
+                "auth.recycled_number_risk",
+                "auth.case_required",
+                "auth.two_person_required",
+                "auth.two_person_same_actor_denied",
+                "auth.support_recovery_not_approved",
+              ],
+            },
+          },
+        },
+      },
+    }
+  };
+}
+
+async function readFixture(path) {
+  const fs = await import("node:fs/promises");
+  return fs.readFile(path, "utf8");
+}
+
+function parseV2026StableProblemCodeRows(specText) {
+  const rows = [];
+  let inStableProblemTable = false;
+  for (const rawLine of specText.split("\n")) {
+    const line = rawLine.trim();
+    if (line === "| Code | HTTP | Producer | Meaning and safe details |") {
+      inStableProblemTable = true;
+      continue;
+    }
+    if (!inStableProblemTable || line === "|---|---:|---|---|") {
+      continue;
+    }
+    if (!line.startsWith("| `")) {
+      if (rows.length > 0) break;
+      continue;
+    }
+    const cells = line.slice(1, -1).split("|").map((cell) => cell.trim());
+    rows.push({
+      code: cells[0].replaceAll("`", ""),
+      http_status: Number.parseInt(cells[1], 10),
+      producer: cells[2],
+    });
+  }
+  return rows;
+}
+
+async function writeClientPackage(root) {
+  await mkdir(join(root, "packages/api-client-ts"), { recursive: true });
+  await writeFile(join(root, "packages/api-client-ts/package.json"), JSON.stringify({ name: "@zapna/api-client-ts", version: "1.0.0" }));
+}
+
+async function writeOldClientFixture(root, overrides = {}) {
+  const fixture = {
+    schema_version: "old-client-compatibility-fixtures.v1",
+    unknown_optional_response_fields: [
+      {
+        name: "unknown",
+        current_response: { data: { decision: "supported", extra: true }, meta: { schema_version: "1.1.0" } },
+        required_known_fields: ["/data/decision", "/meta/schema_version"],
+      },
+    ],
+    new_optional_request_defaults: [
+      {
+        name: "defaulted",
+        old_client_request_body: {},
+        expected_defaults: { update_channel: "production" },
+        server_defaulted_body: { update_channel: "production" },
+      },
+    ],
+    deprecated_route_headers: [
+      {
+        name: "deprecated",
+        headers: { Deprecation: "true", Sunset: "soon", Link: "<x>", "X-Zapna-Route-Status": "deprecated", "X-Zapna-Schema-Version": "1.0.0" },
+        client_warning_metadata: { route_status: "deprecated" },
+      },
+    ],
+    sunset_route_problems: [
+      { name: "sunset", status: 410, problem: { meta: { successor: "/v2/x", migration_doc: "https://docs.zapna.invalid" } } },
+    ],
+    blocked_client_problems: [
+      { name: "upgrade", status: 426, expected_status: 426, support_route: "/v1/_meta/support/blocked-client" },
+      { name: "kill", status: 503, expected_status: 503, support_route: "/v1/_meta/support/blocked-client" },
+    ],
+    support_windows: [
+      {
+        name: "formula",
+        policy_or_route_support_started_at: "2026-01-01T00:00:00.000Z",
+        production_releases: [
+          { production_release_sequence: 1, released_at: "2026-07-01T00:00:00.000Z", compatible: true, api_client_version: "1.0.0" },
+          { production_release_sequence: 2, released_at: "2026-07-15T00:00:00.000Z", compatible: true, api_client_version: "1.0.0" },
+        ],
+        expected_support_until_at: "2026-07-29T00:00:00.000Z",
+      },
+    ],
+    supported_old_clients: [
+      {
+        client_package_name: "@zapna/api-client-ts",
+        client_package_version: "1.0.0",
+        generated_client_snapshot: true,
+        client_module: "packages/api-contracts/fixtures/old-clients/api-client-ts-1.0.0.mjs",
+        fixtures: [
+          {
+            name: "parse-unknown-response-fields",
+            source_category: "unknown_optional_response_fields",
+            source_name: "unknown",
+            expected_result: { decision: "supported", schema_version: "1.1.0" },
+          },
+          {
+            name: "parse-defaulted-request-field",
+            source_category: "new_optional_request_defaults",
+            source_name: "defaulted",
+            expected_result: { update_channel: "production" },
+          },
+          {
+            name: "parse-deprecated-route-warning",
+            source_category: "deprecated_route_headers",
+            source_name: "deprecated",
+            expected_result: { route_status: "deprecated" },
+          },
+          {
+            name: "parse-sunset-problem",
+            source_category: "sunset_route_problems",
+            source_name: "sunset",
+            expected_result: { status: 410, successor: "/v2/x", migration_doc: "https://docs.zapna.invalid" },
+          },
+          {
+            name: "parse-force-upgrade-problem",
+            source_category: "blocked_client_problems",
+            source_name: "upgrade",
+            expected_result: { status: 426, support_route: "/v1/_meta/support/blocked-client" },
+          },
+          {
+            name: "parse-kill-switch-problem",
+            source_category: "blocked_client_problems",
+            source_name: "kill",
+            expected_result: { status: 503, support_route: "/v1/_meta/support/blocked-client" },
+          },
+        ],
+      },
+    ],
+    ...overrides,
+  };
+  await mkdir(join(root, "packages/api-contracts/fixtures"), { recursive: true });
+  await writeOldClientParser(root);
+  await writeFile(
+    join(root, "packages/api-contracts/fixtures/old-client-compatibility.v1.json"),
+    JSON.stringify(fixture),
+  );
+}
+
+async function writeOldClientParser(root) {
+  await mkdir(join(root, "packages/api-contracts/fixtures/old-clients"), { recursive: true });
+  await writeFile(join(root, "packages/api-contracts/fixtures/old-clients/api-client-ts-1.0.0.mjs"), `export const OLD_GENERATED_CLIENT_SNAPSHOT = {
+  package_name: "@zapna/api-client-ts",
+  package_version: "1.0.0",
+  generated_client_snapshot: true,
+  api_major: 1,
+  generated_core_sha256: "sha256:test",
+  public_exports: [
+    "API_CLIENT_VERSION",
+    "createZapnaApiClient",
+    "metadataFromResponse",
+    "blockKindForStatus",
+  ],
+  exercised_behaviors: [
+    "unknown_optional_response_fields",
+    "new_optional_request_defaults",
+    "deprecated_route_headers",
+    "sunset_route_problems",
+    "blocked_client_problems",
+  ],
+};
+
+export const API_CLIENT_VERSION = "1.0.0";
+
+export function createZapnaApiClient({ baseUrl, fetch }) {
+  return {
+    GET: (path) => request({ baseUrl, fetch, method: "GET", path }),
+    POST: (path, init = {}) => request({ baseUrl, fetch, method: "POST", path, body: init.body }),
+  };
+}
+
+export function metadataFromResponse(response) {
+  const compatibilityDecision = response.headers.get("X-Zapna-Compatibility-Decision");
+  return {
+    status: response.status,
+    block_kind: blockKindForStatus(response.status, compatibilityDecision),
+    schema_version: response.headers.get("X-Zapna-Schema-Version"),
+    route_status: response.headers.get("X-Zapna-Route-Status"),
+    deprecation: response.headers.get("Deprecation"),
+    sunset: response.headers.get("Sunset"),
+    link: response.headers.get("Link"),
+  };
+}
+
+export function blockKindForStatus(status, compatibilityDecision) {
+  if (compatibilityDecision === "kill_switch_blocked") return "kill_switch";
+  if (compatibilityDecision === "force_upgrade") return "force_upgrade";
+  if (status === 410) return "route_sunset";
+  if (status === 426) return "force_upgrade";
+  if (status === 503) return "kill_switch";
+  return "none";
+}
+
+export function createOldGeneratedClientFixtureRunner() {
+  return {
+    async executeFixture(fixture) {
+      const client = createZapnaApiClient({
+        baseUrl: "https://api.zapna.invalid",
+        fetch: (request) => fixtureResponse(request, fixture),
+      });
+      switch (fixture.kind) {
+        case "unknown_optional_response_fields": {
+          const result = await client.GET("/v1/_meta/version-policy");
+          return { decision: result.data.data.decision, schema_version: result.data.meta.schema_version };
+        }
+        case "new_optional_request_defaults": {
+          const result = await client.POST("/v1/admin/api-versioning/mobile-policies", { body: fixture.old_client_request_body });
+          return { update_channel: result.data.update_channel };
+        }
+        case "deprecated_route_headers": {
+          const result = await client.GET("/v1/_meta/routes");
+          return { route_status: result.metadata.route_status };
+        }
+        case "sunset_route_problems": {
+          const result = await client.GET("/v1/retired/resource");
+          return { status: result.response.status, successor: result.error.meta.successor, migration_doc: result.error.meta.migration_doc };
+        }
+        case "blocked_client_problems": {
+          const result = await client.GET("/v1/customer/profile");
+          return { status: result.response.status, support_route: result.error.meta.support_route };
+        }
+        default:
+          throw new Error(\`unsupported old-client fixture kind \${fixture.kind}\`);
+      }
+    },
+  };
+}
+
+async function request({ baseUrl, fetch, method, path, body }) {
+  const request = new Request(new URL(path, baseUrl), {
+    method,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+  });
+  const response = await fetch(request);
+  const payload = await response.json();
+  const result = { response, metadata: metadataFromResponse(response) };
+  if (response.status >= 400) {
+    result.error = payload;
+  } else {
+    result.data = payload;
+  }
+  return result;
+}
+
+async function fixtureResponse(request, fixture) {
+  switch (fixture.kind) {
+    case "unknown_optional_response_fields":
+      return jsonResponse(fixture.current_response, 200, { "X-Zapna-Schema-Version": fixture.current_response.meta.schema_version });
+    case "new_optional_request_defaults": {
+      const requestBody = await request.json();
+      if (Object.hasOwn(requestBody, "update_channel")) {
+        throw new Error("old generated client sent new optional update_channel field");
+      }
+      return jsonResponse(fixture.server_defaulted_body);
+    }
+    case "deprecated_route_headers":
+      return jsonResponse({}, 200, fixture.headers);
+    case "sunset_route_problems":
+      return jsonResponse({ code: "api.route_sunset", meta: fixture.problem.meta }, fixture.status);
+    case "blocked_client_problems":
+      return jsonResponse({ code: "mobile.force_upgrade_required", meta: { support_route: fixture.support_route } }, fixture.status, { "X-Zapna-Compatibility-Decision": fixture.status === 503 ? "kill_switch_blocked" : "force_upgrade" });
+    default:
+      throw new Error(\`unsupported old-client fixture kind \${fixture.kind}\`);
+  }
+}
+
+function jsonResponse(body, status = 200, headers = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", ...headers },
+  });
+}
+`);
+}
+
+async function createGitFixture(prefix) {
+  const root = join(tmpdir(), `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  await mkdir(join(root, "services/core/internal/api"), { recursive: true });
+  git(root, ["init", "-q"]);
+  git(root, ["config", "user.email", "ci@example.invalid"]);
+  git(root, ["config", "user.name", "CI"]);
+  await writeFile(join(root, "README.md"), "base\n");
+  git(root, ["add", "README.md"]);
+  git(root, ["commit", "-m", "base"]);
+  return root;
+}
+
+function git(root, args) {
+  const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  return result.stdout.trim();
+}
+
+function restoreEnv(name, value) {
+  if (value === undefined) {
+    delete process.env[name];
+  } else {
+    process.env[name] = value;
+  }
+}

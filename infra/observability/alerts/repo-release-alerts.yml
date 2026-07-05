@@ -1,0 +1,13 @@
+groups:
+  - name: repo-release
+    rules:
+      - alert: RepoReleaseGateFailure
+        expr: repo_release_gate_failed_total > 0
+        labels:
+          severity: high
+          owner: Platform/SRE
+          route: release-eng-alerts
+        annotations:
+          runbook: docs/runbooks/release/emergency-waiver.md
+          dashboard: infra/observability/repo-release-dashboard.grafana.json
+          suppression_policy: expiring-waiver-required

@@ -1,0 +1,71 @@
+{
+  "schema_version": "v2-004-rollback-drill-fixture.v1",
+  "spec_id": "V2-004",
+  "environment": "staging",
+  "window": "fixture-v2-004",
+  "request_id": "fixture-v2-004-rollback",
+  "result": "pass",
+  "preserved_evidence_tables": [
+    "api_audit_log",
+    "idempotency_record",
+    "api_webhook_receipt",
+    "api_rate_limit_policy"
+  ],
+  "controls": [
+    {
+      "control": "api.route_registration.enabled_operation_ids",
+      "owner": "Commerce Platform",
+      "executor": "SRE on-call",
+      "prior_state": ["getHealth", "getReadiness", "getVersion", "getOpenAPI"],
+      "rollback_state": ["getHealth", "getReadiness", "getVersion"],
+      "proof": "Failed downstream operation IDs can be removed or reduced to base-only while base endpoints continue to smoke."
+    },
+    {
+      "control": "api.generated_client.publication_state",
+      "owner": "Client Platform",
+      "executor": "Client Platform release owner",
+      "prior_state": "candidate",
+      "rollback_state": "held",
+      "proof": "Generated package publication can be held and clients pin to the last passing package."
+    },
+    {
+      "control": "api.openapi.exposure_policy",
+      "owner": "SRE",
+      "executor": "SRE on-call",
+      "prior_state": "internal-token-and-public-negative",
+      "rollback_state": "last-passing-internal-only",
+      "proof": "Public listener returns no schema bytes and internal token access still works."
+    },
+    {
+      "control": "api.rate_limit_policy_version",
+      "owner": "SRE",
+      "executor": "SRE on-call",
+      "prior_state": "v2-004-candidate",
+      "rollback_state": "v2-004-last-passing",
+      "proof": "Readiness fails on mismatch and passes after reverting to the last passing policy version."
+    },
+    {
+      "control": "api.webhook_dispatch_enabled.razorpay",
+      "owner": "Commerce Platform and SRE",
+      "executor": "SRE on-call with provider owner",
+      "prior_state": true,
+      "rollback_state": false,
+      "proof": "Dispatch stops while verified signed receipt persistence continues."
+    }
+  ],
+  "evidence_preservation": {
+    "delete_or_truncate_detected": false,
+    "audit_rows_preserved": true,
+    "idempotency_rows_preserved": true,
+    "webhook_receipts_preserved": true,
+    "rate_limit_policy_evidence_preserved": true
+  },
+  "recovery_criteria": [
+    "Health and readiness pass",
+    "Failed route no longer registers",
+    "Generated package compiles or remains held",
+    "Public OpenAPI listener returns no schema bytes",
+    "Runtime policy version matches expected version",
+    "Signed webhook receipt persistence continues"
+  ]
+}

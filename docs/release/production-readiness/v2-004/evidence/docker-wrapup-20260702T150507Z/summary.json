@@ -1,0 +1,52 @@
+﻿{
+    "started_at":  "20260702T150507Z",
+    "container":  "zapna-v2004-wrapup-20260702T150507Z",
+    "status":  "pass",
+    "database_url":  "redacted",
+    "commands":  [
+                     {
+                         "name":  "docker-run",
+                         "command":  "docker run -d --name zapna-v2004-wrapup-20260702T150507Z -e POSTGRES_PASSWORD=postgres -e POSTGRES_USER=postgres -e POSTGRES_DB=postgres -p 127.0.0.1::5432 postgres:16.8-alpine",
+                         "exit_code":  0,
+                         "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T150507Z\\docker-run.out",
+                         "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T150507Z\\docker-run.err"
+                     },
+                     {
+                         "name":  "postgres-bootstrap",
+                         "command":  "docker exec -e PGPASSWORD=postgres zapna-v2004-wrapup-20260702T150507Z psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c \u003ccreate zapna_test role\u003e -c \u003ccreate zapna_test db\u003e",
+                         "exit_code":  0,
+                         "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T150507Z\\postgres-bootstrap.out",
+                         "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T150507Z\\postgres-bootstrap.err"
+                     },
+                     {
+                         "name":  "postgres-role-check",
+                         "command":  "docker exec -e PGPASSWORD=postgres zapna-v2004-wrapup-20260702T150507Z psql -U postgres -d postgres -Atc \u003crole bypass check\u003e",
+                         "exit_code":  0,
+                         "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T150507Z\\postgres-role-check.out",
+                         "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T150507Z\\postgres-role-check.err"
+                     },
+                     {
+                         "name":  "db-migration-check-json",
+                         "command":  "ZAPNA_DB_GATE_LIVE_ROLE_CHECK=1 ZAPNA_TEST_DATABASE_URL=\u003credacted\u003e node --no-warnings --experimental-strip-types scripts/repo/db-gate.ts --report json",
+                         "exit_code":  0,
+                         "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T150507Z\\db-migration-check-json.out",
+                         "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T150507Z\\db-migration-check-json.err"
+                     },
+                     {
+                         "name":  "go-integration",
+                         "command":  "ZAPNA_TEST_DATABASE_URL=\u003credacted\u003e go test -tags=integration -p=1 ./internal/db ./internal/webhooks ./internal/idempotency ./internal/jobs ./cmd/core -count=1",
+                         "exit_code":  0,
+                         "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T150507Z\\go-integration.out",
+                         "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T150507Z\\go-integration.err"
+                     },
+                     {
+                         "name":  "docker-cleanup",
+                         "command":  "docker rm -f zapna-v2004-wrapup-20260702T150507Z",
+                         "exit_code":  0,
+                         "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T150507Z\\docker-cleanup.out",
+                         "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T150507Z\\docker-cleanup.err"
+                     }
+                 ],
+    "port":  "53373",
+    "ended_at":  "20260702T150630Z"
+}

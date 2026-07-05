@@ -1,0 +1,176 @@
+{
+  "schema_version": "v2-026-auth-problem-codes.v1",
+  "spec_id": "V2-026",
+  "codes": [
+    {
+      "code": "auth.rate_limited",
+      "http_status": 429,
+      "producer": "Rate limiter"
+    },
+    {
+      "code": "auth.provider_unavailable_fail_closed",
+      "http_status": 503,
+      "producer": "OTP/number-intelligence/provider gate"
+    },
+    {
+      "code": "auth.device_risk_locked",
+      "http_status": 403,
+      "producer": "Device/session risk gate"
+    },
+    {
+      "code": "auth.invalid_phone_format",
+      "http_status": 400,
+      "producer": "OTP send"
+    },
+    {
+      "code": "auth.unsupported_client_version",
+      "http_status": 426,
+      "producer": "Version gate"
+    },
+    {
+      "code": "auth.otp_invalid",
+      "http_status": 400,
+      "producer": "Kratos proof handoff"
+    },
+    {
+      "code": "auth.otp_expired",
+      "http_status": 400,
+      "producer": "Kratos proof handoff"
+    },
+    {
+      "code": "auth.otp_max_attempts",
+      "http_status": 429,
+      "producer": "Kratos proof handoff"
+    },
+    {
+      "code": "auth.otp_risk_denied",
+      "http_status": 403,
+      "producer": "Proof send-policy gate"
+    },
+    {
+      "code": "auth.device_binding_failed",
+      "http_status": 403,
+      "producer": "Adapter/device proof"
+    },
+    {
+      "code": "auth.audit_unavailable",
+      "http_status": 503,
+      "producer": "Audit writer"
+    },
+    {
+      "code": "idempotency.key_reuse",
+      "http_status": 409,
+      "producer": "V2-004 idempotency layer"
+    },
+    {
+      "code": "auth.identity_session_invalid",
+      "http_status": 401,
+      "producer": "ZapnaAuthAdapter"
+    },
+    {
+      "code": "auth.identity_adapter_unavailable",
+      "http_status": 503,
+      "producer": "ZapnaAuthAdapter"
+    },
+    {
+      "code": "auth.identity_reauthentication_required",
+      "http_status": 403,
+      "producer": "ZapnaAuthAdapter"
+    },
+    {
+      "code": "auth.step_up_required",
+      "http_status": 403,
+      "producer": "Protected route guard"
+    },
+    {
+      "code": "auth.step_up_action_not_registered",
+      "http_status": 403,
+      "producer": "Registry guard"
+    },
+    {
+      "code": "auth.step_up_action_disabled",
+      "http_status": 403,
+      "producer": "Registry guard"
+    },
+    {
+      "code": "auth.capability_denied",
+      "http_status": 403,
+      "producer": "Capability guard"
+    },
+    {
+      "code": "auth.step_up_target_not_owned",
+      "http_status": 403,
+      "producer": "Target guard"
+    },
+    {
+      "code": "auth.step_up_target_mismatch",
+      "http_status": 403,
+      "producer": "Target guard"
+    },
+    {
+      "code": "auth.step_up_fresh_proof_required",
+      "http_status": 403,
+      "producer": "Step-up verify"
+    },
+    {
+      "code": "auth.step_up_fresh_proof_unavailable",
+      "http_status": 503,
+      "producer": "Proof provider/risk gate"
+    },
+    {
+      "code": "auth.step_up_nonce_mismatch",
+      "http_status": 403,
+      "producer": "Step-up verify/consume"
+    },
+    {
+      "code": "auth.step_up_proof_invalid",
+      "http_status": 400,
+      "producer": "Step-up verify"
+    },
+    {
+      "code": "auth.step_up_token_consumed",
+      "http_status": 403,
+      "producer": "Protected route guard"
+    },
+    {
+      "code": "auth.step_up_token_expired",
+      "http_status": 403,
+      "producer": "Protected route guard"
+    },
+    {
+      "code": "auth.step_up_unavailable",
+      "http_status": 503,
+      "producer": "Registry/KMS/DB/audit guard"
+    },
+    {
+      "code": "auth.sim_swap_risk",
+      "http_status": 403,
+      "producer": "Phone risk gate"
+    },
+    {
+      "code": "auth.recycled_number_risk",
+      "http_status": 403,
+      "producer": "Phone risk gate"
+    },
+    {
+      "code": "auth.case_required",
+      "http_status": 403,
+      "producer": "Support/admin guard"
+    },
+    {
+      "code": "auth.two_person_required",
+      "http_status": 403,
+      "producer": "Approval guard"
+    },
+    {
+      "code": "auth.two_person_same_actor_denied",
+      "http_status": 403,
+      "producer": "Approval guard"
+    },
+    {
+      "code": "auth.support_recovery_not_approved",
+      "http_status": 403,
+      "producer": "Support recovery guard"
+    }
+  ]
+}

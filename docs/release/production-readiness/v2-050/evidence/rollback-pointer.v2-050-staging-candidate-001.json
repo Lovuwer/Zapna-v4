@@ -1,0 +1,49 @@
+{
+  "schema_version": "rollback-pointer.v1",
+  "spec_id": "V2-050",
+  "release_candidate_id": "v2-050-staging-candidate-001",
+  "commit_sha": "9bef50feeef63a5db6cd890498258f1ee8063745",
+  "previous_release_candidate_id": "v2-050-previous-stable",
+  "method": "apply-recorded-v2-050-controls-without-evidence-deletion",
+  "controls": [
+    "api.route_deprecation_rollback",
+    "api.route_sunset_rollback",
+    "api.mobile_policy_rollback",
+    "api.force_upgrade_rollback",
+    "api.eas_update_revert",
+    "api.eas_update_republish",
+    "api.eas_rollout_decision_rollback_evidence",
+    "api.generated_client_rollback"
+  ],
+  "preserved_evidence_tables": [
+    "api_route_version",
+    "api_audit_log",
+    "api_compatibility_observation",
+    "eas_rollout_decision",
+    "api_generated_client_artifact"
+  ],
+  "artifacts": [
+    "docs/release/production-readiness/v2-050/evidence/rollback-drill.fixture.json",
+    "docs/release/production-readiness/v2-050/evidence/eas-rollout.fixture.json",
+    "ops/runbooks/api-versioning.md"
+  ],
+  "generated_client_artifacts": [
+    "packages/api-client-ts/openapi-client-manifest.json",
+    "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+    "packages/api-client-ts/src/generated/core.ts"
+  ],
+  "owner_signoffs": [
+    {
+      "role": "api_platform_owner",
+      "status": "pending_independent_artifact",
+      "evidence_path": "docs/release/production-readiness/v2-050/evidence/owner-approvals.v2-050.json",
+      "scope": "V2-050 dry-run warning-mode CI promotion criteria and API sunset owner evidence fixture; not live production enablement."
+    },
+    {
+      "role": "release_owner",
+      "status": "pending_independent_artifact",
+      "evidence_path": "docs/release/production-readiness/v2-050/evidence/owner-approvals.v2-050.json",
+      "scope": "V2-050 dry-run release rollout, mobile/EAS coverage, and rollback evidence fixture; live EAS and device-lab proof remains required before production enablement."
+    }
+  ]
+}

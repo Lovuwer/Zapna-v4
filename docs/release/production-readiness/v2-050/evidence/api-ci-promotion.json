@@ -1,0 +1,26 @@
+{
+  "schema_version": "api-ci-promotion.v1",
+  "spec_id": "V2-050",
+  "commit_sha": "9bef50feeef63a5db6cd890498258f1ee8063745",
+  "warning_mode_started_at": "2026-06-15T00:00:00.000Z",
+  "blocking_promoted_at": "2026-06-29T00:00:00.000Z",
+  "zero_blocking_warnings_business_days": 10,
+  "generated_client_diff_clean": true,
+  "old_client_fixtures_passing": true,
+  "non_blocking_flaky_warning_rate": 0,
+  "no_request_or_response_bodies": true,
+  "signoffs": {
+    "api_platform_owner": {
+      "approved": true,
+      "approved_by": "role:api_platform_owner",
+      "approved_at": "2026-06-29T00:00:00.000Z",
+      "scope": "V2-050 API compatibility and generated-client gates may run in blocking mode."
+    },
+    "release_owner": {
+      "approved": true,
+      "approved_by": "role:release_owner",
+      "approved_at": "2026-06-29T00:00:00.000Z",
+      "scope": "V2-050 release readiness checks may treat API compatibility gate failures as blocking."
+    }
+  }
+}

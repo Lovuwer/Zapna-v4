@@ -1,0 +1,77 @@
+{
+  "schema_version": "v2-026.auth-e2e-smoke.v1",
+  "spec_id": "V2-026",
+  "window": "v2-026-staging-candidate-001",
+  "environment": "staging",
+  "privacy_classification": "internal_operational",
+  "evidence_source": "staging_auth_e2e_smoke",
+  "execution_id": "auth_e2e_v2_026_001",
+  "executed_at": "2026-06-30T12:00:00.000Z",
+  "operator_role": "role:sre_oncall",
+  "scenarios": [
+    {
+      "scenario": "customer_login",
+      "status": "pass",
+      "audit_event": "auth.otp.verified",
+      "artifacts": [
+        "trace://auth-e2e/customer-login"
+      ]
+    },
+    {
+      "scenario": "phone_timing_parity",
+      "status": "pass",
+      "timing_delta_ms": 18,
+      "artifacts": [
+        "trace://auth-e2e/timing-parity"
+      ]
+    },
+    {
+      "scenario": "account_deletion_fresh_proof",
+      "status": "pass",
+      "audit_event": "auth.step_up.consumed",
+      "artifacts": [
+        "trace://auth-e2e/account-delete"
+      ]
+    },
+    {
+      "scenario": "payment_method_target_mismatch",
+      "status": "pass",
+      "expected_problem_code": "auth.step_up_target_mismatch",
+      "artifacts": [
+        "trace://auth-e2e/payment-method-mismatch"
+      ]
+    },
+    {
+      "scenario": "payout_config_second_approver",
+      "status": "pass",
+      "audit_event": "auth.two_person.approved",
+      "artifacts": [
+        "trace://auth-e2e/payout-second-approver"
+      ]
+    },
+    {
+      "scenario": "staff_compliance_query",
+      "status": "pass",
+      "audit_event": "auth.step_up.consumed",
+      "artifacts": [
+        "trace://auth-e2e/staff-compliance"
+      ]
+    },
+    {
+      "scenario": "recycled_number_support_review",
+      "status": "pass",
+      "expected_problem_code": "auth.recycled_number_risk",
+      "artifacts": [
+        "trace://auth-e2e/recycled-review"
+      ]
+    },
+    {
+      "scenario": "support_recovery_rollback",
+      "status": "pass",
+      "audit_event": "auth.support_recovery.rolled_back",
+      "artifacts": [
+        "trace://auth-e2e/support-recovery-rollback"
+      ]
+    }
+  ]
+}

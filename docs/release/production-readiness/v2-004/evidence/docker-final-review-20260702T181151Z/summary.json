@@ -1,0 +1,61 @@
+﻿{
+    "schema_version":  "v2-004.docker-final-review-verification.v1",
+    "generated_at":  "2026-07-02T18:12:49.0448694Z",
+    "result":  "failed",
+    "evidence_dir":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T181151Z",
+    "postgres_image":  "postgres:16.8-alpine",
+    "steps":  [
+                  {
+                      "name":  "docker-run",
+                      "command":  "docker run -d --name \u003ccontainer\u003e -e POSTGRES_PASSWORD=\u003credacted\u003e -e POSTGRES_USER=postgres -e POSTGRES_DB=postgres -p 127.0.0.1::5432 postgres:16.8-alpine",
+                      "exit_code":  0,
+                      "started_at":  "2026-07-02T18:11:51.2651720Z",
+                      "ended_at":  "2026-07-02T18:11:52.8837243Z",
+                      "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T181151Z\\docker-run.out",
+                      "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T181151Z\\docker-run.err"
+                  },
+                  {
+                      "name":  "postgres-ready",
+                      "command":  "docker exec \u003ccontainer\u003e pg_isready -U postgres",
+                      "exit_code":  0,
+                      "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T181151Z\\postgres-ready.out",
+                      "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T181151Z\\postgres-ready.err"
+                  },
+                  {
+                      "name":  "postgres-bootstrap",
+                      "command":  "docker exec \u003ccontainer\u003e psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c \u003ccreate zapna_test role\u003e -c \u003ccreate zapna_test db\u003e",
+                      "exit_code":  0,
+                      "started_at":  "2026-07-02T18:11:57.1334543Z",
+                      "ended_at":  "2026-07-02T18:11:57.5694913Z",
+                      "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T181151Z\\postgres-bootstrap.out",
+                      "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T181151Z\\postgres-bootstrap.err"
+                  },
+                  {
+                      "name":  "postgres-role-check",
+                      "command":  "docker exec \u003ccontainer\u003e psql -U postgres -d postgres -Atc \u003crole bypass check\u003e",
+                      "exit_code":  0,
+                      "started_at":  "2026-07-02T18:11:57.5700252Z",
+                      "ended_at":  "2026-07-02T18:11:57.8486257Z",
+                      "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T181151Z\\postgres-role-check.out",
+                      "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T181151Z\\postgres-role-check.err"
+                  },
+                  {
+                      "name":  "db-migration-check-live-role",
+                      "command":  "ZAPNA_DB_GATE_LIVE_ROLE_CHECK=1 ZAPNA_TEST_DATABASE_URL=\u003credacted\u003e node --no-warnings --experimental-strip-types scripts/repo/db-gate.ts --report json",
+                      "exit_code":  0,
+                      "started_at":  "2026-07-02T18:11:58.0130126Z",
+                      "ended_at":  "2026-07-02T18:12:14.5561685Z",
+                      "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T181151Z\\db-migration-check-json.out",
+                      "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T181151Z\\db-migration-check-json.err"
+                  },
+                  {
+                      "name":  "go-integration",
+                      "command":  "ZAPNA_TEST_DATABASE_URL=\u003credacted\u003e go test -tags=integration -p=1 ./internal/db ./internal/webhooks ./internal/idempotency ./internal/jobs ./cmd/core ./internal/httpserver -count=1",
+                      "exit_code":  1,
+                      "started_at":  "2026-07-02T18:12:14.5596755Z",
+                      "ended_at":  "2026-07-02T18:12:48.2618227Z",
+                      "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T181151Z\\go-integration.out",
+                      "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T181151Z\\go-integration.err"
+                  }
+              ]
+}

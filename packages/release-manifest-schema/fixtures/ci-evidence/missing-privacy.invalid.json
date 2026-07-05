@@ -1,0 +1,12 @@
+{
+  "schema_version": "ci-evidence.v1",
+  "spec_id": "V2-001",
+  "commit_sha": "local-uncommitted",
+  "branch": "local",
+  "gates": [],
+  "artifacts": [
+    {
+      "path": "artifacts/repo-layout.json"
+    }
+  ]
+}

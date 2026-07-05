@@ -1,0 +1,113 @@
+groups:
+  - name: auth-step-up.v2-026
+    rules:
+      - alert: AuthAuditWriteFailureP0
+        expr: sum(increase(auth_audit_write_failure_total[1m])) > 0
+        for: 1m
+        labels:
+          severity: P0
+          service: core
+          spec: V2-026
+        annotations:
+          dashboard: infra/observability/auth-step-up-dashboard.grafana.json
+          runbook: ops/runbooks/auth-step-up-hardening.md
+      - alert: AuthIdentityAmbiguousP0
+        expr: sum(increase(auth_identity_adapter_context_total{reason_code="identity_ambiguous",actor_type=~"platform_member|admin"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: P0
+          service: core
+          spec: V2-026
+        annotations:
+          dashboard: infra/observability/auth-step-up-dashboard.grafana.json
+          runbook: ops/runbooks/auth-step-up-hardening.md
+      - alert: AuthUnregisteredRouteConsumeSuccessP0
+        expr: sum(increase(auth_step_up_unregistered_route_consume_success_total[5m])) > 0
+        for: 0m
+        labels:
+          severity: P0
+          service: core
+          spec: V2-026
+        annotations:
+          dashboard: infra/observability/auth-step-up-dashboard.grafana.json
+          runbook: ops/runbooks/auth-step-up-hardening.md
+      - alert: AuthSupportRecoveryWithoutTwoPersonP0
+        expr: sum(increase(auth_support_recovery_two_person_violation_total[5m])) > 0
+        for: 0m
+        labels:
+          severity: P0
+          service: core
+          spec: V2-026
+        annotations:
+          dashboard: infra/observability/auth-step-up-dashboard.grafana.json
+          runbook: ops/runbooks/auth-step-up-hardening.md
+      - alert: AuthProviderUnavailableRateP1
+        expr: (sum(rate(auth_proof_send_total{outcome="provider_unavailable"}[5m])) + sum(rate(auth_number_intelligence_check_total{outcome="provider_unavailable"}[5m]))) / clamp_min(sum(rate(auth_proof_send_total[5m])) + sum(rate(auth_number_intelligence_check_total[5m])), 1) > 0.05
+        for: 5m
+        labels:
+          severity: P1
+          service: core
+          spec: V2-026
+        annotations:
+          dashboard: infra/observability/auth-step-up-dashboard.grafana.json
+          runbook: ops/runbooks/auth-step-up-hardening.md
+      - alert: AuthNumberIntelligenceCircuitOpenP1
+        expr: sum(increase(auth_number_intelligence_check_total{risk_state="provider_unknown"}[10m])) > 0
+        for: 10m
+        labels:
+          severity: P1
+          service: core
+          spec: V2-026
+        annotations:
+          dashboard: infra/observability/auth-step-up-dashboard.grafana.json
+          runbook: ops/runbooks/auth-step-up-hardening.md
+      - alert: AuthKratosUnavailableRatioP1
+        expr: sum(rate(auth_identity_adapter_context_total{reason_code="kratos_unavailable"}[5m])) / clamp_min(sum(rate(auth_identity_adapter_context_total[5m])), 1) > 0.01
+        for: 5m
+        labels:
+          severity: P1
+          service: core
+          spec: V2-026
+        annotations:
+          dashboard: infra/observability/auth-step-up-dashboard.grafana.json
+          runbook: ops/runbooks/auth-step-up-hardening.md
+      - alert: AuthTargetMismatchSpikeP1
+        expr: sum(increase(auth_step_up_denied_total{reason_code="target_mismatch"}[10m])) > 3 * avg_over_time((sum(increase(auth_step_up_denied_total{reason_code="target_mismatch"}[10m])))[7d:10m])
+        for: 10m
+        labels:
+          severity: P1
+          service: core
+          spec: V2-026
+        annotations:
+          dashboard: infra/observability/auth-step-up-dashboard.grafana.json
+          runbook: ops/runbooks/auth-step-up-hardening.md
+      - alert: AuthNonceMismatchP1
+        expr: sum(increase(auth_step_up_denied_total{reason_code="nonce_mismatch"}[10m])) > 5
+        for: 10m
+        labels:
+          severity: P1
+          service: core
+          spec: V2-026
+        annotations:
+          dashboard: infra/observability/auth-step-up-dashboard.grafana.json
+          runbook: ops/runbooks/auth-step-up-hardening.md
+      - alert: AuthRedisFallbackFailClosedP1
+        expr: min_over_time(auth_rate_limit_postgres_fallback_active[10m]) > 0 or (sum(rate(auth_rate_limit_denied_total{bucket="fail_closed"}[5m])) / clamp_min(sum(rate(auth_rate_limit_denied_total[5m])), 1) > 0.01)
+        for: 5m
+        labels:
+          severity: P1
+          service: core
+          spec: V2-026
+        annotations:
+          dashboard: infra/observability/auth-step-up-dashboard.grafana.json
+          runbook: ops/runbooks/auth-step-up-hardening.md
+      - alert: AuthOTPRateLimitSpikeP2
+        expr: sum(increase(auth_rate_limit_denied_total{bucket=~"auth\\.otp_send\\..*|auth\\.proof_verify_handoff\\..*"}[1h])) > 3 * avg_over_time((sum(increase(auth_rate_limit_denied_total{bucket=~"auth\\.otp_send\\..*|auth\\.proof_verify_handoff\\..*"}[1h])))[7d:1h])
+        for: 1h
+        labels:
+          severity: P2
+          service: core
+          spec: V2-026
+        annotations:
+          dashboard: infra/observability/auth-step-up-dashboard.grafana.json
+          runbook: ops/runbooks/auth-step-up-hardening.md

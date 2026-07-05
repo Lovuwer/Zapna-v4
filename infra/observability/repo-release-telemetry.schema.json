@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zapna.local/schemas/repo-release-telemetry.schema.json",
+  "type": "object",
+  "required": ["metric_name", "gate", "result", "created_at"],
+  "properties": {
+    "metric_name": { "type": "string" },
+    "gate": { "type": "string" },
+    "result": { "type": "string" },
+    "created_at": { "type": "string" }
+  }
+}

@@ -1,0 +1,7 @@
+node_modules/
+.tmp-tests/
+.pnpm-store/
+artifacts/
+!docs/release/production-readiness/v2-026/evidence/artifacts/
+!docs/release/production-readiness/v2-026/evidence/artifacts/*.json
+docs/release/production-readiness/v2-026/evidence/docker-emulation/

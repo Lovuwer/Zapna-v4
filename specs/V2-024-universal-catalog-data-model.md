@@ -1,0 +1,240 @@
+spec_id: V2-024
+title: V2-024: Phase 1 One-Store Catalog, Listing, Price, And Stock Model
+status: Rewritten for one-supermarket Phase 1 reset
+updated_at: 2026-07-04
+
+# V2-024: Phase 1 One-Store Catalog, Listing, Price, And Stock Model
+
+## Status
+
+This is the Phase 1 canonical catalog model for the one-supermarket pilot. It replaces the universal/global catalog platform scope with a focused one-store model while preserving `store_id` and `outlet_id` in every operational record.
+
+This spec defines the records that become authoritative only after V2-025 approved publish. It is not a full marketplace catalog or global dedup platform.
+
+## Purpose
+
+Store the customer-visible catalog, listing, price, and online stock that Zapna uses after an approved import:
+
+```text
+approved import rows
+-> product/category/listing/price/stock records
+-> storefront browse/search/cart/order snapshot
+```
+
+Zapna published catalog and stock are the checkout authority for Phase 1. Pending uploads, staged rows, POS files, Gemini suggestions, search documents, and client caches are not checkout authority.
+
+## Phase 1 Scope
+
+- Model one supermarket and one outlet explicitly.
+- Preserve `store_id` and `outlet_id` on product, category, listing, price, stock, and publish lineage records.
+- Store product identity, category, local listing, barcode/PLU, pack/UOM, MRP, selling price, active/hidden status, stock quantity, and stock freshness.
+- Store money as integer paise.
+- Store quantities as integers or fixed-scale decimal strings; no floats.
+- Enforce selling price not above MRP where MRP applies.
+- Allow product images only through clean V2-029 image references.
+- Provide published records for storefront, checkout, picker, rider, and operator views.
+
+## Out Of Scope
+
+- Global product moderation, marketplace catalog, multi-store discovery, multi-tenant dedup platform, connector marketplace, POS writeback, live POS checkout authority, Frappe, ERPNext, POSNext, generic BYO ERP platform, live Tally, ODBC, local-agent integration, promotions, GST invoice automation, returns/RTO, wallet, loyalty, route optimization, or AI direct publish.
+- Search engine implementation; search reads published records and remains non-authoritative.
+- Order lifecycle, payment, picker assignment, and rider assignment; those specs consume published catalog snapshots.
+
+## Dependencies And Foundation
+
+| Dependency | Use |
+|---|---|
+| V2-004 | Postgres, RLS, tenant/outlet context, idempotency, API envelope. |
+| V2-026 | Capabilities for catalog publish, correction, hide/unhide, support reads. |
+| V2-048 | Catalog publish, stock visibility, ordering pause, and emergency flags. |
+| V2-050 | Versioned routes and generated clients. |
+| V2-029 | Product image upload readiness. |
+| V2-025 | Only approved apply writes into this model. |
+| V2-032 | Guardrail reference: source files are evidence, not checkout authority. |
+
+## Core Data Model
+
+### `store`
+
+| Field | Notes |
+|---|---|
+| `store_id` | The pilot supermarket. |
+| `name` | Store display name. |
+| `status` | `setup`, `active`, `paused`, `closed`. |
+
+### `outlet`
+
+| Field | Notes |
+|---|---|
+| `outlet_id` | Pilot outlet. |
+| `store_id` | Parent store. |
+| `name` | Outlet display name. |
+| `status` | `setup`, `active`, `paused`, `closed`. |
+
+### `category`
+
+| Field | Notes |
+|---|---|
+| `category_id` | Store-scoped category id. |
+| `store_id`, `outlet_id` | Required scope. |
+| `parent_category_id` | Optional tree parent. |
+| `display_name` | Customer-visible name. |
+| `sort_order` | Storefront ordering. |
+| `status` | `active` or `hidden`. |
+
+### `product`
+
+| Field | Notes |
+|---|---|
+| `product_id` | Store-scoped product identity. |
+| `store_id`, `outlet_id` | Required scope. |
+| `display_name` | Canonical customer-visible name. |
+| `brand` | Optional. |
+| `pack_size` | Display pack, such as `500 g`. |
+| `unit_of_measure` | Controlled unit code. |
+| `barcode` | Optional GTIN/barcode. |
+| `local_sku` | Optional store item code. |
+| `image_upload_id` | Optional clean product image upload. |
+| `status` | `draft`, `published`, `hidden`, `archived`. |
+
+### `listing`
+
+| Field | Notes |
+|---|---|
+| `listing_id` | Sellable item id. |
+| `store_id`, `outlet_id`, `product_id` | Required scope. |
+| `category_id` | Required for published listing. |
+| `mrp_paise` | Required when MRP applies. |
+| `selling_price_paise` | Required for published listing. |
+| `is_orderable` | Backend-owned orderability flag. |
+| `status` | `draft`, `published`, `hidden`, `out_of_stock`, `archived`. |
+| `source_import_run_id` | Latest publish source. |
+| `version` | Incremented on visible changes. |
+
+### `stock_snapshot`
+
+| Field | Notes |
+|---|---|
+| `stock_snapshot_id` | Current online stock row. |
+| `store_id`, `outlet_id`, `listing_id` | Required scope. |
+| `quantity_available` | Fixed-scale decimal string or integer. |
+| `stock_state` | `in_stock`, `low_stock`, `out_of_stock`, `unknown`, `paused`. |
+| `source_import_run_id` | Latest approved import source. |
+| `freshness_at` | When source stock was published. |
+| `version` | Incremented on stock changes. |
+
+### `catalog_publish_ledger`
+
+Records V2-025 apply decisions, before/after hashes, row counts, actor, and rollback/repair classification.
+
+## API Contract
+
+Read APIs may be used by customer, operator, picker, rider, and backend services. Mutating APIs are internal to V2-025 publish/correction flows and require idempotency.
+
+| Route | Method | Purpose |
+|---|---|---|
+| `/v1/catalog/categories` | `GET` | Customer/operator category list for current store/outlet. |
+| `/v1/catalog/listings` | `GET` | Published listing list with filters and search text. |
+| `/v1/catalog/listings/{listing_id}` | `GET` | Listing detail with price/MRP/availability. |
+| `/v1/internal/catalog/publish` | `POST` | V2-025 applies approved rows atomically. |
+| `/v1/internal/catalog/listings/{listing_id}/snapshot` | `POST` | Checkout/order service creates authoritative line snapshot. |
+| `/v1/operator/catalog/listings/{listing_id}/visibility` | `POST` | Operator hide/unhide/pause under capability checks. |
+
+### Stable Problem Codes
+
+- `catalog.listing_not_found`
+- `catalog.listing_not_published`
+- `catalog.price_above_mrp`
+- `catalog.stock_unavailable`
+- `catalog.stock_unknown`
+- `catalog.stale_version`
+- `catalog.wrong_store_or_outlet`
+- `catalog.publish_not_approved`
+- `catalog.feature_disabled`
+
+## Roles And Capabilities
+
+| Actor | Capability |
+|---|---|
+| Customer | Read published visible catalog only. |
+| Owner | Approve publish, hide/unhide listings, pause ordering. |
+| Operator | Review catalog, hide listing, view stock state, request correction. |
+| Backend publish worker | Apply approved V2-025 import rows. |
+| Checkout/order service | Create line snapshots from published records. |
+| Picker/rider | Read order-linked listing snapshots, not mutate catalog. |
+| Support | Case-bound safe catalog diagnostics. |
+
+## Feature Flags
+
+| Flag | Default | Effect |
+|---|---|---|
+| `catalog.published_reads.enabled` | Off | Enables storefront catalog reads. |
+| `catalog.publish_apply.enabled` | Off | Enables V2-025 approved apply. |
+| `catalog.ordering.enabled` | Off | Allows checkout to snapshot orderable listings. |
+| `catalog.operator_visibility.enabled` | Off | Enables operator hide/unhide/pause actions. |
+| `catalog.emergency_pause_new_orders` | Off | Stops new checkout snapshots while preserving catalog reads and existing order visibility. |
+
+Flags cannot weaken RLS, tenant/outlet filtering, MRP checks, publish approval, audit, idempotency, or checkout revalidation.
+
+## State Machine
+
+### Listing
+
+```text
+draft
+-> published
+-> hidden
+-> published
+```
+
+Other terminal or exception states:
+
+```text
+out_of_stock
+archived
+```
+
+### Stock
+
+```text
+unknown
+-> in_stock
+-> low_stock
+-> out_of_stock
+```
+
+Exception state:
+
+```text
+paused
+```
+
+Checkout may use only `listing.status = published`, `is_orderable = true`, valid price/MRP, and stock state that permits the requested quantity.
+
+## Thought Experiments
+
+- Operator rejects half the import rows: only approved rows write product/listing/stock records; rejected rows stay out of customer reads.
+- Published stock says four units, customer tries to order five: checkout snapshot rejects or caps the cart line using V2-024 stock; it does not query POS.
+- Customer orders while new import is under review: order uses current published listing and stock versions, not pending staged rows.
+- Search returns stale hidden listing: checkout/internal snapshot re-reads V2-024 and rejects hidden, archived, stale, or out-of-stock listings.
+- Gemini maps wrong category or unit: no effect until V2-025 approval; V2-024 constraints can still reject invalid UOM or price/MRP.
+- Operator pauses ordering during incident: `catalog.emergency_pause_new_orders` blocks new snapshots while existing catalog, orders, audit, and support views remain readable.
+- Phase 2 POS writeback fails after Zapna order succeeds: V2-024 remains the online catalog/stock source; POS failure cannot mutate paid Zapna order state.
+
+## Verification Evidence
+
+Implementation must record:
+
+- DDL/RLS/idempotency/API contract test commands and exit codes.
+- Catalog publish fixtures for create/update/hide/unhide, price above MRP rejection, duplicate barcode/SKU warning, and stock update.
+- Checkout snapshot tests for stale version, hidden listing, out-of-stock, quantity above available, and wrong store/outlet.
+- Evidence that storefront and search read only published visible records.
+- Rollback/repair smoke showing publish ledger can identify changed rows and block half-applied imports.
+
+## Definition Of Done
+
+- Store, outlet, product, category, listing, price, stock, and publish ledger records exist with `store_id` and `outlet_id`.
+- Only V2-025 approved apply can publish or update customer-visible catalog/stock.
+- Checkout snapshots are created from published Zapna records only.
+- Money, MRP, quantity, duplicate identity, visibility, and tenant/outlet checks are enforced.
+- Pending imports, AI suggestions, source files, search projections, and client caches are non-authoritative.

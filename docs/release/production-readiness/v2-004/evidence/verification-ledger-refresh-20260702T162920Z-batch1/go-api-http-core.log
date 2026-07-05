@@ -1,0 +1,10 @@
+$ Push-Location services/core; go test ./internal/api ./internal/httpserver ./cmd/core -count=1; Pop-Location
+
+[stdout]
+ok  	github.com/zapna/core/internal/api	3.369s
+ok  	github.com/zapna/core/internal/httpserver	3.956s
+ok  	github.com/zapna/core/cmd/core	3.188s
+
+
+[stderr]
+

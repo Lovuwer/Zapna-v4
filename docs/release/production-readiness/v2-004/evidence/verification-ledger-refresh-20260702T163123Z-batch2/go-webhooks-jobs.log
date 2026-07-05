@@ -1,0 +1,9 @@
+$ Push-Location services/core; go test ./internal/webhooks ./internal/jobs -count=1; Pop-Location
+
+[stdout]
+ok  	github.com/zapna/core/internal/webhooks	2.211s
+ok  	github.com/zapna/core/internal/jobs	2.293s
+
+
+[stderr]
+

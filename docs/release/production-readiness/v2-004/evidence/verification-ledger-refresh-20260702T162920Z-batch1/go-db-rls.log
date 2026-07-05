@@ -1,0 +1,8 @@
+$ $env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:55443/zapna_test?sslmode=disable'; Push-Location services/core; go test ./internal/db -run TestRLS -count=1; Pop-Location
+
+[stdout]
+ok  	github.com/zapna/core/internal/db	8.004s
+
+
+[stderr]
+

@@ -1,0 +1,396 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2/adapters/humachi"
+	"github.com/go-chi/chi/v5"
+	"github.com/zapna/core/internal/apiversioning"
+)
+
+func validRouteRecord() RouteRecord {
+	return RouteRecord{
+		Method:              http.MethodGet,
+		Path:                "/v1/customer/orders",
+		OperationID:         "listCustomerOrders",
+		RequestSchema:       "ListCustomerOrdersRequest",
+		ResponseSchema:      "ListCustomerOrdersResponse",
+		Example:             map[string]any{"data": []any{}},
+		AuthAudience:        "customer",
+		AuthClass:           AuthClassBearer,
+		TokenFreshness:      "standard",
+		TenantSource:        TenantSourceJWTMembership,
+		ObjectPredicate:     "order.customer_id == auth.sub",
+		Capability:          "orders.read",
+		RateLimitPolicyKey:  "customer.read.default.v1",
+		AuditEvent:          "orders.list",
+		ErrorCodes:          []string{"permission.denied", "object.not_found"},
+		Pagination:          &PaginationMetadata{CursorFields: []string{"created_at", "id"}, DefaultSort: "-created_at,id", MaxLimit: 100, AllowedFilters: []string{"status"}},
+		GeneratedClientTag:  "customer",
+		PackageExportName:   "listCustomerOrders",
+		APIMajor:            1,
+		SchemaVersion:       "1.0.0",
+		NamespacePathPrefix: "/v1/customer",
+		LifecycleStatus:     "active",
+	}
+}
+
+func TestRouteRecordValidationRequiresContractMetadata(t *testing.T) {
+	if err := ValidateRouteRecord(RouteRecord{}); err == nil {
+		t.Fatalf("empty route record must be rejected")
+	}
+
+	record := validRouteRecord()
+	record.Capability = ""
+	if err := ValidateRouteRecord(record); err == nil {
+		t.Fatalf("route record missing capability must be rejected")
+	}
+
+	record = validRouteRecord()
+	if err := ValidateRouteRecord(record); err != nil {
+		t.Fatalf("valid route record returned error: %v", err)
+	}
+}
+
+func TestRouteRecordRejectsForbiddenRootsTenantSlugRoutesAndUnstableOperationIDs(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*RouteRecord)
+	}{
+		{name: "unversioned business route", mutate: func(r *RouteRecord) { r.Path = "/orders" }},
+		{name: "op shorthand", mutate: func(r *RouteRecord) { r.Path = "/v1/op/orders" }},
+		{name: "platform admin config", mutate: func(r *RouteRecord) { r.Path = "/v1/platform/config" }},
+		{name: "tenant slug authorization", mutate: func(r *RouteRecord) { r.Path = "/v1/customer/{tenant_slug}/orders" }},
+		{name: "unstable operation id", mutate: func(r *RouteRecord) { r.OperationID = "tmpListCustomerOrders" }},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			record := validRouteRecord()
+			tt.mutate(&record)
+			if err := ValidateRouteRecord(record); err == nil {
+				t.Fatalf("route record should be rejected")
+			}
+		})
+	}
+}
+
+func TestProviderWebhookRecordRequiresSignatureAuth(t *testing.T) {
+	record := validRouteRecord()
+	record.Method = http.MethodPost
+	record.Path = "/v1/webhooks/razorpay/payments"
+	record.NamespacePathPrefix = "/v1/webhooks/{provider}"
+	record.OperationID = "receiveRazorpayPaymentWebhook"
+	record.AuthAudience = "provider"
+	record.AuthClass = AuthClassBearer
+	record.TenantSource = TenantSourceProviderMapping
+	record.ObjectPredicate = "provider event maps to server-owned tenant"
+	record.Capability = "webhooks.receive"
+	record.IdempotencyScope = "webhook.razorpay.payment.v1"
+	record.Pagination = nil
+
+	if err := ValidateRouteRecord(record); err == nil {
+		t.Fatalf("provider webhook without provider_signature auth must be rejected")
+	}
+
+	record.AuthClass = AuthClassProviderSignature
+	op, err := OperationFromRouteRecord(record)
+	if err != nil {
+		t.Fatalf("provider webhook operation returned error: %v", err)
+	}
+	if got := op.Extensions["x-zapna-auth-class"]; got != AuthClassProviderSignature {
+		t.Fatalf("x-zapna-auth-class = %v", got)
+	}
+	for key, want := range map[string]any{
+		"x-zapna-api-major":              1,
+		"x-zapna-schema-version":         "1.0.0",
+		"x-zapna-namespace-path-prefix":  "/v1/webhooks/{provider}",
+		"x-zapna-route-lifecycle-status": "active",
+	} {
+		if got := op.Extensions[key]; got != want {
+			t.Fatalf("%s = %v, want %v", key, got, want)
+		}
+	}
+	if len(op.Security) != 1 {
+		t.Fatalf("security = %#v, want ProviderSignatureAuth only", op.Security)
+	}
+	if _, ok := op.Security[0]["ProviderSignatureAuth"]; !ok {
+		t.Fatalf("security = %#v, want ProviderSignatureAuth", op.Security)
+	}
+}
+
+func TestRouteRecordSecurityRequirementsMatchAuthClass(t *testing.T) {
+	record := validRouteRecord()
+	op, err := OperationFromRouteRecord(record)
+	if err != nil {
+		t.Fatalf("bearer route operation returned error: %v", err)
+	}
+	if len(op.Security) != 1 {
+		t.Fatalf("bearer security = %#v, want one requirement", op.Security)
+	}
+	if _, ok := op.Security[0]["BearerAuth"]; !ok {
+		t.Fatalf("bearer security = %#v, want BearerAuth", op.Security)
+	}
+
+	record = validRouteRecord()
+	record.Path = "/v1/openapi.json"
+	record.NamespacePathPrefix = "/v1/openapi.json"
+	record.OperationID = "getOpenAPI"
+	record.AuthAudience = "internal"
+	record.AuthClass = AuthClassInternalNetwork
+	record.TenantSource = TenantSourceNone
+	record.ObjectPredicate = "none"
+	record.Capability = "api.contract.read"
+	record.Pagination = nil
+	op, err = OperationFromRouteRecord(record)
+	if err != nil {
+		t.Fatalf("internal route operation returned error: %v", err)
+	}
+	if len(op.Security) != 1 {
+		t.Fatalf("internal security = %#v, want one requirement", op.Security)
+	}
+	if _, ok := op.Security[0]["InternalNetworkAuth"]; !ok {
+		t.Fatalf("internal security = %#v, want InternalNetworkAuth", op.Security)
+	}
+	if _, ok := op.Security[0]["InternalContractTokenAuth"]; !ok {
+		t.Fatalf("internal security = %#v, want InternalContractTokenAuth", op.Security)
+	}
+}
+
+func TestRouteRecordV2050MetadataAndCanonicalRoots(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		path      string
+		namespace string
+	}{
+		{name: "customer", path: "/v1/customer/orders", namespace: "/v1/customer"},
+		{name: "operator", path: "/v1/operator/orders", namespace: "/v1/operator"},
+		{name: "owner", path: "/v1/owner/stores", namespace: "/v1/owner"},
+		{name: "admin", path: "/v1/admin/api-versioning/routes", namespace: "/v1/admin"},
+		{name: "auth", path: "/v1/auth/logout", namespace: "/v1/auth"},
+		{name: "mobile customer", path: "/v1/mobile/customer/bootstrap", namespace: "/v1/mobile/customer"},
+		{name: "mobile picker", path: "/v1/mobile/picker/bootstrap", namespace: "/v1/mobile/picker"},
+		{name: "mobile rider", path: "/v1/mobile/rider/bootstrap", namespace: "/v1/mobile/rider"},
+		{name: "web surface", path: "/v1/web/admin/bootstrap", namespace: "/v1/web/{surface}"},
+		{name: "webhook provider", path: "/v1/webhooks/razorpay", namespace: "/v1/webhooks/{provider}"},
+		{name: "meta", path: "/v1/_meta/routes", namespace: "/v1/_meta"},
+		{name: "openapi", path: "/v1/openapi.json", namespace: "/v1/openapi.json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			record := validRouteRecord()
+			record.Path = tc.path
+			record.NamespacePathPrefix = tc.namespace
+			if tc.namespace == "/v1/webhooks/{provider}" {
+				record.Method = http.MethodPost
+				record.AuthAudience = "provider"
+				record.AuthClass = AuthClassProviderSignature
+				record.TenantSource = TenantSourceProviderMapping
+				record.IdempotencyScope = "webhook.provider.v1"
+			}
+			if err := ValidateRouteRecord(record); err != nil {
+				t.Fatalf("ValidateRouteRecord(%s) returned error: %v", tc.path, err)
+			}
+		})
+	}
+}
+
+func TestRouteRecordV2050RejectsForbiddenAliasesAndWebhookCatchAll(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*RouteRecord)
+	}{
+		{name: "platform admin", mutate: func(r *RouteRecord) { r.Path = "/v1/platform/config"; r.NamespacePathPrefix = "/v1/platform" }},
+		{name: "op shorthand", mutate: func(r *RouteRecord) { r.Path = "/v1/op/orders"; r.NamespacePathPrefix = "/v1/op" }},
+		{name: "legacy version endpoint", mutate: func(r *RouteRecord) { r.Path = "/v1/version"; r.NamespacePathPrefix = "/v1/_meta" }},
+		{name: "unversioned operator", mutate: func(r *RouteRecord) { r.Path = "/operator/orders"; r.NamespacePathPrefix = "/operator" }},
+		{name: "unregistered first segment", mutate: func(r *RouteRecord) { r.Path = "/v1/inventory/items"; r.NamespacePathPrefix = "/v1/inventory" }},
+		{name: "mobile adjacent segment", mutate: func(r *RouteRecord) {
+			r.Path = "/v1/mobile/customerx/bootstrap"
+			r.NamespacePathPrefix = "/v1/mobile/customer"
+		}},
+		{name: "api major mismatch", mutate: func(r *RouteRecord) { r.APIMajor = 2 }},
+		{name: "schema version not semver", mutate: func(r *RouteRecord) { r.SchemaVersion = "core.v1" }},
+		{name: "active webhook catch all", mutate: func(r *RouteRecord) {
+			r.Method = http.MethodPost
+			r.Path = "/v1/webhooks/{provider}/{event_family}"
+			r.NamespacePathPrefix = "/v1/webhooks/{provider}"
+			r.AuthClass = AuthClassProviderSignature
+			r.IdempotencyScope = "webhook.catchall.v1"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			record := validRouteRecord()
+			tc.mutate(&record)
+			if err := ValidateRouteRecord(record); err == nil {
+				t.Fatalf("ValidateRouteRecord should reject %#v", record)
+			}
+		})
+	}
+}
+
+func TestRegisterRouteRefusesMissingMetadata(t *testing.T) {
+	app := BuildAPI(testBuildInfo())
+	err := RegisterRoute[struct{}, struct{}](app, RouteRecord{}, func(context.Context, *struct{}) (*struct{}, error) {
+		return &struct{}{}, nil
+	})
+	if err == nil {
+		t.Fatalf("RegisterRoute must reject missing route metadata")
+	}
+
+	record := validRouteRecord()
+	record.LifecycleStatus = "sunset"
+	err = RegisterRoute[struct{}, struct{}](app, record, func(context.Context, *struct{}) (*struct{}, error) {
+		return &struct{}{}, nil
+	})
+	if err == nil {
+		t.Fatalf("RegisterRoute must reject sunset routes with active handlers")
+	}
+}
+
+func TestRegisterRouteAppliesDeprecatedLifecycleMiddleware(t *testing.T) {
+	router := chi.NewRouter()
+	app := humachi.New(router, Config(testBuildInfo()))
+	record := validRouteRecord()
+	record.Path = "/v1/customer/deprecated-orders"
+	record.OperationID = "listDeprecatedCustomerOrders"
+	record.PackageExportName = "listDeprecatedCustomerOrders"
+	record.LifecycleStatus = "deprecated"
+	record.DeprecatedAt = time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	record.SunsetAt = time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	record.ReplacementRoute = "/v2/customer/orders"
+	record.MigrationDocURL = "https://docs.zapna.invalid/api/v2/customer-orders"
+
+	err := RegisterRoute[struct{}, struct {
+		Status string `json:"status"`
+	}](app, record, func(context.Context, *struct{}) (*struct {
+		Status string `json:"status"`
+	}, error) {
+		return &struct {
+			Status string `json:"status"`
+		}{Status: "ok"}, nil
+	})
+	if err != nil {
+		t.Fatalf("RegisterRoute returned error: %v", err)
+	}
+
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1/customer/deprecated-orders", nil))
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("deprecated Huma route status = %d, want 200: %s", response.Code, response.Body.String())
+	}
+	if response.Header().Get(apiversioning.RouteStatusHeader) != string(apiversioning.RouteStatusDeprecated) {
+		t.Fatalf("deprecated Huma route missing status header: %#v", response.Header())
+	}
+	if response.Header().Get("Deprecation") == "" || response.Header().Get("Sunset") == "" || len(response.Header().Values("Link")) < 2 {
+		t.Fatalf("deprecated Huma route missing lifecycle headers: %#v", response.Header())
+	}
+}
+
+func TestIngressMiddlewareOrderPlacesCorrelationAndWebhookCaptureBeforeValidation(t *testing.T) {
+	order := IngressMiddlewareOrderFor(validRouteRecord())
+	assertBefore(t, order, MiddlewareRequestID, MiddlewareSchemaValidation)
+
+	webhook := validRouteRecord()
+	webhook.Method = http.MethodPost
+	webhook.Path = "/v1/webhooks/razorpay/payments"
+	webhook.NamespacePathPrefix = "/v1/webhooks/{provider}"
+	webhook.OperationID = "receiveRazorpayPaymentWebhook"
+	webhook.AuthClass = AuthClassProviderSignature
+	webhook.AuthAudience = "provider"
+	webhook.TenantSource = TenantSourceProviderMapping
+	webhook.IdempotencyScope = "webhook.razorpay.payment.v1"
+	webhook.Pagination = nil
+
+	order = IngressMiddlewareOrderFor(webhook)
+	assertBefore(t, order, MiddlewareRawBodyCapture, MiddlewareProviderSignatureVerification)
+	assertBefore(t, order, MiddlewareRawBodyCapture, MiddlewareSchemaValidation)
+}
+
+func TestIngressMiddlewareOrderPlacesStepUpGuardBeforeHandler(t *testing.T) {
+	record := validRouteRecord()
+	record.StepUpAction = "session_logout_all"
+	record.StepUpActions = []string{"session_logout_all"}
+
+	order := IngressMiddlewareOrderFor(record)
+	assertBefore(t, order, MiddlewareObjectAuthorization, MiddlewareStepUpGuard)
+	assertBefore(t, order, MiddlewareIdempotency, MiddlewareStepUpGuard)
+	assertBefore(t, order, MiddlewareStepUpGuard, MiddlewareHandler)
+}
+
+func TestProtectedSessionRoutesExposeStepUpGuardProblemCodes(t *testing.T) {
+	required := protectedSessionStepUpErrorCodes()
+	for _, record := range RuntimeRouteRecords(testBuildInfo()) {
+		if record.StepUpAction == "" && len(record.StepUpActions) == 0 {
+			continue
+		}
+		for _, code := range required {
+			if !stringSliceContains(record.ErrorCodes, code) {
+				t.Fatalf("%s %s missing protected route guard error code %s in %#v", record.Method, record.Path, code, record.ErrorCodes)
+			}
+		}
+	}
+}
+
+func TestSupportRecoveryRiskUnlockUsesCaseRateLimitPolicy(t *testing.T) {
+	record := authSupportRecoveryRiskUnlockRouteRecord()
+	if record.RateLimitPolicyKey != "auth.support_recovery_risk_unlock.case.24h.v1" {
+		t.Fatalf("support recovery rate limit = %s, want case 24h policy", record.RateLimitPolicyKey)
+	}
+	if !stringSliceContains(record.ErrorCodes, "auth.rate_limited") {
+		t.Fatalf("support recovery route missing auth.rate_limited in %#v", record.ErrorCodes)
+	}
+	for _, code := range []string{"auth.two_person_required", "auth.two_person_same_actor_denied"} {
+		if !stringSliceContains(record.ErrorCodes, code) {
+			t.Fatalf("support recovery route missing %s in %#v", code, record.ErrorCodes)
+		}
+	}
+}
+
+func TestSessionContextRouteRequiresV2004IdempotencyScope(t *testing.T) {
+	record := authSessionContextRouteRecord()
+	if record.IdempotencyScope != "auth.session.context.v1" {
+		t.Fatalf("session context idempotency scope = %q, want auth.session.context.v1", record.IdempotencyScope)
+	}
+	if err := ValidateRouteRecord(record); err != nil {
+		t.Fatalf("session context route metadata must validate with idempotency scope: %v", err)
+	}
+	for _, code := range []string{"idempotency.key_missing", "idempotency.key_invalid", "idempotency.in_progress", "idempotency.key_reuse"} {
+		if !stringSliceContains(record.ErrorCodes, code) {
+			t.Fatalf("session context route missing idempotency problem code %s in %#v", code, record.ErrorCodes)
+		}
+	}
+}
+
+func assertBefore(t *testing.T, order []string, first string, second string) {
+	t.Helper()
+	firstIndex := -1
+	secondIndex := -1
+	for i, item := range order {
+		if item == first {
+			firstIndex = i
+		}
+		if item == second {
+			secondIndex = i
+		}
+	}
+	if firstIndex == -1 || secondIndex == -1 {
+		t.Fatalf("order %v missing %s or %s", order, first, second)
+	}
+	if firstIndex >= secondIndex {
+		t.Fatalf("order %v has %s after %s", order, first, second)
+	}
+}
+
+func stringSliceContains(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}

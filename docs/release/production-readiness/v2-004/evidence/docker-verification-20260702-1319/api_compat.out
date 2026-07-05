@@ -1,0 +1,270 @@
+
+> @zapna/repo@0.0.0 api:compat /work
+> node --experimental-strip-types scripts/repo/api-gate.ts compat --report json
+
+(node:3766) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+{
+  "schema_version": "gate-output.v1",
+  "gate": "api:compat",
+  "gate_id": "api-compat",
+  "status_check_name": "api-compat",
+  "command": "/usr/local/bin/node /work/scripts/repo/api-gate.ts compat --report json",
+  "exit_code": 0,
+  "result": "passed",
+  "mode": "blocking",
+  "status": "pass",
+  "generated_at": "2026-07-02T13:24:09.403Z",
+  "started_at": "2026-07-02T13:24:09.403Z",
+  "ended_at": "2026-07-02T13:24:09.403Z",
+  "duration_ms": 0,
+  "commit_sha": "local-uncommitted",
+  "branch": "local",
+  "ci_run_id": "local",
+  "correlation_id": "local-api:compat",
+  "owner": "Backend",
+  "artifacts": [
+    {
+      "path": "docs/release/production-readiness/v2-050/evidence/api-ci-promotion.json",
+      "privacy_classification": "internal_operational"
+    }
+  ],
+  "errors": [],
+  "privacy_classification": "internal_operational",
+  "owner_resolution_pending": false,
+  "summary": {
+    "passed": 2,
+    "failed": 0,
+    "warnings": 0
+  },
+  "checks": [
+    {
+      "code": "DRIFT-API-COMPAT",
+      "status": "pass",
+      "message": "OpenAPI compatibility classified as breaking.",
+      "owner": "Backend",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+        "packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json"
+      ],
+      "detected_change_class": "breaking",
+      "breaking_change_allowed_by": "none",
+      "changes": [
+        {
+          "change_class": "breaking",
+          "message": "GET /metrics response status codes changed from 200,400,401,403,404,500 to 200,400,401,403,404,426,500",
+          "path": "/metrics",
+          "compatibility_exempt": true
+        },
+        {
+          "change_class": "breaking",
+          "message": "get /metrics response schema presence changed",
+          "path": "get /metrics response",
+          "compatibility_exempt": true
+        },
+        {
+          "change_class": "additive",
+          "message": "get /readiness response.dependencies was added as optional",
+          "path": "get /readiness response",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "breaking",
+          "message": "GET /v1/openapi.json response status codes changed from 200,400,401,403,404,500 to 200,400,401,403,404,426,500",
+          "path": "/v1/openapi.json",
+          "compatibility_exempt": true
+        },
+        {
+          "change_class": "additive",
+          "message": "GET /v1/version is a retired V2-050 compatibility alias.",
+          "path": "/v1/version",
+          "compatibility_exempt": true
+        },
+        {
+          "change_class": "additive",
+          "message": "GET /v1/_meta/api-namespaces was added",
+          "path": "/v1/_meta/api-namespaces",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "GET /v1/_meta/routes was added",
+          "path": "/v1/_meta/routes",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "GET /v1/_meta/support/blocked-client was added",
+          "path": "/v1/_meta/support/blocked-client",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "GET /v1/_meta/version-policy was added",
+          "path": "/v1/_meta/version-policy",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "GET /v1/_meta/web-build was added",
+          "path": "/v1/_meta/web-build",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "GET /v1/admin/api-versioning/compatibility was added",
+          "path": "/v1/admin/api-versioning/compatibility",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "POST /v1/admin/api-versioning/eas-rollouts/{rollout_id}/decision was added",
+          "path": "/v1/admin/api-versioning/eas-rollouts/{rollout_id}/decision",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "GET /v1/admin/api-versioning/mobile-policies was added",
+          "path": "/v1/admin/api-versioning/mobile-policies",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "POST /v1/admin/api-versioning/mobile-policies was added",
+          "path": "/v1/admin/api-versioning/mobile-policies",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "PATCH /v1/admin/api-versioning/mobile-policies/{policy_id} was added",
+          "path": "/v1/admin/api-versioning/mobile-policies/{policy_id}",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "GET /v1/admin/api-versioning/namespaces was added",
+          "path": "/v1/admin/api-versioning/namespaces",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "POST /v1/admin/api-versioning/namespaces was added",
+          "path": "/v1/admin/api-versioning/namespaces",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "GET /v1/admin/api-versioning/routes was added",
+          "path": "/v1/admin/api-versioning/routes",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "POST /v1/admin/api-versioning/routes was added",
+          "path": "/v1/admin/api-versioning/routes",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "PATCH /v1/admin/api-versioning/routes/{route_version_id} was added",
+          "path": "/v1/admin/api-versioning/routes/{route_version_id}",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "POST /v1/admin/api-versioning/routes/{route_version_id}/emergency-sunset was added",
+          "path": "/v1/admin/api-versioning/routes/{route_version_id}/emergency-sunset",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "POST /v1/admin/auth-support-recovery/{case_id}/risk-unlock was added",
+          "path": "/v1/admin/auth-support-recovery/{case_id}/risk-unlock",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "GET /v1/auth/.well-known/jwks.json was added",
+          "path": "/v1/auth/.well-known/jwks.json",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "POST /v1/auth/logout-all was added",
+          "path": "/v1/auth/logout-all",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "POST /v1/auth/logout was added",
+          "path": "/v1/auth/logout",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "POST /v1/auth/otp/send was added",
+          "path": "/v1/auth/otp/send",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "POST /v1/auth/otp/verify was added",
+          "path": "/v1/auth/otp/verify",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "POST /v1/auth/session/context was added",
+          "path": "/v1/auth/session/context",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "GET /v1/auth/sessions was added",
+          "path": "/v1/auth/sessions",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "DELETE /v1/auth/sessions/{session_id} was added",
+          "path": "/v1/auth/sessions/{session_id}",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "POST /v1/auth/step-up/challenges was added",
+          "path": "/v1/auth/step-up/challenges",
+          "compatibility_exempt": false
+        },
+        {
+          "change_class": "additive",
+          "message": "POST /v1/auth/step-up/challenges/{challenge_id}/verify was added",
+          "path": "/v1/auth/step-up/challenges/{challenge_id}/verify",
+          "compatibility_exempt": false
+        }
+      ]
+    },
+    {
+      "code": "API-CHANGE-TRAILER",
+      "status": "not_applicable",
+      "message": "No API contract surface changes were supplied to the trailer gate.",
+      "owner": "Backend",
+      "action": "No action required.",
+      "paths": [],
+      "detected_change_class": "breaking",
+      "declared_trailer": null,
+      "required_owner_approval": false
+    },
+    {
+      "code": "DRIFT-OLD-CLIENT-COMPAT-FIXTURES",
+      "status": "pass",
+      "message": "Old-client compatibility fixtures passed.",
+      "owner": "Client Platform",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-contracts/fixtures/old-client-compatibility.v1.json"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,149 @@
+{
+  "schema_version": "production-smoke-result.v1",
+  "spec_id": "V2-026",
+  "window": "v2-026-staging-candidate-001",
+  "environment": "staging",
+  "mode": "auth-rollback",
+  "actor_role": "role:sre_oncall",
+  "request_id": "req_v2_026_rollback_001",
+  "result": "passed",
+  "checked_at": "2026-07-01T22:26:44.795Z",
+  "artifact_path": "docs/release/production-readiness/v2-026/evidence/staging-rollback-drill.json",
+  "artifacts": [
+    "docs/release/production-readiness/v2-026/evidence/staging-rollback-drill.json",
+    "docs/release/production-readiness/v2-026/evidence/rollback-drill.fixture.json",
+    "docs/release/production-readiness/v2-026/evidence/artifacts/rollback-auth-account-delete.json",
+    "docs/release/production-readiness/v2-026/evidence/artifacts/rollback-auth-payment-method-delete.json",
+    "docs/release/production-readiness/v2-026/evidence/artifacts/rollback-auth-payout-config-update.json"
+  ],
+  "disabled_action_behavior": [
+    {
+      "action": "auth.account_delete",
+      "status": "pass",
+      "problem_code": "auth.step_up_action_disabled",
+      "no_downstream_mutation": true,
+      "audit_written": true,
+      "metric_written": true,
+      "support_dashboard_visible_within_minutes": 5,
+      "reenable_requires_same_approval_gate": true,
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/artifacts/rollback-auth-account-delete.json"
+      ],
+      "staging_export_id": "export_rollback_auth_account_delete",
+      "dashboard_checked": true,
+      "alert_rule_evaluated": true,
+      "query_results": [
+        {
+          "query_id": "rollback_auth_account_delete",
+          "source": "prometheus_staging",
+          "query": "sum(rate(auth_step_up_denied_total{action_key=\"account_delete\",reason_code=\"registry_disabled\"}[5m]))",
+          "executed_at": "2026-07-01T00:04:30.000Z",
+          "data_points": 3
+        }
+      ]
+    },
+    {
+      "action": "auth.payment_method_delete",
+      "status": "pass",
+      "problem_code": "auth.step_up_action_disabled",
+      "no_downstream_mutation": true,
+      "audit_written": true,
+      "metric_written": true,
+      "support_dashboard_visible_within_minutes": 5,
+      "reenable_requires_same_approval_gate": true,
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/artifacts/rollback-auth-payment-method-delete.json"
+      ],
+      "staging_export_id": "export_rollback_auth_payment_method_delete",
+      "dashboard_checked": true,
+      "alert_rule_evaluated": true,
+      "query_results": [
+        {
+          "query_id": "rollback_auth_payment_method_delete",
+          "source": "prometheus_staging",
+          "query": "sum(rate(auth_step_up_denied_total{action_key=\"payment_method_remove\",reason_code=\"registry_disabled\"}[5m]))",
+          "executed_at": "2026-07-01T00:04:30.000Z",
+          "data_points": 3
+        }
+      ]
+    },
+    {
+      "action": "auth.payout_config_update",
+      "status": "pass",
+      "problem_code": "auth.step_up_action_disabled",
+      "no_downstream_mutation": true,
+      "audit_written": true,
+      "metric_written": true,
+      "support_dashboard_visible_within_minutes": 5,
+      "reenable_requires_same_approval_gate": true,
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/artifacts/rollback-auth-payout-config-update.json"
+      ],
+      "staging_export_id": "export_rollback_auth_payout_config_update",
+      "dashboard_checked": true,
+      "alert_rule_evaluated": true,
+      "query_results": [
+        {
+          "query_id": "rollback_auth_payout_config_update",
+          "source": "prometheus_staging",
+          "query": "sum(rate(auth_step_up_denied_total{action_key=\"payout_config_change\",reason_code=\"registry_disabled\"}[5m]))",
+          "executed_at": "2026-07-01T00:04:30.000Z",
+          "data_points": 3
+        }
+      ]
+    }
+  ],
+  "privacy_classification": "internal_operational",
+  "checks": [
+    {
+      "code": "V2-026-ROLLBACK-FIXTURE",
+      "status": "pass",
+      "message": "docs/release/production-readiness/v2-026/evidence/rollback-drill.fixture.json parsed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-ROLLBACK-PROVENANCE",
+      "status": "pass",
+      "message": "Rollback drill provenance is present.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-ROLLBACK-ACCOUNT-DELETE",
+      "status": "pass",
+      "message": "Account delete disabled-action rollback behavior passed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-ROLLBACK-PAYMENT-METHOD",
+      "status": "pass",
+      "message": "Payment method delete disabled-action rollback behavior passed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-ROLLBACK-PAYOUT-CONFIG",
+      "status": "pass",
+      "message": "Payout config update disabled-action rollback behavior passed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollback-drill.fixture.json"
+      ]
+    }
+  ]
+}

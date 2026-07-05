@@ -1,0 +1,1268 @@
+package main
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/hmac"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
+	"github.com/zapna/core/internal/api"
+	"github.com/zapna/core/internal/apiversioning"
+	"github.com/zapna/core/internal/authstepup"
+	"github.com/zapna/core/internal/buildinfo"
+	coredb "github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/jobs"
+)
+
+func TestNewHTTPServerSetsTimeouts(t *testing.T) {
+	server := newHTTPServer(":0", http.NewServeMux())
+
+	if server.ReadHeaderTimeout == 0 {
+		t.Fatalf("ReadHeaderTimeout must be set")
+	}
+	if server.ReadTimeout == 0 {
+		t.Fatalf("ReadTimeout must be set")
+	}
+	if server.WriteTimeout == 0 {
+		t.Fatalf("WriteTimeout must be set")
+	}
+	if server.IdleTimeout == 0 {
+		t.Fatalf("IdleTimeout must be set")
+	}
+}
+
+func TestProductionPublicListenerWiringHidesInternalRoutes(t *testing.T) {
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=public", "--addr=:0"}, readyProductionEnv().lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	handler := newProductionHandler(config, testBuildInfo())
+
+	request := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	request.RemoteAddr = "203.0.113.10:12345"
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	assertProblem(t, response, http.StatusNotFound, "object.not_found")
+
+	request = httptest.NewRequest(http.MethodGet, "/v1/openapi.json", nil)
+	request.RemoteAddr = "203.0.113.10:12345"
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	assertProblem(t, response, http.StatusNotFound, "object.not_found")
+	if strings.Contains(response.Body.String(), `"openapi"`) {
+		t.Fatalf("public production OpenAPI response leaked schema bytes: %s", response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/readiness", nil)
+	request.RemoteAddr = "203.0.113.10:12345"
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	assertProblem(t, response, http.StatusNotFound, "object.not_found")
+}
+
+func TestProductionHandlerPublishesConfiguredStepUpJWKS(t *testing.T) {
+	seed := make([]byte, ed25519.SeedSize)
+	for i := range seed {
+		seed[i] = byte(i + 1)
+	}
+	publicKey := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
+	publishedAt := time.Date(2026, 6, 29, 8, 0, 0, 0, time.UTC)
+	keyConfig, err := json.Marshal([]map[string]string{{
+		"kid":        "step-up-2026-06-a",
+		"x":          base64.RawURLEncoding.EncodeToString(publicKey),
+		"publish_at": publishedAt.Format(time.RFC3339),
+	}})
+	if err != nil {
+		t.Fatalf("marshal key config: %v", err)
+	}
+	signingKeyConfig, err := json.Marshal(map[string]string{
+		"kid":        "step-up-2026-06-a",
+		"d":          base64.RawURLEncoding.EncodeToString(seed),
+		"x":          base64.RawURLEncoding.EncodeToString(publicKey),
+		"publish_at": publishedAt.Format(time.RFC3339),
+	})
+	if err != nil {
+		t.Fatalf("marshal signing key config: %v", err)
+	}
+	env := readyProductionEnv()
+	env["ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON"] = string(keyConfig)
+	env["ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON"] = string(signingKeyConfig)
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=public", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	handler := newProductionHandler(config, testBuildInfo())
+
+	request := httptest.NewRequest(http.MethodGet, "/v1/auth/.well-known/jwks.json", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("JWKS status = %d, want 200: %s", response.Code, response.Body.String())
+	}
+	var body struct {
+		Keys []map[string]string `json:"keys"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatalf("JWKS response is not JSON: %v; body=%s", err, response.Body.String())
+	}
+	if len(body.Keys) != 1 {
+		t.Fatalf("JWKS keys = %#v, want exactly one configured public key", body.Keys)
+	}
+	key := body.Keys[0]
+	for field, want := range map[string]string{
+		"kty": "OKP",
+		"crv": "Ed25519",
+		"use": "sig",
+		"alg": "EdDSA",
+		"kid": "step-up-2026-06-a",
+		"x":   base64.RawURLEncoding.EncodeToString(publicKey),
+	} {
+		if key[field] != want {
+			t.Fatalf("JWKS %s = %q, want %q in %#v", field, key[field], want, key)
+		}
+	}
+}
+
+func TestProductionInternalListenerWiringExposesInternalControls(t *testing.T) {
+	env := readyProductionEnv()
+	env["ZAPNA_CORE_ADMIN_BEARER_TOKEN_SHA256"] = sha256Hex("admin-token")
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=internal", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	handler := newProductionHandler(config, testBuildInfo())
+
+	request := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	authorizeInternalControlRequest(request, "metrics.read")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("internal /metrics status = %d, want 200: %s", response.Code, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/v1/openapi.json", nil)
+	request.RemoteAddr = "10.0.0.10:12345"
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	assertProblem(t, response, http.StatusUpgradeRequired, "api.internal_version_unsupported")
+
+	request = httptest.NewRequest(http.MethodGet, "/v1/openapi.json", nil)
+	request.RemoteAddr = "10.0.0.10:12345"
+	request.Header.Set("X-Internal-API-Version", "1")
+	request.Header.Set(api.InternalCapabilityHeader, "api.contract.read")
+	request.Header.Set("Authorization", "Bearer admin-token")
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("authorized internal OpenAPI status = %d, want 200: %s", response.Code, response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), `"openapi"`) {
+		t.Fatalf("authorized internal OpenAPI response missing schema bytes: %s", response.Body.String())
+	}
+}
+
+func TestProductionHandlerWiresAdminServiceWhenRegistryDatabaseConfigured(t *testing.T) {
+	env := readyProductionEnv()
+	env["ZAPNA_DATABASE_URL"] = "postgres://zapna_test:zapna_test@127.0.0.1:1/zapna_test?sslmode=disable&connect_timeout=1"
+	env["ZAPNA_CORE_ADMIN_BEARER_TOKEN_SHA256"] = sha256Hex("admin-token")
+	env["ZAPNA_CORE_ADMIN_CAPABILITIES"] = apiversioning.CapabilityAPIVersioningRead
+	env["ZAPNA_CORE_ADMIN_CONTEXT_HMAC_SECRET"] = "test-admin-context-secret"
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=internal", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	handler := newProductionHandler(config, testBuildInfo())
+	request := httptest.NewRequest(http.MethodGet, "/v1/admin/api-versioning/namespaces", nil)
+	request.Header.Set("Authorization", "Bearer admin-token")
+	setSignedAdminContextForTest(t, request, "test-admin-context-secret", map[string]any{
+		"actor_id":     "00000000-0000-4000-8000-000000050001",
+		"actor_type":   apiversioning.ActorTypeHuman,
+		"capabilities": []string{apiversioning.CapabilityAPIVersioningRead},
+		"expires_at":   time.Now().UTC().Add(time.Minute).Format(time.RFC3339),
+	})
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code == http.StatusServiceUnavailable && strings.Contains(response.Body.String(), "api_versioning_admin_store") {
+		t.Fatalf("production admin route used dependency-unready fallback instead of wired store: %s", response.Body.String())
+	}
+}
+
+func TestProductionHandlerWiresSessionServiceWhenAuthConfigPresent(t *testing.T) {
+	seed := make([]byte, ed25519.SeedSize)
+	for i := range seed {
+		seed[i] = byte(i + 31)
+	}
+	publicKey := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
+	keyConfig, err := json.Marshal([]map[string]string{{
+		"kid":        "step-up-session-2026-06-a",
+		"x":          base64.RawURLEncoding.EncodeToString(publicKey),
+		"publish_at": "2026-06-29T08:00:00Z",
+	}})
+	if err != nil {
+		t.Fatalf("marshal key config: %v", err)
+	}
+	signingKeyConfig, err := json.Marshal(map[string]string{
+		"kid":        "step-up-session-2026-06-a",
+		"d":          base64.RawURLEncoding.EncodeToString(seed),
+		"x":          base64.RawURLEncoding.EncodeToString(publicKey),
+		"publish_at": "2026-06-29T08:00:00Z",
+	})
+	if err != nil {
+		t.Fatalf("marshal signing key config: %v", err)
+	}
+	env := readyProductionEnv()
+	env["ZAPNA_DATABASE_URL"] = "postgres://zapna_test:zapna_test@127.0.0.1:1/zapna_test?sslmode=disable&connect_timeout=1"
+	env["ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET"] = "v2-026-production-reference-hmac-key"
+	env["ZAPNA_CORE_KRATOS_PUBLIC_URL"] = "https://kratos-public.example.test"
+	env["ZAPNA_CORE_KRATOS_ADMIN_URL"] = "https://kratos-admin.example.test"
+	env["ZAPNA_CORE_STEP_UP_TOKEN_ISSUER"] = "https://api.zapna.test"
+	env["ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON"] = string(keyConfig)
+	env["ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON"] = string(signingKeyConfig)
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=internal", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	if service := newProductionSessionService(config); service != nil {
+		t.Fatalf("production session service must fail closed without Kratos admin bearer token")
+	}
+	env["ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN"] = "kratos-admin-token"
+	config, err = loadRuntimeConfig([]string{"--environment=production", "--listener=public", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config with bearer: %v", err)
+	}
+	if service := newProductionSessionService(config); service == nil {
+		t.Fatalf("production session service is nil when auth DB, HMAC, Kratos URLs, Kratos admin bearer, step-up issuer, and JWKS are configured")
+	} else if typed, ok := service.(*authstepup.SessionService); !ok ||
+		typed.ProtectedRouteGuard == nil ||
+		typed.ProtectedRouteGuard.Metrics == nil ||
+		typed.StepUpProofVerifier == nil ||
+		typed.TargetLoader == nil ||
+		typed.KratosRevoker == nil {
+		t.Fatalf("production session service must wire protected guard, guard metrics, proof verifier, target loader, and Kratos revoker, got %#v", service)
+	}
+	if service := newProductionStepUpChallengeService(config); service == nil {
+		t.Fatalf("production step-up challenge service is nil when auth DB, HMAC, and Kratos public URL are configured")
+	} else if typed, ok := service.(*authstepup.StepUpChallengeService); !ok ||
+		typed.Metrics == nil ||
+		typed.ProofEvidenceVerifier == nil ||
+		typed.TokenStore == nil ||
+		typed.TokenSigner == nil ||
+		!typed.ReferenceHasher.Available() {
+		t.Fatalf("production step-up challenge service must wire latency metrics, proof verifier, token store, signer, and hasher, got %#v", service)
+	}
+}
+
+func TestProductionStepUpChallengeGatesFailClosedWithoutAuthoritativeRiskAndProof(t *testing.T) {
+	ready := api.NewStaticReadinessChecker(
+		api.DependencyStatus{Name: api.DependencyAuthOTPDecisionStore, Ready: true},
+		api.DependencyStatus{Name: api.DependencyAuthOTPProofProvider, Ready: true},
+	)
+	risk := productionStepUpChallengeRiskChecker{Readiness: ready}
+	baseRiskInput := authstepup.StepUpChallengeRiskInput{
+		ActionKey:       authstepup.StepUpActionSessionReadAny,
+		ActorID:         "11111111-1111-4111-8111-111111111111",
+		ActorType:       authstepup.ActorTypePlatformMember,
+		SessionID:       "zs_aaaaaaaa-bbbbbbbb-cccccccc-dddddddd",
+		DeviceBindingID: "22222222-2222-4222-8222-222222222222",
+		TargetType:      "platform_case",
+		TargetID:        "33333333-3333-4333-8333-333333333333",
+		TargetHash:      "v1:test:9QhVaZv_Jp4zzya31PDfm3fEoar-VlmyNvaprUOavLs",
+		RequestID:       "44444444-4444-4444-8444-444444444444",
+	}
+
+	missingSourceDecision, err := risk.EvaluateStepUpChallengeRisk(context.Background(), baseRiskInput)
+	if err != nil {
+		t.Fatalf("missing source risk check returned error: %v", err)
+	}
+	if missingSourceDecision.Allowed || missingSourceDecision.Code != authstepup.CodeProviderUnavailableFailClosed {
+		t.Fatalf("missing source risk decision = %#v, want fail-closed provider unavailable", missingSourceDecision)
+	}
+
+	risk.PhoneRiskSource = fakeProductionPhoneRiskSource{risk: authstepup.PhoneRisk{State: authstepup.PhoneRiskStateClear}, found: true}
+	staffDecision, err := risk.EvaluateStepUpChallengeRisk(context.Background(), baseRiskInput)
+	if err != nil {
+		t.Fatalf("staff clear risk check returned error: %v", err)
+	}
+	if !staffDecision.Allowed || staffDecision.RiskDecisionID == "" || staffDecision.RiskDecisionID == "00000000-0000-0000-0000-000000000000" {
+		t.Fatalf("staff clear risk decision = %#v, want allowed with non-zero decision id", staffDecision)
+	}
+
+	customerInput := baseRiskInput
+	customerInput.ActorType = authstepup.ActorTypeCustomer
+	risk.PhoneRiskSource = fakeProductionPhoneRiskSource{}
+	customerDecision, err := risk.EvaluateStepUpChallengeRisk(context.Background(), customerInput)
+	if err != nil {
+		t.Fatalf("customer risk check returned error: %v", err)
+	}
+	if customerDecision.Allowed || customerDecision.Code != authstepup.CodeProviderUnavailableFailClosed {
+		t.Fatalf("customer risk decision = %#v, want fail-closed without authoritative phone risk", customerDecision)
+	}
+
+	risk.PhoneRiskSource = fakeProductionPhoneRiskSource{risk: authstepup.PhoneRisk{State: authstepup.PhoneRiskStateRecentPort}, found: true}
+	simSwapDecision, err := risk.EvaluateStepUpChallengeRisk(context.Background(), customerInput)
+	if err != nil {
+		t.Fatalf("sim-swap risk check returned error: %v", err)
+	}
+	if simSwapDecision.Allowed || simSwapDecision.Code != authstepup.CodeSIMSwapRisk || simSwapDecision.ReasonCode != "sim_swap_risk" {
+		t.Fatalf("sim-swap risk decision = %#v, want auth.sim_swap_risk", simSwapDecision)
+	}
+
+	risk.PhoneRiskSource = fakeProductionPhoneRiskSource{risk: authstepup.PhoneRisk{State: authstepup.PhoneRiskStateRecycledSuspected}, found: true}
+	recycledDecision, err := risk.EvaluateStepUpChallengeRisk(context.Background(), customerInput)
+	if err != nil {
+		t.Fatalf("recycled risk check returned error: %v", err)
+	}
+	if recycledDecision.Allowed || recycledDecision.Code != authstepup.CodeRecycledNumberRisk || recycledDecision.ReasonCode != "recycled_number_risk" {
+		t.Fatalf("recycled risk decision = %#v, want auth.recycled_number_risk", recycledDecision)
+	}
+
+	proofGate := productionStepUpChallengeProofGate{Readiness: ready}
+	proofDecision, err := proofGate.EvaluateStepUpChallengeProof(context.Background(), authstepup.StepUpChallengeProofInput{
+		ActionKey: authstepup.StepUpActionSessionReadAny,
+		Policy:    authstepup.ProofPolicyStaffTOTPOrWebAuthn,
+		ActorType: authstepup.ActorTypePlatformMember,
+		Methods:   []string{string(authstepup.ProofMethodTOTP)},
+		RequestID: baseRiskInput.RequestID,
+	})
+	if err != nil {
+		t.Fatalf("proof gate returned error: %v", err)
+	}
+	if !proofDecision.Available {
+		t.Fatalf("proof decision = %#v, want available when provider readiness is green", proofDecision)
+	}
+
+	proofDown := productionStepUpChallengeProofGate{Readiness: api.NewStaticReadinessChecker(api.DependencyStatus{Name: api.DependencyAuthOTPProofProvider, Ready: false})}
+	downDecision, err := proofDown.EvaluateStepUpChallengeProof(context.Background(), authstepup.StepUpChallengeProofInput{
+		ActionKey: authstepup.StepUpActionSessionReadAny,
+		Policy:    authstepup.ProofPolicyStaffTOTPOrWebAuthn,
+		ActorType: authstepup.ActorTypePlatformMember,
+		Methods:   []string{string(authstepup.ProofMethodTOTP)},
+		RequestID: baseRiskInput.RequestID,
+	})
+	if err != nil {
+		t.Fatalf("proof-down gate returned error: %v", err)
+	}
+	if downDecision.Available || downDecision.Code != authstepup.CodeProviderUnavailableFailClosed {
+		t.Fatalf("proof-down decision = %#v, want fail-closed provider unavailable", downDecision)
+	}
+}
+
+func TestProductionStepUpCapabilitySourceRequiresScopedDatabase(t *testing.T) {
+	var _ authstepup.TargetCapabilitySource = productionStepUpCapabilitySource{}
+	source := productionStepUpCapabilitySource{}
+	actor := authstepup.ActorBinding{ActorID: "11111111-1111-4111-8111-111111111111", ActorType: authstepup.ActorTypeTenantMember}
+
+	if _, err := source.CurrentCapabilitySnapshot(context.Background(), actor, "22222222-2222-4222-8222-222222222222"); err == nil {
+		t.Fatalf("CurrentCapabilitySnapshot without DB succeeded")
+	}
+	if _, err := source.LookupTenantCapability(context.Background(), actor, "22222222-2222-4222-8222-222222222222", "tenant.payout_config.write"); err == nil {
+		t.Fatalf("LookupTenantCapability without DB succeeded")
+	}
+	if _, err := source.LookupCaseCapability(context.Background(), actor, "33333333-3333-4333-8333-333333333333", "compliance.query.run"); err == nil {
+		t.Fatalf("LookupCaseCapability without DB succeeded")
+	}
+}
+
+func TestProductionStepUpTargetSourceUsesTenantScopedResourceAuthority(t *testing.T) {
+	actorID := "11111111-1111-4111-8111-111111111111"
+	tenantID := "22222222-2222-4222-8222-222222222222"
+	database := &recordingResourceAuthorityDB{
+		rows: map[string]coredb.AuthStepUpResourceAuthority{
+			"payment_method:pm_tenant": {
+				TargetType: "payment_method",
+				TargetID:   "pm_tenant",
+				TenantID:   coredb.NullableUUID{String: tenantID, Valid: true},
+				Status:     "active",
+			},
+			"payment_method:pm_owner": {
+				TargetType:   "payment_method",
+				TargetID:     "pm_owner",
+				OwnerActorID: coredb.NullableUUID{String: actorID, Valid: true},
+				Status:       "active",
+			},
+		},
+	}
+	source := productionStepUpTargetSource{DB: database}
+	ctx := authstepup.ContextWithTargetLookup(context.Background(), authstepup.TargetLookupContext{
+		RequestID:          "33333333-3333-4333-8333-333333333333",
+		ActorID:            actorID,
+		CandidateTenantIDs: []string{tenantID},
+	})
+
+	tenantTarget, err := source.LoadStepUpResourceTarget(ctx, "payment_method", "pm_tenant")
+	if err != nil {
+		t.Fatalf("LoadStepUpResourceTarget tenant row: %v", err)
+	}
+	if !tenantTarget.Exists || tenantTarget.TenantID != tenantID {
+		t.Fatalf("tenant target = %#v", tenantTarget)
+	}
+	if !database.queriedTenant(tenantID) {
+		t.Fatalf("resource authority was not queried under tenant context: %#v", database.queries)
+	}
+
+	ownerTarget, err := source.LoadStepUpResourceTarget(authstepup.ContextWithTargetLookup(context.Background(), authstepup.TargetLookupContext{
+		RequestID: "33333333-3333-4333-8333-333333333334",
+		ActorID:   actorID,
+	}), "payment_method", "pm_owner")
+	if err != nil {
+		t.Fatalf("LoadStepUpResourceTarget owner row: %v", err)
+	}
+	if !ownerTarget.Exists || ownerTarget.OwnerActorID != actorID || ownerTarget.TenantID != "" {
+		t.Fatalf("owner target = %#v", ownerTarget)
+	}
+}
+
+type fakeProductionPhoneRiskSource struct {
+	risk  authstepup.PhoneRisk
+	found bool
+	err   error
+}
+
+func (f fakeProductionPhoneRiskSource) LookupActorPhoneRisk(context.Context, authstepup.StepUpChallengeRiskInput) (authstepup.PhoneRisk, bool, error) {
+	return f.risk, f.found, f.err
+}
+
+type recordingResourceAuthorityDB struct {
+	rows    map[string]coredb.AuthStepUpResourceAuthority
+	queries []resourceAuthorityQuery
+}
+
+type resourceAuthorityQuery struct {
+	TenantID   string
+	ActorID    string
+	TargetType string
+	TargetID   string
+}
+
+func (d *recordingResourceAuthorityDB) Begin(context.Context) (coredb.Tx, error) {
+	return &recordingResourceAuthorityTx{db: d}, nil
+}
+
+func (d *recordingResourceAuthorityDB) QueryRow(context.Context, string, ...any) pgx.Row {
+	panic("direct QueryRow is not used by production resource authority tests")
+}
+
+func (d *recordingResourceAuthorityDB) queriedTenant(tenantID string) bool {
+	for _, query := range d.queries {
+		if query.TenantID == tenantID {
+			return true
+		}
+	}
+	return false
+}
+
+type recordingResourceAuthorityTx struct {
+	db       *recordingResourceAuthorityDB
+	tenantID string
+	actorID  string
+}
+
+func (tx *recordingResourceAuthorityTx) Exec(_ context.Context, statement string, _ ...any) (pgconn.CommandTag, error) {
+	if strings.HasPrefix(statement, "SET LOCAL app.tenant_id = ") {
+		tx.tenantID = strings.Trim(statement[len("SET LOCAL app.tenant_id = "):], "'")
+	}
+	if strings.HasPrefix(statement, "SET LOCAL app.actor_id = ") {
+		tx.actorID = strings.Trim(statement[len("SET LOCAL app.actor_id = "):], "'")
+	}
+	return pgconn.CommandTag{}, nil
+}
+
+func (tx *recordingResourceAuthorityTx) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	panic("Query is not used by production resource authority tests")
+}
+
+func (tx *recordingResourceAuthorityTx) QueryRow(_ context.Context, _ string, args ...any) pgx.Row {
+	targetType, _ := args[0].(string)
+	targetID, _ := args[1].(string)
+	tx.db.queries = append(tx.db.queries, resourceAuthorityQuery{
+		TenantID:   tx.tenantID,
+		ActorID:    tx.actorID,
+		TargetType: targetType,
+		TargetID:   targetID,
+	})
+	row, ok := tx.db.rows[targetType+":"+targetID]
+	if !ok {
+		return resourceAuthorityRow{err: pgx.ErrNoRows}
+	}
+	if row.TenantID.Valid && tx.tenantID == row.TenantID.String {
+		return resourceAuthorityRow{row: row}
+	}
+	if !row.TenantID.Valid && row.OwnerActorID.Valid && tx.tenantID == coredb.PlatformTenantID && tx.actorID == row.OwnerActorID.String {
+		return resourceAuthorityRow{row: row}
+	}
+	return resourceAuthorityRow{err: pgx.ErrNoRows}
+}
+
+func (tx *recordingResourceAuthorityTx) Commit(context.Context) error {
+	return nil
+}
+
+func (tx *recordingResourceAuthorityTx) Rollback(context.Context) error {
+	return nil
+}
+
+type resourceAuthorityRow struct {
+	row coredb.AuthStepUpResourceAuthority
+	err error
+}
+
+func (r resourceAuthorityRow) Scan(dest ...any) error {
+	if r.err != nil {
+		return r.err
+	}
+	*(dest[0].(*string)) = r.row.TargetType
+	*(dest[1].(*string)) = r.row.TargetID
+	*(dest[2].(*string)) = r.row.TenantID.String
+	*(dest[3].(*bool)) = r.row.TenantID.Valid
+	*(dest[4].(*string)) = r.row.OwnerActorID.String
+	*(dest[5].(*bool)) = r.row.OwnerActorID.Valid
+	*(dest[6].(*string)) = r.row.Status
+	*(dest[7].(*sql.NullTime)) = r.row.SoftDeletedAt
+	return nil
+}
+
+func TestProductionAdminResolverRequiresSignedStepUpEvidence(t *testing.T) {
+	env := readyProductionEnv()
+	env["ZAPNA_CORE_ADMIN_BEARER_TOKEN_SHA256"] = sha256Hex("admin-token")
+	env["ZAPNA_CORE_ADMIN_ACTOR_ID"] = "00000000-0000-4000-8000-000000050001"
+	env["ZAPNA_CORE_ADMIN_CAPABILITIES"] = apiversioning.CapabilityAPIVersioningNamespaceWrite
+	env["ZAPNA_CORE_ADMIN_STEP_UP"] = "true"
+	env["ZAPNA_CORE_ADMIN_CONTEXT_HMAC_SECRET"] = "test-admin-context-secret"
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=internal", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	resolver := productionAdminContextResolver(config)
+	if resolver == nil {
+		return
+	}
+	request := httptest.NewRequest(http.MethodPost, "/v1/admin/api-versioning/namespaces", nil)
+	request.Header.Set("Authorization", "Bearer admin-token")
+
+	actor, err := resolver(request, "00000000-0000-4000-8000-000000050998")
+	if err == nil && actor.FreshStepUp {
+		t.Fatalf("resolver accepted static env step-up without signed per-request evidence: %#v", actor)
+	}
+}
+
+func TestProductionReadinessFailsClosedWhenDependencyNotWired(t *testing.T) {
+	env := readyProductionEnv()
+	env["ZAPNA_CORE_ADMIN_BEARER_TOKEN_SHA256"] = sha256Hex("admin-token")
+	delete(env, "ZAPNA_CORE_READINESS_AUDIT_SINK")
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=internal", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	handler := newProductionHandler(config, testBuildInfo())
+
+	request := httptest.NewRequest(http.MethodGet, "/readiness", nil)
+	authorizeInternalControlRequest(request, "system.readiness.read")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	assertProblem(t, response, http.StatusServiceUnavailable, "system.dependency_unready")
+	if !strings.Contains(response.Body.String(), api.DependencyAuditSink) {
+		t.Fatalf("readiness response missing audit sink dependency: %s", response.Body.String())
+	}
+}
+
+func TestProductionReadinessFailsClosedWhenOTPPipelineNotWired(t *testing.T) {
+	env := readyProductionEnv()
+	env["ZAPNA_CORE_ADMIN_BEARER_TOKEN_SHA256"] = sha256Hex("admin-token")
+	delete(env, "ZAPNA_CORE_READINESS_AUTH_OTP_PROOF_PROVIDER")
+	delete(env, "ZAPNA_CORE_READINESS_AUTH_OTP_ACCOUNT_RESOLVER")
+	delete(env, "ZAPNA_CORE_READINESS_AUTH_OTP_DECISION_STORE")
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=internal", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	handler := newProductionHandler(config, testBuildInfo())
+
+	request := httptest.NewRequest(http.MethodGet, "/readiness", nil)
+	authorizeInternalControlRequest(request, "system.readiness.read")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	assertProblem(t, response, http.StatusServiceUnavailable, "system.dependency_unready")
+	body := response.Body.String()
+	for _, dependency := range []string{"auth_otp_proof_provider", "auth_otp_account_resolver", "auth_otp_decision_store"} {
+		if !strings.Contains(body, dependency) {
+			t.Fatalf("readiness response missing %s dependency: %s", dependency, body)
+		}
+	}
+}
+
+func TestProductionReadinessFailsClosedWhenAuthSessionPipelineNotWired(t *testing.T) {
+	env := readyProductionEnv()
+	env["ZAPNA_CORE_ADMIN_BEARER_TOKEN_SHA256"] = sha256Hex("admin-token")
+	delete(env, "ZAPNA_CORE_READINESS_AUTH_SESSION_SERVICE")
+	delete(env, "ZAPNA_CORE_READINESS_AUTH_KRATOS_PUBLIC")
+	delete(env, "ZAPNA_CORE_READINESS_AUTH_KRATOS_ADMIN")
+	delete(env, "ZAPNA_CORE_READINESS_AUTH_REFERENCE_HASHER")
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=internal", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	handler := newProductionHandler(config, testBuildInfo())
+
+	request := httptest.NewRequest(http.MethodGet, "/readiness", nil)
+	authorizeInternalControlRequest(request, "system.readiness.read")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	assertProblem(t, response, http.StatusServiceUnavailable, "system.dependency_unready")
+	body := response.Body.String()
+	for _, dependency := range []string{"auth_session_service", "auth_kratos_public", "auth_kratos_admin", "auth_reference_hasher"} {
+		if !strings.Contains(body, dependency) {
+			t.Fatalf("readiness response missing %s dependency: %s", dependency, body)
+		}
+	}
+}
+
+func TestProductionReadinessFailsClosedWhenStepUpTokenPipelineNotWired(t *testing.T) {
+	env := readyProductionEnv()
+	env["ZAPNA_CORE_ADMIN_BEARER_TOKEN_SHA256"] = sha256Hex("admin-token")
+	delete(env, "ZAPNA_CORE_READINESS_AUTH_STEP_UP_TOKEN_ISSUER")
+	delete(env, "ZAPNA_CORE_READINESS_AUTH_STEP_UP_JWKS")
+	delete(env, "ZAPNA_CORE_READINESS_AUTH_STEP_UP_SIGNING_KEY")
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=internal", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	handler := newProductionHandler(config, testBuildInfo())
+
+	request := httptest.NewRequest(http.MethodGet, "/readiness", nil)
+	authorizeInternalControlRequest(request, "system.readiness.read")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	assertProblem(t, response, http.StatusServiceUnavailable, "system.dependency_unready")
+	body := response.Body.String()
+	for _, dependency := range []string{"auth_step_up_token_issuer", "auth_step_up_jwks", "auth_step_up_signing_key"} {
+		if !strings.Contains(body, dependency) {
+			t.Fatalf("readiness response missing %s dependency: %s", dependency, body)
+		}
+	}
+}
+
+func TestProductionRuntimeConfigRequiresStepUpTokenSigningPipeline(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		env     string
+		wantErr string
+	}{
+		{name: "issuer", env: "ZAPNA_CORE_STEP_UP_TOKEN_ISSUER", wantErr: "ZAPNA_CORE_STEP_UP_TOKEN_ISSUER"},
+		{name: "jwks", env: "ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON", wantErr: "ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON"},
+		{name: "signing key", env: "ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON", wantErr: "ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := readyProductionEnv()
+			delete(env, tc.env)
+
+			_, err := loadRuntimeConfig([]string{"--environment=production", "--listener=internal", "--addr=:0"}, env.lookup)
+
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("loadRuntimeConfig error = %v, want mention %s", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestProductionRuntimeConfigRequiresStepUpSigningKeyPublishedInJWKS(t *testing.T) {
+	env := readyProductionEnv()
+	signingSeed := make([]byte, ed25519.SeedSize)
+	for i := range signingSeed {
+		signingSeed[i] = byte(i + 91)
+	}
+	signingPublicKey := ed25519.NewKeyFromSeed(signingSeed).Public().(ed25519.PublicKey)
+	signingKeyConfig, err := json.Marshal(map[string]string{
+		"kid":        "step-up-signing-only-2026-06-a",
+		"d":          base64.RawURLEncoding.EncodeToString(signingSeed),
+		"x":          base64.RawURLEncoding.EncodeToString(signingPublicKey),
+		"publish_at": "2026-06-29T08:00:00Z",
+	})
+	if err != nil {
+		t.Fatalf("marshal mismatched signing key config: %v", err)
+	}
+	env["ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON"] = string(signingKeyConfig)
+
+	_, err = loadRuntimeConfig([]string{"--environment=production", "--listener=internal", "--addr=:0"}, env.lookup)
+
+	if err == nil || !strings.Contains(err.Error(), "ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON must match a published ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON key") {
+		t.Fatalf("loadRuntimeConfig error = %v, want signing/JWKS mismatch", err)
+	}
+}
+
+func TestProductionHandlerWiresMobileKillSwitchFromConfig(t *testing.T) {
+	env := readyProductionEnv()
+	env["ZAPNA_CORE_MOBILE_KILL_SWITCH_BLOCK_ALL"] = "true"
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=public", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	handler := newProductionHandler(config, testBuildInfo())
+
+	request := mobileRequest(http.MethodGet, "/v1/_meta/routes")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	assertProblem(t, response, http.StatusServiceUnavailable, "mobile.kill_switch_blocked")
+	if response.Header().Get(apiversioning.CompatibilityDecisionHeader) != string(apiversioning.DecisionKillSwitchBlocked) {
+		t.Fatalf("compatibility decision header = %q", response.Header().Get(apiversioning.CompatibilityDecisionHeader))
+	}
+
+	request = mobileRequest(http.MethodGet, "/v1/_meta/version-policy?app=customer&platform=android&native_version=1.0.0&build_number=100&runtime_version=1.0.0&update_channel=production&api_client_version=1.0.0")
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("version-policy status = %d, want 200: %s", response.Code, response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), `"decision":"kill_switch_blocked"`) {
+		t.Fatalf("version-policy did not expose kill-switch decision: %s", response.Body.String())
+	}
+}
+
+func TestProductionVersionPolicyFailsClosedWhenRegistryDatabaseUnavailable(t *testing.T) {
+	env := readyProductionEnv()
+	env["ZAPNA_DATABASE_URL"] = "postgres://zapna_test:zapna_test@127.0.0.1:1/zapna_test?sslmode=disable&connect_timeout=1"
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=public", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	handler := newProductionHandler(config, testBuildInfo())
+
+	request := mobileRequest(http.MethodGet, "/v1/_meta/version-policy?app=customer&platform=android&native_version=1.0.0&build_number=100&runtime_version=1.0.0&update_channel=production&api_client_version=1.0.0")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	assertProblem(t, response, http.StatusServiceUnavailable, "system.internal")
+	if strings.Contains(response.Body.String(), "default-customer-android") {
+		t.Fatalf("version-policy fell back to default compatibility policy: %s", response.Body.String())
+	}
+}
+
+func TestProductionMobileKillSwitchCanTargetSpecificRoute(t *testing.T) {
+	env := readyProductionEnv()
+	env["ZAPNA_CORE_MOBILE_KILL_SWITCH_ROUTES"] = "/v1/_meta/routes"
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=public", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	handler := newProductionHandler(config, testBuildInfo())
+
+	request := mobileRequest(http.MethodGet, "/v1/_meta/routes")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	assertProblem(t, response, http.StatusServiceUnavailable, "mobile.kill_switch_blocked")
+}
+
+func TestV2050BackgroundJobPlanWiresSlice07Schedules(t *testing.T) {
+	now := time.Date(2026, 6, 29, 10, 31, 0, 0, time.UTC)
+	config := runtimeConfig{
+		Environment:            api.EnvironmentProduction,
+		RegistryDatabaseURL:    "postgres://zapna_test:zapna_test@127.0.0.1:5432/zapna_test?sslmode=disable",
+		CompatibilityTelemetry: apiversioning.NewTransientCompatibilityTelemetrySink(func() time.Time { return now }),
+	}
+
+	plan := v2050BackgroundJobPlan(config, testBuildInfo())
+
+	intervals := map[string]time.Duration{}
+	for _, job := range plan.Jobs {
+		intervals[job.Name] = job.Interval
+	}
+	for name, interval := range map[string]time.Duration{
+		"api.idempotency_cleanup":             time.Hour,
+		"api.webhook_dead_letter_alert":       15 * time.Minute,
+		"api.audit_write_health":              5 * time.Minute,
+		"api.rate_limit_policy_sync":          5 * time.Minute,
+		"api.mobile_compatibility_aggregate":  15 * time.Minute,
+		"api.eas_rollout_monitor":             5 * time.Minute,
+		"api.route_registry_reconcile":        time.Hour,
+		"api.deprecation_header_audit":        time.Hour,
+		"api.sunset_gate_evaluate":            time.Hour,
+		"api.mobile_policy_deadline_enforcer": time.Hour,
+	} {
+		if intervals[name] != interval {
+			t.Fatalf("%s interval = %s, want %s in %#v", name, intervals[name], interval, intervals)
+		}
+	}
+	if plan.AggregateJob.Store == nil {
+		t.Fatalf("mobile compatibility aggregate job must have a production store")
+	}
+	if plan.AggregateJob.Environment != api.EnvironmentProduction {
+		t.Fatalf("aggregate job environment = %q, want production", plan.AggregateJob.Environment)
+	}
+	if len(plan.AggregateJob.ActiveSurfaces) != len(jobs.DefaultActiveMobileSurfaces()) {
+		t.Fatalf("aggregate job active surfaces = %#v", plan.AggregateJob.ActiveSurfaces)
+	}
+	if _, ok := plan.AggregateJob.Store.(jobs.MobileCompatibilityAggregateStore); !ok {
+		t.Fatalf("aggregate store does not implement jobs.MobileCompatibilityAggregateStore")
+	}
+	if plan.EASRolloutMonitorJob.Store == nil {
+		t.Fatalf("EAS rollout monitor schedule job must have a production store")
+	}
+	if plan.SunsetGateEvaluateJob.Store == nil {
+		t.Fatalf("sunset gate evaluate job must have a production store")
+	}
+}
+
+func TestScheduledIdempotencyCleanupUsesDryRunCutoffWithMovingClock(t *testing.T) {
+	now := time.Date(2026, 7, 2, 14, 15, 0, 0, time.UTC)
+	store := &recordingMainCleanupStore{expired: 2}
+	job := jobs.IdempotencyCleanupJob{
+		Store: store,
+		Now: func() time.Time {
+			current := now
+			now = now.Add(time.Millisecond)
+			return current
+		},
+	}
+
+	if err := runScheduledIdempotencyCleanup(context.Background(), job); err != nil {
+		t.Fatalf("scheduled cleanup returned error: %v", err)
+	}
+	if store.deleted != 2 {
+		t.Fatalf("scheduled cleanup deleted = %d, want 2", store.deleted)
+	}
+	if store.countFilters[0].ExpiresBefore != store.deleteFilter.ExpiresBefore {
+		t.Fatalf("delete cutoff = %s, want dry-run cutoff %s", store.deleteFilter.ExpiresBefore, store.countFilters[0].ExpiresBefore)
+	}
+}
+
+func TestV2004IdempotencyCleanupRuntimeStorePurgesExpiredTenantRowsAndRespectsHolds(t *testing.T) {
+	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("ZAPNA_TEST_DATABASE_URL is not set")
+	}
+
+	ctx := context.Background()
+	runCoreMigrationsForMainTest(t, dsn)
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect test database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+
+	now := time.Date(2026, 7, 2, 13, 45, 0, 0, time.UTC)
+	scope := "test.cleanup.runtime." + time.Now().UTC().Format("20060102T150405.000000000")
+	insertCleanupFixture := func(key string, expiresAt time.Time, retentionHoldUntil any, reconciliationHoldUntil any) {
+		t.Helper()
+		err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+			TenantID:  "11111111-1111-4111-8111-111111111111",
+			RequestID: "33333333-3333-4333-8333-333333333331",
+			ActorID:   "operator:cleanup-test",
+		}, func(ctx context.Context, tx coredb.Tx) error {
+			_, err := tx.Exec(ctx, `
+				INSERT INTO idempotency_record (
+					tenant_id, scope, key, request_hash, state, actor_type, actor_id,
+					request_id, expires_at, retention_hold_until, reconciliation_hold_until,
+					created_at, updated_at
+				)
+				VALUES (
+					$1, $2, $3, 'sha256:cleanup-runtime', 'completed', 'operator', 'operator:cleanup-test',
+					'33333333-3333-4333-8333-333333333331', $4, $5, $6,
+					$7::timestamptz - interval '2 hours', $7::timestamptz - interval '2 hours'
+				)
+				ON CONFLICT (tenant_id, scope, key) DO NOTHING
+			`, "11111111-1111-4111-8111-111111111111", scope, key, expiresAt, retentionHoldUntil, reconciliationHoldUntil, now)
+			return err
+		})
+		if err != nil {
+			t.Fatalf("insert cleanup fixture %s: %v", key, err)
+		}
+	}
+	insertCleanupFixture("cleanup-expired-eligible", now.Add(-2*time.Hour), nil, nil)
+	insertCleanupFixture("cleanup-retention-hold", now.Add(-2*time.Hour), now.Add(time.Hour), nil)
+	insertCleanupFixture("cleanup-reconciliation-hold", now.Add(-2*time.Hour), nil, now.Add(time.Hour))
+	insertCleanupFixture("cleanup-not-expired", now.Add(time.Hour), nil, nil)
+
+	store := &v2050RuntimeJobStore{
+		Environment:         api.EnvironmentProduction,
+		RegistryDatabaseURL: dsn,
+		Now:                 func() time.Time { return now },
+	}
+	filter := jobs.IdempotencyCleanupFilter{
+		Now:                        now,
+		ExpiresBefore:              now,
+		ExcludeRetentionHolds:      true,
+		ExcludeReconciliationHolds: true,
+	}
+	count, err := store.CountExpired(ctx, filter)
+	if err != nil {
+		t.Fatalf("CountExpired returned error: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("CountExpired = %d, want only the eligible expired tenant row", count)
+	}
+	deleted, err := store.DeleteExpired(ctx, filter)
+	if err != nil {
+		t.Fatalf("DeleteExpired returned error: %v", err)
+	}
+	if deleted != 1 {
+		t.Fatalf("DeleteExpired = %d, want only the eligible expired tenant row", deleted)
+	}
+
+	var remainingExpired int
+	err = coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID:  "11111111-1111-4111-8111-111111111111",
+		RequestID: "33333333-3333-4333-8333-333333333332",
+		ActorID:   "operator:cleanup-test",
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM idempotency_record
+			WHERE scope = $1 AND expires_at < $2
+		`, scope, now).Scan(&remainingExpired)
+	})
+	if err != nil {
+		t.Fatalf("count remaining cleanup fixtures: %v", err)
+	}
+	if remainingExpired != 2 {
+		t.Fatalf("remaining expired rows = %d, want the two held rows preserved", remainingExpired)
+	}
+}
+
+func TestProductionRuntimeConfigRejectsTransientCompatibilityTelemetry(t *testing.T) {
+	env := readyProductionEnv()
+	delete(env, "ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND")
+
+	_, err := loadRuntimeConfig([]string{"--environment=production", "--listener=public", "--addr=:0"}, env.lookup)
+	if err == nil || !strings.Contains(err.Error(), "persistent compatibility telemetry") {
+		t.Fatalf("production transient compatibility telemetry error = %v", err)
+	}
+}
+
+func TestProductionCompatibilityTelemetryPersistentBackendRequiresDatabaseURL(t *testing.T) {
+	config := runtimeConfig{
+		Environment:                   api.EnvironmentProduction,
+		CompatibilityTelemetryBackend: "persistent_stream",
+	}
+
+	cleanup, err := configureCompatibilityTelemetry(context.Background(), &config)
+	defer cleanup()
+
+	if err == nil || !strings.Contains(err.Error(), "persistent compatibility telemetry backend is unavailable") {
+		t.Fatalf("configureCompatibilityTelemetry error = %v, want persistent telemetry unavailable", err)
+	}
+	if config.CompatibilityTelemetry != nil {
+		t.Fatalf("production persistent telemetry was configured without a database URL")
+	}
+}
+
+func TestProductionCompatibilityAggregateFailsWhenPersistentTelemetryIsUnavailable(t *testing.T) {
+	config := runtimeConfig{
+		Environment:                   api.EnvironmentProduction,
+		CompatibilityTelemetryBackend: "persistent_stream",
+	}
+	plan := v2050BackgroundJobPlan(config, testBuildInfo())
+	store, ok := plan.AggregateJob.Store.(*v2050RuntimeJobStore)
+	if !ok {
+		t.Fatalf("aggregate store = %T, want *v2050RuntimeJobStore", plan.AggregateJob.Store)
+	}
+
+	_, err := store.ReadRawCompatibilityObservations(context.Background(), jobs.CompatibilityAggregateWindow{
+		Start: time.Date(2026, 6, 29, 9, 0, 0, 0, time.UTC),
+		End:   time.Date(2026, 6, 29, 9, 15, 0, 0, time.UTC),
+	})
+	if err == nil || !strings.Contains(err.Error(), "persistent compatibility telemetry backend is unavailable") {
+		t.Fatalf("ReadRawCompatibilityObservations error = %v, want fail-closed persistent telemetry error", err)
+	}
+}
+
+func TestSunsetGateCandidateApprovalStateRequiresExplicitProductionApprovals(t *testing.T) {
+	releaseApproved, platformApproved := sunsetGateCandidateApprovalStateFromEvidence([]byte(`{}`))
+	if releaseApproved || platformApproved {
+		t.Fatalf("empty evidence approvals = release %v platform %v, want both false", releaseApproved, platformApproved)
+	}
+
+	releaseApproved, platformApproved = sunsetGateCandidateApprovalStateFromEvidence([]byte(`{
+		"release_owner_approval_id": "rel-approval-001",
+		"api_platform_owner_approval_id": "api-platform-approval-001"
+	}`))
+	if !releaseApproved || !platformApproved {
+		t.Fatalf("approval-id evidence approvals = release %v platform %v, want both true", releaseApproved, platformApproved)
+	}
+
+	releaseApproved, platformApproved = sunsetGateCandidateApprovalStateFromEvidence([]byte(`{
+		"release_owner_approved": true,
+		"api_platform_owner_approved": true
+	}`))
+	if !releaseApproved || !platformApproved {
+		t.Fatalf("explicit boolean evidence approvals = release %v platform %v, want both true", releaseApproved, platformApproved)
+	}
+
+	releaseApproved, platformApproved = sunsetGateCandidateApprovalStateFromEvidence([]byte(`{
+		"approver_actor_ids": ["00000000-0000-4000-8000-000000050101", "00000000-0000-4000-8000-000000050102"]
+	}`))
+	if releaseApproved || platformApproved {
+		t.Fatalf("unqualified approver actor IDs must not be treated as role approvals: release %v platform %v", releaseApproved, platformApproved)
+	}
+}
+
+func TestSunsetGateEvidencePersistenceSQLDoesNotIncrementVersionForIdenticalEvidence(t *testing.T) {
+	sql := sunsetGateEvidencePersistenceSQL()
+	if !strings.Contains(sql, "sunset_gate_evidence IS DISTINCT FROM jsonb_strip_nulls") {
+		t.Fatalf("sunset gate evidence SQL must compare merged JSONB payloads before version increment:\n%s", sql)
+	}
+	if !strings.Contains(sql, "expected_version = CASE WHEN sunset_gate_evidence IS DISTINCT FROM jsonb_strip_nulls") ||
+		!strings.Contains(sql, "THEN expected_version + 1 ELSE expected_version END") {
+		t.Fatalf("sunset gate evidence SQL must keep expected_version stable for identical evidence:\n%s", sql)
+	}
+}
+
+func TestSunsetGateEvidencePersistenceSQLPreservesApprovalEvidenceForNextRun(t *testing.T) {
+	sql := sunsetGateEvidencePersistenceSQL()
+	for _, fragment := range []string{
+		"release_owner_approved",
+		"api_platform_owner_approved",
+		"release_owner_approval_id",
+		"release_owner_approval_actor_id",
+		"api_platform_owner_approval_id",
+		"api_platform_owner_approval_actor_id",
+	} {
+		if !strings.Contains(sql, fragment) {
+			t.Fatalf("sunset gate evidence SQL must preserve %s for consecutive evaluations:\n%s", fragment, sql)
+		}
+	}
+}
+
+func TestRuntimeConfigUsesEnvForListenerTimeoutsAndShutdown(t *testing.T) {
+	env := readyProductionEnv()
+	env["ZAPNA_CORE_ENVIRONMENT"] = "staging"
+	env["ZAPNA_CORE_LISTENER"] = "internal"
+	env["ZAPNA_CORE_ADDR"] = "127.0.0.1:9090"
+	env["ZAPNA_CORE_READ_HEADER_TIMEOUT"] = "2s"
+	env["ZAPNA_CORE_READ_TIMEOUT"] = "3s"
+	env["ZAPNA_CORE_WRITE_TIMEOUT"] = "4s"
+	env["ZAPNA_CORE_IDLE_TIMEOUT"] = "5s"
+	env["ZAPNA_CORE_SHUTDOWN_TIMEOUT"] = "6s"
+
+	config, err := loadRuntimeConfig(nil, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+
+	if config.Environment != api.EnvironmentStaging || config.Listener != api.ListenerInternal || config.Addr != "127.0.0.1:9090" {
+		t.Fatalf("runtime config listener fields = %#v", config)
+	}
+	if config.ReadHeaderTimeout != 2*time.Second || config.ReadTimeout != 3*time.Second ||
+		config.WriteTimeout != 4*time.Second || config.IdleTimeout != 5*time.Second ||
+		config.ShutdownTimeout != 6*time.Second {
+		t.Fatalf("runtime config timeout fields = %#v", config)
+	}
+}
+
+func TestServeShutsDownWhenContextIsCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	server := newHTTPServer("127.0.0.1:0", http.NewServeMux())
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- serve(ctx, server, 100*time.Millisecond)
+	}()
+
+	cancel()
+
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("serve returned error on shutdown: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("serve did not shut down after context cancellation")
+	}
+}
+
+type testEnv map[string]string
+
+func readyProductionEnv() testEnv {
+	env := testEnv{
+		"ZAPNA_CORE_READINESS_POSTGRES":                  "ready",
+		"ZAPNA_CORE_READINESS_REDIS_RATE_LIMITER":        "ready",
+		"ZAPNA_CORE_READINESS_MIGRATION_VERSION":         "ready",
+		"ZAPNA_CORE_READINESS_AUDIT_SINK":                "ready",
+		"ZAPNA_CORE_READINESS_WORKER":                    "ready",
+		"ZAPNA_CORE_READINESS_AUTH_OTP_PROOF_PROVIDER":   "ready",
+		"ZAPNA_CORE_READINESS_AUTH_OTP_ACCOUNT_RESOLVER": "ready",
+		"ZAPNA_CORE_READINESS_AUTH_OTP_DECISION_STORE":   "ready",
+		"ZAPNA_CORE_READINESS_AUTH_SESSION_SERVICE":      "ready",
+		"ZAPNA_CORE_READINESS_AUTH_KRATOS_PUBLIC":        "ready",
+		"ZAPNA_CORE_READINESS_AUTH_KRATOS_ADMIN":         "ready",
+		"ZAPNA_CORE_READINESS_AUTH_REFERENCE_HASHER":     "ready",
+		"ZAPNA_CORE_READINESS_AUTH_STEP_UP_TOKEN_ISSUER": "ready",
+		"ZAPNA_CORE_READINESS_AUTH_STEP_UP_JWKS":         "ready",
+		"ZAPNA_CORE_READINESS_AUTH_STEP_UP_SIGNING_KEY":  "ready",
+		"ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND":     "persistent_stream",
+		"ZAPNA_DATABASE_URL":                             "postgres://zapna_test:zapna_test@127.0.0.1:5432/zapna_test?sslmode=disable",
+	}
+	addDefaultStepUpTokenEnv(env)
+	return env
+}
+
+func addDefaultStepUpTokenEnv(env testEnv) {
+	seed := make([]byte, ed25519.SeedSize)
+	for i := range seed {
+		seed[i] = byte(i + 61)
+	}
+	publicKey := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
+	jwksConfig, err := json.Marshal([]map[string]string{{
+		"kid":        "step-up-ready-2026-06-a",
+		"x":          base64.RawURLEncoding.EncodeToString(publicKey),
+		"publish_at": "2026-06-29T08:00:00Z",
+	}})
+	if err != nil {
+		panic(err)
+	}
+	signingKeyConfig, err := json.Marshal(map[string]string{
+		"kid":        "step-up-ready-2026-06-a",
+		"d":          base64.RawURLEncoding.EncodeToString(seed),
+		"x":          base64.RawURLEncoding.EncodeToString(publicKey),
+		"publish_at": "2026-06-29T08:00:00Z",
+	})
+	if err != nil {
+		panic(err)
+	}
+	env["ZAPNA_CORE_STEP_UP_TOKEN_ISSUER"] = "https://api.zapna.test"
+	env["ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON"] = string(jwksConfig)
+	env["ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON"] = string(signingKeyConfig)
+}
+
+func authorizeInternalControlRequest(request *http.Request, capability string) {
+	request.RemoteAddr = "10.0.0.10:12345"
+	request.Header.Set(apiversioning.InternalAPIVersionHeader, apiversioning.InternalAPIVersion)
+	request.Header.Set(api.InternalCapabilityHeader, capability)
+	request.Header.Set("Authorization", "Bearer admin-token")
+}
+
+func (e testEnv) lookup(key string) (string, bool) {
+	value, ok := e[key]
+	return value, ok
+}
+
+func setSignedAdminContextForTest(t *testing.T, request *http.Request, secret string, claims map[string]any) {
+	t.Helper()
+	body, err := json.Marshal(claims)
+	if err != nil {
+		t.Fatalf("marshal admin context: %v", err)
+	}
+	encoded := base64.RawURLEncoding.EncodeToString(body)
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(encoded))
+	request.Header.Set(adminContextHeader, encoded)
+	request.Header.Set(adminContextSignatureHeader, "sha256="+hex.EncodeToString(mac.Sum(nil)))
+}
+
+func testBuildInfo() buildinfo.Info {
+	return buildinfo.Info{
+		Service:       "core",
+		Version:       "v1",
+		Owner:         "Backend/SRE",
+		BuildSHA:      "abc1234",
+		SchemaVersion: "core.v1",
+	}
+}
+
+func runCoreMigrationsForMainTest(t *testing.T, dsn string) {
+	t.Helper()
+
+	sqlDB, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open migration database: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	sqlDB.SetMaxIdleConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := goose.SetDialect("postgres"); err != nil {
+		t.Fatalf("set goose dialect: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(context.Background(), "SELECT pg_advisory_lock(2004, 2)"); err != nil {
+		t.Fatalf("lock core migrations: %v", err)
+	}
+	defer func() {
+		if _, err := sqlDB.ExecContext(context.Background(), "SELECT pg_advisory_unlock(2004, 2)"); err != nil {
+			t.Fatalf("unlock core migrations: %v", err)
+		}
+	}()
+	if err := goose.Up(sqlDB, filepath.Join("..", "..", "migrations")); err != nil {
+		t.Fatalf("run migrations: %v", err)
+	}
+}
+
+type recordingMainCleanupStore struct {
+	expired      int64
+	deleted      int64
+	countFilters []jobs.IdempotencyCleanupFilter
+	deleteFilter jobs.IdempotencyCleanupFilter
+}
+
+func (s *recordingMainCleanupStore) CountExpired(_ context.Context, filter jobs.IdempotencyCleanupFilter) (int64, error) {
+	s.countFilters = append(s.countFilters, filter)
+	return s.expired, nil
+}
+
+func (s *recordingMainCleanupStore) DeleteExpired(_ context.Context, filter jobs.IdempotencyCleanupFilter) (int64, error) {
+	s.deleteFilter = filter
+	s.deleted = s.expired
+	return s.deleted, nil
+}
+
+func assertProblem(t *testing.T, response *httptest.ResponseRecorder, status int, code string) {
+	t.Helper()
+	if response.Code != status {
+		t.Fatalf("status = %d, want %d: %s", response.Code, status, response.Body.String())
+	}
+	if contentType := response.Header().Get("Content-Type"); !strings.HasPrefix(contentType, api.ProblemContentType) {
+		t.Fatalf("Content-Type = %q, want %s", contentType, api.ProblemContentType)
+	}
+	var problem api.Problem
+	if err := json.Unmarshal(response.Body.Bytes(), &problem); err != nil {
+		t.Fatalf("problem body is not JSON: %v; body=%s", err, response.Body.String())
+	}
+	if problem.Code != code {
+		t.Fatalf("problem code = %q, want %q; body=%s", problem.Code, code, response.Body.String())
+	}
+	if problem.RequestID == "" {
+		var raw map[string]any
+		if err := json.Unmarshal(response.Body.Bytes(), &raw); err != nil {
+			t.Fatalf("problem body is not JSON: %v; body=%s", err, response.Body.String())
+		}
+		meta, _ := raw["_meta"].(map[string]any)
+		if meta["request_id"] == "" {
+			t.Fatalf("problem missing request_id: %#v", raw)
+		}
+	}
+}
+
+func mobileRequest(method string, path string) *http.Request {
+	request := httptest.NewRequest(method, path, nil)
+	request.RemoteAddr = "203.0.113.10:12345"
+	request.Header.Set(apiversioning.MobileAppHeader, "customer")
+	request.Header.Set(apiversioning.MobilePlatformHeader, "android")
+	request.Header.Set(apiversioning.MobileAppVersionHeader, "1.0.0")
+	request.Header.Set(apiversioning.MobileBuildNumberHeader, "100")
+	request.Header.Set(apiversioning.MobileRuntimeVersionHeader, "1.0.0")
+	request.Header.Set(apiversioning.MobileUpdateChannelHeader, "production")
+	request.Header.Set(apiversioning.MobileAPIClientVersionHeader, "1.0.0")
+	request.Header.Set(apiversioning.MobileInstallIDHeader, "inst_01HYZPNATEST00000000000000")
+	return request
+}

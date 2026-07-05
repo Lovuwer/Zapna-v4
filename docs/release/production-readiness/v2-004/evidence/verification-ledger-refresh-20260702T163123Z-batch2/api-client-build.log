@@ -1,0 +1,11 @@
+$ corepack pnpm --filter @zapna/api-client-ts build
+
+[stdout]
+
+> @zapna/api-client-ts@1.0.0 build C:\Users\Joel\Documents\Zapna v3\packages\api-client-ts
+> tsc -p tsconfig.json --noEmit
+
+
+
+[stderr]
+

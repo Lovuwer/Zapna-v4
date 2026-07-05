@@ -1,0 +1,17 @@
+{
+  "schema_version": "mobile-release-manifest.v1",
+  "app_id": "customer-app",
+  "eas_project_id": "fixture-customer-app",
+  "profile": "preview",
+  "environment": "staging",
+  "platform": "ios",
+  "app_version": "0.0.0",
+  "runtime_version": "0.0.0",
+  "channel": "customer-preview",
+  "build_id": null,
+  "update_group_id": null,
+  "submit_profile": null,
+  "store_track": null,
+  "rollback_method": "eas-update-republish-or-previous-build",
+  "store_submission_status": "blocked_by_BD-001"
+}

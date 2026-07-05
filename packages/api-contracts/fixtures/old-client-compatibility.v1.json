@@ -1,0 +1,177 @@
+{
+  "schema_version": "old-client-compatibility-fixtures.v1",
+  "unknown_optional_response_fields": [
+    {
+      "name": "old-client-ignores-optional-response-field",
+      "client_package_version": "1.0.0",
+      "current_response": {
+        "data": {
+          "decision": "supported",
+          "reason": "no_active_block",
+          "future_optional_note": "ignored by old clients"
+        },
+        "meta": {
+          "request_id": "11111111-1111-4111-8111-111111111111",
+          "served_at": "2026-06-28T00:00:00.000Z",
+          "api_version": "v1",
+          "schema_version": "1.1.0"
+        }
+      },
+      "required_known_fields": [
+        "/data/decision",
+        "/data/reason",
+        "/meta/schema_version"
+      ]
+    }
+  ],
+  "new_optional_request_defaults": [
+    {
+      "name": "new-optional-request-field-defaulted",
+      "client_package_version": "1.0.0",
+      "old_client_request_body": {
+        "api_client_version": "1.0.0"
+      },
+      "expected_defaults": {
+        "update_channel": "production"
+      },
+      "server_defaulted_body": {
+        "api_client_version": "1.0.0",
+        "update_channel": "production"
+      }
+    }
+  ],
+  "deprecated_route_headers": [
+    {
+      "name": "deprecated-route-warning-metadata",
+      "route_pattern": "/v1/_meta/routes",
+      "headers": {
+        "Deprecation": "Mon, 01 Jun 2026 00:00:00 GMT",
+        "Sunset": "Fri, 28 Nov 2026 00:00:00 GMT",
+        "Link": "<https://docs.zapna.invalid/api/migrate>; rel=\"deprecation\"",
+        "X-Zapna-Route-Status": "deprecated",
+        "X-Zapna-Schema-Version": "1.0.0"
+      },
+      "client_warning_metadata": {
+        "route_status": "deprecated"
+      }
+    }
+  ],
+  "sunset_route_problems": [
+    {
+      "name": "sunset-route-problem",
+      "status": 410,
+      "problem": {
+        "code": "api.route_sunset",
+        "meta": {
+          "successor": "/v2/_meta/routes",
+          "migration_doc": "https://docs.zapna.invalid/api/v2/meta-routes"
+        }
+      }
+    }
+  ],
+  "blocked_client_problems": [
+    {
+      "name": "force-upgrade-block",
+      "status": 426,
+      "expected_status": 426,
+      "support_route": "/v1/_meta/support/blocked-client"
+    },
+    {
+      "name": "kill-switch-block",
+      "status": 503,
+      "expected_status": 503,
+      "support_route": "/v1/_meta/support/blocked-client"
+    }
+  ],
+  "support_windows": [
+    {
+      "name": "two-compatible-cycle-plus-180-day-formula",
+      "policy_or_route_support_started_at": "2026-01-01T00:00:00.000Z",
+      "production_releases": [
+        {
+          "production_release_sequence": 10,
+          "released_at": "2026-02-01T00:00:00.000Z",
+          "compatible": false,
+          "api_client_version": "0.9.0"
+        },
+        {
+          "production_release_sequence": 11,
+          "released_at": "2026-07-01T00:00:00.000Z",
+          "compatible": true,
+          "api_client_version": "1.0.0"
+        },
+        {
+          "production_release_sequence": 12,
+          "released_at": "2026-07-15T00:00:00.000Z",
+          "compatible": true,
+          "api_client_version": "1.0.0"
+        }
+      ],
+      "expected_support_until_at": "2026-07-29T00:00:00.000Z"
+    }
+  ],
+  "supported_old_clients": [
+    {
+      "client_package_name": "@zapna/api-client-ts",
+      "client_package_version": "1.0.0",
+      "generated_client_snapshot": true,
+      "client_module": "packages/api-contracts/fixtures/old-clients/api-client-ts-1.0.0.mjs",
+      "fixtures": [
+        {
+          "name": "parse-unknown-response-fields",
+          "source_category": "unknown_optional_response_fields",
+          "source_name": "old-client-ignores-optional-response-field",
+          "expected_result": {
+            "decision": "supported",
+            "reason": "no_active_block",
+            "schema_version": "1.1.0"
+          }
+        },
+        {
+          "name": "parse-defaulted-request-field",
+          "source_category": "new_optional_request_defaults",
+          "source_name": "new-optional-request-field-defaulted",
+          "expected_result": {
+            "update_channel": "production"
+          }
+        },
+        {
+          "name": "parse-deprecated-route-warning",
+          "source_category": "deprecated_route_headers",
+          "source_name": "deprecated-route-warning-metadata",
+          "expected_result": {
+            "route_status": "deprecated"
+          }
+        },
+        {
+          "name": "parse-sunset-problem",
+          "source_category": "sunset_route_problems",
+          "source_name": "sunset-route-problem",
+          "expected_result": {
+            "status": 410,
+            "successor": "/v2/_meta/routes",
+            "migration_doc": "https://docs.zapna.invalid/api/v2/meta-routes"
+          }
+        },
+        {
+          "name": "parse-force-upgrade-problem",
+          "source_category": "blocked_client_problems",
+          "source_name": "force-upgrade-block",
+          "expected_result": {
+            "status": 426,
+            "support_route": "/v1/_meta/support/blocked-client"
+          }
+        },
+        {
+          "name": "parse-kill-switch-problem",
+          "source_category": "blocked_client_problems",
+          "source_name": "kill-switch-block",
+          "expected_result": {
+            "status": 503,
+            "support_route": "/v1/_meta/support/blocked-client"
+          }
+        }
+      ]
+    }
+  ]
+}

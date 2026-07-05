@@ -1,0 +1,32 @@
+{
+  "uid": "storefront-api-rate-limits-v2-004",
+  "title": "Storefront API Rate Limits",
+  "schemaVersion": 39,
+  "version": 1,
+  "tags": ["V2-004", "storefront-api", "sre"],
+  "timezone": "utc",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Route policy overages",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(rate(storefront_api_rate_limited_total[5m])) by (route, policy)",
+          "legendFormat": "{{route}} {{policy}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Rate-limit dependency health",
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "min(storefront_api_rate_limit_dependency_up{traffic_class=\"low_risk_read\"})",
+          "legendFormat": "{{policy_version}} {{outcome}}"
+        }
+      ]
+    }
+  ]
+}

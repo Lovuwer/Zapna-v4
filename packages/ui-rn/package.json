@@ -1,0 +1,13 @@
+{
+  "name": "@zapna/ui-rn",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "owner": "Mobile",
+  "scripts": {
+    "lint": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/ui-rn:lint V2-001-03 Mobile",
+    "typecheck": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/ui-rn:typecheck V2-001-03 Mobile",
+    "test": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/ui-rn:test V2-001-03 Mobile",
+    "build": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/ui-rn:build V2-001-03 Mobile"
+  }
+}

@@ -1,0 +1,138 @@
+{
+  "schema_version": "production-smoke-result.v1",
+  "spec_id": "V2-004",
+  "window": "fixture-v2-004",
+  "environment": "staging",
+  "mode": "rollback",
+  "actor_role": "role:sre_oncall",
+  "request_id": "fixture-v2-004-rollback",
+  "result": "passed",
+  "checked_at": "2026-06-28T00:00:00.000Z",
+  "artifact_path": "docs/release/production-readiness/v2-004/evidence/smoke.fixture-v2-004-rollback.rollback.json",
+  "artifacts": [
+    "docs/release/production-readiness/v2-004/evidence/smoke.fixture-v2-004-rollback.rollback.json",
+    "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+  ],
+  "checks": [
+    {
+      "code": "V2-004-SMOKE-STAGING-FIXTURE",
+      "status": "pass",
+      "message": "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json parsed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-ROLLBACK-FIXTURE",
+      "status": "pass",
+      "message": "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json parsed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-MODE",
+      "status": "pass",
+      "message": "rollback_drill fixture passed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-ROLLBACK-CONTROL",
+      "status": "pass",
+      "message": "api.route_registration.enabled_operation_ids drill proof exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-ROLLBACK-CONTROL",
+      "status": "pass",
+      "message": "api.generated_client.publication_state drill proof exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-ROLLBACK-CONTROL",
+      "status": "pass",
+      "message": "api.openapi.exposure_policy drill proof exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-ROLLBACK-CONTROL",
+      "status": "pass",
+      "message": "api.rate_limit_policy_version drill proof exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-ROLLBACK-CONTROL",
+      "status": "pass",
+      "message": "api.webhook_dispatch_enabled.razorpay drill proof exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-ROLLBACK-EVIDENCE",
+      "status": "pass",
+      "message": "api_audit_log preservation proved.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-ROLLBACK-EVIDENCE",
+      "status": "pass",
+      "message": "idempotency_record preservation proved.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-ROLLBACK-EVIDENCE",
+      "status": "pass",
+      "message": "api_webhook_receipt preservation proved.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-ROLLBACK-EVIDENCE",
+      "status": "pass",
+      "message": "api_rate_limit_policy preservation proved.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    }
+  ]
+}

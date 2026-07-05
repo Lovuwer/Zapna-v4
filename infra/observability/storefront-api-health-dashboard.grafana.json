@@ -1,0 +1,65 @@
+{
+  "uid": "storefront-api-health-v2-004",
+  "title": "Storefront API Health",
+  "schemaVersion": 39,
+  "version": 1,
+  "tags": ["V2-004", "storefront-api", "sre"],
+  "timezone": "utc",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Request rate",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(rate(storefront_api_http_requests_total[5m])) by (route, method, status_class, audience)",
+          "legendFormat": "{{route}} {{method}} {{status_class}} {{audience}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "p95 latency",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(storefront_api_http_request_duration_seconds_bucket[5m])) by (le, route, method, audience))",
+          "legendFormat": "{{route}} p95"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "p99 latency",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(storefront_api_http_request_duration_seconds_bucket[5m])) by (le, route, method, audience))",
+          "legendFormat": "{{route}} p99"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Status classes",
+      "type": "bargauge",
+      "targets": [
+        {
+          "expr": "sum(increase(storefront_api_http_requests_total[15m])) by (status_class, audience)",
+          "legendFormat": "{{status_class}} {{audience}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Top stable error codes",
+      "type": "table",
+      "targets": [
+        {
+          "expr": "topk(10, sum(increase(storefront_api_http_requests_total{error_code!=\"none\"}[15m])) by (error_code, route, audience))",
+          "legendFormat": "{{error_code}}"
+        }
+      ]
+    }
+  ]
+}

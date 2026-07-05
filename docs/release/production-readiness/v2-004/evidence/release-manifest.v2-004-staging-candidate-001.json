@@ -1,0 +1,79 @@
+{
+  "schema_version": "release-manifest.v1",
+  "release_candidate_id": "v2-004-staging-candidate-001",
+  "spec_id": "V2-004",
+  "environment": "staging",
+  "commit_sha": "25bceb85c4e866c26719cb576b527e3bde98b33a",
+  "reviewed_checkout": {
+    "commit_sha": "25bceb85c4e866c26719cb576b527e3bde98b33a",
+    "dirty": true,
+    "dirty_paths_sha256": "sha256:4c193d68a2137f6642f36a0b67d6d04a4f93b659066a58069429cb40598edfe2",
+    "dirty_tree_sha256": "sha256:0dbf2f6007780687bc4ea0d48b7f5ef28982f8cbe4eca8e4141226191fd7a23f",
+    "dirty_path_count": 140
+  },
+  "created_at": "2026-07-02T17:14:04.245Z",
+  "production_enablement": {
+    "status": "gated",
+    "trusted_staging_smoke_required": true,
+    "trusted_rollback_drill_required": true,
+    "fixture_evidence_allowed_as_production_ready": false
+  },
+  "rollout_gates": {
+    "route_registration_allowlist": "base-only-or-approved-operation-ids",
+    "generated_client_publication_state": "held-until-contract-gates-pass",
+    "openapi_exposure_policy": "public-negative-internal-token-positive",
+    "rate_limit_policy_version": "v2-004-last-passing",
+    "webhook_dispatch_gate": "provider-scoped-dispatch-can-be-disabled",
+    "evidence_preservation": [
+      "api_audit_log",
+      "idempotency_record",
+      "api_webhook_receipt",
+      "api_rate_limit_policy"
+    ]
+  },
+  "artifacts": [
+    {
+      "name": "alerts",
+      "path": "infra/observability/alerts/storefront-api-base.yml",
+      "privacy_classification": "internal_operational"
+    },
+    {
+      "name": "runbook",
+      "path": "ops/runbooks/storefront-api-base.md",
+      "privacy_classification": "internal_operational"
+    },
+    {
+      "name": "staging-smoke-dashboard",
+      "path": "docs/release/production-readiness/v2-004/evidence/smoke.req_v2_004_dashboard_001.dashboard.json",
+      "privacy_classification": "internal_operational"
+    },
+    {
+      "name": "staging-smoke-rollback",
+      "path": "docs/release/production-readiness/v2-004/evidence/smoke.req_v2_004_rollback_001.rollback.json",
+      "privacy_classification": "internal_operational"
+    },
+    {
+      "name": "trusted-rollback-drill",
+      "path": "docs/release/production-readiness/v2-004/evidence/rollback-drill.v2-004-staging-candidate-001.json",
+      "privacy_classification": "internal_operational"
+    }
+  ],
+  "telemetry_links": [
+    "infra/observability/storefront-api-health-dashboard.grafana.json",
+    "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json",
+    "infra/observability/storefront-api-idempotency-dashboard.grafana.json",
+    "infra/observability/storefront-api-webhooks-dashboard.grafana.json",
+    "infra/observability/storefront-api-audit-dashboard.grafana.json",
+    "infra/observability/storefront-api-rate-limits-dashboard.grafana.json",
+    "infra/observability/storefront-api-generated-client-dashboard.grafana.json"
+  ],
+  "smoke_links": [
+    "docs/release/production-readiness/v2-004/evidence/smoke.req_v2_004_dashboard_001.dashboard.json",
+    "docs/release/production-readiness/v2-004/evidence/smoke.req_v2_004_rollback_001.rollback.json"
+  ],
+  "rollback_pointer": {
+    "type": "staging_candidate_control_record",
+    "path": "docs/release/production-readiness/v2-004/evidence/rollback-pointer.v2-004-staging-candidate-001.json"
+  },
+  "waivers": []
+}

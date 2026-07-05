@@ -1,0 +1,4 @@
+
+> @zapna/api-client-ts@1.0.0 build /work/packages/api-client-ts
+> tsc -p tsconfig.json --noEmit
+

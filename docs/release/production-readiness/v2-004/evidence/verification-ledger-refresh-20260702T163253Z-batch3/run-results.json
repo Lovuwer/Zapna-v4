@@ -1,0 +1,42 @@
+{
+  "generated_at": "2026-07-02T16:33:01.139Z",
+  "log_dir": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T163253Z-batch3",
+  "results": [
+    {
+      "name": "repo-observability",
+      "command": "corepack pnpm repo:observability -- --spec V2-004 --report json --out docs/release/production-readiness/v2-004/evidence/observability-gate.json",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:32:53.045Z",
+      "ended_at": "2026-07-02T16:32:55.734Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T163253Z-batch3/repo-observability.log",
+      "tail": "        \"docs/release/production-readiness/v2-004/evidence\"\n      ]\n    }\n  ],\n  \"spec_id\": \"V2-004\",\n  \"reviewed_checkout\": {\n    \"commit_sha\": \"25bceb85c4e866c26719cb576b527e3bde98b33a\",\n    \"dirty\": true,\n    \"dirty_paths_sha256\": \"sha256:cf95970a167ad184d4d8b75abf30fcec30952091a5e1835b470189d2b65a3777\",\n    \"dirty_tree_sha256\": \"sha256:a4d1532e59dc562705e38b91da9cad3ab99ec39961d99afe915fb144f63a9eb3\",\n    \"dirty_path_count\": 377\n  }\n}\n\n(node:24668) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)"
+    },
+    {
+      "name": "launch-smoke-dashboard",
+      "command": "corepack pnpm launch:smoke -- --spec V2-004 --window v2-004-staging-candidate-001 --env staging --mode dashboard --actor-role role:sre_oncall --request-id req_v2_004_dashboard_001",
+      "exit_code": 1,
+      "started_at": "2026-07-02T16:32:55.742Z",
+      "ended_at": "2026-07-02T16:32:57.717Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T163253Z-batch3/launch-smoke-dashboard.log",
+      "tail": "    {\n      \"code\": \"V2-004-SMOKE-ALERT-ARTIFACT\",\n      \"status\": \"pass\",\n      \"message\": \"Alert export exists.\",\n      \"owner\": \"Platform/SRE\",\n      \"action\": \"No action required.\",\n      \"paths\": [\n        \"infra/observability/alerts/storefront-api-base.yml\"\n      ]\n    }\n  ]\n}\n ELIFECYCLE  Command failed with exit code 1.\n\n(node:40660) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)"
+    },
+    {
+      "name": "launch-smoke-rollback",
+      "command": "corepack pnpm launch:smoke -- --spec V2-004 --window v2-004-staging-candidate-001 --env staging --mode rollback --actor-role role:sre_oncall --request-id req_v2_004_rollback_001",
+      "exit_code": 1,
+      "started_at": "2026-07-02T16:32:57.724Z",
+      "ended_at": "2026-07-02T16:32:59.466Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T163253Z-batch3/launch-smoke-rollback.log",
+      "tail": "    {\n      \"code\": \"V2-004-SMOKE-ROLLBACK-EVIDENCE\",\n      \"status\": \"pass\",\n      \"message\": \"api_rate_limit_policy preservation proved.\",\n      \"owner\": \"Platform/SRE\",\n      \"action\": \"No action required.\",\n      \"paths\": [\n        \"docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json\"\n      ]\n    }\n  ]\n}\n ELIFECYCLE  Command failed with exit code 1.\n\n(node:40688) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)"
+    },
+    {
+      "name": "repo-release-dry-run",
+      "command": "corepack pnpm repo:release-dry-run -- --spec V2-004 --candidate v2-004-staging-candidate-001 --env staging --report json",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:32:59.472Z",
+      "ended_at": "2026-07-02T16:33:01.130Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T163253Z-batch3/repo-release-dry-run.log",
+      "tail": "    },\n    {\n      \"code\": \"V2-004-RELEASE-ROLLBACK-POINTER\",\n      \"status\": \"pass\",\n      \"message\": \"V2-004 rollback pointer generated.\",\n      \"owner\": \"Release\",\n      \"action\": \"No action required.\",\n      \"paths\": [\n        \"docs/release/production-readiness/v2-004/evidence/rollback-pointer.v2-004-staging-candidate-001.json\"\n      ]\n    }\n  ]\n}\n\n(node:40500) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)"
+    }
+  ]
+}

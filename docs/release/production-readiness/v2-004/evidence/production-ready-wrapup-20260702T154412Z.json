@@ -1,0 +1,332 @@
+﻿{
+  "schema_version": "gate-output.v1",
+  "gate": "repo:production-ready",
+  "gate_id": "repo-production-ready",
+  "status_check_name": "repo-production-ready",
+  "command": "C:\\Users\\Joel\\.local\\bin\\node.exe C:\\Users\\Joel\\Documents\\Zapna v3\\scripts\\repo\\production-readiness-gate.ts -- --spec V2-004 --packet docs/release/production-readiness/v2-004/reviewer-packet.md --report json",
+  "exit_code": 30,
+  "result": "failed",
+  "mode": "blocking",
+  "status": "fail",
+  "generated_at": "2026-07-02T15:44:14.222Z",
+  "started_at": "2026-07-02T15:44:14.222Z",
+  "ended_at": "2026-07-02T15:44:14.222Z",
+  "duration_ms": 0,
+  "commit_sha": "local-uncommitted",
+  "branch": "local",
+  "ci_run_id": "local",
+  "correlation_id": "local-repo:production-ready",
+  "owner": "Release",
+  "artifacts": [],
+  "errors": [
+    {
+      "code": "EVIDENCE-PRODUCTION-READINESS-REVIEW",
+      "message": "production-readiness-lead: Trusted V2-004 staging smoke and rollback drill proof is absent; fixture/self-attested evidence cannot prove production readiness.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/reviews",
+        "docs/release/production-readiness/v2-004/reviewer-packet.md"
+      ]
+    },
+    {
+      "code": "EVIDENCE-PRODUCTION-READINESS-REVIEW",
+      "message": "security-privacy: Trusted V2-004 staging smoke and rollback drill proof is absent; fixture/self-attested evidence cannot prove production readiness.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/reviews",
+        "docs/release/production-readiness/v2-004/reviewer-packet.md"
+      ]
+    },
+    {
+      "code": "EVIDENCE-PRODUCTION-READINESS-REVIEW",
+      "message": "sre-release: Trusted V2-004 staging smoke and rollback drill proof is absent; fixture/self-attested evidence cannot prove production readiness.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/reviews",
+        "docs/release/production-readiness/v2-004/reviewer-packet.md"
+      ]
+    },
+    {
+      "code": "EVIDENCE-PRODUCTION-READINESS-REVIEW",
+      "message": "client-platform: Trusted V2-004 staging smoke and rollback drill proof is absent; fixture/self-attested evidence cannot prove production readiness.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/reviews",
+        "docs/release/production-readiness/v2-004/reviewer-packet.md"
+      ]
+    },
+    {
+      "code": "EVIDENCE-PRODUCTION-READINESS-REVIEW",
+      "message": "commerce-platform: Trusted V2-004 staging smoke and rollback drill proof is absent; fixture/self-attested evidence cannot prove production readiness.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/reviews",
+        "docs/release/production-readiness/v2-004/reviewer-packet.md"
+      ]
+    },
+    {
+      "code": "V2-004-CURRENT-CHECKOUT-EVIDENCE",
+      "message": "V2-004 evidence must be stamped with the current checkout commit, dirty state, dirty-path hash, dirty-tree hash, and reviewer packet reference.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/reviewer-packet.md",
+        "docs/release/production-readiness/v2-004/evidence/verification-commands.json",
+        "docs/release/production-readiness/v2-004/evidence/observability-gate.json",
+        "docs/release/production-readiness/v2-004/evidence/smoke.fixture-v2-004-dashboard.dashboard.json",
+        "docs/release/production-readiness/v2-004/evidence/smoke.fixture-v2-004-rollback.rollback.json",
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json",
+        "docs/release/production-readiness/v2-004/evidence/release-manifest.fixture-v2-004.json",
+        "docs/release/production-readiness/v2-004/evidence/rollback-pointer.fixture-v2-004.json"
+      ]
+    },
+    {
+      "code": "V2-004-VERIFICATION-COMMANDS-COVERAGE",
+      "message": "V2-004 verification ledger is missing 3 commands or has 18 invalid entries.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/verification-commands.json"
+      ]
+    },
+    {
+      "code": "V2-004-STAGING-SMOKE",
+      "message": "V2-004 trusted staging dashboard smoke proof is missing; fixture/self-attested smoke cannot prove production readiness.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/smoke.fixture-v2-004-dashboard.dashboard.json"
+      ]
+    },
+    {
+      "code": "V2-004-ROLLBACK-DRILL",
+      "message": "V2-004 rollback drill must be trusted staging evidence with operator, execution, controls, and preserved evidence proof; fixture/self-attested rollback cannot prove production readiness.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/smoke.fixture-v2-004-rollback.rollback.json",
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-PRODUCTION-ENABLEMENT-GATED",
+      "message": "V2-004 manifest must not treat fixture or self-attested evidence as production-ready proof.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/release-manifest.fixture-v2-004.json"
+      ]
+    }
+  ],
+  "privacy_classification": "internal_operational",
+  "owner_resolution_pending": false,
+  "summary": {
+    "passed": 9,
+    "failed": 10,
+    "warnings": 0
+  },
+  "checks": [
+    {
+      "code": "EVIDENCE-PRODUCTION-READINESS-PACKET",
+      "status": "pass",
+      "message": "docs/release/production-readiness/v2-004/reviewer-packet.md exists.",
+      "owner": "Release",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/reviewer-packet.md"
+      ]
+    },
+    {
+      "code": "EVIDENCE-PRODUCTION-READINESS-REVIEW",
+      "status": "fail",
+      "message": "production-readiness-lead: Trusted V2-004 staging smoke and rollback drill proof is absent; fixture/self-attested evidence cannot prove production readiness.",
+      "owner": "Release",
+      "action": "Resolve reviewer blocker and rerun affected review.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/reviews",
+        "docs/release/production-readiness/v2-004/reviewer-packet.md"
+      ]
+    },
+    {
+      "code": "EVIDENCE-PRODUCTION-READINESS-REVIEW",
+      "status": "fail",
+      "message": "security-privacy: Trusted V2-004 staging smoke and rollback drill proof is absent; fixture/self-attested evidence cannot prove production readiness.",
+      "owner": "Release",
+      "action": "Resolve reviewer blocker and rerun affected review.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/reviews",
+        "docs/release/production-readiness/v2-004/reviewer-packet.md"
+      ]
+    },
+    {
+      "code": "EVIDENCE-PRODUCTION-READINESS-REVIEW",
+      "status": "fail",
+      "message": "sre-release: Trusted V2-004 staging smoke and rollback drill proof is absent; fixture/self-attested evidence cannot prove production readiness.",
+      "owner": "Release",
+      "action": "Resolve reviewer blocker and rerun affected review.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/reviews",
+        "docs/release/production-readiness/v2-004/reviewer-packet.md"
+      ]
+    },
+    {
+      "code": "EVIDENCE-PRODUCTION-READINESS-REVIEW",
+      "status": "fail",
+      "message": "client-platform: Trusted V2-004 staging smoke and rollback drill proof is absent; fixture/self-attested evidence cannot prove production readiness.",
+      "owner": "Release",
+      "action": "Resolve reviewer blocker and rerun affected review.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/reviews",
+        "docs/release/production-readiness/v2-004/reviewer-packet.md"
+      ]
+    },
+    {
+      "code": "EVIDENCE-PRODUCTION-READINESS-REVIEW",
+      "status": "fail",
+      "message": "commerce-platform: Trusted V2-004 staging smoke and rollback drill proof is absent; fixture/self-attested evidence cannot prove production readiness.",
+      "owner": "Release",
+      "action": "Resolve reviewer blocker and rerun affected review.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/reviews",
+        "docs/release/production-readiness/v2-004/reviewer-packet.md"
+      ]
+    },
+    {
+      "code": "V2-004-REVIEWER-PACKET",
+      "status": "pass",
+      "message": "V2-004 reviewer packet exists.",
+      "owner": "Release",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/reviewer-packet.md"
+      ]
+    },
+    {
+      "code": "V2-004-CURRENT-CHECKOUT-EVIDENCE",
+      "status": "fail",
+      "message": "V2-004 evidence must be stamped with the current checkout commit, dirty state, dirty-path hash, dirty-tree hash, and reviewer packet reference.",
+      "owner": "Release",
+      "action": "V2-004 evidence must be stamped with the current checkout commit, dirty state, dirty-path hash, dirty-tree hash, and reviewer packet reference.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/reviewer-packet.md",
+        "docs/release/production-readiness/v2-004/evidence/verification-commands.json",
+        "docs/release/production-readiness/v2-004/evidence/observability-gate.json",
+        "docs/release/production-readiness/v2-004/evidence/smoke.fixture-v2-004-dashboard.dashboard.json",
+        "docs/release/production-readiness/v2-004/evidence/smoke.fixture-v2-004-rollback.rollback.json",
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json",
+        "docs/release/production-readiness/v2-004/evidence/release-manifest.fixture-v2-004.json",
+        "docs/release/production-readiness/v2-004/evidence/rollback-pointer.fixture-v2-004.json"
+      ]
+    },
+    {
+      "code": "V2-004-VERIFICATION-COMMANDS",
+      "status": "pass",
+      "message": "V2-004 verification ledger parsed.",
+      "owner": "Release",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/verification-commands.json"
+      ]
+    },
+    {
+      "code": "V2-004-VERIFICATION-COMMANDS-COVERAGE",
+      "status": "fail",
+      "message": "V2-004 verification ledger is missing 3 commands or has 18 invalid entries.",
+      "owner": "Release",
+      "action": "V2-004 verification ledger is missing 3 commands or has 18 invalid entries.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/verification-commands.json"
+      ]
+    },
+    {
+      "code": "V2-004-EVIDENCE-PRIVACY",
+      "status": "pass",
+      "message": "V2-004 production-readiness evidence contains no raw sensitive values.",
+      "owner": "Release",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/verification-commands.json",
+        "docs/release/production-readiness/v2-004/evidence/observability-gate.json",
+        "docs/release/production-readiness/v2-004/evidence/smoke.fixture-v2-004-dashboard.dashboard.json",
+        "docs/release/production-readiness/v2-004/evidence/smoke.fixture-v2-004-rollback.rollback.json",
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json",
+        "docs/release/production-readiness/v2-004/evidence/release-manifest.fixture-v2-004.json",
+        "docs/release/production-readiness/v2-004/evidence/rollback-pointer.fixture-v2-004.json",
+        "docs/release/production-readiness/v2-004/reviewer-packet.md",
+        "docs/release/production-readiness/v2-004/reviews/v2-004-api-generated-client-review.md",
+        "docs/release/production-readiness/v2-004/reviews/v2-004-client-platform-review.md",
+        "docs/release/production-readiness/v2-004/reviews/v2-004-commerce-platform-review.md",
+        "docs/release/production-readiness/v2-004/reviews/v2-004-production-readiness-lead-review.md",
+        "docs/release/production-readiness/v2-004/reviews/v2-004-security-privacy-review.md",
+        "docs/release/production-readiness/v2-004/reviews/v2-004-sre-release-review.md"
+      ]
+    },
+    {
+      "code": "V2-004-VERIFICATION-ARTIFACTS",
+      "status": "pass",
+      "message": "V2-004 command ledger includes reviewable artifacts for production-readiness gates.",
+      "owner": "Release",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/verification-commands.json"
+      ]
+    },
+    {
+      "code": "V2-004-OBSERVABILITY-GATE",
+      "status": "pass",
+      "message": "V2-004 observability gate evidence passed.",
+      "owner": "Release",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/observability-gate.json"
+      ]
+    },
+    {
+      "code": "V2-004-STAGING-SMOKE",
+      "status": "fail",
+      "message": "V2-004 trusted staging dashboard smoke proof is missing; fixture/self-attested smoke cannot prove production readiness.",
+      "owner": "Release",
+      "action": "V2-004 trusted staging dashboard smoke proof is missing; fixture/self-attested smoke cannot prove production readiness.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/smoke.fixture-v2-004-dashboard.dashboard.json"
+      ]
+    },
+    {
+      "code": "V2-004-ROLLBACK-DRILL",
+      "status": "fail",
+      "message": "V2-004 rollback drill must be trusted staging evidence with operator, execution, controls, and preserved evidence proof; fixture/self-attested rollback cannot prove production readiness.",
+      "owner": "Release",
+      "action": "V2-004 rollback drill must be trusted staging evidence with operator, execution, controls, and preserved evidence proof; fixture/self-attested rollback cannot prove production readiness.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/smoke.fixture-v2-004-rollback.rollback.json",
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-RELEASE-MANIFEST",
+      "status": "pass",
+      "message": "V2-004 release manifest is present.",
+      "owner": "Release",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/release-manifest.fixture-v2-004.json"
+      ]
+    },
+    {
+      "code": "V2-004-PRODUCTION-ENABLEMENT-GATED",
+      "status": "fail",
+      "message": "V2-004 manifest must not treat fixture or self-attested evidence as production-ready proof.",
+      "owner": "Release",
+      "action": "V2-004 manifest must not treat fixture or self-attested evidence as production-ready proof.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/release-manifest.fixture-v2-004.json"
+      ]
+    },
+    {
+      "code": "V2-004-ROLLBACK-POINTER",
+      "status": "pass",
+      "message": "V2-004 rollback pointer is present.",
+      "owner": "Release",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-pointer.fixture-v2-004.json"
+      ]
+    },
+    {
+      "code": "V2-004-ROLLBACK-PRESERVATION",
+      "status": "pass",
+      "message": "V2-004 rollback evidence preserves required controls and evidence tables.",
+      "owner": "Release",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-pointer.fixture-v2-004.json",
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    }
+  ]
+}

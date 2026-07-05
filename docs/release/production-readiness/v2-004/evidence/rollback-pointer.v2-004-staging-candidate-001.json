@@ -1,0 +1,32 @@
+{
+  "schema_version": "rollback-pointer.v1",
+  "spec_id": "V2-004",
+  "release_candidate_id": "v2-004-staging-candidate-001",
+  "commit_sha": "25bceb85c4e866c26719cb576b527e3bde98b33a",
+  "reviewed_checkout": {
+    "commit_sha": "25bceb85c4e866c26719cb576b527e3bde98b33a",
+    "dirty": true,
+    "dirty_paths_sha256": "sha256:4c193d68a2137f6642f36a0b67d6d04a4f93b659066a58069429cb40598edfe2",
+    "dirty_tree_sha256": "sha256:0dbf2f6007780687bc4ea0d48b7f5ef28982f8cbe4eca8e4141226191fd7a23f",
+    "dirty_path_count": 140
+  },
+  "previous_release_candidate_id": "v2-004-previous-stable",
+  "method": "apply-recorded-v2-004-controls-without-evidence-deletion",
+  "controls": [
+    "api.route_registration.enabled_operation_ids",
+    "api.generated_client.publication_state",
+    "api.openapi.exposure_policy",
+    "api.rate_limit_policy_version",
+    "api.webhook_dispatch_enabled.razorpay"
+  ],
+  "preserved_evidence_tables": [
+    "api_audit_log",
+    "idempotency_record",
+    "api_webhook_receipt",
+    "api_rate_limit_policy"
+  ],
+  "artifacts": [
+    "docs/release/production-readiness/v2-004/evidence/rollback-drill.v2-004-staging-candidate-001.json",
+    "ops/runbooks/storefront-api-base.md"
+  ]
+}

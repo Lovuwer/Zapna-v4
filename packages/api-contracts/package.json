@@ -1,0 +1,16 @@
+{
+  "name": "@zapna/api-contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "owner": "Backend",
+  "scripts": {
+    "lint": "node --experimental-strip-types ../../scripts/repo/api-gate.ts lint",
+    "typecheck": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/api-contracts:typecheck V2-001-02 Backend",
+    "test": "node --experimental-strip-types ../../scripts/repo/api-gate.ts lint",
+    "build": "node --experimental-strip-types ../../scripts/repo/api-gate.ts lint"
+  },
+  "devDependencies": {
+    "@redocly/cli": "2.35.1"
+  }
+}

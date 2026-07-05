@@ -1,0 +1,320 @@
+{
+  "schema_version": "verification-command-evidence.v1",
+  "generated_at": "2026-07-02T16:42:36.975Z",
+  "spec_id": "V2-004",
+  "reviewed_checkout": {
+    "commit_sha": "25bceb85c4e866c26719cb576b527e3bde98b33a",
+    "dirty": true,
+    "dirty_paths_sha256": "sha256:35458b6aad6b5505b068305575dc87cb9a5bc85df873b55452eec4f359466129",
+    "dirty_tree_sha256": "sha256:8e26f5bf052cda9f25ee5eb72806bb2ac856a823c1479b504669521ab8a3bb58",
+    "dirty_path_count": 136
+  },
+  "verification_log_dirs": [
+    "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T162920Z-batch1",
+    "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T163123Z-batch2",
+    "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T163253Z-batch3",
+    "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T164059Z-batch4"
+  ],
+  "supplemental_evidence": {
+    "docker_green": [
+      "docs/release/production-readiness/v2-004/evidence/docker-fix-20260702T160952Z/summary.json",
+      "docs/release/production-readiness/v2-004/evidence/docker-fix-webhook-20260702T161938Z/summary.json",
+      "docs/release/production-readiness/v2-004/evidence/docker-wrapup-final-20260702T162037Z/summary.json"
+    ],
+    "docker_red_regressions": [
+      "docs/release/production-readiness/v2-004/evidence/docker-red-20260702T160206Z/summary.json",
+      "docs/release/production-readiness/v2-004/evidence/docker-wrapup-final-20260702T161525Z/summary.json"
+    ]
+  },
+  "commands": [
+    {
+      "command": "corepack pnpm install --frozen-lockfile",
+      "exit_code": 0,
+      "result": "passed",
+      "started_at": "2026-07-02T16:29:20.432Z",
+      "ended_at": "2026-07-02T16:29:29.045Z",
+      "summary": "pnpm lockfile was current; install completed with the lockfile frozen and no dependency resolution changes required.",
+      "artifacts": [
+        "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T162920Z-batch1/pnpm-install.log"
+      ]
+    },
+    {
+      "command": "corepack pnpm db:migration:check --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "started_at": "2026-07-02T16:29:29.053Z",
+      "ended_at": "2026-07-02T16:30:00.123Z",
+      "summary": "Database migration gate passed all V2-004 checks for tenant_id coverage, forced RLS, controlled webhook/rate-policy tables, idempotency cleanup invariants, and BYPASSRLS markers.",
+      "artifacts": [
+        "services/core/migrations",
+        "scripts/repo/db-gate.ts",
+        "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T162920Z-batch1/db-migration-check.log"
+      ]
+    },
+    {
+      "command": "Push-Location services/core; go test ./internal/db -run TestTenantContext -count=1; Pop-Location",
+      "exit_code": 0,
+      "result": "passed",
+      "started_at": "2026-07-02T16:30:00.135Z",
+      "ended_at": "2026-07-02T16:30:10.324Z",
+      "summary": "Tenant context tests passed for SET LOCAL behavior, missing/ambiguous tenant classification, rollback handling, and tenant context helper safety.",
+      "artifacts": [
+        "services/core/internal/db/tenant_context_test.go",
+        "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T162920Z-batch1/go-db-tenant-context.log"
+      ]
+    },
+    {
+      "command": "$env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:55443/zapna_test?sslmode=disable'; Push-Location services/core; go test ./internal/db -run TestRLS -count=1; Pop-Location",
+      "exit_code": 0,
+      "result": "passed",
+      "started_at": "2026-07-02T16:30:10.330Z",
+      "ended_at": "2026-07-02T16:30:24.829Z",
+      "summary": "Live Postgres RLS tests passed against a disposable Postgres 16.8 Docker container on port 55443 using non-superuser, non-BYPASSRLS zapna_test role.",
+      "artifacts": [
+        "services/core/internal/db/rls_integration_test.go",
+        "services/core/migrations/202606280001_v2_004_base_tables.sql",
+        "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T162920Z-batch1/go-db-rls.log"
+      ]
+    },
+    {
+      "command": "Push-Location services/core; go test ./internal/api ./internal/httpserver ./cmd/core -count=1; Pop-Location",
+      "exit_code": 0,
+      "result": "passed",
+      "started_at": "2026-07-02T16:30:24.837Z",
+      "ended_at": "2026-07-02T16:30:36.970Z",
+      "summary": "API, HTTP server, and cmd/core tests passed for route records, problem envelopes, route authorization/audit behavior, health/readiness/metrics/version/OpenAPI exposure, and service wiring.",
+      "artifacts": [
+        "services/core/internal/api",
+        "services/core/internal/httpserver",
+        "services/core/cmd/core",
+        "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T162920Z-batch1/go-api-http-core.log"
+      ]
+    },
+    {
+      "command": "corepack pnpm api:lint --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "started_at": "2026-07-02T16:30:36.977Z",
+      "ended_at": "2026-07-02T16:30:43.942Z",
+      "summary": "API lint passed for V2-004 OpenAPI metadata, route roots, operation IDs, shared problem envelopes, rate-limit metadata, and versioned idempotency scopes.",
+      "artifacts": [
+        "scripts/repo/api-gate.ts",
+        "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+        "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T162920Z-batch1/api-lint.log"
+      ]
+    },
+    {
+      "command": "corepack pnpm api:generate --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "started_at": "2026-07-02T16:30:43.955Z",
+      "ended_at": "2026-07-02T16:30:50.998Z",
+      "summary": "OpenAPI snapshot, generated TypeScript client, and generated-client manifest were regenerated successfully from the Go emitter.",
+      "artifacts": [
+        "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+        "packages/api-contracts/openapi/core.v1.json",
+        "packages/api-client-ts/src/generated/core.ts",
+        "packages/api-client-ts/openapi-client-manifest.json",
+        "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T162920Z-batch1/api-generate.log"
+      ]
+    },
+    {
+      "command": "corepack pnpm api:check-drift --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "started_at": "2026-07-02T16:30:51.004Z",
+      "ended_at": "2026-07-02T16:30:57.726Z",
+      "summary": "Generated OpenAPI snapshots, TypeScript client, and client manifest matched the current Go emitter with no drift.",
+      "artifacts": [
+        "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+        "packages/api-client-ts/src/generated/core.ts",
+        "packages/api-client-ts/openapi-client-manifest.json",
+        "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T162920Z-batch1/api-check-drift.log"
+      ]
+    },
+    {
+      "command": "corepack pnpm api:compat --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "started_at": "2026-07-02T16:30:57.733Z",
+      "ended_at": "2026-07-02T16:31:01.096Z",
+      "summary": "API compatibility gate passed, including old-client compatibility fixtures and no removed/renamed base operations.",
+      "artifacts": [
+        "packages/api-contracts/openapi/core.v1.json",
+        "packages/api-contracts/fixtures/old-client-compatibility.v1.json",
+        "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T162920Z-batch1/api-compat.log"
+      ]
+    },
+    {
+      "command": "corepack pnpm storefront-api:usage --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "started_at": "2026-07-02T16:31:01.103Z",
+      "ended_at": "2026-07-02T16:31:03.213Z",
+      "summary": "Storefront API usage gate passed with no handwritten route/type usage or direct fetch/HTTP-client calls across scanned UI/package surfaces.",
+      "artifacts": [
+        "tools/storefront-api-usage/src/cli.mjs",
+        "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T162920Z-batch1/storefront-api-usage.log"
+      ]
+    },
+    {
+      "command": "corepack pnpm --filter @zapna/api-client-ts typecheck",
+      "exit_code": 0,
+      "result": "passed",
+      "started_at": "2026-07-02T16:31:23.553Z",
+      "ended_at": "2026-07-02T16:31:28.126Z",
+      "summary": "@zapna/api-client-ts TypeScript typecheck passed with tsc --noEmit.",
+      "artifacts": [
+        "packages/api-client-ts",
+        "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T163123Z-batch2/api-client-typecheck.log"
+      ]
+    },
+    {
+      "command": "corepack pnpm --filter @zapna/api-client-ts build",
+      "exit_code": 0,
+      "result": "passed",
+      "started_at": "2026-07-02T16:31:28.133Z",
+      "ended_at": "2026-07-02T16:31:31.288Z",
+      "summary": "@zapna/api-client-ts build script passed with tsc --noEmit.",
+      "artifacts": [
+        "packages/api-client-ts",
+        "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T163123Z-batch2/api-client-build.log"
+      ]
+    },
+    {
+      "command": "Push-Location services/core; go test ./internal/authz ./internal/audit ./internal/idempotency ./internal/pagination ./internal/ratelimit -count=1; Pop-Location",
+      "exit_code": 0,
+      "result": "passed",
+      "started_at": "2026-07-02T16:31:31.294Z",
+      "ended_at": "2026-07-02T16:31:38.348Z",
+      "summary": "Security-control package tests passed for authorization predicates, audit safe diffs, idempotency replay/conflict behavior, cursor signing, and rate-limit problem responses.",
+      "artifacts": [
+        "services/core/internal/authz",
+        "services/core/internal/audit",
+        "services/core/internal/idempotency",
+        "services/core/internal/pagination",
+        "services/core/internal/ratelimit",
+        "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T163123Z-batch2/go-security-controls.log"
+      ]
+    },
+    {
+      "command": "Push-Location services/core; go test ./internal/webhooks ./internal/jobs -count=1; Pop-Location",
+      "exit_code": 0,
+      "result": "passed",
+      "started_at": "2026-07-02T16:31:38.354Z",
+      "ended_at": "2026-07-02T16:31:47.286Z",
+      "summary": "Webhook and worker tests passed for signature-before-parse, spoof rejection, receipt persistence/duplicate/replay behavior, worker tenant derivation, and background job helpers.",
+      "artifacts": [
+        "services/core/internal/webhooks",
+        "services/core/internal/jobs",
+        "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T163123Z-batch2/go-webhooks-jobs.log"
+      ]
+    },
+    {
+      "command": "Push-Location services/core; go test ./internal/observability -count=1; Pop-Location",
+      "exit_code": 0,
+      "result": "passed",
+      "started_at": "2026-07-02T16:31:47.290Z",
+      "ended_at": "2026-07-02T16:31:52.415Z",
+      "summary": "Observability tests passed for structured log scrubbing, metric label validation, trace descriptors, and request_id propagation.",
+      "artifacts": [
+        "services/core/internal/observability",
+        "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T163123Z-batch2/go-observability.log"
+      ]
+    },
+    {
+      "command": "Push-Location services/core; go test ./...; Pop-Location",
+      "exit_code": 0,
+      "result": "passed",
+      "started_at": "2026-07-02T16:31:52.419Z",
+      "ended_at": "2026-07-02T16:32:08.889Z",
+      "summary": "All services/core Go packages passed from the integrated tree.",
+      "artifacts": [
+        "services/core",
+        "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T163123Z-batch2/go-core-all.log"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:typecheck --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "started_at": "2026-07-02T16:40:59.857Z",
+      "ended_at": "2026-07-02T16:41:03.640Z",
+      "summary": "Repository TypeScript typecheck gate passed after V2-004 evidence-path and stamping updates.",
+      "artifacts": [
+        "tsconfig.base.json",
+        "tools",
+        "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T164059Z-batch4/repo-typecheck.log"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:test:unit --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "started_at": "2026-07-02T16:41:03.648Z",
+      "ended_at": "2026-07-02T16:41:35.988Z",
+      "summary": "Repository unit test gate passed after V2-004 evidence-path and stamping updates: 296 node:test tests passed and zero failed.",
+      "artifacts": [
+        "scripts/repo",
+        "scripts/launch",
+        "tools",
+        "packages/api-client-ts",
+        "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T164059Z-batch4/repo-test-unit.log"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:observability -- --spec V2-004 --report json --out docs/release/production-readiness/v2-004/evidence/observability-gate.json",
+      "exit_code": 0,
+      "result": "passed",
+      "started_at": "2026-07-02T16:41:35.999Z",
+      "ended_at": "2026-07-02T16:41:40.280Z",
+      "summary": "V2-004 observability gate passed and wrote current-checkout stamped output to docs/release/production-readiness/v2-004/evidence/observability-gate.json.",
+      "artifacts": [
+        "docs/release/production-readiness/v2-004/evidence/observability-gate.json",
+        "infra/observability/alerts/storefront-api-base.yml",
+        "ops/runbooks/storefront-api-base.md",
+        "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T164059Z-batch4/repo-observability.log"
+      ]
+    },
+    {
+      "command": "corepack pnpm launch:smoke -- --spec V2-004 --window v2-004-staging-candidate-001 --env staging --mode dashboard --actor-role role:sre_oncall --request-id req_v2_004_dashboard_001",
+      "exit_code": 1,
+      "result": "failed",
+      "started_at": "2026-07-02T16:41:40.292Z",
+      "ended_at": "2026-07-02T16:41:43.585Z",
+      "summary": "Failed: dashboard smoke still requires trusted captured staging export and trusted dashboard query/drill proof; fixture/self-attested evidence is rejected.",
+      "artifacts": [
+        "docs/release/production-readiness/v2-004/evidence/smoke.req_v2_004_dashboard_001.dashboard.json",
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json",
+        "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T164059Z-batch4/launch-smoke-dashboard.log"
+      ]
+    },
+    {
+      "command": "corepack pnpm launch:smoke -- --spec V2-004 --window v2-004-staging-candidate-001 --env staging --mode rollback --actor-role role:sre_oncall --request-id req_v2_004_rollback_001",
+      "exit_code": 1,
+      "result": "failed",
+      "started_at": "2026-07-02T16:41:43.594Z",
+      "ended_at": "2026-07-02T16:41:47.888Z",
+      "summary": "Failed: rollback smoke still requires trusted staging drill evidence with operator/execution metadata and trusted rollback-control proof for route registration, client publication hold, OpenAPI exposure, rate-limit policy, and Razorpay webhook dispatch.",
+      "artifacts": [
+        "docs/release/production-readiness/v2-004/evidence/smoke.req_v2_004_rollback_001.rollback.json",
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.v2-004-staging-candidate-001.json",
+        "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T164059Z-batch4/launch-smoke-rollback.log"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:release-dry-run -- --spec V2-004 --candidate v2-004-staging-candidate-001 --env staging --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "started_at": "2026-07-02T16:41:47.898Z",
+      "ended_at": "2026-07-02T16:41:51.204Z",
+      "summary": "Release dry-run passed 12 checks, generated current-checkout stamped candidate release manifest, rollback pointer, and a failed pending rollback-drill artifact that keeps production gated until trusted staging proof exists.",
+      "artifacts": [
+        "docs/release/production-readiness/v2-004/evidence/release-manifest.v2-004-staging-candidate-001.json",
+        "docs/release/production-readiness/v2-004/evidence/rollback-pointer.v2-004-staging-candidate-001.json",
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.v2-004-staging-candidate-001.json",
+        "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T164059Z-batch4/repo-release-dry-run.log"
+      ]
+    }
+  ]
+}

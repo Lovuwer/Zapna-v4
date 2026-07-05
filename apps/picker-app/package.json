@@ -1,0 +1,29 @@
+{
+  "name": "@zapna/picker-app",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "owner": "Mobile",
+  "scripts": {
+    "lint": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/picker-app:lint V2-001-04 Mobile",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/picker-app:test V2-001-04 Mobile",
+    "build": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/picker-app:build V2-001-04 Mobile",
+    "expo:doctor": "node --experimental-strip-types ../../scripts/repo/expo-gate.ts doctor picker-app",
+    "eas:validate": "node --experimental-strip-types ../../scripts/repo/expo-gate.ts eas picker-app --spec V2-050 --report json"
+  },
+  "dependencies": {
+    "expo-application": "56.0.3",
+    "expo-secure-store": "56.0.4",
+    "expo-updates": "56.0.19"
+  },
+  "zapna": {
+    "surface": "expo",
+    "baseline": {
+      "expoSdk": "56",
+      "react": "19.2.0",
+      "reactNative": "0.85",
+      "newArchitecture": true
+    }
+  }
+}

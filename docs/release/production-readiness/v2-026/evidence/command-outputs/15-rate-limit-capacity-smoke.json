@@ -1,0 +1,74 @@
+
+> @zapna/repo@0.0.0 launch:smoke C:\Users\Joel\Documents\Zapna v3
+> node --experimental-strip-types scripts/launch/smoke.ts "--" "--spec" "V2-026" "--window" "v2-026-staging-candidate-001" "--env" "staging" "--mode" "auth-rate-limit-capacity" "--actor-role" "role:sre_oncall" "--request-id" "req_v2_026_rate_limit_capacity_001"
+
+(node:38236) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+{
+  "schema_version": "production-smoke-result.v1",
+  "spec_id": "V2-026",
+  "window": "v2-026-staging-candidate-001",
+  "environment": "staging",
+  "mode": "auth-rate-limit-capacity",
+  "actor_role": "role:sre_oncall",
+  "request_id": "req_v2_026_rate_limit_capacity_001",
+  "result": "passed",
+  "checked_at": "2026-07-01T22:58:41.857Z",
+  "artifact_path": "docs/release/production-readiness/v2-026/evidence/rate-limit-capacity.v2-026-staging-candidate-001.json",
+  "artifacts": [
+    "docs/release/production-readiness/v2-026/evidence/rate-limit-capacity.v2-026-staging-candidate-001.json",
+    "docs/release/production-readiness/v2-026/evidence/rate-limit-capacity.fixture.json"
+  ],
+  "checks": [
+    {
+      "code": "V2-026-RATE-LIMIT-CAPACITY-FIXTURE",
+      "status": "pass",
+      "message": "docs/release/production-readiness/v2-026/evidence/rate-limit-capacity.fixture.json parsed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rate-limit-capacity.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-RATE-LIMIT-CAPACITY-PROVENANCE",
+      "status": "pass",
+      "message": "Rate-limit capacity drill provenance is present.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rate-limit-capacity.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-RATE-LIMIT-CAPACITY-OTP",
+      "status": "pass",
+      "message": "OTP send capacity drill passed at 500/min for 15 minutes.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rate-limit-capacity.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-RATE-LIMIT-CAPACITY-CHALLENGE",
+      "status": "pass",
+      "message": "Step-up challenge capacity drill passed at 100/min for 15 minutes.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rate-limit-capacity.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-RATE-LIMIT-CAPACITY-ADAPTER",
+      "status": "pass",
+      "message": "Identity adapter context capacity drill passed at 200/min for 15 minutes.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rate-limit-capacity.fixture.json"
+      ]
+    }
+  ]
+}

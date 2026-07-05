@@ -1,0 +1,56 @@
+dsn: __DSN__
+
+serve:
+  public:
+    base_url: http://127.0.0.1:4433/
+    port: 4433
+    host: 0.0.0.0
+  admin:
+    base_url: http://127.0.0.1:4434/
+    port: 4434
+    host: 0.0.0.0
+
+selfservice:
+  default_browser_return_url: http://127.0.0.1:8080/
+  allowed_return_urls:
+    - http://127.0.0.1:8080/
+  flows:
+    error:
+      ui_url: http://127.0.0.1:8080/auth/error
+    login:
+      ui_url: http://127.0.0.1:8080/auth/login
+    registration:
+      ui_url: http://127.0.0.1:8080/auth/registration
+    settings:
+      ui_url: http://127.0.0.1:8080/auth/settings
+    recovery:
+      enabled: true
+      ui_url: http://127.0.0.1:8080/auth/recovery
+    verification:
+      enabled: true
+      ui_url: http://127.0.0.1:8080/auth/verification
+
+identity:
+  default_schema_id: zapna-docker-evidence
+  schemas:
+    - id: zapna-docker-evidence
+      url: file:///etc/kratos/identity.schema.json
+
+courier:
+  smtp:
+    connection_uri: smtps://unused:unused@mail.invalid:465/
+
+secrets:
+  cookie:
+    - __KRATOS_COOKIE_SECRET__
+  cipher:
+    - __KRATOS_CIPHER_SECRET__
+
+hashers:
+  algorithm: bcrypt
+  bcrypt:
+    cost: 8
+
+log:
+  level: info
+  format: json

@@ -1,0 +1,54 @@
+{
+  "uid": "storefront-api-idempotency-v2-004",
+  "title": "Storefront API Idempotency",
+  "schemaVersion": 39,
+  "version": 1,
+  "tags": ["V2-004", "storefront-api", "commerce-platform"],
+  "timezone": "utc",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Replay rate",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(rate(storefront_api_idempotency_replays_total[5m])) by (scope, outcome)",
+          "legendFormat": "{{scope}} {{outcome}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "In-progress conflicts",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(rate(storefront_api_idempotency_conflicts_total{reason=\"in_progress\"}[5m])) by (scope)",
+          "legendFormat": "{{scope}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Key reuse conflicts",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(rate(storefront_api_idempotency_conflicts_total{reason=\"key_reuse\"}[5m])) by (scope)",
+          "legendFormat": "{{scope}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Long-running in-progress rows",
+      "type": "table",
+      "targets": [
+        {
+          "expr": "max(storefront_api_idempotency_in_progress_age_seconds) by (scope)",
+          "legendFormat": "{{scope}}"
+        }
+      ]
+    }
+  ]
+}

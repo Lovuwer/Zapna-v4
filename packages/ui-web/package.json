@@ -1,0 +1,13 @@
+{
+  "name": "@zapna/ui-web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "owner": "Web",
+  "scripts": {
+    "lint": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/ui-web:lint V2-001-03 Web",
+    "typecheck": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/ui-web:typecheck V2-001-03 Web",
+    "test": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/ui-web:test V2-001-03 Web",
+    "build": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/ui-web:build V2-001-03 Web"
+  }
+}

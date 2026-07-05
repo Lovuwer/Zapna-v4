@@ -1,0 +1,32 @@
+﻿{
+    "started_at":  "20260702T150253Z",
+    "container":  "zapna-v2004-wrapup-20260702T150253Z",
+    "status":  "fail",
+    "database_url":  "redacted",
+    "commands":  [
+                     {
+                         "name":  "docker-run",
+                         "command":  "docker run -d --name zapna-v2004-wrapup-20260702T150253Z -e POSTGRES_PASSWORD=postgres -e POSTGRES_USER=postgres -e POSTGRES_DB=postgres -p 127.0.0.1::5432 postgres:16.8-alpine",
+                         "exit_code":  0,
+                         "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T150253Z\\docker-run.out",
+                         "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T150253Z\\docker-run.err"
+                     },
+                     {
+                         "name":  "postgres-bootstrap",
+                         "command":  "docker exec -e PGPASSWORD=postgres zapna-v2004-wrapup-20260702T150253Z psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c \u003ccreate zapna_test role/db\u003e",
+                         "exit_code":  1,
+                         "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T150253Z\\postgres-bootstrap.out",
+                         "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T150253Z\\postgres-bootstrap.err"
+                     },
+                     {
+                         "name":  "docker-cleanup",
+                         "command":  "docker rm -f zapna-v2004-wrapup-20260702T150253Z",
+                         "exit_code":  0,
+                         "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T150253Z\\docker-cleanup.out",
+                         "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T150253Z\\docker-cleanup.err"
+                     }
+                 ],
+    "port":  "",
+    "error":  "postgres bootstrap failed with exit 1",
+    "ended_at":  "20260702T150301Z"
+}

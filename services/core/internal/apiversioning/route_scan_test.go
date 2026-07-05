@@ -1,0 +1,267 @@
+package apiversioning
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+func TestRouteInventoryRejectsUnregisteredExternalRoutesAndBoundaryDrift(t *testing.T) {
+	routes := []RuntimeRoute{
+		{Method: http.MethodGet, Path: "/v1/customer/orders", NamespacePathPrefix: "/v1/customer", APIMajor: 1, SchemaVersion: "1.0.0", Status: RouteStatusActive, AuthClass: "bearer"},
+		{Method: http.MethodGet, Path: "/v1/mobile/customerx/bootstrap", NamespacePathPrefix: "/v1/mobile/customer", APIMajor: 1, SchemaVersion: "1.0.0", Status: RouteStatusActive, AuthClass: "public"},
+	}
+	_, err := BuildRouteInventory(routes, RuntimeInventoryOptions{IncludeInternal: false})
+	if err == nil {
+		t.Fatalf("expected route inventory to reject segment-boundary drift")
+	}
+
+	routes[1].Path = "/v1/inventory/items"
+	routes[1].NamespacePathPrefix = "/v1/inventory"
+	_, err = BuildRouteInventory(routes, RuntimeInventoryOptions{IncludeInternal: false})
+	if err == nil {
+		t.Fatalf("expected route inventory to reject unregistered external namespace")
+	}
+}
+
+func TestRouteInventorySanitizesPublicRoutesAndNamespaces(t *testing.T) {
+	routes := []RuntimeRoute{
+		{Method: http.MethodGet, Path: "/v1/customer/orders", NamespacePathPrefix: "/v1/customer", APIMajor: 1, SchemaVersion: "1.0.0", Status: RouteStatusActive, AuthClass: "bearer"},
+		{Method: http.MethodGet, Path: "/v1/customer/legacy-orders", NamespacePathPrefix: "/v1/customer", APIMajor: 1, SchemaVersion: "1.0.0", Status: RouteStatusDeprecated, AuthClass: "bearer", ReplacementRoute: "/v2/customer/orders", MigrationDocURL: "https://docs.zapna.test/orders-v2"},
+		{Method: http.MethodGet, Path: "/v1/admin/private-diagnostics", NamespacePathPrefix: "/v1/admin", APIMajor: 1, SchemaVersion: "1.0.0", Status: RouteStatusActive, AuthClass: "internal_network", Internal: true, Hidden: true},
+		{Method: http.MethodGet, Path: "/metrics", APIMajor: 0, SchemaVersion: "1.0.0", Status: RouteStatusActive, Internal: true},
+	}
+
+	inventory, err := BuildRouteInventory(routes, RuntimeInventoryOptions{IncludeInternal: false})
+	if err != nil {
+		t.Fatalf("BuildRouteInventory returned error: %v", err)
+	}
+	if len(inventory.Routes) != 2 {
+		t.Fatalf("public routes = %#v, want active/deprecated external only", inventory.Routes)
+	}
+	for _, route := range inventory.Routes {
+		if route.Internal || route.Hidden || route.AuthClass == "internal_network" {
+			t.Fatalf("public inventory leaked internal route: %#v", route)
+		}
+		if route.Status != string(RouteStatusActive) && route.Status != string(RouteStatusDeprecated) {
+			t.Fatalf("public inventory leaked route status %q", route.Status)
+		}
+	}
+	if len(inventory.Namespaces) != 1 || inventory.Namespaces[0].PathPrefix != "/v1/customer" {
+		t.Fatalf("public namespaces = %#v", inventory.Namespaces)
+	}
+}
+
+func TestStartupRouteRegistryReconcileFailsClosedOutsideLocal(t *testing.T) {
+	routes := []RuntimeRoute{
+		{Method: http.MethodGet, Path: "/v1/customer/orders", NamespacePathPrefix: "/v1/customer", APIMajor: 1, SchemaVersion: "1.0.0", Status: RouteStatusActive, AuthClass: "bearer"},
+	}
+	report, err := ReconcileStartupRouteRegistry(context.Background(), nil, routes, ReconcileOptions{Environment: "production"})
+	if err == nil {
+		t.Fatalf("expected production reconcile without registry DB to fail")
+	}
+	if !report.FailClosed || len(report.Mismatches) == 0 {
+		t.Fatalf("report = %#v, want fail-closed mismatch evidence", report)
+	}
+
+	report, err = ReconcileStartupRouteRegistry(context.Background(), nil, routes, ReconcileOptions{Environment: "local"})
+	if err != nil {
+		t.Fatalf("local reconcile without registry DB returned error: %v", err)
+	}
+	if !report.WarningMode {
+		t.Fatalf("local report = %#v, want warning mode", report)
+	}
+}
+
+func TestStartupRouteRegistryReconcileMatchesSeededRegistry(t *testing.T) {
+	ctx, store, _ := registryStoreForTest(t)
+	cleanupTransientRegistryRowsForReconcileTest(t, ctx, store)
+	routes := runtimeRoutesFromRegistryForTest(t, ctx, store)
+
+	report, err := ReconcileStartupRouteRegistry(ctx, store, routes, ReconcileOptions{Environment: "ci", OpenAPIRouteKeys: openAPIRouteKeysFromRuntimeForTest(routes)})
+	if err != nil {
+		t.Fatalf("ReconcileStartupRouteRegistry returned error: %v; report=%#v", err, report)
+	}
+	if report.FailClosed || report.WarningMode || len(report.Mismatches) != 0 {
+		t.Fatalf("unexpected reconcile report: %#v", report)
+	}
+}
+
+func TestStartupRouteRegistryReconcileDetectsRegistryRowsMissingRuntime(t *testing.T) {
+	ctx, store, _ := registryStoreForTest(t)
+	cleanupTransientRegistryRowsForReconcileTest(t, ctx, store)
+	routes := runtimeRoutesFromRegistryForTest(t, ctx, store)
+	unique := uniqueNamespaceForTest()
+	stalePath := fmt.Sprintf("/v1/customer/stale-route-%d", unique.suffix)
+	namespace, err := store.FindNamespaceForRoute(ctx, stalePath)
+	if err != nil {
+		t.Fatalf("FindNamespaceForRoute: %v", err)
+	}
+	if err := store.RegisterRoute(ctx, RegisterRouteParams{
+		RouteVersionID: uuidForTest("00000000-0000-4000-8000-000000", unique.suffix, 888),
+		NamespaceID:    namespace.NamespaceID,
+		RoutePattern:   stalePath,
+		Method:         http.MethodGet,
+		APIMajor:       1,
+		SchemaVersion:  "1.0.0",
+		Status:         string(RouteStatusActive),
+		AuthClass:      "bearer",
+	}); err != nil {
+		t.Fatalf("RegisterRoute stale row: %v", err)
+	}
+
+	report, err := ReconcileStartupRouteRegistry(ctx, store, routes, ReconcileOptions{Environment: "ci", OpenAPIRouteKeys: openAPIRouteKeysFromRuntimeForTest(routes)})
+	if err == nil {
+		t.Fatalf("expected stale registry row to fail CI reconcile; report=%#v", report)
+	}
+	seen := map[string]bool{}
+	for _, mismatch := range report.Mismatches {
+		seen[mismatch.MismatchType] = true
+	}
+	if !report.FailClosed || !seen["registry_route_missing_runtime"] {
+		t.Fatalf("report = %#v, want fail-closed registry_route_missing_runtime", report)
+	}
+}
+
+func TestStartupRouteRegistryReconcileAllowsSeededInternalRuntimeRoutes(t *testing.T) {
+	ctx, store, _ := registryStoreForTest(t)
+	cleanupTransientRegistryRowsForReconcileTest(t, ctx, store)
+	routes := runtimeRoutesFromRegistryForTest(t, ctx, store)
+	for index := range routes {
+		if routes[index].Path == "/v1/openapi.json" {
+			routes[index].AuthClass = "internal_network"
+			routes[index].Internal = true
+		}
+	}
+
+	report, err := ReconcileStartupRouteRegistry(ctx, store, routes, ReconcileOptions{Environment: "ci", OpenAPIRouteKeys: openAPIRouteKeysFromRuntimeForTest(routes)})
+	if err != nil {
+		t.Fatalf("seeded internal route returned error: %v; report=%#v", err, report)
+	}
+	if len(report.Mismatches) != 0 {
+		t.Fatalf("seeded internal route produced mismatches: %#v", report.Mismatches)
+	}
+}
+
+func TestStartupRouteRegistryReconcileDetectsSeededInternalRouteDrift(t *testing.T) {
+	ctx, store, _ := registryStoreForTest(t)
+	cleanupTransientRegistryRowsForReconcileTest(t, ctx, store)
+	routes := runtimeRoutesFromRegistryForTest(t, ctx, store)
+	for index := range routes {
+		if routes[index].Path == "/v1/openapi.json" {
+			routes[index].AuthClass = "internal_network"
+			routes[index].Internal = true
+			routes[index].SchemaVersion = "9.9.9"
+		}
+	}
+
+	report, err := ReconcileStartupRouteRegistry(ctx, store, routes, ReconcileOptions{Environment: "ci", OpenAPIRouteKeys: openAPIRouteKeysFromRuntimeForTest(routes)})
+	if err == nil {
+		t.Fatalf("expected seeded internal route drift to fail CI reconcile; report=%#v", report)
+	}
+	seen := map[string]bool{}
+	for _, mismatch := range report.Mismatches {
+		seen[mismatch.MismatchType] = true
+	}
+	if !report.FailClosed || !seen["route_version_drift"] {
+		t.Fatalf("report = %#v, want fail-closed route_version_drift", report)
+	}
+}
+
+func cleanupTransientRegistryRowsForReconcileTest(t *testing.T, ctx context.Context, store *RegistryStore) {
+	t.Helper()
+	cleanup := func() {
+		_, err := store.db.Exec(ctx, `
+			DELETE FROM api_route_version
+			WHERE route_pattern LIKE '/v1/test%/status'
+			   OR route_pattern LIKE '/v1/customer/stale-route-%'
+		`)
+		if err != nil {
+			t.Fatalf("cleanup transient route versions: %v", err)
+		}
+		_, err = store.db.Exec(ctx, `
+			DELETE FROM api_namespace_registry
+			WHERE path_prefix LIKE '/v1/test%'
+		`)
+		if err != nil {
+			t.Fatalf("cleanup transient namespaces: %v", err)
+		}
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+}
+
+func runtimeRoutesFromRegistryForTest(t *testing.T, ctx context.Context, store *RegistryStore) []RuntimeRoute {
+	t.Helper()
+	versions, err := store.ListRouteVersions(ctx)
+	if err != nil {
+		t.Fatalf("ListRouteVersions: %v", err)
+	}
+	routes := make([]RuntimeRoute, 0, len(versions))
+	for _, row := range versions {
+		if row.Status != string(RouteStatusActive) && row.Status != string(RouteStatusDeprecated) {
+			continue
+		}
+		namespace, err := store.FindNamespaceForRoute(ctx, row.RoutePattern)
+		if err != nil {
+			t.Fatalf("FindNamespaceForRoute(%s): %v", row.RoutePattern, err)
+		}
+		if !isCanonicalNamespacePrefix(namespace.PathPrefix) {
+			continue
+		}
+		routes = append(routes, RuntimeRoute{
+			Method:              row.Method,
+			Path:                row.RoutePattern,
+			NamespacePathPrefix: namespace.PathPrefix,
+			APIMajor:            int(row.APIMajor),
+			SchemaVersion:       row.SchemaVersion,
+			Status:              RouteLifecycleStatus(row.Status),
+			AuthClass:           "bearer",
+		})
+	}
+	return routes
+}
+
+func openAPIRouteKeysFromRuntimeForTest(routes []RuntimeRoute) []string {
+	keys := make([]string, 0, len(routes))
+	for _, route := range routes {
+		keys = append(keys, strings.ToUpper(route.Method)+" "+route.Path)
+	}
+	return keys
+}
+
+func TestStartupRouteRegistryReconcileDetectsOpenAPIDriftAndCountsMismatch(t *testing.T) {
+	before := RegistryMismatchTotal()
+	routes := []RuntimeRoute{
+		{Method: http.MethodGet, Path: "/v1/_meta/routes", NamespacePathPrefix: "/v1/_meta", APIMajor: 1, SchemaVersion: "1.0.0", Status: RouteStatusActive, AuthClass: "none"},
+	}
+
+	report, err := ReconcileStartupRouteRegistry(context.Background(), nil, routes, ReconcileOptions{
+		Environment:      "local",
+		OpenAPIRouteKeys: []string{"GET /v1/_meta/api-namespaces"},
+	})
+	if err != nil {
+		t.Fatalf("local reconcile with OpenAPI drift returned error: %v", err)
+	}
+	if !report.WarningMode {
+		t.Fatalf("report = %#v, want warning mode", report)
+	}
+	seen := map[string]bool{}
+	for _, mismatch := range report.Mismatches {
+		seen[mismatch.MismatchType] = true
+	}
+	for _, mismatchType := range []string{"openapi_route_missing_runtime_record", "runtime_route_missing_openapi", "registry_db_unavailable"} {
+		if !seen[mismatchType] {
+			t.Fatalf("report mismatches = %#v, missing %s", report.Mismatches, mismatchType)
+		}
+	}
+	if RegistryMismatchTotal() < before+3 {
+		t.Fatalf("RegistryMismatchTotal = %d, want at least %d", RegistryMismatchTotal(), before+3)
+	}
+	metrics := PrometheusMetricText()
+	if !strings.Contains(metrics, `api_version_registry_mismatch_total{environment="local",mismatch_type="registry_db_unavailable"`) {
+		t.Fatalf("PrometheusMetricText missing labelled registry mismatch metric: %s", metrics)
+	}
+}

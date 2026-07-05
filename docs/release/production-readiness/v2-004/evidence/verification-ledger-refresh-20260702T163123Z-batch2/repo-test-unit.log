@@ -1,0 +1,1827 @@
+$ corepack pnpm repo:test:unit --report json
+
+[stdout]
+
+> @zapna/repo@0.0.0 repo:test:unit C:\Users\Joel\Documents\Zapna v3
+> node --experimental-strip-types --test tools/repo-layout/src/*.test.mjs tools/repo-toolchain/src/*.test.mjs tools/affected-change-matrix/src/*.test.mjs tools/gate-runner/src/*.test.mjs scripts/repo/*.test.mjs scripts/launch/*.test.mjs packages/api-client-ts/src/*.test.mjs packages/api-client-ts/src/*.test.ts apps/customer-app/src/security/*.test.mjs apps/picker-app/src/security/*.test.mjs apps/rider-app/src/security/*.test.mjs apps/customer-web/src/auth/*.test.mjs apps/owner-portal/src/auth/*.test.mjs apps/operator-dashboard/src/auth/*.test.mjs "--report" "json"
+
+TAP version 13
+# (node:38712) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: customer app stores auth secrets only in approved OS-backed storage
+ok 1 - customer app stores auth secrets only in approved OS-backed storage
+  ---
+  duration_ms: 10.0002
+  type: 'test'
+  ...
+# Subtest: customer app production auth storage binds to Expo SecureStore
+ok 2 - customer app production auth storage binds to Expo SecureStore
+  ---
+  duration_ms: 1.0398
+  type: 'test'
+  ...
+# Subtest: customer app local auth cache rejects raw secrets and PII
+ok 3 - customer app local auth cache rejects raw secrets and PII
+  ---
+  duration_ms: 22.5104
+  type: 'test'
+  ...
+# Subtest: customer app cannot queue offline high-risk protected actions without fresh online challenge
+ok 4 - customer app cannot queue offline high-risk protected actions without fresh online challenge
+  ---
+  duration_ms: 5.464
+  type: 'test'
+  ...
+# (node:14972) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: customer web maps V2-026 auth problems to typed non-bypass states
+ok 5 - customer web maps V2-026 auth problems to typed non-bypass states
+  ---
+  duration_ms: 4.6601
+  type: 'test'
+  ...
+# Subtest: customer web renders only proof methods returned by challenge metadata
+ok 6 - customer web renders only proof methods returned by challenge metadata
+  ---
+  duration_ms: 2.2232
+  type: 'test'
+  ...
+# Subtest: customer web keeps web-readable step-up cache non-secret and expiring
+ok 7 - customer web keeps web-readable step-up cache non-secret and expiring
+  ---
+  duration_ms: 24.219
+  type: 'test'
+  ...
+# Subtest: customer web exposes accessibility state contract metadata
+ok 8 - customer web exposes accessibility state contract metadata
+  ---
+  duration_ms: 2.7908
+  type: 'test'
+  ...
+# (node:28848) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: operator dashboard maps V2-026 auth problems to typed non-bypass states
+ok 9 - operator dashboard maps V2-026 auth problems to typed non-bypass states
+  ---
+  duration_ms: 3.3807
+  type: 'test'
+  ...
+# Subtest: operator dashboard renders only proof methods returned by challenge metadata
+ok 10 - operator dashboard renders only proof methods returned by challenge metadata
+  ---
+  duration_ms: 2.2893
+  type: 'test'
+  ...
+# Subtest: operator dashboard keeps web-readable step-up cache non-secret and expiring
+ok 11 - operator dashboard keeps web-readable step-up cache non-secret and expiring
+  ---
+  duration_ms: 5.4692
+  type: 'test'
+  ...
+# Subtest: operator dashboard exposes accessibility state contract metadata
+ok 12 - operator dashboard exposes accessibility state contract metadata
+  ---
+  duration_ms: 4.9351
+  type: 'test'
+  ...
+# (node:37308) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: owner portal maps V2-026 auth problems to typed non-bypass states
+ok 13 - owner portal maps V2-026 auth problems to typed non-bypass states
+  ---
+  duration_ms: 4.2352
+  type: 'test'
+  ...
+# Subtest: owner portal renders only proof methods returned by challenge metadata
+ok 14 - owner portal renders only proof methods returned by challenge metadata
+  ---
+  duration_ms: 0.7441
+  type: 'test'
+  ...
+# Subtest: owner portal keeps web-readable step-up cache non-secret and expiring
+ok 15 - owner portal keeps web-readable step-up cache non-secret and expiring
+  ---
+  duration_ms: 5.3541
+  type: 'test'
+  ...
+# Subtest: owner portal exposes accessibility state contract metadata
+ok 16 - owner portal exposes accessibility state contract metadata
+  ---
+  duration_ms: 0.7482
+  type: 'test'
+  ...
+# (node:41836) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: picker app stores auth secrets only in approved OS-backed storage
+ok 17 - picker app stores auth secrets only in approved OS-backed storage
+  ---
+  duration_ms: 6.6366
+  type: 'test'
+  ...
+# Subtest: picker app production auth storage binds to Expo SecureStore
+ok 18 - picker app production auth storage binds to Expo SecureStore
+  ---
+  duration_ms: 22.5258
+  type: 'test'
+  ...
+# Subtest: picker app local auth cache rejects raw secrets and PII
+ok 19 - picker app local auth cache rejects raw secrets and PII
+  ---
+  duration_ms: 14.2587
+  type: 'test'
+  ...
+# Subtest: picker app cannot queue offline high-risk protected actions without fresh online challenge
+ok 20 - picker app cannot queue offline high-risk protected actions without fresh online challenge
+  ---
+  duration_ms: 0.797
+  type: 'test'
+  ...
+# (node:35820) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: rider app stores auth secrets only in approved OS-backed storage
+ok 21 - rider app stores auth secrets only in approved OS-backed storage
+  ---
+  duration_ms: 5.7119
+  type: 'test'
+  ...
+# Subtest: rider app production auth storage binds to Expo SecureStore
+ok 22 - rider app production auth storage binds to Expo SecureStore
+  ---
+  duration_ms: 1.2323
+  type: 'test'
+  ...
+# Subtest: rider app local auth cache rejects raw secrets and PII
+ok 23 - rider app local auth cache rejects raw secrets and PII
+  ---
+  duration_ms: 7.3358
+  type: 'test'
+  ...
+# Subtest: rider app cannot queue offline high-risk protected actions without fresh online challenge
+ok 24 - rider app cannot queue offline high-risk protected actions without fresh online challenge
+  ---
+  duration_ms: 2.7571
+  type: 'test'
+  ...
+# (node:35188) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: V2-026 auth analytics builders emit only approved safe fields
+ok 25 - V2-026 auth analytics builders emit only approved safe fields
+  ---
+  duration_ms: 9.9361
+  type: 'test'
+  ...
+# Subtest: V2-026 auth analytics rejects raw secrets PII and existence hints recursively
+ok 26 - V2-026 auth analytics rejects raw secrets PII and existence hints recursively
+  ---
+  duration_ms: 5.0175
+  type: 'test'
+  ...
+# Subtest: V2-026 auth analytics enforces event-specific safe schemas
+ok 27 - V2-026 auth analytics enforces event-specific safe schemas
+  ---
+  duration_ms: 2.2339
+  type: 'test'
+  ...
+# Subtest: V2-026 auth analytics rejects unsafe runtime types for approved fields
+ok 28 - V2-026 auth analytics rejects unsafe runtime types for approved fields
+  ---
+  duration_ms: 2.0354
+  type: 'test'
+  ...
+# Subtest: V2-026 auth analytics failures drop best-effort events without blocking auth decisions
+ok 29 - V2-026 auth analytics failures drop best-effort events without blocking auth decisions
+  ---
+  duration_ms: 0.9778
+  type: 'test'
+  ...
+# (node:40084) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: V2-026 generated auth problem codes match the contract fixture
+ok 30 - V2-026 generated auth problem codes match the contract fixture
+  ---
+  duration_ms: 18.467
+  type: 'test'
+  ...
+# Subtest: V2-026 generated step-up actions match the contract fixture
+ok 31 - V2-026 generated step-up actions match the contract fixture
+  ---
+  duration_ms: 10.0327
+  type: 'test'
+  ...
+# Subtest: V2-026 client security rejects raw auth analytics values recursively
+ok 32 - V2-026 client security rejects raw auth analytics values recursively
+  ---
+  duration_ms: 9.7552
+  type: 'test'
+  ...
+# Subtest: V2-026 client security enforces event-specific auth analytics schemas
+ok 33 - V2-026 client security enforces event-specific auth analytics schemas
+  ---
+  duration_ms: 0.8525
+  type: 'test'
+  ...
+# Subtest: V2-026 client security rejects unsafe runtime types for approved analytics fields
+ok 34 - V2-026 client security rejects unsafe runtime types for approved analytics fields
+  ---
+  duration_ms: 0.7853
+  type: 'test'
+  ...
+# Subtest: V2-026 client security requires encrypted TTL-bound secure storage references
+ok 35 - V2-026 client security requires encrypted TTL-bound secure storage references
+  ---
+  duration_ms: 1.0993
+  type: 'test'
+  ...
+# Subtest: V2-026 client security maps unknown auth problems to typed upgrade errors
+ok 36 - V2-026 client security maps unknown auth problems to typed upgrade errors
+  ---
+  duration_ms: 0.5701
+  type: 'test'
+  ...
+# Subtest: V2-026 client security resumes same-device continuation only from opaque binding references
+ok 37 - V2-026 client security resumes same-device continuation only from opaque binding references
+  ---
+  duration_ms: 0.4093
+  type: 'test'
+  ...
+# Subtest: V2-026 client security denies offline high-risk queueing
+ok 38 - V2-026 client security denies offline high-risk queueing
+  ---
+  duration_ms: 0.8859
+  type: 'test'
+  ...
+# (node:36600) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: packages\\api-client-ts\\src\\client-problem-types.test.ts
+ok 9 - packages\\api-client-ts\\src\\client-problem-types.test.ts
+  ---
+  duration_ms: 982.7625
+  type: 'test'
+  ...
+# (node:34020) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: version policy helpers use exact V2-041 keys
+ok 40 - version policy helpers use exact V2-041 keys
+  ---
+  duration_ms: 3.4081
+  type: 'test'
+  ...
+# Subtest: version policy fetch triggers include cold start login deep link and 12 hour foreground resume
+ok 41 - version policy fetch triggers include cold start login deep link and 12 hour foreground resume
+  ---
+  duration_ms: 0.5584
+  type: 'test'
+  ...
+# Subtest: mobile version policy controller gates protected calls from latest policy decision
+ok 42 - mobile version policy controller gates protected calls from latest policy decision
+  ---
+  duration_ms: 1.3668
+  type: 'test'
+  ...
+# Subtest: mobile app metadata prefers native runtime values over stale config fallbacks
+ok 43 - mobile app metadata prefers native runtime values over stale config fallbacks
+  ---
+  duration_ms: 0.5585
+  type: 'test'
+  ...
+# Subtest: mobile app metadata reads concrete Expo runtime modules before config fallbacks
+ok 44 - mobile app metadata reads concrete Expo runtime modules before config fallbacks
+  ---
+  duration_ms: 0.5082
+  type: 'test'
+  ...
+# Subtest: mobile app metadata rejects absent Expo runtime values when production bootstrap requires native metadata
+ok 45 - mobile app metadata rejects absent Expo runtime values when production bootstrap requires native metadata
+  ---
+  duration_ms: 1.4295
+  type: 'test'
+  ...
+# Subtest: version policy controller keeps cached allow for fetch failures under 12 hours
+ok 46 - version policy controller keeps cached allow for fetch failures under 12 hours
+  ---
+  duration_ms: 3.6317
+  type: 'test'
+  ...
+# Subtest: protected call decisions fail closed for blocking policy states
+ok 47 - protected call decisions fail closed for blocking policy states
+  ---
+  duration_ms: 0.3337
+  type: 'test'
+  ...
+# Subtest: generated client blocks protected requests through latest version policy state
+ok 48 - generated client blocks protected requests through latest version policy state
+  ---
+  duration_ms: 111.5455
+  type: 'test'
+  ...
+# Subtest: V2-026 rate-limit capacity smoke reports missing staging fixture
+ok 49 - V2-026 rate-limit capacity smoke reports missing staging fixture
+  ---
+  duration_ms: 680.0305
+  type: 'test'
+  ...
+# Subtest: V2-026 rate-limit capacity smoke validates exact drill thresholds
+ok 50 - V2-026 rate-limit capacity smoke validates exact drill thresholds
+  ---
+  duration_ms: 497.9737
+  type: 'test'
+  ...
+# Subtest: V2-026 auth-e2e smoke reports missing staging fixture
+ok 51 - V2-026 auth-e2e smoke reports missing staging fixture
+  ---
+  duration_ms: 446.5459
+  type: 'test'
+  ...
+# Subtest: V2-026 auth-e2e smoke validates every required scenario
+ok 52 - V2-026 auth-e2e smoke validates every required scenario
+  ---
+  duration_ms: 486.5822
+  type: 'test'
+  ...
+# Subtest: V2-026 auth-e2e smoke rejects missing timing parity evidence
+ok 53 - V2-026 auth-e2e smoke rejects missing timing parity evidence
+  ---
+  duration_ms: 475.7392
+  type: 'test'
+  ...
+# Subtest: V2-026 provider outage smoke reports missing staging fixture
+ok 54 - V2-026 provider outage smoke reports missing staging fixture
+  ---
+  duration_ms: 452.7811
+  type: 'test'
+  ...
+# Subtest: V2-026 provider outage smoke validates fail-closed provider drills
+ok 55 - V2-026 provider outage smoke validates fail-closed provider drills
+  ---
+  duration_ms: 639.9659
+  type: 'test'
+  ...
+# Subtest: V2-026 provider outage smoke rejects placeholder trace artifacts
+ok 56 - V2-026 provider outage smoke rejects placeholder trace artifacts
+  ---
+  duration_ms: 440.8273
+  type: 'test'
+  ...
+# Subtest: V2-026 provider outage smoke rejects invented provider drill metrics
+ok 57 - V2-026 provider outage smoke rejects invented provider drill metrics
+  ---
+  duration_ms: 533.1309
+  type: 'test'
+  ...
+# Subtest: V2-026 rollback smoke reports missing staging fixture
+ok 58 - V2-026 rollback smoke reports missing staging fixture
+  ---
+  duration_ms: 490.3697
+  type: 'test'
+  ...
+# Subtest: V2-026 rollback smoke validates disabled-action rollback drills
+ok 59 - V2-026 rollback smoke validates disabled-action rollback drills
+  ---
+  duration_ms: 707.2209
+  type: 'test'
+  ...
+# Subtest: V2-026 rollback smoke rejects placeholder trace artifacts
+ok 60 - V2-026 rollback smoke rejects placeholder trace artifacts
+  ---
+  duration_ms: 486.0731
+  type: 'test'
+  ...
+# Subtest: V2-026 rollback smoke rejects drill queries not tied to action_key metrics
+ok 61 - V2-026 rollback smoke rejects drill queries not tied to action_key metrics
+  ---
+  duration_ms: 530.8748
+  type: 'test'
+  ...
+# Subtest: V2-004 smoke rejects local-only pass fixtures without staging export proof
+ok 62 - V2-004 smoke rejects local-only pass fixtures without staging export proof
+  ---
+  duration_ms: 530.1814
+  type: 'test'
+  ...
+# (node:34980) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: generates deterministic client output and manifest hashes
+ok 63 - generates deterministic client output and manifest hashes
+  ---
+  duration_ms: 187.2347
+  type: 'test'
+  ...
+# Subtest: compatibility check passes unchanged operation baseline and old-client fixtures
+ok 64 - compatibility check passes unchanged operation baseline and old-client fixtures
+  ---
+  duration_ms: 164.3452
+  type: 'test'
+  ...
+# Subtest: compatibility check blocks removed operations
+ok 65 - compatibility check blocks removed operations
+  ---
+  duration_ms: 54.4049
+  type: 'test'
+  ...
+# Subtest: compatibility check does not allow breaking v1 changes just because v2 exists
+ok 66 - compatibility check does not allow breaking v1 changes just because v2 exists
+  ---
+  duration_ms: 44.7846
+  type: 'test'
+  ...
+# Subtest: V2-050 compatibility check rejects env-only emergency exception for same-major breaking changes
+ok 67 - V2-050 compatibility check rejects env-only emergency exception for same-major breaking changes
+  ---
+  duration_ms: 51.8015
+  type: 'test'
+  ...
+# Subtest: V2-050 compatibility check rejects empty emergency exception evidence for same-major breaking changes
+ok 68 - V2-050 compatibility check rejects empty emergency exception evidence for same-major breaking changes
+  ---
+  duration_ms: 63.2403
+  type: 'test'
+  ...
+# Subtest: V2-050 compatibility check allows same-major breaking changes with approved emergency evidence
+ok 69 - V2-050 compatibility check allows same-major breaking changes with approved emergency evidence
+  ---
+  duration_ms: 60.1918
+  type: 'test'
+  ...
+# Subtest: V2-050 compatibility check ignores retired version endpoint alias only
+ok 70 - V2-050 compatibility check ignores retired version endpoint alias only
+  ---
+  duration_ms: 55.8876
+  type: 'test'
+  ...
+# Subtest: V2-050 compatibility check exempts internal non-client response shape changes
+ok 71 - V2-050 compatibility check exempts internal non-client response shape changes
+  ---
+  duration_ms: 63.8064
+  type: 'test'
+  ...
+# Subtest: V2-004 compatibility check exempts version metadata response shape changes
+ok 72 - V2-004 compatibility check exempts version metadata response shape changes
+  ---
+  duration_ms: 111.2863
+  type: 'test'
+  ...
+# Subtest: V2-026 compatibility check inherits retired version endpoint alias exemption
+ok 73 - V2-026 compatibility check inherits retired version endpoint alias exemption
+  ---
+  duration_ms: 51.5149
+  type: 'test'
+  ...
+# Subtest: V2-050 API lint allows canonical meta roots and rejects forbidden aliases
+ok 74 - V2-050 API lint allows canonical meta roots and rejects forbidden aliases
+  ---
+  duration_ms: 3.5939
+  type: 'test'
+  ...
+# Subtest: V2-050 API lint allows only exact retired version compatibility alias
+ok 75 - V2-050 API lint allows only exact retired version compatibility alias
+  ---
+  duration_ms: 457.8861
+  type: 'test'
+  ...
+# Subtest: V2-004 OpenAPI lint rejects empty or unstable metadata extension values
+ok 76 - V2-004 OpenAPI lint rejects empty or unstable metadata extension values
+  ---
+  duration_ms: 224.1208
+  type: 'test'
+  ...
+# Subtest: V2-004 OpenAPI lint rejects protected routes without matching security
+ok 77 - V2-004 OpenAPI lint rejects protected routes without matching security
+  ---
+  duration_ms: 301.213
+  type: 'test'
+  ...
+# Subtest: V2-004 OpenAPI lint rejects protected routes with optional OR security alternatives
+ok 78 - V2-004 OpenAPI lint rejects protected routes with optional OR security alternatives
+  ---
+  duration_ms: 302.3831
+  type: 'test'
+  ...
+# Subtest: V2-004 OpenAPI lint allows provider webhook subpaths with provider signature auth
+ok 79 - V2-004 OpenAPI lint allows provider webhook subpaths with provider signature auth
+  ---
+  duration_ms: 408.0322
+  type: 'test'
+  ...
+# Subtest: V2-004 OpenAPI lint rejects provider webhook exact root
+ok 80 - V2-004 OpenAPI lint rejects provider webhook exact root
+  ---
+  duration_ms: 187.7226
+  type: 'test'
+  ...
+# Subtest: V2-004 OpenAPI lint rejects provider webhook catch-all paths and bearer auth
+ok 81 - V2-004 OpenAPI lint rejects provider webhook catch-all paths and bearer auth
+  ---
+  duration_ms: 281.2374
+  type: 'test'
+  ...
+# Subtest: V2-004 OpenAPI lint rejects unversioned idempotency scopes
+ok 82 - V2-004 OpenAPI lint rejects unversioned idempotency scopes
+  ---
+  duration_ms: 235.8542
+  type: 'test'
+  ...
+# Subtest: V2-004 OpenAPI lint rejects operations without a problem envelope response
+ok 83 - V2-004 OpenAPI lint rejects operations without a problem envelope response
+  ---
+  duration_ms: 220.7192
+  type: 'test'
+  ...
+# Subtest: V2-004 OpenAPI lint rejects rate-limit policy keys without version evidence
+ok 84 - V2-004 OpenAPI lint rejects rate-limit policy keys without version evidence
+  ---
+  duration_ms: 208.7794
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks accept committed generated registry fixtures
+ok 85 - V2-026 auth surface checks accept committed generated registry fixtures
+  ---
+  duration_ms: 110.4129
+  type: 'test'
+  ...
+# Subtest: V2-026 auth problem-code fixture matches the stable spec table
+ok 86 - V2-026 auth problem-code fixture matches the stable spec table
+  ---
+  duration_ms: 18.8352
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject unregistered auth problem codes
+ok 87 - V2-026 auth surface checks reject unregistered auth problem codes
+  ---
+  duration_ms: 135.4635
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject extra auth codes in ProblemEnvelope
+ok 88 - V2-026 auth surface checks reject extra auth codes in ProblemEnvelope
+  ---
+  duration_ms: 95.9211
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject backend handwritten action literals
+ok 89 - V2-026 auth surface checks reject backend handwritten action literals
+  ---
+  duration_ms: 114.5301
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject raw Go step-up action literals
+ok 90 - V2-026 auth surface checks reject raw Go step-up action literals
+  ---
+  duration_ms: 206.5303
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject backend unregistered auth problem literals
+ok 91 - V2-026 auth surface checks reject backend unregistered auth problem literals
+  ---
+  duration_ms: 406.2413
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks allow backend telemetry operation literals
+ok 92 - V2-026 auth surface checks allow backend telemetry operation literals
+  ---
+  duration_ms: 243.6254
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject missing adapter metadata and blocked actions
+ok 93 - V2-026 auth surface checks reject missing adapter metadata and blocked actions
+  ---
+  duration_ms: 100.4376
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject live registry routes without step-up metadata
+ok 94 - V2-026 auth surface checks reject live registry routes without step-up metadata
+  ---
+  duration_ms: 80.0065
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject inferred protected routes without registered action metadata
+ok 95 - V2-026 auth surface checks reject inferred protected routes without registered action metadata
+  ---
+  duration_ms: 82.3893
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject local refresh-token authority routes
+ok 96 - V2-026 auth surface checks reject local refresh-token authority routes
+  ---
+  duration_ms: 76.7412
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject required auth routes without stable error metadata
+ok 97 - V2-026 auth surface checks reject required auth routes without stable error metadata
+  ---
+  duration_ms: 81.0011
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject raw secret examples
+ok 98 - V2-026 auth surface checks reject raw secret examples
+  ---
+  duration_ms: 82.2349
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject per-route protected action setup outside shared helpers
+ok 99 - V2-026 auth surface checks reject per-route protected action setup outside shared helpers
+  ---
+  duration_ms: 74.5742
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject copied target-loader authorization setup outside shared helpers
+ok 100 - V2-026 auth surface checks reject copied target-loader authorization setup outside shared helpers
+  ---
+  duration_ms: 95.6453
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject invalid client analytics payloads with raw auth values
+ok 101 - V2-026 auth surface checks reject invalid client analytics payloads with raw auth values
+  ---
+  duration_ms: 91.0518
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks fail when invalid client analytics fixture stops exercising rejection
+ok 102 - V2-026 auth surface checks fail when invalid client analytics fixture stops exercising rejection
+  ---
+  duration_ms: 86.7578
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject phone-like values in invalid client analytics fixtures
+ok 103 - V2-026 auth surface checks reject phone-like values in invalid client analytics fixtures
+  ---
+  duration_ms: 76.9304
+  type: 'test'
+  ...
+# Subtest: classifies additive and breaking schema changes
+ok 104 - classifies additive and breaking schema changes
+  ---
+  duration_ms: 1.4243
+  type: 'test'
+  ...
+# Subtest: classifies OpenAPI parameter additions, removals, schema changes, and requiredness changes
+ok 105 - classifies OpenAPI parameter additions, removals, schema changes, and requiredness changes
+  ---
+  duration_ms: 1.4791
+  type: 'test'
+  ...
+# Subtest: old-client fixture gate verifies required compatibility cases
+ok 106 - old-client fixture gate verifies required compatibility cases
+  ---
+  duration_ms: 22.6149
+  type: 'test'
+  ...
+# Subtest: old-client fixture gate requires executable supported old generated client parsers
+ok 107 - old-client fixture gate requires executable supported old generated client parsers
+  ---
+  duration_ms: 19.2353
+  type: 'test'
+  ...
+# Subtest: old-client fixture gate rejects parser-only modules without a frozen generated client runner
+ok 108 - old-client fixture gate rejects parser-only modules without a frozen generated client runner
+  ---
+  duration_ms: 19.6032
+  type: 'test'
+  ...
+# Subtest: old-client fixture gate rejects generated-client snapshots without the frozen client public surface
+ok 109 - old-client fixture gate rejects generated-client snapshots without the frozen client public surface
+  ---
+  duration_ms: 25.3313
+  type: 'test'
+  ...
+# Subtest: old-client fixture gate requires mandatory categories
+ok 110 - old-client fixture gate requires mandatory categories
+  ---
+  duration_ms: 7.2292
+  type: 'test'
+  ...
+# Subtest: old-client support windows stay open until two compatible production cycles exist
+ok 111 - old-client support windows stay open until two compatible production cycles exist
+  ---
+  duration_ms: 24.5198
+  type: 'test'
+  ...
+# Subtest: API change trailer gate rejects understated declarations
+ok 112 - API change trailer gate rejects understated declarations
+  ---
+  duration_ms: 1.1619
+  type: 'test'
+  ...
+# Subtest: API change trailer gate fails closed in CI when diff context is unavailable
+ok 113 - API change trailer gate fails closed in CI when diff context is unavailable
+  ---
+  duration_ms: 0.4894
+  type: 'test'
+  ...
+# Subtest: API change trailer gate audits every API-surface commit in a CI range
+ok 114 - API change trailer gate audits every API-surface commit in a CI range
+  ---
+  duration_ms: 2028.4382
+  type: 'test'
+  ...
+# Subtest: API change trailer gate passes when API-surface CI range commits carry adequate trailers
+ok 115 - API change trailer gate passes when API-surface CI range commits carry adequate trailers
+  ---
+  duration_ms: 1280.1942
+  type: 'test'
+  ...
+# Subtest: V2-050 API gates stay in warning mode until promotion evidence is complete
+ok 116 - V2-050 API gates stay in warning mode until promotion evidence is complete
+  ---
+  duration_ms: 0.977
+  type: 'test'
+  ...
+# Subtest: V2-050 API gates do not allow environment bypass of promotion evidence
+ok 117 - V2-050 API gates do not allow environment bypass of promotion evidence
+  ---
+  duration_ms: 0.6865
+  type: 'test'
+  ...
+# Subtest: V2-050 API gates stay in warning mode when numeric promotion evidence is missing
+ok 118 - V2-050 API gates stay in warning mode when numeric promotion evidence is missing
+  ---
+  duration_ms: 7.42
+  type: 'test'
+  ...
+# Subtest: V2-050 API gates stay in warning mode when numeric promotion evidence is null
+ok 119 - V2-050 API gates stay in warning mode when numeric promotion evidence is null
+  ---
+  duration_ms: 7.5984
+  type: 'test'
+  ...
+# Subtest: V2-050 API gates promote to blocking when promotion evidence is complete
+ok 120 - V2-050 API gates promote to blocking when promotion evidence is complete
+  ---
+  duration_ms: 6.8452
+  type: 'test'
+  ...
+# (node:39280) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: database gate accepts standard tenant tables and controlled V2-004 tables
+ok 121 - database gate accepts standard tenant tables and controlled V2-004 tables
+  ---
+  duration_ms: 1153.3397
+  type: 'test'
+  ...
+# Subtest: database gate accepts platform sentinel idempotency tenant policy
+ok 122 - database gate accepts platform sentinel idempotency tenant policy
+  ---
+  duration_ms: 850.9269
+  type: 'test'
+  ...
+# Subtest: database gate fails when V2-050 registry tables are absent
+ok 123 - database gate fails when V2-050 registry tables are absent
+  ---
+  duration_ms: 23.3856
+  type: 'test'
+  ...
+# Subtest: database gate fails missing canonical V2-050 namespace seed rows
+ok 124 - database gate fails missing canonical V2-050 namespace seed rows
+  ---
+  duration_ms: 37.5365
+  type: 'test'
+  ...
+# Subtest: database gate fails forbidden active V2-050 namespace alias descendants
+ok 125 - database gate fails forbidden active V2-050 namespace alias descendants
+  ---
+  duration_ms: 32.0404
+  type: 'test'
+  ...
+# Subtest: database gate fails raw PII or device columns in compatibility observations
+ok 126 - database gate fails raw PII or device columns in compatibility observations
+  ---
+  duration_ms: 81.5719
+  type: 'test'
+  ...
+# Subtest: database gate fails compatibility observations without registered route constraint
+ok 127 - database gate fails compatibility observations without registered route constraint
+  ---
+  duration_ms: 41.0172
+  type: 'test'
+  ...
+# Subtest: database gate fails compatibility observations without completed aligned UTC source windows
+ok 128 - database gate fails compatibility observations without completed aligned UTC source windows
+  ---
+  duration_ms: 34.6397
+  type: 'test'
+  ...
+# Subtest: database gate accepts 15 minute compatibility observation windows
+ok 129 - database gate accepts 15 minute compatibility observation windows
+  ---
+  duration_ms: 33.2386
+  type: 'test'
+  ...
+# Subtest: database gate fails route consistency no-op namespace triggers
+ok 130 - database gate fails route consistency no-op namespace triggers
+  ---
+  duration_ms: 38.7135
+  type: 'test'
+  ...
+# Subtest: database gate fails implemented runtime route seeds that are not active
+ok 131 - database gate fails implemented runtime route seeds that are not active
+  ---
+  duration_ms: 35.0541
+  type: 'test'
+  ...
+# Subtest: database gate fails EAS rollout decisions without mandatory audit event references
+ok 132 - database gate fails EAS rollout decisions without mandatory audit event references
+  ---
+  duration_ms: 46.8612
+  type: 'test'
+  ...
+# Subtest: database gate fails EAS rollout decisions with audit attachment trigger
+ok 133 - database gate fails EAS rollout decisions with audit attachment trigger
+  ---
+  duration_ms: 38.981
+  type: 'test'
+  ...
+# Subtest: database gate fails EAS active decisions without same-rollout composite foreign key
+ok 134 - database gate fails EAS active decisions without same-rollout composite foreign key
+  ---
+  duration_ms: 34.1245
+  type: 'test'
+  ...
+# Subtest: database gate fails EAS active decisions without state and percentage evidence matching
+ok 135 - database gate fails EAS active decisions without state and percentage evidence matching
+  ---
+  duration_ms: 36.7472
+  type: 'test'
+  ...
+# Subtest: database gate fails EAS active decisions without audited decision evidence
+ok 136 - database gate fails EAS active decisions without audited decision evidence
+  ---
+  duration_ms: 28.1221
+  type: 'test'
+  ...
+# Subtest: database gate fails EAS rollout no-op transition and append-only triggers
+ok 137 - database gate fails EAS rollout no-op transition and append-only triggers
+  ---
+  duration_ms: 43.9199
+  type: 'test'
+  ...
+# Subtest: database gate fails when api_audit_log is mutable
+ok 138 - database gate fails when api_audit_log is mutable
+  ---
+  duration_ms: 48.4456
+  type: 'test'
+  ...
+# Subtest: database gate fails when V2-004 audit append-only repair migration is absent
+ok 139 - database gate fails when V2-004 audit append-only repair migration is absent
+  ---
+  duration_ms: 542.4593
+  type: 'test'
+  ...
+# Subtest: database gate fails V2-004 audit append-only repair that is not idempotent
+ok 140 - database gate fails V2-004 audit append-only repair that is not idempotent
+  ---
+  duration_ms: 613.4594
+  type: 'test'
+  ...
+# Subtest: database gate fails V2-004 webhook receipt repair constraints left unvalidated
+ok 141 - database gate fails V2-004 webhook receipt repair constraints left unvalidated
+  ---
+  duration_ms: 691.0036
+  type: 'test'
+  ...
+# Subtest: database gate fails V2-004 webhook receipt repair down migration that removes evidence controls
+ok 142 - database gate fails V2-004 webhook receipt repair down migration that removes evidence controls
+  ---
+  duration_ms: 783.9544
+  type: 'test'
+  ...
+# Subtest: database gate fails when V2-026 auth hardening tables are absent
+ok 143 - database gate fails when V2-026 auth hardening tables are absent
+  ---
+  duration_ms: 48.2273
+  type: 'test'
+  ...
+# Subtest: database gate fails raw Kratos phone or token columns in V2-026 auth tables
+ok 144 - database gate fails raw Kratos phone or token columns in V2-026 auth tables
+  ---
+  duration_ms: 526.5124
+  type: 'test'
+  ...
+# Subtest: database gate fails V2-026 actor identity without Kratos digest shape constraints
+ok 145 - database gate fails V2-026 actor identity without Kratos digest shape constraints
+  ---
+  duration_ms: 607.0871
+  type: 'test'
+  ...
+# Subtest: database gate fails V2-026 capability table without forced RLS
+ok 146 - database gate fails V2-026 capability table without forced RLS
+  ---
+  duration_ms: 543.1081
+  type: 'test'
+  ...
+# Subtest: database gate fails V2-026 case grants without support-case source constraint
+ok 147 - database gate fails V2-026 case grants without support-case source constraint
+  ---
+  duration_ms: 607.2097
+  type: 'test'
+  ...
+# Subtest: database gate fails V2-026 device posture without risky status checks
+ok 148 - database gate fails V2-026 device posture without risky status checks
+  ---
+  duration_ms: 243.0871
+  type: 'test'
+  ...
+# Subtest: database gate fails V2-026 device posture without forced tenant RLS
+ok 149 - database gate fails V2-026 device posture without forced tenant RLS
+  ---
+  duration_ms: 199.9602
+  type: 'test'
+  ...
+# Subtest: database gate fails V2-026 device posture without tenant view or reactivation trigger
+ok 150 - database gate fails V2-026 device posture without tenant view or reactivation trigger
+  ---
+  duration_ms: 102.4019
+  type: 'test'
+  ...
+# Subtest: database gate fails V2-026 auth without step-up resource authority projection
+ok 151 - database gate fails V2-026 auth without step-up resource authority projection
+  ---
+  duration_ms: 335.0416
+  type: 'test'
+  ...
+# Subtest: database gate fails V2-026 auth security events without append-only schema
+ok 152 - database gate fails V2-026 auth security events without append-only schema
+  ---
+  duration_ms: 313.495
+  type: 'test'
+  ...
+# Subtest: database gate fails raw auth security event columns
+ok 153 - database gate fails raw auth security event columns
+  ---
+  duration_ms: 397.801
+  type: 'test'
+  ...
+# Subtest: database gate fails auth security event without safe payload DB enforcement
+ok 154 - database gate fails auth security event without safe payload DB enforcement
+  ---
+  duration_ms: 440.109
+  type: 'test'
+  ...
+# Subtest: database gate fails auth security event with no-op safe payload DB enforcement
+ok 155 - database gate fails auth security event with no-op safe payload DB enforcement
+  ---
+  duration_ms: 473.2035
+  type: 'test'
+  ...
+# Subtest: database gate fails token-present no-op safe payload DB enforcement
+ok 156 - database gate fails token-present no-op safe payload DB enforcement
+  ---
+  duration_ms: 398.7644
+  type: 'test'
+  ...
+# Subtest: database gate checks final auth security event safe payload function definition
+ok 157 - database gate checks final auth security event safe payload function definition
+  ---
+  duration_ms: 403.7773
+  type: 'test'
+  ...
+# Subtest: database gate fails when V2-026 phone risk tables are absent
+ok 158 - database gate fails when V2-026 phone risk tables are absent
+  ---
+  duration_ms: 349.7901
+  type: 'test'
+  ...
+# Subtest: database gate fails raw phone OTP provider payload columns in V2-026 phone tables
+ok 159 - database gate fails raw phone OTP provider payload columns in V2-026 phone tables
+  ---
+  duration_ms: 321.2642
+  type: 'test'
+  ...
+# Subtest: database gate fails V2-026 phone tables without digest length constraints
+ok 160 - database gate fails V2-026 phone tables without digest length constraints
+  ---
+  duration_ms: 364.9921
+  type: 'test'
+  ...
+# Subtest: database gate fails V2-026 phone risk without safe reason codes or locked-state trigger
+ok 161 - database gate fails V2-026 phone risk without safe reason codes or locked-state trigger
+  ---
+  duration_ms: 274.5757
+  type: 'test'
+  ...
+# Subtest: database gate fails V2-026 repair constraints that are left not valid
+ok 162 - database gate fails V2-026 repair constraints that are left not valid
+  ---
+  duration_ms: 308.3072
+  type: 'test'
+  ...
+# Subtest: database gate fails proof send decisions without forced tenant RLS
+ok 163 - database gate fails proof send decisions without forced tenant RLS
+  ---
+  duration_ms: 314.6077
+  type: 'test'
+  ...
+# Subtest: database gate fails when V2-026 step-up registry table is absent
+ok 164 - database gate fails when V2-026 step-up registry table is absent
+  ---
+  duration_ms: 223.5461
+  type: 'test'
+  ...
+# Subtest: database gate fails missing or blocked V2-026 step-up registry rows
+ok 165 - database gate fails missing or blocked V2-026 step-up registry rows
+  ---
+  duration_ms: 280.6433
+  type: 'test'
+  ...
+# Subtest: database gate fails V2-026 step-up rows with unsafe initial rollout metadata
+ok 166 - database gate fails V2-026 step-up rows with unsafe initial rollout metadata
+  ---
+  duration_ms: 285.8806
+  type: 'test'
+  ...
+# Subtest: database gate fails V2-026 step-up rows with legacy provider naming or missing routes
+ok 167 - database gate fails V2-026 step-up rows with legacy provider naming or missing routes
+  ---
+  duration_ms: 315.6154
+  type: 'test'
+  ...
+# Subtest: database gate fails V2-026 two-person approvals without proof-token foreign keys
+ok 168 - database gate fails V2-026 two-person approvals without proof-token foreign keys
+  ---
+  duration_ms: 268.472
+  type: 'test'
+  ...
+# Subtest: database gate fails V2-026 two-person approvals without target-binding scope guard
+ok 169 - database gate fails V2-026 two-person approvals without target-binding scope guard
+  ---
+  duration_ms: 224.1461
+  type: 'test'
+  ...
+# Subtest: database gate fails V2-026 two-person approvals without global proof-use enforcement
+ok 170 - database gate fails V2-026 two-person approvals without global proof-use enforcement
+  ---
+  duration_ms: 220.4536
+  type: 'test'
+  ...
+# Subtest: database gate fails V2-026 two-person approvals without case-aware RLS
+ok 171 - database gate fails V2-026 two-person approvals without case-aware RLS
+  ---
+  duration_ms: 241.2417
+  type: 'test'
+  ...
+# Subtest: database gate fails missing V2-026 support recovery case contract
+ok 172 - database gate fails missing V2-026 support recovery case contract
+  ---
+  duration_ms: 199.1149
+  type: 'test'
+  ...
+# Subtest: database gate fails V2-026 support recovery cases without 24h expiry and case-aware RLS
+ok 173 - database gate fails V2-026 support recovery cases without 24h expiry and case-aware RLS
+  ---
+  duration_ms: 322.9965
+  type: 'test'
+  ...
+# Subtest: database gate fails missing V2-026 auth rate-limit policy config
+ok 174 - database gate fails missing V2-026 auth rate-limit policy config
+  ---
+  duration_ms: 332.9465
+  type: 'test'
+  ...
+# Subtest: database gate fails drifted V2-026 auth rate-limit policy config
+ok 175 - database gate fails drifted V2-026 auth rate-limit policy config
+  ---
+  duration_ms: 265.6691
+  type: 'test'
+  ...
+# Subtest: database gate fails extra V2-026 auth rate-limit policy config rows
+ok 176 - database gate fails extra V2-026 auth rate-limit policy config rows
+  ---
+  duration_ms: 335.3098
+  type: 'test'
+  ...
+# Subtest: database gate fails duplicate V2-026 auth rate-limit policy config rows
+ok 177 - database gate fails duplicate V2-026 auth rate-limit policy config rows
+  ---
+  duration_ms: 279.1976
+  type: 'test'
+  ...
+# Subtest: database gate fails mis-scoped extra V2-026 auth route rate-limit policy rows
+ok 178 - database gate fails mis-scoped extra V2-026 auth route rate-limit policy rows
+  ---
+  duration_ms: 350.8655
+  type: 'test'
+  ...
+# Subtest: database gate fails non-auth-key extras on V2-026 auth rate-limit routes
+ok 179 - database gate fails non-auth-key extras on V2-026 auth rate-limit routes
+  ---
+  duration_ms: 467.7544
+  type: 'test'
+  ...
+# Subtest: database gate fails extras on V2-026 admin auth support-recovery route
+ok 180 - database gate fails extras on V2-026 admin auth support-recovery route
+  ---
+  duration_ms: 469.8862
+  type: 'test'
+  ...
+# Subtest: database gate fails missing V2-026 auth rate-limit counter table
+ok 181 - database gate fails missing V2-026 auth rate-limit counter table
+  ---
+  duration_ms: 396.9094
+  type: 'test'
+  ...
+# Subtest: database gate fails extra bucket IDs in V2-026 auth rate-limit counter allowlist
+ok 182 - database gate fails extra bucket IDs in V2-026 auth rate-limit counter allowlist
+  ---
+  duration_ms: 373.5555
+  type: 'test'
+  ...
+# Subtest: database gate fails raw underscore PII columns in V2-026 auth rate-limit counter
+ok 183 - database gate fails raw underscore PII columns in V2-026 auth rate-limit counter
+  ---
+  duration_ms: 354.6494
+  type: 'test'
+  ...
+# Subtest: database gate fails idempotency keys without printable ASCII shape
+ok 184 - database gate fails idempotency keys without printable ASCII shape
+  ---
+  duration_ms: 29.3193
+  type: 'test'
+  ...
+# Subtest: database gate fails when V2-004 idempotency key shape repair migration is absent
+ok 185 - database gate fails when V2-004 idempotency key shape repair migration is absent
+  ---
+  duration_ms: 14.8734
+  type: 'test'
+  ...
+# Subtest: database gate fails idempotency key shape repair left unvalidated
+ok 186 - database gate fails idempotency key shape repair left unvalidated
+  ---
+  duration_ms: 19.9605
+  type: 'test'
+  ...
+# Subtest: database gate fails tenant scoped table without tenant_id UUID NOT NULL
+ok 187 - database gate fails tenant scoped table without tenant_id UUID NOT NULL
+  ---
+  duration_ms: 13.7991
+  type: 'test'
+  ...
+# Subtest: database gate fails tenant scoped table without forced RLS
+ok 188 - database gate fails tenant scoped table without forced RLS
+  ---
+  duration_ms: 15.3853
+  type: 'test'
+  ...
+# Subtest: database gate fails tenant scoped table with missing tenant policy
+ok 189 - database gate fails tenant scoped table with missing tenant policy
+  ---
+  duration_ms: 28.4124
+  type: 'test'
+  ...
+# Subtest: database gate fails tenant scoped table with permissive tenant policy
+ok 190 - database gate fails tenant scoped table with permissive tenant policy
+  ---
+  duration_ms: 28.7047
+  type: 'test'
+  ...
+# Subtest: database gate fails tenant scoped table with predicate only in USING
+ok 191 - database gate fails tenant scoped table with predicate only in USING
+  ---
+  duration_ms: 27.161
+  type: 'test'
+  ...
+# Subtest: database gate fails BYPASSRLS roles without platform aggregate justification
+ok 192 - database gate fails BYPASSRLS roles without platform aggregate justification
+  ---
+  duration_ms: 17.3372
+  type: 'test'
+  ...
+# Subtest: database gate fails unapproved BYPASSRLS role even when another role has an approved marker
+ok 193 - database gate fails unapproved BYPASSRLS role even when another role has an approved marker
+  ---
+  duration_ms: 16.2505
+  type: 'test'
+  ...
+# Subtest: database gate fails live BYPASSRLS role check when requested without database URL
+ok 194 - database gate fails live BYPASSRLS role check when requested without database URL
+  ---
+  duration_ms: 27.127
+  type: 'test'
+  ...
+# Subtest: database gate live role evaluation fails superuser and BYPASSRLS roles
+ok 195 - database gate live role evaluation fails superuser and BYPASSRLS roles
+  ---
+  duration_ms: 0.9448
+  type: 'test'
+  ...
+# Subtest: database gate live role evaluation accepts non-superuser non-bypass roles
+ok 196 - database gate live role evaluation accepts non-superuser non-bypass roles
+  ---
+  duration_ms: 0.2363
+  type: 'test'
+  ...
+# Subtest: database gate parses configured roles from DSN role options
+ok 197 - database gate parses configured roles from DSN role options
+  ---
+  duration_ms: 1.6159
+  type: 'test'
+  ...
+# Subtest: database gate live role evaluation fails unsafe configured role rows
+ok 198 - database gate live role evaluation fails unsafe configured role rows
+  ---
+  duration_ms: 0.2148
+  type: 'test'
+  ...
+# Subtest: database gate allows approved aggregate BYPASSRLS markers
+ok 199 - database gate allows approved aggregate BYPASSRLS markers
+  ---
+  duration_ms: 17.7094
+  type: 'test'
+  ...
+# (node:41664) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: validates Expo app baselines and keeps production submission blocked
+ok 200 - validates Expo app baselines and keeps production submission blocked
+  ---
+  duration_ms: 259.6372
+  type: 'test'
+  ...
+# Subtest: validates V2-050 EAS profiles channels runtime policy and remote versioning
+ok 201 - validates V2-050 EAS profiles channels runtime policy and remote versioning
+  ---
+  duration_ms: 191.2687
+  type: 'test'
+  ...
+# Subtest: fails V2-050 Expo validation when rollout fixture omits rollback update group evidence
+ok 202 - fails V2-050 Expo validation when rollout fixture omits rollback update group evidence
+  ---
+  duration_ms: 141.6834
+  type: 'test'
+  ...
+# Subtest: fails V2-050 Expo validation when dry-run rollout fixture claims live production proof
+ok 203 - fails V2-050 Expo validation when dry-run rollout fixture claims live production proof
+  ---
+  duration_ms: 70.4121
+  type: 'test'
+  ...
+# Subtest: fails V2-050 Expo validation for prefixed production channel and public secrets
+ok 204 - fails V2-050 Expo validation for prefixed production channel and public secrets
+  ---
+  duration_ms: 58.2148
+  type: 'test'
+  ...
+# (node:39776) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: V2-004 observability gate rejects descriptor-only runtime telemetry
+ok 205 - V2-004 observability gate rejects descriptor-only runtime telemetry
+  ---
+  duration_ms: 394.6478
+  type: 'test'
+  ...
+# Subtest: V2-004 observability gate rejects observability-helper-only runtime telemetry
+ok 206 - V2-004 observability gate rejects observability-helper-only runtime telemetry
+  ---
+  duration_ms: 181.2371
+  type: 'test'
+  ...
+# Subtest: V2-004 observability gate accepts production runtime callsites for telemetry proof
+ok 207 - V2-004 observability gate accepts production runtime callsites for telemetry proof
+  ---
+  duration_ms: 201.6706
+  type: 'test'
+  ...
+# Subtest: V2-004 observability gate requires webhook unresolved alert semantics from the spec
+ok 208 - V2-004 observability gate requires webhook unresolved alert semantics from the spec
+  ---
+  duration_ms: 143.2788
+  type: 'test'
+  ...
+# Subtest: V2-004 observability gate rejects metric references outside declared descriptors
+ok 209 - V2-004 observability gate rejects metric references outside declared descriptors
+  ---
+  duration_ms: 285.4048
+  type: 'test'
+  ...
+# Subtest: V2-050 observability gate validates dashboards alerts smoke rollback and fixtures
+ok 210 - V2-050 observability gate validates dashboards alerts smoke rollback and fixtures
+  ---
+  duration_ms: 117.5408
+  type: 'test'
+  ...
+# Subtest: V2-050 observability gate rejects unsafe dashboard labels and incomplete rollback drills
+ok 211 - V2-050 observability gate rejects unsafe dashboard labels and incomplete rollback drills
+  ---
+  duration_ms: 188.6614
+  type: 'test'
+  ...
+# Subtest: V2-050 observability gate requires sunset dashboard query window and rounded count contract
+ok 212 - V2-050 observability gate requires sunset dashboard query window and rounded count contract
+  ---
+  duration_ms: 146.3754
+  type: 'test'
+  ...
+# Subtest: V2-026 observability gate checks auth security event schema and plan 22 evidence
+ok 213 - V2-026 observability gate checks auth security event schema and plan 22 evidence
+  ---
+  duration_ms: 352.8573
+  type: 'test'
+  ...
+# Subtest: V2-026 observability gate rejects unsafe step-up challenge latency evidence
+ok 214 - V2-026 observability gate rejects unsafe step-up challenge latency evidence
+  ---
+  duration_ms: 309.6146
+  type: 'test'
+  ...
+# Subtest: V2-026 observability gate rejects incomplete plan 22 artifacts
+ok 215 - V2-026 observability gate rejects incomplete plan 22 artifacts
+  ---
+  duration_ms: 244.8694
+  type: 'test'
+  ...
+# Subtest: V2-026 observability gate rejects rollback drill queries not tied to action_key metrics
+ok 216 - V2-026 observability gate rejects rollback drill queries not tied to action_key metrics
+  ---
+  duration_ms: 255.3955
+  type: 'test'
+  ...
+# Subtest: V2-026 observability gate rejects plan 22 runtime telemetry gaps
+ok 217 - V2-026 observability gate rejects plan 22 runtime telemetry gaps
+  ---
+  duration_ms: 298.503
+  type: 'test'
+  ...
+# Subtest: V2-026 observability gate rejects spec-drift alert thresholds
+ok 218 - V2-026 observability gate rejects spec-drift alert thresholds
+  ---
+  duration_ms: 234.9286
+  type: 'test'
+  ...
+# Subtest: V2-026 observability gate rejects uncorrelated route-drift consume alert
+ok 219 - V2-026 observability gate rejects uncorrelated route-drift consume alert
+  ---
+  duration_ms: 267.3387
+  type: 'test'
+  ...
+# Subtest: V2-026 observability gate ties rollout evidence to exact feature-flag registry keys
+ok 220 - V2-026 observability gate ties rollout evidence to exact feature-flag registry keys
+  ---
+  duration_ms: 225.946
+  type: 'test'
+  ...
+# Subtest: V2-026 observability gate rejects rollout flags without promotion proof
+ok 221 - V2-026 observability gate rejects rollout flags without promotion proof
+  ---
+  duration_ms: 200.5457
+  type: 'test'
+  ...
+# Subtest: V2-026 observability gate rejects forged rollout evidence artifact ids
+ok 222 - V2-026 observability gate rejects forged rollout evidence artifact ids
+  ---
+  duration_ms: 199.5224
+  type: 'test'
+  ...
+# Subtest: V2-050 smoke writes dashboard and rollback artifacts from fixtures
+ok 223 - V2-050 smoke writes dashboard and rollback artifacts from fixtures
+  ---
+  duration_ms: 1121.1137
+  type: 'test'
+  ...
+# Subtest: V2-050 smoke rejects local-only pass fixtures without staging export proof
+ok 224 - V2-050 smoke rejects local-only pass fixtures without staging export proof
+  ---
+  duration_ms: 545.8228
+  type: 'test'
+  ...
+# (node:32012) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: production readiness blocks unresolved reviewer findings
+ok 225 - production readiness blocks unresolved reviewer findings
+  ---
+  duration_ms: 3.562
+  type: 'test'
+  ...
+# Subtest: production readiness blockers are blocking checks, not report-only checks
+ok 226 - production readiness blockers are blocking checks, not report-only checks
+  ---
+  duration_ms: 0.6603
+  type: 'test'
+  ...
+# Subtest: latest review wins when a reviewer has superseded findings
+ok 227 - latest review wins when a reviewer has superseded findings
+  ---
+  duration_ms: 0.9792
+  type: 'test'
+  ...
+# Subtest: V2-050 review parser rejects conditional approvals
+ok 228 - V2-050 review parser rejects conditional approvals
+  ---
+  duration_ms: 181.9921
+  type: 'test'
+  ...
+# Subtest: V2-050 review parser rejects broad conditional approval wording
+ok 229 - V2-050 review parser rejects broad conditional approval wording
+  ---
+  duration_ms: 75.5389
+  type: 'test'
+  ...
+# Subtest: verification evidence reports missing required commands
+ok 230 - verification evidence reports missing required commands
+  ---
+  duration_ms: 2.8756
+  type: 'test'
+  ...
+# Subtest: verification evidence rejects failed or untimestamped command entries
+ok 231 - verification evidence rejects failed or untimestamped command entries
+  ---
+  duration_ms: 0.5197
+  type: 'test'
+  ...
+# Subtest: V2-026 verification evidence requires actor, tool, and clean failed-count summaries
+ok 232 - V2-026 verification evidence requires actor, tool, and clean failed-count summaries
+  ---
+  duration_ms: 2.7369
+  type: 'test'
+  ...
+# Subtest: V2-050 verification commands do not accept env-only Api-Change trailer evidence
+ok 233 - V2-050 verification commands do not accept env-only Api-Change trailer evidence
+  ---
+  duration_ms: 1.3161
+  type: 'test'
+  ...
+# Subtest: repo baseline workflow wires V2-050 release and production-readiness gates
+ok 234 - repo baseline workflow wires V2-050 release and production-readiness gates
+  ---
+  duration_ms: 7.9261
+  type: 'test'
+  ...
+# Subtest: V2-050 requires the production readiness review roles from the slice plan
+ok 235 - V2-050 requires the production readiness review roles from the slice plan
+  ---
+  duration_ms: 0.7619
+  type: 'test'
+  ...
+# Subtest: V2-026 review parser rejects bare local approvals without trusted attestation
+ok 236 - V2-026 review parser rejects bare local approvals without trusted attestation
+  ---
+  duration_ms: 19.5883
+  type: 'test'
+  ...
+# Subtest: V2-026 reviewer packet uses V2-026 evidence and review scope
+ok 237 - V2-026 reviewer packet uses V2-026 evidence and review scope
+  ---
+  duration_ms: 1014.0193
+  type: 'test'
+  ...
+# Subtest: V2-026 reviewer packet rejects missing acceptance evidence files
+ok 238 - V2-026 reviewer packet rejects missing acceptance evidence files
+  ---
+  duration_ms: 258.6758
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness rejects incomplete security privacy evidence
+ok 239 - V2-026 production readiness rejects incomplete security privacy evidence
+  ---
+  duration_ms: 432.3777
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness rejects sensitive values in evidence
+ok 240 - V2-026 production readiness rejects sensitive values in evidence
+  ---
+  duration_ms: 429.1095
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness rejects sensitive drill artifact fields
+ok 241 - V2-026 production readiness rejects sensitive drill artifact fields
+  ---
+  duration_ms: 396.8957
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness scans linked command-output artifacts for sensitive values
+ok 242 - V2-026 production readiness scans linked command-output artifacts for sensitive values
+  ---
+  duration_ms: 430.4451
+  type: 'test'
+  ...
+# Subtest: V2-026 requires the single independent review artifact from the slice plan
+ok 243 - V2-026 requires the single independent review artifact from the slice plan
+  ---
+  duration_ms: 0.4121
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness rejects fixture-derived staging smoke evidence
+ok 244 - V2-026 production readiness rejects fixture-derived staging smoke evidence
+  ---
+  duration_ms: 460.102
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness checks require acceptance evidence files
+ok 245 - V2-026 production readiness checks require acceptance evidence files
+  ---
+  duration_ms: 228.2429
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness rejects failed auth E2E and rate-limit capacity staging smokes
+ok 246 - V2-026 production readiness rejects failed auth E2E and rate-limit capacity staging smokes
+  ---
+  duration_ms: 327.75
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness rejects stale or unstamped checkout evidence
+ok 247 - V2-026 production readiness rejects stale or unstamped checkout evidence
+  ---
+  duration_ms: 491.3378
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness rejects dirty content changes when the dirty path list is unchanged
+ok 248 - V2-026 production readiness rejects dirty content changes when the dirty path list is unchanged
+  ---
+  duration_ms: 486.3212
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness checks pass with required acceptance evidence
+ok 249 - V2-026 production readiness checks pass with required acceptance evidence
+  ---
+  duration_ms: 423.4562
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness rejects missing drill artifact content
+ok 250 - V2-026 production readiness rejects missing drill artifact content
+  ---
+  duration_ms: 258.5125
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness rejects placeholder drill artifacts
+ok 251 - V2-026 production readiness rejects placeholder drill artifacts
+  ---
+  duration_ms: 291.9872
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness rejects drill queries not tied to declared metrics
+ok 252 - V2-026 production readiness rejects drill queries not tied to declared metrics
+  ---
+  duration_ms: 366.7885
+  type: 'test'
+  ...
+# Subtest: V2-050 production readiness evidence checks block missing owner and rollback evidence
+ok 253 - V2-050 production readiness evidence checks block missing owner and rollback evidence
+  ---
+  duration_ms: 349.6504
+  type: 'test'
+  ...
+# Subtest: V2-050 production readiness evidence checks reject stale commit evidence
+ok 254 - V2-050 production readiness evidence checks reject stale commit evidence
+  ---
+  duration_ms: 278.6392
+  type: 'test'
+  ...
+# Subtest: V2-050 production readiness evidence accepts immutable release candidate commit evidence
+ok 255 - V2-050 production readiness evidence accepts immutable release candidate commit evidence
+  ---
+  duration_ms: 99.153
+  type: 'test'
+  ...
+# Subtest: V2-050 checkout evidence rejects dirty working tree without immutable release candidate
+ok 256 - V2-050 checkout evidence rejects dirty working tree without immutable release candidate
+  ---
+  duration_ms: 103.7113
+  type: 'test'
+  ...
+# Subtest: V2-050 checkout evidence rejects stale material smoke and rollback artifacts
+ok 257 - V2-050 checkout evidence rejects stale material smoke and rollback artifacts
+  ---
+  duration_ms: 292.5347
+  type: 'test'
+  ...
+# Subtest: V2-050 production readiness evidence checks require independent owner approval evidence
+ok 258 - V2-050 production readiness evidence checks require independent owner approval evidence
+  ---
+  duration_ms: 125.8982
+  type: 'test'
+  ...
+# Subtest: V2-050 production readiness evidence rejects dry-run owner IDs without independent approval artifact
+ok 259 - V2-050 production readiness evidence rejects dry-run owner IDs without independent approval artifact
+  ---
+  duration_ms: 120.9895
+  type: 'test'
+  ...
+# Subtest: V2-050 rollback preservation requires exact generated-client artifact identities
+ok 260 - V2-050 rollback preservation requires exact generated-client artifact identities
+  ---
+  duration_ms: 126.9692
+  type: 'test'
+  ...
+# Subtest: V2-050 production readiness evidence checks pass with manifest, owner, smoke, and rollback proof
+ok 261 - V2-050 production readiness evidence checks pass with manifest, owner, smoke, and rollback proof
+  ---
+  duration_ms: 177.4465
+  type: 'test'
+  ...
+# Subtest: V2-050 release dry-run writes manifest and rollback pointer artifacts
+ok 262 - V2-050 release dry-run writes manifest and rollback pointer artifacts
+  ---
+  duration_ms: 491.6717
+  type: 'test'
+  ...
+# Subtest: V2-004 production readiness evidence rejects fixture-only staging smoke and rollback proof
+ok 263 - V2-004 production readiness evidence rejects fixture-only staging smoke and rollback proof
+  ---
+  duration_ms: 159.6165
+  type: 'test'
+  ...
+# Subtest: V2-004 requires the client platform reviewer identity from the slice plan
+ok 264 - V2-004 requires the client platform reviewer identity from the slice plan
+  ---
+  duration_ms: 0.3721
+  type: 'test'
+  ...
+# Subtest: V2-004 review parser maps client platform review file without api-generated-client masking
+ok 265 - V2-004 review parser maps client platform review file without api-generated-client masking
+  ---
+  duration_ms: 22.5348
+  type: 'test'
+  ...
+# Subtest: V2-004 required verification commands use trusted staging candidate names
+ok 266 - V2-004 required verification commands use trusted staging candidate names
+  ---
+  duration_ms: 0.6781
+  type: 'test'
+  ...
+# Subtest: V2-004 observability command writes the required deterministic artifact
+ok 267 - V2-004 observability command writes the required deterministic artifact
+  ---
+  duration_ms: 751.9132
+  type: 'test'
+  ...
+# Subtest: V2-004 checkout stamp ignores first-time observability artifact carrier
+ok 268 - V2-004 checkout stamp ignores first-time observability artifact carrier
+  ---
+  duration_ms: 1431.4082
+  type: 'test'
+  ...
+# Subtest: V2-004 reviewer packet does not require prior packet-build evidence
+ok 269 - V2-004 reviewer packet does not require prior packet-build evidence
+  ---
+  duration_ms: 336.0023
+  type: 'test'
+  ...
+# Subtest: V2-004 reviewer packet ignores stale non-required packet-build ledger rows
+ok 270 - V2-004 reviewer packet ignores stale non-required packet-build ledger rows
+  ---
+  duration_ms: 287.2784
+  type: 'test'
+  ...
+# Subtest: V2-004 reviewer packet prompts the plan-required client platform reviewer
+ok 271 - V2-004 reviewer packet prompts the plan-required client platform reviewer
+  ---
+  duration_ms: 317.8432
+  type: 'test'
+  ...
+# Subtest: V2-004 production readiness rejects stale checkout stamps on material evidence artifacts
+ok 272 - V2-004 production readiness rejects stale checkout stamps on material evidence artifacts
+  ---
+  duration_ms: 174.7463
+  type: 'test'
+  ...
+# Subtest: V2-004 production readiness scans material evidence, packet, and reviews for sensitive values
+ok 273 - V2-004 production readiness scans material evidence, packet, and reviews for sensitive values
+  ---
+  duration_ms: 193.8546
+  type: 'test'
+  ...
+# Subtest: V2-004 privacy scan permits loopback addresses in local verification commands
+ok 274 - V2-004 privacy scan permits loopback addresses in local verification commands
+  ---
+  duration_ms: 167.4737
+  type: 'test'
+  ...
+# Subtest: V2-004 production readiness rejects staging-looking smoke without backing export artifacts
+ok 275 - V2-004 production readiness rejects staging-looking smoke without backing export artifacts
+  ---
+  duration_ms: 120.1937
+  type: 'test'
+  ...
+# Subtest: V2-004 production readiness consumes repo observability gate output artifacts
+ok 276 - V2-004 production readiness consumes repo observability gate output artifacts
+  ---
+  duration_ms: 162.6987
+  type: 'test'
+  ...
+# Subtest: V2-004 approval reviews require exact first-line verdict and trusted attestation
+ok 277 - V2-004 approval reviews require exact first-line verdict and trusted attestation
+  ---
+  duration_ms: 10.9799
+  type: 'test'
+  ...
+# Subtest: V2-004 reviewer packet stays base-only and excludes V2-050 meta route scope
+ok 278 - V2-004 reviewer packet stays base-only and excludes V2-050 meta route scope
+  ---
+  duration_ms: 291.1089
+  type: 'test'
+  ...
+# Subtest: V2-004 pack-generated reviewer packet satisfies checkout evidence binding
+ok 279 - V2-004 pack-generated reviewer packet satisfies checkout evidence binding
+  ---
+  duration_ms: 464.5279
+  type: 'test'
+  ...
+# Subtest: selects full run for ambiguous and unknown inputs
+ok 280 - selects full run for ambiguous and unknown inputs
+  ---
+  duration_ms: 3.0249
+  type: 'test'
+  ...
+# Subtest: maps API source changes to API gates
+ok 281 - maps API source changes to API gates
+  ---
+  duration_ms: 4.0999
+  type: 'test'
+  ...
+# Subtest: maps Expo app changes to Expo and mobile release gates
+ok 282 - maps Expo app changes to Expo and mobile release gates
+  ---
+  duration_ms: 0.6135
+  type: 'test'
+  ...
+# Subtest: approved scanner policy matches the Security-approved V2-001 scanner set
+ok 283 - approved scanner policy matches the Security-approved V2-001 scanner set
+  ---
+  duration_ms: 5.9028
+  type: 'test'
+  ...
+# Subtest: checked-in scanner policy JSON matches runtime scanner order
+ok 284 - checked-in scanner policy JSON matches runtime scanner order
+  ---
+  duration_ms: 26.5912
+  type: 'test'
+  ...
+# Subtest: syft scanner excludes generated dependency and security artifact directories
+ok 285 - syft scanner excludes generated dependency and security artifact directories
+  ---
+  duration_ms: 2.1207
+  type: 'test'
+  ...
+# Subtest: scanner failures are blocking and not report-only
+ok 286 - scanner failures are blocking and not report-only
+  ---
+  duration_ms: 215.6532
+  type: 'test'
+  ...
+# Subtest: suppression validation blocks incomplete suppression records
+ok 287 - suppression validation blocks incomplete suppression records
+  ---
+  duration_ms: 1.3859
+  type: 'test'
+  ...
+# Subtest: suppression validation accepts empty ledgers
+ok 288 - suppression validation accepts empty ledgers
+  ---
+  duration_ms: 0.3662
+  type: 'test'
+  ...
+# Subtest: successful scanner execution records evidence artifacts
+ok 289 - successful scanner execution records evidence artifacts
+  ---
+  duration_ms: 228.3217
+  type: 'test'
+  ...
+# Subtest: layout gate reports required path and owner failures
+ok 290 - layout gate reports required path and owner failures
+  ---
+  duration_ms: 209.2277
+  type: 'test'
+  ...
+# Subtest: layout gate passes required paths, manifests, and workspace discovery
+ok 291 - layout gate passes required paths, manifests, and workspace discovery
+  ---
+  duration_ms: 380.8526
+  type: 'test'
+  ...
+# Subtest: workspace project listing includes JS workspaces and excludes services core
+ok 292 - workspace project listing includes JS workspaces and excludes services core
+  ---
+  duration_ms: 101.1807
+  type: 'test'
+  ...
+# Subtest: direct transport lint blocks fetch outside generated API client package
+ok 293 - direct transport lint blocks fetch outside generated API client package
+  ---
+  duration_ms: 44.0749
+  type: 'test'
+  ...
+# Subtest: toolchain gate fails missing runner digest in report-only mode
+ok 294 - toolchain gate fails missing runner digest in report-only mode
+  ---
+  duration_ms: 114.7548
+  type: 'test'
+  ...
+# Subtest: toolchain gate passes exact V2-001 pins when digest is present
+ok 295 - toolchain gate passes exact V2-001 pins when digest is present
+  ---
+  duration_ms: 81.6613
+  type: 'test'
+  ...
+# Subtest: typecheck wrapper invokes the local TypeScript CLI through node
+ok 296 - typecheck wrapper invokes the local TypeScript CLI through node
+  ---
+  duration_ms: 3.2485
+  type: 'test'
+  ...
+1..296
+# tests 296
+# suites 0
+# pass 296
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 20612.5176
+
+
+[stderr]
+

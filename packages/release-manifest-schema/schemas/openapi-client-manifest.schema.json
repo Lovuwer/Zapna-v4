@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zapna.local/schemas/openapi-client-manifest.schema.json",
+  "title": "Zapna OpenAPI Client Manifest",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "source",
+    "source_sha256",
+    "generator",
+    "package",
+    "api_major",
+    "output_files",
+    "operation_count",
+    "compatibility_snapshot_sha256",
+    "react_query_version",
+    "commit_sha_policy",
+    "openapi_commit_sha_policy",
+    "publication_state"
+  ],
+  "properties": {
+    "schema_version": { "const": "openapi-client-manifest.v1" },
+    "source": { "type": "string" },
+    "source_sha256": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+    "generator": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "package": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "api_major": { "type": "integer", "minimum": 1 },
+    "output_files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "sha256"],
+        "properties": {
+          "path": { "type": "string" },
+          "sha256": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "operation_count": { "type": "integer", "minimum": 0 },
+    "compatibility_snapshot_sha256": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+    "react_query_version": { "type": "string" },
+    "commit_sha_policy": { "type": "string" },
+    "openapi_commit_sha_policy": { "type": "string" },
+    "publication_state": { "type": "string", "enum": ["generated", "published", "release_candidate"] }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,73 @@
+﻿{
+    "schema_version":  "v2-004.docker-final-review-verification.v1",
+    "generated_at":  "2026-07-02T18:45:43.8288427Z",
+    "result":  "failed",
+    "failure":  "go-integration failed with exit code 1",
+    "evidence_dir":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T184447Z",
+    "postgres_image":  "postgres:16.8-alpine",
+    "steps":  [
+                  {
+                      "name":  "docker-run",
+                      "command":  "docker run -d --name \u003ccontainer\u003e -e POSTGRES_PASSWORD=\u003credacted\u003e -e POSTGRES_USER=postgres -e POSTGRES_DB=postgres -p 127.0.0.1::5432 postgres:16.8-alpine",
+                      "exit_code":  0,
+                      "started_at":  "2026-07-02T18:44:47.2925195Z",
+                      "ended_at":  "2026-07-02T18:44:48.9019114Z",
+                      "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T184447Z\\docker-run.out",
+                      "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T184447Z\\docker-run.err"
+                  },
+                  {
+                      "name":  "postgres-ready",
+                      "command":  "docker exec \u003ccontainer\u003e pg_isready -U postgres",
+                      "exit_code":  0,
+                      "started_at":  "2026-07-02T18:44:48.9368407Z",
+                      "ended_at":  "2026-07-02T18:44:53.3365091Z",
+                      "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T184447Z\\postgres-ready.out",
+                      "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T184447Z\\postgres-ready.err"
+                  },
+                  {
+                      "name":  "postgres-bootstrap",
+                      "command":  "docker exec \u003ccontainer\u003e psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c \u003ccreate zapna_test role\u003e -c \u003ccreate zapna_test db\u003e",
+                      "exit_code":  0,
+                      "started_at":  "2026-07-02T18:44:53.3381032Z",
+                      "ended_at":  "2026-07-02T18:44:53.8065220Z",
+                      "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T184447Z\\postgres-bootstrap.out",
+                      "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T184447Z\\postgres-bootstrap.err"
+                  },
+                  {
+                      "name":  "postgres-role-check",
+                      "command":  "docker exec \u003ccontainer\u003e psql -U postgres -d postgres -Atc \u003crole bypass check\u003e",
+                      "exit_code":  0,
+                      "started_at":  "2026-07-02T18:44:53.8085622Z",
+                      "ended_at":  "2026-07-02T18:44:54.0793139Z",
+                      "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T184447Z\\postgres-role-check.out",
+                      "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T184447Z\\postgres-role-check.err"
+                  },
+                  {
+                      "name":  "db-migration-check-live-role",
+                      "command":  "ZAPNA_DB_GATE_LIVE_ROLE_CHECK=1 ZAPNA_TEST_DATABASE_URL=\u003credacted\u003e node --no-warnings --experimental-strip-types scripts/repo/db-gate.ts --report json",
+                      "exit_code":  0,
+                      "started_at":  "2026-07-02T18:44:54.2519465Z",
+                      "ended_at":  "2026-07-02T18:45:11.4376399Z",
+                      "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T184447Z\\db-migration-check-live-role.out",
+                      "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T184447Z\\db-migration-check-live-role.err"
+                  },
+                  {
+                      "name":  "go-integration",
+                      "command":  "ZAPNA_TEST_DATABASE_URL=\u003credacted\u003e go test -tags=integration -p=1 ./internal/db ./internal/webhooks ./internal/idempotency ./internal/jobs ./cmd/core ./internal/httpserver -count=1",
+                      "exit_code":  1,
+                      "started_at":  "2026-07-02T18:45:11.4386409Z",
+                      "ended_at":  "2026-07-02T18:45:42.9085438Z",
+                      "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T184447Z\\go-integration.out",
+                      "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T184447Z\\go-integration.err"
+                  },
+                  {
+                      "name":  "docker-cleanup",
+                      "command":  "docker rm -f \u003ccontainer\u003e",
+                      "exit_code":  0,
+                      "started_at":  "2026-07-02T18:45:42.9589135Z",
+                      "ended_at":  "2026-07-02T18:45:43.8265997Z",
+                      "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T184447Z\\docker-cleanup.out",
+                      "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-final-review-20260702T184447Z\\docker-cleanup.err"
+                  }
+              ]
+}

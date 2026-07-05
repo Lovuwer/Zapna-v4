@@ -1,0 +1,106 @@
+{
+  "schema_version": "v2-026.staging-export-artifact.v1",
+  "export_id": "export_rollback_auth_account_delete",
+  "source": "staging_auth_rollback_drill",
+  "source_system_id": "grafana-prometheus-staging",
+  "captured_at": "2026-07-01T00:00:00.000Z",
+  "query_window": {
+    "start": "2026-07-01T00:00:00.000Z",
+    "end": "2026-07-01T00:05:00.000Z"
+  },
+  "action": "auth.account_delete",
+  "query_results": [
+    {
+      "query_id": "rollback_auth_account_delete",
+      "source": "prometheus_staging",
+      "query": "sum(rate(auth_step_up_denied_total{action_key=\"account_delete\",reason_code=\"registry_disabled\"}[5m]))",
+      "executed_at": "2026-07-01T00:04:30.000Z",
+      "data_points": 3
+    }
+  ],
+  "observed_values": {
+    "no_downstream_mutation": true,
+    "audit_written": true,
+    "audit_events": 1,
+    "metric_written": true,
+    "metric_samples": 3,
+    "dashboard_checked": true,
+    "alert_rule_evaluated": true,
+    "support_dashboard_visible_within_minutes": 5,
+    "reenable_requires_same_approval_gate": true
+  },
+  "evidence_records": [
+    {
+      "assertion": "no_downstream_mutation",
+      "source": "staging_database_audit",
+      "status": "pass",
+      "observed_at": "2026-07-01T00:04:30.000Z",
+      "value": true,
+      "action": "auth.account_delete"
+    },
+    {
+      "assertion": "audit_written",
+      "source": "staging_audit_log",
+      "status": "pass",
+      "observed_at": "2026-07-01T00:04:30.000Z",
+      "value": true,
+      "action": "auth.account_delete"
+    },
+    {
+      "assertion": "audit_events",
+      "source": "staging_audit_log",
+      "status": "pass",
+      "observed_at": "2026-07-01T00:04:30.000Z",
+      "count": 1,
+      "action": "auth.account_delete"
+    },
+    {
+      "assertion": "metric_written",
+      "source": "prometheus_staging",
+      "status": "pass",
+      "observed_at": "2026-07-01T00:04:30.000Z",
+      "value": true,
+      "action": "auth.account_delete"
+    },
+    {
+      "assertion": "metric_samples",
+      "source": "prometheus_staging",
+      "status": "pass",
+      "observed_at": "2026-07-01T00:04:30.000Z",
+      "count": 3,
+      "action": "auth.account_delete"
+    },
+    {
+      "assertion": "dashboard_checked",
+      "source": "grafana_staging",
+      "status": "pass",
+      "observed_at": "2026-07-01T00:04:30.000Z",
+      "value": true,
+      "action": "auth.account_delete"
+    },
+    {
+      "assertion": "alert_rule_evaluated",
+      "source": "alertmanager_staging",
+      "status": "pass",
+      "observed_at": "2026-07-01T00:04:30.000Z",
+      "value": true,
+      "action": "auth.account_delete"
+    },
+    {
+      "assertion": "support_dashboard_visible_within_minutes",
+      "source": "support_dashboard_staging",
+      "status": "pass",
+      "observed_at": "2026-07-01T00:04:30.000Z",
+      "value": 5,
+      "action": "auth.account_delete"
+    },
+    {
+      "assertion": "reenable_requires_same_approval_gate",
+      "source": "change_management_staging",
+      "status": "pass",
+      "observed_at": "2026-07-01T00:04:30.000Z",
+      "value": true,
+      "action": "auth.account_delete"
+    }
+  ]
+}

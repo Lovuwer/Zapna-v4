@@ -1,0 +1,5 @@
+{
+  "schema_version": "rollback-pointer.v1",
+  "previous_release_candidate_id": "fixture-previous",
+  "method": "restore-recorded-artifacts"
+}

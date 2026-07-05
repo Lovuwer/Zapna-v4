@@ -1,0 +1,436 @@
+package idempotency
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/zapna/core/internal/api"
+	"github.com/zapna/core/internal/audit"
+)
+
+func TestCanonicalRequestHashIgnoresJSONOrderAndQueryOrder(t *testing.T) {
+	left, err := CanonicalRequestHash(HashInput{Method: "post", Path: "/v1/customer/orders", RawQuery: "b=2&a=1", Body: []byte(`{"b":2,"a":1}`), ActorID: "a", ActorType: "customer", TenantID: "t", OperationID: "createOrder", Scope: "orders.create.v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	right, err := CanonicalRequestHash(HashInput{Method: "POST", Path: "/v1/customer/orders", RawQuery: "a=1&b=2", Body: []byte(`{"a":1,"b":2}`), ActorID: "a", ActorType: "customer", TenantID: "t", OperationID: "createOrder", Scope: "orders.create.v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left != right {
+		t.Fatalf("expected canonical hashes to match")
+	}
+}
+
+func TestIdempotencyCanonicalRequestHashExcludesRequestCorrelationAndClientOperationIDs(t *testing.T) {
+	left, err := CanonicalRequestHash(HashInput{
+		Method:             "POST",
+		Path:               "/v1/auth/session/context",
+		Body:               []byte(`{"device_binding_id":"device-a"}`),
+		ActorID:            "actor-a",
+		ActorType:          "customer",
+		TenantID:           "tenant-a",
+		Scope:              "auth.session.context.v1",
+		ReplayEvidenceHash: "sha256:evidence-a",
+		RequestID:          "11111111-1111-4111-8111-111111111111",
+		CorrelationID:      "corr-a",
+		ClientOperationID:  "client-op-a",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	right, err := CanonicalRequestHash(HashInput{
+		Method:             "POST",
+		Path:               "/v1/auth/session/context",
+		Body:               []byte(`{"device_binding_id":"device-a"}`),
+		ActorID:            "actor-a",
+		ActorType:          "customer",
+		TenantID:           "tenant-a",
+		Scope:              "auth.session.context.v1",
+		ReplayEvidenceHash: "sha256:evidence-a",
+		RequestID:          "22222222-2222-4222-8222-222222222222",
+		CorrelationID:      "corr-b",
+		ClientOperationID:  "client-op-b",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left != right {
+		t.Fatalf("request, correlation, and client operation IDs must not affect canonical hash")
+	}
+
+	changedEvidence, err := CanonicalRequestHash(HashInput{
+		Method:             "POST",
+		Path:               "/v1/auth/session/context",
+		Body:               []byte(`{"device_binding_id":"device-a"}`),
+		ActorID:            "actor-a",
+		ActorType:          "customer",
+		TenantID:           "tenant-a",
+		Scope:              "auth.session.context.v1",
+		ReplayEvidenceHash: "sha256:evidence-b",
+		RequestID:          "22222222-2222-4222-8222-222222222222",
+		CorrelationID:      "corr-b",
+		ClientOperationID:  "client-op-b",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changedEvidence == left {
+		t.Fatalf("replay evidence fingerprint must affect canonical hash")
+	}
+}
+
+func TestIdempotencyReplayConflictTenantSeparationAndConcurrentDuplicates(t *testing.T) {
+	store := NewMemoryStore()
+	record := Record{TenantID: "tenant-a", Scope: "auth.session.context.v1", Key: "idem-key-plan-026", RequestHash: "hash-a"}
+	result, err := store.Begin(context.Background(), record)
+	if err != nil || result.Outcome != BeginStarted {
+		t.Fatalf("first begin = %#v err=%v", result, err)
+	}
+	if err := store.Complete(context.Background(), record.TenantID, record.Scope, record.Key, 200, []byte(`{"ok":true}`)); err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+	result, err = store.Begin(context.Background(), record)
+	if err != nil || result.Outcome != BeginReplay || string(result.Record.ResponseBody) != `{"ok":true}` {
+		t.Fatalf("exact replay = %#v err=%v", result, err)
+	}
+
+	conflict := record
+	conflict.RequestHash = "hash-b"
+	result, err = store.Begin(context.Background(), conflict)
+	if err != nil || result.Outcome != BeginKeyReuse {
+		t.Fatalf("conflict replay = %#v err=%v", result, err)
+	}
+
+	tenantB := record
+	tenantB.TenantID = "tenant-b"
+	result, err = store.Begin(context.Background(), tenantB)
+	if err != nil || result.Outcome != BeginStarted {
+		t.Fatalf("same key should be isolated per tenant, got %#v err=%v", result, err)
+	}
+
+	concurrent := Record{TenantID: "tenant-a", Scope: "auth.session.context.v1", Key: "idem-key-concurrent-026", RequestHash: "hash-c"}
+	var started atomic.Int32
+	var inProgress atomic.Int32
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			result, err := store.Begin(context.Background(), concurrent)
+			if err != nil {
+				t.Errorf("concurrent begin: %v", err)
+				return
+			}
+			switch result.Outcome {
+			case BeginStarted:
+				started.Add(1)
+			case BeginInProgress:
+				inProgress.Add(1)
+			default:
+				t.Errorf("concurrent outcome = %#v", result)
+			}
+		}()
+	}
+	wg.Wait()
+	if started.Load() != 1 || inProgress.Load() != 19 {
+		t.Fatalf("concurrent duplicate outcomes started=%d in_progress=%d", started.Load(), inProgress.Load())
+	}
+}
+
+func TestValidateKeyRejectsPIIAndBearerLikeValues(t *testing.T) {
+	for _, key := range []string{"short", "Bearer.abc.def", "customer@example.com", "phone-9876543210"} {
+		if err := ValidateKey(key); !errors.Is(err, ErrKeyInvalid) && !errors.Is(err, ErrKeyMissing) {
+			t.Fatalf("expected invalid key for %q, got %v", key, err)
+		}
+	}
+}
+
+func TestMemoryStoreReplayInProgressAndMismatch(t *testing.T) {
+	store := NewMemoryStore()
+	record := Record{TenantID: "t", Scope: "s", Key: "idem-key-1", RequestHash: "hash-1"}
+	result, err := store.Begin(context.Background(), record)
+	if err != nil || result.Outcome != BeginStarted {
+		t.Fatalf("expected started, got %#v err=%v", result, err)
+	}
+	result, err = store.Begin(context.Background(), record)
+	if err != nil || result.Outcome != BeginInProgress {
+		t.Fatalf("expected in progress, got %#v err=%v", result, err)
+	}
+	mismatch := record
+	mismatch.RequestHash = "hash-2"
+	result, err = store.Begin(context.Background(), mismatch)
+	if err != nil || result.Outcome != BeginKeyReuse {
+		t.Fatalf("expected key reuse, got %#v err=%v", result, err)
+	}
+	if err := store.Complete(context.Background(), "t", "s", "idem-key-1", 201, []byte(`{"ok":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	result, err = store.Begin(context.Background(), record)
+	if err != nil || result.Outcome != BeginReplay || result.Record.ResponseStatus != 201 {
+		t.Fatalf("expected replay, got %#v err=%v", result, err)
+	}
+}
+
+func TestMemoryStoreExpiredCompletedKeyStartsFreshRequest(t *testing.T) {
+	store := NewMemoryStore()
+	expired := Record{
+		TenantID:    "tenant-a",
+		Scope:       "orders.create.v1",
+		Key:         "idem-key-expired-1",
+		RequestHash: "hash-old",
+		ExpiresAt:   time.Now().UTC().Add(-time.Minute),
+	}
+	result, err := store.Begin(context.Background(), expired)
+	if err != nil || result.Outcome != BeginStarted {
+		t.Fatalf("expired first begin = %#v err=%v", result, err)
+	}
+	if err := store.Complete(context.Background(), expired.TenantID, expired.Scope, expired.Key, 201, []byte(`{"old":true}`)); err != nil {
+		t.Fatalf("complete expired record: %v", err)
+	}
+
+	fresh := expired
+	fresh.RequestHash = "hash-new"
+	fresh.ExpiresAt = time.Now().UTC().Add(time.Hour)
+	result, err = store.Begin(context.Background(), fresh)
+	if err != nil || result.Outcome != BeginStarted || result.Record.RequestHash != "hash-new" {
+		t.Fatalf("expired key should start fresh request, got %#v err=%v", result, err)
+	}
+	if err := store.Complete(context.Background(), fresh.TenantID, fresh.Scope, fresh.Key, 202, []byte(`{"new":true}`)); err != nil {
+		t.Fatalf("complete fresh record: %v", err)
+	}
+	result, err = store.Begin(context.Background(), fresh)
+	if err != nil || result.Outcome != BeginReplay || result.Record.ResponseStatus != 202 || string(result.Record.ResponseBody) != `{"new":true}` {
+		t.Fatalf("fresh replay = %#v err=%v", result, err)
+	}
+}
+
+func TestMemoryStoreFixedClockReplayDoesNotExpireAgainstWallClock(t *testing.T) {
+	store := NewMemoryStore()
+	fixedNow := time.Date(2026, 6, 30, 12, 0, 0, 0, time.UTC)
+	record := Record{
+		TenantID:    "tenant-a",
+		Scope:       "auth.session.context.v1",
+		Key:         "idem-key-fixed-clock",
+		RequestHash: "hash-a",
+		ExpiresAt:   fixedNow.Add(time.Hour),
+	}
+	result, err := store.Begin(context.Background(), record)
+	if err != nil || result.Outcome != BeginStarted {
+		t.Fatalf("first fixed-clock begin = %#v err=%v", result, err)
+	}
+	if err := store.Complete(context.Background(), record.TenantID, record.Scope, record.Key, 200, []byte(`{"ok":true}`)); err != nil {
+		t.Fatalf("complete fixed-clock record: %v", err)
+	}
+	result, err = store.Begin(context.Background(), record)
+	if err != nil || result.Outcome != BeginReplay {
+		t.Fatalf("fixed-clock replay = %#v err=%v", result, err)
+	}
+}
+
+func TestMiddlewareDuplicateStormRunsOneSideEffect(t *testing.T) {
+	store := NewMemoryStore()
+	var sideEffects atomic.Int32
+	handler := Middleware(MiddlewareConfig{
+		Store:       store,
+		Scope:       "orders.create.v1",
+		OperationID: "createOrder",
+		TenantID:    "tenant-a",
+		ActorID:     "actor-a",
+		ActorType:   "customer",
+		TTL:         time.Hour,
+	}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		sideEffects.Add(1)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"created":true}`))
+	}))
+
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req := httptest.NewRequest(http.MethodPost, "/v1/customer/orders", nil)
+			req.Header.Set(Header, "idem-key-1")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+		}()
+	}
+	wg.Wait()
+	if sideEffects.Load() != 1 {
+		t.Fatalf("expected one side effect, got %d", sideEffects.Load())
+	}
+}
+
+func TestMiddlewareAuditsReplayAndKeyReuse(t *testing.T) {
+	store := NewMemoryStore()
+	writer := &audit.MemoryWriter{}
+	var sideEffects atomic.Int32
+	handler := Middleware(MiddlewareConfig{
+		Store:       store,
+		Scope:       "orders.create.v1",
+		OperationID: "createOrder",
+		TenantID:    "tenant-a",
+		ActorID:     "actor-a",
+		ActorType:   "customer",
+		TTL:         time.Hour,
+		AuditWriter: writer,
+	}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		sideEffects.Add(1)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"created":true}`))
+	}))
+
+	first := httptest.NewRequest(http.MethodPost, "/v1/customer/orders", strings.NewReader(`{"sku":"abc","qty":1}`))
+	first.Header.Set(Header, "idem-key-audit-1")
+	first.Header.Set(api.RequestIDHeader, "33333333-3333-4333-8333-333333333333")
+	firstRec := httptest.NewRecorder()
+	handler.ServeHTTP(firstRec, first)
+	if firstRec.Code != http.StatusCreated {
+		t.Fatalf("first status = %d, want 201", firstRec.Code)
+	}
+
+	replay := httptest.NewRequest(http.MethodPost, "/v1/customer/orders", strings.NewReader(`{"qty":1,"sku":"abc"}`))
+	replay.Header.Set(Header, "idem-key-audit-1")
+	replay.Header.Set(api.RequestIDHeader, "33333333-3333-4333-8333-333333333334")
+	replayRec := httptest.NewRecorder()
+	handler.ServeHTTP(replayRec, replay)
+	if replayRec.Code != http.StatusCreated ||
+		replayRec.Header().Get("X-Zapna-Idempotency-Replayed") != "true" ||
+		replayRec.Header().Get("Idempotency-Replayed") != "true" {
+		t.Fatalf("replay status/headers = %d/%q/%q, want replayed 201", replayRec.Code, replayRec.Header().Get("X-Zapna-Idempotency-Replayed"), replayRec.Header().Get("Idempotency-Replayed"))
+	}
+
+	keyReuse := httptest.NewRequest(http.MethodPost, "/v1/customer/orders", strings.NewReader(`{"sku":"abc","qty":2}`))
+	keyReuse.Header.Set(Header, "idem-key-audit-1")
+	keyReuse.Header.Set(api.RequestIDHeader, "33333333-3333-4333-8333-333333333335")
+	keyReuseRec := httptest.NewRecorder()
+	handler.ServeHTTP(keyReuseRec, keyReuse)
+	if keyReuseRec.Code != http.StatusConflict {
+		t.Fatalf("key reuse status = %d, want 409", keyReuseRec.Code)
+	}
+	if sideEffects.Load() != 1 {
+		t.Fatalf("side effects = %d, want 1", sideEffects.Load())
+	}
+	if len(writer.Entries) != 2 {
+		t.Fatalf("audit entries = %#v, want replay and key reuse", writer.Entries)
+	}
+	if writer.Entries[0].Action != "idempotency.replay" || writer.Entries[0].Decision != "replay" {
+		t.Fatalf("replay audit = %#v", writer.Entries[0])
+	}
+	if writer.Entries[1].Action != "idempotency.key_reuse" || writer.Entries[1].Decision != "deny" {
+		t.Fatalf("key reuse audit = %#v", writer.Entries[1])
+	}
+}
+
+func TestMiddlewareFailsClosedWhenIdempotencyAuditFails(t *testing.T) {
+	store := NewMemoryStore()
+	writer := &audit.MemoryWriter{Err: errors.New("audit sink unavailable")}
+	handler := Middleware(MiddlewareConfig{
+		Store:       store,
+		Scope:       "orders.create.v1",
+		OperationID: "createOrder",
+		TenantID:    "tenant-a",
+		ActorID:     "actor-a",
+		ActorType:   "customer",
+		TTL:         time.Hour,
+		AuditWriter: writer,
+	}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"created":true}`))
+	}))
+
+	first := httptest.NewRequest(http.MethodPost, "/v1/customer/orders", strings.NewReader(`{"sku":"abc"}`))
+	first.Header.Set(Header, "idem-key-audit-2")
+	first.Header.Set(api.RequestIDHeader, "33333333-3333-4333-8333-333333333336")
+	handler.ServeHTTP(httptest.NewRecorder(), first)
+
+	replay := httptest.NewRequest(http.MethodPost, "/v1/customer/orders", strings.NewReader(`{"sku":"abc"}`))
+	replay.Header.Set(Header, "idem-key-audit-2")
+	replay.Header.Set(api.RequestIDHeader, "33333333-3333-4333-8333-333333333337")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, replay)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500 when replay audit fails", rec.Code)
+	}
+}
+
+func TestMiddlewareFailsClosedWhenIdempotencyAuditWriterMissing(t *testing.T) {
+	store := NewMemoryStore()
+	handler := Middleware(MiddlewareConfig{
+		Store:       store,
+		Scope:       "orders.create.v1",
+		OperationID: "createOrder",
+		TenantID:    "tenant-a",
+		ActorID:     "actor-a",
+		ActorType:   "customer",
+		TTL:         time.Hour,
+	}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"created":true}`))
+	}))
+
+	first := httptest.NewRequest(http.MethodPost, "/v1/customer/orders", strings.NewReader(`{"sku":"abc"}`))
+	first.Header.Set(Header, "idem-key-audit-missing")
+	first.Header.Set(api.RequestIDHeader, "33333333-3333-4333-8333-333333333346")
+	handler.ServeHTTP(httptest.NewRecorder(), first)
+
+	replay := httptest.NewRequest(http.MethodPost, "/v1/customer/orders", strings.NewReader(`{"sku":"abc"}`))
+	replay.Header.Set(Header, "idem-key-audit-missing")
+	replay.Header.Set(api.RequestIDHeader, "33333333-3333-4333-8333-333333333347")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, replay)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500 when replay audit writer is missing", rec.Code)
+	}
+}
+
+func TestMiddlewareDoesNotExposeSuccessWhenDurableCompleteFails(t *testing.T) {
+	store := &completeFailingStore{Store: NewMemoryStore(), err: errors.New("durable complete failed")}
+	var sideEffects atomic.Int32
+	handler := Middleware(MiddlewareConfig{
+		Store:       store,
+		Scope:       "orders.create.v1",
+		OperationID: "createOrder",
+		TenantID:    "tenant-a",
+		ActorID:     "actor-a",
+		ActorType:   "customer",
+		TTL:         time.Hour,
+	}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		sideEffects.Add(1)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"created":true}`))
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/customer/orders", strings.NewReader(`{"sku":"abc"}`))
+	req.Header.Set(Header, "idem-key-complete-fail")
+	req.Header.Set(api.RequestIDHeader, "33333333-3333-4333-8333-333333333338")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if sideEffects.Load() != 1 {
+		t.Fatalf("side effects = %d, want handler to run once before completion failure", sideEffects.Load())
+	}
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500 when durable completion fails; body=%s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), `"created":true`) {
+		t.Fatalf("durable completion failure exposed success body: %s", rec.Body.String())
+	}
+}
+
+type completeFailingStore struct {
+	Store
+	err error
+}
+
+func (s *completeFailingStore) Complete(context.Context, string, string, string, int, []byte) error {
+	return s.err
+}

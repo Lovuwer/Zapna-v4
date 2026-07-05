@@ -1,0 +1,35 @@
+{
+  "schema_version": "v2-026.rate-limit-capacity-drill.v1",
+  "spec_id": "V2-026",
+  "window": "v2-026-staging-candidate-001",
+  "environment": "staging",
+  "privacy_classification": "internal_operational",
+  "evidence_source": "staging_rate_limit_capacity_drill",
+  "drill_execution_id": "drill_v2_026_rate_limit_capacity_001",
+  "executed_at": "2026-06-29T12:00:00.000Z",
+  "operator_role": "role:sre_oncall",
+  "duration_minutes": 15,
+  "flow_results": [
+    {
+      "flow": "otp_send",
+      "attempted_per_minute": 500,
+      "p95_latency_ms": 180,
+      "normal_slo_p95_ms": 100,
+      "missed_hard_limits": 0
+    },
+    {
+      "flow": "step_up_challenge_create",
+      "attempted_per_minute": 100,
+      "p95_latency_ms": 240,
+      "normal_slo_p95_ms": 125,
+      "missed_hard_limits": 0
+    },
+    {
+      "flow": "identity_adapter_context",
+      "attempted_per_minute": 200,
+      "p95_latency_ms": 140,
+      "normal_slo_p95_ms": 80,
+      "missed_hard_limits": 0
+    }
+  ]
+}

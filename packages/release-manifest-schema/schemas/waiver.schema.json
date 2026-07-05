@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zapna.local/schemas/v2-001-waiver.schema.json",
+  "type": "object",
+  "required": ["schema_version", "waiver_id", "gate", "owner", "reason", "expires_at", "approvers", "max_duration_hours"],
+  "properties": {
+    "schema_version": { "const": "waiver.v1" },
+    "waiver_id": { "type": "string" },
+    "gate": { "type": "string" },
+    "owner": { "type": "string" },
+    "reason": { "type": "string" },
+    "expires_at": { "type": "string" },
+    "approvers": { "type": "array", "items": { "type": "string" } },
+    "max_duration_hours": { "type": "integer", "maximum": 24 }
+  }
+}

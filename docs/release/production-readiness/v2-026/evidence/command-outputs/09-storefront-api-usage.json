@@ -1,0 +1,44 @@
+
+> @zapna/repo@0.0.0 storefront-api:usage C:\Users\Joel\Documents\Zapna v3
+> node tools/storefront-api-usage/src/cli.mjs "--report" "json" "--spec" "V2-026"
+
+{
+  "schema_version": "gate-output.v1",
+  "gate": "storefront-api:usage",
+  "gate_id": "storefront-api-usage",
+  "status_check_name": "storefront-api-usage",
+  "command": "C:\\Users\\Joel\\.local\\bin\\node.exe C:\\Users\\Joel\\Documents\\Zapna v3\\tools\\storefront-api-usage\\src\\cli.mjs --report json --spec V2-026",
+  "exit_code": 0,
+  "result": "passed",
+  "mode": "blocking",
+  "status": "pass",
+  "generated_at": "2026-07-01T22:39:43.350Z",
+  "started_at": "2026-07-01T22:39:43.350Z",
+  "ended_at": "2026-07-01T22:39:43.350Z",
+  "duration_ms": 0,
+  "commit_sha": "local-uncommitted",
+  "branch": "local",
+  "ci_run_id": "local",
+  "correlation_id": "local-storefront-api:usage",
+  "owner": "Client Platform",
+  "artifacts": [],
+  "errors": [],
+  "privacy_classification": "internal_operational",
+  "owner_resolution_pending": false,
+  "summary": {
+    "passed": 1,
+    "failed": 0,
+    "warnings": 0
+  },
+  "checks": [
+    {
+      "code": "STOREFRONT-API-GENERATED-CLIENT-USAGE",
+      "status": "pass",
+      "message": "UI and package sources use the generated Storefront API client boundary.",
+      "owner": "Client Platform",
+      "action": "No action required.",
+      "paths": [],
+      "findings": []
+    }
+  ]
+}

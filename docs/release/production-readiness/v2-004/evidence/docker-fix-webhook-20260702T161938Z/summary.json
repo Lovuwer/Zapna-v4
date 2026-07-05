@@ -1,0 +1,53 @@
+﻿{
+    "started_at":  "20260702T161938Z",
+    "ended_at":  "20260702T161956Z",
+    "container":  "zapna-v2004-webhook-fix-20260702T161938Z",
+    "postgres_image":  "postgres:16.8-alpine",
+    "postgres_port":  55999,
+    "test_role":  "zapna_test NOSUPERUSER NOBYPASSRLS",
+    "status":  "pass",
+    "commands":  [
+                     {
+                         "name":  "docker-run",
+                         "command":  "docker run -d --name zapna-v2004-webhook-fix-20260702T161938Z -e POSTGRES_PASSWORD=\u003credacted\u003e -p 55999:5432 postgres:16.8-alpine",
+                         "exit_code":  0,
+                         "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-fix-webhook-20260702T161938Z\\docker-run.out",
+                         "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-fix-webhook-20260702T161938Z\\docker-run.err"
+                     },
+                     {
+                         "name":  "postgres-ready",
+                         "command":  "docker exec zapna-v2004-webhook-fix-20260702T161938Z pg_isready -U postgres",
+                         "exit_code":  0,
+                         "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-fix-webhook-20260702T161938Z\\postgres-ready.out",
+                         "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-fix-webhook-20260702T161938Z\\postgres-ready.err"
+                     },
+                     {
+                         "name":  "postgres-bootstrap-role",
+                         "command":  "docker exec zapna-v2004-webhook-fix-20260702T161938Z psql -U postgres -d postgres -c CREATE ROLE zapna_test NOSUPERUSER NOBYPASSRLS",
+                         "exit_code":  0,
+                         "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-fix-webhook-20260702T161938Z\\postgres-bootstrap-role.out",
+                         "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-fix-webhook-20260702T161938Z\\postgres-bootstrap-role.err"
+                     },
+                     {
+                         "name":  "postgres-bootstrap-db",
+                         "command":  "docker exec zapna-v2004-webhook-fix-20260702T161938Z psql -U postgres -d postgres -c CREATE DATABASE zapna_test OWNER zapna_test",
+                         "exit_code":  0,
+                         "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-fix-webhook-20260702T161938Z\\postgres-bootstrap-db.out",
+                         "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-fix-webhook-20260702T161938Z\\postgres-bootstrap-db.err"
+                     },
+                     {
+                         "name":  "go-webhook-replay",
+                         "command":  "ZAPNA_TEST_DATABASE_URL=\u003credacted\u003e go test -tags=integration -p=1 ./internal/webhooks -run \"TestPostgresReceiptStorePersistsUnresolvedDeadLetterAndReplayStates|TestPostgresReceiptReplayAuditUsesTenantContextForNonSuperuser\" -count=1",
+                         "exit_code":  0,
+                         "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-fix-webhook-20260702T161938Z\\go-webhook-replay.out",
+                         "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-fix-webhook-20260702T161938Z\\go-webhook-replay.err"
+                     },
+                     {
+                         "name":  "docker-cleanup",
+                         "command":  "docker rm -f zapna-v2004-webhook-fix-20260702T161938Z",
+                         "exit_code":  0,
+                         "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-fix-webhook-20260702T161938Z\\docker-cleanup.out",
+                         "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-fix-webhook-20260702T161938Z\\docker-cleanup.err"
+                     }
+                 ]
+}

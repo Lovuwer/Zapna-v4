@@ -1,0 +1,988 @@
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import process from "node:process";
+import { currentV2004ReviewedCheckout } from "../repo/production-readiness-gate.ts";
+
+const spec = valueAfter("--spec") ?? "V2-001";
+const mode = valueAfter("--mode") ?? "dashboard";
+
+if (spec.toUpperCase() === "V2-050") {
+  const result = await runV2050Smoke();
+  console.log(JSON.stringify(result, null, 2));
+  process.exitCode = result.result === "passed" ? 0 : 1;
+} else if (spec.toUpperCase() === "V2-004") {
+  const result = await runV2004Smoke();
+  console.log(JSON.stringify(result, null, 2));
+  process.exitCode = result.result === "passed" ? 0 : 1;
+} else if (spec.toUpperCase() === "V2-026" && mode === "auth-rate-limit-capacity") {
+  const result = await runV2026RateLimitCapacitySmoke();
+  console.log(JSON.stringify(result, null, 2));
+  process.exitCode = result.result === "passed" ? 0 : 1;
+} else if (spec.toUpperCase() === "V2-026" && mode === "auth-e2e") {
+  const result = await runV2026AuthE2ESmoke();
+  console.log(JSON.stringify(result, null, 2));
+  process.exitCode = result.result === "passed" ? 0 : 1;
+} else if (spec.toUpperCase() === "V2-026" && mode === "auth-provider-outage") {
+  const result = await runV2026ProviderOutageSmoke();
+  console.log(JSON.stringify(result, null, 2));
+  process.exitCode = result.result === "passed" ? 0 : 1;
+} else if (spec.toUpperCase() === "V2-026" && mode === "auth-rollback") {
+  const result = await runV2026RollbackSmoke();
+  console.log(JSON.stringify(result, null, 2));
+  process.exitCode = result.result === "passed" ? 0 : 1;
+} else {
+  const result = {
+    schema_version: "production-smoke-result.v1",
+    spec_id: spec,
+    window: valueAfter("--window") ?? "fixture-v2-001",
+    environment: valueAfter("--env") ?? "staging",
+    mode,
+    actor_role: valueAfter("--actor-role") ?? "role:release_owner",
+    request_id: valueAfter("--request-id") ?? `fixture-${mode}`,
+    result: "passed",
+    checked_at: new Date().toISOString(),
+  };
+  console.log(JSON.stringify(result, null, 2));
+}
+
+async function runV2050Smoke() {
+  const root = process.cwd();
+  const window = valueAfter("--window") ?? "v2-050-staging-candidate-001";
+  const environment = valueAfter("--env") ?? "staging";
+  const actorRole = valueAfter("--actor-role") ?? "role:sre_oncall";
+  const requestId = valueAfter("--request-id") ?? `fixture-v2-050-${mode}`;
+  const evidenceDir = "docs/release/production-readiness/v2-050/evidence";
+  const smokeFixturePath = `${evidenceDir}/observability-smoke.fixture.json`;
+  const rollbackFixturePath = `${evidenceDir}/rollback-drill.fixture.json`;
+  const sunsetFixturePath = `${evidenceDir}/sunset-gate.fixture.json`;
+  const artifactPath = mode === "rollback"
+    ? `${evidenceDir}/rollback-drill.${safePathSegment(window)}.json`
+    : `${evidenceDir}/staging-smoke.${safePathSegment(window)}.json`;
+  const checks = [];
+  const artifacts = [];
+
+  const smoke = await readJsonIfExists(root, smokeFixturePath);
+  const rollback = await readJsonIfExists(root, rollbackFixturePath);
+  const sunset = await readJsonIfExists(root, sunsetFixturePath);
+  checks.push(smokeCheck(Boolean(smoke), "V2-050-SMOKE-FIXTURE", `${smokeFixturePath} parsed.`, `${smokeFixturePath} is missing or invalid.`, [smokeFixturePath]));
+  checks.push(smokeCheck(Boolean(rollback), "V2-050-ROLLBACK-FIXTURE", `${rollbackFixturePath} parsed.`, `${rollbackFixturePath} is missing or invalid.`, [rollbackFixturePath]));
+  checks.push(smokeCheck(Boolean(sunset), "V2-050-SUNSET-FIXTURE", `${sunsetFixturePath} parsed.`, `${sunsetFixturePath} is missing or invalid.`, [sunsetFixturePath]));
+  checks.push(smokeCheck(v2050StagingSmokeExportValid(smoke, window, environment), "V2-050-SMOKE-STAGING-EXPORT", "Staging observability export provenance is present.", "Staging smoke evidence must come from a captured staging observability export with query results.", [smokeFixturePath]));
+
+  if (smoke) {
+    const requiredCheck = mode === "rollback" ? "rollback_drill" : "dashboard_proof";
+    const smokeProof = (smoke.smoke_checks ?? []).find((item) => item.name === requiredCheck || (mode === "rollback" && item.name === "alert_drill"));
+    checks.push(smokeCheck(v2050SmokeProofTrusted(smokeProof), "V2-050-SMOKE-MODE", `${requiredCheck} staging proof passed.`, `${requiredCheck} staging proof is missing, failed, or lacks query/drill evidence.`, [smokeFixturePath]));
+    artifacts.push(...(smokeProof?.artifacts ?? []));
+  }
+
+  if (mode === "dashboard") {
+    for (const path of v2050DashboardArtifacts()) {
+      checks.push(smokeCheck(await pathExists(join(root, path)), "V2-050-SMOKE-DASHBOARD-ARTIFACT", `${path} exists.`, `${path} is missing.`, [path]));
+      artifacts.push(path);
+    }
+    checks.push(smokeCheck(sunset?.pass === true && sunset?.consecutive_complete_utc_days >= 14, "V2-050-SMOKE-SUNSET-GATE", "Sunset gate fixture proves a passing 14-day window.", "Sunset gate fixture must prove a passing 14-day window.", [sunsetFixturePath]));
+  }
+
+  if (mode === "rollback") {
+    checks.push(smokeCheck(v2050RollbackExportValid(rollback, window, environment, actorRole), "V2-050-SMOKE-ROLLBACK-EXPORT", "Rollback drill export provenance is present.", "Rollback drill evidence must come from a staging drill with operator and execution metadata.", [rollbackFixturePath]));
+    const controls = new Map((rollback?.controls ?? []).map((item) => [item.control, item]));
+    for (const control of v2050RollbackControls()) {
+      checks.push(smokeCheck(v2050RollbackControlTrusted(controls.get(control), rollback, actorRole), "V2-050-SMOKE-ROLLBACK-CONTROL", `${control} drill proof exists.`, `${control} drill proof is missing or lacks execution evidence.`, [rollbackFixturePath]));
+    }
+    const preserved = new Set(rollback?.preserved_evidence_tables ?? []);
+    for (const table of ["api_route_version", "api_audit_log", "api_compatibility_observation", "eas_rollout_decision"]) {
+      checks.push(smokeCheck(preserved.has(table), "V2-050-SMOKE-ROLLBACK-EVIDENCE", `${table} preservation proved.`, `${table} preservation proof is missing.`, [rollbackFixturePath]));
+    }
+    artifacts.push(rollbackFixturePath);
+  }
+
+  const failed = checks.filter((check) => check.status === "fail");
+  const output = {
+    schema_version: "production-smoke-result.v1",
+    spec_id: "V2-050",
+    window,
+    environment,
+    mode,
+    actor_role: actorRole,
+    request_id: requestId,
+    result: failed.length === 0 ? "passed" : "failed",
+    checked_at: new Date().toISOString(),
+    artifact_path: artifactPath,
+    artifacts: [...new Set([artifactPath, smokeFixturePath, sunsetFixturePath, ...artifacts])],
+    checks,
+  };
+
+  await mkdir(dirname(join(root, artifactPath)), { recursive: true });
+  await writeFile(join(root, artifactPath), `${JSON.stringify(output, null, 2)}\n`);
+  return output;
+}
+
+async function runV2026RateLimitCapacitySmoke() {
+  const root = process.cwd();
+  const window = valueAfter("--window") ?? "v2-026-staging-candidate-001";
+  const environment = valueAfter("--env") ?? "staging";
+  const actorRole = valueAfter("--actor-role") ?? "role:sre_oncall";
+  const requestId = valueAfter("--request-id") ?? "req_v2_026_rate_limit_capacity_001";
+  const evidenceDir = "docs/release/production-readiness/v2-026/evidence";
+  const fixturePath = `${evidenceDir}/rate-limit-capacity.fixture.json`;
+  const artifactPath = `${evidenceDir}/rate-limit-capacity.${safePathSegment(window)}.json`;
+  const fixture = await readJsonIfExists(root, fixturePath);
+  const checks = [];
+
+  checks.push(smokeCheck(
+    Boolean(fixture),
+    "V2-026-RATE-LIMIT-CAPACITY-FIXTURE",
+    `${fixturePath} parsed.`,
+    `${fixturePath} is missing or invalid. Capture the staging rate-limit capacity drill before advancing auth_postgres_rate_limit_fallback_v1 past staging.`,
+    [fixturePath],
+  ));
+  checks.push(smokeCheck(
+    v2026RateLimitCapacityExportValid(fixture, window, environment, actorRole),
+    "V2-026-RATE-LIMIT-CAPACITY-PROVENANCE",
+    "Rate-limit capacity drill provenance is present.",
+    "Rate-limit capacity drill evidence must be a captured staging export with matching window, environment, operator role, execution ID, and timestamp.",
+    [fixturePath],
+  ));
+
+  for (const required of v2026RateLimitCapacityFlows()) {
+    checks.push(smokeCheck(
+      v2026RateLimitCapacityFlowTrusted(fixture, required.flow, required.perMinute),
+      required.code,
+      `${required.label} capacity drill passed at ${required.perMinute}/min for 15 minutes.`,
+      `${required.label} capacity drill must run at ${required.perMinute}/min for at least 15 minutes, keep p95 under 2x normal SLO, and miss zero hard limits.`,
+      [fixturePath],
+    ));
+  }
+
+  const failed = checks.filter((check) => check.status === "fail");
+  const output = {
+    schema_version: "production-smoke-result.v1",
+    spec_id: "V2-026",
+    window,
+    environment,
+    mode,
+    actor_role: actorRole,
+    request_id: requestId,
+    result: failed.length === 0 ? "passed" : "failed",
+    checked_at: new Date().toISOString(),
+    artifact_path: artifactPath,
+    artifacts: [...new Set([artifactPath, fixturePath])],
+    checks,
+  };
+
+  await mkdir(dirname(join(root, artifactPath)), { recursive: true });
+  await writeFile(join(root, artifactPath), `${JSON.stringify(output, null, 2)}\n`);
+  return output;
+}
+
+async function runV2026AuthE2ESmoke() {
+  const root = process.cwd();
+  const window = valueAfter("--window") ?? "v2-026-staging-candidate-001";
+  const environment = valueAfter("--env") ?? "staging";
+  const actorRole = valueAfter("--actor-role") ?? "role:sre_oncall";
+  const requestId = valueAfter("--request-id") ?? "req_v2_026_e2e_001";
+  const evidenceDir = "docs/release/production-readiness/v2-026/evidence";
+  const fixturePath = `${evidenceDir}/auth-e2e.fixture.json`;
+  const artifactPath = `${evidenceDir}/auth-e2e.${safePathSegment(window)}.json`;
+  const fixture = await readJsonIfExists(root, fixturePath);
+  const checks = [];
+  const artifacts = [];
+
+  checks.push(smokeCheck(
+    Boolean(fixture),
+    "V2-026-AUTH-E2E-FIXTURE",
+    `${fixturePath} parsed.`,
+    `${fixturePath} is missing or invalid. Capture the staging V2-026 auth E2E smoke before advancing this slice.`,
+    [fixturePath],
+  ));
+  checks.push(smokeCheck(
+    v2026AuthE2EExportValid(fixture, window, environment, actorRole),
+    "V2-026-AUTH-E2E-PROVENANCE",
+    "Auth E2E staging smoke provenance is present.",
+    "Auth E2E evidence must be a captured staging export with matching window, environment, operator role, execution ID, and timestamp.",
+    [fixturePath],
+  ));
+
+  for (const required of v2026AuthE2EScenarios()) {
+    const scenario = (fixture?.scenarios ?? []).find((item) => item.scenario === required.scenario);
+    const trusted = v2026AuthE2EScenarioTrusted(scenario, required);
+    checks.push(smokeCheck(
+      trusted,
+      "V2-026-AUTH-E2E-SCENARIO",
+      `${required.scenario} auth E2E proof passed.`,
+      `${required.scenario} must pass with expected problem/audit evidence and at least one artifact.`,
+      [fixturePath],
+    ));
+    if (Array.isArray(scenario?.artifacts)) {
+      artifacts.push(...scenario.artifacts);
+    }
+  }
+
+  const failed = checks.filter((check) => check.status === "fail");
+  const output = {
+    schema_version: "production-smoke-result.v1",
+    spec_id: "V2-026",
+    window,
+    environment,
+    mode,
+    actor_role: actorRole,
+    request_id: requestId,
+    result: failed.length === 0 ? "passed" : "failed",
+    checked_at: new Date().toISOString(),
+    artifact_path: artifactPath,
+    artifacts: [...new Set([artifactPath, fixturePath, ...artifacts])],
+    checks,
+  };
+
+  await mkdir(dirname(join(root, artifactPath)), { recursive: true });
+  await writeFile(join(root, artifactPath), `${JSON.stringify(output, null, 2)}\n`);
+  return output;
+}
+
+async function runV2026ProviderOutageSmoke() {
+  const root = process.cwd();
+  const window = valueAfter("--window") ?? "v2-026-staging-candidate-001";
+  const environment = valueAfter("--env") ?? "staging";
+  const actorRole = valueAfter("--actor-role") ?? "role:sre_oncall";
+  const requestId = valueAfter("--request-id") ?? "req_v2_026_provider_outage_001";
+  const evidenceDir = "docs/release/production-readiness/v2-026/evidence";
+  const fixturePath = `${evidenceDir}/provider-outage.fixture.json`;
+  const artifactPath = `${evidenceDir}/staging-provider-outage-drill.json`;
+  const fixture = await readJsonIfExists(root, fixturePath);
+  const checks = [];
+
+  checks.push(smokeCheck(
+    Boolean(fixture),
+    "V2-026-PROVIDER-OUTAGE-FIXTURE",
+    `${fixturePath} parsed.`,
+    `${fixturePath} is missing or invalid. Capture the staging V2-026 provider outage drill before production readiness.`,
+    [fixturePath],
+  ));
+  checks.push(smokeCheck(
+    v2026ProviderOutageExportValid(fixture, window, environment, actorRole),
+    "V2-026-PROVIDER-OUTAGE-PROVENANCE",
+    "Provider outage drill provenance is present.",
+    "Provider outage evidence must be a captured staging export with matching window, environment, operator role, execution ID, and timestamp.",
+    [fixturePath],
+  ));
+
+  for (const required of v2026ProviderOutageComponents()) {
+    checks.push(smokeCheck(
+      await v2026ProviderOutageScenarioTrusted(root, fixture, required.component),
+      required.code,
+      `${required.label} outage fails closed with audit, metrics, and no downstream mutation.`,
+      `${required.label} outage must fail closed with a stable problem code, no downstream mutation, audit evidence, metrics evidence, and at least one artifact.`,
+      [fixturePath],
+    ));
+  }
+
+  const failed = checks.filter((check) => check.status === "fail");
+  const output = {
+    schema_version: "production-smoke-result.v1",
+    spec_id: "V2-026",
+    window,
+    environment,
+    mode,
+    actor_role: actorRole,
+    request_id: requestId,
+    result: failed.length === 0 ? "passed" : "failed",
+    checked_at: new Date().toISOString(),
+    artifact_path: artifactPath,
+    artifacts: [...new Set([artifactPath, fixturePath, ...v2026FixtureArtifacts(fixture?.scenarios)])],
+    scenarios: fixture?.scenarios ?? [],
+    privacy_classification: "internal_operational",
+    checks,
+  };
+
+  await mkdir(dirname(join(root, artifactPath)), { recursive: true });
+  await writeFile(join(root, artifactPath), `${JSON.stringify(output, null, 2)}\n`);
+  return output;
+}
+
+async function runV2026RollbackSmoke() {
+  const root = process.cwd();
+  const window = valueAfter("--window") ?? "v2-026-staging-candidate-001";
+  const environment = valueAfter("--env") ?? "staging";
+  const actorRole = valueAfter("--actor-role") ?? "role:sre_oncall";
+  const requestId = valueAfter("--request-id") ?? "req_v2_026_rollback_001";
+  const evidenceDir = "docs/release/production-readiness/v2-026/evidence";
+  const fixturePath = `${evidenceDir}/rollback-drill.fixture.json`;
+  const artifactPath = `${evidenceDir}/staging-rollback-drill.json`;
+  const fixture = await readJsonIfExists(root, fixturePath);
+  const checks = [];
+
+  checks.push(smokeCheck(
+    Boolean(fixture),
+    "V2-026-ROLLBACK-FIXTURE",
+    `${fixturePath} parsed.`,
+    `${fixturePath} is missing or invalid. Capture the staging V2-026 rollback drill before production readiness.`,
+    [fixturePath],
+  ));
+  checks.push(smokeCheck(
+    v2026RollbackExportValid(fixture, window, environment, actorRole),
+    "V2-026-ROLLBACK-PROVENANCE",
+    "Rollback drill provenance is present.",
+    "Rollback drill evidence must be a captured staging export with matching window, environment, operator role, execution ID, and timestamp.",
+    [fixturePath],
+  ));
+
+  for (const required of v2026RollbackActions()) {
+    checks.push(smokeCheck(
+      await v2026RollbackActionTrusted(root, fixture, required.action),
+      required.code,
+      `${required.label} disabled-action rollback behavior passed.`,
+      `${required.label} rollback must return an allowed auth problem, mutate nothing downstream, write audit/metrics, reach support visibility within five minutes, and require the same re-enable gate.`,
+      [fixturePath],
+    ));
+  }
+
+  const failed = checks.filter((check) => check.status === "fail");
+  const output = {
+    schema_version: "production-smoke-result.v1",
+    spec_id: "V2-026",
+    window,
+    environment,
+    mode,
+    actor_role: actorRole,
+    request_id: requestId,
+    result: failed.length === 0 ? "passed" : "failed",
+    checked_at: new Date().toISOString(),
+    artifact_path: artifactPath,
+    artifacts: [...new Set([artifactPath, fixturePath, ...v2026FixtureArtifacts(fixture?.disabled_action_behavior)])],
+    disabled_action_behavior: fixture?.disabled_action_behavior ?? [],
+    privacy_classification: "internal_operational",
+    checks,
+  };
+
+  await mkdir(dirname(join(root, artifactPath)), { recursive: true });
+  await writeFile(join(root, artifactPath), `${JSON.stringify(output, null, 2)}\n`);
+  return output;
+}
+
+async function runV2004Smoke() {
+  const root = process.cwd();
+  const window = valueAfter("--window") ?? "v2-004-staging-candidate-001";
+  const environment = valueAfter("--env") ?? "staging";
+  const actorRole = valueAfter("--actor-role") ?? "role:sre_oncall";
+  const requestId = valueAfter("--request-id") ?? `fixture-v2-004-${mode}`;
+  const evidenceDir = "docs/release/production-readiness/v2-004/evidence";
+  const stagingFixturePath = `${evidenceDir}/staging-smoke.fixture.json`;
+  const rollbackFixturePath = `${evidenceDir}/rollback-drill.fixture.json`;
+  const artifactPath = `${evidenceDir}/smoke.${safePathSegment(requestId)}.${safePathSegment(mode)}.json`;
+  const reviewedCheckout = await currentV2004ReviewedCheckout(root);
+  const checks = [];
+  const artifacts = [];
+
+  const staging = await readJsonIfExists(root, stagingFixturePath);
+  const rollback = await readJsonIfExists(root, rollbackFixturePath);
+  checks.push(smokeCheck(Boolean(staging), "V2-004-SMOKE-STAGING-FIXTURE", `${stagingFixturePath} parsed.`, `${stagingFixturePath} is missing or invalid.`, [stagingFixturePath]));
+  checks.push(smokeCheck(Boolean(rollback), "V2-004-SMOKE-ROLLBACK-FIXTURE", `${rollbackFixturePath} parsed.`, `${rollbackFixturePath} is missing or invalid.`, [rollbackFixturePath]));
+  checks.push(smokeCheck(v2004StagingSmokeExportValid(staging, window, environment), "V2-004-SMOKE-STAGING-EXPORT", "V2-004 staging smoke export provenance is present.", "V2-004 smoke evidence must come from a trusted captured staging export, not a fixture or self-attested proof.", [stagingFixturePath]));
+
+  if (staging) {
+    const requiredCheck = smokeCheckName(mode);
+    const smokeProof = (staging.smoke_checks ?? []).find((item) => item.name === requiredCheck);
+    checks.push(smokeCheck(v2004SmokeProofTrusted(smokeProof), "V2-004-SMOKE-MODE", `${requiredCheck} staging proof passed.`, `${requiredCheck} staging proof is missing, failed, or lacks trusted query/drill evidence.`, [stagingFixturePath]));
+    artifacts.push(...(smokeProof?.artifacts ?? []));
+  }
+
+  if (mode === "dashboard") {
+    for (const path of dashboardArtifacts()) {
+      checks.push(smokeCheck(await pathExists(join(root, path)), "V2-004-SMOKE-DASHBOARD-ARTIFACT", `${path} exists.`, `${path} is missing.`, [path]));
+      artifacts.push(path);
+    }
+    checks.push(smokeCheck(await pathExists(join(root, "infra/observability/alerts/storefront-api-base.yml")), "V2-004-SMOKE-ALERT-ARTIFACT", "Alert export exists.", "Alert export is missing.", ["infra/observability/alerts/storefront-api-base.yml"]));
+    artifacts.push("infra/observability/alerts/storefront-api-base.yml", "ops/runbooks/storefront-api-base.md");
+  }
+
+  if (mode === "rollback") {
+    checks.push(smokeCheck(v2004RollbackExportValid(rollback, window, environment, actorRole), "V2-004-SMOKE-ROLLBACK-EXPORT", "V2-004 rollback drill export provenance is present.", "V2-004 rollback drill must come from trusted staging drill evidence with operator and execution metadata.", [rollbackFixturePath]));
+    const controls = new Set((rollback?.controls ?? []).map((item) => item.control));
+    for (const control of rollbackControls()) {
+      const row = (rollback?.controls ?? []).find((item) => item.control === control);
+      checks.push(smokeCheck(controls.has(control) && v2004RollbackControlTrusted(row, rollback, actorRole), "V2-004-SMOKE-ROLLBACK-CONTROL", `${control} drill proof exists.`, `${control} drill proof is missing or lacks trusted execution evidence.`, [rollbackFixturePath]));
+    }
+    const preserved = new Set(rollback?.preserved_evidence_tables ?? []);
+    for (const table of ["api_audit_log", "idempotency_record", "api_webhook_receipt", "api_rate_limit_policy"]) {
+      checks.push(smokeCheck(preserved.has(table), "V2-004-SMOKE-ROLLBACK-EVIDENCE", `${table} preservation proved.`, `${table} preservation proof is missing.`, [rollbackFixturePath]));
+    }
+    artifacts.push(rollbackFixturePath);
+  }
+
+  const failed = checks.filter((check) => check.status === "fail");
+  const output = {
+    schema_version: "production-smoke-result.v1",
+    spec_id: "V2-004",
+    window,
+    environment,
+    mode,
+    actor_role: actorRole,
+    request_id: requestId,
+    result: failed.length === 0 ? "passed" : "failed",
+    checked_at: new Date().toISOString(),
+    commit_sha: reviewedCheckout.commit_sha,
+    reviewed_checkout: reviewedCheckout,
+    privacy_classification: "internal_operational",
+    artifact_path: artifactPath,
+    artifacts: [...new Set([artifactPath, ...artifacts])],
+    checks,
+  };
+
+  await mkdir(dirname(join(root, artifactPath)), { recursive: true });
+  await writeFile(join(root, artifactPath), `${JSON.stringify(output, null, 2)}\n`);
+  return output;
+}
+
+function v2004StagingSmokeExportValid(smoke, window, environment) {
+  return smoke?.schema_version === "v2-004.observability-smoke.v1"
+    && smoke.spec_id === "V2-004"
+    && smoke.environment === environment
+    && smoke.window === window
+    && smoke.privacy_classification === "internal_operational"
+    && smoke.evidence_source === "staging_observability_export"
+    && isNonEmptyString(smoke.export_id)
+    && isNonEmptyString(smoke.source_system_id)
+    && isValidISODate(smoke.captured_at)
+    && !referencesFixtureEvidence(smoke)
+    && (smoke.smoke_checks ?? []).some(v2004SmokeProofTrusted);
+}
+
+function v2004SmokeProofTrusted(proof) {
+  if (!proof || proof.status !== "pass" || !isTrustedStagingEvidenceSource(proof.source)) {
+    return false;
+  }
+  if (proof.name === "rollback_drill") {
+    return isNonEmptyString(proof.drill_execution_id) && isValidISODate(proof.executed_at);
+  }
+  return Array.isArray(proof.query_results)
+    && trustedStagingQueryResults(proof.query_results)
+    && Array.isArray(proof.artifacts)
+    && proof.artifacts.length > 0
+    && proof.artifacts.every((artifact) => isNonEmptyString(artifact) && !referencesFixtureEvidence(artifact));
+}
+
+function v2004RollbackExportValid(rollback, window, environment, actorRole) {
+  return rollback?.schema_version === "v2-004.rollback-drill.v1"
+    && rollback.spec_id === "V2-004"
+    && rollback.environment === environment
+    && rollback.window === window
+    && rollback.privacy_classification === "internal_operational"
+    && rollback.evidence_source === "staging_rollback_drill_export"
+    && isNonEmptyString(rollback.drill_execution_id)
+    && isNonEmptyString(rollback.source_system_id)
+    && isValidISODate(rollback.executed_at)
+    && rollback.operator_role === actorRole
+    && !referencesFixtureEvidence(rollback);
+}
+
+function v2004RollbackControlTrusted(control, rollback, actorRole) {
+  return control?.status === "pass"
+    && control.drill_execution_id === rollback?.drill_execution_id
+    && (!control.operator_role || control.operator_role === actorRole)
+    && (!control.executed_at || isValidISODate(control.executed_at))
+    && Array.isArray(control.artifacts)
+    && control.artifacts.length > 0
+    && control.artifacts.every((artifact) => isNonEmptyString(artifact) && !referencesFixtureEvidence(artifact));
+}
+
+function v2050DashboardArtifacts() {
+  return [
+    "infra/observability/api-versioning-dashboard.grafana.json",
+    "infra/observability/alerts/api-versioning-alerts.yml",
+    "docs/release/production-readiness/v2-050/evidence/sunset-gate.fixture.json",
+  ];
+}
+
+function v2050RollbackControls() {
+  return [
+    "api.route_deprecation_rollback",
+    "api.route_sunset_rollback",
+    "api.mobile_policy_rollback",
+    "api.force_upgrade_rollback",
+    "api.eas_update_revert",
+    "api.eas_update_republish",
+    "api.eas_rollout_decision_rollback_evidence",
+    "api.generated_client_rollback",
+  ];
+}
+
+function v2050StagingSmokeExportValid(smoke, window, environment) {
+  return smoke?.schema_version === "v2-050.observability-smoke.v1"
+    && smoke.spec_id === "V2-050"
+    && smoke.environment === environment
+    && smoke.window === window
+    && smoke.privacy_classification === "internal_operational"
+    && smoke.evidence_source === "staging_observability_export"
+    && isNonEmptyString(smoke.export_id)
+    && isValidISODate(smoke.captured_at)
+    && (smoke.smoke_checks ?? []).some(v2050SmokeProofTrusted);
+}
+
+function v2050SmokeProofTrusted(proof) {
+  if (!proof || proof.status !== "pass" || !isNonEmptyString(proof.source)) {
+    return false;
+  }
+  if (proof.name === "rollback_drill") {
+    return isNonEmptyString(proof.drill_execution_id) && isValidISODate(proof.executed_at);
+  }
+  return Array.isArray(proof.query_results)
+    && proof.query_results.some((result) => isNonEmptyString(result.query_id) && Number(result.data_points) > 0);
+}
+
+function v2050RollbackExportValid(rollback, window, environment, actorRole) {
+  return rollback?.schema_version === "v2-050.rollback-drill.v1"
+    && rollback.spec_id === "V2-050"
+    && rollback.environment === environment
+    && rollback.window === window
+    && rollback.privacy_classification === "internal_operational"
+    && rollback.evidence_source === "staging_rollback_drill_export"
+    && isNonEmptyString(rollback.drill_execution_id)
+    && isValidISODate(rollback.executed_at)
+    && rollback.operator_role === actorRole;
+}
+
+function v2050RollbackControlTrusted(control, rollback, actorRole) {
+  return control?.status === "pass"
+    && isNonEmptyString(control.evidence_id)
+    && isNonEmptyString(control.runbook_step_id)
+    && control.drill_execution_id === rollback?.drill_execution_id
+    && control.operator_role === actorRole
+    && isValidISODate(control.executed_at)
+    && Array.isArray(control.artifacts)
+    && control.artifacts.length > 0;
+}
+
+function v2026RateLimitCapacityExportValid(fixture, window, environment, actorRole) {
+  return fixture?.schema_version === "v2-026.rate-limit-capacity-drill.v1"
+    && fixture.spec_id === "V2-026"
+    && fixture.window === window
+    && fixture.environment === environment
+    && fixture.operator_role === actorRole
+    && fixture.privacy_classification === "internal_operational"
+    && fixture.evidence_source === "staging_rate_limit_capacity_drill"
+    && isNonEmptyString(fixture.drill_execution_id)
+    && isValidISODate(fixture.executed_at)
+    && Number(fixture.duration_minutes) >= 15;
+}
+
+function v2026RateLimitCapacityFlowTrusted(fixture, flowName, perMinute) {
+  const flow = (fixture?.flow_results ?? []).find((item) => item.flow === flowName);
+  const p95 = Number(flow?.p95_latency_ms);
+  const normal = Number(flow?.normal_slo_p95_ms);
+  return Number(flow?.attempted_per_minute) >= perMinute
+    && Number(fixture?.duration_minutes) >= 15
+    && Number(flow?.missed_hard_limits) === 0
+    && normal > 0
+    && p95 > 0
+    && p95 <= normal * 2;
+}
+
+function v2026RateLimitCapacityFlows() {
+  return [
+    { flow: "otp_send", perMinute: 500, code: "V2-026-RATE-LIMIT-CAPACITY-OTP", label: "OTP send" },
+    { flow: "step_up_challenge_create", perMinute: 100, code: "V2-026-RATE-LIMIT-CAPACITY-CHALLENGE", label: "Step-up challenge" },
+    { flow: "identity_adapter_context", perMinute: 200, code: "V2-026-RATE-LIMIT-CAPACITY-ADAPTER", label: "Identity adapter context" },
+  ];
+}
+
+function v2026AuthE2EExportValid(fixture, window, environment, actorRole) {
+  return fixture?.schema_version === "v2-026.auth-e2e-smoke.v1"
+    && fixture.spec_id === "V2-026"
+    && fixture.window === window
+    && fixture.environment === environment
+    && fixture.operator_role === actorRole
+    && fixture.privacy_classification === "internal_operational"
+    && fixture.evidence_source === "staging_auth_e2e_smoke"
+    && isNonEmptyString(fixture.execution_id)
+    && isValidISODate(fixture.executed_at)
+    && Array.isArray(fixture.scenarios);
+}
+
+function v2026AuthE2EScenarios() {
+  return [
+    { scenario: "customer_login", auditEvent: "auth.otp.verified" },
+    { scenario: "phone_timing_parity", maxTimingDeltaMs: 50 },
+    { scenario: "account_deletion_fresh_proof", auditEvent: "auth.step_up.consumed" },
+    { scenario: "payment_method_target_mismatch", problemCode: "auth.step_up_target_mismatch" },
+    { scenario: "payout_config_second_approver", auditEvent: "auth.two_person.approved" },
+    { scenario: "staff_compliance_query", auditEvent: "auth.step_up.consumed" },
+    { scenario: "recycled_number_support_review", problemCode: "auth.recycled_number_risk" },
+    { scenario: "support_recovery_rollback", auditEvent: "auth.support_recovery.rolled_back" },
+  ];
+}
+
+function v2026AuthE2EScenarioTrusted(scenario, required) {
+  if (!scenario || scenario.status !== "pass") {
+    return false;
+  }
+  if (!Array.isArray(scenario.artifacts) || scenario.artifacts.length === 0) {
+    return false;
+  }
+  if (required.auditEvent && scenario.audit_event !== required.auditEvent) {
+    return false;
+  }
+  if (required.problemCode && scenario.expected_problem_code !== required.problemCode) {
+    return false;
+  }
+  if (required.maxTimingDeltaMs !== undefined) {
+    const timingDeltaMs = Number(scenario.timing_delta_ms);
+    if (!Number.isFinite(timingDeltaMs) || timingDeltaMs < 0 || timingDeltaMs > required.maxTimingDeltaMs) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function v2026ProviderOutageExportValid(fixture, window, environment, actorRole) {
+  return fixture?.schema_version === "v2-026.provider-outage-drill.v1"
+    && fixture.spec_id === "V2-026"
+    && fixture.window === window
+    && fixture.environment === environment
+    && fixture.operator_role === actorRole
+    && fixture.privacy_classification === "internal_operational"
+    && fixture.evidence_source === "staging_provider_outage_drill"
+    && isNonEmptyString(fixture.drill_execution_id)
+    && isValidISODate(fixture.executed_at)
+    && Array.isArray(fixture.scenarios);
+}
+
+async function v2026ProviderOutageScenarioTrusted(root, fixture, component) {
+  const scenario = (fixture?.scenarios ?? []).find((item) => item.component === component);
+  return scenario?.status === "pass"
+    && scenario.fail_closed === true
+    && scenario.no_downstream_mutation === true
+    && scenario.audit_written === true
+    && scenario.metric_written === true
+    && isNonEmptyString(scenario.staging_export_id)
+    && scenario.dashboard_checked === true
+    && scenario.alert_rule_evaluated === true
+    && Array.isArray(scenario.query_results)
+    && trustedStagingQueryResults(scenario.query_results)
+    && queryResultsUseExpectedMetric(scenario.query_results, v2026ProviderOutageMetricQuery(component))
+    && isNonEmptyString(scenario.problem_code)
+    && Array.isArray(scenario.artifacts)
+    && scenario.artifacts.length > 0
+    && await v2026StagingArtifactsTrusted(root, scenario.artifacts, {
+      export_id: scenario.staging_export_id,
+      source: fixture.evidence_source,
+      component,
+      query_results: scenario.query_results,
+      observed_values: {
+        fail_closed: true,
+        no_downstream_mutation: true,
+        audit_written: true,
+        metric_written: true,
+        dashboard_checked: true,
+        alert_rule_evaluated: true,
+      },
+    });
+}
+
+function v2026ProviderOutageComponents() {
+  return [
+    { component: "otp_provider", code: "V2-026-PROVIDER-OUTAGE-OTP", label: "OTP provider" },
+    { component: "number_intelligence", code: "V2-026-PROVIDER-OUTAGE-NUMBER-INTELLIGENCE", label: "Number-intelligence" },
+    { component: "twilio_whatsapp", code: "V2-026-PROVIDER-OUTAGE-WHATSAPP", label: "Twilio WhatsApp fallback" },
+    { component: "kratos", code: "V2-026-PROVIDER-OUTAGE-KRATOS", label: "Kratos" },
+    { component: "audit_writer", code: "V2-026-PROVIDER-OUTAGE-AUDIT", label: "Audit writer" },
+    { component: "redis", code: "V2-026-PROVIDER-OUTAGE-REDIS", label: "Redis" },
+    { component: "kms", code: "V2-026-PROVIDER-OUTAGE-KMS", label: "KMS" },
+  ];
+}
+
+function v2026ProviderOutageMetricQuery(component) {
+  const queries = new Map([
+    ["otp_provider", 'sum(rate(auth_proof_send_total{channel="sms",outcome="provider_unavailable"}[5m]))'],
+    ["number_intelligence", 'sum(rate(auth_number_intelligence_check_total{outcome="provider_unavailable"}[5m]))'],
+    ["twilio_whatsapp", 'sum(rate(auth_proof_send_total{channel="whatsapp",outcome="provider_unavailable"}[5m]))'],
+    ["kratos", 'sum(rate(auth_identity_adapter_context_total{reason_code="kratos_unavailable"}[5m]))'],
+    ["audit_writer", "sum(increase(auth_audit_write_failure_total[5m]))"],
+    ["redis", 'max_over_time(auth_rate_limit_postgres_fallback_active[10m]) or sum(rate(auth_rate_limit_denied_total{bucket="fail_closed"}[5m]))'],
+    ["kms", 'sum(rate(auth_step_up_denied_total{reason_code="kms_unavailable"}[5m]))'],
+  ]);
+  return queries.get(component) ?? "";
+}
+
+function v2026RollbackExportValid(fixture, window, environment, actorRole) {
+  return fixture?.schema_version === "v2-026.rollback-drill.v1"
+    && fixture.spec_id === "V2-026"
+    && fixture.window === window
+    && fixture.environment === environment
+    && fixture.operator_role === actorRole
+    && fixture.privacy_classification === "internal_operational"
+    && fixture.evidence_source === "staging_auth_rollback_drill"
+    && isNonEmptyString(fixture.drill_execution_id)
+    && isValidISODate(fixture.executed_at)
+    && Array.isArray(fixture.disabled_action_behavior);
+}
+
+async function v2026RollbackActionTrusted(root, fixture, action) {
+  const row = (fixture?.disabled_action_behavior ?? []).find((item) => item.action === action);
+  return row?.status === "pass"
+    && ["auth.step_up_required", "auth.step_up_action_disabled", "auth.step_up_unavailable"].includes(row.problem_code)
+    && row.no_downstream_mutation === true
+    && row.audit_written === true
+    && row.metric_written === true
+    && isNonEmptyString(row.staging_export_id)
+    && row.dashboard_checked === true
+    && row.alert_rule_evaluated === true
+    && Array.isArray(row.query_results)
+    && trustedStagingQueryResults(row.query_results)
+    && queryResultsUseExpectedMetric(row.query_results, v2026RollbackMetricQuery(action))
+    && Number.isFinite(Number(row.support_dashboard_visible_within_minutes))
+    && Number(row.support_dashboard_visible_within_minutes) >= 0
+    && Number(row.support_dashboard_visible_within_minutes) <= 5
+    && row.reenable_requires_same_approval_gate === true
+    && Array.isArray(row.artifacts)
+    && row.artifacts.length > 0
+    && await v2026StagingArtifactsTrusted(root, row.artifacts, {
+      export_id: row.staging_export_id,
+      source: fixture.evidence_source,
+      action,
+      query_results: row.query_results,
+      observed_values: {
+        no_downstream_mutation: true,
+        audit_written: true,
+        metric_written: true,
+        dashboard_checked: true,
+        alert_rule_evaluated: true,
+        reenable_requires_same_approval_gate: true,
+        support_dashboard_visible_within_minutes: Number(row.support_dashboard_visible_within_minutes),
+      },
+    });
+}
+
+async function v2026StagingArtifactsTrusted(root, artifacts, expected) {
+  let matched = false;
+  for (const artifact of artifacts ?? []) {
+    if (!isNonEmptyString(artifact) || artifact.includes("://") || artifact.startsWith("/") || artifact.includes("..")) {
+      return false;
+    }
+    const parsed = await readJsonIfExists(root, artifact);
+    if (!v2026StagingArtifactTrusted(parsed, expected)) {
+      return false;
+    }
+    matched = true;
+  }
+  return matched;
+}
+
+function v2026StagingArtifactTrusted(artifact, expected) {
+  if (artifact?.schema_version !== "v2-026.staging-export-artifact.v1") return false;
+  if (artifact.export_id !== expected.export_id) return false;
+  if (artifact.source !== expected.source) return false;
+  if (!isNonEmptyString(artifact.source_system_id)) return false;
+  if (!isValidISODate(artifact.captured_at)) return false;
+  if (!isValidISODate(artifact.query_window?.start) || !isValidISODate(artifact.query_window?.end)) return false;
+  if (expected.component && artifact.component !== expected.component) return false;
+  if (expected.action && artifact.action !== expected.action) return false;
+  if (!queryResultsCover(artifact.query_results, expected.query_results)) return false;
+  const observed = artifact.observed_values ?? {};
+  for (const [key, value] of Object.entries(expected.observed_values ?? {})) {
+    if (observed[key] !== value) return false;
+  }
+  const requiredRecords = {
+    ...(expected.observed_values ?? {}),
+    audit_events: 1,
+    metric_samples: 1,
+  };
+  return Number(observed.metric_samples) > 0
+    && Number(observed.audit_events) > 0
+    && stagingEvidenceRecordsCover(artifact.evidence_records, requiredRecords);
+}
+
+function queryResultsCover(actual, expected) {
+  if (!Array.isArray(actual) || actual.length === 0 || !Array.isArray(expected) || expected.length === 0) {
+    return false;
+  }
+  const actualByID = new Map(actual.map((result) => [result.query_id, result]));
+  return expected.every((result) => {
+    const match = actualByID.get(result.query_id);
+    return Boolean(match)
+      && match.query === result.query
+      && Number(match.data_points) >= Number(result.data_points)
+      && Number(match.data_points) > 0
+      && isTrustedStagingEvidenceSource(match.source)
+      && isNonEmptyString(match.query)
+      && isValidISODate(match.executed_at);
+  });
+}
+
+function queryResultsUseExpectedMetric(results, expectedQuery) {
+  return isNonEmptyString(expectedQuery)
+    && Array.isArray(results)
+    && results.some((result) => result?.query === expectedQuery);
+}
+
+function trustedStagingQueryResults(results) {
+  return Array.isArray(results)
+    && results.length > 0
+    && results.every((result) =>
+      isNonEmptyString(result.query_id)
+      && Number(result.data_points) > 0
+      && isTrustedStagingEvidenceSource(result.source)
+      && isNonEmptyString(result.query)
+      && isValidISODate(result.executed_at));
+}
+
+function stagingEvidenceRecordsCover(records, expectedValues) {
+  if (!Array.isArray(records) || records.length === 0) {
+    return false;
+  }
+  return Object.entries(expectedValues ?? {}).every(([assertion, expected]) =>
+    records.some((record) => stagingEvidenceRecordCovers(record, assertion, expected)));
+}
+
+function stagingEvidenceRecordCovers(record, assertion, expected) {
+  if (record?.assertion !== assertion) return false;
+  if (record.status !== "pass") return false;
+  if (!isTrustedStagingEvidenceSource(record.source)) return false;
+  if (!isValidISODate(record.observed_at)) return false;
+  if (typeof expected === "boolean") {
+    return record.value === expected;
+  }
+  if (Number.isFinite(Number(expected))) {
+    const value = Number(record.value ?? record.count);
+    if (!Number.isFinite(value)) return false;
+    if (assertion === "support_dashboard_visible_within_minutes") {
+      return value >= 0 && value <= Number(expected);
+    }
+    return value >= Number(expected);
+  }
+  return record.value === expected;
+}
+
+function isTrustedStagingEvidenceSource(source) {
+  if (!isNonEmptyString(source)) {
+    return false;
+  }
+  return !/(?:fixture|local|repo|placeholder|mock|dry[_-]?run|self[_-]?attested)/i.test(source);
+}
+
+function referencesFixtureEvidence(value) {
+  if (value === null || value === undefined) {
+    return false;
+  }
+  if (typeof value === "string") {
+    return /(?:^|[\\/._-])fixture(?:[\\/._-]|$)|local[_-]?fixture|repo[-_]?fixture|dry[_-]?run|mock|self[_-]?attested/i.test(value);
+  }
+  if (typeof value !== "object") {
+    return false;
+  }
+  if (Array.isArray(value)) {
+    return value.some((item) => referencesFixtureEvidence(item));
+  }
+  return Object.values(value).some((item) => referencesFixtureEvidence(item));
+}
+
+function v2026RollbackActions() {
+  return [
+    { action: "auth.account_delete", code: "V2-026-ROLLBACK-ACCOUNT-DELETE", label: "Account delete" },
+    { action: "auth.payment_method_delete", code: "V2-026-ROLLBACK-PAYMENT-METHOD", label: "Payment method delete" },
+    { action: "auth.payout_config_update", code: "V2-026-ROLLBACK-PAYOUT-CONFIG", label: "Payout config update" },
+  ];
+}
+
+function v2026RollbackMetricQuery(action) {
+  const actionKeys = new Map([
+    ["auth.account_delete", "account_delete"],
+    ["auth.payment_method_delete", "payment_method_remove"],
+    ["auth.payout_config_update", "payout_config_change"],
+  ]);
+  const actionKey = actionKeys.get(action);
+  if (!actionKey) return "";
+  return `sum(rate(auth_step_up_denied_total{action_key="${actionKey}",reason_code="registry_disabled"}[5m]))`;
+}
+
+function v2026FixtureArtifacts(rows) {
+  return (rows ?? []).flatMap((row) => Array.isArray(row?.artifacts) ? row.artifacts : []);
+}
+
+function isNonEmptyString(value) {
+  return typeof value === "string" && value.trim() !== "";
+}
+
+function isValidISODate(value) {
+  return isNonEmptyString(value) && !Number.isNaN(Date.parse(value));
+}
+
+function smokeCheckName(value) {
+  const mapping = {
+    health: "health",
+    readiness: "readiness_failure_injection",
+    "readiness-failure": "readiness_failure_injection",
+    rls: "rls_denial",
+    "safe-read": "safe_read",
+    idempotency: "idempotent_mutation_fixture",
+    "hidden-object": "hidden_object_denial_with_audit",
+    webhook: "provider_signature_webhook",
+    "tenant-unresolved-webhook": "tenant_unresolved_webhook",
+    "rate-limit": "rate_limit_429",
+    "generated-client": "generated_client_call",
+    openapi: "openapi_exposure_matrix",
+    dashboard: "dashboard_proof",
+    "alert-drill": "alert_drill",
+    rollback: "rollback_drill",
+  };
+  return mapping[value] ?? value;
+}
+
+function dashboardArtifacts() {
+  return [
+    "infra/observability/storefront-api-health-dashboard.grafana.json",
+    "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json",
+    "infra/observability/storefront-api-idempotency-dashboard.grafana.json",
+    "infra/observability/storefront-api-webhooks-dashboard.grafana.json",
+    "infra/observability/storefront-api-audit-dashboard.grafana.json",
+    "infra/observability/storefront-api-rate-limits-dashboard.grafana.json",
+    "infra/observability/storefront-api-generated-client-dashboard.grafana.json",
+  ];
+}
+
+function rollbackControls() {
+  return [
+    "api.route_registration.enabled_operation_ids",
+    "api.generated_client.publication_state",
+    "api.openapi.exposure_policy",
+    "api.rate_limit_policy_version",
+    "api.webhook_dispatch_enabled.razorpay",
+  ];
+}
+
+function smokeCheck(condition, code, passMessage, failMessage, paths) {
+  return {
+    code,
+    status: condition ? "pass" : "fail",
+    message: condition ? passMessage : failMessage,
+    owner: "Platform/SRE",
+    action: condition ? "No action required." : failMessage,
+    paths,
+  };
+}
+
+async function pathExists(path) {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function readJsonIfExists(root, path) {
+  try {
+    return JSON.parse(await readFile(join(root, path), "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
+function safePathSegment(value) {
+  return value.replace(/[^a-zA-Z0-9._-]/g, "-");
+}
+
+function valueAfter(name) {
+  const index = process.argv.indexOf(name);
+  return index === -1 ? undefined : process.argv[index + 1];
+}

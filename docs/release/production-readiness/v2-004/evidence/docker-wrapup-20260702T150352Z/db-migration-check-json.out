@@ -1,0 +1,442 @@
+﻿node : (node:32728) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+At line:43 char:184
++ ... ort json' { node --experimental-strip-types scripts/repo/db-gate.ts - ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ((node:32728) Ex...nge at any time:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+(Use `node --trace-warnings ...` to show where the warning was created)
+{
+  "schema_version": "gate-output.v1",
+  "gate": "db:migration:check",
+  "gate_id": "db-migration-check",
+  "status_check_name": "db-migration-check",
+  "command": "C:\\Users\\Joel\\.local\\bin\\node.exe C:\\Users\\Joel\\Documents\\Zapna v3\\scripts\\repo\\db-gate.ts --report json",
+  "exit_code": 0,
+  "result": "passed",
+  "mode": "blocking",
+  "status": "pass",
+  "generated_at": "2026-07-02T15:04:20.626Z",
+  "started_at": "2026-07-02T15:04:20.626Z",
+  "ended_at": "2026-07-02T15:04:20.626Z",
+  "duration_ms": 0,
+  "commit_sha": "local-uncommitted",
+  "branch": "local",
+  "ci_run_id": "local",
+  "correlation_id": "local-db:migration:check",
+  "owner": "Data",
+  "artifacts": [],
+  "errors": [],
+  "privacy_classification": "internal_operational",
+  "owner_resolution_pending": false,
+  "summary": {
+    "passed": 39,
+    "failed": 0,
+    "warnings": 0
+  },
+  "checks": [
+    {
+      "code": "DRIFT-DB-TENANT-ID",
+      "status": "pass",
+      "message": "idempotency_record declares tenant_id UUID NOT NULL.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606280001_v2_004_base_tables.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-RLS-ENABLE",
+      "status": "pass",
+      "message": "idempotency_record enables RLS.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606280001_v2_004_base_tables.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-RLS-FORCE",
+      "status": "pass",
+      "message": "idempotency_record forces RLS.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606280001_v2_004_base_tables.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-RLS-TENANT-POLICY",
+      "status": "pass",
+      "message": "idempotency_record has a strict tenant isolation policy using app.tenant_id for USING and WITH CHECK.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606280001_v2_004_base_tables.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-TENANT-ID",
+      "status": "pass",
+      "message": "api_audit_log declares tenant_id UUID NOT NULL.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606280001_v2_004_base_tables.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-RLS-ENABLE",
+      "status": "pass",
+      "message": "api_audit_log enables RLS.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606280001_v2_004_base_tables.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-RLS-FORCE",
+      "status": "pass",
+      "message": "api_audit_log forces RLS.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606280001_v2_004_base_tables.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-RLS-TENANT-POLICY",
+      "status": "pass",
+      "message": "api_audit_log has a strict tenant isolation policy using app.tenant_id for USING and WITH CHECK.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606280001_v2_004_base_tables.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-IDEMPOTENCY-KEY-SHAPE",
+      "status": "pass",
+      "message": "idempotency_record.key is constrained to 8-128 visible printable ASCII characters.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606280001_v2_004_base_tables.sql",
+        "services/core/migrations"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-004-IDEMPOTENCY-KEY-REPAIR",
+      "status": "pass",
+      "message": "V2-004 idempotency key shape repair idempotently validates the printable ASCII constraint for existing databases.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202607020003_v2_004_idempotency_key_shape_repair.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-WEBHOOK-CONTROLLED",
+      "status": "pass",
+      "message": "api_webhook_receipt has controlled unresolved-receipt fields.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606280001_v2_004_base_tables.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-RATE-POLICY-CONTROLLED",
+      "status": "pass",
+      "message": "api_rate_limit_policy has durable policy key and version fields.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606280001_v2_004_base_tables.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-004-AUDIT-APPEND-ONLY",
+      "status": "pass",
+      "message": "V2-004 repair migration idempotently protects api_audit_log with an append-only trigger.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202607020001_v2_004_audit_rls_invariant_repair.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-004-WEBHOOK-REPAIR-PREFLIGHT",
+      "status": "pass",
+      "message": "V2-004 webhook receipt repair fails fast before adding state invariant controls when existing rows violate them.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202607020002_v2_004_webhook_receipt_invariant_repair.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-004-WEBHOOK-REPAIR-VALIDATED",
+      "status": "pass",
+      "message": "V2-004 webhook receipt repair validates every NOT VALID receipt state invariant constraint.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202607020002_v2_004_webhook_receipt_invariant_repair.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-004-WEBHOOK-REPAIR-NONDESTRUCTIVE-DOWN",
+      "status": "pass",
+      "message": "V2-004 webhook receipt repair down migration preserves evidence and control state.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202607020002_v2_004_webhook_receipt_invariant_repair.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-050-TABLES",
+      "status": "pass",
+      "message": "All V2-050 API versioning registry and evidence tables are present.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606280050_v2_050_api_versioning.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-050-NAMESPACE-SEEDS",
+      "status": "pass",
+      "message": "All canonical V2-050 namespace seed rows are present.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606280050_v2_050_api_versioning.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-050-FORBIDDEN-ALIASES",
+      "status": "pass",
+      "message": "No forbidden V2-050 namespace aliases are seeded as active namespaces.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606280050_v2_050_api_versioning.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-050-ROUTE-CONSISTENCY",
+      "status": "pass",
+      "message": "V2-050 route registry enforces path regex, API major, namespace-prefix, sunset-window, support-route consistency, and active implemented runtime route seeds.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606280050_v2_050_api_versioning.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-050-OBSERVATION-PRIVACY",
+      "status": "pass",
+      "message": "api_compatibility_observation stores aggregate HLL telemetry, suppresses below-threshold dashboard counts, constrains observations to registered routes, and accepts only completed aligned UTC windows.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606280050_v2_050_api_versioning.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-050-EAS-DECISION-APPEND-ONLY",
+      "status": "pass",
+      "message": "eas_rollout_decision is insert-only with mandatory api_audit_log evidence, enforces rollout transitions, and rollout records preserve same-rollout state/percentage audit linkage.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606280050_v2_050_api_versioning.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-050-AUDIT-APPEND-ONLY",
+      "status": "pass",
+      "message": "api_audit_log is protected by an append-only trigger for V2-050 admin evidence.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606280050_v2_050_api_versioning.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-026-AUTH-TABLES",
+      "status": "pass",
+      "message": "V2-026 actor identity, capability, and device posture tables are present with actor identity constraints.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606290053_v2_026_auth_step_up_hardening.sql",
+        "services/core/migrations/202606290056_v2_026_auth_step_up_production_guards.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-026-SAFE-COLUMNS",
+      "status": "pass",
+      "message": "V2-026 auth hardening tables store only hashed or opaque identity, phone, token, and device evidence.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606290053_v2_026_auth_step_up_hardening.sql",
+        "services/core/migrations/202606290054_v2_026_phone_risk_data.sql",
+        "services/core/migrations/202606290055_v2_026_phone_digest_constraints.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-026-CAPABILITY-RLS",
+      "status": "pass",
+      "message": "V2-026 capability grants have source/status constraints, unique active grants, and forced tenant RLS.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606290053_v2_026_auth_step_up_hardening.sql",
+        "services/core/migrations/202606290056_v2_026_auth_step_up_production_guards.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-026-DEVICE-POSTURE",
+      "status": "pass",
+      "message": "V2-026 device bindings store safe posture fields with client surface, attestation, risky status constraints, forced tenant RLS, tenant-safe view, one-way risk trigger, and actor/status recency index.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606290053_v2_026_auth_step_up_hardening.sql",
+        "services/core/migrations/202606290056_v2_026_auth_step_up_production_guards.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-026-AUTH-SECURITY-EVENT",
+      "status": "pass",
+      "message": "V2-026 auth_security_event is schema-versioned, safe-only, append-only, indexed for audit lookup, and protected by forced tenant RLS.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606290053_v2_026_auth_step_up_hardening.sql",
+        "services/core/migrations/202606290057_v2_026_auth_security_event_audit.sql",
+        "services/core/migrations/202606290058_v2_026_auth_security_event_safe_payload_repair.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-026-PHONE-RISK-TABLES",
+      "status": "pass",
+      "message": "V2-026 proof-send decision, phone risk, and phone blocklist tables are present with safe enum and lookup constraints.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606290054_v2_026_phone_risk_data.sql",
+        "services/core/migrations/202606290055_v2_026_phone_digest_constraints.sql",
+        "services/core/migrations/202606290056_v2_026_auth_step_up_production_guards.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-026-PROOF-SEND-RLS",
+      "status": "pass",
+      "message": "V2-026 proof-send decisions are protected by forced tenant RLS.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606290054_v2_026_phone_risk_data.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-026-STEP-UP-ACTION-SCHEMA",
+      "status": "pass",
+      "message": "V2-026 auth_step_up_action has the canonical registry fields, policy constraints, TTL bounds, route lookup, and registry version indexes.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606290053_v2_026_auth_step_up_hardening.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-026-STEP-UP-CHALLENGE-SCHEMA",
+      "status": "pass",
+      "message": "V2-026 auth_step_up_challenge stores hashed nonce/target state, enforces one active challenge per session/action/target, and has forced tenant RLS.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606290053_v2_026_auth_step_up_hardening.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-026-TWO-PERSON-APPROVAL",
+      "status": "pass",
+      "message": "V2-026 auth_two_person_approval stores bounded approval lifecycle state with proof-token binding, global proof-use enforcement, target-scope guard, active uniqueness, and case-aware forced RLS.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606290053_v2_026_auth_step_up_hardening.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-026-SUPPORT-RECOVERY-CASE",
+      "status": "pass",
+      "message": "V2-026 auth_support_recovery_case stores bounded risk-unlock cases with safe evidence references, indexes, 24h expiry, distinct approver constraints, and case-aware forced RLS.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606290053_v2_026_auth_step_up_hardening.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-026-STEP-UP-ACTION-SEED",
+      "status": "pass",
+      "message": "V2-026 initial step-up registry seed rows match the canonical action registry exactly and remain disabled shadow version 1.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606290053_v2_026_auth_step_up_hardening.sql"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-026-RATE-LIMIT-POLICY",
+      "status": "pass",
+      "message": "V2-026 auth rate-limit policy config matches the normative Redis degradation table.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/config/api_rate_limit_policy.v1.json",
+        "docs/plans/V2-026/V2-026-09-rate-limits-redis-degraded.md"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-V2-026-RATE-LIMIT-COUNTER",
+      "status": "pass",
+      "message": "V2-026 auth_rate_limit_counter stores only bucket IDs and 32-byte key hashes with exact bucket allowlist and window constraints.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606290059_v2_026_rate_limit_counters.sql",
+        "docs/plans/V2-026/V2-026-09-rate-limits-redis-degraded.md"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-BYPASSRLS",
+      "status": "pass",
+      "message": "No request/admin BYPASSRLS role appears without an approved aggregate marker.",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations"
+      ]
+    },
+    {
+      "code": "DRIFT-DB-LIVE-BYPASSRLS-CHECK",
+      "status": "pass",
+      "message": "Live database role attributes are safe: current_user:zapna_test(SUPERUSER=false,BYPASSRLS=false), session_user:zapna_test(SUPERUSER=false,BYPASSRLS=false).",
+      "owner": "Data",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations"
+      ]
+    }
+  ]
+}
+

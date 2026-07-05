@@ -1,0 +1,7 @@
+{
+  "operationIds": [
+    "getHealthz",
+    "getReadyz"
+  ],
+  "errorSchemaRef": "#/components/schemas/ErrorEnvelope"
+}

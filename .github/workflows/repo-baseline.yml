@@ -1,0 +1,149 @@
+name: repo-baseline
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - "release/**"
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: ${{ matrix.context }}
+    runs-on: ubuntu-24.04
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      API_GATE_BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+      API_GATE_HEAD_REF: ${{ github.sha }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - context: repo-layout
+            command: corepack pnpm repo:layout --report json
+          - context: repo-format
+            command: corepack pnpm repo:format --report json
+          - context: repo-lint
+            command: corepack pnpm repo:lint --report json
+          - context: repo-typecheck
+            command: corepack pnpm repo:typecheck --report json
+          - context: repo-test-unit
+            command: corepack pnpm repo:test:unit
+          - context: repo-test-integration
+            command: corepack pnpm repo:test:integration --report json
+          - context: api-lint-v2-004
+            command: corepack pnpm api:lint --report json --spec V2-004
+          - context: api-generate-v2-004
+            command: corepack pnpm api:generate --report json --spec V2-004
+          - context: api-check-drift-v2-004
+            command: corepack pnpm api:check-drift --report json --spec V2-004
+          - context: api-compat-v2-004
+            command: corepack pnpm api:compat --report json --spec V2-004
+          - context: storefront-api-usage-v2-004
+            command: corepack pnpm storefront-api:usage --report json --spec V2-004
+          - context: api-lint-v2-050
+            command: corepack pnpm api:lint --report json --spec V2-050
+          - context: api-generate-v2-050
+            command: corepack pnpm api:generate --report json --spec V2-050
+          - context: api-check-drift-v2-050
+            command: corepack pnpm api:check-drift --report json --spec V2-050
+          - context: api-compat-v2-050
+            command: corepack pnpm api:compat --report json --spec V2-050
+          - context: storefront-api-usage-v2-050
+            command: corepack pnpm storefront-api:usage --report json --spec V2-050
+          - context: api-client-typecheck
+            command: corepack pnpm --filter @zapna/api-client-ts typecheck
+          - context: api-client-build
+            command: corepack pnpm --filter @zapna/api-client-ts build
+          - context: customer-app-typecheck
+            command: corepack pnpm --filter @zapna/customer-app typecheck
+          - context: picker-app-typecheck
+            command: corepack pnpm --filter @zapna/picker-app typecheck
+          - context: rider-app-typecheck
+            command: corepack pnpm --filter @zapna/rider-app typecheck
+          - context: customer-web-typecheck
+            command: corepack pnpm --filter @zapna/customer-web typecheck
+          - context: operator-dashboard-typecheck
+            command: corepack pnpm --filter @zapna/operator-dashboard typecheck
+          - context: owner-portal-typecheck
+            command: corepack pnpm --filter @zapna/owner-portal typecheck
+          - context: admin-dashboard-typecheck
+            command: corepack pnpm --filter @zapna/admin-dashboard typecheck
+          - context: onboarding-wizard-typecheck
+            command: corepack pnpm --filter @zapna/onboarding-wizard typecheck
+          - context: db-migration-check
+            command: corepack pnpm db:migration:check --report json --spec V2-050
+          - context: repo-security
+            command: corepack pnpm repo:security --report json
+          - context: repo-spec
+            command: corepack pnpm repo:spec --report json
+          - context: repo-docs
+            command: corepack pnpm repo:docs --report json
+          - context: repo-expo
+            command: corepack pnpm repo:expo -- --spec V2-050 --report json
+          - context: repo-build
+            command: corepack pnpm repo:build --report json
+          - context: repo-observability
+            command: corepack pnpm repo:observability -- --spec V2-050 --report json
+          - context: repo-release-dry-run
+            command: corepack pnpm repo:release-dry-run -- --spec V2-050 --candidate v2-050-staging-candidate-001 --env staging --report json
+          - context: production-readiness-pack-v2-050
+            command: corepack pnpm production-readiness:pack -- --spec V2-050 --out docs/release/production-readiness/v2-050/reviewer-packet.md
+          - context: repo-production-ready-v2-050
+            command: corepack pnpm repo:production-ready -- --spec V2-050 --packet docs/release/production-readiness/v2-050/reviewer-packet.md --report json
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: .go-version
+          cache: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Enable Corepack
+        run: corepack enable
+      - name: Install
+        run: corepack pnpm install --frozen-lockfile
+      - name: Install security scanners
+        if: matrix.context == 'repo-security'
+        shell: bash
+        run: |
+          set -euo pipefail
+          go install github.com/zricethezav/gitleaks/v8@v8.27.2
+          go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.3.0
+          go install github.com/anchore/syft/cmd/syft@v1.42.3
+          go install github.com/anchore/grype/cmd/grype@v0.109.1
+          go install github.com/securego/gosec/v2/cmd/gosec@v2.27.1
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          python3 -m pip install --user uv==0.11.7
+          uvx zizmor@1.25.2 --version
+          echo "$HOME/go/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Run ${{ matrix.context }}
+        shell: bash
+        run: |
+          set +e
+          mkdir -p artifacts/gates artifacts/security
+          ${{ matrix.command }} | tee "artifacts/gates/${{ matrix.context }}.json"
+          status=${PIPESTATUS[0]}
+          exit "$status"
+      - name: Upload gate evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gate-evidence-${{ matrix.context }}
+          path: |
+            artifacts/gates/${{ matrix.context }}.json
+            artifacts/security/**
+            docs/release/production-readiness/v2-001/evidence/**
+            docs/release/production-readiness/v2-004/evidence/**
+            docs/release/production-readiness/v2-050/evidence/**
+          if-no-files-found: warn
+          retention-days: 30

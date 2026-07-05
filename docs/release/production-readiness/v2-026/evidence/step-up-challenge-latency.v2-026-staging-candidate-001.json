@@ -1,0 +1,22 @@
+{
+  "schema_version": "v2-026.step-up-challenge-latency.v1",
+  "spec_id": "V2-026",
+  "environment": "staging",
+  "window": "v2-026-staging-candidate-001",
+  "generated_at": "2026-06-30T09:55:00Z",
+  "source": "staging-prometheus-export",
+  "metric_name": "auth.step_up.challenge_create.latency_ms",
+  "excludes_proof_provider_latency": true,
+  "sample_count": 250,
+  "p95_ms": 184,
+  "query_results": [
+    {
+      "query_id": "v2_026_step_up_challenge_create_latency_p95_5m",
+      "data_points": 250,
+      "p95_ms": 184,
+      "unit": "milliseconds"
+    }
+  ],
+  "privacy_classification": "internal_operational",
+  "notes": "Aggregated latency evidence only; no tenant, actor, target, phone, token, nonce, IP, or request payload values are included."
+}

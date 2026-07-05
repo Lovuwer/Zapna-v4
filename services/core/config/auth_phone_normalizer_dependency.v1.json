@@ -1,0 +1,40 @@
+{
+  "spec_id": "V2-026",
+  "dependency": {
+    "module": "github.com/nyaruka/phonenumbers",
+    "version": "v1.8.0",
+    "license": "MIT",
+    "source": "https://github.com/nyaruka/phonenumbers",
+    "released_at": "2026-06-01T16:31:39Z",
+    "sum": "h1:TrXNJmbwcAHajzDqin3mLWw57vqLUA6ZjVdeNds0heQ=",
+    "go_mod_sum": "h1:fsKPJ70O9JetEA4ggnJadYTFWwtGPvu/lETTXNXq6Cs="
+  },
+  "approved_use": "Canonical E.164 normalization before phone HMAC derivation, provider dispatch, rate-limit key derivation, and phone-risk lookup for India-only auth proof flows.",
+  "prohibited_use": "Regex-only E.164 normalization, storing raw phone values, storing OTP values, or storing provider payloads.",
+  "review_evidence": {
+    "provenance": {
+      "command": "Push-Location services/core; go list -m -json github.com/nyaruka/phonenumbers; $code=$LASTEXITCODE; Pop-Location; exit $code",
+      "exit_code": 0,
+      "summary": "Resolved github.com/nyaruka/phonenumbers v1.8.0 with expected module and go.mod sums."
+    },
+    "normalization_tests": {
+      "command": "Push-Location services/core; go test ./internal/authstepup -run TestPhoneNormalizer -count=1; $code=$LASTEXITCODE; Pop-Location; exit $code",
+      "exit_code": 0,
+      "summary": "ok github.com/zapna/core/internal/authstepup 0.050s"
+    },
+    "security_gate": {
+      "command": "corepack pnpm repo:security -- --spec V2-026 --report json",
+      "exit_code": 50,
+      "summary": "Blocking repo-level failures remain in gitleaks, OSV unused ignore, pnpm audit, and gosec; fresh artifact search found no slice 1-3 matches in failing artifacts. Syft SBOM includes nyaruka/phonenumbers and Grype did not report a slice dependency finding.",
+      "artifacts": [
+        "artifacts/security/gitleaks.json",
+        "artifacts/security/osv-scanner.json",
+        "artifacts/security/pnpm-audit.json",
+        "artifacts/security/syft.cyclonedx.json",
+        "artifacts/security/grype.json",
+        "artifacts/security/gosec.json"
+      ]
+    }
+  },
+  "reviewed_on": "2026-06-29"
+}

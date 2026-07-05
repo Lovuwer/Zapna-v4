@@ -1,0 +1,124 @@
+# Zapna Agent Instructions
+
+These instructions apply to the entire repository unless a deeper `AGENTS.md`
+overrides them.
+
+## First Rule: You Are Not Alone
+
+You are not alone in this repo. Other humans and parallel agents may be working
+at the same time.
+
+- Do not revert, reset, delete, rename, or overwrite changes you did not make.
+- Do not run `git reset --hard`, `git checkout -- <path>`, `git clean`, or
+  destructive cleanup commands unless the user explicitly asks for that exact
+  operation.
+- If another agent or the user changed files in your area, read those changes
+  and work with them.
+- If unrelated files are dirty, leave them alone.
+- If a conflict makes your task impossible, stop and report the conflict with
+  exact paths instead of guessing.
+- Keep commits scoped to the files you intentionally changed.
+
+## Required Work Habits
+
+- Read the relevant spec and plan before implementing. (Zapna-v3-master/specs don't use this spec folder, use this : C:\Users\Joel\Documents\Zapna-v3-master\docs\specs)
+- Build on the already accepted foundation before adding new scaffolding:
+  search the existing apps, packages, services, routes, specs, and plans first,
+  then extend the established foundation instead of creating parallel clients,
+  adapters, services, dashboards, schemas, or workflows.
+- Prefer small, reviewable changes over broad rewrites.
+- Follow the existing project structure and naming before inventing new
+  patterns.
+- Use `rg` or `rg --files` for searching when available.
+- Use structured parsers and typed tooling instead of ad hoc text munging when
+  the codebase provides a safer option.
+- Do not introduce placeholders such as `TODO`, `TBD`, "implement later", or
+  vague "handle edge cases" instructions in production-facing work.
+- Do not claim completion until verification has actually run.
+
+## Verification Before Completion
+
+Every implementation agent must use the `verification-before-completion`
+discipline before claiming anything is complete, fixed, passing, or production
+ready.
+
+For every completed task, record:
+
+- the exact command run,
+- the exit code,
+- the relevant pass/fail summary,
+- artifact paths or report paths when produced,
+- any command that could not run and the exact blocker.
+
+If a required verification command cannot run, the task is blocked, not done.
+Agent confidence is not evidence. Previous output is not fresh evidence.
+
+## Independent Production Readiness Review
+
+Implementation agents cannot self-approve production readiness.
+
+After implementation verification, an independent reviewer must evaluate the
+work. The reviewer only decides whether the result is production ready for the
+declared scope.
+
+Allowed reviewer verdicts:
+
+- `APPROVE_PRODUCTION_READY`
+- `BLOCK_NOT_PRODUCTION_READY`
+
+Conditional approval counts as `BLOCK_NOT_PRODUCTION_READY`.
+
+Production ready means the work is safe to merge and operate for its stated
+scope, with security, privacy, rollback, observability, release evidence,
+ownership, and failure behavior handled. Partial progress, local-only success,
+or "works except..." is not production ready.
+
+## Zapna V2 Direction
+
+- Current Phase 1 direction is one-supermarket BYO stock-source/import
+  foundation. The active path is upload/import/validate/approve/publish into
+  Zapna canonical catalog and stock, built on the accepted V2 foundations
+  already present in the repo.
+- Do not create parallel foundations when V2-001, V2-004, V2-026, V2-048, or
+  V2-050 already owns the needed release, API, auth, flag, or generated-client
+  concern.
+- Do not introduce live POS/ERP adapters, local agents, Tally writeback,
+  PhonePe active payments, standalone platform admin, route optimization, 3PL,
+  Meilisearch service, or automatic reconciliation in Phase 1 unless an accepted
+  future spec explicitly reopens that scope.
+- Do not introduce Frappe, ERPNext, or POSNext runtime scaffold unless an
+  accepted future spec explicitly reopens that scope.
+- Razorpay is the active payment provider direction. Do not introduce legacy
+  payment-provider naming into new active implementation work.
+- V2-001 is repo infrastructure and release engineering only. Do not add
+  catalog, checkout, inventory, auth, notification, payment, reservation, or
+  other product-domain behavior under V2-001.
+
+## Canonical V2-001 Paths
+
+Use these mobile app paths when working on V2-001:
+
+- `apps/customer-app`
+- `apps/picker-app`
+- `apps/rider-app`
+
+Do not rename them to `customer-mobile`, `picker-mobile`, or `rider-mobile`.
+
+## Script Policy
+
+- Prefer Node/TypeScript repo tools for cross-platform gates.
+- Add shell scripts only when there is a clear reason.
+- Shell scripts must be lintable, deterministic, non-destructive, and safe to
+  run from a clean checkout.
+- Do not put secrets in scripts, logs, examples, fixtures, or command output.
+- Windows developers must have a documented PowerShell or Node/TypeScript path
+  for required local workflows.
+
+## Git And Commit Policy
+
+- Check `git status --short` before editing and before committing.
+- Stage only intended files.
+- Do not commit unrelated untracked files.
+- Use concise commit messages that describe the actual change.
+- If the user asks for a commit, make the commit after verification and report
+  the commit hash.

@@ -1,0 +1,10 @@
+apis:
+  storefront-api@v1:
+    root: openapi/storefront-api.v1.openapi.json
+extends:
+  - recommended
+rules:
+  operation-operationId: error
+  operation-operationId-unique: error
+  operation-2xx-response: error
+  no-server-example.com: error

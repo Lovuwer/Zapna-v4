@@ -1,0 +1,70 @@
+{
+  "schema_version": "security-scanner-policy.v1",
+  "owner": "Security",
+  "scope": "V2-001 repository security gate",
+  "scanners": [
+    {
+      "id": "gitleaks",
+      "version": "8.27.2",
+      "purpose": "secrets",
+      "command": "gitleaks detect",
+      "evidence": "artifacts/security/gitleaks.json"
+    },
+    {
+      "id": "osv-scanner",
+      "version": "2.3.0",
+      "purpose": "open source dependency vulnerabilities",
+      "command": "osv-scanner scan",
+      "evidence": "artifacts/security/osv-scanner.json"
+    },
+    {
+      "id": "pnpm-audit",
+      "version": "10.12.1",
+      "purpose": "JavaScript package advisory audit",
+      "command": "corepack pnpm audit --json",
+      "evidence": "artifacts/security/pnpm-audit.json"
+    },
+    {
+      "id": "license-policy",
+      "version": "local",
+      "purpose": "repository license policy",
+      "command": "local policy gate using security/license-policy.json",
+      "evidence": "artifacts/security/license-policy.json"
+    },
+    {
+      "id": "syft",
+      "version": "1.42.3",
+      "purpose": "software bill of materials",
+      "command": "syft",
+      "evidence": "artifacts/security/syft.cyclonedx.json"
+    },
+    {
+      "id": "grype",
+      "version": "0.109.1",
+      "purpose": "SBOM vulnerability scan",
+      "command": "grype sbom:<syft-sbom>",
+      "evidence": "artifacts/security/grype.json"
+    },
+    {
+      "id": "gosec",
+      "version": "2.27.1",
+      "purpose": "Go source security analysis",
+      "command": "gosec",
+      "evidence": "artifacts/security/gosec.json"
+    },
+    {
+      "id": "actionlint",
+      "version": "1.7.12",
+      "purpose": "GitHub Actions syntax and policy lint",
+      "command": "actionlint",
+      "evidence": "artifacts/security/actionlint.json"
+    },
+    {
+      "id": "zizmor",
+      "version": "1.25.2",
+      "purpose": "GitHub Actions security analysis",
+      "command": "uvx zizmor@1.25.2",
+      "evidence": "artifacts/security/zizmor.json"
+    }
+  ]
+}

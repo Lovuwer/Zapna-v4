@@ -1,0 +1,68 @@
+{
+  "schema_version": "v2-004.rollback-drill.v1",
+  "spec_id": "V2-004",
+  "window": "v2-004-staging-candidate-001",
+  "environment": "staging",
+  "result": "failed",
+  "evidence_source": "staging_rollback_drill_pending",
+  "source_system_id": "zapna-staging-rollback-runner",
+  "operator_role": "role:sre_oncall",
+  "executed_at": "2026-07-02T17:14:04.246Z",
+  "commit_sha": "25bceb85c4e866c26719cb576b527e3bde98b33a",
+  "reviewed_checkout": {
+    "commit_sha": "25bceb85c4e866c26719cb576b527e3bde98b33a",
+    "dirty": true,
+    "dirty_paths_sha256": "sha256:4c193d68a2137f6642f36a0b67d6d04a4f93b659066a58069429cb40598edfe2",
+    "dirty_tree_sha256": "sha256:0dbf2f6007780687bc4ea0d48b7f5ef28982f8cbe4eca8e4141226191fd7a23f",
+    "dirty_path_count": 140
+  },
+  "privacy_classification": "internal_operational",
+  "controls": [
+    {
+      "control": "api.route_registration.enabled_operation_ids",
+      "status": "fail",
+      "drill_execution_id": "pending_trusted_staging_drill",
+      "operator_role": "role:sre_oncall",
+      "executed_at": "2026-07-02T17:14:04.246Z",
+      "artifacts": []
+    },
+    {
+      "control": "api.generated_client.publication_state",
+      "status": "fail",
+      "drill_execution_id": "pending_trusted_staging_drill",
+      "operator_role": "role:sre_oncall",
+      "executed_at": "2026-07-02T17:14:04.246Z",
+      "artifacts": []
+    },
+    {
+      "control": "api.openapi.exposure_policy",
+      "status": "fail",
+      "drill_execution_id": "pending_trusted_staging_drill",
+      "operator_role": "role:sre_oncall",
+      "executed_at": "2026-07-02T17:14:04.246Z",
+      "artifacts": []
+    },
+    {
+      "control": "api.rate_limit_policy_version",
+      "status": "fail",
+      "drill_execution_id": "pending_trusted_staging_drill",
+      "operator_role": "role:sre_oncall",
+      "executed_at": "2026-07-02T17:14:04.246Z",
+      "artifacts": []
+    },
+    {
+      "control": "api.webhook_dispatch_enabled.razorpay",
+      "status": "fail",
+      "drill_execution_id": "pending_trusted_staging_drill",
+      "operator_role": "role:sre_oncall",
+      "executed_at": "2026-07-02T17:14:04.246Z",
+      "artifacts": []
+    }
+  ],
+  "preserved_evidence_tables": [
+    "api_audit_log",
+    "idempotency_record",
+    "api_webhook_receipt",
+    "api_rate_limit_policy"
+  ]
+}

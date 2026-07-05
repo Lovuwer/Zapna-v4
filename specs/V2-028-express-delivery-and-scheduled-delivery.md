@@ -1,0 +1,158 @@
+spec_id: V2-028
+title: Phase 1 Manual Delivery Assignment
+status: Phase 1 reset contract
+production_readiness: Not self-approved; requires independent review
+updated_for: single-supermarket Phase 1 reset
+updated_at: 2026-07-04
+
+# V2-028: Phase 1 Manual Delivery Assignment
+
+## Status
+
+V2-028 is rewritten as manual first-party delivery assignment and delivery
+status for the one-supermarket pilot. It no longer defines express delivery,
+scheduled delivery, slot capacity, SLA refunds, route optimization, or 3PL.
+
+## Purpose
+
+Let an operator assign a packed order to a first-party rider and let the rider
+move the task through pickup, delivered, or failed states.
+
+## Phase 1 Scope
+
+- Create one delivery task per delivery order after the order is packed.
+- Operator manually assigns or reassigns a first-party rider.
+- Rider accepts the task, sees pickup and customer address details, opens
+  external map navigation, marks picked up, delivered, or failed.
+- Operator can see delivery blockers and failed delivery reason.
+- Store pickup can remain a manual fallback if the pilot store supports it.
+- Delivery status is backend-owned and exposed to customer, operator, and rider
+  apps.
+
+## Out Of Scope
+
+- Express promises, scheduled slots, capacity engine, SLA engine, automated
+  premium refunds, route optimization, batching, route sequencing, 3PL provider
+  integration, background-location complexity, proof-of-delivery media, returns,
+  RTO, surge pricing, tips, cold-chain, or multi-outlet dispatch.
+
+## Dependencies And Foundation
+
+- V2-003: order lifecycle and packed/out-for-delivery/delivered transitions.
+- V2-013: operator order board and rider assignment controls.
+- V2-014: serviceability result attached to the order.
+- V2-015: rider app screen and navigation handoff consumes this contract.
+- V2-016: packed/handoff state from picker flow.
+- V2-026: rider/operator capabilities.
+- V2-048: delivery flags and emergency disable.
+- V2-050: generated `/v1` clients.
+
+## Core Data Model
+
+| Record | Purpose |
+|---|---|
+| `delivery_task` | Order id, store/outlet, customer address snapshot, state, assigned rider, version, and timestamps. |
+| `delivery_task_event` | Append-only timeline of assignment, accept, pickup, delivered, failed, and reassignment events. |
+| `rider_availability` | Simple operator-maintained availability status for first-party riders. |
+| `delivery_failure_reason` | Controlled reason code and safe note for failed delivery. |
+
+Customer address details are shown only to the assigned rider and operator roles
+that have order scope. Logs, metrics, and analytics use hashes or reason codes.
+
+## API Contract
+
+| Method | Route | Purpose |
+|---|---|---|
+| `POST` | `/v1/operator/orders/{order_id}/delivery-task` | Create or ensure delivery task after packed state. |
+| `POST` | `/v1/operator/delivery-tasks/{task_id}/assign` | Assign/reassign rider manually. Requires idempotency and expected version. |
+| `GET` | `/v1/operator/delivery-tasks` | Operator delivery board. |
+| `GET` | `/v1/rider/delivery-tasks` | Rider task list for assigned or available tasks if store policy allows. |
+| `POST` | `/v1/rider/delivery-tasks/{task_id}/accept` | Rider accepts assigned task. |
+| `POST` | `/v1/rider/delivery-tasks/{task_id}/picked-up` | Rider marks order picked up from store. |
+| `POST` | `/v1/rider/delivery-tasks/{task_id}/delivered` | Rider marks delivered. |
+| `POST` | `/v1/rider/delivery-tasks/{task_id}/failed` | Rider marks failed with reason. |
+
+All mutations require idempotency, expected version, actor scope, and audit.
+
+## Roles And Capabilities
+
+| Role | Capabilities |
+|---|---|
+| Operator | Create delivery task, assign/reassign rider, view failed delivery. |
+| Owner/manager | Same as operator plus rider availability management. |
+| Rider | Read assigned tasks, accept, mark picked up, mark delivered, mark failed. |
+| Customer | Read safe delivery state on own order. |
+| Picker | Read handoff status only where assigned order requires it. |
+
+## Feature Flags
+
+| Flag | Default | Effect |
+|---|---|---|
+| `delivery.phase1.enabled` | off | Enables delivery task surface. |
+| `delivery.operator_assignment.enabled` | off | Allows manual rider assignment. |
+| `delivery.rider_accept.enabled` | off | Allows rider accept action. |
+| `delivery.rider_status.enabled` | off | Allows pickup/delivered/failed rider actions. |
+| `delivery.store_pickup_fallback.enabled` | off | Allows operator to mark store pickup fallback where policy allows. |
+
+Rollback blocks new assignment/status actions but keeps existing task reads,
+audit, and recovery visible.
+
+## State Machine
+
+```text
+pending_assignment
+-> assigned
+-> accepted
+-> picked_up
+-> delivered
+```
+
+Exception states:
+
+```text
+assignment_blocked
+failed
+cancelled
+store_pickup_fallback
+```
+
+Rules:
+
+- Delivery task can be created only for eligible packed delivery orders.
+- Only assigned rider can accept and advance rider states.
+- Operator can reassign before `picked_up`; after `picked_up`, reassignment
+  requires a failure/recovery action.
+- `delivered`, `failed`, `cancelled`, and `store_pickup_fallback` are terminal
+  for the delivery task.
+
+## Thought Experiments
+
+| Scenario | Required answer |
+|---|---|
+| No rider is available after packing. | Task stays `pending_assignment` or `assignment_blocked`; operator handles manual recovery. |
+| Assigned rider cannot go. | Operator reassigns before pickup with audited reason. |
+| Rider loses network after accepting. | Backend remains authoritative; rider app resubmits idempotent transition when online. |
+| Rider marks delivered on stale screen after reassignment. | Backend rejects by expected version/assignment predicate. |
+| Address is outside service area. | Delivery task is blocked unless an operator override exists from V2-014. |
+| Customer asks for pickup instead. | Operator can use store pickup fallback only if the flag and store policy allow it. |
+
+## Verification Evidence Required
+
+- State-machine unit tests for legal and forbidden transitions.
+- Permission tests for operator, owner, assigned rider, unassigned rider,
+  customer read, and wrong outlet.
+- Idempotency tests for assignment, accept, pickup, delivered, and failed.
+- Integration tests with V2-003 packed/out-for-delivery/delivered transitions.
+- Serviceability blocker test with V2-014 decision.
+- Rider stale-version and reassignment conflict tests.
+- Redaction tests for address/customer data in logs, metrics, and events.
+- Rollback tests for each delivery flag.
+
+## Definition Of Done
+
+- Packed orders can receive a manual first-party delivery task.
+- Operator can assign/reassign a rider.
+- Rider can accept, pick up, deliver, or fail the assigned task.
+- Customer/operator/rider views converge on backend state.
+- No express/scheduled delivery, route optimization, batching, 3PL, SLA engine,
+  automated refund, proof-media, returns/RTO, or multi-outlet dispatch is added.

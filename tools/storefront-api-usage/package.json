@@ -1,0 +1,13 @@
+{
+  "name": "@zapna/storefront-api-usage",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "owner": "Client Platform",
+  "scripts": {
+    "lint": "node src/cli.mjs --report json",
+    "typecheck": "node src/cli.mjs --report json",
+    "test": "node --test src/*.test.mjs",
+    "build": "node src/cli.mjs --report json"
+  }
+}
