@@ -1,0 +1,1080 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
+)
+
+func TestRLSTenantIsolation(t *testing.T) {
+	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
+	if dsn == "" {
+		requireRLSIntegrationDatabaseOrSkip(t)
+	}
+
+	ctx := context.Background()
+	runMigrations(t, dsn)
+
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect test database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	assertRLSRoleCannotBypass(t, ctx, pool)
+
+	runID := time.Now().UTC().Format("20060102T150405.000000000")
+	scope := "test.rls.v1." + runID
+	keyA := "rls-key-a-" + runID
+	keyB := "rls-key-b-" + runID
+	insertIdempotencyFixture(t, ctx, pool, testTenantA, scope, keyA)
+	insertIdempotencyFixture(t, ctx, pool, testTenantB, scope, keyB)
+
+	var noContextCount int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM idempotency_record WHERE scope = $1", scope).Scan(&noContextCount); err != nil {
+		t.Fatalf("select without tenant context: %v", err)
+	}
+	if noContextCount != 0 {
+		t.Fatalf("select without tenant context returned %d rows, want 0", noContextCount)
+	}
+
+	var tenantACount int
+	if err := WithTenant(ctx, pool, TenantContext{TenantID: testTenantA, RequestID: testRequest, ActorID: testActor}, func(ctx context.Context, tx Tx) error {
+		return tx.QueryRow(ctx, "SELECT count(*) FROM idempotency_record WHERE scope = $1", scope).Scan(&tenantACount)
+	}); err != nil {
+		t.Fatalf("tenant A select: %v", err)
+	}
+	if tenantACount != 1 {
+		t.Fatalf("tenant A permissive select returned %d rows, want 1", tenantACount)
+	}
+
+	var updatedB int
+	if err := WithTenant(ctx, pool, TenantContext{TenantID: testTenantA, RequestID: testRequest, ActorID: testActor}, func(ctx context.Context, tx Tx) error {
+		return tx.QueryRow(ctx, "UPDATE idempotency_record SET state = 'completed', response_status = 200, response_body = '{}'::jsonb, updated_at = now() WHERE scope = $1 AND key = $2 RETURNING 1", scope, keyB).Scan(&updatedB)
+	}); err != nil && err != pgx.ErrNoRows {
+		t.Fatalf("tenant A update tenant B row: %v", err)
+	}
+	if updatedB != 0 {
+		t.Fatalf("tenant A updated tenant B rows = %d, want 0", updatedB)
+	}
+
+	if err := WithTenant(ctx, pool, TenantContext{TenantID: testTenantA, RequestID: testRequest, ActorID: testActor}, func(ctx context.Context, tx Tx) error {
+		var visible int
+		return tx.QueryRow(ctx, "SELECT count(*) FROM idempotency_record WHERE scope = $1", scope).Scan(&visible)
+	}); err != nil {
+		t.Fatalf("tenant context transaction: %v", err)
+	}
+	var afterContextCount int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM idempotency_record WHERE scope = $1", scope).Scan(&afterContextCount); err != nil {
+		t.Fatalf("select after tenant transaction: %v", err)
+	}
+	if afterContextCount != 0 {
+		t.Fatalf("tenant context leaked into pooled transaction: got %d rows without context", afterContextCount)
+	}
+}
+
+func TestRLSBaseTableMetadata(t *testing.T) {
+	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
+	if dsn == "" {
+		requireRLSIntegrationDatabaseOrSkip(t)
+	}
+
+	ctx := context.Background()
+	runMigrations(t, dsn)
+
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect test database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	assertRLSRoleCannotBypass(t, ctx, pool)
+
+	for _, table := range []string{"idempotency_record", "api_audit_log"} {
+		var enabled, forced bool
+		err := pool.QueryRow(ctx, `
+			SELECT relrowsecurity, relforcerowsecurity
+			FROM pg_class
+			WHERE oid = $1::regclass
+		`, table).Scan(&enabled, &forced)
+		if err != nil {
+			t.Fatalf("read RLS metadata for %s: %v", table, err)
+		}
+		if !enabled || !forced {
+			t.Fatalf("%s RLS enabled=%v forced=%v, want both true", table, enabled, forced)
+		}
+	}
+}
+
+func TestRLSAPIAuditLogTenantIsolation(t *testing.T) {
+	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
+	if dsn == "" {
+		requireRLSIntegrationDatabaseOrSkip(t)
+	}
+
+	ctx := context.Background()
+	runMigrations(t, dsn)
+
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect test database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	assertRLSRoleCannotBypass(t, ctx, pool)
+
+	runID := time.Now().UTC().Format("20060102T150405.000000000")
+	action := "test.audit.rls." + runID
+	auditSuffix := fmt.Sprintf("%012x", time.Now().UnixNano()&0xffffffffffff)
+	auditA := "aaaaaaaa-aaaa-4aaa-8aaa-" + auditSuffix
+	auditB := "bbbbbbbb-bbbb-4bbb-8bbb-" + auditSuffix
+	insertAuditFixture(t, ctx, pool, auditA, testTenantA, action)
+	insertAuditFixture(t, ctx, pool, auditB, testTenantB, action)
+
+	var noContextCount int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM api_audit_log WHERE action = $1", action).Scan(&noContextCount); err != nil {
+		t.Fatalf("select audit without tenant context: %v", err)
+	}
+	if noContextCount != 0 {
+		t.Fatalf("select audit without tenant context returned %d rows, want 0", noContextCount)
+	}
+
+	_, err = pool.Exec(ctx, `
+		INSERT INTO api_audit_log (
+			id, tenant_id, request_id, actor_type, actor_id, action, decision,
+			retention_class, created_at
+		)
+		VALUES (
+			'cccccccc-cccc-4ccc-8ccc-cccccccccccc', $1, $2, 'operator', $3,
+			$4, 'allow', 'security', now()
+		)
+	`, testTenantA, testRequest, testActor, action)
+	if err == nil {
+		t.Fatalf("insert audit without tenant context succeeded, want RLS denial")
+	}
+
+	var tenantACount int
+	if err := WithTenant(ctx, pool, TenantContext{TenantID: testTenantA, RequestID: testRequest, ActorID: testActor}, func(ctx context.Context, tx Tx) error {
+		return tx.QueryRow(ctx, "SELECT count(*) FROM api_audit_log WHERE action = $1", action).Scan(&tenantACount)
+	}); err != nil {
+		t.Fatalf("tenant A audit select: %v", err)
+	}
+	if tenantACount != 1 {
+		t.Fatalf("tenant A audit permissive select returned %d rows, want 1", tenantACount)
+	}
+
+	var tenantBVisible int
+	if err := WithTenant(ctx, pool, TenantContext{TenantID: testTenantA, RequestID: testRequest, ActorID: testActor}, func(ctx context.Context, tx Tx) error {
+		return tx.QueryRow(ctx, "SELECT count(*) FROM api_audit_log WHERE id = $1", auditB).Scan(&tenantBVisible)
+	}); err != nil {
+		t.Fatalf("tenant A read tenant B audit: %v", err)
+	}
+	if tenantBVisible != 0 {
+		t.Fatalf("tenant A saw tenant B audit rows = %d, want 0", tenantBVisible)
+	}
+
+	var updatedB int
+	if err := WithTenant(ctx, pool, TenantContext{TenantID: testTenantA, RequestID: testRequest, ActorID: testActor}, func(ctx context.Context, tx Tx) error {
+		return tx.QueryRow(ctx, "UPDATE api_audit_log SET reason = 'cross-tenant update' WHERE id = $1 RETURNING 1", auditB).Scan(&updatedB)
+	}); err != nil && err != pgx.ErrNoRows {
+		t.Fatalf("tenant A update tenant B audit: %v", err)
+	}
+	if updatedB != 0 {
+		t.Fatalf("tenant A updated tenant B audit rows = %d, want 0", updatedB)
+	}
+
+	var afterContextCount int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM api_audit_log WHERE action = $1", action).Scan(&afterContextCount); err != nil {
+		t.Fatalf("select audit after tenant transaction: %v", err)
+	}
+	if afterContextCount != 0 {
+		t.Fatalf("tenant context leaked into pooled audit transaction: got %d rows without context", afterContextCount)
+	}
+}
+
+func TestRLSAPIAuditLogAllowsAuditedPlatformDenialInsert(t *testing.T) {
+	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
+	if dsn == "" {
+		requireRLSIntegrationDatabaseOrSkip(t)
+	}
+
+	ctx := context.Background()
+	runMigrations(t, dsn)
+
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect test database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	assertRLSRoleCannotBypass(t, ctx, pool)
+
+	runID := time.Now().UTC().Format("20060102T150405.000000000")
+	auditID := "cccccccc-cccc-4ccc-8ccc-" + fmt.Sprintf("%012x", time.Now().UnixNano()&0xffffffffffff)
+	err = WithPlatformGlobal(ctx, pool, PlatformContext{
+		TenantID:  PlatformTenantID,
+		Action:    "authorization.route.denied",
+		RequestID: testRequest,
+		ActorID:   "service:route-authorization",
+	}, func(ctx context.Context, tx Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO api_audit_log (
+				id, tenant_id, request_id, actor_type, actor_id, action, decision,
+				reason, retention_class, created_at
+			)
+			VALUES ($1, $2, $3, 'service', 'service:route-authorization',
+				'authorization.route.denied', 'deny', $4, 'security', now())
+		`, auditID, PlatformTenantID, testRequest, "tenant.required."+runID)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("insert audited platform denial: %v", err)
+	}
+
+	deniedID := "dddddddd-dddd-4ddd-8ddd-" + fmt.Sprintf("%012x", (time.Now().UnixNano()+1)&0xffffffffffff)
+	err = WithPlatformGlobal(ctx, pool, PlatformContext{
+		TenantID:  PlatformTenantID,
+		Action:    "api.unapproved_platform_action",
+		RequestID: testRequest,
+		ActorID:   "service:route-authorization",
+	}, func(ctx context.Context, tx Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO api_audit_log (
+				id, tenant_id, request_id, actor_type, actor_id, action, decision,
+				reason, retention_class, created_at
+			)
+			VALUES ($1, $2, $3, 'service', 'service:route-authorization',
+				'api.unapproved_platform_action', 'deny', $4, 'security', now())
+		`, deniedID, PlatformTenantID, testRequest, "tenant.required."+runID)
+		return err
+	})
+	if err == nil {
+		t.Fatalf("unapproved platform audit action inserted, want RLS denial")
+	}
+
+	providerAuditID := "eeeeeeee-eeee-4eee-8eee-" + fmt.Sprintf("%012x", (time.Now().UnixNano()+2)&0xffffffffffff)
+	err = WithPlatformGlobal(ctx, pool, PlatformContext{
+		TenantID:  PlatformTenantID,
+		Action:    "webhook.provider_security.audit",
+		RequestID: testRequest,
+		ActorID:   "service:webhook-security-auditor",
+	}, func(ctx context.Context, tx Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO api_audit_log (
+				id, tenant_id, request_id, actor_type, actor_id, capability, action,
+				target_type, target_id, decision, reason, retention_class, created_at
+			)
+			VALUES (
+				$1, $2, $3, 'system', 'service:webhook-security-auditor',
+				'provider.webhook.security.audit', 'webhook.signature_invalid',
+				'provider_webhook', 'testpay/acct_test', 'deny',
+				'webhook.signature_invalid', 'security', now()
+			)
+		`, providerAuditID, PlatformTenantID, testRequest)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("insert provider security platform audit: %v", err)
+	}
+
+	var providerVisibleWithPlatformContext int
+	err = WithPlatformGlobal(ctx, pool, PlatformContext{
+		TenantID:  PlatformTenantID,
+		Action:    "webhook.provider_security.audit",
+		RequestID: testRequest,
+		ActorID:   "service:webhook-security-auditor",
+	}, func(ctx context.Context, tx Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM api_audit_log
+			WHERE id = $1::uuid
+		`, providerAuditID).Scan(&providerVisibleWithPlatformContext)
+	})
+	if err != nil {
+		t.Fatalf("read provider security platform audit: %v", err)
+	}
+	if providerVisibleWithPlatformContext != 1 {
+		t.Fatalf("provider security platform audit visible with platform context = %d, want 1", providerVisibleWithPlatformContext)
+	}
+
+	var providerVisibleWithoutContext int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*)
+		FROM api_audit_log
+		WHERE id = $1::uuid
+	`, providerAuditID).Scan(&providerVisibleWithoutContext); err != nil {
+		t.Fatalf("read provider security platform audit without context: %v", err)
+	}
+	if providerVisibleWithoutContext != 0 {
+		t.Fatalf("provider security platform audit visible without platform context = %d, want 0", providerVisibleWithoutContext)
+	}
+}
+
+func TestRLSControlledWebhookAndRatePolicyQueries(t *testing.T) {
+	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
+	if dsn == "" {
+		requireRLSIntegrationDatabaseOrSkip(t)
+	}
+
+	ctx := context.Background()
+	runMigrations(t, dsn)
+
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect test database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	assertRLSRoleCannotBypass(t, ctx, pool)
+
+	receiptID := "55555555-5555-5555-5555-555555555555"
+	var rows []SelectUnresolvedWebhookReceiptsRow
+	if err := WithPlatformGlobal(ctx, pool, PlatformContext{
+		TenantID:  PlatformTenantID,
+		Action:    "webhook.receipt.insert",
+		RequestID: testRequest,
+		ActorID:   "service:webhook-receipt-store",
+	}, func(ctx context.Context, tx Tx) error {
+		_, err = tx.Exec(ctx, `
+			INSERT INTO api_webhook_receipt (
+				id, provider, provider_event_id, raw_body_hash, signature_status,
+				provider_account_ref, resolved_tenant_id, object_ref_type, object_ref_id,
+				state, error_code, request_id, received_at, created_at, updated_at
+			)
+			VALUES (
+				$1, 'test_provider', 'event-' || extract(epoch from clock_timestamp())::text,
+				'sha256:test-webhook-body', 'verified', 'acct_test', NULL, 'payment',
+				'pay_test', 'tenant_unresolved', 'webhook.tenant_unresolved', $2,
+				now() - interval '20 minutes', now(), now()
+			)
+			ON CONFLICT DO NOTHING
+		`, receiptID, testRequest)
+		if err != nil {
+			return fmt.Errorf("insert unresolved webhook receipt: %w", err)
+		}
+		rows, err = New(tx).SelectUnresolvedWebhookReceipts(ctx, SelectUnresolvedWebhookReceiptsParams{OlderThan: time.Now().UTC()})
+		if err != nil {
+			return fmt.Errorf("select unresolved webhook receipts: %w", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("platform webhook query: %v", err)
+	}
+	if len(rows) == 0 {
+		t.Fatalf("unresolved webhook query returned no rows")
+	}
+	for _, row := range rows {
+		if row.State != "tenant_unresolved" || row.ResolvedTenantID.Valid {
+			t.Fatalf("unresolved receipt = %#v, want tenant_unresolved with NULL resolved tenant", row)
+		}
+	}
+
+	suffix := fmt.Sprintf("%012x", time.Now().UnixNano()&0xffffffffffff)
+	deadLetterID := "66666666-6666-4666-8666-" + suffix
+	if err := WithPlatformGlobal(ctx, pool, PlatformContext{
+		TenantID:  PlatformTenantID,
+		Action:    "webhook.receipt.insert",
+		RequestID: testRequest,
+		ActorID:   "service:webhook-receipt-store",
+	}, func(ctx context.Context, tx Tx) error {
+		_, err = tx.Exec(ctx, `
+			INSERT INTO api_webhook_receipt (
+				id, provider, provider_event_id, raw_body_hash, signature_status,
+				provider_account_ref, resolved_tenant_id, object_ref_type, object_ref_id,
+				state, error_code, request_id, received_at, processed_at, created_at, updated_at
+			)
+			VALUES (
+				$1, 'test_provider', $2, 'sha256:test-webhook-dead-letter',
+				'verified', 'acct_test', NULL, 'payment', 'pay_dead_letter',
+				'dead_lettered', 'webhook.processing_failed', $3,
+				now() - interval '20 minutes', now() - interval '19 minutes', now(), now()
+			)
+		`, deadLetterID, "event-dead-letter-"+suffix, testRequest)
+		return err
+	}); err != nil {
+		t.Fatalf("insert dead-letter webhook receipt: %v", err)
+	}
+
+	var alertRows []SelectWebhookDeadLetterAlertReceiptsRow
+	if err := WithPlatformGlobal(ctx, pool, PlatformContext{
+		TenantID:  PlatformTenantID,
+		Action:    "api.webhook_dead_letter_alert.select",
+		RequestID: testRequest,
+		ActorID:   "service:storefront-api-base-jobs",
+	}, func(ctx context.Context, tx Tx) error {
+		var err error
+		alertRows, err = New(tx).SelectWebhookDeadLetterAlertReceipts(ctx, SelectWebhookDeadLetterAlertReceiptsParams{OlderThan: time.Now().UTC()})
+		return err
+	}); err != nil {
+		t.Fatalf("select webhook dead-letter alert receipts: %v", err)
+	}
+	foundDeadLetter := false
+	for _, row := range alertRows {
+		if row.ID == deadLetterID && row.State == "dead_lettered" {
+			foundDeadLetter = true
+		}
+	}
+	if !foundDeadLetter {
+		t.Fatalf("dead-letter alert query did not return inserted receipt %s; rows=%#v", deadLetterID, alertRows)
+	}
+
+	policies, err := New(pool).ListRateLimitPolicies(ctx)
+	if err != nil {
+		t.Fatalf("list rate limit policies: %v", err)
+	}
+	if len(policies) < 10 {
+		t.Fatalf("rate limit policies = %d, want at least 10 seeded base policies", len(policies))
+	}
+}
+
+func TestRLSPlatformWebhookReceiptAccessIsPurposeBound(t *testing.T) {
+	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
+	if dsn == "" {
+		requireRLSIntegrationDatabaseOrSkip(t)
+	}
+
+	ctx := context.Background()
+	runMigrations(t, dsn)
+
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect test database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	assertRLSRoleCannotBypass(t, ctx, pool)
+
+	suffix := fmt.Sprintf("%012x", time.Now().UnixNano()&0xffffffffffff)
+	receiptID := "55555555-5555-4555-8555-" + suffix
+	nonAlertReceiptID := "55555555-5555-4555-8556-" + suffix
+	if err := WithPlatformGlobal(ctx, pool, PlatformContext{
+		TenantID:  PlatformTenantID,
+		Action:    "webhook.receipt.insert",
+		RequestID: testRequest,
+		ActorID:   "service:webhook-receipt-store",
+	}, func(ctx context.Context, tx Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO api_webhook_receipt (
+				id, provider, provider_event_id, raw_body_hash, signature_status,
+				provider_account_ref, resolved_tenant_id, object_ref_type, object_ref_id,
+				state, error_code, request_id, received_at, created_at, updated_at
+			)
+			VALUES (
+				$1, 'test_provider', $2, 'sha256:test-platform-purpose-bound',
+				'verified', 'acct_test', NULL, 'payment', 'pay_test',
+				'tenant_unresolved', 'webhook.tenant_unresolved', $3,
+				now() - interval '20 minutes', now(), now()
+			)
+		`, receiptID, "event-purpose-bound-"+suffix, testRequest)
+		return err
+	}); err != nil {
+		t.Fatalf("insert approved webhook fixture: %v", err)
+	}
+	if err := WithPlatformGlobal(ctx, pool, PlatformContext{
+		TenantID:  PlatformTenantID,
+		Action:    "webhook.receipt.insert",
+		RequestID: testRequest,
+		ActorID:   "service:webhook-receipt-store",
+	}, func(ctx context.Context, tx Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO api_webhook_receipt (
+				id, provider, provider_event_id, raw_body_hash, signature_status,
+				provider_account_ref, resolved_tenant_id, object_ref_type, object_ref_id,
+				state, error_code, request_id, received_at, created_at, updated_at
+			)
+			VALUES (
+				$1, 'test_provider', $2, 'sha256:test-platform-purpose-bound-non-alert',
+				'verified', 'acct_test', $3, 'payment', 'pay_test',
+				'tenant_resolved', NULL, $4,
+				now() - interval '20 minutes', now(), now()
+			)
+		`, nonAlertReceiptID, "event-purpose-bound-non-alert-"+suffix, testTenantA, testRequest)
+		return err
+	}); err != nil {
+		t.Fatalf("insert non-alert webhook fixture: %v", err)
+	}
+
+	var broadApprovedVisible int
+	if err := WithPlatformGlobal(ctx, pool, PlatformContext{
+		TenantID:  PlatformTenantID,
+		Action:    "webhook.receipt.update_state.lookup",
+		RequestID: testRequest,
+		ActorID:   "service:webhook-receipt-store",
+	}, func(ctx context.Context, tx Tx) error {
+		return tx.QueryRow(ctx, "SELECT count(*) FROM api_webhook_receipt WHERE id = $1", receiptID).Scan(&broadApprovedVisible)
+	}); err != nil {
+		t.Fatalf("approved webhook action without receipt scope: %v", err)
+	}
+	if broadApprovedVisible != 0 {
+		t.Fatalf("approved webhook action without receipt scope saw %d rows, want 0", broadApprovedVisible)
+	}
+
+	var nonAlertVisible int
+	if err := WithPlatformGlobal(ctx, pool, PlatformContext{
+		TenantID:  PlatformTenantID,
+		Action:    "api.webhook_dead_letter_alert.select",
+		RequestID: testRequest,
+		ActorID:   "service:storefront-api-base-jobs",
+	}, func(ctx context.Context, tx Tx) error {
+		return tx.QueryRow(ctx, "SELECT count(*) FROM api_webhook_receipt WHERE id = $1", nonAlertReceiptID).Scan(&nonAlertVisible)
+	}); err != nil {
+		t.Fatalf("dead-letter alert non-alert probe: %v", err)
+	}
+	if nonAlertVisible != 0 {
+		t.Fatalf("dead-letter alert action saw %d non-alert rows, want 0", nonAlertVisible)
+	}
+
+	var arbitraryPlatformVisible int
+	if err := WithPlatformGlobal(ctx, pool, PlatformContext{
+		TenantID:  PlatformTenantID,
+		Action:    "test.webhook.unresolved.fixture",
+		RequestID: testRequest,
+		ActorID:   testActor,
+	}, func(ctx context.Context, tx Tx) error {
+		return tx.QueryRow(ctx, "SELECT count(*) FROM api_webhook_receipt WHERE id = $1", receiptID).Scan(&arbitraryPlatformVisible)
+	}); err != nil {
+		t.Fatalf("arbitrary platform select: %v", err)
+	}
+	if arbitraryPlatformVisible != 0 {
+		t.Fatalf("arbitrary platform action saw %d webhook receipt rows, want 0", arbitraryPlatformVisible)
+	}
+
+	err = WithPlatformGlobal(ctx, pool, PlatformContext{
+		TenantID:  PlatformTenantID,
+		Action:    "test.webhook.unresolved.fixture",
+		RequestID: testRequest,
+		ActorID:   testActor,
+	}, func(ctx context.Context, tx Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO api_webhook_receipt (
+				id, provider, provider_event_id, raw_body_hash, signature_status,
+				provider_account_ref, state, error_code, request_id, received_at, created_at, updated_at
+			)
+			VALUES (
+				$1, 'test_provider', $2, 'sha256:test-platform-purpose-bound-denied',
+				'verified', 'acct_test', 'tenant_unresolved',
+				'webhook.tenant_unresolved', $3, now(), now(), now()
+			)
+		`, "66666666-6666-4666-8666-"+suffix, "event-purpose-bound-denied-"+suffix, testRequest)
+		return err
+	})
+	if err == nil {
+		t.Fatalf("arbitrary platform action inserted webhook receipt, want RLS denial")
+	}
+}
+
+func TestRLSWebhookReceiptTenantAccessIsReadOnly(t *testing.T) {
+	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
+	if dsn == "" {
+		requireRLSIntegrationDatabaseOrSkip(t)
+	}
+
+	ctx := context.Background()
+	runMigrations(t, dsn)
+
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect test database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	assertRLSRoleCannotBypass(t, ctx, pool)
+
+	suffix := fmt.Sprintf("%012x", time.Now().UnixNano()&0xffffffffffff)
+	receiptID := "77777777-7777-4777-8777-" + suffix
+	if err := WithPlatformGlobal(ctx, pool, PlatformContext{
+		TenantID:  PlatformTenantID,
+		Action:    "webhook.receipt.insert",
+		RequestID: testRequest,
+		ActorID:   "service:webhook-receipt-store",
+	}, func(ctx context.Context, tx Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO api_webhook_receipt (
+				id, provider, provider_event_id, raw_body_hash, signature_status,
+				provider_account_ref, resolved_tenant_id, object_ref_type, object_ref_id,
+				state, error_code, request_id, received_at, created_at, updated_at
+			)
+			VALUES (
+				$1, 'test_provider', $2, 'sha256:test-tenant-read-only',
+				'verified', 'acct_test', $3, 'payment', 'pay_test',
+				'tenant_resolved', NULL, $4, now() - interval '20 minutes', now(), now()
+			)
+		`, receiptID, "event-tenant-read-only-"+suffix, testTenantA, testRequest)
+		return err
+	}); err != nil {
+		t.Fatalf("insert resolved webhook fixture: %v", err)
+	}
+
+	var tenantVisible int
+	var tenantUpdated, tenantDeleted int64
+	if err := WithTenant(ctx, pool, TenantContext{
+		TenantID:  testTenantA,
+		RequestID: testRequest,
+		ActorID:   testActor,
+	}, func(ctx context.Context, tx Tx) error {
+		if err := tx.QueryRow(ctx, "SELECT count(*) FROM api_webhook_receipt WHERE id = $1", receiptID).Scan(&tenantVisible); err != nil {
+			return err
+		}
+		updateTag, err := tx.Exec(ctx, "UPDATE api_webhook_receipt SET state = 'processed', processed_at = now(), updated_at = now() WHERE id = $1", receiptID)
+		if err != nil {
+			return err
+		}
+		deleteTag, err := tx.Exec(ctx, "DELETE FROM api_webhook_receipt WHERE id = $1", receiptID)
+		if err != nil {
+			return err
+		}
+		tenantUpdated = updateTag.RowsAffected()
+		tenantDeleted = deleteTag.RowsAffected()
+		return nil
+	}); err != nil {
+		t.Fatalf("tenant webhook receipt DML probe: %v", err)
+	}
+	if tenantVisible != 1 {
+		t.Fatalf("tenant visible webhook rows = %d, want 1 read-only row", tenantVisible)
+	}
+	if tenantUpdated != 0 || tenantDeleted != 0 {
+		t.Fatalf("tenant webhook receipt DML updated=%d deleted=%d, want read-only access", tenantUpdated, tenantDeleted)
+	}
+}
+
+func TestRLSIdempotencyCleanupPolicyRestrictsBroadMaintenanceQueries(t *testing.T) {
+	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
+	if dsn == "" {
+		requireRLSIntegrationDatabaseOrSkip(t)
+	}
+
+	ctx := context.Background()
+	runMigrations(t, dsn)
+
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect test database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	assertRLSRoleCannotBypass(t, ctx, pool)
+
+	now := time.Now().UTC()
+	scope := "test.cleanup.rls." + now.Format("20060102T150405.000000000")
+	insertCleanupFixture := func(key string, expiresAt time.Time, retentionHoldUntil any, reconciliationHoldUntil any) {
+		t.Helper()
+		err := WithTenant(ctx, pool, TenantContext{
+			TenantID:  testTenantA,
+			RequestID: testRequest,
+			ActorID:   testActor,
+		}, func(ctx context.Context, tx Tx) error {
+			_, err := tx.Exec(ctx, `
+				INSERT INTO idempotency_record (
+					tenant_id, scope, key, request_hash, state, actor_type, actor_id,
+					request_id, expires_at, retention_hold_until, reconciliation_hold_until,
+					created_at, updated_at
+				)
+				VALUES (
+					$1, $2, $3, 'sha256:cleanup-policy', 'completed', 'operator', $4,
+					$5, $6, $7, $8, now() - interval '2 hours', now() - interval '2 hours'
+				)
+			`, testTenantA, scope, key, testActor, testRequest, expiresAt, retentionHoldUntil, reconciliationHoldUntil)
+			return err
+		})
+		if err != nil {
+			t.Fatalf("insert cleanup fixture %s: %v", key, err)
+		}
+	}
+	insertCleanupFixture("cleanup-policy-eligible", now.Add(-2*time.Hour), nil, nil)
+	insertCleanupFixture("cleanup-policy-retention-hold", now.Add(-2*time.Hour), now.Add(time.Hour), nil)
+	insertCleanupFixture("cleanup-policy-reconciliation-hold", now.Add(-2*time.Hour), nil, now.Add(time.Hour))
+	insertCleanupFixture("cleanup-policy-not-expired", now.Add(time.Hour), nil, nil)
+
+	var tenantDeletedHeld int64
+	if err := WithTenant(ctx, pool, TenantContext{
+		TenantID:  testTenantA,
+		RequestID: testRequest,
+		ActorID:   testActor,
+	}, func(ctx context.Context, tx Tx) error {
+		tag, err := tx.Exec(ctx, "DELETE FROM idempotency_record WHERE scope = $1 AND key = 'cleanup-policy-retention-hold'", scope)
+		if err != nil {
+			return err
+		}
+		tenantDeletedHeld = tag.RowsAffected()
+		return nil
+	}); err != nil {
+		t.Fatalf("tenant held idempotency delete probe: %v", err)
+	}
+	if tenantDeletedHeld != 0 {
+		t.Fatalf("tenant deleted held idempotency rows = %d, want 0", tenantDeletedHeld)
+	}
+
+	var visibleUnderBroadQuery int
+	var deletedUnderBroadQuery int64
+	if err := WithPlatformGlobal(ctx, pool, PlatformContext{
+		TenantID:  PlatformTenantID,
+		Action:    "api.idempotency_cleanup.delete",
+		RequestID: testRequest,
+		ActorID:   "service:storefront-api-base-jobs",
+	}, func(ctx context.Context, tx Tx) error {
+		if err := tx.QueryRow(ctx, "SELECT count(*) FROM idempotency_record WHERE scope = $1", scope).Scan(&visibleUnderBroadQuery); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, "DELETE FROM idempotency_record WHERE scope = $1", scope)
+		if err != nil {
+			return err
+		}
+		deletedUnderBroadQuery = tag.RowsAffected()
+		return nil
+	}); err != nil {
+		t.Fatalf("cleanup broad maintenance query: %v", err)
+	}
+	if visibleUnderBroadQuery != 1 {
+		t.Fatalf("cleanup RLS visible rows = %d, want only one eligible expired row", visibleUnderBroadQuery)
+	}
+	if deletedUnderBroadQuery != 1 {
+		t.Fatalf("cleanup RLS deleted rows = %d, want only one eligible expired row", deletedUnderBroadQuery)
+	}
+
+	var remaining int
+	if err := WithTenant(ctx, pool, TenantContext{
+		TenantID:  testTenantA,
+		RequestID: testRequest,
+		ActorID:   testActor,
+	}, func(ctx context.Context, tx Tx) error {
+		return tx.QueryRow(ctx, "SELECT count(*) FROM idempotency_record WHERE scope = $1", scope).Scan(&remaining)
+	}); err != nil {
+		t.Fatalf("tenant count remaining cleanup rows: %v", err)
+	}
+	if remaining != 3 {
+		t.Fatalf("remaining cleanup rows = %d, want held and fresh rows preserved", remaining)
+	}
+}
+
+func TestRLSV2004QueryMethods(t *testing.T) {
+	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
+	if dsn == "" {
+		requireRLSIntegrationDatabaseOrSkip(t)
+	}
+
+	ctx := context.Background()
+	runMigrations(t, dsn)
+
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect test database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	assertRLSRoleCannotBypass(t, ctx, pool)
+
+	runID := time.Now().UTC().Format("20060102T150405.000000000")
+	suffix := fmt.Sprintf("%012x", time.Now().UnixNano()&0xffffffffffff)
+	scope := "test.query.v1"
+	key := "idem-query-" + suffix
+	requestHash := "sha256:query-" + suffix
+	mismatchHash := "sha256:mismatch-" + suffix
+
+	if err := WithTenant(ctx, pool, TenantContext{TenantID: testTenantA, RequestID: testRequest, ActorID: testActor}, func(ctx context.Context, tx Tx) error {
+		queries := New(tx)
+		inserted, err := queries.InsertIdempotencyRecord(ctx, InsertIdempotencyRecordParams{
+			TenantID:     testTenantA,
+			Scope:        scope,
+			Key:          key,
+			RequestHash:  requestHash,
+			State:        "in_progress",
+			ResourceType: sql.NullString{String: "query_fixture", Valid: true},
+			ResourceID:   sql.NullString{String: "resource-" + suffix, Valid: true},
+			ActorType:    "operator",
+			ActorID:      testActor,
+			RequestID:    testRequest,
+			ExpiresAt:    time.Now().UTC().Add(24 * time.Hour),
+			CreatedAt:    time.Now().UTC(),
+			UpdatedAt:    time.Now().UTC(),
+		})
+		if err != nil {
+			return fmt.Errorf("insert idempotency record: %w", err)
+		}
+		if inserted.State != "in_progress" || inserted.Key != key {
+			return fmt.Errorf("inserted idempotency record = %#v", inserted)
+		}
+
+		replay, err := queries.LookupIdempotencyReplay(ctx, LookupIdempotencyReplayParams{
+			TenantID:    testTenantA,
+			Scope:       scope,
+			Key:         key,
+			RequestHash: requestHash,
+		})
+		if err != nil {
+			return fmt.Errorf("lookup idempotency replay: %w", err)
+		}
+		if replay.RequestHash != requestHash {
+			return fmt.Errorf("replay request hash = %q, want %q", replay.RequestHash, requestHash)
+		}
+
+		mismatch, err := queries.LookupIdempotencyMismatch(ctx, LookupIdempotencyMismatchParams{
+			TenantID:    testTenantA,
+			Scope:       scope,
+			Key:         key,
+			RequestHash: mismatchHash,
+		})
+		if err != nil {
+			return fmt.Errorf("lookup idempotency mismatch: %w", err)
+		}
+		if mismatch.RequestHash == mismatchHash {
+			return fmt.Errorf("mismatch lookup returned same request hash")
+		}
+
+		completed, err := queries.CompleteIdempotencyRecord(ctx, CompleteIdempotencyRecordParams{
+			TenantID:       testTenantA,
+			Scope:          scope,
+			Key:            key,
+			RequestHash:    requestHash,
+			ResponseStatus: 201,
+			ResponseBody:   []byte(`{"ok":true}`),
+			UpdatedAt:      time.Now().UTC(),
+		})
+		if err != nil {
+			return fmt.Errorf("complete idempotency record: %w", err)
+		}
+		if completed.State != "completed" || !completed.ResponseStatus.Valid || completed.ResponseStatus.Int32 != 201 || !completed.ResponseBody.Valid {
+			return fmt.Errorf("completed idempotency record = %#v", completed)
+		}
+
+		if err := queries.AppendAPIAuditLog(ctx, AppendAPIAuditLogParams{
+			ID:               "dddddddd-dddd-4ddd-8ddd-" + suffix,
+			TenantID:         testTenantA,
+			RequestID:        testRequest,
+			TraceID:          sql.NullString{String: "trace-" + suffix, Valid: true},
+			ActorType:        "operator",
+			ActorID:          testActor,
+			Capability:       sql.NullString{String: "tenant.audit.write", Valid: true},
+			Action:           "test.query.audit." + runID,
+			Decision:         "allow",
+			Reason:           sql.NullString{String: "query coverage", Valid: true},
+			IdempotencyScope: sql.NullString{String: scope, Valid: true},
+			IdempotencyKey:   sql.NullString{String: key, Valid: true},
+			SafeNew:          []byte(`{"state":"completed"}`),
+			RetentionClass:   "security",
+			CreatedAt:        time.Now().UTC(),
+		}); err != nil {
+			return fmt.Errorf("append api audit log: %w", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("tenant query methods: %v", err)
+	}
+
+	if err := WithPlatformGlobal(ctx, pool, PlatformContext{
+		TenantID:  PlatformTenantID,
+		Action:    "webhook.receipt.insert",
+		RequestID: testRequest,
+		ActorID:   "service:webhook-receipt-store",
+	}, func(ctx context.Context, tx Tx) error {
+		queries := New(tx)
+		receipt, err := queries.InsertWebhookReceipt(ctx, InsertWebhookReceiptParams{
+			ID:                 "eeeeeeee-eeee-4eee-8eee-" + suffix,
+			Provider:           "storefront-test",
+			ProviderEventID:    sql.NullString{String: "evt-" + suffix, Valid: true},
+			RawBodyHash:        "sha256:webhook-" + suffix,
+			SignatureStatus:    "verified",
+			ProviderAccountRef: "acct_test",
+			State:              "tenant_unresolved",
+			ErrorCode:          sql.NullString{String: "webhook.tenant_unresolved", Valid: true},
+			RequestID:          testRequest,
+			ReceivedAt:         time.Now().UTC().Add(-20 * time.Minute),
+			CreatedAt:          time.Now().UTC(),
+			UpdatedAt:          time.Now().UTC(),
+		})
+		if err != nil {
+			return fmt.Errorf("insert webhook receipt: %w", err)
+		}
+
+		unresolved, err := queries.SelectUnresolvedWebhookReceipts(ctx, SelectUnresolvedWebhookReceiptsParams{OlderThan: time.Now().UTC()})
+		if err != nil {
+			return fmt.Errorf("select unresolved webhook receipts: %w", err)
+		}
+		foundReceipt := false
+		for _, row := range unresolved {
+			if row.ID == receipt.ID {
+				foundReceipt = true
+				break
+			}
+		}
+		if !foundReceipt {
+			return fmt.Errorf("unresolved webhook selection did not include inserted receipt %s", receipt.ID)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("platform webhook insert/query methods: %v", err)
+	}
+
+	if err := WithPlatformGlobal(ctx, pool, PlatformContext{
+		TenantID:  PlatformTenantID,
+		Action:    "webhook.receipt.update_state",
+		RequestID: testRequest,
+		ActorID:   "service:webhook-receipt-store",
+	}, func(ctx context.Context, tx Tx) error {
+		queries := New(tx)
+		receiptID := "eeeeeeee-eeee-4eee-8eee-" + suffix
+		if _, err := tx.Exec(ctx, "SELECT set_config('app.webhook_receipt_id', $1, true)", receiptID); err != nil {
+			return fmt.Errorf("set webhook receipt scope: %w", err)
+		}
+		updatedReceipt, err := queries.UpdateWebhookReceiptState(ctx, UpdateWebhookReceiptStateParams{
+			ID:          receiptID,
+			State:       "dead_lettered",
+			ErrorCode:   sql.NullString{String: "webhook.processing_failed", Valid: true},
+			ProcessedAt: sql.NullTime{Time: time.Now().UTC(), Valid: true},
+			UpdatedAt:   time.Now().UTC(),
+		})
+		if err != nil {
+			return fmt.Errorf("update webhook receipt state: %w", err)
+		}
+		if updatedReceipt.State != "dead_lettered" || !updatedReceipt.ProcessedAt.Valid {
+			return fmt.Errorf("updated webhook receipt = %#v", updatedReceipt)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("platform webhook update methods: %v", err)
+	}
+
+	policies, err := New(pool).ListRateLimitPolicies(ctx)
+	if err != nil {
+		t.Fatalf("list rate limit policies: %v", err)
+	}
+	if len(policies) < 10 {
+		t.Fatalf("rate limit policies = %d, want at least 10", len(policies))
+	}
+	version, err := New(pool).GetRateLimitPolicyVersion(ctx, "customer.read.default.v1")
+	if err != nil {
+		t.Fatalf("get rate limit policy version: %v", err)
+	}
+	if version != 1 {
+		t.Fatalf("customer.read.default.v1 policy version = %d, want 1", version)
+	}
+}
+
+func assertRLSRoleCannotBypass(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+	t.Helper()
+	rows, err := pool.Query(ctx, `
+		SELECT role_name, rolsuper, rolbypassrls
+		FROM (
+			VALUES
+				('current_user'::text, current_user),
+				('session_user'::text, session_user)
+		) AS active_roles(source, role_name)
+		JOIN pg_roles ON pg_roles.rolname = active_roles.role_name
+	`)
+	if err != nil {
+		t.Fatalf("inspect RLS database role: %v", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var roleName string
+		var superuser, bypassRLS bool
+		if err := rows.Scan(&roleName, &superuser, &bypassRLS); err != nil {
+			t.Fatalf("scan RLS database role: %v", err)
+		}
+		if superuser || bypassRLS {
+			t.Fatalf("ZAPNA_TEST_DATABASE_URL must use roles without SUPERUSER or BYPASSRLS; role=%s superuser=%t bypassrls=%t", roleName, superuser, bypassRLS)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("inspect RLS database role rows: %v", err)
+	}
+}
+
+func requireRLSIntegrationDatabaseOrSkip(t *testing.T) {
+	t.Helper()
+	if os.Getenv("ZAPNA_REQUIRE_INTEGRATION_DB") == "1" {
+		t.Fatalf("ZAPNA_TEST_DATABASE_URL is required for %s; required RLS verification must not skip", t.Name())
+	}
+	runFlag := flag.Lookup("test.run")
+	if runFlag != nil {
+		pattern := runFlag.Value.String()
+		if strings.Contains(pattern, "RLS") || strings.Contains(pattern, "Integration") {
+			t.Fatalf("ZAPNA_TEST_DATABASE_URL is required for %s; required RLS verification must not skip", t.Name())
+		}
+	}
+	t.Skip("ZAPNA_TEST_DATABASE_URL is not set")
+}
+
+func runMigrations(t *testing.T, dsn string) {
+	t.Helper()
+
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open migration database: %v", err)
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+	if err := goose.SetDialect("postgres"); err != nil {
+		t.Fatalf("set goose dialect: %v", err)
+	}
+	if _, err := db.ExecContext(context.Background(), "SELECT pg_advisory_lock(2004, 1)"); err != nil {
+		t.Fatalf("lock integration migrations: %v", err)
+	}
+	defer func() {
+		if _, err := db.ExecContext(context.Background(), "SELECT pg_advisory_unlock(2004, 1)"); err != nil {
+			t.Fatalf("unlock integration migrations: %v", err)
+		}
+	}()
+	migrationDir := filepath.Join("..", "..", "migrations")
+	if err := goose.Up(db, migrationDir); err != nil {
+		t.Fatalf("run migrations: %v", err)
+	}
+}
+
+func insertAuditFixture(t *testing.T, ctx context.Context, db Beginner, auditID, tenantID, action string) {
+	t.Helper()
+
+	err := WithTenant(ctx, db, TenantContext{
+		TenantID:  tenantID,
+		RequestID: testRequest,
+		ActorID:   testActor,
+	}, func(ctx context.Context, tx Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO api_audit_log (
+				id, tenant_id, request_id, actor_type, actor_id, action, decision,
+				reason, retention_class, created_at
+			)
+			VALUES ($1, $2, $3, 'operator', $4, $5, 'allow', 'rls fixture', 'security', now())
+			ON CONFLICT (id) DO NOTHING
+		`, auditID, tenantID, testRequest, testActor, action)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("insert audit fixture for tenant %s: %v", tenantID, err)
+	}
+}
+
+func insertIdempotencyFixture(t *testing.T, ctx context.Context, db Beginner, tenantID, scope, key string) {
+	t.Helper()
+
+	err := WithTenant(ctx, db, TenantContext{
+		TenantID:  tenantID,
+		RequestID: testRequest,
+		ActorID:   testActor,
+	}, func(ctx context.Context, tx Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO idempotency_record (
+				tenant_id, scope, key, request_hash, state, actor_type, actor_id,
+				request_id, expires_at, created_at, updated_at
+			)
+			VALUES ($1, $2, $3, 'sha256:test-request', 'in_progress', 'operator', $4, $5, now() + interval '1 day', now(), now())
+			ON CONFLICT (tenant_id, scope, key) DO NOTHING
+		`, tenantID, scope, key, testActor, testRequest)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("insert idempotency fixture for tenant %s: %v", tenantID, err)
+	}
+}
+
+type poolBeginner interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
+var _ Beginner = (*pgxpool.Pool)(nil)
+var _ Tx = (*recordingTx)(nil)
+
+func assertCommandTag(_ pgconn.CommandTag) {}
