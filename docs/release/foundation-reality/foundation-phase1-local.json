@@ -1,0 +1,438 @@
+{
+  "schema_version": "foundation-reality-drill.v1",
+  "command": "C:\\Users\\Joel\\.local\\bin\\node.exe C:\\Users\\Joel\\Documents\\Zapna-v3-master\\scripts\\launch\\foundation-reality-drill.ts -- --profile phase1-build --candidate foundation-phase1-local --env local --report json --out docs/release/foundation-reality/foundation-phase1-local.json",
+  "exit_code": 0,
+  "profile": "phase1-build",
+  "candidate": "foundation-phase1-local",
+  "environment": "local",
+  "verdict": "STABLE_FOR_PHASE1_BUILD",
+  "generated_at": "2026-07-07T20:23:46.772Z",
+  "artifact_path": "docs/release/foundation-reality/foundation-phase1-local.json",
+  "artifacts": [
+    ".go-version",
+    ".node-version",
+    "apps/customer-app",
+    "apps/picker-app",
+    "apps/rider-app",
+    "docs/release/foundation-reality/foundation-phase1-local.json",
+    "docs/release/production-readiness/v2-001/evidence/release-manifest.fixture-v2-001.json",
+    "docs/release/production-readiness/v2-001/evidence/rollback-pointer.fixture.json",
+    "docs/release/production-readiness/v2-004/evidence/docker-postgres-verification-20260702T131748Z.json",
+    "docs/release/production-readiness/v2-026/evidence/auth-e2e.v2-026-staging-candidate-001.json",
+    "docs/release/production-readiness/v2-026/evidence/rate-limit-capacity.v2-026-staging-candidate-001.json",
+    "docs/release/production-readiness/v2-026/evidence/staging-rollback-drill.json",
+    "docs/release/production-readiness/v2-050/evidence/api-ci-promotion.json",
+    "docs/release/production-readiness/v2-050/evidence/staging-smoke.v2-050-staging-candidate-001.json",
+    "docs/release/production-readiness/v2-050/evidence/sunset-gate.fixture.json",
+    "package.json",
+    "packages/api-client-ts/openapi-client-manifest.json",
+    "packages/api-client-ts/src/generated/core.ts",
+    "pnpm-workspace.yaml",
+    "services/core/go.mod",
+    "services/core/migrations/202606280001_v2_004_base_tables.sql",
+    "services/core/migrations/202606290053_v2_026_auth_step_up_hardening.sql",
+    "services/core/migrations/202606290054_v2_026_phone_risk_data.sql",
+    "services/core/migrations/202606290055_v2_026_phone_digest_constraints.sql",
+    "services/core/migrations/202606290056_v2_026_auth_step_up_production_guards.sql",
+    "services/core/migrations/202606290057_v2_026_auth_security_event_audit.sql",
+    "services/core/migrations/202606290058_v2_026_auth_security_event_safe_payload_repair.sql",
+    "services/core/migrations/202606290059_v2_026_rate_limit_counters.sql",
+    "services/core/migrations/202606300002_v2_026_support_recovery_case_projection.sql",
+    "services/core/migrations/202607020001_v2_026_route_registry_seed.sql",
+    "services/core/migrations/202607021001_v2_004_audit_rls_invariant_repair.sql",
+    "services/core/migrations/202607021002_v2_004_webhook_receipt_invariant_repair.sql",
+    "services/core/migrations/202607021003_v2_004_idempotency_key_shape_repair.sql",
+    "services/core/migrations/202607021004_v2_004_idempotency_cleanup_rls_repair.sql",
+    "services/core/migrations/202607021005_v2_004_webhook_replay_rls_repair.sql",
+    "services/core/migrations/202607021006_v2_004_platform_audit_denial_repair.sql",
+    "services/core/migrations/202607021007_v2_004_compatibility_cursor_identity.sql",
+    "services/core/migrations/202607051001_v2_004_webhook_receipt_scoped_platform_rls_repair.sql"
+  ],
+  "request_ids": [
+    "req_v2_026_e2e_001",
+    "req_v2_026_rate_limit_capacity_001",
+    "req_v2_026_rollback_001",
+    "req_v2_050_dashboard_001"
+  ],
+  "per_spec": {
+    "V2-001": {
+      "status": "pass",
+      "passed": 12,
+      "failed": 0,
+      "warnings": 0,
+      "codes": [
+        "V2-001-PACKAGE",
+        "V2-001-PNPM-PIN",
+        "V2-001-NODE-PIN",
+        "V2-001-GO-PIN",
+        "V2-001-WORKSPACE",
+        "V2-001-CANONICAL-APP-PATHS",
+        "V2-001-ROOT-SCRIPT",
+        "V2-001-ROOT-SCRIPT",
+        "V2-001-ROOT-SCRIPT",
+        "V2-001-ROOT-SCRIPT",
+        "V2-001-RELEASE-EVIDENCE",
+        "V2-001-ROLLBACK-POINTER"
+      ]
+    },
+    "V2-004": {
+      "status": "pass",
+      "passed": 4,
+      "failed": 0,
+      "warnings": 0,
+      "codes": [
+        "V2-004-GO-MODULE",
+        "V2-004-MIGRATION-PRESENCE",
+        "V2-004-POSTGRES-DRILL",
+        "V2-004-RLS-IDEMPOTENCY-DRILL"
+      ]
+    },
+    "V2-026": {
+      "status": "pass",
+      "passed": 4,
+      "failed": 0,
+      "warnings": 0,
+      "codes": [
+        "V2-026-MIGRATION-PRESENCE",
+        "V2-026-AUTH-E2E-SMOKE",
+        "V2-026-SESSION-ROLLBACK-SMOKE",
+        "V2-026-RATE-LIMIT-CAPACITY-SMOKE"
+      ]
+    },
+    "V2-050": {
+      "status": "pass",
+      "passed": 6,
+      "failed": 0,
+      "warnings": 0,
+      "codes": [
+        "V2-050-CLIENT-MANIFEST",
+        "V2-050-GENERATED-CORE",
+        "V2-050-CLIENT-PUBLICATION",
+        "V2-050-API-CI-PROMOTION",
+        "V2-050-STALE-CLIENT-BLOCK",
+        "V2-050-GENERATED-CLIENT-ROUTE-CALLS"
+      ]
+    }
+  },
+  "blockers": [],
+  "warnings": [],
+  "checks": [
+    {
+      "spec": "V2-001",
+      "code": "V2-001-PACKAGE",
+      "status": "pass",
+      "message": "Root package.json parsed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "package.json"
+      ]
+    },
+    {
+      "spec": "V2-001",
+      "code": "V2-001-PNPM-PIN",
+      "status": "pass",
+      "message": "Root packageManager pins pnpm.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "package.json"
+      ]
+    },
+    {
+      "spec": "V2-001",
+      "code": "V2-001-NODE-PIN",
+      "status": "pass",
+      "message": "Node engine and .node-version match.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "package.json",
+        ".node-version"
+      ]
+    },
+    {
+      "spec": "V2-001",
+      "code": "V2-001-GO-PIN",
+      "status": "pass",
+      "message": ".go-version exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        ".go-version"
+      ]
+    },
+    {
+      "spec": "V2-001",
+      "code": "V2-001-WORKSPACE",
+      "status": "pass",
+      "message": "pnpm workspace manifest exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "pnpm-workspace.yaml"
+      ]
+    },
+    {
+      "spec": "V2-001",
+      "code": "V2-001-CANONICAL-APP-PATHS",
+      "status": "pass",
+      "message": "Canonical mobile app paths exist.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "apps/customer-app",
+        "apps/picker-app",
+        "apps/rider-app"
+      ]
+    },
+    {
+      "spec": "V2-001",
+      "code": "V2-001-ROOT-SCRIPT",
+      "status": "pass",
+      "message": "repo:layout root script exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "package.json"
+      ]
+    },
+    {
+      "spec": "V2-001",
+      "code": "V2-001-ROOT-SCRIPT",
+      "status": "pass",
+      "message": "repo:workspace:list root script exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "package.json"
+      ]
+    },
+    {
+      "spec": "V2-001",
+      "code": "V2-001-ROOT-SCRIPT",
+      "status": "pass",
+      "message": "repo:toolchain root script exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "package.json"
+      ]
+    },
+    {
+      "spec": "V2-001",
+      "code": "V2-001-ROOT-SCRIPT",
+      "status": "pass",
+      "message": "repo:release-dry-run root script exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "package.json"
+      ]
+    },
+    {
+      "spec": "V2-001",
+      "code": "V2-001-RELEASE-EVIDENCE",
+      "status": "pass",
+      "message": "Release dry-run evidence exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-001/evidence/release-manifest.fixture-v2-001.json"
+      ]
+    },
+    {
+      "spec": "V2-001",
+      "code": "V2-001-ROLLBACK-POINTER",
+      "status": "pass",
+      "message": "Rollback pointer evidence exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-001/evidence/rollback-pointer.fixture.json"
+      ]
+    },
+    {
+      "spec": "V2-004",
+      "code": "V2-004-GO-MODULE",
+      "status": "pass",
+      "message": "Core Go module exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/go.mod"
+      ]
+    },
+    {
+      "spec": "V2-004",
+      "code": "V2-004-MIGRATION-PRESENCE",
+      "status": "pass",
+      "message": "V2-004 migration evidence exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606280001_v2_004_base_tables.sql",
+        "services/core/migrations/202607021001_v2_004_audit_rls_invariant_repair.sql",
+        "services/core/migrations/202607021002_v2_004_webhook_receipt_invariant_repair.sql",
+        "services/core/migrations/202607021003_v2_004_idempotency_key_shape_repair.sql",
+        "services/core/migrations/202607021004_v2_004_idempotency_cleanup_rls_repair.sql",
+        "services/core/migrations/202607021005_v2_004_webhook_replay_rls_repair.sql",
+        "services/core/migrations/202607021006_v2_004_platform_audit_denial_repair.sql",
+        "services/core/migrations/202607021007_v2_004_compatibility_cursor_identity.sql",
+        "services/core/migrations/202607051001_v2_004_webhook_receipt_scoped_platform_rls_repair.sql"
+      ]
+    },
+    {
+      "spec": "V2-004",
+      "code": "V2-004-POSTGRES-DRILL",
+      "status": "pass",
+      "message": "Postgres-backed migration and integration drill passed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/docker-postgres-verification-20260702T131748Z.json"
+      ]
+    },
+    {
+      "spec": "V2-004",
+      "code": "V2-004-RLS-IDEMPOTENCY-DRILL",
+      "status": "pass",
+      "message": "Docker integration evidence covers RLS, tenant context, request handling, and idempotency packages.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/docker-postgres-verification-20260702T131748Z.json"
+      ]
+    },
+    {
+      "spec": "V2-026",
+      "code": "V2-026-MIGRATION-PRESENCE",
+      "status": "pass",
+      "message": "V2-026 migration evidence exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606290053_v2_026_auth_step_up_hardening.sql",
+        "services/core/migrations/202606290054_v2_026_phone_risk_data.sql",
+        "services/core/migrations/202606290055_v2_026_phone_digest_constraints.sql",
+        "services/core/migrations/202606290056_v2_026_auth_step_up_production_guards.sql",
+        "services/core/migrations/202606290057_v2_026_auth_security_event_audit.sql",
+        "services/core/migrations/202606290058_v2_026_auth_security_event_safe_payload_repair.sql",
+        "services/core/migrations/202606290059_v2_026_rate_limit_counters.sql",
+        "services/core/migrations/202606300002_v2_026_support_recovery_case_projection.sql",
+        "services/core/migrations/202607020001_v2_026_route_registry_seed.sql"
+      ]
+    },
+    {
+      "spec": "V2-026",
+      "code": "V2-026-AUTH-E2E-SMOKE",
+      "status": "pass",
+      "message": "Auth E2E smoke passed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/auth-e2e.v2-026-staging-candidate-001.json"
+      ],
+      "request_ids": [
+        "req_v2_026_e2e_001"
+      ]
+    },
+    {
+      "spec": "V2-026",
+      "code": "V2-026-SESSION-ROLLBACK-SMOKE",
+      "status": "pass",
+      "message": "Rollback/session revoke smoke passed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/staging-rollback-drill.json"
+      ],
+      "request_ids": [
+        "req_v2_026_rollback_001"
+      ]
+    },
+    {
+      "spec": "V2-026",
+      "code": "V2-026-RATE-LIMIT-CAPACITY-SMOKE",
+      "status": "pass",
+      "message": "Rate-limit capacity smoke passed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rate-limit-capacity.v2-026-staging-candidate-001.json"
+      ],
+      "request_ids": [
+        "req_v2_026_rate_limit_capacity_001"
+      ]
+    },
+    {
+      "spec": "V2-050",
+      "code": "V2-050-CLIENT-MANIFEST",
+      "status": "pass",
+      "message": "Generated client manifest exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-client-ts/openapi-client-manifest.json"
+      ]
+    },
+    {
+      "spec": "V2-050",
+      "code": "V2-050-GENERATED-CORE",
+      "status": "pass",
+      "message": "Generated TypeScript client exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-client-ts/src/generated/core.ts"
+      ]
+    },
+    {
+      "spec": "V2-050",
+      "code": "V2-050-CLIENT-PUBLICATION",
+      "status": "pass",
+      "message": "Generated client publication state is recorded.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-client-ts/openapi-client-manifest.json"
+      ]
+    },
+    {
+      "spec": "V2-050",
+      "code": "V2-050-API-CI-PROMOTION",
+      "status": "pass",
+      "message": "Generated-client diff and old-client fixtures are passing.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-050/evidence/api-ci-promotion.json"
+      ]
+    },
+    {
+      "spec": "V2-050",
+      "code": "V2-050-STALE-CLIENT-BLOCK",
+      "status": "pass",
+      "message": "Sunset gate proves stale/unsupported client policy.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-050/evidence/sunset-gate.fixture.json"
+      ]
+    },
+    {
+      "spec": "V2-050",
+      "code": "V2-050-GENERATED-CLIENT-ROUTE-CALLS",
+      "status": "pass",
+      "message": "V2-050 staging smoke passed through generated-client surface evidence.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-050/evidence/staging-smoke.v2-050-staging-candidate-001.json"
+      ],
+      "request_ids": [
+        "req_v2_050_dashboard_001"
+      ]
+    }
+  ]
+}
