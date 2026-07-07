@@ -1,0 +1,172 @@
+$ corepack pnpm launch:smoke -- --spec V2-004 --window v2-004-staging-candidate-001 --env staging --mode rollback --actor-role role:sre_oncall --request-id req_v2_004_rollback_001
+
+[stdout]
+
+> @zapna/repo@0.0.0 launch:smoke C:\Users\Joel\Documents\Zapna v3
+> node --experimental-strip-types scripts/launch/smoke.ts "--" "--spec" "V2-004" "--window" "v2-004-staging-candidate-001" "--env" "staging" "--mode" "rollback" "--actor-role" "role:sre_oncall" "--request-id" "req_v2_004_rollback_001"
+
+{
+  "schema_version": "production-smoke-result.v1",
+  "spec_id": "V2-004",
+  "window": "v2-004-staging-candidate-001",
+  "environment": "staging",
+  "mode": "rollback",
+  "actor_role": "role:sre_oncall",
+  "request_id": "req_v2_004_rollback_001",
+  "result": "failed",
+  "checked_at": "2026-06-28T00:00:00.000Z",
+  "artifact_path": "docs/release/production-readiness/v2-004/evidence/smoke.req_v2_004_rollback_001.rollback.json",
+  "artifacts": [
+    "docs/release/production-readiness/v2-004/evidence/smoke.req_v2_004_rollback_001.rollback.json",
+    "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+  ],
+  "checks": [
+    {
+      "code": "V2-004-SMOKE-STAGING-FIXTURE",
+      "status": "pass",
+      "message": "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json parsed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-ROLLBACK-FIXTURE",
+      "status": "pass",
+      "message": "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json parsed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-STAGING-EXPORT",
+      "status": "fail",
+      "message": "V2-004 smoke evidence must come from a trusted captured staging export, not a fixture or self-attested proof.",
+      "owner": "Platform/SRE",
+      "action": "V2-004 smoke evidence must come from a trusted captured staging export, not a fixture or self-attested proof.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-MODE",
+      "status": "fail",
+      "message": "rollback_drill staging proof is missing, failed, or lacks trusted query/drill evidence.",
+      "owner": "Platform/SRE",
+      "action": "rollback_drill staging proof is missing, failed, or lacks trusted query/drill evidence.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-ROLLBACK-EXPORT",
+      "status": "fail",
+      "message": "V2-004 rollback drill must come from trusted staging drill evidence with operator and execution metadata.",
+      "owner": "Platform/SRE",
+      "action": "V2-004 rollback drill must come from trusted staging drill evidence with operator and execution metadata.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-ROLLBACK-CONTROL",
+      "status": "fail",
+      "message": "api.route_registration.enabled_operation_ids drill proof is missing or lacks trusted execution evidence.",
+      "owner": "Platform/SRE",
+      "action": "api.route_registration.enabled_operation_ids drill proof is missing or lacks trusted execution evidence.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-ROLLBACK-CONTROL",
+      "status": "fail",
+      "message": "api.generated_client.publication_state drill proof is missing or lacks trusted execution evidence.",
+      "owner": "Platform/SRE",
+      "action": "api.generated_client.publication_state drill proof is missing or lacks trusted execution evidence.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-ROLLBACK-CONTROL",
+      "status": "fail",
+      "message": "api.openapi.exposure_policy drill proof is missing or lacks trusted execution evidence.",
+      "owner": "Platform/SRE",
+      "action": "api.openapi.exposure_policy drill proof is missing or lacks trusted execution evidence.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-ROLLBACK-CONTROL",
+      "status": "fail",
+      "message": "api.rate_limit_policy_version drill proof is missing or lacks trusted execution evidence.",
+      "owner": "Platform/SRE",
+      "action": "api.rate_limit_policy_version drill proof is missing or lacks trusted execution evidence.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-ROLLBACK-CONTROL",
+      "status": "fail",
+      "message": "api.webhook_dispatch_enabled.razorpay drill proof is missing or lacks trusted execution evidence.",
+      "owner": "Platform/SRE",
+      "action": "api.webhook_dispatch_enabled.razorpay drill proof is missing or lacks trusted execution evidence.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-ROLLBACK-EVIDENCE",
+      "status": "pass",
+      "message": "api_audit_log preservation proved.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-ROLLBACK-EVIDENCE",
+      "status": "pass",
+      "message": "idempotency_record preservation proved.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-ROLLBACK-EVIDENCE",
+      "status": "pass",
+      "message": "api_webhook_receipt preservation proved.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-ROLLBACK-EVIDENCE",
+      "status": "pass",
+      "message": "api_rate_limit_policy preservation proved.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    }
+  ]
+}
+ ELIFECYCLE  Command failed with exit code 1.
+
+
+[stderr]
+(node:40688) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+

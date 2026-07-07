@@ -1,0 +1,40 @@
+{
+  "schema_version": "admin-api-evidence.v1",
+  "spec_id": "V2-050",
+  "commit_sha": "9bef50feeef63a5db6cd890498258f1ee8063745",
+  "generated_at": "2026-06-29T00:00:00Z",
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/v1/admin/api-versioning/namespaces",
+      "capability": "api.versioning.read"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/api-versioning/namespaces",
+      "capability": "api.versioning.namespace.write",
+      "requires_step_up": true,
+      "requires_idempotency_key": true,
+      "audit_event": "api_version.namespace_created"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/api-versioning/eas-rollouts/{rollout_id}/decision",
+      "capability": "api.versioning.eas_rollout.write",
+      "requires_release_approval": true,
+      "requires_idempotency_key": true,
+      "audit_event": "api_version.eas_rollout_decision"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/_meta/support/blocked-client",
+      "public": true,
+      "static_non_pii": true
+    }
+  ],
+  "privacy": {
+    "compatibility_admin_view": "aggregate_hll_buckets_only",
+    "suppression_threshold_distinct_installs": 50,
+    "support_can_override_compatibility": false
+  }
+}

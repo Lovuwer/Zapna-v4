@@ -1,0 +1,101 @@
+groups:
+  - name: storefront-api-base.v2-004
+    interval: 30s
+    rules:
+      - alert: StorefrontAPIAuditWriteFailuresP0
+        expr: sum(increase(storefront_api_audit_write_failures_total{event_class=~"auth|tenant|money|inventory|privacy|admin|provider|state_transition"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: P0
+          owner: Security
+          service: core
+          spec: V2-004
+        annotations:
+          summary: High-risk Storefront API audit writes are failing.
+          runbook: ops/runbooks/storefront-api-base.md
+          dashboard: infra/observability/storefront-api-audit-dashboard.grafana.json
+          drill_fixture: docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json#alerts.StorefrontAPIAuditWriteFailuresP0
+
+      - alert: StorefrontAPIRLSForceDisabledP0
+        expr: min(storefront_api_rls_force_enabled) by (table) == 0
+        for: 5m
+        labels:
+          severity: P0
+          owner: Security
+          service: core
+          spec: V2-004
+        annotations:
+          summary: Required RLS enable or force checks failed for a tenant-scoped table.
+          runbook: ops/runbooks/storefront-api-base.md
+          dashboard: infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json
+          drill_fixture: docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json#alerts.StorefrontAPIRLSForceDisabledP0
+
+      - alert: StorefrontAPIGeneratedClientDriftP0
+        expr: sum(increase(storefront_api_generated_client_contract_drift_total{client=~"web|expo|dashboard|owner|operator|admin|onboarding|customer-web"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: P0
+          owner: ClientPlatform
+          service: core
+          spec: V2-004
+        annotations:
+          summary: Release branch OpenAPI drift or generated-client compile failure detected.
+          runbook: ops/runbooks/storefront-api-base.md
+          dashboard: infra/observability/storefront-api-generated-client-dashboard.grafana.json
+          drill_fixture: docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json#alerts.StorefrontAPIGeneratedClientDriftP0
+
+      - alert: StorefrontAPIHighFiveXXRateP1
+        expr: (sum(rate(storefront_api_http_requests_total{status_class="5xx",audience=~"customer|operator|admin|provider|system"}[5m])) by (route) / clamp_min(sum(rate(storefront_api_http_requests_total{audience=~"customer|operator|admin|provider|system"}[5m])) by (route), 1)) > 0.01
+        for: 5m
+        labels:
+          severity: P1
+          owner: SRE
+          service: core
+          spec: V2-004
+        annotations:
+          summary: Storefront API 5xx rate is above 1 percent for a P0 route group.
+          runbook: ops/runbooks/storefront-api-base.md
+          dashboard: infra/observability/storefront-api-health-dashboard.grafana.json
+          drill_fixture: docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json#alerts.StorefrontAPIHighFiveXXRateP1
+
+      - alert: StorefrontAPIWebhookUnresolvedOrDLQP1
+        expr: max(storefront_api_webhook_receipt_age_seconds{state="tenant_unresolved",error_code="webhook.tenant_unresolved",resolution_state="unresolved",duplicate="false",route_class=~"money|support|provider"}) by (provider, state, error_code) > 900 or max(storefront_api_webhook_receipt_age_seconds{state="dead_lettered",route_class=~"money|support|provider"}) by (provider, state) > 900
+        for: 5m
+        labels:
+          severity: P1
+          owner: SRE
+          service: core
+          spec: V2-004
+        annotations:
+          summary: Webhook rows for money, support, or provider routes are unresolved or dead-lettered past SLA.
+          runbook: ops/runbooks/storefront-api-base.md
+          dashboard: infra/observability/storefront-api-webhooks-dashboard.grafana.json
+          drill_fixture: docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json#alerts.StorefrontAPIWebhookUnresolvedOrDLQP1
+
+      - alert: StorefrontAPIIdempotencyInProgressSlaP1
+        expr: max(storefront_api_idempotency_in_progress_age_seconds) by (scope) > 300
+        for: 5m
+        labels:
+          severity: P1
+          owner: CommercePlatform
+          service: core
+          spec: V2-004
+        annotations:
+          summary: Idempotency in-progress rows are older than their route SLA.
+          runbook: ops/runbooks/storefront-api-base.md
+          dashboard: infra/observability/storefront-api-idempotency-dashboard.grafana.json
+          drill_fixture: docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json#alerts.StorefrontAPIIdempotencyInProgressSlaP1
+
+      - alert: StorefrontAPIRateLimitDependencyDegradedP2
+        expr: min(storefront_api_rate_limit_dependency_up{traffic_class="low_risk_read"}) == 0
+        for: 10m
+        labels:
+          severity: P2
+          owner: SRE
+          service: core
+          spec: V2-004
+        annotations:
+          summary: Rate-limit dependency is degraded for low-risk read traffic.
+          runbook: ops/runbooks/storefront-api-base.md
+          dashboard: infra/observability/storefront-api-rate-limits-dashboard.grafana.json
+          drill_fixture: docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json#alerts.StorefrontAPIRateLimitDependencyDegradedP2

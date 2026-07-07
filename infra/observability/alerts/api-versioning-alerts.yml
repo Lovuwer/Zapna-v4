@@ -1,0 +1,139 @@
+groups:
+  - name: api-versioning.v2-050
+    interval: 30s
+    rules:
+      - alert: APIVersionRegistryMismatchP1
+        expr: sum(increase(api_version_registry_mismatch_total{environment="production"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: P1
+          owner: APIPlatform
+          service: core
+          spec: V2-050
+        annotations:
+          summary: V2-050 route registry, runtime, or OpenAPI mismatch in production.
+          dashboard: infra/observability/api-versioning-dashboard.grafana.json
+          runbook: ops/runbooks/api-versioning.md
+          drill_fixture: docs/release/production-readiness/v2-050/evidence/observability-smoke.fixture.json#alerts.APIVersionRegistryMismatchP1
+
+      - alert: APIVersionDeprecatedRouteMissingHeadersP1
+        expr: sum(increase(api_version_deprecation_header_audit_missing_total[1h])) > 0
+        for: 5m
+        labels:
+          severity: P1
+          owner: APIPlatform
+          service: core
+          spec: V2-050
+        annotations:
+          summary: Deprecated route audit found a response missing required deprecation headers.
+          dashboard: infra/observability/api-versioning-dashboard.grafana.json
+          runbook: ops/runbooks/api-versioning.md
+          drill_fixture: docs/release/production-readiness/v2-050/evidence/observability-smoke.fixture.json#alerts.APIVersionDeprecatedRouteMissingHeadersP1
+
+      - alert: APIVersionUnsupportedMobileClientShareP1
+        expr: |
+          (
+            sum(rate(api_version_unsupported_route_requests_total[1h]))
+            /
+            clamp_min(sum(rate(api_version_route_requests_total{client_surface="mobile"}[1h])), 1)
+          ) > 0.02
+        for: 1h
+        labels:
+          severity: P1
+          owner: APIPlatform
+          service: core
+          spec: V2-050
+        annotations:
+          summary: Unsupported mobile client request share is above 2 percent after grace start.
+          dashboard: infra/observability/api-versioning-dashboard.grafana.json
+          runbook: ops/runbooks/api-versioning.md
+          drill_fixture: docs/release/production-readiness/v2-050/evidence/sunset-gate.fixture.json
+
+      - alert: APIVersionMobileTelemetryAbsentP1
+        expr: min(api_version_active_mobile_telemetry_present{environment="production"}) by (app, platform, environment) == 0
+        for: 30m
+        labels:
+          severity: P1
+          owner: MobilePlatform
+          service: core
+          spec: V2-050
+        annotations:
+          summary: Active mobile telemetry has been absent for at least 30 minutes.
+          dashboard: infra/observability/api-versioning-dashboard.grafana.json
+          runbook: ops/runbooks/api-versioning.md
+          drill_fixture: docs/release/production-readiness/v2-050/evidence/observability-smoke.fixture.json#alerts.APIVersionMobileTelemetryAbsentP1
+
+      - alert: APIVersionForceUpgradeRateP0
+        expr: |
+          (
+            sum(rate(mobile_force_upgrade_responses_total[5m]))
+            /
+            clamp_min(sum(rate(api_version_route_requests_total{client_surface="mobile"}[5m])), 1)
+          ) > 0.20
+        for: 5m
+        labels:
+          severity: P0
+          owner: MobilePlatform
+          service: core
+          spec: V2-050
+        annotations:
+          summary: Force-upgrade decision rate is above 20 percent outside the planned policy window.
+          dashboard: infra/observability/api-versioning-dashboard.grafana.json
+          runbook: ops/runbooks/api-versioning.md
+          drill_fixture: docs/release/production-readiness/v2-050/evidence/observability-smoke.fixture.json#alerts.APIVersionForceUpgradeRateP0
+
+      - alert: APIVersionEASRolloutErrorRateP1
+        expr: eas_update_rollout_error_rate > 0.001
+        for: 10m
+        labels:
+          severity: P1
+          owner: ReleasePlatform
+          service: core
+          spec: V2-050
+        annotations:
+          summary: EAS production rollout error rate exceeds the release threshold.
+          dashboard: infra/observability/api-versioning-dashboard.grafana.json
+          runbook: ops/runbooks/api-versioning.md
+          drill_fixture: docs/release/production-readiness/v2-050/evidence/eas-rollout.fixture.json
+
+      - alert: APIVersionPolicyLatencyP1
+        expr: histogram_quantile(0.95, sum(rate(version_policy_latency_ms_bucket[15m])) by (le, app, platform)) > 500
+        for: 15m
+        labels:
+          severity: P1
+          owner: SRE
+          service: core
+          spec: V2-050
+        annotations:
+          summary: Version-policy p95 latency is above 500 ms for 15 minutes.
+          dashboard: infra/observability/api-versioning-dashboard.grafana.json
+          runbook: ops/runbooks/api-versioning.md
+          drill_fixture: docs/release/production-readiness/v2-050/evidence/observability-smoke.fixture.json#alerts.APIVersionPolicyLatencyP1
+
+      - alert: APIVersionRouteInventoryLatencyP1
+        expr: histogram_quantile(0.95, sum(rate(api_version_route_inventory_latency_ms_bucket[15m])) by (le, endpoint)) > 300
+        for: 15m
+        labels:
+          severity: P1
+          owner: SRE
+          service: core
+          spec: V2-050
+        annotations:
+          summary: Public route inventory p95 latency is above 300 ms for 15 minutes.
+          dashboard: infra/observability/api-versioning-dashboard.grafana.json
+          runbook: ops/runbooks/api-versioning.md
+          drill_fixture: docs/release/production-readiness/v2-050/evidence/observability-smoke.fixture.json#alerts.APIVersionRouteInventoryLatencyP1
+
+      - alert: APIVersionCompatibilityDecisionUnavailableP0
+        expr: min(api_version_compatibility_decision_service_up) == 0
+        for: 5m
+        labels:
+          severity: P0
+          owner: SRE
+          service: core
+          spec: V2-050
+        annotations:
+          summary: V2-050 compatibility decision service is unavailable.
+          dashboard: infra/observability/api-versioning-dashboard.grafana.json
+          runbook: ops/runbooks/api-versioning.md
+          drill_fixture: docs/release/production-readiness/v2-050/evidence/observability-smoke.fixture.json#alerts.APIVersionCompatibilityDecisionUnavailableP0

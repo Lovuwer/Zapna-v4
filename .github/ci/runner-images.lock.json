@@ -1,0 +1,11 @@
+{
+  "schema_version": "runner-images.lock.v1",
+  "runner": "ubuntu-24.04",
+  "image": {
+    "name": "ghcr.io/zapna/ci-go-node",
+    "tag": "2026.06.15",
+    "digest": null,
+    "digest_status": "owner_resolution_pending",
+    "required_owner": "Platform/SRE"
+  }
+}

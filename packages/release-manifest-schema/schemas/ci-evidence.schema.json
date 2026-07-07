@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zapna.local/schemas/ci-evidence.schema.json",
+  "title": "Zapna CI Evidence",
+  "type": "object",
+  "required": ["schema_version", "spec_id", "commit_sha", "branch", "gates", "artifacts"],
+  "properties": {
+    "schema_version": { "const": "ci-evidence.v1" },
+    "spec_id": { "const": "V2-001" },
+    "commit_sha": { "type": "string" },
+    "branch": { "type": "string" },
+    "gates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["gate_id", "status_check_name", "command", "exit_code", "artifact_path", "owner", "retry_count", "correlation_id"],
+        "properties": {
+          "gate_id": { "type": "string" },
+          "status_check_name": { "type": "string" },
+          "command": { "type": "string" },
+          "exit_code": { "type": "integer" },
+          "artifact_path": { "type": "string" },
+          "owner": { "type": "string" },
+          "retry_count": { "type": "integer", "minimum": 0 },
+          "waiver_id": { "type": ["string", "null"] },
+          "correlation_id": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "privacy_classification"],
+        "properties": {
+          "path": { "type": "string" },
+          "privacy_classification": {
+            "enum": ["public_build_metadata", "internal_operational", "confidential_security", "restricted_secret_response"]
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

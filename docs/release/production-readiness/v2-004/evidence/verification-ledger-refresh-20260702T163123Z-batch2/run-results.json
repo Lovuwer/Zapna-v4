@@ -1,0 +1,78 @@
+{
+  "generated_at": "2026-07-02T16:32:34.241Z",
+  "log_dir": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T163123Z-batch2",
+  "results": [
+    {
+      "name": "api-client-typecheck",
+      "command": "corepack pnpm --filter @zapna/api-client-ts typecheck",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:31:23.553Z",
+      "ended_at": "2026-07-02T16:31:28.126Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T163123Z-batch2/api-client-typecheck.log",
+      "tail": "> @zapna/api-client-ts@1.0.0 typecheck C:\\Users\\Joel\\Documents\\Zapna v3\\packages\\api-client-ts\n> tsc -p tsconfig.json --noEmit"
+    },
+    {
+      "name": "api-client-build",
+      "command": "corepack pnpm --filter @zapna/api-client-ts build",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:31:28.133Z",
+      "ended_at": "2026-07-02T16:31:31.288Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T163123Z-batch2/api-client-build.log",
+      "tail": "> @zapna/api-client-ts@1.0.0 build C:\\Users\\Joel\\Documents\\Zapna v3\\packages\\api-client-ts\n> tsc -p tsconfig.json --noEmit"
+    },
+    {
+      "name": "go-security-controls",
+      "command": "Push-Location services/core; go test ./internal/authz ./internal/audit ./internal/idempotency ./internal/pagination ./internal/ratelimit -count=1; Pop-Location",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:31:31.294Z",
+      "ended_at": "2026-07-02T16:31:38.348Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T163123Z-batch2/go-security-controls.log",
+      "tail": "ok  \tgithub.com/zapna/core/internal/authz\t1.312s\nok  \tgithub.com/zapna/core/internal/audit\t1.256s\nok  \tgithub.com/zapna/core/internal/idempotency\t1.950s\nok  \tgithub.com/zapna/core/internal/pagination\t1.166s\nok  \tgithub.com/zapna/core/internal/ratelimit\t1.643s"
+    },
+    {
+      "name": "go-webhooks-jobs",
+      "command": "Push-Location services/core; go test ./internal/webhooks ./internal/jobs -count=1; Pop-Location",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:31:38.354Z",
+      "ended_at": "2026-07-02T16:31:47.286Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T163123Z-batch2/go-webhooks-jobs.log",
+      "tail": "ok  \tgithub.com/zapna/core/internal/webhooks\t2.211s\nok  \tgithub.com/zapna/core/internal/jobs\t2.293s"
+    },
+    {
+      "name": "go-observability",
+      "command": "Push-Location services/core; go test ./internal/observability -count=1; Pop-Location",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:31:47.290Z",
+      "ended_at": "2026-07-02T16:31:52.415Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T163123Z-batch2/go-observability.log",
+      "tail": "ok  \tgithub.com/zapna/core/internal/observability\t1.031s"
+    },
+    {
+      "name": "go-core-all",
+      "command": "Push-Location services/core; go test ./...; Pop-Location",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:31:52.419Z",
+      "ended_at": "2026-07-02T16:32:08.889Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T163123Z-batch2/go-core-all.log",
+      "tail": "?   \tgithub.com/zapna/core/internal/authstepup/testfixtures\t[no test files]\nok  \tgithub.com/zapna/core/internal/authz\t(cached)\n?   \tgithub.com/zapna/core/internal/buildinfo\t[no test files]\nok  \tgithub.com/zapna/core/internal/db\t2.275s\nok  \tgithub.com/zapna/core/internal/httpserver\t3.547s\nok  \tgithub.com/zapna/core/internal/idempotency\t2.308s\n?   \tgithub.com/zapna/core/internal/idempotencykey\t[no test files]\nok  \tgithub.com/zapna/core/internal/jobs\t1.919s\nok  \tgithub.com/zapna/core/internal/observability\t(cached)\nok  \tgithub.com/zapna/core/internal/pagination\t(cached)\nok  \tgithub.com/zapna/core/internal/ratelimit\t1.676s\nok  \tgithub.com/zapna/core/internal/webhooks\t2.536s"
+    },
+    {
+      "name": "repo-typecheck",
+      "command": "corepack pnpm repo:typecheck --report json",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:32:08.894Z",
+      "ended_at": "2026-07-02T16:32:11.716Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T163123Z-batch2/repo-typecheck.log",
+      "tail": "      \"code\": \"TOOLCHAIN-TYPESCRIPT-TYPECHECK\",\n      \"status\": \"pass\",\n      \"message\": \"TypeScript typecheck completed.\",\n      \"owner\": \"Platform/SRE\",\n      \"action\": \"No action required.\",\n      \"paths\": [\n        \"tsconfig.base.json\",\n        \"tools/\"\n      ]\n    }\n  ]\n}"
+    },
+    {
+      "name": "repo-test-unit",
+      "command": "corepack pnpm repo:test:unit --report json",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:32:11.721Z",
+      "ended_at": "2026-07-02T16:32:34.227Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T163123Z-batch2/repo-test-unit.log",
+      "tail": "  duration_ms: 3.2485\n  type: 'test'\n  ...\n1..296\n# tests 296\n# suites 0\n# pass 296\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 20612.5176"
+    }
+  ]
+}

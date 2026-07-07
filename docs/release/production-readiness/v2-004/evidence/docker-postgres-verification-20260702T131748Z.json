@@ -1,0 +1,69 @@
+﻿{
+    "schema_version":  "v2-004.docker-postgres-verification.v1",
+    "spec_id":  "V2-004",
+    "environment":  "local-docker-ephemeral",
+    "started_at":  "2026-07-02T13:17:48.6140728Z",
+    "ended_at":  "2026-07-02T13:19:06.6098138Z",
+    "container":  "zapna-v2-004-verify-51560-8595",
+    "postgres_image":  "postgres:16.8-alpine",
+    "host_port":  56481,
+    "result":  "passed",
+    "steps":  [
+                  {
+                      "name":  "docker-version",
+                      "command":  "docker version --format \u0027{{.Server.Version}}\u0027",
+                      "exit_code":  0,
+                      "summary":  "server=29.2.1",
+                      "artifact":  ""
+                  },
+                  {
+                      "name":  "docker-run-postgres",
+                      "command":  "docker run -d --name zapna-v2-004-verify-51560-8595 -e POSTGRES_PASSWORD=zapna_super -e POSTGRES_DB=postgres -p 127.0.0.1:56481:5432 postgres:16.8-alpine",
+                      "exit_code":  0,
+                      "summary":  "container=2f665d493845b33f0bfc32de8fba530f0a3d07696cb56fa40c65d85824994a92; port=56481",
+                      "artifact":  ""
+                  },
+                  {
+                      "name":  "postgres-ready",
+                      "command":  "docker exec zapna-v2-004-verify-51560-8595 pg_isready -U postgres -d postgres",
+                      "exit_code":  0,
+                      "summary":  "/var/run/postgresql:5432 - accepting connections; ready=True",
+                      "artifact":  ""
+                  },
+                  {
+                      "name":  "bootstrap-non-bypass-role",
+                      "command":  "docker exec zapna-v2-004-verify-51560-8595 psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c \"CREATE ROLE zapna_test LOGIN PASSWORD \u0027zapna_test\u0027 NOSUPERUSER NOBYPASSRLS\" -c \"CREATE DATABASE zapna_test OWNER zapna_test\"",
+                      "exit_code":  0,
+                      "summary":  "CREATE ROLE CREATE DATABASE",
+                      "artifact":  ""
+                  },
+                  {
+                      "name":  "role-flags",
+                      "command":  "docker exec zapna-v2-004-verify-51560-8595 psql -U postgres -d postgres -Atc \"SELECT rolname || \u0027 rolsuper=\u0027 || rolsuper || \u0027 rolbypassrls=\u0027 || rolbypassrls FROM pg_roles WHERE rolname = \u0027zapna_test\u0027\"",
+                      "exit_code":  0,
+                      "summary":  "zapna_test rolsuper=false rolbypassrls=false",
+                      "artifact":  ""
+                  },
+                  {
+                      "name":  "db-migration-check-live-role",
+                      "command":  "node --experimental-strip-types scripts/repo/db-gate.ts --report json",
+                      "exit_code":  0,
+                      "summary":  "status=pass; result=passed; passed=39; failed=0",
+                      "artifact":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-postgres-db-gate-20260702T131748Z.json"
+                  },
+                  {
+                      "name":  "go-docker-integration",
+                      "command":  "Push-Location services/core; go test -tags=integration -p 1 ./internal/db ./internal/webhooks ./internal/jobs ./internal/idempotency -count=1; Pop-Location",
+                      "exit_code":  0,
+                      "summary":  "ok  \tgithub.com/zapna/core/internal/db\t8.247s; ok  \tgithub.com/zapna/core/internal/webhooks\t3.454s; ok  \tgithub.com/zapna/core/internal/jobs\t1.755s; ok  \tgithub.com/zapna/core/internal/idempotency\t2.875s",
+                      "artifact":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-postgres-go-integration-20260702T131748Z.log"
+                  },
+                  {
+                      "name":  "docker-cleanup",
+                      "command":  "docker rm -f zapna-v2-004-verify-51560-8595",
+                      "exit_code":  0,
+                      "summary":  "zapna-v2-004-verify-51560-8595",
+                      "artifact":  ""
+                  }
+              ]
+}

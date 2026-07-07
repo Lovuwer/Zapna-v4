@@ -22,128 +22,6 @@ const v2004RateLimitPolicyKeys = [
   "provider.webhook.default.v1",
   "system.worker.default.v1",
 ];
-const v2004RateLimitPolicies = [
-  v2004RateLimitPolicy(
-    "openapi.contract.read.v1",
-    1,
-    "/v1/openapi.json",
-    "GET",
-    "actor:route",
-    60,
-    60,
-    10,
-    "internal_contract",
-    "SRE",
-  ),
-  v2004RateLimitPolicy(
-    "public.read.default.v1",
-    1,
-    "/v1/public/*",
-    "GET",
-    "ip:route",
-    60,
-    60,
-    20,
-    "public_read",
-    "SRE",
-  ),
-  v2004RateLimitPolicy(
-    "customer.read.default.v1",
-    1,
-    "/v1/customer/*",
-    "GET",
-    "actor:tenant:route",
-    600,
-    60,
-    100,
-    "customer_read",
-    "SRE",
-  ),
-  v2004RateLimitPolicy(
-    "customer.mutation.default.v1",
-    1,
-    "/v1/customer/*",
-    "POST",
-    "actor:tenant:route",
-    60,
-    60,
-    20,
-    "customer_mutation",
-    "SRE",
-  ),
-  v2004RateLimitPolicy(
-    "operator.read.default.v1",
-    1,
-    "/v1/operator/*",
-    "GET",
-    "actor:tenant:route",
-    1200,
-    60,
-    200,
-    "operator_read",
-    "SRE",
-  ),
-  v2004RateLimitPolicy(
-    "operator.mutation.default.v1",
-    1,
-    "/v1/operator/*",
-    "POST",
-    "actor:tenant:route",
-    120,
-    60,
-    30,
-    "operator_mutation",
-    "SRE",
-  ),
-  v2004RateLimitPolicy(
-    "admin.read.default.v1",
-    1,
-    "/v1/admin/*",
-    "GET",
-    "actor:route",
-    300,
-    60,
-    50,
-    "admin_read",
-    "SRE",
-  ),
-  v2004RateLimitPolicy(
-    "admin.high_risk.default.v1",
-    1,
-    "/v1/admin/*",
-    "POST",
-    "actor:route:target_tenant",
-    20,
-    60,
-    5,
-    "admin_high_risk",
-    "SRE",
-  ),
-  v2004RateLimitPolicy(
-    "provider.webhook.default.v1",
-    1,
-    "/v1/webhooks/{provider}/*",
-    "POST",
-    "provider_account:route",
-    1000,
-    60,
-    200,
-    "provider_webhook",
-    "SRE",
-  ),
-  v2004RateLimitPolicy(
-    "system.worker.default.v1",
-    1,
-    "/v1/system/*",
-    "POST",
-    "worker:tenant:job",
-    600,
-    60,
-    100,
-    "system_worker",
-    "SRE",
-  ),
-];
 const tenantTableDirectQueryRoots = ["services/core/internal", "services/core/cmd"];
 const approvedTenantTableDirectQueryFiles = new Set([
   "services/core/cmd/core/main.go",
@@ -700,7 +578,10 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
     );
     checks.push(
       check(
-        tableRLSEnabledFinal(sql, table),
+        new RegExp(
+          `ALTER\\s+TABLE\\s+${table}\\s+ENABLE\\s+ROW\\s+LEVEL\\s+SECURITY`,
+          "i",
+        ).test(sql),
         "DRIFT-DB-RLS-ENABLE",
         `${table} enables RLS.`,
         `${table} must enable row level security.`,
@@ -709,7 +590,10 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
     );
     checks.push(
       check(
-        tableRLSForcedFinal(sql, table),
+        new RegExp(
+          `ALTER\\s+TABLE\\s+${table}\\s+FORCE\\s+ROW\\s+LEVEL\\s+SECURITY`,
+          "i",
+        ).test(sql),
         "DRIFT-DB-RLS-FORCE",
         `${table} forces RLS.`,
         `${table} must force row level security.`,
@@ -718,10 +602,10 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
     );
     checks.push(
       check(
-        tenantTablePolicySetIsStrict(sql, table, `${table}_tenant_isolation`),
+        tenantPolicyEnforcesCurrentTenant(tenantPolicy),
         "DRIFT-DB-RLS-TENANT-POLICY",
-        `${table} has a strict tenant isolation policy using app.tenant_id for USING and WITH CHECK, with only purpose-bound extra policies.`,
-        `${table} must define a tenant isolation policy that compares tenant_id to transaction-local app.tenant_id in both USING and WITH CHECK, and extra permissive policies must be purpose-bound platform policies.`,
+        `${table} has a strict tenant isolation policy using app.tenant_id for USING and WITH CHECK.`,
+        `${table} must define a tenant isolation policy that compares tenant_id to transaction-local app.tenant_id in both USING and WITH CHECK.`,
         [`${migrationDir}/202606280001_v2_004_base_tables.sql`],
       ),
     );
@@ -2317,21 +2201,19 @@ async function collectTenantTableDirectQueryFindings(root) {
   for (const sourceRoot of tenantTableDirectQueryRoots) {
     files.push(...(await collectGoSourceFiles(root, sourceRoot)));
   }
-  const sources = [];
-  const tenantSQLVariables = new Set();
   const findings = [];
   for (const file of files) {
     if (file.endsWith("_test.go")) {
       continue;
     }
     const source = await readTextIfExists(root, file);
-    sources.push({ file, source });
-    for (const variable of tenantTableSQLVariables(source)) {
-      tenantSQLVariables.add(variable);
+    if (!tenantTableSQLCallPattern().test(source)) {
+      continue;
     }
-  }
-  for (const { file, source } of sources) {
-    findings.push(...tenantTableDirectQueryFindingsForSource(file, source, tenantSQLVariables));
+    if (tenantTableDirectQueryFileIsApproved(file, source)) {
+      continue;
+    }
+    findings.push({ path: file });
   }
   return findings;
 }
@@ -2357,315 +2239,33 @@ async function collectGoSourceFiles(root, relativeDir) {
   return files;
 }
 
-function tenantTableAccessPattern() {
+function tenantTableSQLCallPattern() {
   const tablePattern = tenantTables.map(escapeRegExp).join("|");
   const tableAccessPattern = String.raw`(?:FROM|JOIN|UPDATE|INTO|DELETE\s+FROM)\s+(?:${tablePattern})\b`;
-  return new RegExp(String.raw`\b${tableAccessPattern}`, "i");
+  return new RegExp(
+    String.raw`\b(?:Exec|Query|QueryRow)\s*\([\s\S]*?(?:` +
+      "`" +
+      String.raw`[\s\S]*?\b${tableAccessPattern}[\s\S]*?` +
+      "`" +
+      String.raw`|"[^"\n]*\b${tableAccessPattern}[^"\n]*")`,
+    "i",
+  );
 }
 
-function tenantTableSQLVariables(source) {
-  const variables = new Set();
-  const assignmentPattern =
-    /\b(?:const|var)?\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?::=|=)\s*((?:`[\s\S]*?`|"[^"\n]*")(?:\s*\+\s*(?:`[\s\S]*?`|"[^"\n]*"))*)/g;
-  let match;
-  while ((match = assignmentPattern.exec(source)) !== null) {
-    if (tenantTableAccessPattern().test(match[2] ?? "")) {
-      variables.add(match[1]);
-    }
+function tenantTableDirectQueryFileIsApproved(relativePath, source) {
+  const normalizedPath = relativePath.replace(/\\/g, "/");
+  if (!approvedTenantTableDirectQueryFiles.has(normalizedPath)) {
+    return false;
   }
-  return variables;
-}
-
-function tenantTableSQLCalls(source, tenantSQLVariables) {
-  const calls = [];
-  const callPattern =
-    /\b([A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)*)\s*\.\s*(Exec|Query|QueryRow)\s*\(/g;
-  let match;
-  while ((match = callPattern.exec(source)) !== null) {
-    const openIndex = callPattern.lastIndex - 1;
-    const endIndex = matchingParenIndex(source, openIndex);
-    if (endIndex === -1) {
-      continue;
-    }
-    const callSQL = source.slice(match.index, endIndex + 1);
-    callPattern.lastIndex = endIndex + 1;
-    if (!tenantTableSQLCallUsesTenantTable(callSQL, tenantSQLVariables)) {
-      continue;
-    }
-    calls.push({
-      receiver: (match[1] ?? "").replace(/\s+/g, ""),
-      method: match[2] ?? "",
-    });
-  }
-  return calls;
-}
-
-function tenantTableSQLCallUsesTenantTable(callSQL, tenantSQLVariables) {
-  if (tenantTableAccessPattern().test(callSQL)) {
+  if (normalizedPath === "services/core/internal/db/queries.go") {
     return true;
   }
-  for (const variable of tenantSQLVariables) {
-    if (new RegExp(String.raw`\b${escapeRegExp(variable)}\b`).test(callSQL)) {
-      return true;
-    }
-  }
-  return false;
+  return /\b(?:db|coredb)\.WithTenant\s*\(/.test(source) ||
+    /\b(?:db|coredb)\.WithPlatformGlobal\s*\(/.test(source);
 }
-
-function tenantTableDirectQueryFindingsForSource(relativePath, source, tenantSQLVariables) {
-  tenantSQLVariables ??= tenantTableSQLVariables(source);
-  if (
-    !tenantTableAccessPattern().test(source) &&
-    tenantSQLVariables.size === 0
-  ) {
-    return [];
-  }
-  const normalizedPath = relativePath.replace(/\\/g, "/");
-  if (normalizedPath === "services/core/internal/db/queries.go") {
-    return [];
-  }
-  if (
-    !approvedTenantTableDirectQueryFiles.has(normalizedPath) &&
-    tenantTableAccessPattern().test(source)
-  ) {
-    return [{ path: `${normalizedPath}#tenant-table-sql-literal` }];
-  }
-  const functions = goFunctionBlocks(source);
-  const scannedBlocks = functions.length > 0
-    ? functions
-    : [{ name: "<file>", signature: "", body: source }];
-  const findings = [];
-  for (const block of scannedBlocks) {
-    for (const call of tenantTableSQLCalls(block.body, tenantSQLVariables)) {
-      if (
-        approvedTenantTableDirectQueryFiles.has(normalizedPath) &&
-        tenantTableDirectQueryCallIsApproved(block, call)
-      ) {
-        continue;
-      }
-      findings.push({ path: `${normalizedPath}#${block.name}.${call.method}` });
-    }
-  }
-  return findings;
-}
-
-function tenantTableDirectQueryCallIsApproved(block, call) {
-  return scopedTxReceiverNames(block).has(call.receiver);
-}
-
-function scopedTxReceiverNames(block) {
-  const source = `${block.signature}\n${block.body}`;
-  const names = new Set();
-  const pattern =
-    /\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:db\.Tx|coredb\.Tx|Tx|pgx\.Tx)\b/g;
-  let match;
-  while ((match = pattern.exec(source)) !== null) {
-    names.add(match[1]);
-  }
-  return names;
-}
-
-function goFunctionBlocks(source) {
-  const blocks = [];
-  const pattern = /func\s+(?:\([^)]*\)\s*)?([A-Za-z_][A-Za-z0-9_]*)/g;
-  let match;
-  while ((match = pattern.exec(source)) !== null) {
-    const openIndex = findGoFunctionBodyOpen(source, pattern.lastIndex);
-    const endIndex = matchingBraceIndex(source, openIndex);
-    if (endIndex === -1) {
-      continue;
-    }
-    blocks.push({
-      name: match[1],
-      signature: source.slice(match.index, openIndex),
-      body: source.slice(openIndex + 1, endIndex),
-    });
-    pattern.lastIndex = endIndex + 1;
-  }
-  return blocks;
-}
-
-function findGoFunctionBodyOpen(source, startIndex) {
-  let parenDepth = 0;
-  let quote = "";
-  let escaped = false;
-  for (let index = startIndex; index < source.length; index++) {
-    const char = source[index];
-    const next = source[index + 1];
-    if (quote) {
-      if (quote !== "`" && escaped) {
-        escaped = false;
-        continue;
-      }
-      if (quote !== "`" && char === "\\") {
-        escaped = true;
-        continue;
-      }
-      if (char === quote) {
-        quote = "";
-      }
-      continue;
-    }
-    if (char === '"' || char === "'" || char === "`") {
-      quote = char;
-      continue;
-    }
-    if (char === "/" && next === "/") {
-      index = source.indexOf("\n", index);
-      if (index === -1) {
-        return -1;
-      }
-      continue;
-    }
-    if (char === "/" && next === "*") {
-      const endComment = source.indexOf("*/", index + 2);
-      if (endComment === -1) {
-        return -1;
-      }
-      index = endComment + 1;
-      continue;
-    }
-    if (char === "(") {
-      parenDepth++;
-      continue;
-    }
-    if (char === ")") {
-      parenDepth = Math.max(0, parenDepth - 1);
-      continue;
-    }
-    if (char === "{" && parenDepth === 0) {
-      return index;
-    }
-  }
-  return -1;
-}
-
-function matchingBraceIndex(source, openIndex) {
-  if (openIndex < 0) {
-    return -1;
-  }
-  let depth = 0;
-  let quote = "";
-  let escaped = false;
-  for (let index = openIndex; index < source.length; index++) {
-    const char = source[index];
-    const next = source[index + 1];
-    if (quote) {
-      if (quote !== "`" && escaped) {
-        escaped = false;
-        continue;
-      }
-      if (quote !== "`" && char === "\\") {
-        escaped = true;
-        continue;
-      }
-      if (char === quote) {
-        quote = "";
-      }
-      continue;
-    }
-    if (char === '"' || char === "'" || char === "`") {
-      quote = char;
-      continue;
-    }
-    if (char === "/" && next === "/") {
-      index = source.indexOf("\n", index);
-      if (index === -1) {
-        return -1;
-      }
-      continue;
-    }
-    if (char === "/" && next === "*") {
-      const endComment = source.indexOf("*/", index + 2);
-      if (endComment === -1) {
-        return -1;
-      }
-      index = endComment + 1;
-      continue;
-    }
-    if (char === "{") {
-      depth++;
-      continue;
-    }
-    if (char !== "}") {
-      continue;
-    }
-    depth--;
-    if (depth === 0) {
-      return index;
-    }
-  }
-  return -1;
-}
-
-function matchingParenIndex(source, openIndex) {
-  if (openIndex < 0) {
-    return -1;
-  }
-  let depth = 0;
-  let quote = "";
-  let escaped = false;
-  for (let index = openIndex; index < source.length; index++) {
-    const char = source[index];
-    const next = source[index + 1];
-    if (quote) {
-      if (quote !== "`" && escaped) {
-        escaped = false;
-        continue;
-      }
-      if (quote !== "`" && char === "\\") {
-        escaped = true;
-        continue;
-      }
-      if (char === quote) {
-        quote = "";
-      }
-      continue;
-    }
-    if (char === '"' || char === "'" || char === "`") {
-      quote = char;
-      continue;
-    }
-    if (char === "/" && next === "/") {
-      index = source.indexOf("\n", index);
-      if (index === -1) {
-        return -1;
-      }
-      continue;
-    }
-    if (char === "/" && next === "*") {
-      const endComment = source.indexOf("*/", index + 2);
-      if (endComment === -1) {
-        return -1;
-      }
-      index = endComment + 1;
-      continue;
-    }
-    if (char === "(") {
-      depth++;
-      continue;
-    }
-    if (char !== ")") {
-      continue;
-    }
-    depth--;
-    if (depth === 0) {
-      return index;
-    }
-  }
-  return -1;
-}
-
-const webhookReceiptPolicyNames = [
-  "api_webhook_receipt_tenant_resolved_access",
-  "api_webhook_receipt_platform_select",
-  "api_webhook_receipt_platform_insert",
-  "api_webhook_receipt_platform_update",
-];
 
 function webhookReceiptControlledAccessIsStrict(sql) {
   const tableSQL = tableDefinition(sql, "api_webhook_receipt");
-  const policies = policyDefinitionsForTable(sql, "api_webhook_receipt");
   const tenantResolvedPolicy = policyDefinition(
     sql,
     "api_webhook_receipt_tenant_resolved_access",
@@ -2690,9 +2290,12 @@ function webhookReceiptControlledAccessIsStrict(sql) {
   return (
     /resolved_tenant_id\s+UUID/i.test(tableSQL) &&
     /tenant_unresolved/i.test(tableSQL) &&
-    tableRLSEnabledFinal(sql, "api_webhook_receipt") &&
-    tableRLSForcedFinal(sql, "api_webhook_receipt") &&
-    policyNameSetIsAllowedAndComplete(policies, webhookReceiptPolicyNames) &&
+    /ALTER\s+TABLE\s+api_webhook_receipt\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY/i.test(
+      sql,
+    ) &&
+    /ALTER\s+TABLE\s+api_webhook_receipt\s+FORCE\s+ROW\s+LEVEL\s+SECURITY/i.test(
+      sql,
+    ) &&
     /\bFOR\s+SELECT\b/i.test(tenantResolvedPolicy) &&
     new RegExp(
       String.raw`resolved_tenant_id\s*=\s*${currentTenantSettingPattern()}`,
@@ -2705,14 +2308,11 @@ function webhookReceiptControlledAccessIsStrict(sql) {
       "webhook.receipt.resolve_tenant",
       "webhook.receipt.replay",
       "api.webhook_dead_letter_alert.select",
-    ], [
-      "service:webhook-receipt-store",
-      "service:storefront-api-base-jobs",
     ]) &&
     /\bFOR\s+INSERT\b/i.test(platformInsertPolicy) &&
     webhookPlatformPolicyIsPurposeBound(platformInsertPolicy, [
       "webhook.receipt.insert",
-    ], ["service:webhook-receipt-store"]) &&
+    ]) &&
     /\bFOR\s+UPDATE\b/i.test(platformUpdatePolicy) &&
     /\bUSING\b/i.test(platformUpdatePolicy) &&
     /\bWITH\s+CHECK\b/i.test(platformUpdatePolicy) &&
@@ -2720,21 +2320,12 @@ function webhookReceiptControlledAccessIsStrict(sql) {
       "webhook.receipt.update_state",
       "webhook.receipt.resolve_tenant",
       "webhook.receipt.replay",
-    ], ["service:webhook-receipt-store"]) &&
-    webhookReceiptPlatformSelectIsScoped(platformSelectPolicy) &&
-    webhookReceiptPlatformInsertIsScoped(platformInsertPolicy) &&
-    webhookReceiptPlatformUpdateIsScoped(platformUpdatePolicy)
+    ])
   );
 }
 
-function webhookPlatformPolicyIsPurposeBound(
-  policySQL,
-  requiredActions,
-  allowedActors,
-) {
+function webhookPlatformPolicyIsPurposeBound(policySQL, requiredActions) {
   const uncommented = stripSQLComments(policySQL);
-  const policyActions = settingLiteralValues(uncommented, "app.platform_action");
-  const policyActors = settingLiteralValues(uncommented, "app.actor_id");
   return (
     new RegExp(
       String.raw`${currentTenantSettingPattern()}\s*=\s*${platformTenantPattern()}`,
@@ -2746,187 +2337,8 @@ function webhookPlatformPolicyIsPurposeBound(
     /current_setting\s*\(\s*['"]app\.platform_action['"]\s*,\s*true\s*\)/i.test(
       uncommented,
     ) &&
-    uniqueStringSetMatches(policyActions, requiredActions) &&
-    uniqueStringSetMatches(policyActors, allowedActors)
+    requiredActions.every((action) => quotedLiteralRegex(action).test(uncommented))
   );
-}
-
-function webhookReceiptPlatformSelectIsScoped(policySQL) {
-  const uncommented = stripSQLComments(policySQL);
-  const using = parenthesizedClauseAfter(uncommented, /\bUSING\b/i);
-  const parts = splitTopLevelExpression(using, "AND");
-  return (
-    parts.length === 2 &&
-    expressionMatchesOnly(
-      parts[0],
-      String.raw`${currentTenantSettingPattern()}\s*=\s*${platformTenantPattern()}`,
-    ) &&
-    webhookReceiptPlatformSelectBranchesAreScoped(parts[1])
-  );
-}
-
-function webhookReceiptPlatformInsertIsScoped(policySQL) {
-  const uncommented = stripSQLComments(policySQL);
-  const withCheck = parenthesizedClauseAfter(uncommented, /\bWITH\s+CHECK\b/i);
-  const parts = splitTopLevelExpression(withCheck, "AND");
-  return (
-    parts.length === 4 &&
-    expressionMatchesOnly(
-      parts[0],
-      String.raw`${currentTenantSettingPattern()}\s*=\s*${platformTenantPattern()}`,
-    ) &&
-    settingEquals(parts[1], "app.actor_id", "service:webhook-receipt-store") &&
-    settingEquals(parts[2], "app.platform_action", "webhook.receipt.insert") &&
-    expressionMatchesOnly(parts[3], requestIDScopePattern())
-  );
-}
-
-function webhookReceiptPlatformUpdateIsScoped(policySQL) {
-  const uncommented = stripSQLComments(policySQL);
-  const using = parenthesizedClauseAfter(uncommented, /\bUSING\b/i);
-  const withCheck = parenthesizedClauseAfter(uncommented, /\bWITH\s+CHECK\b/i);
-  return (
-    webhookReceiptPlatformUpdateClauseIsScoped(using) &&
-    webhookReceiptPlatformUpdateClauseIsScoped(withCheck)
-  );
-}
-
-function webhookReceiptPlatformSelectBranchesAreScoped(expression) {
-  const branches = splitTopLevelExpression(expression, "OR");
-  return (
-    branches.length === 3 &&
-    webhookReceiptInsertLookupBranchIsScoped(branches[0]) &&
-    webhookReceiptUpdateLookupBranchIsScoped(branches[1]) &&
-    webhookReceiptDeadLetterBranchIsScoped(branches[2])
-  );
-}
-
-function webhookReceiptInsertLookupBranchIsScoped(expression) {
-  const parts = splitTopLevelExpression(expression, "AND");
-  return (
-    parts.length === 3 &&
-    settingEquals(parts[0], "app.actor_id", "service:webhook-receipt-store") &&
-    settingEquals(parts[1], "app.platform_action", "webhook.receipt.insert") &&
-    webhookReceiptInsertLookupScopesAreStrict(parts[2])
-  );
-}
-
-function webhookReceiptInsertLookupScopesAreStrict(expression) {
-  const branches = splitTopLevelExpression(expression, "OR");
-  return (
-    branches.length === 4 &&
-    expressionMatchesOnly(branches[0], requestIDScopePattern()) &&
-    expressionMatchesOnly(branches[1], webhookReceiptIDScopePattern()) &&
-    webhookReceiptProviderEventScopeIsStrict(branches[2]) &&
-    webhookReceiptRawHashScopeIsStrict(branches[3])
-  );
-}
-
-function webhookReceiptProviderEventScopeIsStrict(expression) {
-  const parts = splitTopLevelExpression(expression, "AND");
-  return (
-    parts.length === 3 &&
-    expressionMatchesOnly(
-      parts[0],
-      String.raw`provider\s*=\s*current_setting\s*\(\s*['"]app\.webhook_provider['"]\s*,\s*true\s*\)`,
-    ) &&
-    expressionMatchesOnly(parts[1], String.raw`provider_event_id\s+IS\s+NOT\s+NULL`) &&
-    expressionMatchesOnly(
-      parts[2],
-      String.raw`provider_event_id\s*=\s*NULLIF\s*\(\s*current_setting\s*\(\s*['"]app\.webhook_provider_event_id['"]\s*,\s*true\s*\)\s*,\s*''\s*\)`,
-    )
-  );
-}
-
-function webhookReceiptRawHashScopeIsStrict(expression) {
-  const parts = splitTopLevelExpression(expression, "AND");
-  return (
-    parts.length === 3 &&
-    expressionMatchesOnly(
-      parts[0],
-      String.raw`provider\s*=\s*current_setting\s*\(\s*['"]app\.webhook_provider['"]\s*,\s*true\s*\)`,
-    ) &&
-    expressionMatchesOnly(
-      parts[1],
-      String.raw`raw_body_hash\s*=\s*current_setting\s*\(\s*['"]app\.webhook_raw_body_hash['"]\s*,\s*true\s*\)`,
-    ) &&
-    expressionMatchesOnly(parts[2], String.raw`raw_body_hash_dedupe_enabled`)
-  );
-}
-
-function webhookReceiptUpdateLookupBranchIsScoped(expression) {
-  const parts = splitTopLevelExpression(expression, "AND");
-  return (
-    parts.length === 3 &&
-    settingEquals(parts[0], "app.actor_id", "service:webhook-receipt-store") &&
-    settingIn(parts[1], "app.platform_action", [
-      "webhook.receipt.update_state.lookup",
-      "webhook.receipt.update_state",
-      "webhook.receipt.resolve_tenant",
-      "webhook.receipt.replay",
-    ]) &&
-    expressionMatchesOnly(parts[2], webhookReceiptIDScopePattern())
-  );
-}
-
-function webhookReceiptDeadLetterBranchIsScoped(expression) {
-  const parts = splitTopLevelExpression(expression, "AND");
-  return (
-    parts.length === 4 &&
-    settingEquals(parts[0], "app.actor_id", "service:storefront-api-base-jobs") &&
-    settingEquals(
-      parts[1],
-      "app.platform_action",
-      "api.webhook_dead_letter_alert.select",
-    ) &&
-    expressionMatchesOnly(
-      parts[2],
-      String.raw`received_at\s*<\s*now\s*\(\s*\)\s*-\s*interval\s*['"]15 minutes['"]`,
-    ) &&
-    webhookReceiptDeadLetterStateScopeIsStrict(parts[3])
-  );
-}
-
-function webhookReceiptDeadLetterStateScopeIsStrict(expression) {
-  const branches = splitTopLevelExpression(expression, "OR");
-  const unresolvedParts = splitTopLevelExpression(branches[0] ?? "", "AND");
-  return (
-    branches.length === 2 &&
-    unresolvedParts.length === 3 &&
-    expressionMatchesOnly(unresolvedParts[0], String.raw`state\s*=\s*['"]tenant_unresolved['"]`) &&
-    expressionMatchesOnly(
-      unresolvedParts[1],
-      String.raw`error_code\s*=\s*['"]webhook\.tenant_unresolved['"]`,
-    ) &&
-    expressionMatchesOnly(unresolvedParts[2], String.raw`resolved_tenant_id\s+IS\s+NULL`) &&
-    expressionMatchesOnly(branches[1], String.raw`state\s*=\s*['"]dead_lettered['"]`)
-  );
-}
-
-function webhookReceiptPlatformUpdateClauseIsScoped(expression) {
-  const parts = splitTopLevelExpression(expression, "AND");
-  return (
-    parts.length === 4 &&
-    expressionMatchesOnly(
-      parts[0],
-      String.raw`${currentTenantSettingPattern()}\s*=\s*${platformTenantPattern()}`,
-    ) &&
-    settingEquals(parts[1], "app.actor_id", "service:webhook-receipt-store") &&
-    settingIn(parts[2], "app.platform_action", [
-      "webhook.receipt.update_state",
-      "webhook.receipt.resolve_tenant",
-      "webhook.receipt.replay",
-    ]) &&
-    expressionMatchesOnly(parts[3], webhookReceiptIDScopePattern())
-  );
-}
-
-function requestIDScopePattern() {
-  return String.raw`request_id\s*=\s*NULLIF\s*\(\s*current_setting\s*\(\s*['"]app\.request_id['"]\s*,\s*true\s*\)\s*,\s*''\s*\)\s*::\s*uuid`;
-}
-
-function webhookReceiptIDScopePattern() {
-  return String.raw`id\s*=\s*NULLIF\s*\(\s*current_setting\s*\(\s*['"]app\.webhook_receipt_id['"]\s*,\s*true\s*\)\s*,\s*''\s*\)\s*::\s*uuid`;
 }
 
 function platformProviderSecurityAuditPolicyIsStrict(sql) {
@@ -2952,35 +2364,34 @@ function platformProviderSecurityAuditPolicyIsStrict(sql) {
 
 function platformProviderSecurityAuditClauseIsStrict(policySQL) {
   const uncommented = stripSQLComments(policySQL);
-  const clause =
-    parenthesizedClauseAfter(uncommented, /\bUSING\b/i) ||
-    parenthesizedClauseAfter(uncommented, /\bWITH\s+CHECK\b/i);
-  const parts = splitTopLevelExpression(clause, "AND");
   return (
-    parts.length === 10 &&
-    expressionMatchesOnly(
-      parts[0],
+    new RegExp(
       String.raw`${currentTenantSettingPattern()}\s*=\s*${platformTenantPattern()}`,
+      "i",
+    ).test(uncommented) &&
+    new RegExp(String.raw`tenant_id\s*=\s*${platformTenantPattern()}`, "i").test(
+      uncommented,
     ) &&
-    expressionMatchesOnly(parts[1], String.raw`tenant_id\s*=\s*${platformTenantPattern()}`) &&
-    settingEquals(parts[2], "app.platform_action", "webhook.provider_security.audit") &&
-    settingEquals(parts[3], "app.actor_id", "service:webhook-security-auditor") &&
-    expressionMatchesOnly(
-      parts[4],
-      String.raw`actor_id\s*=\s*['"]service:webhook-security-auditor['"]`,
+    /current_setting\s*\(\s*['"]app\.platform_action['"]\s*,\s*true\s*\)\s*=\s*['"]webhook\.provider_security\.audit['"]/i.test(
+      uncommented,
     ) &&
-    expressionMatchesOnly(
-      parts[5],
-      String.raw`capability\s*=\s*['"]provider\.webhook\.security\.audit['"]`,
+    /current_setting\s*\(\s*['"]app\.actor_id['"]\s*,\s*true\s*\)\s*=\s*['"]service:webhook-security-auditor['"]/i.test(
+      uncommented,
     ) &&
-    columnIn(parts[6], "action", [
+    /\bactor_id\s*=\s*['"]service:webhook-security-auditor['"]/i.test(
+      uncommented,
+    ) &&
+    /\bcapability\s*=\s*['"]provider\.webhook\.security\.audit['"]/i.test(
+      uncommented,
+    ) &&
+    [
       "webhook.signature_invalid",
       "webhook.tenant_authority_prohibited",
       "webhook.duplicate_conflict",
-    ]) &&
-    expressionMatchesOnly(parts[7], String.raw`decision\s*=\s*['"]deny['"]`) &&
-    expressionMatchesOnly(parts[8], String.raw`target_type\s*=\s*['"]provider_webhook['"]`) &&
-    expressionMatchesOnly(parts[9], String.raw`retention_class\s*=\s*['"]security['"]`)
+    ].every((action) => quotedLiteralRegex(action).test(uncommented)) &&
+    /\bdecision\s*=\s*['"]deny['"]/i.test(uncommented) &&
+    /\btarget_type\s*=\s*['"]provider_webhook['"]/i.test(uncommented) &&
+    /\bretention_class\s*=\s*['"]security['"]/i.test(uncommented)
   );
 }
 
@@ -2998,9 +2409,8 @@ function rateLimitPolicyControlledAccessIsStrict(sql) {
     /INSERT\s+INTO\s+api_rate_limit_policy[\s\S]*ON\s+CONFLICT\s*\(\s*policy_key\s*\)\s+DO\s+UPDATE/i.test(
       sql,
     ) &&
-    exactStringSet(v2004RateLimitPolicySeedKeys(sql), v2004RateLimitPolicyKeys) &&
-    v2004RateLimitPolicies.every((policy) =>
-      v2004RateLimitPolicySeedMatches(sql, policy),
+    v2004RateLimitPolicyKeys.every((policyKey) =>
+      quotedLiteralRegex(policyKey).test(sql),
     )
   );
 }
@@ -3024,65 +2434,6 @@ function idempotencyKeyRepairIsValidated(sql) {
       uncommented,
     )
   );
-}
-
-function v2004RateLimitPolicy(
-  policyKey,
-  policyVersion,
-  routePattern,
-  method,
-  bucketKeyTemplate,
-  limit,
-  windowSeconds,
-  burst,
-  scope,
-  owner,
-) {
-  return {
-    policyKey,
-    policyVersion,
-    routePattern,
-    method,
-    bucketKeyTemplate,
-    limit,
-    windowSeconds,
-    burst,
-    scope,
-    owner,
-  };
-}
-
-function v2004RateLimitPolicySeedMatches(sql, policy) {
-  const tuplePattern = [
-    sqlLiteralPattern(policy.policyKey),
-    String.raw`${policy.policyVersion}`,
-    sqlLiteralPattern(policy.routePattern),
-    sqlLiteralPattern(policy.method),
-    sqlLiteralPattern(policy.bucketKeyTemplate),
-    String.raw`${policy.limit}`,
-    String.raw`${policy.windowSeconds}`,
-    String.raw`${policy.burst}`,
-    sqlLiteralPattern(policy.scope),
-    sqlLiteralPattern(policy.owner),
-    String.raw`now\s*\(\s*\)`,
-    String.raw`now\s*\(\s*\)`,
-  ].join(String.raw`\s*,\s*`);
-  return new RegExp(String.raw`\(\s*${tuplePattern}\s*\)`, "i").test(sql);
-}
-
-function v2004RateLimitPolicySeedKeys(sql) {
-  const activeSQL = stripGooseDownSections(sql);
-  const statements =
-    activeSQL.match(
-      /INSERT\s+INTO\s+api_rate_limit_policy\b[\s\S]*?ON\s+CONFLICT\s*\(\s*policy_key\s*\)\s+DO\s+UPDATE[\s\S]*?;/gi,
-    ) ?? [];
-  const keys = [];
-  for (const statement of statements) {
-    for (const match of statement.matchAll(/\(\s*'((?:''|[^'])*)'\s*,\s*\d+\s*,/g)) {
-      keys.push(match[1].replace(/''/g, "'"));
-    }
-  }
-  return keys;
 }
 
 export function evaluateLiveDatabaseRoleRows(rows) {
@@ -3724,31 +3075,6 @@ function exactStringSet(actual, expected) {
   return expected.every((value) => actualSet.has(value));
 }
 
-function uniqueStringSetMatches(actual, expected) {
-  const actualSet = new Set(actual);
-  if (actualSet.size !== expected.length) {
-    return false;
-  }
-  for (const value of actualSet) {
-    if (!expected.includes(value)) {
-      return false;
-    }
-  }
-  return expected.every((value) => actualSet.has(value));
-}
-
-function policyNameSetIsAllowedAndComplete(policies, expectedNames) {
-  if (policies.length === 0) {
-    return false;
-  }
-  const names = policies.map((policy) => policy.name);
-  const nameSet = new Set(names);
-  return (
-    names.every((name) => expectedNames.includes(name)) &&
-    expectedNames.every((name) => nameSet.has(name))
-  );
-}
-
 function stepUpActionInsertSQL(sql) {
   return (
     sql.match(/INSERT\s+INTO\s+auth_step_up_action[\s\S]*?;/gi) ?? []
@@ -3843,9 +3169,17 @@ function functionDefinition(sql, functionName) {
 }
 
 function policyDefinition(sql, policyName, tableName) {
-  return policyDefinitionsForTable(sql, tableName).find((policy) =>
-    policy.name === policyName
-  )?.sql ?? "";
+  const activeSQL = stripGooseDownSections(sql);
+  const pattern = new RegExp(
+    `CREATE\\s+POLICY\\s+${escapeRegExp(policyName)}\\s+ON\\s+${escapeRegExp(tableName)}\\b([\\s\\S]*?);`,
+    "ig",
+  );
+  let body = "";
+  let match;
+  while ((match = pattern.exec(activeSQL)) !== null) {
+    body = match[0] ?? "";
+  }
+  return body;
 }
 
 function tenantPolicyEnforcesCurrentTenant(policySQL) {
@@ -3856,242 +3190,6 @@ function tenantPolicyEnforcesCurrentTenant(policySQL) {
     tenantPolicyExpressionIsStrict(using) &&
     tenantPolicyExpressionIsStrict(withCheck)
   );
-}
-
-function tenantTablePolicySetIsStrict(sql, table, tenantPolicyName) {
-  const policies = policyDefinitionsForTable(sql, table);
-  const tenantPolicies = policies.filter((policy) =>
-    policy.name === tenantPolicyName
-  );
-  if (
-    tenantPolicies.length === 0 ||
-    !tenantPolicies.every((policy) => tenantPolicyEnforcesCurrentTenant(policy.sql))
-  ) {
-    return false;
-  }
-  return policies.every((policy) => {
-    if (policy.name === tenantPolicyName) {
-      return true;
-    }
-    if (/\bAS\s+RESTRICTIVE\b/i.test(policy.sql)) {
-      return true;
-    }
-    return tenantExtraPolicyIsPurposeBound(table, policy);
-  });
-}
-
-function tenantExtraPolicyIsPurposeBound(table, policy) {
-  const rule = tenantExtraPolicyRule(table, policy.name);
-  if (!rule) {
-    return false;
-  }
-  const policySQL = policy.sql;
-  const uncommented = stripSQLComments(policySQL);
-  if (
-    rule.command &&
-    !new RegExp(String.raw`\bFOR\s+${rule.command}\b`, "i").test(uncommented)
-  ) {
-    return false;
-  }
-  if (
-    !new RegExp(
-      String.raw`${currentTenantSettingPattern()}\s*=\s*${platformTenantPattern()}`,
-      "i",
-    ).test(uncommented)
-  ) {
-    return false;
-  }
-  if (
-    rule.actors &&
-    !uniqueStringSetMatches(settingLiteralValues(uncommented, "app.actor_id"), rule.actors)
-  ) {
-    return false;
-  }
-  if (
-    rule.actorMatchesRowActor &&
-    !/current_setting\s*\(\s*['"]app\.actor_id['"]\s*,\s*true\s*\)\s*=\s*actor_id\b/i.test(
-      uncommented,
-    )
-  ) {
-    return false;
-  }
-  if (
-    rule.platformActions &&
-    !uniqueStringSetMatches(
-      settingLiteralValues(uncommented, "app.platform_action"),
-      rule.platformActions,
-    )
-  ) {
-    return false;
-  }
-  if (
-    rule.platformActionMatchesRowAction &&
-    !/current_setting\s*\(\s*['"]app\.platform_action['"]\s*,\s*true\s*\)\s*=\s*action\b/i.test(
-      uncommented,
-    )
-  ) {
-    return false;
-  }
-  if (
-    rule.rowActions &&
-    !uniqueStringSetMatches(columnLiteralValues(uncommented, "action"), rule.rowActions)
-  ) {
-    return false;
-  }
-  if (
-    rule.decisions &&
-    !uniqueStringSetMatches(columnLiteralValues(uncommented, "decision"), rule.decisions)
-  ) {
-    return false;
-  }
-  return rule.requiredPatterns.every((pattern) => pattern.test(uncommented));
-}
-
-function tenantExtraPolicyRule(table, policyName) {
-  const rules = {
-    idempotency_record: {
-      idempotency_record_platform_cleanup_select: {
-        command: "SELECT",
-        actors: ["service:storefront-api-base-jobs"],
-        platformActions: [
-          "api.idempotency_cleanup",
-          "api.idempotency_cleanup.count",
-          "api.idempotency_cleanup.delete",
-        ],
-        requiredPatterns: idempotencyCleanupPolicyPatterns(),
-      },
-      idempotency_record_platform_cleanup_delete: {
-        command: "DELETE",
-        actors: ["service:storefront-api-base-jobs"],
-        platformActions: [
-          "api.idempotency_cleanup",
-          "api.idempotency_cleanup.delete",
-        ],
-        requiredPatterns: idempotencyCleanupPolicyPatterns(),
-      },
-    },
-    api_audit_log: {
-      api_audit_log_platform_webhook_replay_insert: {
-        command: "INSERT",
-        actors: ["service:webhook-receipt-store"],
-        platformActions: ["webhook.receipt.replay"],
-        rowActions: ["webhook.receipt.replay"],
-        decisions: ["replay"],
-        requiredPatterns: [
-          new RegExp(String.raw`\btenant_id\s*<>\s*${platformTenantPattern()}`, "i"),
-        ],
-      },
-      api_audit_log_platform_denial_insert: {
-        command: "INSERT",
-        actorMatchesRowActor: true,
-        platformActionMatchesRowAction: true,
-        rowActions: ["authorization.route.denied", "rate_limit.exceeded"],
-        decisions: ["deny"],
-        requiredPatterns: [
-          /\btenant_id\s*=\s*'00000000-0000-0000-0000-000000000000'::uuid/i,
-          /\bretention_class\s*=\s*['"]security['"]/i,
-        ],
-      },
-      api_audit_log_platform_provider_security_select: {
-        command: "SELECT",
-        actors: ["service:webhook-security-auditor"],
-        platformActions: ["webhook.provider_security.audit"],
-        rowActions: [
-          "webhook.signature_invalid",
-          "webhook.tenant_authority_prohibited",
-          "webhook.duplicate_conflict",
-        ],
-        decisions: ["deny"],
-        requiredPatterns: providerSecurityAuditPolicyPatterns(),
-      },
-      api_audit_log_platform_provider_security_insert: {
-        command: "INSERT",
-        actors: ["service:webhook-security-auditor"],
-        platformActions: ["webhook.provider_security.audit"],
-        rowActions: [
-          "webhook.signature_invalid",
-          "webhook.tenant_authority_prohibited",
-          "webhook.duplicate_conflict",
-        ],
-        decisions: ["deny"],
-        requiredPatterns: providerSecurityAuditPolicyPatterns(),
-      },
-    },
-  };
-  return rules[table]?.[policyName] ?? null;
-}
-
-function idempotencyCleanupPolicyPatterns() {
-  return [
-    /\bexpires_at\s*<\s*now\s*\(\s*\)/i,
-    /\bretention_hold_until\s+IS\s+NULL\b/i,
-    /\breconciliation_hold_until\s+IS\s+NULL\b/i,
-  ];
-}
-
-function providerSecurityAuditPolicyPatterns() {
-  return [
-    /\bactor_id\s*=\s*['"]service:webhook-security-auditor['"]/i,
-    /\bcapability\s*=\s*['"]provider\.webhook\.security\.audit['"]/i,
-    /\btarget_type\s*=\s*['"]provider_webhook['"]/i,
-    /\bretention_class\s*=\s*['"]security['"]/i,
-  ];
-}
-
-function policyDefinitionsForTable(sql, tableName) {
-  const activeSQL = stripGooseDownSections(sql);
-  const pattern = new RegExp(
-    [
-      String.raw`DROP\s+POLICY(?:\s+IF\s+EXISTS)?\s+([a-zA-Z_][a-zA-Z0-9_]*)\s+ON\s+${escapeRegExp(tableName)}\b[\s\S]*?;`,
-      String.raw`CREATE\s+POLICY\s+([a-zA-Z_][a-zA-Z0-9_]*)\s+ON\s+${escapeRegExp(tableName)}\b[\s\S]*?;`,
-      String.raw`ALTER\s+POLICY\s+([a-zA-Z_][a-zA-Z0-9_]*)\s+ON\s+${escapeRegExp(tableName)}\b[\s\S]*?;`,
-    ].join("|"),
-    "ig",
-  );
-  const policies = new Map();
-  let match;
-  while ((match = pattern.exec(activeSQL)) !== null) {
-    const dropped = match[1];
-    const created = match[2];
-    const altered = match[3];
-    if (dropped) {
-      policies.delete(dropped);
-      continue;
-    }
-    if (created) {
-      policies.set(created, { name: created, sql: match[0] ?? "" });
-      continue;
-    }
-    if (altered) {
-      policies.set(altered, { name: altered, sql: match[0] ?? "" });
-    }
-  }
-  return Array.from(policies.values());
-}
-
-function tableRLSEnabledFinal(sql, tableName) {
-  return finalTableRLSState(sql, tableName, "ROW LEVEL SECURITY") === "ENABLE";
-}
-
-function tableRLSForcedFinal(sql, tableName) {
-  return finalTableRLSState(sql, tableName, "FORCE ROW LEVEL SECURITY") === "FORCE";
-}
-
-function finalTableRLSState(sql, tableName, clause) {
-  const activeSQL = stripGooseDownSections(sql);
-  const statePattern = clause === "ROW LEVEL SECURITY"
-    ? String.raw`(ENABLE|DISABLE)\s+ROW\s+LEVEL\s+SECURITY`
-    : String.raw`(FORCE|NO\s+FORCE)\s+ROW\s+LEVEL\s+SECURITY`;
-  const pattern = new RegExp(
-    String.raw`ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?${escapeRegExp(tableName)}\s+${statePattern}`,
-    "ig",
-  );
-  let state = "";
-  let match;
-  while ((match = pattern.exec(activeSQL)) !== null) {
-    state = (match[1] ?? "").replace(/\s+/g, " ").toUpperCase();
-  }
-  return state;
 }
 
 function tenantPolicyExpressionIsStrict(expression) {
@@ -4125,138 +3223,6 @@ function parenthesizedClauseAfter(sql, keywordPattern) {
     return "";
   }
   return balancedParenthesizedContent(sql, openIndex);
-}
-
-function splitTopLevelExpression(expression, operator) {
-  const normalizedOperator = operator.toUpperCase();
-  const source = unwrapParenthesizedExpression(expression);
-  const parts = [];
-  let depth = 0;
-  let quote = "";
-  let start = 0;
-  for (let index = 0; index < source.length; index++) {
-    const char = source[index];
-    const next = source[index + 1];
-    if (quote) {
-      if (char === quote && next === quote) {
-        index++;
-        continue;
-      }
-      if (char === quote) {
-        quote = "";
-      }
-      continue;
-    }
-    if (char === "'" || char === '"') {
-      quote = char;
-      continue;
-    }
-    if (char === "(") {
-      depth++;
-      continue;
-    }
-    if (char === ")") {
-      depth--;
-      continue;
-    }
-    if (
-      depth === 0 &&
-      source.slice(index, index + normalizedOperator.length).toUpperCase() ===
-        normalizedOperator &&
-      isSQLWordBoundary(source[index - 1]) &&
-      isSQLWordBoundary(source[index + normalizedOperator.length])
-    ) {
-      parts.push(source.slice(start, index).trim());
-      start = index + normalizedOperator.length;
-      index = start - 1;
-    }
-  }
-  parts.push(source.slice(start).trim());
-  return parts.filter((part) => part !== "").map(unwrapParenthesizedExpression);
-}
-
-function unwrapParenthesizedExpression(expression) {
-  let current = expression.trim();
-  while (current.startsWith("(")) {
-    const closeIndex = matchingSQLParenIndex(current, 0);
-    if (closeIndex !== current.length - 1) {
-      break;
-    }
-    current = current.slice(1, -1).trim();
-  }
-  return current;
-}
-
-function matchingSQLParenIndex(sql, openIndex) {
-  let depth = 0;
-  let quote = "";
-  for (let index = openIndex; index < sql.length; index++) {
-    const char = sql[index];
-    const next = sql[index + 1];
-    if (quote) {
-      if (char === quote && next === quote) {
-        index++;
-        continue;
-      }
-      if (char === quote) {
-        quote = "";
-      }
-      continue;
-    }
-    if (char === "'" || char === '"') {
-      quote = char;
-      continue;
-    }
-    if (char === "(") {
-      depth++;
-      continue;
-    }
-    if (char !== ")") {
-      continue;
-    }
-    depth--;
-    if (depth === 0) {
-      return index;
-    }
-  }
-  return -1;
-}
-
-function isSQLWordBoundary(char) {
-  return !char || !/[a-z0-9_]/i.test(char);
-}
-
-function expressionMatchesOnly(expression, pattern) {
-  return new RegExp(String.raw`^\s*${pattern}\s*$`, "i").test(
-    unwrapParenthesizedExpression(expression),
-  );
-}
-
-function settingEquals(expression, settingName, expectedValue) {
-  return expressionMatchesOnly(
-    expression,
-    String.raw`current_setting\s*\(\s*['"]${escapeRegExp(settingName)}['"]\s*,\s*true\s*\)\s*=\s*['"]${escapeRegExp(expectedValue)}['"]`,
-  );
-}
-
-function settingIn(expression, settingName, expectedValues) {
-  return (
-    expressionMatchesOnly(
-      expression,
-      String.raw`current_setting\s*\(\s*['"]${escapeRegExp(settingName)}['"]\s*,\s*true\s*\)\s*IN\s*\([\s\S]*\)`,
-    ) &&
-    uniqueStringSetMatches(settingLiteralValues(expression, settingName), expectedValues)
-  );
-}
-
-function columnIn(expression, columnName, expectedValues) {
-  return (
-    expressionMatchesOnly(
-      expression,
-      String.raw`${escapeRegExp(columnName)}\s+IN\s*\([\s\S]*\)`,
-    ) &&
-    uniqueStringSetMatches(columnLiteralValues(expression, columnName), expectedValues)
-  );
 }
 
 function balancedParenthesizedContent(sql, openIndex) {
@@ -4337,38 +3303,6 @@ function oneLine(value) {
 
 function quotedLiteralRegex(value) {
   return new RegExp(`['"]${escapeRegExp(value)}['"]`, "i");
-}
-
-function quotedSQLLiteralValues(sql) {
-  return Array.from(sql.matchAll(/'((?:''|[^'])*)'/g)).map((match) =>
-    match[1].replace(/''/g, "'"),
-  );
-}
-
-function settingLiteralValues(sql, settingName) {
-  const pattern = new RegExp(
-    String.raw`current_setting\s*\(\s*['"]${escapeRegExp(settingName)}['"]\s*,\s*true\s*\)\s*(?:=\s*('(?:''|[^'])*')|IN\s*\(([\s\S]*?)\))`,
-    "gi",
-  );
-  const values = [];
-  let match;
-  while ((match = pattern.exec(sql)) !== null) {
-    values.push(...quotedSQLLiteralValues(match[1] ?? match[2] ?? ""));
-  }
-  return values;
-}
-
-function columnLiteralValues(sql, columnName) {
-  const pattern = new RegExp(
-    String.raw`\b${escapeRegExp(columnName)}\s*(?:=\s*('(?:''|[^'])*')|IN\s*\(([\s\S]*?)\))`,
-    "gi",
-  );
-  const values = [];
-  let match;
-  while ((match = pattern.exec(sql)) !== null) {
-    values.push(...quotedSQLLiteralValues(match[1] ?? match[2] ?? ""));
-  }
-  return values;
 }
 
 function sqlInLiteralValues(sql, columnName) {

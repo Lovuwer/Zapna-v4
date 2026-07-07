@@ -1,0 +1,99 @@
+{
+  "schema_version": "v2-026-client-analytics.invalid.v1",
+  "spec_id": "V2-026",
+  "privacy_classification": "invalid_pii_fixture",
+  "invalid_events": [
+    {
+      "name": "secure_storage_only",
+      "analytics_event": "auth_step_up_token_cache_write",
+      "payload": {
+        "step_up_token": "invalid-fixture-step-up-token"
+      },
+      "expected_error": "raw_step_up_token_disallowed"
+    },
+    {
+      "name": "local_cache_raw_phone_rejection",
+      "analytics_event": "auth_phone_risk_client_cache",
+      "payload": {
+        "phone_number": "invalid-fixture-phone-value"
+      },
+      "expected_error": "raw_phone_disallowed"
+    },
+    {
+      "name": "nested_raw_phone_rejection",
+      "analytics_event": "auth_phone_risk_client_cache",
+      "payload": {
+        "properties": {
+          "phone_number": "invalid-fixture-phone-value"
+        }
+      },
+      "expected_error": "raw_phone_disallowed"
+    },
+    {
+      "name": "old_runtime_typed_upgrade_error",
+      "analytics_event": "auth_problem_unhandled",
+      "payload": {
+        "unknown_problem_code": "auth.invalid_token"
+      },
+      "expected_error": "unknown_auth_problem_code_requires_upgrade"
+    },
+    {
+      "name": "same_device_continuation_after_restart",
+      "analytics_event": "auth_device_binding_restore",
+      "payload": {
+        "raw_device_secret": "invalid-fixture-device-secret"
+      },
+      "expected_error": "raw_device_secret_disallowed"
+    },
+    {
+      "name": "offline_high_risk_queue_denial",
+      "analytics_event": "auth_offline_high_risk_queue",
+      "payload": {
+        "queued_step_up_token": "invalid-fixture-queued-token"
+      },
+      "expected_error": "offline_high_risk_queue_disallowed"
+    },
+    {
+      "name": "otp_value_rejection",
+      "analytics_event": "auth_otp_client_entry",
+      "payload": {
+        "otp": "invalid-fixture-otp-code"
+      },
+      "expected_error": "raw_otp_disallowed"
+    },
+    {
+      "name": "target_id_rejection",
+      "analytics_event": "auth_step_up_target_selected",
+      "payload": {
+        "target_id": "invalid-fixture-target-id"
+      },
+      "expected_error": "raw_target_id_disallowed"
+    },
+    {
+      "name": "nonce_rejection",
+      "analytics_event": "auth_step_up_nonce_seen",
+      "payload": {
+        "nonce": "invalid-fixture-nonce"
+      },
+      "expected_error": "raw_nonce_disallowed"
+    },
+    {
+      "name": "webauthn_payload_rejection",
+      "analytics_event": "auth_webauthn_client_payload",
+      "payload": {
+        "webauthn_payload": {
+          "raw": "invalid-fixture-webauthn"
+        }
+      },
+      "expected_error": "raw_webauthn_payload_disallowed"
+    },
+    {
+      "name": "full_ip_rejection",
+      "analytics_event": "auth_client_network_context",
+      "payload": {
+        "full_ip": "invalid-fixture-ip-address"
+      },
+      "expected_error": "full_ip_disallowed"
+    }
+  ]
+}

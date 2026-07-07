@@ -1,0 +1,25 @@
+title = "Zapna secret scanning configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "False positives for documented placeholders, test fixtures, and generated scanner evidence."
+regexTarget = "line"
+paths = [
+  '''^artifacts/security/''',
+]
+regexes = [
+  '''actor\.IdempotencyKey\s*=\s*"policy-[a-z0-9-]+"''',
+  '''Key:\s*"idem-key-plan-026"''',
+  '''API version mismatch, deprecation/sunset interceptors''',
+  '''action_key:\s*"account_delete"''',
+  '''action_key:\s*"4e9c4c92-6e1e-4d34-9d8f-8e4ff2db65e9"''',
+  '''SEC-V2-026-NO-PROVIDER-SECRET''',
+  '''policy_key"\s*:\s*"operator\.mutation\.default\.v1"''',
+  '''Bearer sk_live_1234567890abcdef''',
+  '''razorpay_secret=top-secret''',
+  '''credentials, city/SLA/commercial terms''',
+  '''direct provider APIs, web/RAG/vector retrieval''',
+  '''API compatibility, internal/closed testing until OQ-010 resolved''',
+]

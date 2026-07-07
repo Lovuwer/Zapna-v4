@@ -1,0 +1,994 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/zapna/core/internal/apiversioning"
+	"github.com/zapna/core/internal/buildinfo"
+)
+
+const (
+	AuthClassNone              = "none"
+	AuthClassPublic            = "public"
+	AuthClassBearer            = "bearer"
+	AuthClassInternalNetwork   = "internal_network"
+	AuthClassServiceToken      = "service_token"
+	AuthClassProviderSignature = "provider_signature"
+
+	TenantSourceNone            = "none"
+	TenantSourceJWTMembership   = "jwt_membership"
+	TenantSourceObjectLookup    = "object_lookup"
+	TenantSourceProviderMapping = "provider_mapping"
+	TenantSourcePlatformCase    = "platform_case"
+	TenantSourceWorkerSource    = "worker_source"
+
+	MiddlewareRequestID                     = "request_id"
+	MiddlewareRawBodyCapture                = "raw_body_capture"
+	MiddlewareProviderSignatureVerification = "provider_signature_verification"
+	MiddlewareSchemaValidation              = "schema_validation"
+	MiddlewareAuthn                         = "authn"
+	MiddlewareTenantResolution              = "tenant_resolution"
+	MiddlewareRateLimit                     = "rate_limit"
+	MiddlewareIdempotency                   = "idempotency"
+	MiddlewareObjectAuthorization           = "object_authorization"
+	MiddlewareStepUpGuard                   = "step_up_guard"
+	MiddlewareHandler                       = "handler"
+	MiddlewareAuditResponse                 = "audit_response"
+)
+
+type PaginationMetadata struct {
+	CursorFields   []string
+	DefaultSort    string
+	MaxLimit       int
+	AllowedFilters []string
+}
+
+type RouteRecord struct {
+	Method               string
+	Path                 string
+	OperationID          string
+	RequestSchema        string
+	ResponseSchema       string
+	Example              map[string]any
+	AuthAudience         string
+	AuthClass            string
+	AuthAdapter          string
+	TokenFreshness       string
+	TenantSource         string
+	ObjectPredicate      string
+	Capability           string
+	Capabilities         []string
+	StepUpAction         string
+	StepUpActions        []string
+	IdempotencyScope     string
+	RateLimitPolicyKey   string
+	AuditEvent           string
+	ErrorCodes           []string
+	Pagination           *PaginationMetadata
+	GeneratedClientTag   string
+	PackageExportName    string
+	APIMajor             int
+	SchemaVersion        string
+	NamespacePathPrefix  string
+	LifecycleStatus      string
+	DeprecatedAt         time.Time
+	SunsetAt             time.Time
+	ForceUpgradeAllowed  bool
+	KillSwitchAllowed    bool
+	MobileImpactRequired bool
+	ReplacementRoute     string
+	MigrationDocURL      string
+	Internal             bool
+	Hidden               bool
+}
+
+func ValidateRouteRecord(record RouteRecord) error {
+	record = normalizeRouteRecord(record)
+	if record.Method == "" || record.Path == "" || record.OperationID == "" ||
+		record.RequestSchema == "" || record.ResponseSchema == "" || record.Example == nil ||
+		record.AuthAudience == "" || record.AuthClass == "" || record.TenantSource == "" ||
+		record.ObjectPredicate == "" || record.Capability == "" || record.RateLimitPolicyKey == "" ||
+		record.AuditEvent == "" || len(record.ErrorCodes) == 0 || record.GeneratedClientTag == "" ||
+		record.PackageExportName == "" {
+		return errors.New("route record is missing required V2-004 metadata")
+	}
+	if !allowedRoutePath(record.Path) || strings.Contains(record.Path, "{tenant_slug}") {
+		return errors.New("route path is not allowed by V2-050")
+	}
+	if err := validateV2050RouteMetadata(record); err != nil {
+		return err
+	}
+	if strings.HasPrefix(record.OperationID, "tmp") || strings.Contains(record.OperationID, " ") {
+		return errors.New("operation id is not stable")
+	}
+	if routeRequiresIdempotency(record) && record.IdempotencyScope == "" {
+		return errors.New("mutating route requires idempotency scope")
+	}
+	if strings.HasPrefix(record.Path, "/v1/webhooks/") && record.AuthClass != AuthClassProviderSignature {
+		return errors.New("provider webhook route requires provider_signature auth")
+	}
+	return nil
+}
+
+func allowedRoutePath(path string) bool {
+	if path == "/health" || path == "/readiness" || path == "/metrics" || path == "/v1/openapi.json" || path == "/v1/version" {
+		return true
+	}
+	for _, prefix := range []string{
+		"/v1/customer/", "/v1/operator/", "/v1/owner/", "/v1/admin/", "/v1/auth/",
+		"/v1/mobile/customer/", "/v1/mobile/picker/", "/v1/mobile/rider/",
+		"/v1/web/", "/v1/webhooks/", "/v1/_meta/",
+	} {
+		if strings.HasPrefix(path, prefix) {
+			return !strings.HasPrefix(path, "/v1/op/") && !strings.HasPrefix(path, "/v1/platform/")
+		}
+	}
+	return false
+}
+
+func routeRequiresIdempotency(record RouteRecord) bool {
+	return methodRequiresIdempotency(record.Method)
+}
+
+func methodRequiresIdempotency(method string) bool {
+	switch method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		return true
+	default:
+		return false
+	}
+}
+
+func OperationFromRouteRecord(record RouteRecord) (huma.Operation, error) {
+	record = normalizeRouteRecord(record)
+	if err := ValidateRouteRecord(record); err != nil {
+		return huma.Operation{}, err
+	}
+	security := securityRequirementFor(record)
+	extensions := map[string]any{
+		"x-zapna-tenant-source":          record.TenantSource,
+		"x-zapna-auth-class":             record.AuthClass,
+		"x-zapna-auth-adapter":           record.AuthAdapter,
+		"x-zapna-capability":             record.Capability,
+		"x-zapna-capabilities":           append([]string(nil), record.Capabilities...),
+		"x-zapna-object-auth":            record.ObjectPredicate,
+		"x-zapna-idempotency-scope":      record.IdempotencyScope,
+		"x-zapna-rate-limit":             record.RateLimitPolicyKey,
+		"x-zapna-audit-event":            record.AuditEvent,
+		"x-zapna-pagination":             record.Pagination,
+		"x-zapna-error-codes":            record.ErrorCodes,
+		"x-zapna-generated-client-tag":   record.GeneratedClientTag,
+		"x-zapna-package-export":         record.PackageExportName,
+		"x-zapna-api-major":              record.APIMajor,
+		"x-zapna-schema-version":         record.SchemaVersion,
+		"x-zapna-namespace-path-prefix":  record.NamespacePathPrefix,
+		"x-zapna-route-lifecycle-status": record.LifecycleStatus,
+		"x-zapna-force-upgrade-allowed":  record.ForceUpgradeAllowed,
+		"x-zapna-kill-switch-allowed":    record.KillSwitchAllowed,
+		"x-zapna-mobile-impact-required": record.MobileImpactRequired,
+		"x-zapna-replacement-route":      record.ReplacementRoute,
+		"x-zapna-migration-doc-url":      record.MigrationDocURL,
+	}
+	if !record.DeprecatedAt.IsZero() {
+		extensions["x-zapna-deprecated-at"] = record.DeprecatedAt.UTC().Format(time.RFC3339)
+	}
+	if !record.SunsetAt.IsZero() {
+		extensions["x-zapna-sunset-at"] = record.SunsetAt.UTC().Format(time.RFC3339)
+	}
+	if record.StepUpAction != "" {
+		extensions["x-zapna-step-up-action"] = record.StepUpAction
+	}
+	if len(record.StepUpActions) > 0 {
+		extensions["x-zapna-step-up-actions"] = append([]string(nil), record.StepUpActions...)
+	}
+	return huma.Operation{
+		Method:      record.Method,
+		Path:        record.Path,
+		OperationID: record.OperationID,
+		Summary:     record.OperationID,
+		Tags:        []string{record.GeneratedClientTag},
+		Security:    security,
+		Middlewares: routeLifecycleMiddlewares(record),
+		Extensions:  extensions,
+	}, nil
+}
+
+func securityRequirementFor(record RouteRecord) []map[string][]string {
+	switch record.AuthClass {
+	case AuthClassBearer:
+		return []map[string][]string{{"BearerAuth": {}}}
+	case AuthClassInternalNetwork:
+		return []map[string][]string{{"InternalNetworkAuth": {}, "InternalContractTokenAuth": {}}}
+	case AuthClassServiceToken:
+		return []map[string][]string{{"ServiceTokenAuth": {}}}
+	case AuthClassProviderSignature:
+		return []map[string][]string{{"ProviderSignatureAuth": {}}}
+	default:
+		return []map[string][]string{}
+	}
+}
+
+func RegisterRoute[I any, O any](app huma.API, record RouteRecord, handler func(context.Context, *I) (*O, error)) error {
+	normalized := normalizeRouteRecord(record)
+	if normalized.LifecycleStatus == "sunset" {
+		return errors.New("sunset route must not be registered with an active handler")
+	}
+	op, err := OperationFromRouteRecord(record)
+	if err != nil {
+		return err
+	}
+	type output struct {
+		Body O
+	}
+	huma.Register(app, op, func(ctx context.Context, input *I) (*output, error) {
+		value, err := handler(ctx, input)
+		if err != nil {
+			return nil, err
+		}
+		if value == nil {
+			return &output{}, nil
+		}
+		return &output{Body: *value}, nil
+	})
+	return nil
+}
+
+func routeLifecycleMiddlewares(record RouteRecord) huma.Middlewares {
+	status := apiversioning.RouteLifecycleStatus(record.LifecycleStatus)
+	if status != apiversioning.RouteStatusDeprecated && status != apiversioning.RouteStatusSunset {
+		return nil
+	}
+	headerContext := apiversioning.DeprecationHeaderContext{
+		DeprecatedAt:     record.DeprecatedAt,
+		SunsetAt:         record.SunsetAt,
+		ReplacementRoute: record.ReplacementRoute,
+		MigrationDocURL:  record.MigrationDocURL,
+	}
+	return huma.Middlewares{func(ctx huma.Context, next func(huma.Context)) {
+		switch status {
+		case apiversioning.RouteStatusDeprecated:
+			headers := http.Header{}
+			apiversioning.ApplyDeprecationHeaders(headers, headerContext)
+			applyHumaHeaders(ctx, headers)
+			apiversioning.RecordDeprecationHeadersAttachedFor(apiversioning.RouteLifecycleDecision{
+				RoutePattern:  record.Path,
+				Method:        record.Method,
+				APIMajor:      record.APIMajor,
+				SchemaVersion: record.SchemaVersion,
+				Status:        apiversioning.RouteStatusDeprecated,
+			})
+			next(ctx)
+		case apiversioning.RouteStatusSunset:
+			headers := http.Header{}
+			apiversioning.ApplySunsetHeaders(headers, headerContext)
+			applyHumaHeaders(ctx, headers)
+			requestID, _ := ResolveRequestID(ctx.Header(RequestIDHeader))
+			ctx.SetHeader(RequestIDHeader, requestID)
+			ctx.SetHeader("Content-Type", ProblemContentType)
+			ctx.SetStatus(http.StatusGone)
+			_ = json.NewEncoder(ctx.BodyWriter()).Encode(NewProblem("api.route_sunset", requestID, nil, map[string]any{
+				"successor":      record.ReplacementRoute,
+				"migration_doc":  record.MigrationDocURL,
+				"api_major":      record.APIMajor,
+				"schema_version": record.SchemaVersion,
+				"route_pattern":  record.Path,
+			}))
+		default:
+			next(ctx)
+		}
+	}}
+}
+
+func applyHumaHeaders(ctx huma.Context, headers http.Header) {
+	for key, values := range headers {
+		for index, value := range values {
+			if index == 0 {
+				ctx.SetHeader(key, value)
+				continue
+			}
+			ctx.AppendHeader(key, value)
+		}
+	}
+}
+
+func IngressMiddlewareOrderFor(record RouteRecord) []string {
+	order := []string{MiddlewareRequestID}
+	if strings.HasPrefix(record.Path, "/v1/webhooks/") {
+		order = append(order, MiddlewareRawBodyCapture, MiddlewareProviderSignatureVerification)
+	}
+	order = append(order,
+		MiddlewareSchemaValidation,
+		MiddlewareAuthn,
+		MiddlewareTenantResolution,
+		MiddlewareRateLimit,
+		MiddlewareIdempotency,
+		MiddlewareObjectAuthorization,
+	)
+	if record.StepUpAction != "" || len(record.StepUpActions) > 0 {
+		order = append(order, MiddlewareStepUpGuard)
+	}
+	return append(order, MiddlewareHandler, MiddlewareAuditResponse)
+}
+
+var schemaVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+
+func normalizeRouteRecord(record RouteRecord) RouteRecord {
+	if record.LifecycleStatus == "" {
+		record.LifecycleStatus = "active"
+	}
+	if record.SchemaVersion == "" {
+		record.SchemaVersion = "1.0.0"
+	}
+	if record.APIMajor == 0 {
+		record.APIMajor, _ = apiMajorFromPath(record.Path)
+	}
+	if record.NamespacePathPrefix == "" {
+		record.NamespacePathPrefix = inferNamespacePathPrefix(record.Path)
+	}
+	if record.Internal || record.AuthClass == AuthClassInternalNetwork || record.AuthAudience == "internal" {
+		record.Internal = true
+	}
+	if len(record.Capabilities) == 0 && record.Capability != "" {
+		record.Capabilities = []string{record.Capability}
+	}
+	return record
+}
+
+func validateV2050RouteMetadata(record RouteRecord) error {
+	if record.LifecycleStatus != "active" && record.LifecycleStatus != "deprecated" && record.LifecycleStatus != "sunset" && record.LifecycleStatus != "proposed" {
+		return errors.New("route lifecycle status is not supported")
+	}
+	if !schemaVersionPattern.MatchString(record.SchemaVersion) {
+		return errors.New("route schema version must be SemVer")
+	}
+	if isUnversionedException(record.Path) {
+		return nil
+	}
+	if record.NamespacePathPrefix == "" {
+		return errors.New("route record is missing namespace path prefix")
+	}
+	if record.APIMajor <= 0 {
+		return errors.New("route record is missing API major")
+	}
+	major, err := apiMajorFromPath(record.Path)
+	if err != nil {
+		return err
+	}
+	if major != record.APIMajor {
+		return errors.New("route API major does not match path")
+	}
+	if !isCanonicalNamespace(record.NamespacePathPrefix) {
+		return errors.New("route namespace is not registered as a V2-050 canonical root")
+	}
+	if namespaceMajor, err := apiMajorFromPath(record.NamespacePathPrefix); err != nil || namespaceMajor != record.APIMajor {
+		return errors.New("route API major does not match namespace")
+	}
+	if !templateAwarePathPrefixMatch(record.NamespacePathPrefix, record.Path) {
+		return errors.New("route path does not segment-boundary match namespace")
+	}
+	if record.Path == "/v1/webhooks/{provider}/{event_family}" && record.LifecycleStatus == "active" {
+		return errors.New("active webhook provider event-family catch-all is forbidden")
+	}
+	return nil
+}
+
+func isUnversionedException(path string) bool {
+	return path == "/health" || path == "/readiness" || path == "/metrics"
+}
+
+func apiMajorFromPath(path string) (int, error) {
+	if !strings.HasPrefix(path, "/v") {
+		return 0, errors.New("route path does not start with API major")
+	}
+	rest := strings.TrimPrefix(path, "/v")
+	slash := strings.Index(rest, "/")
+	if slash <= 0 {
+		return 0, errors.New("route path does not include API major segment")
+	}
+	return strconv.Atoi(rest[:slash])
+}
+
+func inferNamespacePathPrefix(path string) string {
+	switch {
+	case path == "/v1/openapi.json":
+		return "/v1/openapi.json"
+	case strings.HasPrefix(path, "/v1/mobile/customer/"):
+		return "/v1/mobile/customer"
+	case strings.HasPrefix(path, "/v1/mobile/picker/"):
+		return "/v1/mobile/picker"
+	case strings.HasPrefix(path, "/v1/mobile/rider/"):
+		return "/v1/mobile/rider"
+	case strings.HasPrefix(path, "/v1/webhooks/"):
+		return "/v1/webhooks/{provider}"
+	case strings.HasPrefix(path, "/v1/web/"):
+		return "/v1/web/{surface}"
+	case strings.HasPrefix(path, "/v1/_meta/"):
+		return "/v1/_meta"
+	}
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	if len(parts) >= 2 && parts[0] == "v1" {
+		return "/" + parts[0] + "/" + parts[1]
+	}
+	return ""
+}
+
+func isCanonicalNamespace(prefix string) bool {
+	switch prefix {
+	case "/v1/customer", "/v1/operator", "/v1/owner", "/v1/admin", "/v1/auth",
+		"/v1/mobile/customer", "/v1/mobile/picker", "/v1/mobile/rider",
+		"/v1/web/{surface}", "/v1/webhooks/{provider}", "/v1/_meta", "/v1/openapi.json", "/v1/version":
+		return true
+	default:
+		return false
+	}
+}
+
+func templateAwarePathPrefixMatch(prefix, path string) bool {
+	if path == prefix || strings.HasPrefix(path, prefix+"/") {
+		return true
+	}
+	prefixSegments := strings.Split(strings.Trim(prefix, "/"), "/")
+	pathSegments := strings.Split(strings.Trim(path, "/"), "/")
+	if len(pathSegments) < len(prefixSegments) {
+		return false
+	}
+	for index, segment := range prefixSegments {
+		if strings.HasPrefix(segment, "{") && strings.HasSuffix(segment, "}") {
+			if pathSegments[index] == "" || strings.Contains(pathSegments[index], "{") {
+				return false
+			}
+			continue
+		}
+		if pathSegments[index] != segment {
+			return false
+		}
+	}
+	return true
+}
+
+func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
+	return []RouteRecord{
+		baseRouteRecord(http.MethodGet, "/health", "getHealth", "public.read", AuthClassNone, "public", false),
+		baseRouteRecord(http.MethodGet, "/readiness", "getReadiness", "system.readiness.read", AuthClassInternalNetwork, "internal", true),
+		baseRouteRecord(http.MethodGet, "/metrics", "getInternalMetrics", "metrics.read", AuthClassInternalNetwork, "internal", true),
+		openAPIRouteRecord(),
+		versionRouteRecord(info),
+		metaRouteRecord(http.MethodGet, "/v1/_meta/version-policy", "getVersionPolicy"),
+		metaRouteRecord(http.MethodGet, "/v1/_meta/routes", "listAPIRoutes"),
+		metaRouteRecord(http.MethodGet, "/v1/_meta/api-namespaces", "listAPINamespaces"),
+		metaRouteRecord(http.MethodGet, "/v1/_meta/web-build", "getWebBuild"),
+		metaRouteRecord(http.MethodGet, "/v1/_meta/support/blocked-client", "getBlockedClientSupport"),
+		authStepUpJWKSRouteRecord(),
+		authOTPSendRouteRecord(),
+		authOTPVerifyRouteRecord(),
+		authSessionContextRouteRecord(),
+		authStepUpChallengeCreateRouteRecord(),
+		authStepUpChallengeVerifyRouteRecord(),
+		authLogoutRouteRecord(),
+		authLogoutAllRouteRecord(),
+		authSessionListRouteRecord(),
+		authSessionRevokeRouteRecord(),
+		authSupportRecoveryRiskUnlockRouteRecord(),
+		adminRouteRecord(http.MethodGet, "/v1/admin/api-versioning/namespaces", "listAPIVersioningNamespaces", "api.versioning.read", "", "api_version.registry_viewed"),
+		adminRouteRecord(http.MethodPost, "/v1/admin/api-versioning/namespaces", "createAPIVersioningNamespace", "api.versioning.namespace.write", "api.versioning.namespace.write.v1", "api_version.namespace_created"),
+		adminRouteRecord(http.MethodGet, "/v1/admin/api-versioning/routes", "listAPIVersioningRoutes", "api.versioning.read", "", "api_version.registry_viewed"),
+		adminRouteRecord(http.MethodPost, "/v1/admin/api-versioning/routes", "registerAPIVersioningRoute", "api.versioning.route.write", "api.versioning.route.write.v1", "api_version.route_registered"),
+		adminRouteRecord(http.MethodPatch, "/v1/admin/api-versioning/routes/{route_version_id}", "patchAPIVersioningRoute", "api.versioning.route.write", "api.versioning.route.write.v1", "api_version.route_deprecated"),
+		adminRouteRecord(http.MethodPost, "/v1/admin/api-versioning/routes/{route_version_id}/emergency-sunset", "emergencySunsetAPIVersioningRoute", "api.versioning.emergency_sunset", "api.versioning.emergency_sunset.v1", "api_version.route_emergency_sunset"),
+		adminRouteRecord(http.MethodGet, "/v1/admin/api-versioning/mobile-policies", "listAPIVersioningMobilePolicies", "api.versioning.read", "", "api_version.registry_viewed"),
+		adminRouteRecord(http.MethodPost, "/v1/admin/api-versioning/mobile-policies", "createAPIVersioningMobilePolicy", "api.versioning.mobile_policy.write", "api.versioning.mobile_policy.write.v1", "api_version.mobile_policy_created"),
+		adminRouteRecord(http.MethodPatch, "/v1/admin/api-versioning/mobile-policies/{policy_id}", "patchAPIVersioningMobilePolicy", "api.versioning.mobile_policy.write", "api.versioning.mobile_policy.write.v1", "api_version.mobile_policy_activated"),
+		adminRouteRecord(http.MethodGet, "/v1/admin/api-versioning/compatibility", "getAPIVersioningCompatibility", "api.versioning.read", "", "api_version.registry_viewed"),
+		adminRouteRecord(http.MethodPost, "/v1/admin/api-versioning/eas-rollouts/{rollout_id}/decision", "recordAPIVersioningEASRolloutDecision", "api.versioning.eas_rollout.write", "api.versioning.eas_rollout.write.v1", "api_version.eas_rollout_decision"),
+	}
+}
+
+func authStepUpJWKSRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodGet, "/v1/auth/.well-known/jwks.json", "getAuthStepUpJWKS", "public.read", AuthClassNone, "public", false)
+	record.ResponseSchema = "StepUpJWKS"
+	record.Example = map[string]any{"keys": []any{}}
+	record.RateLimitPolicyKey = "public.meta.read.v1"
+	record.AuditEvent = "api.step_up_jwks.read"
+	record.ErrorCodes = []string{"rate.limit_exceeded", "auth.step_up_unavailable", "system.internal"}
+	record.GeneratedClientTag = "auth"
+	record.PackageExportName = "getAuthStepUpJWKS"
+	return normalizeRouteRecord(record)
+}
+
+func authOTPSendRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/auth/otp/send", "sendAuthOTP", "public."+authRouteMetadata(".otp.send"), AuthClassNone, "public", false)
+	record.RequestSchema = "OTPSendRequest"
+	record.ResponseSchema = "AuthOTPSendEnvelope"
+	record.Example = map[string]any{"delivery_hint": "if_allowed"}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.IdempotencyScope = authRouteMetadata(".otp.send.v1")
+	record.RateLimitPolicyKey = authRouteMetadata(".otp_send.phone_purpose.10m.v1")
+	record.AuditEvent = authRouteMetadata(".otp.requested")
+	record.ErrorCodes = []string{
+		"idempotency.key_missing",
+		"idempotency.key_invalid",
+		"idempotency.in_progress",
+		"idempotency.key_reuse",
+		"auth.rate_limited",
+		"auth.provider_unavailable_fail_closed",
+		"auth.device_risk_locked",
+		"auth.invalid_phone_format",
+		"auth.unsupported_client_version",
+		"auth.audit_unavailable",
+	}
+	record.GeneratedClientTag = "auth"
+	record.PackageExportName = "sendAuthOTP"
+	record.ForceUpgradeAllowed = true
+	record.KillSwitchAllowed = true
+	record.MobileImpactRequired = true
+	return normalizeRouteRecord(record)
+}
+
+func authOTPVerifyRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/auth/otp/verify", "verifyAuthOTP", "public."+authRouteMetadata(".otp.verify"), AuthClassNone, "public", false)
+	record.RequestSchema = "OTPVerifyRequest"
+	record.ResponseSchema = "AuthOTPVerifyEnvelope"
+	record.Example = map[string]any{"identity_context": map[string]any{"assurance_level": "aal1"}}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.IdempotencyScope = authRouteMetadata(".otp.verify.v1")
+	record.RateLimitPolicyKey = authRouteMetadata(".proof_verify_handoff.flow_ttl.v1")
+	record.AuditEvent = authRouteMetadata(".otp.verified")
+	record.ErrorCodes = []string{
+		"idempotency.key_missing",
+		"idempotency.key_invalid",
+		"idempotency.in_progress",
+		"idempotency.key_reuse",
+		"auth.otp_invalid",
+		"auth.otp_expired",
+		"auth.otp_max_attempts",
+		"auth.otp_risk_denied",
+		"auth.device_binding_failed",
+		"auth.identity_session_invalid",
+		"auth.identity_adapter_unavailable",
+		"auth.unsupported_client_version",
+		"auth.audit_unavailable",
+	}
+	record.GeneratedClientTag = "auth"
+	record.PackageExportName = "verifyAuthOTP"
+	record.ForceUpgradeAllowed = true
+	record.KillSwitchAllowed = true
+	record.MobileImpactRequired = true
+	return normalizeRouteRecord(record)
+}
+
+func authSessionContextRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/auth/session/context", "getAuthSessionContext", authRouteMetadata(".session.context"), AuthClassBearer, "customer_or_staff", false)
+	record.RequestSchema = "AuthSessionContextRequest"
+	record.ResponseSchema = "AuthSessionContextEnvelope"
+	record.Example = map[string]any{"actor_type": "customer", "assurance_level": "aal1"}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TokenFreshness = "current_kratos_session"
+	record.TenantSource = TenantSourceJWTMembership
+	record.IdempotencyScope = authRouteMetadata(".session.context.v1")
+	record.RateLimitPolicyKey = authRouteMetadata(".identity_adapter_context.session.60s.v1")
+	record.AuditEvent = authRouteMetadata(".identity_adapter.accepted")
+	record.ErrorCodes = []string{
+		"idempotency.key_missing",
+		"idempotency.key_invalid",
+		"idempotency.in_progress",
+		"idempotency.key_reuse",
+		"auth.identity_session_invalid",
+		"auth.identity_reauthentication_required",
+		"auth.identity_adapter_unavailable",
+		"auth.device_binding_failed",
+		"auth.audit_unavailable",
+	}
+	record.GeneratedClientTag = "auth"
+	record.PackageExportName = "getAuthSessionContext"
+	record.ForceUpgradeAllowed = true
+	record.KillSwitchAllowed = true
+	record.MobileImpactRequired = true
+	return normalizeRouteRecord(record)
+}
+
+func authStepUpChallengeCreateRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/auth/step-up/challenges", "createAuthStepUpChallenge", authRouteMetadata(".step_up.challenge.create"), AuthClassBearer, "customer_or_staff", false)
+	record.RequestSchema = "AuthStepUpChallengeCreateRequest"
+	record.ResponseSchema = "AuthStepUpChallengeCreateEnvelope"
+	record.Example = map[string]any{"challenge_id": "00000000-0000-4000-8000-000000000000", "required_proof_methods": []any{"otp"}}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TokenFreshness = "current_kratos_session"
+	record.TenantSource = TenantSourceObjectLookup
+	record.ObjectPredicate = "step_up_target"
+	record.Capabilities = []string{"action_registry_capability"}
+	record.IdempotencyScope = authRouteMetadata(".step_up.challenge.create.v1")
+	record.RateLimitPolicyKey = authRouteMetadata(".step_up_challenge.actor_action.10m.v1")
+	record.AuditEvent = authRouteMetadata(".step_up.challenge_created")
+	record.ErrorCodes = []string{
+		"idempotency.key_missing",
+		"idempotency.key_invalid",
+		"idempotency.in_progress",
+		"idempotency.key_reuse",
+		"request.invalid_json",
+		"request.validation_failed",
+		"auth.step_up_action_not_registered",
+		"auth.step_up_action_disabled",
+		"auth.capability_denied",
+		"auth.step_up_target_not_owned",
+		"auth.step_up_unavailable",
+		"auth.step_up_fresh_proof_unavailable",
+		"auth.sim_swap_risk",
+		"auth.recycled_number_risk",
+		"auth.device_risk_locked",
+		"auth.provider_unavailable_fail_closed",
+		"auth.identity_session_invalid",
+		"auth.identity_adapter_unavailable",
+		"auth.audit_unavailable",
+		"auth.rate_limited",
+	}
+	record.GeneratedClientTag = "auth"
+	record.PackageExportName = "createAuthStepUpChallenge"
+	record.ForceUpgradeAllowed = true
+	record.KillSwitchAllowed = true
+	record.MobileImpactRequired = true
+	return normalizeRouteRecord(record)
+}
+
+func authStepUpChallengeVerifyRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/auth/step-up/challenges/{challenge_id}/verify", "verifyAuthStepUpChallenge", authRouteMetadata(".step_up.challenge.verify"), AuthClassBearer, "customer_or_staff", false)
+	record.RequestSchema = "AuthStepUpChallengeVerifyRequest"
+	record.ResponseSchema = "AuthStepUpChallengeVerifyEnvelope"
+	record.Example = map[string]any{"action_key": "payment_method_remove", "expires_in_seconds": 180}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TokenFreshness = "current_kratos_session_plus_fresh_step_up_proof"
+	record.TenantSource = TenantSourceObjectLookup
+	record.ObjectPredicate = "step_up_challenge"
+	record.Capabilities = []string{"action_registry_capability"}
+	record.IdempotencyScope = authRouteMetadata(".step_up.challenge.verify.v1")
+	record.RateLimitPolicyKey = authRouteMetadata(".step_up_proof_verify.challenge_ttl.v1")
+	record.AuditEvent = authRouteMetadata(".step_up.proof_verified")
+	record.ErrorCodes = []string{
+		"idempotency.key_missing",
+		"idempotency.key_invalid",
+		"idempotency.in_progress",
+		"idempotency.key_reuse",
+		"request.invalid_json",
+		"request.body_too_large",
+		"request.validation_failed",
+		"auth.step_up_fresh_proof_required",
+		"auth.step_up_proof_invalid",
+		"auth.step_up_nonce_mismatch",
+		"auth.step_up_action_disabled",
+		"auth.capability_denied",
+		"auth.sim_swap_risk",
+		"auth.recycled_number_risk",
+		"auth.device_risk_locked",
+		"auth.provider_unavailable_fail_closed",
+		"auth.identity_session_invalid",
+		"auth.identity_adapter_unavailable",
+		"auth.audit_unavailable",
+	}
+	record.GeneratedClientTag = "auth"
+	record.PackageExportName = "verifyAuthStepUpChallenge"
+	record.ForceUpgradeAllowed = true
+	record.KillSwitchAllowed = true
+	record.MobileImpactRequired = true
+	return normalizeRouteRecord(record)
+}
+
+func authLogoutRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/auth/logout", "logoutAuthSession", authRouteMetadata(".session.logout_current"), AuthClassBearer, "customer_or_staff", false)
+	record.RequestSchema = "AuthLogoutRequest"
+	record.ResponseSchema = "EmptyResponse"
+	record.Example = map[string]any{"status": "no_content"}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TokenFreshness = "current_kratos_session"
+	record.TenantSource = TenantSourceJWTMembership
+	record.IdempotencyScope = authRouteMetadata(".session.logout.v1")
+	record.RateLimitPolicyKey = authRouteMetadata(".identity_adapter_context.session.60s.v1")
+	record.AuditEvent = authRouteMetadata(".session.logout")
+	record.ErrorCodes = []string{
+		"idempotency.key_missing",
+		"idempotency.key_invalid",
+		"idempotency.in_progress",
+		"idempotency.key_reuse",
+		"auth.audit_unavailable",
+		"auth.identity_session_invalid",
+		"auth.identity_adapter_unavailable",
+	}
+	record.GeneratedClientTag = "auth"
+	record.PackageExportName = "logoutAuthSession"
+	record.ForceUpgradeAllowed = true
+	record.KillSwitchAllowed = true
+	record.MobileImpactRequired = true
+	return normalizeRouteRecord(record)
+}
+
+func authLogoutAllRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/auth/logout-all", "logoutAllAuthSessions", authRouteMetadata(".session.logout_all_own"), AuthClassBearer, "customer_or_staff", false)
+	record.RequestSchema = "AuthLogoutAllRequest"
+	record.ResponseSchema = "AuthLogoutAllEnvelope"
+	record.Example = map[string]any{"revoked_session_ids": []any{}}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TokenFreshness = "current_kratos_session_plus_step_up_when_required"
+	record.TenantSource = TenantSourceJWTMembership
+	record.Capabilities = []string{authRouteMetadata(".session.logout_all_own"), authRouteMetadata(".session.revoke_any")}
+	record.StepUpAction = "session_logout_all"
+	record.StepUpActions = []string{"session_logout_all", "session_revoke_any"}
+	record.IdempotencyScope = authRouteMetadata(".session.logout_all.v1")
+	record.RateLimitPolicyKey = authRouteMetadata(".identity_adapter_context.session.60s.v1")
+	record.AuditEvent = authRouteMetadata(".session.logout_all")
+	record.ErrorCodes = append([]string{
+		"idempotency.key_missing",
+		"idempotency.key_invalid",
+		"idempotency.in_progress",
+		"idempotency.key_reuse",
+		"auth.capability_denied",
+		"auth.case_required",
+		"auth.audit_unavailable",
+		"auth.identity_session_invalid",
+		"auth.identity_adapter_unavailable",
+		"auth.provider_unavailable_fail_closed",
+	}, protectedSessionStepUpErrorCodes()...)
+	record.GeneratedClientTag = "auth"
+	record.PackageExportName = "logoutAllAuthSessions"
+	record.ForceUpgradeAllowed = true
+	record.KillSwitchAllowed = true
+	record.MobileImpactRequired = true
+	return normalizeRouteRecord(record)
+}
+
+func authSessionListRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodGet, "/v1/auth/sessions", "listAuthSessions", authRouteMetadata(".session.context"), AuthClassBearer, "customer_or_staff", false)
+	record.RequestSchema = "AuthSessionListRequest"
+	record.ResponseSchema = "AuthSessionListEnvelope"
+	record.Example = map[string]any{"sessions": []any{}}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TokenFreshness = "current_kratos_session_plus_step_up_for_cross_actor"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "case_actor_target"
+	record.Capabilities = []string{authRouteMetadata(".session.context"), authRouteMetadata(".session.read_any")}
+	record.StepUpAction = "session_read_any"
+	record.StepUpActions = []string{"session_read_any"}
+	record.RateLimitPolicyKey = authRouteMetadata(".identity_adapter_context.session.60s.v1")
+	record.AuditEvent = authRouteMetadata(".session.read_any")
+	record.ErrorCodes = append([]string{
+		"auth.capability_denied",
+		"auth.case_required",
+		"auth.audit_unavailable",
+		"auth.identity_session_invalid",
+		"auth.identity_adapter_unavailable",
+		"auth.provider_unavailable_fail_closed",
+	}, protectedSessionStepUpErrorCodes()...)
+	record.Pagination = &PaginationMetadata{CursorFields: []string{"last_seen_at", "session_id"}, DefaultSort: "last_seen_at DESC, session_id ASC", MaxLimit: 100, AllowedFilters: []string{"target_actor_id", "case_id"}}
+	record.GeneratedClientTag = "auth"
+	record.PackageExportName = "listAuthSessions"
+	record.ForceUpgradeAllowed = true
+	record.KillSwitchAllowed = true
+	record.MobileImpactRequired = true
+	return normalizeRouteRecord(record)
+}
+
+func authSessionRevokeRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodDelete, "/v1/auth/sessions/{session_id}", "revokeAuthSession", authRouteMetadata(".session.logout_current"), AuthClassBearer, "customer_or_staff", false)
+	record.RequestSchema = "AuthSessionRevokeRequest"
+	record.ResponseSchema = "AuthSessionRevokeEnvelope"
+	record.Example = map[string]any{"session_id": "zs_aaaaaaaa-bbbbbbbb-cccccccc-dddddddd", "status": "revoked", "already_revoked": false}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TokenFreshness = "current_kratos_session_plus_step_up_when_required"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "zapna_local_session_or_case_actor_target"
+	record.Capabilities = []string{authRouteMetadata(".session.logout_current"), authRouteMetadata(".session.logout_all_own"), authRouteMetadata(".session.revoke_any")}
+	record.StepUpAction = "session_revoke_any"
+	record.StepUpActions = []string{"session_logout_all", "session_revoke_any"}
+	record.IdempotencyScope = authRouteMetadata(".session.revoke.v1")
+	record.RateLimitPolicyKey = authRouteMetadata(".identity_adapter_context.session.60s.v1")
+	record.AuditEvent = authRouteMetadata(".session.revoked")
+	record.ErrorCodes = append([]string{
+		"idempotency.key_missing",
+		"idempotency.key_invalid",
+		"idempotency.in_progress",
+		"idempotency.key_reuse",
+		"request.validation_failed",
+		"auth.capability_denied",
+		"auth.case_required",
+		"auth.audit_unavailable",
+		"auth.identity_session_invalid",
+		"auth.identity_adapter_unavailable",
+		"auth.provider_unavailable_fail_closed",
+	}, protectedSessionStepUpErrorCodes()...)
+	record.GeneratedClientTag = "auth"
+	record.PackageExportName = "revokeAuthSession"
+	record.ForceUpgradeAllowed = true
+	record.KillSwitchAllowed = true
+	record.MobileImpactRequired = true
+	return normalizeRouteRecord(record)
+}
+
+func authSupportRecoveryRiskUnlockRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/admin/auth-support-recovery/{case_id}/risk-unlock", "unlockAuthSupportRecoveryRisk", "support.auth_recovery.risk_unlock", AuthClassBearer, "admin", false)
+	record.RequestSchema = "AuthSupportRecoveryRiskUnlockRequest"
+	record.ResponseSchema = "AuthSupportRecoveryRiskUnlockEnvelope"
+	record.Example = map[string]any{"case_id": "00000000-0000-4000-8000-000000000000", "status": "executed", "risk_state_after": "clear"}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TokenFreshness = "current_kratos_session_plus_fresh_step_up_proof"
+	record.TenantSource = TenantSourcePlatformCase
+	record.ObjectPredicate = "platform_case"
+	record.Capabilities = []string{"support.auth_recovery.risk_unlock"}
+	record.StepUpAction = "support_recovery_risk_unlock"
+	record.StepUpActions = []string{"support_recovery_risk_unlock"}
+	record.IdempotencyScope = "auth.support_recovery.risk_unlock.v1"
+	record.RateLimitPolicyKey = authRouteMetadata(".support_recovery_risk_unlock.case.24h.v1")
+	record.AuditEvent = "auth.support_recovery.executed"
+	record.ErrorCodes = append([]string{
+		"idempotency.key_missing",
+		"idempotency.key_invalid",
+		"idempotency.in_progress",
+		"idempotency.key_reuse",
+		"request.invalid_json",
+		"request.body_too_large",
+		"request.validation_failed",
+		"auth.capability_denied",
+		"auth.case_required",
+		"auth.two_person_required",
+		"auth.two_person_same_actor_denied",
+		"auth.support_recovery_not_approved",
+		"auth.rate_limited",
+		"auth.audit_unavailable",
+		"auth.identity_session_invalid",
+		"auth.identity_adapter_unavailable",
+		"auth.provider_unavailable_fail_closed",
+	}, protectedSessionStepUpErrorCodes()...)
+	record.GeneratedClientTag = "auth"
+	record.PackageExportName = "unlockAuthSupportRecoveryRisk"
+	return normalizeRouteRecord(record)
+}
+
+func authRouteMetadata(suffix string) string {
+	return "auth" + suffix
+}
+
+func protectedSessionStepUpErrorCodes() []string {
+	return []string{
+		"auth.step_up_required",
+		"auth.step_up_action_not_registered",
+		"auth.step_up_action_disabled",
+		"auth.step_up_target_not_owned",
+		"auth.step_up_target_mismatch",
+		"auth.step_up_unavailable",
+		"auth.step_up_proof_invalid",
+		"auth.step_up_nonce_mismatch",
+		"auth.step_up_token_consumed",
+		"auth.step_up_token_expired",
+	}
+}
+
+func openAPIRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodGet, "/v1/openapi.json", "getOpenAPI", "api.contract.read", AuthClassInternalNetwork, "internal", true)
+	record.ResponseSchema = "OpenAPIDocument"
+	record.Example = map[string]any{"openapi": "3.1.0"}
+	record.RateLimitPolicyKey = "openapi.contract.read.v1"
+	record.AuditEvent = "api.openapi.read"
+	record.GeneratedClientTag = "contract"
+	return normalizeRouteRecord(record)
+}
+
+func versionRouteRecord(info buildinfo.Info) RouteRecord {
+	record := baseRouteRecord(http.MethodGet, "/v1/version", "getVersion", "public.read", AuthClassNone, "public", false)
+	record.Example = map[string]any{
+		"service":        info.Service,
+		"version":        info.Version,
+		"build_sha":      info.BuildSHA,
+		"schema_version": info.SchemaVersion,
+		"api_version":    apiversioning.DefaultAPIVersion,
+	}
+	record.AuditEvent = "api.version.read"
+	record.ErrorCodes = []string{"rate.limit_exceeded", "system.internal"}
+	record.PackageExportName = "getVersion"
+	return normalizeRouteRecord(record)
+}
+
+func metaRouteRecord(method, path, operationID string) RouteRecord {
+	record := baseRouteRecord(method, path, operationID, "public.read", AuthClassNone, "public", false)
+	record.RateLimitPolicyKey = "public.meta.read.v1"
+	record.AuditEvent = "api.versioning.read"
+	record.GeneratedClientTag = "meta"
+	record.PackageExportName = operationID
+	record.ForceUpgradeAllowed = true
+	record.KillSwitchAllowed = true
+	record.MobileImpactRequired = true
+	return normalizeRouteRecord(record)
+}
+
+func adminRouteRecord(method, path, operationID, capability, idempotencyScope, auditEvent string) RouteRecord {
+	record := baseRouteRecord(method, path, operationID, capability, AuthClassBearer, "admin", false)
+	record.RequestSchema = operationID + "Request"
+	record.ResponseSchema = operationID + "Response"
+	record.Example = map[string]any{"operation": operationID}
+	record.TenantSource = TenantSourceNone
+	record.ObjectPredicate = "none"
+	record.IdempotencyScope = idempotencyScope
+	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
+	if method == http.MethodGet {
+		record.RateLimitPolicyKey = "admin.read.default.v1"
+	}
+	if method == http.MethodGet && (strings.HasPrefix(operationID, "list") || operationID == "getAPIVersioningCompatibility") {
+		record.Pagination = adminPaginationMetadata(operationID)
+	}
+	record.AuditEvent = auditEvent
+	record.ErrorCodes = []string{
+		"auth.capability_denied",
+		"auth.step_up_required",
+		"api.expected_version_conflict",
+		"request.validation_failed",
+		"audit.write_unavailable",
+		"system.internal",
+	}
+	record.GeneratedClientTag = "admin-api-versioning"
+	record.PackageExportName = operationID
+	record.MobileImpactRequired = false
+	return normalizeRouteRecord(record)
+}
+
+func adminPaginationMetadata(operationID string) *PaginationMetadata {
+	switch operationID {
+	case "listAPIVersioningNamespaces":
+		return &PaginationMetadata{
+			CursorFields:   []string{"path_prefix", "namespace_id"},
+			DefaultSort:    "path_prefix ASC, namespace_id ASC",
+			MaxLimit:       100,
+			AllowedFilters: []string{"surface", "status", "api_major"},
+		}
+	case "listAPIVersioningRoutes":
+		return &PaginationMetadata{
+			CursorFields:   []string{"route_pattern", "method", "api_major", "route_version_id"},
+			DefaultSort:    "route_pattern ASC, method ASC, api_major ASC, route_version_id ASC",
+			MaxLimit:       100,
+			AllowedFilters: []string{"namespace_id", "status", "route", "method", "api_major"},
+		}
+	case "listAPIVersioningMobilePolicies":
+		return &PaginationMetadata{
+			CursorFields:   []string{"app", "platform", "environment", "status", "updated_at", "policy_id"},
+			DefaultSort:    "app ASC, platform ASC, environment ASC, status ASC, updated_at DESC, policy_id ASC",
+			MaxLimit:       100,
+			AllowedFilters: []string{"app", "platform", "environment", "status"},
+		}
+	case "getAPIVersioningCompatibility":
+		return &PaginationMetadata{
+			CursorFields:   []string{"source_window_start", "source_window_end", "bucket_start", "app", "platform", "route_pattern", "method", "decision", "cohort_type", "version_bucket", "observation_id"},
+			DefaultSort:    "source_window_start ASC, source_window_end ASC, bucket_start ASC, app ASC, platform ASC, route_pattern ASC, method ASC, decision ASC, cohort_type ASC, version_bucket ASC, observation_id ASC",
+			MaxLimit:       100,
+			AllowedFilters: []string{"app", "platform", "route", "method", "decision", "window_start", "window_end"},
+		}
+	default:
+		return nil
+	}
+}
+
+func baseRouteRecord(method, path, operationID, capability, authClass, audience string, internal bool) RouteRecord {
+	record := RouteRecord{
+		Method:             method,
+		Path:               path,
+		OperationID:        operationID,
+		RequestSchema:      "EmptyRequest",
+		ResponseSchema:     "SuccessEnvelope",
+		Example:            map[string]any{"status": "ok"},
+		AuthAudience:       audience,
+		AuthClass:          authClass,
+		TenantSource:       TenantSourceNone,
+		ObjectPredicate:    "none",
+		Capability:         capability,
+		RateLimitPolicyKey: "public.read.default.v1",
+		AuditEvent:         "api.versioning.read",
+		ErrorCodes:         []string{"rate.limit_exceeded", "system.internal"},
+		GeneratedClientTag: "system",
+		PackageExportName:  operationID,
+		SchemaVersion:      "1.0.0",
+		LifecycleStatus:    "active",
+		Internal:           internal,
+	}
+	return normalizeRouteRecord(record)
+}

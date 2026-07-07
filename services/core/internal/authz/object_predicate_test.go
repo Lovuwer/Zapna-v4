@@ -1,0 +1,190 @@
+package authz
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/zapna/core/internal/api"
+)
+
+func TestResolveTenantRejectsSpoofedHeader(t *testing.T) {
+	_, err := ResolveTenant(TenantResolutionInput{
+		Source:                api.TenantSourceJWTMembership,
+		AuthenticatedTenantID: "tenant-a",
+		HeaderTenantID:        "tenant-b",
+		HeaderAllowed:         true,
+	})
+	if !errors.Is(err, ErrTenantContextAmbiguous) {
+		t.Fatalf("expected ambiguous tenant context, got %v", err)
+	}
+}
+
+func TestResolveTenantRequiresAuthoritativeSource(t *testing.T) {
+	_, err := ResolveTenant(TenantResolutionInput{Source: api.TenantSourceProviderMapping})
+	if !errors.Is(err, ErrTenantRequired) {
+		t.Fatalf("expected tenant required, got %v", err)
+	}
+}
+
+func TestEvaluateObjectPredicateAllowsPositiveCustomerOwner(t *testing.T) {
+	decision := EvaluateObjectPredicate(
+		Actor{ID: "customer-1", TenantID: "tenant-a", Capabilities: []string{"customer.orders.read"}},
+		Object{ID: "order-1", TenantID: "tenant-a", OwnerActorID: "customer-1", Exists: true},
+		"customer.orders.read",
+		PredicateCustomerOwnership,
+	)
+	if !decision.Allowed {
+		t.Fatalf("expected allow, got %#v", decision)
+	}
+}
+
+func TestEvaluateObjectPredicateHidesCrossTenantObject(t *testing.T) {
+	decision := EvaluateObjectPredicate(
+		Actor{ID: "customer-1", TenantID: "tenant-a", Capabilities: []string{"customer.orders.read"}},
+		Object{ID: "order-2", TenantID: "tenant-b", OwnerActorID: "customer-1", Exists: true},
+		"customer.orders.read",
+		PredicateCustomerOwnership,
+	)
+	if decision.Allowed || decision.Code != "object.not_found" {
+		t.Fatalf("expected hidden 404, got %#v", decision)
+	}
+	if decision.SafeDiff["target_tenant_hint"] == "tenant-b" {
+		t.Fatalf("safe diff leaked raw tenant id: %#v", decision.SafeDiff)
+	}
+}
+
+func TestEvaluateObjectPredicateHidesSoftDeletedObject(t *testing.T) {
+	decision := EvaluateObjectPredicate(
+		Actor{ID: "customer-1", TenantID: "tenant-a", Capabilities: []string{"customer.orders.read"}},
+		Object{ID: "order-1", TenantID: "tenant-a", OwnerActorID: "customer-1", Exists: true, SoftDeleted: true},
+		"customer.orders.read",
+		PredicateCustomerOwnership,
+	)
+	if decision.Allowed || decision.Code != "object.not_found" {
+		t.Fatalf("expected hidden 404 for soft-deleted object, got %#v", decision)
+	}
+	if _, ok := decision.SafeDiff["target_id"]; ok {
+		t.Fatalf("soft-deleted object denial leaked target id: %#v", decision.SafeDiff)
+	}
+}
+
+func TestEvaluateObjectPredicateHidesPlatformCaseObjectWithoutCaseAccess(t *testing.T) {
+	decision := EvaluateObjectPredicate(
+		Actor{
+			ID:            "platform-1",
+			Type:          "platform_member",
+			PlatformAdmin: true,
+			Capabilities:  []string{"support.case.read"},
+		},
+		Object{ID: "case-object-1", TenantID: "tenant-b", Exists: true},
+		"support.case.read",
+		PredicatePlatformAdminCase,
+	)
+	if decision.Allowed || decision.Code != "object.not_found" {
+		t.Fatalf("expected hidden 404 for platform object without case access, got %#v", decision)
+	}
+	if decision.SafeDiff["target_tenant_hint"] == "tenant-b" {
+		t.Fatalf("safe diff leaked raw tenant id: %#v", decision.SafeDiff)
+	}
+}
+
+func TestEvaluateObjectPredicateAllowsSupportCaseAccessForCaseTenant(t *testing.T) {
+	decision := EvaluateObjectPredicate(
+		Actor{
+			ID:                   "support-1",
+			Type:                 "platform_member",
+			Capabilities:         []string{"support.case.read"},
+			SupportCaseTenantIDs: []string{"tenant-b"},
+		},
+		Object{ID: "case-object-1", TenantID: "tenant-b", Exists: true},
+		"support.case.read",
+		PredicateSupportCaseAccess,
+	)
+	if !decision.Allowed {
+		t.Fatalf("expected support case access to allow case tenant object, got %#v", decision)
+	}
+}
+
+func TestEvaluateObjectPredicateHidesProviderMappingForNonProviderActor(t *testing.T) {
+	decision := EvaluateObjectPredicate(
+		Actor{
+			ID:           "operator-1",
+			Type:         "tenant_member",
+			Capabilities: []string{"provider.mapping.read"},
+		},
+		Object{ID: "provider-object-1", TenantID: "tenant-b", ProviderAccountRef: "provider-acct-1", Exists: true},
+		"provider.mapping.read",
+		PredicateProviderServerMapping,
+	)
+	if decision.Allowed || decision.Code != "object.not_found" {
+		t.Fatalf("expected hidden 404 for non-provider mapping access, got %#v", decision)
+	}
+}
+
+func TestEvaluateObjectPredicateHidesProviderMappingWithoutProviderReference(t *testing.T) {
+	decision := EvaluateObjectPredicate(
+		Actor{
+			ID:           "provider-1",
+			Type:         "provider",
+			Capabilities: []string{"provider.mapping.read"},
+		},
+		Object{ID: "provider-object-1", TenantID: "tenant-b", Exists: true},
+		"provider.mapping.read",
+		PredicateProviderServerMapping,
+	)
+	if decision.Allowed || decision.Code != "object.not_found" {
+		t.Fatalf("expected hidden 404 for provider mapping without provider reference, got %#v", decision)
+	}
+}
+
+func TestEvaluateObjectPredicateAllowsProviderMappingForProviderReference(t *testing.T) {
+	decision := EvaluateObjectPredicate(
+		Actor{
+			ID:           "provider-1",
+			Type:         "provider",
+			Capabilities: []string{"provider.mapping.read"},
+		},
+		Object{ID: "provider-object-1", TenantID: "tenant-b", ProviderAccountRef: "provider-acct-1", Exists: true},
+		"provider.mapping.read",
+		PredicateProviderServerMapping,
+	)
+	if !decision.Allowed {
+		t.Fatalf("expected provider mapping to allow provider-owned reference, got %#v", decision)
+	}
+}
+
+func TestEvaluateObjectPredicateRejectsMissingCapabilityAndExpiredToken(t *testing.T) {
+	decision := EvaluateObjectPredicate(Actor{TenantID: "tenant-a"}, Object{TenantID: "tenant-a", Exists: true}, "operator.orders.read", PredicateOperatorTenantMembership)
+	if decision.Code != "permission.denied" {
+		t.Fatalf("expected permission denied, got %#v", decision)
+	}
+	decision = EvaluateObjectPredicate(Actor{TenantID: "tenant-a", TokenExpired: true, Capabilities: []string{"operator.orders.read"}}, Object{TenantID: "tenant-a", Exists: true}, "operator.orders.read", PredicateOperatorTenantMembership)
+	if decision.Code != "auth.identity_session_invalid" {
+		t.Fatalf("expected token expired, got %#v", decision)
+	}
+}
+
+func TestRequireCapabilityIgnoresDisplayRoleStrings(t *testing.T) {
+	actor := Actor{
+		ID:                   "platform-1",
+		Type:                 "platform_member",
+		TenantID:             "tenant-a",
+		PlatformAdmin:        true,
+		SupportCaseTenantIDs: []string{"tenant-a"},
+		Capabilities:         []string{"role:platform_admin", "support_lead"},
+	}
+
+	if err := RequireCapability(actor, "support.case.read"); !errors.Is(err, ErrCapabilityMissing) {
+		t.Fatalf("display role strings must not satisfy capability checks, got %v", err)
+	}
+
+	decision := EvaluateObjectPredicate(
+		actor,
+		Object{ID: "case-1", TenantID: "tenant-a", Exists: true},
+		"support.case.read",
+		PredicatePlatformAdminCase,
+	)
+	if decision.Allowed || decision.Code != "permission.denied" {
+		t.Fatalf("display role strings must not authorize object access, got %#v", decision)
+	}
+}

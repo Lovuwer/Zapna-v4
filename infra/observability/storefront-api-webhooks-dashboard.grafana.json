@@ -1,0 +1,54 @@
+{
+  "uid": "storefront-api-webhooks-v2-004",
+  "title": "Storefront API Webhooks",
+  "schemaVersion": 39,
+  "version": 1,
+  "tags": ["V2-004", "storefront-api", "webhooks"],
+  "timezone": "utc",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Receipt rate",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(rate(storefront_api_webhook_receipts_total[5m])) by (provider, state)",
+          "legendFormat": "{{provider}} {{state}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Signature failures",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(rate(storefront_api_webhook_receipts_total{state=\"signature_failed\"}[5m])) by (provider)",
+          "legendFormat": "{{provider}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Unresolved tenant mappings",
+      "type": "table",
+      "targets": [
+        {
+          "expr": "max(storefront_api_webhook_receipt_age_seconds{state=\"tenant_unresolved\",error_code=\"webhook.tenant_unresolved\",resolution_state=\"unresolved\",duplicate=\"false\",route_class=~\"money|support|provider\"}) by (provider, state, error_code)",
+          "legendFormat": "{{provider}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "DLQ count",
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "max(storefront_api_webhook_receipt_age_seconds{state=\"dead_lettered\",route_class=~\"money|support|provider\"}) by (provider, state)",
+          "legendFormat": "{{provider}}"
+        }
+      ]
+    }
+  ]
+}

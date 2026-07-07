@@ -1,0 +1,13 @@
+{
+  "name": "@zapna/eslint-config-zapna",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "owner": "Platform",
+  "scripts": {
+    "lint": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/eslint-config-zapna:lint V2-001-03 Platform",
+    "typecheck": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/eslint-config-zapna:typecheck V2-001-03 Platform",
+    "test": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/eslint-config-zapna:test V2-001-03 Platform",
+    "build": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/eslint-config-zapna:build V2-001-03 Platform"
+  }
+}

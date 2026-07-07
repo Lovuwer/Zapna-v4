@@ -1,0 +1,13 @@
+{
+  "name": "@zapna/gate-runner",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "owner": "Platform/SRE",
+  "scripts": {
+    "lint": "node src/gate-output-test-cli.mjs",
+    "typecheck": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/gate-runner:typecheck V2-001-03 Platform/SRE",
+    "test": "node src/gate-output-test-cli.mjs",
+    "build": "node src/gate-output-test-cli.mjs"
+  }
+}

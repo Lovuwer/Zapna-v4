@@ -1,0 +1,146 @@
+{
+  "schema_version": "production-smoke-result.v1",
+  "spec_id": "V2-004",
+  "window": "v2-004-staging-candidate-001",
+  "environment": "staging",
+  "mode": "dashboard",
+  "actor_role": "role:sre_oncall",
+  "request_id": "fixture-v2-004-dashboard",
+  "result": "failed",
+  "checked_at": "2026-06-28T00:00:00.000Z",
+  "artifact_path": "docs/release/production-readiness/v2-004/evidence/smoke.fixture-v2-004-dashboard.dashboard.json",
+  "artifacts": [
+    "docs/release/production-readiness/v2-004/evidence/smoke.fixture-v2-004-dashboard.dashboard.json",
+    "infra/observability/storefront-api-health-dashboard.grafana.json",
+    "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json",
+    "infra/observability/storefront-api-idempotency-dashboard.grafana.json",
+    "infra/observability/storefront-api-webhooks-dashboard.grafana.json",
+    "infra/observability/storefront-api-audit-dashboard.grafana.json",
+    "infra/observability/storefront-api-rate-limits-dashboard.grafana.json",
+    "infra/observability/storefront-api-generated-client-dashboard.grafana.json",
+    "infra/observability/alerts/storefront-api-base.yml",
+    "ops/runbooks/storefront-api-base.md"
+  ],
+  "checks": [
+    {
+      "code": "V2-004-SMOKE-STAGING-FIXTURE",
+      "status": "pass",
+      "message": "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json parsed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-ROLLBACK-FIXTURE",
+      "status": "pass",
+      "message": "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json parsed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-STAGING-EXPORT",
+      "status": "fail",
+      "message": "V2-004 smoke evidence must come from a trusted captured staging export, not a fixture or self-attested proof.",
+      "owner": "Platform/SRE",
+      "action": "V2-004 smoke evidence must come from a trusted captured staging export, not a fixture or self-attested proof.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-MODE",
+      "status": "fail",
+      "message": "dashboard_proof staging proof is missing, failed, or lacks trusted query/drill evidence.",
+      "owner": "Platform/SRE",
+      "action": "dashboard_proof staging proof is missing, failed, or lacks trusted query/drill evidence.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-DASHBOARD-ARTIFACT",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-health-dashboard.grafana.json exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-health-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-DASHBOARD-ARTIFACT",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-DASHBOARD-ARTIFACT",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-idempotency-dashboard.grafana.json exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-idempotency-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-DASHBOARD-ARTIFACT",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-webhooks-dashboard.grafana.json exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-webhooks-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-DASHBOARD-ARTIFACT",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-audit-dashboard.grafana.json exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-audit-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-DASHBOARD-ARTIFACT",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-rate-limits-dashboard.grafana.json exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-rate-limits-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-DASHBOARD-ARTIFACT",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-generated-client-dashboard.grafana.json exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-generated-client-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "V2-004-SMOKE-ALERT-ARTIFACT",
+      "status": "pass",
+      "message": "Alert export exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/storefront-api-base.yml"
+      ]
+    }
+  ]
+}

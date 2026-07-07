@@ -1,0 +1,8 @@
+$ Push-Location services/core; go test ./internal/db -run TestTenantContext -count=1; Pop-Location
+
+[stdout]
+ok  	github.com/zapna/core/internal/db	1.851s
+
+
+[stderr]
+

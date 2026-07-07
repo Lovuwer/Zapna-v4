@@ -1,0 +1,36 @@
+name: release-dry-run
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Release candidate identifier
+        required: true
+        type: string
+  push:
+    branches:
+      - "release/**"
+
+permissions:
+  contents: read
+
+jobs:
+  repo-release-dry-run:
+    name: repo-release-dry-run
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Enable Corepack
+        run: corepack enable
+      - name: Install
+        run: corepack pnpm install --frozen-lockfile
+      - name: Run release dry-run gate
+        env:
+          RELEASE_CANDIDATE: ${{ github.event.inputs.candidate || github.sha }}
+        run: corepack pnpm repo:release-dry-run -- --candidate "$RELEASE_CANDIDATE" --env staging --report json

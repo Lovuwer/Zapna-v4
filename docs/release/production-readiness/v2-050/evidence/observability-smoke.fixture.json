@@ -1,0 +1,108 @@
+{
+  "schema_version": "v2-050.observability-smoke.v1",
+  "spec_id": "V2-050",
+  "commit_sha": "9bef50feeef63a5db6cd890498258f1ee8063745",
+  "privacy_classification": "internal_operational",
+  "environment": "staging",
+  "window": "v2-050-staging-candidate-001",
+  "evidence_source": "staging_observability_export",
+  "export_id": "grafana-prometheus-export-v2-050-001",
+  "captured_at": "2026-06-29T00:15:00.000Z",
+  "smoke_checks": [
+    {
+      "name": "dashboard_proof",
+      "status": "pass",
+      "source": "grafana",
+      "query_window": "2026-06-15T00:00:00Z/2026-06-29T00:00:00Z",
+      "query_results": [
+        {
+          "query_id": "route-lifecycle",
+          "data_points": 12
+        },
+        {
+          "query_id": "sunset-gate",
+          "data_points": 14
+        }
+      ],
+      "artifacts": [
+        "infra/observability/api-versioning-dashboard.grafana.json"
+      ]
+    },
+    {
+      "name": "alert_drill",
+      "status": "pass",
+      "source": "prometheus",
+      "query_results": [
+        {
+          "query_id": "compatibility-service-up",
+          "data_points": 1
+        },
+        {
+          "query_id": "active-mobile-telemetry-present",
+          "data_points": 1
+        }
+      ],
+      "artifacts": [
+        "infra/observability/alerts/api-versioning-alerts.yml"
+      ]
+    },
+    {
+      "name": "sunset_gate_fixture",
+      "status": "pass",
+      "source": "restricted_sunset_gate_export",
+      "query_results": [
+        {
+          "query_id": "persisted-sunset-evidence",
+          "data_points": 14
+        }
+      ],
+      "artifacts": [
+        "docs/release/production-readiness/v2-050/evidence/sunset-gate.fixture.json"
+      ]
+    },
+    {
+      "name": "version_policy_latency_slo",
+      "status": "pass",
+      "source": "prometheus",
+      "query_results": [
+        {
+          "query_id": "version-policy-p95-ms",
+          "data_points": 12,
+          "p95_ms": 92,
+          "threshold_ms": 500
+        }
+      ],
+      "artifacts": [
+        "infra/observability/api-versioning-dashboard.grafana.json",
+        "infra/observability/alerts/api-versioning-alerts.yml"
+      ]
+    },
+    {
+      "name": "route_inventory_latency_slo",
+      "status": "pass",
+      "source": "prometheus",
+      "query_results": [
+        {
+          "query_id": "route-inventory-p95-ms",
+          "data_points": 12,
+          "p95_ms": 184,
+          "threshold_ms": 300
+        }
+      ],
+      "artifacts": [
+        "infra/observability/api-versioning-dashboard.grafana.json",
+        "infra/observability/alerts/api-versioning-alerts.yml"
+      ]
+    },
+    {
+      "name": "rollback_drill",
+      "status": "pass",
+      "source": "runbook_drill",
+      "drill_execution_id": "rollback-drill-v2-050-001",
+      "executed_at": "2026-06-29T00:30:00.000Z",
+      "artifacts": [
+        "docs/release/production-readiness/v2-050/evidence/rollback-drill.fixture.json"
+      ]
+    }
+  ]
+}

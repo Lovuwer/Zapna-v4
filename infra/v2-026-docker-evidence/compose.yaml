@@ -1,0 +1,170 @@
+services:
+  postgres:
+    image: postgres:16.8-alpine
+    env_file:
+      - ${ZAPNA_V2026_EVIDENCE_ENV_FILE:?generate with scripts/launch/v2-026-docker-evidence.ts}
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${ZAPNA_V2026_POSTGRES_PASSWORD}
+      POSTGRES_DB: postgres
+    volumes:
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1::5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  redis:
+    image: redis:7.4-alpine
+    ports:
+      - "127.0.0.1::6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  kratos-migrate:
+    image: oryd/kratos:v1.3.1
+    env_file:
+      - ${ZAPNA_V2026_EVIDENCE_ENV_FILE:?generate with scripts/launch/v2-026-docker-evidence.ts}
+    environment:
+      DSN: postgres://${ZAPNA_V2026_KRATOS_USER}:${ZAPNA_V2026_KRATOS_PASSWORD}@postgres:5432/${ZAPNA_V2026_KRATOS_DB}?sslmode=disable
+      KRATOS_COOKIE_SECRET: ${ZAPNA_V2026_KRATOS_COOKIE_SECRET}
+      KRATOS_CIPHER_SECRET: ${ZAPNA_V2026_KRATOS_CIPHER_SECRET}
+    volumes:
+      - ./kratos:/etc/kratos:ro
+    entrypoint: ["/bin/sh", "/etc/kratos/render-and-run.sh"]
+    command: ["migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  kratos:
+    image: oryd/kratos:v1.3.1
+    env_file:
+      - ${ZAPNA_V2026_EVIDENCE_ENV_FILE:?generate with scripts/launch/v2-026-docker-evidence.ts}
+    environment:
+      DSN: postgres://${ZAPNA_V2026_KRATOS_USER}:${ZAPNA_V2026_KRATOS_PASSWORD}@postgres:5432/${ZAPNA_V2026_KRATOS_DB}?sslmode=disable
+      KRATOS_COOKIE_SECRET: ${ZAPNA_V2026_KRATOS_COOKIE_SECRET}
+      KRATOS_CIPHER_SECRET: ${ZAPNA_V2026_KRATOS_CIPHER_SECRET}
+    volumes:
+      - ./kratos:/etc/kratos:ro
+    entrypoint: ["/bin/sh", "/etc/kratos/render-and-run.sh"]
+    command: ["serve"]
+    depends_on:
+      kratos-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:4434/health/ready"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    volumes:
+      - ./toxiproxy/toxiproxy.json:/etc/toxiproxy/toxiproxy.json:ro
+    command: ["-host=0.0.0.0", "-config=/etc/toxiproxy/toxiproxy.json"]
+    ports:
+      - "127.0.0.1::8474"
+    depends_on:
+      kratos:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  otel-collector:
+    image: otel/opentelemetry-collector:0.154.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel-collector-config.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "127.0.0.1::4317"
+      - "127.0.0.1::4318"
+      - "127.0.0.1::8888"
+      - "127.0.0.1::8889"
+      - "127.0.0.1::13133"
+
+  core-migrate:
+    image: golang:1.26.4-alpine
+    working_dir: /workspace/services/core
+    env_file:
+      - ${ZAPNA_V2026_EVIDENCE_ENV_FILE:?generate with scripts/launch/v2-026-docker-evidence.ts}
+    environment:
+      ZAPNA_DATABASE_URL: postgres://${ZAPNA_V2026_CORE_USER}:${ZAPNA_V2026_CORE_PASSWORD}@postgres:5432/${ZAPNA_V2026_CORE_DB}?sslmode=disable
+    volumes:
+      - ../..:/workspace:ro
+      - go-mod-cache:/go/pkg/mod
+      - go-build-cache:/root/.cache/go-build
+    command: ["sh", "-c", "go run github.com/pressly/goose/v3/cmd/goose@v3.27.1 -dir migrations postgres \"$$ZAPNA_DATABASE_URL\" up"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  core:
+    build:
+      context: ../..
+      dockerfile: infra/v2-026-docker-evidence/core.Dockerfile
+    env_file:
+      - ${ZAPNA_V2026_EVIDENCE_ENV_FILE:?generate with scripts/launch/v2-026-docker-evidence.ts}
+    environment:
+      ZAPNA_DATABASE_URL: postgres://${ZAPNA_V2026_CORE_USER}:${ZAPNA_V2026_CORE_PASSWORD}@postgres:5432/${ZAPNA_V2026_CORE_DB}?sslmode=disable
+      ZAPNA_CORE_ROUTE_REGISTRY_DATABASE_URL: postgres://${ZAPNA_V2026_CORE_USER}:${ZAPNA_V2026_CORE_PASSWORD}@postgres:5432/${ZAPNA_V2026_CORE_DB}?sslmode=disable
+      ZAPNA_CORE_ENVIRONMENT: ci
+      ZAPNA_CORE_ADDR: :8080
+      ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND: transient
+      ZAPNA_CORE_KRATOS_PUBLIC_URL: http://toxiproxy:18443
+      ZAPNA_CORE_KRATOS_ADMIN_URL: http://toxiproxy:18444
+      ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN: ${ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN}
+      ZAPNA_CORE_READINESS_POSTGRES: ready
+      ZAPNA_CORE_READINESS_REDIS_RATE_LIMITER: ready
+      ZAPNA_CORE_READINESS_MIGRATION_VERSION: ready
+      ZAPNA_CORE_READINESS_AUDIT_SINK: ready
+      ZAPNA_CORE_READINESS_WORKER: ready
+      ZAPNA_CORE_READINESS_AUTH_OTP_PROOF_PROVIDER: ready
+      ZAPNA_CORE_READINESS_AUTH_OTP_ACCOUNT_RESOLVER: ready
+      ZAPNA_CORE_READINESS_AUTH_OTP_DECISION_STORE: ready
+      ZAPNA_CORE_READINESS_AUTH_SESSION_SERVICE: ready
+      ZAPNA_CORE_READINESS_AUTH_KRATOS_PUBLIC: ready
+      ZAPNA_CORE_READINESS_AUTH_KRATOS_ADMIN: ready
+      ZAPNA_CORE_READINESS_AUTH_REFERENCE_HASHER: ready
+      ZAPNA_CORE_READINESS_AUTH_STEP_UP_TOKEN_ISSUER: ready
+      ZAPNA_CORE_READINESS_AUTH_STEP_UP_JWKS: ready
+      ZAPNA_CORE_READINESS_AUTH_STEP_UP_SIGNING_KEY: ready
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    ports:
+      - "127.0.0.1::8080"
+    depends_on:
+      core-migrate:
+        condition: service_completed_successfully
+      toxiproxy:
+        condition: service_started
+      otel-collector:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  k6-rate-limit:
+    image: grafana/k6:1.4.2
+    profiles: ["load"]
+    environment:
+      ZAPNA_CORE_BASE_URL: http://core:8080
+      ZAPNA_V2026_K6_PHONE_E164: ${ZAPNA_V2026_K6_PHONE_E164}
+      ZAPNA_V2026_K6_INVALID_BEARER: ${ZAPNA_V2026_K6_INVALID_BEARER}
+    volumes:
+      - ./k6:/scripts:ro
+    command: ["run", "/scripts/v2-026-rate-limit-capacity.js"]
+    depends_on:
+      core:
+        condition: service_healthy
+
+volumes:
+  go-mod-cache:
+  go-build-cache:

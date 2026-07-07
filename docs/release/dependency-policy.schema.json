@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zapna.local/schemas/dependency-policy.schema.json",
+  "type": "object",
+  "required": ["package", "owner", "classification", "reviewed_at"],
+  "properties": {
+    "package": { "type": "string" },
+    "owner": { "type": "string" },
+    "classification": { "enum": ["runtime", "development", "scanner", "fixture"] },
+    "reviewed_at": { "type": "string" }
+  }
+}

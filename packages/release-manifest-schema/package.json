@@ -1,0 +1,13 @@
+{
+  "name": "@zapna/release-manifest-schema",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "owner": "Release",
+  "scripts": {
+    "lint": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/release-manifest-schema:lint V2-001-01 Release",
+    "typecheck": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/release-manifest-schema:typecheck V2-001-01 Release",
+    "test": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/release-manifest-schema:test V2-001-01 Release",
+    "build": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/release-manifest-schema:build V2-001-01 Release"
+  }
+}

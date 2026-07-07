@@ -1,0 +1,43 @@
+{
+  "uid": "storefront-api-tenant-isolation-v2-004",
+  "title": "Storefront API Tenant Isolation",
+  "schemaVersion": 39,
+  "version": 1,
+  "tags": ["V2-004", "storefront-api", "security"],
+  "timezone": "utc",
+  "panels": [
+    {
+      "id": 1,
+      "title": "RLS denials",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(rate(storefront_api_rls_denials_total[5m])) by (table, operation)",
+          "legendFormat": "{{table}} {{operation}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Tenant scope mismatches",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(rate(storefront_api_authz_denials_total{reason=\"tenant_scope_mismatch\"}[5m])) by (route, capability)",
+          "legendFormat": "{{route}} {{capability}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Object authorization denials",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(rate(storefront_api_authz_denials_total{reason=~\"object_hidden|object_denied\"}[5m])) by (route, capability, reason)",
+          "legendFormat": "{{route}} {{reason}}"
+        }
+      ]
+    }
+  ]
+}

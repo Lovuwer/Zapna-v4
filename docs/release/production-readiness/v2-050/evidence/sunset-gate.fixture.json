@@ -1,0 +1,43 @@
+{
+  "schema_version": "v2-050.sunset-gate-evidence.v1",
+  "spec_id": "V2-050",
+  "commit_sha": "9bef50feeef63a5db6cd890498258f1ee8063745",
+  "privacy_classification": "restricted_operational",
+  "route_pattern": "/v1/_meta/routes",
+  "method": "GET",
+  "query_window_start": "2026-06-15T00:00:00Z",
+  "query_window_end": "2026-06-29T00:00:00Z",
+  "complete_utc_days_only": true,
+  "consecutive_complete_utc_days": 14,
+  "pass": true,
+  "compatible_install_share_minimum": 0.95,
+  "unsupported_client_request_share_maximum": 0.001,
+  "privacy_threshold_met": true,
+  "rounded_counts_only": true,
+  "dashboard_query_ids": [
+    "dash-compatible-install-share-v2-050",
+    "dash-unsupported-client-request-share-v2-050"
+  ],
+  "evidence_ids": [
+    "hll-threshold-pass-v2-050-fixture",
+    "route-sunset-gate-pass-v2-050-fixture"
+  ],
+  "affected_surfaces": [
+    {
+      "app": "customer",
+      "platform": "android",
+      "rounded_active_installs": 120,
+      "compatible_install_share": 0.991,
+      "unsupported_client_request_share": 0.0,
+      "suppressed": false
+    },
+    {
+      "app": "customer",
+      "platform": "ios",
+      "rounded_active_installs": 110,
+      "compatible_install_share": 0.991,
+      "unsupported_client_request_share": 0.0,
+      "suppressed": false
+    }
+  ]
+}

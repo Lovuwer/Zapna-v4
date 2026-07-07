@@ -1,0 +1,143 @@
+package idempotency
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/observability"
+)
+
+var ErrStoreUnavailable = errors.New("idempotency store unavailable")
+
+type PostgresStore struct {
+	DB db.Beginner
+}
+
+func NewPostgresStore(database db.Beginner) *PostgresStore {
+	return &PostgresStore{DB: database}
+}
+
+func (s *PostgresStore) Begin(ctx context.Context, record Record) (BeginResult, error) {
+	if s == nil || s.DB == nil {
+		return BeginResult{}, ErrStoreUnavailable
+	}
+	cutoff := time.Now().UTC()
+	if record.ExpiresAt.IsZero() || !cutoff.Before(record.ExpiresAt) {
+		record.ExpiresAt = cutoff.Add(24 * time.Hour)
+	}
+
+	var result BeginResult
+	err := db.WithTenant(ctx, s.DB, db.TenantContext{
+		TenantID:  record.TenantID,
+		RequestID: record.RequestID,
+		ActorID:   record.ActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			DELETE FROM idempotency_record
+			WHERE tenant_id = $1 AND scope = $2 AND key = $3 AND expires_at <= $4
+			  AND (retention_hold_until IS NULL OR retention_hold_until <= $4)
+			  AND (reconciliation_hold_until IS NULL OR reconciliation_hold_until <= $4)
+		`, record.TenantID, record.Scope, record.Key, cutoff); err != nil {
+			return err
+		}
+		inserted, err := tx.Exec(ctx, `
+			INSERT INTO idempotency_record (
+				tenant_id, scope, key, request_hash, state, actor_type, actor_id,
+				request_id, expires_at, created_at, updated_at
+			)
+			VALUES ($1, $2, $3, $4, 'in_progress', $5, $6, $7, $8, now(), now())
+			ON CONFLICT (tenant_id, scope, key) DO NOTHING
+		`, record.TenantID, record.Scope, record.Key, record.RequestHash, record.ActorType, record.ActorID, record.RequestID, record.ExpiresAt)
+		if err != nil {
+			return err
+		}
+		if inserted.RowsAffected() == 1 {
+			record.State = StateInProgress
+			result = BeginResult{Outcome: BeginStarted, Record: record}
+			return nil
+		}
+
+		existing := Record{TenantID: record.TenantID, Scope: record.Scope, Key: record.Key}
+		var existingAgeSeconds float64
+		err = tx.QueryRow(ctx, `
+			SELECT request_hash, COALESCE(response_status, 0), COALESCE(response_body::text, ''), state,
+			       actor_type, actor_id, request_id::text, expires_at,
+			       EXTRACT(EPOCH FROM ($4::timestamptz - created_at))::float8
+			FROM idempotency_record
+			WHERE tenant_id = $1 AND scope = $2 AND key = $3
+		`, record.TenantID, record.Scope, record.Key, cutoff).Scan(
+			&existing.RequestHash,
+			&existing.ResponseStatus,
+			&existing.ResponseBody,
+			&existing.State,
+			&existing.ActorType,
+			&existing.ActorID,
+			&existing.RequestID,
+			&existing.ExpiresAt,
+			&existingAgeSeconds,
+		)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrRecordNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if existing.RequestHash != record.RequestHash {
+			result = BeginResult{Outcome: BeginKeyReuse, Record: existing}
+			return nil
+		}
+		if existing.State == StateCompleted {
+			result = BeginResult{Outcome: BeginReplay, Record: existing}
+			return nil
+		}
+		_ = observability.RecordStorefrontGauge("storefront_api_idempotency_in_progress_age_seconds", map[string]string{
+			"scope": record.Scope,
+		}, existingAgeSeconds)
+		result = BeginResult{Outcome: BeginInProgress, Record: existing}
+		return nil
+	})
+	return result, err
+}
+
+func (s *PostgresStore) Complete(ctx context.Context, tenantID string, scope string, key string, status int, body []byte) error {
+	if s == nil || s.DB == nil {
+		return ErrStoreUnavailable
+	}
+	return db.WithTenant(ctx, s.DB, db.TenantContext{
+		TenantID:  tenantID,
+		RequestID: "00000000-0000-4000-8000-000000000000",
+		ActorID:   "idempotency-complete",
+	}, func(ctx context.Context, tx db.Tx) error {
+		return s.CompleteTx(ctx, tx, tenantID, scope, key, status, body)
+	})
+}
+
+func (s *PostgresStore) CompleteTx(ctx context.Context, tx db.Tx, tenantID string, scope string, key string, status int, body []byte) error {
+	if s == nil || tx == nil {
+		return ErrStoreUnavailable
+	}
+	bodyJSON := strings.TrimSpace(string(body))
+	if bodyJSON == "" {
+		bodyJSON = "null"
+	}
+
+	updated, err := tx.Exec(ctx, `
+			UPDATE idempotency_record
+			SET state = 'completed',
+			    response_status = $4,
+			    response_body = $5::jsonb,
+			    updated_at = now()
+			WHERE tenant_id = $1 AND scope = $2 AND key = $3
+		`, tenantID, scope, key, status, bodyJSON)
+	if err != nil {
+		return err
+	}
+	if updated.RowsAffected() == 0 {
+		return ErrRecordNotFound
+	}
+	return nil
+}

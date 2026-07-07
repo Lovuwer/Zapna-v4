@@ -1,0 +1,1 @@
+cd services/core && go test ./internal/api ./internal/httpserver ./cmd/core -count=1

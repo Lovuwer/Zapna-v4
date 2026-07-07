@@ -1,0 +1,2 @@
+format: cyclonedx-json
+scope: all-layers

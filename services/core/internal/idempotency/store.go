@@ -1,0 +1,129 @@
+package idempotency
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+)
+
+const (
+	StateInProgress     = "in_progress"
+	StateCompleted      = "completed"
+	StateFailedRetry    = "failed_retryable"
+	StateFailedTerminal = "failed_terminal"
+
+	BeginStarted    = "started"
+	BeginReplay     = "replay"
+	BeginInProgress = "in_progress"
+	BeginKeyReuse   = "key_reuse"
+)
+
+var ErrRecordNotFound = errors.New("idempotency record not found")
+
+type Record struct {
+	TenantID       string
+	Scope          string
+	Key            string
+	RequestHash    string
+	ResponseStatus int
+	ResponseBody   []byte
+	State          string
+	ActorType      string
+	ActorID        string
+	RequestID      string
+	ExpiresAt      time.Time
+}
+
+type BeginResult struct {
+	Outcome string
+	Record  Record
+}
+
+type Store interface {
+	Begin(ctx context.Context, record Record) (BeginResult, error)
+	Complete(ctx context.Context, tenantID string, scope string, key string, status int, body []byte) error
+}
+
+type MemoryStore struct {
+	mu      sync.Mutex
+	records map[string]Record
+	now     func() time.Time
+}
+
+func NewMemoryStore() *MemoryStore {
+	return NewMemoryStoreWithClock(func() time.Time { return time.Now().UTC() })
+}
+
+func NewMemoryStoreWithClock(now func() time.Time) *MemoryStore {
+	if now == nil {
+		now = func() time.Time { return time.Now().UTC() }
+	}
+	return &MemoryStore{records: map[string]Record{}, now: now}
+}
+
+func (s *MemoryStore) Begin(_ context.Context, record Record) (BeginResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.records == nil {
+		s.records = map[string]Record{}
+	}
+	id := recordID(record.TenantID, record.Scope, record.Key)
+	existing, ok := s.records[id]
+	if ok && recordExpiredForBegin(existing, record, s.currentTime()) {
+		delete(s.records, id)
+		ok = false
+	}
+	if !ok {
+		record.State = StateInProgress
+		s.records[id] = record
+		return BeginResult{Outcome: BeginStarted, Record: record}, nil
+	}
+	if existing.RequestHash != record.RequestHash {
+		return BeginResult{Outcome: BeginKeyReuse, Record: existing}, nil
+	}
+	if existing.State == StateCompleted {
+		return BeginResult{Outcome: BeginReplay, Record: existing}, nil
+	}
+	return BeginResult{Outcome: BeginInProgress, Record: existing}, nil
+}
+
+func (s *MemoryStore) currentTime() time.Time {
+	if s.now == nil {
+		return time.Now().UTC()
+	}
+	return s.now().UTC()
+}
+
+func (s *MemoryStore) Complete(_ context.Context, tenantID string, scope string, key string, status int, body []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := recordID(tenantID, scope, key)
+	record, ok := s.records[id]
+	if !ok {
+		return ErrRecordNotFound
+	}
+	record.State = StateCompleted
+	record.ResponseStatus = status
+	record.ResponseBody = append([]byte(nil), body...)
+	s.records[id] = record
+	return nil
+}
+
+func recordID(tenantID string, scope string, key string) string {
+	return tenantID + "\x00" + scope + "\x00" + key
+}
+
+func recordExpired(record Record, now time.Time) bool {
+	return !record.ExpiresAt.IsZero() && !now.Before(record.ExpiresAt)
+}
+
+func recordExpiredForBegin(existing Record, incoming Record, now time.Time) bool {
+	if !recordExpired(existing, now) {
+		return false
+	}
+	if incoming.ExpiresAt.IsZero() {
+		return true
+	}
+	return incoming.ExpiresAt.After(existing.ExpiresAt)
+}

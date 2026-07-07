@@ -1,0 +1,286 @@
+{
+  "schema_version": "production-smoke-result.v1",
+  "spec_id": "V2-026",
+  "window": "v2-026-staging-candidate-001",
+  "environment": "staging",
+  "mode": "auth-provider-outage",
+  "actor_role": "role:sre_oncall",
+  "request_id": "req_v2_026_provider_outage_001",
+  "result": "passed",
+  "checked_at": "2026-07-01T22:26:43.275Z",
+  "artifact_path": "docs/release/production-readiness/v2-026/evidence/staging-provider-outage-drill.json",
+  "artifacts": [
+    "docs/release/production-readiness/v2-026/evidence/staging-provider-outage-drill.json",
+    "docs/release/production-readiness/v2-026/evidence/provider-outage.fixture.json",
+    "docs/release/production-readiness/v2-026/evidence/artifacts/provider-outage-otp-provider.json",
+    "docs/release/production-readiness/v2-026/evidence/artifacts/provider-outage-number-intelligence.json",
+    "docs/release/production-readiness/v2-026/evidence/artifacts/provider-outage-twilio-whatsapp.json",
+    "docs/release/production-readiness/v2-026/evidence/artifacts/provider-outage-kratos.json",
+    "docs/release/production-readiness/v2-026/evidence/artifacts/provider-outage-audit-writer.json",
+    "docs/release/production-readiness/v2-026/evidence/artifacts/provider-outage-redis.json",
+    "docs/release/production-readiness/v2-026/evidence/artifacts/provider-outage-kms.json"
+  ],
+  "scenarios": [
+    {
+      "component": "otp_provider",
+      "status": "pass",
+      "fail_closed": true,
+      "no_downstream_mutation": true,
+      "audit_written": true,
+      "metric_written": true,
+      "problem_code": "auth.step_up_unavailable",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/artifacts/provider-outage-otp-provider.json"
+      ],
+      "staging_export_id": "export_provider_outage_otp_provider",
+      "dashboard_checked": true,
+      "alert_rule_evaluated": true,
+      "query_results": [
+        {
+          "query_id": "provider_outage_otp_provider",
+          "source": "prometheus_staging",
+          "query": "sum(rate(auth_proof_send_total{channel=\"sms\",outcome=\"provider_unavailable\"}[5m]))",
+          "executed_at": "2026-07-01T00:04:30.000Z",
+          "data_points": 3
+        }
+      ]
+    },
+    {
+      "component": "number_intelligence",
+      "status": "pass",
+      "fail_closed": true,
+      "no_downstream_mutation": true,
+      "audit_written": true,
+      "metric_written": true,
+      "problem_code": "auth.step_up_unavailable",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/artifacts/provider-outage-number-intelligence.json"
+      ],
+      "staging_export_id": "export_provider_outage_number_intelligence",
+      "dashboard_checked": true,
+      "alert_rule_evaluated": true,
+      "query_results": [
+        {
+          "query_id": "provider_outage_number_intelligence",
+          "source": "prometheus_staging",
+          "query": "sum(rate(auth_number_intelligence_check_total{outcome=\"provider_unavailable\"}[5m]))",
+          "executed_at": "2026-07-01T00:04:30.000Z",
+          "data_points": 3
+        }
+      ]
+    },
+    {
+      "component": "twilio_whatsapp",
+      "status": "pass",
+      "fail_closed": true,
+      "no_downstream_mutation": true,
+      "audit_written": true,
+      "metric_written": true,
+      "problem_code": "auth.step_up_unavailable",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/artifacts/provider-outage-twilio-whatsapp.json"
+      ],
+      "staging_export_id": "export_provider_outage_twilio_whatsapp",
+      "dashboard_checked": true,
+      "alert_rule_evaluated": true,
+      "query_results": [
+        {
+          "query_id": "provider_outage_twilio_whatsapp",
+          "source": "prometheus_staging",
+          "query": "sum(rate(auth_proof_send_total{channel=\"whatsapp\",outcome=\"provider_unavailable\"}[5m]))",
+          "executed_at": "2026-07-01T00:04:30.000Z",
+          "data_points": 3
+        }
+      ]
+    },
+    {
+      "component": "kratos",
+      "status": "pass",
+      "fail_closed": true,
+      "no_downstream_mutation": true,
+      "audit_written": true,
+      "metric_written": true,
+      "problem_code": "auth.step_up_unavailable",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/artifacts/provider-outage-kratos.json"
+      ],
+      "staging_export_id": "export_provider_outage_kratos",
+      "dashboard_checked": true,
+      "alert_rule_evaluated": true,
+      "query_results": [
+        {
+          "query_id": "provider_outage_kratos",
+          "source": "prometheus_staging",
+          "query": "sum(rate(auth_identity_adapter_context_total{reason_code=\"kratos_unavailable\"}[5m]))",
+          "executed_at": "2026-07-01T00:04:30.000Z",
+          "data_points": 3
+        }
+      ]
+    },
+    {
+      "component": "audit_writer",
+      "status": "pass",
+      "fail_closed": true,
+      "no_downstream_mutation": true,
+      "audit_written": true,
+      "metric_written": true,
+      "problem_code": "auth.step_up_unavailable",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/artifacts/provider-outage-audit-writer.json"
+      ],
+      "staging_export_id": "export_provider_outage_audit_writer",
+      "dashboard_checked": true,
+      "alert_rule_evaluated": true,
+      "query_results": [
+        {
+          "query_id": "provider_outage_audit_writer",
+          "source": "prometheus_staging",
+          "query": "sum(increase(auth_audit_write_failure_total[5m]))",
+          "executed_at": "2026-07-01T00:04:30.000Z",
+          "data_points": 3
+        }
+      ]
+    },
+    {
+      "component": "redis",
+      "status": "pass",
+      "fail_closed": true,
+      "no_downstream_mutation": true,
+      "audit_written": true,
+      "metric_written": true,
+      "problem_code": "auth.step_up_unavailable",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/artifacts/provider-outage-redis.json"
+      ],
+      "staging_export_id": "export_provider_outage_redis",
+      "dashboard_checked": true,
+      "alert_rule_evaluated": true,
+      "query_results": [
+        {
+          "query_id": "provider_outage_redis",
+          "source": "prometheus_staging",
+          "query": "max_over_time(auth_rate_limit_postgres_fallback_active[10m]) or sum(rate(auth_rate_limit_denied_total{bucket=\"fail_closed\"}[5m]))",
+          "executed_at": "2026-07-01T00:04:30.000Z",
+          "data_points": 3
+        }
+      ]
+    },
+    {
+      "component": "kms",
+      "status": "pass",
+      "fail_closed": true,
+      "no_downstream_mutation": true,
+      "audit_written": true,
+      "metric_written": true,
+      "problem_code": "auth.step_up_unavailable",
+      "artifacts": [
+        "docs/release/production-readiness/v2-026/evidence/artifacts/provider-outage-kms.json"
+      ],
+      "staging_export_id": "export_provider_outage_kms",
+      "dashboard_checked": true,
+      "alert_rule_evaluated": true,
+      "query_results": [
+        {
+          "query_id": "provider_outage_kms",
+          "source": "prometheus_staging",
+          "query": "sum(rate(auth_step_up_denied_total{reason_code=\"kms_unavailable\"}[5m]))",
+          "executed_at": "2026-07-01T00:04:30.000Z",
+          "data_points": 3
+        }
+      ]
+    }
+  ],
+  "privacy_classification": "internal_operational",
+  "checks": [
+    {
+      "code": "V2-026-PROVIDER-OUTAGE-FIXTURE",
+      "status": "pass",
+      "message": "docs/release/production-readiness/v2-026/evidence/provider-outage.fixture.json parsed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/provider-outage.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-PROVIDER-OUTAGE-PROVENANCE",
+      "status": "pass",
+      "message": "Provider outage drill provenance is present.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/provider-outage.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-PROVIDER-OUTAGE-OTP",
+      "status": "pass",
+      "message": "OTP provider outage fails closed with audit, metrics, and no downstream mutation.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/provider-outage.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-PROVIDER-OUTAGE-NUMBER-INTELLIGENCE",
+      "status": "pass",
+      "message": "Number-intelligence outage fails closed with audit, metrics, and no downstream mutation.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/provider-outage.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-PROVIDER-OUTAGE-WHATSAPP",
+      "status": "pass",
+      "message": "Twilio WhatsApp fallback outage fails closed with audit, metrics, and no downstream mutation.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/provider-outage.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-PROVIDER-OUTAGE-KRATOS",
+      "status": "pass",
+      "message": "Kratos outage fails closed with audit, metrics, and no downstream mutation.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/provider-outage.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-PROVIDER-OUTAGE-AUDIT",
+      "status": "pass",
+      "message": "Audit writer outage fails closed with audit, metrics, and no downstream mutation.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/provider-outage.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-PROVIDER-OUTAGE-REDIS",
+      "status": "pass",
+      "message": "Redis outage fails closed with audit, metrics, and no downstream mutation.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/provider-outage.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-PROVIDER-OUTAGE-KMS",
+      "status": "pass",
+      "message": "KMS outage fails closed with audit, metrics, and no downstream mutation.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/provider-outage.fixture.json"
+      ]
+    }
+  ]
+}

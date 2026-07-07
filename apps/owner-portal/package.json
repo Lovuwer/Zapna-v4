@@ -1,0 +1,21 @@
+{
+  "name": "@zapna/owner-portal",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "owner": "Web",
+  "scripts": {
+    "lint": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/owner-portal:lint V2-001-03 Web",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/owner-portal:test V2-001-03 Web",
+    "build": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/owner-portal:build V2-001-03 Web"
+  },
+  "zapna": {
+    "surface": "web",
+    "baseline": {
+      "next": "15.3.3",
+      "react": "19.1.0",
+      "reactDom": "19.1.0"
+    }
+  }
+}

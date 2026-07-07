@@ -1,0 +1,45 @@
+{
+    "started_at":  "20260702T145556Z",
+    "container":  "zapna-v2004-wrapup-20260702T145556Z",
+    "status":  "fail",
+    "database_url":  "redacted",
+    "commands":  [
+                     {
+                         "name":  "docker run postgres",
+                         "command":  "docker run -d --name zapna-v2004-wrapup-20260702T145556Z -e POSTGRES_PASSWORD=postgres -e POSTGRES_USER=postgres -e POSTGRES_DB=postgres -p 127.0.0.1::5432 postgres:16.8-alpine",
+                         "exit_code":  0,
+                         "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T145556Z\\docker-run.out",
+                         "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T145556Z\\docker-run.err"
+                     },
+                     {
+                         "name":  "bootstrap non-bypass role",
+                         "command":  "docker exec -e PGPASSWORD=postgres zapna-v2004-wrapup-20260702T145556Z psql -U postgres -v ON_ERROR_STOP=1 -c \u003ccreate zapna_test role/db\u003e",
+                         "exit_code":  0,
+                         "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T145556Z\\postgres-bootstrap.out",
+                         "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T145556Z\\postgres-bootstrap.err"
+                     },
+                     {
+                         "name":  "db migration check",
+                         "command":  "node --experimental-strip-types scripts/repo/db-gate.ts --report json",
+                         "exit_code":  0,
+                         "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T145556Z\\db-migration-check.json",
+                         "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T145556Z\\db-migration-check.stderr.log"
+                     },
+                     {
+                         "name":  "parse db migration JSON",
+                         "command":  "node -e \u003cparse db-migration-check.json\u003e",
+                         "exit_code":  1,
+                         "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T145556Z\\db-migration-check-parse.out",
+                         "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T145556Z\\db-migration-check-parse.err"
+                     },
+                     {
+                         "name":  "go integration packages",
+                         "command":  "go test -tags=integration -p=1 ./internal/db ./internal/webhooks ./internal/idempotency ./internal/jobs ./cmd/core -count=1",
+                         "exit_code":  1,
+                         "stdout":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T145556Z\\go-integration.log",
+                         "stderr":  "C:\\Users\\Joel\\Documents\\Zapna v3\\docs\\release\\production-readiness\\v2-004\\evidence\\docker-wrapup-20260702T145556Z\\go-integration.err"
+                     }
+                 ],
+    "port":  "62580",
+    "ended_at":  "20260702T145705Z"
+}

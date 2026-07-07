@@ -1,0 +1,80 @@
+Scope: all 25 workspace projects
+Lockfile is up to date, resolution step is skipped
+Progress: resolved 1, reused 0, downloaded 0, added 0
+Packages: +480
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+Progress: resolved 480, reused 0, downloaded 0, added 0
+Progress: resolved 480, reused 0, downloaded 26, added 0
+
+   ╭──────────────────────────────────────────────╮
+   │                                              │
+   │     Update available! 10.12.1 → 11.9.0.      │
+   │     Changelog: https://pnpm.io/v/11.9.0      │
+   │   To update, run: corepack use pnpm@11.9.0   │
+   │                                              │
+   ╰──────────────────────────────────────────────╯
+
+Progress: resolved 480, reused 0, downloaded 38, added 38
+Progress: resolved 480, reused 0, downloaded 67, added 65
+Progress: resolved 480, reused 0, downloaded 96, added 96
+Progress: resolved 480, reused 0, downloaded 128, added 127
+Progress: resolved 480, reused 0, downloaded 160, added 159
+Progress: resolved 480, reused 0, downloaded 189, added 189
+Progress: resolved 480, reused 0, downloaded 234, added 234
+Progress: resolved 480, reused 0, downloaded 262, added 262
+Progress: resolved 480, reused 0, downloaded 280, added 280
+Progress: resolved 480, reused 0, downloaded 310, added 309
+Progress: resolved 480, reused 0, downloaded 320, added 319
+Progress: resolved 480, reused 0, downloaded 346, added 345
+Progress: resolved 480, reused 0, downloaded 363, added 363
+Progress: resolved 480, reused 0, downloaded 382, added 382
+Progress: resolved 480, reused 0, downloaded 386, added 386
+Progress: resolved 480, reused 0, downloaded 403, added 402
+Progress: resolved 480, reused 0, downloaded 419, added 419
+Progress: resolved 480, reused 0, downloaded 429, added 427
+Progress: resolved 480, reused 0, downloaded 442, added 442
+Progress: resolved 480, reused 0, downloaded 456, added 456
+Progress: resolved 480, reused 0, downloaded 472, added 471
+Progress: resolved 480, reused 0, downloaded 473, added 471
+Progress: resolved 480, reused 0, downloaded 474, added 473
+Progress: resolved 480, reused 0, downloaded 475, added 475
+Progress: resolved 480, reused 0, downloaded 476, added 476
+Progress: resolved 480, reused 0, downloaded 477, added 476
+Progress: resolved 480, reused 0, downloaded 477, added 477
+Progress: resolved 480, reused 0, downloaded 478, added 477
+Progress: resolved 480, reused 0, downloaded 478, added 478
+Progress: resolved 480, reused 0, downloaded 479, added 478
+Progress: resolved 480, reused 0, downloaded 479, added 479
+Progress: resolved 480, reused 0, downloaded 480, added 479
+Progress: resolved 480, reused 0, downloaded 480, added 480, done
+
+devDependencies:
++ @redocly/cli 2.35.1
++ @zapna/admin-dashboard 0.0.0 <- apps/admin-dashboard
++ @zapna/affected-change-matrix 0.0.0 <- tools/affected-change-matrix
++ @zapna/api-client-ts 1.0.0 <- packages/api-client-ts
++ @zapna/api-contracts 0.0.0 <- packages/api-contracts
++ @zapna/customer-app 0.0.0 <- apps/customer-app
++ @zapna/customer-web 0.0.0 <- apps/customer-web
++ @zapna/design-tokens 0.0.0 <- packages/design-tokens
++ @zapna/eslint-config-zapna 0.0.0 <- packages/eslint-config-zapna
++ @zapna/feature-flags-ts 0.0.0 <- packages/feature-flags-ts
++ @zapna/gate-runner 0.0.0 <- tools/gate-runner
++ @zapna/github-rulesets-verify 0.0.0 <- tools/github-rulesets-verify
++ @zapna/onboarding-wizard 0.0.0 <- apps/onboarding-wizard
++ @zapna/operator-dashboard 0.0.0 <- apps/operator-dashboard
++ @zapna/owner-portal 0.0.0 <- apps/owner-portal
++ @zapna/picker-app 0.0.0 <- apps/picker-app
++ @zapna/release-manifest-schema 0.0.0 <- packages/release-manifest-schema
++ @zapna/repo-layout 0.0.0 <- tools/repo-layout
++ @zapna/repo-toolchain 0.0.0 <- tools/repo-toolchain
++ @zapna/rider-app 0.0.0 <- apps/rider-app
++ @zapna/storefront-api-usage 0.0.0 <- tools/storefront-api-usage
++ @zapna/test-utils 0.0.0 <- packages/test-utils
++ @zapna/tsconfig 0.0.0 <- packages/tsconfig
++ @zapna/ui-rn 0.0.0 <- packages/ui-rn
++ @zapna/ui-web 0.0.0 <- packages/ui-web
++ openapi-typescript 7.8.0
++ typescript 5.8.3
+
+Done in 46.5s using pnpm v10.12.1

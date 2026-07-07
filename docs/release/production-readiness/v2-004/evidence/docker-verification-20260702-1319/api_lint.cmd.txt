@@ -1,0 +1,1 @@
+corepack pnpm api:lint --report json

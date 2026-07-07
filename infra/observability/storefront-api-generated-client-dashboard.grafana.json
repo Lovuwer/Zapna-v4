@@ -1,0 +1,32 @@
+{
+  "uid": "storefront-api-generated-client-v2-004",
+  "title": "Storefront API Generated Client Contract",
+  "schemaVersion": 39,
+  "version": 1,
+  "tags": ["V2-004", "storefront-api", "client-platform"],
+  "timezone": "utc",
+  "panels": [
+    {
+      "id": 1,
+      "title": "OpenAPI drift",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(rate(storefront_api_generated_client_contract_drift_total[5m])) by (client)",
+          "legendFormat": "{{client}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Client generation status",
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "sum(increase(storefront_api_generated_client_contract_drift_total[5m])) by (client) == 0",
+          "legendFormat": "{{client}}"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@zapna/design-tokens",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "owner": "Design/Platform",
+  "scripts": {
+    "lint": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/design-tokens:lint V2-001-03 Design",
+    "typecheck": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/design-tokens:typecheck V2-001-03 Design",
+    "test": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/design-tokens:test V2-001-03 Design",
+    "build": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/design-tokens:build V2-001-03 Design"
+  }
+}

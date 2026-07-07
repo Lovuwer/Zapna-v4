@@ -1,0 +1,126 @@
+{
+  "schema_version": "production-smoke-result.v1",
+  "spec_id": "V2-026",
+  "window": "v2-026-staging-candidate-001",
+  "environment": "staging",
+  "mode": "auth-e2e",
+  "actor_role": "role:sre_oncall",
+  "request_id": "req_v2_026_e2e_001",
+  "result": "passed",
+  "checked_at": "2026-07-01T22:58:41.814Z",
+  "artifact_path": "docs/release/production-readiness/v2-026/evidence/auth-e2e.v2-026-staging-candidate-001.json",
+  "artifacts": [
+    "docs/release/production-readiness/v2-026/evidence/auth-e2e.v2-026-staging-candidate-001.json",
+    "docs/release/production-readiness/v2-026/evidence/auth-e2e.fixture.json",
+    "trace://auth-e2e/customer-login",
+    "trace://auth-e2e/timing-parity",
+    "trace://auth-e2e/account-delete",
+    "trace://auth-e2e/payment-method-mismatch",
+    "trace://auth-e2e/payout-second-approver",
+    "trace://auth-e2e/staff-compliance",
+    "trace://auth-e2e/recycled-review",
+    "trace://auth-e2e/support-recovery-rollback"
+  ],
+  "checks": [
+    {
+      "code": "V2-026-AUTH-E2E-FIXTURE",
+      "status": "pass",
+      "message": "docs/release/production-readiness/v2-026/evidence/auth-e2e.fixture.json parsed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/auth-e2e.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-AUTH-E2E-PROVENANCE",
+      "status": "pass",
+      "message": "Auth E2E staging smoke provenance is present.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/auth-e2e.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-AUTH-E2E-SCENARIO",
+      "status": "pass",
+      "message": "customer_login auth E2E proof passed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/auth-e2e.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-AUTH-E2E-SCENARIO",
+      "status": "pass",
+      "message": "phone_timing_parity auth E2E proof passed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/auth-e2e.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-AUTH-E2E-SCENARIO",
+      "status": "pass",
+      "message": "account_deletion_fresh_proof auth E2E proof passed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/auth-e2e.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-AUTH-E2E-SCENARIO",
+      "status": "pass",
+      "message": "payment_method_target_mismatch auth E2E proof passed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/auth-e2e.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-AUTH-E2E-SCENARIO",
+      "status": "pass",
+      "message": "payout_config_second_approver auth E2E proof passed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/auth-e2e.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-AUTH-E2E-SCENARIO",
+      "status": "pass",
+      "message": "staff_compliance_query auth E2E proof passed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/auth-e2e.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-AUTH-E2E-SCENARIO",
+      "status": "pass",
+      "message": "recycled_number_support_review auth E2E proof passed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/auth-e2e.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-026-AUTH-E2E-SCENARIO",
+      "status": "pass",
+      "message": "support_recovery_rollback auth E2E proof passed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/auth-e2e.fixture.json"
+      ]
+    }
+  ]
+}

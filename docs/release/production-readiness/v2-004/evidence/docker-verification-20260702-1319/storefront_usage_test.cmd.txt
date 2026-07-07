@@ -1,0 +1,1 @@
+node --test tools/storefront-api-usage/src/storefront-api-usage.test.mjs

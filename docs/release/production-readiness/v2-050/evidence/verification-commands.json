@@ -1,0 +1,280 @@
+{
+    "schema_version":  "verification-command-evidence.v1",
+    "spec_id":  "V2-050",
+    "commit_sha":  "9bef50feeef63a5db6cd890498258f1ee8063745",
+    "generated_at":  "2026-06-29T05:55:49.8234666Z",
+    "commands":  [
+                     {
+                         "command":  "$env:ZAPNA_TEST_DATABASE_URL=\u0027postgres://zapna_test:zapna_test@127.0.0.1:5432/zapna_test?sslmode=disable\u0027; Push-Location services/core; go test ./... -count=1; $code=$LASTEXITCODE; Pop-Location; exit $code",
+                         "exit_code":  0,
+                         "result":  "passed",
+                         "summary":  "Go test ./... passed for services/core against ZAPNA_TEST_DATABASE_URL.",
+                         "started_at":  "2026-06-29T05:53:44.0058900Z",
+                         "ended_at":  "2026-06-29T05:53:53.9467972Z",
+                         "artifacts":  [
+                                           "services/core"
+                                       ]
+                     },
+                     {
+                         "command":  "corepack pnpm db:migration:check --report json --spec V2-050",
+                         "exit_code":  0,
+                         "result":  "passed",
+                         "summary":  "db:migration:check passed V2-050 migration, RLS, route registry, audit append-only, and EAS evidence checks.",
+                         "started_at":  "2026-06-29T05:53:53.9660265Z",
+                         "ended_at":  "2026-06-29T05:53:55.2294346Z",
+                         "artifacts":  [
+                                           "services/core/migrations/202606280050_v2_050_api_versioning.sql",
+                                           "scripts/repo/db-gate.ts"
+                                       ]
+                     },
+                     {
+                         "command":  "corepack pnpm api:lint --report json --spec V2-050",
+                         "exit_code":  0,
+                         "result":  "passed",
+                         "summary":  "api:lint passed V2-050 OpenAPI route, enum, metadata, and promotion checks in blocking mode.",
+                         "started_at":  "2026-06-29T05:53:55.2360552Z",
+                         "ended_at":  "2026-06-29T05:53:58.5031140Z",
+                         "artifacts":  [
+                                           "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+                                           "docs/release/production-readiness/v2-050/evidence/api-ci-promotion.json"
+                                       ]
+                     },
+                     {
+                         "command":  "corepack pnpm api:generate --report json",
+                         "exit_code":  0,
+                         "result":  "passed",
+                         "summary":  "api:generate emitted OpenAPI aliases, generated TypeScript client, and client manifest.",
+                         "started_at":  "2026-06-29T05:53:58.5068148Z",
+                         "ended_at":  "2026-06-29T05:54:02.0921381Z",
+                         "artifacts":  [
+                                           "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+                                           "packages/api-client-ts/src/generated/core.ts",
+                                           "packages/api-client-ts/openapi-client-manifest.json"
+                                       ]
+                     },
+                     {
+                         "command":  "corepack pnpm api:check-drift --report json --spec V2-050",
+                         "exit_code":  0,
+                         "result":  "passed",
+                         "summary":  "api:check-drift confirmed Go-emitted OpenAPI, legacy aliases, generated client, and manifest are current.",
+                         "started_at":  "2026-06-29T05:54:02.0965232Z",
+                         "ended_at":  "2026-06-29T05:54:05.0906269Z",
+                         "artifacts":  [
+                                           "packages/api-contracts/openapi",
+                                           "packages/api-client-ts"
+                                       ]
+                     },
+                     {
+                         "command":  "corepack pnpm api:compat --report json --spec V2-050",
+                         "exit_code":  0,
+                         "result":  "passed",
+                         "summary":  "api:compat passed in blocking mode with additive compatibility classification and frozen old-client generated-client fixtures.",
+                         "started_at":  "2026-06-29T05:54:05.0936282Z",
+                         "ended_at":  "2026-06-29T05:54:07.2205462Z",
+                         "artifacts":  [
+                                           "packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json",
+                                           "packages/api-contracts/fixtures/old-client-compatibility.v1.json",
+                                           "docs/release/production-readiness/v2-050/evidence/api-ci-promotion.json"
+                                       ]
+                     },
+                     {
+                         "command":  "$env:GITHUB_ACTIONS=\u0027true\u0027; $env:API_GATE_BASE_REF=(git rev-parse HEAD~1); $env:API_GATE_HEAD_REF=\u0027HEAD\u0027; corepack pnpm api:compat --report json --spec V2-050; $code=$LASTEXITCODE; Remove-Item Env:GITHUB_ACTIONS -ErrorAction SilentlyContinue; Remove-Item Env:API_GATE_BASE_REF -ErrorAction SilentlyContinue; Remove-Item Env:API_GATE_HEAD_REF -ErrorAction SilentlyContinue; exit $code",
+                         "exit_code":  0,
+                         "result":  "passed",
+                         "summary":  "api:compat passed with real git-range Api-Change trailer audit from HEAD~1 to HEAD.",
+                         "started_at":  "2026-06-29T05:54:07.2230627Z",
+                         "ended_at":  "2026-06-29T05:54:09.8579621Z",
+                         "artifacts":  [
+                                           "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+                                           "docs/release/production-readiness/v2-050/evidence/api-ci-promotion.json"
+                                       ]
+                     },
+                     {
+                         "command":  "corepack pnpm storefront-api:usage --report json --spec V2-050",
+                         "exit_code":  0,
+                         "result":  "passed",
+                         "summary":  "storefront-api:usage passed hardcoded usage and client import checks, with frozen old-client fixture evidence exempted from UI usage scanning.",
+                         "started_at":  "2026-06-29T05:55:44.0321766Z",
+                         "ended_at":  "2026-06-29T05:55:45.0543200Z",
+                         "artifacts":  [
+                                           "tools/storefront-api-usage/src/cli.mjs",
+                                           "tools/storefront-api-usage/src/storefront-api-usage.test.mjs"
+                                       ]
+                     },
+                     {
+                         "command":  "corepack pnpm repo:expo -- --spec V2-050 --report json",
+                         "exit_code":  0,
+                         "result":  "passed",
+                         "summary":  "repo:expo passed mobile app source lifecycle checks, EAS profile checks, dry-run scope, and all-surface EAS evidence coverage.",
+                         "started_at":  "2026-06-29T05:54:10.8718407Z",
+                         "ended_at":  "2026-06-29T05:54:11.9082154Z",
+                         "artifacts":  [
+                                           "apps/customer-app",
+                                           "apps/picker-app",
+                                           "apps/rider-app",
+                                           "docs/release/production-readiness/v2-050/evidence/eas-rollout.fixture.json",
+                                           "docs/release/production-readiness/v2-050/evidence/mobile-release.fixture.json"
+                                       ]
+                     },
+                     {
+                         "command":  "corepack pnpm --filter @zapna/api-client-ts typecheck",
+                         "exit_code":  0,
+                         "result":  "passed",
+                         "summary":  "@zapna/api-client-ts typecheck passed.",
+                         "started_at":  "2026-06-29T05:54:11.9106416Z",
+                         "ended_at":  "2026-06-29T05:54:13.7172621Z",
+                         "artifacts":  [
+                                           "packages/api-client-ts"
+                                       ]
+                     },
+                     {
+                         "command":  "corepack pnpm --filter @zapna/customer-app typecheck",
+                         "exit_code":  0,
+                         "result":  "passed",
+                         "summary":  "@zapna/customer-app typecheck passed.",
+                         "started_at":  "2026-06-29T05:54:13.7202651Z",
+                         "ended_at":  "2026-06-29T05:54:15.8409958Z",
+                         "artifacts":  [
+                                           "apps/customer-app"
+                                       ]
+                     },
+                     {
+                         "command":  "corepack pnpm --filter @zapna/picker-app typecheck",
+                         "exit_code":  0,
+                         "result":  "passed",
+                         "summary":  "@zapna/picker-app typecheck passed.",
+                         "started_at":  "2026-06-29T05:54:15.8435922Z",
+                         "ended_at":  "2026-06-29T05:54:17.9788646Z",
+                         "artifacts":  [
+                                           "apps/picker-app"
+                                       ]
+                     },
+                     {
+                         "command":  "corepack pnpm --filter @zapna/rider-app typecheck",
+                         "exit_code":  0,
+                         "result":  "passed",
+                         "summary":  "@zapna/rider-app typecheck passed.",
+                         "started_at":  "2026-06-29T05:54:17.9818653Z",
+                         "ended_at":  "2026-06-29T05:54:20.0405777Z",
+                         "artifacts":  [
+                                           "apps/rider-app"
+                                       ]
+                     },
+                     {
+                         "command":  "corepack pnpm --filter @zapna/customer-app eas:validate",
+                         "exit_code":  0,
+                         "result":  "passed",
+                         "summary":  "customer-app EAS validation passed.",
+                         "started_at":  "2026-06-29T05:54:20.0425784Z",
+                         "ended_at":  "2026-06-29T05:54:21.2520847Z",
+                         "artifacts":  [
+                                           "apps/customer-app/eas.json"
+                                       ]
+                     },
+                     {
+                         "command":  "corepack pnpm --filter @zapna/picker-app eas:validate",
+                         "exit_code":  0,
+                         "result":  "passed",
+                         "summary":  "picker-app EAS validation passed.",
+                         "started_at":  "2026-06-29T05:54:21.2555706Z",
+                         "ended_at":  "2026-06-29T05:54:22.3284216Z",
+                         "artifacts":  [
+                                           "apps/picker-app/eas.json"
+                                       ]
+                     },
+                     {
+                         "command":  "corepack pnpm --filter @zapna/rider-app eas:validate",
+                         "exit_code":  0,
+                         "result":  "passed",
+                         "summary":  "rider-app EAS validation passed.",
+                         "started_at":  "2026-06-29T05:54:22.3324283Z",
+                         "ended_at":  "2026-06-29T05:54:23.3485296Z",
+                         "artifacts":  [
+                                           "apps/rider-app/eas.json"
+                                       ]
+                     },
+                     {
+                         "command":  "corepack pnpm repo:observability -- --spec V2-050 --report json",
+                         "exit_code":  0,
+                         "result":  "passed",
+                         "summary":  "repo:observability passed dashboard, alert, latency SLO, sunset dashboard contract, smoke, and rollback evidence checks.",
+                         "started_at":  "2026-06-29T05:54:23.3505330Z",
+                         "ended_at":  "2026-06-29T05:54:24.4465352Z",
+                         "artifacts":  [
+                                           "infra/observability/api-versioning-dashboard.grafana.json",
+                                           "infra/observability/alerts/api-versioning-alerts.yml",
+                                           "docs/release/production-readiness/v2-050/evidence/observability-smoke.fixture.json"
+                                       ]
+                     },
+                     {
+                         "command":  "corepack pnpm repo:typecheck --report json",
+                         "exit_code":  0,
+                         "result":  "passed",
+                         "summary":  "repo:typecheck passed repository typecheck gate.",
+                         "started_at":  "2026-06-29T05:54:24.4490379Z",
+                         "ended_at":  "2026-06-29T05:54:26.3102410Z",
+                         "artifacts":  [
+                                           "tsconfig.json"
+                                       ]
+                     },
+                     {
+                         "command":  "corepack pnpm repo:test:unit --report json",
+                         "exit_code":  0,
+                         "result":  "passed",
+                         "summary":  "repo:test:unit passed repository unit tests and gate tests after storefront old-client fixture exemption.",
+                         "started_at":  "2026-06-29T05:55:45.0816616Z",
+                         "ended_at":  "2026-06-29T05:55:49.8214657Z",
+                         "artifacts":  [
+                                           "scripts/repo/*.test.mjs",
+                                           "tools/storefront-api-usage/src/storefront-api-usage.test.mjs"
+                                       ]
+                     },
+                     {
+                         "command":  "corepack pnpm launch:smoke -- --spec V2-050 --window v2-050-staging-candidate-001 --env staging --mode dashboard --actor-role role:sre_oncall --request-id req_v2_050_dashboard_001",
+                         "exit_code":  0,
+                         "result":  "passed",
+                         "summary":  "V2-050 dashboard staging smoke passed.",
+                         "started_at":  "2026-06-29T05:54:31.5703447Z",
+                         "ended_at":  "2026-06-29T05:54:33.3964688Z",
+                         "artifacts":  [
+                                           "docs/release/production-readiness/v2-050/evidence/staging-smoke.v2-050-staging-candidate-001.json"
+                                       ]
+                     },
+                     {
+                         "command":  "corepack pnpm launch:smoke -- --spec V2-050 --window v2-050-staging-candidate-001 --env staging --mode rollback --actor-role role:sre_oncall --request-id req_v2_050_rollback_001",
+                         "exit_code":  0,
+                         "result":  "passed",
+                         "summary":  "V2-050 rollback staging smoke passed.",
+                         "started_at":  "2026-06-29T05:54:33.3984679Z",
+                         "ended_at":  "2026-06-29T05:54:34.6867324Z",
+                         "artifacts":  [
+                                           "docs/release/production-readiness/v2-050/evidence/rollback-drill.v2-050-staging-candidate-001.json"
+                                       ]
+                     },
+                     {
+                         "command":  "node --experimental-strip-types --test scripts/repo/production-readiness.test.mjs",
+                         "exit_code":  0,
+                         "result":  "passed",
+                         "summary":  "production-readiness unit tests passed.",
+                         "started_at":  "2026-06-29T05:54:34.6897013Z",
+                         "ended_at":  "2026-06-29T05:54:35.4741121Z",
+                         "artifacts":  [
+                                           "scripts/repo/production-readiness.test.mjs",
+                                           "scripts/repo/production-readiness-gate.ts",
+                                           "scripts/repo/release-dry-run.ts"
+                                       ]
+                     },
+                     {
+                         "command":  "corepack pnpm repo:release-dry-run -- --spec V2-050 --candidate v2-050-staging-candidate-001 --env staging --report json",
+                         "exit_code":  0,
+                         "result":  "passed",
+                         "summary":  "repo:release-dry-run passed and generated V2-050 release manifest plus rollback pointer.",
+                         "started_at":  "2026-06-29T05:54:35.4771174Z",
+                         "ended_at":  "2026-06-29T05:54:36.4227649Z",
+                         "artifacts":  [
+                                           "docs/release/production-readiness/v2-050/evidence/release-manifest.v2-050-staging-candidate-001.json",
+                                           "docs/release/production-readiness/v2-050/evidence/rollback-pointer.v2-050-staging-candidate-001.json"
+                                       ]
+                     }
+                 ]
+}

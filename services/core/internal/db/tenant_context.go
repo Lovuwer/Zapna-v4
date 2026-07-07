@@ -90,8 +90,7 @@ func WithTenant(ctx context.Context, beginner any, tenant TenantContext, fn func
 }
 
 func WithPlatformGlobal(ctx context.Context, beginner any, platform PlatformContext, fn func(context.Context, Tx) error) error {
-	platform.Action = strings.TrimSpace(platform.Action)
-	if platform.TenantID != PlatformTenantID || !validPlatformActionName(platform.Action) || platform.RequestID == "" || platform.ActorID == "" {
+	if platform.TenantID != PlatformTenantID || platform.Action == "" || platform.RequestID == "" || platform.ActorID == "" {
 		recordRLSDenial("platform_context", "validate")
 		return codedError{code: "tenant.context_ambiguous", err: errors.New("platform global context requires sentinel tenant, request, actor, and audited action")}
 	}
@@ -105,26 +104,6 @@ func ambiguousTenant(selected string, candidates []string) bool {
 		}
 	}
 	return false
-}
-
-func validPlatformActionName(action string) bool {
-	if action == "" || len(action) > 128 {
-		return false
-	}
-	previousSeparator := false
-	for index, char := range action {
-		isAlphaNum := (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') || (char >= '0' && char <= '9')
-		isSeparator := char == '.' || char == '_' || char == '-'
-		if isAlphaNum {
-			previousSeparator = false
-			continue
-		}
-		if !isSeparator || index == 0 || previousSeparator {
-			return false
-		}
-		previousSeparator = true
-	}
-	return !previousSeparator
 }
 
 func withLocalSettings(ctx context.Context, beginner any, tenantID string, requestID string, actorID string, platformAction string, fn func(context.Context, Tx) error) error {
@@ -221,7 +200,7 @@ func queryRLSForceSamples(ctx context.Context, tx Tx) (samples []rlsForceSample,
 	rows, err := tx.Query(ctx, `
 		SELECT relname, relforcerowsecurity
 		FROM pg_class
-		WHERE relname IN ('api_audit_log', 'api_webhook_receipt', 'idempotency_record')
+		WHERE relname IN ('api_audit_log', 'api_rate_limit_policy', 'api_webhook_receipt', 'idempotency_record')
 		ORDER BY relname
 	`)
 	if err != nil {

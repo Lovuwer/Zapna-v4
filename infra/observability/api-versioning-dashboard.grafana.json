@@ -1,0 +1,152 @@
+{
+  "uid": "api-versioning-v2-050",
+  "title": "API Versioning Lifecycle and Mobile Compatibility",
+  "schemaVersion": 39,
+  "version": 1,
+  "tags": ["V2-050", "api-versioning", "mobile-compatibility", "sre"],
+  "timezone": "utc",
+  "templating": {
+    "list": [
+      {
+        "name": "route_pattern",
+        "type": "query",
+        "query": "label_values(api_version_route_requests_total, route_pattern)"
+      },
+      {
+        "name": "app",
+        "type": "query",
+        "query": "label_values(mobile_active_installs, app)"
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Route lifecycle and traffic",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(rate(api_version_route_requests_total[5m])) by (route_pattern, method, api_major, route_status, client_surface, outcome)",
+          "legendFormat": "{{route_pattern}} {{method}} {{route_status}} {{client_surface}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Deprecated route migration progress",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(increase(api_version_deprecation_headers_total[1h])) by (route_pattern, method, api_major)",
+          "legendFormat": "{{route_pattern}} deprecated headers"
+        },
+        {
+          "expr": "min(api_version_sunset_gate_pass) by (route_pattern, method, app, platform, gate_type)",
+          "legendFormat": "{{route_pattern}} {{app}} {{platform}} {{gate_type}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Mobile active installs and decisions",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(mobile_active_installs) by (app, platform, native_version_bucket, runtime_version_bucket, api_client_version_bucket, channel)",
+          "legendFormat": "{{app}} {{platform}} {{native_version_bucket}} {{api_client_version_bucket}}"
+        },
+        {
+          "expr": "min(api_version_active_mobile_telemetry_present{environment=\"production\"}) by (app, platform, environment)",
+          "legendFormat": "{{app}} {{platform}} telemetry present"
+        },
+        {
+          "expr": "sum(rate(api_client_compatibility_decisions_total[5m])) by (app, platform, decision, api_client_major, native_version_bucket)",
+          "legendFormat": "{{app}} {{platform}} {{decision}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Force-upgrade decision rate",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(rate(mobile_force_upgrade_responses_total[5m])) by (app, platform, reason_code)",
+          "legendFormat": "{{app}} {{platform}} {{reason_code}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "EAS rollout health",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "max(eas_update_rollout_error_rate) by (app, platform, channel, runtime_version, rollout_id)",
+          "legendFormat": "{{app}} {{platform}} {{channel}} {{rollout_id}}"
+        },
+        {
+          "expr": "sum(rate(api_version_eas_rollout_decisions_total[5m])) by (app, platform, channel, runtime_version, decision, to_state)",
+          "legendFormat": "decision {{decision}} {{to_state}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "CI contract mismatch and breaking change history",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(increase(api_version_registry_mismatch_total[1d])) by (environment, mismatch_type)",
+          "legendFormat": "{{environment}} {{mismatch_type}}"
+        },
+        {
+          "expr": "sum(increase(api_contract_breaking_change_detected_total[1d])) by (change_type)",
+          "legendFormat": "{{change_type}} breaking change"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Public meta endpoint latency",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(version_policy_latency_ms_bucket[15m])) by (le, app, platform))",
+          "legendFormat": "version policy {{app}} {{platform}} p95 ms"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(api_version_route_inventory_latency_ms_bucket[15m])) by (le, endpoint))",
+          "legendFormat": "{{endpoint}} p95 ms"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Sunset gate query window and suppressed state",
+      "type": "table",
+      "targets": [
+        {
+          "expr": "api_version_sunset_gate_pass",
+          "legendFormat": "{{route_pattern}} {{app}} {{platform}} {{gate_type}}"
+        },
+        {
+          "expr": "api_version_sunset_gate_pass == 0",
+          "legendFormat": "blocked {{route_pattern}} {{app}} {{platform}}"
+        },
+        {
+          "expr": "api_version_sunset_gate_query_window_start_timestamp_seconds",
+          "legendFormat": "window start {{route_pattern}} {{app}} {{platform}}"
+        },
+        {
+          "expr": "api_version_sunset_gate_query_window_end_timestamp_seconds",
+          "legendFormat": "window end {{route_pattern}} {{app}} {{platform}}"
+        },
+        {
+          "expr": "api_version_sunset_gate_rounded_active_installs",
+          "legendFormat": "rounded active installs {{route_pattern}} {{app}} {{platform}}"
+        }
+      ]
+    }
+  ]
+}

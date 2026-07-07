@@ -1,0 +1,118 @@
+# V2-050 Plan Index Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Turn `specs/V2-050-api-versioning-policy-deprecation-lifecycle-and-mobile-app-long-tail-support.md` into small implementation slices for API versioning, route lifecycle, generated clients, mobile compatibility, EAS rollout evidence, and production readiness.
+**Architecture:** V2-050 builds on the V2-004 Storefront API scaffold. The work is split by durable ownership boundary: data registry, route runtime, contract/client gates, mobile compatibility guards, EAS release evidence, admin/audit/support APIs, observability and sunset telemetry, and independent production-readiness review.
+**Tech Stack:** Go 1.26.4, Huma v2, chi v5, pgx v5, goose v3, sqlc, Postgres 16.8, Prometheus/OpenTelemetry, Node.js 22.16.0, pnpm 10.12.1, TypeScript 5.8.3, Redocly CLI, openapi-typescript, Expo EAS Build, Expo EAS Update.
+
+---
+
+## Source Inputs
+
+- Primary spec: `specs/V2-050-api-versioning-policy-deprecation-lifecycle-and-mobile-app-long-tail-support.md`
+- Upstream foundation: `specs/V2-004-storefront-api-base-scaffold.md`
+- Required peer specs: `specs/V2-026-auth-step-up-hardening.md`, `specs/V2-048-feature-flags-kill-switches-and-a-b-experimentation-framework.md`, `specs/V2-051-outbox-event-schema-registry-and-versioning.md`, and `specs/V2-052-audit-log-data-retention-matrix-legal-driven-per-class-ttls.md`
+- Existing API scaffold: `services/core`
+- Existing API contract packages: `packages/api-contracts` and `packages/api-client-ts`
+- Existing mobile app roots: `apps/customer-app`, `apps/picker-app`, and `apps/rider-app`
+- Existing registries to align: `specs/_route_namespace_registry.md`, `specs/_feature_flag_registry.md`, and `specs/_metric_alert_registry.md`
+- Existing release evidence tooling: `scripts/repo/production-readiness-pack.ts`, `scripts/repo/production-readiness-gate.ts`, `scripts/repo/api-gate.ts`, `scripts/repo/db-gate.ts`, `scripts/repo/expo-gate.ts`, and `scripts/repo/observability-gate.ts`
+
+## Mandatory Completion And Review Protocol
+
+- [x] Every implementation agent must use `superpowers:verification-before-completion` before claiming any V2-050 task, slice, command, gate, or acceptance criterion is complete.
+- [x] Fresh verification evidence must record the exact command, exit code, pass/fail summary, and artifact path when a command produces an artifact.
+- [x] If a required command cannot run, the slice status is `blocked` with the exact missing tool, environment variable, database service, credential, approval, or staging artifact.
+- [x] Extend existing V2-001/V2-004 gates before treating V2-050-specific `--spec V2-050` command output as passing evidence.
+- [x] Implementation agents cannot self-approve production readiness.
+- [x] After all implementation slices are verified, run `docs/plans/V2-050/V2-050-08-production-readiness-review.md`.
+- [x] Independent reviewer verdicts are only `APPROVE_PRODUCTION_READY` or `BLOCK_NOT_PRODUCTION_READY`; conditional approval is a block.
+
+## Execution Order
+
+- [x] Finish `docs/plans/V2-050/V2-050-01-registry-data-model.md` first. It creates the database-backed source of truth for namespaces, route versions, mobile policies, release facts, compatibility aggregates, EAS rollout evidence, and emergency exceptions.
+- [x] Start `docs/plans/V2-050/V2-050-02-route-runtime-lifecycle.md` after plan 01 defines registry tables and query interfaces. It wires route namespace validation, required headers, lifecycle/deprecation/sunset behavior, and internal API version mismatch handling.
+- [x] Start `docs/plans/V2-050/V2-050-03-openapi-generated-client-ci-gates.md` once route metadata and registry scan outputs have stable names from plans 01 and 02.
+- [x] Start `docs/plans/V2-050/V2-050-04-mobile-version-policy-and-guards.md` after plan 01 creates `mobile_app_release`, `mobile_compatibility_policy`, and `api_route_version.mobile_impact_matrix`.
+- [x] Start `docs/plans/V2-050/V2-050-05-expo-eas-release-rollout.md` after plan 04 defines compatibility decisions and after plan 01 creates `eas_rollout_record` and `eas_rollout_decision`.
+- [x] Start `docs/plans/V2-050/V2-050-06-admin-audit-support-operations.md` after plans 01, 02, 04, and 05 define the state machines, mutations, and support-safe response shapes.
+- [x] Start `docs/plans/V2-050/V2-050-07-observability-telemetry-sunset-gates.md` after runtime metrics and compatibility decisions have concrete labels and after data aggregation tables exist.
+- [x] Run `docs/plans/V2-050/V2-050-08-production-readiness-review.md` only after every implementation slice has attached fresh verification evidence and no required gate is in report-only mode without the sign-offs defined by the spec.
+
+## Parallel Agent Split
+
+- [x] Agent A owns data model and query files only: `services/core/migrations`, `services/core/internal/apiversioning`, `services/core/internal/db/queries`, `services/core/sqlc.yaml`, `scripts/repo/db-gate.ts`, and DB tests.
+- [x] Agent B owns route runtime files only: `services/core/internal/api`, `services/core/internal/httpserver`, route lifecycle middleware, required headers, internal API version checks, and lifecycle tests.
+- [x] Agent C owns contract and generated-client gates only: `scripts/repo/api-gate.ts`, `scripts/repo/api-gate.test.mjs`, `packages/api-contracts`, `packages/api-client-ts`, `tools/storefront-api-usage`, and API CI wiring.
+- [x] Agent D owns mobile compatibility behavior only: `services/core/internal/apiversioning` compatibility evaluator, `/v1/_meta/version-policy`, mobile protected-route guards, customer/picker/rider header capture, and mobile fixture tests.
+- [x] Agent E owns Expo EAS release behavior only: `apps/customer-app`, `apps/picker-app`, `apps/rider-app`, `scripts/repo/expo-gate.ts`, EAS rollout monitor jobs, and rollout decision persistence tests.
+- [x] Agent F owns admin/audit/support operations only: `services/core/internal/authz`, `services/core/internal/audit`, V2-026 step-up integration points, admin API handlers, blocked-client support endpoint, support runbook, and audit payload tests.
+- [x] Agent G owns observability and telemetry only: `services/core/internal/observability`, `services/core/internal/jobs`, `infra/observability`, `scripts/repo/observability-gate.ts`, sunset gate fixtures, dashboards, alerts, and rollback drill artifacts.
+- [x] Reviewer agents are independent from implementation agents and receive only the spec excerpt, plan, diff, verification artifacts, reviewer packet, and declared scope for their assigned review.
+
+## Cross-Plan Rules
+
+- [x] Do not implement order, payment, inventory, tax, catalog, support-ticket, delivery, or ERP behavior under V2-050.
+- [x] Do not introduce Frappe, ERPNext, POSNext, or native ERP runtime scaffold.
+- [x] Do not introduce legacy payment-provider naming in new active implementation work.
+- [x] Every external HTTP route must use `/v{major}/{namespace}/{resource}[/{id|action}]`, except `/health`, `/readiness`, `/metrics`, and static assets served by web hosting layers.
+- [x] Required stable meta routes are `/v1/_meta/version-policy`, `/v1/_meta/routes`, `/v1/_meta/api-namespaces`, `/v1/openapi.json`, and `/v1/_meta/support/blocked-client`.
+- [x] Provider webhooks must live under `/v1/webhooks/{provider}` unless a provider-required immutable callback URL has API platform owner approval; do not register an active catch-all `/v1/webhooks/{provider}/{event_family}` route.
+- [x] Internal service-to-service APIs use `X-Internal-API-Version: 1`; mismatches return `426 Upgrade Required` with `problem+json` and are excluded from public route discovery.
+- [x] Register route patterns, not concrete URLs, to avoid high-cardinality metrics and privacy leaks.
+- [x] Compatibility and deprecation evidence is audit data, not product analytics.
+- [x] Raw install-level version telemetry is transient for at most 24 hours and is never queryable from product/admin tools.
+- [x] Generated TypeScript clients are the required Storefront API URL and type source for Zapna-owned UI surfaces.
+- [x] Route sunset cannot be activated without the 180-day window, 14 complete UTC days of passing compatibility gates, HLL privacy threshold evidence, release-owner approval, and API platform owner approval, unless emergency evidence is complete.
+- [x] `sunset` routes never invoke controller handlers.
+- [x] Support operators cannot override compatibility decisions.
+- [x] Rollback must preserve route registry rows, audit events, compatibility aggregates, EAS rollout decisions, and generated-client evidence.
+
+## Spec Coverage Matrix
+
+| Spec area | Owning plan |
+|---|---|
+| FR-050-001 route path convention, FR-050-002 namespace registry, data tables, route/version constraints, seed rows | `V2-050-01-registry-data-model.md` |
+| FR-050-004 required headers, FR-050-005 route lifecycle behavior, internal API version mismatch, deprecation/sunset interceptors | `V2-050-02-route-runtime-lifecycle.md` |
+| FR-050-003 change classification, FR-050-006 OpenAPI/generated TypeScript client policy, CI gates, old-client compatibility fixtures | `V2-050-03-openapi-generated-client-ci-gates.md` |
+| FR-050-007 version-policy endpoint, FR-050-008 force-upgrade behavior, FR-050-010 compatibility matrix, FR-050-011 old-client support windows, FR-050-012 web SPA build skew | `V2-050-04-mobile-version-policy-and-guards.md` |
+| FR-050-009 Expo EAS runtime/channel rules, EAS rollout state machine, EAS rollout decision endpoint persistence | `V2-050-05-expo-eas-release-rollout.md` |
+| FR-050-013 admin API, permissions matrix, support/admin operations, audit payload contracts, blocked-client support endpoint | `V2-050-06-admin-audit-support-operations.md` |
+| Background jobs, compatibility aggregates, sunset gate formulas, metrics, logs, traces, dashboards, alerts, security/privacy telemetry rules | `V2-050-07-observability-telemetry-sunset-gates.md` |
+| Acceptance criteria, rollout plan, rollback plan, Definition of Done, production enablement, independent readiness decision | `V2-050-08-production-readiness-review.md` |
+
+## Final Verification For V2-050 Plan Set
+
+Run these after implementation plans are executed:
+
+```powershell
+corepack enable
+corepack pnpm install --frozen-lockfile
+Push-Location services/core; go test ./...; Pop-Location
+corepack pnpm db:migration:check --report json --spec V2-050
+corepack pnpm api:lint --report json --spec V2-050
+corepack pnpm api:generate --report json
+corepack pnpm api:check-drift --report json --spec V2-050
+corepack pnpm api:compat --report json --spec V2-050
+corepack pnpm storefront-api:usage --report json --spec V2-050
+corepack pnpm repo:expo -- --spec V2-050 --report json
+corepack pnpm --filter @zapna/customer-app eas:validate
+corepack pnpm --filter @zapna/picker-app eas:validate
+corepack pnpm --filter @zapna/rider-app eas:validate
+corepack pnpm repo:observability -- --spec V2-050 --report json
+corepack pnpm repo:typecheck --report json
+corepack pnpm repo:test:unit --report json
+corepack pnpm launch:smoke -- --spec V2-050 --window v2-050-staging-candidate-001 --env staging --mode dashboard --actor-role role:sre_oncall --request-id req_v2_050_dashboard_001
+corepack pnpm launch:smoke -- --spec V2-050 --window v2-050-staging-candidate-001 --env staging --mode rollback --actor-role role:sre_oncall --request-id req_v2_050_rollback_001
+corepack pnpm repo:release-dry-run -- --spec V2-050 --candidate v2-050-staging-candidate-001 --env staging --report json
+corepack pnpm production-readiness:pack -- --spec V2-050 --out docs/release/production-readiness/v2-050/reviewer-packet.md
+corepack pnpm repo:production-ready -- --spec V2-050 --packet docs/release/production-readiness/v2-050/reviewer-packet.md --report json
+```
+
+Expected outcome:
+
+- All commands exit `0` in a fully provisioned environment.
+- Commands that require Postgres, Redis, staging listeners, EAS credentials, mobile device-lab proof, dashboard exports, alert exports, or reviewer approvals identify missing prerequisites explicitly when those services or approvals are absent.
+- No unregistered external route, namespace alias, route-prefix/api-major drift, missing deprecation header, sunset handler execution, raw install persistence, unsupported old-client break, generated-client drift, EAS rollout decision gap, or missing rollback evidence is allowed.
+- Production rollout remains gated until the independent review returns `APPROVE_PRODUCTION_READY`.

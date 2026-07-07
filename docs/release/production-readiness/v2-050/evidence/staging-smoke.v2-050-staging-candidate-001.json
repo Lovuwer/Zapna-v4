@@ -1,0 +1,112 @@
+{
+  "schema_version": "production-smoke-result.v1",
+  "spec_id": "V2-050",
+  "commit_sha": "9bef50feeef63a5db6cd890498258f1ee8063745",
+  "window": "v2-050-staging-candidate-001",
+  "environment": "staging",
+  "mode": "dashboard",
+  "actor_role": "role:sre_oncall",
+  "request_id": "req_v2_050_dashboard_001",
+  "result": "passed",
+  "checked_at": "2026-06-29T11:03:41.641Z",
+  "artifact_path": "docs/release/production-readiness/v2-050/evidence/staging-smoke.v2-050-staging-candidate-001.json",
+  "artifacts": [
+    "docs/release/production-readiness/v2-050/evidence/staging-smoke.v2-050-staging-candidate-001.json",
+    "docs/release/production-readiness/v2-050/evidence/observability-smoke.fixture.json",
+    "docs/release/production-readiness/v2-050/evidence/sunset-gate.fixture.json",
+    "infra/observability/api-versioning-dashboard.grafana.json",
+    "infra/observability/alerts/api-versioning-alerts.yml"
+  ],
+  "checks": [
+    {
+      "code": "V2-050-SMOKE-FIXTURE",
+      "status": "pass",
+      "message": "docs/release/production-readiness/v2-050/evidence/observability-smoke.fixture.json parsed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-050/evidence/observability-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-050-ROLLBACK-FIXTURE",
+      "status": "pass",
+      "message": "docs/release/production-readiness/v2-050/evidence/rollback-drill.fixture.json parsed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-050/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-050-SUNSET-FIXTURE",
+      "status": "pass",
+      "message": "docs/release/production-readiness/v2-050/evidence/sunset-gate.fixture.json parsed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-050/evidence/sunset-gate.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-050-SMOKE-STAGING-EXPORT",
+      "status": "pass",
+      "message": "Staging observability export provenance is present.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-050/evidence/observability-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-050-SMOKE-MODE",
+      "status": "pass",
+      "message": "dashboard_proof staging proof passed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-050/evidence/observability-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-050-SMOKE-DASHBOARD-ARTIFACT",
+      "status": "pass",
+      "message": "infra/observability/api-versioning-dashboard.grafana.json exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/api-versioning-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "V2-050-SMOKE-DASHBOARD-ARTIFACT",
+      "status": "pass",
+      "message": "infra/observability/alerts/api-versioning-alerts.yml exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/api-versioning-alerts.yml"
+      ]
+    },
+    {
+      "code": "V2-050-SMOKE-DASHBOARD-ARTIFACT",
+      "status": "pass",
+      "message": "docs/release/production-readiness/v2-050/evidence/sunset-gate.fixture.json exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-050/evidence/sunset-gate.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-050-SMOKE-SUNSET-GATE",
+      "status": "pass",
+      "message": "Sunset gate fixture proves a passing 14-day window.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-050/evidence/sunset-gate.fixture.json"
+      ]
+    }
+  ]
+}

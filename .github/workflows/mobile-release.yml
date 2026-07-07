@@ -1,0 +1,55 @@
+name: mobile-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Release candidate identifier
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - apps/customer-app/**
+      - apps/picker-app/**
+      - apps/rider-app/**
+      - scripts/repo/expo-gate.ts
+      - packages/release-manifest-schema/**
+  push:
+    branches:
+      - "release/**"
+
+permissions:
+  contents: read
+
+jobs:
+  repo-expo:
+    name: repo-expo
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Enable Corepack
+        run: corepack enable
+      - name: Install
+        run: corepack pnpm install --frozen-lockfile
+      - name: Validate Expo release evidence
+        run: corepack pnpm repo:expo --report json
+
+  mobile-release-blocker:
+    name: mobile-release-blocker
+    runs-on: ubuntu-24.04
+    needs: repo-expo
+    if: github.event_name != 'pull_request'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Record BD-001 store-submission block
+        run: |
+          echo "Production store submission remains blocked by BD-001 until business approval evidence exists."
+          exit 1

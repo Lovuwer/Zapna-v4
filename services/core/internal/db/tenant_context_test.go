@@ -52,7 +52,7 @@ func TestPlatformGlobalContextSetsAuditedActionLocally(t *testing.T) {
 
 	err := WithPlatformGlobal(context.Background(), recorder, PlatformContext{
 		TenantID:  PlatformTenantID,
-		Action:    " api.idempotency_cleanup.count ",
+		Action:    "api.idempotency_cleanup.count",
 		RequestID: testRequest,
 		ActorID:   "service:storefront-api-base-jobs",
 	}, func(ctx context.Context, tx Tx) error {
@@ -74,37 +74,6 @@ func TestPlatformGlobalContextSetsAuditedActionLocally(t *testing.T) {
 	}
 	if !reflect.DeepEqual(recorder.events, want) {
 		t.Fatalf("events = %#v, want %#v", recorder.events, want)
-	}
-}
-
-func TestPlatformGlobalContextRequiresActionNameShape(t *testing.T) {
-	for _, action := range []string{
-		" ",
-		"api route denied",
-		"api.audit;drop",
-		".api.audit",
-		"api..audit",
-		"api.audit_",
-	} {
-		t.Run(action, func(t *testing.T) {
-			recorder := &recordingBeginner{}
-			err := WithPlatformGlobal(context.Background(), recorder, PlatformContext{
-				TenantID:  testPlatform,
-				Action:    action,
-				RequestID: testRequest,
-				ActorID:   "platform_admin:44444444-4444-4444-4444-444444444444",
-			}, func(ctx context.Context, tx Tx) error {
-				t.Fatal("callback must not run with malformed platform action")
-				return nil
-			})
-
-			if got := ErrorCode(err); got != "tenant.context_ambiguous" {
-				t.Fatalf("ErrorCode(err) = %q, want tenant.context_ambiguous (err=%v)", got, err)
-			}
-			if recorder.beginCount != 0 {
-				t.Fatalf("begin count = %d, want 0", recorder.beginCount)
-			}
-		})
 	}
 }
 

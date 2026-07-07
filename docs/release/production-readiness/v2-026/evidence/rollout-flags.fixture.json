@@ -1,0 +1,260 @@
+{
+  "schema_version": "v2-026.rollout-flags.v1",
+  "spec_id": "V2-026",
+  "environment": "staging",
+  "privacy_classification": "internal_operational",
+  "evidence_source": "staging_rollout_flag_review",
+  "reviewed_at": "2026-07-01T00:00:00.000Z",
+  "flags": [
+    {
+      "flag_key": "auth_kratos_identity_adapter_v1",
+      "production_default": "off",
+      "owner_approver": "Security/SRE release owner",
+      "approval_gate": "V2-026 production readiness gate",
+      "rollback_behavior": "disable entry points or registry rows; no bypass flag exists",
+      "bypasses_step_up": false,
+      "dashboard_checked": true,
+      "drill_result": "passed",
+      "flag_value": "off",
+      "approving_actor": "role:security_release_owner",
+      "rollback_command": "set auth_kratos_identity_adapter_v1=off and disable affected registry rows",
+      "approved_at": "2026-07-01T00:00:00.000Z",
+      "environment": "staging",
+      "evidence_artifact_ids": [
+        "docs/release/production-readiness/v2-026/evidence/staging-provider-outage-drill.json",
+        "docs/release/production-readiness/v2-026/evidence/staging-rollback-drill.json",
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ],
+      "promotion_gates": [
+        "identity_adapter_context_green",
+        "kratos_unavailable_alert_green",
+        "dashboard_checked"
+      ]
+    },
+    {
+      "flag_key": "auth_proof_send_policy_v1",
+      "production_default": "off",
+      "owner_approver": "Security/SRE release owner",
+      "approval_gate": "V2-026 production readiness gate",
+      "rollback_behavior": "disable entry points or registry rows; no bypass flag exists",
+      "bypasses_step_up": false,
+      "dashboard_checked": true,
+      "drill_result": "passed",
+      "flag_value": "off",
+      "approving_actor": "role:security_release_owner",
+      "rollback_command": "set auth_proof_send_policy_v1=off and disable affected registry rows",
+      "approved_at": "2026-07-01T00:00:00.000Z",
+      "environment": "staging",
+      "evidence_artifact_ids": [
+        "docs/release/production-readiness/v2-026/evidence/staging-provider-outage-drill.json",
+        "docs/release/production-readiness/v2-026/evidence/staging-rollback-drill.json",
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ],
+      "promotion_gates": [
+        "provider_drill_passed",
+        "proof_send_dashboard_green",
+        "audit_write_green"
+      ]
+    },
+    {
+      "flag_key": "auth_number_intelligence_fail_closed_v1",
+      "production_default": "off",
+      "owner_approver": "Security/SRE release owner",
+      "approval_gate": "V2-026 production readiness gate",
+      "rollback_behavior": "disable entry points or registry rows; no bypass flag exists",
+      "bypasses_step_up": false,
+      "dashboard_checked": true,
+      "drill_result": "passed",
+      "flag_value": "off",
+      "approving_actor": "role:security_release_owner",
+      "rollback_command": "set auth_number_intelligence_fail_closed_v1=off and disable affected registry rows",
+      "approved_at": "2026-07-01T00:00:00.000Z",
+      "environment": "staging",
+      "evidence_artifact_ids": [
+        "docs/release/production-readiness/v2-026/evidence/staging-provider-outage-drill.json",
+        "docs/release/production-readiness/v2-026/evidence/staging-rollback-drill.json",
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ],
+      "promotion_gates": [
+        "provider_drill_passed",
+        "number_intelligence_dashboard_green",
+        "fail_closed_alert_green"
+      ]
+    },
+    {
+      "flag_key": "auth_postgres_rate_limit_fallback_v1",
+      "production_default": "off",
+      "owner_approver": "Security/SRE release owner",
+      "approval_gate": "V2-026 production readiness gate",
+      "rollback_behavior": "disable entry points or registry rows; no bypass flag exists",
+      "bypasses_step_up": false,
+      "dashboard_checked": true,
+      "drill_result": "passed",
+      "flag_value": "off",
+      "approving_actor": "role:security_release_owner",
+      "rollback_command": "set auth_postgres_rate_limit_fallback_v1=off and disable affected registry rows",
+      "approved_at": "2026-07-01T00:00:00.000Z",
+      "environment": "staging",
+      "evidence_artifact_ids": [
+        "docs/release/production-readiness/v2-026/evidence/staging-provider-outage-drill.json",
+        "docs/release/production-readiness/v2-026/evidence/staging-rollback-drill.json",
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ],
+      "promotion_gates": [
+        "redis_fallback_drill_passed",
+        "rate_limit_bucket_dashboard_green",
+        "fail_closed_alert_green"
+      ]
+    },
+    {
+      "flag_key": "auth_route_diff_gates_v1",
+      "production_default": "off",
+      "owner_approver": "Security/SRE release owner",
+      "approval_gate": "V2-026 production readiness gate",
+      "rollback_behavior": "disable entry points or registry rows; no bypass flag exists",
+      "bypasses_step_up": false,
+      "dashboard_checked": true,
+      "drill_result": "passed",
+      "flag_value": "off",
+      "approving_actor": "role:security_release_owner",
+      "rollback_command": "set auth_route_diff_gates_v1=off and disable affected registry rows",
+      "approved_at": "2026-07-01T00:00:00.000Z",
+      "environment": "staging",
+      "evidence_artifact_ids": [
+        "docs/release/production-readiness/v2-026/evidence/staging-provider-outage-drill.json",
+        "docs/release/production-readiness/v2-026/evidence/staging-rollback-drill.json",
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ],
+      "promotion_gates": [
+        "route_diff_gate_clean_window",
+        "unregistered_route_alert_green",
+        "api_drift_gate_passed"
+      ]
+    },
+    {
+      "flag_key": "auth_step_up_shadow_v1",
+      "production_default": "off",
+      "owner_approver": "Security/SRE release owner",
+      "approval_gate": "V2-026 production readiness gate",
+      "rollback_behavior": "disable entry points or registry rows; no bypass flag exists",
+      "bypasses_step_up": false,
+      "dashboard_checked": true,
+      "drill_result": "passed",
+      "flag_value": "off",
+      "approving_actor": "role:security_release_owner",
+      "rollback_command": "set auth_step_up_shadow_v1=off and disable affected registry rows",
+      "approved_at": "2026-07-01T00:00:00.000Z",
+      "environment": "staging",
+      "evidence_artifact_ids": [
+        "docs/release/production-readiness/v2-026/evidence/staging-provider-outage-drill.json",
+        "docs/release/production-readiness/v2-026/evidence/staging-rollback-drill.json",
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ],
+      "promotion_gates": [
+        "shadow_denial_rate_reviewed",
+        "token_consume_dashboard_green",
+        "support_ready"
+      ]
+    },
+    {
+      "flag_key": "auth_step_up_enforce_staff_v1",
+      "production_default": "off",
+      "owner_approver": "Security/SRE release owner",
+      "approval_gate": "V2-026 production readiness gate",
+      "rollback_behavior": "disable entry points or registry rows; no bypass flag exists",
+      "bypasses_step_up": false,
+      "dashboard_checked": true,
+      "drill_result": "passed",
+      "flag_value": "off",
+      "approving_actor": "role:security_release_owner",
+      "rollback_command": "set auth_step_up_enforce_staff_v1=off and disable affected registry rows",
+      "approved_at": "2026-07-01T00:00:00.000Z",
+      "environment": "staging",
+      "evidence_artifact_ids": [
+        "docs/release/production-readiness/v2-026/evidence/staging-provider-outage-drill.json",
+        "docs/release/production-readiness/v2-026/evidence/staging-rollback-drill.json",
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ],
+      "promotion_gates": [
+        "staff_capacity_drill_passed",
+        "two_person_approval_ready",
+        "support_ready"
+      ]
+    },
+    {
+      "flag_key": "auth_support_recovery_case_v1",
+      "production_default": "off",
+      "owner_approver": "Security/SRE release owner",
+      "approval_gate": "V2-026 production readiness gate",
+      "rollback_behavior": "disable entry points or registry rows; no bypass flag exists",
+      "bypasses_step_up": false,
+      "dashboard_checked": true,
+      "drill_result": "passed",
+      "flag_value": "off",
+      "approving_actor": "role:security_release_owner",
+      "rollback_command": "set auth_support_recovery_case_v1=off and disable affected registry rows",
+      "approved_at": "2026-07-01T00:00:00.000Z",
+      "environment": "staging",
+      "evidence_artifact_ids": [
+        "docs/release/production-readiness/v2-026/evidence/staging-provider-outage-drill.json",
+        "docs/release/production-readiness/v2-026/evidence/staging-rollback-drill.json",
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ],
+      "promotion_gates": [
+        "support_recovery_runbook_drill_passed",
+        "two_person_violation_alert_green",
+        "support_ready"
+      ]
+    },
+    {
+      "flag_key": "auth_step_up_enforce_pilot_tenant_v1",
+      "production_default": "off",
+      "owner_approver": "Security/SRE release owner",
+      "approval_gate": "V2-026 production readiness gate",
+      "rollback_behavior": "disable entry points or registry rows; no bypass flag exists",
+      "bypasses_step_up": false,
+      "dashboard_checked": true,
+      "drill_result": "passed",
+      "flag_value": "off",
+      "approving_actor": "role:security_release_owner",
+      "rollback_command": "set auth_step_up_enforce_pilot_tenant_v1=off and disable affected registry rows",
+      "approved_at": "2026-07-01T00:00:00.000Z",
+      "environment": "staging",
+      "evidence_artifact_ids": [
+        "docs/release/production-readiness/v2-026/evidence/staging-provider-outage-drill.json",
+        "docs/release/production-readiness/v2-026/evidence/staging-rollback-drill.json",
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ],
+      "promotion_gates": [
+        "pilot_stability_window_passed",
+        "provider_drill_passed",
+        "rollback_drill_passed"
+      ]
+    },
+    {
+      "flag_key": "auth_step_up_enforce_all_tenants_v1",
+      "production_default": "off",
+      "owner_approver": "Security/SRE release owner",
+      "approval_gate": "V2-026 production readiness gate",
+      "rollback_behavior": "disable entry points or registry rows; no bypass flag exists",
+      "bypasses_step_up": false,
+      "dashboard_checked": true,
+      "drill_result": "passed",
+      "flag_value": "off",
+      "approving_actor": "role:security_release_owner",
+      "rollback_command": "set auth_step_up_enforce_all_tenants_v1=off and disable affected registry rows",
+      "approved_at": "2026-07-01T00:00:00.000Z",
+      "environment": "staging",
+      "evidence_artifact_ids": [
+        "docs/release/production-readiness/v2-026/evidence/staging-provider-outage-drill.json",
+        "docs/release/production-readiness/v2-026/evidence/staging-rollback-drill.json",
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ],
+      "promotion_gates": [
+        "all_tenant_stability_window_passed",
+        "dashboard_alert_green",
+        "rollback_drill_passed"
+      ]
+    }
+  ]
+}

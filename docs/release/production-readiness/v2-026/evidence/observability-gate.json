@@ -1,0 +1,3274 @@
+{
+  "schema_version": "v2-026-production-readiness-gate-evidence.v1",
+  "spec_id": "V2-026",
+  "gate": "observability-gate",
+  "status": "pass",
+  "result": "passed",
+  "generated_at": "2026-07-01T22:41:08.912Z",
+  "owner": "SRE/Observability",
+  "privacy_classification": "internal_operational",
+  "summary": {
+    "passed": 295,
+    "failed": 0,
+    "warnings": 0
+  },
+  "artifacts": [
+    {
+      "path": "docs/release/production-readiness/v2-026/evidence/command-outputs/10-observability.json",
+      "privacy_classification": "internal_operational"
+    }
+  ],
+  "checks": [
+    {
+      "code": "OBS-V2-026-SCHEMA-PATH",
+      "status": "pass",
+      "message": "services/core/migrations/202606290057_v2_026_auth_security_event_audit.sql exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606290057_v2_026_auth_security_event_audit.sql"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-SCHEMA-PATH",
+      "status": "pass",
+      "message": "services/core/migrations/202606290058_v2_026_auth_security_event_safe_payload_repair.sql exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606290058_v2_026_auth_security_event_safe_payload_repair.sql"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-SCHEMA-PATH",
+      "status": "pass",
+      "message": "services/core/internal/authstepup/security_event.go exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/authstepup/security_event.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-AUTH-SECURITY-EVENT-SCHEMA",
+      "status": "pass",
+      "message": "auth_security_event schema, version, and safe payload constraint are present.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606290057_v2_026_auth_security_event_audit.sql",
+        "services/core/migrations/202606290058_v2_026_auth_security_event_safe_payload_repair.sql"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-AUTH-SECURITY-EVENT-SAFE-PAYLOAD",
+      "status": "pass",
+      "message": "auth_security_event DB safe-payload enforcement is present.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606290057_v2_026_auth_security_event_audit.sql",
+        "services/core/migrations/202606290058_v2_026_auth_security_event_safe_payload_repair.sql"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-AUTH-SECURITY-EVENT-FAIL-CLOSED",
+      "status": "pass",
+      "message": "auth_security_event append-only and forced RLS controls are present.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606290057_v2_026_auth_security_event_audit.sql",
+        "services/core/migrations/202606290058_v2_026_auth_security_event_safe_payload_repair.sql"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-AUTH-SECURITY-EVENT-NAMES",
+      "status": "pass",
+      "message": "All V2-026 auth security event names are present in schema and Go constants.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202606290057_v2_026_auth_security_event_audit.sql",
+        "services/core/migrations/202606290058_v2_026_auth_security_event_safe_payload_repair.sql",
+        "services/core/internal/authstepup/security_event.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-STEP-UP-CHALLENGE-LATENCY-EVIDENCE",
+      "status": "pass",
+      "message": "Step-up challenge creation latency evidence exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/step-up-challenge-latency.v2-026-staging-candidate-001.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-STEP-UP-CHALLENGE-LATENCY-SLO",
+      "status": "pass",
+      "message": "Step-up challenge creation p95 latency evidence is within 300 ms.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/step-up-challenge-latency.v2-026-staging-candidate-001.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-STEP-UP-CHALLENGE-LATENCY-NO-PII",
+      "status": "pass",
+      "message": "Step-up challenge latency evidence avoids PII and secrets.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/step-up-challenge-latency.v2-026-staging-candidate-001.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD",
+      "status": "pass",
+      "message": "infra/observability/auth-step-up-dashboard.grafana.json is valid Grafana JSON.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-NO-PII",
+      "status": "pass",
+      "message": "infra/observability/auth-step-up-dashboard.grafana.json avoids raw PII and secrets.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-TITLE",
+      "status": "pass",
+      "message": "Auth step-up dashboard title is present.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Dashboard includes Provider health.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Dashboard includes Number-intelligence circuit state.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Dashboard includes Proof send and handoff outcomes.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Dashboard includes Kratos denials.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Dashboard includes Assurance downgrades.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Dashboard includes Ambiguous identity mappings.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Dashboard includes Step-up challenge funnel.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Dashboard includes Denial reasons.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Dashboard includes Device risk locks.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Dashboard includes Provider fail-closed counts.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Dashboard includes Exact rate-limit bucket spikes.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Dashboard includes Redis fallback and fail-closed state.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Dashboard includes Route drift gate status.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Dashboard includes Two-person approval aging.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Dashboard includes Support recovery cases.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Dashboard includes Support recovery two-person violations.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Dashboard includes Raw-phone access counts.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Dashboard includes Client step-up failure reasons.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Dashboard includes Audit write failures.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "Dashboard references auth_proof_send_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "Dashboard references auth_proof_handoff_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "Dashboard references auth_proof_provider_latency_seconds.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "Dashboard references auth_number_intelligence_check_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "Dashboard references auth_rate_limit_denied_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "Dashboard references auth_rate_limit_postgres_fallback_active.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "Dashboard references auth_identity_adapter_context_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "Dashboard references auth_identity_adapter_latency_seconds.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "Dashboard references auth_kratos_session_evidence_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "Dashboard references auth_step_up_challenge_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "Dashboard references auth_step_up_token_consume_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "Dashboard references auth_step_up_denied_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "Dashboard references auth_step_up_unregistered_route_consume_success_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "Dashboard references auth_device_risk_decision_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "Dashboard references auth_audit_write_failure_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "Dashboard references auth_two_person_approval_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "Dashboard references auth_support_recovery_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "Dashboard references auth_support_recovery_two_person_violation_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "Dashboard references auth_raw_phone_access_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "Dashboard references api_version_registry_mismatch_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-DASHBOARD-NO-UNSAFE-LABELS",
+      "status": "pass",
+      "message": "infra/observability/auth-step-up-dashboard.grafana.json avoids unsafe metric labels.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNTIME-RECORDER",
+      "status": "pass",
+      "message": "V2-026 auth runtime telemetry recorder and authstepup facade exist.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/auth_runtime.go",
+        "services/core/internal/observability/auth_exporter.go",
+        "services/core/internal/authstepup/telemetry.go",
+        "services/core/internal/authstepup/otp_handlers.go",
+        "services/core/internal/authstepup/adapter_context_store.go",
+        "services/core/internal/authstepup/rate_limit.go",
+        "services/core/internal/authstepup/challenge.go",
+        "services/core/internal/authstepup/protected_route_guard.go",
+        "services/core/internal/authstepup/proof_verify.go",
+        "services/core/internal/authstepup/step_up_proof_verifier.go",
+        "services/core/internal/authstepup/two_person_store.go",
+        "services/core/internal/authstepup/support_recovery_service.go",
+        "services/core/internal/apiversioning/prometheus.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNTIME-EXPORTER",
+      "status": "pass",
+      "message": "V2-026 auth logs and spans are exported through an OpenTelemetry-backed operational telemetry sink.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/auth_runtime.go",
+        "services/core/internal/observability/auth_exporter.go",
+        "services/core/internal/authstepup/telemetry.go",
+        "services/core/internal/authstepup/otp_handlers.go",
+        "services/core/internal/authstepup/adapter_context_store.go",
+        "services/core/internal/authstepup/rate_limit.go",
+        "services/core/internal/authstepup/challenge.go",
+        "services/core/internal/authstepup/protected_route_guard.go",
+        "services/core/internal/authstepup/proof_verify.go",
+        "services/core/internal/authstepup/step_up_proof_verifier.go",
+        "services/core/internal/authstepup/two_person_store.go",
+        "services/core/internal/authstepup/support_recovery_service.go",
+        "services/core/internal/apiversioning/prometheus.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-PROMETHEUS-EXPORT",
+      "status": "pass",
+      "message": "Recorded V2-026 auth metrics are exported through PrometheusMetricText.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/apiversioning/prometheus.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "auth_proof_send_total has runtime telemetry wiring.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/auth_runtime.go",
+        "services/core/internal/observability/auth_exporter.go",
+        "services/core/internal/authstepup/telemetry.go",
+        "services/core/internal/authstepup/otp_handlers.go",
+        "services/core/internal/authstepup/adapter_context_store.go",
+        "services/core/internal/authstepup/rate_limit.go",
+        "services/core/internal/authstepup/challenge.go",
+        "services/core/internal/authstepup/protected_route_guard.go",
+        "services/core/internal/authstepup/proof_verify.go",
+        "services/core/internal/authstepup/step_up_proof_verifier.go",
+        "services/core/internal/authstepup/two_person_store.go",
+        "services/core/internal/authstepup/support_recovery_service.go",
+        "services/core/internal/apiversioning/prometheus.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "auth_proof_handoff_total has runtime telemetry wiring.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/auth_runtime.go",
+        "services/core/internal/observability/auth_exporter.go",
+        "services/core/internal/authstepup/telemetry.go",
+        "services/core/internal/authstepup/otp_handlers.go",
+        "services/core/internal/authstepup/adapter_context_store.go",
+        "services/core/internal/authstepup/rate_limit.go",
+        "services/core/internal/authstepup/challenge.go",
+        "services/core/internal/authstepup/protected_route_guard.go",
+        "services/core/internal/authstepup/proof_verify.go",
+        "services/core/internal/authstepup/step_up_proof_verifier.go",
+        "services/core/internal/authstepup/two_person_store.go",
+        "services/core/internal/authstepup/support_recovery_service.go",
+        "services/core/internal/apiversioning/prometheus.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "auth_proof_provider_latency_seconds has runtime telemetry wiring.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/auth_runtime.go",
+        "services/core/internal/observability/auth_exporter.go",
+        "services/core/internal/authstepup/telemetry.go",
+        "services/core/internal/authstepup/otp_handlers.go",
+        "services/core/internal/authstepup/adapter_context_store.go",
+        "services/core/internal/authstepup/rate_limit.go",
+        "services/core/internal/authstepup/challenge.go",
+        "services/core/internal/authstepup/protected_route_guard.go",
+        "services/core/internal/authstepup/proof_verify.go",
+        "services/core/internal/authstepup/step_up_proof_verifier.go",
+        "services/core/internal/authstepup/two_person_store.go",
+        "services/core/internal/authstepup/support_recovery_service.go",
+        "services/core/internal/apiversioning/prometheus.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "auth_number_intelligence_check_total has runtime telemetry wiring.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/auth_runtime.go",
+        "services/core/internal/observability/auth_exporter.go",
+        "services/core/internal/authstepup/telemetry.go",
+        "services/core/internal/authstepup/otp_handlers.go",
+        "services/core/internal/authstepup/adapter_context_store.go",
+        "services/core/internal/authstepup/rate_limit.go",
+        "services/core/internal/authstepup/challenge.go",
+        "services/core/internal/authstepup/protected_route_guard.go",
+        "services/core/internal/authstepup/proof_verify.go",
+        "services/core/internal/authstepup/step_up_proof_verifier.go",
+        "services/core/internal/authstepup/two_person_store.go",
+        "services/core/internal/authstepup/support_recovery_service.go",
+        "services/core/internal/apiversioning/prometheus.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "auth_rate_limit_denied_total has runtime telemetry wiring.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/auth_runtime.go",
+        "services/core/internal/observability/auth_exporter.go",
+        "services/core/internal/authstepup/telemetry.go",
+        "services/core/internal/authstepup/otp_handlers.go",
+        "services/core/internal/authstepup/adapter_context_store.go",
+        "services/core/internal/authstepup/rate_limit.go",
+        "services/core/internal/authstepup/challenge.go",
+        "services/core/internal/authstepup/protected_route_guard.go",
+        "services/core/internal/authstepup/proof_verify.go",
+        "services/core/internal/authstepup/step_up_proof_verifier.go",
+        "services/core/internal/authstepup/two_person_store.go",
+        "services/core/internal/authstepup/support_recovery_service.go",
+        "services/core/internal/apiversioning/prometheus.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "auth_rate_limit_postgres_fallback_active has runtime telemetry wiring.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/auth_runtime.go",
+        "services/core/internal/observability/auth_exporter.go",
+        "services/core/internal/authstepup/telemetry.go",
+        "services/core/internal/authstepup/otp_handlers.go",
+        "services/core/internal/authstepup/adapter_context_store.go",
+        "services/core/internal/authstepup/rate_limit.go",
+        "services/core/internal/authstepup/challenge.go",
+        "services/core/internal/authstepup/protected_route_guard.go",
+        "services/core/internal/authstepup/proof_verify.go",
+        "services/core/internal/authstepup/step_up_proof_verifier.go",
+        "services/core/internal/authstepup/two_person_store.go",
+        "services/core/internal/authstepup/support_recovery_service.go",
+        "services/core/internal/apiversioning/prometheus.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "auth_identity_adapter_context_total has runtime telemetry wiring.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/auth_runtime.go",
+        "services/core/internal/observability/auth_exporter.go",
+        "services/core/internal/authstepup/telemetry.go",
+        "services/core/internal/authstepup/otp_handlers.go",
+        "services/core/internal/authstepup/adapter_context_store.go",
+        "services/core/internal/authstepup/rate_limit.go",
+        "services/core/internal/authstepup/challenge.go",
+        "services/core/internal/authstepup/protected_route_guard.go",
+        "services/core/internal/authstepup/proof_verify.go",
+        "services/core/internal/authstepup/step_up_proof_verifier.go",
+        "services/core/internal/authstepup/two_person_store.go",
+        "services/core/internal/authstepup/support_recovery_service.go",
+        "services/core/internal/apiversioning/prometheus.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "auth_identity_adapter_latency_seconds has runtime telemetry wiring.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/auth_runtime.go",
+        "services/core/internal/observability/auth_exporter.go",
+        "services/core/internal/authstepup/telemetry.go",
+        "services/core/internal/authstepup/otp_handlers.go",
+        "services/core/internal/authstepup/adapter_context_store.go",
+        "services/core/internal/authstepup/rate_limit.go",
+        "services/core/internal/authstepup/challenge.go",
+        "services/core/internal/authstepup/protected_route_guard.go",
+        "services/core/internal/authstepup/proof_verify.go",
+        "services/core/internal/authstepup/step_up_proof_verifier.go",
+        "services/core/internal/authstepup/two_person_store.go",
+        "services/core/internal/authstepup/support_recovery_service.go",
+        "services/core/internal/apiversioning/prometheus.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "auth_kratos_session_evidence_total has runtime telemetry wiring.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/auth_runtime.go",
+        "services/core/internal/observability/auth_exporter.go",
+        "services/core/internal/authstepup/telemetry.go",
+        "services/core/internal/authstepup/otp_handlers.go",
+        "services/core/internal/authstepup/adapter_context_store.go",
+        "services/core/internal/authstepup/rate_limit.go",
+        "services/core/internal/authstepup/challenge.go",
+        "services/core/internal/authstepup/protected_route_guard.go",
+        "services/core/internal/authstepup/proof_verify.go",
+        "services/core/internal/authstepup/step_up_proof_verifier.go",
+        "services/core/internal/authstepup/two_person_store.go",
+        "services/core/internal/authstepup/support_recovery_service.go",
+        "services/core/internal/apiversioning/prometheus.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "auth_step_up_challenge_total has runtime telemetry wiring.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/auth_runtime.go",
+        "services/core/internal/observability/auth_exporter.go",
+        "services/core/internal/authstepup/telemetry.go",
+        "services/core/internal/authstepup/otp_handlers.go",
+        "services/core/internal/authstepup/adapter_context_store.go",
+        "services/core/internal/authstepup/rate_limit.go",
+        "services/core/internal/authstepup/challenge.go",
+        "services/core/internal/authstepup/protected_route_guard.go",
+        "services/core/internal/authstepup/proof_verify.go",
+        "services/core/internal/authstepup/step_up_proof_verifier.go",
+        "services/core/internal/authstepup/two_person_store.go",
+        "services/core/internal/authstepup/support_recovery_service.go",
+        "services/core/internal/apiversioning/prometheus.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "auth_step_up_token_consume_total has runtime telemetry wiring.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/auth_runtime.go",
+        "services/core/internal/observability/auth_exporter.go",
+        "services/core/internal/authstepup/telemetry.go",
+        "services/core/internal/authstepup/otp_handlers.go",
+        "services/core/internal/authstepup/adapter_context_store.go",
+        "services/core/internal/authstepup/rate_limit.go",
+        "services/core/internal/authstepup/challenge.go",
+        "services/core/internal/authstepup/protected_route_guard.go",
+        "services/core/internal/authstepup/proof_verify.go",
+        "services/core/internal/authstepup/step_up_proof_verifier.go",
+        "services/core/internal/authstepup/two_person_store.go",
+        "services/core/internal/authstepup/support_recovery_service.go",
+        "services/core/internal/apiversioning/prometheus.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "auth_step_up_denied_total has runtime telemetry wiring.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/auth_runtime.go",
+        "services/core/internal/observability/auth_exporter.go",
+        "services/core/internal/authstepup/telemetry.go",
+        "services/core/internal/authstepup/otp_handlers.go",
+        "services/core/internal/authstepup/adapter_context_store.go",
+        "services/core/internal/authstepup/rate_limit.go",
+        "services/core/internal/authstepup/challenge.go",
+        "services/core/internal/authstepup/protected_route_guard.go",
+        "services/core/internal/authstepup/proof_verify.go",
+        "services/core/internal/authstepup/step_up_proof_verifier.go",
+        "services/core/internal/authstepup/two_person_store.go",
+        "services/core/internal/authstepup/support_recovery_service.go",
+        "services/core/internal/apiversioning/prometheus.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "auth_step_up_unregistered_route_consume_success_total has runtime telemetry wiring.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/auth_runtime.go",
+        "services/core/internal/observability/auth_exporter.go",
+        "services/core/internal/authstepup/telemetry.go",
+        "services/core/internal/authstepup/otp_handlers.go",
+        "services/core/internal/authstepup/adapter_context_store.go",
+        "services/core/internal/authstepup/rate_limit.go",
+        "services/core/internal/authstepup/challenge.go",
+        "services/core/internal/authstepup/protected_route_guard.go",
+        "services/core/internal/authstepup/proof_verify.go",
+        "services/core/internal/authstepup/step_up_proof_verifier.go",
+        "services/core/internal/authstepup/two_person_store.go",
+        "services/core/internal/authstepup/support_recovery_service.go",
+        "services/core/internal/apiversioning/prometheus.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "auth_device_risk_decision_total has runtime telemetry wiring.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/auth_runtime.go",
+        "services/core/internal/observability/auth_exporter.go",
+        "services/core/internal/authstepup/telemetry.go",
+        "services/core/internal/authstepup/otp_handlers.go",
+        "services/core/internal/authstepup/adapter_context_store.go",
+        "services/core/internal/authstepup/rate_limit.go",
+        "services/core/internal/authstepup/challenge.go",
+        "services/core/internal/authstepup/protected_route_guard.go",
+        "services/core/internal/authstepup/proof_verify.go",
+        "services/core/internal/authstepup/step_up_proof_verifier.go",
+        "services/core/internal/authstepup/two_person_store.go",
+        "services/core/internal/authstepup/support_recovery_service.go",
+        "services/core/internal/apiversioning/prometheus.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "auth_audit_write_failure_total has runtime telemetry wiring.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/auth_runtime.go",
+        "services/core/internal/observability/auth_exporter.go",
+        "services/core/internal/authstepup/telemetry.go",
+        "services/core/internal/authstepup/otp_handlers.go",
+        "services/core/internal/authstepup/adapter_context_store.go",
+        "services/core/internal/authstepup/rate_limit.go",
+        "services/core/internal/authstepup/challenge.go",
+        "services/core/internal/authstepup/protected_route_guard.go",
+        "services/core/internal/authstepup/proof_verify.go",
+        "services/core/internal/authstepup/step_up_proof_verifier.go",
+        "services/core/internal/authstepup/two_person_store.go",
+        "services/core/internal/authstepup/support_recovery_service.go",
+        "services/core/internal/apiversioning/prometheus.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "auth_two_person_approval_total has runtime telemetry wiring.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/auth_runtime.go",
+        "services/core/internal/observability/auth_exporter.go",
+        "services/core/internal/authstepup/telemetry.go",
+        "services/core/internal/authstepup/otp_handlers.go",
+        "services/core/internal/authstepup/adapter_context_store.go",
+        "services/core/internal/authstepup/rate_limit.go",
+        "services/core/internal/authstepup/challenge.go",
+        "services/core/internal/authstepup/protected_route_guard.go",
+        "services/core/internal/authstepup/proof_verify.go",
+        "services/core/internal/authstepup/step_up_proof_verifier.go",
+        "services/core/internal/authstepup/two_person_store.go",
+        "services/core/internal/authstepup/support_recovery_service.go",
+        "services/core/internal/apiversioning/prometheus.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "auth_support_recovery_total has runtime telemetry wiring.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/auth_runtime.go",
+        "services/core/internal/observability/auth_exporter.go",
+        "services/core/internal/authstepup/telemetry.go",
+        "services/core/internal/authstepup/otp_handlers.go",
+        "services/core/internal/authstepup/adapter_context_store.go",
+        "services/core/internal/authstepup/rate_limit.go",
+        "services/core/internal/authstepup/challenge.go",
+        "services/core/internal/authstepup/protected_route_guard.go",
+        "services/core/internal/authstepup/proof_verify.go",
+        "services/core/internal/authstepup/step_up_proof_verifier.go",
+        "services/core/internal/authstepup/two_person_store.go",
+        "services/core/internal/authstepup/support_recovery_service.go",
+        "services/core/internal/apiversioning/prometheus.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "auth_support_recovery_two_person_violation_total has runtime telemetry wiring.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/auth_runtime.go",
+        "services/core/internal/observability/auth_exporter.go",
+        "services/core/internal/authstepup/telemetry.go",
+        "services/core/internal/authstepup/otp_handlers.go",
+        "services/core/internal/authstepup/adapter_context_store.go",
+        "services/core/internal/authstepup/rate_limit.go",
+        "services/core/internal/authstepup/challenge.go",
+        "services/core/internal/authstepup/protected_route_guard.go",
+        "services/core/internal/authstepup/proof_verify.go",
+        "services/core/internal/authstepup/step_up_proof_verifier.go",
+        "services/core/internal/authstepup/two_person_store.go",
+        "services/core/internal/authstepup/support_recovery_service.go",
+        "services/core/internal/apiversioning/prometheus.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "auth_raw_phone_access_total has runtime telemetry wiring.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/auth_runtime.go",
+        "services/core/internal/observability/auth_exporter.go",
+        "services/core/internal/authstepup/telemetry.go",
+        "services/core/internal/authstepup/otp_handlers.go",
+        "services/core/internal/authstepup/adapter_context_store.go",
+        "services/core/internal/authstepup/rate_limit.go",
+        "services/core/internal/authstepup/challenge.go",
+        "services/core/internal/authstepup/protected_route_guard.go",
+        "services/core/internal/authstepup/proof_verify.go",
+        "services/core/internal/authstepup/step_up_proof_verifier.go",
+        "services/core/internal/authstepup/two_person_store.go",
+        "services/core/internal/authstepup/support_recovery_service.go",
+        "services/core/internal/apiversioning/prometheus.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNTIME-SPAN",
+      "status": "pass",
+      "message": "V2-026 auth runtime spans are wired from auth paths.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/auth_runtime.go",
+        "services/core/internal/observability/auth_exporter.go",
+        "services/core/internal/authstepup/telemetry.go",
+        "services/core/internal/authstepup/otp_handlers.go",
+        "services/core/internal/authstepup/adapter_context_store.go",
+        "services/core/internal/authstepup/rate_limit.go",
+        "services/core/internal/authstepup/challenge.go",
+        "services/core/internal/authstepup/protected_route_guard.go",
+        "services/core/internal/authstepup/proof_verify.go",
+        "services/core/internal/authstepup/step_up_proof_verifier.go",
+        "services/core/internal/authstepup/two_person_store.go",
+        "services/core/internal/authstepup/support_recovery_service.go",
+        "services/core/internal/apiversioning/prometheus.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERTS-NO-PII",
+      "status": "pass",
+      "message": "Auth step-up alert rules avoid raw PII and secrets.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT",
+      "status": "pass",
+      "message": "AuthAuditWriteFailureP0 rule exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-SEVERITY",
+      "status": "pass",
+      "message": "AuthAuditWriteFailureP0 has P0 severity.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-SPEC",
+      "status": "pass",
+      "message": "AuthAuditWriteFailureP0 is tagged with V2-026.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-DASHBOARD",
+      "status": "pass",
+      "message": "AuthAuditWriteFailureP0 links the auth step-up dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-RUNBOOK",
+      "status": "pass",
+      "message": "AuthAuditWriteFailureP0 links the auth step-up runbook.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthAuditWriteFailureP0 includes auth_audit_write_failure_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthAuditWriteFailureP0 includes > 0.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthAuditWriteFailureP0 includes 1m.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT",
+      "status": "pass",
+      "message": "AuthIdentityAmbiguousP0 rule exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-SEVERITY",
+      "status": "pass",
+      "message": "AuthIdentityAmbiguousP0 has P0 severity.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-SPEC",
+      "status": "pass",
+      "message": "AuthIdentityAmbiguousP0 is tagged with V2-026.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-DASHBOARD",
+      "status": "pass",
+      "message": "AuthIdentityAmbiguousP0 links the auth step-up dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-RUNBOOK",
+      "status": "pass",
+      "message": "AuthIdentityAmbiguousP0 links the auth step-up runbook.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthIdentityAmbiguousP0 includes auth_identity_adapter_context_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthIdentityAmbiguousP0 includes identity_ambiguous.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthIdentityAmbiguousP0 includes platform_member|admin.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthIdentityAmbiguousP0 includes > 0.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthIdentityAmbiguousP0 includes 5m.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT",
+      "status": "pass",
+      "message": "AuthUnregisteredRouteConsumeSuccessP0 rule exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-SEVERITY",
+      "status": "pass",
+      "message": "AuthUnregisteredRouteConsumeSuccessP0 has P0 severity.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-SPEC",
+      "status": "pass",
+      "message": "AuthUnregisteredRouteConsumeSuccessP0 is tagged with V2-026.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-DASHBOARD",
+      "status": "pass",
+      "message": "AuthUnregisteredRouteConsumeSuccessP0 links the auth step-up dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-RUNBOOK",
+      "status": "pass",
+      "message": "AuthUnregisteredRouteConsumeSuccessP0 links the auth step-up runbook.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthUnregisteredRouteConsumeSuccessP0 includes auth_step_up_unregistered_route_consume_success_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthUnregisteredRouteConsumeSuccessP0 includes > 0.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthUnregisteredRouteConsumeSuccessP0 includes 5m.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT",
+      "status": "pass",
+      "message": "Unregistered route P0 alert uses a direct consume-success invariant metric.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT",
+      "status": "pass",
+      "message": "AuthSupportRecoveryWithoutTwoPersonP0 rule exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-SEVERITY",
+      "status": "pass",
+      "message": "AuthSupportRecoveryWithoutTwoPersonP0 has P0 severity.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-SPEC",
+      "status": "pass",
+      "message": "AuthSupportRecoveryWithoutTwoPersonP0 is tagged with V2-026.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-DASHBOARD",
+      "status": "pass",
+      "message": "AuthSupportRecoveryWithoutTwoPersonP0 links the auth step-up dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-RUNBOOK",
+      "status": "pass",
+      "message": "AuthSupportRecoveryWithoutTwoPersonP0 links the auth step-up runbook.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthSupportRecoveryWithoutTwoPersonP0 includes auth_support_recovery_two_person_violation_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthSupportRecoveryWithoutTwoPersonP0 includes > 0.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-SUPPORT-RECOVERY-ALERT",
+      "status": "pass",
+      "message": "Support recovery two-person P0 alert keys off an explicit invariant-violation metric.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT",
+      "status": "pass",
+      "message": "AuthProviderUnavailableRateP1 rule exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-SEVERITY",
+      "status": "pass",
+      "message": "AuthProviderUnavailableRateP1 has P1 severity.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-SPEC",
+      "status": "pass",
+      "message": "AuthProviderUnavailableRateP1 is tagged with V2-026.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-DASHBOARD",
+      "status": "pass",
+      "message": "AuthProviderUnavailableRateP1 links the auth step-up dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-RUNBOOK",
+      "status": "pass",
+      "message": "AuthProviderUnavailableRateP1 links the auth step-up runbook.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthProviderUnavailableRateP1 includes auth_proof_send_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthProviderUnavailableRateP1 includes auth_number_intelligence_check_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthProviderUnavailableRateP1 includes provider_unavailable.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthProviderUnavailableRateP1 includes > 0.05.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthProviderUnavailableRateP1 includes 5m.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT",
+      "status": "pass",
+      "message": "AuthNumberIntelligenceCircuitOpenP1 rule exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-SEVERITY",
+      "status": "pass",
+      "message": "AuthNumberIntelligenceCircuitOpenP1 has P1 severity.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-SPEC",
+      "status": "pass",
+      "message": "AuthNumberIntelligenceCircuitOpenP1 is tagged with V2-026.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-DASHBOARD",
+      "status": "pass",
+      "message": "AuthNumberIntelligenceCircuitOpenP1 links the auth step-up dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-RUNBOOK",
+      "status": "pass",
+      "message": "AuthNumberIntelligenceCircuitOpenP1 links the auth step-up runbook.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthNumberIntelligenceCircuitOpenP1 includes auth_number_intelligence_check_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthNumberIntelligenceCircuitOpenP1 includes provider_unknown.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthNumberIntelligenceCircuitOpenP1 includes > 0.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthNumberIntelligenceCircuitOpenP1 includes 10m.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT",
+      "status": "pass",
+      "message": "AuthKratosUnavailableRatioP1 rule exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-SEVERITY",
+      "status": "pass",
+      "message": "AuthKratosUnavailableRatioP1 has P1 severity.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-SPEC",
+      "status": "pass",
+      "message": "AuthKratosUnavailableRatioP1 is tagged with V2-026.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-DASHBOARD",
+      "status": "pass",
+      "message": "AuthKratosUnavailableRatioP1 links the auth step-up dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-RUNBOOK",
+      "status": "pass",
+      "message": "AuthKratosUnavailableRatioP1 links the auth step-up runbook.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthKratosUnavailableRatioP1 includes kratos_unavailable.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthKratosUnavailableRatioP1 includes > 0.01.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthKratosUnavailableRatioP1 includes 5m.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT",
+      "status": "pass",
+      "message": "AuthTargetMismatchSpikeP1 rule exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-SEVERITY",
+      "status": "pass",
+      "message": "AuthTargetMismatchSpikeP1 has P1 severity.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-SPEC",
+      "status": "pass",
+      "message": "AuthTargetMismatchSpikeP1 is tagged with V2-026.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-DASHBOARD",
+      "status": "pass",
+      "message": "AuthTargetMismatchSpikeP1 links the auth step-up dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-RUNBOOK",
+      "status": "pass",
+      "message": "AuthTargetMismatchSpikeP1 links the auth step-up runbook.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthTargetMismatchSpikeP1 includes target_mismatch.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthTargetMismatchSpikeP1 includes 3 *.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthTargetMismatchSpikeP1 includes 7d.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthTargetMismatchSpikeP1 includes 10m.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT",
+      "status": "pass",
+      "message": "AuthNonceMismatchP1 rule exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-SEVERITY",
+      "status": "pass",
+      "message": "AuthNonceMismatchP1 has P1 severity.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-SPEC",
+      "status": "pass",
+      "message": "AuthNonceMismatchP1 is tagged with V2-026.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-DASHBOARD",
+      "status": "pass",
+      "message": "AuthNonceMismatchP1 links the auth step-up dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-RUNBOOK",
+      "status": "pass",
+      "message": "AuthNonceMismatchP1 links the auth step-up runbook.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthNonceMismatchP1 includes nonce_mismatch.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthNonceMismatchP1 includes > 5.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthNonceMismatchP1 includes 10m.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT",
+      "status": "pass",
+      "message": "AuthRedisFallbackFailClosedP1 rule exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-SEVERITY",
+      "status": "pass",
+      "message": "AuthRedisFallbackFailClosedP1 has P1 severity.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-SPEC",
+      "status": "pass",
+      "message": "AuthRedisFallbackFailClosedP1 is tagged with V2-026.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-DASHBOARD",
+      "status": "pass",
+      "message": "AuthRedisFallbackFailClosedP1 links the auth step-up dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-RUNBOOK",
+      "status": "pass",
+      "message": "AuthRedisFallbackFailClosedP1 links the auth step-up runbook.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthRedisFallbackFailClosedP1 includes min_over_time.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthRedisFallbackFailClosedP1 includes auth_rate_limit_postgres_fallback_active.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthRedisFallbackFailClosedP1 includes 10m.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthRedisFallbackFailClosedP1 includes bucket=\"fail_closed\".",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthRedisFallbackFailClosedP1 includes > 0.01.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthRedisFallbackFailClosedP1 includes 5m.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT",
+      "status": "pass",
+      "message": "AuthOTPRateLimitSpikeP2 rule exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-SEVERITY",
+      "status": "pass",
+      "message": "AuthOTPRateLimitSpikeP2 has P2 severity.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-SPEC",
+      "status": "pass",
+      "message": "AuthOTPRateLimitSpikeP2 is tagged with V2-026.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-DASHBOARD",
+      "status": "pass",
+      "message": "AuthOTPRateLimitSpikeP2 links the auth step-up dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "infra/observability/auth-step-up-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-RUNBOOK",
+      "status": "pass",
+      "message": "AuthOTPRateLimitSpikeP2 links the auth step-up runbook.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthOTPRateLimitSpikeP2 includes auth_rate_limit_denied_total.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthOTPRateLimitSpikeP2 includes bucket=~\"auth\\\\.otp_send\\\\..*|auth\\\\.proof_verify_handoff\\\\..*\".",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthOTPRateLimitSpikeP2 includes 3 *.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthOTPRateLimitSpikeP2 includes 7d.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ALERT-THRESHOLD",
+      "status": "pass",
+      "message": "AuthOTPRateLimitSpikeP2 includes 1h.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/auth-step-up-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-NO-PII",
+      "status": "pass",
+      "message": "Auth step-up runbook avoids raw PII and secrets.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-SECTION",
+      "status": "pass",
+      "message": "OTP provider outage runbook section exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "OTP provider outage includes Owner team.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "OTP provider outage includes Dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "OTP provider outage includes Alerts.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "OTP provider outage includes First checks.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "OTP provider outage includes Rollback.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "OTP provider outage includes Evidence.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "OTP provider outage includes Privacy.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-SECTION",
+      "status": "pass",
+      "message": "Number-intelligence outage runbook section exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Number-intelligence outage includes Owner team.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Number-intelligence outage includes Dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Number-intelligence outage includes Alerts.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Number-intelligence outage includes First checks.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Number-intelligence outage includes Rollback.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Number-intelligence outage includes Evidence.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Number-intelligence outage includes Privacy.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-SECTION",
+      "status": "pass",
+      "message": "Kratos outage runbook section exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Kratos outage includes Owner team.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Kratos outage includes Dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Kratos outage includes Alerts.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Kratos outage includes First checks.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Kratos outage includes Rollback.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Kratos outage includes Evidence.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Kratos outage includes Privacy.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-SECTION",
+      "status": "pass",
+      "message": "Assurance downgrade runbook section exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Assurance downgrade includes Owner team.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Assurance downgrade includes Dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Assurance downgrade includes Alerts.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Assurance downgrade includes First checks.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Assurance downgrade includes Rollback.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Assurance downgrade includes Evidence.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Assurance downgrade includes Privacy.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-SECTION",
+      "status": "pass",
+      "message": "Ambiguous mapping runbook section exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Ambiguous mapping includes Owner team.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Ambiguous mapping includes Dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Ambiguous mapping includes Alerts.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Ambiguous mapping includes First checks.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Ambiguous mapping includes Rollback.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Ambiguous mapping includes Evidence.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Ambiguous mapping includes Privacy.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-SECTION",
+      "status": "pass",
+      "message": "Registry drift runbook section exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Registry drift includes Owner team.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Registry drift includes Dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Registry drift includes Alerts.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Registry drift includes First checks.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Registry drift includes Rollback.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Registry drift includes Evidence.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Registry drift includes Privacy.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-SECTION",
+      "status": "pass",
+      "message": "Audit writer outage runbook section exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Audit writer outage includes Owner team.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Audit writer outage includes Dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Audit writer outage includes Alerts.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Audit writer outage includes First checks.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Audit writer outage includes Rollback.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Audit writer outage includes Evidence.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Audit writer outage includes Privacy.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-SECTION",
+      "status": "pass",
+      "message": "Phone-risk false positive runbook section exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Phone-risk false positive includes Owner team.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Phone-risk false positive includes Dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Phone-risk false positive includes Alerts.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Phone-risk false positive includes First checks.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Phone-risk false positive includes Rollback.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Phone-risk false positive includes Evidence.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Phone-risk false positive includes Privacy.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-SECTION",
+      "status": "pass",
+      "message": "Support recovery rollback runbook section exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Support recovery rollback includes Owner team.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Support recovery rollback includes Dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Support recovery rollback includes Alerts.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Support recovery rollback includes First checks.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Support recovery rollback includes Rollback.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Support recovery rollback includes Evidence.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Support recovery rollback includes Privacy.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-SECTION",
+      "status": "pass",
+      "message": "Two-person approval expiry runbook section exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Two-person approval expiry includes Owner team.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Two-person approval expiry includes Dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Two-person approval expiry includes Alerts.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Two-person approval expiry includes First checks.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Two-person approval expiry includes Rollback.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Two-person approval expiry includes Evidence.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Two-person approval expiry includes Privacy.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-SECTION",
+      "status": "pass",
+      "message": "Emergency action disable runbook section exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Emergency action disable includes Owner team.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Emergency action disable includes Dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Emergency action disable includes Alerts.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Emergency action disable includes First checks.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Emergency action disable includes Rollback.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Emergency action disable includes Evidence.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "Emergency action disable includes Privacy.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/auth-step-up-hardening.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLOUT-FIXTURE",
+      "status": "pass",
+      "message": "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json exists and parses.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLOUT-SCHEMA",
+      "status": "pass",
+      "message": "V2-026 rollout flag fixture schema and staging provenance are present.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLOUT-NO-PII",
+      "status": "pass",
+      "message": "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json avoids raw PII and secrets.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLOUT-FLAG",
+      "status": "pass",
+      "message": "auth_kratos_identity_adapter_v1 rollout flag evidence is trusted.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLOUT-REGISTRY",
+      "status": "pass",
+      "message": "auth_kratos_identity_adapter_v1 is registered as default-off/no-bypass V2-026 rollout flag.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "specs/_feature_flag_registry.md",
+        "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLOUT-FLAG",
+      "status": "pass",
+      "message": "auth_proof_send_policy_v1 rollout flag evidence is trusted.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLOUT-REGISTRY",
+      "status": "pass",
+      "message": "auth_proof_send_policy_v1 is registered as default-off/no-bypass V2-026 rollout flag.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "specs/_feature_flag_registry.md",
+        "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLOUT-FLAG",
+      "status": "pass",
+      "message": "auth_number_intelligence_fail_closed_v1 rollout flag evidence is trusted.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLOUT-REGISTRY",
+      "status": "pass",
+      "message": "auth_number_intelligence_fail_closed_v1 is registered as default-off/no-bypass V2-026 rollout flag.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "specs/_feature_flag_registry.md",
+        "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLOUT-FLAG",
+      "status": "pass",
+      "message": "auth_postgres_rate_limit_fallback_v1 rollout flag evidence is trusted.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLOUT-REGISTRY",
+      "status": "pass",
+      "message": "auth_postgres_rate_limit_fallback_v1 is registered as default-off/no-bypass V2-026 rollout flag.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "specs/_feature_flag_registry.md",
+        "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLOUT-FLAG",
+      "status": "pass",
+      "message": "auth_route_diff_gates_v1 rollout flag evidence is trusted.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLOUT-REGISTRY",
+      "status": "pass",
+      "message": "auth_route_diff_gates_v1 is registered as default-off/no-bypass V2-026 rollout flag.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "specs/_feature_flag_registry.md",
+        "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLOUT-FLAG",
+      "status": "pass",
+      "message": "auth_step_up_shadow_v1 rollout flag evidence is trusted.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLOUT-REGISTRY",
+      "status": "pass",
+      "message": "auth_step_up_shadow_v1 is registered as default-off/no-bypass V2-026 rollout flag.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "specs/_feature_flag_registry.md",
+        "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLOUT-FLAG",
+      "status": "pass",
+      "message": "auth_step_up_enforce_staff_v1 rollout flag evidence is trusted.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLOUT-REGISTRY",
+      "status": "pass",
+      "message": "auth_step_up_enforce_staff_v1 is registered as default-off/no-bypass V2-026 rollout flag.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "specs/_feature_flag_registry.md",
+        "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLOUT-FLAG",
+      "status": "pass",
+      "message": "auth_support_recovery_case_v1 rollout flag evidence is trusted.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLOUT-REGISTRY",
+      "status": "pass",
+      "message": "auth_support_recovery_case_v1 is registered as default-off/no-bypass V2-026 rollout flag.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "specs/_feature_flag_registry.md",
+        "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLOUT-FLAG",
+      "status": "pass",
+      "message": "auth_step_up_enforce_pilot_tenant_v1 rollout flag evidence is trusted.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLOUT-REGISTRY",
+      "status": "pass",
+      "message": "auth_step_up_enforce_pilot_tenant_v1 is registered as default-off/no-bypass V2-026 rollout flag.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "specs/_feature_flag_registry.md",
+        "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLOUT-FLAG",
+      "status": "pass",
+      "message": "auth_step_up_enforce_all_tenants_v1 rollout flag evidence is trusted.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLOUT-REGISTRY",
+      "status": "pass",
+      "message": "auth_step_up_enforce_all_tenants_v1 is registered as default-off/no-bypass V2-026 rollout flag.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "specs/_feature_flag_registry.md",
+        "docs/release/production-readiness/v2-026/evidence/rollout-flags.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLBACK-FIXTURE",
+      "status": "pass",
+      "message": "docs/release/production-readiness/v2-026/evidence/rollback-drill.fixture.json exists and parses.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLBACK-PROVENANCE",
+      "status": "pass",
+      "message": "V2-026 rollback drill provenance is present.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLBACK-NO-PII",
+      "status": "pass",
+      "message": "docs/release/production-readiness/v2-026/evidence/rollback-drill.fixture.json avoids raw PII and secrets.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLBACK-ACTION",
+      "status": "pass",
+      "message": "auth.account_delete disabled-action rollback proof is trusted.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLBACK-ACTION",
+      "status": "pass",
+      "message": "auth.payment_method_delete disabled-action rollback proof is trusted.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-026-PLAN22-ROLLBACK-ACTION",
+      "status": "pass",
+      "message": "auth.payout_config_update disabled-action rollback proof is trusted.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-026/evidence/rollback-drill.fixture.json"
+      ]
+    }
+  ]
+}

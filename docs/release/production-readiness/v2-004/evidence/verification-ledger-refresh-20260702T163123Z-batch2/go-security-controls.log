@@ -1,0 +1,12 @@
+$ Push-Location services/core; go test ./internal/authz ./internal/audit ./internal/idempotency ./internal/pagination ./internal/ratelimit -count=1; Pop-Location
+
+[stdout]
+ok  	github.com/zapna/core/internal/authz	1.312s
+ok  	github.com/zapna/core/internal/audit	1.256s
+ok  	github.com/zapna/core/internal/idempotency	1.950s
+ok  	github.com/zapna/core/internal/pagination	1.166s
+ok  	github.com/zapna/core/internal/ratelimit	1.643s
+
+
+[stderr]
+

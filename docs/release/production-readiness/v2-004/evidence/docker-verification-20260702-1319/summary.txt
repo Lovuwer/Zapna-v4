@@ -1,0 +1,13 @@
+toolchain: exit=0
+pnpm_install: exit=0
+api_lint: exit=0
+api_check_drift: exit=0
+api_compat: exit=0
+storefront_usage: exit=0
+api_client_typecheck: exit=0
+api_client_build: exit=0
+api_gate_test: exit=0
+storefront_usage_test: exit=0
+go_plan02_tests: exit=0
+db_migration_check: exit=0
+go_db_integration: exit=1

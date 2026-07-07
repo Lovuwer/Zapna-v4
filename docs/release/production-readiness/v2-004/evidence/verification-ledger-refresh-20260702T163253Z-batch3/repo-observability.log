@@ -1,0 +1,2035 @@
+$ corepack pnpm repo:observability -- --spec V2-004 --report json --out docs/release/production-readiness/v2-004/evidence/observability-gate.json
+
+[stdout]
+
+> @zapna/repo@0.0.0 repo:observability C:\Users\Joel\Documents\Zapna v3
+> node --experimental-strip-types scripts/repo/observability-gate.ts "--" "--spec" "V2-004" "--report" "json" "--out" "docs/release/production-readiness/v2-004/evidence/observability-gate.json"
+
+{
+  "schema_version": "gate-output.v1",
+  "gate": "repo:observability",
+  "gate_id": "repo-observability",
+  "status_check_name": "repo-observability",
+  "command": "C:\\Users\\Joel\\.local\\bin\\node.exe C:\\Users\\Joel\\Documents\\Zapna v3\\scripts\\repo\\observability-gate.ts -- --spec V2-004 --report json --out docs/release/production-readiness/v2-004/evidence/observability-gate.json",
+  "exit_code": 0,
+  "result": "passed",
+  "mode": "blocking",
+  "status": "pass",
+  "generated_at": "2026-07-02T16:32:54.802Z",
+  "started_at": "2026-07-02T16:32:54.802Z",
+  "ended_at": "2026-07-02T16:32:54.802Z",
+  "duration_ms": 0,
+  "commit_sha": "25bceb85c4e866c26719cb576b527e3bde98b33a",
+  "branch": "local",
+  "ci_run_id": "local",
+  "correlation_id": "local-repo:observability",
+  "owner": "Platform/SRE",
+  "artifacts": [
+    {
+      "path": "infra/observability",
+      "privacy_classification": "internal_operational"
+    }
+  ],
+  "errors": [],
+  "privacy_classification": "internal_operational",
+  "owner_resolution_pending": false,
+  "summary": {
+    "passed": 194,
+    "failed": 0,
+    "warnings": 0
+  },
+  "checks": [
+    {
+      "code": "OBS-V2-004-DASHBOARD-JSON",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-health-dashboard.grafana.json is valid JSON.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-health-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-TITLE",
+      "status": "pass",
+      "message": "Storefront API Health title is present.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-health-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Storefront API Health includes Request rate.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-health-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Storefront API Health includes p95 latency.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-health-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Storefront API Health includes p99 latency.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-health-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Storefront API Health includes Status classes.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-health-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Storefront API Health includes Top stable error codes.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-health-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-NO-PII-LABELS",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-health-dashboard.grafana.json avoids unsafe labels and raw PII.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-health-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-JSON",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json is valid JSON.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-TITLE",
+      "status": "pass",
+      "message": "Storefront API Tenant Isolation title is present.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Storefront API Tenant Isolation includes RLS denials.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Storefront API Tenant Isolation includes Tenant scope mismatches.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Storefront API Tenant Isolation includes Object authorization denials.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-NO-PII-LABELS",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json avoids unsafe labels and raw PII.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-JSON",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-idempotency-dashboard.grafana.json is valid JSON.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-idempotency-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-TITLE",
+      "status": "pass",
+      "message": "Storefront API Idempotency title is present.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-idempotency-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Storefront API Idempotency includes Replay rate.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-idempotency-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Storefront API Idempotency includes In-progress conflicts.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-idempotency-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Storefront API Idempotency includes Key reuse conflicts.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-idempotency-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Storefront API Idempotency includes Long-running in-progress rows.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-idempotency-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-NO-PII-LABELS",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-idempotency-dashboard.grafana.json avoids unsafe labels and raw PII.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-idempotency-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-JSON",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-webhooks-dashboard.grafana.json is valid JSON.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-webhooks-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-TITLE",
+      "status": "pass",
+      "message": "Storefront API Webhooks title is present.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-webhooks-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Storefront API Webhooks includes Receipt rate.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-webhooks-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Storefront API Webhooks includes Signature failures.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-webhooks-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Storefront API Webhooks includes Unresolved tenant mappings.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-webhooks-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Storefront API Webhooks includes DLQ count.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-webhooks-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-NO-PII-LABELS",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-webhooks-dashboard.grafana.json avoids unsafe labels and raw PII.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-webhooks-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-JSON",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-audit-dashboard.grafana.json is valid JSON.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-audit-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-TITLE",
+      "status": "pass",
+      "message": "Storefront API Audit title is present.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-audit-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Storefront API Audit includes Audit write latency.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-audit-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Storefront API Audit includes Audit write failures.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-audit-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Storefront API Audit includes High-risk event volume.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-audit-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-NO-PII-LABELS",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-audit-dashboard.grafana.json avoids unsafe labels and raw PII.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-audit-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-JSON",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-rate-limits-dashboard.grafana.json is valid JSON.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-rate-limits-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-TITLE",
+      "status": "pass",
+      "message": "Storefront API Rate Limits title is present.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-rate-limits-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Storefront API Rate Limits includes Route policy overages.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-rate-limits-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Storefront API Rate Limits includes Rate-limit dependency health.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-rate-limits-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-NO-PII-LABELS",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-rate-limits-dashboard.grafana.json avoids unsafe labels and raw PII.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-rate-limits-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-JSON",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-generated-client-dashboard.grafana.json is valid JSON.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-generated-client-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-TITLE",
+      "status": "pass",
+      "message": "Storefront API Generated Client Contract title is present.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-generated-client-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Storefront API Generated Client Contract includes OpenAPI drift.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-generated-client-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DASHBOARD-PANEL",
+      "status": "pass",
+      "message": "Storefront API Generated Client Contract includes Client generation status.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-generated-client-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-NO-PII-LABELS",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-generated-client-dashboard.grafana.json avoids unsafe labels and raw PII.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-generated-client-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ALERTS-NO-PII",
+      "status": "pass",
+      "message": "Alert rules avoid raw PII and secrets.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/storefront-api-base.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ALERT",
+      "status": "pass",
+      "message": "StorefrontAPIAuditWriteFailuresP0 rule exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/storefront-api-base.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ALERT-RUNBOOK",
+      "status": "pass",
+      "message": "StorefrontAPIAuditWriteFailuresP0 links the Storefront API runbook.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/storefront-api-base.yml",
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ALERT",
+      "status": "pass",
+      "message": "StorefrontAPIRLSForceDisabledP0 rule exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/storefront-api-base.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ALERT-RUNBOOK",
+      "status": "pass",
+      "message": "StorefrontAPIRLSForceDisabledP0 links the Storefront API runbook.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/storefront-api-base.yml",
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ALERT",
+      "status": "pass",
+      "message": "StorefrontAPIGeneratedClientDriftP0 rule exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/storefront-api-base.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ALERT-RUNBOOK",
+      "status": "pass",
+      "message": "StorefrontAPIGeneratedClientDriftP0 links the Storefront API runbook.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/storefront-api-base.yml",
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ALERT",
+      "status": "pass",
+      "message": "StorefrontAPIHighFiveXXRateP1 rule exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/storefront-api-base.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ALERT-RUNBOOK",
+      "status": "pass",
+      "message": "StorefrontAPIHighFiveXXRateP1 links the Storefront API runbook.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/storefront-api-base.yml",
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ALERT",
+      "status": "pass",
+      "message": "StorefrontAPIWebhookUnresolvedOrDLQP1 rule exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/storefront-api-base.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ALERT-RUNBOOK",
+      "status": "pass",
+      "message": "StorefrontAPIWebhookUnresolvedOrDLQP1 links the Storefront API runbook.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/storefront-api-base.yml",
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ALERT",
+      "status": "pass",
+      "message": "StorefrontAPIIdempotencyInProgressSlaP1 rule exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/storefront-api-base.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ALERT-RUNBOOK",
+      "status": "pass",
+      "message": "StorefrontAPIIdempotencyInProgressSlaP1 links the Storefront API runbook.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/storefront-api-base.yml",
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ALERT",
+      "status": "pass",
+      "message": "StorefrontAPIRateLimitDependencyDegradedP2 rule exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/storefront-api-base.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ALERT-RUNBOOK",
+      "status": "pass",
+      "message": "StorefrontAPIRateLimitDependencyDegradedP2 links the Storefront API runbook.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/storefront-api-base.yml",
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-WEBHOOK-ALERT-SEMANTICS",
+      "status": "pass",
+      "message": "Webhook unresolved alert matches tenant_unresolved/error_code/null-resolved or dead_lettered semantics and excludes duplicates.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/storefront-api-base.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-NO-PII",
+      "status": "pass",
+      "message": "Runbook avoids raw PII and secrets.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-SUPPORT-SEARCH",
+      "status": "pass",
+      "message": "Support search allow/deny rules are present.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-ALERT",
+      "status": "pass",
+      "message": "StorefrontAPIAuditWriteFailuresP0 runbook section exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIAuditWriteFailuresP0 includes Owner team.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIAuditWriteFailuresP0 includes Paging severity.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIAuditWriteFailuresP0 includes Dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIAuditWriteFailuresP0 includes Query.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIAuditWriteFailuresP0 includes First five triage checks.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIAuditWriteFailuresP0 includes Rollback/disable decision tree.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIAuditWriteFailuresP0 includes Preserved evidence tables.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIAuditWriteFailuresP0 includes Customer/support communication owner.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIAuditWriteFailuresP0 includes Post-incident audit-retention note.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-ALERT",
+      "status": "pass",
+      "message": "StorefrontAPIRLSForceDisabledP0 runbook section exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIRLSForceDisabledP0 includes Owner team.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIRLSForceDisabledP0 includes Paging severity.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIRLSForceDisabledP0 includes Dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIRLSForceDisabledP0 includes Query.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIRLSForceDisabledP0 includes First five triage checks.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIRLSForceDisabledP0 includes Rollback/disable decision tree.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIRLSForceDisabledP0 includes Preserved evidence tables.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIRLSForceDisabledP0 includes Customer/support communication owner.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIRLSForceDisabledP0 includes Post-incident audit-retention note.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-ALERT",
+      "status": "pass",
+      "message": "StorefrontAPIGeneratedClientDriftP0 runbook section exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIGeneratedClientDriftP0 includes Owner team.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIGeneratedClientDriftP0 includes Paging severity.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIGeneratedClientDriftP0 includes Dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIGeneratedClientDriftP0 includes Query.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIGeneratedClientDriftP0 includes First five triage checks.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIGeneratedClientDriftP0 includes Rollback/disable decision tree.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIGeneratedClientDriftP0 includes Preserved evidence tables.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIGeneratedClientDriftP0 includes Customer/support communication owner.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIGeneratedClientDriftP0 includes Post-incident audit-retention note.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-ALERT",
+      "status": "pass",
+      "message": "StorefrontAPIHighFiveXXRateP1 runbook section exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIHighFiveXXRateP1 includes Owner team.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIHighFiveXXRateP1 includes Paging severity.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIHighFiveXXRateP1 includes Dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIHighFiveXXRateP1 includes Query.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIHighFiveXXRateP1 includes First five triage checks.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIHighFiveXXRateP1 includes Rollback/disable decision tree.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIHighFiveXXRateP1 includes Preserved evidence tables.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIHighFiveXXRateP1 includes Customer/support communication owner.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIHighFiveXXRateP1 includes Post-incident audit-retention note.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-ALERT",
+      "status": "pass",
+      "message": "StorefrontAPIWebhookUnresolvedOrDLQP1 runbook section exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIWebhookUnresolvedOrDLQP1 includes Owner team.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIWebhookUnresolvedOrDLQP1 includes Paging severity.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIWebhookUnresolvedOrDLQP1 includes Dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIWebhookUnresolvedOrDLQP1 includes Query.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIWebhookUnresolvedOrDLQP1 includes First five triage checks.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIWebhookUnresolvedOrDLQP1 includes Rollback/disable decision tree.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIWebhookUnresolvedOrDLQP1 includes Preserved evidence tables.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIWebhookUnresolvedOrDLQP1 includes Customer/support communication owner.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIWebhookUnresolvedOrDLQP1 includes Post-incident audit-retention note.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-ALERT",
+      "status": "pass",
+      "message": "StorefrontAPIIdempotencyInProgressSlaP1 runbook section exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIIdempotencyInProgressSlaP1 includes Owner team.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIIdempotencyInProgressSlaP1 includes Paging severity.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIIdempotencyInProgressSlaP1 includes Dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIIdempotencyInProgressSlaP1 includes Query.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIIdempotencyInProgressSlaP1 includes First five triage checks.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIIdempotencyInProgressSlaP1 includes Rollback/disable decision tree.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIIdempotencyInProgressSlaP1 includes Preserved evidence tables.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIIdempotencyInProgressSlaP1 includes Customer/support communication owner.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIIdempotencyInProgressSlaP1 includes Post-incident audit-retention note.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-ALERT",
+      "status": "pass",
+      "message": "StorefrontAPIRateLimitDependencyDegradedP2 runbook section exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIRateLimitDependencyDegradedP2 includes Owner team.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIRateLimitDependencyDegradedP2 includes Paging severity.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIRateLimitDependencyDegradedP2 includes Dashboard.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIRateLimitDependencyDegradedP2 includes Query.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIRateLimitDependencyDegradedP2 includes First five triage checks.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIRateLimitDependencyDegradedP2 includes Rollback/disable decision tree.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIRateLimitDependencyDegradedP2 includes Preserved evidence tables.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIRateLimitDependencyDegradedP2 includes Customer/support communication owner.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNBOOK-FIELD",
+      "status": "pass",
+      "message": "StorefrontAPIRateLimitDependencyDegradedP2 includes Post-incident audit-retention note.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DECLARED-METRIC-REFERENCE",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-health-dashboard.grafana.json references only declared V2-004 Storefront API metrics.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-health-dashboard.grafana.json",
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DECLARED-METRIC-REFERENCE",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json references only declared V2-004 Storefront API metrics.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json",
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DECLARED-METRIC-REFERENCE",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-idempotency-dashboard.grafana.json references only declared V2-004 Storefront API metrics.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-idempotency-dashboard.grafana.json",
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DECLARED-METRIC-REFERENCE",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-webhooks-dashboard.grafana.json references only declared V2-004 Storefront API metrics.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-webhooks-dashboard.grafana.json",
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DECLARED-METRIC-REFERENCE",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-audit-dashboard.grafana.json references only declared V2-004 Storefront API metrics.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-audit-dashboard.grafana.json",
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DECLARED-METRIC-REFERENCE",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-rate-limits-dashboard.grafana.json references only declared V2-004 Storefront API metrics.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-rate-limits-dashboard.grafana.json",
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DECLARED-METRIC-REFERENCE",
+      "status": "pass",
+      "message": "infra/observability/storefront-api-generated-client-dashboard.grafana.json references only declared V2-004 Storefront API metrics.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/storefront-api-generated-client-dashboard.grafana.json",
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DECLARED-METRIC-REFERENCE",
+      "status": "pass",
+      "message": "infra/observability/alerts/storefront-api-base.yml references only declared V2-004 Storefront API metrics.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/storefront-api-base.yml",
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-DECLARED-METRIC-REFERENCE",
+      "status": "pass",
+      "message": "ops/runbooks/storefront-api-base.md references only declared V2-004 Storefront API metrics.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/storefront-api-base.md",
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-SMOKE-FIXTURE",
+      "status": "pass",
+      "message": "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json exists and parses.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-SMOKE-CHECK",
+      "status": "pass",
+      "message": "health smoke proof exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-SMOKE-CHECK",
+      "status": "pass",
+      "message": "readiness_failure_injection smoke proof exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-SMOKE-CHECK",
+      "status": "pass",
+      "message": "rls_denial smoke proof exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-SMOKE-CHECK",
+      "status": "pass",
+      "message": "safe_read smoke proof exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-SMOKE-CHECK",
+      "status": "pass",
+      "message": "idempotent_mutation_fixture smoke proof exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-SMOKE-CHECK",
+      "status": "pass",
+      "message": "hidden_object_denial_with_audit smoke proof exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-SMOKE-CHECK",
+      "status": "pass",
+      "message": "provider_signature_webhook smoke proof exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-SMOKE-CHECK",
+      "status": "pass",
+      "message": "tenant_unresolved_webhook smoke proof exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-SMOKE-CHECK",
+      "status": "pass",
+      "message": "rate_limit_429 smoke proof exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-SMOKE-CHECK",
+      "status": "pass",
+      "message": "generated_client_call smoke proof exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-SMOKE-CHECK",
+      "status": "pass",
+      "message": "openapi_exposure_matrix smoke proof exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-SMOKE-CHECK",
+      "status": "pass",
+      "message": "dashboard_proof smoke proof exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-SMOKE-CHECK",
+      "status": "pass",
+      "message": "alert_drill smoke proof exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-SMOKE-CHECK",
+      "status": "pass",
+      "message": "rollback_drill smoke proof exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-SMOKE-NO-PII",
+      "status": "pass",
+      "message": "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json avoids raw PII.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ROLLBACK-FIXTURE",
+      "status": "pass",
+      "message": "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json exists and parses.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ROLLBACK-CONTROL",
+      "status": "pass",
+      "message": "api.route_registration.enabled_operation_ids rollback drill exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ROLLBACK-CONTROL",
+      "status": "pass",
+      "message": "api.generated_client.publication_state rollback drill exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ROLLBACK-CONTROL",
+      "status": "pass",
+      "message": "api.openapi.exposure_policy rollback drill exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ROLLBACK-CONTROL",
+      "status": "pass",
+      "message": "api.rate_limit_policy_version rollback drill exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ROLLBACK-CONTROL",
+      "status": "pass",
+      "message": "api.webhook_dispatch_enabled.razorpay rollback drill exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ROLLBACK-EVIDENCE",
+      "status": "pass",
+      "message": "api_audit_log preservation is recorded.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ROLLBACK-EVIDENCE",
+      "status": "pass",
+      "message": "idempotency_record preservation is recorded.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ROLLBACK-EVIDENCE",
+      "status": "pass",
+      "message": "api_webhook_receipt preservation is recorded.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ROLLBACK-EVIDENCE",
+      "status": "pass",
+      "message": "api_rate_limit_policy preservation is recorded.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-ROLLBACK-NO-PII",
+      "status": "pass",
+      "message": "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json avoids raw PII.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-GO-DESCRIPTOR",
+      "status": "pass",
+      "message": "services/core/internal/observability/logging.go exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/logging.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-GO-DESCRIPTOR",
+      "status": "pass",
+      "message": "services/core/internal/observability/metrics.go exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-GO-DESCRIPTOR",
+      "status": "pass",
+      "message": "services/core/internal/observability/tracing.go exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/tracing.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-GO-DESCRIPTOR",
+      "status": "pass",
+      "message": "services/core/internal/observability/observability_test.go exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/observability_test.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "storefront_api_http_requests_total has concrete runtime recording/export proof.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "storefront_api_http_request_duration_seconds_bucket has concrete runtime recording/export proof.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "storefront_api_idempotency_replays_total has concrete runtime recording/export proof.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "storefront_api_idempotency_conflicts_total has concrete runtime recording/export proof.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "storefront_api_rls_denials_total has concrete runtime recording/export proof.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "storefront_api_authz_denials_total has concrete runtime recording/export proof.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "storefront_api_rate_limited_total has concrete runtime recording/export proof.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "storefront_api_webhook_receipts_total has concrete runtime recording/export proof.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "storefront_api_webhook_tenant_resolution_seconds_bucket has concrete runtime recording/export proof.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "storefront_api_audit_write_failures_total has concrete runtime recording/export proof.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "storefront_api_generated_client_contract_drift_total has concrete runtime recording/export proof.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "storefront_api_rate_limit_policy_sync_total has concrete runtime recording/export proof.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "storefront_api_openapi_access_total has concrete runtime recording/export proof.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "storefront_api_rls_force_enabled has concrete runtime recording/export proof.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "storefront_api_webhook_receipt_age_seconds has concrete runtime recording/export proof.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "storefront_api_idempotency_in_progress_age_seconds has concrete runtime recording/export proof.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "storefront_api_rate_limit_dependency_up has concrete runtime recording/export proof.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "storefront_api_audit_write_duration_seconds_bucket has concrete runtime recording/export proof.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "storefront_api_audit_events_total has concrete runtime recording/export proof.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNTIME-LOG",
+      "status": "pass",
+      "message": "Storefront API runtime log fields are validated and scrubbed.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/logging.go",
+        "services/core/internal/observability/observability_test.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNTIME-TRACE",
+      "status": "pass",
+      "message": "Storefront API runtime spans and traceparent propagation are wired.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/tracing.go",
+        "services/core/internal/observability/observability_test.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-004-RUNTIME-PRODUCTION-CALLSITE",
+      "status": "pass",
+      "message": "Storefront API runtime telemetry has production callsite or trusted staging runtime artifact proof.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal",
+        "docs/release/production-readiness/v2-004/evidence"
+      ]
+    }
+  ],
+  "spec_id": "V2-004",
+  "reviewed_checkout": {
+    "commit_sha": "25bceb85c4e866c26719cb576b527e3bde98b33a",
+    "dirty": true,
+    "dirty_paths_sha256": "sha256:cf95970a167ad184d4d8b75abf30fcec30952091a5e1835b470189d2b65a3777",
+    "dirty_tree_sha256": "sha256:a4d1532e59dc562705e38b91da9cad3ab99ec39961d99afe915fb144f63a9eb3",
+    "dirty_path_count": 377
+  }
+}
+
+
+[stderr]
+(node:24668) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+

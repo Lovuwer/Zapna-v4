@@ -1,0 +1,5 @@
+{
+  "schema_version": "security-suppressions.v1",
+  "scanner": "osv-scanner",
+  "suppressions": []
+}

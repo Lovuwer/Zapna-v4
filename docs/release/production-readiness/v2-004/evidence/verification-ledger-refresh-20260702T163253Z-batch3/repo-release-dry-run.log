@@ -1,0 +1,173 @@
+$ corepack pnpm repo:release-dry-run -- --spec V2-004 --candidate v2-004-staging-candidate-001 --env staging --report json
+
+[stdout]
+
+> @zapna/repo@0.0.0 repo:release-dry-run C:\Users\Joel\Documents\Zapna v3
+> node --experimental-strip-types scripts/repo/release-dry-run.ts "--" "--spec" "V2-004" "--candidate" "v2-004-staging-candidate-001" "--env" "staging" "--report" "json"
+
+{
+  "schema_version": "gate-output.v1",
+  "gate": "repo:release-dry-run",
+  "gate_id": "repo-release-dry-run",
+  "status_check_name": "repo-release-dry-run",
+  "command": "C:\\Users\\Joel\\.local\\bin\\node.exe C:\\Users\\Joel\\Documents\\Zapna v3\\scripts\\repo\\release-dry-run.ts -- --spec V2-004 --candidate v2-004-staging-candidate-001 --env staging --report json",
+  "exit_code": 0,
+  "result": "passed",
+  "mode": "blocking",
+  "status": "pass",
+  "generated_at": "2026-07-02T16:33:01.063Z",
+  "started_at": "2026-07-02T16:33:01.063Z",
+  "ended_at": "2026-07-02T16:33:01.063Z",
+  "duration_ms": 0,
+  "commit_sha": "local-uncommitted",
+  "branch": "local",
+  "ci_run_id": "local",
+  "correlation_id": "local-repo:release-dry-run",
+  "owner": "Release",
+  "artifacts": [
+    {
+      "path": "docs/release/production-readiness/v2-004/evidence/release-manifest.v2-004-staging-candidate-001.json",
+      "privacy_classification": "internal_operational"
+    },
+    {
+      "path": "docs/release/production-readiness/v2-004/evidence/rollback-pointer.v2-004-staging-candidate-001.json",
+      "privacy_classification": "internal_operational"
+    }
+  ],
+  "errors": [],
+  "privacy_classification": "internal_operational",
+  "owner_resolution_pending": false,
+  "summary": {
+    "passed": 12,
+    "failed": 0,
+    "warnings": 0
+  },
+  "checks": [
+    {
+      "code": "V2-004-RELEASE-ROLLBACK-FIXTURE",
+      "status": "pass",
+      "message": "Rollback drill fixture parsed.",
+      "owner": "Release",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-RELEASE-ROLLBACK-CONTROL",
+      "status": "pass",
+      "message": "api.route_registration.enabled_operation_ids rollback control is recorded.",
+      "owner": "Release",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-RELEASE-ROLLBACK-CONTROL",
+      "status": "pass",
+      "message": "api.generated_client.publication_state rollback control is recorded.",
+      "owner": "Release",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-RELEASE-ROLLBACK-CONTROL",
+      "status": "pass",
+      "message": "api.openapi.exposure_policy rollback control is recorded.",
+      "owner": "Release",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-RELEASE-ROLLBACK-CONTROL",
+      "status": "pass",
+      "message": "api.rate_limit_policy_version rollback control is recorded.",
+      "owner": "Release",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-RELEASE-ROLLBACK-CONTROL",
+      "status": "pass",
+      "message": "api.webhook_dispatch_enabled.razorpay rollback control is recorded.",
+      "owner": "Release",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-RELEASE-EVIDENCE-PRESERVATION",
+      "status": "pass",
+      "message": "api_audit_log preservation is recorded.",
+      "owner": "Release",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-RELEASE-EVIDENCE-PRESERVATION",
+      "status": "pass",
+      "message": "idempotency_record preservation is recorded.",
+      "owner": "Release",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-RELEASE-EVIDENCE-PRESERVATION",
+      "status": "pass",
+      "message": "api_webhook_receipt preservation is recorded.",
+      "owner": "Release",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-RELEASE-EVIDENCE-PRESERVATION",
+      "status": "pass",
+      "message": "api_rate_limit_policy preservation is recorded.",
+      "owner": "Release",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    },
+    {
+      "code": "V2-004-RELEASE-MANIFEST",
+      "status": "pass",
+      "message": "V2-004 release dry-run manifest generated.",
+      "owner": "Release",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/release-manifest.v2-004-staging-candidate-001.json"
+      ]
+    },
+    {
+      "code": "V2-004-RELEASE-ROLLBACK-POINTER",
+      "status": "pass",
+      "message": "V2-004 rollback pointer generated.",
+      "owner": "Release",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-pointer.v2-004-staging-candidate-001.json"
+      ]
+    }
+  ]
+}
+
+
+[stderr]
+(node:40500) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+

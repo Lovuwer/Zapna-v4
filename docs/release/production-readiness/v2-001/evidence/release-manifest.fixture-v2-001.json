@@ -1,0 +1,26 @@
+{
+  "schema_version": "release-manifest.v1",
+  "release_candidate_id": "fixture-v2-001",
+  "spec_id": "V2-001",
+  "environment": "staging",
+  "commit_sha": "local-uncommitted",
+  "artifacts": [
+    {
+      "name": "api-client-manifest",
+      "path": "packages/api-client-ts/openapi-client-manifest.json",
+      "sha256": "sha256:recorded-by-api-generate"
+    }
+  ],
+  "rollback_pointer": {
+    "type": "fixture",
+    "path": "docs/release/production-readiness/v2-001/evidence/rollback-pointer.fixture.json"
+  },
+  "waivers": [],
+  "telemetry_links": [
+    "infra/observability/repo-release-dashboard.grafana.json"
+  ],
+  "smoke_links": [
+    "scripts/launch/smoke.ts"
+  ],
+  "created_at": "2026-07-02T17:13:39.755Z"
+}

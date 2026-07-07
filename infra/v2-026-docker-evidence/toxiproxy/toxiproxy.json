@@ -1,0 +1,38 @@
+[
+  {
+    "name": "kratos_public",
+    "listen": "0.0.0.0:18443",
+    "upstream": "kratos:4433",
+    "enabled": true
+  },
+  {
+    "name": "kratos_admin",
+    "listen": "0.0.0.0:18444",
+    "upstream": "kratos:4434",
+    "enabled": true
+  },
+  {
+    "name": "redis",
+    "listen": "0.0.0.0:16379",
+    "upstream": "redis:6379",
+    "enabled": true
+  },
+  {
+    "name": "otp_provider",
+    "listen": "0.0.0.0:18081",
+    "upstream": "core:8080",
+    "enabled": true
+  },
+  {
+    "name": "number_intelligence",
+    "listen": "0.0.0.0:18082",
+    "upstream": "core:8080",
+    "enabled": true
+  },
+  {
+    "name": "kms",
+    "listen": "0.0.0.0:18083",
+    "upstream": "core:8080",
+    "enabled": true
+  }
+]

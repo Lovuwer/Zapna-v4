@@ -1,0 +1,96 @@
+{
+  "generated_at": "2026-07-02T16:31:03.218Z",
+  "log_dir": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T162920Z-batch1",
+  "results": [
+    {
+      "name": "pnpm-install",
+      "command": "corepack pnpm install --frozen-lockfile",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:29:20.432Z",
+      "ended_at": "2026-07-02T16:29:29.045Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T162920Z-batch1/pnpm-install.log",
+      "tail": "Lockfile is up to date, resolution step is skipped\nAlready up to date\n\n╭ Warning ─────────────────────────────────────────────────────────────────────╮\n│                                                                              │\n│   Ignored build scripts: core-js, protobufjs.                                │\n│   Run \"pnpm approve-builds\" to pick which dependencies should be allowed     │\n│   to run scripts.                                                            │\n│                                                                              │\n╰──────────────────────────────────────────────────────────────────────────────╯\n\nDone in 5.6s using pnpm v10.12.1"
+    },
+    {
+      "name": "db-migration-check",
+      "command": "corepack pnpm db:migration:check --report json",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:29:29.053Z",
+      "ended_at": "2026-07-02T16:30:00.123Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T162920Z-batch1/db-migration-check.log",
+      "tail": "      \"message\": \"No request/admin BYPASSRLS role appears without an approved aggregate marker.\",\n      \"owner\": \"Data\",\n      \"action\": \"No action required.\",\n      \"paths\": [\n        \"services/core/migrations\"\n      ]\n    }\n  ]\n}\n\n(node:33196) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)"
+    },
+    {
+      "name": "go-db-tenant-context",
+      "command": "Push-Location services/core; go test ./internal/db -run TestTenantContext -count=1; Pop-Location",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:30:00.135Z",
+      "ended_at": "2026-07-02T16:30:10.324Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T162920Z-batch1/go-db-tenant-context.log",
+      "tail": "ok  \tgithub.com/zapna/core/internal/db\t1.851s"
+    },
+    {
+      "name": "go-db-rls",
+      "command": "$env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:55443/zapna_test?sslmode=disable'; Push-Location services/core; go test ./internal/db -run TestRLS -count=1; Pop-Location",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:30:10.330Z",
+      "ended_at": "2026-07-02T16:30:24.829Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T162920Z-batch1/go-db-rls.log",
+      "tail": "ok  \tgithub.com/zapna/core/internal/db\t8.004s"
+    },
+    {
+      "name": "go-api-http-core",
+      "command": "Push-Location services/core; go test ./internal/api ./internal/httpserver ./cmd/core -count=1; Pop-Location",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:30:24.837Z",
+      "ended_at": "2026-07-02T16:30:36.970Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T162920Z-batch1/go-api-http-core.log",
+      "tail": "ok  \tgithub.com/zapna/core/internal/api\t3.369s\nok  \tgithub.com/zapna/core/internal/httpserver\t3.956s\nok  \tgithub.com/zapna/core/cmd/core\t3.188s"
+    },
+    {
+      "name": "api-lint",
+      "command": "corepack pnpm api:lint --report json",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:30:36.977Z",
+      "ended_at": "2026-07-02T16:30:43.942Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T162920Z-batch1/api-lint.log",
+      "tail": "      \"message\": \"/v1/version GET default uses shared problem envelope.\",\n      \"owner\": \"Backend\",\n      \"action\": \"No action required.\",\n      \"paths\": [\n        \"packages/api-contracts/openapi/storefront-api.v1.openapi.json\"\n      ]\n    }\n  ]\n}\n\n(node:12804) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)"
+    },
+    {
+      "name": "api-generate",
+      "command": "corepack pnpm api:generate --report json",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:30:43.955Z",
+      "ended_at": "2026-07-02T16:30:50.998Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T162920Z-batch1/api-generate.log",
+      "tail": "      \"paths\": [\n        \"packages/api-contracts/openapi/storefront-api.v1.openapi.json\",\n        \"packages/api-contracts/openapi/core.v1.json\",\n        \"packages/api-client-ts/src/generated/core.ts\",\n        \"packages/api-client-ts/openapi-client-manifest.json\"\n      ]\n    }\n  ]\n}\n\n(node:41764) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)"
+    },
+    {
+      "name": "api-check-drift",
+      "command": "corepack pnpm api:check-drift --report json",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:30:51.004Z",
+      "ended_at": "2026-07-02T16:30:57.726Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T162920Z-batch1/api-check-drift.log",
+      "tail": "      \"message\": \"OpenAPI client manifest is current.\",\n      \"owner\": \"Backend\",\n      \"action\": \"No action required.\",\n      \"paths\": [\n        \"packages/api-client-ts/openapi-client-manifest.json\"\n      ]\n    }\n  ]\n}\n\n(node:38296) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)"
+    },
+    {
+      "name": "api-compat",
+      "command": "corepack pnpm api:compat --report json",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:30:57.733Z",
+      "ended_at": "2026-07-02T16:31:01.096Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T162920Z-batch1/api-compat.log",
+      "tail": "      \"message\": \"Old-client compatibility fixtures passed.\",\n      \"owner\": \"Client Platform\",\n      \"action\": \"No action required.\",\n      \"paths\": [\n        \"packages/api-contracts/fixtures/old-client-compatibility.v1.json\"\n      ]\n    }\n  ]\n}\n\n(node:39940) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)"
+    },
+    {
+      "name": "storefront-api-usage",
+      "command": "corepack pnpm storefront-api:usage --report json",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:31:01.103Z",
+      "ended_at": "2026-07-02T16:31:03.213Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T162920Z-batch1/storefront-api-usage.log",
+      "tail": "  \"checks\": [\n    {\n      \"code\": \"STOREFRONT-API-GENERATED-CLIENT-USAGE\",\n      \"status\": \"pass\",\n      \"message\": \"UI and package sources use the generated Storefront API client boundary.\",\n      \"owner\": \"Client Platform\",\n      \"action\": \"No action required.\",\n      \"paths\": [],\n      \"findings\": []\n    }\n  ]\n}"
+    }
+  ]
+}

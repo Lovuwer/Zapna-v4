@@ -1,0 +1,20 @@
+$ corepack pnpm install --frozen-lockfile
+
+[stdout]
+Scope: all 25 workspace projects
+Lockfile is up to date, resolution step is skipped
+Already up to date
+
+╭ Warning ─────────────────────────────────────────────────────────────────────╮
+│                                                                              │
+│   Ignored build scripts: core-js, protobufjs.                                │
+│   Run "pnpm approve-builds" to pick which dependencies should be allowed     │
+│   to run scripts.                                                            │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+Done in 5.6s using pnpm v10.12.1
+
+
+[stderr]
+

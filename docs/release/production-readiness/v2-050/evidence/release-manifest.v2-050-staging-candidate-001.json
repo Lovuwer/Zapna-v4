@@ -1,0 +1,126 @@
+{
+  "schema_version": "release-manifest.v1",
+  "release_candidate_id": "v2-050-staging-candidate-001",
+  "spec_id": "V2-050",
+  "environment": "staging",
+  "commit_sha": "9bef50feeef63a5db6cd890498258f1ee8063745",
+  "created_at": "2026-06-29T11:39:56.652Z",
+  "production_enablement": {
+    "status": "gated",
+    "evidence_scope": "dry_run_fixture",
+    "live_eas_device_lab_evidence_required": true,
+    "gates": [
+      "independent_readiness_reviews_approved",
+      "live_eas_update_and_device_lab_evidence_attached_for_all_mobile_surfaces",
+      "zero_blocking_class_warnings_for_five_business_days",
+      "generated_client_diff_clean",
+      "old_client_fixtures_passing",
+      "flaky_warning_rate_below_one_percent",
+      "first_production_deprecation_non_critical_admin_or_meta_route"
+    ]
+  },
+  "owner_signoffs": [
+    {
+      "role": "api_platform_owner",
+      "status": "pending_independent_artifact",
+      "evidence_path": "docs/release/production-readiness/v2-050/evidence/owner-approvals.v2-050.json",
+      "scope": "V2-050 dry-run warning-mode CI promotion criteria and API sunset owner evidence fixture; not live production enablement."
+    },
+    {
+      "role": "release_owner",
+      "status": "pending_independent_artifact",
+      "evidence_path": "docs/release/production-readiness/v2-050/evidence/owner-approvals.v2-050.json",
+      "scope": "V2-050 dry-run release rollout, mobile/EAS coverage, and rollback evidence fixture; live EAS and device-lab proof remains required before production enablement."
+    }
+  ],
+  "owner_approval_evidence": {
+    "path": "docs/release/production-readiness/v2-050/evidence/owner-approvals.v2-050.json"
+  },
+  "rollout_gates": {
+    "route_lifecycle": "registry-backed lifecycle with deprecation/sunset evidence",
+    "compatibility_privacy": "HLL privacy threshold and 14 complete UTC day sunset gate",
+    "mobile_long_tail": "mobile_app_release and compatibility policy evidence",
+    "eas_rollout": "release-owner approved decisions with freeze and rollback drills",
+    "production_state": "gated until post-review criteria pass"
+  },
+  "artifacts": [
+    {
+      "name": "verification-ledger",
+      "path": "docs/release/production-readiness/v2-050/evidence/verification-commands.json",
+      "privacy_classification": "internal_operational"
+    },
+    {
+      "name": "api-ci-promotion",
+      "path": "docs/release/production-readiness/v2-050/evidence/api-ci-promotion.json",
+      "privacy_classification": "internal_operational"
+    },
+    {
+      "name": "staging-smoke",
+      "path": "docs/release/production-readiness/v2-050/evidence/staging-smoke.v2-050-staging-candidate-001.json",
+      "privacy_classification": "internal_operational"
+    },
+    {
+      "name": "rollback-smoke",
+      "path": "docs/release/production-readiness/v2-050/evidence/rollback-drill.v2-050-staging-candidate-001.json",
+      "privacy_classification": "internal_operational"
+    },
+    {
+      "name": "mobile-release",
+      "path": "docs/release/production-readiness/v2-050/evidence/mobile-release.fixture.json",
+      "privacy_classification": "internal_operational"
+    },
+    {
+      "name": "eas-rollout",
+      "path": "docs/release/production-readiness/v2-050/evidence/eas-rollout.fixture.json",
+      "privacy_classification": "internal_operational"
+    },
+    {
+      "name": "observability-smoke",
+      "path": "docs/release/production-readiness/v2-050/evidence/observability-smoke.fixture.json",
+      "privacy_classification": "internal_operational"
+    },
+    {
+      "name": "sunset-gate",
+      "path": "docs/release/production-readiness/v2-050/evidence/sunset-gate.fixture.json",
+      "privacy_classification": "restricted_operational"
+    },
+    {
+      "name": "admin-api",
+      "path": "docs/release/production-readiness/v2-050/evidence/admin-api.fixture.json",
+      "privacy_classification": "internal_operational"
+    },
+    {
+      "name": "audit-payload",
+      "path": "docs/release/production-readiness/v2-050/evidence/audit-payload.fixture.json",
+      "privacy_classification": "operational_audit"
+    },
+    {
+      "name": "alerts",
+      "path": "infra/observability/alerts/api-versioning-alerts.yml",
+      "privacy_classification": "internal_operational"
+    },
+    {
+      "name": "dashboard",
+      "path": "infra/observability/api-versioning-dashboard.grafana.json",
+      "privacy_classification": "internal_operational"
+    },
+    {
+      "name": "runbook",
+      "path": "ops/runbooks/api-versioning.md",
+      "privacy_classification": "internal_operational"
+    }
+  ],
+  "telemetry_links": [
+    "infra/observability/api-versioning-dashboard.grafana.json",
+    "infra/observability/alerts/api-versioning-alerts.yml"
+  ],
+  "smoke_links": [
+    "docs/release/production-readiness/v2-050/evidence/staging-smoke.v2-050-staging-candidate-001.json",
+    "docs/release/production-readiness/v2-050/evidence/rollback-drill.v2-050-staging-candidate-001.json"
+  ],
+  "rollback_pointer": {
+    "type": "fixture",
+    "path": "docs/release/production-readiness/v2-050/evidence/rollback-pointer.v2-050-staging-candidate-001.json"
+  },
+  "waivers": []
+}

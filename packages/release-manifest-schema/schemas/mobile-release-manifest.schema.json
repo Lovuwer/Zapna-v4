@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zapna.local/schemas/mobile-release-manifest.schema.json",
+  "type": "object",
+  "required": ["schema_version", "app_id", "eas_project_id", "profile", "environment", "platform", "app_version", "runtime_version", "channel", "rollback_method", "store_submission_status"],
+  "properties": {
+    "schema_version": { "const": "mobile-release-manifest.v1" },
+    "app_id": { "type": "string" },
+    "eas_project_id": { "type": "string" },
+    "profile": { "type": "string" },
+    "environment": { "type": "string" },
+    "platform": { "type": "string" },
+    "app_version": { "type": "string" },
+    "runtime_version": { "type": "string" },
+    "channel": { "type": "string" },
+    "build_id": { "type": ["string", "null"] },
+    "update_group_id": { "type": ["string", "null"] },
+    "submit_profile": { "type": ["string", "null"] },
+    "store_track": { "type": ["string", "null"] },
+    "rollback_method": { "type": "string" },
+    "store_submission_status": { "enum": ["blocked_by_BD-001", "not_applicable", "ready"] }
+  }
+}

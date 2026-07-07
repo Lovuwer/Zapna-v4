@@ -1,0 +1,62 @@
+$ corepack pnpm api:generate --report json
+
+[stdout]
+
+> @zapna/repo@0.0.0 api:generate C:\Users\Joel\Documents\Zapna v3
+> node --experimental-strip-types scripts/repo/api-gate.ts generate "--report" "json"
+
+{
+  "schema_version": "gate-output.v1",
+  "gate": "api:generate",
+  "gate_id": "api-generate",
+  "status_check_name": "api-generate",
+  "command": "C:\\Users\\Joel\\.local\\bin\\node.exe C:\\Users\\Joel\\Documents\\Zapna v3\\scripts\\repo\\api-gate.ts generate --report json",
+  "exit_code": 0,
+  "result": "passed",
+  "mode": "blocking",
+  "status": "pass",
+  "generated_at": "2026-07-02T16:30:50.907Z",
+  "started_at": "2026-07-02T16:30:50.907Z",
+  "ended_at": "2026-07-02T16:30:50.907Z",
+  "duration_ms": 0,
+  "commit_sha": "local-uncommitted",
+  "branch": "local",
+  "ci_run_id": "local",
+  "correlation_id": "local-api:generate",
+  "owner": "Backend",
+  "artifacts": [
+    {
+      "path": "docs/release/production-readiness/v2-050/evidence/api-ci-promotion.json",
+      "privacy_classification": "internal_operational"
+    }
+  ],
+  "errors": [],
+  "privacy_classification": "internal_operational",
+  "owner_resolution_pending": false,
+  "summary": {
+    "passed": 1,
+    "failed": 0,
+    "warnings": 0
+  },
+  "checks": [
+    {
+      "code": "DRIFT-API-GENERATE",
+      "status": "pass",
+      "message": "OpenAPI snapshot, compatibility aliases, TypeScript client, and manifest generated.",
+      "owner": "Backend",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+        "packages/api-contracts/openapi/core.v1.json",
+        "packages/api-client-ts/src/generated/core.ts",
+        "packages/api-client-ts/openapi-client-manifest.json"
+      ]
+    }
+  ]
+}
+
+
+[stderr]
+(node:41764) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+

@@ -1,0 +1,247 @@
+{
+  "schema_version": "verification-command-evidence.v1",
+  "generated_at": "2026-06-28T04:39:00Z",
+  "commands": [
+    {
+      "command": "corepack enable",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Exited 0 with no output.",
+      "artifacts": []
+    },
+    {
+      "command": "corepack pnpm install --frozen-lockfile",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "All 24 workspace projects checked; lockfile was up to date; pnpm 10.12.1 completed successfully.",
+      "artifacts": [
+        "pnpm-lock.yaml"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:layout --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "71 checks passed, 0 failed, 1 warning; owner_resolution_pending remains true for @zapna/* CODEOWNERS placeholders.",
+      "artifacts": []
+    },
+    {
+      "command": "corepack pnpm repo:toolchain --report json",
+      "exit_code": 0,
+      "result": "report_only_failed",
+      "summary": "13 checks passed, 1 report-only failure for TOOLCHAIN-RUNNER-DIGEST because runner image digest approval is pending.",
+      "artifacts": [
+        ".github/ci/runner-images.lock.json",
+        ".github/ci/services.lock.json"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:lint --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Direct transport lint ran in blocking mode and found no direct fetch, XMLHttpRequest, axios, or openapi-fetch usage outside @zapna/api-client-ts.",
+      "artifacts": [
+        "tools/repo-layout/src/lint-cli.mjs",
+        "tools/repo-layout/src/lib.mjs"
+      ]
+    },
+    {
+      "command": "corepack pnpm api:lint --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "9 checks passed, including Redocly CLI 2.35.1 and custom OpenAPI metadata/error-reference checks.",
+      "artifacts": [
+        "packages/api-contracts/openapi/core.v1.json",
+        "packages/api-contracts/redocly.yaml"
+      ]
+    },
+    {
+      "command": "corepack pnpm api:generate --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "OpenAPI snapshot, openapi-typescript client, and client manifest generated.",
+      "artifacts": [
+        "packages/api-contracts/openapi/core.v1.json",
+        "packages/api-client-ts/src/generated/core.ts",
+        "packages/api-client-ts/openapi-client-manifest.json"
+      ]
+    },
+    {
+      "command": "corepack pnpm api:check-drift --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "3 drift checks passed: OpenAPI snapshot, generated TypeScript client, and client manifest are current.",
+      "artifacts": [
+        "packages/api-contracts/openapi/core.v1.json",
+        "packages/api-client-ts/src/generated/core.ts",
+        "packages/api-client-ts/openapi-client-manifest.json"
+      ]
+    },
+    {
+      "command": "corepack pnpm api:compat --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Blocking compatibility gate compared the current OpenAPI snapshot with the checked V2-001 compatibility baseline and found no removed or renamed operations.",
+      "artifacts": [
+        "packages/api-contracts/openapi/core.v1.json",
+        "packages/api-contracts/openapi/core.v1.compat-baseline.json"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:security --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "35 blocking security checks passed. Gitleaks, OSV Scanner, pnpm audit, license-policy, Syft, Grype, gosec, actionlint, and zizmor all ran and produced confidential security evidence.",
+      "artifacts": [
+        "artifacts/security/gitleaks.json",
+        "artifacts/security/osv-scanner.json",
+        "artifacts/security/pnpm-audit.json",
+        "artifacts/security/license-policy.json",
+        "artifacts/security/syft.cyclonedx.json",
+        "artifacts/security/grype.json",
+        "artifacts/security/gosec.json",
+        "artifacts/security/actionlint.json",
+        "artifacts/security/zizmor.json",
+        "security/scanner-policy.json",
+        "security/fixtures/pii-scrubbing/redacted-report.txt"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:expo --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "39 Expo/mobile baseline checks passed across customer-app, picker-app, and rider-app; BD-001 production store-submission block is recorded.",
+      "artifacts": [
+        "apps/customer-app/eas.json",
+        "apps/picker-app/eas.json",
+        "apps/rider-app/eas.json"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:release-dry-run --report json",
+      "exit_code": 0,
+      "result": "report_only_failed",
+      "summary": "Release manifest and rollback pointer fixtures generated; immutable artifact storage remains a report-only provider blocker.",
+      "artifacts": [
+        "docs/release/production-readiness/v2-001/evidence/release-manifest.fixture-v2-001.json",
+        "docs/release/production-readiness/v2-001/evidence/rollback-pointer.fixture.json"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:production-ready:test",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "4 production-readiness tests passed, including hard-fail reviewer blockers, latest-review selection, and missing evidence detection.",
+      "artifacts": []
+    },
+    {
+      "command": "go test ./...",
+      "cwd": "services/core",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "All Go packages passed, including cmd/core timeout coverage, internal/api OpenAPI generation, and internal/httpserver tests.",
+      "artifacts": []
+    },
+    {
+      "command": "corepack pnpm --filter @zapna/api-client-ts typecheck",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "TypeScript typecheck for @zapna/api-client-ts completed successfully.",
+      "artifacts": [
+        "packages/api-client-ts/tsconfig.json"
+      ]
+    },
+    {
+      "command": "corepack pnpm --filter @zapna/api-client-ts build",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "@zapna/api-client-ts build script completed successfully via tsc --noEmit.",
+      "artifacts": [
+        "packages/api-client-ts/src/generated/core.ts"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:test:unit",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "24 Node test-runner tests passed across repo layout, direct transport lint, toolchain, gate-runner security policy, affected-change matrix, API, Expo, and production-readiness tests.",
+      "artifacts": []
+    },
+    {
+      "command": "corepack pnpm repo:typecheck --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "TypeScript repo typecheck wrapper completed with 1 pass and 0 failures.",
+      "artifacts": []
+    },
+    {
+      "command": "corepack pnpm github:rulesets:verify",
+      "exit_code": 0,
+      "result": "report_only_failed",
+      "summary": "17 branch-protection source checks passed; live GitHub ruleset drift verification remains report-only blocked by missing admin API credentials.",
+      "artifacts": [
+        ".github/rulesets/v2-001-branch-protection.json"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:observability --report json",
+      "exit_code": 0,
+      "result": "report_only_failed",
+      "summary": "8 observability config checks passed; live observability backend provisioning remains report-only blocked.",
+      "artifacts": [
+        "infra/observability/"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:waiver -- --ledger docs/release/waivers --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Waiver ledger check passed with no active V2-001 waivers.",
+      "artifacts": [
+        "docs/release/waivers"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:workspace:list",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Listed 23 JS/TS workspace projects and excluded services/core.",
+      "artifacts": []
+    },
+    {
+      "command": "corepack pnpm list --depth -1 --json --recursive",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Listed the root plus all 23 JS/TS workspace projects and excluded services/core.",
+      "artifacts": []
+    },
+    {
+      "command": "corepack pnpm list --depth -1 --json",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Confirmed pnpm 10.12.1 lists only the root project without --recursive.",
+      "artifacts": []
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "No whitespace errors reported.",
+      "artifacts": []
+    },
+    {
+      "command": "rg -n \"TODO|TBD|implement later|handle edge cases\" -g '!docs/**' -g '!specs/**' -g '!node_modules/**' -g '!AGENTS.md'",
+      "exit_code": 1,
+      "result": "passed",
+      "summary": "No matches found in scoped production-facing files; ripgrep exits 1 for no matches.",
+      "artifacts": []
+    },
+    {
+      "command": "rg -n \"Frappe|ERPNext|POSNext|PhonePe|phonepe\" -g '!docs/**' -g '!specs/**' -g '!node_modules/**' -g '!AGENTS.md'",
+      "exit_code": 1,
+      "result": "passed",
+      "summary": "No matches found in scoped active implementation files; ripgrep exits 1 for no matches.",
+      "artifacts": []
+    }
+  ]
+}

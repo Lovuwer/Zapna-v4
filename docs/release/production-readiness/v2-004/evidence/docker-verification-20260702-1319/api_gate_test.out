@@ -1,0 +1,342 @@
+TAP version 13
+# (node:3862) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: generates deterministic client output and manifest hashes
+ok 1 - generates deterministic client output and manifest hashes
+  ---
+  duration_ms: 275.623928
+  type: 'test'
+  ...
+# Subtest: compatibility check passes unchanged operation baseline and old-client fixtures
+ok 2 - compatibility check passes unchanged operation baseline and old-client fixtures
+  ---
+  duration_ms: 228.291594
+  type: 'test'
+  ...
+# Subtest: compatibility check blocks removed operations
+ok 3 - compatibility check blocks removed operations
+  ---
+  duration_ms: 72.598891
+  type: 'test'
+  ...
+# Subtest: compatibility check does not allow breaking v1 changes just because v2 exists
+ok 4 - compatibility check does not allow breaking v1 changes just because v2 exists
+  ---
+  duration_ms: 72.265857
+  type: 'test'
+  ...
+# Subtest: V2-050 compatibility check rejects env-only emergency exception for same-major breaking changes
+ok 5 - V2-050 compatibility check rejects env-only emergency exception for same-major breaking changes
+  ---
+  duration_ms: 104.38858
+  type: 'test'
+  ...
+# Subtest: V2-050 compatibility check rejects empty emergency exception evidence for same-major breaking changes
+ok 6 - V2-050 compatibility check rejects empty emergency exception evidence for same-major breaking changes
+  ---
+  duration_ms: 94.083576
+  type: 'test'
+  ...
+# Subtest: V2-050 compatibility check allows same-major breaking changes with approved emergency evidence
+ok 7 - V2-050 compatibility check allows same-major breaking changes with approved emergency evidence
+  ---
+  duration_ms: 110.967468
+  type: 'test'
+  ...
+# Subtest: V2-050 compatibility check ignores retired version endpoint alias only
+ok 8 - V2-050 compatibility check ignores retired version endpoint alias only
+  ---
+  duration_ms: 60.659054
+  type: 'test'
+  ...
+# Subtest: V2-050 compatibility check exempts internal non-client response shape changes
+ok 9 - V2-050 compatibility check exempts internal non-client response shape changes
+  ---
+  duration_ms: 75.350516
+  type: 'test'
+  ...
+# Subtest: V2-026 compatibility check inherits retired version endpoint alias exemption
+ok 10 - V2-026 compatibility check inherits retired version endpoint alias exemption
+  ---
+  duration_ms: 79.906534
+  type: 'test'
+  ...
+# Subtest: V2-050 API lint allows canonical meta roots and rejects forbidden aliases
+ok 11 - V2-050 API lint allows canonical meta roots and rejects forbidden aliases
+  ---
+  duration_ms: 3.311118
+  type: 'test'
+  ...
+# Subtest: V2-050 API lint allows only exact retired version compatibility alias
+ok 12 - V2-050 API lint allows only exact retired version compatibility alias
+  ---
+  duration_ms: 362.27516
+  type: 'test'
+  ...
+# Subtest: V2-004 OpenAPI lint rejects empty or unstable metadata extension values
+ok 13 - V2-004 OpenAPI lint rejects empty or unstable metadata extension values
+  ---
+  duration_ms: 178.199547
+  type: 'test'
+  ...
+# Subtest: V2-004 OpenAPI lint rejects protected routes without matching security
+ok 14 - V2-004 OpenAPI lint rejects protected routes without matching security
+  ---
+  duration_ms: 141.273444
+  type: 'test'
+  ...
+# Subtest: V2-004 OpenAPI lint allows provider webhook subpaths with provider signature auth
+ok 15 - V2-004 OpenAPI lint allows provider webhook subpaths with provider signature auth
+  ---
+  duration_ms: 114.959597
+  type: 'test'
+  ...
+# Subtest: V2-004 OpenAPI lint rejects provider webhook exact root
+ok 16 - V2-004 OpenAPI lint rejects provider webhook exact root
+  ---
+  duration_ms: 147.7448
+  type: 'test'
+  ...
+# Subtest: V2-004 OpenAPI lint rejects provider webhook catch-all paths and bearer auth
+ok 17 - V2-004 OpenAPI lint rejects provider webhook catch-all paths and bearer auth
+  ---
+  duration_ms: 169.814558
+  type: 'test'
+  ...
+# Subtest: V2-004 OpenAPI lint rejects operations without a problem envelope response
+ok 18 - V2-004 OpenAPI lint rejects operations without a problem envelope response
+  ---
+  duration_ms: 159.394599
+  type: 'test'
+  ...
+# Subtest: V2-004 OpenAPI lint rejects rate-limit policy keys without version evidence
+ok 19 - V2-004 OpenAPI lint rejects rate-limit policy keys without version evidence
+  ---
+  duration_ms: 149.927963
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks accept committed generated registry fixtures
+ok 20 - V2-026 auth surface checks accept committed generated registry fixtures
+  ---
+  duration_ms: 159.334295
+  type: 'test'
+  ...
+# Subtest: V2-026 auth problem-code fixture matches the stable spec table
+ok 21 - V2-026 auth problem-code fixture matches the stable spec table
+  ---
+  duration_ms: 16.154161
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject unregistered auth problem codes
+ok 22 - V2-026 auth surface checks reject unregistered auth problem codes
+  ---
+  duration_ms: 94.768438
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject extra auth codes in ProblemEnvelope
+ok 23 - V2-026 auth surface checks reject extra auth codes in ProblemEnvelope
+  ---
+  duration_ms: 91.374191
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject backend handwritten action literals
+ok 24 - V2-026 auth surface checks reject backend handwritten action literals
+  ---
+  duration_ms: 91.618873
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject raw Go step-up action literals
+ok 25 - V2-026 auth surface checks reject raw Go step-up action literals
+  ---
+  duration_ms: 79.346689
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject backend unregistered auth problem literals
+ok 26 - V2-026 auth surface checks reject backend unregistered auth problem literals
+  ---
+  duration_ms: 107.700133
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks allow backend telemetry operation literals
+ok 27 - V2-026 auth surface checks allow backend telemetry operation literals
+  ---
+  duration_ms: 87.249009
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject missing adapter metadata and blocked actions
+ok 28 - V2-026 auth surface checks reject missing adapter metadata and blocked actions
+  ---
+  duration_ms: 98.046964
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject live registry routes without step-up metadata
+ok 29 - V2-026 auth surface checks reject live registry routes without step-up metadata
+  ---
+  duration_ms: 67.375612
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject inferred protected routes without registered action metadata
+ok 30 - V2-026 auth surface checks reject inferred protected routes without registered action metadata
+  ---
+  duration_ms: 90.115847
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject local refresh-token authority routes
+ok 31 - V2-026 auth surface checks reject local refresh-token authority routes
+  ---
+  duration_ms: 81.1462
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject required auth routes without stable error metadata
+ok 32 - V2-026 auth surface checks reject required auth routes without stable error metadata
+  ---
+  duration_ms: 73.565051
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject raw secret examples
+ok 33 - V2-026 auth surface checks reject raw secret examples
+  ---
+  duration_ms: 79.196171
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject per-route protected action setup outside shared helpers
+ok 34 - V2-026 auth surface checks reject per-route protected action setup outside shared helpers
+  ---
+  duration_ms: 99.173339
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject copied target-loader authorization setup outside shared helpers
+ok 35 - V2-026 auth surface checks reject copied target-loader authorization setup outside shared helpers
+  ---
+  duration_ms: 97.630405
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject invalid client analytics payloads with raw auth values
+ok 36 - V2-026 auth surface checks reject invalid client analytics payloads with raw auth values
+  ---
+  duration_ms: 66.05166
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks fail when invalid client analytics fixture stops exercising rejection
+ok 37 - V2-026 auth surface checks fail when invalid client analytics fixture stops exercising rejection
+  ---
+  duration_ms: 97.114766
+  type: 'test'
+  ...
+# Subtest: V2-026 auth surface checks reject phone-like values in invalid client analytics fixtures
+ok 38 - V2-026 auth surface checks reject phone-like values in invalid client analytics fixtures
+  ---
+  duration_ms: 96.38708
+  type: 'test'
+  ...
+# Subtest: classifies additive and breaking schema changes
+ok 39 - classifies additive and breaking schema changes
+  ---
+  duration_ms: 2.447379
+  type: 'test'
+  ...
+# Subtest: classifies OpenAPI parameter additions, removals, schema changes, and requiredness changes
+ok 40 - classifies OpenAPI parameter additions, removals, schema changes, and requiredness changes
+  ---
+  duration_ms: 2.573913
+  type: 'test'
+  ...
+# Subtest: old-client fixture gate verifies required compatibility cases
+ok 41 - old-client fixture gate verifies required compatibility cases
+  ---
+  duration_ms: 33.987701
+  type: 'test'
+  ...
+# Subtest: old-client fixture gate requires executable supported old generated client parsers
+ok 42 - old-client fixture gate requires executable supported old generated client parsers
+  ---
+  duration_ms: 17.975003
+  type: 'test'
+  ...
+# Subtest: old-client fixture gate rejects parser-only modules without a frozen generated client runner
+ok 43 - old-client fixture gate rejects parser-only modules without a frozen generated client runner
+  ---
+  duration_ms: 21.663763
+  type: 'test'
+  ...
+# Subtest: old-client fixture gate rejects generated-client snapshots without the frozen client public surface
+ok 44 - old-client fixture gate rejects generated-client snapshots without the frozen client public surface
+  ---
+  duration_ms: 30.691575
+  type: 'test'
+  ...
+# Subtest: old-client fixture gate requires mandatory categories
+ok 45 - old-client fixture gate requires mandatory categories
+  ---
+  duration_ms: 14.658824
+  type: 'test'
+  ...
+# Subtest: old-client support windows stay open until two compatible production cycles exist
+ok 46 - old-client support windows stay open until two compatible production cycles exist
+  ---
+  duration_ms: 24.432565
+  type: 'test'
+  ...
+# Subtest: API change trailer gate rejects understated declarations
+ok 47 - API change trailer gate rejects understated declarations
+  ---
+  duration_ms: 10.6096
+  type: 'test'
+  ...
+# Subtest: API change trailer gate fails closed in CI when diff context is unavailable
+ok 48 - API change trailer gate fails closed in CI when diff context is unavailable
+  ---
+  duration_ms: 0.7767
+  type: 'test'
+  ...
+# Subtest: API change trailer gate audits every API-surface commit in a CI range
+ok 49 - API change trailer gate audits every API-surface commit in a CI range
+  ---
+  duration_ms: 586.833344
+  type: 'test'
+  ...
+# Subtest: API change trailer gate passes when API-surface CI range commits carry adequate trailers
+ok 50 - API change trailer gate passes when API-surface CI range commits carry adequate trailers
+  ---
+  duration_ms: 351.022404
+  type: 'test'
+  ...
+# Subtest: V2-050 API gates stay in warning mode until promotion evidence is complete
+ok 51 - V2-050 API gates stay in warning mode until promotion evidence is complete
+  ---
+  duration_ms: 2.444109
+  type: 'test'
+  ...
+# Subtest: V2-050 API gates do not allow environment bypass of promotion evidence
+ok 52 - V2-050 API gates do not allow environment bypass of promotion evidence
+  ---
+  duration_ms: 1.545478
+  type: 'test'
+  ...
+# Subtest: V2-050 API gates stay in warning mode when numeric promotion evidence is missing
+ok 53 - V2-050 API gates stay in warning mode when numeric promotion evidence is missing
+  ---
+  duration_ms: 16.326977
+  type: 'test'
+  ...
+# Subtest: V2-050 API gates stay in warning mode when numeric promotion evidence is null
+ok 54 - V2-050 API gates stay in warning mode when numeric promotion evidence is null
+  ---
+  duration_ms: 36.316763
+  type: 'test'
+  ...
+# Subtest: V2-050 API gates promote to blocking when promotion evidence is complete
+ok 55 - V2-050 API gates promote to blocking when promotion evidence is complete
+  ---
+  duration_ms: 16.867339
+  type: 'test'
+  ...
+1..55
+# tests 55
+# suites 0
+# pass 55
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 9273.383268

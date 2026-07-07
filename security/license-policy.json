@@ -1,0 +1,6 @@
+{
+  "schema_version": "license-policy.v1",
+  "allowed": ["Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MIT"],
+  "denied": ["AGPL-1.0", "AGPL-3.0", "SSPL-1.0"],
+  "owner": "Security"
+}

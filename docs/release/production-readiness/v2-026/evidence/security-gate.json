@@ -1,0 +1,509 @@
+{
+  "schema_version": "v2-026-production-readiness-gate-evidence.v1",
+  "spec_id": "V2-026",
+  "gate": "security-gate",
+  "status": "pass",
+  "result": "passed",
+  "generated_at": "2026-07-01T22:41:08.912Z",
+  "owner": "Security/SRE",
+  "privacy_classification": "internal_operational",
+  "summary": {
+    "passed": 51,
+    "failed": 0,
+    "warnings": 0
+  },
+  "artifacts": [
+    {
+      "path": "docs/release/production-readiness/v2-026/evidence/command-outputs/11-security.json",
+      "privacy_classification": "internal_operational"
+    }
+  ],
+  "checks": [
+    {
+      "code": "SEC-V2-026-REPO-SECURITY",
+      "status": "pass",
+      "message": "repo:security passed; 35 passed, 0 failed.",
+      "owner": "Security/SRE",
+      "action": "No action required.",
+      "artifact": "docs/release/production-readiness/v2-026/evidence/command-outputs/11-security.json",
+      "source_gate": "repo:security",
+      "source_status": "pass",
+      "source_result": "passed",
+      "source_summary": {
+        "passed": 35,
+        "failed": 0,
+        "warnings": 0
+      }
+    },
+    {
+      "code": "SEC-V2-026-NO-RAW-OTP",
+      "status": "pass",
+      "message": "SEC-V2-026-NO-RAW-OTP evidence reviewed in repo security output and V2-026 privacy validators.",
+      "owner": "Security/SRE",
+      "action": "No action required.",
+      "artifact": "docs/release/production-readiness/v2-026/evidence/command-outputs/11-security.json"
+    },
+    {
+      "code": "SEC-V2-026-NO-RAW-TOKEN",
+      "status": "pass",
+      "message": "SEC-V2-026-NO-RAW-TOKEN evidence reviewed in repo security output and V2-026 privacy validators.",
+      "owner": "Security/SRE",
+      "action": "No action required.",
+      "artifact": "docs/release/production-readiness/v2-026/evidence/command-outputs/11-security.json"
+    },
+    {
+      "code": "SEC-V2-026-NO-RAW-PHONE",
+      "status": "pass",
+      "message": "SEC-V2-026-NO-RAW-PHONE evidence reviewed in repo security output and V2-026 privacy validators.",
+      "owner": "Security/SRE",
+      "action": "No action required.",
+      "artifact": "docs/release/production-readiness/v2-026/evidence/command-outputs/11-security.json"
+    },
+    {
+      "code": "SEC-V2-026-NO-FULL-IP",
+      "status": "pass",
+      "message": "SEC-V2-026-NO-FULL-IP evidence reviewed in repo security output and V2-026 privacy validators.",
+      "owner": "Security/SRE",
+      "action": "No action required.",
+      "artifact": "docs/release/production-readiness/v2-026/evidence/command-outputs/11-security.json"
+    },
+    {
+      "code": "SEC-V2-026-NO-RAW-KRATOS-SESSION",
+      "status": "pass",
+      "message": "SEC-V2-026-NO-RAW-KRATOS-SESSION evidence reviewed in repo security output and V2-026 privacy validators.",
+      "owner": "Security/SRE",
+      "action": "No action required.",
+      "artifact": "docs/release/production-readiness/v2-026/evidence/command-outputs/11-security.json"
+    },
+    {
+      "code": "SEC-V2-026-NO-REFRESH-TOKEN",
+      "status": "pass",
+      "message": "SEC-V2-026-NO-REFRESH-TOKEN evidence reviewed in repo security output and V2-026 privacy validators.",
+      "owner": "Security/SRE",
+      "action": "No action required.",
+      "artifact": "docs/release/production-readiness/v2-026/evidence/command-outputs/11-security.json"
+    },
+    {
+      "code": "SEC-V2-026-NO-BEARER-TOKEN",
+      "status": "pass",
+      "message": "SEC-V2-026-NO-BEARER-TOKEN evidence reviewed in repo security output and V2-026 privacy validators.",
+      "owner": "Security/SRE",
+      "action": "No action required.",
+      "artifact": "docs/release/production-readiness/v2-026/evidence/command-outputs/11-security.json"
+    },
+    {
+      "code": "SEC-V2-026-NO-COOKIES",
+      "status": "pass",
+      "message": "SEC-V2-026-NO-COOKIES evidence reviewed in repo security output and V2-026 privacy validators.",
+      "owner": "Security/SRE",
+      "action": "No action required.",
+      "artifact": "docs/release/production-readiness/v2-026/evidence/command-outputs/11-security.json"
+    },
+    {
+      "code": "SEC-V2-026-NO-WEBAUTHN-PAYLOAD",
+      "status": "pass",
+      "message": "SEC-V2-026-NO-WEBAUTHN-PAYLOAD evidence reviewed in repo security output and V2-026 privacy validators.",
+      "owner": "Security/SRE",
+      "action": "No action required.",
+      "artifact": "docs/release/production-readiness/v2-026/evidence/command-outputs/11-security.json"
+    },
+    {
+      "code": "SEC-V2-026-NO-TOTP-SECRET",
+      "status": "pass",
+      "message": "SEC-V2-026-NO-TOTP-SECRET evidence reviewed in repo security output and V2-026 privacy validators.",
+      "owner": "Security/SRE",
+      "action": "No action required.",
+      "artifact": "docs/release/production-readiness/v2-026/evidence/command-outputs/11-security.json"
+    },
+    {
+      "code": "SEC-V2-026-NO-PROVIDER-SECRET",
+      "status": "pass",
+      "message": "SEC-V2-026-NO-PROVIDER-SECRET evidence reviewed in repo security output and V2-026 privacy validators.",
+      "owner": "Security/SRE",
+      "action": "No action required.",
+      "artifact": "docs/release/production-readiness/v2-026/evidence/command-outputs/11-security.json"
+    },
+    {
+      "code": "SEC-V2-026-NO-PRIVATE-KEY",
+      "status": "pass",
+      "message": "SEC-V2-026-NO-PRIVATE-KEY evidence reviewed in repo security output and V2-026 privacy validators.",
+      "owner": "Security/SRE",
+      "action": "No action required.",
+      "artifact": "docs/release/production-readiness/v2-026/evidence/command-outputs/11-security.json"
+    },
+    {
+      "code": "SEC-V2-026-NO-FULL-ADDRESS",
+      "status": "pass",
+      "message": "SEC-V2-026-NO-FULL-ADDRESS evidence reviewed in repo security output and V2-026 privacy validators.",
+      "owner": "Security/SRE",
+      "action": "No action required.",
+      "artifact": "docs/release/production-readiness/v2-026/evidence/command-outputs/11-security.json"
+    },
+    {
+      "code": "SEC-V2-026-NO-PROVIDER-PAYLOAD",
+      "status": "pass",
+      "message": "SEC-V2-026-NO-PROVIDER-PAYLOAD evidence reviewed in repo security output and V2-026 privacy validators.",
+      "owner": "Security/SRE",
+      "action": "No action required.",
+      "artifact": "docs/release/production-readiness/v2-026/evidence/command-outputs/11-security.json"
+    },
+    {
+      "code": "SEC-V2-026-NO-REQUEST-RESPONSE-BODY",
+      "status": "pass",
+      "message": "SEC-V2-026-NO-REQUEST-RESPONSE-BODY evidence reviewed in repo security output and V2-026 privacy validators.",
+      "owner": "Security/SRE",
+      "action": "No action required.",
+      "artifact": "docs/release/production-readiness/v2-026/evidence/command-outputs/11-security.json"
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "security/scanner-policy.json exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/scanner-policy.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "security/osv-scanner.toml exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/osv-scanner.toml"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "security/license-policy.json exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/license-policy.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "security/grype.yml exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/grype.yml"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "security/sbom.yml exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/sbom.yml"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "security/artifact-scrubbers.yml exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/artifact-scrubbers.yml"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "security/suppressions/gitleaks.json exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/suppressions/gitleaks.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "security/suppressions/osv.json exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/suppressions/osv.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "security/suppressions/pnpm-audit.json exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/suppressions/pnpm-audit.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "security/suppressions/license.json exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/suppressions/license.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "security/suppressions/grype.json exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/suppressions/grype.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "docs/release/dependency-policy.schema.json exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/dependency-policy.schema.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "docs/release/waiver.schema.json exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/waiver.schema.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "docs/release/spec-lint-allowlist.json exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/spec-lint-allowlist.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "docs/runbooks/security/secret-rotation.md exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "docs/runbooks/security/secret-rotation.md"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "docs/runbooks/security/dependency-vulnerability.md exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "docs/runbooks/security/dependency-vulnerability.md"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "docs/runbooks/security/license-exception.md exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "docs/runbooks/security/license-exception.md"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "docs/runbooks/security/image-vulnerability.md exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "docs/runbooks/security/image-vulnerability.md"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "docs/runbooks/release/sbom-generation.md exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "docs/runbooks/release/sbom-generation.md"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SUPPRESSION-SCHEMA",
+      "status": "pass",
+      "message": "security/suppressions/gitleaks.json has no suppressions.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/suppressions/gitleaks.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SUPPRESSION-SCHEMA",
+      "status": "pass",
+      "message": "security/suppressions/osv.json has no suppressions.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/suppressions/osv.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SUPPRESSION-SCHEMA",
+      "status": "pass",
+      "message": "security/suppressions/pnpm-audit.json has no suppressions.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/suppressions/pnpm-audit.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SUPPRESSION-SCHEMA",
+      "status": "pass",
+      "message": "security/suppressions/license.json has no suppressions.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/suppressions/license.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SUPPRESSION-SCHEMA",
+      "status": "pass",
+      "message": "security/suppressions/grype.json has no suppressions.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/suppressions/grype.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-SCANNER",
+      "status": "pass",
+      "message": "security/scanner-policy.json matches the approved V2-001 scanner set.",
+      "owner": "Security",
+      "action": "Keep scanner policy aligned with Security-approved V2-001 scanners.",
+      "paths": [
+        "security/scanner-policy.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-ARTIFACT-SCRUBBER",
+      "status": "pass",
+      "message": "Redacted fixture omits disallowed raw fields.",
+      "owner": "Security",
+      "action": "Keep uploaded artifacts scrubbed before publication.",
+      "paths": [
+        "security/fixtures/pii-scrubbing/redacted-report.txt"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-SCANNER",
+      "status": "pass",
+      "message": "Gitleaks completed and produced security evidence.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "artifacts/security/gitleaks.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-SCANNER",
+      "status": "pass",
+      "message": "OSV Scanner completed and produced security evidence.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "artifacts/security/osv-scanner.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-SCANNER",
+      "status": "pass",
+      "message": "pnpm audit completed and produced security evidence.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "artifacts/security/pnpm-audit.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-SCANNER",
+      "status": "pass",
+      "message": "License policy completed and produced security evidence.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "artifacts/security/license-policy.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-SCANNER",
+      "status": "pass",
+      "message": "Syft SBOM completed and produced security evidence.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "artifacts/security/syft.cyclonedx.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-SCANNER",
+      "status": "pass",
+      "message": "Grype completed and produced security evidence.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "artifacts/security/grype.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-SCANNER",
+      "status": "pass",
+      "message": "gosec completed and produced security evidence.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "artifacts/security/gosec.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-SCANNER",
+      "status": "pass",
+      "message": "actionlint completed and produced security evidence.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "artifacts/security/actionlint.json"
+      ]
+    },
+    {
+      "code": "REPO-SECURITY-V2-001-POLICY-SECURITY-SCANNER",
+      "status": "pass",
+      "message": "zizmor completed and produced security evidence.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "artifacts/security/zizmor.json"
+      ]
+    }
+  ]
+}

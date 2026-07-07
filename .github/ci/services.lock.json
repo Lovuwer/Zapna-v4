@@ -1,0 +1,11 @@
+{
+  "schema_version": "ci-services.lock.v1",
+  "docker": {
+    "engine": "27.5.1",
+    "compose": "2.32.4"
+  },
+  "services": {
+    "postgres": "16.8",
+    "redis": "7.4.2"
+  }
+}

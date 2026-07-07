@@ -1,0 +1,3 @@
+fixture_customer=[REDACTED]
+fixture_merchant=[REDACTED]
+fixture_credential=[REDACTED]

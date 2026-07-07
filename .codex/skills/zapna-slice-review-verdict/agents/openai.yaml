@@ -1,0 +1,4 @@
+interface:
+  display_name: "Zapna Slice Review Verdict"
+  short_description: "Separate slice and release blockers"
+  default_prompt: "Use $zapna-slice-review-verdict to review this Zapna slice against its original plan."

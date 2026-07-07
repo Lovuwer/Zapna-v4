@@ -1,0 +1,8 @@
+﻿go-integration failed with exit code 1
+At line:30 char:22
++   if ($exit -ne 0) { throw "$Name failed with exit code $exit" }
++                      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : OperationStopped: (go-integration failed with exit code 1:String) [], RuntimeException
+    + FullyQualifiedErrorId : go-integration failed with exit code 1
+ 
+

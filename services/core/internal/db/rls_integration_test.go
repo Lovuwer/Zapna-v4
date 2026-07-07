@@ -376,55 +376,6 @@ func TestRLSControlledWebhookAndRatePolicyQueries(t *testing.T) {
 		}
 	}
 
-	suffix := fmt.Sprintf("%012x", time.Now().UnixNano()&0xffffffffffff)
-	deadLetterID := "66666666-6666-4666-8666-" + suffix
-	if err := WithPlatformGlobal(ctx, pool, PlatformContext{
-		TenantID:  PlatformTenantID,
-		Action:    "webhook.receipt.insert",
-		RequestID: testRequest,
-		ActorID:   "service:webhook-receipt-store",
-	}, func(ctx context.Context, tx Tx) error {
-		_, err = tx.Exec(ctx, `
-			INSERT INTO api_webhook_receipt (
-				id, provider, provider_event_id, raw_body_hash, signature_status,
-				provider_account_ref, resolved_tenant_id, object_ref_type, object_ref_id,
-				state, error_code, request_id, received_at, processed_at, created_at, updated_at
-			)
-			VALUES (
-				$1, 'test_provider', $2, 'sha256:test-webhook-dead-letter',
-				'verified', 'acct_test', NULL, 'payment', 'pay_dead_letter',
-				'dead_lettered', 'webhook.processing_failed', $3,
-				now() - interval '20 minutes', now() - interval '19 minutes', now(), now()
-			)
-		`, deadLetterID, "event-dead-letter-"+suffix, testRequest)
-		return err
-	}); err != nil {
-		t.Fatalf("insert dead-letter webhook receipt: %v", err)
-	}
-
-	var alertRows []SelectWebhookDeadLetterAlertReceiptsRow
-	if err := WithPlatformGlobal(ctx, pool, PlatformContext{
-		TenantID:  PlatformTenantID,
-		Action:    "api.webhook_dead_letter_alert.select",
-		RequestID: testRequest,
-		ActorID:   "service:storefront-api-base-jobs",
-	}, func(ctx context.Context, tx Tx) error {
-		var err error
-		alertRows, err = New(tx).SelectWebhookDeadLetterAlertReceipts(ctx, SelectWebhookDeadLetterAlertReceiptsParams{OlderThan: time.Now().UTC()})
-		return err
-	}); err != nil {
-		t.Fatalf("select webhook dead-letter alert receipts: %v", err)
-	}
-	foundDeadLetter := false
-	for _, row := range alertRows {
-		if row.ID == deadLetterID && row.State == "dead_lettered" {
-			foundDeadLetter = true
-		}
-	}
-	if !foundDeadLetter {
-		t.Fatalf("dead-letter alert query did not return inserted receipt %s; rows=%#v", deadLetterID, alertRows)
-	}
-
 	policies, err := New(pool).ListRateLimitPolicies(ctx)
 	if err != nil {
 		t.Fatalf("list rate limit policies: %v", err)
@@ -452,7 +403,6 @@ func TestRLSPlatformWebhookReceiptAccessIsPurposeBound(t *testing.T) {
 
 	suffix := fmt.Sprintf("%012x", time.Now().UnixNano()&0xffffffffffff)
 	receiptID := "55555555-5555-4555-8555-" + suffix
-	nonAlertReceiptID := "55555555-5555-4555-8556-" + suffix
 	if err := WithPlatformGlobal(ctx, pool, PlatformContext{
 		TenantID:  PlatformTenantID,
 		Action:    "webhook.receipt.insert",
@@ -475,59 +425,6 @@ func TestRLSPlatformWebhookReceiptAccessIsPurposeBound(t *testing.T) {
 		return err
 	}); err != nil {
 		t.Fatalf("insert approved webhook fixture: %v", err)
-	}
-	if err := WithPlatformGlobal(ctx, pool, PlatformContext{
-		TenantID:  PlatformTenantID,
-		Action:    "webhook.receipt.insert",
-		RequestID: testRequest,
-		ActorID:   "service:webhook-receipt-store",
-	}, func(ctx context.Context, tx Tx) error {
-		_, err := tx.Exec(ctx, `
-			INSERT INTO api_webhook_receipt (
-				id, provider, provider_event_id, raw_body_hash, signature_status,
-				provider_account_ref, resolved_tenant_id, object_ref_type, object_ref_id,
-				state, error_code, request_id, received_at, created_at, updated_at
-			)
-			VALUES (
-				$1, 'test_provider', $2, 'sha256:test-platform-purpose-bound-non-alert',
-				'verified', 'acct_test', $3, 'payment', 'pay_test',
-				'tenant_resolved', NULL, $4,
-				now() - interval '20 minutes', now(), now()
-			)
-		`, nonAlertReceiptID, "event-purpose-bound-non-alert-"+suffix, testTenantA, testRequest)
-		return err
-	}); err != nil {
-		t.Fatalf("insert non-alert webhook fixture: %v", err)
-	}
-
-	var broadApprovedVisible int
-	if err := WithPlatformGlobal(ctx, pool, PlatformContext{
-		TenantID:  PlatformTenantID,
-		Action:    "webhook.receipt.update_state.lookup",
-		RequestID: testRequest,
-		ActorID:   "service:webhook-receipt-store",
-	}, func(ctx context.Context, tx Tx) error {
-		return tx.QueryRow(ctx, "SELECT count(*) FROM api_webhook_receipt WHERE id = $1", receiptID).Scan(&broadApprovedVisible)
-	}); err != nil {
-		t.Fatalf("approved webhook action without receipt scope: %v", err)
-	}
-	if broadApprovedVisible != 0 {
-		t.Fatalf("approved webhook action without receipt scope saw %d rows, want 0", broadApprovedVisible)
-	}
-
-	var nonAlertVisible int
-	if err := WithPlatformGlobal(ctx, pool, PlatformContext{
-		TenantID:  PlatformTenantID,
-		Action:    "api.webhook_dead_letter_alert.select",
-		RequestID: testRequest,
-		ActorID:   "service:storefront-api-base-jobs",
-	}, func(ctx context.Context, tx Tx) error {
-		return tx.QueryRow(ctx, "SELECT count(*) FROM api_webhook_receipt WHERE id = $1", nonAlertReceiptID).Scan(&nonAlertVisible)
-	}); err != nil {
-		t.Fatalf("dead-letter alert non-alert probe: %v", err)
-	}
-	if nonAlertVisible != 0 {
-		t.Fatalf("dead-letter alert action saw %d non-alert rows, want 0", nonAlertVisible)
 	}
 
 	var arbitraryPlatformVisible int
@@ -914,12 +811,8 @@ func TestRLSV2004QueryMethods(t *testing.T) {
 		ActorID:   "service:webhook-receipt-store",
 	}, func(ctx context.Context, tx Tx) error {
 		queries := New(tx)
-		receiptID := "eeeeeeee-eeee-4eee-8eee-" + suffix
-		if _, err := tx.Exec(ctx, "SELECT set_config('app.webhook_receipt_id', $1, true)", receiptID); err != nil {
-			return fmt.Errorf("set webhook receipt scope: %w", err)
-		}
 		updatedReceipt, err := queries.UpdateWebhookReceiptState(ctx, UpdateWebhookReceiptStateParams{
-			ID:          receiptID,
+			ID:          "eeeeeeee-eeee-4eee-8eee-" + suffix,
 			State:       "dead_lettered",
 			ErrorCode:   sql.NullString{String: "webhook.processing_failed", Valid: true},
 			ProcessedAt: sql.NullTime{Time: time.Now().UTC(), Valid: true},

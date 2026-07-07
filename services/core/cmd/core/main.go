@@ -1,0 +1,2719 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/hmac"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zapna/core/internal/api"
+	"github.com/zapna/core/internal/apiversioning"
+	"github.com/zapna/core/internal/audit"
+	"github.com/zapna/core/internal/authstepup"
+	"github.com/zapna/core/internal/buildinfo"
+	coredb "github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/httpserver"
+	"github.com/zapna/core/internal/idempotency"
+	"github.com/zapna/core/internal/jobs"
+	"github.com/zapna/core/internal/ratelimit"
+)
+
+type envLookup func(string) (string, bool)
+
+type runtimeConfig struct {
+	EmitOpenAPI                   string
+	Addr                          string
+	Environment                   string
+	Listener                      string
+	Readiness                     api.ReadinessChecker
+	MobileKillSwitch              mobileKillSwitchConfig
+	ReadHeaderTimeout             time.Duration
+	ReadTimeout                   time.Duration
+	WriteTimeout                  time.Duration
+	IdleTimeout                   time.Duration
+	ShutdownTimeout               time.Duration
+	RegistryDatabaseURL           string
+	AdminBearerTokenSHA256        string
+	AdminCapabilities             []string
+	AdminContextHMACSecret        string
+	CompatibilityTelemetryBackend string
+	CompatibilityTelemetry        apiversioning.CompatibilityTelemetrySink
+	EASRolloutMetrics             jobs.EASRolloutMetricsReader
+	StepUpJWKSProvider            authstepup.StepUpJWKSProvider
+	StepUpTokenIssuer             string
+	StepUpSigningKey              authstepup.StepUpSigningKey
+	StepUpSigningKeyConfigured    bool
+	AuthReferenceHMACSecret       string
+	KratosPublicURL               string
+	KratosAdminURL                string
+	KratosAdminBearerToken        string
+}
+
+type mobileKillSwitchConfig struct {
+	BlockAll  bool
+	Apps      map[string]struct{}
+	Platforms map[string]struct{}
+	Channels  map[string]struct{}
+	Routes    map[string]struct{}
+}
+
+type readinessDependencyConfig struct {
+	Name string
+	Env  string
+}
+
+type configuredReadinessChecker struct {
+	environment string
+	lookup      envLookup
+}
+
+var requiredReadinessDependencies = []readinessDependencyConfig{
+	{Name: api.DependencyPostgres, Env: "ZAPNA_CORE_READINESS_POSTGRES"},
+	{Name: api.DependencyRedis, Env: "ZAPNA_CORE_READINESS_REDIS_RATE_LIMITER"},
+	{Name: api.DependencyMigration, Env: "ZAPNA_CORE_READINESS_MIGRATION_VERSION"},
+	{Name: api.DependencyAuditSink, Env: "ZAPNA_CORE_READINESS_AUDIT_SINK"},
+	{Name: api.DependencyWorker, Env: "ZAPNA_CORE_READINESS_WORKER"},
+	{Name: api.DependencyAuthOTPProofProvider, Env: "ZAPNA_CORE_READINESS_AUTH_OTP_PROOF_PROVIDER"},
+	{Name: api.DependencyAuthOTPAccountResolver, Env: "ZAPNA_CORE_READINESS_AUTH_OTP_ACCOUNT_RESOLVER"},
+	{Name: api.DependencyAuthOTPDecisionStore, Env: "ZAPNA_CORE_READINESS_AUTH_OTP_DECISION_STORE"},
+	{Name: api.DependencyAuthSessionService, Env: "ZAPNA_CORE_READINESS_AUTH_SESSION_SERVICE"},
+	{Name: api.DependencyAuthKratosPublic, Env: "ZAPNA_CORE_READINESS_AUTH_KRATOS_PUBLIC"},
+	{Name: api.DependencyAuthKratosAdmin, Env: "ZAPNA_CORE_READINESS_AUTH_KRATOS_ADMIN"},
+	{Name: api.DependencyAuthReferenceHasher, Env: "ZAPNA_CORE_READINESS_AUTH_REFERENCE_HASHER"},
+	{Name: api.DependencyAuthStepUpTokenIssuer, Env: "ZAPNA_CORE_READINESS_AUTH_STEP_UP_TOKEN_ISSUER"},
+	{Name: api.DependencyAuthStepUpJWKS, Env: "ZAPNA_CORE_READINESS_AUTH_STEP_UP_JWKS"},
+	{Name: api.DependencyAuthStepUpSigningKey, Env: "ZAPNA_CORE_READINESS_AUTH_STEP_UP_SIGNING_KEY"},
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := run(ctx, os.Args[1:], os.LookupEnv); err != nil {
+		log.Fatalf("core: %v", err)
+	}
+}
+
+func run(ctx context.Context, args []string, lookup envLookup) error {
+	config, err := loadRuntimeConfig(args, lookup)
+	if err != nil {
+		return err
+	}
+	info := buildinfo.Default()
+	if config.EmitOpenAPI != "" {
+		if err := api.WriteOpenAPIFile(config.EmitOpenAPI, info); err != nil {
+			return fmt.Errorf("emit OpenAPI: %w", err)
+		}
+		return nil
+	}
+	cleanupCompatibilityTelemetry, err := configureCompatibilityTelemetry(ctx, &config)
+	if err != nil {
+		return err
+	}
+	defer cleanupCompatibilityTelemetry()
+	if err := ensureCompatibilityTelemetryAvailable(config); err != nil {
+		return err
+	}
+
+	log.Printf("starting %s %s on %s (%s/%s)", info.Service, info.Version, config.Addr, config.Environment, config.Listener)
+	if err := reconcileRouteRegistry(ctx, config, info); err != nil {
+		return err
+	}
+	stopJobs := startV2050BackgroundJobs(ctx, config, info)
+	defer stopJobs()
+	return serve(ctx, newConfiguredHTTPServer(config, newProductionHandler(config, info)), config.ShutdownTimeout)
+}
+
+func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	config := runtimeConfig{
+		Addr:                          stringFromEnv(lookup, "ZAPNA_CORE_ADDR", ":8080"),
+		Environment:                   stringFromEnv(lookup, "ZAPNA_CORE_ENVIRONMENT", api.EnvironmentLocal),
+		Listener:                      stringFromEnv(lookup, "ZAPNA_CORE_LISTENER", api.ListenerPublic),
+		ReadHeaderTimeout:             durationFromEnv(lookup, "ZAPNA_CORE_READ_HEADER_TIMEOUT", 5*time.Second),
+		ReadTimeout:                   durationFromEnv(lookup, "ZAPNA_CORE_READ_TIMEOUT", 15*time.Second),
+		WriteTimeout:                  durationFromEnv(lookup, "ZAPNA_CORE_WRITE_TIMEOUT", 15*time.Second),
+		IdleTimeout:                   durationFromEnv(lookup, "ZAPNA_CORE_IDLE_TIMEOUT", 60*time.Second),
+		ShutdownTimeout:               durationFromEnv(lookup, "ZAPNA_CORE_SHUTDOWN_TIMEOUT", 10*time.Second),
+		RegistryDatabaseURL:           stringFromEnv(lookup, "ZAPNA_CORE_ROUTE_REGISTRY_DATABASE_URL", stringFromEnv(lookup, "ZAPNA_DATABASE_URL", "")),
+		AdminBearerTokenSHA256:        strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_ADMIN_BEARER_TOKEN_SHA256", ""))),
+		AdminCapabilities:             setValuesFromCSV(stringFromEnv(lookup, "ZAPNA_CORE_ADMIN_CAPABILITIES", "")),
+		AdminContextHMACSecret:        stringFromEnv(lookup, "ZAPNA_CORE_ADMIN_CONTEXT_HMAC_SECRET", ""),
+		CompatibilityTelemetryBackend: strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND", "transient"))),
+		StepUpTokenIssuer:             stringFromEnv(lookup, "ZAPNA_CORE_STEP_UP_TOKEN_ISSUER", ""),
+		AuthReferenceHMACSecret:       stringFromEnv(lookup, "ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET", ""),
+		KratosPublicURL:               stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_PUBLIC_URL", ""),
+		KratosAdminURL:                stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_ADMIN_URL", ""),
+		KratosAdminBearerToken:        stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN", ""),
+	}
+
+	fs := flag.NewFlagSet("core", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&config.EmitOpenAPI, "emit-openapi", stringFromEnv(lookup, "ZAPNA_CORE_EMIT_OPENAPI", ""), "write deterministic OpenAPI JSON to this path")
+	fs.StringVar(&config.Addr, "addr", config.Addr, "HTTP listen address")
+	fs.StringVar(&config.Environment, "environment", config.Environment, "deployment environment: local, ci, staging, or production")
+	fs.StringVar(&config.Listener, "listener", config.Listener, "listener class: public or internal")
+	fs.DurationVar(&config.ReadHeaderTimeout, "read-header-timeout", config.ReadHeaderTimeout, "HTTP read header timeout")
+	fs.DurationVar(&config.ReadTimeout, "read-timeout", config.ReadTimeout, "HTTP read timeout")
+	fs.DurationVar(&config.WriteTimeout, "write-timeout", config.WriteTimeout, "HTTP write timeout")
+	fs.DurationVar(&config.IdleTimeout, "idle-timeout", config.IdleTimeout, "HTTP idle timeout")
+	fs.DurationVar(&config.ShutdownTimeout, "shutdown-timeout", config.ShutdownTimeout, "graceful shutdown timeout")
+	fs.StringVar(&config.RegistryDatabaseURL, "route-registry-database-url", config.RegistryDatabaseURL, "Postgres URL for V2-050 route registry reconciliation")
+	fs.StringVar(&config.CompatibilityTelemetryBackend, "compatibility-telemetry-backend", config.CompatibilityTelemetryBackend, "V2-050 compatibility telemetry backend: transient or persistent_stream")
+	if err := fs.Parse(args); err != nil {
+		return runtimeConfig{}, err
+	}
+
+	config.Environment = strings.ToLower(strings.TrimSpace(config.Environment))
+	config.Listener = strings.ToLower(strings.TrimSpace(config.Listener))
+	config.CompatibilityTelemetryBackend = strings.ToLower(strings.TrimSpace(config.CompatibilityTelemetryBackend))
+	if err := validateRuntimeConfig(config); err != nil {
+		return runtimeConfig{}, err
+	}
+	stepUpJWKSProvider, err := stepUpJWKSProviderFromEnv(lookup)
+	if err != nil {
+		return runtimeConfig{}, err
+	}
+	config.StepUpJWKSProvider = stepUpJWKSProvider
+	stepUpSigningKey, signingKeyConfigured, err := stepUpSigningKeyFromEnv(lookup)
+	if err != nil {
+		return runtimeConfig{}, err
+	}
+	config.StepUpSigningKey = stepUpSigningKey
+	config.StepUpSigningKeyConfigured = signingKeyConfigured
+	if err := validateRuntimeStepUpTokenConfig(config); err != nil {
+		return runtimeConfig{}, err
+	}
+	config.Readiness = readinessCheckerFromEnv(config.Environment, lookup)
+	config.MobileKillSwitch = mobileKillSwitchFromEnv(lookup)
+	return config, nil
+}
+
+func reconcileRouteRegistry(ctx context.Context, config runtimeConfig, info buildinfo.Info) error {
+	routes := runtimeRoutesForReconcile(info)
+	openAPIRouteKeys, err := api.OpenAPIRouteKeys(info)
+	if err != nil {
+		return fmt.Errorf("collect emitted OpenAPI route keys: %w", err)
+	}
+	reconcileOptions := apiversioning.ReconcileOptions{Environment: config.Environment, OpenAPIRouteKeys: openAPIRouteKeys}
+	if strings.TrimSpace(config.RegistryDatabaseURL) == "" {
+		report, err := apiversioning.ReconcileStartupRouteRegistry(ctx, nil, routes, reconcileOptions)
+		if report.WarningMode {
+			log.Printf("V2-050 route registry reconcile warning mode: environment=%s mismatches=%d", report.Environment, len(report.Mismatches))
+		}
+		if err != nil {
+			return fmt.Errorf("V2-050 route registry reconcile: %w", err)
+		}
+		return nil
+	}
+	pool, err := pgxpool.New(ctx, config.RegistryDatabaseURL)
+	if err != nil {
+		return fmt.Errorf("connect V2-050 route registry: %w", err)
+	}
+	defer pool.Close()
+	report, err := apiversioning.ReconcileStartupRouteRegistry(ctx, apiversioning.NewRegistryStore(pool), routes, reconcileOptions)
+	if report.WarningMode {
+		log.Printf("V2-050 route registry reconcile warning mode: environment=%s mismatches=%d", report.Environment, len(report.Mismatches))
+	}
+	if err != nil {
+		logRouteRegistryMismatches(report)
+		return fmt.Errorf("V2-050 route registry reconcile: %w", err)
+	}
+	return nil
+}
+
+func logRouteRegistryMismatches(report apiversioning.ReconcileReport) {
+	for _, mismatch := range report.Mismatches {
+		log.Printf("V2-050 route registry reconcile mismatch: environment=%s type=%s method=%s route=%s", mismatch.Environment, mismatch.MismatchType, mismatch.Method, mismatch.RoutePattern)
+	}
+}
+
+func runtimeRoutesForReconcile(info buildinfo.Info) []apiversioning.RuntimeRoute {
+	records := api.RuntimeRouteRecords(info)
+	routes := make([]apiversioning.RuntimeRoute, 0, len(records))
+	for _, record := range records {
+		routes = append(routes, apiversioning.RuntimeRoute{
+			Method:               record.Method,
+			Path:                 record.Path,
+			NamespacePathPrefix:  record.NamespacePathPrefix,
+			APIMajor:             record.APIMajor,
+			SchemaVersion:        record.SchemaVersion,
+			Status:               apiversioning.RouteLifecycleStatus(record.LifecycleStatus),
+			AuthClass:            record.AuthClass,
+			ForceUpgradeAllowed:  record.ForceUpgradeAllowed,
+			KillSwitchAllowed:    record.KillSwitchAllowed,
+			MobileImpactRequired: record.MobileImpactRequired,
+			ReplacementRoute:     record.ReplacementRoute,
+			MigrationDocURL:      record.MigrationDocURL,
+			Internal:             record.Internal,
+			Hidden:               record.Hidden,
+		})
+	}
+	return routes
+}
+
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return newConfiguredHTTPServer(runtimeConfig{
+		Addr:              addr,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}, handler)
+}
+
+func newConfiguredHTTPServer(config runtimeConfig, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              config.Addr,
+		Handler:           handler,
+		ReadHeaderTimeout: config.ReadHeaderTimeout,
+		ReadTimeout:       config.ReadTimeout,
+		WriteTimeout:      config.WriteTimeout,
+		IdleTimeout:       config.IdleTimeout,
+	}
+}
+
+func newProductionHandler(config runtimeConfig, info buildinfo.Info) http.Handler {
+	return httpserver.NewWithOptions(info, httpserver.Options{
+		Environment:                       config.Environment,
+		Listener:                          config.Listener,
+		Readiness:                         config.Readiness,
+		MobileKillSwitch:                  mobileKillSwitchEvaluator(config.MobileKillSwitch),
+		CompatibilityStateResolver:        newProductionCompatibilityStateResolver(config),
+		CompatibilityTelemetry:            config.CompatibilityTelemetry,
+		AdminService:                      newProductionAdminService(config),
+		AdminContextResolver:              productionAdminContextResolver(config),
+		InternalContractBearerTokenSHA256: config.AdminBearerTokenSHA256,
+		PaginationCursorSecret:            config.AdminContextHMACSecret,
+		StepUpJWKSProvider:                config.StepUpJWKSProvider,
+		SessionService:                    newProductionSessionService(config),
+		StepUpChallengeService:            newProductionStepUpChallengeService(config),
+		SupportRecoveryService:            newProductionSupportRecoveryService(config),
+		IdempotencyStore:                  newProductionIdempotencyStore(config),
+		IdempotencyAuditWriter:            newProductionAuditWriter(config),
+	})
+}
+
+func newProductionSupportRecoveryService(config runtimeConfig) authstepup.SupportRecoveryAPI {
+	if strings.TrimSpace(config.RegistryDatabaseURL) == "" ||
+		strings.TrimSpace(config.AuthReferenceHMACSecret) == "" ||
+		strings.TrimSpace(config.KratosPublicURL) == "" ||
+		strings.TrimSpace(config.StepUpTokenIssuer) == "" ||
+		len(productionStepUpVerificationKeys(config.StepUpJWKSProvider)) == 0 {
+		return nil
+	}
+	hasher, err := authstepup.NewReferenceHasher([]byte(config.AuthReferenceHMACSecret))
+	if err != nil {
+		log.Printf("V2-026 support recovery service unavailable: %v", err)
+		return nil
+	}
+	pool, err := pgxpool.New(context.Background(), config.RegistryDatabaseURL)
+	if err != nil {
+		log.Printf("V2-026 support recovery database unavailable: %v", err)
+		return nil
+	}
+	store := authstepup.NewPostgresAdapterContextStore(pool)
+	postgresAudit := audit.NewPostgresWriter(pool)
+	idempotencyStore := idempotency.NewPostgresStore(pool)
+	peppers := newProductionAuthPepperProvider(config.AuthReferenceHMACSecret)
+	rateStore := authstepup.NewPostgresRateLimitCounterStore(pool)
+	tokenVerifier, err := authstepup.NewStepUpTokenVerifier(authstepup.StepUpTokenVerifierConfig{
+		Issuer: config.StepUpTokenIssuer,
+		Keys:   productionStepUpVerificationKeys(config.StepUpJWKSProvider),
+		Now:    func() time.Time { return time.Now().UTC() },
+	})
+	if err != nil {
+		log.Printf("V2-026 support recovery proof verifier unavailable: %v", err)
+		return nil
+	}
+	proofVerifier := authstepup.NewPostgresStepUpProofVerifier(pool, tokenVerifier, postgresAudit)
+	proofVerifier.ReferenceHasher = hasher
+	twoPerson := authstepup.NewPostgresTwoPersonApprovalStore(pool, postgresAudit)
+	return &authstepup.SupportRecoveryService{
+		AdapterContext: &authstepup.AdapterContextService{
+			Store:               store,
+			IdempotencyStore:    idempotencyStore,
+			SecurityEventWriter: postgresAudit,
+			ReferenceHasher:     hasher,
+			Now:                 func() time.Time { return time.Now().UTC() },
+		},
+		EvidenceResolver: authstepup.KratosHTTPSessionResolver{PublicURL: config.KratosPublicURL, Client: &http.Client{Timeout: 5 * time.Second}},
+		IdempotencyStore: idempotencyStore,
+		Authorizer:       productionStepUpCapabilitySource{DB: pool},
+		RateLimiter: authstepup.RateLimitSupportRecoveryEvaluator{Evaluator: authstepup.RateLimitEvaluator{
+			Fallback: rateStore,
+			Peppers:  peppers,
+			Now:      func() time.Time { return time.Now().UTC() },
+		}},
+		PepperProvider:      peppers,
+		StepUpProofVerifier: proofVerifier,
+		Store:               authstepup.NewPostgresSupportRecoveryStore(pool, postgresAudit, twoPerson),
+		Now:                 func() time.Time { return time.Now().UTC() },
+	}
+}
+
+func newProductionSessionService(config runtimeConfig) authstepup.SessionAPI {
+	if strings.TrimSpace(config.RegistryDatabaseURL) == "" ||
+		strings.TrimSpace(config.AuthReferenceHMACSecret) == "" ||
+		strings.TrimSpace(config.KratosPublicURL) == "" ||
+		strings.TrimSpace(config.KratosAdminURL) == "" ||
+		strings.TrimSpace(config.KratosAdminBearerToken) == "" ||
+		strings.TrimSpace(config.StepUpTokenIssuer) == "" ||
+		len(productionStepUpVerificationKeys(config.StepUpJWKSProvider)) == 0 {
+		return nil
+	}
+	hasher, err := authstepup.NewReferenceHasher([]byte(config.AuthReferenceHMACSecret))
+	if err != nil {
+		log.Printf("V2-026 auth session service unavailable: %v", err)
+		return nil
+	}
+	pool, err := pgxpool.New(context.Background(), config.RegistryDatabaseURL)
+	if err != nil {
+		log.Printf("V2-026 auth session database unavailable: %v", err)
+		return nil
+	}
+	tokenVerifier, err := authstepup.NewStepUpTokenVerifier(authstepup.StepUpTokenVerifierConfig{
+		Issuer: config.StepUpTokenIssuer,
+		Keys:   productionStepUpVerificationKeys(config.StepUpJWKSProvider),
+		Now:    func() time.Time { return time.Now().UTC() },
+	})
+	if err != nil {
+		log.Printf("V2-026 auth session proof verifier unavailable: %v", err)
+		return nil
+	}
+	store := authstepup.NewPostgresAdapterContextStore(pool)
+	localSessions := authstepup.NewPostgresLocalSessionStore(pool)
+	productionTargets := productionStepUpTargetSource{DB: pool}
+	productionCapabilities := productionStepUpCapabilitySource{DB: pool}
+	targetLoader := authstepup.NewTargetLoader(authstepup.TargetSources{
+		Actors:       productionTargets,
+		Tenants:      productionTargets,
+		Resources:    productionTargets,
+		Cases:        productionTargets,
+		Capabilities: productionCapabilities,
+	})
+	postgresAudit := audit.NewPostgresWriter(pool)
+	idempotencyStore := idempotency.NewPostgresStore(pool)
+	kratosHTTPClient := &http.Client{Timeout: 5 * time.Second}
+	stepUpProofVerifier := authstepup.NewPostgresStepUpProofVerifier(pool, tokenVerifier, postgresAudit)
+	stepUpProofVerifier.ReferenceHasher = hasher
+	protectedRouteGuard := &authstepup.ProtectedRouteGuard{
+		Registry:            store.Store,
+		TargetLoader:        &targetLoader,
+		PepperProvider:      newProductionAuthPepperProvider(config.AuthReferenceHMACSecret),
+		TokenConsumer:       stepUpProofVerifier,
+		SecurityEventWriter: postgresAudit,
+		Metrics:             productionStepUpTokenConsumeMetrics{},
+		Now:                 func() time.Time { return time.Now().UTC() },
+	}
+	return &authstepup.SessionService{
+		AdapterContext: &authstepup.AdapterContextService{
+			Store:               store,
+			IdempotencyStore:    idempotencyStore,
+			SecurityEventWriter: postgresAudit,
+			ReferenceHasher:     hasher,
+			Now:                 func() time.Time { return time.Now().UTC() },
+		},
+		EvidenceResolver:    authstepup.KratosHTTPSessionResolver{PublicURL: config.KratosPublicURL, Client: kratosHTTPClient},
+		IdempotencyStore:    idempotencyStore,
+		AuditWriter:         postgresAudit,
+		ProtectedRouteGuard: protectedRouteGuard,
+		StepUpProofVerifier: stepUpProofVerifier,
+		KratosRevoker: authstepup.KratosHTTPSessionRevoker{
+			AdminURL:        config.KratosAdminURL,
+			AdminBearer:     config.KratosAdminBearerToken,
+			ReferenceHasher: hasher,
+			Client:          kratosHTTPClient,
+		},
+		LocalSessionStore: localSessions,
+		TargetLoader:      &targetLoader,
+		Now:               func() time.Time { return time.Now().UTC() },
+	}
+}
+
+func newProductionStepUpChallengeService(config runtimeConfig) authstepup.StepUpChallengeAPI {
+	if strings.TrimSpace(config.RegistryDatabaseURL) == "" ||
+		strings.TrimSpace(config.AuthReferenceHMACSecret) == "" ||
+		strings.TrimSpace(config.KratosPublicURL) == "" {
+		return nil
+	}
+	hasher, err := authstepup.NewReferenceHasher([]byte(config.AuthReferenceHMACSecret))
+	if err != nil {
+		log.Printf("V2-026 auth step-up challenge service unavailable: %v", err)
+		return nil
+	}
+	pool, err := pgxpool.New(context.Background(), config.RegistryDatabaseURL)
+	if err != nil {
+		log.Printf("V2-026 auth step-up challenge database unavailable: %v", err)
+		return nil
+	}
+	store := authstepup.NewPostgresAdapterContextStore(pool)
+	productionTargets := productionStepUpTargetSource{DB: pool}
+	productionCapabilities := productionStepUpCapabilitySource{DB: pool}
+	targetLoader := authstepup.NewTargetLoader(authstepup.TargetSources{
+		Actors:       productionTargets,
+		Tenants:      productionTargets,
+		Resources:    productionTargets,
+		Cases:        productionTargets,
+		Capabilities: productionCapabilities,
+	})
+	postgresAudit := audit.NewPostgresWriter(pool)
+	idempotencyStore := idempotency.NewPostgresStore(pool)
+	peppers := newProductionAuthPepperProvider(config.AuthReferenceHMACSecret)
+	rateStore := authstepup.NewPostgresRateLimitCounterStore(pool)
+	var tokenSigner authstepup.StepUpTokenIssuer
+	if config.StepUpSigningKeyConfigured && strings.TrimSpace(config.StepUpTokenIssuer) != "" {
+		signer, err := authstepup.NewStepUpTokenSigner(authstepup.StepUpTokenSignerConfig{
+			Issuer: config.StepUpTokenIssuer,
+			Key:    config.StepUpSigningKey,
+			Now:    func() time.Time { return time.Now().UTC() },
+		})
+		if err != nil {
+			log.Printf("V2-026 auth step-up token signer unavailable: %v", err)
+		} else {
+			tokenSigner = signer
+		}
+	}
+	challengeStore := authstepup.NewPostgresStepUpChallengeStore(pool, postgresAudit)
+	return &authstepup.StepUpChallengeService{
+		AdapterContext: &authstepup.AdapterContextService{
+			Store:               store,
+			IdempotencyStore:    idempotencyStore,
+			SecurityEventWriter: postgresAudit,
+			ReferenceHasher:     hasher,
+			Now:                 func() time.Time { return time.Now().UTC() },
+		},
+		EvidenceResolver: authstepup.KratosHTTPSessionResolver{PublicURL: config.KratosPublicURL, Client: &http.Client{Timeout: 5 * time.Second}},
+		IdempotencyStore: idempotencyStore,
+		Registry:         store.Store,
+		TargetLoader:     &targetLoader,
+		PepperProvider:   peppers,
+		ReferenceHasher:  hasher,
+		RateLimiter: authstepup.RateLimitStepUpChallengeEvaluator{Evaluator: authstepup.RateLimitEvaluator{
+			Fallback: rateStore,
+			Peppers:  peppers,
+			Now:      func() time.Time { return time.Now().UTC() },
+		}},
+		RiskChecker: productionStepUpChallengeRiskChecker{PhoneRiskSource: productionStepUpPhoneRiskStore{DB: pool}, Readiness: config.Readiness},
+		ProofGate:   productionStepUpChallengeProofGate{Readiness: config.Readiness},
+		ProofEvidenceVerifier: authstepup.CompositeStepUpProofEvidenceVerifier{Verifiers: []authstepup.StepUpProofEvidenceVerifier{
+			authstepup.OTPVerifiedHandoffProofEvidenceVerifier{
+				ReferenceHasher: hasher,
+				Store:           challengeStore,
+				Now:             func() time.Time { return time.Now().UTC() },
+			},
+			authstepup.CurrentSessionProofEvidenceVerifier{},
+		}},
+		Store:               challengeStore,
+		TokenStore:          challengeStore,
+		TokenSigner:         tokenSigner,
+		SecurityEventWriter: postgresAudit,
+		Metrics:             productionStepUpChallengeMetrics{},
+		Now:                 func() time.Time { return time.Now().UTC() },
+	}
+}
+
+func newProductionIdempotencyStore(config runtimeConfig) idempotency.Store {
+	if strings.TrimSpace(config.RegistryDatabaseURL) == "" {
+		return nil
+	}
+	pool, err := pgxpool.New(context.Background(), config.RegistryDatabaseURL)
+	if err != nil {
+		return nil
+	}
+	return idempotency.NewPostgresStore(pool)
+}
+
+func newProductionAuditWriter(config runtimeConfig) audit.Writer {
+	if strings.TrimSpace(config.RegistryDatabaseURL) == "" {
+		return nil
+	}
+	pool, err := pgxpool.New(context.Background(), config.RegistryDatabaseURL)
+	if err != nil {
+		return nil
+	}
+	return audit.NewPostgresWriter(pool)
+}
+
+type productionAuthPepperProvider struct {
+	peppers map[string]authstepup.Pepper
+}
+
+func newProductionAuthPepperProvider(secret string) productionAuthPepperProvider {
+	return productionAuthPepperProvider{peppers: map[string]authstepup.Pepper{
+		authstepup.TargetHashPepperPurpose:   productionAuthPepper(secret, authstepup.TargetHashPepperPurpose),
+		authstepup.NoncePepperPurpose:        productionAuthPepper(secret, authstepup.NoncePepperPurpose),
+		authstepup.RateLimitKeyPepperPurpose: productionAuthPepper(secret, authstepup.RateLimitKeyPepperPurpose),
+	}}
+}
+
+func productionAuthPepper(secret string, purpose string) authstepup.Pepper {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte("zapna-v2-026-production-auth-pepper"))
+	mac.Write([]byte{0})
+	mac.Write([]byte(purpose))
+	return authstepup.Pepper{
+		ID:     "v2-026",
+		Secret: mac.Sum(nil),
+	}
+}
+
+func (p productionAuthPepperProvider) ActivePepper(_ context.Context, purpose string) (authstepup.Pepper, error) {
+	pepper, ok := p.peppers[purpose]
+	if !ok || strings.TrimSpace(pepper.ID) == "" || len(pepper.Secret) == 0 {
+		return authstepup.Pepper{}, fmt.Errorf("%w: purpose %s unavailable", authstepup.ErrPepperUnavailable, purpose)
+	}
+	return pepper, nil
+}
+
+func (p productionAuthPepperProvider) PepperByID(_ context.Context, purpose string, pepperID string) (authstepup.Pepper, error) {
+	pepper, ok := p.peppers[purpose]
+	if !ok || strings.TrimSpace(pepperID) == "" || pepper.ID != pepperID {
+		return authstepup.Pepper{}, fmt.Errorf("%w: pepper %s unavailable", authstepup.ErrPepperUnavailable, pepperID)
+	}
+	return pepper, nil
+}
+
+type productionStepUpChallengeRiskChecker struct {
+	PhoneRiskSource productionStepUpPhoneRiskSource
+	Readiness       api.ReadinessChecker
+}
+
+type productionStepUpPhoneRiskSource interface {
+	LookupActorPhoneRisk(context.Context, authstepup.StepUpChallengeRiskInput) (authstepup.PhoneRisk, bool, error)
+}
+
+type productionStepUpPhoneRiskStore struct {
+	DB coredb.Beginner
+}
+
+func (c productionStepUpChallengeRiskChecker) EvaluateStepUpChallengeRisk(ctx context.Context, input authstepup.StepUpChallengeRiskInput) (authstepup.StepUpChallengeRiskDecision, error) {
+	if strings.TrimSpace(input.ActorID) == "" || strings.TrimSpace(input.SessionID) == "" || strings.TrimSpace(input.DeviceBindingID) == "" {
+		return authstepup.StepUpChallengeRiskDecision{
+			Allowed:        false,
+			Code:           authstepup.CodeDeviceRiskLocked,
+			ReasonCode:     "device_binding_required",
+			RiskDecisionID: productionRiskDecisionID(input),
+			RiskLevel:      "high",
+		}, nil
+	}
+	if c.PhoneRiskSource == nil || !readinessDependencyReady(ctx, c.Readiness, api.DependencyAuthOTPDecisionStore) {
+		return authstepup.StepUpChallengeRiskDecision{
+			Allowed:        false,
+			Code:           authstepup.CodeProviderUnavailableFailClosed,
+			ReasonCode:     "provider_unknown",
+			RiskDecisionID: productionRiskDecisionID(input),
+			RiskLevel:      "high",
+		}, nil
+	}
+	risk, phoneKnown, err := c.PhoneRiskSource.LookupActorPhoneRisk(ctx, input)
+	if err != nil {
+		return authstepup.StepUpChallengeRiskDecision{}, err
+	}
+	if !phoneKnown {
+		if input.ActorType == authstepup.ActorTypeCustomer {
+			return authstepup.StepUpChallengeRiskDecision{
+				Allowed:        false,
+				Code:           authstepup.CodeProviderUnavailableFailClosed,
+				ReasonCode:     "provider_unknown",
+				RiskDecisionID: productionRiskDecisionID(input),
+				RiskLevel:      "high",
+			}, nil
+		}
+		return authstepup.StepUpChallengeRiskDecision{
+			Allowed:        true,
+			ReasonCode:     "none",
+			RiskDecisionID: productionRiskDecisionID(input),
+			RiskLevel:      "low",
+		}, nil
+	}
+	decision := risk.EvaluateForPurpose(authstepup.ProofPurposeStepUp, time.Now().UTC())
+	switch risk.State {
+	case authstepup.PhoneRiskStateClear:
+		return authstepup.StepUpChallengeRiskDecision{
+			Allowed:        true,
+			ReasonCode:     "none",
+			RiskDecisionID: productionRiskDecisionID(input),
+			RiskLevel:      "low",
+		}, nil
+	case authstepup.PhoneRiskStateRecentPort, authstepup.PhoneRiskStateManualMonitoring:
+		return authstepup.StepUpChallengeRiskDecision{
+			Allowed:        false,
+			Code:           authstepup.CodeSIMSwapRisk,
+			ReasonCode:     "sim_swap_risk",
+			RiskDecisionID: productionRiskDecisionID(input),
+			RiskLevel:      "high",
+		}, nil
+	case authstepup.PhoneRiskStateRecycledSuspected, authstepup.PhoneRiskStateSupportReview:
+		return authstepup.StepUpChallengeRiskDecision{
+			Allowed:        false,
+			Code:           authstepup.CodeRecycledNumberRisk,
+			ReasonCode:     "recycled_number_risk",
+			RiskDecisionID: productionRiskDecisionID(input),
+			RiskLevel:      "high",
+		}, nil
+	case authstepup.PhoneRiskStateProviderUnknown:
+		return authstepup.StepUpChallengeRiskDecision{
+			Allowed:        false,
+			Code:           authstepup.CodeProviderUnavailableFailClosed,
+			ReasonCode:     "provider_unknown",
+			RiskDecisionID: productionRiskDecisionID(input),
+			RiskLevel:      "high",
+		}, nil
+	default:
+		reason := firstNonEmpty(decision.ReasonCode, "device_binding_failed")
+		return authstepup.StepUpChallengeRiskDecision{
+			Allowed:        false,
+			Code:           authstepup.CodeDeviceRiskLocked,
+			ReasonCode:     reason,
+			RiskDecisionID: productionRiskDecisionID(input),
+			RiskLevel:      "high",
+		}, nil
+	}
+}
+
+func (s productionStepUpPhoneRiskStore) LookupActorPhoneRisk(ctx context.Context, input authstepup.StepUpChallengeRiskInput) (authstepup.PhoneRisk, bool, error) {
+	if s.DB == nil {
+		return authstepup.PhoneRisk{}, false, errors.New("step-up phone risk source unavailable")
+	}
+	var risk authstepup.PhoneRisk
+	var found bool
+	err := coredb.WithPlatformGlobal(ctx, s.DB, coredb.PlatformContext{
+		TenantID:  coredb.PlatformTenantID,
+		Action:    "step-up-challenge-risk-read",
+		RequestID: firstNonEmpty(input.RequestID, "00000000-0000-4000-8000-000000000000"),
+		ActorID:   firstNonEmpty(input.ActorID, "service:auth-step-up-risk"),
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		queries := coredb.New(tx)
+		phoneHMAC, err := queries.GetLatestActorProofPhoneHMAC(ctx, coredb.GetLatestActorProofPhoneHMACParams{
+			ActorID: input.ActorID,
+			NowAt:   time.Now().UTC(),
+		})
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		row, err := queries.GetPhoneRiskByHMAC(ctx, phoneHMAC)
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
+			risk = authstepup.PhoneRisk{PhoneHMAC: append([]byte(nil), phoneHMAC...), State: authstepup.PhoneRiskStateProviderUnknown, LastCheckedAt: time.Now().UTC()}
+			found = true
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		risk = authstepup.PhoneRisk{
+			PhoneHMAC:      append([]byte(nil), row.PhoneHMAC...),
+			State:          authstepup.PhoneRiskState(row.RiskState),
+			Reasons:        append([]string(nil), row.RiskReasons...),
+			Source:         authstepup.PhoneRiskSource(row.Source),
+			LastCheckedAt:  row.LastCheckedAt,
+			EffectiveUntil: row.EffectiveUntil.Time,
+		}
+		found = true
+		return nil
+	})
+	return risk, found, err
+}
+
+type productionStepUpChallengeProofGate struct {
+	Readiness api.ReadinessChecker
+}
+
+func (g productionStepUpChallengeProofGate) EvaluateStepUpChallengeProof(ctx context.Context, input authstepup.StepUpChallengeProofInput) (authstepup.StepUpChallengeProofDecision, error) {
+	if !readinessDependencyReady(ctx, g.Readiness, api.DependencyAuthOTPProofProvider) {
+		return authstepup.StepUpChallengeProofDecision{Available: false, Code: authstepup.CodeProviderUnavailableFailClosed}, nil
+	}
+	methods := make([]string, 0, len(input.Methods))
+	for _, method := range input.Methods {
+		if method = strings.TrimSpace(method); method != "" {
+			methods = append(methods, method)
+		}
+	}
+	if len(methods) == 0 {
+		return authstepup.StepUpChallengeProofDecision{Available: false, Code: authstepup.CodeStepUpFreshProofUnavailable}, nil
+	}
+	return authstepup.StepUpChallengeProofDecision{Available: true, Methods: methods}, nil
+}
+
+func readinessDependencyReady(ctx context.Context, checker api.ReadinessChecker, name string) bool {
+	if checker == nil {
+		return false
+	}
+	for _, status := range checker.Check(ctx) {
+		if status.Name == name {
+			return status.Ready
+		}
+	}
+	return false
+}
+
+type productionStepUpChallengeMetrics struct{}
+
+func (productionStepUpChallengeMetrics) ObserveStepUpChallengeCreate(duration time.Duration) {
+	apiversioning.RecordStepUpChallengeCreateLatency(duration)
+}
+
+type productionStepUpTokenConsumeMetrics struct{}
+
+func (productionStepUpTokenConsumeMetrics) ObserveStepUpTokenConsume(duration time.Duration) {
+	apiversioning.RecordStepUpTokenConsumeLatency(duration)
+}
+
+type productionStepUpCapabilitySource struct {
+	DB *pgxpool.Pool
+}
+
+func (s productionStepUpCapabilitySource) CurrentCapabilitySnapshot(ctx context.Context, actor authstepup.ActorBinding, tenantID string) (authstepup.CapabilitySnapshot, error) {
+	if s.DB == nil {
+		return authstepup.CapabilitySnapshot{}, errors.New("step-up capability source unavailable")
+	}
+	var snapshot authstepup.CapabilitySnapshot
+	err := s.withScopedCapabilityContext(ctx, actor, tenantID, "step-up-capability-snapshot", func(ctx context.Context, tx coredb.Tx) error {
+		var err error
+		snapshot, err = authstepup.NewStore(tx).CurrentCapabilitySnapshot(ctx, actor, tenantID)
+		return err
+	})
+	return snapshot, err
+}
+
+func (s productionStepUpCapabilitySource) LookupTenantCapability(ctx context.Context, actor authstepup.ActorBinding, tenantID string, capability string) (authstepup.AuthorizationDecision, error) {
+	if s.DB == nil {
+		return authstepup.AuthorizationDecision{}, errors.New("step-up capability source unavailable")
+	}
+	var decision authstepup.AuthorizationDecision
+	err := s.withScopedCapabilityContext(ctx, actor, tenantID, "step-up-tenant-capability", func(ctx context.Context, tx coredb.Tx) error {
+		var err error
+		decision, err = authstepup.NewStore(tx).LookupTenantCapability(ctx, actor, tenantID, capability)
+		return err
+	})
+	return decision, err
+}
+
+func (s productionStepUpCapabilitySource) LookupCaseCapability(ctx context.Context, actor authstepup.ActorBinding, caseID string, capability string) (authstepup.AuthorizationDecision, error) {
+	if s.DB == nil {
+		return authstepup.AuthorizationDecision{}, errors.New("step-up capability source unavailable")
+	}
+	var decision authstepup.AuthorizationDecision
+	err := s.withPlatformCapabilityContext(ctx, actor, "step-up-case-capability", func(ctx context.Context, tx coredb.Tx) error {
+		var err error
+		decision, err = authstepup.NewStore(tx).LookupCaseCapability(ctx, actor, caseID, capability)
+		return err
+	})
+	return decision, err
+}
+
+func (s productionStepUpCapabilitySource) RequireExactCapability(ctx context.Context, snapshot authstepup.CapabilitySnapshot, capability string) (authstepup.AuthorizationDecision, error) {
+	return snapshot.RequireExactCapability(capability), nil
+}
+
+func (s productionStepUpCapabilitySource) withScopedCapabilityContext(ctx context.Context, actor authstepup.ActorBinding, tenantID string, action string, run func(context.Context, coredb.Tx) error) error {
+	tenantID = strings.TrimSpace(tenantID)
+	if tenantID == "" {
+		return s.withPlatformCapabilityContext(ctx, actor, action, run)
+	}
+	lookup := authstepup.TargetLookupFromContext(ctx)
+	return coredb.WithTenant(ctx, s.DB, coredb.TenantContext{
+		TenantID:           tenantID,
+		CandidateTenantIDs: lookup.CandidateTenantIDs,
+		RequestID:          firstNonEmpty(lookup.RequestID, "00000000-0000-4000-8000-000000000000"),
+		ActorID:            firstNonEmpty(lookup.ActorID, actor.ActorID, "service:auth-step-up-capability-source"),
+	}, run)
+}
+
+func (s productionStepUpCapabilitySource) withPlatformCapabilityContext(ctx context.Context, actor authstepup.ActorBinding, action string, run func(context.Context, coredb.Tx) error) error {
+	lookup := authstepup.TargetLookupFromContext(ctx)
+	return coredb.WithPlatformGlobal(ctx, s.DB, coredb.PlatformContext{
+		TenantID:  coredb.PlatformTenantID,
+		Action:    action,
+		RequestID: firstNonEmpty(lookup.RequestID, "00000000-0000-4000-8000-000000000000"),
+		ActorID:   firstNonEmpty(lookup.ActorID, actor.ActorID, "service:auth-step-up-capability-source"),
+	}, run)
+}
+
+func productionRiskDecisionID(input authstepup.StepUpChallengeRiskInput) string {
+	sum := sha256.Sum256([]byte(strings.Join([]string{
+		"v2-026-step-up-risk",
+		input.ActionKey,
+		input.ActorID,
+		string(input.ActorType),
+		input.TenantID,
+		input.SessionID,
+		input.DeviceBindingID,
+		input.TargetType,
+		input.TargetID,
+		input.TargetHash,
+		input.CaseID,
+		input.RequestID,
+	}, "\x00")))
+	bytes := sum[:16]
+	bytes[6] = (bytes[6] & 0x0f) | 0x40
+	bytes[8] = (bytes[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", bytes[0:4], bytes[4:6], bytes[6:8], bytes[8:10], bytes[10:16])
+}
+
+type productionStepUpTargetDB interface {
+	coredb.Beginner
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+type productionStepUpTargetSource struct {
+	DB productionStepUpTargetDB
+}
+
+func (s productionStepUpTargetSource) LoadStepUpActorTarget(ctx context.Context, actorID string) (authstepup.ActorTarget, error) {
+	if s.DB == nil || strings.TrimSpace(actorID) == "" {
+		return authstepup.ActorTarget{}, errors.New("actor target source unavailable")
+	}
+	var status string
+	err := s.DB.QueryRow(ctx, `
+		SELECT status
+		FROM auth_actor_identity
+		WHERE actor_id = $1::uuid
+	`, actorID).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return authstepup.ActorTarget{ActorID: actorID, Exists: false}, nil
+	}
+	if err != nil {
+		return authstepup.ActorTarget{}, err
+	}
+	return authstepup.ActorTarget{ActorID: actorID, Exists: status == authstepup.ActorStatusActive}, nil
+}
+
+func (s productionStepUpTargetSource) LoadStepUpTenantTarget(ctx context.Context, tenantID string) (authstepup.TenantTarget, error) {
+	if s.DB == nil || strings.TrimSpace(tenantID) == "" {
+		return authstepup.TenantTarget{}, errors.New("tenant target source unavailable")
+	}
+	lookup := authstepup.TargetLookupFromContext(ctx)
+	var exists bool
+	err := coredb.WithTenant(ctx, s.DB, coredb.TenantContext{
+		TenantID:           tenantID,
+		CandidateTenantIDs: lookup.CandidateTenantIDs,
+		RequestID:          firstNonEmpty(lookup.RequestID, "00000000-0000-4000-8000-000000000000"),
+		ActorID:            firstNonEmpty(lookup.ActorID, "service:auth-step-up-target-source"),
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT EXISTS (
+			  SELECT 1
+			  FROM auth_actor_capability
+			  WHERE tenant_id = $1::uuid
+			    AND case_id IS NULL
+			    AND status = 'active'
+			    AND (expires_at IS NULL OR expires_at > now())
+			)
+		`, tenantID).Scan(&exists)
+	})
+	if err != nil {
+		return authstepup.TenantTarget{}, err
+	}
+	return authstepup.TenantTarget{TenantID: tenantID, Exists: exists}, nil
+}
+
+func (s productionStepUpTargetSource) LoadStepUpResourceTarget(ctx context.Context, targetType string, targetID string) (authstepup.ResourceTarget, error) {
+	if s.DB == nil || strings.TrimSpace(targetType) == "" || strings.TrimSpace(targetID) == "" {
+		return authstepup.ResourceTarget{}, errors.New("resource target source unavailable")
+	}
+	lookup := authstepup.TargetLookupFromContext(ctx)
+	targetType = strings.TrimSpace(targetType)
+	targetID = strings.TrimSpace(targetID)
+	row, found, err := s.lookupResourceAuthorityByTenant(ctx, lookup, targetType, targetID)
+	if err != nil {
+		return authstepup.ResourceTarget{}, err
+	}
+	if !found {
+		row, found, err = s.lookupActorOwnedResourceAuthority(ctx, lookup, targetType, targetID)
+		if err != nil {
+			return authstepup.ResourceTarget{}, err
+		}
+	}
+	if !found {
+		return authstepup.ResourceTarget{TargetType: strings.TrimSpace(targetType), TargetID: strings.TrimSpace(targetID), Exists: false}, nil
+	}
+	return authstepup.ResourceTarget{
+		TargetType:   row.TargetType,
+		TargetID:     row.TargetID,
+		TenantID:     nullableUUIDString(row.TenantID),
+		OwnerActorID: nullableUUIDString(row.OwnerActorID),
+		Exists:       row.Status == "active",
+		SoftDeleted:  row.Status != "active" || row.SoftDeletedAt.Valid,
+	}, nil
+}
+
+func (s productionStepUpTargetSource) lookupResourceAuthorityByTenant(ctx context.Context, lookup authstepup.TargetLookupContext, targetType string, targetID string) (coredb.AuthStepUpResourceAuthority, bool, error) {
+	for _, tenantID := range resourceAuthorityTenantCandidates(lookup) {
+		var row coredb.AuthStepUpResourceAuthority
+		err := coredb.WithTenant(ctx, s.DB, coredb.TenantContext{
+			TenantID:           tenantID,
+			CandidateTenantIDs: []string{tenantID},
+			RequestID:          firstNonEmpty(lookup.RequestID, "00000000-0000-4000-8000-000000000000"),
+			ActorID:            firstNonEmpty(lookup.ActorID, "service:auth-step-up-target-source"),
+		}, func(ctx context.Context, tx coredb.Tx) error {
+			var err error
+			row, err = coredb.New(tx).GetAuthStepUpResourceAuthority(ctx, coredb.GetAuthStepUpResourceAuthorityParams{
+				TargetType: targetType,
+				TargetID:   targetID,
+			})
+			return err
+		})
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return coredb.AuthStepUpResourceAuthority{}, false, err
+		}
+		return row, true, nil
+	}
+	return coredb.AuthStepUpResourceAuthority{}, false, nil
+}
+
+func (s productionStepUpTargetSource) lookupActorOwnedResourceAuthority(ctx context.Context, lookup authstepup.TargetLookupContext, targetType string, targetID string) (coredb.AuthStepUpResourceAuthority, bool, error) {
+	if strings.TrimSpace(lookup.ActorID) == "" {
+		return coredb.AuthStepUpResourceAuthority{}, false, nil
+	}
+	var row coredb.AuthStepUpResourceAuthority
+	err := coredb.WithPlatformGlobal(ctx, s.DB, coredb.PlatformContext{
+		TenantID:  coredb.PlatformTenantID,
+		Action:    "step-up-owner-resource-authority-read",
+		RequestID: firstNonEmpty(lookup.RequestID, "00000000-0000-4000-8000-000000000000"),
+		ActorID:   lookup.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		var err error
+		row, err = coredb.New(tx).GetAuthStepUpResourceAuthority(ctx, coredb.GetAuthStepUpResourceAuthorityParams{
+			TargetType: targetType,
+			TargetID:   targetID,
+		})
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
+		return coredb.AuthStepUpResourceAuthority{}, false, nil
+	}
+	if err != nil {
+		return coredb.AuthStepUpResourceAuthority{}, false, err
+	}
+	return row, true, nil
+}
+
+func resourceAuthorityTenantCandidates(lookup authstepup.TargetLookupContext) []string {
+	seen := map[string]bool{}
+	var candidates []string
+	for _, tenantID := range append([]string{lookup.TenantID}, lookup.CandidateTenantIDs...) {
+		tenantID = strings.TrimSpace(tenantID)
+		if tenantID == "" || seen[tenantID] {
+			continue
+		}
+		seen[tenantID] = true
+		candidates = append(candidates, tenantID)
+	}
+	return candidates
+}
+
+func (s productionStepUpTargetSource) LoadStepUpPlatformCaseTarget(ctx context.Context, caseID string) (authstepup.PlatformCaseTarget, error) {
+	if s.DB == nil || strings.TrimSpace(caseID) == "" {
+		return authstepup.PlatformCaseTarget{}, errors.New("platform case target source unavailable")
+	}
+	lookup := authstepup.TargetLookupFromContext(ctx)
+	assigned := []string{}
+	authorizedTargets := []authstepup.CaseAuthorizedTarget{{
+		TargetType: "platform_case",
+		TargetID:   caseID,
+	}}
+	seenTargets := map[string]bool{"platform_case|" + caseID: true}
+	var expiresAt time.Time
+	err := coredb.WithPlatformGlobal(ctx, s.DB, coredb.PlatformContext{
+		TenantID:  coredb.PlatformTenantID,
+		Action:    "step-up-platform-case-read",
+		RequestID: firstNonEmpty(lookup.RequestID, "00000000-0000-4000-8000-000000000000"),
+		ActorID:   firstNonEmpty(lookup.ActorID, "service:auth-step-up-target-source"),
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT capability.actor_id::text,
+			       capability.expires_at,
+			       COALESCE(support_case.target_actor_id::text, ''),
+			       '',
+			       support_case.expires_at
+			FROM auth_actor_capability capability
+			JOIN auth_support_recovery_case support_case
+			  ON support_case.case_id = capability.case_id
+			WHERE capability.case_id = $1::uuid
+			  AND capability.source = 'support_case'
+			  AND capability.status = 'active'
+			  AND (capability.expires_at IS NULL OR capability.expires_at > now())
+			  AND support_case.status NOT IN ('denied', 'rolled_back', 'expired')
+			  AND (support_case.expires_at IS NULL OR support_case.expires_at > now())
+		`, caseID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var actorID string
+			var rowExpiresAt sql.NullTime
+			var targetActorID string
+			var targetTenantID string
+			var caseExpiresAt sql.NullTime
+			if err := rows.Scan(&actorID, &rowExpiresAt, &targetActorID, &targetTenantID, &caseExpiresAt); err != nil {
+				return err
+			}
+			assigned = append(assigned, actorID)
+			if rowExpiresAt.Valid && (expiresAt.IsZero() || rowExpiresAt.Time.Before(expiresAt)) {
+				expiresAt = rowExpiresAt.Time.UTC()
+			}
+			if caseExpiresAt.Valid && (expiresAt.IsZero() || caseExpiresAt.Time.Before(expiresAt)) {
+				expiresAt = caseExpiresAt.Time.UTC()
+			}
+			if targetActorID != "" {
+				key := "actor|" + targetActorID + "|" + targetTenantID
+				if !seenTargets[key] {
+					seenTargets[key] = true
+					authorizedTargets = append(authorizedTargets, authstepup.CaseAuthorizedTarget{
+						TargetType: "actor",
+						TargetID:   targetActorID,
+						TenantID:   targetTenantID,
+					})
+				}
+			}
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return authstepup.PlatformCaseTarget{}, err
+	}
+	if len(assigned) == 0 {
+		return authstepup.PlatformCaseTarget{CaseID: caseID, Exists: false}, nil
+	}
+	return authstepup.PlatformCaseTarget{
+		CaseID:            caseID,
+		AssignedActorIDs:  append([]string(nil), assigned...),
+		AuthorizedTargets: authorizedTargets,
+		Exists:            true,
+		ExpiresAt:         expiresAt,
+	}, nil
+}
+
+func nullableUUIDString(value coredb.NullableUUID) string {
+	if !value.Valid {
+		return ""
+	}
+	return strings.TrimSpace(value.String)
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		trimmed := strings.TrimSpace(value)
+		if trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+type v2050ScheduledJob struct {
+	Name     string
+	Interval time.Duration
+	Run      func(context.Context, time.Time) error
+}
+
+type v2050BackgroundJobs struct {
+	Jobs                  []v2050ScheduledJob
+	AggregateJob          jobs.MobileCompatibilityAggregateJob
+	EASRolloutMonitorJob  jobs.EASRolloutMonitorScheduleJob
+	SunsetGateEvaluateJob jobs.SunsetGateEvaluateJob
+}
+
+type v2050RuntimeJobStore struct {
+	Environment         string
+	RegistryDatabaseURL string
+	Telemetry           apiversioning.CompatibilityTelemetrySink
+	EASRolloutMetrics   jobs.EASRolloutMetricsReader
+	RuntimeRoutes       []apiversioning.RuntimeRoute
+	Now                 func() time.Time
+}
+
+func v2050BackgroundJobPlan(config runtimeConfig, info buildinfo.Info) v2050BackgroundJobs {
+	telemetry := config.CompatibilityTelemetry
+	if telemetry == nil && compatibilityTelemetryAllowsInProcess(config) {
+		telemetry = apiversioning.NewTransientCompatibilityTelemetrySink(nil)
+	}
+	store := &v2050RuntimeJobStore{
+		Environment:         config.Environment,
+		RegistryDatabaseURL: config.RegistryDatabaseURL,
+		Telemetry:           telemetry,
+		EASRolloutMetrics:   config.EASRolloutMetrics,
+		RuntimeRoutes:       runtimeRoutesForReconcile(info),
+		Now:                 func() time.Time { return time.Now().UTC() },
+	}
+	aggregate := jobs.MobileCompatibilityAggregateJob{Store: store, Environment: config.Environment, ActiveSurfaces: jobs.DefaultActiveMobileSurfaces(), Now: store.Now}
+	idempotencyCleanup := jobs.IdempotencyCleanupJob{Store: store, Now: store.Now}
+	webhookDeadLetterAlert := jobs.WebhookDeadLetterAlertJob{Store: store, Now: store.Now}
+	auditWriteHealth := jobs.AuditWriteHealthJob{Store: store, Now: store.Now}
+	rateLimitPolicySync := jobs.RateLimitPolicySyncJob{Store: store, Runtime: runtimeRateLimitPolicyVersionSource{}}
+	easMonitor := jobs.EASRolloutMonitorScheduleJob{Store: store, Thresholds: jobs.DefaultEASRolloutThresholds(), Now: store.Now, Window: 5 * time.Minute}
+	reconcile := jobs.RouteRegistryReconcileJob{Store: store}
+	deprecation := jobs.DeprecationHeaderAuditJob{Store: store}
+	sunsetGate := jobs.SunsetGateEvaluateJob{Store: store, Now: store.Now}
+	deadline := jobs.MobilePolicyDeadlineEnforcerJob{Store: store, Now: store.Now}
+	return v2050BackgroundJobs{
+		AggregateJob:          aggregate,
+		EASRolloutMonitorJob:  easMonitor,
+		SunsetGateEvaluateJob: sunsetGate,
+		Jobs: []v2050ScheduledJob{
+			{
+				Name:     "api.idempotency_cleanup",
+				Interval: time.Hour,
+				Run: func(ctx context.Context, _ time.Time) error {
+					return runScheduledIdempotencyCleanup(ctx, idempotencyCleanup)
+				},
+			},
+			{
+				Name:     "api.webhook_dead_letter_alert",
+				Interval: 15 * time.Minute,
+				Run: func(ctx context.Context, _ time.Time) error {
+					_, err := webhookDeadLetterAlert.Run(ctx)
+					return err
+				},
+			},
+			{
+				Name:     "api.audit_write_health",
+				Interval: 5 * time.Minute,
+				Run: func(ctx context.Context, _ time.Time) error {
+					_, err := auditWriteHealth.Run(ctx, jobs.AuditWriteHealthOptions{})
+					return err
+				},
+			},
+			{
+				Name:     "api.rate_limit_policy_sync",
+				Interval: 5 * time.Minute,
+				Run: func(ctx context.Context, _ time.Time) error {
+					_, err := rateLimitPolicySync.Run(ctx)
+					return err
+				},
+			},
+			{
+				Name:     "api.mobile_compatibility_aggregate",
+				Interval: 15 * time.Minute,
+				Run: func(ctx context.Context, _ time.Time) error {
+					_, err := aggregate.Run(ctx, "all-mobile-surfaces")
+					return err
+				},
+			},
+			{
+				Name:     "api.eas_rollout_monitor",
+				Interval: 5 * time.Minute,
+				Run: func(ctx context.Context, _ time.Time) error {
+					_, err := easMonitor.Run(ctx)
+					return err
+				},
+			},
+			{
+				Name:     "api.route_registry_reconcile",
+				Interval: time.Hour,
+				Run: func(ctx context.Context, now time.Time) error {
+					_, err := reconcile.Run(ctx, config.Environment, now)
+					return err
+				},
+			},
+			{
+				Name:     "api.deprecation_header_audit",
+				Interval: time.Hour,
+				Run: func(ctx context.Context, now time.Time) error {
+					_, err := deprecation.Run(ctx, now)
+					return err
+				},
+			},
+			{
+				Name:     "api.sunset_gate_evaluate",
+				Interval: time.Hour,
+				Run: func(ctx context.Context, _ time.Time) error {
+					_, err := sunsetGate.Run(ctx)
+					return err
+				},
+			},
+			{
+				Name:     "api.mobile_policy_deadline_enforcer",
+				Interval: time.Hour,
+				Run: func(ctx context.Context, _ time.Time) error {
+					_, err := deadline.Run(ctx)
+					return err
+				},
+			},
+		},
+	}
+}
+
+func runScheduledIdempotencyCleanup(ctx context.Context, job jobs.IdempotencyCleanupJob) error {
+	dryRun, err := job.Run(ctx, jobs.IdempotencyCleanupOptions{DryRun: true})
+	if err != nil || dryRun.Matched == 0 {
+		return err
+	}
+	_, err = job.Run(ctx, jobs.IdempotencyCleanupOptions{
+		ConfirmedDryRunCount:      dryRun.Matched,
+		ConfirmedDryRunBeforeTime: dryRun.ExpiresBefore,
+	})
+	return err
+}
+
+func startV2050BackgroundJobs(ctx context.Context, config runtimeConfig, info buildinfo.Info) func() {
+	plan := v2050BackgroundJobPlan(config, info)
+	if len(plan.Jobs) == 0 {
+		return func() {}
+	}
+	jobCtx, cancel := context.WithCancel(ctx)
+	for _, scheduled := range plan.Jobs {
+		job := scheduled
+		go func() {
+			ticker := time.NewTicker(job.Interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-jobCtx.Done():
+					return
+				case now := <-ticker.C:
+					if err := job.Run(jobCtx, now.UTC()); err != nil {
+						log.Printf("V2-050 scheduled job %s failed: %v", job.Name, err)
+					}
+				}
+			}
+		}()
+	}
+	return cancel
+}
+
+type runtimeRateLimitPolicyVersionSource struct{}
+
+func (runtimeRateLimitPolicyVersionSource) RuntimeRateLimitPolicyVersions(context.Context) (map[string]int, error) {
+	config, err := ratelimit.LoadDefaultConfig()
+	if err != nil {
+		return nil, err
+	}
+	versions := make(map[string]int, len(config.Policies))
+	for _, policy := range config.Policies {
+		versions[policy.PolicyKey] = policy.PolicyVersion
+	}
+	return versions, nil
+}
+
+func (s *v2050RuntimeJobStore) CountExpired(ctx context.Context, filter jobs.IdempotencyCleanupFilter) (int64, error) {
+	if s == nil || strings.TrimSpace(s.RegistryDatabaseURL) == "" {
+		return 0, v2004RuntimeJobStoreUnavailable(environmentFromRuntimeJobStore(s))
+	}
+	var count int64
+	err := s.withPlatformRuntimeJobTx(ctx, "api.idempotency_cleanup.count", func(ctx context.Context, tx coredb.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM idempotency_record
+			WHERE expires_at < $1
+			  AND (
+			    NOT $2::boolean
+			    OR retention_hold_until IS NULL
+			    OR retention_hold_until <= $3
+			  )
+			  AND (
+			    NOT $4::boolean
+			    OR reconciliation_hold_until IS NULL
+			    OR reconciliation_hold_until <= $3
+			  )
+		`, filter.ExpiresBefore, filter.ExcludeRetentionHolds, idempotencyCleanupNow(filter), filter.ExcludeReconciliationHolds).Scan(&count)
+	})
+	return count, err
+}
+
+func (s *v2050RuntimeJobStore) DeleteExpired(ctx context.Context, filter jobs.IdempotencyCleanupFilter) (int64, error) {
+	if s == nil || strings.TrimSpace(s.RegistryDatabaseURL) == "" {
+		return 0, v2004RuntimeJobStoreUnavailable(environmentFromRuntimeJobStore(s))
+	}
+	var deleted int64
+	err := s.withPlatformRuntimeJobTx(ctx, "api.idempotency_cleanup.delete", func(ctx context.Context, tx coredb.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			DELETE FROM idempotency_record
+			WHERE expires_at < $1
+			  AND (
+			    NOT $2::boolean
+			    OR retention_hold_until IS NULL
+			    OR retention_hold_until <= $3
+			  )
+			  AND (
+			    NOT $4::boolean
+			    OR reconciliation_hold_until IS NULL
+			    OR reconciliation_hold_until <= $3
+			  )
+		`, filter.ExpiresBefore, filter.ExcludeRetentionHolds, idempotencyCleanupNow(filter), filter.ExcludeReconciliationHolds)
+		if err != nil {
+			return err
+		}
+		deleted = tag.RowsAffected()
+		return nil
+	})
+	return deleted, err
+}
+
+func idempotencyCleanupNow(filter jobs.IdempotencyCleanupFilter) time.Time {
+	if !filter.Now.IsZero() {
+		return filter.Now
+	}
+	return filter.ExpiresBefore
+}
+
+func (s *v2050RuntimeJobStore) SelectWebhookDeadLetterAlertReceipts(ctx context.Context, filter jobs.WebhookDeadLetterAlertFilter) ([]jobs.WebhookDeadLetterAlertReceipt, error) {
+	if s == nil || strings.TrimSpace(s.RegistryDatabaseURL) == "" {
+		return []jobs.WebhookDeadLetterAlertReceipt{}, v2004RuntimeJobStoreUnavailable(environmentFromRuntimeJobStore(s))
+	}
+	var receipts []jobs.WebhookDeadLetterAlertReceipt
+	err := s.withPlatformRuntimeJobTx(ctx, "api.webhook_dead_letter_alert.select", func(ctx context.Context, tx coredb.Tx) error {
+		rows, err := jobs.NewWebhookDeadLetterAlertQueryStore(coredb.New(tx)).SelectWebhookDeadLetterAlertReceipts(ctx, filter)
+		if err != nil {
+			return err
+		}
+		receipts = rows
+		return nil
+	})
+	return receipts, err
+}
+
+func (s *v2050RuntimeJobStore) RecordAuditWriteHealth(ctx context.Context, proof jobs.AuditWriteHealth) error {
+	if s == nil || strings.TrimSpace(s.RegistryDatabaseURL) == "" {
+		return v2004RuntimeJobStoreUnavailable(environmentFromRuntimeJobStore(s))
+	}
+	pool, err := pgxpool.New(ctx, s.RegistryDatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	return jobs.NewPostgresAuditWriteHealthStore(pool).RecordAuditWriteHealth(ctx, proof)
+}
+
+func (s *v2050RuntimeJobStore) CommittedRateLimitPolicyVersions(ctx context.Context) (map[string]int, error) {
+	if s == nil || strings.TrimSpace(s.RegistryDatabaseURL) == "" {
+		return map[string]int{}, v2004RuntimeJobStoreUnavailable(environmentFromRuntimeJobStore(s))
+	}
+	var versions map[string]int
+	err := s.withPlatformRuntimeJobTx(ctx, "api.rate_limit_policy_sync.select", func(ctx context.Context, tx coredb.Tx) error {
+		rows, err := jobs.NewRateLimitPolicyQueryStore(coredb.New(tx)).CommittedRateLimitPolicyVersions(ctx)
+		if err != nil {
+			return err
+		}
+		versions = rows
+		return nil
+	})
+	return versions, err
+}
+
+func (s *v2050RuntimeJobStore) withPlatformRuntimeJobTx(ctx context.Context, action string, fn func(context.Context, coredb.Tx) error) error {
+	pool, err := pgxpool.New(ctx, s.RegistryDatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	requestID, _ := api.ResolveRequestID("")
+	return coredb.WithPlatformGlobal(ctx, pool, coredb.PlatformContext{
+		TenantID:  coredb.PlatformTenantID,
+		Action:    action,
+		RequestID: requestID,
+		ActorID:   "service:storefront-api-base-jobs",
+	}, fn)
+}
+
+func v2004RuntimeJobStoreUnavailable(environment string) error {
+	if compatibilityTelemetryRequiresPersistentBackend(environment) {
+		return errors.New("V2-004 runtime job database is required for staging and production")
+	}
+	return nil
+}
+
+func (s *v2050RuntimeJobStore) ReadRawCompatibilityObservations(ctx context.Context, window jobs.CompatibilityAggregateWindow) ([]apiversioning.RawCompatibilityObservation, error) {
+	if s == nil || s.Telemetry == nil {
+		if err := missingPersistentCompatibilityTelemetryError(environmentFromRuntimeJobStore(s)); err != nil {
+			return nil, err
+		}
+		return []apiversioning.RawCompatibilityObservation{}, nil
+	}
+	return s.Telemetry.ReadRawCompatibilityObservations(ctx, window.Start, window.End)
+}
+
+func (s *v2050RuntimeJobStore) PersistCompatibilityAggregate(ctx context.Context, persistence jobs.CompatibilityAggregatePersistence) error {
+	if s == nil || strings.TrimSpace(s.RegistryDatabaseURL) == "" {
+		if s == nil || strings.EqualFold(s.Environment, api.EnvironmentLocal) {
+			return nil
+		}
+		return errors.New("route registry database is required for compatibility aggregate persistence")
+	}
+	if !v2050CompleteUTCWindow(persistence.WindowStart, persistence.WindowEnd, 15*time.Minute, s.now()) {
+		return fmt.Errorf("compatibility aggregate window must be a completed aligned UTC window: %s..%s", persistence.WindowStart, persistence.WindowEnd)
+	}
+	if len(persistence.Buckets) == 0 {
+		return nil
+	}
+	pool, err := pgxpool.New(ctx, s.RegistryDatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	return coredb.WithPlatformGlobal(ctx, pool, coredb.PlatformContext{
+		TenantID:  coredb.PlatformTenantID,
+		Action:    "api.mobile_compatibility_aggregate.persist",
+		RequestID: "00000000-0000-4000-8000-000000050710",
+		ActorID:   "system:api-versioning-jobs",
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		for _, bucket := range persistence.Buckets {
+			rounded := any(nil)
+			if bucket.PrivacyThresholdMet {
+				rounded = bucket.DistinctInstallCountRounded
+			}
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO api_compatibility_observation (
+				  bucket_start, bucket_duration_minutes, app, platform, native_version, runtime_version,
+				  api_client_version, route_pattern, method, decision, cohort_type, request_count,
+				  unsupported_request_count, distinct_install_hll, distinct_install_hll_cardinality,
+				  distinct_install_count_rounded, privacy_threshold_met, source_window_start, source_window_end
+				)
+				SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+				WHERE NOT EXISTS (
+				  SELECT 1
+				  FROM api_compatibility_observation
+				  WHERE bucket_start = $1
+				    AND app IS NOT DISTINCT FROM $3::text
+				    AND platform IS NOT DISTINCT FROM $4::text
+				    AND native_version IS NOT DISTINCT FROM $5::text
+				    AND runtime_version IS NOT DISTINCT FROM $6::text
+				    AND api_client_version IS NOT DISTINCT FROM $7::text
+				    AND route_pattern = $8
+				    AND method = $9
+				    AND decision = $10
+				    AND cohort_type = $11
+				    AND source_window_start = $18
+				    AND source_window_end = $19
+				)
+			`, bucket.BucketStart, bucket.BucketDurationMinutes,
+				nullStringOrNil(bucket.App), nullStringOrNil(bucket.Platform), nullStringOrNil(bucket.NativeVersionBucket),
+				nullStringOrNil(bucket.RuntimeVersionBucket), nullStringOrNil(bucket.APIClientVersionBucket),
+				bucket.RoutePattern, bucket.Method, bucket.Decision, bucket.CohortType, bucket.RequestCount,
+				bucket.UnsupportedRequestCount, bucket.DistinctInstallHLL, bucket.DistinctInstallHLLCardinality,
+				rounded, bucket.PrivacyThresholdMet,
+				bucket.SourceWindowStart, bucket.SourceWindowEnd); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (s *v2050RuntimeJobStore) CountActiveMobileTelemetrySince(ctx context.Context, since time.Time) (map[string]int, error) {
+	if s == nil || s.Telemetry == nil {
+		if err := missingPersistentCompatibilityTelemetryError(environmentFromRuntimeJobStore(s)); err != nil {
+			return nil, err
+		}
+		return map[string]int{}, nil
+	}
+	return s.Telemetry.CountActiveMobileTelemetrySince(ctx, since)
+}
+
+func (s *v2050RuntimeJobStore) DeleteRawCompatibilityObservationsBefore(ctx context.Context, before time.Time) error {
+	if s == nil || s.Telemetry == nil {
+		if err := missingPersistentCompatibilityTelemetryError(environmentFromRuntimeJobStore(s)); err != nil {
+			return err
+		}
+		return nil
+	}
+	return s.Telemetry.DeleteRawCompatibilityObservationsBefore(ctx, before)
+}
+
+func (s *v2050RuntimeJobStore) RecordCompatibilityAggregateAudit(ctx context.Context, event string, result jobs.CompatibilityAggregateRunResult) error {
+	return s.writeJobAudit(ctx, event, result.IdempotencyKey, map[string]any{
+		"window_start":       result.WindowStart.UTC().Format(time.RFC3339),
+		"window_end":         result.WindowEnd.UTC().Format(time.RFC3339),
+		"persisted_buckets":  result.PersistedBuckets,
+		"no_telemetry_alert": result.NoTelemetryAlert,
+	})
+}
+
+func (s *v2050RuntimeJobStore) ListActiveEASRollouts(ctx context.Context) ([]jobs.ActiveEASRolloutMonitorTarget, error) {
+	store, closeStore, err := s.easRolloutMonitorStore(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if store == nil {
+		return []jobs.ActiveEASRolloutMonitorTarget{}, nil
+	}
+	defer closeStore()
+	return store.ListActiveEASRollouts(ctx)
+}
+
+func (s *v2050RuntimeJobStore) ReadEASRolloutMetrics(ctx context.Context, input jobs.EASRolloutMonitorInput) (jobs.EASRolloutMetrics, error) {
+	if s != nil && s.EASRolloutMetrics != nil {
+		return s.EASRolloutMetrics.ReadEASRolloutMetrics(ctx, input)
+	}
+	return jobs.EASRolloutMetrics{
+		CrashFreeSessionsPercent:      0,
+		APIErrorRatePercent:           100,
+		VersionPolicyErrorRatePercent: 100,
+		UpdateFailureRatePercent:      100,
+		SupportSpikeCount:             1_000_000,
+	}, nil
+}
+
+func (s *v2050RuntimeJobStore) ReadEASRolloutConsecutiveBreachDuration(ctx context.Context, input jobs.EASRolloutMonitorInput, blockReasons []string) (time.Duration, error) {
+	store, closeStore, err := s.easRolloutMonitorStore(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if store == nil {
+		return 0, nil
+	}
+	defer closeStore()
+	return store.ReadEASRolloutConsecutiveBreachDuration(ctx, input, blockReasons)
+}
+
+func (s *v2050RuntimeJobStore) AppendEASRolloutMonitorEvidence(ctx context.Context, evidence jobs.EASRolloutMonitorEvidence) error {
+	store, closeStore, err := s.easRolloutMonitorStore(ctx)
+	if err != nil {
+		return err
+	}
+	if store == nil {
+		return nil
+	}
+	defer closeStore()
+	return store.AppendEASRolloutMonitorEvidence(ctx, evidence)
+}
+
+func (s *v2050RuntimeJobStore) easRolloutMonitorStore(ctx context.Context) (*jobs.EASRolloutMonitorPostgresStore, func(), error) {
+	if s == nil || strings.TrimSpace(s.RegistryDatabaseURL) == "" {
+		if s == nil || strings.EqualFold(s.Environment, api.EnvironmentLocal) {
+			return nil, func() {}, nil
+		}
+		return nil, func() {}, errors.New("route registry database is required for EAS rollout monitoring")
+	}
+	pool, err := pgxpool.New(ctx, s.RegistryDatabaseURL)
+	if err != nil {
+		return nil, func() {}, err
+	}
+	return jobs.NewEASRolloutMonitorPostgresStore(pool, s), pool.Close, nil
+}
+
+func (s *v2050RuntimeJobStore) ListSunsetGateCandidates(ctx context.Context) ([]jobs.SunsetGateCandidate, error) {
+	if s == nil || strings.TrimSpace(s.RegistryDatabaseURL) == "" {
+		if s == nil || strings.EqualFold(s.Environment, api.EnvironmentLocal) {
+			return []jobs.SunsetGateCandidate{}, nil
+		}
+		return nil, errors.New("route registry database is required for sunset gate evaluation")
+	}
+	pool, err := pgxpool.New(ctx, s.RegistryDatabaseURL)
+	if err != nil {
+		return nil, err
+	}
+	defer pool.Close()
+	rows, err := pool.Query(ctx, `
+		SELECT route_version_id::text, route_pattern, method, mobile_impact_matrix, sunset_gate_evidence
+		FROM api_route_version
+		WHERE status = 'deprecated'
+		  AND mobile_impact_matrix <> '{}'::jsonb
+		ORDER BY route_pattern, method
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	candidates := []jobs.SunsetGateCandidate{}
+	for rows.Next() {
+		var candidate jobs.SunsetGateCandidate
+		var rawImpact []byte
+		var rawEvidence []byte
+		if err := rows.Scan(&candidate.RouteVersionID, &candidate.RoutePattern, &candidate.Method, &rawImpact, &rawEvidence); err != nil {
+			return nil, err
+		}
+		candidate.AffectedSurfaces = parseSunsetGateSurfaces(rawImpact)
+		candidate.ReleaseApproved, candidate.PlatformApproved = sunsetGateCandidateApprovalStateFromEvidence(rawEvidence)
+		candidates = append(candidates, candidate)
+	}
+	return candidates, rows.Err()
+}
+
+func (s *v2050RuntimeJobStore) ReadSunsetGateObservationWindows(ctx context.Context, candidate jobs.SunsetGateCandidate, windowStart time.Time, windowEnd time.Time) ([]apiversioning.CompatibilityObservationWindow, error) {
+	if s == nil || strings.TrimSpace(s.RegistryDatabaseURL) == "" {
+		if s == nil || strings.EqualFold(s.Environment, api.EnvironmentLocal) {
+			return []apiversioning.CompatibilityObservationWindow{}, nil
+		}
+		return nil, errors.New("route registry database is required for sunset gate observation reads")
+	}
+	pool, err := pgxpool.New(ctx, s.RegistryDatabaseURL)
+	if err != nil {
+		return nil, err
+	}
+	defer pool.Close()
+	rows, err := pool.Query(ctx, `
+		SELECT route_pattern, method, COALESCE(app, ''), COALESCE(platform, ''),
+		       COALESCE(native_version, ''), COALESCE(api_client_version, ''), cohort_type,
+		       source_window_start, source_window_end, request_count, unsupported_request_count,
+		       COALESCE(distinct_install_hll, ''::bytea), distinct_install_hll_cardinality,
+		       COALESCE(distinct_install_count_rounded, 0), privacy_threshold_met
+		FROM api_compatibility_observation
+		WHERE source_window_start >= $1
+		  AND source_window_end <= $2
+		  AND (
+		    route_pattern = $3
+		    OR (cohort_type = 'active_install' AND route_pattern = '/v1/_meta/version-policy')
+		  )
+		  AND (method = $4 OR (cohort_type = 'active_install' AND method = 'GET'))
+		ORDER BY source_window_start, source_window_end, app, platform, cohort_type
+	`, windowStart.UTC(), windowEnd.UTC(), candidate.RoutePattern, strings.ToUpper(candidate.Method))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []apiversioning.CompatibilityObservationWindow{}
+	for rows.Next() {
+		var window apiversioning.CompatibilityObservationWindow
+		if err := rows.Scan(
+			&window.RoutePattern,
+			&window.Method,
+			&window.App,
+			&window.Platform,
+			&window.NativeVersionBucket,
+			&window.APIClientVersionBucket,
+			&window.CohortType,
+			&window.SourceWindowStart,
+			&window.SourceWindowEnd,
+			&window.RequestCount,
+			&window.UnsupportedRequestCount,
+			&window.DistinctInstallHLL,
+			&window.DistinctInstallHLLCardinality,
+			&window.DistinctInstallCountRounded,
+			&window.PrivacyThresholdMet,
+		); err != nil {
+			return nil, err
+		}
+		result = append(result, window)
+	}
+	return result, rows.Err()
+}
+
+func (s *v2050RuntimeJobStore) PersistSunsetGateEvidence(ctx context.Context, persistence jobs.SunsetGateEvidencePersistence) error {
+	if s == nil || strings.TrimSpace(s.RegistryDatabaseURL) == "" {
+		if s == nil || strings.EqualFold(s.Environment, api.EnvironmentLocal) {
+			return nil
+		}
+		return errors.New("route registry database is required for sunset gate evidence persistence")
+	}
+	body, err := json.Marshal(persistence.Payload)
+	if err != nil {
+		return err
+	}
+	pool, err := pgxpool.New(ctx, s.RegistryDatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	return coredb.WithPlatformGlobal(ctx, pool, coredb.PlatformContext{
+		TenantID:  coredb.PlatformTenantID,
+		Action:    "api.sunset_gate_evidence.persist",
+		RequestID: "00000000-0000-4000-8000-000000050712",
+		ActorID:   "system:api-versioning-jobs",
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := tx.Exec(ctx, sunsetGateEvidencePersistenceSQL(), persistence.RouteVersionID, string(body))
+		return err
+	})
+}
+
+func (s *v2050RuntimeJobStore) RecordSunsetGateEvaluateAudit(ctx context.Context, event string, result jobs.SunsetGateEvaluateRunResult) error {
+	return s.writeJobAudit(ctx, event, result.IdempotencyKey, map[string]any{
+		"window_start":       result.WindowStart.UTC().Format(time.RFC3339),
+		"window_end":         result.WindowEnd.UTC().Format(time.RFC3339),
+		"evaluated_routes":   result.EvaluatedRoutes,
+		"persisted_evidence": result.PersistedEvidence,
+		"all_passed":         result.AllPassed,
+	})
+}
+
+func (s *v2050RuntimeJobStore) CompareRouteRegistry(ctx context.Context, plan jobs.RouteRegistryReconcilePlan) ([]string, error) {
+	var registry *apiversioning.RegistryStore
+	if strings.TrimSpace(s.RegistryDatabaseURL) != "" {
+		pool, err := pgxpool.New(ctx, s.RegistryDatabaseURL)
+		if err != nil {
+			return nil, err
+		}
+		defer pool.Close()
+		registry = apiversioning.NewRegistryStore(pool)
+	}
+	report, err := apiversioning.ReconcileStartupRouteRegistry(ctx, registry, s.RuntimeRoutes, apiversioning.ReconcileOptions{Environment: plan.Environment})
+	mismatches := make([]string, 0, len(report.Mismatches))
+	for _, mismatch := range report.Mismatches {
+		mismatches = append(mismatches, mismatch.MismatchType+" "+strings.TrimSpace(mismatch.Method+" "+mismatch.RoutePattern))
+	}
+	return mismatches, err
+}
+
+func (s *v2050RuntimeJobStore) RecordRouteRegistryReconcileAudit(ctx context.Context, event string, result jobs.RouteRegistryReconcileResult) error {
+	return s.writeJobAudit(ctx, event, result.IdempotencyKey, map[string]any{
+		"environment":    result.Plan.Environment,
+		"mismatch_count": len(result.Mismatches),
+		"alert":          result.Alert,
+	})
+}
+
+func (s *v2050RuntimeJobStore) AuditDeprecatedRouteHeaders(ctx context.Context, filter jobs.DeprecationHeaderAuditFilter) ([]jobs.DeprecationHeaderAuditMiss, error) {
+	if strings.TrimSpace(s.RegistryDatabaseURL) == "" {
+		if strings.EqualFold(s.Environment, api.EnvironmentLocal) {
+			return []jobs.DeprecationHeaderAuditMiss{}, nil
+		}
+		return nil, errors.New("route registry database is required for deprecation header audit")
+	}
+	pool, err := pgxpool.New(ctx, s.RegistryDatabaseURL)
+	if err != nil {
+		return nil, err
+	}
+	defer pool.Close()
+	rows, err := pool.Query(ctx, `
+		SELECT route_pattern, method
+		FROM api_route_version
+		WHERE status = $1
+		  AND updated_at <= $2
+		  AND (replacement_route IS NULL OR migration_doc_url IS NULL)
+		ORDER BY route_pattern, method
+	`, filter.RouteStatus, filter.SampleBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	misses := []jobs.DeprecationHeaderAuditMiss{}
+	for rows.Next() {
+		var miss jobs.DeprecationHeaderAuditMiss
+		if err := rows.Scan(&miss.RoutePattern, &miss.Method); err != nil {
+			return nil, err
+		}
+		misses = append(misses, miss)
+	}
+	return misses, rows.Err()
+}
+
+func (s *v2050RuntimeJobStore) RecordDeprecationHeaderAudit(ctx context.Context, event string, result jobs.DeprecationHeaderAuditResult) error {
+	return s.writeJobAudit(ctx, event, result.IdempotencyKey, map[string]any{
+		"sample_before":        result.Filter.SampleBefore.UTC().Format(time.RFC3339),
+		"missing_header_count": result.MissingHeaderCount,
+	})
+}
+
+func (s *v2050RuntimeJobStore) ListMobilePolicyDeadlines(ctx context.Context) ([]jobs.MobilePolicyDeadline, error) {
+	if strings.TrimSpace(s.RegistryDatabaseURL) == "" {
+		if strings.EqualFold(s.Environment, api.EnvironmentLocal) {
+			return []jobs.MobilePolicyDeadline{}, nil
+		}
+		return nil, errors.New("route registry database is required for mobile policy deadline enforcement")
+	}
+	pool, err := pgxpool.New(ctx, s.RegistryDatabaseURL)
+	if err != nil {
+		return nil, err
+	}
+	defer pool.Close()
+	rows, err := pool.Query(ctx, `
+		SELECT policy_id::text, app, platform, grace_started_at + (grace_period_days * interval '1 day') AS grace_deadline_at
+		FROM mobile_compatibility_policy
+		WHERE status = 'active'
+		  AND decision_mode <> 'enforce'
+		  AND grace_started_at IS NOT NULL
+		ORDER BY app, platform, policy_id
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	deadlines := []jobs.MobilePolicyDeadline{}
+	for rows.Next() {
+		var deadline jobs.MobilePolicyDeadline
+		if err := rows.Scan(&deadline.PolicyID, &deadline.App, &deadline.Platform, &deadline.GraceDeadlineAt); err != nil {
+			return nil, err
+		}
+		deadlines = append(deadlines, deadline)
+	}
+	return deadlines, rows.Err()
+}
+
+func (s *v2050RuntimeJobStore) EmitMobilePolicyDeadlineSignal(ctx context.Context, signal jobs.MobilePolicyDeadlineSignal) error {
+	return s.writeJobAudit(ctx, "api.mobile_policy_deadline_signal", "mobile_policy_deadline_enforcer/"+signal.PolicyID, map[string]any{
+		"policy_id": signal.PolicyID,
+		"app":       signal.App,
+		"platform":  signal.Platform,
+		"signal":    signal.Signal,
+	})
+}
+
+func (s *v2050RuntimeJobStore) RecordMobilePolicyDeadlineAudit(ctx context.Context, event string, result jobs.MobilePolicyDeadlineRunResult) error {
+	return s.writeJobAudit(ctx, event, result.IdempotencyKey, map[string]any{
+		"emitted_signals": result.EmittedSignals,
+	})
+}
+
+func (s *v2050RuntimeJobStore) writeJobAudit(ctx context.Context, event string, idempotencyKey string, safeDiff map[string]any) error {
+	if s == nil || strings.TrimSpace(s.RegistryDatabaseURL) == "" {
+		return nil
+	}
+	pool, err := pgxpool.New(ctx, s.RegistryDatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	entry := audit.Entry{
+		TenantID:          coredb.PlatformTenantID,
+		RequestID:         "00000000-0000-4000-8000-000000050711",
+		ActorType:         "system",
+		ActorID:           "system:api-versioning-jobs",
+		Capability:        "api.versioning.jobs",
+		Action:            event,
+		TargetType:        "api_versioning_job",
+		TargetID:          event,
+		Decision:          "allow",
+		Reason:            "scheduled",
+		IdempotencyScope:  event,
+		IdempotencyKey:    idempotencyKey,
+		SafeDiff:          safeDiff,
+		RetentionClass:    audit.RetentionClassOperationalAudit,
+		CreatedAt:         s.now(),
+		HighRiskAbortable: true,
+	}
+	return audit.RequiredWrite(ctx, audit.NewPostgresWriter(pool), entry)
+}
+
+func (s *v2050RuntimeJobStore) now() time.Time {
+	if s != nil && s.Now != nil {
+		return s.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func v2050CompleteUTCWindow(start, end time.Time, duration time.Duration, now time.Time) bool {
+	start = start.UTC()
+	end = end.UTC()
+	if start.IsZero() || end.IsZero() || duration <= 0 || !end.After(start) {
+		return false
+	}
+	if end.Sub(start) != duration {
+		return false
+	}
+	windowSeconds := int64(duration / time.Second)
+	if windowSeconds <= 0 || int64((24*time.Hour)/time.Second)%windowSeconds != 0 {
+		return false
+	}
+	if start.Unix()%windowSeconds != 0 || end.Unix()%windowSeconds != 0 {
+		return false
+	}
+	now = now.UTC()
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	completeEnd := time.Unix((now.Unix()/windowSeconds)*windowSeconds, 0).UTC()
+	return !end.After(completeEnd)
+}
+
+func sunsetGateEvidencePersistenceSQL() string {
+	payload := sunsetGateEvidenceMergedPayloadSQL()
+	return fmt.Sprintf(`
+			UPDATE api_route_version
+			SET sunset_gate_evidence = %s,
+			    expected_version = CASE WHEN sunset_gate_evidence IS DISTINCT FROM %s THEN expected_version + 1 ELSE expected_version END,
+			    updated_at = CASE WHEN sunset_gate_evidence IS DISTINCT FROM %s THEN now() ELSE updated_at END
+			WHERE route_version_id = $1
+			  AND status = 'deprecated'
+		`, payload, payload, payload)
+}
+
+func sunsetGateEvidenceMergedPayloadSQL() string {
+	return `jsonb_strip_nulls($2::jsonb || jsonb_build_object(
+				'release_owner_approved', COALESCE(sunset_gate_evidence->'release_owner_approved', $2::jsonb->'release_owner_approved'),
+				'api_platform_owner_approved', COALESCE(sunset_gate_evidence->'api_platform_owner_approved', $2::jsonb->'api_platform_owner_approved'),
+				'release_owner_approval_id', COALESCE(sunset_gate_evidence->'release_owner_approval_id', $2::jsonb->'release_owner_approval_id'),
+				'release_owner_approval_actor_id', COALESCE(sunset_gate_evidence->'release_owner_approval_actor_id', $2::jsonb->'release_owner_approval_actor_id'),
+				'api_platform_owner_approval_id', COALESCE(sunset_gate_evidence->'api_platform_owner_approval_id', $2::jsonb->'api_platform_owner_approval_id'),
+				'api_platform_owner_approval_actor_id', COALESCE(sunset_gate_evidence->'api_platform_owner_approval_actor_id', $2::jsonb->'api_platform_owner_approval_actor_id')
+			))`
+}
+
+func sunsetGateCandidateApprovalStateFromEvidence(raw []byte) (bool, bool) {
+	if len(raw) == 0 {
+		return false, false
+	}
+	var payload struct {
+		ReleaseOwnerApproved            bool   `json:"release_owner_approved"`
+		APIPlatformOwnerApproved        bool   `json:"api_platform_owner_approved"`
+		ReleaseOwnerApprovalID          string `json:"release_owner_approval_id"`
+		ReleaseOwnerApprovalActorID     string `json:"release_owner_approval_actor_id"`
+		APIPlatformOwnerApprovalID      string `json:"api_platform_owner_approval_id"`
+		APIPlatformOwnerApprovalActorID string `json:"api_platform_owner_approval_actor_id"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return false, false
+	}
+	releaseApproved := payload.ReleaseOwnerApproved ||
+		strings.TrimSpace(payload.ReleaseOwnerApprovalID) != "" ||
+		strings.TrimSpace(payload.ReleaseOwnerApprovalActorID) != ""
+	platformApproved := payload.APIPlatformOwnerApproved ||
+		strings.TrimSpace(payload.APIPlatformOwnerApprovalID) != "" ||
+		strings.TrimSpace(payload.APIPlatformOwnerApprovalActorID) != ""
+	return releaseApproved, platformApproved
+}
+
+func parseSunsetGateSurfaces(raw []byte) []apiversioning.SunsetGateSurface {
+	var envelope struct {
+		Surfaces         []sunsetSurfaceRecord `json:"surfaces"`
+		AffectedSurfaces []sunsetSurfaceRecord `json:"affected_surfaces"`
+	}
+	if len(raw) > 0 && json.Unmarshal(raw, &envelope) == nil {
+		surfaces := sunsetSurfacesFromRecords(envelope.Surfaces)
+		surfaces = append(surfaces, sunsetSurfacesFromRecords(envelope.AffectedSurfaces)...)
+		if len(surfaces) > 0 {
+			return surfaces
+		}
+	}
+	var nested map[string]map[string]map[string]string
+	if len(raw) > 0 && json.Unmarshal(raw, &nested) == nil {
+		surfaces := []apiversioning.SunsetGateSurface{}
+		for app, platforms := range nested {
+			for platform, config := range platforms {
+				native, nativeErr := apiversioning.ParseSemVer(config["min_compatible_native_version"])
+				client, clientErr := apiversioning.ParseSemVer(config["min_compatible_api_client_version"])
+				if nativeErr != nil || clientErr != nil {
+					continue
+				}
+				surfaces = append(surfaces, apiversioning.SunsetGateSurface{
+					App:                           app,
+					Platform:                      platform,
+					MinCompatibleNativeVersion:    native,
+					MinCompatibleAPIClientVersion: client,
+				})
+			}
+		}
+		return surfaces
+	}
+	return []apiversioning.SunsetGateSurface{}
+}
+
+type sunsetSurfaceRecord struct {
+	App                           string `json:"app"`
+	Platform                      string `json:"platform"`
+	MinCompatibleNativeVersion    string `json:"min_compatible_native_version"`
+	MinCompatibleAPIClientVersion string `json:"min_compatible_api_client_version"`
+}
+
+func sunsetSurfacesFromRecords(records []sunsetSurfaceRecord) []apiversioning.SunsetGateSurface {
+	surfaces := []apiversioning.SunsetGateSurface{}
+	for _, record := range records {
+		native, nativeErr := apiversioning.ParseSemVer(record.MinCompatibleNativeVersion)
+		client, clientErr := apiversioning.ParseSemVer(record.MinCompatibleAPIClientVersion)
+		if nativeErr != nil || clientErr != nil {
+			continue
+		}
+		surfaces = append(surfaces, apiversioning.SunsetGateSurface{
+			App:                           record.App,
+			Platform:                      record.Platform,
+			MinCompatibleNativeVersion:    native,
+			MinCompatibleAPIClientVersion: client,
+		})
+	}
+	return surfaces
+}
+
+func nullStringOrNil(value string) any {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	return value
+}
+
+func newProductionAdminService(config runtimeConfig) *apiversioning.AdminService {
+	if strings.TrimSpace(config.RegistryDatabaseURL) == "" {
+		return nil
+	}
+	pool, err := pgxpool.New(context.Background(), config.RegistryDatabaseURL)
+	if err != nil {
+		log.Printf("V2-050 admin store unavailable: %v", err)
+		return nil
+	}
+	service := apiversioning.NewAdminService(apiversioning.NewPostgresAdminStore(pool), nil)
+	return &service
+}
+
+func newProductionCompatibilityStateResolver(config runtimeConfig) apiversioning.CompatibilityStateResolver {
+	if strings.TrimSpace(config.RegistryDatabaseURL) == "" {
+		return nil
+	}
+	pool, err := pgxpool.New(context.Background(), config.RegistryDatabaseURL)
+	if err != nil {
+		log.Printf("V2-050 compatibility state store unavailable: %v", err)
+		return nil
+	}
+	return apiversioning.NewRegistryStore(pool)
+}
+
+func productionAdminContextResolver(config runtimeConfig) httpserver.AdminContextResolver {
+	expectedHash := strings.ToLower(strings.TrimSpace(config.AdminBearerTokenSHA256))
+	if expectedHash == "" || strings.TrimSpace(config.AdminContextHMACSecret) == "" || len(config.AdminCapabilities) == 0 {
+		return nil
+	}
+	return func(r *http.Request, requestID string) (apiversioning.AdminRequestContext, error) {
+		token, ok := bearerToken(r.Header.Get("Authorization"))
+		if !ok || sha256Hex(token) != expectedHash {
+			return apiversioning.AdminRequestContext{}, httpserver.AdminProblemError("auth.identity_session_invalid")
+		}
+		claims, err := signedAdminContextFromRequest(r, config.AdminContextHMACSecret)
+		if err != nil {
+			return apiversioning.AdminRequestContext{}, httpserver.AdminProblemError("auth.identity_session_invalid")
+		}
+		if err := claims.validate(config.AdminCapabilities, time.Now().UTC()); err != nil {
+			return apiversioning.AdminRequestContext{}, err
+		}
+		return apiversioning.AdminRequestContext{
+			ActorID:                    claims.ActorID,
+			ActorType:                  valueOrDefault(claims.ActorType, apiversioning.ActorTypeHuman),
+			RequestID:                  requestID,
+			IdempotencyKey:             strings.TrimSpace(r.Header.Get("Idempotency-Key")),
+			Capabilities:               append([]string(nil), claims.Capabilities...),
+			FreshStepUp:                claims.freshStepUp(time.Now().UTC()),
+			ReleaseApproval:            claims.ReleaseApprovalID != "" && claims.ReleaseApprovalActorID != "",
+			ReleaseApprovalActorID:     claims.ReleaseApprovalActorID,
+			APIPlatformOwnerApproval:   claims.APIPlatformOwnerApprovalID != "" && claims.APIPlatformOwnerActorID != "",
+			APIPlatformOwnerActorID:    claims.APIPlatformOwnerActorID,
+			SecuritySREApproval:        claims.SecuritySREApprovalID != "" && claims.SecuritySREApprovalActorID != "",
+			SecuritySREApprovalActorID: claims.SecuritySREApprovalActorID,
+			ApproverActorIDs:           claims.approverActorIDs(),
+		}, nil
+	}
+}
+
+const (
+	adminContextHeader          = "X-Zapna-Admin-Context"
+	adminContextSignatureHeader = "X-Zapna-Admin-Context-Signature"
+)
+
+type signedAdminContextClaims struct {
+	ActorID                    string   `json:"actor_id"`
+	ActorType                  string   `json:"actor_type"`
+	Capabilities               []string `json:"capabilities"`
+	ExpiresAt                  string   `json:"expires_at"`
+	StepUpEvidenceID           string   `json:"step_up_evidence_id"`
+	StepUpExpiresAt            string   `json:"step_up_expires_at"`
+	ReleaseApprovalID          string   `json:"release_approval_id"`
+	ReleaseApprovalActorID     string   `json:"release_approval_actor_id"`
+	APIPlatformOwnerApprovalID string   `json:"api_platform_owner_approval_id"`
+	APIPlatformOwnerActorID    string   `json:"api_platform_owner_actor_id"`
+	SecuritySREApprovalID      string   `json:"security_sre_approval_id"`
+	SecuritySREApprovalActorID string   `json:"security_sre_approval_actor_id"`
+	AdditionalApproverActorIDs []string `json:"approver_actor_ids"`
+}
+
+func signedAdminContextFromRequest(r *http.Request, secret string) (signedAdminContextClaims, error) {
+	encoded := strings.TrimSpace(r.Header.Get(adminContextHeader))
+	signature := strings.TrimPrefix(strings.TrimSpace(r.Header.Get(adminContextSignatureHeader)), "sha256=")
+	if encoded == "" || signature == "" {
+		return signedAdminContextClaims{}, errors.New("missing signed admin context")
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(encoded))
+	expected := hex.EncodeToString(mac.Sum(nil))
+	if !hmac.Equal([]byte(signature), []byte(expected)) {
+		return signedAdminContextClaims{}, errors.New("invalid signed admin context")
+	}
+	body, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		return signedAdminContextClaims{}, err
+	}
+	var claims signedAdminContextClaims
+	if err := json.Unmarshal(body, &claims); err != nil {
+		return signedAdminContextClaims{}, err
+	}
+	return claims, nil
+}
+
+func (c signedAdminContextClaims) validate(allowedCapabilities []string, now time.Time) error {
+	if c.ActorID == "" || len(c.Capabilities) == 0 {
+		return httpserver.AdminProblemError("auth.identity_session_invalid")
+	}
+	expiresAt, err := time.Parse(time.RFC3339, c.ExpiresAt)
+	if err != nil || !expiresAt.After(now) {
+		return httpserver.AdminProblemError("auth.identity_session_invalid")
+	}
+	allowed := map[string]struct{}{}
+	for _, capability := range allowedCapabilities {
+		allowed[capability] = struct{}{}
+	}
+	for _, capability := range c.Capabilities {
+		if _, ok := allowed[capability]; !ok {
+			return httpserver.AdminProblemError("auth.capability_denied")
+		}
+	}
+	return nil
+}
+
+func (c signedAdminContextClaims) freshStepUp(now time.Time) bool {
+	if c.StepUpEvidenceID == "" {
+		return false
+	}
+	expiresAt, err := time.Parse(time.RFC3339, c.StepUpExpiresAt)
+	return err == nil && expiresAt.After(now)
+}
+
+func (c signedAdminContextClaims) approverActorIDs() []string {
+	values := append([]string{}, c.AdditionalApproverActorIDs...)
+	values = append(values, c.ReleaseApprovalActorID, c.APIPlatformOwnerActorID, c.SecuritySREApprovalActorID)
+	return uniqueNonEmpty(values)
+}
+
+func uniqueNonEmpty(values []string) []string {
+	result := []string{}
+	seen := map[string]struct{}{}
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		result = append(result, value)
+	}
+	return result
+}
+
+func valueOrDefault(value, fallback string) string {
+	if strings.TrimSpace(value) == "" {
+		return fallback
+	}
+	return value
+}
+
+func bearerToken(header string) (string, bool) {
+	prefix := "Bearer "
+	if !strings.HasPrefix(header, prefix) {
+		return "", false
+	}
+	token := strings.TrimSpace(strings.TrimPrefix(header, prefix))
+	return token, token != ""
+}
+
+func serve(ctx context.Context, server *http.Server, shutdownTimeout time.Duration) error {
+	listener, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		return fmt.Errorf("listen %s: %w", server.Addr, err)
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- server.Serve(listener)
+	}()
+
+	select {
+	case err := <-errCh:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			_ = server.Close()
+			return fmt.Errorf("shutdown: %w", err)
+		}
+		err := <-errCh
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	}
+}
+
+func readinessCheckerFromEnv(environment string, lookup envLookup) api.ReadinessChecker {
+	return configuredReadinessChecker{environment: environment, lookup: lookup}
+}
+
+func (c configuredReadinessChecker) Check(context.Context) []api.DependencyStatus {
+	failClosed := c.environment == api.EnvironmentStaging || c.environment == api.EnvironmentProduction
+	statuses := make([]api.DependencyStatus, 0, len(requiredReadinessDependencies))
+	for _, dependency := range requiredReadinessDependencies {
+		value, ok := c.lookup(dependency.Env)
+		ready := !failClosed
+		detail := ""
+		if ok {
+			ready = readinessValue(value)
+			if !ready {
+				detail = "reported unready"
+			}
+		} else if failClosed {
+			detail = "not configured"
+		}
+		if detailValue, ok := c.lookup(dependency.Env + "_DETAIL"); ok {
+			detail = strings.TrimSpace(detailValue)
+		}
+		statuses = append(statuses, api.DependencyStatus{Name: dependency.Name, Ready: ready, Detail: detail})
+	}
+	return statuses
+}
+
+const (
+	stepUpJWKSPublicKeysEnv = "ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON"
+	stepUpSigningKeyEnv     = "ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON"
+)
+
+type stepUpJWKSPublicKeyConfig struct {
+	KeyID       string `json:"kid"`
+	X           string `json:"x"`
+	PublishAt   string `json:"publish_at"`
+	NotBefore   string `json:"not_before"`
+	RetiredAt   string `json:"retired_at"`
+	RetainUntil string `json:"retain_until"`
+}
+
+type stepUpSigningKeyConfig struct {
+	KeyID       string `json:"kid"`
+	D           string `json:"d"`
+	X           string `json:"x"`
+	PublishAt   string `json:"publish_at"`
+	NotBefore   string `json:"not_before"`
+	RetiredAt   string `json:"retired_at"`
+	RetainUntil string `json:"retain_until"`
+}
+
+func productionStepUpVerificationKeys(provider authstepup.StepUpJWKSProvider) []authstepup.StepUpVerificationKey {
+	switch typed := provider.(type) {
+	case authstepup.StaticStepUpJWKSProvider:
+		return append([]authstepup.StepUpVerificationKey(nil), typed.Keys...)
+	case *authstepup.StaticStepUpJWKSProvider:
+		if typed == nil {
+			return nil
+		}
+		return append([]authstepup.StepUpVerificationKey(nil), typed.Keys...)
+	default:
+		return nil
+	}
+}
+
+func stepUpJWKSProviderFromEnv(lookup envLookup) (authstepup.StepUpJWKSProvider, error) {
+	raw := strings.TrimSpace(stringFromEnv(lookup, stepUpJWKSPublicKeysEnv, ""))
+	if raw == "" {
+		return nil, nil
+	}
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	var records []stepUpJWKSPublicKeyConfig
+	if err := decoder.Decode(&records); err != nil {
+		return nil, fmt.Errorf("%s: %w", stepUpJWKSPublicKeysEnv, err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return nil, fmt.Errorf("%s: must contain one JSON array", stepUpJWKSPublicKeysEnv)
+	}
+	if len(records) == 0 {
+		return nil, fmt.Errorf("%s: at least one public key is required when configured", stepUpJWKSPublicKeysEnv)
+	}
+	keys := make([]authstepup.StepUpVerificationKey, 0, len(records))
+	for i, record := range records {
+		key, err := record.verificationKey()
+		if err != nil {
+			return nil, fmt.Errorf("%s[%d]: %w", stepUpJWKSPublicKeysEnv, i, err)
+		}
+		keys = append(keys, key)
+	}
+	if _, err := authstepup.BuildStepUpJWKS(keys, time.Now().UTC()); err != nil {
+		return nil, fmt.Errorf("%s: %w", stepUpJWKSPublicKeysEnv, err)
+	}
+	return authstepup.StaticStepUpJWKSProvider{Keys: keys}, nil
+}
+
+func stepUpSigningKeyFromEnv(lookup envLookup) (authstepup.StepUpSigningKey, bool, error) {
+	raw := strings.TrimSpace(stringFromEnv(lookup, stepUpSigningKeyEnv, ""))
+	if raw == "" {
+		return authstepup.StepUpSigningKey{}, false, nil
+	}
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	var record stepUpSigningKeyConfig
+	if err := decoder.Decode(&record); err != nil {
+		return authstepup.StepUpSigningKey{}, false, fmt.Errorf("%s: %w", stepUpSigningKeyEnv, err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return authstepup.StepUpSigningKey{}, false, fmt.Errorf("%s: must contain one JSON object", stepUpSigningKeyEnv)
+	}
+	key, err := record.signingKey()
+	if err != nil {
+		return authstepup.StepUpSigningKey{}, false, fmt.Errorf("%s: %w", stepUpSigningKeyEnv, err)
+	}
+	return key, true, nil
+}
+
+func (c stepUpJWKSPublicKeyConfig) verificationKey() (authstepup.StepUpVerificationKey, error) {
+	publicKey, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(c.X))
+	if err != nil || len(publicKey) != ed25519.PublicKeySize {
+		return authstepup.StepUpVerificationKey{}, errors.New("x must be a base64url Ed25519 public key")
+	}
+	publishAt, err := parseRequiredRFC3339("publish_at", c.PublishAt)
+	if err != nil {
+		return authstepup.StepUpVerificationKey{}, err
+	}
+	notBefore, err := parseOptionalRFC3339("not_before", c.NotBefore)
+	if err != nil {
+		return authstepup.StepUpVerificationKey{}, err
+	}
+	retiredAt, err := parseOptionalRFC3339("retired_at", c.RetiredAt)
+	if err != nil {
+		return authstepup.StepUpVerificationKey{}, err
+	}
+	retainUntil, err := parseOptionalRFC3339("retain_until", c.RetainUntil)
+	if err != nil {
+		return authstepup.StepUpVerificationKey{}, err
+	}
+	return authstepup.StepUpVerificationKey{
+		KeyID:       strings.TrimSpace(c.KeyID),
+		Algorithm:   authstepup.StepUpTokenAlgorithm,
+		Audience:    authstepup.StepUpTokenAudience,
+		Use:         authstepup.StepUpKeyUseSignature,
+		PublicKey:   append(ed25519.PublicKey(nil), publicKey...),
+		PublishAt:   publishAt,
+		NotBefore:   notBefore,
+		RetiredAt:   retiredAt,
+		RetainUntil: retainUntil,
+	}, nil
+}
+
+func (c stepUpSigningKeyConfig) signingKey() (authstepup.StepUpSigningKey, error) {
+	seed, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(c.D))
+	if err != nil || len(seed) != ed25519.SeedSize {
+		return authstepup.StepUpSigningKey{}, errors.New("d must be a base64url Ed25519 private seed")
+	}
+	privateKey := ed25519.NewKeyFromSeed(seed)
+	publicKey := privateKey.Public().(ed25519.PublicKey)
+	if strings.TrimSpace(c.X) != "" {
+		configuredPublicKey, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(c.X))
+		if err != nil || len(configuredPublicKey) != ed25519.PublicKeySize {
+			return authstepup.StepUpSigningKey{}, errors.New("x must be a base64url Ed25519 public key")
+		}
+		if !bytes.Equal(configuredPublicKey, publicKey) {
+			return authstepup.StepUpSigningKey{}, errors.New("x does not match d")
+		}
+	}
+	publishAt, err := parseRequiredRFC3339("publish_at", c.PublishAt)
+	if err != nil {
+		return authstepup.StepUpSigningKey{}, err
+	}
+	notBefore, err := parseOptionalRFC3339("not_before", c.NotBefore)
+	if err != nil {
+		return authstepup.StepUpSigningKey{}, err
+	}
+	retiredAt, err := parseOptionalRFC3339("retired_at", c.RetiredAt)
+	if err != nil {
+		return authstepup.StepUpSigningKey{}, err
+	}
+	retainUntil, err := parseOptionalRFC3339("retain_until", c.RetainUntil)
+	if err != nil {
+		return authstepup.StepUpSigningKey{}, err
+	}
+	return authstepup.StepUpSigningKey{
+		KeyID:       strings.TrimSpace(c.KeyID),
+		Algorithm:   authstepup.StepUpTokenAlgorithm,
+		Audience:    authstepup.StepUpTokenAudience,
+		Use:         authstepup.StepUpKeyUseSignature,
+		PrivateKey:  privateKey,
+		PublicKey:   publicKey,
+		PublishAt:   publishAt,
+		NotBefore:   notBefore,
+		RetiredAt:   retiredAt,
+		RetainUntil: retainUntil,
+	}, nil
+}
+
+func parseRequiredRFC3339(field string, value string) (time.Time, error) {
+	if strings.TrimSpace(value) == "" {
+		return time.Time{}, fmt.Errorf("%s is required", field)
+	}
+	return parseOptionalRFC3339(field, value)
+}
+
+func parseOptionalRFC3339(field string, value string) (time.Time, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return time.Time{}, nil
+	}
+	parsed, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%s must be RFC3339", field)
+	}
+	return parsed.UTC(), nil
+}
+
+func readinessValue(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "1", "true", "ready", "ok", "healthy":
+		return true
+	default:
+		return false
+	}
+}
+
+func mobileKillSwitchFromEnv(lookup envLookup) mobileKillSwitchConfig {
+	return mobileKillSwitchConfig{
+		BlockAll:  readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_MOBILE_KILL_SWITCH_BLOCK_ALL", "")),
+		Apps:      setFromCSV(stringFromEnv(lookup, "ZAPNA_CORE_MOBILE_KILL_SWITCH_APPS", "")),
+		Platforms: setFromCSV(stringFromEnv(lookup, "ZAPNA_CORE_MOBILE_KILL_SWITCH_PLATFORMS", "")),
+		Channels:  setFromCSV(stringFromEnv(lookup, "ZAPNA_CORE_MOBILE_KILL_SWITCH_CHANNELS", "")),
+		Routes:    setFromCSV(stringFromEnv(lookup, "ZAPNA_CORE_MOBILE_KILL_SWITCH_ROUTES", "")),
+	}
+}
+
+func mobileKillSwitchEvaluator(config mobileKillSwitchConfig) httpserver.MobileKillSwitchEvaluator {
+	return func(_ *http.Request, mobile apiversioning.MobileHeaders, route apiversioning.RouteContext) bool {
+		if config.BlockAll {
+			return true
+		}
+		return containsSet(config.Apps, mobile.App) ||
+			containsSet(config.Platforms, mobile.Platform) ||
+			containsSet(config.Channels, mobile.UpdateChannel) ||
+			containsSet(config.Routes, route.Pattern)
+	}
+}
+
+func setFromCSV(value string) map[string]struct{} {
+	result := map[string]struct{}{}
+	for _, item := range strings.Split(value, ",") {
+		item = strings.ToLower(strings.TrimSpace(item))
+		if item != "" {
+			result[item] = struct{}{}
+		}
+	}
+	return result
+}
+
+func setValuesFromCSV(value string) []string {
+	result := []string{}
+	seen := map[string]struct{}{}
+	for _, item := range strings.Split(value, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if _, ok := seen[item]; ok {
+			continue
+		}
+		seen[item] = struct{}{}
+		result = append(result, item)
+	}
+	return result
+}
+
+func containsSet(values map[string]struct{}, value string) bool {
+	if len(values) == 0 {
+		return false
+	}
+	_, ok := values[strings.ToLower(strings.TrimSpace(value))]
+	return ok
+}
+
+func configureCompatibilityTelemetry(ctx context.Context, config *runtimeConfig) (func(), error) {
+	if config == nil || config.CompatibilityTelemetry != nil {
+		return func() {}, nil
+	}
+	if compatibilityTelemetryAllowsInProcess(*config) {
+		config.CompatibilityTelemetry = apiversioning.NewTransientCompatibilityTelemetrySink(nil)
+		return func() {}, nil
+	}
+	if !strings.EqualFold(strings.TrimSpace(config.CompatibilityTelemetryBackend), "persistent_stream") {
+		return func() {}, nil
+	}
+	if strings.TrimSpace(config.RegistryDatabaseURL) == "" {
+		return func() {}, missingPersistentCompatibilityTelemetryError(config.Environment)
+	}
+	pool, err := pgxpool.New(ctx, config.RegistryDatabaseURL)
+	if err != nil {
+		return func() {}, fmt.Errorf("connect persistent compatibility telemetry: %w", err)
+	}
+	cleanup := func() { pool.Close() }
+	if err := verifyPersistentCompatibilityTelemetry(ctx, pool); err != nil {
+		cleanup()
+		return func() {}, err
+	}
+	config.CompatibilityTelemetry = apiversioning.NewPostgresCompatibilityTelemetrySink(pool, nil)
+	return cleanup, nil
+}
+
+func verifyPersistentCompatibilityTelemetry(ctx context.Context, pool *pgxpool.Pool) error {
+	if pool == nil {
+		return errors.New("persistent compatibility telemetry database is unavailable")
+	}
+	if err := pool.Ping(ctx); err != nil {
+		return fmt.Errorf("persistent compatibility telemetry database ping: %w", err)
+	}
+	var ready bool
+	if err := pool.QueryRow(ctx, `
+		SELECT to_regclass('public.api_raw_compatibility_observation') IS NOT NULL
+	`).Scan(&ready); err != nil {
+		return fmt.Errorf("verify persistent compatibility telemetry table: %w", err)
+	}
+	if !ready {
+		return errors.New("persistent compatibility telemetry table api_raw_compatibility_observation is unavailable")
+	}
+	rows, err := pool.Query(ctx, `SELECT install_id_hash FROM api_raw_compatibility_observation LIMIT 0`)
+	if err != nil {
+		return fmt.Errorf("verify persistent compatibility telemetry schema: %w", err)
+	}
+	rows.Close()
+	return nil
+}
+
+func compatibilityTelemetryUsesTransient(backend string) bool {
+	return strings.TrimSpace(backend) == "" || strings.EqualFold(strings.TrimSpace(backend), "transient")
+}
+
+func compatibilityTelemetryAllowsInProcess(config runtimeConfig) bool {
+	if !compatibilityTelemetryUsesTransient(config.CompatibilityTelemetryBackend) {
+		return false
+	}
+	return config.Environment != api.EnvironmentStaging && config.Environment != api.EnvironmentProduction
+}
+
+func compatibilityTelemetryBackendProductionSafe(backend string) bool {
+	switch strings.ToLower(strings.TrimSpace(backend)) {
+	case "persistent_stream":
+		return true
+	default:
+		return false
+	}
+}
+
+func ensureCompatibilityTelemetryAvailable(config runtimeConfig) error {
+	if !compatibilityTelemetryRequiresPersistentBackend(config.Environment) {
+		return nil
+	}
+	if config.CompatibilityTelemetry != nil {
+		return nil
+	}
+	return missingPersistentCompatibilityTelemetryError(config.Environment)
+}
+
+func missingPersistentCompatibilityTelemetryError(environment string) error {
+	if !compatibilityTelemetryRequiresPersistentBackend(environment) {
+		return nil
+	}
+	return errors.New("persistent compatibility telemetry backend is unavailable for staging and production")
+}
+
+func compatibilityTelemetryRequiresPersistentBackend(environment string) bool {
+	environment = strings.ToLower(strings.TrimSpace(environment))
+	return environment == api.EnvironmentStaging || environment == api.EnvironmentProduction
+}
+
+func environmentFromRuntimeJobStore(store *v2050RuntimeJobStore) string {
+	if store == nil {
+		return ""
+	}
+	return store.Environment
+}
+
+func validateRuntimeConfig(config runtimeConfig) error {
+	switch config.Environment {
+	case api.EnvironmentLocal, api.EnvironmentCI, api.EnvironmentStaging, api.EnvironmentProduction:
+	default:
+		return fmt.Errorf("invalid environment %q", config.Environment)
+	}
+	switch config.Listener {
+	case api.ListenerPublic, api.ListenerInternal:
+	default:
+		return fmt.Errorf("invalid listener %q", config.Listener)
+	}
+	if config.Addr == "" {
+		return errors.New("addr is required")
+	}
+	switch strings.ToLower(strings.TrimSpace(config.CompatibilityTelemetryBackend)) {
+	case "", "transient", "persistent_stream":
+	default:
+		return fmt.Errorf("invalid compatibility telemetry backend %q", config.CompatibilityTelemetryBackend)
+	}
+	if (config.Environment == api.EnvironmentStaging || config.Environment == api.EnvironmentProduction) &&
+		!compatibilityTelemetryBackendProductionSafe(config.CompatibilityTelemetryBackend) {
+		return errors.New("persistent compatibility telemetry backend is required for staging and production")
+	}
+	if (config.Environment == api.EnvironmentStaging || config.Environment == api.EnvironmentProduction) &&
+		strings.TrimSpace(config.RegistryDatabaseURL) == "" {
+		return errors.New("durable idempotency store database URL is required for staging and production")
+	}
+	for name, value := range map[string]time.Duration{
+		"read-header-timeout": config.ReadHeaderTimeout,
+		"read-timeout":        config.ReadTimeout,
+		"write-timeout":       config.WriteTimeout,
+		"idle-timeout":        config.IdleTimeout,
+		"shutdown-timeout":    config.ShutdownTimeout,
+	} {
+		if value <= 0 {
+			return fmt.Errorf("%s must be positive", name)
+		}
+	}
+	return nil
+}
+
+func validateRuntimeStepUpTokenConfig(config runtimeConfig) error {
+	if config.Environment != api.EnvironmentProduction {
+		return nil
+	}
+	if strings.TrimSpace(config.StepUpTokenIssuer) == "" {
+		return errors.New("ZAPNA_CORE_STEP_UP_TOKEN_ISSUER is required for production")
+	}
+	if len(productionStepUpVerificationKeys(config.StepUpJWKSProvider)) == 0 {
+		return errors.New("ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON is required for production")
+	}
+	if !config.StepUpSigningKeyConfigured {
+		return errors.New("ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON is required for production")
+	}
+	published, err := authstepup.BuildStepUpJWKS(productionStepUpVerificationKeys(config.StepUpJWKSProvider), time.Now().UTC())
+	if err != nil {
+		return fmt.Errorf("ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON: %w", err)
+	}
+	signingKey := config.StepUpSigningKey.VerificationKey()
+	signingPublicKey := base64.RawURLEncoding.EncodeToString(signingKey.PublicKey)
+	for _, key := range published.Keys {
+		if key.KeyID == signingKey.KeyID && key.X == signingPublicKey {
+			return nil
+		}
+	}
+	return errors.New("ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON must match a published ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON key")
+}
+
+func sha256Hex(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:])
+}
+
+func stringFromEnv(lookup envLookup, key string, fallback string) string {
+	if value, ok := lookup(key); ok && strings.TrimSpace(value) != "" {
+		return value
+	}
+	return fallback
+}
+
+func durationFromEnv(lookup envLookup, key string, fallback time.Duration) time.Duration {
+	value, ok := lookup(key)
+	if !ok || strings.TrimSpace(value) == "" {
+		return fallback
+	}
+	duration, err := time.ParseDuration(value)
+	if err != nil {
+		return fallback
+	}
+	return duration
+}

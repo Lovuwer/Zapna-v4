@@ -1,0 +1,3 @@
+ok  	github.com/zapna/core/internal/api	0.851s
+ok  	github.com/zapna/core/internal/httpserver	3.415s
+ok  	github.com/zapna/core/cmd/core	0.469s

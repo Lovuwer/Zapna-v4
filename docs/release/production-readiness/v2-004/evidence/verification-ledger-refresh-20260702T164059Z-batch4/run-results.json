@@ -1,0 +1,60 @@
+{
+  "generated_at": "2026-07-02T16:41:51.211Z",
+  "log_dir": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T164059Z-batch4",
+  "results": [
+    {
+      "name": "repo-typecheck",
+      "command": "corepack pnpm repo:typecheck --report json",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:40:59.857Z",
+      "ended_at": "2026-07-02T16:41:03.640Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T164059Z-batch4/repo-typecheck.log",
+      "tail": "    \"warnings\": 0\n  },\n  \"checks\": [\n    {\n      \"code\": \"TOOLCHAIN-TYPESCRIPT-TYPECHECK\",\n      \"status\": \"pass\",\n      \"message\": \"TypeScript typecheck completed.\",\n      \"owner\": \"Platform/SRE\",\n      \"action\": \"No action required.\",\n      \"paths\": [\n        \"tsconfig.base.json\",\n        \"tools/\"\n      ]\n    }\n  ]\n}"
+    },
+    {
+      "name": "repo-test-unit",
+      "command": "corepack pnpm repo:test:unit --report json",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:41:03.648Z",
+      "ended_at": "2026-07-02T16:41:35.988Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T164059Z-batch4/repo-test-unit.log",
+      "tail": "  ...\n# Subtest: typecheck wrapper invokes the local TypeScript CLI through node\nok 296 - typecheck wrapper invokes the local TypeScript CLI through node\n  ---\n  duration_ms: 2.4727\n  type: 'test'\n  ...\n1..296\n# tests 296\n# suites 0\n# pass 296\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 30473.8298"
+    },
+    {
+      "name": "repo-observability",
+      "command": "corepack pnpm repo:observability -- --spec V2-004 --report json --out docs/release/production-readiness/v2-004/evidence/observability-gate.json",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:41:35.999Z",
+      "ended_at": "2026-07-02T16:41:40.280Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T164059Z-batch4/repo-observability.log",
+      "tail": "        \"docs/release/production-readiness/v2-004/evidence\"\n      ]\n    }\n  ],\n  \"spec_id\": \"V2-004\",\n  \"reviewed_checkout\": {\n    \"commit_sha\": \"25bceb85c4e866c26719cb576b527e3bde98b33a\",\n    \"dirty\": true,\n    \"dirty_paths_sha256\": \"sha256:35458b6aad6b5505b068305575dc87cb9a5bc85df873b55452eec4f359466129\",\n    \"dirty_tree_sha256\": \"sha256:8e26f5bf052cda9f25ee5eb72806bb2ac856a823c1479b504669521ab8a3bb58\",\n    \"dirty_path_count\": 136\n  }\n}\n\n(node:35160) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)"
+    },
+    {
+      "name": "launch-smoke-dashboard",
+      "command": "corepack pnpm launch:smoke -- --spec V2-004 --window v2-004-staging-candidate-001 --env staging --mode dashboard --actor-role role:sre_oncall --request-id req_v2_004_dashboard_001",
+      "exit_code": 1,
+      "started_at": "2026-07-02T16:41:40.292Z",
+      "ended_at": "2026-07-02T16:41:43.585Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T164059Z-batch4/launch-smoke-dashboard.log",
+      "tail": "    {\n      \"code\": \"V2-004-SMOKE-ALERT-ARTIFACT\",\n      \"status\": \"pass\",\n      \"message\": \"Alert export exists.\",\n      \"owner\": \"Platform/SRE\",\n      \"action\": \"No action required.\",\n      \"paths\": [\n        \"infra/observability/alerts/storefront-api-base.yml\"\n      ]\n    }\n  ]\n}\n ELIFECYCLE  Command failed with exit code 1.\n\n(node:30096) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)"
+    },
+    {
+      "name": "launch-smoke-rollback",
+      "command": "corepack pnpm launch:smoke -- --spec V2-004 --window v2-004-staging-candidate-001 --env staging --mode rollback --actor-role role:sre_oncall --request-id req_v2_004_rollback_001",
+      "exit_code": 1,
+      "started_at": "2026-07-02T16:41:43.594Z",
+      "ended_at": "2026-07-02T16:41:47.888Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T164059Z-batch4/launch-smoke-rollback.log",
+      "tail": "    {\n      \"code\": \"V2-004-SMOKE-ROLLBACK-EVIDENCE\",\n      \"status\": \"pass\",\n      \"message\": \"api_rate_limit_policy preservation proved.\",\n      \"owner\": \"Platform/SRE\",\n      \"action\": \"No action required.\",\n      \"paths\": [\n        \"docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json\"\n      ]\n    }\n  ]\n}\n ELIFECYCLE  Command failed with exit code 1.\n\n(node:34880) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)"
+    },
+    {
+      "name": "repo-release-dry-run",
+      "command": "corepack pnpm repo:release-dry-run -- --spec V2-004 --candidate v2-004-staging-candidate-001 --env staging --report json",
+      "exit_code": 0,
+      "started_at": "2026-07-02T16:41:47.898Z",
+      "ended_at": "2026-07-02T16:41:51.204Z",
+      "log": "docs/release/production-readiness/v2-004/evidence/verification-ledger-refresh-20260702T164059Z-batch4/repo-release-dry-run.log",
+      "tail": "    },\n    {\n      \"code\": \"V2-004-RELEASE-ROLLBACK-POINTER\",\n      \"status\": \"pass\",\n      \"message\": \"V2-004 rollback pointer generated.\",\n      \"owner\": \"Release\",\n      \"action\": \"No action required.\",\n      \"paths\": [\n        \"docs/release/production-readiness/v2-004/evidence/rollback-pointer.v2-004-staging-candidate-001.json\"\n      ]\n    }\n  ]\n}\n\n(node:33676) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)"
+    }
+  ]
+}

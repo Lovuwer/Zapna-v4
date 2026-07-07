@@ -1,0 +1,53 @@
+{
+  "name": "v2-001-branch-protection",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": {
+    "ref_name": {
+      "include": ["refs/heads/main", "refs/heads/release/*"],
+      "exclude": []
+    }
+  },
+  "rules": [
+    { "type": "deletion" },
+    { "type": "non_fast_forward" },
+    {
+      "type": "pull_request",
+      "parameters": {
+        "dismiss_stale_reviews_on_push": true,
+        "require_code_owner_review": true,
+        "required_approving_review_count": 1
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": true,
+        "required_status_checks": [
+          { "context": "repo-layout" },
+          { "context": "repo-format" },
+          { "context": "repo-lint" },
+          { "context": "repo-typecheck" },
+          { "context": "repo-test-unit" },
+          { "context": "repo-test-integration" },
+          { "context": "api-lint" },
+          { "context": "api-check-drift" },
+          { "context": "api-compat" },
+          { "context": "db-migration-check" },
+          { "context": "repo-security" },
+          { "context": "repo-spec" },
+          { "context": "repo-docs" },
+          { "context": "repo-expo" },
+          { "context": "repo-build" },
+          { "context": "repo-observability" },
+          { "context": "repo-release-dry-run" }
+        ]
+      }
+    }
+  ],
+  "bypass_actors": [],
+  "rollback": {
+    "owner": "SRE/Security",
+    "path": "Revert the ruleset PR or apply the previous ruleset JSON through an audited rollback PR."
+  }
+}

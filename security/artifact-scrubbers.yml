@@ -1,0 +1,27 @@
+rules:
+  - id: redact-credential-like-fields
+    fields:
+      - customer_phone
+      - customer_email
+      - customer_name
+      - merchant_pan
+      - merchant_gstin
+      - merchant_bank_account
+      - merchant_ifsc
+      - app_store_secret
+      - play_store_service_account
+      - eas_token
+      - expo_token
+      - github_token
+      - auth_token
+      - refresh_token
+      - access_token
+      - api_key
+      - secret
+      - password
+      - latitude
+      - longitude
+      - precise_location
+      - device_id
+      - push_token
+    replacement: "[REDACTED]"

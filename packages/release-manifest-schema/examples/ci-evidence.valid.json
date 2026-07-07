@@ -1,0 +1,25 @@
+{
+  "schema_version": "ci-evidence.v1",
+  "spec_id": "V2-001",
+  "commit_sha": "local-uncommitted",
+  "branch": "local",
+  "gates": [
+    {
+      "gate_id": "repo-layout",
+      "status_check_name": "repo-layout",
+      "command": "corepack pnpm repo:layout --report json",
+      "exit_code": 0,
+      "artifact_path": "artifacts/repo-layout.json",
+      "owner": "Platform/SRE",
+      "retry_count": 0,
+      "waiver_id": null,
+      "correlation_id": "local-repo-layout"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "artifacts/repo-layout.json",
+      "privacy_classification": "internal_operational"
+    }
+  ]
+}

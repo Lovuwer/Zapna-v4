@@ -1,0 +1,16 @@
+{
+  "name": "@zapna/tsconfig",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "owner": "Platform",
+  "scripts": {
+    "lint": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/tsconfig:lint V2-001-01 Platform",
+    "typecheck": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/tsconfig:typecheck V2-001-01 Platform",
+    "test": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/tsconfig:test V2-001-01 Platform",
+    "build": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/tsconfig:build V2-001-01 Platform"
+  },
+  "exports": {
+    "./base": "./base.json"
+  }
+}

@@ -1,0 +1,24 @@
+$ Push-Location services/core; go test ./...; Pop-Location
+
+[stdout]
+ok  	github.com/zapna/core/cmd/core	2.529s
+ok  	github.com/zapna/core/internal/api	2.717s
+ok  	github.com/zapna/core/internal/apiversioning	2.544s
+ok  	github.com/zapna/core/internal/audit	1.810s
+ok  	github.com/zapna/core/internal/authstepup	7.324s
+?   	github.com/zapna/core/internal/authstepup/testfixtures	[no test files]
+ok  	github.com/zapna/core/internal/authz	(cached)
+?   	github.com/zapna/core/internal/buildinfo	[no test files]
+ok  	github.com/zapna/core/internal/db	2.275s
+ok  	github.com/zapna/core/internal/httpserver	3.547s
+ok  	github.com/zapna/core/internal/idempotency	2.308s
+?   	github.com/zapna/core/internal/idempotencykey	[no test files]
+ok  	github.com/zapna/core/internal/jobs	1.919s
+ok  	github.com/zapna/core/internal/observability	(cached)
+ok  	github.com/zapna/core/internal/pagination	(cached)
+ok  	github.com/zapna/core/internal/ratelimit	1.676s
+ok  	github.com/zapna/core/internal/webhooks	2.536s
+
+
+[stderr]
+

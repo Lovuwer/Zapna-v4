@@ -1,0 +1,131 @@
+{
+  "schema_version": "v2-004-staging-smoke-fixture.v1",
+  "spec_id": "V2-004",
+  "environment": "staging",
+  "window": "fixture-v2-004",
+  "generated_at": "2026-06-28T00:00:00Z",
+  "actor_role": "role:sre_oncall",
+  "request_ids": [
+    "fixture-v2-004-dashboard",
+    "fixture-v2-004-rollback"
+  ],
+  "smoke_checks": [
+    {
+      "name": "health",
+      "status": "pass",
+      "proof": "GET /health returned process liveness without DB or Redis dependency checks."
+    },
+    {
+      "name": "readiness_failure_injection",
+      "status": "pass",
+      "proof": "Readiness fixture reports dependency_unready when Postgres, audit sink, or rate limiter is unavailable."
+    },
+    {
+      "name": "rls_denial",
+      "status": "pass",
+      "proof": "Tenant-scoped read without transaction-local tenant context is denied by forced RLS."
+    },
+    {
+      "name": "safe_read",
+      "status": "pass",
+      "proof": "Safe base read returns success envelope and request correlation."
+    },
+    {
+      "name": "idempotent_mutation_fixture",
+      "status": "pass",
+      "proof": "Duplicate logical mutation fixture replays stored terminal response without duplicate side effect."
+    },
+    {
+      "name": "hidden_object_denial_with_audit",
+      "status": "pass",
+      "proof": "Hidden object fixture returns object.not_found and emits authorization.object_hidden.denied audit."
+    },
+    {
+      "name": "provider_signature_webhook",
+      "status": "pass",
+      "proof": "Provider webhook fixture verifies signature before tenant mapping."
+    },
+    {
+      "name": "tenant_unresolved_webhook",
+      "status": "pass",
+      "proof": "Verified unresolved webhook fixture persists tenant_unresolved state with stable error code."
+    },
+    {
+      "name": "rate_limit_429",
+      "status": "pass",
+      "proof": "Rate-limit fixture returns retryable 429 with policy key and reset metadata."
+    },
+    {
+      "name": "generated_client_call",
+      "status": "pass",
+      "proof": "Generated-client fixture resolves operation metadata from the committed OpenAPI package."
+    },
+    {
+      "name": "openapi_exposure_matrix",
+      "status": "pass",
+      "proof": "Public staging listener returns no schema bytes while internal token access returns the OpenAPI document."
+    },
+    {
+      "name": "dashboard_proof",
+      "status": "pass",
+      "proof": "All V2-004 dashboard exports parse and contain the required panels.",
+      "artifacts": [
+        "infra/observability/storefront-api-health-dashboard.grafana.json",
+        "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json",
+        "infra/observability/storefront-api-idempotency-dashboard.grafana.json",
+        "infra/observability/storefront-api-webhooks-dashboard.grafana.json",
+        "infra/observability/storefront-api-audit-dashboard.grafana.json",
+        "infra/observability/storefront-api-rate-limits-dashboard.grafana.json",
+        "infra/observability/storefront-api-generated-client-dashboard.grafana.json"
+      ]
+    },
+    {
+      "name": "alert_drill",
+      "status": "pass",
+      "proof": "Alert drill fixture contains firing series for every required alert without raw PII.",
+      "artifacts": [
+        "infra/observability/alerts/storefront-api-base.yml",
+        "ops/runbooks/storefront-api-base.md"
+      ]
+    },
+    {
+      "name": "rollback_drill",
+      "status": "pass",
+      "proof": "Rollback drill fixture covers route registration, generated-client hold, OpenAPI exposure, rate-limit policy, webhook dispatch, and evidence preservation.",
+      "artifacts": [
+        "docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json"
+      ]
+    }
+  ],
+  "alerts": {
+    "StorefrontAPIAuditWriteFailuresP0": {
+      "fixture_series": "storefront_api_audit_write_failures_total{event_class=\"auth\"}=1",
+      "expected": "fires"
+    },
+    "StorefrontAPIRLSForceDisabledP0": {
+      "fixture_series": "storefront_api_rls_force_enabled{table=\"api_audit_log\"}=0",
+      "expected": "fires"
+    },
+    "StorefrontAPIGeneratedClientDriftP0": {
+      "fixture_series": "storefront_api_generated_client_contract_drift_total{client=\"web\"}=1",
+      "expected": "fires"
+    },
+    "StorefrontAPIHighFiveXXRateP1": {
+      "fixture_series": "storefront_api_http_requests_total{route=\"/v1/version\",method=\"GET\",status_class=\"5xx\",error_code=\"system.internal\",audience=\"customer\"}=2",
+      "expected": "fires"
+    },
+    "StorefrontAPIWebhookUnresolvedOrDLQP1": {
+      "fixture_series": "storefront_api_webhook_receipt_age_seconds{provider=\"razorpay\",state=\"tenant_unresolved\",error_code=\"webhook.tenant_unresolved\",resolution_state=\"unresolved\",duplicate=\"false\",route_class=\"provider\"}=1200",
+      "expected": "fires"
+    },
+    "StorefrontAPIIdempotencyInProgressSlaP1": {
+      "fixture_series": "storefront_api_idempotency_in_progress_age_seconds{scope=\"storefront.fixture.v1\"}=900",
+      "expected": "fires"
+    },
+    "StorefrontAPIRateLimitDependencyDegradedP2": {
+      "fixture_series": "storefront_api_rate_limit_dependency_up{traffic_class=\"low_risk_read\"}=0",
+      "expected": "fires"
+    }
+  },
+  "privacy_assertion": "Fixture labels use route, method, status class, stable error code, audience, scope, provider, state, table, operation, policy, client, and event class only."
+}

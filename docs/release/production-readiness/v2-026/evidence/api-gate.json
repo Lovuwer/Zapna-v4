@@ -1,0 +1,119 @@
+{
+  "schema_version": "v2-026-production-readiness-gate-evidence.v1",
+  "spec_id": "V2-026",
+  "gate": "api-gate",
+  "status": "pass",
+  "result": "passed",
+  "generated_at": "2026-07-01T22:41:08.912Z",
+  "owner": "Backend/Client Platform",
+  "privacy_classification": "internal_operational",
+  "summary": {
+    "passed": 5,
+    "failed": 0,
+    "warnings": 0
+  },
+  "artifacts": [
+    {
+      "path": "docs/release/production-readiness/v2-026/evidence/command-outputs/05-api-lint.json",
+      "privacy_classification": "internal_operational"
+    },
+    {
+      "path": "docs/release/production-readiness/v2-026/evidence/command-outputs/06-api-generate.json",
+      "privacy_classification": "internal_operational"
+    },
+    {
+      "path": "docs/release/production-readiness/v2-026/evidence/command-outputs/07-api-check-drift.json",
+      "privacy_classification": "internal_operational"
+    },
+    {
+      "path": "docs/release/production-readiness/v2-026/evidence/command-outputs/08-api-compat.json",
+      "privacy_classification": "internal_operational"
+    },
+    {
+      "path": "docs/release/production-readiness/v2-026/evidence/command-outputs/09-storefront-api-usage.json",
+      "privacy_classification": "internal_operational"
+    }
+  ],
+  "checks": [
+    {
+      "code": "API-GATE-LINT",
+      "status": "pass",
+      "message": "api:lint passed; 669 passed, 0 failed.",
+      "owner": "Backend",
+      "action": "No action required.",
+      "artifact": "docs/release/production-readiness/v2-026/evidence/command-outputs/05-api-lint.json",
+      "source_gate": "api:lint",
+      "source_status": "pass",
+      "source_result": "passed",
+      "source_summary": {
+        "passed": 669,
+        "failed": 0,
+        "warnings": 0
+      }
+    },
+    {
+      "code": "API-GATE-GENERATE",
+      "status": "pass",
+      "message": "api:generate passed; 1 passed, 0 failed.",
+      "owner": "Backend",
+      "action": "No action required.",
+      "artifact": "docs/release/production-readiness/v2-026/evidence/command-outputs/06-api-generate.json",
+      "source_gate": "api:generate",
+      "source_status": "pass",
+      "source_result": "passed",
+      "source_summary": {
+        "passed": 1,
+        "failed": 0,
+        "warnings": 0
+      }
+    },
+    {
+      "code": "API-GATE-CHECK-DRIFT",
+      "status": "pass",
+      "message": "api:check-drift passed; 8 passed, 0 failed.",
+      "owner": "Backend",
+      "action": "No action required.",
+      "artifact": "docs/release/production-readiness/v2-026/evidence/command-outputs/07-api-check-drift.json",
+      "source_gate": "api:check-drift",
+      "source_status": "pass",
+      "source_result": "passed",
+      "source_summary": {
+        "passed": 8,
+        "failed": 0,
+        "warnings": 0
+      }
+    },
+    {
+      "code": "API-GATE-COMPAT",
+      "status": "pass",
+      "message": "api:compat passed; 2 passed, 0 failed.",
+      "owner": "Backend",
+      "action": "No action required.",
+      "artifact": "docs/release/production-readiness/v2-026/evidence/command-outputs/08-api-compat.json",
+      "source_gate": "api:compat",
+      "source_status": "pass",
+      "source_result": "passed",
+      "source_summary": {
+        "passed": 2,
+        "failed": 0,
+        "warnings": 0
+      }
+    },
+    {
+      "code": "API-GATE-STOREFRONT-USAGE",
+      "status": "pass",
+      "message": "storefront-api:usage passed; 1 passed, 0 failed.",
+      "owner": "Client Platform",
+      "action": "No action required.",
+      "artifact": "docs/release/production-readiness/v2-026/evidence/command-outputs/09-storefront-api-usage.json",
+      "source_gate": "storefront-api:usage",
+      "source_status": "pass",
+      "source_result": "passed",
+      "source_summary": {
+        "passed": 1,
+        "failed": 0,
+        "warnings": 0
+      }
+    }
+  ]
+}

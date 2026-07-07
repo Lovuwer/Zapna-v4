@@ -1,0 +1,8 @@
+$ Push-Location services/core; go test ./internal/observability -count=1; Pop-Location
+
+[stdout]
+ok  	github.com/zapna/core/internal/observability	1.031s
+
+
+[stderr]
+

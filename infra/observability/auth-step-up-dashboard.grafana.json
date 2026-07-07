@@ -1,0 +1,157 @@
+{
+  "title": "Auth Step-Up Hardening",
+  "panels": [
+    {
+      "title": "Provider health",
+      "targets": [
+        {
+          "expr": "sum(rate(auth_proof_provider_latency_seconds_count[5m])) by (provider, operation, outcome)"
+        }
+      ]
+    },
+    {
+      "title": "Number-intelligence circuit state",
+      "targets": [
+        {
+          "expr": "sum(rate(auth_number_intelligence_check_total[5m])) by (provider, outcome, risk_state)"
+        }
+      ]
+    },
+    {
+      "title": "Proof send and handoff outcomes",
+      "targets": [
+        {
+          "expr": "sum(rate(auth_proof_send_total[5m])) by (purpose, channel, outcome, risk_decision) or sum(rate(auth_proof_handoff_total[5m])) by (purpose, outcome, assurance_level)"
+        }
+      ]
+    },
+    {
+      "title": "Kratos denials",
+      "targets": [
+        {
+          "expr": "sum(rate(auth_identity_adapter_context_total{reason_code=\"kratos_unavailable\"}[5m])) by (actor_type, outcome, reason_code) or sum(rate(auth_kratos_session_evidence_total[5m])) by (outcome, assurance_level) or histogram_quantile(0.95, sum(rate(auth_identity_adapter_latency_seconds_bucket[5m])) by (le, outcome))"
+        }
+      ]
+    },
+    {
+      "title": "Assurance downgrades",
+      "targets": [
+        {
+          "expr": "sum(rate(auth_identity_adapter_context_total{reason_code=\"assurance_downgraded\"}[5m])) by (actor_type, outcome, reason_code)"
+        }
+      ]
+    },
+    {
+      "title": "Ambiguous identity mappings",
+      "targets": [
+        {
+          "expr": "sum(rate(auth_identity_adapter_context_total{reason_code=\"identity_ambiguous\"}[5m])) by (actor_type, outcome, reason_code)"
+        }
+      ]
+    },
+    {
+      "title": "Step-up challenge funnel",
+      "targets": [
+        {
+          "expr": "sum(rate(auth_step_up_challenge_total[5m])) by (action_key, outcome, proof_policy) or sum(rate(auth_step_up_token_consume_total[5m])) by (action_key, outcome)"
+        }
+      ]
+    },
+    {
+      "title": "Denial reasons",
+      "targets": [
+        {
+          "expr": "sum(rate(auth_step_up_denied_total[5m])) by (action_key, reason_code)"
+        }
+      ]
+    },
+    {
+      "title": "Device risk locks",
+      "targets": [
+        {
+          "expr": "sum(rate(auth_device_risk_decision_total[5m])) by (client_surface, risk_level, decision)"
+        }
+      ]
+    },
+    {
+      "title": "Provider fail-closed counts",
+      "targets": [
+        {
+          "expr": "sum(rate(auth_proof_send_total{outcome=\"provider_unavailable\"}[5m])) by (purpose, channel, outcome, risk_decision)"
+        }
+      ]
+    },
+    {
+      "title": "Exact rate-limit bucket spikes",
+      "targets": [
+        {
+          "expr": "sum(rate(auth_rate_limit_denied_total[5m])) by (bucket, purpose)"
+        }
+      ]
+    },
+    {
+      "title": "Redis fallback and fail-closed state",
+      "targets": [
+        {
+          "expr": "max(auth_rate_limit_postgres_fallback_active) by (bucket, purpose) or sum(rate(auth_rate_limit_denied_total{bucket=\"fail_closed\"}[5m])) by (bucket, purpose)"
+        }
+      ]
+    },
+    {
+      "title": "Route drift gate status",
+      "targets": [
+        {
+          "expr": "sum(increase(api_version_registry_mismatch_total[5m])) by (environment, mismatch_type) or sum(increase(auth_step_up_unregistered_route_consume_success_total[5m]))"
+        }
+      ]
+    },
+    {
+      "title": "Two-person approval aging",
+      "targets": [
+        {
+          "expr": "sum(rate(auth_two_person_approval_total[5m])) by (action_key, outcome, reason_code)"
+        }
+      ]
+    },
+    {
+      "title": "Support recovery cases",
+      "targets": [
+        {
+          "expr": "sum(rate(auth_support_recovery_total[5m])) by (outcome, reason_code)"
+        }
+      ]
+    },
+    {
+      "title": "Support recovery two-person violations",
+      "targets": [
+        {
+          "expr": "sum(rate(auth_support_recovery_two_person_violation_total[5m])) by (reason_code)"
+        }
+      ]
+    },
+    {
+      "title": "Raw-phone access counts",
+      "targets": [
+        {
+          "expr": "sum(rate(auth_raw_phone_access_total[5m])) by (purpose, producer)"
+        }
+      ]
+    },
+    {
+      "title": "Client step-up failure reasons",
+      "targets": [
+        {
+          "expr": "sum(rate(auth_step_up_denied_total[5m])) by (action_key, reason_code)"
+        }
+      ]
+    },
+    {
+      "title": "Audit write failures",
+      "targets": [
+        {
+          "expr": "sum(rate(auth_audit_write_failure_total[5m])) by (operation)"
+        }
+      ]
+    }
+  ]
+}

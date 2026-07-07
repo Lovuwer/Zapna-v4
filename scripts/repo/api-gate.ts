@@ -1,0 +1,2779 @@
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, relative } from "node:path";
+import process from "node:process";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import openapiTS, { astToString, COMMENT_HEADER } from "openapi-typescript";
+
+const OPENAPI_PATH = "packages/api-contracts/openapi/storefront-api.v1.openapi.json";
+const COMPAT_BASELINE_PATH = "packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json";
+const LEGACY_OPENAPI_ALIAS_PATH = "packages/api-contracts/openapi/core.v1.json";
+const LEGACY_COMPAT_ALIAS_PATH = "packages/api-contracts/openapi/core.v1.compat-baseline.json";
+const OLD_CLIENT_COMPAT_FIXTURE_PATH = "packages/api-contracts/fixtures/old-client-compatibility.v1.json";
+const OLD_CLIENT_PARSER_PREFIX = "packages/api-contracts/fixtures/old-clients/";
+const OLD_GENERATED_CLIENT_PACKAGE = "@zapna/api-client-ts";
+const REQUIRED_OLD_GENERATED_CLIENT_EXPORTS = [
+  "API_CLIENT_VERSION",
+  "createZapnaApiClient",
+  "metadataFromResponse",
+  "blockKindForStatus",
+];
+const API_CI_PROMOTION_EVIDENCE_PATH = "docs/release/production-readiness/v2-050/evidence/api-ci-promotion.json";
+const API_VERSION_EMERGENCY_EXCEPTION_EVIDENCE_PATH = "docs/release/production-readiness/v2-050/evidence/api-version-emergency-exception.json";
+const GENERATED_PATH = "packages/api-client-ts/src/generated/core.ts";
+const MANIFEST_PATH = "packages/api-client-ts/openapi-client-manifest.json";
+const CLIENT_PACKAGE_PATH = "packages/api-client-ts/package.json";
+const OPENAPI_TYPESCRIPT_VERSION = "7.8.0";
+const REDOCLY_VERSION = "2.35.1";
+const API_MAJOR = 1;
+const CHANGE_RANK = { none: 0, patch: 1, additive: 2, breaking: 3 };
+const HTTP_METHODS = new Set(["get", "put", "post", "delete", "options", "head", "patch", "trace"]);
+const VALID_ZAPNA_AUTH_CLASSES = new Set(["none", "bearer", "internal_network", "service_token", "provider_signature"]);
+const VALID_ZAPNA_TENANT_SOURCES = new Set(["none", "jwt_membership", "object_lookup", "provider_mapping", "platform_case", "worker_source"]);
+const STABLE_ZAPNA_LITERAL_PATTERN = /^[a-z][a-z0-9]*(?:[._][a-z0-9]+)*$/;
+const IDEMPOTENCY_SCOPE_PATTERN = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*(?:\.[a-z][a-z0-9]*(?:_[a-z0-9]+)*)+\.v[1-9][0-9]*$/;
+const STABLE_GENERATED_CLIENT_TAG_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const PACKAGE_EXPORT_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+const SENSITIVE_OPENAPI_EXAMPLE_KEY_PATTERN = /(^|[_-])(authorization|cookie|email|otp|password|phone|secret|signature|token|api[_-]?key|access[_-]?token|refresh[_-]?token)([_-]|$)/i;
+const SAFE_REDACTED_EXAMPLE_VALUE_PATTERN = /^redacted(?:[_-][a-z0-9]+)*$/i;
+const UNSAFE_OPENAPI_EXAMPLE_VALUE_PATTERNS = [
+  /\bBearer\s+[A-Za-z0-9._~+/=-]+\b/i,
+  /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i,
+  /\b(?:\+91[\s-]?|91[\s-]?)?[6-9]\d{9}\b/,
+  /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/,
+];
+const REQUIRED_V2_050_META_ROUTES = [
+  "/v1/_meta/version-policy",
+  "/v1/_meta/routes",
+  "/v1/_meta/api-namespaces",
+  "/v1/openapi.json",
+  "/v1/_meta/support/blocked-client",
+];
+const V2_026_STEP_UP_ACTIONS_FIXTURE_PATH = "packages/api-contracts/fixtures/v2-026-step-up-actions.valid.json";
+const V2_026_AUTH_PROBLEM_CODES_FIXTURE_PATH = "packages/api-contracts/fixtures/v2-026-auth-problem-codes.valid.json";
+const V2_026_CLIENT_ANALYTICS_INVALID_FIXTURE_PATH = "packages/api-contracts/fixtures/v2-026-client-analytics.invalid.json";
+const V2_026_AUTH_PROBLEM_CODES = [
+  { code: "auth.rate_limited", http_status: 429, producer: "Rate limiter" },
+  { code: "auth.provider_unavailable_fail_closed", http_status: 503, producer: "OTP/number-intelligence/provider gate" },
+  { code: "auth.device_risk_locked", http_status: 403, producer: "Device/session risk gate" },
+  { code: "auth.invalid_phone_format", http_status: 400, producer: "OTP send" },
+  { code: "auth.unsupported_client_version", http_status: 426, producer: "Version gate" },
+  { code: "auth.otp_invalid", http_status: 400, producer: "Kratos proof handoff" },
+  { code: "auth.otp_expired", http_status: 400, producer: "Kratos proof handoff" },
+  { code: "auth.otp_max_attempts", http_status: 429, producer: "Kratos proof handoff" },
+  { code: "auth.otp_risk_denied", http_status: 403, producer: "Proof send-policy gate" },
+  { code: "auth.device_binding_failed", http_status: 403, producer: "Adapter/device proof" },
+  { code: "auth.audit_unavailable", http_status: 503, producer: "Audit writer" },
+  { code: "idempotency.key_reuse", http_status: 409, producer: "V2-004 idempotency layer" },
+  { code: "auth.identity_session_invalid", http_status: 401, producer: "ZapnaAuthAdapter" },
+  { code: "auth.identity_adapter_unavailable", http_status: 503, producer: "ZapnaAuthAdapter" },
+  { code: "auth.identity_reauthentication_required", http_status: 403, producer: "ZapnaAuthAdapter" },
+  { code: "auth.step_up_required", http_status: 403, producer: "Protected route guard" },
+  { code: "auth.step_up_action_not_registered", http_status: 403, producer: "Registry guard" },
+  { code: "auth.step_up_action_disabled", http_status: 403, producer: "Registry guard" },
+  { code: "auth.capability_denied", http_status: 403, producer: "Capability guard" },
+  { code: "auth.step_up_target_not_owned", http_status: 403, producer: "Target guard" },
+  { code: "auth.step_up_target_mismatch", http_status: 403, producer: "Target guard" },
+  { code: "auth.step_up_fresh_proof_required", http_status: 403, producer: "Step-up verify" },
+  { code: "auth.step_up_fresh_proof_unavailable", http_status: 503, producer: "Proof provider/risk gate" },
+  { code: "auth.step_up_nonce_mismatch", http_status: 403, producer: "Step-up verify/consume" },
+  { code: "auth.step_up_proof_invalid", http_status: 400, producer: "Step-up verify" },
+  { code: "auth.step_up_token_consumed", http_status: 403, producer: "Protected route guard" },
+  { code: "auth.step_up_token_expired", http_status: 403, producer: "Protected route guard" },
+  { code: "auth.step_up_unavailable", http_status: 503, producer: "Registry/KMS/DB/audit guard" },
+  { code: "auth.sim_swap_risk", http_status: 403, producer: "Phone risk gate" },
+  { code: "auth.recycled_number_risk", http_status: 403, producer: "Phone risk gate" },
+  { code: "auth.case_required", http_status: 403, producer: "Support/admin guard" },
+  { code: "auth.two_person_required", http_status: 403, producer: "Approval guard" },
+  { code: "auth.two_person_same_actor_denied", http_status: 403, producer: "Approval guard" },
+  { code: "auth.support_recovery_not_approved", http_status: 403, producer: "Support recovery guard" },
+];
+const V2_026_STABLE_AUTH_PROBLEM_CODE_VALUES = new Set(V2_026_AUTH_PROBLEM_CODES.map((problem) => problem.code));
+const V2_026_STEP_UP_ACTIONS = [
+  { action_key: "account_delete", owner_spec_id: "V2-027", capability: "customer.account.delete", allowed_actor_types: ["customer"], proof_policy: "customer_otp_device", ttl_seconds: 180, target_binding: "actor", two_person_policy: "not_required", route_patterns: ["DELETE /v1/users/me"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "payment_method_remove", owner_spec_id: "V2-012", capability: "customer.payment_method.delete", allowed_actor_types: ["customer"], proof_policy: "customer_otp_device", ttl_seconds: 180, target_binding: "resource", two_person_policy: "not_required", route_patterns: ["DELETE /v1/users/me/payment-methods/{token_id}"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "address_delete", owner_spec_id: "V2-010", capability: "customer.address.delete", allowed_actor_types: ["customer"], proof_policy: "customer_otp_device", ttl_seconds: 180, target_binding: "resource", two_person_policy: "not_required", route_patterns: ["DELETE /v1/users/me/addresses/{address_id}"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "phone_number_change_commit", owner_spec_id: "V2-055", capability: "customer.phone.change", allowed_actor_types: ["customer"], proof_policy: "customer_old_and_new_phone_device", ttl_seconds: 120, target_binding: "actor", two_person_policy: "not_required", route_patterns: ["POST /v1/users/me/phone-change/{request_id}/commit"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "support_recovery_risk_unlock", owner_spec_id: "V2-026/V2-055", capability: "support.auth_recovery.risk_unlock", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 120, target_binding: "case", two_person_policy: "required", route_patterns: ["POST /v1/admin/auth-support-recovery/{case_id}/risk-unlock"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "payout_config_change", owner_spec_id: "V2-030", capability: "tenant.payout_config.write", allowed_actor_types: ["tenant_member", "platform_member"], proof_policy: "staff_totp_or_webauthn", ttl_seconds: 120, target_binding: "tenant", two_person_policy: "conditional_by_payload", route_patterns: ["PUT /v1/tenants/{tenant_id}/payout-config"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "platform_config_pricing_write", owner_spec_id: "V2-030/V2-039", capability: "platform.config.pricing.write", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 120, target_binding: "resource", two_person_policy: "required", route_patterns: ["PUT /v1/platform/config/pricing/{key}"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "team_member_suspend", owner_spec_id: "V2-030", capability: "platform.team.suspend", allowed_actor_types: ["platform_member"], proof_policy: "staff_totp_or_webauthn", ttl_seconds: 180, target_binding: "resource", two_person_policy: "conditional_by_payload", route_patterns: ["POST /v1/platform/team/{member_id}/suspend"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "two_person_approve", owner_spec_id: "V2-030", capability: "governance.approval.approve", allowed_actor_types: ["tenant_member", "platform_member"], proof_policy: "staff_totp_or_webauthn", ttl_seconds: 120, target_binding: "resource", two_person_policy: "not_required", route_patterns: ["POST /v1/platform/admin-requests/{request_id}/approve"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "risk_list_write", owner_spec_id: "V2-043", capability: "risk.list.write", allowed_actor_types: ["platform_member"], proof_policy: "staff_totp_or_webauthn", ttl_seconds: 120, target_binding: "resource", two_person_policy: "conditional_by_payload", route_patterns: ["POST /v1/admin/risk/lists/{list_id}/entries"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "legal_hold_write", owner_spec_id: "V2-052", capability: "legal_hold.write", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 120, target_binding: "case", two_person_policy: "required", route_patterns: ["POST /v1/admin/legal-holds"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "compliance_query_run", owner_spec_id: "V2-052", capability: "compliance.query.run", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 120, target_binding: "case", two_person_policy: "required", route_patterns: ["POST /v1/admin/compliance/queries"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "customer_data_export_download", owner_spec_id: "V2-053", capability: "customer.data_export.download", allowed_actor_types: ["customer"], proof_policy: "customer_otp_device", ttl_seconds: 120, target_binding: "resource", two_person_policy: "not_required", route_patterns: ["POST /v1/users/me/data-exports/{export_id}/download-session"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "session_logout_all", owner_spec_id: "V2-026", capability: "auth.session.logout_all_own", allowed_actor_types: ["customer", "tenant_member", "platform_member"], proof_policy: "customer_or_staff_strong", ttl_seconds: 120, target_binding: "actor", two_person_policy: "not_required", route_patterns: ["POST /v1/auth/logout-all", "DELETE /v1/auth/sessions/{session_id}"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "session_read_any", owner_spec_id: "V2-026", capability: "auth.session.read_any", allowed_actor_types: ["platform_member"], proof_policy: "staff_totp_or_webauthn", ttl_seconds: 120, target_binding: "case", two_person_policy: "not_required", route_patterns: ["GET /v1/auth/sessions"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "session_revoke_any", owner_spec_id: "V2-026", capability: "auth.session.revoke_any", allowed_actor_types: ["platform_member"], proof_policy: "staff_totp_or_webauthn", ttl_seconds: 120, target_binding: "case", two_person_policy: "not_required", route_patterns: ["DELETE /v1/auth/sessions/{session_id}", "POST /v1/auth/logout-all"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "customer_data_export_on_behalf", owner_spec_id: "V2-053", capability: "dpo.customer_export.on_behalf", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 120, target_binding: "case", two_person_policy: "required", route_patterns: ["POST /v1/admin/customer-data-exports/{request_id}/approve"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "tenant_data_export_download", owner_spec_id: "V2-061", capability: "tenant.data_export.download", allowed_actor_types: ["tenant_member", "platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 120, target_binding: "resource", two_person_policy: "required", route_patterns: ["POST /v1/operator/tenant-exports/{export_id}/download-session"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "csam_evidence_view", owner_spec_id: "V2-022", capability: "trust_safety.evidence.view", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 60, target_binding: "case", two_person_policy: "required", route_patterns: ["POST /v1/admin/trust-safety/evidence/{case_id}/view-session"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "gstn_credential_update", owner_spec_id: "V2-040", capability: "tenant.gstn_credentials.write", allowed_actor_types: ["tenant_member"], proof_policy: "staff_totp_or_webauthn", ttl_seconds: 120, target_binding: "tenant", two_person_policy: "conditional_by_payload", route_patterns: ["PUT /v1/operator/gstn-credentials"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "network_policy_change", owner_spec_id: "V2-030", capability: "platform.network_policy.write", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 120, target_binding: "resource", two_person_policy: "required", route_patterns: ["PUT /v1/admin/network-policy/{policy_id}"], audit_event: "auth.step_up.denied", registry_version: 1 },
+];
+const V2_026_STEP_UP_ACTION_BY_KEY = new Map(V2_026_STEP_UP_ACTIONS.map((action) => [action.action_key, action]));
+const V2_026_BLOCKED_STEP_UP_ACTION_KEYS = [
+  "account_merge",
+  "dpdp_erasure_request",
+  "dpdp_export_request",
+  "dpdp_export_download",
+  "dpdp_dpo_approve",
+  "dpdp_job_replay",
+];
+const V2_026_AUTH_METADATA_ROUTES = new Set([
+  "POST /v1/auth/otp/send",
+  "POST /v1/auth/otp/verify",
+  "POST /v1/auth/session/context",
+  "POST /v1/auth/logout",
+  "POST /v1/auth/logout-all",
+  "GET /v1/auth/sessions",
+  "DELETE /v1/auth/sessions/{session_id}",
+  "POST /v1/auth/step-up/challenges",
+  "POST /v1/auth/step-up/challenges/{challenge_id}/verify",
+  "POST /v1/admin/auth-support-recovery/{case_id}/risk-unlock",
+]);
+const V2_026_AUTH_SECURITY_EVENT_LITERALS = [
+  "auth.otp.requested",
+  "auth.otp.verified",
+  "auth.otp.failed",
+  "auth.identity_adapter.accepted",
+  "auth.identity_adapter.denied",
+  "auth.identity_adapter.reconciled",
+  "auth.identity_adapter.validated",
+  "auth.step_up.challenge_created",
+  "auth.step_up.challenge_denied",
+  "auth.step_up.proof_verified",
+  "auth.step_up.denied",
+  "auth.step_up.consumed",
+  "auth.two_person.requested",
+  "auth.two_person.approved",
+  "auth.support_recovery.opened",
+  "auth.support_recovery.executed",
+  "auth.support_recovery.rolled_back",
+  "auth.raw_phone_accessed",
+  "auth.registry.changed",
+  "auth.capability.allowed",
+  "auth.capability.denied",
+  "auth.protected_action.allowed",
+  "auth.protected_action.denied",
+  "auth.session.revoked",
+];
+const V2_026_BACKEND_AUTH_NON_PROBLEM_LITERALS = new Set([
+  "auth.sub",
+  "auth.context",
+  "auth.context.concurrent",
+  "auth.audit.write",
+  "auth.identity_adapter.validate",
+  "auth.identity_adapter.context",
+  "auth.device_binding.seed",
+  "auth.number_intelligence.check",
+  "auth.otp.dispatch.enqueue",
+  "auth.otp.send",
+  "auth.security_event.read",
+  "auth.security_event.write",
+  "auth.otp.decision.lookup",
+  "auth.otp.provider_accepted.write",
+  "auth.otp.provider_unavailable.read",
+  "auth.otp.provider_unavailable.write",
+  "auth.otp.send_decision.write",
+  "auth.otp.verify",
+  "auth.otp.verified_handoff.read",
+  "auth.otp.verified_handoff.write",
+  "auth.session.active_device_count",
+  "auth.session.context",
+  "auth.session.list",
+  "auth.session.lookup",
+  "auth.session.logout",
+  "auth.session.logout.local_revoke",
+  "auth.session.logout_all",
+  "auth.session.logout_all.local_revoke",
+  "auth.session.logout_all_own",
+  "auth.session.logout_current",
+  "auth.session.read_any",
+  "auth.session.revoke.local_revoke",
+  "auth.session.revoke_any",
+  "auth.step_up.device_status.fixture",
+  "auth.step_up.challenge.create",
+  "auth.step_up.proof.verify",
+  "auth.step_up.token.consume",
+  "auth.step_up.token.issue",
+  "auth.step_up.verify",
+  "auth.support_recovery.assert_case",
+  "auth.support_recovery.assert_device",
+  "auth.support_recovery.assert_event",
+  "auth.support_recovery.assert_two_person",
+  "auth.support_recovery.case_fixture",
+  "auth.support_recovery.device_fixture",
+  "auth.support_recovery.lookup_two_person",
+  "auth.support_recovery.rollback",
+  "auth.support_recovery.two_person_fixture",
+  "auth.two_person.case_proof_use_rls_test",
+  "auth.two_person.case_rls_test",
+  "auth.two_person.consume",
+  "auth.two_person.proof_fixture",
+  "auth.two_person.registry_fixture",
+  "auth.two_person.require",
+  "auth.telemetry",
+  ...V2_026_AUTH_SECURITY_EVENT_LITERALS,
+  ...V2_026_STEP_UP_ACTIONS.map((action) => action.audit_event),
+  ...V2_026_STEP_UP_ACTIONS.map((action) => action.capability),
+]);
+const V2_026_REQUIRED_OPENAPI_AUTH_ROUTES = new Set([
+  "POST /v1/auth/otp/send",
+  "POST /v1/auth/otp/verify",
+  "POST /v1/auth/session/context",
+  "POST /v1/auth/logout",
+  "POST /v1/auth/logout-all",
+]);
+const V2_026_RAW_SECRET_KEYS = [
+  "refresh_token",
+  "refreshToken",
+  "session_cookie",
+  "sessionCookie",
+  "bearer_token",
+  "bearerToken",
+  "raw_otp",
+  "rawOtp",
+  "verification_code",
+  "verificationCode",
+  "client_secret",
+  "clientSecret",
+  "private_key",
+  "privateKey",
+];
+const V2_026_BACKEND_ACTION_LITERAL_ROOTS = [
+  "services/core/internal/authstepup",
+];
+const V2_026_BACKEND_ACTION_LITERAL_EXEMPT_PATHS = new Set([
+  "services/core/internal/authstepup/generated_actions.go",
+  "services/core/internal/authstepup/generated_actions_test.go",
+]);
+const V2_026_BACKEND_BLOCKED_ACTION_LITERAL_EXEMPT_PATHS = new Set([
+  "services/core/internal/authstepup/registry_test.go",
+]);
+const V2_026_SHARED_AUTHZ_HELPER_EXEMPT_PATHS = new Set([
+  "services/core/internal/authstepup/authorizer_test.go",
+  "services/core/internal/authstepup/testfixtures/fixtures.go",
+]);
+const V2_026_DIRECT_TARGET_AUTHZ_EXEMPT_PATHS = new Set([
+  ...V2_026_SHARED_AUTHZ_HELPER_EXEMPT_PATHS,
+  "services/core/internal/authstepup/challenge_test.go",
+  "services/core/internal/authstepup/logout_handlers_test.go",
+  "services/core/internal/authstepup/proof_verify_test.go",
+  "services/core/internal/authstepup/protected_route_guard_test.go",
+  "services/core/internal/authstepup/session_list_test.go",
+  "services/core/internal/authstepup/target_guard_test.go",
+  "services/core/internal/authstepup/target_loader.go",
+  "services/core/internal/authstepup/target_loader_test.go",
+]);
+const V2_026_CLIENT_ANALYTICS_INVALID_CASES = [
+  { name: "secure_storage_only", field: "step_up_token", error: "raw_step_up_token_disallowed" },
+  { name: "local_cache_raw_phone_rejection", field: "phone_number", error: "raw_phone_disallowed" },
+  { name: "nested_raw_phone_rejection", field: "phone_number", error: "raw_phone_disallowed" },
+  { name: "old_runtime_typed_upgrade_error", field: "unknown_problem_code", error: "unknown_auth_problem_code_requires_upgrade" },
+  { name: "same_device_continuation_after_restart", field: "raw_device_secret", error: "raw_device_secret_disallowed" },
+  { name: "offline_high_risk_queue_denial", field: "queued_step_up_token", error: "offline_high_risk_queue_disallowed" },
+  { name: "otp_value_rejection", field: "otp", error: "raw_otp_disallowed" },
+  { name: "target_id_rejection", field: "target_id", error: "raw_target_id_disallowed" },
+  { name: "nonce_rejection", field: "nonce", error: "raw_nonce_disallowed" },
+  { name: "webauthn_payload_rejection", field: "webauthn_payload", error: "raw_webauthn_payload_disallowed" },
+  { name: "full_ip_rejection", field: "full_ip", error: "full_ip_disallowed" },
+];
+const V2_026_CLIENT_ANALYTICS_RAW_KEY_ERRORS = {
+  step_up_token: "raw_step_up_token_disallowed",
+  queued_step_up_token: "offline_high_risk_queue_disallowed",
+  phone_number: "raw_phone_disallowed",
+  raw_device_secret: "raw_device_secret_disallowed",
+  raw_otp: "raw_otp_disallowed",
+  otp: "raw_otp_disallowed",
+  otp_code: "raw_otp_disallowed",
+  verification_code: "raw_otp_disallowed",
+  target_id: "raw_target_id_disallowed",
+  nonce: "raw_nonce_disallowed",
+  challenge_nonce: "raw_nonce_disallowed",
+  webauthn_payload: "raw_webauthn_payload_disallowed",
+  full_ip: "full_ip_disallowed",
+  ip_address: "full_ip_disallowed",
+  raw_ip: "full_ip_disallowed",
+};
+const V2_026_BACKEND_AUTH_PROBLEM_LITERAL_ROOTS = [
+  "services/core/cmd/core",
+  "services/core/internal/api",
+  "services/core/internal/apiversioning",
+  "services/core/internal/authstepup",
+  "services/core/internal/authz",
+  "services/core/internal/httpserver",
+];
+const V2_026_IMPLEMENTED_STEP_UP_ROUTE_INVENTORY = new Set([
+	"POST /v1/auth/logout-all:session_logout_all",
+	"DELETE /v1/auth/sessions/{session_id}:session_logout_all",
+	"GET /v1/auth/sessions:session_read_any",
+	"DELETE /v1/auth/sessions/{session_id}:session_revoke_any",
+	"POST /v1/auth/logout-all:session_revoke_any",
+	"POST /v1/admin/auth-support-recovery/{case_id}/risk-unlock:support_recovery_risk_unlock",
+]);
+
+export async function buildGeneratedClient(root) {
+  const openapi = await readJson(join(root, OPENAPI_PATH));
+  const sourceText = await readFile(join(root, OPENAPI_PATH), "utf8");
+  const clientSource = await renderOpenAPITypeScript(root);
+  const outputHash = sha256(clientSource);
+  const operations = collectOperations(openapi);
+  const packageJson = await readJson(join(root, CLIENT_PACKAGE_PATH));
+  const apiMajor = inferAPIMajor(openapi);
+  const manifest = {
+    schema_version: "openapi-client-manifest.v1",
+    source: OPENAPI_PATH,
+    source_sha256: sha256(sourceText),
+    generator: {
+      name: "openapi-typescript",
+      version: OPENAPI_TYPESCRIPT_VERSION
+    },
+    package: {
+      name: "@zapna/api-client-ts",
+      version: packageJson.version
+    },
+    api_major: apiMajor,
+    output_files: [
+      {
+        path: GENERATED_PATH,
+        sha256: outputHash
+      }
+    ],
+    operation_count: operations.length,
+    compatibility_snapshot_sha256: sha256(stableStringify(operations)),
+    react_query_version: "5.80.7",
+    commit_sha_policy: "source_commit_or_release_candidate",
+    openapi_commit_sha_policy: "source_commit_or_release_candidate",
+    publication_state: "generated"
+  };
+
+  return { clientSource, manifest };
+}
+
+export async function writeGeneratedClient(root) {
+  const generated = await buildGeneratedClient(root);
+  await writeText(join(root, GENERATED_PATH), generated.clientSource);
+  await writeText(join(root, MANIFEST_PATH), `${JSON.stringify(generated.manifest, null, 2)}\n`);
+  return generated;
+}
+
+export async function lintOpenAPI(root) {
+  const checks = [];
+  const openapi = await readJson(join(root, OPENAPI_PATH));
+  const rateLimitPolicyRecords = await collectCommittedRateLimitPolicies(root);
+  const rateLimitPolicyVersionFindings = collectRateLimitPolicyVersionFindings(rateLimitPolicyRecords);
+  const validRateLimitPolicies = new Map(
+    rateLimitPolicyRecords
+      .filter((policy) => isValidCommittedRateLimitPolicy(policy))
+      .map((policy) => [policy.policyKey, policy]),
+  );
+  const spec = requestedSpec();
+  checks.push(redoclyCheck(root));
+  checks.push(check(openapi.openapi === "3.1.0", "API-LINT-OPENAPI-VERSION", "OpenAPI snapshot uses 3.1.0.", "Set openapi to 3.1.0.", [OPENAPI_PATH]));
+  checks.push(check(Boolean(openapi.info?.["x-owner"]), "API-LINT-OWNER", "OpenAPI info owner metadata is present.", "Add info.x-owner.", [OPENAPI_PATH]));
+  checks.push(check(rateLimitPolicyRecords.length > 0, "API-LINT-RATE-LIMIT-POLICY-SOURCE", "Committed rate-limit policy keys are discoverable.", "Add committed api_rate_limit_policy seed/config.", ["services/core/migrations", "services/core/config/api_rate_limit_policy.v1.json"]));
+  checks.push({
+    code: "API-LINT-RATE-LIMIT-POLICY-VERSION",
+    status: rateLimitPolicyVersionFindings.length === 0 ? "pass" : "fail",
+    message: rateLimitPolicyVersionFindings.length === 0
+      ? "Every committed rate-limit policy declares a stable matching policy_version."
+      : `Invalid committed rate-limit policy_version evidence: ${rateLimitPolicyVersionFindings.map((finding) => `${finding.policy_key} in ${finding.source}`).join(", ")}.`,
+    owner: "SRE",
+    action: rateLimitPolicyVersionFindings.length === 0 ? "No action required." : "Declare a positive policy_version matching the policy key .vN suffix in committed rate-limit policy config or migrations.",
+    paths: ["services/core/migrations", "services/core/config/api_rate_limit_policy.v1.json"],
+    findings: rateLimitPolicyVersionFindings,
+  });
+
+  if (spec === "V2-050") {
+    const missingMetaRoutes = REQUIRED_V2_050_META_ROUTES.filter((path) => !openapi.paths?.[path]);
+    checks.push(check(missingMetaRoutes.length === 0, "API-LINT-V2-050-META-ROUTES", "All required V2-050 stable meta routes are present.", `Missing required V2-050 stable meta routes: ${missingMetaRoutes.join(", ")}.`, [OPENAPI_PATH]));
+    const enumViolations = findOpenAPIEnumModeViolations(openapi);
+    checks.push(check(enumViolations.length === 0, "API-LINT-V2-050-ENUM-MODE", "Every OpenAPI enum declares x-zapna-enum-mode.", `Missing or invalid x-zapna-enum-mode: ${enumViolations.map((item) => item.location).join(", ")}.`, [OPENAPI_PATH]));
+  }
+  if (spec === "V2-026") {
+    checks.push(...await collectV2026AuthSurfaceChecks(root, openapi));
+  }
+
+  for (const [path, item] of Object.entries(openapi.paths ?? {})) {
+    const routeRootCode = usesCurrentAPIRouteRoots(spec) ? "API-LINT-V2-050-ROUTE-ROOT" : "API-LINT-V2-004-ROUTE-ROOT";
+    const routeRootLabel = usesCurrentAPIRouteRoots(spec) ? "V2-050" : "V2-004";
+    const routeRootAllowed = isAllowedAPIPath(path, spec) || isRetiredV2050CompatibilityAliasPath(path, item, spec);
+    checks.push(check(routeRootAllowed, routeRootCode, `${path} uses an allowed ${routeRootLabel} route root.`, `${path} is not an allowed ${routeRootLabel} route root.`, [OPENAPI_PATH]));
+    for (const [method, operation] of Object.entries(item)) {
+      if (!HTTP_METHODS.has(method.toLowerCase())) continue;
+      const opPath = `${path} ${method.toUpperCase()}`;
+      checks.push(check(Boolean(operation.operationId), "API-LINT-OPERATION-ID", `${opPath} has operationId.`, `${opPath} must define operationId.`, [OPENAPI_PATH]));
+      for (const extension of [
+        "x-zapna-tenant-source",
+        "x-zapna-auth-class",
+        "x-zapna-capability",
+        "x-zapna-object-auth",
+        "x-zapna-rate-limit",
+        "x-zapna-audit-event",
+        "x-zapna-error-codes",
+        "x-zapna-generated-client-tag",
+        "x-zapna-package-export",
+      ]) {
+        checks.push(check(operation[extension] !== undefined, "API-LINT-V2-004-METADATA", `${opPath} has ${extension}.`, `${opPath} must define ${extension}.`, [OPENAPI_PATH]));
+      }
+      const metadataFindings = collectV2004MetadataValueFindings(opPath, operation);
+      checks.push({
+        code: "API-LINT-V2-004-METADATA-VALUE",
+        status: metadataFindings.length === 0 ? "pass" : "fail",
+        message: metadataFindings.length === 0
+          ? `${opPath} metadata extension values are non-empty and stable.`
+          : `${opPath} has invalid V2-004 metadata values: ${metadataFindings.map((finding) => finding.extension).join(", ")}.`,
+        owner: "Backend",
+        action: metadataFindings.length === 0 ? "No action required." : "Use stable V2-004 metadata enum values and non-empty stable literals.",
+        paths: [OPENAPI_PATH],
+        findings: metadataFindings,
+      });
+      const securityFindings = collectV2004SecurityFindings(openapi, opPath, operation);
+      checks.push({
+        code: "API-LINT-V2-004-SECURITY",
+        status: securityFindings.length === 0 ? "pass" : "fail",
+        message: securityFindings.length === 0
+          ? `${opPath} OpenAPI security requirements match auth class.`
+          : `${opPath} OpenAPI security requirements do not match auth class: ${securityFindings.map((finding) => finding.message).join("; ")}`,
+        owner: "Security",
+        action: securityFindings.length === 0 ? "No action required." : "Add matching components.securitySchemes entries and operation.security requirements for protected routes.",
+        paths: [OPENAPI_PATH],
+        findings: securityFindings,
+      });
+      const problemCodeSchemaFindings = collectV2004ProblemCodeSchemaFindings(openapi, opPath, operation);
+      checks.push({
+        code: "API-LINT-V2-004-PROBLEM-CODE-SCHEMA",
+        status: problemCodeSchemaFindings.length === 0 ? "pass" : "fail",
+        message: problemCodeSchemaFindings.length === 0
+          ? `${opPath} route error codes are represented by ProblemEnvelope.code.`
+          : `${opPath} route error codes missing from ProblemEnvelope.code: ${problemCodeSchemaFindings.map((finding) => finding.code ?? finding.location).join(", ")}.`,
+        owner: "Backend",
+        action: problemCodeSchemaFindings.length === 0 ? "No action required." : "Add stable problem-code specs before declaring route x-zapna-error-codes.",
+        paths: [OPENAPI_PATH, "services/core/internal/api/problem.go"],
+        findings: problemCodeSchemaFindings,
+      });
+      const exampleFindings = collectV2004ExampleFindings(opPath, operation);
+      checks.push({
+        code: "API-LINT-V2-004-EXAMPLES",
+        status: exampleFindings.length === 0 ? "pass" : "fail",
+        message: exampleFindings.length === 0
+          ? `${opPath} publishes safe operation and media examples.`
+          : `${opPath} has missing or unsafe OpenAPI examples: ${exampleFindings.map((finding) => finding.message).join("; ")}.`,
+        owner: "Backend",
+        action: exampleFindings.length === 0 ? "No action required." : "Add deterministic no-secret/no-PII operation, request, and response examples.",
+        paths: [OPENAPI_PATH, "services/core/internal/api/route_record.go", "services/core/internal/api/openapi.go"],
+        findings: exampleFindings,
+      });
+      const requiresIdempotency = (["post", "put", "patch", "delete"].includes(method.toLowerCase()) || path.startsWith("/v1/webhooks/")) &&
+        !(spec === "V2-026" && method.toLowerCase() === "post" && path === "/v1/auth/session/context");
+      if (requiresIdempotency) {
+        checks.push(check(isValidIdempotencyScope(operation["x-zapna-idempotency-scope"]), "API-LINT-V2-004-IDEMPOTENCY", `${opPath} has a versioned idempotency scope.`, `${opPath} must define x-zapna-idempotency-scope as a stable versioned scope ending in .v<major>.`, [OPENAPI_PATH]));
+        const usesProviderEventKey = operation["x-zapna-auth-class"] === "provider_signature";
+        if (!usesProviderEventKey) {
+          checks.push(check(hasRequiredIdempotencyKeyParameter(operation, openapi), "API-LINT-V2-004-IDEMPOTENCY-KEY", `${opPath} exposes required Idempotency-Key header.`, `${opPath} must expose Idempotency-Key as a required header parameter for mutating HTTP idempotency.`, [OPENAPI_PATH]));
+        }
+      }
+      if (isListOperation(operation)) {
+        checks.push(check(isValidPaginationMetadata(operation["x-zapna-pagination"]), "API-LINT-V2-004-PAGINATION", `${opPath} has pagination metadata.`, `${opPath} pagination metadata must describe cursor fields, default sort, max limit, and filters.`, [OPENAPI_PATH]));
+      }
+      const rateLimitPolicy = validRateLimitPolicies.get(operation["x-zapna-rate-limit"]);
+      checks.push({
+        code: "API-LINT-RATE-LIMIT-POLICY",
+        status: rateLimitPolicy ? "pass" : "fail",
+        message: rateLimitPolicy
+          ? `${opPath} references committed rate-limit policy ${rateLimitPolicy.policyKey} version ${rateLimitPolicy.policyVersion}.`
+          : `${opPath} references unknown or invalid x-zapna-rate-limit policy ${operation["x-zapna-rate-limit"]}.`,
+        owner: "Backend",
+        action: rateLimitPolicy ? "No action required." : "Add committed api_rate_limit_policy seed/config with matching policy_version evidence.",
+        paths: [OPENAPI_PATH, "services/core/migrations", "services/core/config/api_rate_limit_policy.v1.json"],
+        policy_key: operation["x-zapna-rate-limit"],
+        policy_version: rateLimitPolicy?.policyVersion ?? null,
+        policy_source: rateLimitPolicy?.source ?? null,
+      });
+      const problemResponses = Object.entries(operation.responses ?? {})
+        .filter(([status]) => status === "default" || !status.startsWith("2"));
+      if (problemResponses.length === 0) {
+        checks.push(check(false, "API-LINT-PROBLEM-REF", `${opPath} defines a default or non-2xx problem envelope response.`, `${opPath} must define a default or non-2xx response with application/problem+json ProblemEnvelope.`, [OPENAPI_PATH]));
+      }
+      for (const [status, response] of problemResponses) {
+        if (status !== "default" && status.startsWith("2")) continue;
+        const problemRef = response?.content?.["application/problem+json"]?.schema?.["$ref"];
+        checks.push(check(problemRef === "#/components/schemas/ProblemEnvelope", "API-LINT-PROBLEM-REF", `${opPath} ${status} uses shared problem envelope.`, `${opPath} ${status} response must reference ProblemEnvelope with application/problem+json.`, [OPENAPI_PATH]));
+      }
+      if (path.startsWith("/v1/webhooks/")) {
+        const isProviderPath = isProviderWebhookPath(path);
+        const isCatchAll = /^\/v1\/webhooks\/\{provider\}\/\{event_family\}/.test(path);
+        const usesProviderSignature = operation["x-zapna-auth-class"] === "provider_signature" && operation.security?.some((entry) => Object.hasOwn(entry, "ProviderSignatureAuth"));
+        const usesBearer = operation.security?.some((entry) => Object.hasOwn(entry, "BearerAuth") || Object.hasOwn(entry, "bearerAuth"));
+        checks.push(check(isProviderPath, "API-LINT-PROVIDER-WEBHOOK-PATH", `${opPath} uses provider webhook namespace.`, `${opPath} must live under /v1/webhooks/{provider}/*; immutable callback exceptions require V2-050 evidence.`, [OPENAPI_PATH]));
+        checks.push(check(!isCatchAll, "API-LINT-PROVIDER-NO-CATCHALL", `${opPath} is not an active provider event-family catch-all.`, `${opPath} must not register /v1/webhooks/{provider}/{event_family}.`, [OPENAPI_PATH]));
+        checks.push(check(usesProviderSignature, "API-LINT-PROVIDER-SIGNATURE", `${opPath} uses ProviderSignatureAuth.`, `${opPath} must use ProviderSignatureAuth and provider_signature auth class.`, [OPENAPI_PATH]));
+        checks.push(check(!usesBearer, "API-LINT-PROVIDER-NO-BEARER", `${opPath} does not use bearer auth for provider authority.`, `${opPath} must not use bearer Authorization for provider webhook authority.`, [OPENAPI_PATH]));
+      }
+    }
+  }
+  return checks;
+}
+
+export async function checkDrift(root) {
+  const checks = [];
+  const emitted = await emitOpenAPIToTemp(root);
+  const committed = await readFile(join(root, OPENAPI_PATH), "utf8");
+  checks.push(check(emitted === committed, "DRIFT-OPENAPI-SNAPSHOT", "Committed OpenAPI snapshot matches Go emitter.", "Run corepack pnpm api:generate.", [OPENAPI_PATH, "services/core"]));
+
+  if (await fileExists(join(root, LEGACY_OPENAPI_ALIAS_PATH))) {
+    const legacy = await readFile(join(root, LEGACY_OPENAPI_ALIAS_PATH), "utf8");
+    checks.push(check(legacy === committed, "DRIFT-OPENAPI-LEGACY-ALIAS", "Legacy core.v1 OpenAPI alias matches V2-050 source artifact.", "Run corepack pnpm api:generate.", [LEGACY_OPENAPI_ALIAS_PATH, OPENAPI_PATH]));
+  }
+  if (await fileExists(join(root, COMPAT_BASELINE_PATH)) && await fileExists(join(root, LEGACY_COMPAT_ALIAS_PATH))) {
+    const baseline = await readFile(join(root, COMPAT_BASELINE_PATH), "utf8");
+    const legacyBaseline = await readFile(join(root, LEGACY_COMPAT_ALIAS_PATH), "utf8");
+    checks.push(check(legacyBaseline === baseline, "DRIFT-OPENAPI-COMPAT-ALIAS", "Legacy core.v1 compatibility baseline alias matches V2-050 baseline.", "Copy the V2-050 compatibility baseline to the legacy alias.", [LEGACY_COMPAT_ALIAS_PATH, COMPAT_BASELINE_PATH]));
+  }
+
+  const generated = await buildGeneratedClient(root);
+  const committedClient = await readFile(join(root, GENERATED_PATH), "utf8");
+  const committedManifest = await readFile(join(root, MANIFEST_PATH), "utf8");
+  checks.push(check(committedClient === generated.clientSource, "DRIFT-API-CLIENT", "Generated TypeScript client is current.", "Run corepack pnpm api:generate.", [GENERATED_PATH]));
+  checks.push(check(committedManifest === `${JSON.stringify(generated.manifest, null, 2)}\n`, "DRIFT-API-MANIFEST", "OpenAPI client manifest is current.", "Run corepack pnpm api:generate.", [MANIFEST_PATH]));
+  if (requestedSpec() === "V2-026") {
+    checks.push(...await collectV2026GeneratedArtifactChecks(root));
+  }
+  return checks;
+}
+
+export async function checkCompatibility(root, spec = requestedSpec()) {
+  if (!(await fileExists(join(root, COMPAT_BASELINE_PATH)))) {
+    return [
+      {
+        code: "DRIFT-API-COMPAT-BASELINE",
+        status: "fail",
+        message: "OpenAPI compatibility baseline is missing.",
+        owner: "Backend",
+        action: "Create the released compatibility baseline before running api:compat.",
+        paths: [COMPAT_BASELINE_PATH],
+      },
+    ];
+  }
+
+  const baseline = await readJson(join(root, COMPAT_BASELINE_PATH));
+  const current = await readJson(join(root, OPENAPI_PATH));
+  const classification = classifyOpenAPIChange(baseline, current, spec);
+  const emergencyAllowed = await emergencyExceptionAllowed(root);
+  const trailerBreakingAllowed = emergencyAllowed.allowed || introducesHigherAPIMajor(baseline, current);
+  const enumViolations = findOpenAPIEnumModeViolations(current);
+  const blockingChanges = classification.changes.filter((change) => change.change_class === "breaking" && !change.compatibility_exempt);
+  const failures = [];
+  if (enumViolations.length > 0) {
+    failures.push(`missing enum mode: ${enumViolations.map((item) => item.location).join(", ")}`);
+  }
+  if (blockingChanges.length > 0 && !emergencyAllowed.allowed) {
+    failures.push(...blockingChanges.map((change) => change.message));
+  }
+
+  const compatPaths = [OPENAPI_PATH, COMPAT_BASELINE_PATH];
+  if (emergencyAllowed.allowed) {
+    compatPaths.push(API_VERSION_EMERGENCY_EXCEPTION_EVIDENCE_PATH);
+  }
+  const compatCheck = {
+    code: "DRIFT-API-COMPAT",
+    status: failures.length === 0 ? "pass" : "fail",
+    message: failures.length === 0 ? `OpenAPI compatibility classified as ${classification.change_class}.` : failures.join("; "),
+    owner: "Backend",
+    action: failures.length === 0 ? "No action required." : "Restore same-major compatibility or attach approved V2-050 emergency exception evidence.",
+    paths: compatPaths,
+    detected_change_class: classification.change_class,
+    breaking_change_allowed_by: emergencyAllowed.reason,
+    changes: classification.changes,
+  };
+  const trailerCheck = apiChangeTrailerCheck(root, classification.change_class, trailerBreakingAllowed);
+  const oldClientCheck = await checkOldClientCompatibilityFixtures(root);
+  return [compatCheck, trailerCheck, oldClientCheck];
+}
+
+async function emitOpenAPIToTemp(root) {
+  const dir = await mkdtemp(join(tmpdir(), "zapna-openapi-"));
+  const output = join(dir, "storefront-api.v1.openapi.json");
+  const result = spawnSync("go", ["run", "./cmd/core", "--emit-openapi", output], {
+    cwd: join(root, "services/core"),
+    encoding: "utf8"
+  });
+  if (result.status !== 0) {
+    throw new Error(`go OpenAPI emission failed: ${result.stderr || result.stdout}`);
+  }
+  return readFile(output, "utf8");
+}
+
+async function renderOpenAPITypeScript(root) {
+  const ast = await openapiTS(pathToFileURL(join(root, OPENAPI_PATH)), {
+    alphabetize: true,
+  });
+  return `${COMMENT_HEADER}${astToString(ast)}`;
+}
+
+function collectOperations(openapi) {
+  const operations = [];
+  for (const [path, item] of Object.entries(openapi.paths ?? {})) {
+    for (const [method, operation] of Object.entries(item)) {
+      if (!HTTP_METHODS.has(method.toLowerCase())) continue;
+      const successRef = operation.responses?.["200"]?.content?.["application/json"]?.schema?.["$ref"] ?? "";
+      operations.push({
+        key: `${method.toLowerCase()} ${path}`,
+        path,
+        method: method.toLowerCase(),
+        operationId: operation.operationId,
+        successSchema: successRef.split("/").at(-1) ?? "unknown"
+      });
+    }
+  }
+  return operations.sort((left, right) => `${left.path}:${left.method}`.localeCompare(`${right.path}:${right.method}`));
+}
+
+function collectOperationDetails(openapi) {
+  return collectOperations(openapi).map((operation) => {
+    const item = openapi.paths?.[operation.path]?.[operation.method] ?? {};
+    return {
+      ...operation,
+      authClass: item["x-zapna-auth-class"] ?? "",
+      tenantSource: item["x-zapna-tenant-source"] ?? "",
+      idempotencyScope: item["x-zapna-idempotency-scope"] ?? "",
+      parameters: canonicalizeParameters(item.parameters, openapi),
+      statusCodes: Object.keys(item.responses ?? {}).filter((status) => status !== "default").sort(),
+      requestSchema: resolveContentSchema(item.requestBody?.content?.["application/json"]?.schema, openapi),
+      successSchemaObject: resolveContentSchema(firstSuccessJSONSchema(item.responses), openapi),
+    };
+  });
+}
+
+export function classifyOpenAPIChange(baseline, current, spec = "") {
+  const changes = [];
+  const baselineOperations = collectOperationDetails(baseline);
+  const currentByKey = new Map(collectOperationDetails(current).map((operation) => [operation.key, operation]));
+  const baselineByKey = new Map(baselineOperations.map((operation) => [operation.key, operation]));
+
+  for (const operation of baselineOperations) {
+    if (usesCurrentAPIRouteRoots(spec) && isRetiredV2050CompatibilityAlias(operation)) {
+      changes.push(change("additive", `${operation.method.toUpperCase()} ${operation.path} is a retired V2-050 compatibility alias.`, operation.path, true));
+      continue;
+    }
+    const currentOperation = currentByKey.get(operation.key);
+    if (!currentOperation) {
+      changes.push(change("breaking", `${operation.method.toUpperCase()} ${operation.path} (${operation.operationId}) was removed`, operation.path));
+      continue;
+    }
+    if (currentOperation.operationId !== operation.operationId) {
+      changes.push(change("breaking", `${operation.method.toUpperCase()} ${operation.path} operationId changed from ${operation.operationId} to ${currentOperation.operationId}`, operation.path));
+    }
+    for (const field of ["authClass", "tenantSource", "idempotencyScope"]) {
+      if ((currentOperation[field] ?? "") !== (operation[field] ?? "")) {
+        changes.push(change("breaking", `${operation.method.toUpperCase()} ${operation.path} ${field} changed from ${operation[field] ?? ""} to ${currentOperation[field] ?? ""}`, operation.path));
+      }
+    }
+    const responseCompatibilityExempt = isInternalNonClientCompatibilityOperation(operation);
+    if (stableStringify(currentOperation.statusCodes) !== stableStringify(operation.statusCodes)) {
+      changes.push(change("breaking", `${operation.method.toUpperCase()} ${operation.path} response status codes changed from ${operation.statusCodes.join(",")} to ${currentOperation.statusCodes.join(",")}`, operation.path, responseCompatibilityExempt));
+    }
+    compareParameters(operation.parameters, currentOperation.parameters, `${operation.method} ${operation.path}`, operation.path, changes);
+    compareSchemas(operation.requestSchema, currentOperation.requestSchema, "request", `${operation.method} ${operation.path} request`, changes);
+    compareSchemas(operation.successSchemaObject, currentOperation.successSchemaObject, "response", `${operation.method} ${operation.path} response`, changes, responseCompatibilityExempt);
+  }
+
+  for (const operation of collectOperationDetails(current)) {
+    if (!baselineByKey.has(operation.key)) {
+      changes.push(change("additive", `${operation.method.toUpperCase()} ${operation.path} was added`, operation.path));
+    }
+  }
+
+  return {
+    change_class: changes.reduce((max, item) => CHANGE_RANK[item.change_class] > CHANGE_RANK[max] ? item.change_class : max, "none"),
+    changes,
+  };
+}
+
+function canonicalizeParameters(parameters, openapi) {
+  if (!Array.isArray(parameters)) return [];
+  return parameters
+    .map((parameter) => canonicalizeParameter(resolveParameterRef(parameter, openapi), openapi))
+    .filter(Boolean)
+    .sort((left, right) => left.key.localeCompare(right.key));
+}
+
+function resolveParameterRef(parameter, openapi, seen = new Set()) {
+  if (!parameter || typeof parameter !== "object") return parameter;
+  if (!parameter.$ref) return parameter;
+  if (seen.has(parameter.$ref)) return parameter;
+  seen.add(parameter.$ref);
+  const name = parameter.$ref.split("/").at(-1);
+  const resolved = openapi.components?.parameters?.[name];
+  return resolved ? resolveParameterRef(resolved, openapi, seen) : parameter;
+}
+
+function canonicalizeParameter(parameter, openapi) {
+  if (!parameter || typeof parameter !== "object") return undefined;
+  const location = typeof parameter.in === "string" ? parameter.in : "";
+  const name = typeof parameter.name === "string" ? parameter.name : "";
+  if (!location || !name) return undefined;
+  const style = parameter.style ?? defaultParameterStyle(location);
+  return {
+    key: `${location}:${name}`,
+    name,
+    in: location,
+    required: location === "path" ? true : Boolean(parameter.required),
+    style,
+    explode: parameter.explode ?? (style === "form"),
+    allowReserved: parameter.allowReserved ?? false,
+    schema: parameter.schema ? resolveRefs(parameter.schema, openapi) : undefined,
+    content: canonicalizeParameterContent(parameter.content, openapi),
+  };
+}
+
+function defaultParameterStyle(location) {
+  return location === "query" || location === "cookie" ? "form" : "simple";
+}
+
+function canonicalizeParameterContent(content, openapi) {
+  if (!content || typeof content !== "object") return undefined;
+  const result = {};
+  for (const [mediaType, media] of Object.entries(content).sort(([left], [right]) => left.localeCompare(right))) {
+    result[mediaType] = {
+      schema: media?.schema ? resolveRefs(media.schema, openapi) : undefined,
+    };
+  }
+  return result;
+}
+
+function compareParameters(baseline, current, operationLocation, path, changes) {
+  const currentByKey = new Map((current ?? []).map((parameter) => [parameter.key, parameter]));
+  const baselineByKey = new Map((baseline ?? []).map((parameter) => [parameter.key, parameter]));
+
+  for (const parameter of baseline ?? []) {
+    const currentParameter = currentByKey.get(parameter.key);
+    const label = `${operationLocation} ${parameter.in} parameter ${parameter.name}`;
+    if (!currentParameter) {
+      changes.push(change("breaking", `${label} was removed`, path));
+      continue;
+    }
+    if (currentParameter.required !== parameter.required) {
+      changes.push(change("breaking", `${label} requiredness changed`, path));
+    }
+    for (const field of ["style", "explode", "allowReserved"]) {
+      if (stableStringify(currentParameter[field]) !== stableStringify(parameter[field])) {
+        changes.push(change("breaking", `${label} ${field} changed`, path));
+      }
+    }
+    if (stableStringify(stripDescription(currentParameter.content)) !== stableStringify(stripDescription(parameter.content))) {
+      changes.push(change("breaking", `${label} content changed`, path));
+    }
+    compareSchemas(parameter.schema, currentParameter.schema, "request", `${label} schema`, changes);
+  }
+
+  for (const parameter of current ?? []) {
+    if (baselineByKey.has(parameter.key)) continue;
+    changes.push(change(parameter.required ? "breaking" : "additive", `${operationLocation} ${parameter.in} parameter ${parameter.name} was added as ${parameter.required ? "required" : "optional"}`, path));
+  }
+}
+
+function compareSchemas(baseline, current, direction, location, changes, compatibilityExempt = false) {
+  if (!baseline && !current) return;
+  if (!baseline || !current) {
+    changes.push(change("breaking", `${location} schema presence changed`, location, compatibilityExempt));
+    return;
+  }
+  const baselineType = schemaType(baseline);
+  const currentType = schemaType(current);
+  if (baselineType !== currentType || (baseline.format ?? "") !== (current.format ?? "") || (baseline["x-zapna-unit"] ?? "") !== (current["x-zapna-unit"] ?? "")) {
+    changes.push(change("breaking", `${location} field type, format, or unit changed`, location, compatibilityExempt));
+    return;
+  }
+  compareEnumSchema(baseline, current, location, changes, compatibilityExempt);
+
+  if (baselineType === "object") {
+    const baselineProps = baseline.properties ?? {};
+    const currentProps = current.properties ?? {};
+    const baselineRequired = new Set(baseline.required ?? []);
+    const currentRequired = new Set(current.required ?? []);
+    for (const prop of Object.keys(baselineProps)) {
+      if (!Object.hasOwn(currentProps, prop)) {
+        changes.push(change("breaking", `${location}.${prop} was removed`, location, compatibilityExempt));
+        continue;
+      }
+      if (baselineRequired.has(prop) !== currentRequired.has(prop)) {
+        changes.push(change("breaking", `${location}.${prop} requiredness changed`, location, compatibilityExempt));
+      }
+      compareSchemas(baselineProps[prop], currentProps[prop], direction, `${location}.${prop}`, changes, compatibilityExempt);
+    }
+    for (const prop of Object.keys(currentProps)) {
+      if (Object.hasOwn(baselineProps, prop)) continue;
+      changes.push(change(currentRequired.has(prop) ? "breaking" : "additive", `${location}.${prop} was added as ${currentRequired.has(prop) ? "required" : "optional"}`, location, compatibilityExempt && currentRequired.has(prop)));
+    }
+    return;
+  }
+  if (baselineType === "array") {
+    compareSchemas(baseline.items, current.items, direction, `${location}[]`, changes, compatibilityExempt);
+    return;
+  }
+  if (stableStringify(stripDescription(baseline)) !== stableStringify(stripDescription(current))) {
+    changes.push(change("breaking", `${location} schema changed`, location, compatibilityExempt));
+  }
+}
+
+function compareEnumSchema(baseline, current, location, changes, compatibilityExempt = false) {
+  if (!Array.isArray(baseline.enum) && !Array.isArray(current.enum)) return;
+  if (!Array.isArray(baseline.enum) || !Array.isArray(current.enum)) {
+    changes.push(change("breaking", `${location} enum presence changed`, location, compatibilityExempt));
+    return;
+  }
+  const mode = current["x-zapna-enum-mode"] ?? baseline["x-zapna-enum-mode"];
+  const before = new Set(baseline.enum.map(String));
+  const after = new Set(current.enum.map(String));
+  const removed = [...before].filter((value) => !after.has(value));
+  const added = [...after].filter((value) => !before.has(value));
+  if (removed.length > 0 || (mode === "closed" && added.length > 0)) {
+    changes.push(change("breaking", `${location} closed enum values changed`, location, compatibilityExempt));
+    return;
+  }
+  if (mode === "open" && added.length > 0) {
+    changes.push(change("additive", `${location} open enum values were added`, location));
+  }
+}
+
+export function findOpenAPIEnumModeViolations(openapi) {
+  const violations = [];
+  visitSchema(openapi, "openapi", (schema, location) => {
+    if (!Array.isArray(schema.enum)) return;
+    const mode = schema["x-zapna-enum-mode"];
+    if (mode !== "open" && mode !== "closed") {
+      violations.push({ location, mode });
+    }
+  });
+  return violations;
+}
+
+export async function checkOldClientCompatibilityFixtures(root) {
+  if (!(await fileExists(join(root, OLD_CLIENT_COMPAT_FIXTURE_PATH)))) {
+    return {
+      code: "OLD-CLIENT-COMPAT-FIXTURES",
+      status: "fail",
+      message: "Old-client compatibility fixtures are missing.",
+      owner: "Client Platform",
+      action: "Add supported old-client compatibility fixtures for V2-050.",
+      paths: [OLD_CLIENT_COMPAT_FIXTURE_PATH],
+    };
+  }
+  const fixture = await readJson(join(root, OLD_CLIENT_COMPAT_FIXTURE_PATH));
+  const failures = [];
+  if (fixture.schema_version !== "old-client-compatibility-fixtures.v1") {
+    failures.push("fixture schema_version must be old-client-compatibility-fixtures.v1");
+  }
+  for (const key of [
+    "unknown_optional_response_fields",
+    "new_optional_request_defaults",
+    "deprecated_route_headers",
+    "sunset_route_problems",
+    "blocked_client_problems",
+    "support_windows",
+  ]) {
+    if (!Array.isArray(fixture[key]) || fixture[key].length === 0) {
+      failures.push(`${key} must include at least one fixture`);
+    }
+  }
+  const blockedStatuses = new Set((fixture.blocked_client_problems ?? []).map((item) => item.expected_status));
+  for (const requiredStatus of [426, 503]) {
+    if (!blockedStatuses.has(requiredStatus)) {
+      failures.push(`blocked_client_problems must include expected_status ${requiredStatus}`);
+    }
+  }
+
+  for (const item of fixture.unknown_optional_response_fields ?? []) {
+    for (const pointer of item.required_known_fields ?? []) {
+      if (readPointer(item.current_response, pointer) === undefined) {
+        failures.push(`${item.name} missing required old-client field ${pointer}`);
+      }
+    }
+  }
+
+  for (const item of fixture.new_optional_request_defaults ?? []) {
+    for (const [field, expected] of Object.entries(item.expected_defaults ?? {})) {
+      if (Object.hasOwn(item.old_client_request_body ?? {}, field)) {
+        failures.push(`${item.name} old-client request unexpectedly included new optional field ${field}`);
+      }
+      if (stableStringify(item.server_defaulted_body?.[field]) !== stableStringify(expected)) {
+        failures.push(`${item.name} default for ${field} = ${stableStringify(item.server_defaulted_body?.[field])}, want ${stableStringify(expected)}`);
+      }
+    }
+  }
+
+  for (const item of fixture.deprecated_route_headers ?? []) {
+    for (const header of ["Deprecation", "Sunset", "Link", "X-Zapna-Route-Status", "X-Zapna-Schema-Version"]) {
+      if (!item.headers?.[header]) failures.push(`${item.name} missing ${header}`);
+    }
+    if (item.client_warning_metadata?.route_status !== "deprecated") {
+      failures.push(`${item.name} missing deprecated warning metadata`);
+    }
+  }
+
+  for (const item of fixture.sunset_route_problems ?? []) {
+    if (item.status !== 410) failures.push(`${item.name} status ${item.status}, want 410`);
+    if (!item.problem?.meta?.successor || !item.problem?.meta?.migration_doc) {
+      failures.push(`${item.name} sunset problem missing successor or migration_doc`);
+    }
+  }
+
+  for (const item of fixture.blocked_client_problems ?? []) {
+    if (item.status !== item.expected_status) failures.push(`${item.name} status ${item.status}, want ${item.expected_status}`);
+    if (!["426", "503"].includes(String(item.expected_status))) {
+      failures.push(`${item.name} expected status must be 426 or 503`);
+    }
+    if (!item.support_route) failures.push(`${item.name} missing support_route`);
+  }
+
+  for (const item of fixture.support_windows ?? []) {
+    const computed = computeSupportUntil(item);
+    if (computed === null) {
+      if (item.expected_support_continues !== true) {
+        failures.push(`${item.name} has fewer than two compatible production releases and must mark expected_support_continues=true`);
+      }
+      continue;
+    }
+    if (computed !== item.expected_support_until_at) {
+      failures.push(`${item.name} support_until_at ${computed}, want ${item.expected_support_until_at}`);
+    }
+  }
+
+  await validateSupportedOldClientParsers(root, fixture, failures);
+
+  return {
+    code: "DRIFT-OLD-CLIENT-COMPAT-FIXTURES",
+    status: failures.length === 0 ? "pass" : "fail",
+    message: failures.length === 0 ? "Old-client compatibility fixtures passed." : failures.join("; "),
+    owner: "Client Platform",
+    action: failures.length === 0 ? "No action required." : "Fix old-client compatibility fixtures or current response behavior.",
+    paths: [OLD_CLIENT_COMPAT_FIXTURE_PATH],
+  };
+}
+
+async function validateSupportedOldClientParsers(root, fixture, failures) {
+  const clients = fixture.supported_old_clients;
+  if (!Array.isArray(clients) || clients.length === 0) {
+    failures.push("supported_old_clients must include at least one executable frozen generated client runner");
+    return;
+  }
+
+  const requiredVersions = supportedOldClientVersionsFromReleaseEvidence(fixture, failures);
+  const parserVersions = new Set();
+  for (const client of clients) {
+    const version = client?.client_package_version;
+    const clientModule = client?.client_module;
+    if (!version || typeof version !== "string") {
+      failures.push("supported_old_clients entries must declare client_package_version");
+      continue;
+    }
+    if (client.client_package_name !== OLD_GENERATED_CLIENT_PACKAGE) {
+      failures.push(`${version} client_package_name must be ${OLD_GENERATED_CLIENT_PACKAGE}`);
+    }
+    if (client.generated_client_snapshot !== true) {
+      failures.push(`${version} must declare generated_client_snapshot=true`);
+    }
+    if (client.parser_module) {
+      failures.push(`${version} parser_module is parser-only evidence; use client_module with a frozen generated client runner`);
+    }
+    if (!clientModule || typeof clientModule !== "string" || !clientModule.startsWith(OLD_CLIENT_PARSER_PREFIX)) {
+      failures.push(`${version} client_module must live under ${OLD_CLIENT_PARSER_PREFIX}`);
+      continue;
+    }
+    if (!Array.isArray(client.fixtures) || client.fixtures.length === 0) {
+      failures.push(`${version} supported_old_clients entry must include executable fixtures`);
+      continue;
+    }
+
+    parserVersions.add(version);
+    let runner;
+    try {
+      const module = await import(pathToFileURL(join(root, clientModule)).href);
+      const manifest = module.OLD_GENERATED_CLIENT_SNAPSHOT;
+      if (!frozenOldGeneratedClientManifestValid(manifest, version)) {
+        failures.push(`${version} client_module must export OLD_GENERATED_CLIENT_SNAPSHOT matching ${OLD_GENERATED_CLIENT_PACKAGE}@${version}`);
+        continue;
+      }
+      const surfaceFailures = oldGeneratedClientPublicSurfaceFailures(module, version);
+      if (surfaceFailures.length > 0) {
+        failures.push(`${version} frozen generated client public surface invalid: ${surfaceFailures.join(", ")}`);
+        continue;
+      }
+      if (typeof module.createOldGeneratedClientFixtureRunner !== "function") {
+        failures.push(`${version} client_module must export createOldGeneratedClientFixtureRunner`);
+        continue;
+      }
+      runner = await module.createOldGeneratedClientFixtureRunner();
+    } catch (error) {
+      failures.push(`${version} client_module could not be imported: ${error.message}`);
+      continue;
+    }
+    if (!runner || typeof runner.executeFixture !== "function") {
+      failures.push(`${version} frozen generated client runner must expose executeFixture`);
+      continue;
+    }
+
+    for (const parserCase of client.fixtures) {
+      const executableFixture = executableOldClientFixture(fixture, parserCase, failures);
+      if (!executableFixture) continue;
+      try {
+        const actual = await runner.executeFixture(executableFixture);
+        if (stableStringify(actual) !== stableStringify(parserCase.expected_result)) {
+          failures.push(`${version} ${parserCase.name} parsed ${stableStringify(actual)}, want ${stableStringify(parserCase.expected_result)}`);
+        }
+      } catch (error) {
+        failures.push(`${version} ${parserCase.name} frozen generated client runner failed: ${error.message}`);
+      }
+    }
+  }
+
+  for (const version of requiredVersions) {
+    if (!parserVersions.has(version)) {
+      failures.push(`supported_old_clients missing executable parser for release api_client_version ${version}`);
+    }
+  }
+}
+
+function frozenOldGeneratedClientManifestValid(manifest, version) {
+  return manifest?.package_name === OLD_GENERATED_CLIENT_PACKAGE
+    && manifest?.package_version === version
+    && manifest?.generated_client_snapshot === true
+    && manifest?.api_major === API_MAJOR
+    && typeof manifest?.generated_core_sha256 === "string"
+    && manifest.generated_core_sha256.startsWith("sha256:")
+    && Array.isArray(manifest?.public_exports)
+    && REQUIRED_OLD_GENERATED_CLIENT_EXPORTS.every((exportName) => manifest.public_exports.includes(exportName))
+    && Array.isArray(manifest?.exercised_behaviors)
+    && ["unknown_optional_response_fields", "new_optional_request_defaults", "deprecated_route_headers", "sunset_route_problems", "blocked_client_problems"].every((behavior) => manifest.exercised_behaviors.includes(behavior));
+}
+
+function oldGeneratedClientPublicSurfaceFailures(module, version) {
+  const failures = [];
+  if (module.API_CLIENT_VERSION !== version) {
+    failures.push(`API_CLIENT_VERSION must equal ${version}`);
+  }
+  for (const exportName of REQUIRED_OLD_GENERATED_CLIENT_EXPORTS) {
+    if (exportName === "API_CLIENT_VERSION") continue;
+    if (typeof module[exportName] !== "function") {
+      failures.push(`${exportName} must be exported`);
+    }
+  }
+  return failures;
+}
+
+function supportedOldClientVersionsFromReleaseEvidence(fixture, failures) {
+  const versions = new Set();
+  for (const window of fixture.support_windows ?? []) {
+    for (const release of window.production_releases ?? []) {
+      if (!release.compatible) continue;
+      if (!release.api_client_version) {
+        failures.push(`${window.name} compatible production release ${release.production_release_sequence} missing api_client_version`);
+        continue;
+      }
+      versions.add(release.api_client_version);
+    }
+  }
+  return versions;
+}
+
+function executableOldClientFixture(fixture, parserCase, failures) {
+  const category = parserCase?.source_category;
+  const sourceName = parserCase?.source_name;
+  if (!category || !sourceName) {
+    failures.push(`${parserCase?.name ?? "unnamed parser fixture"} must reference source_category and source_name`);
+    return null;
+  }
+  const source = (fixture[category] ?? []).find((item) => item.name === sourceName);
+  if (!source) {
+    failures.push(`${parserCase.name} references missing ${category}/${sourceName}`);
+    return null;
+  }
+  return { ...source, kind: category, parser_fixture_name: parserCase.name };
+}
+
+function readPointer(value, pointer) {
+  if (pointer === "" || pointer === "/") return value;
+  let current = value;
+  for (const raw of pointer.split("/").slice(1)) {
+    const segment = raw.replaceAll("~1", "/").replaceAll("~0", "~");
+    current = current?.[segment];
+    if (current === undefined) return undefined;
+  }
+  return current;
+}
+
+function computeSupportUntil(item) {
+  const supportStart = addDaysUTC(item.policy_or_route_support_started_at, 180);
+  const compatible = [...(item.production_releases ?? [])]
+    .filter((release) => release.compatible)
+    .sort((left, right) => Number(left.production_release_sequence) - Number(right.production_release_sequence));
+  const secondCompatible = compatible[1];
+  if (!secondCompatible) return null;
+  const releaseWindow = addDaysUTC(secondCompatible.released_at, 14);
+  return new Date(releaseWindow) > new Date(supportStart) ? releaseWindow : supportStart;
+}
+
+function addDaysUTC(isoDate, days) {
+  const date = new Date(isoDate);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString();
+}
+
+function visitSchema(value, location, visitor) {
+  if (!value || typeof value !== "object") return;
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => visitSchema(item, `${location}[${index}]`, visitor));
+    return;
+  }
+  visitor(value, location);
+  for (const [key, child] of Object.entries(value)) {
+    visitSchema(child, `${location}.${key}`, visitor);
+  }
+}
+
+function firstSuccessJSONSchema(responses) {
+  for (const status of Object.keys(responses ?? {}).sort()) {
+    if (!status.startsWith("2")) continue;
+    return responses[status]?.content?.["application/json"]?.schema;
+  }
+  return undefined;
+}
+
+function resolveContentSchema(schema, openapi) {
+  if (!schema) return undefined;
+  if (schema.$ref) {
+    const name = schema.$ref.split("/").at(-1);
+    return openapi.components?.schemas?.[name] ? resolveRefs(openapi.components.schemas[name], openapi) : schema;
+  }
+  return resolveRefs(schema, openapi);
+}
+
+function resolveRefs(schema, openapi, seen = new Set()) {
+  if (!schema || typeof schema !== "object") return schema;
+  if (Array.isArray(schema)) return schema.map((item) => resolveRefs(item, openapi, seen));
+  if (schema.$ref) {
+    if (seen.has(schema.$ref)) return schema;
+    seen.add(schema.$ref);
+    const name = schema.$ref.split("/").at(-1);
+    return resolveRefs(openapi.components?.schemas?.[name] ?? schema, openapi, seen);
+  }
+  const resolved = {};
+  for (const [key, value] of Object.entries(schema)) {
+    resolved[key] = resolveRefs(value, openapi, seen);
+  }
+  return resolved;
+}
+
+function schemaType(schema) {
+  const type = schema?.type;
+  if (Array.isArray(type)) return type.sort().join("|");
+  if (typeof type === "string") return type;
+  if (schema?.properties) return "object";
+  if (schema?.items) return "array";
+  return "";
+}
+
+function stripDescription(value) {
+  if (!value || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(stripDescription);
+  const out = {};
+  for (const [key, child] of Object.entries(value)) {
+    if (["description", "title", "examples", "example"].includes(key)) continue;
+    out[key] = stripDescription(child);
+  }
+  return out;
+}
+
+function change(changeClass, message, path, compatibilityExempt = false) {
+  return { change_class: changeClass, message, path, compatibility_exempt: compatibilityExempt };
+}
+
+function isInternalNonClientCompatibilityOperation(operation) {
+  return operation.authClass === "internal_network" || operation.path === "/metrics" || operation.path === "/v1/openapi.json" || operation.path === "/v1/version";
+}
+
+function isAllowedV2004Path(path) {
+  if (["/health", "/readiness", "/metrics", "/v1/openapi.json", "/v1/version"].includes(path)) return true;
+  if (
+    [
+      "/v1/_meta/api-namespaces",
+      "/v1/_meta/routes",
+      "/v1/_meta/support/blocked-client",
+      "/v1/_meta/version-policy",
+      "/v1/_meta/web-build",
+    ].includes(path)
+  ) return true;
+  if (/^\/v1\/webhooks\/(?:\{provider\}|[a-z][a-z0-9_-]*)$/.test(path)) return false;
+  return [
+    "/v1/public/",
+    "/v1/auth/",
+    "/v1/customer/",
+    "/v1/operator/",
+    "/v1/admin/",
+    "/v1/system/",
+    "/v1/webhooks/",
+  ].some((prefix) => path.startsWith(prefix)) && !path.startsWith("/v1/op/") && !path.startsWith("/v1/platform/") && !path.includes("{tenant_slug}");
+}
+
+function isRetiredV2050CompatibilityAlias(operation) {
+  return operation.key === "get /v1/version" && operation.operationId === "getVersion";
+}
+
+function isRetiredV2050CompatibilityAliasPath(path, item, spec) {
+  if (!usesCurrentAPIRouteRoots(spec) || path !== "/v1/version" || !item || typeof item !== "object") {
+    return false;
+  }
+  const methods = Object.entries(item).filter(([method]) => HTTP_METHODS.has(method.toLowerCase()));
+  return methods.length === 1 && methods[0][0].toLowerCase() === "get" && methods[0][1]?.operationId === "getVersion";
+}
+
+export function isAllowedAPIPath(path, spec) {
+  if (!usesCurrentAPIRouteRoots(spec)) return isAllowedV2004Path(path);
+  if (["/health", "/readiness", "/metrics", "/v1/openapi.json"].includes(path)) return true;
+  if (isStaticAssetPath(path)) return true;
+  if (path === "/v1/_meta" || path.startsWith("/v1/_meta/")) return true;
+  if (
+    path.startsWith("/v1/op/") ||
+    path.startsWith("/v1/platform/") ||
+    path.startsWith("/operator/") ||
+    path.includes("{tenant_slug}") ||
+    /^\/v1\/webhooks\/\{provider\}\/\{event_family\}/.test(path)
+  ) {
+    return false;
+  }
+  if (
+    /^\/v1\/admin\/api-versioning\/(?:namespaces|routes|mobile-policies|compatibility)$/.test(path) ||
+    /^\/v1\/admin\/api-versioning\/(?:routes|mobile-policies)\/\{[^/{}]+\}$/.test(path) ||
+    /^\/v1\/admin\/api-versioning\/routes\/\{[^/{}]+\}\/emergency-sunset$/.test(path) ||
+    /^\/v1\/admin\/api-versioning\/eas-rollouts\/\{[^/{}]+\}\/decision$/.test(path) ||
+    /^\/v1\/admin\/auth-support-recovery\/\{case_id\}\/risk-unlock$/.test(path)
+  ) {
+    return true;
+  }
+  if (/^\/v1\/auth\/step-up\/challenges\/\{challenge_id\}\/verify$/.test(path)) {
+    return true;
+  }
+  if (/^\/v1\/webhooks\/(?:\{provider\}|[a-z][a-z0-9_-]*)\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))*$/.test(path)) {
+    return true;
+  }
+  return [
+    /^\/v1\/auth\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))?$/,
+    /^\/v1\/customer\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))?$/,
+    /^\/v1\/operator\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))?$/,
+    /^\/v1\/owner\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))?$/,
+    /^\/v1\/admin\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))?$/,
+    /^\/v1\/mobile\/(?:customer|picker|rider)\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))?$/,
+    /^\/v1\/web\/\{surface\}\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))?$/,
+  ].some((pattern) => pattern.test(path));
+}
+
+function usesCurrentAPIRouteRoots(spec) {
+  return spec === "V2-050" || spec === "V2-026";
+}
+
+function isStaticAssetPath(path) {
+  return path.startsWith("/assets/") || path.startsWith("/static/") || path === "/favicon.ico";
+}
+
+function requestedSpec() {
+  const index = process.argv.indexOf("--spec");
+  return index >= 0 ? process.argv[index + 1] : "V2-050";
+}
+
+export async function apiGateMode(root, spec = requestedSpec()) {
+  if (spec !== "V2-050") return "blocking";
+  try {
+    const evidence = await readJson(join(root, API_CI_PROMOTION_EVIDENCE_PATH));
+    return apiPromotionEvidenceComplete(evidence) ? "blocking" : "warning";
+  } catch {
+    return "warning";
+  }
+}
+
+function specPromotionArtifact() {
+  if (requestedSpec() !== "V2-050") return [];
+  return [
+    {
+      path: API_CI_PROMOTION_EVIDENCE_PATH,
+      privacy_classification: "internal_operational",
+    },
+  ];
+}
+
+function apiPromotionEvidenceComplete(evidence) {
+  if (evidence?.schema_version !== "api-ci-promotion.v1" || evidence?.spec_id !== "V2-050") return false;
+  if (!atLeastDaysBetween(evidence.warning_mode_started_at, evidence.blocking_promoted_at, 7)) return false;
+  if (evidence.signoffs?.api_platform_owner?.approved !== true) return false;
+  if (evidence.signoffs?.release_owner?.approved !== true) return false;
+  if (!atLeastNumber(evidence.zero_blocking_warnings_business_days, 5)) return false;
+  if (evidence.generated_client_diff_clean !== true) return false;
+  if (evidence.old_client_fixtures_passing !== true) return false;
+  if (!lessThanNumber(evidence.non_blocking_flaky_warning_rate, 0.01)) return false;
+  return evidence.no_request_or_response_bodies === true;
+}
+
+export async function collectV2026AuthSurfaceChecks(root, openapi) {
+  const checks = [];
+  checks.push(...await collectV2026GeneratedArtifactChecks(root));
+
+  const stepUpFixture = await safeReadJson(join(root, V2_026_STEP_UP_ACTIONS_FIXTURE_PATH));
+  const routeInventory = stepUpFixture.ok && Array.isArray(stepUpFixture.value?.route_inventory) ? stepUpFixture.value.route_inventory : [];
+  const routeFindings = collectV2026RouteMetadataFindings(openapi, routeInventory);
+  checks.push(check(
+    routeFindings.length === 0,
+    "API-LINT-V2-026-AUTH-ROUTE-METADATA",
+    "V2-026 auth route metadata and registry route inventory are consistent.",
+    `Fix V2-026 auth route metadata: ${routeFindings.map((finding) => finding.message).join("; ")}.`,
+    [OPENAPI_PATH, V2_026_STEP_UP_ACTIONS_FIXTURE_PATH]
+  ));
+  checks.at(-1).findings = routeFindings;
+
+  const rawSecretFindings = collectV2026RawSecretFindings(openapi);
+  checks.push(check(
+    rawSecretFindings.length === 0,
+    "API-LINT-V2-026-RAW-SECRET-EXAMPLES",
+    "V2-026 OpenAPI examples do not publish raw auth secrets or local refresh-token authority.",
+    `Remove raw auth secret examples: ${rawSecretFindings.map((finding) => finding.location).join(", ")}.`,
+    [OPENAPI_PATH]
+  ));
+  checks.at(-1).findings = rawSecretFindings;
+
+  const problemEnvelopeFindings = collectV2026ProblemEnvelopeFindings(openapi);
+  checks.push(check(
+    problemEnvelopeFindings.length === 0,
+    "API-LINT-V2-026-PROBLEM-CODE-ENUM",
+    "ProblemEnvelope.code publishes every stable V2-026 auth problem code.",
+    `Fix ProblemEnvelope.code enum: ${problemEnvelopeFindings.map((finding) => finding.message).join("; ")}.`,
+    [OPENAPI_PATH, "services/core/internal/api/openapi.go", "services/core/internal/api/problem.go"]
+  ));
+  checks.at(-1).findings = problemEnvelopeFindings;
+
+  const backendAuthCodeFindings = await collectV2026BackendAuthProblemCodeFindings(root);
+  checks.push(check(
+    backendAuthCodeFindings.length === 0,
+    "API-LINT-V2-026-BACKEND-AUTH-PROBLEM-CODES",
+    "Backend auth problem-code literals use the V2-026 stable source of truth.",
+    `Replace unregistered backend auth problem-code literals: ${backendAuthCodeFindings.map((finding) => finding.message).join("; ")}.`,
+    V2_026_BACKEND_AUTH_PROBLEM_LITERAL_ROOTS
+  ));
+  checks.at(-1).findings = backendAuthCodeFindings;
+
+  const sharedAuthzFindings = await collectV2026SharedAuthzHelperFindings(root);
+  checks.push(check(
+    sharedAuthzFindings.length === 0,
+    "API-LINT-V2-026-SHARED-AUTHZ-HELPERS",
+    "V2-026 protected-action authorization tests use shared fixtures instead of per-route setup.",
+    `Move per-route protected action setup into services/core/internal/authstepup/testfixtures: ${sharedAuthzFindings.map((finding) => finding.message).join("; ")}.`,
+    ["services/core/internal/authstepup/testfixtures/fixtures.go", "services/core/internal/authstepup"]
+  ));
+  checks.at(-1).findings = sharedAuthzFindings;
+
+  const clientAnalyticsFindings = await collectV2026ClientAnalyticsRejectionFindings(root);
+  checks.push(check(
+    clientAnalyticsFindings.length === 0,
+    "API-LINT-V2-026-CLIENT-ANALYTICS-REJECTION",
+    "V2-026 invalid client analytics fixture exercises recursive rejection of raw step-up tokens, OTPs, phone values, target IDs, nonces, WebAuthn payloads, full IPs, device secrets, queued offline tokens, and unknown auth problem codes.",
+    `Fix V2-026 invalid client analytics fixture or rejection rules: ${clientAnalyticsFindings.map((finding) => finding.message).join("; ")}.`,
+    [V2_026_CLIENT_ANALYTICS_INVALID_FIXTURE_PATH, "packages/api-client-ts/src/auth-step-up-actions.ts", "packages/api-client-ts/src/auth-step-up-client-security.ts"]
+  ));
+  checks.at(-1).findings = clientAnalyticsFindings;
+  return checks;
+}
+
+export async function collectV2026GeneratedArtifactChecks(root) {
+  const checks = [];
+  const expectedStepUpFixture = expectedV2026StepUpActionFixture();
+  const expectedProblemFixture = expectedV2026AuthProblemCodeFixture();
+
+  const stepUpFixture = await safeReadJson(join(root, V2_026_STEP_UP_ACTIONS_FIXTURE_PATH));
+  const stepUpFixtureMatches = stepUpFixture.ok && stableStringify(stepUpFixture.value) === stableStringify(expectedStepUpFixture);
+  checks.push(check(
+    stepUpFixtureMatches,
+    "API-LINT-V2-026-STEP-UP-ACTIONS",
+    "V2-026 step-up action fixture matches the generated registry source of truth.",
+    stepUpFixture.ok ? "Regenerate packages/api-contracts/fixtures/v2-026-step-up-actions.valid.json from the V2-026 registry." : stepUpFixture.error,
+    [V2_026_STEP_UP_ACTIONS_FIXTURE_PATH]
+  ));
+
+  const problemFixture = await safeReadJson(join(root, V2_026_AUTH_PROBLEM_CODES_FIXTURE_PATH));
+  const problemFixtureMatches = problemFixture.ok && stableStringify(problemFixture.value) === stableStringify(expectedProblemFixture);
+  checks.push(check(
+    problemFixtureMatches,
+    "API-LINT-V2-026-AUTH-PROBLEM-CODES",
+    "V2-026 auth problem-code fixture matches the stable source of truth.",
+    problemFixture.ok ? "Regenerate packages/api-contracts/fixtures/v2-026-auth-problem-codes.valid.json from the V2-026 stable code table." : problemFixture.error,
+    [V2_026_AUTH_PROBLEM_CODES_FIXTURE_PATH]
+  ));
+
+  const generatedTexts = await collectV2026GeneratedMetadataTexts(root);
+  const missingGeneratedMetadata = generatedTexts.findings;
+  missingGeneratedMetadata.push(...await collectV2026GeneratedTypeScriptMetadataFindings(root));
+  missingGeneratedMetadata.push(...await collectV2026BackendActionLiteralFindings(root));
+  checks.push(check(
+    missingGeneratedMetadata.length === 0,
+    "DRIFT-V2-026-GENERATED-AUTH-METADATA",
+    "Generated V2-026 auth metadata contains exact TypeScript rows, every Go key/code, no blocked action, and no backend handwritten action literals.",
+    `Regenerate V2-026 auth metadata: ${missingGeneratedMetadata.map((finding) => finding.message).join("; ")}.`,
+    ["services/core/internal/authstepup", "packages/api-client-ts/src/auth-step-up-actions.ts"]
+  ));
+  checks.at(-1).findings = missingGeneratedMetadata;
+  return checks;
+}
+
+function expectedV2026AuthProblemCodeFixture() {
+  return {
+    schema_version: "v2-026-auth-problem-codes.v1",
+    spec_id: "V2-026",
+    codes: V2_026_AUTH_PROBLEM_CODES,
+  };
+}
+
+function expectedV2026StepUpActionFixture() {
+  return {
+    schema_version: "v2-026-step-up-actions.v1",
+    spec_id: "V2-026",
+    registry_version: 1,
+    source: "specs/_step_up_action_registry.md",
+    actions: V2_026_STEP_UP_ACTIONS,
+    route_inventory: V2_026_STEP_UP_ACTIONS.flatMap((action) =>
+      action.route_patterns.map((routePattern) => {
+        const route = routePatternToInventoryRoute(routePattern);
+        const inventoryKey = `${route.method} ${route.path}:${action.action_key}`;
+        return {
+          method: route.method,
+          path: route.path,
+          action_key: action.action_key,
+          status: V2_026_IMPLEMENTED_STEP_UP_ROUTE_INVENTORY.has(inventoryKey) ? "implemented" : "disabled_downstream_route_pending",
+        };
+      })
+    ),
+    build_start_route_coverage: [
+      {
+        owner_spec_id: "V2-032",
+        route_family: "byo_erp_build_start",
+        status: "registration_planning_only",
+        production_execution_enabled: false,
+      },
+      {
+        owner_spec_id: "V2-064",
+        route_family: "qr_campaign_build_start",
+        status: "registration_planning_only",
+        production_execution_enabled: false,
+      },
+    ],
+    blocked_candidate_action_keys: V2_026_BLOCKED_STEP_UP_ACTION_KEYS,
+  };
+}
+
+async function collectV2026GeneratedMetadataTexts(root) {
+  const findings = [];
+  const goPath = "services/core/internal/authstepup/generated_actions.go";
+  const tsPath = "packages/api-client-ts/src/auth-step-up-actions.ts";
+  const goText = await safeReadText(join(root, goPath));
+  const tsText = await safeReadText(join(root, tsPath));
+  for (const action of V2_026_STEP_UP_ACTIONS) {
+    if (!goText.ok || !goText.value.includes(action.action_key)) {
+      findings.push({ path: goPath, message: `Go generated metadata is missing action ${action.action_key}.` });
+    }
+    if (!tsText.ok || !tsText.value.includes(action.action_key)) {
+      findings.push({ path: tsPath, message: `TypeScript generated metadata is missing action ${action.action_key}.` });
+    }
+  }
+  for (const problem of V2_026_AUTH_PROBLEM_CODES) {
+    if (!tsText.ok || !tsText.value.includes(problem.code)) {
+      findings.push({ path: tsPath, message: `TypeScript generated metadata is missing auth problem code ${problem.code}.` });
+    }
+  }
+  for (const blocked of V2_026_BLOCKED_STEP_UP_ACTION_KEYS) {
+    if (goText.ok && goText.value.includes(`"${blocked}"`)) {
+      findings.push({ path: goPath, message: `Go generated metadata publishes blocked action ${blocked}.` });
+    }
+    if (tsText.ok && tsText.value.includes(`"${blocked}"`)) {
+      findings.push({ path: tsPath, message: `TypeScript generated metadata publishes blocked action ${blocked}.` });
+    }
+  }
+  return { findings };
+}
+
+async function collectV2026GeneratedTypeScriptMetadataFindings(root) {
+  const tsPath = "packages/api-client-ts/src/auth-step-up-actions.ts";
+  try {
+    const module = await import(pathToFileURL(join(root, tsPath)).href);
+    const findings = [];
+    if (stableStringify(module.ZAPNA_STEP_UP_ACTIONS) !== stableStringify(V2_026_STEP_UP_ACTIONS)) {
+      findings.push({ path: tsPath, message: "TypeScript generated step-up action rows do not exactly match V2-026 source rows." });
+    }
+    if (stableStringify(module.ZAPNA_AUTH_PROBLEM_CODES) !== stableStringify(V2_026_AUTH_PROBLEM_CODES)) {
+      findings.push({ path: tsPath, message: "TypeScript generated auth problem codes do not exactly match V2-026 source rows." });
+    }
+    return findings;
+  } catch (error) {
+    return [{ path: tsPath, message: `TypeScript generated metadata import failed: ${error.message}.` }];
+  }
+}
+
+async function collectV2026BackendActionLiteralFindings(root) {
+  const findings = [];
+  const actionKeys = new Set([
+    ...V2_026_STEP_UP_ACTIONS.map((action) => action.action_key),
+    ...V2_026_BLOCKED_STEP_UP_ACTION_KEYS,
+  ]);
+  for (const sourceRoot of V2_026_BACKEND_ACTION_LITERAL_ROOTS) {
+    const files = await collectV2026SourceFiles(join(root, sourceRoot), root);
+    for (const filePath of files) {
+      if (V2_026_BACKEND_ACTION_LITERAL_EXEMPT_PATHS.has(filePath)) continue;
+      const text = await safeReadText(join(root, filePath));
+      if (!text.ok) {
+        findings.push({ path: filePath, message: `Could not scan backend action literals: ${text.error}.` });
+        continue;
+      }
+      for (const literal of collectGoStringLiterals(text.value)) {
+        if (!actionKeys.has(literal)) continue;
+        if (isAllowedV2026BackendActionLiteral(filePath, literal)) continue;
+        findings.push({ path: filePath, message: `${filePath} contains handwritten step-up action literal ${literal}; use generated constants or fixture helpers.` });
+      }
+    }
+  }
+  return findings;
+}
+
+async function collectV2026BackendAuthProblemCodeFindings(root) {
+  const findings = [];
+  for (const sourceRoot of V2_026_BACKEND_AUTH_PROBLEM_LITERAL_ROOTS) {
+    const files = await collectV2026SourceFiles(join(root, sourceRoot), root);
+    for (const filePath of files) {
+      const text = await safeReadText(join(root, filePath));
+      if (!text.ok) {
+        findings.push({ path: filePath, message: `Could not scan backend auth problem-code literals: ${text.error}.` });
+        continue;
+      }
+      for (const literal of collectGoStringLiterals(text.value)) {
+        for (const match of literal.matchAll(/\bauth\.[a-z0-9_]+(?:\.[a-z0-9_]+)*\b/g)) {
+          const code = match[0];
+          if (V2_026_STABLE_AUTH_PROBLEM_CODE_VALUES.has(code)) continue;
+          if (isAllowedV2026BackendAuthToken(code)) continue;
+          findings.push({ path: filePath, message: `${filePath} contains unregistered V2-026 auth problem-code literal ${code}.` });
+        }
+      }
+    }
+  }
+  return findings;
+}
+
+async function collectV2026SharedAuthzHelperFindings(root) {
+  const findings = [];
+  const targetAuthzSetupPatterns = [
+    { pattern: /\bNewTargetLoader\s*\(/, label: "NewTargetLoader" },
+    { pattern: /\bTargetSources\s*\{/, label: "TargetSources" },
+    { pattern: /\bProtectedRouteGuard\s*\{/, label: "ProtectedRouteGuard" },
+  ];
+  for (const sourceRoot of V2_026_BACKEND_ACTION_LITERAL_ROOTS) {
+    const files = await collectV2026SourceFiles(join(root, sourceRoot), root);
+    for (const filePath of files) {
+      const text = await safeReadText(join(root, filePath));
+      if (!text.ok) {
+        findings.push({ path: filePath, message: `Could not scan shared authz helper usage: ${text.error}.` });
+        continue;
+      }
+      if (!V2_026_SHARED_AUTHZ_HELPER_EXEMPT_PATHS.has(filePath) && /\bProtectedActionChecks\s*\{/.test(text.value)) {
+        findings.push({ path: filePath, message: `${filePath} builds ProtectedActionChecks directly; use the shared V2-026 authstepup testfixtures helpers.` });
+      }
+      if (V2_026_DIRECT_TARGET_AUTHZ_EXEMPT_PATHS.has(filePath)) continue;
+      for (const setup of targetAuthzSetupPatterns) {
+        if (setup.pattern.test(text.value)) {
+          findings.push({ path: filePath, message: `${filePath} builds ${setup.label} directly; use the shared V2-026 authstepup testfixtures helpers.` });
+          break;
+        }
+      }
+    }
+  }
+  return findings;
+}
+
+async function collectV2026ClientAnalyticsRejectionFindings(root) {
+  const findings = [];
+  const fixture = await safeReadJson(join(root, V2_026_CLIENT_ANALYTICS_INVALID_FIXTURE_PATH));
+  if (!fixture.ok) {
+    return [{ path: V2_026_CLIENT_ANALYTICS_INVALID_FIXTURE_PATH, message: fixture.error }];
+  }
+  const value = fixture.value;
+  if (value?.schema_version !== "v2-026-client-analytics.invalid.v1" || value?.spec_id !== "V2-026") {
+    findings.push({ path: V2_026_CLIENT_ANALYTICS_INVALID_FIXTURE_PATH, message: "invalid client analytics fixture identity must be v2-026-client-analytics.invalid.v1/V2-026." });
+  }
+  if (value?.privacy_classification !== "invalid_pii_fixture") {
+    findings.push({ path: V2_026_CLIENT_ANALYTICS_INVALID_FIXTURE_PATH, message: "invalid client analytics fixture must be classified invalid_pii_fixture." });
+  }
+  if (!Array.isArray(value?.invalid_events)) {
+    findings.push({ path: V2_026_CLIENT_ANALYTICS_INVALID_FIXTURE_PATH, message: "invalid_events must be an array." });
+    return findings;
+  }
+  for (const expected of V2_026_CLIENT_ANALYTICS_INVALID_CASES) {
+    const event = value.invalid_events.find((item) => item?.name === expected.name);
+    if (!event) {
+      findings.push({ path: V2_026_CLIENT_ANALYTICS_INVALID_FIXTURE_PATH, message: `missing invalid analytics event ${expected.name}.` });
+      continue;
+    }
+    if (!isNonEmptyString(event.analytics_event)) {
+      findings.push({ path: V2_026_CLIENT_ANALYTICS_INVALID_FIXTURE_PATH, message: `${expected.name} must name the analytics_event being rejected.` });
+    }
+    if (!event.payload || typeof event.payload !== "object" || Array.isArray(event.payload)) {
+      findings.push({ path: V2_026_CLIENT_ANALYTICS_INVALID_FIXTURE_PATH, message: `${expected.name} payload must be an object.` });
+      continue;
+    }
+    if (!payloadContainsKey(event.payload, expected.field)) {
+      findings.push({ path: V2_026_CLIENT_ANALYTICS_INVALID_FIXTURE_PATH, message: `${expected.name} must exercise rejected field ${expected.field}.` });
+    }
+    if (expected.field === "phone_number" && payloadContainsPhoneLikeValue(event.payload)) {
+      findings.push({ path: V2_026_CLIENT_ANALYTICS_INVALID_FIXTURE_PATH, message: `${expected.name} uses a phone-like value; use a non-phone sentinel while exercising the rejected phone_number field.` });
+    }
+    const rejection = rejectV2026ClientAnalyticsPayload(event.payload);
+    if (rejection !== expected.error || event.expected_error !== expected.error) {
+      findings.push({ path: V2_026_CLIENT_ANALYTICS_INVALID_FIXTURE_PATH, message: `${expected.name} rejected as ${rejection || "allowed"} with expected_error ${event.expected_error || "missing"}; want ${expected.error}.` });
+    }
+  }
+  for (const event of value.invalid_events) {
+    const rejection = rejectV2026ClientAnalyticsPayload(event?.payload);
+    if (!rejection) {
+      findings.push({ path: V2_026_CLIENT_ANALYTICS_INVALID_FIXTURE_PATH, message: `${event?.name || "unnamed invalid event"} payload is not rejected by client analytics rules.` });
+    }
+  }
+  return findings;
+}
+
+export function rejectV2026ClientAnalyticsPayload(payload) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return "invalid_payload_shape";
+  return rejectV2026ClientAnalyticsValue(payload);
+}
+
+function looksLikeIndianPhoneValue(value) {
+  return typeof value === "string" && /^\+91[6-9]\d{9}$/.test(value.trim());
+}
+
+function rejectV2026ClientAnalyticsValue(value) {
+  if (!value || typeof value !== "object") return "";
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const rejection = rejectV2026ClientAnalyticsValue(item);
+      if (rejection) return rejection;
+    }
+    return "";
+  }
+  for (const [key, child] of Object.entries(value)) {
+    if (V2_026_CLIENT_ANALYTICS_RAW_KEY_ERRORS[key]) return V2_026_CLIENT_ANALYTICS_RAW_KEY_ERRORS[key];
+    if (key === "unknown_problem_code" && (typeof child !== "string" || !V2_026_STABLE_AUTH_PROBLEM_CODE_VALUES.has(child))) {
+      return "unknown_auth_problem_code_requires_upgrade";
+    }
+    const rejection = rejectV2026ClientAnalyticsValue(child);
+    if (rejection) return rejection;
+  }
+  return "";
+}
+
+function payloadContainsKey(value, wantedKey) {
+  if (!value || typeof value !== "object") return false;
+  if (Array.isArray(value)) return value.some((item) => payloadContainsKey(item, wantedKey));
+  return Object.entries(value).some(([key, child]) => key === wantedKey || payloadContainsKey(child, wantedKey));
+}
+
+function payloadContainsPhoneLikeValue(value) {
+  if (!value || typeof value !== "object") return false;
+  if (Array.isArray(value)) return value.some((item) => payloadContainsPhoneLikeValue(item));
+  return Object.values(value).some((child) => looksLikeIndianPhoneValue(child) || payloadContainsPhoneLikeValue(child));
+}
+
+function isNonEmptyString(value) {
+  return typeof value === "string" && value.trim() !== "";
+}
+
+function isAllowedV2026BackendAuthToken(code) {
+  return V2_026_BACKEND_AUTH_NON_PROBLEM_LITERALS.has(code)
+    || /^auth\.[a-z0-9_]+(?:[._][a-z0-9_]+)*\.v[0-9]+$/.test(code);
+}
+
+async function collectV2026SourceFiles(directory, root) {
+  let entries = [];
+  try {
+    entries = await readdir(directory, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const files = [];
+  for (const entry of entries) {
+    const child = join(directory, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...await collectV2026SourceFiles(child, root));
+    } else if (entry.isFile() && child.endsWith(".go")) {
+      files.push(relative(root, child).replaceAll("\\", "/"));
+    }
+  }
+  return files.sort();
+}
+
+function collectGoStringLiterals(text) {
+  const literals = [];
+  for (const match of text.matchAll(/"((?:\\.|[^"\\])*)"|`([^`]*)`/g)) {
+    literals.push(match[1] ?? match[2]);
+  }
+  return literals;
+}
+
+function isAllowedV2026BackendActionLiteral(filePath, literal) {
+  return V2_026_BACKEND_BLOCKED_ACTION_LITERAL_EXEMPT_PATHS.has(filePath) &&
+    V2_026_BLOCKED_STEP_UP_ACTION_KEYS.includes(literal);
+}
+
+function collectV2026StepUpActionKeys(operation) {
+  const keys = [];
+  for (const field of ["x-zapna-step-up-action", "x-zapna-protected-action", "x-zapna-step-up-action-key"]) {
+    const value = operation[field];
+    if (typeof value === "string" && !keys.includes(value)) {
+      keys.push(value);
+    }
+  }
+  const values = operation["x-zapna-step-up-actions"];
+  if (Array.isArray(values)) {
+    for (const value of values) {
+      if (typeof value === "string" && !keys.includes(value)) {
+        keys.push(value);
+      }
+    }
+  }
+  return keys;
+}
+
+function collectV2026RouteMetadataFindings(openapi, routeInventory) {
+  const findings = [];
+  const registryActionsByRoute = new Map();
+  for (const action of V2_026_STEP_UP_ACTIONS) {
+    for (const routePattern of action.route_patterns) {
+      const existing = registryActionsByRoute.get(routePattern) ?? [];
+      existing.push(action);
+      registryActionsByRoute.set(routePattern, existing);
+    }
+  }
+  const disabledRouteInventory = new Set(
+    routeInventory
+      .filter((item) => item?.status === "disabled_downstream_route_pending")
+      .map((item) => `${item.method} ${item.path}:${item.action_key}`)
+  );
+  const openapiRouteInventory = new Set();
+  const openapiAuthRouteInventory = new Set();
+
+  for (const [path, item] of Object.entries(openapi.paths ?? {})) {
+    for (const [method, operation] of Object.entries(item ?? {})) {
+      if (!HTTP_METHODS.has(method.toLowerCase())) continue;
+      const routeKey = `${method.toUpperCase()} ${path}`;
+      const actionKeys = collectV2026StepUpActionKeys(operation);
+      const registeredRouteActions = registryActionsByRoute.get(routeKey) ?? [];
+      const errorCodes = Array.isArray(operation["x-zapna-error-codes"]) ? operation["x-zapna-error-codes"] : [];
+      const usesZapnaAuthAdapter = operation["x-zapna-auth-adapter"] === "ZapnaAuthAdapter";
+      if (isV2026LocalRefreshAuthorityRoute(path, operation)) {
+        findings.push({ route: routeKey, message: `${routeKey} must not publish local refresh-token authority; use ZapnaAuthAdapter session continuation only.` });
+      }
+      for (const registeredRouteAction of registeredRouteActions) {
+        const disabledInventoryKey = `${routeKey}:${registeredRouteAction.action_key}`;
+        if (disabledRouteInventory.has(disabledInventoryKey)) {
+          findings.push({ route: routeKey, message: `${routeKey} is live in OpenAPI but still marked disabled_downstream_route_pending for ${registeredRouteAction.action_key}.` });
+        }
+        if (!actionKeys.includes(registeredRouteAction.action_key)) {
+          findings.push({ route: routeKey, message: `${routeKey} is a registered protected route and must declare x-zapna-step-up-action=${registeredRouteAction.action_key}.` });
+        }
+      }
+      for (const field of ["x-zapna-step-up-action", "x-zapna-protected-action", "x-zapna-step-up-action-key"]) {
+        if (operation[field] !== undefined && typeof operation[field] !== "string") {
+          findings.push({ route: routeKey, message: `${routeKey} has non-string step-up action metadata.` });
+        }
+      }
+      if (operation["x-zapna-step-up-actions"] !== undefined && !Array.isArray(operation["x-zapna-step-up-actions"])) {
+        findings.push({ route: routeKey, message: `${routeKey} has non-array step-up actions metadata.` });
+      }
+      if (Array.isArray(operation["x-zapna-step-up-actions"])) {
+        for (const value of operation["x-zapna-step-up-actions"]) {
+          if (typeof value !== "string") {
+            findings.push({ route: routeKey, message: `${routeKey} has non-string step-up action metadata.` });
+          }
+        }
+      }
+      for (const actionKey of actionKeys) {
+        if (typeof actionKey !== "string") {
+          findings.push({ route: routeKey, message: `${routeKey} has non-string step-up action metadata.` });
+        } else if (V2_026_BLOCKED_STEP_UP_ACTION_KEYS.includes(actionKey)) {
+          findings.push({ route: routeKey, message: `${routeKey} uses blocked candidate action ${actionKey}.` });
+        } else if (!V2_026_STEP_UP_ACTION_BY_KEY.has(actionKey)) {
+          findings.push({ route: routeKey, message: `${routeKey} uses unregistered step-up action ${actionKey}.` });
+        } else {
+          const action = V2_026_STEP_UP_ACTION_BY_KEY.get(actionKey);
+          if (!action.route_patterns.includes(routeKey)) {
+            findings.push({ route: routeKey, message: `${routeKey} does not match registry route patterns for ${actionKey}.` });
+          } else {
+            openapiRouteInventory.add(`${routeKey}:${actionKey}`);
+          }
+        }
+      }
+      if (usesZapnaAuthAdapter && errorCodes.includes("auth.step_up_required") && actionKeys.length === 0) {
+        findings.push({ route: routeKey, message: `${routeKey} declares auth.step_up_required and must declare a registered x-zapna-step-up-action.` });
+      }
+
+      if (V2_026_AUTH_METADATA_ROUTES.has(routeKey)) {
+        openapiAuthRouteInventory.add(routeKey);
+        if (!usesZapnaAuthAdapter) {
+          findings.push({ route: routeKey, message: `${routeKey} must declare x-zapna-auth-adapter=ZapnaAuthAdapter.` });
+        }
+        if (errorCodes.length === 0) {
+          findings.push({ route: routeKey, message: `${routeKey} must declare non-empty x-zapna-error-codes using stable V2-026 problem codes.` });
+        }
+      }
+      if (path.includes("account-merge") || actionKeys.includes("account_merge")) {
+        findings.push({ route: routeKey, message: `${routeKey} must not publish deferred account_merge route metadata.` });
+      }
+
+      if (isV2026AuthSurfaceRoute(path, actionKeys[0])) {
+        for (const code of errorCodes) {
+          if ((code === "idempotency.key_reuse" || String(code).startsWith("auth.")) && !V2_026_STABLE_AUTH_PROBLEM_CODE_VALUES.has(code)) {
+            findings.push({ route: routeKey, message: `${routeKey} uses unregistered V2-026 auth problem code ${code}.` });
+          }
+        }
+      }
+    }
+  }
+
+  for (const routeKey of V2_026_REQUIRED_OPENAPI_AUTH_ROUTES) {
+    if (!openapiAuthRouteInventory.has(routeKey)) {
+      findings.push({ route: routeKey, message: `${routeKey} is absent from OpenAPI route metadata.` });
+    }
+  }
+
+  for (const action of V2_026_STEP_UP_ACTIONS) {
+    for (const routePattern of action.route_patterns) {
+      const routeKey = `${routePattern}:${action.action_key}`;
+      if (!openapiRouteInventory.has(routeKey) && !disabledRouteInventory.has(routeKey)) {
+        findings.push({ route: routePattern, message: `${routePattern} for ${action.action_key} is absent from OpenAPI route metadata and route_inventory.` });
+      }
+    }
+  }
+  return findings;
+}
+
+function collectV2026RawSecretFindings(openapi) {
+  const findings = [];
+  const secretKeys = new Set(V2_026_RAW_SECRET_KEYS);
+  walkV2026OpenAPIValue(openapi, "$", findings, secretKeys);
+  return findings;
+}
+
+function collectV2026ProblemEnvelopeFindings(openapi) {
+  const findings = [];
+  const codeEnum = openapi.components?.schemas?.ProblemEnvelope?.properties?.code?.enum;
+  if (!Array.isArray(codeEnum)) {
+    return [{ location: "#/components/schemas/ProblemEnvelope/properties/code", message: "ProblemEnvelope.code must declare an enum for generated clients." }];
+  }
+  const enumValues = new Set(codeEnum);
+  for (const code of V2_026_STABLE_AUTH_PROBLEM_CODE_VALUES) {
+    if (!enumValues.has(code)) {
+      findings.push({ location: "#/components/schemas/ProblemEnvelope/properties/code", message: `ProblemEnvelope.code enum is missing ${code}.` });
+    }
+  }
+  for (const code of enumValues) {
+    if (typeof code === "string" && code.startsWith("auth.") && !V2_026_STABLE_AUTH_PROBLEM_CODE_VALUES.has(code)) {
+      findings.push({ location: "#/components/schemas/ProblemEnvelope/properties/code", message: `ProblemEnvelope.code enum includes unregistered V2-026 auth problem code ${code}.` });
+    }
+  }
+  return findings;
+}
+
+function walkV2026OpenAPIValue(value, location, findings, secretKeys) {
+  if (value === null || value === undefined) return;
+  if (typeof value === "string") {
+    for (const key of secretKeys) {
+      if (value.includes(key)) {
+        findings.push({ location, message: `String example contains ${key}.` });
+      }
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => walkV2026OpenAPIValue(item, `${location}/${index}`, findings, secretKeys));
+    return;
+  }
+  if (typeof value === "object") {
+    for (const [key, child] of Object.entries(value)) {
+      const childLocation = `${location}/${key}`;
+      if (secretKeys.has(key)) {
+        findings.push({ location: childLocation, message: `OpenAPI example/schema exposes ${key}.` });
+      }
+      walkV2026OpenAPIValue(child, childLocation, findings, secretKeys);
+    }
+  }
+}
+
+function isV2026AuthSurfaceRoute(path, actionKey) {
+  return path.startsWith("/v1/auth/") ||
+    path === "/v1/admin/auth-support-recovery/{case_id}/risk-unlock" ||
+    actionKey !== undefined;
+}
+
+function isV2026LocalRefreshAuthorityRoute(path, operation) {
+  if (!path.startsWith("/v1/auth/")) return false;
+  const operationId = typeof operation?.operationId === "string" ? operation.operationId : "";
+  return /(^|\/)refresh($|\/|-)|refresh/i.test(path) || /refresh/i.test(operationId);
+}
+
+function routePatternToInventoryRoute(routePattern) {
+  const separator = routePattern.indexOf(" ");
+  if (separator < 0) return { method: "", path: routePattern };
+  return {
+    method: routePattern.slice(0, separator),
+    path: routePattern.slice(separator + 1),
+  };
+}
+
+async function safeReadJson(path) {
+  try {
+    return { ok: true, value: await readJson(path) };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+}
+
+async function safeReadText(path) {
+  try {
+    return { ok: true, value: await readFile(path, "utf8") };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+}
+
+function atLeastDaysBetween(start, end, days) {
+  const startTime = Date.parse(start);
+  const endTime = Date.parse(end);
+  if (!Number.isFinite(startTime) || !Number.isFinite(endTime)) return false;
+  return endTime - startTime >= days * 24 * 60 * 60 * 1000;
+}
+
+function atLeastNumber(value, minimum) {
+  if (typeof value !== "number") return false;
+  const number = value;
+  return Number.isFinite(number) && number >= minimum;
+}
+
+function lessThanNumber(value, maximum) {
+  if (typeof value !== "number") return false;
+  const number = value;
+  return Number.isFinite(number) && number < maximum;
+}
+
+function isListOperation(operation) {
+  return operation?.operationId?.toLowerCase().startsWith("list") || (operation?.["x-zapna-pagination"] !== undefined && operation?.["x-zapna-pagination"] !== null);
+}
+
+function collectV2004SecurityFindings(openapi, route, operation) {
+  const requirementsByAuthClass = new Map([
+    ["bearer", ["BearerAuth"]],
+    ["internal_network", ["InternalNetworkAuth", "InternalContractTokenAuth"]],
+    ["service_token", ["ServiceTokenAuth"]],
+    ["provider_signature", ["ProviderSignatureAuth"]],
+  ]);
+  const requiredSchemes = requirementsByAuthClass.get(operation["x-zapna-auth-class"]);
+  if (!requiredSchemes) return [];
+
+  const securitySchemes = openapi.components?.securitySchemes ?? {};
+  const findings = [];
+  const missingSchemes = requiredSchemes.filter((scheme) => !Object.hasOwn(securitySchemes, scheme));
+  if (missingSchemes.length > 0) {
+    findings.push({
+      route,
+      message: `components.securitySchemes is missing ${missingSchemes.join(", ")}`,
+      missing_schemes: missingSchemes,
+    });
+  }
+  findings.push(...collectOperationSecuritySchemeFindings(route, operation.security, requiredSchemes));
+  return findings;
+}
+
+function collectOperationSecuritySchemeFindings(route, security, schemes) {
+  const requiredSchemes = schemes.join(" + ");
+  if (!Array.isArray(security) || security.length === 0) {
+    return [{
+      route,
+      message: `operation.security must define at least one alternative requiring ${requiredSchemes}`,
+      required_schemes: schemes,
+    }];
+  }
+
+  const findings = [];
+  security.forEach((entry, index) => {
+    const alternative = index + 1;
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      findings.push({
+        route,
+        message: `operation.security alternative ${alternative} must be an object requiring ${requiredSchemes}`,
+        required_schemes: schemes,
+        alternative,
+      });
+      return;
+    }
+    if (Object.keys(entry).length === 0) {
+      findings.push({
+        route,
+        message: `operation.security alternative ${alternative} is empty and makes auth optional; every alternative must require ${requiredSchemes}`,
+        required_schemes: schemes,
+        alternative,
+      });
+      return;
+    }
+    const missingSchemes = schemes.filter((scheme) => !Object.hasOwn(entry, scheme));
+    if (missingSchemes.length > 0) {
+      findings.push({
+        route,
+        message: `operation.security alternative ${alternative} must require ${requiredSchemes}; missing ${missingSchemes.join(", ")}`,
+        required_schemes: schemes,
+        missing_schemes: missingSchemes,
+        alternative,
+      });
+    }
+  });
+  return findings;
+}
+
+function isValidPaginationMetadata(pagination) {
+  if (!pagination || typeof pagination !== "object") return false;
+  const cursorFields = pagination.cursor_fields ?? pagination.cursorFields ?? pagination.CursorFields;
+  const defaultSort = pagination.default_sort ?? pagination.defaultSort ?? pagination.DefaultSort;
+  const maxLimit = pagination.max_limit ?? pagination.maxLimit ?? pagination.MaxLimit;
+  const allowedFilters = pagination.allowed_filters ?? pagination.allowedFilters ?? pagination.AllowedFilters;
+  return Array.isArray(cursorFields) && cursorFields.length > 0 &&
+    typeof defaultSort === "string" && defaultSort.length > 0 &&
+    Number.isInteger(maxLimit) && maxLimit > 0 &&
+    Array.isArray(allowedFilters);
+}
+
+function isProviderWebhookPath(path) {
+  return /^\/v1\/webhooks\/(?:\{provider\}|[a-z][a-z0-9_-]*)\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))*$/.test(path);
+}
+
+function collectV2004ProblemCodeSchemaFindings(openapi, route, operation) {
+  const codeEnum = openapi.components?.schemas?.ProblemEnvelope?.properties?.code?.enum;
+  if (!Array.isArray(codeEnum) || codeEnum.length === 0) {
+    return [{
+      route,
+      location: "#/components/schemas/ProblemEnvelope/properties/code/enum",
+      message: `${route} cannot verify x-zapna-error-codes because ProblemEnvelope.code does not declare a generated-client enum.`,
+    }];
+  }
+  const declaredCodes = Array.isArray(operation["x-zapna-error-codes"]) ? operation["x-zapna-error-codes"] : [];
+  const knownCodes = new Set(codeEnum.filter((code) => typeof code === "string"));
+  const findings = [];
+  for (const code of declaredCodes) {
+    if (typeof code !== "string" || knownCodes.has(code)) continue;
+    findings.push({
+      route,
+      code,
+      location: `${route} x-zapna-error-codes`,
+      message: `${route} declares ${code}, but ProblemEnvelope.code enum does not publish it to generated clients.`,
+    });
+  }
+  return findings;
+}
+
+function collectV2004ExampleFindings(route, operation) {
+  const findings = [];
+  collectOperationExampleFindings(route, operation, findings);
+  collectMediaExampleFindings(route, "request", operation.requestBody?.content, findings);
+  for (const [status, response] of Object.entries(operation.responses ?? {})) {
+    collectMediaExampleFindings(route, `response ${status}`, response?.content, findings);
+  }
+  return findings;
+}
+
+function collectOperationExampleFindings(route, operation, findings) {
+  if (!Object.hasOwn(operation, "x-zapna-example") || !hasNonEmptyExampleValue(operation["x-zapna-example"])) {
+    findings.push({
+      route,
+      location: `${route} x-zapna-example`,
+      message: "x-zapna-example is required",
+    });
+    return;
+  }
+  collectUnsafeOpenAPIExampleFindings(operation["x-zapna-example"], `${route} x-zapna-example`, findings, route);
+}
+
+function collectMediaExampleFindings(route, kind, content, findings) {
+  if (!content || typeof content !== "object") return;
+  for (const [mediaType, media] of Object.entries(content)) {
+    const location = `${route} ${kind} ${mediaType}`;
+    const examples = mediaExampleValues(media);
+    if (examples.length === 0) {
+      findings.push({
+        route,
+        location,
+        message: `${kind} ${mediaType} example is required`,
+      });
+      continue;
+    }
+    for (const [index, example] of examples.entries()) {
+      collectUnsafeOpenAPIExampleFindings(example, `${location} example ${index + 1}`, findings, route);
+    }
+  }
+}
+
+function mediaExampleValues(media) {
+  if (!media || typeof media !== "object") return [];
+  const values = [];
+  if (Object.hasOwn(media, "example") && hasNonEmptyExampleValue(media.example)) {
+    values.push(media.example);
+  }
+  if (media.examples && typeof media.examples === "object") {
+    for (const example of Object.values(media.examples)) {
+      const value = example && typeof example === "object" && Object.hasOwn(example, "value") ? example.value : example;
+      if (hasNonEmptyExampleValue(value)) {
+        values.push(value);
+      }
+    }
+  }
+  return values;
+}
+
+function hasNonEmptyExampleValue(value) {
+  if (value === null || value === undefined) return false;
+  if (typeof value === "string") return value.length > 0;
+  if (Array.isArray(value)) return true;
+  if (typeof value === "object") return Object.keys(value).length > 0;
+  return true;
+}
+
+function collectUnsafeOpenAPIExampleFindings(value, location, findings, route) {
+  if (typeof value === "string") {
+    for (const pattern of UNSAFE_OPENAPI_EXAMPLE_VALUE_PATTERNS) {
+      if (pattern.test(value)) {
+        findings.push({
+          route,
+          location,
+          message: `${location} contains unsafe raw example value`,
+        });
+        return;
+      }
+    }
+    return;
+  }
+  if (!value || typeof value !== "object") return;
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => collectUnsafeOpenAPIExampleFindings(item, `${location}[${index}]`, findings, route));
+    return;
+  }
+  for (const [key, child] of Object.entries(value)) {
+    const childLocation = `${location}.${key}`;
+    if (SENSITIVE_OPENAPI_EXAMPLE_KEY_PATTERN.test(key) && typeof child === "string" && !SAFE_REDACTED_EXAMPLE_VALUE_PATTERN.test(child)) {
+      findings.push({
+        route,
+        location: childLocation,
+        message: `${childLocation} contains unsafe raw example value for sensitive key ${key}`,
+      });
+    }
+    collectUnsafeOpenAPIExampleFindings(child, childLocation, findings, route);
+  }
+}
+
+function collectV2004MetadataValueFindings(route, operation) {
+  const findings = [];
+  if (!VALID_ZAPNA_TENANT_SOURCES.has(operation["x-zapna-tenant-source"])) {
+    findings.push(metadataValueFinding(route, "x-zapna-tenant-source", operation["x-zapna-tenant-source"], "must be a registered tenant source enum"));
+  }
+  if (!VALID_ZAPNA_AUTH_CLASSES.has(operation["x-zapna-auth-class"])) {
+    findings.push(metadataValueFinding(route, "x-zapna-auth-class", operation["x-zapna-auth-class"], "must be a registered auth class enum"));
+  }
+  for (const extension of ["x-zapna-capability", "x-zapna-object-auth", "x-zapna-audit-event", "x-zapna-rate-limit"]) {
+    if (!isStableZapnaLiteral(operation[extension])) {
+      findings.push(metadataValueFinding(route, extension, operation[extension], "must be a non-empty stable Zapna literal"));
+    }
+  }
+  if (!isStableGeneratedClientTag(operation["x-zapna-generated-client-tag"])) {
+    findings.push(metadataValueFinding(route, "x-zapna-generated-client-tag", operation["x-zapna-generated-client-tag"], "must be a non-empty stable generated-client tag"));
+  }
+  if (!isPackageExportName(operation["x-zapna-package-export"])) {
+    findings.push(metadataValueFinding(route, "x-zapna-package-export", operation["x-zapna-package-export"], "must be a stable package export identifier"));
+  }
+  const errorCodes = operation["x-zapna-error-codes"];
+  if (!Array.isArray(errorCodes) || errorCodes.length === 0 || errorCodes.some((code) => !isStableZapnaLiteral(code))) {
+    findings.push(metadataValueFinding(route, "x-zapna-error-codes", errorCodes, "must be a non-empty array of stable problem-code literals"));
+  }
+  return findings;
+}
+
+function metadataValueFinding(route, extension, value, reason) {
+  return { route, extension, value, message: `${route} ${extension} ${reason}.` };
+}
+
+function isStableZapnaLiteral(value) {
+  return typeof value === "string" && value.trim() === value && STABLE_ZAPNA_LITERAL_PATTERN.test(value);
+}
+
+function isStableGeneratedClientTag(value) {
+  return typeof value === "string" && value.trim() === value && STABLE_GENERATED_CLIENT_TAG_PATTERN.test(value);
+}
+
+function isPackageExportName(value) {
+  return typeof value === "string" && value.trim() === value && PACKAGE_EXPORT_PATTERN.test(value);
+}
+
+function isValidIdempotencyScope(value) {
+  return typeof value === "string" && value.trim() === value && IDEMPOTENCY_SCOPE_PATTERN.test(value);
+}
+
+function hasRequiredIdempotencyKeyParameter(operation, openapi) {
+  return canonicalizeParameters(operation?.parameters, openapi).some((parameter) =>
+    parameter.in === "header" &&
+    parameter.name.toLowerCase() === "idempotency-key" &&
+    parameter.required === true);
+}
+
+async function collectCommittedRateLimitPolicies(root) {
+  const policies = [];
+  const configPath = join(root, "services/core/config/api_rate_limit_policy.v1.json");
+  if (await fileExists(configPath)) {
+    const config = await readJson(configPath);
+    for (const policy of config.policies ?? []) {
+      const policyKey = typeof policy.policy_key === "string" ? policy.policy_key : policy.policyKey;
+      if (typeof policyKey === "string") {
+        policies.push({
+          policyKey,
+          policyVersion: policy.policy_version ?? policy.policyVersion,
+          source: "services/core/config/api_rate_limit_policy.v1.json",
+        });
+      }
+    }
+  }
+
+  const migrationsDir = join(root, "services/core/migrations");
+  let migrations = [];
+  try {
+    migrations = await readdir(migrationsDir);
+  } catch {
+    return policies;
+  }
+  for (const migration of migrations.filter((name) => name.endsWith(".sql"))) {
+    const sql = await readFile(join(migrationsDir, migration), "utf8");
+    for (const match of sql.matchAll(/\(\s*'([^']+)'\s*,\s*\d+\s*,\s*'[^']+'\s*,\s*'(GET|POST|PUT|PATCH|DELETE)'/g)) {
+      const versionMatch = /\(\s*'[^']+'\s*,\s*(\d+)\s*,/.exec(match[0]);
+      policies.push({
+        policyKey: match[1],
+        policyVersion: versionMatch ? Number.parseInt(versionMatch[1], 10) : undefined,
+        source: `services/core/migrations/${migration}`,
+      });
+    }
+  }
+  return policies;
+}
+
+function collectRateLimitPolicyVersionFindings(policies) {
+  return policies
+    .filter((policy) => !isValidCommittedRateLimitPolicy(policy))
+    .map((policy) => ({
+      policy_key: policy.policyKey,
+      policy_version: policy.policyVersion ?? null,
+      source: policy.source,
+      message: `${policy.policyKey} must declare a positive policy_version matching its .vN suffix.`,
+    }));
+}
+
+function isValidCommittedRateLimitPolicy(policy) {
+  if (!isStableZapnaLiteral(policy.policyKey)) return false;
+  if (!Number.isInteger(policy.policyVersion) || policy.policyVersion <= 0) return false;
+  const version = rateLimitPolicyKeyVersion(policy.policyKey);
+  return version !== null && version === policy.policyVersion;
+}
+
+function rateLimitPolicyKeyVersion(policyKey) {
+  const match = typeof policyKey === "string" ? /\.v([1-9][0-9]*)$/.exec(policyKey) : null;
+  return match ? Number.parseInt(match[1], 10) : null;
+}
+
+async function emergencyExceptionAllowed(root) {
+  const evidencePath = join(root, API_VERSION_EMERGENCY_EXCEPTION_EVIDENCE_PATH);
+  if (!(await fileExists(evidencePath))) {
+    return { allowed: false, reason: "none" };
+  }
+  try {
+    const evidence = await readJson(evidencePath);
+    if (!isValidEmergencyExceptionEvidence(evidence)) {
+      return { allowed: false, reason: "none" };
+    }
+    return { allowed: true, reason: "api_version_emergency_exception_evidence" };
+  } catch {
+    return { allowed: false, reason: "none" };
+  }
+}
+
+function isValidEmergencyExceptionEvidence(evidence) {
+  if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)) return false;
+  if (evidence.schema_version !== "api-version-emergency-exception.v1") return false;
+  if (evidence.spec_id !== "V2-050") return false;
+  if (!isUUID(evidence.emergency_exception_id)) return false;
+  if (!nonEmptyString(evidence.incident_id)) return false;
+  if (evidence.scope !== "route") return false;
+  if (!isUUID(evidence.route_version_id)) return false;
+  if (!nonEmptyString(evidence.reason_code)) return false;
+  if (!nonEmptyString(evidence.user_impact_note)) return false;
+  if (!nonEmptyString(evidence.support_note)) return false;
+  if (!nonEmptyString(evidence.fallback_plan)) return false;
+  if (!["open", "review_due"].includes(evidence.status)) return false;
+  if (evidence.no_request_or_response_bodies !== true) return false;
+  if (!isApprovedEmergencyEvidence(evidence.approvals?.api_platform_owner)) return false;
+  if (!isApprovedEmergencyEvidence(evidence.approvals?.security_sre)) return false;
+  return postIncidentReviewDueWithinFiveBusinessDays(evidence.created_at, evidence.post_incident_review_due_at);
+}
+
+function isApprovedEmergencyEvidence(approval) {
+  return approval?.approved === true && isUUID(approval.actor_id) && isValidDateTime(approval.approved_at);
+}
+
+function postIncidentReviewDueWithinFiveBusinessDays(createdAt, dueAt) {
+  if (!isValidDateTime(createdAt) || !isValidDateTime(dueAt)) return false;
+  const created = new Date(createdAt);
+  const due = new Date(dueAt);
+  if (due < created) return false;
+  return due <= addBusinessDays(created, 5);
+}
+
+function addBusinessDays(start, days) {
+  const result = new Date(start);
+  let added = 0;
+  while (added < days) {
+    result.setUTCDate(result.getUTCDate() + 1);
+    const day = result.getUTCDay();
+    if (day !== 0 && day !== 6) added += 1;
+  }
+  return result;
+}
+
+function isValidDateTime(value) {
+  if (typeof value !== "string" || value.trim().length === 0) return false;
+  return Number.isFinite(Date.parse(value));
+}
+
+function isUUID(value) {
+  return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+function nonEmptyString(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function introducesHigherAPIMajor(baseline, current) {
+  return highestAPIMajor(current) > highestAPIMajor(baseline);
+}
+
+function highestAPIMajor(openapi) {
+  let highest = API_MAJOR;
+  for (const path of Object.keys(openapi.paths ?? {})) {
+    const match = /^\/v(\d+)\//.exec(path);
+    if (match) highest = Math.max(highest, Number(match[1]));
+  }
+  return highest;
+}
+
+export function apiChangeTrailerCheck(root, detectedClass, breakingAllowed) {
+  const changed = collectChangedAPISurfacePaths(root);
+  if (changed.detection_failed) {
+    return {
+      code: "API-CHANGE-TRAILER",
+      status: "fail",
+      message: changed.message,
+      owner: "Backend",
+      action: "Fetch enough git history or set API_GATE_CHANGED_PATHS/API_GATE_BASE_REF for Api-Change enforcement.",
+      paths: [],
+      changed_paths: [],
+      detected_change_class: detectedClass,
+      declared_trailer: null,
+      required_owner_approval: detectedClass === "breaking",
+    };
+  }
+  if (changed.paths.length === 0) {
+    return {
+      code: "API-CHANGE-TRAILER",
+      status: "not_applicable",
+      message: "No API contract surface changes were supplied to the trailer gate.",
+      owner: "Backend",
+      action: "No action required.",
+      paths: [],
+      detected_change_class: detectedClass,
+      declared_trailer: null,
+      required_owner_approval: false,
+    };
+  }
+  const trailerAudit = collectApiChangeTrailerDeclarations(root, changed);
+  if (trailerAudit.detection_failed) {
+    return {
+      code: "API-CHANGE-TRAILER",
+      status: "fail",
+      message: trailerAudit.message,
+      owner: "Backend",
+      action: "Fetch enough git history or set API_CHANGE_TRAILER/API_GATE_COMMIT_MESSAGE for Api-Change enforcement.",
+      paths: changed.paths,
+      changed_paths: changed.paths,
+      detected_change_class: detectedClass,
+      declared_trailer: null,
+      declared_trailers: [],
+      required_owner_approval: detectedClass === "breaking",
+    };
+  }
+  const trailerDeclarations = trailerAudit.declarations;
+  const missing = trailerDeclarations.filter((item) => !item.declared);
+  const understated = trailerDeclarations.filter((item) => item.declared && CHANGE_RANK[item.declared] < CHANGE_RANK[detectedClass]);
+  const disallowedBreaking = trailerDeclarations.filter((item) => item.declared === "breaking" && !breakingAllowed);
+  const declared = highestDeclaredTrailer(trailerDeclarations);
+  const requiredApproval = detectedClass === "breaking";
+  let status = "pass";
+  let message = "API change trailer is present and accurate.";
+  let action = "No action required.";
+  if (missing.length > 0) {
+    status = "fail";
+    message = `API surface commits require Api-Change: none|patch|additive|breaking; missing on ${formatCommitList(missing)}.`;
+    action = "Add an accurate Api-Change trailer.";
+  } else if (understated.length > 0) {
+    status = "fail";
+    message = `Api-Change trailer understates detected ${detectedClass} change on ${formatCommitList(understated)}.`;
+    action = "Update the Api-Change trailer or restore compatibility.";
+  } else if (disallowedBreaking.length > 0) {
+    status = "fail";
+    message = `Api-Change: breaking requires a new API major route or approved emergency exception evidence on ${formatCommitList(disallowedBreaking)}.`;
+    action = "Add the next API major route or approved api_version_emergency_exception evidence.";
+  }
+  return {
+    code: "API-CHANGE-TRAILER",
+    status,
+    message,
+    owner: "Backend",
+    action,
+    paths: changed.paths,
+    changed_paths: changed.paths,
+    detected_change_class: detectedClass,
+    declared_trailer: declared,
+    declared_trailers: trailerDeclarations.map((item) => ({
+      source: item.source,
+      commit: item.commit,
+      declared_trailer: item.declared,
+    })),
+    required_owner_approval: requiredApproval,
+  };
+}
+
+function collectChangedAPISurfacePaths(root) {
+  const envPaths = process.env.API_GATE_CHANGED_PATHS;
+  if (envPaths) {
+    return { paths: envPaths.split(/\r?\n|,/).map((path) => path.trim()).filter(apiSurfacePathChanged), detection_failed: false };
+  }
+  const gitContext = configuredGitChangeContext();
+  if (gitContext) {
+    const diff = changedPathsFromGit(root, gitContext.diffRange);
+    if (diff.ok) return { paths: diff.paths.filter(apiSurfacePathChanged), detection_failed: false };
+  }
+  if (process.env.GITHUB_ACTIONS) {
+    return {
+      paths: [],
+      detection_failed: true,
+      message: "API surface change detection failed in CI; git diff context was unavailable.",
+    };
+  }
+  return { paths: [], detection_failed: false };
+}
+
+function configuredGitChangeContext() {
+  const explicitRange = process.env.API_GATE_COMMIT_RANGE?.trim();
+  if (explicitRange) {
+    return { diffRange: explicitRange, logRange: explicitRange };
+  }
+  const base = (process.env.API_GATE_BASE_REF ?? (process.env.GITHUB_BASE_REF ? `origin/${process.env.GITHUB_BASE_REF}` : "")).trim();
+  if (!base || isZeroSha(base)) return null;
+  const head = (process.env.API_GATE_HEAD_REF ?? process.env.GITHUB_SHA ?? "HEAD").trim() || "HEAD";
+  return { diffRange: `${base}...${head}`, logRange: `${base}..${head}` };
+}
+
+function isZeroSha(ref) {
+  return /^0+$/.test(ref);
+}
+
+function changedPathsFromGit(root, range) {
+  const result = spawnSync("git", ["diff", "--name-only", range], { cwd: root, encoding: "utf8" });
+  if (result.status !== 0) return { ok: false, paths: [] };
+  return { ok: true, paths: result.stdout.split(/\r?\n/).map((path) => path.trim()).filter(Boolean) };
+}
+
+function apiSurfacePathChanged(path) {
+  return path.startsWith("services/core/") ||
+    path.startsWith("packages/api-contracts/openapi/") ||
+    path.startsWith("packages/api-client-ts/") ||
+    path.startsWith("services/core/migrations/") ||
+    path.startsWith("services/core/internal/api/") ||
+    path.startsWith("services/core/internal/apiversioning/") ||
+    path.startsWith("services/core/internal/db/queries/");
+}
+
+function collectApiChangeTrailerDeclarations(root, changed) {
+  const text = process.env.API_CHANGE_TRAILER ?? process.env.API_GATE_COMMIT_MESSAGE ?? "";
+  if (text) {
+    return {
+      detection_failed: false,
+      declarations: [{ source: "env", commit: "env", declared: parseApiChangeTrailer(text) }],
+    };
+  }
+  const gitContext = configuredGitChangeContext();
+  if (gitContext) {
+    const commits = apiSurfaceCommitsFromGit(root, gitContext.logRange, changed.paths);
+    if (!commits.ok) {
+      return {
+        detection_failed: true,
+        message: "API surface commit trailer detection failed in CI; git log context was unavailable.",
+      };
+    }
+    if (commits.items.length === 0) {
+      return {
+        detection_failed: true,
+        message: "API surface commit trailer detection found changed API paths but no matching commits.",
+      };
+    }
+    return {
+      detection_failed: false,
+      declarations: commits.items.map((item) => ({
+        source: "git-log-range",
+        commit: item.sha,
+        declared: parseApiChangeTrailer(item.message),
+      })),
+    };
+  }
+  const commitText = readCurrentCommitMessage(root);
+  return {
+    detection_failed: false,
+    declarations: [{ source: "git-log-head", commit: "HEAD", declared: parseApiChangeTrailer(commitText) }],
+  };
+}
+
+function apiSurfaceCommitsFromGit(root, range, paths) {
+  const result = spawnSync("git", ["log", "--format=%H%x1f%B%x1e", range, "--", ...paths], { cwd: root, encoding: "utf8" });
+  if (result.status !== 0) return { ok: false, items: [] };
+  const items = [];
+  for (const record of result.stdout.split("\x1e")) {
+    if (!record.trim()) continue;
+    const separator = record.indexOf("\x1f");
+    if (separator === -1) continue;
+    items.push({
+      sha: record.slice(0, separator).trim(),
+      message: record.slice(separator + 1).trim(),
+    });
+  }
+  return { ok: true, items };
+}
+
+function parseApiChangeTrailer(commitText) {
+  const match = /^Api-Change:\s*(none|patch|additive|breaking)\s*$/im.exec(commitText);
+  return match?.[1] ?? null;
+}
+
+function highestDeclaredTrailer(declarations) {
+  let highest = null;
+  for (const item of declarations) {
+    if (!item.declared) continue;
+    if (!highest || CHANGE_RANK[item.declared] > CHANGE_RANK[highest]) highest = item.declared;
+  }
+  return highest;
+}
+
+function formatCommitList(items) {
+  return items.map((item) => item.commit === "env" || item.commit === "HEAD" ? item.commit : item.commit.slice(0, 12)).join(", ");
+}
+
+function readCurrentCommitMessage(root) {
+  const result = spawnSync("git", ["log", "-1", "--pretty=%B"], { cwd: root, encoding: "utf8" });
+  return result.status === 0 ? result.stdout : "";
+}
+
+function inferAPIMajor(openapi) {
+  const majors = new Set();
+  for (const path of Object.keys(openapi.paths ?? {})) {
+    const match = /^\/v(\d+)\//.exec(path);
+    if (match) majors.add(Number(match[1]));
+  }
+  return majors.size === 1 ? [...majors][0] : API_MAJOR;
+}
+
+function check(condition, code, passMessage, failAction, paths) {
+  return {
+    code,
+    status: condition ? "pass" : "fail",
+    message: condition ? passMessage : failAction,
+    owner: "Backend",
+    action: condition ? "No action required." : failAction,
+    paths
+  };
+}
+
+function redoclyCheck(root) {
+  const redoclyBin = join(root, "node_modules/@redocly/cli/bin/cli.js");
+  const result = spawnSync(process.execPath, [
+    redoclyBin,
+    "lint",
+    OPENAPI_PATH,
+    "--config",
+    "packages/api-contracts/redocly.yaml",
+    "--format=json",
+  ], {
+    cwd: root,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      NO_COLOR: "1",
+      REDOCLY_TELEMETRY: "off",
+    },
+  });
+  const output = result.error?.message ?? `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
+  return {
+    code: "API-LINT-REDOCLY",
+    status: result.status === 0 ? "pass" : "fail",
+    message: result.status === 0 ? `Redocly CLI ${REDOCLY_VERSION} accepted the OpenAPI snapshot.` : summarizeToolOutput(output),
+    owner: "Backend",
+    action: result.status === 0 ? "No action required." : "Fix Redocly OpenAPI lint errors.",
+    paths: [OPENAPI_PATH, "packages/api-contracts/redocly.yaml"],
+  };
+}
+
+function formatGate(gate, checks, options = {}) {
+  const summary = checks.reduce((acc, item) => {
+    if (item.status === "pass") acc.passed += 1;
+    if (item.status === "fail") acc.failed += 1;
+    if (item.status === "warn") acc.warnings += 1;
+    return acc;
+  }, { passed: 0, failed: 0, warnings: 0 });
+  const reportOnlyFailure = summary.failed > 0 && checks.filter((item) => item.status === "fail").every((item) => item.report_only);
+  const status = summary.failed === 0 ? (checks.every((item) => item.status === "not_applicable") ? "not_applicable" : "pass") : reportOnlyFailure ? "report_only_failure" : "fail";
+  const generatedAt = new Date().toISOString();
+  const mode = reportOnlyFailure ? "report-only" : options.mode ?? "blocking";
+  const exitCode = status === "fail" && mode !== "warning" ? 20 : 0;
+  return {
+    schema_version: "gate-output.v1",
+    gate,
+    gate_id: gate.replaceAll(":", "-"),
+    status_check_name: gate.replaceAll(":", "-"),
+    command: process.argv.join(" "),
+    exit_code: exitCode,
+    result: status === "pass" ? "passed" : status === "not_applicable" ? "not_applicable" : status === "report_only_failure" ? "report_only_failed" : "failed",
+    mode,
+    status,
+    generated_at: generatedAt,
+    started_at: generatedAt,
+    ended_at: generatedAt,
+    duration_ms: 0,
+    commit_sha: process.env.GITHUB_SHA ?? "local-uncommitted",
+    branch: process.env.GITHUB_REF_NAME ?? "local",
+    ci_run_id: process.env.GITHUB_RUN_ID ?? "local",
+    correlation_id: process.env.GITHUB_RUN_ID ? `github-${process.env.GITHUB_RUN_ID}-${gate}` : `local-${gate}`,
+    owner: options.owner ?? checks.find((item) => item.owner)?.owner ?? "Backend",
+    artifacts: options.artifacts ?? [],
+    errors: checks.filter((item) => item.status === "fail").map((item) => ({ code: item.code, message: item.message, paths: item.paths ?? [] })),
+    privacy_classification: options.privacy_classification ?? "internal_operational",
+    owner_resolution_pending: checks.some((item) => item.owner_resolution_pending),
+    summary,
+    checks
+  };
+}
+
+function summarizeToolOutput(output) {
+  return output.replace(/\s+/g, " ").slice(0, 1000);
+}
+
+function sha256(value) {
+  return `sha256:${createHash("sha256").update(value).digest("hex")}`;
+}
+
+async function readJson(path) {
+  return JSON.parse(await readFile(path, "utf8"));
+}
+
+async function fileExists(path) {
+  try {
+    await readFile(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function writeText(path, content) {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, content);
+}
+
+async function copyText(source, destination) {
+  await writeText(destination, await readFile(source, "utf8"));
+}
+
+function stableStringify(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(",")}}`;
+}
+
+async function main() {
+  const action = process.argv.find((arg) => ["lint", "generate", "check-drift", "compat"].includes(arg)) ?? "lint";
+  const root = resolveRepoRoot(process.cwd());
+  let checks = [];
+
+  if (action === "generate") {
+    const result = spawnSync("go", ["run", "./cmd/core", "--emit-openapi", relative(join(root, "services/core"), join(root, OPENAPI_PATH))], {
+      cwd: join(root, "services/core"),
+      encoding: "utf8"
+    });
+    if (result.status !== 0) {
+      checks.push({ code: "DRIFT-OPENAPI-EMIT", status: "fail", message: result.stderr || result.stdout, owner: "Backend", action: "Fix Go OpenAPI emission.", paths: ["services/core"] });
+    } else {
+      await copyText(join(root, OPENAPI_PATH), join(root, LEGACY_OPENAPI_ALIAS_PATH));
+      if (await fileExists(join(root, COMPAT_BASELINE_PATH))) {
+        await copyText(join(root, COMPAT_BASELINE_PATH), join(root, LEGACY_COMPAT_ALIAS_PATH));
+      }
+      await writeGeneratedClient(root);
+      checks.push({ code: "DRIFT-API-GENERATE", status: "pass", message: "OpenAPI snapshot, compatibility aliases, TypeScript client, and manifest generated.", owner: "Backend", action: "No action required.", paths: [OPENAPI_PATH, LEGACY_OPENAPI_ALIAS_PATH, GENERATED_PATH, MANIFEST_PATH] });
+    }
+  } else if (action === "check-drift") {
+    checks = await checkDrift(root);
+  } else if (action === "compat") {
+    checks = await checkCompatibility(root);
+  } else {
+    checks = await lintOpenAPI(root);
+  }
+
+  const mode = await apiGateMode(root, requestedSpec());
+  const output = formatGate(`api:${action}`, checks, {
+    mode,
+    artifacts: specPromotionArtifact(),
+  });
+  console.log(JSON.stringify(output, null, 2));
+  process.exitCode = output.exit_code === 0 ? 0 : 1;
+}
+
+function resolveRepoRoot(start) {
+  let current = start;
+  while (true) {
+    if (existsSync(join(current, "services/core/cmd/core")) && existsSync(join(current, "package.json"))) {
+      return current;
+    }
+    const parent = dirname(current);
+    if (parent === current) {
+      return start;
+    }
+    current = parent;
+  }
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  main().catch((error) => {
+    const output = formatGate("api:error", [
+      { code: "DRIFT-API-GATE-ERROR", status: "fail", message: error.message, owner: "Backend", action: "Fix API gate execution.", paths: ["scripts/repo/api-gate.ts"] }
+    ]);
+    console.log(JSON.stringify(output, null, 2));
+    process.exitCode = 1;
+  });
+}

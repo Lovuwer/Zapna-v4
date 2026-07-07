@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zapna.local/schemas/repo-release-audit-event.schema.json",
+  "type": "object",
+  "required": ["schema_version", "event_name", "event_id", "idempotency_key", "correlation_id", "producer", "result", "privacy_class", "created_at"],
+  "properties": {
+    "schema_version": { "const": "repo-release-audit-event.v1" },
+    "event_name": { "type": "string" },
+    "event_id": { "type": "string" },
+    "idempotency_key": { "type": "string" },
+    "correlation_id": { "type": "string" },
+    "producer": { "type": "string" },
+    "result": { "type": "string" },
+    "privacy_class": { "enum": ["internal_operational", "confidential_security"] },
+    "created_at": { "type": "string" }
+  }
+}

@@ -1,0 +1,660 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/zapna/core/internal/buildinfo"
+)
+
+func testBuildInfo() buildinfo.Info {
+	return buildinfo.Info{
+		Service:       "core",
+		Version:       "v1",
+		Owner:         "Backend/SRE",
+		BuildSHA:      "abc1234",
+		SchemaVersion: "core.v1",
+	}
+}
+
+func TestBuildAPIRegistersV2004BaseRoutesThroughHuma(t *testing.T) {
+	app := BuildAPI(testBuildInfo())
+
+	var _ huma.API = app
+	for _, path := range []string{"/health", "/readiness", "/metrics", "/v1/openapi.json", "/v1/version", "/v1/_meta/version-policy", "/v1/_meta/routes", "/v1/_meta/api-namespaces", "/v1/_meta/web-build", "/v1/_meta/support/blocked-client", "/v1/auth/.well-known/jwks.json"} {
+		if app.OpenAPI().Paths[path] == nil || app.OpenAPI().Paths[path].Get == nil {
+			t.Fatalf("%s is not registered in Huma OpenAPI paths", path)
+		}
+	}
+	for _, path := range []string{"/v1/auth/otp/send", "/v1/auth/otp/verify", "/v1/auth/session/context", "/v1/auth/step-up/challenges", "/v1/auth/step-up/challenges/{challenge_id}/verify", "/v1/auth/logout", "/v1/auth/logout-all"} {
+		if app.OpenAPI().Paths[path] == nil || app.OpenAPI().Paths[path].Post == nil {
+			t.Fatalf("%s is not registered as a POST Huma OpenAPI path", path)
+		}
+	}
+	if app.OpenAPI().Paths["/v1/auth/sessions"] == nil || app.OpenAPI().Paths["/v1/auth/sessions"].Get == nil {
+		t.Fatalf("/v1/auth/sessions is not registered as a GET Huma OpenAPI path")
+	}
+	if app.OpenAPI().Paths["/v1/auth/sessions/{session_id}"] == nil || app.OpenAPI().Paths["/v1/auth/sessions/{session_id}"].Delete == nil {
+		t.Fatalf("/v1/auth/sessions/{session_id} is not registered as a DELETE Huma OpenAPI path")
+	}
+	for _, path := range []string{"/healthz", "/readyz"} {
+		if app.OpenAPI().Paths[path] != nil {
+			t.Fatalf("%s must not be a canonical V2-004 OpenAPI path", path)
+		}
+	}
+}
+
+func TestOpenAPISnapshotIncludesV2004RouteMetadataAndProblemRefs(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+
+	if doc["openapi"] != "3.1.0" {
+		t.Fatalf("openapi version = %v, want 3.1.0", doc["openapi"])
+	}
+
+	paths := doc["paths"].(map[string]any)
+	for _, path := range []string{"/health", "/readiness", "/metrics", "/v1/openapi.json", "/v1/version", "/v1/_meta/version-policy", "/v1/_meta/routes", "/v1/_meta/api-namespaces", "/v1/_meta/web-build", "/v1/_meta/support/blocked-client", "/v1/auth/.well-known/jwks.json"} {
+		get := openAPIOperation(t, paths, path)
+		if get["operationId"] == "" {
+			t.Fatalf("%s is missing operationId", path)
+		}
+		for _, extension := range []string{
+			"x-zapna-tenant-source",
+			"x-zapna-auth-class",
+			"x-zapna-capability",
+			"x-zapna-object-auth",
+			"x-zapna-rate-limit",
+			"x-zapna-audit-event",
+			"x-zapna-error-codes",
+			"x-zapna-generated-client-tag",
+			"x-zapna-package-export",
+			"x-zapna-api-major",
+			"x-zapna-schema-version",
+			"x-zapna-namespace-path-prefix",
+			"x-zapna-route-lifecycle-status",
+		} {
+			if _, ok := get[extension]; !ok {
+				t.Fatalf("%s is missing required extension %s", path, extension)
+			}
+		}
+		responses := get["responses"].(map[string]any)
+		defaultResponse := responses["default"].(map[string]any)
+		content := defaultResponse["content"].(map[string]any)
+		problemContent := content["application/problem+json"].(map[string]any)
+		schema := problemContent["schema"].(map[string]any)
+		if schema["$ref"] != "#/components/schemas/ProblemEnvelope" {
+			t.Fatalf("%s default problem response ref = %v", path, schema["$ref"])
+		}
+	}
+
+	components := doc["components"].(map[string]any)
+	securitySchemes := components["securitySchemes"].(map[string]any)
+	for _, scheme := range []string{"BearerAuth", "InternalNetworkAuth", "InternalContractTokenAuth", "ServiceTokenAuth", "ProviderSignatureAuth"} {
+		if _, ok := securitySchemes[scheme]; !ok {
+			t.Fatalf("OpenAPI components are missing security scheme %s", scheme)
+		}
+	}
+	schemas := components["schemas"].(map[string]any)
+	if _, ok := schemas["ProblemEnvelope"]; !ok {
+		t.Fatalf("OpenAPI components are missing ProblemEnvelope")
+	}
+	problemSchema := schemas["ProblemEnvelope"].(map[string]any)
+	problemProperties := problemSchema["properties"].(map[string]any)
+	problemCode := problemProperties["code"].(map[string]any)
+	if problemCode["x-zapna-enum-mode"] != "open" {
+		t.Fatalf("ProblemEnvelope.code x-zapna-enum-mode = %v, want open", problemCode["x-zapna-enum-mode"])
+	}
+	for _, schemaName := range []string{"ReadinessResponse", "DependencyStatus", "RouteInventoryEnvelope", "RouteInventoryData", "PublicRoute", "NamespaceInventoryEnvelope", "NamespaceInventoryData", "PublicNamespace", "VersionEnvelope", "VersionPolicyEnvelope", "WebBuildEnvelope", "WebBuildDecision", "BlockedClientSupportEnvelope", "StepUpJWKS", "StepUpJWK"} {
+		if _, ok := schemas[schemaName]; !ok {
+			t.Fatalf("OpenAPI components are missing typed inventory schema %s", schemaName)
+		}
+	}
+	if _, ok := schemas["ErrorEnvelope"]; ok {
+		t.Fatalf("legacy ErrorEnvelope schema must not be emitted")
+	}
+}
+
+func TestBaseProblemCodeSpecsIncludeV2004AuthTaxonomy(t *testing.T) {
+	tests := []struct {
+		code   string
+		status int
+	}{
+		{code: "auth.missing", status: 401},
+		{code: "auth.invalid_token", status: 401},
+		{code: "auth.token_expired", status: 401},
+	}
+
+	for _, test := range tests {
+		t.Run(test.code, func(t *testing.T) {
+			problem := NewProblem(test.code, "11111111-1111-4111-8111-111111111111", nil, nil)
+			if problem.Code != test.code {
+				t.Fatalf("problem code = %q, want %q", problem.Code, test.code)
+			}
+			if problem.Status != test.status {
+				t.Fatalf("problem status = %d, want %d", problem.Status, test.status)
+			}
+		})
+	}
+}
+
+func TestBaseRuntimeRoutesDocumentInternalVersionAndMetricsText(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	paths := doc["paths"].(map[string]any)
+
+	for _, path := range []string{"/metrics", "/v1/openapi.json"} {
+		get := openAPIOperation(t, paths, path)
+		errorCodes := stringSliceExtension(t, get, "x-zapna-error-codes")
+		if !containsString(errorCodes, "api.internal_version_unsupported") {
+			t.Fatalf("%s x-zapna-error-codes = %v, want api.internal_version_unsupported", path, errorCodes)
+		}
+	}
+
+	metrics := openAPIOperation(t, paths, "/metrics")
+	responses := metrics["responses"].(map[string]any)
+	success := responses["200"].(map[string]any)
+	content := success["content"].(map[string]any)
+	if _, ok := content["text/plain"]; !ok {
+		t.Fatalf("/metrics 200 content = %#v, want text/plain", content)
+	}
+	if _, ok := content["application/json"]; ok {
+		t.Fatalf("/metrics must not document JSON success content: %#v", content)
+	}
+}
+
+func TestOpenAPIStableStatusRoutesKeepSameMajorProblemStatusSet(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+
+	paths := doc["paths"].(map[string]any)
+	for _, path := range []string{"/health", "/readiness"} {
+		get := openAPIOperation(t, paths, path)
+		responses := get["responses"].(map[string]any)
+		if _, ok := responses["503"]; ok {
+			t.Fatalf("%s must keep 503 behind the default problem envelope for same-major compatibility", path)
+		}
+		if _, ok := responses["default"]; !ok {
+			t.Fatalf("%s missing default problem envelope", path)
+		}
+	}
+}
+
+func TestOpenAPIIncludesOTPAuthRoutesAndStableProblemMetadata(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	paths := doc["paths"].(map[string]any)
+	for _, tc := range []struct {
+		path     string
+		opID     string
+		required []string
+	}{
+		{path: "/v1/auth/otp/send", opID: "sendAuthOTP", required: []string{"auth.rate_limited", "auth.provider_unavailable_fail_closed", "auth.device_risk_locked", "auth.invalid_phone_format", "auth.unsupported_client_version", "auth.audit_unavailable"}},
+		{path: "/v1/auth/otp/verify", opID: "verifyAuthOTP", required: []string{"auth.otp_invalid", "auth.otp_expired", "auth.otp_max_attempts", "auth.otp_risk_denied", "auth.device_binding_failed", "auth.identity_adapter_unavailable", "auth.audit_unavailable"}},
+	} {
+		post := openAPIOperationByMethod(t, paths, tc.path, "post")
+		if post["operationId"] != tc.opID {
+			t.Fatalf("%s operationId = %v, want %s", tc.path, post["operationId"], tc.opID)
+		}
+		if post["x-zapna-auth-class"] != AuthClassNone || post["x-zapna-auth-adapter"] != "ZapnaAuthAdapter" {
+			t.Fatalf("%s auth metadata = auth_class:%v adapter:%v", tc.path, post["x-zapna-auth-class"], post["x-zapna-auth-adapter"])
+		}
+		idempotencyScope, _ := post["x-zapna-idempotency-scope"].(string)
+		if tc.path == "/v1/auth/session/context" {
+			if idempotencyScope != "" {
+				t.Fatalf("%s idempotency scope = %v, want empty", tc.path, post["x-zapna-idempotency-scope"])
+			}
+		} else if idempotencyScope == "" {
+			t.Fatalf("%s missing idempotency scope", tc.path)
+		}
+		errorCodes, ok := post["x-zapna-error-codes"].([]any)
+		if !ok {
+			t.Fatalf("%s x-zapna-error-codes = %#v", tc.path, post["x-zapna-error-codes"])
+		}
+		for _, code := range tc.required {
+			if !containsAnyString(errorCodes, code) {
+				t.Fatalf("%s missing stable problem code %s in %#v", tc.path, code, errorCodes)
+			}
+		}
+		responses := post["responses"].(map[string]any)
+		for _, status := range []string{"426", "429", "503"} {
+			if _, ok := responses[status]; !ok {
+				t.Fatalf("%s missing documented OTP problem response status %s", tc.path, status)
+			}
+		}
+	}
+}
+
+func TestOpenAPIIncludesSessionContextLogoutRoutesAndStableProblemMetadata(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	paths := doc["paths"].(map[string]any)
+	for _, tc := range []struct {
+		path       string
+		method     string
+		opID       string
+		authClass  string
+		required   []string
+		success    string
+		capability string
+	}{
+		{
+			path:       "/v1/auth/session/context",
+			method:     "post",
+			opID:       "getAuthSessionContext",
+			authClass:  AuthClassBearer,
+			success:    "200",
+			capability: authRouteMetadata(".session.context"),
+			required:   []string{"auth.identity_session_invalid", "auth.identity_reauthentication_required", "auth.identity_adapter_unavailable", "auth.device_binding_failed", "auth.audit_unavailable"},
+		},
+		{
+			path:       "/v1/auth/step-up/challenges",
+			method:     "post",
+			opID:       "createAuthStepUpChallenge",
+			authClass:  AuthClassBearer,
+			success:    "201",
+			capability: authRouteMetadata(".step_up.challenge.create"),
+			required:   []string{"idempotency.key_missing", "idempotency.key_reuse", "auth.step_up_action_not_registered", "auth.step_up_action_disabled", "auth.capability_denied", "auth.step_up_target_not_owned", "auth.step_up_unavailable", "auth.step_up_fresh_proof_unavailable", "auth.sim_swap_risk", "auth.recycled_number_risk", "auth.device_risk_locked", "auth.provider_unavailable_fail_closed", "auth.identity_session_invalid", "auth.identity_adapter_unavailable", "auth.audit_unavailable", "auth.rate_limited"},
+		},
+		{
+			path:       "/v1/auth/step-up/challenges/{challenge_id}/verify",
+			method:     "post",
+			opID:       "verifyAuthStepUpChallenge",
+			authClass:  AuthClassBearer,
+			success:    "200",
+			capability: authRouteMetadata(".step_up.challenge.verify"),
+			required:   []string{"idempotency.key_missing", "idempotency.key_reuse", "request.body_too_large", "request.validation_failed", "auth.step_up_fresh_proof_required", "auth.step_up_proof_invalid", "auth.step_up_nonce_mismatch", "auth.step_up_action_disabled", "auth.capability_denied", "auth.sim_swap_risk", "auth.recycled_number_risk", "auth.device_risk_locked", "auth.provider_unavailable_fail_closed", "auth.identity_session_invalid", "auth.identity_adapter_unavailable", "auth.audit_unavailable"},
+		},
+		{
+			path:       "/v1/auth/logout",
+			method:     "post",
+			opID:       "logoutAuthSession",
+			authClass:  AuthClassBearer,
+			success:    "204",
+			capability: authRouteMetadata(".session.logout_current"),
+			required:   []string{"idempotency.key_reuse", "auth.audit_unavailable", "auth.identity_session_invalid", "auth.identity_adapter_unavailable"},
+		},
+		{
+			path:       "/v1/auth/logout-all",
+			method:     "post",
+			opID:       "logoutAllAuthSessions",
+			authClass:  AuthClassBearer,
+			success:    "200",
+			capability: authRouteMetadata(".session.logout_all_own"),
+			required:   []string{"auth.step_up_required", "auth.capability_denied", "auth.case_required", "auth.audit_unavailable", "idempotency.key_reuse"},
+		},
+		{
+			path:       "/v1/auth/sessions",
+			method:     "get",
+			opID:       "listAuthSessions",
+			authClass:  AuthClassBearer,
+			success:    "200",
+			capability: authRouteMetadata(".session.context"),
+			required:   []string{"auth.step_up_required", "auth.capability_denied", "auth.case_required", "auth.audit_unavailable", "auth.identity_session_invalid", "auth.identity_adapter_unavailable"},
+		},
+		{
+			path:       "/v1/auth/sessions/{session_id}",
+			method:     "delete",
+			opID:       "revokeAuthSession",
+			authClass:  AuthClassBearer,
+			success:    "200",
+			capability: authRouteMetadata(".session.logout_current"),
+			required:   []string{"idempotency.key_reuse", "request.validation_failed", "auth.step_up_required", "auth.capability_denied", "auth.case_required", "auth.audit_unavailable"},
+		},
+	} {
+		post := openAPIOperationByMethod(t, paths, tc.path, tc.method)
+		if post["operationId"] != tc.opID {
+			t.Fatalf("%s operationId = %v, want %s", tc.path, post["operationId"], tc.opID)
+		}
+		if post["x-zapna-auth-class"] != tc.authClass || post["x-zapna-auth-adapter"] != "ZapnaAuthAdapter" {
+			t.Fatalf("%s auth metadata = auth_class:%v adapter:%v", tc.path, post["x-zapna-auth-class"], post["x-zapna-auth-adapter"])
+		}
+		if post["x-zapna-capability"] != tc.capability {
+			t.Fatalf("%s capability = %v, want %s", tc.path, post["x-zapna-capability"], tc.capability)
+		}
+		if tc.path == "/v1/auth/logout-all" && post["x-zapna-step-up-action"] != "session_logout_all" {
+			t.Fatalf("%s step-up action = %v, want session_logout_all", tc.path, post["x-zapna-step-up-action"])
+		}
+		if tc.path == "/v1/auth/sessions" && post["x-zapna-step-up-action"] != "session_read_any" {
+			t.Fatalf("%s step-up action = %v, want session_read_any", tc.path, post["x-zapna-step-up-action"])
+		}
+		if tc.path == "/v1/auth/sessions/{session_id}" && post["x-zapna-step-up-action"] != "session_revoke_any" {
+			t.Fatalf("%s step-up action = %v, want session_revoke_any", tc.path, post["x-zapna-step-up-action"])
+		}
+		if tc.path == "/v1/auth/logout-all" || tc.path == "/v1/auth/sessions/{session_id}" {
+			actions, ok := post["x-zapna-step-up-actions"].([]any)
+			if !ok {
+				t.Fatalf("%s step-up actions = %#v, want array", tc.path, post["x-zapna-step-up-actions"])
+			}
+			for _, action := range []string{"session_logout_all", "session_revoke_any"} {
+				if !containsAnyString(actions, action) {
+					t.Fatalf("%s missing step-up action %s in %#v", tc.path, action, actions)
+				}
+			}
+		}
+		if tc.path == "/v1/auth/logout-all" {
+			capabilities, ok := post["x-zapna-capabilities"].([]any)
+			if !ok {
+				t.Fatalf("%s capabilities = %#v, want array", tc.path, post["x-zapna-capabilities"])
+			}
+			for _, capability := range []string{authRouteMetadata(".session.logout_all_own"), authRouteMetadata(".session.revoke_any")} {
+				if !containsAnyString(capabilities, capability) {
+					t.Fatalf("%s missing capability %s in %#v", tc.path, capability, capabilities)
+				}
+			}
+		}
+		if tc.path == "/v1/auth/sessions" {
+			capabilities, ok := post["x-zapna-capabilities"].([]any)
+			if !ok {
+				t.Fatalf("%s capabilities = %#v, want array", tc.path, post["x-zapna-capabilities"])
+			}
+			for _, capability := range []string{authRouteMetadata(".session.context"), authRouteMetadata(".session.read_any")} {
+				if !containsAnyString(capabilities, capability) {
+					t.Fatalf("%s missing capability %s in %#v", tc.path, capability, capabilities)
+				}
+			}
+		}
+		idempotencyScope, _ := post["x-zapna-idempotency-scope"].(string)
+		if tc.path == "/v1/auth/sessions" {
+			if idempotencyScope != "" {
+				t.Fatalf("%s idempotency scope = %v, want empty", tc.path, post["x-zapna-idempotency-scope"])
+			}
+		} else if idempotencyScope == "" {
+			t.Fatalf("%s missing idempotency scope", tc.path)
+		}
+		errorCodes, ok := post["x-zapna-error-codes"].([]any)
+		if !ok {
+			t.Fatalf("%s x-zapna-error-codes = %#v", tc.path, post["x-zapna-error-codes"])
+		}
+		for _, code := range tc.required {
+			if !containsAnyString(errorCodes, code) {
+				t.Fatalf("%s missing stable problem code %s in %#v", tc.path, code, errorCodes)
+			}
+		}
+		responses := post["responses"].(map[string]any)
+		if _, ok := responses[tc.success]; !ok {
+			t.Fatalf("%s missing success response %s", tc.path, tc.success)
+		}
+	}
+}
+
+func TestOpenAPIAuthStepUpChallengeProofMethodsAreNonNullable(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	components := doc["components"].(map[string]any)
+	schemas := components["schemas"].(map[string]any)
+	responseSchema := schemas["AuthStepUpChallengeCreateResponse"].(map[string]any)
+	properties := responseSchema["properties"].(map[string]any)
+	requiredProofMethods := properties["required_proof_methods"].(map[string]any)
+
+	switch schemaType := requiredProofMethods["type"].(type) {
+	case string:
+		if schemaType != "array" {
+			t.Fatalf("required_proof_methods type = %q, want array", schemaType)
+		}
+	case []any:
+		if containsAnyString(schemaType, "null") {
+			t.Fatalf("required_proof_methods is nullable: %#v", schemaType)
+		}
+		if !containsAnyString(schemaType, "array") {
+			t.Fatalf("required_proof_methods type = %#v, want array", schemaType)
+		}
+	default:
+		t.Fatalf("required_proof_methods type = %#v", requiredProofMethods["type"])
+	}
+	if requiredProofMethods["minItems"] != float64(1) {
+		t.Fatalf("required_proof_methods minItems = %#v, want 1", requiredProofMethods["minItems"])
+	}
+}
+
+func TestOpenAPIAuthSupportRecoveryRiskUnlockRequestIsConstrained(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	components := doc["components"].(map[string]any)
+	schemas := components["schemas"].(map[string]any)
+	requestSchema := schemas["AuthSupportRecoveryRiskUnlockRequest"].(map[string]any)
+	properties := requestSchema["properties"].(map[string]any)
+
+	riskStateAfter := properties["risk_state_after"].(map[string]any)
+	enum, ok := riskStateAfter["enum"].([]any)
+	if !ok || !containsAnyString(enum, "clear") || !containsAnyString(enum, "manual_monitoring") || containsAnyString(enum, "blocklisted") {
+		t.Fatalf("risk_state_after enum = %#v, want only safe support recovery targets", riskStateAfter["enum"])
+	}
+	reasonCode := properties["reason_code"].(map[string]any)
+	if reasonCode["maxLength"] != float64(80) {
+		t.Fatalf("reason_code maxLength = %#v, want 80", reasonCode["maxLength"])
+	}
+	evidenceRefs := properties["evidence_refs"].(map[string]any)
+	if evidenceRefs["minItems"] != float64(1) || evidenceRefs["maxItems"] != float64(20) {
+		t.Fatalf("evidence_refs item bounds = min %#v max %#v, want 1..20", evidenceRefs["minItems"], evidenceRefs["maxItems"])
+	}
+	items := evidenceRefs["items"].(map[string]any)
+	if items["maxLength"] != float64(160) || items["pattern"] == "" {
+		t.Fatalf("evidence_refs item schema = %#v, want opaque-ref length and pattern constraints", items)
+	}
+}
+
+func TestOpenAPIAuthStepUpChallengeDocumentsIdempotencyReplayHeaders(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	paths := doc["paths"].(map[string]any)
+	operation := openAPIOperationByMethod(t, paths, "/v1/auth/step-up/challenges", "post")
+	responses := operation["responses"].(map[string]any)
+	created := responses["201"].(map[string]any)
+	headers, ok := created["headers"].(map[string]any)
+	if !ok {
+		t.Fatalf("201 response headers = %#v, want replay header docs", created["headers"])
+	}
+	for _, header := range []string{"Idempotency-Replayed", "X-Zapna-Idempotency-Replayed"} {
+		if _, ok := headers[header]; !ok {
+			t.Fatalf("201 response missing %s header docs: %#v", header, headers)
+		}
+	}
+}
+
+func TestOpenAPIRouteKeysTrackEmittedOperations(t *testing.T) {
+	keys, err := OpenAPIRouteKeys(testBuildInfo())
+	if err != nil {
+		t.Fatalf("OpenAPIRouteKeys returned error: %v", err)
+	}
+	byKey := map[string]struct{}{}
+	for _, key := range keys {
+		byKey[key] = struct{}{}
+	}
+	if _, ok := byKey["GET /v1/_meta/routes"]; !ok {
+		t.Fatalf("OpenAPIRouteKeys missing meta route: %v", keys)
+	}
+	if _, ok := byKey["GET /v1/auth/.well-known/jwks.json"]; !ok {
+		t.Fatalf("OpenAPIRouteKeys missing JWKS route: %v", keys)
+	}
+	if _, ok := byKey["POST /v1/auth/otp/send"]; !ok {
+		t.Fatalf("OpenAPIRouteKeys missing OTP send route: %v", keys)
+	}
+	if _, ok := byKey["POST /v1/auth/otp/verify"]; !ok {
+		t.Fatalf("OpenAPIRouteKeys missing OTP verify route: %v", keys)
+	}
+	if _, ok := byKey["GET /v1/version"]; !ok {
+		t.Fatalf("OpenAPIRouteKeys missing V2-004 version route: %v", keys)
+	}
+	for _, key := range []string{"POST /v1/auth/session/context", "POST /v1/auth/step-up/challenges", "POST /v1/auth/step-up/challenges/{challenge_id}/verify", "POST /v1/auth/logout", "POST /v1/auth/logout-all", "GET /v1/auth/sessions", "DELETE /v1/auth/sessions/{session_id}"} {
+		if _, ok := byKey[key]; !ok {
+			t.Fatalf("OpenAPIRouteKeys missing session route %s: %v", key, keys)
+		}
+	}
+}
+
+func TestOpenAPISessionContextRequiresIdempotencyKey(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	paths := doc["paths"].(map[string]any)
+	post := openAPIOperationByMethod(t, paths, "/v1/auth/session/context", "post")
+	if post["x-zapna-idempotency-scope"] != "auth.session.context.v1" {
+		t.Fatalf("session context idempotency scope = %v", post["x-zapna-idempotency-scope"])
+	}
+	if !openAPIOperationHasRequiredHeader(post, "Idempotency-Key") {
+		t.Fatalf("session context parameters missing required Idempotency-Key header: %#v", post["parameters"])
+	}
+}
+
+func TestOpenAPIAdminMutationsRequireIdempotencyKey(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	paths := doc["paths"].(map[string]any)
+	cases := []struct {
+		method string
+		path   string
+		scope  string
+	}{
+		{method: "post", path: "/v1/admin/api-versioning/namespaces", scope: "api.versioning.namespace.write.v1"},
+		{method: "post", path: "/v1/admin/api-versioning/routes", scope: "api.versioning.route.write.v1"},
+		{method: "patch", path: "/v1/admin/api-versioning/routes/{route_version_id}", scope: "api.versioning.route.write.v1"},
+		{method: "post", path: "/v1/admin/api-versioning/routes/{route_version_id}/emergency-sunset", scope: "api.versioning.emergency_sunset.v1"},
+		{method: "post", path: "/v1/admin/api-versioning/mobile-policies", scope: "api.versioning.mobile_policy.write.v1"},
+		{method: "patch", path: "/v1/admin/api-versioning/mobile-policies/{policy_id}", scope: "api.versioning.mobile_policy.write.v1"},
+		{method: "post", path: "/v1/admin/api-versioning/eas-rollouts/{rollout_id}/decision", scope: "api.versioning.eas_rollout.write.v1"},
+	}
+	for _, tc := range cases {
+		operation := openAPIOperationByMethod(t, paths, tc.path, tc.method)
+		if operation["x-zapna-idempotency-scope"] != tc.scope {
+			t.Fatalf("%s %s idempotency scope = %v, want %s", tc.method, tc.path, operation["x-zapna-idempotency-scope"], tc.scope)
+		}
+		if !openAPIOperationHasRequiredHeader(operation, "Idempotency-Key") {
+			t.Fatalf("%s %s parameters missing required Idempotency-Key header: %#v", tc.method, tc.path, operation["parameters"])
+		}
+	}
+}
+
+func openAPIOperationHasRequiredHeader(operation map[string]any, name string) bool {
+	parameters, ok := operation["parameters"].([]any)
+	if !ok {
+		return false
+	}
+	for _, parameter := range parameters {
+		item, _ := parameter.(map[string]any)
+		if item["name"] == name && item["in"] == "header" && item["required"] == true {
+			return true
+		}
+	}
+	return false
+}
+
+func openAPIOperation(t *testing.T, paths map[string]any, path string) map[string]any {
+	t.Helper()
+	return openAPIOperationByMethod(t, paths, path, "get")
+}
+
+func openAPIOperationByMethod(t *testing.T, paths map[string]any, path string, method string) map[string]any {
+	t.Helper()
+	item, ok := paths[path].(map[string]any)
+	if !ok {
+		t.Fatalf("path %s missing from OpenAPI document", path)
+	}
+	operation, ok := item[method].(map[string]any)
+	if !ok {
+		t.Fatalf("path %s is missing %s operation", path, method)
+	}
+	return operation
+}
+
+func containsAnyString(values []any, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+func stringSliceExtension(t *testing.T, operation map[string]any, key string) []string {
+	t.Helper()
+	values, ok := operation[key].([]any)
+	if !ok {
+		t.Fatalf("operation extension %s = %#v, want string array", key, operation[key])
+	}
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		text, ok := value.(string)
+		if !ok {
+			t.Fatalf("operation extension %s contains non-string %T", key, value)
+		}
+		result = append(result, text)
+	}
+	return result
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestOpenAPIJSONIsDeterministic(t *testing.T) {
+	info := testBuildInfo()
+	first, err := GenerateOpenAPIJSON(info)
+	if err != nil {
+		t.Fatalf("first GenerateOpenAPIJSON returned error: %v", err)
+	}
+	second, err := GenerateOpenAPIJSON(info)
+	if err != nil {
+		t.Fatalf("second GenerateOpenAPIJSON returned error: %v", err)
+	}
+	if !bytes.Equal(first, second) {
+		t.Fatalf("OpenAPI output is not deterministic")
+	}
+	if !json.Valid(first) {
+		t.Fatalf("OpenAPI output is not valid JSON")
+	}
+}
+
+func TestWriteOpenAPIFileUsesPrivatePermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not enforce Unix permission bits for os.WriteFile")
+	}
+	path := filepath.Join(t.TempDir(), "nested", "core.v1.json")
+	if err := WriteOpenAPIFile(path, testBuildInfo()); err != nil {
+		t.Fatalf("WriteOpenAPIFile returned error: %v", err)
+	}
+
+	dirInfo, err := os.Stat(filepath.Dir(path))
+	if err != nil {
+		t.Fatalf("stat dir: %v", err)
+	}
+	if got := dirInfo.Mode().Perm(); got != 0o700 {
+		t.Fatalf("dir permissions = %o, want 700", got)
+	}
+
+	fileInfo, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat file: %v", err)
+	}
+	if got := fileInfo.Mode().Perm(); got != 0o600 {
+		t.Fatalf("file permissions = %o, want 600", got)
+	}
+}

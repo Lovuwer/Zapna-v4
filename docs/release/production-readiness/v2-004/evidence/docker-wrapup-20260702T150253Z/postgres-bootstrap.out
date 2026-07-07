@@ -1,0 +1,9 @@
+﻿CREATE ROLE
+docker : ERROR:  CREATE DATABASE cannot run inside a transaction block
+At line:34 char:167
++ ... role/db>" { docker exec -e PGPASSWORD=postgres $container psql -U pos ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (ERROR:  CREATE ...ansaction block:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+

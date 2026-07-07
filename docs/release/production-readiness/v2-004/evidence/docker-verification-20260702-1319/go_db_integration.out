@@ -1,0 +1,11 @@
+go: downloading github.com/pressly/goose/v3 v3.27.1
+go: downloading github.com/sethvargo/go-retry v0.3.0
+go: downloading github.com/mfridman/interpolate v0.0.2
+go: downloading go.uber.org/multierr v1.11.0
+ok  	github.com/zapna/core/internal/db	15.056s
+--- FAIL: TestPostgresIdempotencyStoreAndAuditIntegration (0.84s)
+    postgres_store_integration_test.go:34: run migrations: ERROR: relation "goose_db_version" does not exist (SQLSTATE 42P01); ERROR: duplicate key value violates unique constraint "pg_class_relname_nsp_index" (SQLSTATE 23505)
+FAIL
+FAIL	github.com/zapna/core/internal/idempotency	0.893s
+ok  	github.com/zapna/core/internal/webhooks	15.418s
+FAIL

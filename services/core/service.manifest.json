@@ -1,0 +1,10 @@
+{
+  "schema_version": "service.manifest.v1",
+  "name": "core",
+  "runtime": "go",
+  "owner": "Backend/SRE",
+  "toolchain": {
+    "go": "1.26.4"
+  },
+  "pnpm_workspace": false
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@zapna/repo-toolchain",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "owner": "Platform/SRE",
+  "scripts": {
+    "lint": "node ../repo-layout/src/deferred-gate.mjs @zapna/repo-toolchain:lint V2-001-01 Platform/SRE",
+    "typecheck": "tsc -p ../../tsconfig.base.json --noEmit",
+    "test": "node --test src/*.test.mjs",
+    "build": "node src/cli.mjs --report json"
+  }
+}

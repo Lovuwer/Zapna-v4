@@ -1,0 +1,12 @@
+/.github/ @zapna/platform
+/infra/ @zapna/platform
+/scripts/ @zapna/platform
+/tools/ @zapna/platform
+/services/core/ @zapna/backend
+/packages/api-contracts/ @zapna/backend
+/packages/api-client-ts/ @zapna/backend
+/packages/release-manifest-schema/ @zapna/release
+/apps/customer-app/app.config.ts @zapna/mobile
+/apps/picker-app/app.config.ts @zapna/mobile
+/apps/rider-app/app.config.ts @zapna/mobile
+/infra/deploy/ @zapna/sre

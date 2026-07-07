@@ -1,0 +1,2019 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test } from "node:test";
+import { tmpdir } from "node:os";
+
+const readiness = await import("./production-readiness-gate.ts");
+const evidence = await import("./production-readiness-evidence.ts");
+const pack = await import("./production-readiness-pack.ts");
+
+const EMPTY_DIRTY_PATHS_HASH = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+const EMPTY_DIRTY_TREE_HASH = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+const DIRTY_PATHS_HASH_ONE = "sha256:85bd03ff5da7452c77290c1a2656c57bcf822dc3fd260b20c4b35f68d9529343";
+const DIRTY_TREE_HASH_ONE = "sha256:1c1dca3d444bc74e7455cbb12f0b14c0387aa6afdddb79970c01a9f3c8f86a35";
+const DIRTY_TREE_HASH_TWO = "sha256:90afd807c4f2bca6c6d54cc70ee2191eea7fe5b33f47df9bf4eb75ea35f4bb1c";
+const V2_004_TEST_ROLLBACK_CONTROLS = [
+  "api.route_registration.enabled_operation_ids",
+  "api.generated_client.publication_state",
+  "api.openapi.exposure_policy",
+  "api.rate_limit_policy_version",
+  "api.webhook_dispatch_enabled.razorpay",
+];
+
+test("production readiness blocks unresolved reviewer findings", () => {
+  const result = readiness.evaluateProductionReadiness({
+    reviews: [
+      { reviewer: "lead", verdict: "APPROVE_PRODUCTION_READY", blockers: [] },
+      { reviewer: "security", verdict: "BLOCK_NOT_PRODUCTION_READY", blockers: ["CODEOWNERS unresolved"] },
+    ],
+    requiredReviewers: ["lead", "security"],
+  });
+
+  assert.equal(result.verdict, "BLOCK_NOT_PRODUCTION_READY");
+  assert.equal(result.blockers.includes("security: CODEOWNERS unresolved"), true);
+});
+
+test("production readiness blockers are blocking checks, not report-only checks", () => {
+  const checks = readiness.buildProductionReadinessChecks({
+    verdict: "BLOCK_NOT_PRODUCTION_READY",
+    blockers: ["security: CODEOWNERS unresolved"],
+  });
+
+  assert.equal(checks.length, 1);
+  assert.equal(checks[0].status, "fail");
+  assert.equal("report_only" in checks[0], false);
+});
+
+test("latest review wins when a reviewer has superseded findings", () => {
+  const reviews = readiness.selectLatestReviews([
+    { reviewer: "api-generated-client", verdict: "BLOCK_NOT_PRODUCTION_READY", blockers: ["stale"], mtimeMs: 1 },
+    { reviewer: "api-generated-client", verdict: "APPROVE_PRODUCTION_READY", blockers: [], mtimeMs: 2 },
+  ]);
+
+  assert.equal(reviews.length, 1);
+  assert.equal(reviews[0].verdict, "APPROVE_PRODUCTION_READY");
+});
+
+test("V2-050 review parser rejects conditional approvals", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-050-conditional-review-"));
+  const reviewDir = "docs/release/production-readiness/v2-050/reviews";
+  for (const reviewer of readiness.requiredReviewersForSpec("V2-050")) {
+    await writeFixture(root, `${reviewDir}/v2-050-${reviewer}-review.md`, "APPROVE_PRODUCTION_READY\n\nConditional approval after live proof lands.\n");
+  }
+
+  const reviews = await readiness.loadReviews(root, "V2-050");
+  const result = readiness.evaluateProductionReadiness({
+    reviews,
+    requiredReviewers: readiness.requiredReviewersForSpec("V2-050"),
+  });
+
+  assert.equal(result.verdict, "BLOCK_NOT_PRODUCTION_READY");
+  assert.equal(result.blockers.some((blocker) => blocker.includes("conditional approval")), true);
+});
+
+test("V2-050 review parser rejects broad conditional approval wording", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-050-conditional-review-broad-"));
+  const reviewDir = "docs/release/production-readiness/v2-050/reviews";
+  for (const reviewer of readiness.requiredReviewersForSpec("V2-050")) {
+    await writeFixture(root, `${reviewDir}/v2-050-${reviewer}-review.md`, "APPROVE_PRODUCTION_READY\n\nApproval is conditional on live proof.\n");
+  }
+
+  const reviews = await readiness.loadReviews(root, "V2-050");
+  const result = readiness.evaluateProductionReadiness({
+    reviews,
+    requiredReviewers: readiness.requiredReviewersForSpec("V2-050"),
+  });
+
+  assert.equal(result.verdict, "BLOCK_NOT_PRODUCTION_READY");
+  assert.equal(result.blockers.some((blocker) => blocker.includes("conditional approval")), true);
+});
+
+test("verification evidence reports missing required commands", () => {
+  const result = evidence.validateVerificationEvidence(
+    [{
+      command: "corepack enable",
+      exit_code: 0,
+      result: "passed",
+      status: "pass",
+      summary: "enabled",
+      started_at: "2026-06-29T00:00:00.000Z",
+      ended_at: "2026-06-29T00:01:00.000Z",
+      artifacts: [],
+    }],
+    ["corepack enable", "corepack pnpm install --frozen-lockfile"],
+  );
+
+  assert.deepEqual(result.missing_commands, ["corepack pnpm install --frozen-lockfile"]);
+  assert.equal(result.invalid_entries.length, 0);
+});
+
+test("verification evidence rejects failed or untimestamped command entries", () => {
+  const result = evidence.validateVerificationEvidence(
+    [{
+      command: "corepack enable",
+      exit_code: 1,
+      result: "failed",
+      summary: "command failed",
+      artifacts: [""],
+    }],
+    ["corepack enable"],
+  );
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.missing_commands, []);
+  assert.equal(result.invalid_entries[0].problems.includes("exit_code must be 0"), true);
+  assert.equal(result.invalid_entries[0].problems.includes("result must be passed"), true);
+  assert.equal(result.invalid_entries[0].problems.includes("started_at must be an ISO timestamp"), true);
+  assert.equal(result.invalid_entries[0].problems.includes("artifacts must contain only non-empty strings"), true);
+});
+
+test("V2-026 verification evidence requires actor, tool, and clean failed-count summaries", () => {
+  const result = evidence.validateVerificationEvidence(
+    [{
+      command: "corepack enable",
+      exit_code: 0,
+      result: "passed",
+      status: "pass",
+      summary: "status=pass result=passed checks=3 failed=1",
+      started_at: "2026-07-01T00:00:00.000Z",
+      ended_at: "2026-07-01T00:01:00.000Z",
+      artifacts: [],
+    }],
+    evidence.REQUIRED_V2_026_VERIFICATION_COMMANDS,
+  );
+
+  assert.equal(result.ok, false);
+  assert.equal(result.invalid_entries[0].problems.includes("summary failed count must be 0"), true);
+  assert.equal(result.invalid_entries[0].problems.includes("actor must be a non-empty string"), true);
+  assert.equal(result.invalid_entries[0].problems.includes("tool must be a non-empty string"), true);
+});
+
+test("V2-050 verification commands do not accept env-only Api-Change trailer evidence", () => {
+  assert.equal(
+    evidence.REQUIRED_V2_050_VERIFICATION_COMMANDS.some((command) => command.includes("API_CHANGE_TRAILER")),
+    false,
+  );
+  assert.equal(
+    evidence.REQUIRED_V2_050_VERIFICATION_COMMANDS.some((command) => command.includes("API_GATE_BASE_REF") && command.includes("API_GATE_HEAD_REF") && command.includes("api:compat")),
+    true,
+  );
+});
+
+test("repo baseline workflow wires V2-050 release and production-readiness gates", async () => {
+  const workflow = await readFile(join(process.cwd(), ".github/workflows/repo-baseline.yml"), "utf8");
+
+  assert.match(workflow, /db:migration:check --report json --spec V2-050/);
+  assert.match(workflow, /repo:expo -- --spec V2-050 --report json/);
+  assert.match(workflow, /repo:observability -- --spec V2-050 --report json/);
+  assert.match(workflow, /repo:release-dry-run -- --spec V2-050 --candidate v2-050-staging-candidate-001 --env staging --report json/);
+  assert.match(workflow, /production-readiness:pack -- --spec V2-050 --out docs\/release\/production-readiness\/v2-050\/reviewer-packet\.md/);
+  assert.match(workflow, /repo:production-ready -- --spec V2-050 --packet docs\/release\/production-readiness\/v2-050\/reviewer-packet\.md --report json/);
+  assert.match(workflow, /docs\/release\/production-readiness\/v2-050\/evidence\/\*\*/);
+});
+
+test("V2-050 requires the production readiness review roles from the slice plan", () => {
+  assert.deepEqual(readiness.requiredReviewersForSpec("V2-050"), [
+    "security-privacy",
+    "sre-release",
+    "api-contract-client",
+    "mobile-platform",
+    "support-admin",
+    "production-readiness-lead",
+  ]);
+
+  const result = readiness.evaluateProductionReadiness({
+    reviews: readiness.requiredReviewersForSpec("V2-050").map((reviewer) => ({
+      reviewer,
+      verdict: "APPROVE_PRODUCTION_READY",
+      blockers: [],
+    })),
+    requiredReviewers: readiness.requiredReviewersForSpec("V2-050"),
+  });
+
+  assert.equal(result.verdict, "APPROVE_PRODUCTION_READY");
+});
+
+test("V2-026 review parser rejects bare local approvals without trusted attestation", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-026-review-bare-approval-"));
+  const reviewDir = "docs/release/production-readiness/v2-026/reviews";
+  await writeFixture(root, `${reviewDir}/v2-026-independent-production-readiness-review.md`, "APPROVE_PRODUCTION_READY\n\nLooks good.\n");
+
+  const reviews = await readiness.loadReviews(root, "V2-026");
+  const result = readiness.evaluateProductionReadiness({
+    reviews,
+    requiredReviewers: readiness.requiredReviewersForSpec("V2-026"),
+  });
+
+  assert.equal(result.verdict, "BLOCK_NOT_PRODUCTION_READY");
+  assert.equal(result.blockers.some((blocker) => blocker.includes("trusted attestation")), true);
+});
+
+test("V2-026 reviewer packet uses V2-026 evidence and review scope", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-026-packet-"));
+  const evidenceDir = "docs/release/production-readiness/v2-026/evidence";
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2026VerificationLedger());
+  await writeJson(root, `${evidenceDir}/db-gate.json`, v2026GateEvidence("db-gate"));
+  await writeJson(root, `${evidenceDir}/api-gate.json`, v2026GateEvidence("api-gate"));
+  await writeJson(root, `${evidenceDir}/observability-gate.json`, v2026GateEvidence("observability-gate"));
+  await writeJson(root, `${evidenceDir}/security-gate.json`, v2026GateEvidence("security-gate"));
+  await writeJson(root, `${evidenceDir}/auth-e2e.v2-026-staging-candidate-001.json`, v2026AuthE2ESmoke());
+  await writeJson(root, `${evidenceDir}/rate-limit-capacity.v2-026-staging-candidate-001.json`, v2026RateLimitCapacitySmoke());
+  await writeJson(root, `${evidenceDir}/staging-provider-outage-drill.json`, v2026ProviderOutageDrill());
+  await writeJson(root, `${evidenceDir}/staging-rollback-drill.json`, v2026RollbackDrill());
+  await writeV2026TrustedDrillArtifacts(root);
+
+  const result = await pack.buildReviewerPacket({ root, spec: "V2-026" });
+
+  assert.equal(result.ok, true, result.errors?.join("\n"));
+  assert.equal(result.out, "docs/release/production-readiness/v2-026/reviewer-packet.md");
+  assert.equal(result.evidencePath, `${evidenceDir}/verification-commands.json`);
+  assert.deepEqual(pack.requiredCommandsForSpec("V2-026"), evidence.REQUIRED_V2_026_VERIFICATION_COMMANDS);
+
+  const packet = await readFile(join(root, result.out), "utf8");
+  assert.match(packet, /# V2-026 Production Readiness Reviewer Packet/);
+  assert.match(packet, /auth-provider-outage/);
+  assert.match(packet, /auth-e2e\.v2-026-staging-candidate-001\.json/);
+  assert.match(packet, /rate-limit-capacity\.v2-026-staging-candidate-001\.json/);
+  assert.match(packet, /staging-provider-outage-drill\.json/);
+  assert.match(packet, /Evidence Checkout: commit_sha=test-current dirty=false dirty_paths_sha256=sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 dirty_tree_sha256=sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 dirty_path_count=0/);
+  assert.match(packet, /support recovery/i);
+  assert.doesNotMatch(packet, /V2-001-01 workspace\/toolchain baseline/);
+});
+
+test("V2-026 reviewer packet rejects missing acceptance evidence files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-026-packet-missing-evidence-"));
+  const evidenceDir = "docs/release/production-readiness/v2-026/evidence";
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2026VerificationLedger());
+
+  const result = await pack.buildReviewerPacket({ root, spec: "V2-026" });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.errors.some((error) => error.includes("V2-026 DB gate evidence")), true);
+  assert.equal(result.errors.some((error) => error.includes("V2-026 provider outage drill")), true);
+});
+
+test("V2-026 production readiness rejects incomplete security privacy evidence", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-026-ready-incomplete-security-"));
+  const packetPath = "docs/release/production-readiness/v2-026/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-026/evidence";
+  await writeFixture(root, packetPath, "# packet\n");
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2026VerificationLedger());
+  await writeJson(root, `${evidenceDir}/db-gate.json`, v2026GateEvidence("db-gate"));
+  await writeJson(root, `${evidenceDir}/api-gate.json`, v2026GateEvidence("api-gate"));
+  await writeJson(root, `${evidenceDir}/observability-gate.json`, v2026GateEvidence("observability-gate"));
+  await writeJson(root, `${evidenceDir}/security-gate.json`, {
+    ...v2026GateEvidence("security-gate"),
+    checks: [{ code: "SEC-V2-026-SCANNER", status: "pass" }],
+  });
+  await writeJson(root, `${evidenceDir}/staging-provider-outage-drill.json`, v2026ProviderOutageDrill());
+  await writeJson(root, `${evidenceDir}/staging-rollback-drill.json`, v2026RollbackDrill());
+  await writeV2026TrustedDrillArtifacts(root);
+
+  const checks = await readiness.buildV2026EvidenceChecks(root, { packetPath });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-026-SECURITY-GATE").status, "fail");
+});
+
+test("V2-026 production readiness rejects sensitive values in evidence", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-026-ready-sensitive-evidence-"));
+  const packetPath = "docs/release/production-readiness/v2-026/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-026/evidence";
+  await writeFixture(root, packetPath, "# packet\n");
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2026VerificationLedger({
+    summaryOverride: "captured raw phone +919876543210 in command output",
+  }));
+  await writeJson(root, `${evidenceDir}/db-gate.json`, v2026GateEvidence("db-gate"));
+  await writeJson(root, `${evidenceDir}/api-gate.json`, v2026GateEvidence("api-gate"));
+  await writeJson(root, `${evidenceDir}/observability-gate.json`, v2026GateEvidence("observability-gate"));
+  await writeJson(root, `${evidenceDir}/security-gate.json`, v2026GateEvidence("security-gate"));
+  await writeJson(root, `${evidenceDir}/staging-provider-outage-drill.json`, v2026ProviderOutageDrill());
+  await writeJson(root, `${evidenceDir}/staging-rollback-drill.json`, v2026RollbackDrill());
+  await writeV2026TrustedDrillArtifacts(root);
+
+  const checks = await readiness.buildV2026EvidenceChecks(root, { packetPath });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-026-VERIFICATION-COMMANDS-COVERAGE").status, "fail");
+  assert.equal(byCode.get("V2-026-EVIDENCE-PRIVACY").status, "fail");
+});
+
+test("V2-026 production readiness rejects sensitive drill artifact fields", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-026-ready-sensitive-artifacts-"));
+  const packetPath = "docs/release/production-readiness/v2-026/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-026/evidence";
+  await writeFixture(root, packetPath, "# packet\n");
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2026VerificationLedger());
+  await writeJson(root, `${evidenceDir}/db-gate.json`, v2026GateEvidence("db-gate"));
+  await writeJson(root, `${evidenceDir}/api-gate.json`, v2026GateEvidence("api-gate"));
+  await writeJson(root, `${evidenceDir}/observability-gate.json`, v2026GateEvidence("observability-gate"));
+  await writeJson(root, `${evidenceDir}/security-gate.json`, v2026GateEvidence("security-gate"));
+  await writeJson(root, `${evidenceDir}/staging-provider-outage-drill.json`, v2026ProviderOutageDrill());
+  await writeJson(root, `${evidenceDir}/staging-rollback-drill.json`, v2026RollbackDrill());
+  await writeV2026TrustedDrillArtifacts(root, { sensitiveProviderArtifact: true });
+
+  const checks = await readiness.buildV2026EvidenceChecks(root, { packetPath });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-026-PROVIDER-OUTAGE-DRILL").status, "fail");
+  assert.equal(byCode.get("V2-026-EVIDENCE-PRIVACY").status, "fail");
+});
+
+test("V2-026 production readiness scans linked command-output artifacts for sensitive values", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-026-ready-command-output-sensitive-"));
+  const packetPath = "docs/release/production-readiness/v2-026/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-026/evidence";
+  const ledger = v2026VerificationLedger();
+  ledger.commands[0].artifacts = [`${evidenceDir}/command-outputs/01-corepack-enable.log`];
+  await writeFixture(root, packetPath, v2026PacketStamp());
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, ledger);
+  await writeFixture(root, `${evidenceDir}/command-outputs/01-corepack-enable.log`, "provider said otp=123456\n");
+  await writeJson(root, `${evidenceDir}/db-gate.json`, v2026GateEvidence("db-gate"));
+  await writeJson(root, `${evidenceDir}/api-gate.json`, v2026GateEvidence("api-gate"));
+  await writeJson(root, `${evidenceDir}/observability-gate.json`, v2026GateEvidence("observability-gate"));
+  await writeJson(root, `${evidenceDir}/security-gate.json`, v2026GateEvidence("security-gate"));
+  await writeJson(root, `${evidenceDir}/auth-e2e.v2-026-staging-candidate-001.json`, v2026AuthE2ESmoke());
+  await writeJson(root, `${evidenceDir}/rate-limit-capacity.v2-026-staging-candidate-001.json`, v2026RateLimitCapacitySmoke());
+  await writeJson(root, `${evidenceDir}/staging-provider-outage-drill.json`, v2026ProviderOutageDrill());
+  await writeJson(root, `${evidenceDir}/staging-rollback-drill.json`, v2026RollbackDrill());
+  await writeV2026TrustedDrillArtifacts(root);
+
+  const checks = await readiness.buildV2026EvidenceChecks(root, { packetPath });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-026-EVIDENCE-PRIVACY").status, "fail");
+});
+
+test("V2-026 requires the single independent review artifact from the slice plan", () => {
+  assert.deepEqual(readiness.requiredReviewersForSpec("V2-026"), [
+    "v2-026-independent-production-readiness-review",
+  ]);
+});
+
+test("V2-026 production readiness rejects fixture-derived staging smoke evidence", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-026-ready-fixture-derived-smoke-"));
+  const packetPath = "docs/release/production-readiness/v2-026/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-026/evidence";
+  await writeFixture(root, packetPath, v2026PacketStamp());
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2026VerificationLedger());
+  await writeJson(root, `${evidenceDir}/db-gate.json`, v2026GateEvidence("db-gate"));
+  await writeJson(root, `${evidenceDir}/api-gate.json`, v2026GateEvidence("api-gate"));
+  await writeJson(root, `${evidenceDir}/observability-gate.json`, v2026GateEvidence("observability-gate"));
+  await writeJson(root, `${evidenceDir}/security-gate.json`, v2026GateEvidence("security-gate"));
+  await writeJson(root, `${evidenceDir}/auth-e2e.v2-026-staging-candidate-001.json`, v2026AuthE2ESmoke({ fixtureDerived: true }));
+  await writeJson(root, `${evidenceDir}/rate-limit-capacity.v2-026-staging-candidate-001.json`, v2026RateLimitCapacitySmoke({ fixtureDerived: true }));
+  await writeJson(root, `${evidenceDir}/staging-provider-outage-drill.json`, v2026ProviderOutageDrill({ fixtureDerived: true }));
+  await writeJson(root, `${evidenceDir}/staging-rollback-drill.json`, v2026RollbackDrill({ fixtureDerived: true }));
+  await writeV2026TrustedDrillArtifacts(root);
+
+  const checks = await readiness.buildV2026EvidenceChecks(root, { packetPath });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-026-AUTH-E2E-SMOKE").status, "fail");
+  assert.equal(byCode.get("V2-026-RATE-LIMIT-CAPACITY").status, "fail");
+  assert.equal(byCode.get("V2-026-PROVIDER-OUTAGE-DRILL").status, "fail");
+  assert.equal(byCode.get("V2-026-ROLLBACK-DRILL").status, "fail");
+});
+
+test("V2-026 production readiness checks require acceptance evidence files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-026-ready-missing-"));
+  const packetPath = "docs/release/production-readiness/v2-026/reviewer-packet.md";
+  await writeFixture(root, packetPath, "# packet\n");
+
+  const checks = await readiness.buildV2026EvidenceChecks(root, { packetPath });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-026-VERIFICATION-COMMANDS").status, "fail");
+  assert.equal(byCode.get("V2-026-DB-GATE").status, "fail");
+  assert.equal(byCode.get("V2-026-API-GATE").status, "fail");
+  assert.equal(byCode.get("V2-026-OBSERVABILITY-GATE").status, "fail");
+  assert.equal(byCode.get("V2-026-SECURITY-GATE").status, "fail");
+  assert.equal(byCode.get("V2-026-AUTH-E2E-SMOKE").status, "fail");
+  assert.equal(byCode.get("V2-026-RATE-LIMIT-CAPACITY").status, "fail");
+  assert.equal(byCode.get("V2-026-PROVIDER-OUTAGE-DRILL").status, "fail");
+  assert.equal(byCode.get("V2-026-ROLLBACK-DRILL").status, "fail");
+});
+
+test("V2-026 production readiness rejects failed auth E2E and rate-limit capacity staging smokes", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-026-ready-failed-smokes-"));
+  const packetPath = "docs/release/production-readiness/v2-026/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-026/evidence";
+  await writeFixture(root, packetPath, v2026PacketStamp());
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2026VerificationLedger());
+  await writeJson(root, `${evidenceDir}/db-gate.json`, v2026GateEvidence("db-gate"));
+  await writeJson(root, `${evidenceDir}/api-gate.json`, v2026GateEvidence("api-gate"));
+  await writeJson(root, `${evidenceDir}/observability-gate.json`, v2026GateEvidence("observability-gate"));
+  await writeJson(root, `${evidenceDir}/security-gate.json`, v2026GateEvidence("security-gate"));
+  await writeJson(root, `${evidenceDir}/auth-e2e.v2-026-staging-candidate-001.json`, v2026AuthE2ESmoke({ result: "failed" }));
+  await writeJson(root, `${evidenceDir}/rate-limit-capacity.v2-026-staging-candidate-001.json`, v2026RateLimitCapacitySmoke({ result: "failed" }));
+  await writeJson(root, `${evidenceDir}/staging-provider-outage-drill.json`, v2026ProviderOutageDrill());
+  await writeJson(root, `${evidenceDir}/staging-rollback-drill.json`, v2026RollbackDrill());
+  await writeV2026TrustedDrillArtifacts(root);
+
+  const checks = await readiness.buildV2026EvidenceChecks(root, {
+    packetPath,
+    currentCommit: "test-current",
+    checkoutDirty: false,
+    dirtyPathsHash: EMPTY_DIRTY_PATHS_HASH,
+  });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-026-AUTH-E2E-SMOKE").status, "fail");
+  assert.equal(byCode.get("V2-026-RATE-LIMIT-CAPACITY").status, "fail");
+});
+
+test("V2-026 production readiness rejects stale or unstamped checkout evidence", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-026-ready-checkout-stale-"));
+  const packetPath = "docs/release/production-readiness/v2-026/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-026/evidence";
+  await writeFixture(root, packetPath, v2026PacketStamp({ commitSha: "old-current" }));
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2026VerificationLedger({
+    reviewedCheckout: {
+      commit_sha: "old-current",
+      dirty: false,
+      dirty_paths_sha256: EMPTY_DIRTY_PATHS_HASH,
+      dirty_path_count: 0,
+    },
+  }));
+  await writeJson(root, `${evidenceDir}/db-gate.json`, v2026GateEvidence("db-gate"));
+  await writeJson(root, `${evidenceDir}/api-gate.json`, v2026GateEvidence("api-gate"));
+  await writeJson(root, `${evidenceDir}/observability-gate.json`, v2026GateEvidence("observability-gate"));
+  await writeJson(root, `${evidenceDir}/security-gate.json`, v2026GateEvidence("security-gate"));
+  await writeJson(root, `${evidenceDir}/auth-e2e.v2-026-staging-candidate-001.json`, v2026AuthE2ESmoke());
+  await writeJson(root, `${evidenceDir}/rate-limit-capacity.v2-026-staging-candidate-001.json`, v2026RateLimitCapacitySmoke());
+  await writeJson(root, `${evidenceDir}/staging-provider-outage-drill.json`, v2026ProviderOutageDrill());
+  await writeJson(root, `${evidenceDir}/staging-rollback-drill.json`, v2026RollbackDrill());
+  await writeV2026TrustedDrillArtifacts(root);
+
+  const checks = await readiness.buildV2026EvidenceChecks(root, {
+    packetPath,
+    currentCommit: "test-current",
+    checkoutDirty: true,
+    dirtyPathsHash: "sha256:85bd03ff5da7452c77290c1a2656c57bcf822dc3fd260b20c4b35f68d9529343",
+    dirtyTreeHash: EMPTY_DIRTY_TREE_HASH,
+  });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-026-CURRENT-CHECKOUT-EVIDENCE").status, "fail");
+});
+
+test("V2-026 production readiness rejects dirty content changes when the dirty path list is unchanged", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-026-ready-dirty-content-stale-"));
+  const packetPath = "docs/release/production-readiness/v2-026/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-026/evidence";
+  await writeFixture(root, packetPath, v2026PacketStamp({
+    dirty: true,
+    dirtyPathsHash: DIRTY_PATHS_HASH_ONE,
+    dirtyPathCount: 1,
+    dirtyTreeHash: DIRTY_TREE_HASH_ONE,
+  }));
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2026VerificationLedger({
+    reviewedCheckout: {
+      commit_sha: "test-current",
+      dirty: true,
+      dirty_paths_sha256: DIRTY_PATHS_HASH_ONE,
+      dirty_tree_sha256: DIRTY_TREE_HASH_ONE,
+      dirty_path_count: 1,
+    },
+  }));
+  await writeJson(root, `${evidenceDir}/db-gate.json`, v2026GateEvidence("db-gate"));
+  await writeJson(root, `${evidenceDir}/api-gate.json`, v2026GateEvidence("api-gate"));
+  await writeJson(root, `${evidenceDir}/observability-gate.json`, v2026GateEvidence("observability-gate"));
+  await writeJson(root, `${evidenceDir}/security-gate.json`, v2026GateEvidence("security-gate"));
+  await writeJson(root, `${evidenceDir}/auth-e2e.v2-026-staging-candidate-001.json`, v2026AuthE2ESmoke());
+  await writeJson(root, `${evidenceDir}/rate-limit-capacity.v2-026-staging-candidate-001.json`, v2026RateLimitCapacitySmoke());
+  await writeJson(root, `${evidenceDir}/staging-provider-outage-drill.json`, v2026ProviderOutageDrill());
+  await writeJson(root, `${evidenceDir}/staging-rollback-drill.json`, v2026RollbackDrill());
+  await writeV2026TrustedDrillArtifacts(root);
+
+  const checks = await readiness.buildV2026EvidenceChecks(root, {
+    packetPath,
+    currentCommit: "test-current",
+    checkoutDirty: true,
+    dirtyPathsHash: DIRTY_PATHS_HASH_ONE,
+    dirtyPathCount: 1,
+    dirtyTreeHash: DIRTY_TREE_HASH_TWO,
+  });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-026-CURRENT-CHECKOUT-EVIDENCE").status, "fail");
+});
+
+test("V2-026 production readiness checks pass with required acceptance evidence", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-026-ready-complete-"));
+  const packetPath = "docs/release/production-readiness/v2-026/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-026/evidence";
+  await writeFixture(root, packetPath, v2026PacketStamp());
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2026VerificationLedger());
+  await writeJson(root, `${evidenceDir}/db-gate.json`, v2026GateEvidence("db-gate"));
+  await writeJson(root, `${evidenceDir}/api-gate.json`, v2026GateEvidence("api-gate"));
+  await writeJson(root, `${evidenceDir}/observability-gate.json`, v2026GateEvidence("observability-gate"));
+  await writeJson(root, `${evidenceDir}/security-gate.json`, v2026GateEvidence("security-gate"));
+  await writeJson(root, `${evidenceDir}/auth-e2e.v2-026-staging-candidate-001.json`, v2026AuthE2ESmoke());
+  await writeJson(root, `${evidenceDir}/rate-limit-capacity.v2-026-staging-candidate-001.json`, v2026RateLimitCapacitySmoke());
+  await writeJson(root, `${evidenceDir}/staging-provider-outage-drill.json`, v2026ProviderOutageDrill());
+  await writeJson(root, `${evidenceDir}/staging-rollback-drill.json`, v2026RollbackDrill());
+  await writeV2026TrustedDrillArtifacts(root);
+
+  const checks = await readiness.buildV2026EvidenceChecks(root, {
+    packetPath,
+    currentCommit: "test-current",
+    checkoutDirty: false,
+    dirtyPathsHash: EMPTY_DIRTY_PATHS_HASH,
+    dirtyTreeHash: EMPTY_DIRTY_TREE_HASH,
+  });
+
+  assert.equal(checks.every((check) => check.status === "pass"), true);
+});
+
+test("V2-026 production readiness rejects missing drill artifact content", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-026-ready-missing-artifact-content-"));
+  const packetPath = "docs/release/production-readiness/v2-026/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-026/evidence";
+  await writeFixture(root, packetPath, "# packet\n");
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2026VerificationLedger());
+  await writeJson(root, `${evidenceDir}/db-gate.json`, v2026GateEvidence("db-gate"));
+  await writeJson(root, `${evidenceDir}/api-gate.json`, v2026GateEvidence("api-gate"));
+  await writeJson(root, `${evidenceDir}/observability-gate.json`, v2026GateEvidence("observability-gate"));
+  await writeJson(root, `${evidenceDir}/security-gate.json`, v2026GateEvidence("security-gate"));
+  await writeJson(root, `${evidenceDir}/staging-provider-outage-drill.json`, v2026ProviderOutageDrill());
+  await writeJson(root, `${evidenceDir}/staging-rollback-drill.json`, v2026RollbackDrill());
+
+  const checks = await readiness.buildV2026EvidenceChecks(root, { packetPath });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-026-PROVIDER-OUTAGE-DRILL").status, "fail");
+  assert.equal(byCode.get("V2-026-ROLLBACK-DRILL").status, "fail");
+});
+
+test("V2-026 production readiness rejects placeholder drill artifacts", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-026-ready-placeholder-artifacts-"));
+  const packetPath = "docs/release/production-readiness/v2-026/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-026/evidence";
+  await writeFixture(root, packetPath, "# packet\n");
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2026VerificationLedger());
+  await writeJson(root, `${evidenceDir}/db-gate.json`, v2026GateEvidence("db-gate"));
+  await writeJson(root, `${evidenceDir}/api-gate.json`, v2026GateEvidence("api-gate"));
+  await writeJson(root, `${evidenceDir}/observability-gate.json`, v2026GateEvidence("observability-gate"));
+  await writeJson(root, `${evidenceDir}/security-gate.json`, v2026GateEvidence("security-gate"));
+  await writeJson(root, `${evidenceDir}/staging-provider-outage-drill.json`, v2026ProviderOutageDrill({ placeholderArtifacts: true }));
+  await writeJson(root, `${evidenceDir}/staging-rollback-drill.json`, v2026RollbackDrill({ placeholderArtifacts: true }));
+
+  const checks = await readiness.buildV2026EvidenceChecks(root, { packetPath });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-026-PROVIDER-OUTAGE-DRILL").status, "fail");
+  assert.equal(byCode.get("V2-026-ROLLBACK-DRILL").status, "fail");
+});
+
+test("V2-026 production readiness rejects drill queries not tied to declared metrics", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-026-ready-invalid-drill-queries-"));
+  const packetPath = "docs/release/production-readiness/v2-026/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-026/evidence";
+  await writeFixture(root, packetPath, "# packet\n");
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2026VerificationLedger());
+  await writeJson(root, `${evidenceDir}/db-gate.json`, v2026GateEvidence("db-gate"));
+  await writeJson(root, `${evidenceDir}/api-gate.json`, v2026GateEvidence("api-gate"));
+  await writeJson(root, `${evidenceDir}/observability-gate.json`, v2026GateEvidence("observability-gate"));
+  await writeJson(root, `${evidenceDir}/security-gate.json`, v2026GateEvidence("security-gate"));
+  await writeJson(root, `${evidenceDir}/staging-provider-outage-drill.json`, v2026ProviderOutageDrill({ invalidProviderMetricQuery: true }));
+  await writeJson(root, `${evidenceDir}/staging-rollback-drill.json`, v2026RollbackDrill({ invalidRollbackMetricQuery: true }));
+  await writeV2026TrustedDrillArtifacts(root, { invalidProviderMetricQuery: true, invalidRollbackMetricQuery: true });
+
+  const checks = await readiness.buildV2026EvidenceChecks(root, { packetPath });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-026-PROVIDER-OUTAGE-DRILL").status, "fail");
+  assert.equal(byCode.get("V2-026-ROLLBACK-DRILL").status, "fail");
+});
+
+test("V2-050 production readiness evidence checks block missing owner and rollback evidence", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-050-ready-missing-"));
+  const packetPath = "docs/release/production-readiness/v2-050/reviewer-packet.md";
+  await writeFixture(root, packetPath, "# packet\n");
+
+  const checks = await readiness.buildV2050EvidenceChecks(root, { packetPath });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-050-RELEASE-MANIFEST").status, "fail");
+  assert.equal(byCode.get("V2-050-ROLLBACK-POINTER").status, "fail");
+  assert.equal(byCode.get("V2-050-OWNER-APPROVALS").status, "fail");
+});
+
+test("V2-050 production readiness evidence checks reject stale commit evidence", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-050-ready-stale-"));
+  const packetPath = "docs/release/production-readiness/v2-050/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-050/evidence";
+  await writeFixture(root, packetPath, "# packet\n\nCommit SHA: old-sha\n");
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2050VerificationLedger("old-sha"));
+  await writeJson(root, `${evidenceDir}/release-manifest.v2-050-staging-candidate-001.json`, v2050Manifest({ commitSha: "old-sha" }));
+  await writeJson(root, `${evidenceDir}/eas-rollout.fixture.json`, v2050EASRolloutFixture({ commitSha: "old-sha" }));
+  await writeJson(root, `${evidenceDir}/mobile-release.fixture.json`, v2050MobileReleaseFixture({ commitSha: "old-sha" }));
+  await writeJson(root, `${evidenceDir}/rollback-pointer.v2-050-staging-candidate-001.json`, v2050RollbackPointer());
+
+  const checks = await readiness.buildV2050EvidenceChecks(root, { packetPath, currentCommit: "current-sha" });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-050-CURRENT-CHECKOUT-EVIDENCE").status, "fail");
+});
+
+test("V2-050 production readiness evidence accepts immutable release candidate commit evidence", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-050-ready-immutable-"));
+  const packetPath = "docs/release/production-readiness/v2-050/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-050/evidence";
+  await writeFixture(root, packetPath, "# packet\n\nCommit SHA: rc-sha\n");
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2050VerificationLedger("rc-sha"));
+  await writeJson(root, `${evidenceDir}/release-manifest.v2-050-staging-candidate-001.json`, v2050Manifest({ commitSha: "rc-sha", immutableReleaseCandidate: true }));
+  await writeJson(root, `${evidenceDir}/eas-rollout.fixture.json`, v2050EASRolloutFixture({ commitSha: "rc-sha" }));
+  await writeJson(root, `${evidenceDir}/mobile-release.fixture.json`, v2050MobileReleaseFixture({ commitSha: "rc-sha" }));
+  await writeJson(root, `${evidenceDir}/rollback-pointer.v2-050-staging-candidate-001.json`, v2050RollbackPointer({ commitSha: "rc-sha" }));
+
+  const checks = await readiness.buildV2050EvidenceChecks(root, { packetPath, currentCommit: "current-sha", checkoutDirty: true });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-050-CURRENT-CHECKOUT-EVIDENCE").status, "pass");
+});
+
+test("V2-050 checkout evidence rejects dirty working tree without immutable release candidate", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-050-ready-dirty-"));
+  const packetPath = "docs/release/production-readiness/v2-050/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-050/evidence";
+  await writeFixture(root, packetPath, "# packet\n\nCommit SHA: current-sha\n");
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2050VerificationLedger("current-sha"));
+  await writeJson(root, `${evidenceDir}/release-manifest.v2-050-staging-candidate-001.json`, v2050Manifest({ commitSha: "current-sha" }));
+  await writeJson(root, `${evidenceDir}/mobile-release.fixture.json`, v2050MobileReleaseFixture({ commitSha: "current-sha" }));
+  await writeJson(root, `${evidenceDir}/eas-rollout.fixture.json`, v2050EASRolloutFixture({ commitSha: "current-sha" }));
+  await writeJson(root, `${evidenceDir}/rollback-pointer.v2-050-staging-candidate-001.json`, v2050RollbackPointer({ commitSha: "current-sha" }));
+
+  const checks = await readiness.buildV2050EvidenceChecks(root, { packetPath, currentCommit: "current-sha", checkoutDirty: true });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-050-CURRENT-CHECKOUT-EVIDENCE").status, "fail");
+});
+
+test("V2-050 checkout evidence rejects stale material smoke and rollback artifacts", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-050-ready-stale-material-"));
+  const packetPath = "docs/release/production-readiness/v2-050/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-050/evidence";
+  await writeFixture(root, packetPath, "# packet\n\nCommit SHA: current-sha\n");
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2050VerificationLedger("current-sha"));
+  await writeJson(root, `${evidenceDir}/release-manifest.v2-050-staging-candidate-001.json`, v2050Manifest({ commitSha: "current-sha" }));
+  await writeJson(root, `${evidenceDir}/owner-approvals.v2-050.json`, v2050OwnerApprovals("current-sha"));
+  await writeJson(root, `${evidenceDir}/mobile-release.fixture.json`, v2050MobileReleaseFixture({ commitSha: "current-sha" }));
+  await writeJson(root, `${evidenceDir}/eas-rollout.fixture.json`, v2050EASRolloutFixture({ commitSha: "current-sha" }));
+  await writeJson(root, `${evidenceDir}/staging-smoke.v2-050-staging-candidate-001.json`, { spec_id: "V2-050", result: "passed", commit_sha: "old-sha" });
+  await writeJson(root, `${evidenceDir}/rollback-drill.v2-050-staging-candidate-001.json`, { spec_id: "V2-050", result: "passed", commit_sha: "old-sha" });
+  await writeJson(root, `${evidenceDir}/observability-smoke.fixture.json`, { commit_sha: "current-sha", privacy_classification: "internal_operational" });
+  await writeJson(root, `${evidenceDir}/sunset-gate.fixture.json`, { commit_sha: "current-sha", privacy_threshold_met: true });
+  await writeJson(root, `${evidenceDir}/admin-api.fixture.json`, { commit_sha: "current-sha", admin_api: true });
+  await writeJson(root, `${evidenceDir}/audit-payload.fixture.json`, { commit_sha: "current-sha", audit_payload: true });
+  await writeJson(root, `${evidenceDir}/api-ci-promotion.json`, v2050APIPromotion({ commitSha: "current-sha" }));
+  await writeJson(root, `${evidenceDir}/rollback-pointer.v2-050-staging-candidate-001.json`, v2050RollbackPointer({ commitSha: "current-sha" }));
+
+  const checks = await readiness.buildV2050EvidenceChecks(root, { packetPath, currentCommit: "current-sha" });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-050-CURRENT-CHECKOUT-EVIDENCE").status, "fail");
+});
+
+test("V2-050 production readiness evidence checks require independent owner approval evidence", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-050-ready-owner-"));
+  const packetPath = "docs/release/production-readiness/v2-050/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-050/evidence";
+  await writeFixture(root, packetPath, "# packet\n\nCommit SHA: current-sha\n");
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2050VerificationLedger("current-sha"));
+  await writeJson(root, `${evidenceDir}/release-manifest.v2-050-staging-candidate-001.json`, v2050Manifest({ commitSha: "current-sha", weakOwnerEvidence: true }));
+  await writeJson(root, `${evidenceDir}/rollback-pointer.v2-050-staging-candidate-001.json`, v2050RollbackPointer());
+
+  const checks = await readiness.buildV2050EvidenceChecks(root, { packetPath, currentCommit: "current-sha" });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-050-OWNER-APPROVALS").status, "fail");
+});
+
+test("V2-050 production readiness evidence rejects dry-run owner IDs without independent approval artifact", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-050-ready-dry-run-owner-"));
+  const packetPath = "docs/release/production-readiness/v2-050/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-050/evidence";
+  await writeFixture(root, packetPath, "# packet\n\nCommit SHA: current-sha\n");
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2050VerificationLedger("current-sha"));
+  await writeJson(root, `${evidenceDir}/release-manifest.v2-050-staging-candidate-001.json`, v2050Manifest({ commitSha: "current-sha", dryRunMintedOwnerSignoffs: true }));
+  await writeJson(root, `${evidenceDir}/rollback-pointer.v2-050-staging-candidate-001.json`, v2050RollbackPointer());
+
+  const checks = await readiness.buildV2050EvidenceChecks(root, { packetPath, currentCommit: "current-sha" });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-050-OWNER-APPROVALS").status, "fail");
+});
+
+test("V2-050 rollback preservation requires exact generated-client artifact identities", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-050-ready-rollback-artifacts-"));
+  const packetPath = "docs/release/production-readiness/v2-050/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-050/evidence";
+  await writeFixture(root, packetPath, "# packet\n\nCommit SHA: current-sha\n");
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2050VerificationLedger("current-sha"));
+  await writeJson(root, `${evidenceDir}/release-manifest.v2-050-staging-candidate-001.json`, v2050Manifest({ commitSha: "current-sha" }));
+  await writeJson(root, `${evidenceDir}/rollback-pointer.v2-050-staging-candidate-001.json`, v2050RollbackPointer({
+    commitSha: "current-sha",
+    generatedClientArtifacts: ["fake-a", "fake-b", "fake-c"],
+  }));
+
+  const checks = await readiness.buildV2050EvidenceChecks(root, { packetPath, currentCommit: "current-sha" });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-050-ROLLBACK-PRESERVATION").status, "fail");
+});
+
+test("V2-050 production readiness evidence checks pass with manifest, owner, smoke, and rollback proof", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-050-ready-complete-"));
+  const packetPath = "docs/release/production-readiness/v2-050/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-050/evidence";
+  await writeFixture(root, packetPath, "# packet\n\nCommit SHA: test-current\n");
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, {
+    schema_version: "verification-command-evidence.v1",
+    commit_sha: "test-current",
+    commands: evidence.REQUIRED_V2_050_VERIFICATION_COMMANDS.map((command) => ({
+      command,
+      exit_code: 0,
+      result: "passed",
+      summary: `${command} passed`,
+      started_at: "2026-06-29T00:00:00.000Z",
+      ended_at: "2026-06-29T00:01:00.000Z",
+      artifacts: [],
+    })),
+  });
+  await writeJson(root, `${evidenceDir}/staging-smoke.v2-050-staging-candidate-001.json`, { spec_id: "V2-050", result: "passed", commit_sha: "test-current" });
+  await writeJson(root, `${evidenceDir}/rollback-drill.v2-050-staging-candidate-001.json`, { spec_id: "V2-050", result: "passed", commit_sha: "test-current" });
+  await writeJson(root, `${evidenceDir}/mobile-release.fixture.json`, v2050MobileReleaseFixture());
+  await writeJson(root, `${evidenceDir}/eas-rollout.fixture.json`, v2050EASRolloutFixture());
+  await writeJson(root, `${evidenceDir}/observability-smoke.fixture.json`, { commit_sha: "test-current", privacy_classification: "internal_operational" });
+  await writeJson(root, `${evidenceDir}/sunset-gate.fixture.json`, { commit_sha: "test-current", privacy_threshold_met: true });
+  await writeJson(root, `${evidenceDir}/admin-api.fixture.json`, { commit_sha: "test-current", admin_api: true });
+  await writeJson(root, `${evidenceDir}/audit-payload.fixture.json`, { commit_sha: "test-current", audit_payload: true });
+  await writeJson(root, `${evidenceDir}/api-ci-promotion.json`, v2050APIPromotion({ commitSha: "test-current" }));
+  await writeJson(root, `${evidenceDir}/owner-approvals.v2-050.json`, v2050OwnerApprovals("test-current"));
+  await writeJson(root, `${evidenceDir}/release-manifest.v2-050-staging-candidate-001.json`, v2050Manifest({ commitSha: "test-current" }));
+  await writeJson(root, `${evidenceDir}/rollback-pointer.v2-050-staging-candidate-001.json`, v2050RollbackPointer());
+
+  const checks = await readiness.buildV2050EvidenceChecks(root, { packetPath, currentCommit: "test-current" });
+
+  assert.equal(checks.every((check) => check.status === "pass"), true);
+});
+
+test("V2-050 release dry-run writes manifest and rollback pointer artifacts", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-050-dry-run-"));
+  const evidenceDir = "docs/release/production-readiness/v2-050/evidence";
+  await writeJson(root, `${evidenceDir}/staging-smoke.v2-050-staging-candidate-001.json`, { spec_id: "V2-050", result: "passed" });
+  await writeJson(root, `${evidenceDir}/rollback-drill.v2-050-staging-candidate-001.json`, { spec_id: "V2-050", result: "passed" });
+  await writeJson(root, `${evidenceDir}/rollback-drill.fixture.json`, v2050RollbackPointer());
+  await writeJson(root, `${evidenceDir}/mobile-release.fixture.json`, { releases: [{ app: "customer", platform: "android", update_channel: "production", status: "production_active", store_url: "https://example.invalid/customer" }] });
+  await writeJson(root, `${evidenceDir}/eas-rollout.fixture.json`, v2050EASRolloutFixture());
+  await writeJson(root, `${evidenceDir}/observability-smoke.fixture.json`, { privacy_classification: "internal_operational" });
+  await writeJson(root, `${evidenceDir}/sunset-gate.fixture.json`, { privacy_threshold_met: true });
+  await writeJson(root, `${evidenceDir}/admin-api.fixture.json`, { admin_api: true });
+  await writeJson(root, `${evidenceDir}/audit-payload.fixture.json`, { audit_payload: true });
+  await writeJson(root, `${evidenceDir}/api-ci-promotion.json`, v2050APIPromotion());
+
+  const result = spawnSync(process.execPath, [
+    "--experimental-strip-types",
+    join(process.cwd(), "scripts/repo/release-dry-run.ts"),
+    "--spec",
+    "V2-050",
+    "--candidate",
+    "v2-050-staging-candidate-001",
+    "--env",
+    "staging",
+    "--report",
+    "json",
+  ], { cwd: root, encoding: "utf8" });
+
+  assert.equal(result.status, 0, result.stdout || result.stderr);
+  const manifest = JSON.parse(await readFile(join(root, `${evidenceDir}/release-manifest.v2-050-staging-candidate-001.json`), "utf8"));
+  const pointer = JSON.parse(await readFile(join(root, `${evidenceDir}/rollback-pointer.v2-050-staging-candidate-001.json`), "utf8"));
+
+  assert.equal(manifest.spec_id, "V2-050");
+  assert.equal(pointer.commit_sha, manifest.commit_sha);
+  assert.equal(manifest.production_enablement.status, "gated");
+  assert.equal(manifest.production_enablement.evidence_scope, "dry_run_fixture");
+  assert.equal(manifest.production_enablement.live_eas_device_lab_evidence_required, true);
+  assert.equal(manifest.owner_signoffs.some((signoff) => signoff.role === "api_platform_owner" && signoff.status === "approved"), false);
+  assert.equal(manifest.owner_signoffs.some((signoff) => signoff.role === "release_owner" && signoff.status === "approved"), false);
+  assert.equal(manifest.owner_approval_evidence.path, "docs/release/production-readiness/v2-050/evidence/owner-approvals.v2-050.json");
+  assert.equal(pointer.spec_id, "V2-050");
+  assert.equal(pointer.preserved_evidence_tables.includes("api_compatibility_observation"), true);
+});
+
+test("V2-004 production readiness evidence rejects fixture-only staging smoke and rollback proof", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-004-ready-fixture-only-"));
+  const packetPath = "docs/release/production-readiness/v2-004/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-004/evidence";
+  await writeFixture(root, packetPath, v2004PacketStamp());
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2004VerificationLedger());
+  await writeJson(root, `${evidenceDir}/smoke.fixture-v2-004-dashboard.dashboard.json`, v2004SmokeArtifact("dashboard"));
+  await writeJson(root, `${evidenceDir}/smoke.fixture-v2-004-rollback.rollback.json`, v2004SmokeArtifact("rollback"));
+  await writeJson(root, `${evidenceDir}/release-manifest.fixture-v2-004.json`, v2004ReleaseManifest());
+  await writeJson(root, `${evidenceDir}/rollback-pointer.fixture-v2-004.json`, v2004RollbackPointer());
+
+  const checks = await readiness.buildV2004EvidenceChecks(root, {
+    packetPath,
+    currentCommit: "test-current",
+    checkoutDirty: false,
+    dirtyPathsHash: EMPTY_DIRTY_PATHS_HASH,
+    dirtyTreeHash: EMPTY_DIRTY_TREE_HASH,
+    dirtyPathCount: 0,
+  });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-004-STAGING-SMOKE")?.status, "fail");
+  assert.equal(byCode.get("V2-004-ROLLBACK-DRILL")?.status, "fail");
+  assert.match(byCode.get("V2-004-STAGING-SMOKE")?.message ?? "", /trusted staging/i);
+});
+
+test("V2-004 requires the client platform reviewer identity from the slice plan", () => {
+  assert.deepEqual(readiness.requiredReviewersForSpec("V2-004"), [
+    "production-readiness-lead",
+    "security-privacy",
+    "sre-release",
+    "client-platform",
+    "commerce-platform",
+  ]);
+});
+
+test("V2-004 review parser maps client platform review file without api-generated-client masking", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-004-client-platform-review-"));
+  const reviewDir = "docs/release/production-readiness/v2-004/reviews";
+  await writeFixture(root, `${reviewDir}/v2-004-client-platform-review.md`, "BLOCK_NOT_PRODUCTION_READY\n\n- [P0] client platform blocker\n");
+  await writeFixture(root, `${reviewDir}/v2-004-api-generated-client-review.md`, "APPROVE_PRODUCTION_READY\n\nReviewer: api-generated-client\n");
+
+  const reviews = await readiness.loadReviews(root, "V2-004");
+  const clientPlatform = reviews.find((review) => review.reviewer === "client-platform");
+
+  assert.equal(clientPlatform?.verdict, "BLOCK_NOT_PRODUCTION_READY");
+  assert.equal(clientPlatform?.blockers.includes("client platform blocker"), true);
+});
+
+test("V2-004 required verification commands use trusted staging candidate names", () => {
+  const commands = evidence.REQUIRED_V2_004_VERIFICATION_COMMANDS.join("\n");
+
+  assert.match(commands, /repo:observability -- --spec V2-004 --report json --out docs\/release\/production-readiness\/v2-004\/evidence\/observability-gate\.json/);
+  assert.match(commands, /launch:smoke -- --spec V2-004 --window v2-004-staging-candidate-001 --env staging --mode dashboard .*--request-id req_v2_004_dashboard_001/);
+  assert.match(commands, /launch:smoke -- --spec V2-004 --window v2-004-staging-candidate-001 --env staging --mode rollback .*--request-id req_v2_004_rollback_001/);
+  assert.match(commands, /repo:release-dry-run -- --spec V2-004 --candidate v2-004-staging-candidate-001 --env staging --report json/);
+  assert.doesNotMatch(commands, /fixture-v2-004|fixture_v2_004/);
+  assert.doesNotMatch(commands, /production-readiness:pack/);
+});
+
+test("V2-004 observability command writes the required deterministic artifact", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-004-observability-out-"));
+  const outPath = "docs/release/production-readiness/v2-004/evidence/observability-gate.json";
+  const script = join(process.cwd(), "scripts/repo/observability-gate.ts");
+
+  const result = spawnSync(process.execPath, [
+    "--experimental-strip-types",
+    script,
+    "--spec", "V2-004",
+    "--report", "json",
+    "--out", outPath,
+  ], {
+    cwd: root,
+    encoding: "utf8",
+  });
+
+  const output = JSON.parse(result.stdout);
+  const artifact = JSON.parse(await readFile(join(root, outPath), "utf8"));
+
+  assert.deepEqual(artifact, output);
+  assert.equal(output.spec_id, "V2-004");
+  assert.equal(typeof output.reviewed_checkout, "object");
+  assert.equal(result.status, output.status === "fail" ? 1 : 0);
+});
+
+test("V2-004 checkout stamp ignores first-time observability artifact carrier", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-004-observability-carrier-"));
+  spawnSync("git", ["init"], { cwd: root });
+  await writeFixture(root, "README.md", "carrier test\n");
+  spawnSync("git", ["add", "README.md"], { cwd: root });
+  spawnSync("git", ["-c", "user.name=Zapna Test", "-c", "user.email=zapna-test@example.invalid", "commit", "-m", "init"], { cwd: root });
+
+  const before = await readiness.currentV2004ReviewedCheckout(root);
+  await writeJson(root, "docs/release/production-readiness/v2-004/evidence/observability-gate.json", {
+    schema_version: "gate-output.v1",
+    gate: "repo:observability",
+    status: "pass",
+    result: "passed",
+    reviewed_checkout: before,
+  });
+  const after = await readiness.currentV2004ReviewedCheckout(root);
+
+  assert.deepEqual(after, before);
+});
+
+test("V2-004 reviewer packet does not require prior packet-build evidence", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-004-pack-bootstrap-"));
+  const evidenceDir = "docs/release/production-readiness/v2-004/evidence";
+  const ledger = v2004VerificationLedger({
+    commands: pack.requiredCommandsForSpec("V2-004")
+      .filter((command) => !command.includes("production-readiness:pack")),
+  });
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, ledger);
+
+  const result = await pack.buildReviewerPacket({ root, spec: "V2-004" });
+
+  assert.equal(result.ok, true, result.errors.join("\n"));
+});
+
+test("V2-004 reviewer packet ignores stale non-required packet-build ledger rows", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-004-pack-stale-extra-"));
+  const evidenceDir = "docs/release/production-readiness/v2-004/evidence";
+  const ledger = v2004VerificationLedger();
+  ledger.commands.push({
+    command: "corepack pnpm production-readiness:pack -- --spec V2-004 --out docs/release/production-readiness/v2-004/reviewer-packet.md",
+    exit_code: 1,
+    result: "failed",
+    summary: "stale self-attestation row from an older ledger",
+    artifacts: [],
+  });
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, ledger);
+
+  const result = await pack.buildReviewerPacket({ root, spec: "V2-004" });
+
+  assert.equal(result.ok, true, result.errors.join("\n"));
+});
+
+test("V2-004 reviewer packet prompts the plan-required client platform reviewer", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-004-packet-client-platform-"));
+  await writeJson(root, "docs/release/production-readiness/v2-004/evidence/verification-commands.json", v2004VerificationLedger());
+
+  const result = await pack.buildReviewerPacket({ root, spec: "V2-004" });
+
+  assert.equal(result.ok, true, result.errors.join("\n"));
+  const packet = await readFile(join(root, result.out), "utf8");
+  assert.match(packet, /- client-platform:/);
+  assert.doesNotMatch(packet, /- api-generated-client:/);
+});
+
+test("V2-004 reviewer packet points reviewers at trusted candidate evidence instead of fixture-era proof", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-004-packet-candidate-evidence-"));
+  await writeJson(root, "docs/release/production-readiness/v2-004/evidence/verification-commands.json", v2004VerificationLedger());
+
+  const result = await pack.buildReviewerPacket({ root, spec: "V2-004" });
+
+  assert.equal(result.ok, true, result.errors.join("\n"));
+  const packet = await readFile(join(root, result.out), "utf8");
+  assert.match(packet, /Staging dashboard smoke: docs\/release\/production-readiness\/v2-004\/evidence\/smoke\.req_v2_004_dashboard_001\.dashboard\.json/);
+  assert.match(packet, /Staging rollback smoke: docs\/release\/production-readiness\/v2-004\/evidence\/smoke\.req_v2_004_rollback_001\.rollback\.json/);
+  assert.match(packet, /Rollback drill: docs\/release\/production-readiness\/v2-004\/evidence\/rollback-drill\.v2-004-staging-candidate-001\.json/);
+  assert.match(packet, /Release dry-run manifest: docs\/release\/production-readiness\/v2-004\/evidence\/release-manifest\.v2-004-staging-candidate-001\.json/);
+  assert.match(packet, /Rollback pointer: docs\/release\/production-readiness\/v2-004\/evidence\/rollback-pointer\.v2-004-staging-candidate-001\.json/);
+  assert.doesNotMatch(packet, /Smoke fixture|Rollback fixture|fixture drill evidence|fixture-v2-004|release-manifest\.fixture-v2-004|rollback-pointer\.fixture-v2-004|staging-smoke\.fixture|rollback-drill\.fixture/);
+});
+
+test("V2-004 reviewer packet renders failed trusted staging commands as blocking evidence", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-004-packet-failed-staging-evidence-"));
+  const ledger = v2004VerificationLedger();
+  for (const entry of ledger.commands) {
+    if (entry.command.includes("launch:smoke")) {
+      entry.exit_code = 1;
+      entry.result = "failed";
+      entry.status = "fail";
+      entry.summary = "Failed: trusted staging evidence is still missing.";
+      entry.artifacts.push("docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json");
+      entry.artifacts.push("docs/release/production-readiness/v2-004/evidence/rollback-drill.fixture.json");
+    }
+  }
+  await writeJson(root, "docs/release/production-readiness/v2-004/evidence/verification-commands.json", ledger);
+
+  const result = await pack.buildReviewerPacket({ root, spec: "V2-004" });
+
+  assert.equal(result.ok, true, result.errors.join("\n"));
+  const packet = await readFile(join(root, result.out), "utf8");
+  assert.match(packet, /\| `corepack pnpm launch:smoke -- --spec V2-004 --window v2-004-staging-candidate-001 --env staging --mode dashboard --actor-role role:sre_oncall --request-id req_v2_004_dashboard_001` \| 1 \| failed \| Failed: trusted staging evidence is still missing\./);
+  assert.match(packet, /\| `corepack pnpm launch:smoke -- --spec V2-004 --window v2-004-staging-candidate-001 --env staging --mode rollback --actor-role role:sre_oncall --request-id req_v2_004_rollback_001` \| 1 \| failed \| Failed: trusted staging evidence is still missing\./);
+  assert.match(packet, /smoke\.req_v2_004_dashboard_001\.dashboard\.json/);
+  assert.match(packet, /smoke\.req_v2_004_rollback_001\.rollback\.json/);
+  assert.doesNotMatch(packet, /staging-smoke\.fixture|rollback-drill\.fixture/);
+  assert.doesNotMatch(packet, /Dashboard smoke passed|Rollback smoke passed/);
+});
+
+test("V2-004 reviewer packet omits legacy fixture evidence paths from git file lists", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-004-packet-git-list-filter-"));
+  spawnSync("git", ["init"], { cwd: root });
+  await writeJson(root, "docs/release/production-readiness/v2-004/evidence/verification-commands.json", v2004VerificationLedger());
+  await writeJson(root, "docs/release/production-readiness/v2-004/evidence/staging-smoke.fixture.json", { stale: true });
+  await writeJson(root, "docs/release/production-readiness/v2-004/evidence/smoke.fixture-v2-004-dashboard.dashboard.json", { stale: true });
+  await writeJson(root, "docs/release/production-readiness/v2-004/evidence/release-manifest.fixture-v2-004.json", { stale: true });
+
+  const result = await pack.buildReviewerPacket({ root, spec: "V2-004" });
+
+  assert.equal(result.ok, true, result.errors.join("\n"));
+  const packet = await readFile(join(root, result.out), "utf8");
+  assert.match(packet, /smoke\.req_v2_004_dashboard_001\.dashboard\.json/);
+  assert.match(packet, /release-manifest\.v2-004-staging-candidate-001\.json/);
+  assert.doesNotMatch(packet, /staging-smoke\.fixture|smoke\.fixture-v2-004|release-manifest\.fixture-v2-004/);
+});
+
+test("V2-004 production readiness rejects stale checkout stamps on material evidence artifacts", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-004-ready-stale-material-"));
+  const packetPath = "docs/release/production-readiness/v2-004/reviewer-packet.md";
+  await writeV2004CandidateEvidenceSet(root, {
+    artifactCommitSha: "stale-sha",
+    artifactReviewedCheckout: v2004CheckoutStamp({ commitSha: "stale-sha" }),
+  });
+
+  const checks = await readiness.buildV2004EvidenceChecks(root, {
+    packetPath,
+    currentCommit: "test-current",
+    checkoutDirty: false,
+    dirtyPathsHash: EMPTY_DIRTY_PATHS_HASH,
+    dirtyTreeHash: EMPTY_DIRTY_TREE_HASH,
+    dirtyPathCount: 0,
+  });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-004-CURRENT-CHECKOUT-EVIDENCE")?.status, "fail");
+});
+
+test("V2-004 production readiness scans material evidence, packet, and reviews for sensitive values", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-004-ready-sensitive-evidence-"));
+  const packetPath = "docs/release/production-readiness/v2-004/reviewer-packet.md";
+  await writeV2004CandidateEvidenceSet(root, {
+    packetContent: `${v2004PacketStamp()}\nSynthetic support line leaked +919876543210 and bearer token Bearer test_token_1234567890\n`,
+    observabilityOverrides: { raw_otp: "otp=123456" },
+    manifestOverrides: { payment_identifier: "pay_test_29QQoUBi66xm2f" },
+  });
+  await writeFixture(
+    root,
+    "docs/release/production-readiness/v2-004/reviews/v2-004-security-privacy-review.md",
+    "BLOCK_NOT_PRODUCTION_READY\n\nfull_address: 12 MG Road, Bengaluru 560001\n",
+  );
+
+  const checks = await readiness.buildV2004EvidenceChecks(root, {
+    packetPath,
+    currentCommit: "test-current",
+    checkoutDirty: false,
+    dirtyPathsHash: EMPTY_DIRTY_PATHS_HASH,
+    dirtyTreeHash: EMPTY_DIRTY_TREE_HASH,
+    dirtyPathCount: 0,
+  });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-004-EVIDENCE-PRIVACY")?.status, "fail");
+});
+
+test("V2-004 privacy scan permits loopback addresses in local verification commands", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-004-ready-loopback-evidence-"));
+  const packetPath = "docs/release/production-readiness/v2-004/reviewer-packet.md";
+  await writeV2004CandidateEvidenceSet(root);
+
+  const checks = await readiness.buildV2004EvidenceChecks(root, {
+    packetPath,
+    currentCommit: "test-current",
+    checkoutDirty: false,
+    dirtyPathsHash: EMPTY_DIRTY_PATHS_HASH,
+    dirtyTreeHash: EMPTY_DIRTY_TREE_HASH,
+    dirtyPathCount: 0,
+  });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-004-EVIDENCE-PRIVACY")?.status, "pass");
+});
+
+test("V2-004 production readiness rejects staging-looking smoke without backing export artifacts", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-004-ready-missing-export-artifacts-"));
+  const packetPath = "docs/release/production-readiness/v2-004/reviewer-packet.md";
+  await writeV2004CandidateEvidenceSet(root, { writeTrustedBackingArtifacts: false });
+
+  const checks = await readiness.buildV2004EvidenceChecks(root, {
+    packetPath,
+    currentCommit: "test-current",
+    checkoutDirty: false,
+    dirtyPathsHash: EMPTY_DIRTY_PATHS_HASH,
+    dirtyTreeHash: EMPTY_DIRTY_TREE_HASH,
+    dirtyPathCount: 0,
+  });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-004-STAGING-SMOKE")?.status, "fail");
+  assert.equal(byCode.get("V2-004-ROLLBACK-DRILL")?.status, "fail");
+});
+
+test("V2-004 production readiness consumes repo observability gate output artifacts", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-004-repo-observability-artifact-"));
+  const packetPath = "docs/release/production-readiness/v2-004/reviewer-packet.md";
+  await writeV2004CandidateEvidenceSet(root, {
+    observabilityOverrides: {
+      schema_version: "gate-output.v1",
+      gate: "repo:observability",
+      gate_id: "repo-observability",
+      command: "node scripts/repo/observability-gate.ts -- --spec V2-004 --report json --out docs/release/production-readiness/v2-004/evidence/observability-gate.json",
+    },
+  });
+
+  const checks = await readiness.buildV2004EvidenceChecks(root, {
+    packetPath,
+    currentCommit: "test-current",
+    checkoutDirty: false,
+    dirtyPathsHash: EMPTY_DIRTY_PATHS_HASH,
+    dirtyTreeHash: EMPTY_DIRTY_TREE_HASH,
+    dirtyPathCount: 0,
+  });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-004-OBSERVABILITY-GATE")?.status, "pass");
+});
+
+test("V2-004 approval reviews require exact first-line verdict and trusted attestation", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-004-review-attestation-"));
+  const reviewDir = "docs/release/production-readiness/v2-004/reviews";
+  await writeFixture(root, `${reviewDir}/v2-004-security-privacy-review.md`, [
+    "APPROVE_PRODUCTION_READY",
+    "",
+    "Reviewer: security-privacy",
+    "Reviewer Actor: independent-reviewer",
+    "Reviewed At: 2026-07-01T00:00:00.000Z",
+    "Reviewed Packet SHA256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "Review Source: local_fixture_review",
+    "Independence Attestation: independent reviewer",
+    "",
+  ].join("\n"));
+
+  const reviews = await readiness.loadReviews(root, "V2-004");
+  const result = readiness.evaluateProductionReadiness({
+    reviews,
+    requiredReviewers: ["security-privacy"],
+  });
+
+  assert.equal(result.verdict, "BLOCK_NOT_PRODUCTION_READY");
+  assert.equal(result.blockers.some((blocker) => blocker.includes("trusted attestation")), true);
+});
+
+test("V2-004 reviewer packet stays base-only and excludes V2-050 meta route scope", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-004-packet-base-only-"));
+  await writeJson(root, "docs/release/production-readiness/v2-004/evidence/verification-commands.json", v2004VerificationLedger());
+
+  const result = await pack.buildReviewerPacket({ root, spec: "V2-004" });
+
+  assert.equal(result.ok, true, result.errors.join("\n"));
+  const packet = await readFile(join(root, result.out), "utf8");
+  assert.doesNotMatch(packet, /\/v1\/_meta/);
+  assert.doesNotMatch(packet, /V2-050 \/v1\/_meta/);
+});
+
+test("V2-004 pack-generated reviewer packet satisfies checkout evidence binding", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-004-packet-checkout-binding-"));
+  const packetPath = "docs/release/production-readiness/v2-004/reviewer-packet.md";
+  await writeV2004CandidateEvidenceSet(root);
+
+  const result = await pack.buildReviewerPacket({ root, spec: "V2-004" });
+  assert.equal(result.ok, true, result.errors.join("\n"));
+
+  const checks = await readiness.buildV2004EvidenceChecks(root, {
+    packetPath,
+    currentCommit: "test-current",
+    checkoutDirty: false,
+    dirtyPathsHash: EMPTY_DIRTY_PATHS_HASH,
+    dirtyTreeHash: EMPTY_DIRTY_TREE_HASH,
+    dirtyPathCount: 0,
+  });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-004-CURRENT-CHECKOUT-EVIDENCE")?.status, "pass");
+});
+
+async function writeFixture(root, path, content) {
+  await mkdir(join(root, path, ".."), { recursive: true });
+  await writeFile(join(root, path), content);
+}
+
+async function writeJson(root, path, value) {
+  await writeFixture(root, path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+function v2026VerificationLedger(options = {}) {
+  return {
+    schema_version: "verification-command-evidence.v1",
+    spec_id: "V2-026",
+    commit_sha: "test-current",
+    reviewed_checkout: options.reviewedCheckout ?? {
+      commit_sha: "test-current",
+      dirty: false,
+      dirty_paths_sha256: EMPTY_DIRTY_PATHS_HASH,
+      dirty_tree_sha256: EMPTY_DIRTY_TREE_HASH,
+      dirty_path_count: 0,
+    },
+    commands: evidence.REQUIRED_V2_026_VERIFICATION_COMMANDS.map((command) => ({
+      command,
+      exit_code: 0,
+      result: "passed",
+      status: "pass",
+      summary: options.summaryOverride ?? `${command} passed`,
+      started_at: "2026-07-01T00:00:00.000Z",
+      ended_at: "2026-07-01T00:01:00.000Z",
+      actor: "codex",
+      tool: "shell",
+      artifacts: [],
+    })),
+  };
+}
+
+function v2004VerificationLedger(options = {}) {
+  const commitSha = options.commitSha ?? "test-current";
+  const commands = options.commands ?? pack.requiredCommandsForSpec("V2-004");
+  return {
+    schema_version: "verification-command-evidence.v1",
+    spec_id: "V2-004",
+    commit_sha: commitSha,
+    reviewed_checkout: options.reviewedCheckout ?? v2004CheckoutStamp({ commitSha }),
+    commands: commands.map((command) => ({
+      command,
+      exit_code: 0,
+      result: "passed",
+      status: "pass",
+      summary: options.summaryOverride ?? `${command} passed`,
+      started_at: "2026-07-01T00:00:00.000Z",
+      ended_at: "2026-07-01T00:01:00.000Z",
+      artifacts: v2004ArtifactsForCommand(command),
+    })),
+  };
+}
+
+function v2004ArtifactsForCommand(command) {
+  if (command.includes("--mode dashboard")) {
+    return ["docs/release/production-readiness/v2-004/evidence/smoke.req_v2_004_dashboard_001.dashboard.json"];
+  }
+  if (command.includes("--mode rollback")) {
+    return ["docs/release/production-readiness/v2-004/evidence/smoke.req_v2_004_rollback_001.rollback.json"];
+  }
+  if (command.includes("repo:release-dry-run")) {
+    return [
+      "docs/release/production-readiness/v2-004/evidence/release-manifest.v2-004-staging-candidate-001.json",
+      "docs/release/production-readiness/v2-004/evidence/rollback-pointer.v2-004-staging-candidate-001.json",
+    ];
+  }
+  if (command.includes("repo:observability")) {
+    return ["docs/release/production-readiness/v2-004/evidence/observability-gate.json"];
+  }
+  return [];
+}
+
+function v2004CheckoutStamp(options = {}) {
+  return {
+    commit_sha: options.commitSha ?? "test-current",
+    dirty: options.dirty ?? false,
+    dirty_paths_sha256: options.dirtyPathsHash ?? EMPTY_DIRTY_PATHS_HASH,
+    dirty_tree_sha256: options.dirtyTreeHash ?? EMPTY_DIRTY_TREE_HASH,
+    dirty_path_count: options.dirtyPathCount ?? 0,
+  };
+}
+
+function v2004PacketStamp(options = {}) {
+  const stamp = options.reviewedCheckout ?? v2004CheckoutStamp(options);
+  return `# packet
+Commit SHA: ${stamp.commit_sha}
+Evidence Checkout: commit_sha=${stamp.commit_sha} dirty=${stamp.dirty} dirty_paths_sha256=${stamp.dirty_paths_sha256} dirty_tree_sha256=${stamp.dirty_tree_sha256} dirty_path_count=${stamp.dirty_path_count}
+`;
+}
+
+function v2004SmokeArtifact(mode) {
+  return {
+    schema_version: "production-smoke-result.v1",
+    spec_id: "V2-004",
+    window: "fixture-v2-004",
+    environment: "staging",
+    mode,
+    actor_role: "role:sre_oncall",
+    request_id: `fixture-v2-004-${mode}`,
+    result: "passed",
+    evidence_source: "local_fixture_smoke",
+    smoke_execution_id: `fixture_v2_004_${mode}`,
+    source_system_id: "repo-fixture",
+    checked_at: "2026-06-28T00:00:00.000Z",
+    artifact_path: `docs/release/production-readiness/v2-004/evidence/smoke.fixture-v2-004-${mode}.${mode}.json`,
+    artifacts: [`docs/release/production-readiness/v2-004/evidence/smoke.fixture-v2-004-${mode}.${mode}.json`],
+    checks: [{ code: "V2-004-SMOKE-MODE", status: "pass" }],
+  };
+}
+
+function v2004ReleaseManifest() {
+  return {
+    schema_version: "release-manifest.v1",
+    spec_id: "V2-004",
+    release_candidate_id: "fixture-v2-004",
+    environment: "staging",
+    commit_sha: "test-current",
+    production_enablement: { status: "gated", evidence_scope: "fixture_self_attested" },
+  };
+}
+
+function v2004RollbackPointer() {
+  return {
+    schema_version: "rollback-pointer.v1",
+    spec_id: "V2-004",
+    release_candidate_id: "fixture-v2-004",
+    commit_sha: "test-current",
+    controls: [
+      "api.route_registration.enabled_operation_ids",
+      "api.generated_client.publication_state",
+      "api.openapi.exposure_policy",
+      "api.rate_limit_policy_version",
+      "api.webhook_dispatch_enabled.razorpay",
+    ],
+    preserved_evidence_tables: ["api_audit_log", "idempotency_record", "api_webhook_receipt", "api_rate_limit_policy"],
+  };
+}
+
+async function writeV2004CandidateEvidenceSet(root, options = {}) {
+  const evidenceDir = "docs/release/production-readiness/v2-004/evidence";
+  const packetPath = "docs/release/production-readiness/v2-004/reviewer-packet.md";
+  const artifactCommitSha = options.artifactCommitSha ?? "test-current";
+  const artifactReviewedCheckout = options.artifactReviewedCheckout ?? v2004CheckoutStamp({ commitSha: artifactCommitSha });
+  await writeFixture(root, packetPath, options.packetContent ?? v2004PacketStamp());
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2004VerificationLedger());
+  await writeJson(root, `${evidenceDir}/observability-gate.json`, {
+    ...v2004CandidateArtifactBase({
+      schema_version: "v2-004.production-readiness-gate-evidence.v1",
+      gate: "observability-gate",
+      status: "pass",
+      result: "passed",
+      commitSha: artifactCommitSha,
+      reviewedCheckout: artifactReviewedCheckout,
+    }),
+    checks: [{ code: "V2-004-OBSERVABILITY", status: "pass" }],
+    ...(options.observabilityOverrides ?? {}),
+  });
+  await writeJson(root, `${evidenceDir}/smoke.req_v2_004_dashboard_001.dashboard.json`, v2004TrustedSmokeArtifact("dashboard", {
+    commitSha: artifactCommitSha,
+    reviewedCheckout: artifactReviewedCheckout,
+  }));
+  await writeJson(root, `${evidenceDir}/smoke.req_v2_004_rollback_001.rollback.json`, v2004TrustedSmokeArtifact("rollback", {
+    commitSha: artifactCommitSha,
+    reviewedCheckout: artifactReviewedCheckout,
+  }));
+  await writeJson(root, `${evidenceDir}/rollback-drill.v2-004-staging-candidate-001.json`, v2004TrustedRollbackDrill({
+    commitSha: artifactCommitSha,
+    reviewedCheckout: artifactReviewedCheckout,
+  }));
+  if (options.writeTrustedBackingArtifacts !== false) {
+    await writeV2004TrustedBackingArtifacts(root, {
+      commitSha: artifactCommitSha,
+      reviewedCheckout: artifactReviewedCheckout,
+    });
+  }
+  await writeJson(root, `${evidenceDir}/release-manifest.v2-004-staging-candidate-001.json`, {
+    ...v2004CandidateArtifactBase({
+      schema_version: "release-manifest.v1",
+      release_candidate_id: "v2-004-staging-candidate-001",
+      environment: "staging",
+      commitSha: artifactCommitSha,
+      reviewedCheckout: artifactReviewedCheckout,
+    }),
+    production_enablement: {
+      status: "gated",
+      trusted_staging_smoke_required: true,
+      trusted_rollback_drill_required: true,
+      fixture_evidence_allowed_as_production_ready: false,
+    },
+    ...(options.manifestOverrides ?? {}),
+  });
+  await writeJson(root, `${evidenceDir}/rollback-pointer.v2-004-staging-candidate-001.json`, {
+    ...v2004CandidateArtifactBase({
+      schema_version: "rollback-pointer.v1",
+      release_candidate_id: "v2-004-staging-candidate-001",
+      commitSha: artifactCommitSha,
+      reviewedCheckout: artifactReviewedCheckout,
+    }),
+    controls: [
+      "api.route_registration.enabled_operation_ids",
+      "api.generated_client.publication_state",
+      "api.openapi.exposure_policy",
+      "api.rate_limit_policy_version",
+      "api.webhook_dispatch_enabled.razorpay",
+    ],
+    preserved_evidence_tables: ["api_audit_log", "idempotency_record", "api_webhook_receipt", "api_rate_limit_policy"],
+  });
+}
+
+function v2004CandidateArtifactBase({ schema_version, gate, release_candidate_id, environment, status, result, commitSha, reviewedCheckout }) {
+  return {
+    schema_version,
+    spec_id: "V2-004",
+    ...(gate ? { gate } : {}),
+    ...(release_candidate_id ? { release_candidate_id } : {}),
+    environment: environment ?? "staging",
+    ...(status ? { status } : {}),
+    ...(result ? { result } : {}),
+    commit_sha: commitSha,
+    reviewed_checkout: reviewedCheckout,
+    privacy_classification: "internal_operational",
+  };
+}
+
+function v2004TrustedSmokeArtifact(mode, { commitSha, reviewedCheckout }) {
+  const exportPath = `docs/release/production-readiness/v2-004/evidence/staging-${mode}-export.v2-004.json`;
+  return {
+    ...v2004CandidateArtifactBase({
+      schema_version: "production-smoke-result.v1",
+      environment: "staging",
+      commitSha,
+      reviewedCheckout,
+    }),
+    window: "v2-004-staging-candidate-001",
+    mode,
+    actor_role: "role:sre_oncall",
+    request_id: `req_v2_004_${mode}_001`,
+    result: "passed",
+    evidence_source: `staging_${mode}_smoke_runner`,
+    smoke_execution_id: `smoke_v2_004_${mode}_001`,
+    source_system_id: "zapna-staging-smoke-runner",
+    checked_at: "2026-07-01T00:00:00.000Z",
+    artifact_path: exportPath,
+    artifacts: [exportPath],
+    checks: [{ code: "V2-004-SMOKE-MODE", status: "pass" }],
+  };
+}
+
+function v2004TrustedRollbackDrill({ commitSha, reviewedCheckout }) {
+  const controls = [
+    "api.route_registration.enabled_operation_ids",
+    "api.generated_client.publication_state",
+    "api.openapi.exposure_policy",
+    "api.rate_limit_policy_version",
+    "api.webhook_dispatch_enabled.razorpay",
+  ];
+  return {
+    ...v2004CandidateArtifactBase({
+      schema_version: "v2-004.rollback-drill.v1",
+      environment: "staging",
+      commitSha,
+      reviewedCheckout,
+    }),
+    window: "v2-004-staging-candidate-001",
+    result: "passed",
+    evidence_source: "staging_rollback_drill",
+    drill_execution_id: "drill_v2_004_rollback_001",
+    source_system_id: "zapna-staging-rollback-runner",
+    operator_role: "role:sre_oncall",
+    executed_at: "2026-07-01T00:00:00.000Z",
+    controls: controls.map((control, index) => ({
+      control,
+      status: "pass",
+      drill_execution_id: "drill_v2_004_rollback_001",
+      operator_role: "role:sre_oncall",
+      executed_at: "2026-07-01T00:00:00.000Z",
+      artifacts: [`docs/release/production-readiness/v2-004/evidence/rollback-control-${index + 1}.v2-004.json`],
+    })),
+    preserved_evidence_tables: ["api_audit_log", "idempotency_record", "api_webhook_receipt", "api_rate_limit_policy"],
+  };
+}
+
+async function writeV2004TrustedBackingArtifacts(root, { commitSha, reviewedCheckout }) {
+  for (const mode of ["dashboard", "rollback"]) {
+    await writeJson(root, `docs/release/production-readiness/v2-004/evidence/staging-${mode}-export.v2-004.json`, {
+      ...v2004CandidateArtifactBase({
+        schema_version: "v2-004.staging-smoke-export.v1",
+        environment: "staging",
+        commitSha,
+        reviewedCheckout,
+      }),
+      window: "v2-004-staging-candidate-001",
+      mode,
+      status: "pass",
+      result: "passed",
+      evidence_source: `staging_${mode}_smoke_runner`,
+      smoke_execution_id: `smoke_v2_004_${mode}_001`,
+      source_system_id: "zapna-staging-smoke-runner",
+      observed_at: "2026-07-01T00:00:00.000Z",
+    });
+  }
+  for (const [index, control] of V2_004_TEST_ROLLBACK_CONTROLS.entries()) {
+    await writeJson(root, `docs/release/production-readiness/v2-004/evidence/rollback-control-${index + 1}.v2-004.json`, {
+      ...v2004CandidateArtifactBase({
+        schema_version: "v2-004.rollback-control-export.v1",
+        environment: "staging",
+        commitSha,
+        reviewedCheckout,
+      }),
+      window: "v2-004-staging-candidate-001",
+      control,
+      status: "pass",
+      result: "passed",
+      evidence_source: "staging_rollback_drill",
+      drill_execution_id: "drill_v2_004_rollback_001",
+      source_system_id: "zapna-staging-rollback-runner",
+      operator_role: "role:sre_oncall",
+      observed_at: "2026-07-01T00:00:00.000Z",
+    });
+  }
+}
+
+function v2026PacketStamp(options = {}) {
+  const commitSha = options.commitSha ?? "test-current";
+  const dirty = options.dirty ?? false;
+  const dirtyPathsHash = options.dirtyPathsHash ?? EMPTY_DIRTY_PATHS_HASH;
+  const dirtyTreeHash = options.dirtyTreeHash ?? EMPTY_DIRTY_TREE_HASH;
+  const dirtyPathCount = options.dirtyPathCount ?? 0;
+  return `# packet
+Commit SHA: ${commitSha}
+Evidence Checkout: commit_sha=${commitSha} dirty=${dirty} dirty_paths_sha256=${dirtyPathsHash} dirty_tree_sha256=${dirtyTreeHash} dirty_path_count=${dirtyPathCount}
+`;
+}
+
+function v2026GateEvidence(gate) {
+  const checks = gate === "security-gate"
+    ? v2026RequiredSecurityGateCodes().map((code) => ({ code, status: "pass" }))
+    : [{ code: `${gate.toUpperCase()}-FIXTURE`, status: "pass" }];
+  return {
+    schema_version: "v2-026.production-readiness-gate-evidence.v1",
+    spec_id: "V2-026",
+    gate,
+    status: "pass",
+    result: "passed",
+    generated_at: "2026-07-01T00:00:00.000Z",
+    privacy_classification: "internal_operational",
+    checks,
+  };
+}
+
+function v2026RequiredSecurityGateCodes() {
+  return [
+    "SEC-V2-026-NO-RAW-OTP",
+    "SEC-V2-026-NO-RAW-TOKEN",
+    "SEC-V2-026-NO-RAW-PHONE",
+    "SEC-V2-026-NO-FULL-IP",
+    "SEC-V2-026-NO-RAW-KRATOS-SESSION",
+    "SEC-V2-026-NO-REFRESH-TOKEN",
+    "SEC-V2-026-NO-BEARER-TOKEN",
+    "SEC-V2-026-NO-COOKIES",
+    "SEC-V2-026-NO-WEBAUTHN-PAYLOAD",
+    "SEC-V2-026-NO-TOTP-SECRET",
+    "SEC-V2-026-NO-PROVIDER-SECRET",
+    "SEC-V2-026-NO-PRIVATE-KEY",
+    "SEC-V2-026-NO-FULL-ADDRESS",
+    "SEC-V2-026-NO-PROVIDER-PAYLOAD",
+    "SEC-V2-026-NO-REQUEST-RESPONSE-BODY",
+  ];
+}
+
+async function writeV2026TrustedDrillArtifacts(root, options = {}) {
+  const artifactDir = "docs/release/production-readiness/v2-026/evidence/artifacts";
+  for (const component of [
+    "otp_provider",
+    "number_intelligence",
+    "twilio_whatsapp",
+    "kratos",
+    "audit_writer",
+    "redis",
+    "kms",
+  ]) {
+    const query = options.invalidProviderMetricQuery
+      ? `sum(rate(auth_provider_outage_drill_total{component="${component}"}[5m]))`
+      : v2026ProviderOutageMetricQuery(component);
+    await writeJson(root, `${artifactDir}/provider-outage-${component.replaceAll("_", "-")}.json`, {
+      schema_version: "v2-026.staging-export-artifact.v1",
+      export_id: `export_provider_outage_${component}`,
+      source: "staging_provider_outage_drill",
+      source_system_id: "grafana-prometheus-staging",
+      captured_at: "2026-07-01T00:04:30.000Z",
+      query_window: { start: "2026-07-01T00:00:00.000Z", end: "2026-07-01T00:05:00.000Z" },
+      component,
+      query_results: [v2026StagingQueryResult(`provider_outage_${component}`, query)],
+      observed_values: {
+        fail_closed: true,
+        no_downstream_mutation: true,
+        audit_written: true,
+        audit_events: 1,
+        metric_written: true,
+        metric_samples: 3,
+        dashboard_checked: true,
+        alert_rule_evaluated: true,
+      },
+      evidence_records: v2026ProviderOutageEvidenceRecords(component),
+      ...(options.sensitiveProviderArtifact && component === "otp_provider"
+        ? { raw_phone: "+919876543210" }
+        : {}),
+    });
+  }
+  for (const { action, actionKey } of v2026RollbackActions()) {
+    const query = options.invalidRollbackMetricQuery
+      ? `sum(rate(auth_step_up_denied_total{action="${action}"}[5m]))`
+      : v2026RollbackMetricQuery(actionKey);
+    await writeJson(root, `${artifactDir}/rollback-${action.replaceAll(".", "-").replaceAll("_", "-")}.json`, {
+      schema_version: "v2-026.staging-export-artifact.v1",
+      export_id: `export_rollback_${action.replaceAll(".", "_")}`,
+      source: "staging_auth_rollback_drill",
+      source_system_id: "grafana-prometheus-staging",
+      captured_at: "2026-07-01T00:04:30.000Z",
+      query_window: { start: "2026-07-01T00:00:00.000Z", end: "2026-07-01T00:05:00.000Z" },
+      action,
+      query_results: [v2026StagingQueryResult(`rollback_${action.replaceAll(".", "_")}`, query)],
+      observed_values: {
+        no_downstream_mutation: true,
+        audit_written: true,
+        audit_events: 1,
+        metric_written: true,
+        metric_samples: 3,
+        dashboard_checked: true,
+        alert_rule_evaluated: true,
+        support_dashboard_visible_within_minutes: 5,
+        reenable_requires_same_approval_gate: true,
+      },
+      evidence_records: v2026RollbackEvidenceRecords(action),
+    });
+  }
+}
+
+function v2026ProviderOutageDrill(options = {}) {
+  const fixtureDerived = options.fixtureDerived === true;
+  return {
+    schema_version: "v2-026.provider-outage-drill.v1",
+    spec_id: "V2-026",
+    window: "v2-026-staging-candidate-001",
+    environment: "staging",
+    result: "passed",
+    evidence_source: fixtureDerived ? "local_fixture_provider_outage_drill" : "staging_provider_outage_drill",
+    drill_execution_id: fixtureDerived ? "fixture_provider_outage_001" : "drill_v2_026_provider_outage_001",
+    source_system_id: "grafana-prometheus-staging",
+    operator_role: "role:sre_oncall",
+    executed_at: "2026-07-01T00:00:00.000Z",
+    artifacts: fixtureDerived ? ["docs/release/production-readiness/v2-026/evidence/provider-outage.fixture.json"] : [],
+    privacy_classification: "internal_operational",
+    scenarios: [
+      "otp_provider",
+      "number_intelligence",
+      "twilio_whatsapp",
+      "kratos",
+      "audit_writer",
+      "redis",
+      "kms",
+    ].map((component) => ({
+      component,
+      status: "pass",
+      fail_closed: true,
+      no_downstream_mutation: true,
+      audit_written: true,
+      metric_written: true,
+      problem_code: "auth.step_up_unavailable",
+      staging_export_id: `export_provider_outage_${component}`,
+      dashboard_checked: true,
+      alert_rule_evaluated: true,
+      query_results: [v2026StagingQueryResult(
+        `provider_outage_${component}`,
+        options.invalidProviderMetricQuery
+          ? `sum(rate(auth_provider_outage_drill_total{component="${component}"}[5m]))`
+          : v2026ProviderOutageMetricQuery(component),
+      )],
+      artifacts: [options.placeholderArtifacts
+        ? `trace://v2-026/provider-outage/${component}`
+        : `docs/release/production-readiness/v2-026/evidence/artifacts/provider-outage-${component.replaceAll("_", "-")}.json`],
+    })),
+  };
+}
+
+function v2026RollbackDrill(options = {}) {
+  const fixtureDerived = options.fixtureDerived === true;
+  return {
+    schema_version: "v2-026.rollback-drill.v1",
+    spec_id: "V2-026",
+    window: "v2-026-staging-candidate-001",
+    environment: "staging",
+    result: "passed",
+    evidence_source: fixtureDerived ? "local_fixture_rollback_drill" : "staging_auth_rollback_drill",
+    drill_execution_id: fixtureDerived ? "fixture_rollback_001" : "drill_v2_026_rollback_001",
+    source_system_id: "grafana-prometheus-staging",
+    operator_role: "role:sre_oncall",
+    executed_at: "2026-07-01T00:00:00.000Z",
+    artifacts: fixtureDerived ? ["docs/release/production-readiness/v2-026/evidence/rollback-drill.fixture.json"] : [],
+    privacy_classification: "internal_operational",
+    disabled_action_behavior: v2026RollbackActions().map(({ action, actionKey }) => ({
+      action,
+      status: "pass",
+      problem_code: "auth.step_up_action_disabled",
+      no_downstream_mutation: true,
+      audit_written: true,
+      metric_written: true,
+      support_dashboard_visible_within_minutes: 5,
+      reenable_requires_same_approval_gate: true,
+      staging_export_id: `export_rollback_${action.replaceAll(".", "_")}`,
+      dashboard_checked: true,
+      alert_rule_evaluated: true,
+      query_results: [v2026StagingQueryResult(
+        `rollback_${action.replaceAll(".", "_")}`,
+        options.invalidRollbackMetricQuery
+          ? `sum(rate(auth_step_up_denied_total{action="${action}"}[5m]))`
+          : v2026RollbackMetricQuery(actionKey),
+      )],
+      artifacts: [options.placeholderArtifacts
+        ? `trace://v2-026/rollback/${action}`
+        : `docs/release/production-readiness/v2-026/evidence/artifacts/rollback-${action.replaceAll(".", "-").replaceAll("_", "-")}.json`],
+    })),
+  };
+}
+
+function v2026AuthE2ESmoke(options = {}) {
+  const result = options.result ?? "passed";
+  const fixtureDerived = options.fixtureDerived === true;
+  return {
+    schema_version: "production-smoke-result.v1",
+    spec_id: "V2-026",
+    window: "v2-026-staging-candidate-001",
+    environment: "staging",
+    mode: "auth-e2e",
+    actor_role: "role:sre_oncall",
+    request_id: "req_v2_026_e2e_001",
+    result,
+    evidence_source: fixtureDerived ? "local_fixture_auth_e2e" : "staging_auth_e2e_smoke",
+    smoke_execution_id: fixtureDerived ? "fixture_auth_e2e_001" : "smoke_v2_026_auth_e2e_001",
+    source_system_id: "zapna-staging-smoke-runner",
+    checked_at: "2026-07-01T00:05:00.000Z",
+    artifact_path: "docs/release/production-readiness/v2-026/evidence/auth-e2e.v2-026-staging-candidate-001.json",
+    artifacts: fixtureDerived ? [
+      "docs/release/production-readiness/v2-026/evidence/auth-e2e.v2-026-staging-candidate-001.json",
+      "docs/release/production-readiness/v2-026/evidence/auth-e2e.fixture.json",
+    ] : [
+      "docs/release/production-readiness/v2-026/evidence/auth-e2e.v2-026-staging-candidate-001.json",
+    ],
+    checks: [
+      { code: "V2-026-AUTH-E2E-PROVENANCE", status: result === "passed" ? "pass" : "fail", message: "Auth E2E staging smoke provenance is present." },
+      ...[
+        "customer_login",
+        "phone_timing_parity",
+        "account_deletion_fresh_proof",
+        "payment_method_target_mismatch",
+        "payout_config_second_approver",
+        "staff_compliance_query",
+        "recycled_number_support_review",
+        "support_recovery_rollback",
+      ].map((scenario) => ({
+        code: "V2-026-AUTH-E2E-SCENARIO",
+        status: result === "passed" ? "pass" : "fail",
+        message: result === "passed"
+          ? `${scenario} auth E2E proof passed.`
+          : `${scenario} must pass with expected problem/audit evidence and at least one artifact.`,
+      })),
+    ],
+  };
+}
+
+function v2026RateLimitCapacitySmoke(options = {}) {
+  const result = options.result ?? "passed";
+  const fixtureDerived = options.fixtureDerived === true;
+  const status = result === "passed" ? "pass" : "fail";
+  return {
+    schema_version: "production-smoke-result.v1",
+    spec_id: "V2-026",
+    window: "v2-026-staging-candidate-001",
+    environment: "staging",
+    mode: "auth-rate-limit-capacity",
+    actor_role: "role:sre_oncall",
+    request_id: "req_v2_026_rate_limit_capacity_001",
+    result,
+    evidence_source: fixtureDerived ? "local_fixture_rate_limit_capacity" : "staging_rate_limit_capacity_drill",
+    drill_execution_id: fixtureDerived ? "fixture_rate_limit_capacity_001" : "drill_v2_026_rate_limit_capacity_001",
+    source_system_id: "zapna-staging-load-runner",
+    checked_at: "2026-07-01T00:05:00.000Z",
+    artifact_path: "docs/release/production-readiness/v2-026/evidence/rate-limit-capacity.v2-026-staging-candidate-001.json",
+    artifacts: fixtureDerived ? [
+      "docs/release/production-readiness/v2-026/evidence/rate-limit-capacity.v2-026-staging-candidate-001.json",
+      "docs/release/production-readiness/v2-026/evidence/rate-limit-capacity.fixture.json",
+    ] : [
+      "docs/release/production-readiness/v2-026/evidence/rate-limit-capacity.v2-026-staging-candidate-001.json",
+    ],
+    checks: [
+      { code: "V2-026-RATE-LIMIT-CAPACITY-PROVENANCE", status, message: "Rate-limit capacity drill provenance is present." },
+      { code: "V2-026-RATE-LIMIT-CAPACITY-OTP", status, message: "OTP send capacity drill passed at 500/min for 15 minutes." },
+      { code: "V2-026-RATE-LIMIT-CAPACITY-CHALLENGE", status, message: "Step-up challenge capacity drill passed at 100/min for 15 minutes." },
+      { code: "V2-026-RATE-LIMIT-CAPACITY-ADAPTER", status, message: "Identity adapter context capacity drill passed at 200/min for 15 minutes." },
+    ],
+  };
+}
+
+function v2026ProviderOutageMetricQuery(component) {
+  const queries = {
+    otp_provider: 'sum(rate(auth_proof_send_total{channel="sms",outcome="provider_unavailable"}[5m]))',
+    number_intelligence: 'sum(rate(auth_number_intelligence_check_total{outcome="provider_unavailable"}[5m]))',
+    twilio_whatsapp: 'sum(rate(auth_proof_send_total{channel="whatsapp",outcome="provider_unavailable"}[5m]))',
+    kratos: 'sum(rate(auth_identity_adapter_context_total{reason_code="kratos_unavailable"}[5m]))',
+    audit_writer: "sum(increase(auth_audit_write_failure_total[5m]))",
+    redis: 'max_over_time(auth_rate_limit_postgres_fallback_active[10m]) or sum(rate(auth_rate_limit_denied_total{bucket="fail_closed"}[5m]))',
+    kms: 'sum(rate(auth_step_up_denied_total{reason_code="kms_unavailable"}[5m]))',
+  };
+  return queries[component];
+}
+
+function v2026RollbackActions() {
+  return [
+    { action: "auth.account_delete", actionKey: "account_delete" },
+    { action: "auth.payment_method_delete", actionKey: "payment_method_remove" },
+    { action: "auth.payout_config_update", actionKey: "payout_config_change" },
+  ];
+}
+
+function v2026RollbackMetricQuery(actionKey) {
+  return `sum(rate(auth_step_up_denied_total{action_key="${actionKey}",reason_code="registry_disabled"}[5m]))`;
+}
+
+function v2026StagingQueryResult(query_id, query) {
+  return {
+    query_id,
+    source: "prometheus_staging",
+    query,
+    executed_at: "2026-07-01T00:04:30.000Z",
+    data_points: 3,
+  };
+}
+
+function v2026ProviderOutageEvidenceRecords(component) {
+  return [
+    v2026EvidenceRecord("fail_closed", true, "staging_synthetic_probe"),
+    v2026EvidenceRecord("no_downstream_mutation", true, "staging_database_audit"),
+    v2026EvidenceRecord("audit_written", true, "staging_audit_log"),
+    v2026EvidenceRecord("audit_events", 1, "staging_audit_log", "count"),
+    v2026EvidenceRecord("metric_written", true, "prometheus_staging"),
+    v2026EvidenceRecord("metric_samples", 3, "prometheus_staging", "count"),
+    v2026EvidenceRecord("dashboard_checked", true, "grafana_staging"),
+    v2026EvidenceRecord("alert_rule_evaluated", true, "alertmanager_staging"),
+  ].map((record) => ({ ...record, component }));
+}
+
+function v2026RollbackEvidenceRecords(action) {
+  return [
+    v2026EvidenceRecord("no_downstream_mutation", true, "staging_database_audit"),
+    v2026EvidenceRecord("audit_written", true, "staging_audit_log"),
+    v2026EvidenceRecord("audit_events", 1, "staging_audit_log", "count"),
+    v2026EvidenceRecord("metric_written", true, "prometheus_staging"),
+    v2026EvidenceRecord("metric_samples", 3, "prometheus_staging", "count"),
+    v2026EvidenceRecord("dashboard_checked", true, "grafana_staging"),
+    v2026EvidenceRecord("alert_rule_evaluated", true, "alertmanager_staging"),
+    v2026EvidenceRecord("support_dashboard_visible_within_minutes", 5, "support_dashboard_staging"),
+    v2026EvidenceRecord("reenable_requires_same_approval_gate", true, "change_management_staging"),
+  ].map((record) => ({ ...record, action }));
+}
+
+function v2026EvidenceRecord(assertion, value, source, valueKey = "value") {
+  return {
+    assertion,
+    source,
+    status: "pass",
+    observed_at: "2026-07-01T00:04:30.000Z",
+    [valueKey]: value,
+  };
+}
+
+function v2050VerificationLedger(commitSha = "test-current") {
+  return {
+    schema_version: "verification-command-evidence.v1",
+    commit_sha: commitSha,
+    commands: evidence.REQUIRED_V2_050_VERIFICATION_COMMANDS.map((command) => ({
+      command,
+      exit_code: 0,
+      result: "passed",
+      status: "pass",
+      summary: `${command} passed`,
+      started_at: "2026-06-29T00:00:00.000Z",
+      ended_at: "2026-06-29T00:01:00.000Z",
+      artifacts: [],
+    })),
+  };
+}
+
+function v2050Manifest({ commitSha = "test-current", weakOwnerEvidence = false, dryRunMintedOwnerSignoffs = false, immutableReleaseCandidate = false } = {}) {
+  const status = dryRunMintedOwnerSignoffs || !weakOwnerEvidence ? "approved" : "pending_independent_artifact";
+  return {
+    schema_version: "release-manifest.v1",
+    release_candidate_id: "v2-050-staging-candidate-001",
+    spec_id: "V2-050",
+    environment: "staging",
+    commit_sha: commitSha,
+    release_candidate: immutableReleaseCandidate
+      ? {
+          commit_sha: commitSha,
+          immutable: true,
+          sealed_at: "2026-06-29T00:00:00.000Z",
+          artifact_digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        }
+      : undefined,
+    owner_approval_evidence: { path: "docs/release/production-readiness/v2-050/evidence/owner-approvals.v2-050.json" },
+    owner_signoffs: [
+      {
+        role: "api_platform_owner",
+        status,
+        approved_by: "role:api_platform_owner",
+        approved_at: "2026-06-29T00:00:00.000Z",
+        approval_id: weakOwnerEvidence ? undefined : dryRunMintedOwnerSignoffs ? "approval-api-platform-v2-050-dry-run" : "approval-api-platform-v2-050",
+        evidence_path: weakOwnerEvidence ? undefined : "docs/release/production-readiness/v2-050/evidence/owner-approvals.v2-050.json",
+      },
+      {
+        role: "release_owner",
+        status,
+        approved_by: "role:release_owner",
+        approved_at: "2026-06-29T00:00:00.000Z",
+        approval_id: weakOwnerEvidence ? undefined : dryRunMintedOwnerSignoffs ? "approval-release-v2-050-dry-run" : "approval-release-v2-050",
+        evidence_path: weakOwnerEvidence ? undefined : "docs/release/production-readiness/v2-050/evidence/owner-approvals.v2-050.json",
+      },
+    ],
+    production_enablement: { status: "gated", evidence_scope: "dry_run_fixture", live_eas_device_lab_evidence_required: true },
+    rollback_pointer: { path: "docs/release/production-readiness/v2-050/evidence/rollback-pointer.v2-050-staging-candidate-001.json" },
+  };
+}
+
+function v2050OwnerApprovals(commitSha = "test-current") {
+  return {
+    schema_version: "owner-approval-evidence.v1",
+    spec_id: "V2-050",
+    release_candidate_id: "v2-050-staging-candidate-001",
+    commit_sha: commitSha,
+    approvals: [
+      {
+        role: "api_platform_owner",
+        status: "approved",
+        approval_id: "approval-api-platform-v2-050",
+        approved_by_actor_id: "00000000-0000-0000-0000-000000000501",
+        approved_at: "2026-06-29T00:00:00.000Z",
+        evidence_source: "independent_owner_approval_artifact",
+      },
+      {
+        role: "release_owner",
+        status: "approved",
+        approval_id: "approval-release-v2-050",
+        approved_by_actor_id: "00000000-0000-0000-0000-000000000502",
+        approved_at: "2026-06-29T00:00:00.000Z",
+        evidence_source: "independent_owner_approval_artifact",
+      },
+    ],
+  };
+}
+
+function v2050MobileReleaseFixture({ commitSha = "test-current" } = {}) {
+  return {
+    commit_sha: commitSha,
+    releases: [{ app: "customer", platform: "android", update_channel: "production", status: "production_active", store_url: "https://example.invalid/customer" }],
+  };
+}
+
+function v2050EASRolloutFixture({ commitSha = "test-current" } = {}) {
+  return {
+    commit_sha: commitSha,
+    evidence_class: "dry_run_fixture",
+    production_enablement_status: "gated_until_live_eas_device_lab_evidence",
+    covered_surfaces: ["customer", "picker", "rider"].flatMap((app) => ["android", "ios"].map((platform) => ({
+      app,
+      platform,
+      staging_smoke_id: `smoke_fixture_${app}_${platform}`,
+      production_rollout_evidence_id: `dryrun_fixture_${app}_${platform}`,
+      device_lab_evidence_status: "required_before_production_enablement",
+    }))),
+    decisions: [{ approved_by_actor_id: "role:release_owner" }, { decision: "revert_update", approved_by_actor_id: "role:release_owner" }],
+  };
+}
+
+function v2050APIPromotion({ commitSha = "test-current" } = {}) {
+  return {
+    schema_version: "api-ci-promotion.v1",
+    spec_id: "V2-050",
+    commit_sha: commitSha,
+    warning_mode_started_at: "2026-06-15T00:00:00.000Z",
+    blocking_promoted_at: "2026-06-29T00:00:00.000Z",
+    zero_blocking_warnings_business_days: 10,
+    generated_client_diff_clean: true,
+    old_client_fixtures_passing: true,
+    non_blocking_flaky_warning_rate: 0,
+    no_request_or_response_bodies: true,
+    signoffs: {
+      api_platform_owner: { approved: true },
+      release_owner: { approved: true },
+    },
+  };
+}
+
+function v2050RollbackPointer({ commitSha = "test-current", generatedClientArtifacts } = {}) {
+  return {
+    schema_version: "rollback-pointer.v1",
+    spec_id: "V2-050",
+    release_candidate_id: "v2-050-staging-candidate-001",
+    commit_sha: commitSha,
+    controls: [
+      "api.route_deprecation_rollback",
+      "api.route_sunset_rollback",
+      "api.mobile_policy_rollback",
+      "api.force_upgrade_rollback",
+      "api.eas_update_revert",
+      "api.eas_update_republish",
+      "api.eas_rollout_decision_rollback_evidence",
+      "api.generated_client_rollback",
+    ],
+    preserved_evidence_tables: [
+      "api_route_version",
+      "api_audit_log",
+      "api_compatibility_observation",
+      "eas_rollout_decision",
+      "api_generated_client_artifact",
+    ],
+    generated_client_artifacts: generatedClientArtifacts ?? [
+      "packages/api-client-ts/openapi-client-manifest.json",
+      "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+      "packages/api-client-ts/src/generated/core.ts",
+    ],
+  };
+}
