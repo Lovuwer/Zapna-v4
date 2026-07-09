@@ -56,21 +56,22 @@ Agent confidence is not evidence. Previous output is not fresh evidence.
 ## Code Review Model Policy
 
 After a GPT-5.5 implementation agent finishes and verifies work, independent
-`gpt-5.4-mini` reviewers must review the implementation against the relevant
+`gpt-5.4` reviewers must review the implementation against the relevant
 plan and spec before the work is treated as review-clean.
 
-Use `gpt-5.4-mini` with reasoning effort `high` by default. Use `xhigh` for
+Use `gpt-5.4` with reasoning effort `high` by default. Use `xhigh` for
 high-risk changes involving RLS, auth, payments, privacy, migrations,
 production-readiness gates, or repeated review loops.
 
 When a change has separable review surfaces, spawn multiple independent
-`gpt-5.4-mini` reviewers in parallel and give each reviewer a bounded focus.
+`gpt-5.4` reviewers in parallel and give each reviewer a bounded focus.
 Fix valid findings, rerun the required verification, rerun the
-`gpt-5.4-mini` review, and repeat until there are no valid blocking or
+`gpt-5.4` review, and repeat until there are no valid blocking or
 material bug findings. Do not chase stylistic nits or low-value perfection.
 
-`gpt-5.4-mini` code review is required review input, not automatic production
+`gpt-5.4` code review is required review input, not automatic production
 approval. Implementation agents still cannot self-approve production readiness.
+Do not use `gpt-5.4-mini` for required code-review loops.
 
 ## Independent Production Readiness Review
 
