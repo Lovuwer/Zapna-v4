@@ -1229,6 +1229,7 @@ function isAllowedV2032Path(path) {
 
 function isAllowedV2024Path(path) {
   return /^\/v1\/catalog\/(?:categories|listings(?:\/\{listing_id\})?)$/.test(path) ||
+    path === "/v1/internal/catalog/publish" ||
     path === "/v1/internal/source-truth/guardrails/check" ||
     path === "/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}" ||
     isAllowedV2004Path(path);

@@ -62,6 +62,9 @@ type Options struct {
 	SourceTruthFlags                            sourcetruth.SourceTruthFlags
 	CatalogReadDataSource                       catalog.PublishedReadDataSource
 	CatalogReadRouteSecurityResolver            RouteSecurityResolver
+	CatalogPublishDataSource                    catalog.PublishApplyDataSource
+	CatalogPublishRouteSecurityResolver         RouteSecurityResolver
+	CatalogPublishApprovalVerifier              catalog.PublishApprovalVerifier
 	CatalogGuardSnapshot                        catalog.CatalogGuardSnapshot
 	AdminService                                *apiversioning.AdminService
 	AdminContextResolver                        AdminContextResolver
@@ -279,6 +282,43 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 		securedHandler := withRouteSecurityControls(record, catalogRouteOptions, routeLimiter, catalogRuntimeHandler)
 		router.Get(catalogRoute.path, withRouteLifecycle(record, options, securedHandler))
 	}
+
+	catalogPublishRecord := routeRecords[routeKey(http.MethodPost, "/v1/internal/catalog/publish")]
+	registerRuntimeRouteControls(controlPlan, catalogPublishRecord,
+		runtimeControlEvidence(runtimeControlTenant, "catalog_publish_worker_tenant_context"),
+		runtimeControlEvidence(runtimeControlRateLimit, "admin_high_risk_policy"),
+		runtimeControlEvidence(runtimeControlIdempotency, "http_idempotency_middleware"),
+		runtimeControlEvidence(runtimeControlAudit, "catalog_publish_apply_audit"),
+	)
+	catalogPublishHandler := catalog.NewPublishApplyHTTPHandler(catalog.PublishApplyHTTPConfig{
+		DataSource:       options.CatalogPublishDataSource,
+		GuardSnapshot:    options.CatalogGuardSnapshot,
+		ScopeResolver:    catalogPublishScopeFromRouteSecurity,
+		ApprovalVerifier: options.CatalogPublishApprovalVerifier,
+		AuditWriter:      options.IdempotencyAuditWriter,
+		Now:              options.Now,
+	})
+	catalogPublishOptions := options
+	if options.CatalogPublishRouteSecurityResolver != nil {
+		catalogPublishOptions.RouteSecurityResolver = options.CatalogPublishRouteSecurityResolver
+	} else if options.Environment == api.EnvironmentProduction {
+		catalogPublishOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+	}
+	catalogPublishRuntimeHandler := withRouteSecurityControls(catalogPublishRecord, catalogPublishOptions, routeLimiter, func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+		catalogPublishHandler.ServeHTTP(w, r)
+	})
+	router.Post("/v1/internal/catalog/publish", withRouteLifecycle(catalogPublishRecord, options, func(w http.ResponseWriter, r *http.Request) {
+		if options.Listener != api.ListenerInternal {
+			writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+			return
+		}
+		if internalContractRequired(options) && !internalAPIVersionAllowed(r, options) {
+			writeProblem(w, r, api.NewProblem("api.internal_version_unsupported", requestIDFromResponse(w), nil, map[string]any{"required_internal_api_version": apiversioning.InternalAPIVersion}), nil)
+			return
+		}
+		catalogPublishRuntimeHandler(w, r)
+	}))
 
 	sourceTruthGuardrailRecord := routeRecords[routeKey(http.MethodPost, "/v1/internal/source-truth/guardrails/check")]
 	registerRuntimeRouteControls(controlPlan, sourceTruthGuardrailRecord,
@@ -742,6 +782,45 @@ func catalogReadScopeFromRouteSecurity(r *http.Request) (catalog.PublishedReadSc
 		ActorID:   strings.TrimSpace(security.Actor.ID),
 		CandidateTenantIDs: []string{
 			security.TenantInput.HeaderTenantID,
+			security.TenantInput.AuthenticatedTenantID,
+			security.Actor.TenantID,
+			security.Object.TenantID,
+		},
+	}, nil
+}
+
+func catalogPublishScopeFromRouteSecurity(r *http.Request) (catalog.PublishApplyScope, error) {
+	security, ok := storefrontRouteSecurityContext(r)
+	if !ok {
+		return catalog.PublishApplyScope{}, errors.New("tenant.required")
+	}
+	storeID := strings.TrimSpace(security.Object.ProviderAccountRef)
+	outletID := strings.TrimSpace(security.Object.ID)
+	if security.Object.Type != "catalog_publish_scope" || storeID == "" || outletID == "" {
+		fields := requestJSONFields(r, "store_id", "outlet_id")
+		storeID = strings.TrimSpace(fields["store_id"])
+		outletID = strings.TrimSpace(fields["outlet_id"])
+	}
+	if storeID == "" || outletID == "" {
+		return catalog.PublishApplyScope{}, errors.New("tenant.required")
+	}
+	if objectID := strings.TrimSpace(security.Object.ID); objectID != "" && objectID != "publishCatalog" && objectID != outletID {
+		return catalog.PublishApplyScope{}, errors.New("tenant.context_ambiguous")
+	}
+	requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
+	return catalog.PublishApplyScope{
+		TenantID: firstRouteAuditValue(
+			security.TenantInput.WorkerSourceTenantID,
+			security.TenantInput.AuthenticatedTenantID,
+			security.Actor.TenantID,
+			security.Object.TenantID,
+		),
+		StoreID:   storeID,
+		OutletID:  outletID,
+		RequestID: requestID,
+		ActorID:   strings.TrimSpace(security.Actor.ID),
+		CandidateTenantIDs: []string{
+			security.TenantInput.WorkerSourceTenantID,
 			security.TenantInput.AuthenticatedTenantID,
 			security.Actor.TenantID,
 			security.Object.TenantID,
@@ -1718,6 +1797,7 @@ func withRouteIdempotency(record api.RouteRecord, options Options, next http.Han
 		TTL:                10 * time.Minute,
 		AuditWriter:        options.IdempotencyAuditWriter,
 		ReplayEvidenceHash: routeReplayEvidenceHash(record),
+		MaxBodyBytes:       routeIdempotencyMaxBodyBytes(record),
 	}, http.HandlerFunc(next))
 	return handler.ServeHTTP
 }
@@ -1744,8 +1824,16 @@ func withAdminDurableRouteIdempotency(record api.RouteRecord, options Options, n
 		TTL:                10 * time.Minute,
 		AuditWriter:        options.IdempotencyAuditWriter,
 		ReplayEvidenceHash: routeReplayEvidenceHash(record),
+		MaxBodyBytes:       routeIdempotencyMaxBodyBytes(record),
 	}, http.HandlerFunc(next))
 	return handler.ServeHTTP
+}
+
+func routeIdempotencyMaxBodyBytes(record api.RouteRecord) int64 {
+	if record.Method == http.MethodPost && record.Path == "/v1/internal/catalog/publish" {
+		return catalog.PublishApplyMaxBodyBytes
+	}
+	return 0
 }
 
 func adminRouteIdempotencyIdentity(r *http.Request) idempotency.Identity {

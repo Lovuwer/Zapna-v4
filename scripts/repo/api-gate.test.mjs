@@ -404,6 +404,8 @@ test("V2-050 API lint allows canonical meta roots and rejects forbidden aliases"
   assert.equal(apiGate.isAllowedAPIPath("/v1/catalog/categories", "V2-024"), true);
   assert.equal(apiGate.isAllowedAPIPath("/v1/catalog/listings", "V2-024"), true);
   assert.equal(apiGate.isAllowedAPIPath("/v1/catalog/listings/{listing_id}", "V2-024"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/internal/catalog/publish", "V2-024"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/internal/catalog/publish/debug", "V2-024"), false);
   assert.equal(apiGate.isAllowedAPIPath("/v1/catalog/search/projections", "V2-024"), false);
   assert.equal(apiGate.isAllowedAPIPath("/v1/support/source-truth/diagnostics/{store_id}", "V2-032"), false);
   assert.equal(apiGate.isAllowedAPIPath("/v1/support/source-truth/export/{store_id}/{outlet_id}", "V2-032"), false);

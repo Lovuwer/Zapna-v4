@@ -467,6 +467,7 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		catalogCategoriesRouteRecord(),
 		catalogListingsRouteRecord(),
 		catalogListingDetailRouteRecord(),
+		catalogPublishRouteRecord(),
 		sourceTruthGuardrailCheckRouteRecord(),
 		sourceTruthDiagnosticsRouteRecord(),
 		metaRouteRecord(http.MethodGet, "/v1/_meta/version-policy", "getVersionPolicy"),
@@ -586,6 +587,53 @@ func catalogListingDetailRouteRecord() RouteRecord {
 	}
 	record.GeneratedClientTag = "catalog"
 	record.PackageExportName = "getCatalogListing"
+	return normalizeRouteRecord(record)
+}
+
+func catalogPublishRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/internal/catalog/publish", "publishCatalog", "catalog.publish.apply", AuthClassServiceToken, "internal", true)
+	record.RequestSchema = "CatalogPublishApplyRequest"
+	record.ResponseSchema = "CatalogPublishApplyEnvelope"
+	record.Example = map[string]any{
+		"store_id":               "11111111-1111-4111-8111-111111111111",
+		"outlet_id":              "22222222-2222-4222-8222-222222222222",
+		"source_import_run_id":   "33333333-3333-4333-8333-333333333333",
+		"approved":               true,
+		"approved_evidence_ref":  "approval:publish-approval-001",
+		"approved_evidence_hash": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	}
+	record.AuthAdapter = "ZapnaServiceTokenAdapter"
+	record.TenantSource = TenantSourceWorkerSource
+	record.ObjectPredicate = "none"
+	record.IdempotencyScope = "catalog.publish.apply.v1"
+	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
+	record.AuditEvent = "catalog.publish.accepted"
+	record.ErrorCodes = []string{
+		"idempotency.key_missing",
+		"idempotency.key_invalid",
+		"idempotency.in_progress",
+		"idempotency.key_reuse",
+		"request.invalid_json",
+		"request.body_too_large",
+		"request.validation_failed",
+		"auth.capability_denied",
+		"tenant.required",
+		"tenant.context_ambiguous",
+		"rate.limit_exceeded",
+		"audit.write_unavailable",
+		"catalog.feature_disabled",
+		"catalog.wrong_store_or_outlet",
+		"catalog.publish_not_approved",
+		"catalog.price_above_mrp",
+		"catalog.stock_unavailable",
+		"catalog.stock_unknown",
+		"catalog.stale_version",
+		"system.dependency_unready",
+		"system.internal",
+	}
+	record.GeneratedClientTag = "internal-catalog"
+	record.PackageExportName = "publishCatalog"
+	record.Hidden = true
 	return normalizeRouteRecord(record)
 }
 

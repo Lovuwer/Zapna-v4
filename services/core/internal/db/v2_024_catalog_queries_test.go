@@ -63,6 +63,22 @@ func TestV2024CatalogSQLCSourceMatchesPublishedReadContract(t *testing.T) {
 	}
 }
 
+func TestV2024CatalogVisibleVersionsIgnoreLineageOnlyChanges(t *testing.T) {
+	content, err := os.ReadFile("queries/v2_024_catalog.sql")
+	if err != nil {
+		t.Fatalf("read v2_024_catalog.sql: %v", err)
+	}
+	sql := string(content)
+	for _, forbidden := range []string{
+		"OR listing.source_import_run_id IS DISTINCT FROM EXCLUDED.source_import_run_id",
+		"OR stock_snapshot.source_import_run_id IS DISTINCT FROM EXCLUDED.source_import_run_id",
+	} {
+		if strings.Contains(sql, forbidden) {
+			t.Fatalf("visible version CASE must not advance on lineage-only changes; found %q", forbidden)
+		}
+	}
+}
+
 var _ = UpsertCatalogCategoryParams{
 	TenantID:         "22222222-2222-4222-8222-222222222222",
 	StoreID:          "22222222-2222-4222-8222-222222222222",

@@ -548,6 +548,7 @@ const v2024CatalogTables = [
   "listing",
   "stock_snapshot",
   "catalog_publish_ledger",
+  "catalog_publish_approval_evidence",
 ];
 const v2032GuardrailEventMigrationPath = `${migrationDir}/202607050032_v2_032_source_truth_guardrail_event.sql`;
 const v2032SourceSpecs = ["V2-029", "V2-033", "V2-035", "V2-025", "V2-024"];
@@ -3114,8 +3115,17 @@ function v2024CatalogChecks(sql) {
     check(
       v2024PublishLedgerPresent(tableMap.catalog_publish_ledger),
       "DRIFT-DB-V2-024-PUBLISH-LEDGER",
-      "V2-024 catalog_publish_ledger stores source lineage, safe hashes, row counts, idempotency hash, and repair classifications.",
-      "Add catalog_publish_ledger source_import_run_id, actor and approver ids, approved_at, before/after hashes, row counts, idempotency_key_hash, and applied/failed/repair/rollback classification constraints.",
+      "V2-024 catalog_publish_ledger stores source lineage, safe hashes, durable row/mutation counts, idempotency hash, and repair classifications.",
+      "Add catalog_publish_ledger source_import_run_id, actor and approver ids, approved_at, before/after hashes, row counts, created/updated mutation counts, idempotency_key_hash, applied-only count matching, and applied/failed/repair/rollback classification constraints.",
+      [v2024CatalogMigrationPath],
+    ),
+    check(
+      v2024PublishApprovalEvidencePresent(
+        tableMap.catalog_publish_approval_evidence,
+      ),
+      "DRIFT-DB-V2-024-PUBLISH-APPROVAL-EVIDENCE",
+      "V2-024 catalog_publish_approval_evidence preserves tenant-scoped approved publish evidence for apply-time verification.",
+      "Add catalog_publish_approval_evidence with scoped primary key, outlet foreign key, safe approval ref/hash/actor/state/count constraints, tenant RLS, and source import lookup index.",
       [v2024CatalogMigrationPath],
     ),
     check(
@@ -3136,7 +3146,10 @@ function v2024CatalogTablesPresent(tables) {
     v2024ProductTablePresent(tables.product) &&
     v2024ListingTablePresent(tables.listing) &&
     v2024StockSnapshotTablePresent(tables.stock_snapshot) &&
-    v2024PublishLedgerPresent(tables.catalog_publish_ledger)
+    v2024PublishLedgerPresent(tables.catalog_publish_ledger) &&
+    v2024PublishApprovalEvidencePresent(
+      tables.catalog_publish_approval_evidence,
+    )
   );
 }
 
@@ -3346,6 +3359,22 @@ function v2024PublishedListingPriceRequiredPresent(table) {
 }
 
 function v2024PublishLedgerPresent(table) {
+  const countsNonNegative = checkConstraintExpression(
+    table,
+    "catalog_publish_ledger_counts_non_negative_check",
+  );
+  const mutationCountsMatch = checkConstraintExpression(
+    table,
+    "catalog_publish_ledger_mutation_counts_match_check",
+  );
+  const actorSeparation = checkConstraintExpression(
+    table,
+    "catalog_publish_ledger_actor_separation_check",
+  );
+  const approvalActor = checkConstraintExpression(
+    table,
+    "catalog_publish_ledger_approval_actor_check",
+  );
   return (
     /tenant_id\s+UUID\s+NOT\s+NULL/i.test(table) &&
     /store_id\s+UUID\s+NOT\s+NULL/i.test(table) &&
@@ -3362,6 +3391,14 @@ function v2024PublishLedgerPresent(table) {
     /product_row_count\s+INTEGER\s+NOT\s+NULL/i.test(table) &&
     /listing_row_count\s+INTEGER\s+NOT\s+NULL/i.test(table) &&
     /stock_row_count\s+INTEGER\s+NOT\s+NULL/i.test(table) &&
+    /category_created_count\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+0/i.test(table) &&
+    /category_updated_count\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+0/i.test(table) &&
+    /product_created_count\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+0/i.test(table) &&
+    /product_updated_count\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+0/i.test(table) &&
+    /listing_created_count\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+0/i.test(table) &&
+    /listing_updated_count\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+0/i.test(table) &&
+    /stock_created_count\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+0/i.test(table) &&
+    /stock_updated_count\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+0/i.test(table) &&
     /PRIMARY\s+KEY\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*publish_ledger_id\s*\)/i.test(table) &&
     /FOREIGN\s+KEY\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*\)\s+REFERENCES\s+outlet\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*\)/i.test(table) &&
     exactStringSet(sqlInLiteralValues(table, "classification"), [
@@ -3374,10 +3411,85 @@ function v2024PublishLedgerPresent(table) {
     /before_hash\s*~\s*['"]\^sha256:\[0-9a-f\]\{64\}\$['"]/i.test(table) &&
     /after_hash\s*~\s*['"]\^sha256:\[0-9a-f\]\{64\}\$['"]/i.test(table) &&
     /idempotency_key_hash\s*~\s*['"]\^sha256:\[0-9a-f\]\{64\}\$['"]/i.test(table) &&
-    /category_row_count\s*>=\s*0/i.test(table) &&
-    /product_row_count\s*>=\s*0/i.test(table) &&
-    /listing_row_count\s*>=\s*0/i.test(table) &&
-    /stock_row_count\s*>=\s*0/i.test(table)
+    /category_row_count\s*>=\s*0/i.test(countsNonNegative) &&
+    /product_row_count\s*>=\s*0/i.test(countsNonNegative) &&
+    /listing_row_count\s*>=\s*0/i.test(countsNonNegative) &&
+    /stock_row_count\s*>=\s*0/i.test(countsNonNegative) &&
+    /category_created_count\s*>=\s*0/i.test(countsNonNegative) &&
+    /category_updated_count\s*>=\s*0/i.test(countsNonNegative) &&
+    /product_created_count\s*>=\s*0/i.test(countsNonNegative) &&
+    /product_updated_count\s*>=\s*0/i.test(countsNonNegative) &&
+    /listing_created_count\s*>=\s*0/i.test(countsNonNegative) &&
+    /listing_updated_count\s*>=\s*0/i.test(countsNonNegative) &&
+    /stock_created_count\s*>=\s*0/i.test(countsNonNegative) &&
+    /stock_updated_count\s*>=\s*0/i.test(countsNonNegative) &&
+    /classification\s*<>\s*['"]applied['"]/i.test(mutationCountsMatch) &&
+    /category_created_count\s*\+\s*category_updated_count\s*=\s*category_row_count/i.test(
+      mutationCountsMatch,
+    ) &&
+    /product_created_count\s*\+\s*product_updated_count\s*=\s*product_row_count/i.test(
+      mutationCountsMatch,
+    ) &&
+    /listing_created_count\s*\+\s*listing_updated_count\s*=\s*listing_row_count/i.test(
+      mutationCountsMatch,
+    ) &&
+    /stock_created_count\s*\+\s*stock_updated_count\s*=\s*stock_row_count/i.test(
+      mutationCountsMatch,
+    ) &&
+    /btrim\s*\(\s*actor_id\s*\)\s*<>\s*btrim\s*\(\s*approved_by_actor_id\s*\)/i.test(
+      actorSeparation,
+    ) &&
+    /approved_by_actor_id\s*~\s*['"]\^\[0-9a-f\]/i.test(approvalActor) &&
+    /approved_by_actor_id\s*~\s*['"]\^\(owner\|manager\|operator\|tenant_member\|platform_member\|human\):/i.test(
+      approvalActor,
+    )
+  );
+}
+
+function v2024PublishApprovalEvidencePresent(table) {
+  const evidenceHashes = checkConstraintExpression(
+    table,
+    "catalog_publish_approval_evidence_hash_check",
+  );
+  const countCheck = checkConstraintExpression(
+    table,
+    "catalog_publish_approval_evidence_count_check",
+  );
+  const actorCheck = checkConstraintExpression(
+    table,
+    "catalog_publish_approval_evidence_actor_check",
+  );
+  return (
+    /tenant_id\s+UUID\s+NOT\s+NULL/i.test(table) &&
+    /store_id\s+UUID\s+NOT\s+NULL/i.test(table) &&
+    /outlet_id\s+UUID\s+NOT\s+NULL/i.test(table) &&
+    /source_import_run_id\s+UUID\s+NOT\s+NULL/i.test(table) &&
+    /approved_evidence_ref\s+TEXT\s+NOT\s+NULL/i.test(table) &&
+    /approved_evidence_hash\s+TEXT\s+NOT\s+NULL/i.test(table) &&
+    /approved_rows_hash\s+TEXT\s+NOT\s+NULL/i.test(table) &&
+    /approved_by_actor_id\s+TEXT\s+NOT\s+NULL/i.test(table) &&
+    /approved_at\s+TIMESTAMPTZ\s+NOT\s+NULL/i.test(table) &&
+    /approved_row_count\s+INTEGER\s+NOT\s+NULL/i.test(table) &&
+    /state\s+TEXT\s+NOT\s+NULL/i.test(table) &&
+    /PRIMARY\s+KEY\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*source_import_run_id\s*,\s*approved_evidence_ref\s*\)/i.test(table) &&
+    /FOREIGN\s+KEY\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*\)\s+REFERENCES\s+outlet\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*\)/i.test(table) &&
+    /approved_evidence_ref\s*~\s*['"]\^approval:/i.test(table) &&
+    /approved_evidence_hash\s*~\s*['"]\^sha256:\[0-9a-f\]\{64\}\$['"]/i.test(
+      evidenceHashes,
+    ) &&
+    /approved_rows_hash\s*~\s*['"]\^sha256:\[0-9a-f\]\{64\}\$['"]/i.test(
+      evidenceHashes,
+    ) &&
+    exactStringSet(sqlInLiteralValues(table, "state"), [
+      "approved",
+      "revoked",
+      "superseded",
+    ]) &&
+    /approved_row_count\s*>=\s*0/i.test(countCheck) &&
+    /approved_by_actor_id\s*~\s*['"]\^\[0-9a-f\]/i.test(actorCheck) &&
+    /approved_by_actor_id\s*~\s*['"]\^\(owner\|manager\|operator\|tenant_member\|platform_member\|human\):/i.test(
+      actorCheck,
+    )
   );
 }
 
@@ -3392,7 +3504,8 @@ function v2024CatalogIndexesPresent(sql) {
     /CREATE\s+INDEX(?:\s+IF\s+NOT\s+EXISTS)?\s+listing_source_import_run_idx[\s\S]*ON\s+listing\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*source_import_run_id\s*\)[\s\S]*WHERE\s+source_import_run_id\s+IS\s+NOT\s+NULL/i.test(sql) &&
     /CREATE\s+INDEX(?:\s+IF\s+NOT\s+EXISTS)?\s+stock_snapshot_listing_idx[\s\S]*ON\s+stock_snapshot\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*\)/i.test(sql) &&
     /CREATE\s+INDEX(?:\s+IF\s+NOT\s+EXISTS)?\s+stock_snapshot_source_import_run_idx[\s\S]*ON\s+stock_snapshot\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*source_import_run_id\s*\)[\s\S]*WHERE\s+source_import_run_id\s+IS\s+NOT\s+NULL/i.test(sql) &&
-    /CREATE\s+INDEX(?:\s+IF\s+NOT\s+EXISTS)?\s+catalog_publish_ledger_source_import_run_idx[\s\S]*ON\s+catalog_publish_ledger\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*source_import_run_id\s*,\s*created_at\s+DESC\s*\)/i.test(sql)
+    /CREATE\s+INDEX(?:\s+IF\s+NOT\s+EXISTS)?\s+catalog_publish_ledger_source_import_run_idx[\s\S]*ON\s+catalog_publish_ledger\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*source_import_run_id\s*,\s*created_at\s+DESC\s*\)/i.test(sql) &&
+    /CREATE\s+INDEX(?:\s+IF\s+NOT\s+EXISTS)?\s+catalog_publish_approval_evidence_source_import_run_idx[\s\S]*ON\s+catalog_publish_approval_evidence\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*source_import_run_id\s*,\s*state\s*,\s*created_at\s+DESC\s*\)/i.test(sql)
   );
 }
 

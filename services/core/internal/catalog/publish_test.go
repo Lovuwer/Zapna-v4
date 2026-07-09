@@ -1,0 +1,926 @@
+package catalog
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/zapna/core/internal/api"
+	"github.com/zapna/core/internal/audit"
+	coredb "github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/idempotency"
+)
+
+const (
+	publishTenantID       = "11111111-1111-4111-8111-111111111111"
+	publishStoreID        = "22222222-2222-4222-8222-222222222222"
+	publishOutletID       = "33333333-3333-4333-8333-333333333333"
+	publishImportRunID    = "44444444-4444-4444-8444-444444444444"
+	publishActorID        = "service:v2-025-publish-worker"
+	publishApprovedActor  = "55555555-5555-4555-8555-555555555555"
+	publishCategoryID     = "66666666-6666-4666-8666-666666666666"
+	publishProductID      = "77777777-7777-4777-8777-777777777777"
+	publishListingID      = "88888888-8888-4888-8888-888888888888"
+	publishStockSnapshot  = "99999999-9999-4999-8999-999999999999"
+	publishLedgerID       = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	publishRequestID      = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	publishApprovalRef    = "approval:approval-001"
+	publishIdempotencyKey = "publish-route-idempotency-key-001"
+)
+
+var (
+	publishIdempotencyRef = audit.SafeIdempotencyReference(publishIdempotencyKey)
+)
+
+func TestCatalogPublishDisabledGuardBlocksBeforeApply(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
+		DataSource:       store,
+		GuardSnapshot:    DefaultCatalogGuardSnapshot(),
+		ScopeResolver:    testPublishScopeResolver,
+		ApprovalVerifier: testPublishApprovalVerifier(store),
+		AuditWriter:      &audit.MemoryWriter{},
+		Now:              fixedPublishNow,
+		NewLedgerID:      func() string { return publishLedgerID },
+	})
+
+	response := serveCatalogPublish(t, handler, validCatalogPublishRequest())
+
+	assertPublishProblem(t, response, http.StatusNotFound, string(ProblemFeatureDisabled))
+	if store.ApplyCount() != 0 {
+		t.Fatalf("disabled guard must not apply rows, got %d applies", store.ApplyCount())
+	}
+}
+
+func TestCatalogPublishRequiresApprovedV2025Evidence(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	writer := &audit.MemoryWriter{}
+	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
+		DataSource: store,
+		GuardSnapshot: CatalogGuardSnapshot{
+			SnapshotAvailable:          true,
+			PublishApplyEnabled:        true,
+			SecurityBoundaryInvariant:  true,
+			CheckoutRevalidationNeeded: true,
+		},
+		ScopeResolver:    testPublishScopeResolver,
+		ApprovalVerifier: testPublishApprovalVerifier(store),
+		AuditWriter:      writer,
+		Now:              fixedPublishNow,
+		NewLedgerID:      func() string { return publishLedgerID },
+	})
+	request := validCatalogPublishRequest()
+	request.Approved = false
+	request.ApprovedEvidenceRef = ""
+
+	response := serveCatalogPublish(t, handler, request)
+
+	assertPublishProblem(t, response, http.StatusConflict, string(ProblemPublishNotApproved))
+	if store.ApplyCount() != 0 {
+		t.Fatalf("unapproved publish must not apply rows, got %d applies", store.ApplyCount())
+	}
+	if len(writer.Entries) != 1 || writer.Entries[0].Action != "catalog.publish.rejected" {
+		t.Fatalf("rejected publish audit = %#v, want one catalog.publish.rejected entry", writer.Entries)
+	}
+}
+
+func TestCatalogPublishRejectedAuditScrubsUnsafeApprovalRef(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	writer := &audit.MemoryWriter{}
+	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
+		DataSource: store,
+		GuardSnapshot: CatalogGuardSnapshot{
+			SnapshotAvailable:         true,
+			PublishApplyEnabled:       true,
+			SecurityBoundaryInvariant: true,
+		},
+		ScopeResolver:    testPublishScopeResolver,
+		ApprovalVerifier: testPublishApprovalVerifier(store),
+		AuditWriter:      writer,
+		Now:              fixedPublishNow,
+		NewLedgerID:      func() string { return publishLedgerID },
+	})
+	request := validCatalogPublishRequest()
+	request.ApprovedEvidenceRef = "approval:rawrow-unsafe"
+
+	response := serveCatalogPublish(t, handler, request)
+
+	assertPublishProblem(t, response, http.StatusConflict, string(ProblemPublishNotApproved))
+	if store.ApplyCount() != 0 {
+		t.Fatalf("unsafe approval ref must not apply rows, got %d applies", store.ApplyCount())
+	}
+	if len(writer.Entries) != 1 || writer.Entries[0].Action != "catalog.publish.rejected" {
+		t.Fatalf("unsafe approval ref audit = %#v, want one rejected entry", writer.Entries)
+	}
+	if _, leaked := writer.Entries[0].SafeNew["approved_evidence_ref"]; leaked {
+		t.Fatalf("rejected audit must not include unsafe approval ref: %#v", writer.Entries[0].SafeNew)
+	}
+}
+
+func TestCatalogPublishRejectsSpoofedIdempotencyHash(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	writer := &audit.MemoryWriter{}
+	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
+		DataSource: store,
+		GuardSnapshot: CatalogGuardSnapshot{
+			SnapshotAvailable:          true,
+			PublishApplyEnabled:        true,
+			SecurityBoundaryInvariant:  true,
+			CheckoutRevalidationNeeded: true,
+		},
+		ScopeResolver:    testPublishScopeResolver,
+		ApprovalVerifier: testPublishApprovalVerifier(store),
+		AuditWriter:      writer,
+		Now:              fixedPublishNow,
+		NewLedgerID:      func() string { return publishLedgerID },
+	})
+	request := validCatalogPublishRequest()
+	request.IdempotencyKeyHash = audit.SafeIdempotencyReference("different-publish-key")
+
+	response := serveCatalogPublish(t, handler, request)
+
+	assertPublishProblem(t, response, http.StatusConflict, string(ProblemPublishNotApproved))
+	if store.ApplyCount() != 0 {
+		t.Fatalf("spoofed idempotency hash must not apply rows, got %d applies", store.ApplyCount())
+	}
+	if len(writer.Entries) != 1 || writer.Entries[0].Reason != "idempotency_hash_mismatch" {
+		t.Fatalf("spoofed idempotency audit = %#v, want mismatch rejection", writer.Entries)
+	}
+}
+
+func TestCatalogPublishRejectsUnsafeApprovedActorRef(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
+		DataSource: store,
+		GuardSnapshot: CatalogGuardSnapshot{
+			SnapshotAvailable:          true,
+			PublishApplyEnabled:        true,
+			SecurityBoundaryInvariant:  true,
+			CheckoutRevalidationNeeded: true,
+		},
+		ScopeResolver:    testPublishScopeResolver,
+		ApprovalVerifier: testPublishApprovalVerifier(store),
+		AuditWriter:      &audit.MemoryWriter{},
+		Now:              fixedPublishNow,
+		NewLedgerID:      func() string { return publishLedgerID },
+	})
+	request := validCatalogPublishRequest()
+	request.ApprovedByActorID = "owner@example.com"
+
+	response := serveCatalogPublish(t, handler, request)
+
+	assertPublishProblem(t, response, http.StatusConflict, string(ProblemPublishNotApproved))
+	if store.ApplyCount() != 0 {
+		t.Fatalf("unsafe approved actor ref must not apply rows, got %d applies", store.ApplyCount())
+	}
+}
+
+func TestCatalogPublishRejectsSelfAssertedApprovalWithoutStoredV2025Record(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	writer := &audit.MemoryWriter{}
+	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
+		DataSource: store,
+		GuardSnapshot: CatalogGuardSnapshot{
+			SnapshotAvailable:          true,
+			PublishApplyEnabled:        true,
+			SecurityBoundaryInvariant:  true,
+			CheckoutRevalidationNeeded: true,
+		},
+		ScopeResolver:    testPublishScopeResolver,
+		ApprovalVerifier: testPublishApprovalVerifier(store),
+		AuditWriter:      writer,
+		Now:              fixedPublishNow,
+		NewLedgerID:      func() string { return publishLedgerID },
+	})
+
+	response := serveCatalogPublish(t, handler, validCatalogPublishRequest())
+
+	assertPublishProblem(t, response, http.StatusConflict, string(ProblemPublishNotApproved))
+	if store.ApplyCount() != 0 {
+		t.Fatalf("self-asserted publish approval must not apply rows, got %d applies", store.ApplyCount())
+	}
+	if len(writer.Entries) != 1 || writer.Entries[0].Reason != "approval_verification_failed" {
+		t.Fatalf("self-asserted approval audit = %#v, want approval verification rejection", writer.Entries)
+	}
+}
+
+func TestCatalogPublishApprovalEvidenceDependencyFailureReturnsUnavailable(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	writer := &audit.MemoryWriter{}
+	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
+		DataSource: store,
+		GuardSnapshot: CatalogGuardSnapshot{
+			SnapshotAvailable:          true,
+			PublishApplyEnabled:        true,
+			SecurityBoundaryInvariant:  true,
+			CheckoutRevalidationNeeded: true,
+		},
+		ScopeResolver:    testPublishScopeResolver,
+		ApprovalVerifier: NewStoredPublishApprovalVerifier(failingApprovalEvidenceStore{err: errors.New("approval evidence database unavailable")}),
+		AuditWriter:      writer,
+		Now:              fixedPublishNow,
+		NewLedgerID:      func() string { return publishLedgerID },
+	})
+
+	response := serveCatalogPublish(t, handler, validCatalogPublishRequest())
+
+	assertPublishProblem(t, response, http.StatusServiceUnavailable, "system.dependency_unready")
+	if store.ApplyCount() != 0 {
+		t.Fatalf("approval dependency failure applied %d times, want 0", store.ApplyCount())
+	}
+	if len(writer.Entries) != 0 {
+		t.Fatalf("approval dependency failure must not write rejected business audit: %#v", writer.Entries)
+	}
+}
+
+func TestCatalogPublishAcceptsStoredApprovalTimestampWithDatabasePrecision(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	request := validCatalogPublishRequest()
+	request.ApprovedAt = request.ApprovedAt.Add(123 * time.Nanosecond)
+	record := testApprovedPublishRecord(request)
+	record.ApprovedAt = request.ApprovedAt.Truncate(time.Microsecond)
+	store.SetApprovedPublish(record)
+	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
+		DataSource: store,
+		GuardSnapshot: CatalogGuardSnapshot{
+			SnapshotAvailable:          true,
+			PublishApplyEnabled:        true,
+			SecurityBoundaryInvariant:  true,
+			CheckoutRevalidationNeeded: true,
+		},
+		ScopeResolver:    testPublishScopeResolver,
+		ApprovalVerifier: testPublishApprovalVerifier(store),
+		AuditWriter:      &audit.MemoryWriter{},
+		Now:              fixedPublishNow,
+		NewLedgerID:      func() string { return publishLedgerID },
+	})
+
+	response := serveCatalogPublish(t, handler, request)
+
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("publish status = %d, want 202 with DB-normalized approval timestamp: %s", response.Code, response.Body.String())
+	}
+}
+
+func TestCatalogPublishRejectsApprovalByPublishWorker(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	request := validCatalogPublishRequest()
+	request.ApprovedByActorID = publishApprovedActor
+	store.SetApprovedPublish(testApprovedPublishRecord(request))
+	writer := &audit.MemoryWriter{}
+	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
+		DataSource: store,
+		GuardSnapshot: CatalogGuardSnapshot{
+			SnapshotAvailable:          true,
+			PublishApplyEnabled:        true,
+			SecurityBoundaryInvariant:  true,
+			CheckoutRevalidationNeeded: true,
+		},
+		ScopeResolver: func(*http.Request) (PublishApplyScope, error) {
+			scope, err := testPublishScopeResolver(nil)
+			scope.ActorID = publishApprovedActor
+			return scope, err
+		},
+		ApprovalVerifier: testPublishApprovalVerifier(store),
+		AuditWriter:      writer,
+		Now:              fixedPublishNow,
+		NewLedgerID:      func() string { return publishLedgerID },
+	})
+
+	response := serveCatalogPublish(t, handler, request)
+
+	assertPublishProblem(t, response, http.StatusConflict, string(ProblemPublishNotApproved))
+	if store.ApplyCount() != 0 {
+		t.Fatalf("self-approved publish applied %d times, want 0", store.ApplyCount())
+	}
+	if len(writer.Entries) != 1 || writer.Entries[0].Reason != "approval_verification_failed" {
+		t.Fatalf("self-approved publish audit = %#v, want approval verification rejection", writer.Entries)
+	}
+}
+
+func TestCatalogPublishRejectsServiceApprovalActor(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	request := validCatalogPublishRequest()
+	request.ApprovedByActorID = "service:v2-025-publish-worker"
+	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
+		DataSource: store,
+		GuardSnapshot: CatalogGuardSnapshot{
+			SnapshotAvailable:          true,
+			PublishApplyEnabled:        true,
+			SecurityBoundaryInvariant:  true,
+			CheckoutRevalidationNeeded: true,
+		},
+		ScopeResolver:    testPublishScopeResolver,
+		ApprovalVerifier: testPublishApprovalVerifier(store),
+		AuditWriter:      &audit.MemoryWriter{},
+		Now:              fixedPublishNow,
+		NewLedgerID:      func() string { return publishLedgerID },
+	})
+
+	response := serveCatalogPublish(t, handler, request)
+
+	assertPublishProblem(t, response, http.StatusConflict, string(ProblemPublishNotApproved))
+	if store.ApplyCount() != 0 {
+		t.Fatalf("service-approved publish applied %d times, want 0", store.ApplyCount())
+	}
+}
+
+func TestCatalogPublishRejectsApprovalRevokedBeforeApplyCommit(t *testing.T) {
+	base := NewMemoryPublishApplyDataSource()
+	request := validCatalogPublishRequest()
+	record := testApprovedPublishRecord(request)
+	base.SetApprovedPublish(record)
+	store := &revokingApprovalPublishDataSource{
+		MemoryPublishApplyDataSource: base,
+		record:                       record,
+	}
+	writer := &audit.MemoryWriter{}
+	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
+		DataSource: store,
+		GuardSnapshot: CatalogGuardSnapshot{
+			SnapshotAvailable:          true,
+			PublishApplyEnabled:        true,
+			SecurityBoundaryInvariant:  true,
+			CheckoutRevalidationNeeded: true,
+		},
+		ScopeResolver:    testPublishScopeResolver,
+		ApprovalVerifier: testPublishApprovalVerifier(store),
+		AuditWriter:      writer,
+		Now:              fixedPublishNow,
+		NewLedgerID:      func() string { return publishLedgerID },
+	})
+
+	response := serveCatalogPublish(t, handler, request)
+
+	assertPublishProblem(t, response, http.StatusConflict, string(ProblemPublishNotApproved))
+	if base.ApplyCount() != 0 {
+		t.Fatalf("revoked approval publish applied %d times, want 0", base.ApplyCount())
+	}
+	if len(base.Ledgers()) != 0 || len(base.AuditEntries()) != 0 {
+		t.Fatalf("authority rejection must not create repair ledger/audit, ledgers=%#v audits=%#v", base.Ledgers(), base.AuditEntries())
+	}
+	if len(writer.Entries) != 1 || writer.Entries[0].Reason != "approval_verification_failed" {
+		t.Fatalf("revoked approval rejection audit = %#v, want approval verification rejection", writer.Entries)
+	}
+}
+
+func TestCatalogPublishApplyApprovalDependencyFailureReturnsUnavailable(t *testing.T) {
+	base := NewMemoryPublishApplyDataSource()
+	request := validCatalogPublishRequest()
+	base.SetApprovedPublish(testApprovedPublishRecord(request))
+	store := &failingTransactionApprovalPublishDataSource{
+		MemoryPublishApplyDataSource: base,
+		err:                          errors.New("approval evidence lookup timed out"),
+	}
+	writer := &audit.MemoryWriter{}
+	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
+		DataSource: store,
+		GuardSnapshot: CatalogGuardSnapshot{
+			SnapshotAvailable:          true,
+			PublishApplyEnabled:        true,
+			SecurityBoundaryInvariant:  true,
+			CheckoutRevalidationNeeded: true,
+		},
+		ScopeResolver:    testPublishScopeResolver,
+		ApprovalVerifier: testPublishApprovalVerifier(base),
+		AuditWriter:      writer,
+		Now:              fixedPublishNow,
+		NewLedgerID:      func() string { return publishLedgerID },
+	})
+
+	response := serveCatalogPublish(t, handler, request)
+
+	assertPublishProblem(t, response, http.StatusServiceUnavailable, "system.dependency_unready")
+	if base.ApplyCount() != 0 {
+		t.Fatalf("approval dependency failure applied %d times, want 0", base.ApplyCount())
+	}
+	if len(base.Ledgers()) != 0 || len(base.AuditEntries()) != 0 {
+		t.Fatalf("approval dependency failure must not create repair ledger/audit, ledgers=%#v audits=%#v", base.Ledgers(), base.AuditEntries())
+	}
+	if len(writer.Entries) != 0 {
+		t.Fatalf("approval dependency failure must not write rejected business audit: %#v", writer.Entries)
+	}
+}
+
+func TestCatalogPublishMalformedApplyRowsReturnRequestValidationFailed(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
+		DataSource: store,
+		GuardSnapshot: CatalogGuardSnapshot{
+			SnapshotAvailable:          true,
+			PublishApplyEnabled:        true,
+			SecurityBoundaryInvariant:  true,
+			CheckoutRevalidationNeeded: true,
+		},
+		ScopeResolver:    testPublishScopeResolver,
+		ApprovalVerifier: testPublishApprovalVerifier(store),
+		AuditWriter:      &audit.MemoryWriter{},
+		Now:              fixedPublishNow,
+		NewLedgerID:      func() string { return publishLedgerID },
+	})
+	request := validCatalogPublishRequest()
+	request.Rows[0].Product.ProductID = "not-a-uuid"
+
+	response := serveCatalogPublish(t, handler, request)
+
+	assertPublishProblem(t, response, http.StatusBadRequest, "request.validation_failed")
+	if store.ApplyCount() != 0 {
+		t.Fatalf("malformed publish request applied %d times, want 0", store.ApplyCount())
+	}
+}
+
+func TestCatalogPublishNullRowsReturnRequestValidationFailed(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
+		DataSource: store,
+		GuardSnapshot: CatalogGuardSnapshot{
+			SnapshotAvailable:          true,
+			PublishApplyEnabled:        true,
+			SecurityBoundaryInvariant:  true,
+			CheckoutRevalidationNeeded: true,
+		},
+		ScopeResolver:    testPublishScopeResolver,
+		ApprovalVerifier: testPublishApprovalVerifier(store),
+		AuditWriter:      &audit.MemoryWriter{},
+		Now:              fixedPublishNow,
+		NewLedgerID:      func() string { return publishLedgerID },
+	})
+	request := validCatalogPublishRequest()
+	request.Rows = nil
+
+	response := serveCatalogPublish(t, handler, request)
+
+	assertPublishProblem(t, response, http.StatusBadRequest, "request.validation_failed")
+	if store.ApplyCount() != 0 {
+		t.Fatalf("null rows publish applied %d times, want 0", store.ApplyCount())
+	}
+}
+
+func TestCatalogPublishRejectsBodyAbovePublishBatchLimit(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
+		DataSource: store,
+		GuardSnapshot: CatalogGuardSnapshot{
+			SnapshotAvailable:          true,
+			PublishApplyEnabled:        true,
+			SecurityBoundaryInvariant:  true,
+			CheckoutRevalidationNeeded: true,
+		},
+		ScopeResolver:    testPublishScopeResolver,
+		ApprovalVerifier: testPublishApprovalVerifier(store),
+		AuditWriter:      &audit.MemoryWriter{},
+		Now:              fixedPublishNow,
+		NewLedgerID:      func() string { return publishLedgerID },
+	})
+	httpRequest := httptest.NewRequest(http.MethodPost, "/v1/internal/catalog/publish", bytes.NewReader(bytes.Repeat([]byte(" "), int(PublishApplyMaxBodyBytes)+1)))
+	httpRequest.Header.Set(api.RequestIDHeader, publishRequestID)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, httpRequest)
+
+	assertPublishProblem(t, response, http.StatusRequestEntityTooLarge, "request.body_too_large")
+	if store.ApplyCount() != 0 {
+		t.Fatalf("oversized publish body applied %d times, want 0", store.ApplyCount())
+	}
+}
+
+func TestCatalogPublishAppliesRowsLedgerAndSafeAudit(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	request := validCatalogPublishRequest()
+	store.SetApprovedPublish(testApprovedPublishRecord(request))
+	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
+		DataSource: store,
+		GuardSnapshot: CatalogGuardSnapshot{
+			SnapshotAvailable:          true,
+			PublishApplyEnabled:        true,
+			SecurityBoundaryInvariant:  true,
+			CheckoutRevalidationNeeded: true,
+		},
+		ScopeResolver:    testPublishScopeResolver,
+		ApprovalVerifier: testPublishApprovalVerifier(store),
+		AuditWriter:      &audit.MemoryWriter{},
+		Now:              fixedPublishNow,
+		NewLedgerID:      func() string { return publishLedgerID },
+	})
+
+	response := serveCatalogPublish(t, handler, request)
+
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("publish status = %d, want 202: %s", response.Code, response.Body.String())
+	}
+	var envelope PublishApplyEnvelope
+	if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("publish response is not JSON: %v; body=%s", err, response.Body.String())
+	}
+	if envelope.Data.PublishLedgerID != publishLedgerID || envelope.Data.Classification != PublishClassificationApplied {
+		t.Fatalf("publish response data = %#v", envelope.Data)
+	}
+	if envelope.Data.RowCounts.Category != 1 || envelope.Data.RowCounts.Product != 1 ||
+		envelope.Data.RowCounts.Listing != 1 || envelope.Data.RowCounts.Stock != 1 {
+		t.Fatalf("publish row counts = %#v", envelope.Data.RowCounts)
+	}
+	if envelope.Data.MutationCounts.Created.Category != 1 || envelope.Data.MutationCounts.Created.Product != 1 ||
+		envelope.Data.MutationCounts.Created.Listing != 1 || envelope.Data.MutationCounts.Created.Stock != 1 ||
+		envelope.Data.MutationCounts.Updated.Category != 0 || envelope.Data.MutationCounts.Updated.Product != 0 ||
+		envelope.Data.MutationCounts.Updated.Listing != 0 || envelope.Data.MutationCounts.Updated.Stock != 0 {
+		t.Fatalf("publish mutation counts = %#v", envelope.Data.MutationCounts)
+	}
+	if envelope.Data.BeforeHash == "" || envelope.Data.AfterHash == "" || envelope.Data.BeforeHash == envelope.Data.AfterHash {
+		t.Fatalf("publish hashes must be present and distinct: before=%q after=%q", envelope.Data.BeforeHash, envelope.Data.AfterHash)
+	}
+	if store.ApplyCount() != 1 {
+		t.Fatalf("apply count = %d, want 1", store.ApplyCount())
+	}
+	ledger := store.Ledgers()[0]
+	if ledger.IdempotencyKeyHash != publishIdempotencyRef || ledger.SourceImportRunID != publishImportRunID {
+		t.Fatalf("stored ledger = %#v", ledger)
+	}
+	if ledger.CategoryCreatedCount != 1 || ledger.ProductCreatedCount != 1 ||
+		ledger.ListingCreatedCount != 1 || ledger.StockCreatedCount != 1 ||
+		ledger.CategoryUpdatedCount != 0 || ledger.ProductUpdatedCount != 0 ||
+		ledger.ListingUpdatedCount != 0 || ledger.StockUpdatedCount != 0 {
+		t.Fatalf("stored ledger mutation counts = %#v", ledger)
+	}
+	if locks := store.ScopeLocks(); len(locks) != 1 || locks[0].TenantID != publishTenantID || locks[0].StoreID != publishStoreID || locks[0].OutletID != publishOutletID {
+		t.Fatalf("scope locks = %#v, want one publish scope lock", locks)
+	}
+	entries := store.AuditEntries()
+	if len(entries) != 1 || entries[0].Action != "catalog.publish.accepted" {
+		t.Fatalf("accepted publish audit = %#v, want one catalog.publish.accepted entry", entries)
+	}
+	if _, ok := entries[0].SafeNew["approved_row_count"]; !ok {
+		t.Fatalf("publish audit must contain safe counts, got %#v", entries[0].SafeNew)
+	}
+	if entries[0].SafeNew["category_created_count"] != int32(1) || entries[0].SafeNew["category_updated_count"] != int32(0) {
+		t.Fatalf("publish audit mutation counts = %#v", entries[0].SafeNew)
+	}
+}
+
+func TestCatalogPublishSecondApplyRecordsUpdatedMutationCounts(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	first := validCatalogPublishRequest()
+	second := catalogPublishRequestForRun("44444444-4444-4444-8444-444444444445", "approval:approval-002")
+	store.SetApprovedPublish(testApprovedPublishRecord(first))
+	store.SetApprovedPublish(testApprovedPublishRecord(second))
+	ledgerIDs := make(chan string, 2)
+	ledgerIDs <- publishLedgerID
+	ledgerIDs <- "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab"
+	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
+		DataSource: store,
+		GuardSnapshot: CatalogGuardSnapshot{
+			SnapshotAvailable:          true,
+			PublishApplyEnabled:        true,
+			SecurityBoundaryInvariant:  true,
+			CheckoutRevalidationNeeded: true,
+		},
+		ScopeResolver:    testPublishScopeResolver,
+		ApprovalVerifier: testPublishApprovalVerifier(store),
+		AuditWriter:      &audit.MemoryWriter{},
+		Now:              fixedPublishNow,
+		NewLedgerID:      func() string { return <-ledgerIDs },
+	})
+
+	firstResponse := serveCatalogPublish(t, handler, first)
+	secondResponse := serveCatalogPublish(t, handler, second)
+
+	if firstResponse.Code != http.StatusAccepted || secondResponse.Code != http.StatusAccepted {
+		t.Fatalf("publish statuses = %d/%d bodies=%s/%s", firstResponse.Code, secondResponse.Code, firstResponse.Body.String(), secondResponse.Body.String())
+	}
+	var envelope PublishApplyEnvelope
+	if err := json.Unmarshal(secondResponse.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("second publish response is not JSON: %v", err)
+	}
+	if envelope.Data.MutationCounts.Updated.Category != 1 || envelope.Data.MutationCounts.Updated.Product != 1 ||
+		envelope.Data.MutationCounts.Updated.Listing != 1 || envelope.Data.MutationCounts.Updated.Stock != 1 ||
+		envelope.Data.MutationCounts.Created.Category != 0 || envelope.Data.MutationCounts.Created.Product != 0 ||
+		envelope.Data.MutationCounts.Created.Listing != 0 || envelope.Data.MutationCounts.Created.Stock != 0 {
+		t.Fatalf("second publish mutation counts = %#v", envelope.Data.MutationCounts)
+	}
+	ledgers := store.Ledgers()
+	if len(ledgers) != 2 {
+		t.Fatalf("publish ledgers = %#v, want two", ledgers)
+	}
+	if ledgers[1].CategoryUpdatedCount != 1 || ledgers[1].ProductUpdatedCount != 1 ||
+		ledgers[1].ListingUpdatedCount != 1 || ledgers[1].StockUpdatedCount != 1 {
+		t.Fatalf("second ledger mutation counts = %#v", ledgers[1])
+	}
+}
+
+func TestCatalogPublishConcurrentSameScopeMaintainsLedgerLineage(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	first := validCatalogPublishRequest()
+	second := catalogPublishRequestForRun("44444444-4444-4444-8444-444444444445", "approval:approval-002")
+	store.SetApprovedPublish(testApprovedPublishRecord(first))
+	store.SetApprovedPublish(testApprovedPublishRecord(second))
+	ledgerIDs := make(chan string, 2)
+	ledgerIDs <- publishLedgerID
+	ledgerIDs <- "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab"
+	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
+		DataSource: store,
+		GuardSnapshot: CatalogGuardSnapshot{
+			SnapshotAvailable:          true,
+			PublishApplyEnabled:        true,
+			SecurityBoundaryInvariant:  true,
+			CheckoutRevalidationNeeded: true,
+		},
+		ScopeResolver:    testPublishScopeResolver,
+		ApprovalVerifier: testPublishApprovalVerifier(store),
+		AuditWriter:      &audit.MemoryWriter{},
+		Now:              fixedPublishNow,
+		NewLedgerID:      func() string { return <-ledgerIDs },
+	})
+	responses := make(chan *httptest.ResponseRecorder, 2)
+
+	go func() { responses <- serveCatalogPublish(t, handler, first) }()
+	go func() { responses <- serveCatalogPublish(t, handler, second) }()
+
+	for i := 0; i < 2; i++ {
+		response := <-responses
+		if response.Code != http.StatusAccepted {
+			t.Fatalf("concurrent publish status = %d, want 202: %s", response.Code, response.Body.String())
+		}
+	}
+	ledgers := store.Ledgers()
+	if len(ledgers) != 2 {
+		t.Fatalf("concurrent publish ledgers = %#v, want two", ledgers)
+	}
+	if ledgers[0].AfterHash != ledgers[1].BeforeHash {
+		t.Fatalf("publish ledger lineage broke: first after=%q second before=%q ledgers=%#v", ledgers[0].AfterHash, ledgers[1].BeforeHash, ledgers)
+	}
+	if locks := store.ScopeLocks(); len(locks) != 2 {
+		t.Fatalf("concurrent publish scope locks = %#v, want one lock per transaction", locks)
+	}
+}
+
+func TestCatalogPublishFailedTransactionDoesNotWriteAcceptedAudit(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	request := validCatalogPublishRequest()
+	store.SetApprovedPublish(testApprovedPublishRecord(request))
+	store.SetError(errors.New("apply failed"))
+	writer := &audit.MemoryWriter{}
+	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
+		DataSource: store,
+		GuardSnapshot: CatalogGuardSnapshot{
+			SnapshotAvailable:          true,
+			PublishApplyEnabled:        true,
+			SecurityBoundaryInvariant:  true,
+			CheckoutRevalidationNeeded: true,
+		},
+		ScopeResolver:    testPublishScopeResolver,
+		ApprovalVerifier: testPublishApprovalVerifier(store),
+		AuditWriter:      writer,
+		Now:              fixedPublishNow,
+		NewLedgerID:      func() string { return publishLedgerID },
+	})
+
+	response := serveCatalogPublish(t, handler, request)
+
+	if response.Code != http.StatusInternalServerError {
+		t.Fatalf("failed publish status = %d, want 500: %s", response.Code, response.Body.String())
+	}
+	if len(store.AuditEntries()) != 0 {
+		for _, entry := range store.AuditEntries() {
+			if entry.Action == "catalog.publish.accepted" {
+				t.Fatalf("failed transaction must not write accepted audit, got %#v", store.AuditEntries())
+			}
+		}
+	}
+	if len(store.AuditEntries()) != 1 || store.AuditEntries()[0].Action != "catalog.publish.repair_required" {
+		t.Fatalf("failed transaction durable repair audit = %#v, want one repair-required audit", store.AuditEntries())
+	}
+	ledgers := store.Ledgers()
+	if len(ledgers) != 1 || ledgers[0].Classification != PublishClassificationRepairRequired {
+		t.Fatalf("failed transaction repair ledger = %#v, want one repair_required ledger", ledgers)
+	}
+	if ledgers[0].CategoryRowCount != 1 || ledgers[0].CategoryCreatedCount+ledgers[0].CategoryUpdatedCount != 0 {
+		t.Fatalf("repair ledger must preserve approved rows and tolerate partial mutation counts: %#v", ledgers[0])
+	}
+	expectedStateHash := publishStateHash([]publishStateItem{})
+	if ledgers[0].BeforeHash != expectedStateHash || ledgers[0].AfterHash != expectedStateHash {
+		t.Fatalf("repair ledger hashes = before %q after %q, want actual state hash %q", ledgers[0].BeforeHash, ledgers[0].AfterHash, expectedStateHash)
+	}
+	if ledgers[0].BeforeHash == publishLedgerHashOrFallback("", "before:"+publishLedgerID) {
+		t.Fatalf("repair ledger before_hash used synthetic fallback: %#v", ledgers[0])
+	}
+	if len(writer.Entries) != 0 {
+		t.Fatalf("repair fallback audit writer entries = %#v, want none when durable repair ledger succeeds", writer.Entries)
+	}
+}
+
+func TestCatalogPublishRepairLedgerSurvivesRepairAuditFailure(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	request := validCatalogPublishRequest()
+	request.IdempotencyKeyHash = publishIdempotencyRef
+	scope, err := testPublishScopeResolver(nil)
+	if err != nil {
+		t.Fatalf("scope resolver: %v", err)
+	}
+	rowCounts := PublishApplyRowCounts{Category: 1, Product: 1, Listing: 1, Stock: 1}
+	params := publishLedgerParams(scope, request, publishLedgerID, PublishClassificationRepairRequired, rowCounts, PublishMutationCounts{}, "", "")
+
+	err = store.RecordRepairRequired(context.Background(), coredb.TenantContext{}, CatalogScope{
+		TenantID: publishTenantID,
+		StoreID:  publishStoreID,
+		OutletID: publishOutletID,
+	}, params, func(coredb.CatalogPublishLedger) audit.Entry {
+		return audit.Entry{
+			TenantID:          publishTenantID,
+			RequestID:         publishRequestID,
+			ActorType:         "service",
+			ActorID:           publishActorID,
+			Capability:        publishApplyCapability,
+			Action:            "catalog.publish.repair_required",
+			TargetType:        publishApplyAuditTarget,
+			TargetID:          publishLedgerID,
+			Decision:          "repair_required",
+			Reason:            "transaction_failed",
+			SafeNew:           map[string]any{"unsafe": "Bearer secret-token"},
+			RetentionClass:    audit.RetentionClassOperationalAudit,
+			CreatedAt:         fixedPublishNow(),
+			OperationID:       publishApplyOperationID,
+			HighRiskAbortable: false,
+		}
+	})
+
+	if err == nil {
+		t.Fatalf("repair audit failure returned nil")
+	}
+	ledgers := store.Ledgers()
+	if len(ledgers) != 1 || ledgers[0].Classification != PublishClassificationRepairRequired {
+		t.Fatalf("repair ledger must survive audit failure, got %#v", ledgers)
+	}
+	if len(store.AuditEntries()) != 0 {
+		t.Fatalf("invalid repair audit must not be persisted: %#v", store.AuditEntries())
+	}
+}
+
+func serveCatalogPublish(t *testing.T, handler http.Handler, request PublishApplyRequest) *httptest.ResponseRecorder {
+	t.Helper()
+	body, err := json.Marshal(request)
+	if err != nil {
+		t.Fatalf("marshal publish request: %v", err)
+	}
+	httpRequest := httptest.NewRequest(http.MethodPost, "/v1/internal/catalog/publish", bytes.NewReader(body))
+	httpRequest.Header.Set(api.RequestIDHeader, publishRequestID)
+	httpRequest.Header.Set(idempotency.Header, publishIdempotencyKey)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httpRequest)
+	return response
+}
+
+func validCatalogPublishRequest() PublishApplyRequest {
+	mrp := int64(12000)
+	selling := int64(9900)
+	request := PublishApplyRequest{
+		StoreID:             publishStoreID,
+		OutletID:            publishOutletID,
+		SourceImportRunID:   publishImportRunID,
+		Approved:            true,
+		ApprovedEvidenceRef: publishApprovalRef,
+		ApprovedByActorID:   publishApprovedActor,
+		ApprovedAt:          fixedPublishNow().Add(-time.Minute),
+		Rows: []PublishApplyRow{{
+			Category: PublishCategoryInput{
+				CategoryID:  publishCategoryID,
+				DisplayName: "Staples",
+				SortOrder:   10,
+				Status:      string(CategoryStatusActive),
+			},
+			Product: PublishProductInput{
+				ProductID:     publishProductID,
+				DisplayName:   "Basmati Rice",
+				Brand:         "Zapna",
+				PackSize:      "1 kg",
+				UnitOfMeasure: "kg",
+				Barcode:       "8901234567890",
+				LocalSKU:      "RICE-001",
+				Status:        string(ProductStatusPublished),
+			},
+			Listing: PublishListingInput{
+				ListingID:         publishListingID,
+				ProductID:         publishProductID,
+				CategoryID:        publishCategoryID,
+				MRPPaise:          &mrp,
+				SellingPricePaise: &selling,
+				IsOrderable:       true,
+				Status:            string(ListingStatusPublished),
+				Version:           1,
+			},
+			Stock: PublishStockInput{
+				StockSnapshotID:   publishStockSnapshot,
+				ListingID:         publishListingID,
+				QuantityAvailable: "4.000",
+				StockState:        string(StockStateInStock),
+				FreshnessAt:       fixedPublishNow().Add(-2 * time.Minute),
+				Version:           1,
+			},
+		}},
+	}
+	request.ApprovedEvidenceHash = publishSafeHash("v2-025:preview:" + request.SourceImportRunID + ":" + request.ApprovedEvidenceRef)
+	return request
+}
+
+func catalogPublishRequestForRun(sourceImportRunID string, approvalRef string) PublishApplyRequest {
+	request := validCatalogPublishRequest()
+	request.SourceImportRunID = sourceImportRunID
+	request.ApprovedEvidenceRef = approvalRef
+	request.ApprovedEvidenceHash = publishSafeHash("v2-025:preview:" + request.SourceImportRunID + ":" + request.ApprovedEvidenceRef)
+	return request
+}
+
+func testPublishScopeResolver(*http.Request) (PublishApplyScope, error) {
+	return PublishApplyScope{
+		TenantID:  publishTenantID,
+		StoreID:   publishStoreID,
+		OutletID:  publishOutletID,
+		RequestID: publishRequestID,
+		ActorID:   publishActorID,
+	}, nil
+}
+
+func testPublishApprovalVerifier(store PublishApprovalEvidenceStore) PublishApprovalVerifier {
+	return NewStoredPublishApprovalVerifier(store)
+}
+
+type revokingApprovalPublishDataSource struct {
+	*MemoryPublishApplyDataSource
+	record  PublishApprovedApplyRecord
+	revoked bool
+}
+
+func (s *revokingApprovalPublishDataSource) WithTenant(ctx context.Context, tenant coredb.TenantContext, fn func(context.Context, PublishApplyQueries) error) error {
+	if !s.revoked {
+		revoked := s.record
+		revoked.State = "revoked"
+		s.SetApprovedPublish(revoked)
+		s.revoked = true
+	}
+	return s.MemoryPublishApplyDataSource.WithTenant(ctx, tenant, fn)
+}
+
+type failingApprovalEvidenceStore struct {
+	err error
+}
+
+func (s failingApprovalEvidenceStore) ReadApprovedPublish(context.Context, PublishApprovalLookup) (PublishApprovedApplyRecord, error) {
+	return PublishApprovedApplyRecord{}, s.err
+}
+
+type failingTransactionApprovalPublishDataSource struct {
+	*MemoryPublishApplyDataSource
+	err error
+}
+
+func (s *failingTransactionApprovalPublishDataSource) WithTenant(ctx context.Context, tenant coredb.TenantContext, fn func(context.Context, PublishApplyQueries) error) error {
+	return s.MemoryPublishApplyDataSource.WithTenant(ctx, tenant, func(ctx context.Context, queries PublishApplyQueries) error {
+		return fn(ctx, failingApprovalPublishQueries{PublishApplyQueries: queries, err: s.err})
+	})
+}
+
+type failingApprovalPublishQueries struct {
+	PublishApplyQueries
+	err error
+}
+
+func (q failingApprovalPublishQueries) ReadApprovedPublish(context.Context, PublishApprovalLookup) (PublishApprovedApplyRecord, error) {
+	return PublishApprovedApplyRecord{}, q.err
+}
+
+func testApprovedPublishRecord(request PublishApplyRequest) PublishApprovedApplyRecord {
+	return PublishApprovedApplyRecord{
+		TenantID:             publishTenantID,
+		StoreID:              publishStoreID,
+		OutletID:             publishOutletID,
+		SourceImportRunID:    request.SourceImportRunID,
+		ApprovedEvidenceRef:  request.ApprovedEvidenceRef,
+		ApprovedEvidenceHash: request.ApprovedEvidenceHash,
+		ApprovedRowsHash:     ComputePublishApprovedRowsHash(request.Rows),
+		ApprovedByActorID:    request.ApprovedByActorID,
+		ApprovedAt:           request.ApprovedAt.UTC(),
+		ApprovedRowCount:     len(request.Rows),
+		State:                PublishApprovalStateApproved,
+	}
+}
+
+func fixedPublishNow() time.Time {
+	return time.Date(2026, 7, 9, 12, 0, 0, 0, time.UTC)
+}
+
+func assertPublishProblem(t *testing.T, response *httptest.ResponseRecorder, status int, code string) {
+	t.Helper()
+	if response.Code != status {
+		t.Fatalf("status = %d, want %d: %s", response.Code, status, response.Body.String())
+	}
+	var problem api.Problem
+	if err := json.Unmarshal(response.Body.Bytes(), &problem); err != nil {
+		t.Fatalf("problem response is not JSON: %v; body=%s", err, response.Body.String())
+	}
+	if problem.Code != code {
+		t.Fatalf("problem code = %q, want %q; body=%s", problem.Code, code, response.Body.String())
+	}
+}

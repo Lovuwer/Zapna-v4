@@ -160,7 +160,7 @@ INSERT INTO listing (
 VALUES (
   @tenant_id, @store_id, @outlet_id, @listing_id, @product_id, @category_id,
   @mrp_paise, @selling_price_paise, @is_orderable, @status,
-  @source_import_run_id, @version, now(), now()
+  @source_import_run_id, 1, now(), now()
 )
 ON CONFLICT (tenant_id, store_id, outlet_id, listing_id) DO UPDATE
 SET product_id = EXCLUDED.product_id,
@@ -170,7 +170,16 @@ SET product_id = EXCLUDED.product_id,
     is_orderable = EXCLUDED.is_orderable,
     status = EXCLUDED.status,
     source_import_run_id = EXCLUDED.source_import_run_id,
-    version = EXCLUDED.version,
+    version = CASE
+      WHEN listing.product_id IS DISTINCT FROM EXCLUDED.product_id
+        OR listing.category_id IS DISTINCT FROM EXCLUDED.category_id
+        OR listing.mrp_paise IS DISTINCT FROM EXCLUDED.mrp_paise
+        OR listing.selling_price_paise IS DISTINCT FROM EXCLUDED.selling_price_paise
+        OR listing.is_orderable IS DISTINCT FROM EXCLUDED.is_orderable
+        OR listing.status IS DISTINCT FROM EXCLUDED.status
+      THEN listing.version + 1
+      ELSE listing.version
+    END,
     updated_at = now()
 RETURNING tenant_id, store_id, outlet_id, listing_id, product_id, category_id,
   mrp_paise, selling_price_paise, is_orderable, status,
@@ -185,14 +194,20 @@ INSERT INTO stock_snapshot (
 VALUES (
   @tenant_id, @store_id, @outlet_id, @stock_snapshot_id, @listing_id,
   @quantity_available, @stock_state, @source_import_run_id, @freshness_at,
-  @version, now(), now()
+  1, now(), now()
 )
 ON CONFLICT (tenant_id, store_id, outlet_id, listing_id) DO UPDATE
 SET quantity_available = EXCLUDED.quantity_available,
     stock_state = EXCLUDED.stock_state,
     source_import_run_id = EXCLUDED.source_import_run_id,
     freshness_at = EXCLUDED.freshness_at,
-    version = EXCLUDED.version,
+    version = CASE
+      WHEN stock_snapshot.quantity_available IS DISTINCT FROM EXCLUDED.quantity_available
+        OR stock_snapshot.stock_state IS DISTINCT FROM EXCLUDED.stock_state
+        OR stock_snapshot.freshness_at IS DISTINCT FROM EXCLUDED.freshness_at
+      THEN stock_snapshot.version + 1
+      ELSE stock_snapshot.version
+    END,
     updated_at = now()
 RETURNING tenant_id, store_id, outlet_id, stock_snapshot_id, listing_id,
   quantity_available, stock_state, source_import_run_id, freshness_at,
@@ -287,26 +302,36 @@ INSERT INTO catalog_publish_ledger (
   tenant_id, store_id, outlet_id, publish_ledger_id, source_import_run_id,
   actor_id, approved_by_actor_id, approved_at, classification,
   before_hash, after_hash, category_row_count, product_row_count,
-  listing_row_count, stock_row_count, idempotency_key_hash, created_at
+  listing_row_count, stock_row_count, category_created_count,
+  category_updated_count, product_created_count, product_updated_count,
+  listing_created_count, listing_updated_count, stock_created_count,
+  stock_updated_count, idempotency_key_hash, created_at
 )
 VALUES (
   @tenant_id, @store_id, @outlet_id, @publish_ledger_id, @source_import_run_id,
   @actor_id, @approved_by_actor_id, @approved_at, @classification,
   @before_hash, @after_hash, @category_row_count, @product_row_count,
-  @listing_row_count, @stock_row_count, @idempotency_key_hash, now()
+  @listing_row_count, @stock_row_count, @category_created_count,
+  @category_updated_count, @product_created_count, @product_updated_count,
+  @listing_created_count, @listing_updated_count, @stock_created_count,
+  @stock_updated_count, @idempotency_key_hash, now()
 )
 RETURNING tenant_id, store_id, outlet_id, publish_ledger_id,
   source_import_run_id, actor_id, approved_by_actor_id, approved_at,
   classification, before_hash, after_hash, category_row_count,
-  product_row_count, listing_row_count, stock_row_count, idempotency_key_hash,
-  created_at;
+  product_row_count, listing_row_count, stock_row_count, category_created_count,
+  category_updated_count, product_created_count, product_updated_count,
+  listing_created_count, listing_updated_count, stock_created_count,
+  stock_updated_count, idempotency_key_hash, created_at;
 
 -- name: GetCatalogPublishLedgersBySourceImportRun :many
 SELECT tenant_id, store_id, outlet_id, publish_ledger_id,
   source_import_run_id, actor_id, approved_by_actor_id, approved_at,
   classification, before_hash, after_hash, category_row_count,
-  product_row_count, listing_row_count, stock_row_count, idempotency_key_hash,
-  created_at
+  product_row_count, listing_row_count, stock_row_count, category_created_count,
+  category_updated_count, product_created_count, product_updated_count,
+  listing_created_count, listing_updated_count, stock_created_count,
+  stock_updated_count, idempotency_key_hash, created_at
 FROM catalog_publish_ledger
 WHERE tenant_id = @tenant_id
   AND store_id = @store_id

@@ -950,9 +950,10 @@ func TestV2024CatalogRLS(t *testing.T) {
 	if err := WithTenant(ctx, pool, TenantContext{TenantID: testTenantA, RequestID: testRequest, ActorID: testActor}, func(ctx context.Context, tx Tx) error {
 		queries := New(tx)
 		categories, err := queries.ListPublishedCategories(ctx, ListPublishedCategoriesParams{
-			TenantID: testTenantA,
-			StoreID:  storeA,
-			OutletID: outletA,
+			TenantID:   testTenantA,
+			StoreID:    storeA,
+			OutletID:   outletA,
+			LimitCount: 10,
 		})
 		if err != nil {
 			return fmt.Errorf("list published categories: %w", err)
@@ -1283,22 +1284,26 @@ func insertV2024CatalogFixture(t *testing.T, ctx context.Context, db Beginner, f
 			stockRowCount = 1
 		}
 		if _, err := queries.InsertCatalogPublishLedger(ctx, InsertCatalogPublishLedgerParams{
-			TenantID:           fixture.tenantID,
-			StoreID:            fixture.storeID,
-			OutletID:           fixture.outletID,
-			PublishLedgerID:    fixture.publishLedgerID,
-			SourceImportRunID:  fixture.sourceImportRunID,
-			ActorID:            testActor,
-			ApprovedByActorID:  "owner:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-			ApprovedAt:         time.Now().UTC(),
-			Classification:     "applied",
-			BeforeHash:         "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-			AfterHash:          "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-			CategoryRowCount:   1,
-			ProductRowCount:    1,
-			ListingRowCount:    1,
-			StockRowCount:      stockRowCount,
-			IdempotencyKeyHash: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+			TenantID:             fixture.tenantID,
+			StoreID:              fixture.storeID,
+			OutletID:             fixture.outletID,
+			PublishLedgerID:      fixture.publishLedgerID,
+			SourceImportRunID:    fixture.sourceImportRunID,
+			ActorID:              testActor,
+			ApprovedByActorID:    "owner:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+			ApprovedAt:           time.Now().UTC(),
+			Classification:       "applied",
+			BeforeHash:           "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			AfterHash:            "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			CategoryRowCount:     1,
+			ProductRowCount:      1,
+			ListingRowCount:      1,
+			StockRowCount:        stockRowCount,
+			CategoryCreatedCount: 1,
+			ProductCreatedCount:  1,
+			ListingCreatedCount:  1,
+			StockCreatedCount:    stockRowCount,
+			IdempotencyKeyHash:   "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
 		}); err != nil {
 			return fmt.Errorf("insert publish ledger: %w", err)
 		}

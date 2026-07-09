@@ -513,6 +513,9 @@ func TestOpenAPIRouteKeysTrackEmittedOperations(t *testing.T) {
 			t.Fatalf("OpenAPIRouteKeys missing catalog route %s: %v", key, keys)
 		}
 	}
+	if _, ok := byKey["POST /v1/internal/catalog/publish"]; !ok {
+		t.Fatalf("OpenAPIRouteKeys missing catalog publish route: %v", keys)
+	}
 }
 
 func TestOpenAPICatalogReadContract(t *testing.T) {
@@ -605,6 +608,90 @@ func TestOpenAPICatalogReadContract(t *testing.T) {
 	detailProps := detail["properties"].(map[string]any)
 	if _, ok := detailProps["source_refs"]; !ok {
 		t.Fatalf("catalog detail schema missing source_refs: %#v", detailProps)
+	}
+}
+
+func TestOpenAPICatalogPublishContract(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	paths := doc["paths"].(map[string]any)
+	operation := openAPIOperationByMethod(t, paths, "/v1/internal/catalog/publish", "post")
+	if operation["operationId"] != "publishCatalog" {
+		t.Fatalf("operationId = %v", operation["operationId"])
+	}
+	if operation["x-zapna-auth-class"] != AuthClassServiceToken ||
+		operation["x-zapna-tenant-source"] != TenantSourceWorkerSource ||
+		operation["x-zapna-object-auth"] != "none" ||
+		operation["x-zapna-capability"] != "catalog.publish.apply" ||
+		operation["x-zapna-auth-audience"] != "internal" ||
+		operation["x-zapna-rate-limit"] != "admin.high_risk.default.v1" ||
+		operation["x-zapna-idempotency-scope"] != "catalog.publish.apply.v1" {
+		t.Fatalf("catalog publish auth metadata = class:%v tenant:%v object:%v capability:%v audience:%v rate_limit:%v idempotency:%v", operation["x-zapna-auth-class"], operation["x-zapna-tenant-source"], operation["x-zapna-object-auth"], operation["x-zapna-capability"], operation["x-zapna-auth-audience"], operation["x-zapna-rate-limit"], operation["x-zapna-idempotency-scope"])
+	}
+	if !openAPIOperationHasRequiredHeader(operation, "Idempotency-Key") {
+		t.Fatalf("catalog publish operation missing required Idempotency-Key header: %#v", operation["parameters"])
+	}
+	errorCodes := stringSliceExtension(t, operation, "x-zapna-error-codes")
+	for _, code := range []string{"idempotency.key_missing", "request.validation_failed", "auth.capability_denied", "tenant.required", "audit.write_unavailable", "catalog.publish_not_approved", "catalog.price_above_mrp", "catalog.stock_unavailable"} {
+		if !containsString(errorCodes, code) {
+			t.Fatalf("catalog publish operation missing error code %s in %#v", code, errorCodes)
+		}
+	}
+	responses := operation["responses"].(map[string]any)
+	if _, ok := responses["202"]; !ok {
+		t.Fatalf("catalog publish operation missing 202 response: %#v", responses)
+	}
+	components := doc["components"].(map[string]any)
+	schemas := components["schemas"].(map[string]any)
+	requestSchema := schemas["CatalogPublishApplyRequest"].(map[string]any)
+	requestProperties := requestSchema["properties"].(map[string]any)
+	for _, field := range []string{"store_id", "outlet_id", "source_import_run_id", "approved", "approved_evidence_ref", "approved_evidence_hash", "approved_by_actor_id", "approved_at", "rows"} {
+		if _, ok := requestProperties[field]; !ok {
+			t.Fatalf("catalog publish request missing %s in %#v", field, requestProperties)
+		}
+	}
+	rowsProperty := requestProperties["rows"].(map[string]any)
+	if !schemaTypeIncludes(rowsProperty["type"], "array") || schemaTypeIncludes(rowsProperty["type"], "null") {
+		t.Fatalf("catalog publish rows schema type = %#v, want non-null array", rowsProperty["type"])
+	}
+	listing := schemas["CatalogPublishListingInput"].(map[string]any)
+	listingProps := listing["properties"].(map[string]any)
+	if listingProps["mrp_paise"].(map[string]any)["maximum"] != float64(2147483647) ||
+		listingProps["selling_price_paise"].(map[string]any)["maximum"] != float64(2147483647) {
+		t.Fatalf("catalog publish paise schema must be bounded int32 storage: %#v", listingProps)
+	}
+	for _, tc := range []struct {
+		schema string
+		field  string
+	}{
+		{schema: "CatalogPublishCategoryInput", field: "status"},
+		{schema: "CatalogPublishProductInput", field: "status"},
+		{schema: "CatalogPublishListingInput", field: "status"},
+		{schema: "CatalogPublishStockInput", field: "stock_state"},
+		{schema: "CatalogPublishApplyResponse", field: "classification"},
+		{schema: "CatalogPublishApplyWarning", field: "code"},
+	} {
+		schema := schemas[tc.schema].(map[string]any)
+		properties := schema["properties"].(map[string]any)
+		property := properties[tc.field].(map[string]any)
+		if property["x-zapna-enum-mode"] != "closed" {
+			t.Fatalf("%s.%s x-zapna-enum-mode = %v, want closed", tc.schema, tc.field, property["x-zapna-enum-mode"])
+		}
+	}
+	stock := schemas["CatalogPublishStockInput"].(map[string]any)
+	stockProps := stock["properties"].(map[string]any)
+	if stockProps["quantity_available"].(map[string]any)["pattern"] != "^[0-9]+\\.[0-9]{3}$" {
+		t.Fatalf("catalog publish quantity pattern = %#v", stockProps["quantity_available"])
+	}
+	responseSchema := schemas["CatalogPublishApplyResponse"].(map[string]any)
+	responseProps := responseSchema["properties"].(map[string]any)
+	if _, ok := responseProps["row_counts"]; !ok {
+		t.Fatalf("catalog publish response missing row_counts: %#v", responseProps)
+	}
+	if _, ok := responseProps["mutation_counts"]; !ok {
+		t.Fatalf("catalog publish response missing mutation_counts: %#v", responseProps)
 	}
 }
 
@@ -877,6 +964,17 @@ func containsAnyString(values []any, want string) bool {
 		}
 	}
 	return false
+}
+
+func schemaTypeIncludes(value any, want string) bool {
+	switch typed := value.(type) {
+	case string:
+		return typed == want
+	case []any:
+		return containsAnyString(typed, want)
+	default:
+		return false
+	}
 }
 
 func stringSliceExtension(t *testing.T, operation map[string]any, key string) []string {

@@ -172,6 +172,12 @@ test("database gate accepts standard tenant tables and controlled V2-004 tables"
     "pass",
   );
   assert.equal(
+    checks.find(
+      (check) => check.code === "DRIFT-DB-V2-024-PUBLISH-APPROVAL-EVIDENCE",
+    )?.status,
+    "pass",
+  );
+  assert.equal(
     checks.find((check) => check.code === "DRIFT-DB-V2-024-PUBLISHED-PRICE")
       ?.status,
     "pass",
@@ -210,6 +216,11 @@ test("database gate rejects missing V2-024 catalog schema and invariants", async
   assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-024-LISTING-MRP"));
   assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-024-PUBLISHED-PRICE"));
   assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-024-PUBLISH-LEDGER"));
+  assert.ok(
+    failedCodes(checks).includes(
+      "DRIFT-DB-V2-024-PUBLISH-APPROVAL-EVIDENCE",
+    ),
+  );
   assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-024-CATALOG-INDEXES"));
 });
 
@@ -502,6 +513,78 @@ test("database gate rejects V2-024 publish ledger without idempotency hash shape
   const checks = await dbGate.collectDatabaseMigrationChecks(root);
 
   assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-024-PUBLISH-LEDGER"));
+});
+
+test("database gate rejects V2-024 publish ledger without durable mutation counts", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2024-ledger-mutation-counts");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(root, validV2032GuardrailEventMigrationFixture());
+  await writeV2024Migration(
+    root,
+    validV2024CatalogMigrationFixture().replace(
+      "CONSTRAINT catalog_publish_ledger_mutation_counts_match_check",
+      "CONSTRAINT catalog_publish_ledger_mutation_counts_missing_check",
+    ),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-024-PUBLISH-LEDGER"));
+});
+
+test("database gate rejects V2-024 publish approval evidence without tenant RLS", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2024-approval-evidence-rls");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(root, validV2032GuardrailEventMigrationFixture());
+  await writeV2024Migration(
+    root,
+    validV2024CatalogMigrationFixture().replace(
+      "ALTER TABLE catalog_publish_approval_evidence FORCE ROW LEVEL SECURITY;",
+      "",
+    ),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-024-CATALOG-RLS"));
 });
 
 test("database gate rejects V2-032 guardrail event migration without safe-ref constraints", async () => {
@@ -3439,6 +3522,14 @@ function validV2024CatalogMigrationFixture() {
       product_row_count INTEGER NOT NULL DEFAULT 0,
       listing_row_count INTEGER NOT NULL DEFAULT 0,
       stock_row_count INTEGER NOT NULL DEFAULT 0,
+      category_created_count INTEGER NOT NULL DEFAULT 0,
+      category_updated_count INTEGER NOT NULL DEFAULT 0,
+      product_created_count INTEGER NOT NULL DEFAULT 0,
+      product_updated_count INTEGER NOT NULL DEFAULT 0,
+      listing_created_count INTEGER NOT NULL DEFAULT 0,
+      listing_updated_count INTEGER NOT NULL DEFAULT 0,
+      stock_created_count INTEGER NOT NULL DEFAULT 0,
+      stock_updated_count INTEGER NOT NULL DEFAULT 0,
       idempotency_key_hash TEXT NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY (tenant_id, store_id, outlet_id, publish_ledger_id),
@@ -3450,6 +3541,52 @@ function validV2024CatalogMigrationFixture() {
       ),
       CONSTRAINT catalog_publish_ledger_counts_non_negative_check CHECK (
         category_row_count >= 0 AND product_row_count >= 0 AND listing_row_count >= 0 AND stock_row_count >= 0
+        AND category_created_count >= 0 AND category_updated_count >= 0
+        AND product_created_count >= 0 AND product_updated_count >= 0
+        AND listing_created_count >= 0 AND listing_updated_count >= 0
+        AND stock_created_count >= 0 AND stock_updated_count >= 0
+      ),
+      CONSTRAINT catalog_publish_ledger_mutation_counts_match_check CHECK (
+        classification <> 'applied'
+        OR (
+          category_created_count + category_updated_count = category_row_count
+          AND product_created_count + product_updated_count = product_row_count
+          AND listing_created_count + listing_updated_count = listing_row_count
+          AND stock_created_count + stock_updated_count = stock_row_count
+        )
+      ),
+      CONSTRAINT catalog_publish_ledger_actor_separation_check CHECK (btrim(actor_id) <> btrim(approved_by_actor_id)),
+      CONSTRAINT catalog_publish_ledger_approval_actor_check CHECK (
+        approved_by_actor_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        OR approved_by_actor_id ~ '^(owner|manager|operator|tenant_member|platform_member|human):[A-Za-z0-9][A-Za-z0-9_-]{0,127}$'
+      )
+    );
+
+    CREATE TABLE IF NOT EXISTS catalog_publish_approval_evidence (
+      tenant_id UUID NOT NULL,
+      store_id UUID NOT NULL,
+      outlet_id UUID NOT NULL,
+      source_import_run_id UUID NOT NULL,
+      approved_evidence_ref TEXT NOT NULL,
+      approved_evidence_hash TEXT NOT NULL,
+      approved_rows_hash TEXT NOT NULL,
+      approved_by_actor_id TEXT NOT NULL,
+      approved_at TIMESTAMPTZ NOT NULL,
+      approved_row_count INTEGER NOT NULL,
+      state TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (tenant_id, store_id, outlet_id, source_import_run_id, approved_evidence_ref),
+      CONSTRAINT catalog_publish_approval_evidence_outlet_fkey FOREIGN KEY (tenant_id, store_id, outlet_id) REFERENCES outlet (tenant_id, store_id, outlet_id),
+      CONSTRAINT catalog_publish_approval_evidence_ref_check CHECK (approved_evidence_ref ~ '^approval:[A-Za-z0-9][A-Za-z0-9_-]{0,127}$'),
+      CONSTRAINT catalog_publish_approval_evidence_hash_check CHECK (
+        approved_evidence_hash ~ '^sha256:[0-9a-f]{64}$'
+        AND approved_rows_hash ~ '^sha256:[0-9a-f]{64}$'
+      ),
+      CONSTRAINT catalog_publish_approval_evidence_state_check CHECK (state IN ('approved', 'revoked', 'superseded')),
+      CONSTRAINT catalog_publish_approval_evidence_count_check CHECK (approved_row_count >= 0),
+      CONSTRAINT catalog_publish_approval_evidence_actor_check CHECK (
+        approved_by_actor_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        OR approved_by_actor_id ~ '^(owner|manager|operator|tenant_member|platform_member|human):[A-Za-z0-9][A-Za-z0-9_-]{0,127}$'
       )
     );
 
@@ -3463,6 +3600,7 @@ function validV2024CatalogMigrationFixture() {
     CREATE INDEX IF NOT EXISTS stock_snapshot_listing_idx ON stock_snapshot (tenant_id, store_id, outlet_id, listing_id);
     CREATE INDEX IF NOT EXISTS stock_snapshot_source_import_run_idx ON stock_snapshot (tenant_id, store_id, outlet_id, source_import_run_id) WHERE source_import_run_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS catalog_publish_ledger_source_import_run_idx ON catalog_publish_ledger (tenant_id, store_id, outlet_id, source_import_run_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS catalog_publish_approval_evidence_source_import_run_idx ON catalog_publish_approval_evidence (tenant_id, store_id, outlet_id, source_import_run_id, state, created_at DESC);
 
     ALTER TABLE store ENABLE ROW LEVEL SECURITY;
     ALTER TABLE store FORCE ROW LEVEL SECURITY;
@@ -3478,6 +3616,8 @@ function validV2024CatalogMigrationFixture() {
     ALTER TABLE stock_snapshot FORCE ROW LEVEL SECURITY;
     ALTER TABLE catalog_publish_ledger ENABLE ROW LEVEL SECURITY;
     ALTER TABLE catalog_publish_ledger FORCE ROW LEVEL SECURITY;
+    ALTER TABLE catalog_publish_approval_evidence ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE catalog_publish_approval_evidence FORCE ROW LEVEL SECURITY;
 
     CREATE POLICY store_tenant_isolation ON store
       FOR ALL
@@ -3504,6 +3644,10 @@ function validV2024CatalogMigrationFixture() {
       USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
       WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
     CREATE POLICY catalog_publish_ledger_tenant_isolation ON catalog_publish_ledger
+      FOR ALL
+      USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+      WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+    CREATE POLICY catalog_publish_approval_evidence_tenant_isolation ON catalog_publish_approval_evidence
       FOR ALL
       USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
       WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);

@@ -202,42 +202,58 @@ type ReadCheckoutListingSnapshotParams struct {
 }
 
 type CatalogPublishLedger struct {
-	TenantID           string
-	StoreID            string
-	OutletID           string
-	PublishLedgerID    string
-	SourceImportRunID  string
-	ActorID            string
-	ApprovedByActorID  string
-	ApprovedAt         time.Time
-	Classification     string
-	BeforeHash         string
-	AfterHash          string
-	CategoryRowCount   int32
-	ProductRowCount    int32
-	ListingRowCount    int32
-	StockRowCount      int32
-	IdempotencyKeyHash string
-	CreatedAt          time.Time
+	TenantID             string
+	StoreID              string
+	OutletID             string
+	PublishLedgerID      string
+	SourceImportRunID    string
+	ActorID              string
+	ApprovedByActorID    string
+	ApprovedAt           time.Time
+	Classification       string
+	BeforeHash           string
+	AfterHash            string
+	CategoryRowCount     int32
+	ProductRowCount      int32
+	ListingRowCount      int32
+	StockRowCount        int32
+	CategoryCreatedCount int32
+	CategoryUpdatedCount int32
+	ProductCreatedCount  int32
+	ProductUpdatedCount  int32
+	ListingCreatedCount  int32
+	ListingUpdatedCount  int32
+	StockCreatedCount    int32
+	StockUpdatedCount    int32
+	IdempotencyKeyHash   string
+	CreatedAt            time.Time
 }
 
 type InsertCatalogPublishLedgerParams struct {
-	TenantID           string
-	StoreID            string
-	OutletID           string
-	PublishLedgerID    string
-	SourceImportRunID  string
-	ActorID            string
-	ApprovedByActorID  string
-	ApprovedAt         time.Time
-	Classification     string
-	BeforeHash         string
-	AfterHash          string
-	CategoryRowCount   int32
-	ProductRowCount    int32
-	ListingRowCount    int32
-	StockRowCount      int32
-	IdempotencyKeyHash string
+	TenantID             string
+	StoreID              string
+	OutletID             string
+	PublishLedgerID      string
+	SourceImportRunID    string
+	ActorID              string
+	ApprovedByActorID    string
+	ApprovedAt           time.Time
+	Classification       string
+	BeforeHash           string
+	AfterHash            string
+	CategoryRowCount     int32
+	ProductRowCount      int32
+	ListingRowCount      int32
+	StockRowCount        int32
+	CategoryCreatedCount int32
+	CategoryUpdatedCount int32
+	ProductCreatedCount  int32
+	ProductUpdatedCount  int32
+	ListingCreatedCount  int32
+	ListingUpdatedCount  int32
+	StockCreatedCount    int32
+	StockUpdatedCount    int32
+	IdempotencyKeyHash   string
 }
 
 type GetCatalogPublishLedgersBySourceImportRunParams struct {
@@ -335,7 +351,7 @@ func (q *Queries) UpsertCatalogListing(ctx context.Context, arg UpsertCatalogLis
 		  mrp_paise, selling_price_paise, is_orderable, status,
 		  source_import_run_id, version, created_at, updated_at
 		)
-		VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7, $8, $9, $10, $11::uuid, $12, now(), now())
+		VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7, $8, $9, $10, $11::uuid, 1, now(), now())
 		ON CONFLICT (tenant_id, store_id, outlet_id, listing_id) DO UPDATE
 		SET product_id = EXCLUDED.product_id,
 		    category_id = EXCLUDED.category_id,
@@ -344,14 +360,23 @@ func (q *Queries) UpsertCatalogListing(ctx context.Context, arg UpsertCatalogLis
 		    is_orderable = EXCLUDED.is_orderable,
 		    status = EXCLUDED.status,
 		    source_import_run_id = EXCLUDED.source_import_run_id,
-		    version = EXCLUDED.version,
+		    version = CASE
+		      WHEN listing.product_id IS DISTINCT FROM EXCLUDED.product_id
+		        OR listing.category_id IS DISTINCT FROM EXCLUDED.category_id
+		        OR listing.mrp_paise IS DISTINCT FROM EXCLUDED.mrp_paise
+		        OR listing.selling_price_paise IS DISTINCT FROM EXCLUDED.selling_price_paise
+		        OR listing.is_orderable IS DISTINCT FROM EXCLUDED.is_orderable
+		        OR listing.status IS DISTINCT FROM EXCLUDED.status
+		      THEN listing.version + 1
+		      ELSE listing.version
+		    END,
 		    updated_at = now()
 		RETURNING tenant_id::text, store_id::text, outlet_id::text, listing_id::text,
 		          product_id::text, category_id::text, mrp_paise, selling_price_paise,
 		          is_orderable, status, source_import_run_id::text, version, created_at, updated_at
 	`, arg.TenantID, arg.StoreID, arg.OutletID, arg.ListingID, arg.ProductID,
 		arg.CategoryID, nullInt32Arg(arg.MRPpaise), nullInt32Arg(arg.SellingPricePaise),
-		arg.IsOrderable, arg.Status, arg.SourceImportRunID, arg.Version))
+		arg.IsOrderable, arg.Status, arg.SourceImportRunID))
 }
 
 func (q *Queries) UpsertStockSnapshot(ctx context.Context, arg UpsertStockSnapshotParams) (StockSnapshot, error) {
@@ -361,20 +386,26 @@ func (q *Queries) UpsertStockSnapshot(ctx context.Context, arg UpsertStockSnapsh
 		  quantity_available, stock_state, source_import_run_id, freshness_at,
 		  version, created_at, updated_at
 		)
-		VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8::uuid, $9, $10, now(), now())
+		VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8::uuid, $9, 1, now(), now())
 		ON CONFLICT (tenant_id, store_id, outlet_id, listing_id) DO UPDATE
 		SET quantity_available = EXCLUDED.quantity_available,
 		    stock_state = EXCLUDED.stock_state,
 		    source_import_run_id = EXCLUDED.source_import_run_id,
 		    freshness_at = EXCLUDED.freshness_at,
-		    version = EXCLUDED.version,
+		    version = CASE
+		      WHEN stock_snapshot.quantity_available IS DISTINCT FROM EXCLUDED.quantity_available
+		        OR stock_snapshot.stock_state IS DISTINCT FROM EXCLUDED.stock_state
+		        OR stock_snapshot.freshness_at IS DISTINCT FROM EXCLUDED.freshness_at
+		      THEN stock_snapshot.version + 1
+		      ELSE stock_snapshot.version
+		    END,
 		    updated_at = now()
 		RETURNING tenant_id::text, store_id::text, outlet_id::text, stock_snapshot_id::text,
 		          listing_id::text, quantity_available, stock_state, source_import_run_id::text,
 		          freshness_at, version, created_at, updated_at
 	`, arg.TenantID, arg.StoreID, arg.OutletID, arg.StockSnapshotID, arg.ListingID,
 		arg.QuantityAvailable, arg.StockState, arg.SourceImportRunID,
-		arg.FreshnessAt, arg.Version))
+		arg.FreshnessAt))
 }
 
 func (q *Queries) ListPublishedListings(ctx context.Context, arg ListPublishedListingsParams) ([]PublishedCatalogListing, error) {
@@ -498,18 +529,25 @@ func (q *Queries) InsertCatalogPublishLedger(ctx context.Context, arg InsertCata
 		  tenant_id, store_id, outlet_id, publish_ledger_id, source_import_run_id,
 		  actor_id, approved_by_actor_id, approved_at, classification,
 		  before_hash, after_hash, category_row_count, product_row_count,
-		  listing_row_count, stock_row_count, idempotency_key_hash, created_at
+		  listing_row_count, stock_row_count, category_created_count,
+		  category_updated_count, product_created_count, product_updated_count,
+		  listing_created_count, listing_updated_count, stock_created_count,
+		  stock_updated_count, idempotency_key_hash, created_at
 		)
-		VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, now())
+		VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, now())
 		RETURNING tenant_id::text, store_id::text, outlet_id::text, publish_ledger_id::text,
 		          source_import_run_id::text, actor_id, approved_by_actor_id, approved_at,
 		          classification, before_hash, after_hash, category_row_count,
-		          product_row_count, listing_row_count, stock_row_count, idempotency_key_hash,
-		          created_at
+		          product_row_count, listing_row_count, stock_row_count, category_created_count,
+		          category_updated_count, product_created_count, product_updated_count,
+		          listing_created_count, listing_updated_count, stock_created_count,
+		          stock_updated_count, idempotency_key_hash, created_at
 	`, arg.TenantID, arg.StoreID, arg.OutletID, arg.PublishLedgerID, arg.SourceImportRunID,
 		arg.ActorID, arg.ApprovedByActorID, arg.ApprovedAt, arg.Classification,
 		arg.BeforeHash, arg.AfterHash, arg.CategoryRowCount, arg.ProductRowCount,
-		arg.ListingRowCount, arg.StockRowCount, arg.IdempotencyKeyHash))
+		arg.ListingRowCount, arg.StockRowCount, arg.CategoryCreatedCount, arg.CategoryUpdatedCount,
+		arg.ProductCreatedCount, arg.ProductUpdatedCount, arg.ListingCreatedCount, arg.ListingUpdatedCount,
+		arg.StockCreatedCount, arg.StockUpdatedCount, arg.IdempotencyKeyHash))
 }
 
 func (q *Queries) GetCatalogPublishLedgersBySourceImportRun(ctx context.Context, arg GetCatalogPublishLedgersBySourceImportRunParams) ([]CatalogPublishLedger, error) {
@@ -517,8 +555,10 @@ func (q *Queries) GetCatalogPublishLedgersBySourceImportRun(ctx context.Context,
 		SELECT tenant_id::text, store_id::text, outlet_id::text, publish_ledger_id::text,
 		       source_import_run_id::text, actor_id, approved_by_actor_id, approved_at,
 		       classification, before_hash, after_hash, category_row_count,
-		       product_row_count, listing_row_count, stock_row_count, idempotency_key_hash,
-		       created_at
+		       product_row_count, listing_row_count, stock_row_count, category_created_count,
+		       category_updated_count, product_created_count, product_updated_count,
+		       listing_created_count, listing_updated_count, stock_created_count,
+		       stock_updated_count, idempotency_key_hash, created_at
 		FROM catalog_publish_ledger
 		WHERE tenant_id = $1::uuid
 		  AND store_id = $2::uuid
@@ -729,6 +769,14 @@ func scanCatalogPublishLedger(row scanner) (CatalogPublishLedger, error) {
 		&ledger.ProductRowCount,
 		&ledger.ListingRowCount,
 		&ledger.StockRowCount,
+		&ledger.CategoryCreatedCount,
+		&ledger.CategoryUpdatedCount,
+		&ledger.ProductCreatedCount,
+		&ledger.ProductUpdatedCount,
+		&ledger.ListingCreatedCount,
+		&ledger.ListingUpdatedCount,
+		&ledger.StockCreatedCount,
+		&ledger.StockUpdatedCount,
 		&ledger.IdempotencyKeyHash,
 		&ledger.CreatedAt,
 	)
