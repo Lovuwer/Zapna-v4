@@ -1,0 +1,120 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+type v2024CatalogQuerySurface interface {
+	ListPublishedCategories(context.Context, ListPublishedCategoriesParams) ([]CatalogCategory, error)
+	ListPublishedListings(context.Context, ListPublishedListingsParams) ([]PublishedCatalogListing, error)
+	GetPublishedListingDetail(context.Context, GetPublishedListingDetailParams) (PublishedCatalogListing, error)
+	UpsertCatalogCategory(context.Context, UpsertCatalogCategoryParams) (CatalogCategory, error)
+	UpsertCatalogProduct(context.Context, UpsertCatalogProductParams) (CatalogProduct, error)
+	UpsertCatalogListing(context.Context, UpsertCatalogListingParams) (CatalogListing, error)
+	UpsertStockSnapshot(context.Context, UpsertStockSnapshotParams) (StockSnapshot, error)
+	ReadCheckoutListingSnapshot(context.Context, ReadCheckoutListingSnapshotParams) (CheckoutListingSnapshot, error)
+	UpdateListingVisibility(context.Context, UpdateListingVisibilityParams) (CatalogListing, error)
+	InsertCatalogPublishLedger(context.Context, InsertCatalogPublishLedgerParams) (CatalogPublishLedger, error)
+	GetCatalogPublishLedgersBySourceImportRun(context.Context, GetCatalogPublishLedgersBySourceImportRunParams) ([]CatalogPublishLedger, error)
+}
+
+var _ v2024CatalogQuerySurface = (*Queries)(nil)
+
+func TestV2024CatalogSQLCConfigIncludesQueries(t *testing.T) {
+	content, err := os.ReadFile("../../sqlc.yaml")
+	if err != nil {
+		t.Fatalf("read sqlc config: %v", err)
+	}
+	if !strings.Contains(string(content), "internal/db/queries/v2_024_catalog.sql") {
+		t.Fatalf("services/core/sqlc.yaml must include internal/db/queries/v2_024_catalog.sql")
+	}
+}
+
+var _ = UpsertCatalogCategoryParams{
+	TenantID:         "22222222-2222-4222-8222-222222222222",
+	StoreID:          "22222222-2222-4222-8222-222222222222",
+	OutletID:         "33333333-3333-4333-8333-333333333333",
+	CategoryID:       "44444444-4444-4444-8444-444444444444",
+	ParentCategoryID: sql.NullString{},
+	DisplayName:      "Staples",
+	SortOrder:        10,
+	Status:           "active",
+}
+
+var _ = UpsertCatalogProductParams{
+	TenantID:      "22222222-2222-4222-8222-222222222222",
+	StoreID:       "22222222-2222-4222-8222-222222222222",
+	OutletID:      "33333333-3333-4333-8333-333333333333",
+	ProductID:     "55555555-5555-4555-8555-555555555555",
+	DisplayName:   "Test Rice 1 kg",
+	Brand:         sql.NullString{String: "Zapna Test", Valid: true},
+	PackSize:      "1 kg",
+	UnitOfMeasure: "kg",
+	Barcode:       sql.NullString{String: "8900000000000", Valid: true},
+	LocalSKU:      sql.NullString{String: "SKU-001", Valid: true},
+	ImageUploadID: sql.NullString{},
+	Status:        "published",
+}
+
+var _ = UpsertCatalogListingParams{
+	TenantID:          "22222222-2222-4222-8222-222222222222",
+	StoreID:           "22222222-2222-4222-8222-222222222222",
+	OutletID:          "33333333-3333-4333-8333-333333333333",
+	ListingID:         "66666666-6666-4666-8666-666666666666",
+	ProductID:         "55555555-5555-4555-8555-555555555555",
+	CategoryID:        "44444444-4444-4444-8444-444444444444",
+	MRPpaise:          sql.NullInt32{Int32: 12000, Valid: true},
+	SellingPricePaise: sql.NullInt32{Int32: 9900, Valid: true},
+	IsOrderable:       true,
+	Status:            "published",
+	SourceImportRunID: sql.NullString{String: "77777777-7777-4777-8777-777777777777", Valid: true},
+	Version:           1,
+}
+
+var _ = UpsertStockSnapshotParams{
+	TenantID:          "22222222-2222-4222-8222-222222222222",
+	StoreID:           "22222222-2222-4222-8222-222222222222",
+	OutletID:          "33333333-3333-4333-8333-333333333333",
+	StockSnapshotID:   "88888888-8888-4888-8888-888888888888",
+	ListingID:         "66666666-6666-4666-8666-666666666666",
+	QuantityAvailable: "4.000",
+	StockState:        "in_stock",
+	SourceImportRunID: sql.NullString{String: "77777777-7777-4777-8777-777777777777", Valid: true},
+	FreshnessAt:       time.Date(2026, 7, 9, 12, 0, 0, 0, time.UTC),
+	Version:           1,
+}
+
+var _ = UpdateListingVisibilityParams{
+	TenantID:       "22222222-2222-4222-8222-222222222222",
+	StoreID:        "22222222-2222-4222-8222-222222222222",
+	OutletID:       "33333333-3333-4333-8333-333333333333",
+	ListingID:      "66666666-6666-4666-8666-666666666666",
+	CurrentVersion: 1,
+	Status:         "hidden",
+	IsOrderable:    false,
+	UpdatedAt:      time.Date(2026, 7, 9, 12, 1, 0, 0, time.UTC),
+}
+
+var _ = InsertCatalogPublishLedgerParams{
+	TenantID:           "22222222-2222-4222-8222-222222222222",
+	StoreID:            "22222222-2222-4222-8222-222222222222",
+	OutletID:           "33333333-3333-4333-8333-333333333333",
+	PublishLedgerID:    "99999999-9999-4999-8999-999999999999",
+	SourceImportRunID:  "77777777-7777-4777-8777-777777777777",
+	ActorID:            "operator:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+	ApprovedByActorID:  "owner:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+	ApprovedAt:         time.Date(2026, 7, 9, 12, 0, 0, 0, time.UTC),
+	Classification:     "applied",
+	BeforeHash:         "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	AfterHash:          "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+	CategoryRowCount:   1,
+	ProductRowCount:    1,
+	ListingRowCount:    1,
+	StockRowCount:      1,
+	IdempotencyKeyHash: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+}

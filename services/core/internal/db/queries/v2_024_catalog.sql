@@ -1,0 +1,288 @@
+-- name: ListPublishedCategories :many
+SELECT tenant_id, store_id, outlet_id, category_id, parent_category_id,
+  display_name, sort_order, status, created_at, updated_at
+FROM category
+WHERE tenant_id = @tenant_id
+  AND store_id = @store_id
+  AND outlet_id = @outlet_id
+  AND status = 'active'
+ORDER BY sort_order, display_name, category_id;
+
+-- name: ListPublishedListings :many
+SELECT
+  l.tenant_id, l.store_id, l.outlet_id, l.listing_id, l.product_id,
+  p.display_name AS product_display_name, p.brand, p.pack_size,
+  p.unit_of_measure, p.barcode, p.local_sku, p.image_upload_id,
+  l.category_id, c.display_name AS category_display_name,
+  l.mrp_paise, l.selling_price_paise, l.is_orderable,
+  l.status AS listing_status, l.version AS listing_version,
+  s.quantity_available, s.stock_state, s.version AS stock_version,
+  s.freshness_at
+FROM listing l
+JOIN product p
+  ON p.tenant_id = l.tenant_id
+  AND p.store_id = l.store_id
+  AND p.outlet_id = l.outlet_id
+  AND p.product_id = l.product_id
+JOIN category c
+  ON c.tenant_id = l.tenant_id
+  AND c.store_id = l.store_id
+  AND c.outlet_id = l.outlet_id
+  AND c.category_id = l.category_id
+LEFT JOIN stock_snapshot s
+  ON s.tenant_id = l.tenant_id
+  AND s.store_id = l.store_id
+  AND s.outlet_id = l.outlet_id
+  AND s.listing_id = l.listing_id
+WHERE l.tenant_id = @tenant_id
+  AND l.store_id = @store_id
+  AND l.outlet_id = @outlet_id
+  AND l.status = 'published'
+  AND p.status = 'published'
+  AND c.status = 'active'
+  AND (@category_id::text = '' OR l.category_id = @category_id::uuid)
+  AND (
+    @search_text::text = ''
+    OR p.display_name ILIKE '%' || @search_text || '%'
+    OR COALESCE(p.brand, '') ILIKE '%' || @search_text || '%'
+    OR COALESCE(p.barcode, '') = @search_text
+    OR COALESCE(p.local_sku, '') = @search_text
+  )
+ORDER BY c.sort_order, p.display_name, l.listing_id
+LIMIT @limit_count;
+
+-- name: GetPublishedListingDetail :one
+SELECT
+  l.tenant_id, l.store_id, l.outlet_id, l.listing_id, l.product_id,
+  p.display_name AS product_display_name, p.brand, p.pack_size,
+  p.unit_of_measure, p.barcode, p.local_sku, p.image_upload_id,
+  l.category_id, c.display_name AS category_display_name,
+  l.mrp_paise, l.selling_price_paise, l.is_orderable,
+  l.status AS listing_status, l.version AS listing_version,
+  s.quantity_available, s.stock_state, s.version AS stock_version,
+  s.freshness_at
+FROM listing l
+JOIN product p
+  ON p.tenant_id = l.tenant_id
+  AND p.store_id = l.store_id
+  AND p.outlet_id = l.outlet_id
+  AND p.product_id = l.product_id
+JOIN category c
+  ON c.tenant_id = l.tenant_id
+  AND c.store_id = l.store_id
+  AND c.outlet_id = l.outlet_id
+  AND c.category_id = l.category_id
+LEFT JOIN stock_snapshot s
+  ON s.tenant_id = l.tenant_id
+  AND s.store_id = l.store_id
+  AND s.outlet_id = l.outlet_id
+  AND s.listing_id = l.listing_id
+WHERE l.tenant_id = @tenant_id
+  AND l.store_id = @store_id
+  AND l.outlet_id = @outlet_id
+  AND l.listing_id = @listing_id
+  AND l.status = 'published'
+  AND p.status = 'published'
+  AND c.status = 'active';
+
+-- name: UpsertCatalogCategory :one
+INSERT INTO category (
+  tenant_id, store_id, outlet_id, category_id, parent_category_id,
+  display_name, sort_order, status, created_at, updated_at
+)
+VALUES (
+  @tenant_id, @store_id, @outlet_id, @category_id, @parent_category_id,
+  @display_name, @sort_order, @status, now(), now()
+)
+ON CONFLICT (tenant_id, store_id, outlet_id, category_id) DO UPDATE
+SET parent_category_id = EXCLUDED.parent_category_id,
+    display_name = EXCLUDED.display_name,
+    sort_order = EXCLUDED.sort_order,
+    status = EXCLUDED.status,
+    updated_at = now()
+RETURNING tenant_id, store_id, outlet_id, category_id, parent_category_id,
+  display_name, sort_order, status, created_at, updated_at;
+
+-- name: UpsertCatalogProduct :one
+INSERT INTO product (
+  tenant_id, store_id, outlet_id, product_id, display_name, brand,
+  pack_size, unit_of_measure, barcode, local_sku, image_upload_id,
+  status, created_at, updated_at
+)
+VALUES (
+  @tenant_id, @store_id, @outlet_id, @product_id, @display_name, @brand,
+  @pack_size, @unit_of_measure, @barcode, @local_sku, @image_upload_id,
+  @status, now(), now()
+)
+ON CONFLICT (tenant_id, store_id, outlet_id, product_id) DO UPDATE
+SET display_name = EXCLUDED.display_name,
+    brand = EXCLUDED.brand,
+    pack_size = EXCLUDED.pack_size,
+    unit_of_measure = EXCLUDED.unit_of_measure,
+    barcode = EXCLUDED.barcode,
+    local_sku = EXCLUDED.local_sku,
+    image_upload_id = EXCLUDED.image_upload_id,
+    status = EXCLUDED.status,
+    updated_at = now()
+RETURNING tenant_id, store_id, outlet_id, product_id, display_name, brand,
+  pack_size, unit_of_measure, barcode, local_sku, image_upload_id, status,
+  created_at, updated_at;
+
+-- name: UpsertCatalogListing :one
+INSERT INTO listing (
+  tenant_id, store_id, outlet_id, listing_id, product_id, category_id,
+  mrp_paise, selling_price_paise, is_orderable, status,
+  source_import_run_id, version, created_at, updated_at
+)
+VALUES (
+  @tenant_id, @store_id, @outlet_id, @listing_id, @product_id, @category_id,
+  @mrp_paise, @selling_price_paise, @is_orderable, @status,
+  @source_import_run_id, @version, now(), now()
+)
+ON CONFLICT (tenant_id, store_id, outlet_id, listing_id) DO UPDATE
+SET product_id = EXCLUDED.product_id,
+    category_id = EXCLUDED.category_id,
+    mrp_paise = EXCLUDED.mrp_paise,
+    selling_price_paise = EXCLUDED.selling_price_paise,
+    is_orderable = EXCLUDED.is_orderable,
+    status = EXCLUDED.status,
+    source_import_run_id = EXCLUDED.source_import_run_id,
+    version = EXCLUDED.version,
+    updated_at = now()
+RETURNING tenant_id, store_id, outlet_id, listing_id, product_id, category_id,
+  mrp_paise, selling_price_paise, is_orderable, status,
+  source_import_run_id, version, created_at, updated_at;
+
+-- name: UpsertStockSnapshot :one
+INSERT INTO stock_snapshot (
+  tenant_id, store_id, outlet_id, stock_snapshot_id, listing_id,
+  quantity_available, stock_state, source_import_run_id, freshness_at,
+  version, created_at, updated_at
+)
+VALUES (
+  @tenant_id, @store_id, @outlet_id, @stock_snapshot_id, @listing_id,
+  @quantity_available, @stock_state, @source_import_run_id, @freshness_at,
+  @version, now(), now()
+)
+ON CONFLICT (tenant_id, store_id, outlet_id, listing_id) DO UPDATE
+SET quantity_available = EXCLUDED.quantity_available,
+    stock_state = EXCLUDED.stock_state,
+    source_import_run_id = EXCLUDED.source_import_run_id,
+    freshness_at = EXCLUDED.freshness_at,
+    version = EXCLUDED.version,
+    updated_at = now()
+RETURNING tenant_id, store_id, outlet_id, stock_snapshot_id, listing_id,
+  quantity_available, stock_state, source_import_run_id, freshness_at,
+  version, created_at, updated_at;
+
+-- name: ReadCheckoutListingSnapshot :one
+SELECT
+  l.tenant_id, l.store_id, l.outlet_id, l.listing_id, l.product_id,
+  p.display_name AS product_display_name, p.brand, p.pack_size,
+  p.unit_of_measure, p.barcode, p.local_sku, p.image_upload_id,
+  l.category_id, c.display_name AS category_display_name,
+  l.mrp_paise, l.selling_price_paise, l.is_orderable,
+  l.status AS listing_status, l.version AS listing_version,
+  s.quantity_available, s.stock_state, s.version AS stock_version,
+  s.freshness_at
+FROM listing l
+JOIN product p
+  ON p.tenant_id = l.tenant_id
+  AND p.store_id = l.store_id
+  AND p.outlet_id = l.outlet_id
+  AND p.product_id = l.product_id
+JOIN category c
+  ON c.tenant_id = l.tenant_id
+  AND c.store_id = l.store_id
+  AND c.outlet_id = l.outlet_id
+  AND c.category_id = l.category_id
+LEFT JOIN stock_snapshot s
+  ON s.tenant_id = l.tenant_id
+  AND s.store_id = l.store_id
+  AND s.outlet_id = l.outlet_id
+  AND s.listing_id = l.listing_id
+WHERE l.tenant_id = @tenant_id
+  AND l.store_id = @store_id
+  AND l.outlet_id = @outlet_id
+  AND l.listing_id = @listing_id
+  AND l.status = 'published'
+  AND p.status = 'published'
+  AND c.status = 'active'
+  AND l.is_orderable = true
+  AND (@expected_listing_version::bigint = 0 OR l.version = @expected_listing_version);
+
+-- name: UpdateListingVisibility :one
+UPDATE listing
+SET status = @status,
+    is_orderable = @is_orderable,
+    version = version + 1,
+    updated_at = @updated_at
+WHERE tenant_id = @tenant_id
+  AND store_id = @store_id
+  AND outlet_id = @outlet_id
+  AND listing_id = @listing_id
+  AND version = @current_version
+  AND (
+    (status = 'published' AND @status = 'hidden' AND @is_orderable = false)
+    OR (status = 'hidden' AND @status = 'published' AND @is_orderable = true)
+    OR (status = 'published' AND @status = 'published' AND @is_orderable = false)
+  )
+  AND (
+    @status <> 'published'
+    OR (
+      selling_price_paise IS NOT NULL
+      AND EXISTS (
+        SELECT 1
+        FROM product p
+        WHERE p.tenant_id = listing.tenant_id
+          AND p.store_id = listing.store_id
+          AND p.outlet_id = listing.outlet_id
+          AND p.product_id = listing.product_id
+          AND p.status = 'published'
+      )
+      AND EXISTS (
+        SELECT 1
+        FROM category c
+        WHERE c.tenant_id = listing.tenant_id
+          AND c.store_id = listing.store_id
+          AND c.outlet_id = listing.outlet_id
+          AND c.category_id = listing.category_id
+          AND c.status = 'active'
+      )
+    )
+  )
+RETURNING tenant_id, store_id, outlet_id, listing_id, product_id, category_id,
+  mrp_paise, selling_price_paise, is_orderable, status,
+  source_import_run_id, version, created_at, updated_at;
+
+-- name: InsertCatalogPublishLedger :one
+INSERT INTO catalog_publish_ledger (
+  tenant_id, store_id, outlet_id, publish_ledger_id, source_import_run_id,
+  actor_id, approved_by_actor_id, approved_at, classification,
+  before_hash, after_hash, category_row_count, product_row_count,
+  listing_row_count, stock_row_count, idempotency_key_hash, created_at
+)
+VALUES (
+  @tenant_id, @store_id, @outlet_id, @publish_ledger_id, @source_import_run_id,
+  @actor_id, @approved_by_actor_id, @approved_at, @classification,
+  @before_hash, @after_hash, @category_row_count, @product_row_count,
+  @listing_row_count, @stock_row_count, @idempotency_key_hash, now()
+)
+RETURNING tenant_id, store_id, outlet_id, publish_ledger_id,
+  source_import_run_id, actor_id, approved_by_actor_id, approved_at,
+  classification, before_hash, after_hash, category_row_count,
+  product_row_count, listing_row_count, stock_row_count, idempotency_key_hash,
+  created_at;
+
+-- name: GetCatalogPublishLedgersBySourceImportRun :many
+SELECT tenant_id, store_id, outlet_id, publish_ledger_id,
+  source_import_run_id, actor_id, approved_by_actor_id, approved_at,
+  classification, before_hash, after_hash, category_row_count,
+  product_row_count, listing_row_count, stock_row_count, idempotency_key_hash,
+  created_at
+FROM catalog_publish_ledger
+WHERE tenant_id = @tenant_id
+  AND store_id = @store_id
+  AND outlet_id = @outlet_id
+  AND source_import_run_id = @source_import_run_id
+ORDER BY created_at DESC, publish_ledger_id;
