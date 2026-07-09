@@ -7,7 +7,11 @@ import (
 	"strings"
 )
 
-const maxWholeQuantityUnits = int64(9223372036854775)
+const (
+	maxQuantityMilliUnits      = int64(9223372036854775807)
+	maxWholeQuantityUnits      = int64(9223372036854775)
+	maxQuantityRemainderMillis = int64(807)
+)
 
 var (
 	wholePaisePattern     = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
@@ -93,7 +97,8 @@ func ParseQuantity(value any) (Quantity, error) {
 		if err != nil {
 			return Quantity{}, validationError("quantity_available", "invalid_quantity")
 		}
-		if wholeUnits > maxWholeQuantityUnits {
+		if wholeUnits > maxWholeQuantityUnits ||
+			(wholeUnits == maxWholeQuantityUnits && fractionUnits > maxQuantityRemainderMillis) {
 			return Quantity{}, validationError("quantity_available", "invalid_quantity")
 		}
 		return Quantity{milliUnits: wholeUnits*1000 + fractionUnits}, nil
@@ -106,7 +111,11 @@ func quantityFromWholeUnits(value int64) (Quantity, error) {
 	if value < 0 || value > maxWholeQuantityUnits {
 		return Quantity{}, validationError("quantity_available", "invalid_quantity")
 	}
-	return Quantity{milliUnits: value * 1000}, nil
+	milliUnits := value * 1000
+	if milliUnits > maxQuantityMilliUnits {
+		return Quantity{}, validationError("quantity_available", "invalid_quantity")
+	}
+	return Quantity{milliUnits: milliUnits}, nil
 }
 
 func (quantity Quantity) AtLeast(requested Quantity) bool {

@@ -431,6 +431,22 @@ func TestValidationQuantityDisciplineAndDeterministicCompare(t *testing.T) {
 	}
 }
 
+func TestValidationQuantityRejectsMilliUnitOverflow(t *testing.T) {
+	if _, err := ParseQuantity("9223372036854775.807"); err != nil {
+		t.Fatalf("ParseQuantity(max safe decimal) returned error: %v", err)
+	}
+	for _, value := range []any{
+		"9223372036854775.808",
+		"9223372036854775.999",
+		"9223372036854776",
+		int64(9223372036854776),
+	} {
+		if _, err := ParseQuantity(value); err == nil {
+			t.Fatalf("ParseQuantity(%#v) succeeded, want overflow rejection", value)
+		}
+	}
+}
+
 func TestValidationIntegerQuantitiesFlowThroughPublishAndCheckout(t *testing.T) {
 	fixture := publishedFixture()
 	fixture.Stock.QuantityAvailable = "4"
