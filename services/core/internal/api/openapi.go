@@ -244,6 +244,50 @@ type CatalogListingDetailEnvelope struct {
 	Meta ResponseMeta                 `json:"meta"`
 }
 
+type CatalogSnapshotRequest struct {
+	StoreID                string `json:"store_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	OutletID               string `json:"outlet_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	ListingID              string `json:"listing_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	ExpectedListingVersion int64  `json:"expected_listing_version,omitempty" minimum:"0" doc:"Rejects stale listing facts when supplied."`
+	ExpectedStockVersion   int64  `json:"expected_stock_version,omitempty" minimum:"0" doc:"Rejects stale stock facts when supplied."`
+	RequestedQuantity      string `json:"requested_quantity" required:"true" pattern:"^[0-9]+\\.[0-9]{3}$" doc:"Fixed-scale decimal checkout quantity string."`
+	SourceAuthority        string `json:"source_authority,omitempty" enum:"zapna_published_catalog" doc:"Checkout snapshots are authoritative only from the Zapna published catalog."`
+	SourceRef              string `json:"source_ref,omitempty" minLength:"9" maxLength:"160" pattern:"^listing:[A-Za-z0-9][A-Za-z0-9_-]{0,127}$" doc:"Opaque safe listing reference only; not a raw source row or provider object."`
+	IdempotencyKeyHash     string `json:"idempotency_key_hash,omitempty" minLength:"71" maxLength:"71" pattern:"^sha256:[0-9a-f]{64}$"`
+}
+
+type CatalogSnapshotProductResponse struct {
+	ProductID     string  `json:"product_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	DisplayName   string  `json:"display_name" minLength:"1" maxLength:"180"`
+	Brand         *string `json:"brand,omitempty" maxLength:"120"`
+	PackSize      string  `json:"pack_size" minLength:"1" maxLength:"80"`
+	UnitOfMeasure string  `json:"unit_of_measure" minLength:"1" maxLength:"24"`
+	Barcode       *string `json:"barcode,omitempty" maxLength:"64" doc:"Product barcode identity only; no raw source payload."`
+	LocalSKU      *string `json:"local_sku,omitempty" maxLength:"80"`
+	ImageUploadID *string `json:"image_upload_id,omitempty" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Upload reference ID only; no object keys or signed URLs."`
+}
+
+type CatalogSnapshot struct {
+	ListingID      string                         `json:"listing_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	Product        CatalogSnapshotProductResponse `json:"product"`
+	Category       CatalogListingCategoryResponse `json:"category"`
+	Price          CatalogListingPriceResponse    `json:"price"`
+	Stock          CatalogListingStockResponse    `json:"stock"`
+	IsOrderable    bool                           `json:"is_orderable"`
+	ListingVersion int64                          `json:"listing_version" minimum:"0"`
+	SourceRefs     []CatalogSourceRef             `json:"source_refs" nullable:"false" maxItems:"4" doc:"Safe source import run references only."`
+	SnapshotHash   string                         `json:"snapshot_hash" minLength:"71" maxLength:"71" pattern:"^sha256:[0-9a-f]{64}$"`
+}
+
+type CatalogSnapshotResponse struct {
+	Snapshot CatalogSnapshot `json:"snapshot"`
+}
+
+type CatalogSnapshotEnvelope struct {
+	Data CatalogSnapshotResponse `json:"data"`
+	Meta ResponseMeta            `json:"meta"`
+}
+
 type CatalogPublishApplyRequest struct {
 	StoreID              string                   `json:"store_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
 	OutletID             string                   `json:"outlet_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
@@ -356,11 +400,24 @@ type catalogPublishApplyInput struct {
 	Body           CatalogPublishApplyRequest
 }
 
+type catalogSnapshotInput struct {
+	ListingID          string `path:"listing_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Opaque listing UUID for the published catalog row to snapshot."`
+	InternalAPIVersion string `header:"X-Internal-API-Version" required:"true" enum:"1" doc:"Internal API contract version required for staging and production internal callers."`
+	IdempotencyKey     string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for safe replay of this checkout snapshot request."`
+	Body               CatalogSnapshotRequest
+}
+
 type catalogPublishApplyOutput struct {
 	Status                   int                         `status:"202"`
 	ZapnaIdempotencyReplayed string                      `header:"X-Zapna-Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
 	IdempotencyReplayed      string                      `header:"Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
 	Body                     CatalogPublishApplyEnvelope `nameHint:"CatalogPublishApplyEnvelope"`
+}
+
+type catalogSnapshotOutput struct {
+	ZapnaIdempotencyReplayed string                  `header:"X-Zapna-Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
+	IdempotencyReplayed      string                  `header:"Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
+	Body                     CatalogSnapshotEnvelope `nameHint:"CatalogSnapshotEnvelope"`
 }
 
 type SourceTruthGuardrailCheckRequest struct {
@@ -1043,6 +1100,43 @@ func registerV2024CatalogDocumentationRoutes(app huma.API) {
 			Meta: sampleResponseMeta(),
 		}}, nil
 	})
+	huma.Register(app, operationWithProblem(catalogSnapshotRouteRecord(), "createCatalogListingSnapshot"), func(context.Context, *catalogSnapshotInput) (*catalogSnapshotOutput, error) {
+		mrp := int32(12000)
+		selling := int32(9900)
+		quantity := "4.000"
+		stockVersion := int64(7)
+		freshness := "2026-07-10T12:00:00Z"
+		brand := "Zapna"
+		barcode := "8901234567890"
+		localSKU := "RICE-001"
+		imageUploadID := "99999999-9999-4999-8999-999999999999"
+		return &catalogSnapshotOutput{Body: CatalogSnapshotEnvelope{
+			Data: CatalogSnapshotResponse{Snapshot: CatalogSnapshot{
+				ListingID: "33333333-3333-4333-8333-333333333333",
+				Product: CatalogSnapshotProductResponse{
+					ProductID:     "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+					DisplayName:   "Basmati Rice",
+					Brand:         &brand,
+					PackSize:      "1 kg",
+					UnitOfMeasure: "kg",
+					Barcode:       &barcode,
+					LocalSKU:      &localSKU,
+					ImageUploadID: &imageUploadID,
+				},
+				Category:       CatalogListingCategoryResponse{CategoryID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", DisplayName: "Staples"},
+				Price:          CatalogListingPriceResponse{MRPPaise: &mrp, SellingPricePaise: &selling},
+				Stock:          CatalogListingStockResponse{QuantityAvailable: &quantity, State: "in_stock", Version: &stockVersion, FreshnessAt: &freshness},
+				IsOrderable:    true,
+				ListingVersion: 42,
+				SourceRefs: []CatalogSourceRef{
+					{Kind: "listing_import_run", ID: "77777777-7777-4777-8777-777777777777"},
+					{Kind: "stock_import_run", ID: "88888888-8888-4888-8888-888888888888"},
+				},
+				SnapshotHash: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			}},
+			Meta: sampleResponseMeta(),
+		}}, nil
+	})
 }
 
 func registerV2026AuthDocumentationRoutes(app huma.API) {
@@ -1296,6 +1390,7 @@ func BuildOpenAPIDocument(info buildinfo.Info) (map[string]any, error) {
 	normalizeMetricsOpenAPIContent(doc)
 	applyV2032SourceTruthEnumModes(doc)
 	applyV2024CatalogPublishEnumModes(doc)
+	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/catalog/listings/{listing_id}/snapshot", "post", "header", apiversioning.InternalAPIVersionHeader)
 	applyOpenAPIExamples(doc, info)
 	return doc, nil
 }
@@ -1376,6 +1471,7 @@ func applyV2024CatalogPublishEnumModes(doc map[string]any) {
 		{schemaName: "CatalogPublishStockInput", fields: []string{"stock_state"}},
 		{schemaName: "CatalogPublishApplyResponse", fields: []string{"classification"}},
 		{schemaName: "CatalogPublishApplyWarning", fields: []string{"code"}},
+		{schemaName: "CatalogSnapshotRequest", fields: []string{"source_authority"}},
 	} {
 		schema, ok := schemas[item.schemaName].(map[string]any)
 		if !ok {
@@ -1392,6 +1488,39 @@ func applyV2024CatalogPublishEnumModes(doc map[string]any) {
 			}
 			property["x-zapna-enum-mode"] = "closed"
 		}
+	}
+}
+
+func applyClosedEnumModeToOperationParameter(doc map[string]any, path string, method string, in string, name string) {
+	paths, ok := doc["paths"].(map[string]any)
+	if !ok {
+		return
+	}
+	pathItem, ok := paths[path].(map[string]any)
+	if !ok {
+		return
+	}
+	operation, ok := pathItem[method].(map[string]any)
+	if !ok {
+		return
+	}
+	parameters, ok := operation["parameters"].([]any)
+	if !ok {
+		return
+	}
+	for _, candidate := range parameters {
+		parameter, ok := candidate.(map[string]any)
+		if !ok || parameter["in"] != in || parameter["name"] != name {
+			continue
+		}
+		schema, ok := parameter["schema"].(map[string]any)
+		if !ok {
+			return
+		}
+		if _, hasEnum := schema["enum"]; hasEnum {
+			schema["x-zapna-enum-mode"] = "closed"
+		}
+		return
 	}
 }
 

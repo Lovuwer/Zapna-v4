@@ -92,6 +92,7 @@ func TestStorefrontMetricDescriptorsCoverOperationalAlertSupportSignals(t *testi
 
 	required := map[string][]string{
 		"storefront_api_rls_force_enabled":                   {"table"},
+		"storefront_api_catalog_snapshot_total":              {"outcome", "reason_code"},
 		"storefront_api_webhook_receipt_age_seconds":         {"provider", "state", "error_code", "resolution_state", "duplicate", "route_class"},
 		"storefront_api_idempotency_in_progress_age_seconds": {"scope"},
 		"storefront_api_rate_limit_dependency_up":            {"traffic_class"},
@@ -167,10 +168,11 @@ func TestRuntimeStorefrontMetricRecorderCoversDeclaredDescriptorsAndRejectsUndec
 func TestRuntimeStorefrontMetricRecorderStoresSamplesAndExportsPrometheus(t *testing.T) {
 	ResetStorefrontRuntimeTelemetryForTest()
 
-	for _, name := range []string{
+	counterNames := []string{
 		"storefront_api_http_requests_total",
 		"storefront_api_idempotency_replays_total",
 		"storefront_api_idempotency_conflicts_total",
+		"storefront_api_catalog_snapshot_total",
 		"storefront_api_rls_denials_total",
 		"storefront_api_authz_denials_total",
 		"storefront_api_rate_limited_total",
@@ -179,15 +181,17 @@ func TestRuntimeStorefrontMetricRecorderStoresSamplesAndExportsPrometheus(t *tes
 		"storefront_api_generated_client_contract_drift_total",
 		"storefront_api_rate_limit_policy_sync_total",
 		"storefront_api_openapi_access_total",
-	} {
+	}
+	for _, name := range counterNames {
 		if err := RecordStorefrontMetric(name, storefrontMetricLabelsForTest(name)); err != nil {
 			t.Fatalf("RecordStorefrontMetric(%s) returned error: %v", name, err)
 		}
 	}
-	for _, name := range []string{
+	histogramNames := []string{
 		"storefront_api_http_request_duration_seconds_bucket",
 		"storefront_api_webhook_tenant_resolution_seconds_bucket",
-	} {
+	}
+	for _, name := range histogramNames {
 		if err := RecordStorefrontHistogram(name, storefrontMetricLabelsForTest(name), 0.12); err != nil {
 			t.Fatalf("RecordStorefrontHistogram(%s) returned error: %v", name, err)
 		}
@@ -204,8 +208,9 @@ func TestRuntimeStorefrontMetricRecorderStoresSamplesAndExportsPrometheus(t *tes
 	}
 
 	samples := StorefrontMetricSamples()
-	if len(samples) != 13 {
-		t.Fatalf("StorefrontMetricSamples len = %d, want 13: %#v", len(samples), samples)
+	expectedSamples := len(counterNames) + len(histogramNames)
+	if len(samples) != expectedSamples {
+		t.Fatalf("StorefrontMetricSamples len = %d, want %d: %#v", len(samples), expectedSamples, samples)
 	}
 	text := StorefrontPrometheusMetricText()
 	for _, required := range []string{
@@ -581,6 +586,8 @@ func storefrontMetricLabelsForTest(name string) map[string]string {
 		return map[string]string{"scope": "auth.otp.verify.v1", "outcome": "replayed"}
 	case "storefront_api_idempotency_conflicts_total":
 		return map[string]string{"scope": "auth.otp.verify.v1", "reason": "key_reuse"}
+	case "storefront_api_catalog_snapshot_total":
+		return map[string]string{"outcome": "success", "reason_code": "none"}
 	case "storefront_api_rls_denials_total":
 		return map[string]string{"table": "api_audit_log", "operation": "select"}
 	case "storefront_api_authz_denials_total":

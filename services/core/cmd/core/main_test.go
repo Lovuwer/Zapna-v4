@@ -422,6 +422,122 @@ func TestProductionCatalogPublishApplyEnabledRequiresDatabaseAndServiceTokenConf
 	}
 }
 
+func TestProductionCatalogSnapshotRouteUsesConfiguredServiceTokenScope(t *testing.T) {
+	const tenantID = "11111111-1111-4111-8111-111111111111"
+	const storeID = "22222222-2222-4222-8222-222222222222"
+	const outletID = "33333333-3333-4333-8333-333333333333"
+	const actorID = "service:checkout-order"
+
+	env := readyProductionEnv()
+	env["ZAPNA_DATABASE_URL"] = "postgres://zapna_test:zapna_test@127.0.0.1:1/zapna_test?sslmode=disable&connect_timeout=1"
+	env["ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_SERVICE_TOKEN_SHA256"] = sha256Hex("catalog-snapshot-token")
+	env["ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_ACTOR_ID"] = actorID
+	env["ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_TENANT_ID"] = tenantID
+	env["ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_STORE_ID"] = storeID
+	env["ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_OUTLET_ID"] = outletID
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=internal", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	options := productionHTTPOptions(config, testBuildInfo())
+	if options.RouteSecurityResolver != nil {
+		t.Fatal("catalog snapshot resolver must not replace the global route security resolver")
+	}
+	if options.CatalogSnapshotDataSource == nil {
+		t.Fatal("production catalog snapshot data source is nil with ZAPNA_DATABASE_URL configured")
+	}
+	if options.CatalogSnapshotRouteSecurityResolver == nil {
+		t.Fatal("production catalog snapshot route security resolver is nil with snapshot auth config")
+	}
+	if options.CatalogGuardSnapshot.OrderingEnabled {
+		t.Fatalf("catalog ordering guard = %#v, want default-off", options.CatalogGuardSnapshot)
+	}
+	if !options.CatalogGuardSnapshot.CheckoutRevalidationNeeded {
+		t.Fatalf("catalog guard snapshot = %#v, want checkout revalidation enabled", options.CatalogGuardSnapshot)
+	}
+
+	record := routeRecordByOperationForTest(t, "createCatalogListingSnapshot")
+	request := httptest.NewRequest(http.MethodPost, "/v1/internal/catalog/listings/44444444-4444-4444-8444-444444444444/snapshot", strings.NewReader(`{"store_id":"`+storeID+`","outlet_id":"`+outletID+`"}`))
+	request.Header.Set(apiversioning.InternalAPIVersionHeader, apiversioning.InternalAPIVersion)
+	request.Header.Set("Authorization", "Bearer catalog-snapshot-token")
+	security, err := options.CatalogSnapshotRouteSecurityResolver(request, record)
+	if err != nil {
+		t.Fatalf("resolve production catalog snapshot route security: %v", err)
+	}
+	if security.Actor.ID != actorID || security.Actor.TenantID != tenantID || security.Actor.Type != "service" {
+		t.Fatalf("catalog snapshot actor = %#v", security.Actor)
+	}
+	if security.TenantInput.WorkerSourceTenantID != tenantID || security.Object.TenantID != tenantID {
+		t.Fatalf("catalog snapshot tenant scope = %#v, want tenant %s", security, tenantID)
+	}
+	if security.Object.ID != outletID || security.Object.Type != "catalog_snapshot_scope" {
+		t.Fatalf("catalog snapshot object scope = %#v, want outlet %s snapshot scope", security.Object, outletID)
+	}
+	if security.Object.ProviderAccountRef != storeID {
+		t.Fatalf("catalog snapshot object store ref = %#v, want store %s", security.Object, storeID)
+	}
+	if !security.Actor.HasCapability(record.Capability) {
+		t.Fatalf("catalog snapshot actor missing capability %q: %#v", record.Capability, security.Actor)
+	}
+
+	unauthorized := httptest.NewRequest(http.MethodPost, "/v1/internal/catalog/listings/44444444-4444-4444-8444-444444444444/snapshot", nil)
+	unauthorized.Header.Set("Authorization", "Bearer wrong-token")
+	if _, err := options.CatalogSnapshotRouteSecurityResolver(unauthorized, record); !errors.Is(err, authz.ErrCapabilityMissing) {
+		t.Fatalf("unauthorized catalog snapshot token error = %v, want capability denial", err)
+	}
+}
+
+func TestProductionCatalogOrderingEnabledRequiresDatabaseAndServiceTokenConfig(t *testing.T) {
+	env := readyProductionEnv()
+	env["ZAPNA_CORE_CATALOG_ORDERING_ENABLED"] = "true"
+	delete(env, "ZAPNA_DATABASE_URL")
+	_, err := loadRuntimeConfig([]string{"--environment=production", "--listener=internal", "--addr=:0"}, env.lookup)
+	if err == nil || !(strings.Contains(err.Error(), "durable idempotency store database URL") || strings.Contains(err.Error(), "valid catalog database URL")) {
+		t.Fatalf("catalog ordering enabled without database URL error = %v", err)
+	}
+
+	env["ZAPNA_DATABASE_URL"] = "postgres://zapna_test:zapna_test@127.0.0.1:5432/zapna_test?sslmode=disable"
+	_, err = loadRuntimeConfig([]string{"--environment=production", "--listener=internal", "--addr=:0"}, env.lookup)
+	if err == nil || !strings.Contains(err.Error(), "catalog checkout snapshot service token auth") {
+		t.Fatalf("catalog ordering enabled without snapshot service token auth error = %v", err)
+	}
+
+	publicConfig, err := loadRuntimeConfig([]string{"--environment=production", "--listener=public", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("public listener catalog ordering enabled without internal snapshot token should load: %v", err)
+	}
+	publicOptions := productionHTTPOptions(publicConfig, testBuildInfo())
+	if !publicOptions.CatalogGuardSnapshot.OrderingEnabled {
+		t.Fatalf("public catalog guard snapshot = %#v, want ordering enabled from env", publicOptions.CatalogGuardSnapshot)
+	}
+	if publicOptions.CatalogSnapshotRouteSecurityResolver != nil {
+		t.Fatalf("public listener must not require or expose snapshot service-token resolver: %#v", publicOptions.CatalogSnapshotRouteSecurityResolver)
+	}
+
+	env["ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_SERVICE_TOKEN_SHA256"] = sha256Hex("catalog-snapshot-token")
+	env["ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_ACTOR_ID"] = "service:checkout-order"
+	env["ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_TENANT_ID"] = "11111111-1111-4111-8111-111111111111"
+	env["ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_STORE_ID"] = "22222222-2222-4222-8222-222222222222"
+	env["ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_OUTLET_ID"] = "33333333-3333-4333-8333-333333333333"
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=internal", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("catalog ordering enabled with snapshot service-token auth config should load: %v", err)
+	}
+	options := productionHTTPOptions(config, testBuildInfo())
+	if !options.CatalogGuardSnapshot.OrderingEnabled {
+		t.Fatalf("catalog guard snapshot = %#v, want ordering enabled from env", options.CatalogGuardSnapshot)
+	}
+	if options.CatalogSnapshotDataSource == nil || options.CatalogSnapshotRouteSecurityResolver == nil {
+		t.Fatalf("catalog snapshot production options missing datasource/resolver: %#v", options)
+	}
+
+	env["ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_ACTOR_ID"] = "worker@example.com"
+	_, err = loadRuntimeConfig([]string{"--environment=production", "--listener=internal", "--addr=:0"}, env.lookup)
+	if err == nil || !strings.Contains(err.Error(), "catalog checkout snapshot service token auth") {
+		t.Fatalf("catalog snapshot unsafe actor ref error = %v, want service-token auth failure", err)
+	}
+}
+
 func routeRecordByOperationForTest(t *testing.T, operationID string) api.RouteRecord {
 	t.Helper()
 	for _, candidate := range api.RuntimeRouteRecords(testBuildInfo()) {

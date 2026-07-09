@@ -217,20 +217,48 @@ func ValidatePublishedReadEligibility(input CatalogFixture) ValidationResult {
 }
 
 func ValidateCheckoutSnapshotEligibility(request CheckoutSnapshotRequest) ValidationResult {
-	if result := ValidatePublishedReadEligibility(request.Context); !result.OK() {
+	if !sameScope(request.Context.Listing.Scope, request.Context.Product.Scope) ||
+		!sameScope(request.Context.Listing.Scope, request.Context.Category.Scope) ||
+		!sameScope(request.Context.Listing.Scope, request.Context.Stock.Scope) {
+		return problem(ProblemWrongStoreOrOutlet, "scope", "tenant_store_outlet_mismatch")
+	}
+	if result := validateCatalogStateValues(request.Context); !result.OK() {
 		return result
 	}
-	if !sameScope(request.Context.Listing.Scope, request.Context.Stock.Scope) {
-		return problem(ProblemWrongStoreOrOutlet, "scope", "tenant_store_outlet_mismatch")
+	if result := validateListingLinks(request.Context, true); !result.OK() {
+		return result
 	}
 	if result := validateStockLink(request.Context); !result.OK() {
 		return result
+	}
+	if request.Context.Listing.Status != ListingStatusPublished ||
+		request.Context.Product.Status != ProductStatusPublished ||
+		request.Context.Category.Status != CategoryStatusActive {
+		return problem(ProblemListingNotPublished, "listing", "not_published")
+	}
+	if request.Context.Listing.SellingPricePaise == nil {
+		return problem(ProblemListingNotPublished, "selling_price_paise", "published_price_required")
+	}
+	if strings.TrimSpace(request.Context.Listing.SourceImportRunID) == "" {
+		return problem(ProblemListingNotPublished, "source_import_run_id", "listing_authority_missing")
+	}
+	if strings.TrimSpace(request.Context.Stock.SourceImportRunID) == "" {
+		return problem(ProblemStockUnavailable, "source_import_run_id", "stock_authority_missing")
+	}
+	if result := validateListingMoney(request.Context.Listing); !result.OK() {
+		return result
+	}
+	if _, err := ParseQuantity(request.Context.Stock.QuantityAvailable); err != nil {
+		return problem(ProblemStockUnavailable, "quantity_available", "invalid_quantity")
 	}
 	if !request.Context.Listing.IsOrderable {
 		return problem(ProblemListingNotPublished, "is_orderable", "listing_not_orderable")
 	}
 	if request.ExpectedListingVersion != 0 && request.ExpectedListingVersion != request.Context.Listing.Version {
 		return problem(ProblemStaleVersion, "listing_version", "stale_listing_version")
+	}
+	if request.ExpectedStockVersion != 0 && request.ExpectedStockVersion != request.Context.Stock.Version {
+		return problem(ProblemStaleVersion, "stock_version", "stale_stock_version")
 	}
 	switch request.Context.Stock.StockState {
 	case StockStateUnknown:

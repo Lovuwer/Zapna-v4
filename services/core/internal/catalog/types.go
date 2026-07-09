@@ -133,6 +133,7 @@ type CheckoutSnapshotRequest struct {
 	Context                CatalogFixture
 	RequestedQuantity      string
 	ExpectedListingVersion int64
+	ExpectedStockVersion   int64
 }
 
 type VisibilityActionRequest struct {

@@ -168,15 +168,16 @@ func TestValidationPublishedListingRequirements(t *testing.T) {
 
 func TestValidationRejectsMissingPublishedLineageForReadsAndCheckout(t *testing.T) {
 	tests := []struct {
-		name   string
-		mutate func(*CatalogFixture)
+		name            string
+		mutate          func(*CatalogFixture)
+		checkoutProblem ProblemCode
 	}{
 		{name: "missing listing lineage", mutate: func(f *CatalogFixture) {
 			f.Listing.SourceImportRunID = ""
-		}},
+		}, checkoutProblem: ProblemListingNotPublished},
 		{name: "missing stock lineage", mutate: func(f *CatalogFixture) {
 			f.Stock.SourceImportRunID = ""
-		}},
+		}, checkoutProblem: ProblemStockUnavailable},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -187,7 +188,7 @@ func TestValidationRejectsMissingPublishedLineageForReadsAndCheckout(t *testing.
 			assertProblem(t, ValidateCheckoutSnapshotEligibility(CheckoutSnapshotRequest{
 				Context:           fixture,
 				RequestedQuantity: "1.000",
-			}), ProblemPublishNotApproved)
+			}), tt.checkoutProblem)
 		})
 	}
 }
@@ -405,7 +406,8 @@ func TestValidationCheckoutRequiresOrderableListingVersionAndEnoughStock(t *test
 		want   ProblemCode
 	}{
 		{name: "not orderable", mutate: func(f *CatalogFixture, _ *CheckoutSnapshotRequest) { f.Listing.IsOrderable = false }, want: ProblemListingNotPublished},
-		{name: "stale version", mutate: func(_ *CatalogFixture, request *CheckoutSnapshotRequest) { request.ExpectedListingVersion = 41 }, want: ProblemStaleVersion},
+		{name: "stale listing version", mutate: func(_ *CatalogFixture, request *CheckoutSnapshotRequest) { request.ExpectedListingVersion = 41 }, want: ProblemStaleVersion},
+		{name: "stale stock version", mutate: func(_ *CatalogFixture, request *CheckoutSnapshotRequest) { request.ExpectedStockVersion = 6 }, want: ProblemStaleVersion},
 		{name: "too much quantity", mutate: func(_ *CatalogFixture, request *CheckoutSnapshotRequest) { request.RequestedQuantity = "5.001" }, want: ProblemStockUnavailable},
 	}
 	for _, tt := range tests {

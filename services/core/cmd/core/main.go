@@ -88,6 +88,13 @@ type runtimeConfig struct {
 	CatalogPublishTenantID            string
 	CatalogPublishStoreID             string
 	CatalogPublishOutletID            string
+	CatalogOrderingEnabled            bool
+	CatalogEmergencyPauseNewOrders    bool
+	CatalogSnapshotTokenHash          string
+	CatalogSnapshotActorID            string
+	CatalogSnapshotTenantID           string
+	CatalogSnapshotStoreID            string
+	CatalogSnapshotOutletID           string
 	IdempotencyStore                  idempotency.Store
 	AuditWriter                       audit.Writer
 	CompatibilityTelemetryBackend     string
@@ -218,6 +225,13 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		CatalogPublishTenantID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_PUBLISH_TENANT_ID", "")),
 		CatalogPublishStoreID:             strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_PUBLISH_STORE_ID", "")),
 		CatalogPublishOutletID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_PUBLISH_OUTLET_ID", "")),
+		CatalogOrderingEnabled:            readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_ORDERING_ENABLED", "")),
+		CatalogEmergencyPauseNewOrders:    readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_EMERGENCY_PAUSE_NEW_ORDERS", "")),
+		CatalogSnapshotTokenHash:          strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
+		CatalogSnapshotActorID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_ACTOR_ID", "")),
+		CatalogSnapshotTenantID:           strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_TENANT_ID", "")),
+		CatalogSnapshotStoreID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_STORE_ID", "")),
+		CatalogSnapshotOutletID:           strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_OUTLET_ID", "")),
 		CompatibilityTelemetryBackend:     strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND", "transient"))),
 		StepUpTokenIssuer:                 stringFromEnv(lookup, "ZAPNA_CORE_STEP_UP_TOKEN_ISSUER", ""),
 		AuthReferenceHMACSecret:           stringFromEnv(lookup, "ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET", ""),
@@ -267,6 +281,9 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		return runtimeConfig{}, err
 	}
 	if err := validateRuntimeCatalogPublishConfig(config); err != nil {
+		return runtimeConfig{}, err
+	}
+	if err := validateRuntimeCatalogSnapshotConfig(config); err != nil {
 		return runtimeConfig{}, err
 	}
 	config.Readiness = readinessCheckerFromEnv(config.Environment, lookup)
@@ -366,6 +383,7 @@ func productionHTTPOptions(config runtimeConfig, _ buildinfo.Info) httpserver.Op
 	sourceTruthGuardrailEventStore := newProductionSourceTruthGuardrailEventStore(config)
 	sessionService := newProductionSessionService(config)
 	catalogPublishDataSource := newProductionCatalogPublishDataSource(config)
+	catalogSnapshotDataSource := newProductionCatalogSnapshotDataSource(config)
 	return httpserver.Options{
 		Environment:                config.Environment,
 		Listener:                   config.Listener,
@@ -384,6 +402,8 @@ func productionHTTPOptions(config runtimeConfig, _ buildinfo.Info) httpserver.Op
 		CatalogPublishDataSource:                    catalogPublishDataSource,
 		CatalogPublishRouteSecurityResolver:         productionCatalogPublishRouteSecurityResolver(config),
 		CatalogPublishApprovalVerifier:              productionCatalogPublishApprovalVerifier(catalogPublishDataSource),
+		CatalogSnapshotDataSource:                   catalogSnapshotDataSource,
+		CatalogSnapshotRouteSecurityResolver:        productionCatalogSnapshotRouteSecurityResolver(config),
 		CatalogGuardSnapshot:                        catalogGuardSnapshotFromConfig(config),
 		InternalContractBearerTokenSHA256:           config.AdminBearerTokenSHA256,
 		PaginationCursorSecret:                      config.AdminContextHMACSecret,
@@ -399,10 +419,13 @@ func productionHTTPOptions(config runtimeConfig, _ buildinfo.Info) httpserver.Op
 
 func catalogGuardSnapshotFromConfig(config runtimeConfig) catalog.CatalogGuardSnapshot {
 	return catalog.CatalogGuardSnapshot{
-		SnapshotAvailable:         true,
-		PublishedReadsEnabled:     config.CatalogPublishedReadsEnabled,
-		PublishApplyEnabled:       config.CatalogPublishApplyEnabled,
-		SecurityBoundaryInvariant: true,
+		SnapshotAvailable:          true,
+		PublishedReadsEnabled:      config.CatalogPublishedReadsEnabled,
+		PublishApplyEnabled:        config.CatalogPublishApplyEnabled,
+		OrderingEnabled:            config.CatalogOrderingEnabled,
+		EmergencyPauseNewOrders:    config.CatalogEmergencyPauseNewOrders,
+		SecurityBoundaryInvariant:  true,
+		CheckoutRevalidationNeeded: true,
 	}
 }
 
@@ -428,6 +451,18 @@ func newProductionCatalogPublishDataSource(config runtimeConfig) catalog.Publish
 		return nil
 	}
 	return catalog.NewPublishApplyPostgresDataSource(pool)
+}
+
+func newProductionCatalogSnapshotDataSource(config runtimeConfig) catalog.SnapshotDataSource {
+	if strings.TrimSpace(config.RegistryDatabaseURL) == "" {
+		return nil
+	}
+	pool, err := pgxpool.New(context.Background(), config.RegistryDatabaseURL)
+	if err != nil {
+		log.Printf("V2-024 catalog snapshot data source unavailable: %v", err)
+		return nil
+	}
+	return catalog.NewSnapshotPostgresDataSource(pool)
 }
 
 func productionCatalogPublishApprovalVerifier(store catalog.PublishApplyDataSource) catalog.PublishApprovalVerifier {
@@ -604,6 +639,46 @@ func productionCatalogPublishRouteSecurityResolver(config runtimeConfig) httpser
 		object := authz.Object{
 			ID:                 outletID,
 			Type:               "catalog_publish_scope",
+			TenantID:           tenantID,
+			ProviderAccountRef: storeID,
+			Exists:             true,
+		}
+		return httpserver.RouteSecurityContext{
+			Actor: actor,
+			TenantInput: authz.TenantResolutionInput{
+				AuthenticatedTenantID: tenantID,
+				ObjectTenantID:        tenantID,
+				WorkerSourceTenantID:  tenantID,
+			},
+			Object: object,
+		}, nil
+	}
+}
+
+func productionCatalogSnapshotRouteSecurityResolver(config runtimeConfig) httpserver.RouteSecurityResolver {
+	expectedHash := strings.ToLower(strings.TrimSpace(config.CatalogSnapshotTokenHash))
+	actorID := strings.TrimSpace(config.CatalogSnapshotActorID)
+	tenantID := strings.TrimSpace(config.CatalogSnapshotTenantID)
+	storeID := strings.TrimSpace(config.CatalogSnapshotStoreID)
+	outletID := strings.TrimSpace(config.CatalogSnapshotOutletID)
+	if expectedHash == "" || actorID == "" || tenantID == "" || storeID == "" || outletID == "" {
+		return nil
+	}
+	return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
+		token, ok := bearerToken(r.Header.Get("Authorization"))
+		if !ok || sha256Hex(token) != expectedHash {
+			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		actor := authz.Actor{
+			ID:                  actorID,
+			Type:                "service",
+			TenantID:            tenantID,
+			Capabilities:        []string{record.Capability},
+			MembershipTenantIDs: []string{tenantID},
+		}
+		object := authz.Object{
+			ID:                 outletID,
+			Type:               "catalog_snapshot_scope",
 			TenantID:           tenantID,
 			ProviderAccountRef: storeID,
 			Exists:             true,
@@ -3153,6 +3228,26 @@ func validateRuntimeCatalogPublishConfig(config runtimeConfig) error {
 	return nil
 }
 
+func validateRuntimeCatalogSnapshotConfig(config runtimeConfig) error {
+	environment := strings.ToLower(strings.TrimSpace(config.Environment))
+	if environment != api.EnvironmentStaging && environment != api.EnvironmentProduction {
+		return nil
+	}
+	if !config.CatalogOrderingEnabled {
+		return nil
+	}
+	if strings.ToLower(strings.TrimSpace(config.Listener)) != api.ListenerInternal {
+		return nil
+	}
+	if _, err := pgxpool.ParseConfig(config.RegistryDatabaseURL); err != nil {
+		return fmt.Errorf("ZAPNA_DATABASE_URL must be a valid catalog database URL when catalog ordering is enabled: %w", err)
+	}
+	if !catalogSnapshotServiceTokenAuthConfigured(config) {
+		return errors.New("catalog ordering requires catalog checkout snapshot service token auth in staging and production")
+	}
+	return nil
+}
+
 func catalogReadSessionAuthConfigured(config runtimeConfig) bool {
 	if _, err := authstepup.NewReferenceHasher([]byte(config.AuthReferenceHMACSecret)); err != nil {
 		return false
@@ -3179,6 +3274,14 @@ func catalogPublishServiceTokenAuthConfigured(config runtimeConfig) bool {
 		api.IsUUID(strings.TrimSpace(config.CatalogPublishTenantID)) &&
 		api.IsUUID(strings.TrimSpace(config.CatalogPublishStoreID)) &&
 		api.IsUUID(strings.TrimSpace(config.CatalogPublishOutletID))
+}
+
+func catalogSnapshotServiceTokenAuthConfigured(config runtimeConfig) bool {
+	return strings.TrimSpace(config.CatalogSnapshotTokenHash) != "" &&
+		safeRuntimeCatalogPublishActorRef(config.CatalogSnapshotActorID) &&
+		api.IsUUID(strings.TrimSpace(config.CatalogSnapshotTenantID)) &&
+		api.IsUUID(strings.TrimSpace(config.CatalogSnapshotStoreID)) &&
+		api.IsUUID(strings.TrimSpace(config.CatalogSnapshotOutletID))
 }
 
 func safeRuntimeCatalogPublishActorRef(value string) bool {

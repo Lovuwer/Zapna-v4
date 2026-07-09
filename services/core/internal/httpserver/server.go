@@ -65,6 +65,8 @@ type Options struct {
 	CatalogPublishDataSource                    catalog.PublishApplyDataSource
 	CatalogPublishRouteSecurityResolver         RouteSecurityResolver
 	CatalogPublishApprovalVerifier              catalog.PublishApprovalVerifier
+	CatalogSnapshotDataSource                   catalog.SnapshotDataSource
+	CatalogSnapshotRouteSecurityResolver        RouteSecurityResolver
 	CatalogGuardSnapshot                        catalog.CatalogGuardSnapshot
 	AdminService                                *apiversioning.AdminService
 	AdminContextResolver                        AdminContextResolver
@@ -318,6 +320,42 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 			return
 		}
 		catalogPublishRuntimeHandler(w, r)
+	}))
+
+	catalogSnapshotRecord := routeRecords[routeKey(http.MethodPost, "/v1/internal/catalog/listings/{listing_id}/snapshot")]
+	registerRuntimeRouteControls(controlPlan, catalogSnapshotRecord,
+		runtimeControlEvidence(runtimeControlTenant, "catalog_snapshot_worker_tenant_context"),
+		runtimeControlEvidence(runtimeControlRateLimit, "admin_high_risk_policy"),
+		runtimeControlEvidence(runtimeControlIdempotency, "http_idempotency_middleware"),
+		runtimeControlEvidence(runtimeControlAudit, "catalog_snapshot_checkout_audit"),
+	)
+	catalogSnapshotHandler := catalog.NewSnapshotHTTPHandler(catalog.SnapshotHTTPConfig{
+		DataSource:    options.CatalogSnapshotDataSource,
+		GuardSnapshot: options.CatalogGuardSnapshot,
+		ScopeResolver: catalogSnapshotScopeFromRouteSecurity,
+		AuditWriter:   options.IdempotencyAuditWriter,
+		Now:           options.Now,
+	})
+	catalogSnapshotOptions := options
+	if options.CatalogSnapshotRouteSecurityResolver != nil {
+		catalogSnapshotOptions.RouteSecurityResolver = options.CatalogSnapshotRouteSecurityResolver
+	} else if options.Environment == api.EnvironmentProduction {
+		catalogSnapshotOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+	}
+	catalogSnapshotRuntimeHandler := withRouteSecurityControls(catalogSnapshotRecord, catalogSnapshotOptions, routeLimiter, func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+		catalogSnapshotHandler.ServeHTTP(w, r)
+	})
+	router.Post("/v1/internal/catalog/listings/{listing_id}/snapshot", withRouteLifecycle(catalogSnapshotRecord, options, func(w http.ResponseWriter, r *http.Request) {
+		if options.Listener != api.ListenerInternal {
+			writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+			return
+		}
+		if internalContractRequired(options) && !internalAPIVersionAllowed(r, options) {
+			writeProblem(w, r, api.NewProblem("api.internal_version_unsupported", requestIDFromResponse(w), nil, map[string]any{"required_internal_api_version": apiversioning.InternalAPIVersion}), nil)
+			return
+		}
+		catalogSnapshotRuntimeHandler(w, r)
 	}))
 
 	sourceTruthGuardrailRecord := routeRecords[routeKey(http.MethodPost, "/v1/internal/source-truth/guardrails/check")]
@@ -809,6 +847,45 @@ func catalogPublishScopeFromRouteSecurity(r *http.Request) (catalog.PublishApply
 	}
 	requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
 	return catalog.PublishApplyScope{
+		TenantID: firstRouteAuditValue(
+			security.TenantInput.WorkerSourceTenantID,
+			security.TenantInput.AuthenticatedTenantID,
+			security.Actor.TenantID,
+			security.Object.TenantID,
+		),
+		StoreID:   storeID,
+		OutletID:  outletID,
+		RequestID: requestID,
+		ActorID:   strings.TrimSpace(security.Actor.ID),
+		CandidateTenantIDs: []string{
+			security.TenantInput.WorkerSourceTenantID,
+			security.TenantInput.AuthenticatedTenantID,
+			security.Actor.TenantID,
+			security.Object.TenantID,
+		},
+	}, nil
+}
+
+func catalogSnapshotScopeFromRouteSecurity(r *http.Request) (catalog.SnapshotScope, error) {
+	security, ok := storefrontRouteSecurityContext(r)
+	if !ok {
+		return catalog.SnapshotScope{}, errors.New("tenant.required")
+	}
+	storeID := strings.TrimSpace(security.Object.ProviderAccountRef)
+	outletID := strings.TrimSpace(security.Object.ID)
+	if security.Object.Type != "catalog_snapshot_scope" || storeID == "" || outletID == "" {
+		fields := requestJSONFields(r, "store_id", "outlet_id")
+		storeID = strings.TrimSpace(fields["store_id"])
+		outletID = strings.TrimSpace(fields["outlet_id"])
+	}
+	if storeID == "" || outletID == "" {
+		return catalog.SnapshotScope{}, errors.New("tenant.required")
+	}
+	if objectID := strings.TrimSpace(security.Object.ID); objectID != "" && objectID != "createCatalogListingSnapshot" && objectID != outletID {
+		return catalog.SnapshotScope{}, errors.New("tenant.context_ambiguous")
+	}
+	requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
+	return catalog.SnapshotScope{
 		TenantID: firstRouteAuditValue(
 			security.TenantInput.WorkerSourceTenantID,
 			security.TenantInput.AuthenticatedTenantID,
