@@ -61,6 +61,12 @@ func (snapshot CatalogGuardSnapshot) AllRouteGuardsDisabled() bool {
 
 func EvaluateGuard(action GuardedAction, snapshot CatalogGuardSnapshot) GuardDecision {
 	if action == GuardedActionExistingOrderVisibility {
+		if !snapshot.SnapshotAvailable {
+			return guardBlocked(GuardPublishedReadsEnabled, "guard_snapshot_unavailable")
+		}
+		if !snapshot.SecurityBoundaryInvariant {
+			return guardBlocked(GuardPublishedReadsEnabled, "security_boundary_invariant_failed")
+		}
 		return GuardDecision{Allowed: true}
 	}
 

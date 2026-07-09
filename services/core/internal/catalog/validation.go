@@ -10,7 +10,7 @@ import (
 var (
 	wholePaisePattern = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
 	quantityPattern   = regexp.MustCompile(`^(0|[1-9][0-9]*)\.[0-9]{3}$`)
-	safeRefPattern    = regexp.MustCompile(`^[a-z_]+:[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+	safeRefPattern    = regexp.MustCompile(`^[a-z_]+:[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 )
 
 type Quantity struct {
@@ -239,8 +239,11 @@ func DuplicateIdentityWarnings(candidate ProductIdentity, existing []ProductIden
 }
 
 func ValidateSourceAuthority(input SourceAuthorityInput) ValidationResult {
-	if strings.TrimSpace(input.SafeRef) != "" && !safeRefPattern.MatchString(input.SafeRef) {
+	if !safeCatalogRef(input.SafeRef) {
 		return problem(problemForIntent(input.Intent), "safe_ref", "unsafe_source_ref")
+	}
+	if strings.TrimSpace(input.ApproverRef) != "" && !safeCatalogRef(input.ApproverRef) {
+		return problem(ProblemPublishNotApproved, "approver_ref", "unsafe_approver_ref")
 	}
 	switch input.Intent {
 	case SourceIntentCheckout:
@@ -256,6 +259,21 @@ func ValidateSourceAuthority(input SourceAuthorityInput) ValidationResult {
 	default:
 		return problem(ProblemPublishNotApproved, "source_authority", "unsupported_source_intent")
 	}
+}
+
+func safeCatalogRef(value string) bool {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return true
+	}
+	if !safeRefPattern.MatchString(value) {
+		return false
+	}
+	_, token, ok := strings.Cut(value, ":")
+	if !ok || strings.Contains(token, ".") {
+		return false
+	}
+	return true
 }
 
 func sameScope(left CatalogScope, right CatalogScope) bool {

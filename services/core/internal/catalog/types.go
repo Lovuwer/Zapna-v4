@@ -189,7 +189,7 @@ func stockStates() []StockState {
 	return []StockState{StockStateUnknown, StockStateInStock, StockStateLowStock, StockStateOutOfStock, StockStatePaused}
 }
 
-func PublicCatalogDomainTerms() []string {
+func catalogDomainTerms() []string {
 	return []string{
 		"tenant_scope",
 		"store_scope",

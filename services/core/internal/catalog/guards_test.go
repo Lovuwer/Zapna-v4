@@ -114,12 +114,20 @@ func TestGuardsFailClosedWhenSnapshotUnavailableOrBoundariesWouldWeaken(t *testi
 	if decision.Allowed || decision.ProblemCode != ProblemFeatureDisabled {
 		t.Fatalf("missing snapshot decision = %#v, want fail-closed feature_disabled", decision)
 	}
+	decision = EvaluateGuard(GuardedActionExistingOrderVisibility, guards)
+	if decision.Allowed || decision.ProblemCode != ProblemFeatureDisabled {
+		t.Fatalf("existing order visibility with missing snapshot = %#v, want fail-closed feature_disabled", decision)
+	}
 
 	guards.SnapshotAvailable = true
 	guards.SecurityBoundaryInvariant = false
 	decision = EvaluateGuard(GuardedActionPublishApply, guards)
 	if decision.Allowed || decision.ProblemCode != ProblemFeatureDisabled {
 		t.Fatalf("weakened security boundary decision = %#v, want fail-closed feature_disabled", decision)
+	}
+	decision = EvaluateGuard(GuardedActionExistingOrderVisibility, guards)
+	if decision.Allowed || decision.ProblemCode != ProblemFeatureDisabled {
+		t.Fatalf("existing order visibility with weakened boundary = %#v, want fail-closed feature_disabled", decision)
 	}
 
 	guards.SecurityBoundaryInvariant = true

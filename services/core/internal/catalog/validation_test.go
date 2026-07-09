@@ -284,6 +284,20 @@ func TestValidationSourceAuthorityDeniesNonAuthoritativeInputs(t *testing.T) {
 	assertProblem(t, result, ProblemPublishNotApproved)
 }
 
+func TestValidationSourceAuthorityRejectsUnsafeRefs(t *testing.T) {
+	tests := []SourceAuthorityInput{
+		{Kind: SourceAuthorityZapnaPublishedCatalog, Intent: SourceIntentCheckout, SafeRef: "listing:raw.csv"},
+		{Kind: SourceAuthorityApprovedV2025Apply, Intent: SourceIntentPublishApply, Approved: true, SafeRef: "import_run:import-001", ApproverRef: "approval:scan_clean_report.json"},
+		{Kind: SourceAuthorityApprovedV2025Apply, Intent: SourceIntentPublishApply, Approved: true, SafeRef: "import_run:import.001", ApproverRef: "approval:approval-001"},
+	}
+	for _, input := range tests {
+		result := ValidateSourceAuthority(input)
+		if result.OK() {
+			t.Fatalf("ValidateSourceAuthority(%#v) = OK, want unsafe ref rejection", input)
+		}
+	}
+}
+
 func TestValidationOutputIsPrivacySafe(t *testing.T) {
 	result := ValidateSourceAuthority(SourceAuthorityInput{
 		Kind:    SourceAuthorityUploadFile,
@@ -315,7 +329,7 @@ func TestValidationDoesNotExposeForbiddenPhaseOneBehavior(t *testing.T) {
 		"picker",
 		"rider",
 	}
-	for _, term := range PublicCatalogDomainTerms() {
+	for _, term := range catalogDomainTerms() {
 		for _, blocked := range forbidden {
 			if strings.EqualFold(term, blocked) {
 				t.Fatalf("PublicCatalogDomainTerms exposed forbidden behavior %q", term)
