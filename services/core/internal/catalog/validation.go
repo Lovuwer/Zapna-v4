@@ -154,6 +154,9 @@ func ValidatePublishInput(input CatalogFixture) ValidationResult {
 		!sameScope(input.Listing.Scope, input.Stock.Scope) {
 		return problem(ProblemWrongStoreOrOutlet, "scope", "tenant_store_outlet_mismatch")
 	}
+	if result := validateCatalogStateValues(input); !result.OK() {
+		return result
+	}
 	if result := validateListingLinks(input, input.Listing.Status == ListingStatusPublished); !result.OK() {
 		return result
 	}
@@ -186,6 +189,9 @@ func ValidatePublishedReadEligibility(input CatalogFixture) ValidationResult {
 		!sameScope(input.Listing.Scope, input.Stock.Scope) {
 		return problem(ProblemWrongStoreOrOutlet, "scope", "tenant_store_outlet_mismatch")
 	}
+	if result := validateCatalogStateValues(input); !result.OK() {
+		return result
+	}
 	if result := validateListingLinks(input, true); !result.OK() {
 		return result
 	}
@@ -203,6 +209,9 @@ func ValidatePublishedReadEligibility(input CatalogFixture) ValidationResult {
 	}
 	if result := validateListingMoney(input.Listing); !result.OK() {
 		return result
+	}
+	if _, err := ParseQuantity(input.Stock.QuantityAvailable); err != nil {
+		return problem(ProblemStockUnavailable, "quantity_available", "invalid_quantity")
 	}
 	return okResult()
 }
@@ -380,6 +389,22 @@ func validateStockLink(input CatalogFixture) ValidationResult {
 	return okResult()
 }
 
+func validateCatalogStateValues(input CatalogFixture) ValidationResult {
+	if !knownCategoryStatus(input.Category.Status) {
+		return problem(ProblemListingNotPublished, "category_status", "invalid_category_status")
+	}
+	if !knownProductStatus(input.Product.Status) {
+		return problem(ProblemListingNotPublished, "product_status", "invalid_product_status")
+	}
+	if !knownListingStatus(input.Listing.Status) {
+		return problem(ProblemListingNotPublished, "listing_status", "invalid_listing_status")
+	}
+	if !knownStockState(input.Stock.StockState) {
+		return problem(ProblemStockUnavailable, "stock_state", "invalid_stock_state")
+	}
+	return okResult()
+}
+
 func validatePublishLineage(input CatalogFixture) ValidationResult {
 	if strings.TrimSpace(input.Listing.SourceImportRunID) == "" || strings.TrimSpace(input.Stock.SourceImportRunID) == "" {
 		return problem(ProblemPublishNotApproved, "source_import_run_id", "approved_publish_lineage_required")
@@ -422,6 +447,42 @@ func completeScope(scope CatalogScope) bool {
 func completeScopeValue(value string) bool {
 	trimmed := strings.TrimSpace(value)
 	return trimmed != "" && trimmed == value
+}
+
+func knownCategoryStatus(status CategoryStatus) bool {
+	switch status {
+	case CategoryStatusActive, CategoryStatusHidden:
+		return true
+	default:
+		return false
+	}
+}
+
+func knownProductStatus(status ProductStatus) bool {
+	switch status {
+	case ProductStatusDraft, ProductStatusPublished, ProductStatusHidden, ProductStatusArchived:
+		return true
+	default:
+		return false
+	}
+}
+
+func knownListingStatus(status ListingStatus) bool {
+	switch status {
+	case ListingStatusDraft, ListingStatusPublished, ListingStatusHidden, ListingStatusOutOfStock, ListingStatusArchived:
+		return true
+	default:
+		return false
+	}
+}
+
+func knownStockState(state StockState) bool {
+	switch state {
+	case StockStateUnknown, StockStateInStock, StockStateLowStock, StockStateOutOfStock, StockStatePaused:
+		return true
+	default:
+		return false
+	}
 }
 
 func refTokenLooksSensitive(value string) bool {

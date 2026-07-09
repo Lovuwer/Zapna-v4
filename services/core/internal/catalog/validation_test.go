@@ -295,6 +295,33 @@ func TestValidationPublishedReadsRejectWrongStockScope(t *testing.T) {
 	assertProblem(t, ValidatePublishedReadEligibility(fixture), ProblemWrongStoreOrOutlet)
 }
 
+func TestValidationRejectsMalformedStateAndReadStockValues(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*CatalogFixture)
+		want   ProblemCode
+	}{
+		{name: "unknown listing status", mutate: func(f *CatalogFixture) {
+			f.Listing.Status = ListingStatus("published ")
+		}, want: ProblemListingNotPublished},
+		{name: "unknown stock state", mutate: func(f *CatalogFixture) {
+			f.Stock.StockState = StockState("in_stock ")
+		}, want: ProblemStockUnavailable},
+		{name: "malformed read stock quantity", mutate: func(f *CatalogFixture) {
+			f.Stock.QuantityAvailable = "4.00"
+		}, want: ProblemStockUnavailable},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := publishedFixture()
+			tt.mutate(&fixture)
+
+			assertProblem(t, ValidatePublishInput(fixture), tt.want)
+			assertProblem(t, ValidatePublishedReadEligibility(fixture), tt.want)
+		})
+	}
+}
+
 func TestValidationOperatorVisibilityActionsMatchSpec(t *testing.T) {
 	published := publishedFixture().Listing
 	hidden := published
