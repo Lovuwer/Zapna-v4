@@ -8,6 +8,12 @@
 
 ---
 
+## Pull Request Coordination
+
+- Coordination branch: `codex/v2-024-pr`
+- Pull request: created from this branch; update this section with the PR number and URL after creation.
+- All V2-024 implementation and review agents must attach commits, verification evidence, and review notes to this PR unless the user explicitly requests a separate PR.
+
 ## Source Inputs
 
 - Primary spec: `docs/specs/V2-024-universal-catalog-data-model.md`
