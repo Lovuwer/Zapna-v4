@@ -8,9 +8,24 @@ import (
 )
 
 var (
-	wholePaisePattern = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
-	quantityPattern   = regexp.MustCompile(`^(0|[1-9][0-9]*)\.[0-9]{3}$`)
-	safeRefPattern    = regexp.MustCompile(`^[a-z_]+:[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+	wholePaisePattern     = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
+	quantityPattern       = regexp.MustCompile(`^(0|[1-9][0-9]*)\.[0-9]{3}$`)
+	safeRefPattern        = regexp.MustCompile(`^[a-z_]+:[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+	longDigitTokenPattern = regexp.MustCompile(`[0-9]{10,}`)
+	indiaDigitsPattern    = regexp.MustCompile(`(?:91|0)?[6-9][0-9]{9}`)
+	nonDigitPattern       = regexp.MustCompile(`[^0-9]+`)
+)
+
+var (
+	checkoutSafeRefPrefixes = map[string]struct{}{
+		"listing": {},
+	}
+	publishApplySafeRefPrefixes = map[string]struct{}{
+		"import_run": {},
+	}
+	approvalSafeRefPrefixes = map[string]struct{}{
+		"approval": {},
+	}
 )
 
 type Quantity struct {
@@ -104,6 +119,12 @@ func ValidatePublishInput(input CatalogFixture) ValidationResult {
 		!sameScope(input.Listing.Scope, input.Stock.Scope) {
 		return problem(ProblemWrongStoreOrOutlet, "scope", "tenant_store_outlet_mismatch")
 	}
+	if result := validateListingLinks(input, input.Listing.Status == ListingStatusPublished); !result.OK() {
+		return result
+	}
+	if result := validateStockLink(input); !result.OK() {
+		return result
+	}
 	if input.Listing.Status == ListingStatusPublished {
 		if strings.TrimSpace(input.Listing.CategoryID) == "" || input.Listing.SellingPricePaise == nil {
 			return problem(ProblemListingNotPublished, "listing", "published_listing_incomplete")
@@ -115,14 +136,8 @@ func ValidatePublishInput(input CatalogFixture) ValidationResult {
 	if strings.TrimSpace(input.Listing.SourceImportRunID) == "" || strings.TrimSpace(input.Stock.SourceImportRunID) == "" {
 		return problem(ProblemPublishNotApproved, "source_import_run_id", "approved_publish_lineage_required")
 	}
-	if input.Listing.MRPpaise != nil && *input.Listing.MRPpaise < 0 {
-		return problem(ProblemPriceAboveMRP, "mrp_paise", "negative_mrp")
-	}
-	if input.Listing.SellingPricePaise != nil && *input.Listing.SellingPricePaise < 0 {
-		return problem(ProblemPriceAboveMRP, "selling_price_paise", "negative_selling_price")
-	}
-	if input.Listing.MRPpaise != nil && input.Listing.SellingPricePaise != nil && *input.Listing.SellingPricePaise > *input.Listing.MRPpaise {
-		return problem(ProblemPriceAboveMRP, "selling_price_paise", "selling_price_above_mrp")
+	if result := validateListingMoney(input.Listing); !result.OK() {
+		return result
 	}
 	if _, err := ParseQuantity(input.Stock.QuantityAvailable); err != nil {
 		return problem(ProblemStockUnavailable, "quantity_available", "invalid_quantity")
@@ -131,8 +146,16 @@ func ValidatePublishInput(input CatalogFixture) ValidationResult {
 }
 
 func ValidatePublishedReadEligibility(input CatalogFixture) ValidationResult {
-	if !sameScope(input.Listing.Scope, input.Product.Scope) || !sameScope(input.Listing.Scope, input.Category.Scope) {
+	if !sameScope(input.Listing.Scope, input.Product.Scope) ||
+		!sameScope(input.Listing.Scope, input.Category.Scope) ||
+		!sameScope(input.Listing.Scope, input.Stock.Scope) {
 		return problem(ProblemWrongStoreOrOutlet, "scope", "tenant_store_outlet_mismatch")
+	}
+	if result := validateListingLinks(input, true); !result.OK() {
+		return result
+	}
+	if result := validateStockLink(input); !result.OK() {
+		return result
 	}
 	if input.Listing.Status != ListingStatusPublished || input.Product.Status != ProductStatusPublished || input.Category.Status != CategoryStatusActive {
 		return problem(ProblemListingNotPublished, "listing", "not_published")
@@ -140,8 +163,8 @@ func ValidatePublishedReadEligibility(input CatalogFixture) ValidationResult {
 	if input.Listing.SellingPricePaise == nil {
 		return problem(ProblemListingNotPublished, "selling_price_paise", "published_price_required")
 	}
-	if input.Listing.MRPpaise != nil && *input.Listing.SellingPricePaise > *input.Listing.MRPpaise {
-		return problem(ProblemPriceAboveMRP, "selling_price_paise", "selling_price_above_mrp")
+	if result := validateListingMoney(input.Listing); !result.OK() {
+		return result
 	}
 	return okResult()
 }
@@ -152,6 +175,9 @@ func ValidateCheckoutSnapshotEligibility(request CheckoutSnapshotRequest) Valida
 	}
 	if !sameScope(request.Context.Listing.Scope, request.Context.Stock.Scope) {
 		return problem(ProblemWrongStoreOrOutlet, "scope", "tenant_store_outlet_mismatch")
+	}
+	if result := validateStockLink(request.Context); !result.OK() {
+		return result
 	}
 	if !request.Context.Listing.IsOrderable {
 		return problem(ProblemListingNotPublished, "is_orderable", "listing_not_orderable")
@@ -196,10 +222,6 @@ func ValidateOperatorVisibilityAction(request VisibilityActionRequest) Validatio
 		if request.Listing.Status == ListingStatusPublished && request.Listing.IsOrderable && !request.TargetOrderable && request.TargetStatus == ListingStatusPublished {
 			return okResult()
 		}
-	case VisibilityActionResume:
-		if request.Listing.Status == ListingStatusPublished && !request.Listing.IsOrderable && request.TargetOrderable && request.TargetStatus == ListingStatusPublished {
-			return okResult()
-		}
 	}
 	return problem(ProblemListingNotPublished, "visibility_action", "unsupported_visibility_transition")
 }
@@ -239,19 +261,22 @@ func DuplicateIdentityWarnings(candidate ProductIdentity, existing []ProductIden
 }
 
 func ValidateSourceAuthority(input SourceAuthorityInput) ValidationResult {
-	if !safeCatalogRef(input.SafeRef) {
-		return problem(problemForIntent(input.Intent), "safe_ref", "unsafe_source_ref")
-	}
-	if strings.TrimSpace(input.ApproverRef) != "" && !safeCatalogRef(input.ApproverRef) {
-		return problem(ProblemPublishNotApproved, "approver_ref", "unsafe_approver_ref")
-	}
 	switch input.Intent {
 	case SourceIntentCheckout:
+		if !safeCatalogRef(input.SafeRef, checkoutSafeRefPrefixes) {
+			return problem(ProblemListingNotPublished, "safe_ref", "unsafe_source_ref")
+		}
 		if input.Kind == SourceAuthorityZapnaPublishedCatalog {
 			return okResult()
 		}
 		return problem(ProblemListingNotPublished, "source_authority", "checkout_requires_published_catalog")
 	case SourceIntentPublishApply:
+		if !safeCatalogRef(input.SafeRef, publishApplySafeRefPrefixes) {
+			return problem(ProblemPublishNotApproved, "safe_ref", "unsafe_source_ref")
+		}
+		if !safeCatalogRef(input.ApproverRef, approvalSafeRefPrefixes) {
+			return problem(ProblemPublishNotApproved, "approver_ref", "unsafe_approver_ref")
+		}
 		if input.Kind == SourceAuthorityApprovedV2025Apply && input.Approved && strings.TrimSpace(input.ApproverRef) != "" {
 			return okResult()
 		}
@@ -261,26 +286,107 @@ func ValidateSourceAuthority(input SourceAuthorityInput) ValidationResult {
 	}
 }
 
-func safeCatalogRef(value string) bool {
+func safeCatalogRef(value string, prefixes map[string]struct{}) bool {
 	value = strings.TrimSpace(value)
 	if value == "" {
-		return true
+		return false
 	}
 	if !safeRefPattern.MatchString(value) {
 		return false
 	}
-	_, token, ok := strings.Cut(value, ":")
+	prefix, token, ok := strings.Cut(value, ":")
 	if !ok || strings.Contains(token, ".") {
+		return false
+	}
+	if _, allowed := prefixes[prefix]; !allowed {
+		return false
+	}
+	if refTokenLooksSensitive(token) {
 		return false
 	}
 	return true
 }
 
 func sameScope(left CatalogScope, right CatalogScope) bool {
-	return strings.TrimSpace(left.TenantID) != "" &&
+	return completeScope(left) &&
+		completeScope(right) &&
 		left.TenantID == right.TenantID &&
 		left.StoreID == right.StoreID &&
 		left.OutletID == right.OutletID
+}
+
+func validateListingLinks(input CatalogFixture, requireCategory bool) ValidationResult {
+	if strings.TrimSpace(input.Listing.ProductID) == "" ||
+		strings.TrimSpace(input.Product.ProductID) == "" ||
+		input.Listing.ProductID != input.Product.ProductID {
+		return problem(ProblemListingNotPublished, "product_id", "listing_product_mismatch")
+	}
+	if requireCategory &&
+		(strings.TrimSpace(input.Listing.CategoryID) == "" ||
+			strings.TrimSpace(input.Category.CategoryID) == "" ||
+			input.Listing.CategoryID != input.Category.CategoryID) {
+		return problem(ProblemListingNotPublished, "category_id", "listing_category_mismatch")
+	}
+	return okResult()
+}
+
+func validateStockLink(input CatalogFixture) ValidationResult {
+	if strings.TrimSpace(input.Stock.ListingID) == "" ||
+		strings.TrimSpace(input.Listing.ListingID) == "" ||
+		input.Stock.ListingID != input.Listing.ListingID {
+		return problem(ProblemStockUnavailable, "listing_id", "stock_listing_mismatch")
+	}
+	return okResult()
+}
+
+func validateListingMoney(listing CatalogListing) ValidationResult {
+	if listing.MRPpaise != nil && *listing.MRPpaise < 0 {
+		return problem(ProblemPriceAboveMRP, "mrp_paise", "negative_mrp")
+	}
+	if listing.SellingPricePaise != nil && *listing.SellingPricePaise < 0 {
+		return problem(ProblemPriceAboveMRP, "selling_price_paise", "negative_selling_price")
+	}
+	if listing.MRPpaise != nil && listing.SellingPricePaise != nil && *listing.SellingPricePaise > *listing.MRPpaise {
+		return problem(ProblemPriceAboveMRP, "selling_price_paise", "selling_price_above_mrp")
+	}
+	return okResult()
+}
+
+func completeScope(scope CatalogScope) bool {
+	return completeScopeValue(scope.TenantID) &&
+		completeScopeValue(scope.StoreID) &&
+		completeScopeValue(scope.OutletID)
+}
+
+func completeScopeValue(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	return trimmed != "" && trimmed == value
+}
+
+func refTokenLooksSensitive(value string) bool {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if longDigitTokenPattern.MatchString(value) {
+		return true
+	}
+	if indiaDigitsPattern.MatchString(nonDigitPattern.ReplaceAllString(value, "")) {
+		return true
+	}
+	normalized := strings.NewReplacer("-", "_").Replace(value)
+	segments := strings.FieldsFunc(normalized, func(r rune) bool {
+		return r == '_'
+	})
+	for _, segment := range segments {
+		switch segment {
+		case "raw", "provider", "customer", "prompt", "signed", "object", "pay", "payment", "pos", "pi", "upi", "card", "txn", "razorpay", "msg91", "twilio":
+			return true
+		}
+	}
+	for _, marker := range []string{"providerpayload", "pospayload", "rawrow", "rawstock", "signedurl", "objectkey"} {
+		if strings.Contains(normalized, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func validationError(field string, reason string) error {

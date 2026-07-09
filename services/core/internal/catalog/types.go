@@ -58,7 +58,6 @@ const (
 	VisibilityActionHide   VisibilityAction = "hide"
 	VisibilityActionUnhide VisibilityAction = "unhide"
 	VisibilityActionPause  VisibilityAction = "pause"
-	VisibilityActionResume VisibilityAction = "resume"
 )
 
 const (

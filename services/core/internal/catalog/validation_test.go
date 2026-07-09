@@ -166,6 +166,147 @@ func TestValidationPublishedListingRequirements(t *testing.T) {
 	}
 }
 
+func TestValidationRejectsBlankOperationalScope(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*CatalogFixture)
+	}{
+		{name: "blank store", mutate: func(f *CatalogFixture) {
+			setScope(f, CatalogScope{TenantID: testTenantID, StoreID: "", OutletID: testOutletID})
+		}},
+		{name: "blank outlet", mutate: func(f *CatalogFixture) {
+			setScope(f, CatalogScope{TenantID: testTenantID, StoreID: testStoreID, OutletID: ""})
+		}},
+		{name: "whitespace store", mutate: func(f *CatalogFixture) {
+			setScope(f, CatalogScope{TenantID: testTenantID, StoreID: "   ", OutletID: testOutletID})
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := publishedFixture()
+			tt.mutate(&fixture)
+
+			assertProblem(t, ValidatePublishInput(fixture), ProblemWrongStoreOrOutlet)
+			assertProblem(t, ValidatePublishedReadEligibility(fixture), ProblemWrongStoreOrOutlet)
+			assertProblem(t, ValidateCheckoutSnapshotEligibility(CheckoutSnapshotRequest{
+				Context:           fixture,
+				RequestedQuantity: "1.000",
+			}), ProblemWrongStoreOrOutlet)
+		})
+	}
+}
+
+func TestValidationRejectsInvalidPublishedMoneyForReadsAndCheckout(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*CatalogFixture)
+	}{
+		{name: "negative selling price", mutate: func(f *CatalogFixture) {
+			f.Listing.SellingPricePaise = paisePtr(-1)
+			f.Listing.MRPpaise = paisePtr(1000)
+		}},
+		{name: "negative mrp", mutate: func(f *CatalogFixture) {
+			f.Listing.SellingPricePaise = paisePtr(0)
+			f.Listing.MRPpaise = paisePtr(-1)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := publishedFixture()
+			tt.mutate(&fixture)
+
+			assertProblem(t, ValidatePublishedReadEligibility(fixture), ProblemPriceAboveMRP)
+			assertProblem(t, ValidateCheckoutSnapshotEligibility(CheckoutSnapshotRequest{
+				Context:           fixture,
+				RequestedQuantity: "1.000",
+			}), ProblemPriceAboveMRP)
+		})
+	}
+}
+
+func TestValidationRejectsWrongRecordLinkage(t *testing.T) {
+	t.Run("wrong product link", func(t *testing.T) {
+		fixture := publishedFixture()
+		fixture.Listing.ProductID = "product-other"
+
+		assertProblem(t, ValidatePublishInput(fixture), ProblemListingNotPublished)
+		assertProblem(t, ValidatePublishedReadEligibility(fixture), ProblemListingNotPublished)
+		assertProblem(t, ValidateCheckoutSnapshotEligibility(CheckoutSnapshotRequest{
+			Context:           fixture,
+			RequestedQuantity: "1.000",
+		}), ProblemListingNotPublished)
+	})
+
+	t.Run("wrong category link", func(t *testing.T) {
+		fixture := publishedFixture()
+		fixture.Listing.CategoryID = "category-other"
+
+		assertProblem(t, ValidatePublishInput(fixture), ProblemListingNotPublished)
+		assertProblem(t, ValidatePublishedReadEligibility(fixture), ProblemListingNotPublished)
+		assertProblem(t, ValidateCheckoutSnapshotEligibility(CheckoutSnapshotRequest{
+			Context:           fixture,
+			RequestedQuantity: "1.000",
+		}), ProblemListingNotPublished)
+	})
+
+	t.Run("wrong stock link", func(t *testing.T) {
+		fixture := publishedFixture()
+		fixture.Stock.ListingID = "listing-other"
+
+		assertProblem(t, ValidatePublishInput(fixture), ProblemStockUnavailable)
+		assertProblem(t, ValidatePublishedReadEligibility(fixture), ProblemStockUnavailable)
+		assertProblem(t, ValidateCheckoutSnapshotEligibility(CheckoutSnapshotRequest{
+			Context:           fixture,
+			RequestedQuantity: "1.000",
+		}), ProblemStockUnavailable)
+	})
+}
+
+func TestValidationPublishedReadsRejectWrongStockScope(t *testing.T) {
+	fixture := publishedFixture()
+	fixture.Stock.Scope.OutletID = testOtherOutletID
+
+	assertProblem(t, ValidatePublishedReadEligibility(fixture), ProblemWrongStoreOrOutlet)
+}
+
+func TestValidationOperatorVisibilityActionsMatchSpec(t *testing.T) {
+	published := publishedFixture().Listing
+	for _, request := range []VisibilityActionRequest{
+		{
+			Listing:         published,
+			Action:          VisibilityActionHide,
+			TargetStatus:    ListingStatusHidden,
+			TargetOrderable: false,
+		},
+		{
+			Listing: CatalogListing{
+				Status: ListingStatusHidden,
+			},
+			Action:          VisibilityActionUnhide,
+			TargetStatus:    ListingStatusPublished,
+			TargetOrderable: true,
+		},
+		{
+			Listing:         published,
+			Action:          VisibilityActionPause,
+			TargetStatus:    ListingStatusPublished,
+			TargetOrderable: false,
+		},
+	} {
+		if result := ValidateOperatorVisibilityAction(request); !result.OK() {
+			t.Fatalf("ValidateOperatorVisibilityAction(%#v) = %#v, want OK", request, result)
+		}
+	}
+
+	result := ValidateOperatorVisibilityAction(VisibilityActionRequest{
+		Listing:         CatalogListing{Status: ListingStatusPublished, IsOrderable: false},
+		Action:          VisibilityAction("resume"),
+		TargetStatus:    ListingStatusPublished,
+		TargetOrderable: true,
+	})
+	assertProblem(t, result, ProblemListingNotPublished)
+}
+
 func TestValidationCheckoutRequiresOrderableListingVersionAndEnoughStock(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -286,7 +427,13 @@ func TestValidationSourceAuthorityDeniesNonAuthoritativeInputs(t *testing.T) {
 
 func TestValidationSourceAuthorityRejectsUnsafeRefs(t *testing.T) {
 	tests := []SourceAuthorityInput{
+		{Kind: SourceAuthorityZapnaPublishedCatalog, Intent: SourceIntentCheckout},
 		{Kind: SourceAuthorityZapnaPublishedCatalog, Intent: SourceIntentCheckout, SafeRef: "listing:raw.csv"},
+		{Kind: SourceAuthorityZapnaPublishedCatalog, Intent: SourceIntentCheckout, SafeRef: "upload:upload-001"},
+		{Kind: SourceAuthorityApprovedV2025Apply, Intent: SourceIntentPublishApply, Approved: true, SafeRef: "listing:listing-001", ApproverRef: "approval:approval-001"},
+		{Kind: SourceAuthorityApprovedV2025Apply, Intent: SourceIntentPublishApply, Approved: true, SafeRef: "import_run:provider-token", ApproverRef: "approval:approval-001"},
+		{Kind: SourceAuthorityApprovedV2025Apply, Intent: SourceIntentPublishApply, Approved: true, SafeRef: "import_run:import-001", ApproverRef: "listing:approval-001"},
+		{Kind: SourceAuthorityApprovedV2025Apply, Intent: SourceIntentPublishApply, Approved: true, SafeRef: "import_run:import-001", ApproverRef: "approval:customer-token"},
 		{Kind: SourceAuthorityApprovedV2025Apply, Intent: SourceIntentPublishApply, Approved: true, SafeRef: "import_run:import-001", ApproverRef: "approval:scan_clean_report.json"},
 		{Kind: SourceAuthorityApprovedV2025Apply, Intent: SourceIntentPublishApply, Approved: true, SafeRef: "import_run:import.001", ApproverRef: "approval:approval-001"},
 	}
@@ -375,4 +522,11 @@ func assertStrings[T ~string](t *testing.T, label string, values []T, want []str
 
 func paisePtr(value Paise) *Paise {
 	return &value
+}
+
+func setScope(fixture *CatalogFixture, scope CatalogScope) {
+	fixture.Category.Scope = scope
+	fixture.Product.Scope = scope
+	fixture.Listing.Scope = scope
+	fixture.Stock.Scope = scope
 }
