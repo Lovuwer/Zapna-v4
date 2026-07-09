@@ -57,7 +57,7 @@
 ## Verification Commands
 
 ```powershell
-Push-Location services/core; go test ./internal/catalog ./internal/httpserver -run "TestCatalogRead|TestV2024PublishedRead" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
+Push-Location services/core; go test ./internal/catalog ./internal/httpserver ./internal/api -run "TestCatalogRead|TestV2024PublishedRead|TestOpenAPIRouteKeysIncludeCatalogReadRoutes|TestOpenAPICatalogReadContract|TestCatalogRouteRecordsAreReadOnlyTenantScoped" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
 corepack pnpm api:lint --report json --spec V2-024
 corepack pnpm api:check-drift --report json --spec V2-024
 ```
@@ -76,3 +76,23 @@ Expected output:
 - [ ] `/v1/catalog/listings/{listing_id}` re-reads V2-024 authority and rejects hidden, archived, non-published, missing, or wrong-outlet listings.
 - [ ] Search text is Postgres filtering over published records and cannot make search projections checkout authority.
 - [ ] Responses expose paise integers, fixed-scale quantity values, versions, and clean image reference IDs only.
+
+## Implementation Evidence
+
+Fresh V2-024-03 implementation and review evidence was recorded on `codex/v2-024-pr` for PR #1.
+
+| Command | Exit | Summary | Artifact |
+| --- | ---: | --- | --- |
+| `Push-Location services/core; go test ./internal/catalog ./internal/httpserver ./internal/api -run "TestCatalogRead\|TestV2024PublishedRead\|TestOpenAPIRouteKeysIncludeCatalogReadRoutes\|TestOpenAPICatalogReadContract\|TestCatalogRouteRecordsAreReadOnlyTenantScoped" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }` | 0 | Catalog handler, runtime route inventory, and API contract/route metadata tests passed. | `artifacts/V2-024-03/go-test-catalog-httpserver-api-final.txt` |
+| `corepack pnpm api:generate --report json --spec V2-024` | 0 | OpenAPI snapshots, compatibility aliases, TypeScript client, and manifest regenerated. | `artifacts/V2-024-03/api-generate-after-detail-error-code.json` |
+| `corepack pnpm api:lint --report json --spec V2-024` | 0 | API lint passed `959` checks with `0` failures and `0` warnings. | `artifacts/V2-024-03/api-lint-final-after-detail-error-code.json` |
+| `corepack pnpm api:check-drift --report json --spec V2-024` | 0 | Drift gate passed `5` checks with generated OpenAPI/client/manifest current. | `artifacts/V2-024-03/api-check-drift-final-after-detail-error-code.json` |
+| `Push-Location services/core; go test ./internal/db -run "TestV2024CatalogSQLC" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }` | 0 | Canonical V2-024 sqlc source preserves category sort, stable listing cursor tuple, and safe source import refs. | command output |
+
+Independent GPT-5.4 review loop:
+
+- First pass found material issues in `/v1/catalog` namespace registration, category page schema/client typing, sqlc source/query drift, malformed UUID validation, and route verification coverage.
+- Fixes added the canonical `/v1/catalog` namespace, public route inventory regression, category page schema and generated client coverage, sqlc source cursor/source-ref coverage, pre-query UUID validation, detail-route `request.validation_failed` metadata, and an expanded slice verification command.
+- Final GPT-5.4 `xhigh` high-risk review reported `NO BLOCKING OR MATERIAL FINDINGS` for tenant/auth/RLS/privacy/source-of-truth surfaces.
+- Final GPT-5.4 `high` API/contract review reported `NO BLOCKING OR MATERIAL FINDINGS`.
+- Production readiness for the full V2-024 plan set remains blocked for the independent V2-024-08 readiness verdict; this slice does not self-approve production readiness.

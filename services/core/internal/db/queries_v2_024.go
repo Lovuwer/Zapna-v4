@@ -140,40 +140,46 @@ type UpsertStockSnapshotParams struct {
 }
 
 type PublishedCatalogListing struct {
-	TenantID            string
-	StoreID             string
-	OutletID            string
-	ListingID           string
-	ProductID           string
-	ProductDisplayName  string
-	Brand               sql.NullString
-	PackSize            string
-	UnitOfMeasure       string
-	Barcode             sql.NullString
-	LocalSKU            sql.NullString
-	ImageUploadID       sql.NullString
-	CategoryID          string
-	CategoryDisplayName string
-	MRPpaise            sql.NullInt32
-	SellingPricePaise   sql.NullInt32
-	IsOrderable         bool
-	ListingStatus       string
-	ListingVersion      int64
-	QuantityAvailable   sql.NullString
-	StockState          sql.NullString
-	StockVersion        sql.NullInt64
-	FreshnessAt         sql.NullTime
+	TenantID                 string
+	StoreID                  string
+	OutletID                 string
+	ListingID                string
+	ProductID                string
+	ProductDisplayName       string
+	Brand                    sql.NullString
+	PackSize                 string
+	UnitOfMeasure            string
+	Barcode                  sql.NullString
+	LocalSKU                 sql.NullString
+	ImageUploadID            sql.NullString
+	CategoryID               string
+	CategoryDisplayName      string
+	CategorySortOrder        int32
+	MRPpaise                 sql.NullInt32
+	SellingPricePaise        sql.NullInt32
+	IsOrderable              bool
+	ListingStatus            string
+	ListingVersion           int64
+	ListingSourceImportRunID string
+	QuantityAvailable        sql.NullString
+	StockState               sql.NullString
+	StockVersion             sql.NullInt64
+	StockSourceImportRunID   sql.NullString
+	FreshnessAt              sql.NullTime
 }
 
 type CheckoutListingSnapshot = PublishedCatalogListing
 
 type ListPublishedListingsParams struct {
-	TenantID   string
-	StoreID    string
-	OutletID   string
-	CategoryID string
-	SearchText string
-	LimitCount int32
+	TenantID                string
+	StoreID                 string
+	OutletID                string
+	CategoryID              string
+	SearchText              string
+	LimitCount              int32
+	AfterCategorySortOrder  sql.NullInt32
+	AfterProductDisplayName string
+	AfterListingID          string
 }
 
 type GetPublishedListingDetailParams struct {
@@ -374,9 +380,14 @@ func (q *Queries) ListPublishedListings(ctx context.Context, arg ListPublishedLi
 		    OR COALESCE(p.barcode, '') = $5
 		    OR COALESCE(p.local_sku, '') = $5
 		  )
+		  AND (
+		    $7::integer IS NULL
+		    OR (c.sort_order, p.display_name, l.listing_id::text) > ($7::integer, $8::text, $9::text)
+		  )
 		ORDER BY c.sort_order, p.display_name, l.listing_id
 		LIMIT $6
-	`, arg.TenantID, arg.StoreID, arg.OutletID, arg.CategoryID, arg.SearchText, arg.LimitCount)
+	`, arg.TenantID, arg.StoreID, arg.OutletID, arg.CategoryID, arg.SearchText, arg.LimitCount,
+		nullInt32Arg(arg.AfterCategorySortOrder), arg.AfterProductDisplayName, arg.AfterListingID)
 	if err != nil {
 		return nil, err
 	}
@@ -523,10 +534,11 @@ func publishedCatalogListingSelectSQL() string {
 		SELECT l.tenant_id::text, l.store_id::text, l.outlet_id::text,
 		       l.listing_id::text, l.product_id::text, p.display_name,
 		       p.brand, p.pack_size, p.unit_of_measure, p.barcode, p.local_sku,
-		       p.image_upload_id::text, l.category_id::text, c.display_name,
+		       p.image_upload_id::text, l.category_id::text, c.display_name, c.sort_order,
 		       l.mrp_paise, l.selling_price_paise, l.is_orderable,
-		       l.status, l.version, s.quantity_available, s.stock_state,
-		       s.version, s.freshness_at
+		       l.status, l.version, l.source_import_run_id::text,
+		       s.quantity_available, s.stock_state, s.version, s.source_import_run_id::text,
+		       s.freshness_at
 		FROM listing l
 		JOIN product p
 		  ON p.tenant_id = l.tenant_id
@@ -551,10 +563,11 @@ func checkoutListingSnapshotSelectSQL() string {
 		SELECT l.tenant_id::text, l.store_id::text, l.outlet_id::text,
 		       l.listing_id::text, l.product_id::text, p.display_name,
 		       p.brand, p.pack_size, p.unit_of_measure, p.barcode, p.local_sku,
-		       p.image_upload_id::text, l.category_id::text, c.display_name,
+		       p.image_upload_id::text, l.category_id::text, c.display_name, c.sort_order,
 		       l.mrp_paise, l.selling_price_paise, l.is_orderable,
-		       l.status, l.version, s.quantity_available, s.stock_state,
-		       s.version, s.freshness_at
+		       l.status, l.version, l.source_import_run_id::text,
+		       s.quantity_available, s.stock_state, s.version, s.source_import_run_id::text,
+		       s.freshness_at
 		FROM listing l
 		JOIN product p
 		  ON p.tenant_id = l.tenant_id
@@ -669,14 +682,17 @@ func scanPublishedCatalogListing(row scanner) (PublishedCatalogListing, error) {
 		&listing.ImageUploadID,
 		&listing.CategoryID,
 		&listing.CategoryDisplayName,
+		&listing.CategorySortOrder,
 		&listing.MRPpaise,
 		&listing.SellingPricePaise,
 		&listing.IsOrderable,
 		&listing.ListingStatus,
 		&listing.ListingVersion,
+		&listing.ListingSourceImportRunID,
 		&listing.QuantityAvailable,
 		&listing.StockState,
 		&listing.StockVersion,
+		&listing.StockSourceImportRunID,
 		&listing.FreshnessAt,
 	)
 	return listing, err

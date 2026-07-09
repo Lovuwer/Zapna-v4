@@ -25,6 +25,7 @@ import (
 	"github.com/zapna/core/internal/authstepup"
 	"github.com/zapna/core/internal/authz"
 	"github.com/zapna/core/internal/buildinfo"
+	"github.com/zapna/core/internal/catalog"
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/observability"
@@ -59,6 +60,8 @@ type Options struct {
 	SourceTruthDiagnosticsRouteSecurityResolver RouteSecurityResolver
 	SourceTruthDiagnosticsEventReader           sourcetruth.GuardrailSupportEventReader
 	SourceTruthFlags                            sourcetruth.SourceTruthFlags
+	CatalogReadDataSource                       catalog.PublishedReadDataSource
+	CatalogGuardSnapshot                        catalog.CatalogGuardSnapshot
 	AdminService                                *apiversioning.AdminService
 	AdminContextResolver                        AdminContextResolver
 	InternalContractBearerTokenSHA256           string
@@ -239,6 +242,35 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 			"api_version":    apiversioning.DefaultAPIVersion,
 		}, requestIDFromResponse(w), apiversioning.DefaultAPIVersion, options.Now()))
 	})))
+
+	catalogReadHandler := catalog.NewPublishedReadHTTPHandler(catalog.PublishedReadHTTPConfig{
+		DataSource:             options.CatalogReadDataSource,
+		GuardSnapshot:          options.CatalogGuardSnapshot,
+		ScopeResolver:          catalogReadScopeFromRouteSecurity,
+		Now:                    options.Now,
+		PaginationCursorSecret: catalogReadPaginationSecret(options),
+	})
+	for _, catalogRoute := range []struct {
+		method string
+		path   string
+	}{
+		{method: http.MethodGet, path: "/v1/catalog/categories"},
+		{method: http.MethodGet, path: "/v1/catalog/listings"},
+		{method: http.MethodGet, path: "/v1/catalog/listings/{listing_id}"},
+	} {
+		record := routeRecords[routeKey(catalogRoute.method, catalogRoute.path)]
+		registerRuntimeRouteControls(controlPlan, record,
+			runtimeControlEvidence(runtimeControlTenant, "catalog_read_authenticated_tenant_context"),
+			runtimeControlEvidence(runtimeControlRateLimit, "customer_read_rate_limit_policy"),
+			runtimeControlEvidence(runtimeControlAudit, "catalog_read_response_audit_metadata"),
+		)
+		catalogRuntimeHandler := func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+			catalogReadHandler.ServeHTTP(w, r)
+		}
+		securedHandler := withRouteSecurityControls(record, options, routeLimiter, catalogRuntimeHandler)
+		router.Get(catalogRoute.path, withRouteLifecycle(record, options, securedHandler))
+	}
 
 	sourceTruthGuardrailRecord := routeRecords[routeKey(http.MethodPost, "/v1/internal/source-truth/guardrails/check")]
 	registerRuntimeRouteControls(controlPlan, sourceTruthGuardrailRecord,
@@ -672,6 +704,61 @@ func withRouteSecurityControls(record api.RouteRecord, options Options, limiter 
 		handler = withRouteTenantAuthorization(record, options, handler)
 	}
 	return handler
+}
+
+func catalogReadScopeFromRouteSecurity(r *http.Request) (catalog.PublishedReadScope, error) {
+	security, ok := storefrontRouteSecurityContext(r)
+	if !ok {
+		return catalog.PublishedReadScope{}, errors.New("tenant.required")
+	}
+	storeID, err := catalogReadScopeValue(r, catalog.StoreIDHeader, "store_id")
+	if err != nil {
+		return catalog.PublishedReadScope{}, err
+	}
+	outletID, err := catalogReadScopeValue(r, catalog.OutletIDHeader, "outlet_id")
+	if err != nil {
+		return catalog.PublishedReadScope{}, err
+	}
+	requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
+	return catalog.PublishedReadScope{
+		TenantID: firstRouteAuditValue(
+			security.TenantInput.AuthenticatedTenantID,
+			security.Actor.TenantID,
+			security.Object.TenantID,
+		),
+		StoreID:   storeID,
+		OutletID:  outletID,
+		RequestID: requestID,
+		ActorID:   strings.TrimSpace(security.Actor.ID),
+		CandidateTenantIDs: []string{
+			security.TenantInput.HeaderTenantID,
+			security.TenantInput.AuthenticatedTenantID,
+			security.Actor.TenantID,
+			security.Object.TenantID,
+		},
+	}, nil
+}
+
+func catalogReadScopeValue(r *http.Request, headerName string, queryName string) (string, error) {
+	headerValue := strings.TrimSpace(r.Header.Get(headerName))
+	queryValue := strings.TrimSpace(r.URL.Query().Get(queryName))
+	if headerValue != "" && queryValue != "" && headerValue != queryValue {
+		return "", errors.New("tenant.context_ambiguous")
+	}
+	if headerValue != "" {
+		return headerValue, nil
+	}
+	return queryValue, nil
+}
+
+func catalogReadPaginationSecret(options Options) []byte {
+	if secret := strings.TrimSpace(options.PaginationCursorSecret); secret != "" {
+		return []byte(secret)
+	}
+	if options.Environment != api.EnvironmentProduction && options.Environment != api.EnvironmentStaging {
+		return []byte("zapna-local-catalog-pagination-cursor-secret")
+	}
+	return nil
 }
 
 func sourceTruthGuardrailScopeValidator(r *http.Request, request sourcetruth.CheckRequest) error {

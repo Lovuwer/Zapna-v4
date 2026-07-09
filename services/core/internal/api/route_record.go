@@ -123,7 +123,7 @@ func allowedRoutePath(path string) bool {
 		return true
 	}
 	for _, prefix := range []string{
-		"/v1/customer/", "/v1/operator/", "/v1/owner/", "/v1/admin/", "/v1/auth/",
+		"/v1/customer/", "/v1/operator/", "/v1/owner/", "/v1/admin/", "/v1/auth/", "/v1/catalog/",
 		"/v1/internal/", "/v1/support/",
 		"/v1/mobile/customer/", "/v1/mobile/picker/", "/v1/mobile/rider/",
 		"/v1/web/", "/v1/webhooks/", "/v1/_meta/",
@@ -423,7 +423,7 @@ func inferNamespacePathPrefix(path string) string {
 
 func isCanonicalNamespace(prefix string) bool {
 	switch prefix {
-	case "/v1/customer", "/v1/operator", "/v1/owner", "/v1/admin", "/v1/auth",
+	case "/v1/customer", "/v1/operator", "/v1/owner", "/v1/admin", "/v1/auth", "/v1/catalog",
 		"/v1/internal", "/v1/support",
 		"/v1/mobile/customer", "/v1/mobile/picker", "/v1/mobile/rider",
 		"/v1/web/{surface}", "/v1/webhooks/{provider}", "/v1/_meta", "/v1/openapi.json", "/v1/version":
@@ -463,6 +463,9 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		baseRouteRecord(http.MethodGet, "/metrics", "getInternalMetrics", "metrics.read", AuthClassInternalNetwork, "internal", true),
 		openAPIRouteRecord(),
 		versionRouteRecord(info),
+		catalogCategoriesRouteRecord(),
+		catalogListingsRouteRecord(),
+		catalogListingDetailRouteRecord(),
 		sourceTruthGuardrailCheckRouteRecord(),
 		sourceTruthDiagnosticsRouteRecord(),
 		metaRouteRecord(http.MethodGet, "/v1/_meta/version-policy", "getVersionPolicy"),
@@ -493,6 +496,96 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		adminRouteRecord(http.MethodGet, "/v1/admin/api-versioning/compatibility", "getAPIVersioningCompatibility", "api.versioning.read", "", "api_version.registry_viewed"),
 		adminRouteRecord(http.MethodPost, "/v1/admin/api-versioning/eas-rollouts/{rollout_id}/decision", "recordAPIVersioningEASRolloutDecision", "api.versioning.eas_rollout.write", "api.versioning.eas_rollout.write.v1", "api_version.eas_rollout_decision"),
 	}
+}
+
+func catalogCategoriesRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodGet, "/v1/catalog/categories", "listCatalogCategories", "catalog.read", AuthClassBearer, "customer", false)
+	record.RequestSchema = "CatalogCategoryListRequest"
+	record.ResponseSchema = "CatalogCategoryListEnvelope"
+	record.Example = map[string]any{"categories": []any{map[string]any{"category_id": "11111111-aaaa-4aaa-8aaa-111111111111", "display_name": "Staples", "sort_order": 10}}}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "none"
+	record.RateLimitPolicyKey = "customer.read.default.v1"
+	record.AuditEvent = "catalog.categories.read"
+	record.ErrorCodes = []string{
+		"request.validation_failed",
+		"auth.capability_denied",
+		"tenant.required",
+		"tenant.context_ambiguous",
+		"rate.limit_exceeded",
+		"catalog.feature_disabled",
+		"system.dependency_unready",
+		"system.internal",
+	}
+	record.Pagination = &PaginationMetadata{
+		CursorFields:   []string{"sort_order", "display_name", "category_id"},
+		DefaultSort:    "sort_order ASC, display_name ASC, category_id ASC",
+		MaxLimit:       200,
+		AllowedFilters: []string{},
+	}
+	record.GeneratedClientTag = "catalog"
+	record.PackageExportName = "listCatalogCategories"
+	return normalizeRouteRecord(record)
+}
+
+func catalogListingsRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodGet, "/v1/catalog/listings", "listCatalogListings", "catalog.read", AuthClassBearer, "customer", false)
+	record.RequestSchema = "CatalogListingListRequest"
+	record.ResponseSchema = "CatalogListingListEnvelope"
+	record.Example = map[string]any{"listings": []any{map[string]any{"listing_id": "11111111-bbbb-4bbb-8bbb-111111111111", "selling_price_paise": 9900, "quantity_available": "4.000"}}}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "none"
+	record.RateLimitPolicyKey = "customer.read.default.v1"
+	record.AuditEvent = "catalog.listings.read"
+	record.ErrorCodes = []string{
+		"request.validation_failed",
+		"auth.capability_denied",
+		"tenant.required",
+		"tenant.context_ambiguous",
+		"rate.limit_exceeded",
+		"catalog.feature_disabled",
+		"system.dependency_unready",
+		"system.internal",
+	}
+	record.Pagination = &PaginationMetadata{
+		CursorFields:   []string{"category_sort_order", "product_display_name", "listing_id"},
+		DefaultSort:    "category_sort_order ASC, product_display_name ASC, listing_id ASC",
+		MaxLimit:       100,
+		AllowedFilters: []string{"category_id", "search"},
+	}
+	record.GeneratedClientTag = "catalog"
+	record.PackageExportName = "listCatalogListings"
+	return normalizeRouteRecord(record)
+}
+
+func catalogListingDetailRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodGet, "/v1/catalog/listings/{listing_id}", "getCatalogListing", "catalog.read", AuthClassBearer, "customer", false)
+	record.RequestSchema = "CatalogListingDetailRequest"
+	record.ResponseSchema = "CatalogListingDetailEnvelope"
+	record.Example = map[string]any{"listing_id": "11111111-bbbb-4bbb-8bbb-111111111111", "source_refs": []any{map[string]any{"kind": "listing_import_run", "id": "77777777-7777-4777-8777-777777777777"}}}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "none"
+	record.RateLimitPolicyKey = "customer.read.default.v1"
+	record.AuditEvent = "catalog.listing.read"
+	record.ErrorCodes = []string{
+		"request.validation_failed",
+		"auth.capability_denied",
+		"tenant.required",
+		"tenant.context_ambiguous",
+		"rate.limit_exceeded",
+		"catalog.feature_disabled",
+		"catalog.listing_not_found",
+		"catalog.listing_not_published",
+		"catalog.wrong_store_or_outlet",
+		"system.dependency_unready",
+		"system.internal",
+	}
+	record.GeneratedClientTag = "catalog"
+	record.PackageExportName = "getCatalogListing"
+	return normalizeRouteRecord(record)
 }
 
 func sourceTruthGuardrailCheckRouteRecord() RouteRecord {

@@ -35,6 +35,27 @@ func TestV2024CatalogSQLCConfigIncludesQueries(t *testing.T) {
 	}
 }
 
+func TestV2024CatalogSQLCSourceMatchesPublishedReadContract(t *testing.T) {
+	content, err := os.ReadFile("queries/v2_024_catalog.sql")
+	if err != nil {
+		t.Fatalf("read v2_024_catalog.sql: %v", err)
+	}
+	sql := string(content)
+	for _, required := range []string{
+		"c.sort_order AS category_sort_order",
+		"l.source_import_run_id AS listing_source_import_run_id",
+		"s.source_import_run_id AS stock_source_import_run_id",
+		"sqlc.narg('after_category_sort_order')",
+		"(c.sort_order, p.display_name, l.listing_id::text)",
+		"@after_product_display_name::text",
+		"@after_listing_id::text",
+	} {
+		if !strings.Contains(sql, required) {
+			t.Fatalf("v2_024_catalog.sql missing published-read contract fragment %q", required)
+		}
+	}
+}
+
 var _ = UpsertCatalogCategoryParams{
 	TenantID:         "22222222-2222-4222-8222-222222222222",
 	StoreID:          "22222222-2222-4222-8222-222222222222",

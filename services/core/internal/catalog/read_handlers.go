@@ -1,0 +1,756 @@
+package catalog
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/zapna/core/internal/api"
+	"github.com/zapna/core/internal/apiversioning"
+	coredb "github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/pagination"
+)
+
+const (
+	catalogAPIVersion               = "v1"
+	catalogCategoryDefaultLimit     = 100
+	catalogCategoryMaxLimit         = 200
+	catalogListingDefaultLimit      = 25
+	catalogListingMaxLimit          = 100
+	catalogReadCursorMaxAge         = 24 * time.Hour
+	catalogCategoriesOperationID    = "listCatalogCategories"
+	catalogListingsOperationID      = "listCatalogListings"
+	catalogListingDetailOperationID = "getCatalogListing"
+	catalogCategorySort             = "sort_order ASC, display_name ASC, category_id ASC"
+	catalogListingSort              = "category_sort_order ASC, product_display_name ASC, listing_id ASC"
+)
+
+type PublishedReadDataSource interface {
+	WithTenant(context.Context, coredb.TenantContext, func(context.Context, PublishedReadQueries) error) error
+}
+
+type PublishedReadQueries interface {
+	ListPublishedCategories(context.Context, coredb.ListPublishedCategoriesParams) ([]coredb.CatalogCategory, error)
+	ListPublishedListings(context.Context, coredb.ListPublishedListingsParams) ([]coredb.PublishedCatalogListing, error)
+	GetPublishedListingDetail(context.Context, coredb.GetPublishedListingDetailParams) (coredb.PublishedCatalogListing, error)
+	ClassifyListingReadMiss(context.Context, coredb.GetPublishedListingDetailParams) (ListingReadMissReason, error)
+}
+
+type PublishedReadScopeResolver func(*http.Request) (PublishedReadScope, error)
+
+type PublishedReadHTTPConfig struct {
+	DataSource             PublishedReadDataSource
+	GuardSnapshot          CatalogGuardSnapshot
+	ScopeResolver          PublishedReadScopeResolver
+	Now                    func() time.Time
+	PaginationCursorSecret []byte
+}
+
+func NewPublishedReadHTTPHandler(config PublishedReadHTTPConfig) http.Handler {
+	if config.Now == nil {
+		config.Now = func() time.Time { return time.Now().UTC() }
+	}
+	if config.ScopeResolver == nil {
+		config.ScopeResolver = DefaultPublishedReadScopeResolver
+	}
+	return publishedReadHTTPHandler{config: config}
+}
+
+func NewPublishedReadPostgresDataSource(beginner any) PublishedReadDataSource {
+	return publishedReadPostgresDataSource{beginner: beginner}
+}
+
+type publishedReadHTTPHandler struct {
+	config PublishedReadHTTPConfig
+}
+
+func (h publishedReadHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/catalog/categories":
+		h.serveCategories(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/catalog/listings":
+		h.serveListings(w, r)
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/catalog/listings/"):
+		h.serveListingDetail(w, r)
+	default:
+		writeCatalogProblem(w, r, "object.not_found", nil, nil)
+	}
+}
+
+func (h publishedReadHTTPHandler) serveCategories(w http.ResponseWriter, r *http.Request) {
+	scope, ok := h.authorizeRead(w, r)
+	if !ok {
+		return
+	}
+	if len(h.config.PaginationCursorSecret) == 0 {
+		writeCatalogProblem(w, r, "system.dependency_unready", nil, map[string]any{"reason_code": "pagination_cursor_secret_missing"})
+		return
+	}
+	query := r.URL.Query()
+	limit := pagination.NormalizeLimit(queryInt(query.Get("limit")), catalogCategoryDefaultLimit, catalogCategoryMaxLimit)
+	filterHash := pagination.FilterHash(map[string]string{})
+	var after CatalogCategoryResponse
+	hasCursor := false
+	if cursor := strings.TrimSpace(query.Get("cursor")); cursor != "" {
+		cursorParams, err := h.decodeCategoryCursor(cursor, scope, filterHash)
+		if err != nil {
+			writeCatalogProblem(w, r, "request.validation_failed", nil, map[string]any{"reason_code": "invalid_cursor"})
+			return
+		}
+		after = cursorParams
+		hasCursor = true
+	}
+	var rows []coredb.CatalogCategory
+	err := h.config.DataSource.WithTenant(r.Context(), tenantContext(scope), func(ctx context.Context, queries PublishedReadQueries) error {
+		var err error
+		rows, err = queries.ListPublishedCategories(ctx, coredb.ListPublishedCategoriesParams{
+			TenantID: scope.TenantID,
+			StoreID:  scope.StoreID,
+			OutletID: scope.OutletID,
+		})
+		return err
+	})
+	if err != nil {
+		writeCatalogDBProblem(w, r, err)
+		return
+	}
+	categories := categoryResponses(rows, scope)
+	if hasCursor {
+		categories = categoriesAfter(categories, after)
+	}
+	hasMore := len(categories) > limit
+	if hasMore {
+		categories = categories[:limit]
+	}
+	nextCursor := ""
+	if hasMore && len(categories) > 0 {
+		nextCursor = h.encodeCategoryCursor(scope, filterHash, categories[len(categories)-1])
+		if nextCursor == "" {
+			writeCatalogProblem(w, r, "system.dependency_unready", nil, map[string]any{"reason_code": "pagination_cursor_encode_failed"})
+			return
+		}
+	}
+	response := CatalogCategoryListEnvelope{
+		Data: CatalogCategoryListResponse{
+			Categories: categories,
+			Page: CatalogPageMetadata{
+				Limit:      limit,
+				NextCursor: nextCursor,
+				HasMore:    hasMore,
+				Sort:       catalogCategorySort,
+			},
+		},
+		Meta: catalogResponseMeta(w, r, h.config.Now()),
+	}
+	writeCatalogJSON(w, r, http.StatusOK, response)
+}
+
+func (h publishedReadHTTPHandler) serveListings(w http.ResponseWriter, r *http.Request) {
+	scope, ok := h.authorizeRead(w, r)
+	if !ok {
+		return
+	}
+	if len(h.config.PaginationCursorSecret) == 0 {
+		writeCatalogProblem(w, r, "system.dependency_unready", nil, map[string]any{"reason_code": "pagination_cursor_secret_missing"})
+		return
+	}
+	query := r.URL.Query()
+	limit := pagination.NormalizeLimit(queryInt(query.Get("limit")), catalogListingDefaultLimit, catalogListingMaxLimit)
+	categoryID := strings.TrimSpace(query.Get("category_id"))
+	if categoryID != "" && !api.IsUUID(categoryID) {
+		writeCatalogProblem(w, r, "request.validation_failed", nil, map[string]any{"reason_code": "invalid_category_id"})
+		return
+	}
+	filterHash := pagination.FilterHash(map[string]string{
+		"category_id": categoryID,
+		"search":      strings.TrimSpace(query.Get("search")),
+	})
+	params := coredb.ListPublishedListingsParams{
+		TenantID:   scope.TenantID,
+		StoreID:    scope.StoreID,
+		OutletID:   scope.OutletID,
+		CategoryID: categoryID,
+		SearchText: strings.TrimSpace(query.Get("search")),
+		LimitCount: int32(limit + 1),
+	}
+	if cursor := strings.TrimSpace(query.Get("cursor")); cursor != "" {
+		cursorParams, err := h.decodeListingCursor(cursor, scope, filterHash)
+		if err != nil {
+			writeCatalogProblem(w, r, "request.validation_failed", nil, map[string]any{"reason_code": "invalid_cursor"})
+			return
+		}
+		params.AfterCategorySortOrder = cursorParams.AfterCategorySortOrder
+		params.AfterProductDisplayName = cursorParams.AfterProductDisplayName
+		params.AfterListingID = cursorParams.AfterListingID
+	}
+
+	var rows []coredb.PublishedCatalogListing
+	err := h.config.DataSource.WithTenant(r.Context(), tenantContext(scope), func(ctx context.Context, queries PublishedReadQueries) error {
+		var err error
+		rows, err = queries.ListPublishedListings(ctx, params)
+		return err
+	})
+	if err != nil {
+		writeCatalogDBProblem(w, r, err)
+		return
+	}
+	listings := listingRows(rows, scope)
+	hasMore := len(listings) > limit
+	if hasMore {
+		listings = listings[:limit]
+	}
+	nextCursor := ""
+	if hasMore && len(listings) > 0 {
+		nextCursor = h.encodeListingCursor(scope, filterHash, listings[len(listings)-1])
+		if nextCursor == "" {
+			writeCatalogProblem(w, r, "system.dependency_unready", nil, map[string]any{"reason_code": "pagination_cursor_encode_failed"})
+			return
+		}
+	}
+	response := CatalogListingListEnvelope{
+		Data: CatalogListingListResponse{
+			Listings: listingSummaries(listings),
+			Page: CatalogPageMetadata{
+				Limit:      limit,
+				NextCursor: nextCursor,
+				HasMore:    hasMore,
+				Sort:       catalogListingSort,
+			},
+		},
+		Meta: catalogResponseMeta(w, r, h.config.Now()),
+	}
+	writeCatalogJSON(w, r, http.StatusOK, response)
+}
+
+func (h publishedReadHTTPHandler) serveListingDetail(w http.ResponseWriter, r *http.Request) {
+	listingID := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/v1/catalog/listings/"))
+	if listingID == "" || strings.Contains(listingID, "/") {
+		writeCatalogProblem(w, r, string(ProblemListingNotFound), nil, nil)
+		return
+	}
+	scope, ok := h.authorizeRead(w, r)
+	if !ok {
+		return
+	}
+	if !api.IsUUID(listingID) {
+		writeCatalogProblem(w, r, "request.validation_failed", nil, map[string]any{"reason_code": "invalid_listing_id"})
+		return
+	}
+	params := coredb.GetPublishedListingDetailParams{
+		TenantID:  scope.TenantID,
+		StoreID:   scope.StoreID,
+		OutletID:  scope.OutletID,
+		ListingID: listingID,
+	}
+	var listing coredb.PublishedCatalogListing
+	var missReason ListingReadMissReason
+	err := h.config.DataSource.WithTenant(r.Context(), tenantContext(scope), func(ctx context.Context, queries PublishedReadQueries) error {
+		var err error
+		listing, err = queries.GetPublishedListingDetail(ctx, params)
+		if errors.Is(err, pgx.ErrNoRows) {
+			missReason, err = queries.ClassifyListingReadMiss(ctx, params)
+			if err != nil {
+				return err
+			}
+			return nil
+		}
+		return err
+	})
+	if err != nil {
+		writeCatalogDBProblem(w, r, err)
+		return
+	}
+	if missReason != "" {
+		writeCatalogProblem(w, r, problemForMissReason(missReason), nil, nil)
+		return
+	}
+	if !listingRowPublishedInScope(listing, scope) {
+		writeCatalogProblem(w, r, string(ProblemListingNotPublished), nil, nil)
+		return
+	}
+	response := CatalogListingDetailEnvelope{
+		Data: CatalogListingDetailResponse{Listing: listingDetail(listing)},
+		Meta: catalogResponseMeta(w, r, h.config.Now()),
+	}
+	writeCatalogJSON(w, r, http.StatusOK, response)
+}
+
+func (h publishedReadHTTPHandler) authorizeRead(w http.ResponseWriter, r *http.Request) (PublishedReadScope, bool) {
+	decision := EvaluateGuard(GuardedActionPublishedRead, h.config.GuardSnapshot)
+	if !decision.Allowed {
+		writeCatalogProblem(w, r, string(decision.ProblemCode), nil, map[string]any{
+			"guard":       string(decision.GuardName),
+			"reason_code": decision.ReasonCode,
+		})
+		return PublishedReadScope{}, false
+	}
+	if h.config.DataSource == nil {
+		writeCatalogProblem(w, r, "system.dependency_unready", nil, map[string]any{"reason_code": "catalog_read_store_missing"})
+		return PublishedReadScope{}, false
+	}
+	scope, err := h.config.ScopeResolver(r)
+	if err != nil {
+		code := problemCodeFromError(err)
+		writeCatalogProblem(w, r, code, nil, nil)
+		return PublishedReadScope{}, false
+	}
+	scope, code := validatePublishedReadScope(scope)
+	if code != "" {
+		writeCatalogProblem(w, r, code, nil, nil)
+		return PublishedReadScope{}, false
+	}
+	return scope, true
+}
+
+func DefaultPublishedReadScopeResolver(r *http.Request) (PublishedReadScope, error) {
+	requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
+	return PublishedReadScope{
+		TenantID:  strings.TrimSpace(r.Header.Get("X-Zapna-Tenant-ID")),
+		StoreID:   firstReadScopeValue(r.Header.Get(StoreIDHeader), r.URL.Query().Get("store_id")),
+		OutletID:  firstReadScopeValue(r.Header.Get(OutletIDHeader), r.URL.Query().Get("outlet_id")),
+		RequestID: requestID,
+		ActorID:   strings.TrimSpace(r.Header.Get(ActorIDHeader)),
+	}, nil
+}
+
+func firstReadScopeValue(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
+}
+
+func validatePublishedReadScope(scope PublishedReadScope) (PublishedReadScope, string) {
+	scope.TenantID = strings.TrimSpace(scope.TenantID)
+	scope.StoreID = strings.TrimSpace(scope.StoreID)
+	scope.OutletID = strings.TrimSpace(scope.OutletID)
+	scope.RequestID = strings.TrimSpace(scope.RequestID)
+	scope.ActorID = strings.TrimSpace(scope.ActorID)
+	if scope.TenantID == "" || scope.StoreID == "" || scope.OutletID == "" || scope.RequestID == "" || scope.ActorID == "" {
+		return PublishedReadScope{}, "tenant.required"
+	}
+	if !api.IsUUID(scope.TenantID) || !api.IsUUID(scope.StoreID) || !api.IsUUID(scope.OutletID) {
+		return PublishedReadScope{}, "request.validation_failed"
+	}
+	if scope.TenantID == coredb.PlatformTenantID {
+		return PublishedReadScope{}, "tenant.context_ambiguous"
+	}
+	for _, candidate := range scope.CandidateTenantIDs {
+		candidate = strings.TrimSpace(candidate)
+		if candidate != "" && (!api.IsUUID(candidate) || candidate != scope.TenantID) {
+			return PublishedReadScope{}, "tenant.context_ambiguous"
+		}
+	}
+	return scope, ""
+}
+
+func tenantContext(scope PublishedReadScope) coredb.TenantContext {
+	return coredb.TenantContext{
+		TenantID:           scope.TenantID,
+		CandidateTenantIDs: append([]string(nil), scope.CandidateTenantIDs...),
+		RequestID:          scope.RequestID,
+		ActorID:            scope.ActorID,
+	}
+}
+
+func categoryResponses(rows []coredb.CatalogCategory, scope PublishedReadScope) []CatalogCategoryResponse {
+	result := []CatalogCategoryResponse{}
+	for _, row := range rows {
+		if row.TenantID != scope.TenantID || row.StoreID != scope.StoreID || row.OutletID != scope.OutletID || row.Status != "active" {
+			continue
+		}
+		var parent *string
+		if row.ParentCategoryID.Valid {
+			parent = &row.ParentCategoryID.String
+		}
+		result = append(result, CatalogCategoryResponse{
+			CategoryID:       row.CategoryID,
+			ParentCategoryID: parent,
+			DisplayName:      row.DisplayName,
+			SortOrder:        row.SortOrder,
+		})
+	}
+	sort.SliceStable(result, func(i, j int) bool {
+		if result[i].SortOrder != result[j].SortOrder {
+			return result[i].SortOrder < result[j].SortOrder
+		}
+		if result[i].DisplayName != result[j].DisplayName {
+			return result[i].DisplayName < result[j].DisplayName
+		}
+		return result[i].CategoryID < result[j].CategoryID
+	})
+	return result
+}
+
+func categoriesAfter(rows []CatalogCategoryResponse, after CatalogCategoryResponse) []CatalogCategoryResponse {
+	for index, row := range rows {
+		if compareCategoryCursorTuple(row, after) > 0 {
+			return rows[index:]
+		}
+	}
+	return []CatalogCategoryResponse{}
+}
+
+func compareCategoryCursorTuple(left CatalogCategoryResponse, right CatalogCategoryResponse) int {
+	if left.SortOrder < right.SortOrder {
+		return -1
+	}
+	if left.SortOrder > right.SortOrder {
+		return 1
+	}
+	if left.DisplayName < right.DisplayName {
+		return -1
+	}
+	if left.DisplayName > right.DisplayName {
+		return 1
+	}
+	if left.CategoryID < right.CategoryID {
+		return -1
+	}
+	if left.CategoryID > right.CategoryID {
+		return 1
+	}
+	return 0
+}
+
+func listingRows(rows []coredb.PublishedCatalogListing, scope PublishedReadScope) []coredb.PublishedCatalogListing {
+	result := []coredb.PublishedCatalogListing{}
+	for _, row := range rows {
+		if !listingRowPublishedInScope(row, scope) {
+			continue
+		}
+		result = append(result, row)
+	}
+	sort.SliceStable(result, func(i, j int) bool {
+		if result[i].CategorySortOrder != result[j].CategorySortOrder {
+			return result[i].CategorySortOrder < result[j].CategorySortOrder
+		}
+		if result[i].ProductDisplayName != result[j].ProductDisplayName {
+			return result[i].ProductDisplayName < result[j].ProductDisplayName
+		}
+		return result[i].ListingID < result[j].ListingID
+	})
+	return result
+}
+
+func listingRowPublishedInScope(row coredb.PublishedCatalogListing, scope PublishedReadScope) bool {
+	return row.TenantID == scope.TenantID &&
+		row.StoreID == scope.StoreID &&
+		row.OutletID == scope.OutletID &&
+		row.ListingStatus == "published"
+}
+
+func listingSummaries(rows []coredb.PublishedCatalogListing) []CatalogListingSummary {
+	result := make([]CatalogListingSummary, 0, len(rows))
+	for _, row := range rows {
+		result = append(result, listingSummary(row))
+	}
+	return result
+}
+
+func listingSummary(row coredb.PublishedCatalogListing) CatalogListingSummary {
+	return CatalogListingSummary{
+		ListingID: row.ListingID,
+		Product: CatalogListingProductResponse{
+			ProductID:     row.ProductID,
+			DisplayName:   row.ProductDisplayName,
+			Brand:         nullableString(row.Brand),
+			PackSize:      row.PackSize,
+			UnitOfMeasure: row.UnitOfMeasure,
+			ImageUploadID: nullableString(row.ImageUploadID),
+		},
+		Category: CatalogListingCategoryResponse{
+			CategoryID:  row.CategoryID,
+			DisplayName: row.CategoryDisplayName,
+		},
+		Price: CatalogListingPriceResponse{
+			MRPPaise:          nullableInt32(row.MRPpaise),
+			SellingPricePaise: nullableInt32(row.SellingPricePaise),
+		},
+		Stock:          stockResponse(row),
+		IsOrderable:    row.IsOrderable,
+		ListingVersion: row.ListingVersion,
+	}
+}
+
+func listingDetail(row coredb.PublishedCatalogListing) CatalogListingDetail {
+	return CatalogListingDetail{
+		CatalogListingSummary: listingSummary(row),
+		SourceRefs:            sourceRefs(row),
+	}
+}
+
+func stockResponse(row coredb.PublishedCatalogListing) CatalogListingStockResponse {
+	state := "unknown"
+	if row.StockState.Valid && strings.TrimSpace(row.StockState.String) != "" {
+		state = row.StockState.String
+	}
+	return CatalogListingStockResponse{
+		QuantityAvailable: nullableString(row.QuantityAvailable),
+		State:             state,
+		Version:           nullableInt64(row.StockVersion),
+		FreshnessAt:       nullableTime(row.FreshnessAt),
+	}
+}
+
+func sourceRefs(row coredb.PublishedCatalogListing) []CatalogSourceRef {
+	refs := []CatalogSourceRef{}
+	if strings.TrimSpace(row.ListingSourceImportRunID) != "" {
+		refs = append(refs, CatalogSourceRef{Kind: "listing_import_run", ID: strings.TrimSpace(row.ListingSourceImportRunID)})
+	}
+	if row.StockSourceImportRunID.Valid && strings.TrimSpace(row.StockSourceImportRunID.String) != "" {
+		refs = append(refs, CatalogSourceRef{Kind: "stock_import_run", ID: strings.TrimSpace(row.StockSourceImportRunID.String)})
+	}
+	return refs
+}
+
+func nullableString(value sql.NullString) *string {
+	if !value.Valid {
+		return nil
+	}
+	result := value.String
+	return &result
+}
+
+func nullableInt32(value sql.NullInt32) *int32 {
+	if !value.Valid {
+		return nil
+	}
+	result := value.Int32
+	return &result
+}
+
+func nullableInt64(value sql.NullInt64) *int64 {
+	if !value.Valid {
+		return nil
+	}
+	result := value.Int64
+	return &result
+}
+
+func nullableTime(value sql.NullTime) *string {
+	if !value.Valid {
+		return nil
+	}
+	result := value.Time.UTC().Format(time.RFC3339)
+	return &result
+}
+
+func (h publishedReadHTTPHandler) decodeCategoryCursor(cursor string, scope PublishedReadScope, filterHash string) (CatalogCategoryResponse, error) {
+	payload, err := pagination.DecodeCursor(cursor, h.config.PaginationCursorSecret, catalogCategoriesOperationID, catalogTenantHash(scope), filterHash, catalogReadCursorMaxAge, h.config.Now())
+	if err != nil {
+		return CatalogCategoryResponse{}, err
+	}
+	if len(payload.LastRowTuple) != 3 {
+		return CatalogCategoryResponse{}, pagination.ErrCursorInvalid
+	}
+	sortOrder, err := strconv.ParseInt(payload.LastRowTuple[0], 10, 32)
+	if err != nil {
+		return CatalogCategoryResponse{}, pagination.ErrCursorInvalid
+	}
+	return CatalogCategoryResponse{
+		SortOrder:   int32(sortOrder),
+		DisplayName: payload.LastRowTuple[1],
+		CategoryID:  payload.LastRowTuple[2],
+	}, nil
+}
+
+func (h publishedReadHTTPHandler) encodeCategoryCursor(scope PublishedReadScope, filterHash string, last CatalogCategoryResponse) string {
+	token, err := pagination.EncodeCursor(pagination.CursorPayload{
+		OperationID:  catalogCategoriesOperationID,
+		TenantHash:   catalogTenantHash(scope),
+		FilterHash:   filterHash,
+		SortTuple:    []string{"sort_order", "display_name", "category_id"},
+		LastRowTuple: []string{strconv.Itoa(int(last.SortOrder)), last.DisplayName, last.CategoryID},
+		IssuedAtUnix: h.config.Now().Unix(),
+	}, h.config.PaginationCursorSecret)
+	if err != nil {
+		return ""
+	}
+	return token
+}
+
+func (h publishedReadHTTPHandler) decodeListingCursor(cursor string, scope PublishedReadScope, filterHash string) (coredb.ListPublishedListingsParams, error) {
+	payload, err := pagination.DecodeCursor(cursor, h.config.PaginationCursorSecret, catalogListingsOperationID, catalogTenantHash(scope), filterHash, catalogReadCursorMaxAge, h.config.Now())
+	if err != nil {
+		return coredb.ListPublishedListingsParams{}, err
+	}
+	if len(payload.LastRowTuple) != 3 {
+		return coredb.ListPublishedListingsParams{}, pagination.ErrCursorInvalid
+	}
+	sortOrder, err := strconv.ParseInt(payload.LastRowTuple[0], 10, 32)
+	if err != nil {
+		return coredb.ListPublishedListingsParams{}, pagination.ErrCursorInvalid
+	}
+	return coredb.ListPublishedListingsParams{
+		AfterCategorySortOrder:  sql.NullInt32{Int32: int32(sortOrder), Valid: true},
+		AfterProductDisplayName: payload.LastRowTuple[1],
+		AfterListingID:          payload.LastRowTuple[2],
+	}, nil
+}
+
+func (h publishedReadHTTPHandler) encodeListingCursor(scope PublishedReadScope, filterHash string, last coredb.PublishedCatalogListing) string {
+	token, err := pagination.EncodeCursor(pagination.CursorPayload{
+		OperationID:  catalogListingsOperationID,
+		TenantHash:   catalogTenantHash(scope),
+		FilterHash:   filterHash,
+		SortTuple:    []string{"category_sort_order", "product_display_name", "listing_id"},
+		LastRowTuple: []string{strconv.Itoa(int(last.CategorySortOrder)), last.ProductDisplayName, last.ListingID},
+		IssuedAtUnix: h.config.Now().Unix(),
+	}, h.config.PaginationCursorSecret)
+	if err != nil {
+		return ""
+	}
+	return token
+}
+
+func catalogTenantHash(scope PublishedReadScope) string {
+	sum := sha256.Sum256([]byte("catalog-read:" + scope.TenantID + "\x00" + scope.StoreID + "\x00" + scope.OutletID))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func problemForMissReason(reason ListingReadMissReason) string {
+	switch reason {
+	case ListingReadMissWrongStoreOrOutlet:
+		return string(ProblemWrongStoreOrOutlet)
+	case ListingReadMissNotPublished:
+		return string(ProblemListingNotPublished)
+	default:
+		return string(ProblemListingNotFound)
+	}
+}
+
+func problemCodeFromError(err error) string {
+	if err == nil {
+		return ""
+	}
+	if code := coredb.ErrorCode(err); code != "" {
+		return code
+	}
+	code := strings.TrimSpace(err.Error())
+	switch code {
+	case "tenant.required", "tenant.context_ambiguous", "request.validation_failed":
+		return code
+	default:
+		return "system.internal"
+	}
+}
+
+func writeCatalogDBProblem(w http.ResponseWriter, r *http.Request, err error) {
+	writeCatalogProblem(w, r, problemCodeFromError(err), nil, nil)
+}
+
+func writeCatalogProblem(w http.ResponseWriter, r *http.Request, code string, fields []api.ProblemField, meta map[string]any) {
+	problem := api.NewProblem(code, catalogRequestID(w, r), fields, meta)
+	apiversioning.ApplyProblemHeaders(w.Header(), problem.RequestID)
+	w.WriteHeader(problem.Status)
+	_ = json.NewEncoder(w).Encode(problem)
+}
+
+func writeCatalogJSON(w http.ResponseWriter, r *http.Request, status int, body any) {
+	requestID := catalogRequestID(w, r)
+	apiversioning.ApplyJSONHeaders(w.Header(), apiversioning.VersionHeaderContext{
+		RequestID:     requestID,
+		APIVersion:    apiversioning.DefaultAPIVersion,
+		SchemaVersion: apiversioning.DefaultSchemaVersion,
+	})
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+func catalogResponseMeta(w http.ResponseWriter, r *http.Request, now time.Time) api.ResponseMeta {
+	return api.NewSuccessEnvelope(map[string]any{}, catalogRequestID(w, r), catalogAPIVersion, now).Meta
+}
+
+func catalogRequestID(w http.ResponseWriter, r *http.Request) string {
+	value := w.Header().Get(api.RequestIDHeader)
+	if strings.TrimSpace(value) == "" {
+		value, _ = api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
+		w.Header().Set(api.RequestIDHeader, value)
+	}
+	return value
+}
+
+func queryInt(value string) int {
+	result, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil {
+		return 0
+	}
+	return result
+}
+
+type publishedReadPostgresDataSource struct {
+	beginner any
+}
+
+func (s publishedReadPostgresDataSource) WithTenant(ctx context.Context, tenant coredb.TenantContext, fn func(context.Context, PublishedReadQueries) error) error {
+	return coredb.WithTenant(ctx, s.beginner, tenant, func(ctx context.Context, tx coredb.Tx) error {
+		return fn(ctx, postgresPublishedReadQueries{Queries: coredb.New(tx), tx: tx})
+	})
+}
+
+type postgresPublishedReadQueries struct {
+	*coredb.Queries
+	tx coredb.Tx
+}
+
+func (q postgresPublishedReadQueries) ClassifyListingReadMiss(ctx context.Context, arg coredb.GetPublishedListingDetailParams) (ListingReadMissReason, error) {
+	var listingStatus string
+	var productStatus sql.NullString
+	var categoryStatus sql.NullString
+	err := q.tx.QueryRow(ctx, `
+		SELECT l.status, p.status, c.status
+		FROM listing l
+		LEFT JOIN product p
+		  ON p.tenant_id = l.tenant_id
+		  AND p.store_id = l.store_id
+		  AND p.outlet_id = l.outlet_id
+		  AND p.product_id = l.product_id
+		LEFT JOIN category c
+		  ON c.tenant_id = l.tenant_id
+		  AND c.store_id = l.store_id
+		  AND c.outlet_id = l.outlet_id
+		  AND c.category_id = l.category_id
+		WHERE l.tenant_id = $1::uuid
+		  AND l.store_id = $2::uuid
+		  AND l.outlet_id = $3::uuid
+		  AND l.listing_id = $4::uuid
+		LIMIT 1
+	`, arg.TenantID, arg.StoreID, arg.OutletID, arg.ListingID).Scan(&listingStatus, &productStatus, &categoryStatus)
+	if err == nil {
+		if listingStatus != "published" || !productStatus.Valid || productStatus.String != "published" ||
+			!categoryStatus.Valid || categoryStatus.String != "active" {
+			return ListingReadMissNotPublished, nil
+		}
+		return ListingReadMissNotFound, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+
+	var count int
+	err = q.tx.QueryRow(ctx, `
+		SELECT count(*)
+		FROM listing
+		WHERE tenant_id = $1::uuid
+		  AND listing_id = $2::uuid
+	`, arg.TenantID, arg.ListingID).Scan(&count)
+	if err != nil {
+		return "", err
+	}
+	if count > 0 {
+		return ListingReadMissWrongStoreOrOutlet, nil
+	}
+	return ListingReadMissNotFound, nil
+}

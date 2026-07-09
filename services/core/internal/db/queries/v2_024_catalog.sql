@@ -14,9 +14,12 @@ SELECT
   p.display_name AS product_display_name, p.brand, p.pack_size,
   p.unit_of_measure, p.barcode, p.local_sku, p.image_upload_id,
   l.category_id, c.display_name AS category_display_name,
+  c.sort_order AS category_sort_order,
   l.mrp_paise, l.selling_price_paise, l.is_orderable,
   l.status AS listing_status, l.version AS listing_version,
+  l.source_import_run_id AS listing_source_import_run_id,
   s.quantity_available, s.stock_state, s.version AS stock_version,
+  s.source_import_run_id AS stock_source_import_run_id,
   s.freshness_at
 FROM listing l
 JOIN product p
@@ -48,6 +51,14 @@ WHERE l.tenant_id = @tenant_id
     OR COALESCE(p.barcode, '') = @search_text
     OR COALESCE(p.local_sku, '') = @search_text
   )
+  AND (
+    sqlc.narg('after_category_sort_order')::integer IS NULL
+    OR (c.sort_order, p.display_name, l.listing_id::text) > (
+      sqlc.narg('after_category_sort_order')::integer,
+      @after_product_display_name::text,
+      @after_listing_id::text
+    )
+  )
 ORDER BY c.sort_order, p.display_name, l.listing_id
 LIMIT @limit_count;
 
@@ -57,9 +68,12 @@ SELECT
   p.display_name AS product_display_name, p.brand, p.pack_size,
   p.unit_of_measure, p.barcode, p.local_sku, p.image_upload_id,
   l.category_id, c.display_name AS category_display_name,
+  c.sort_order AS category_sort_order,
   l.mrp_paise, l.selling_price_paise, l.is_orderable,
   l.status AS listing_status, l.version AS listing_version,
+  l.source_import_run_id AS listing_source_import_run_id,
   s.quantity_available, s.stock_state, s.version AS stock_version,
+  s.source_import_run_id AS stock_source_import_run_id,
   s.freshness_at
 FROM listing l
 JOIN product p
@@ -181,9 +195,12 @@ SELECT
   p.display_name AS product_display_name, p.brand, p.pack_size,
   p.unit_of_measure, p.barcode, p.local_sku, p.image_upload_id,
   l.category_id, c.display_name AS category_display_name,
+  c.sort_order AS category_sort_order,
   l.mrp_paise, l.selling_price_paise, l.is_orderable,
   l.status AS listing_status, l.version AS listing_version,
+  l.source_import_run_id AS listing_source_import_run_id,
   s.quantity_available, s.stock_state, s.version AS stock_version,
+  s.source_import_run_id AS stock_source_import_run_id,
   s.freshness_at
 FROM listing l
 JOIN product p

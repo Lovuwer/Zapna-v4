@@ -1227,6 +1227,13 @@ function isAllowedV2032Path(path) {
     isAllowedV2004Path(path);
 }
 
+function isAllowedV2024Path(path) {
+  return /^\/v1\/catalog\/(?:categories|listings(?:\/\{listing_id\})?)$/.test(path) ||
+    path === "/v1/internal/source-truth/guardrails/check" ||
+    path === "/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}" ||
+    isAllowedV2004Path(path);
+}
+
 function isRetiredV2050CompatibilityAlias(operation) {
   return operation.key === "get /v1/version" && operation.operationId === "getVersion";
 }
@@ -1240,6 +1247,7 @@ function isRetiredV2050CompatibilityAliasPath(path, item, spec) {
 }
 
 export function isAllowedAPIPath(path, spec) {
+  if (spec === "V2-024") return isAllowedV2024Path(path);
   if (spec === "V2-032") return isAllowedV2032Path(path);
   if (!usesCurrentAPIRouteRoots(spec)) return isAllowedV2004Path(path);
   if (["/health", "/readiness", "/metrics", "/v1/openapi.json"].includes(path)) return true;
