@@ -77,7 +77,7 @@ func ParseQuantity(value any) (Quantity, error) {
 	case int64:
 		return quantityFromWholeUnits(typed)
 	case string:
-		text := strings.TrimSpace(typed)
+		text := typed
 		if wholePaisePattern.MatchString(text) {
 			wholeUnits, err := strconv.ParseInt(text, 10, 64)
 			if err != nil {

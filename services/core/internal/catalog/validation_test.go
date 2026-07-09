@@ -310,6 +310,9 @@ func TestValidationRejectsMalformedStateAndReadStockValues(t *testing.T) {
 		{name: "malformed read stock quantity", mutate: func(f *CatalogFixture) {
 			f.Stock.QuantityAvailable = "4.00"
 		}, want: ProblemStockUnavailable},
+		{name: "space padded read stock quantity", mutate: func(f *CatalogFixture) {
+			f.Stock.QuantityAvailable = " 4.000"
+		}, want: ProblemStockUnavailable},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -451,7 +454,7 @@ func TestValidationQuantityDisciplineAndDeterministicCompare(t *testing.T) {
 			t.Fatalf("ParseQuantity(%#v) returned error: %v", value, err)
 		}
 	}
-	for _, value := range []any{"4.0", "4.00", "04.000", "-1", "-1.000", "1.0000", int64(-1), float64(1), float32(1)} {
+	for _, value := range []any{"4.0", "4.00", "04.000", " 4.000", "4.000 ", " 4", "-1", "-1.000", "1.0000", int64(-1), float64(1), float32(1)} {
 		if _, err := ParseQuantity(value); err == nil {
 			t.Fatalf("ParseQuantity(%#v) succeeded, want rejection", value)
 		}
