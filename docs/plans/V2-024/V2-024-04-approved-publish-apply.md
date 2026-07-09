@@ -11,8 +11,8 @@
 ## Pull Request Coordination
 
 - Coordination branch: `codex/v2-024-pr`
-- Pull request: created from this branch; update this section with the PR number and URL after creation.
-- All V2-024 implementation and review agents must attach commits, verification evidence, and review notes to this PR unless the user explicitly requests a separate PR.
+- Coordination pull request: [Lovuwer/Zapna-v4#1](https://github.com/Lovuwer/Zapna-v4/pull/1)
+- All V2-024 implementation and review agents must work on PR #1 by attaching commits, verification evidence, and review notes there unless the user explicitly requests a separate PR.
 
 ## Source Inputs
 
