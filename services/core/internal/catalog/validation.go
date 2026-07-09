@@ -7,6 +7,8 @@ import (
 	"strings"
 )
 
+const maxWholeQuantityUnits = int64(9223372036854775)
+
 var (
 	wholePaisePattern     = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
 	quantityPattern       = regexp.MustCompile(`^(0|[1-9][0-9]*)\.[0-9]{3}$`)
@@ -63,24 +65,48 @@ func paiseFromInt64(value int64) (Paise, error) {
 }
 
 func ParseQuantity(value any) (Quantity, error) {
-	text, ok := value.(string)
-	if !ok {
+	switch typed := value.(type) {
+	case int:
+		return quantityFromWholeUnits(int64(typed))
+	case int32:
+		return quantityFromWholeUnits(int64(typed))
+	case int64:
+		return quantityFromWholeUnits(typed)
+	case string:
+		text := strings.TrimSpace(typed)
+		if wholePaisePattern.MatchString(text) {
+			wholeUnits, err := strconv.ParseInt(text, 10, 64)
+			if err != nil {
+				return Quantity{}, validationError("quantity_available", "invalid_quantity")
+			}
+			return quantityFromWholeUnits(wholeUnits)
+		}
+		if !quantityPattern.MatchString(text) {
+			return Quantity{}, validationError("quantity_available", "invalid_quantity")
+		}
+		whole, fraction, _ := strings.Cut(text, ".")
+		wholeUnits, err := strconv.ParseInt(whole, 10, 64)
+		if err != nil {
+			return Quantity{}, validationError("quantity_available", "invalid_quantity")
+		}
+		fractionUnits, err := strconv.ParseInt(fraction, 10, 64)
+		if err != nil {
+			return Quantity{}, validationError("quantity_available", "invalid_quantity")
+		}
+		if wholeUnits > maxWholeQuantityUnits {
+			return Quantity{}, validationError("quantity_available", "invalid_quantity")
+		}
+		return Quantity{milliUnits: wholeUnits*1000 + fractionUnits}, nil
+	default:
 		return Quantity{}, validationError("quantity_available", "invalid_quantity")
 	}
-	text = strings.TrimSpace(text)
-	if !quantityPattern.MatchString(text) {
+}
+
+func quantityFromWholeUnits(value int64) (Quantity, error) {
+	if value < 0 || value > maxWholeQuantityUnits {
 		return Quantity{}, validationError("quantity_available", "invalid_quantity")
 	}
-	whole, fraction, _ := strings.Cut(text, ".")
-	wholeUnits, err := strconv.ParseInt(whole, 10, 64)
-	if err != nil {
-		return Quantity{}, validationError("quantity_available", "invalid_quantity")
-	}
-	fractionUnits, err := strconv.ParseInt(fraction, 10, 64)
-	if err != nil {
-		return Quantity{}, validationError("quantity_available", "invalid_quantity")
-	}
-	return Quantity{milliUnits: wholeUnits*1000 + fractionUnits}, nil
+	return Quantity{milliUnits: value * 1000}, nil
 }
 
 func (quantity Quantity) AtLeast(requested Quantity) bool {
@@ -133,8 +159,8 @@ func ValidatePublishInput(input CatalogFixture) ValidationResult {
 			return problem(ProblemListingNotPublished, "listing", "published_dependencies_inactive")
 		}
 	}
-	if strings.TrimSpace(input.Listing.SourceImportRunID) == "" || strings.TrimSpace(input.Stock.SourceImportRunID) == "" {
-		return problem(ProblemPublishNotApproved, "source_import_run_id", "approved_publish_lineage_required")
+	if result := validatePublishLineage(input); !result.OK() {
+		return result
 	}
 	if result := validateListingMoney(input.Listing); !result.OK() {
 		return result
@@ -155,6 +181,9 @@ func ValidatePublishedReadEligibility(input CatalogFixture) ValidationResult {
 		return result
 	}
 	if result := validateStockLink(input); !result.OK() {
+		return result
+	}
+	if result := validatePublishLineage(input); !result.OK() {
 		return result
 	}
 	if input.Listing.Status != ListingStatusPublished || input.Product.Status != ProductStatusPublished || input.Category.Status != CategoryStatusActive {
@@ -209,6 +238,9 @@ func ValidateCheckoutSnapshotEligibility(request CheckoutSnapshotRequest) Valida
 }
 
 func ValidateOperatorVisibilityAction(request VisibilityActionRequest) ValidationResult {
+	if result := validateVisibilityListing(request.Listing); !result.OK() {
+		return result
+	}
 	switch request.Action {
 	case VisibilityActionHide:
 		if request.Listing.Status == ListingStatusPublished && !request.TargetOrderable && request.TargetStatus == ListingStatusHidden {
@@ -335,6 +367,26 @@ func validateStockLink(input CatalogFixture) ValidationResult {
 		strings.TrimSpace(input.Listing.ListingID) == "" ||
 		input.Stock.ListingID != input.Listing.ListingID {
 		return problem(ProblemStockUnavailable, "listing_id", "stock_listing_mismatch")
+	}
+	return okResult()
+}
+
+func validatePublishLineage(input CatalogFixture) ValidationResult {
+	if strings.TrimSpace(input.Listing.SourceImportRunID) == "" || strings.TrimSpace(input.Stock.SourceImportRunID) == "" {
+		return problem(ProblemPublishNotApproved, "source_import_run_id", "approved_publish_lineage_required")
+	}
+	return okResult()
+}
+
+func validateVisibilityListing(listing CatalogListing) ValidationResult {
+	if !completeScope(listing.Scope) {
+		return problem(ProblemWrongStoreOrOutlet, "scope", "tenant_store_outlet_required")
+	}
+	if strings.TrimSpace(listing.ListingID) == "" {
+		return problem(ProblemListingNotFound, "listing_id", "listing_id_required")
+	}
+	if strings.TrimSpace(listing.SourceImportRunID) == "" {
+		return problem(ProblemPublishNotApproved, "source_import_run_id", "approved_publish_lineage_required")
 	}
 	return okResult()
 }

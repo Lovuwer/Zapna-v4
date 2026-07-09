@@ -166,6 +166,32 @@ func TestValidationPublishedListingRequirements(t *testing.T) {
 	}
 }
 
+func TestValidationRejectsMissingPublishedLineageForReadsAndCheckout(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*CatalogFixture)
+	}{
+		{name: "missing listing lineage", mutate: func(f *CatalogFixture) {
+			f.Listing.SourceImportRunID = ""
+		}},
+		{name: "missing stock lineage", mutate: func(f *CatalogFixture) {
+			f.Stock.SourceImportRunID = ""
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := publishedFixture()
+			tt.mutate(&fixture)
+
+			assertProblem(t, ValidatePublishedReadEligibility(fixture), ProblemPublishNotApproved)
+			assertProblem(t, ValidateCheckoutSnapshotEligibility(CheckoutSnapshotRequest{
+				Context:           fixture,
+				RequestedQuantity: "1.000",
+			}), ProblemPublishNotApproved)
+		})
+	}
+}
+
 func TestValidationRejectsBlankOperationalScope(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -271,6 +297,9 @@ func TestValidationPublishedReadsRejectWrongStockScope(t *testing.T) {
 
 func TestValidationOperatorVisibilityActionsMatchSpec(t *testing.T) {
 	published := publishedFixture().Listing
+	hidden := published
+	hidden.Status = ListingStatusHidden
+	hidden.IsOrderable = false
 	for _, request := range []VisibilityActionRequest{
 		{
 			Listing:         published,
@@ -279,9 +308,7 @@ func TestValidationOperatorVisibilityActionsMatchSpec(t *testing.T) {
 			TargetOrderable: false,
 		},
 		{
-			Listing: CatalogListing{
-				Status: ListingStatusHidden,
-			},
+			Listing:         hidden,
 			Action:          VisibilityActionUnhide,
 			TargetStatus:    ListingStatusPublished,
 			TargetOrderable: true,
@@ -298,13 +325,47 @@ func TestValidationOperatorVisibilityActionsMatchSpec(t *testing.T) {
 		}
 	}
 
+	paused := published
+	paused.IsOrderable = false
 	result := ValidateOperatorVisibilityAction(VisibilityActionRequest{
-		Listing:         CatalogListing{Status: ListingStatusPublished, IsOrderable: false},
+		Listing:         paused,
 		Action:          VisibilityAction("resume"),
 		TargetStatus:    ListingStatusPublished,
 		TargetOrderable: true,
 	})
 	assertProblem(t, result, ProblemListingNotPublished)
+}
+
+func TestValidationOperatorVisibilityRejectsUnscopedListing(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*CatalogListing)
+		want   ProblemCode
+	}{
+		{name: "blank scope", mutate: func(listing *CatalogListing) {
+			listing.Scope = CatalogScope{}
+		}, want: ProblemWrongStoreOrOutlet},
+		{name: "missing listing id", mutate: func(listing *CatalogListing) {
+			listing.ListingID = ""
+		}, want: ProblemListingNotFound},
+		{name: "missing publish lineage", mutate: func(listing *CatalogListing) {
+			listing.SourceImportRunID = ""
+		}, want: ProblemPublishNotApproved},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			listing := publishedFixture().Listing
+			tt.mutate(&listing)
+
+			result := ValidateOperatorVisibilityAction(VisibilityActionRequest{
+				Listing:         listing,
+				Action:          VisibilityActionHide,
+				TargetStatus:    ListingStatusHidden,
+				TargetOrderable: false,
+			})
+			assertProblem(t, result, tt.want)
+		})
+	}
 }
 
 func TestValidationCheckoutRequiresOrderableListingVersionAndEnoughStock(t *testing.T) {
@@ -358,10 +419,31 @@ func TestValidationQuantityDisciplineAndDeterministicCompare(t *testing.T) {
 	if !available.AtLeast(requested) {
 		t.Fatalf("available quantity should satisfy requested quantity")
 	}
-	for _, value := range []any{"4", "4.0", "4.00", "04.000", "-1.000", "1.0000", float64(1), float32(1)} {
+	for _, value := range []any{"4", int64(4), int(4), "0"} {
+		if _, err := ParseQuantity(value); err != nil {
+			t.Fatalf("ParseQuantity(%#v) returned error: %v", value, err)
+		}
+	}
+	for _, value := range []any{"4.0", "4.00", "04.000", "-1", "-1.000", "1.0000", int64(-1), float64(1), float32(1)} {
 		if _, err := ParseQuantity(value); err == nil {
 			t.Fatalf("ParseQuantity(%#v) succeeded, want rejection", value)
 		}
+	}
+}
+
+func TestValidationIntegerQuantitiesFlowThroughPublishAndCheckout(t *testing.T) {
+	fixture := publishedFixture()
+	fixture.Stock.QuantityAvailable = "4"
+	if result := ValidatePublishInput(fixture); !result.OK() {
+		t.Fatalf("ValidatePublishInput(integer quantity) = %#v, want OK", result)
+	}
+
+	result := ValidateCheckoutSnapshotEligibility(CheckoutSnapshotRequest{
+		Context:           fixture,
+		RequestedQuantity: "3",
+	})
+	if !result.OK() {
+		t.Fatalf("ValidateCheckoutSnapshotEligibility(integer quantity) = %#v, want OK", result)
 	}
 }
 
