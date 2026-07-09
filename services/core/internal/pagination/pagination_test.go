@@ -48,4 +48,7 @@ func TestNormalizeLimitDefaultsAndCaps(t *testing.T) {
 	if got := NormalizeLimit(250, 25, 100); got != 100 {
 		t.Fatalf("expected capped limit, got %d", got)
 	}
+	if got := NormalizeLimit(250, 25, 200); got != 200 {
+		t.Fatalf("expected caller-supplied max limit, got %d", got)
+	}
 }

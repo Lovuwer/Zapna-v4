@@ -6,7 +6,16 @@ WHERE tenant_id = @tenant_id
   AND store_id = @store_id
   AND outlet_id = @outlet_id
   AND status = 'active'
-ORDER BY sort_order, display_name, category_id;
+  AND (
+    sqlc.narg('after_sort_order')::integer IS NULL
+    OR (sort_order, display_name, category_id::text) > (
+      sqlc.narg('after_sort_order')::integer,
+      @after_display_name::text,
+      @after_category_id::text
+    )
+  )
+ORDER BY sort_order, display_name, category_id::text
+LIMIT @limit_count;
 
 -- name: ListPublishedListings :many
 SELECT
@@ -59,7 +68,7 @@ WHERE l.tenant_id = @tenant_id
       @after_listing_id::text
     )
   )
-ORDER BY c.sort_order, p.display_name, l.listing_id
+ORDER BY c.sort_order, p.display_name, l.listing_id::text
 LIMIT @limit_count;
 
 -- name: GetPublishedListingDetail :one

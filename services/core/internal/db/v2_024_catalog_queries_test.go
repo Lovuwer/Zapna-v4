@@ -45,10 +45,17 @@ func TestV2024CatalogSQLCSourceMatchesPublishedReadContract(t *testing.T) {
 		"c.sort_order AS category_sort_order",
 		"l.source_import_run_id AS listing_source_import_run_id",
 		"s.source_import_run_id AS stock_source_import_run_id",
+		"sqlc.narg('after_sort_order')",
+		"(sort_order, display_name, category_id::text)",
+		"@after_display_name::text",
+		"@after_category_id::text",
+		"ORDER BY sort_order, display_name, category_id::text",
+		"LIMIT @limit_count",
 		"sqlc.narg('after_category_sort_order')",
 		"(c.sort_order, p.display_name, l.listing_id::text)",
 		"@after_product_display_name::text",
 		"@after_listing_id::text",
+		"ORDER BY c.sort_order, p.display_name, l.listing_id::text",
 	} {
 		if !strings.Contains(sql, required) {
 			t.Fatalf("v2_024_catalog.sql missing published-read contract fragment %q", required)

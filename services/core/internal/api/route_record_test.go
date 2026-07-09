@@ -213,11 +213,14 @@ func TestCatalogRouteRecordsAreReadOnlyTenantScoped(t *testing.T) {
 		if record.Method != http.MethodGet || record.IdempotencyScope != "" {
 			t.Fatalf("%s must be read-only without idempotency, got method:%s idempotency:%q", record.OperationID, record.Method, record.IdempotencyScope)
 		}
-		if record.AuthAudience != "customer" || record.AuthClass != AuthClassBearer || record.AuthAdapter != "ZapnaAuthAdapter" {
+		if record.AuthAudience != "customer_or_staff_or_service" || record.AuthClass != AuthClassBearer || record.AuthAdapter != "ZapnaAuthAdapter" {
 			t.Fatalf("%s auth metadata = audience:%s class:%s adapter:%s", record.OperationID, record.AuthAudience, record.AuthClass, record.AuthAdapter)
 		}
 		if record.TenantSource != TenantSourceJWTMembership || record.ObjectPredicate != "none" || record.Capability != "catalog.read" {
 			t.Fatalf("%s tenant/object/capability = %s/%s/%s", record.OperationID, record.TenantSource, record.ObjectPredicate, record.Capability)
+		}
+		if record.RateLimitPolicyKey != "catalog.read.default.v1" {
+			t.Fatalf("%s rate-limit policy = %s, want catalog.read.default.v1", record.OperationID, record.RateLimitPolicyKey)
 		}
 		for _, code := range []string{"auth.capability_denied", "tenant.required", "tenant.context_ambiguous", "catalog.feature_disabled", "system.dependency_unready"} {
 			if !stringSliceContains(record.ErrorCodes, code) {

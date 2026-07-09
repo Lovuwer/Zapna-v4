@@ -43,9 +43,9 @@ func TestCatalogReadCategoriesGuardDisabledDoesNotQuery(t *testing.T) {
 func TestCatalogReadCategoriesUseTenantScopeAndActiveStableOrdering(t *testing.T) {
 	store := &fakePublishedReadStore{
 		categories: []coredb.CatalogCategory{
+			{TenantID: readTestTenantID, StoreID: readTestStoreID, OutletID: readTestOutletID, CategoryID: "11111111-aaaa-4aaa-8aaa-111111111111", DisplayName: "Atta", SortOrder: 10, Status: "active"},
 			{TenantID: readTestTenantID, StoreID: readTestStoreID, OutletID: readTestOutletID, CategoryID: "33333333-aaaa-4aaa-8aaa-333333333333", DisplayName: "Hidden", SortOrder: 0, Status: "hidden"},
 			{TenantID: readTestTenantID, StoreID: readTestStoreID, OutletID: readTestOutletID, CategoryID: "22222222-aaaa-4aaa-8aaa-222222222222", ParentCategoryID: sql.NullString{String: "11111111-aaaa-4aaa-8aaa-111111111111", Valid: true}, DisplayName: "Rice", SortOrder: 20, Status: "active"},
-			{TenantID: readTestTenantID, StoreID: readTestStoreID, OutletID: readTestOutletID, CategoryID: "11111111-aaaa-4aaa-8aaa-111111111111", DisplayName: "Atta", SortOrder: 10, Status: "active"},
 		},
 	}
 	handler := NewPublishedReadHTTPHandler(PublishedReadHTTPConfig{
@@ -65,7 +65,11 @@ func TestCatalogReadCategoriesUseTenantScopeAndActiveStableOrdering(t *testing.T
 		t.Fatalf("categories store calls = withTenant:%d category:%d", store.withTenantCalls, store.categoryCalls)
 	}
 	assertTenantScope(t, store.tenantContext)
-	if store.categoryParams != (coredb.ListPublishedCategoriesParams{TenantID: readTestTenantID, StoreID: readTestStoreID, OutletID: readTestOutletID}) {
+	if store.categoryParams.TenantID != readTestTenantID ||
+		store.categoryParams.StoreID != readTestStoreID ||
+		store.categoryParams.OutletID != readTestOutletID ||
+		store.categoryParams.LimitCount != 2 ||
+		store.categoryParams.AfterSortOrder.Valid {
 		t.Fatalf("category params = %#v", store.categoryParams)
 	}
 
@@ -81,6 +85,9 @@ func TestCatalogReadCategoriesUseTenantScopeAndActiveStableOrdering(t *testing.T
 		t.Fatalf("category page metadata = %#v, want signed cursor with stable sort", envelope.Data.Page)
 	}
 
+	store.categories = []coredb.CatalogCategory{
+		{TenantID: readTestTenantID, StoreID: readTestStoreID, OutletID: readTestOutletID, CategoryID: "22222222-aaaa-4aaa-8aaa-222222222222", ParentCategoryID: sql.NullString{String: "11111111-aaaa-4aaa-8aaa-111111111111", Valid: true}, DisplayName: "Rice", SortOrder: 20, Status: "active"},
+	}
 	secondPage := serveCatalogRead(handler, http.MethodGet, "/v1/catalog/categories?limit=1&cursor="+envelope.Data.Page.NextCursor)
 	if secondPage.Code != http.StatusOK {
 		t.Fatalf("second category page status = %d, want 200: %s", secondPage.Code, secondPage.Body.String())
@@ -92,6 +99,81 @@ func TestCatalogReadCategoriesUseTenantScopeAndActiveStableOrdering(t *testing.T
 	}
 	if secondEnvelope.Data.Categories[0].ParentCategoryID == nil || *secondEnvelope.Data.Categories[0].ParentCategoryID != "11111111-aaaa-4aaa-8aaa-111111111111" {
 		t.Fatalf("parent category id = %#v", secondEnvelope.Data.Categories[0].ParentCategoryID)
+	}
+	if !store.categoryParams.AfterSortOrder.Valid ||
+		store.categoryParams.AfterSortOrder.Int32 != 10 ||
+		store.categoryParams.AfterDisplayName != "Atta" ||
+		store.categoryParams.AfterCategoryID != "11111111-aaaa-4aaa-8aaa-111111111111" ||
+		store.categoryParams.LimitCount != 2 {
+		t.Fatalf("second page category params = %#v, want cursor tuple and limit+1", store.categoryParams)
+	}
+}
+
+func TestCatalogReadCategoriesPreserveDatabaseKeysetOrderForCursor(t *testing.T) {
+	first := coredb.CatalogCategory{TenantID: readTestTenantID, StoreID: readTestStoreID, OutletID: readTestOutletID, CategoryID: "11111111-aaaa-4aaa-8aaa-111111111111", DisplayName: "zeta", SortOrder: 10, Status: "active"}
+	second := coredb.CatalogCategory{TenantID: readTestTenantID, StoreID: readTestStoreID, OutletID: readTestOutletID, CategoryID: "22222222-aaaa-4aaa-8aaa-222222222222", DisplayName: "Alpha", SortOrder: 10, Status: "active"}
+	store := &fakePublishedReadStore{categories: []coredb.CatalogCategory{first, second}}
+	handler := NewPublishedReadHTTPHandler(PublishedReadHTTPConfig{
+		DataSource:             store,
+		GuardSnapshot:          enabledPublishedReadGuards(),
+		ScopeResolver:          fixedReadScope(validReadScope()),
+		Now:                    readTestNow,
+		PaginationCursorSecret: []byte("catalog-read-test-secret"),
+	})
+
+	response := serveCatalogRead(handler, http.MethodGet, "/v1/catalog/categories?limit=1")
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("category page status = %d, want 200: %s", response.Code, response.Body.String())
+	}
+	var envelope CatalogCategoryListEnvelope
+	decodeCatalogJSON(t, response, &envelope)
+	if len(envelope.Data.Categories) != 1 || envelope.Data.Categories[0].CategoryID != first.CategoryID {
+		t.Fatalf("category page reordered DB keyset rows: %#v", envelope.Data.Categories)
+	}
+	if !envelope.Data.Page.HasMore || envelope.Data.Page.NextCursor == "" {
+		t.Fatalf("category page metadata = %#v, want cursor", envelope.Data.Page)
+	}
+
+	store.categories = nil
+	secondPage := serveCatalogRead(handler, http.MethodGet, "/v1/catalog/categories?limit=1&cursor="+envelope.Data.Page.NextCursor)
+	if secondPage.Code != http.StatusOK {
+		t.Fatalf("second category page status = %d, want 200: %s", secondPage.Code, secondPage.Body.String())
+	}
+	if !store.categoryParams.AfterSortOrder.Valid ||
+		store.categoryParams.AfterSortOrder.Int32 != first.SortOrder ||
+		store.categoryParams.AfterDisplayName != first.DisplayName ||
+		store.categoryParams.AfterCategoryID != first.CategoryID {
+		t.Fatalf("category cursor params = %#v, want DB-order last row tuple", store.categoryParams)
+	}
+}
+
+func TestCatalogReadCategoriesHonorsDocumentedMaxLimit(t *testing.T) {
+	store := &fakePublishedReadStore{
+		categories: []coredb.CatalogCategory{
+			{TenantID: readTestTenantID, StoreID: readTestStoreID, OutletID: readTestOutletID, CategoryID: "11111111-aaaa-4aaa-8aaa-111111111111", DisplayName: "Atta", SortOrder: 10, Status: "active"},
+		},
+	}
+	handler := NewPublishedReadHTTPHandler(PublishedReadHTTPConfig{
+		DataSource:             store,
+		GuardSnapshot:          enabledPublishedReadGuards(),
+		ScopeResolver:          fixedReadScope(validReadScope()),
+		Now:                    readTestNow,
+		PaginationCursorSecret: []byte("catalog-read-test-secret"),
+	})
+
+	response := serveCatalogRead(handler, http.MethodGet, "/v1/catalog/categories?limit=250")
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("category status = %d, want 200: %s", response.Code, response.Body.String())
+	}
+	var envelope CatalogCategoryListEnvelope
+	decodeCatalogJSON(t, response, &envelope)
+	if envelope.Data.Page.Limit != catalogCategoryMaxLimit {
+		t.Fatalf("category page limit = %d, want documented max %d", envelope.Data.Page.Limit, catalogCategoryMaxLimit)
+	}
+	if store.categoryParams.LimitCount != int32(catalogCategoryMaxLimit+1) {
+		t.Fatalf("category DB limit = %d, want max+1", store.categoryParams.LimitCount)
 	}
 }
 
@@ -134,6 +216,9 @@ func TestCatalogReadRejectsMalformedIDsBeforeQuery(t *testing.T) {
 		{name: "bad outlet", scope: PublishedReadScope{TenantID: readTestTenantID, StoreID: readTestStoreID, OutletID: "not-a-uuid", RequestID: readTestRequestID, ActorID: readTestActorID}, target: "/v1/catalog/categories"},
 		{name: "bad category filter", scope: validReadScope(), target: "/v1/catalog/listings?category_id=not-a-uuid"},
 		{name: "bad listing path", scope: validReadScope(), target: "/v1/catalog/listings/not-a-uuid"},
+		{name: "oversized category cursor", scope: validReadScope(), target: "/v1/catalog/categories?cursor=" + strings.Repeat("x", catalogCursorMaxLength+1)},
+		{name: "oversized listing cursor", scope: validReadScope(), target: "/v1/catalog/listings?cursor=" + strings.Repeat("x", catalogCursorMaxLength+1)},
+		{name: "oversized listing search", scope: validReadScope(), target: "/v1/catalog/listings?search=" + strings.Repeat("x", catalogSearchMaxLength+1)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			store := &fakePublishedReadStore{}
@@ -167,7 +252,7 @@ func TestCatalogReadListingsUsePublishedRowsPricePaiseStockAndSignedCursor(t *te
 	second := publishedListing("22222222-bbbb-4bbb-8bbb-222222222222", "Basmati Rice Premium", 20)
 	hidden := publishedListing("33333333-bbbb-4bbb-8bbb-333333333333", "Hidden", 30)
 	hidden.ListingStatus = "hidden"
-	store := &fakePublishedReadStore{listings: []coredb.PublishedCatalogListing{second, hidden, first}}
+	store := &fakePublishedReadStore{listings: []coredb.PublishedCatalogListing{first, hidden, second}}
 	handler := NewPublishedReadHTTPHandler(PublishedReadHTTPConfig{
 		DataSource:             store,
 		GuardSnapshot:          enabledPublishedReadGuards(),
@@ -213,6 +298,7 @@ func TestCatalogReadListingsUsePublishedRowsPricePaiseStockAndSignedCursor(t *te
 		}
 	}
 
+	store.listings = nil
 	secondPage := serveCatalogRead(handler, http.MethodGet, "/v1/catalog/listings?category_id="+first.CategoryID+"&search=basmati&limit=1&cursor="+envelope.Data.Page.NextCursor)
 	if secondPage.Code != http.StatusOK {
 		t.Fatalf("second page status = %d, want 200: %s", secondPage.Code, secondPage.Body.String())
@@ -220,6 +306,45 @@ func TestCatalogReadListingsUsePublishedRowsPricePaiseStockAndSignedCursor(t *te
 	if store.listParams.AfterListingID != first.ListingID || store.listParams.AfterProductDisplayName != first.ProductDisplayName ||
 		!store.listParams.AfterCategorySortOrder.Valid || store.listParams.AfterCategorySortOrder.Int32 != first.CategorySortOrder {
 		t.Fatalf("cursor was not decoded into stable DB params: %#v", store.listParams)
+	}
+}
+
+func TestCatalogReadListingsPreserveDatabaseKeysetOrderForCursor(t *testing.T) {
+	first := publishedListing("11111111-bbbb-4bbb-8bbb-111111111111", "zeta rice", 10)
+	second := publishedListing("22222222-bbbb-4bbb-8bbb-222222222222", "Alpha rice", 10)
+	store := &fakePublishedReadStore{listings: []coredb.PublishedCatalogListing{first, second}}
+	handler := NewPublishedReadHTTPHandler(PublishedReadHTTPConfig{
+		DataSource:             store,
+		GuardSnapshot:          enabledPublishedReadGuards(),
+		ScopeResolver:          fixedReadScope(validReadScope()),
+		Now:                    readTestNow,
+		PaginationCursorSecret: []byte("catalog-read-test-secret"),
+	})
+
+	response := serveCatalogRead(handler, http.MethodGet, "/v1/catalog/listings?limit=1")
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("listing page status = %d, want 200: %s", response.Code, response.Body.String())
+	}
+	var envelope CatalogListingListEnvelope
+	decodeCatalogJSON(t, response, &envelope)
+	if len(envelope.Data.Listings) != 1 || envelope.Data.Listings[0].ListingID != first.ListingID {
+		t.Fatalf("listing page reordered DB keyset rows: %#v", envelope.Data.Listings)
+	}
+	if !envelope.Data.Page.HasMore || envelope.Data.Page.NextCursor == "" {
+		t.Fatalf("listing page metadata = %#v, want cursor", envelope.Data.Page)
+	}
+
+	store.listings = nil
+	secondPage := serveCatalogRead(handler, http.MethodGet, "/v1/catalog/listings?limit=1&cursor="+envelope.Data.Page.NextCursor)
+	if secondPage.Code != http.StatusOK {
+		t.Fatalf("second listing page status = %d, want 200: %s", secondPage.Code, secondPage.Body.String())
+	}
+	if !store.listParams.AfterCategorySortOrder.Valid ||
+		store.listParams.AfterCategorySortOrder.Int32 != first.CategorySortOrder ||
+		store.listParams.AfterProductDisplayName != first.ProductDisplayName ||
+		store.listParams.AfterListingID != first.ListingID {
+		t.Fatalf("listing cursor params = %#v, want DB-order last row tuple", store.listParams)
 	}
 }
 

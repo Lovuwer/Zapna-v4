@@ -79,20 +79,71 @@ Expected output:
 
 ## Implementation Evidence
 
-Fresh V2-024-03 implementation and review evidence was recorded on `codex/v2-024-pr` for PR #1.
+Fresh V2-024-03 production-review evidence was recorded on `codex/v2-024-pr` for PR #1 in `artifacts/V2-024-03/production-review-20260709/`.
 
-| Command | Exit | Summary | Artifact |
-| --- | ---: | --- | --- |
-| `Push-Location services/core; go test ./internal/catalog ./internal/httpserver ./internal/api -run "TestCatalogRead\|TestV2024PublishedRead\|TestOpenAPIRouteKeysIncludeCatalogReadRoutes\|TestOpenAPICatalogReadContract\|TestCatalogRouteRecordsAreReadOnlyTenantScoped" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }` | 0 | Catalog handler, runtime route inventory, and API contract/route metadata tests passed. | `artifacts/V2-024-03/go-test-catalog-httpserver-api-final.txt` |
-| `corepack pnpm api:generate --report json --spec V2-024` | 0 | OpenAPI snapshots, compatibility aliases, TypeScript client, and manifest regenerated. | `artifacts/V2-024-03/api-generate-after-detail-error-code.json` |
-| `corepack pnpm api:lint --report json --spec V2-024` | 0 | API lint passed `959` checks with `0` failures and `0` warnings. | `artifacts/V2-024-03/api-lint-final-after-detail-error-code.json` |
-| `corepack pnpm api:check-drift --report json --spec V2-024` | 0 | Drift gate passed `5` checks with generated OpenAPI/client/manifest current. | `artifacts/V2-024-03/api-check-drift-final-after-detail-error-code.json` |
-| `Push-Location services/core; go test ./internal/db -run "TestV2024CatalogSQLC" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }` | 0 | Canonical V2-024 sqlc source preserves category sort, stable listing cursor tuple, and safe source import refs. | command output |
+Foundation usage evidence:
 
-Independent GPT-5.4 review loop:
+- Owning foundation specs: V2-004 for tenant/route/RLS runtime controls, V2-026 for auth/capability/session behavior, V2-050 for route records/OpenAPI/API gates, and V2-001 for repo release/gate infrastructure.
+- Forbidden dependencies avoided: no V2-048 rollout/feature-flag dependency, no live POS/ERP adapter, no Frappe/POSNext runtime scaffold, no Meilisearch service, no route optimization/3PL, no PhonePe/payment-provider work, and no automatic reconciliation.
+- Required foundation guide note: `docs/agent-guides/v2-foundation-spec-usage.md` is absent in this checkout; the owning foundations and forbidden dependencies above were recorded from `AGENTS.md` and the active V2 direction.
 
-- First pass found material issues in `/v1/catalog` namespace registration, category page schema/client typing, sqlc source/query drift, malformed UUID validation, and route verification coverage.
-- Fixes added the canonical `/v1/catalog` namespace, public route inventory regression, category page schema and generated client coverage, sqlc source cursor/source-ref coverage, pre-query UUID validation, detail-route `request.validation_failed` metadata, and an expanded slice verification command.
-- Final GPT-5.4 `xhigh` high-risk review reported `NO BLOCKING OR MATERIAL FINDINGS` for tenant/auth/RLS/privacy/source-of-truth surfaces.
-- Final GPT-5.4 `high` API/contract review reported `NO BLOCKING OR MATERIAL FINDINGS`.
-- Production readiness for the full V2-024 plan set remains blocked for the independent V2-024-08 readiness verdict; this slice does not self-approve production readiness.
+Verification commands:
+
+- `go test ./internal/pagination ./internal/catalog ./internal/httpserver -run "TestNormalizeLimitDefaultsAndCaps|TestCatalogReadCategoriesHonorsDocumentedMaxLimit|TestCatalogRead(Categories|Listings)PreserveDatabaseKeysetOrderForCursor|TestCatalogReadRateLimitUsesResolvedSecurityBeforeTenantBucket|TestActorTenantRouteRateLimitBucketUsesAuthenticatedContext" -count=1`
+  - Exit: 0
+  - Summary: targeted regressions for category max limit, DB-order keyset cursors, and auth-before-rate-limit catalog bucketing passed.
+  - Artifact: `artifacts/V2-024-03/production-review-20260709/go-test-review-regressions-final.txt`
+- `go test ./internal/catalog ./internal/httpserver ./internal/api -run "TestCatalogRead|TestV2024PublishedRead|TestOpenAPIRouteKeysIncludeCatalogReadRoutes|TestOpenAPICatalogReadContract|TestCatalogRouteRecordsAreReadOnlyTenantScoped|TestActorTenantRouteRateLimitBucketUsesAuthenticatedContext|TestCatalogReadRateLimitUsesResolvedSecurityBeforeTenantBucket" -count=1`
+  - Exit: 0
+  - Summary: catalog read handlers, route metadata, runtime inventory, and OpenAPI contract tests passed.
+  - Artifact: `artifacts/V2-024-03/production-review-20260709/go-test-catalog-httpserver-api-final2.txt`
+- `go test ./internal/db -run "TestV2024CatalogSQLC" -count=1`
+  - Exit: 0
+  - Summary: V2-024 sqlc/query contract checks passed, including bounded category keyset SQL and aligned text tie-breakers.
+  - Artifact: `artifacts/V2-024-03/production-review-20260709/go-test-db-sqlc-final2.txt`
+- `go test ./cmd/core -run "TestProductionCatalogReadRoutesWireDefaultOffGuardAndPostgresSource|TestProductionCatalogReadRouteUsesConfiguredServiceTokenResolver|TestProductionCatalogReadServiceTokenWorksWhenSessionAuthIsConfigured|TestProductionCatalogPublishedReadsEnabledRequiresRuntimeAuthAndCursorConfig|TestProductionCatalogPublishedReadGuardCanBeEnabledFromConfig" -count=1`
+  - Exit: 0
+  - Summary: production bootstrap/default-off guard, service-token/session auth composition, enabled-read fail-fast config, and Postgres source wiring tests passed.
+  - Artifact: `artifacts/V2-024-03/production-review-20260709/go-test-cmd-core-catalog-bootstrap-final2.txt`
+- `go test ./internal/authstepup -run "TestRouteAuthContextUsesSessionAdapterForReadRoutes" -count=1`
+  - Exit: 0
+  - Summary: read-only route auth path passed and stayed free of durable idempotency/security-event writes for GET route auth.
+  - Artifact: `artifacts/V2-024-03/production-review-20260709/go-test-authstepup-route-auth-final2.txt`
+- `go test ./internal/catalog ./internal/httpserver ./internal/api ./internal/db ./cmd/core ./internal/authstepup ./internal/pagination -count=1`
+  - Exit: 0
+  - Summary: all impacted Go packages passed.
+  - Artifact: `artifacts/V2-024-03/production-review-20260709/go-test-impacted-packages-final2.txt`
+- `corepack pnpm api:generate --report json --spec V2-024`
+  - Exit: 0
+  - Summary: OpenAPI snapshots, compatibility aliases, TypeScript client, and manifest regenerated; Node emitted the existing experimental type-stripping warning after gate success.
+  - Artifact: `artifacts/V2-024-03/production-review-20260709/api-generate-final2.txt`
+- `corepack pnpm api:lint --report json --spec V2-024`
+  - Exit: 0
+  - Summary: API lint passed `959` checks with `0` failures and `0` warnings; Node emitted the existing experimental type-stripping warning after gate success.
+  - Artifact: `artifacts/V2-024-03/production-review-20260709/api-lint-final2.txt`
+- `corepack pnpm api:check-drift --report json --spec V2-024`
+  - Exit: 0
+  - Summary: drift gate passed `5` checks with generated OpenAPI/client/manifest current; Node emitted the existing experimental type-stripping warning after gate success.
+  - Artifact: `artifacts/V2-024-03/production-review-20260709/api-check-drift-final2.txt`
+- `corepack pnpm api:compat --report json --spec V2-024`
+  - Exit: 0
+  - Summary: compatibility gate passed `2` checks with `0` failures and `0` warnings; Node emitted the existing experimental type-stripping warning after gate success.
+  - Artifact: `artifacts/V2-024-03/production-review-20260709/api-compat-final2.txt`
+- `git -c core.whitespace=-cr-at-eol diff --check`
+  - Exit: 0
+  - Summary: no whitespace failures; Git reported CRLF normalization warnings only.
+  - Artifact: `artifacts/V2-024-03/production-review-20260709/git-diff-check-final2.txt`
+
+Independent GPT-5.4 production-review loop:
+
+- Initial review findings fixed or resolved with executable invariants:
+  - Oversized search/cursor validation now rejects before DB access.
+  - Catalog read auth audience and rate-limit metadata now use `customer_or_staff_or_service` and `catalog.read.default.v1`.
+  - Production bootstrap now wires default-off guard, explicit cursor secret, Postgres read datasource, session/service-token auth composition, and staging/prod fail-fast validation.
+  - Route auth for catalog GETs uses a read-only adapter path without durable idempotency writes or persistent security-event writes.
+  - `actor:tenant:route` bucketing now has tenant isolation coverage and a real middleware-order regression proving route security context is resolved before catalog rate limiting.
+  - Category and listing pagination now preserve database result order for cursor generation; SQL cursor predicates and `ORDER BY` tie-breakers use aligned text UUID expressions.
+  - `NormalizeLimit` now honors the documented category max limit of `200`, with a handler regression proving DB `limit+1` is `201`.
+- Final GPT-5.4 `high` API/query/runtime review reported no blocking or material production issues for the declared V2-024-03 surface and returned `slice_scope_verdict: APPROVE_SLICE_SCOPE`.
+- Final GPT-5.4 `xhigh` auth/tenant/rate-limit review reported no blocking or material production issues for the declared V2-024-03 surface and returned `slice_scope_verdict: APPROVE_SLICE_SCOPE`.
+- Both final reviewers returned `production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY` because full V2-024 production readiness remains a future full-spec gate for V2-024-08; this slice does not self-approve production readiness.

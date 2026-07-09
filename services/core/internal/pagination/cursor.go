@@ -70,7 +70,7 @@ func NormalizeLimit(value int, defaultLimit int, maxLimit int) int {
 	if defaultLimit <= 0 {
 		defaultLimit = 25
 	}
-	if maxLimit <= 0 || maxLimit > 100 {
+	if maxLimit <= 0 {
 		maxLimit = 100
 	}
 	if value <= 0 {

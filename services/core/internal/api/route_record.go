@@ -156,6 +156,7 @@ func OperationFromRouteRecord(record RouteRecord) (huma.Operation, error) {
 	security := securityRequirementFor(record)
 	extensions := map[string]any{
 		"x-zapna-tenant-source":          record.TenantSource,
+		"x-zapna-auth-audience":          record.AuthAudience,
 		"x-zapna-auth-class":             record.AuthClass,
 		"x-zapna-auth-adapter":           record.AuthAdapter,
 		"x-zapna-capability":             record.Capability,
@@ -499,14 +500,14 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 }
 
 func catalogCategoriesRouteRecord() RouteRecord {
-	record := baseRouteRecord(http.MethodGet, "/v1/catalog/categories", "listCatalogCategories", "catalog.read", AuthClassBearer, "customer", false)
+	record := baseRouteRecord(http.MethodGet, "/v1/catalog/categories", "listCatalogCategories", "catalog.read", AuthClassBearer, "customer_or_staff_or_service", false)
 	record.RequestSchema = "CatalogCategoryListRequest"
 	record.ResponseSchema = "CatalogCategoryListEnvelope"
 	record.Example = map[string]any{"categories": []any{map[string]any{"category_id": "11111111-aaaa-4aaa-8aaa-111111111111", "display_name": "Staples", "sort_order": 10}}}
 	record.AuthAdapter = "ZapnaAuthAdapter"
 	record.TenantSource = TenantSourceJWTMembership
 	record.ObjectPredicate = "none"
-	record.RateLimitPolicyKey = "customer.read.default.v1"
+	record.RateLimitPolicyKey = "catalog.read.default.v1"
 	record.AuditEvent = "catalog.categories.read"
 	record.ErrorCodes = []string{
 		"request.validation_failed",
@@ -530,14 +531,14 @@ func catalogCategoriesRouteRecord() RouteRecord {
 }
 
 func catalogListingsRouteRecord() RouteRecord {
-	record := baseRouteRecord(http.MethodGet, "/v1/catalog/listings", "listCatalogListings", "catalog.read", AuthClassBearer, "customer", false)
+	record := baseRouteRecord(http.MethodGet, "/v1/catalog/listings", "listCatalogListings", "catalog.read", AuthClassBearer, "customer_or_staff_or_service", false)
 	record.RequestSchema = "CatalogListingListRequest"
 	record.ResponseSchema = "CatalogListingListEnvelope"
 	record.Example = map[string]any{"listings": []any{map[string]any{"listing_id": "11111111-bbbb-4bbb-8bbb-111111111111", "selling_price_paise": 9900, "quantity_available": "4.000"}}}
 	record.AuthAdapter = "ZapnaAuthAdapter"
 	record.TenantSource = TenantSourceJWTMembership
 	record.ObjectPredicate = "none"
-	record.RateLimitPolicyKey = "customer.read.default.v1"
+	record.RateLimitPolicyKey = "catalog.read.default.v1"
 	record.AuditEvent = "catalog.listings.read"
 	record.ErrorCodes = []string{
 		"request.validation_failed",
@@ -561,14 +562,14 @@ func catalogListingsRouteRecord() RouteRecord {
 }
 
 func catalogListingDetailRouteRecord() RouteRecord {
-	record := baseRouteRecord(http.MethodGet, "/v1/catalog/listings/{listing_id}", "getCatalogListing", "catalog.read", AuthClassBearer, "customer", false)
+	record := baseRouteRecord(http.MethodGet, "/v1/catalog/listings/{listing_id}", "getCatalogListing", "catalog.read", AuthClassBearer, "customer_or_staff_or_service", false)
 	record.RequestSchema = "CatalogListingDetailRequest"
 	record.ResponseSchema = "CatalogListingDetailEnvelope"
 	record.Example = map[string]any{"listing_id": "11111111-bbbb-4bbb-8bbb-111111111111", "source_refs": []any{map[string]any{"kind": "listing_import_run", "id": "77777777-7777-4777-8777-777777777777"}}}
 	record.AuthAdapter = "ZapnaAuthAdapter"
 	record.TenantSource = TenantSourceJWTMembership
 	record.ObjectPredicate = "none"
-	record.RateLimitPolicyKey = "customer.read.default.v1"
+	record.RateLimitPolicyKey = "catalog.read.default.v1"
 	record.AuditEvent = "catalog.listing.read"
 	record.ErrorCodes = []string{
 		"request.validation_failed",

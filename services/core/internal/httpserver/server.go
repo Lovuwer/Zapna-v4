@@ -61,11 +61,13 @@ type Options struct {
 	SourceTruthDiagnosticsEventReader           sourcetruth.GuardrailSupportEventReader
 	SourceTruthFlags                            sourcetruth.SourceTruthFlags
 	CatalogReadDataSource                       catalog.PublishedReadDataSource
+	CatalogReadRouteSecurityResolver            RouteSecurityResolver
 	CatalogGuardSnapshot                        catalog.CatalogGuardSnapshot
 	AdminService                                *apiversioning.AdminService
 	AdminContextResolver                        AdminContextResolver
 	InternalContractBearerTokenSHA256           string
 	PaginationCursorSecret                      string
+	CatalogReadPaginationCursorSecret           string
 	MetaRateLimit                               int
 	MetaRateLimitWindow                         time.Duration
 }
@@ -261,14 +263,20 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 		record := routeRecords[routeKey(catalogRoute.method, catalogRoute.path)]
 		registerRuntimeRouteControls(controlPlan, record,
 			runtimeControlEvidence(runtimeControlTenant, "catalog_read_authenticated_tenant_context"),
-			runtimeControlEvidence(runtimeControlRateLimit, "customer_read_rate_limit_policy"),
+			runtimeControlEvidence(runtimeControlRateLimit, "catalog_read_rate_limit_policy"),
 			runtimeControlEvidence(runtimeControlAudit, "catalog_read_response_audit_metadata"),
 		)
 		catalogRuntimeHandler := func(w http.ResponseWriter, r *http.Request) {
 			r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
 			catalogReadHandler.ServeHTTP(w, r)
 		}
-		securedHandler := withRouteSecurityControls(record, options, routeLimiter, catalogRuntimeHandler)
+		catalogRouteOptions := options
+		if options.CatalogReadRouteSecurityResolver != nil {
+			catalogRouteOptions.RouteSecurityResolver = options.CatalogReadRouteSecurityResolver
+		} else if options.Environment == api.EnvironmentProduction {
+			catalogRouteOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+		}
+		securedHandler := withRouteSecurityControls(record, catalogRouteOptions, routeLimiter, catalogRuntimeHandler)
 		router.Get(catalogRoute.path, withRouteLifecycle(record, options, securedHandler))
 	}
 
@@ -700,6 +708,8 @@ func withRouteSecurityControls(record api.RouteRecord, options Options, limiter 
 			return routeRateLimitBucketKey(policy, record, r)
 		}, handler)
 	}
+	// Wrappers execute outermost last; keep tenant authorization outside rate
+	// limiting so actor:tenant buckets can use the resolved security context.
 	if runtimeRouteRequiresAuthorization(record) {
 		handler = withRouteTenantAuthorization(record, options, handler)
 	}
@@ -752,10 +762,13 @@ func catalogReadScopeValue(r *http.Request, headerName string, queryName string)
 }
 
 func catalogReadPaginationSecret(options Options) []byte {
-	if secret := strings.TrimSpace(options.PaginationCursorSecret); secret != "" {
+	if secret := strings.TrimSpace(options.CatalogReadPaginationCursorSecret); secret != "" {
 		return []byte(secret)
 	}
 	if options.Environment != api.EnvironmentProduction && options.Environment != api.EnvironmentStaging {
+		if secret := strings.TrimSpace(options.PaginationCursorSecret); secret != "" {
+			return []byte(secret)
+		}
 		return []byte("zapna-local-catalog-pagination-cursor-secret")
 	}
 	return nil
@@ -1961,6 +1974,32 @@ func routeRateLimitBucketKey(policy ratelimit.Policy, record api.RouteRecord, r 
 		}
 		return audit.HashValue("rate_limit_actor", valueOrUnknown(actorID, "unknown_actor")) + ":" +
 			audit.HashValue("rate_limit_support_case", valueOrUnknown(supportCaseID, "unknown_case")) + ":" +
+			route
+	case "actor:tenant:route":
+		actorID := ""
+		tenantID := ""
+		if security, ok := storefrontRouteSecurityContext(r); ok {
+			actorID = strings.TrimSpace(security.Actor.ID)
+			tenantID = firstRouteAuditValue(
+				security.TenantInput.AuthenticatedTenantID,
+				security.Actor.TenantID,
+				security.Object.TenantID,
+			)
+		}
+		if actorID == "" {
+			actorID = authSessionEvidenceMaterial(r)
+		}
+		if tenantID == "" {
+			tenantID = firstRouteAuditValue(
+				strings.TrimSpace(r.Header.Get("X-Zapna-Tenant-ID")),
+				strings.TrimSpace(r.URL.Query().Get("tenant_id")),
+			)
+		}
+		if tenantID == "" {
+			return ""
+		}
+		return audit.HashValue("rate_limit_actor", valueOrUnknown(actorID, "unknown_actor")) + ":" +
+			audit.HashValue("rate_limit_tenant", valueOrUnknown(tenantID, "unknown_tenant")) + ":" +
 			route
 	}
 	authorization := strings.TrimSpace(r.Header.Get("Authorization"))

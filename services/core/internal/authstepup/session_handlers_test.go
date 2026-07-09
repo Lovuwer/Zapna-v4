@@ -55,6 +55,46 @@ func TestSessionContextReturnsSafeZapnaPublicContext(t *testing.T) {
 	}
 }
 
+func TestRouteAuthContextUsesSessionAdapterForReadRoutes(t *testing.T) {
+	now := time.Date(2026, 6, 30, 12, 0, 0, 0, time.UTC)
+	service, _, _ := testSessionService(t, now, CapabilitySnapshot{
+		ActorID:      testSessionActorID,
+		ActorType:    ActorTypeCustomer,
+		TenantID:     testSessionTenantID,
+		Version:      "test",
+		Capabilities: []string{"catalog.read"},
+		LoadedAt:     now,
+		ExpiresAt:    now.Add(5 * time.Minute),
+	})
+	securityEvents := &audit.MemorySecurityEventWriter{}
+	adapter := concreteAdapterContextForTest(t, service)
+	adapter.IdempotencyStore = failingRouteAuthIdempotencyStore{}
+	adapter.SecurityEventWriter = securityEvents
+
+	response, err := service.RouteAuthContext(context.Background(), RouteAuthContextRequest{
+		Method:             "GET",
+		Path:               "/v1/catalog/categories",
+		RequestID:          "33333333-3333-4333-8333-333333333333",
+		RawSessionEvidence: "Bearer kratos-session-proof",
+		Operation:          "catalog_read",
+	})
+	if err != nil {
+		t.Fatalf("RouteAuthContext error = %v", err)
+	}
+	if response.Context.ActorID != testSessionActorID || response.Context.TenantID != testSessionTenantID {
+		t.Fatalf("route auth context = %#v", response.Context)
+	}
+	if !response.Context.Capabilities.HasExactCapability("catalog.read") {
+		t.Fatalf("route auth context missing catalog.read capability: %#v", response.Context.Capabilities)
+	}
+	if !response.ExpiresAt.Equal(now.Add(30 * time.Minute)) {
+		t.Fatalf("expires_at = %s, want Kratos evidence expiry", response.ExpiresAt)
+	}
+	if len(securityEvents.Events) != 0 {
+		t.Fatalf("RouteAuthContext wrote %d security events, want read-only route auth", len(securityEvents.Events))
+	}
+}
+
 func TestSessionContextMapsDeviceProofFailureToStableProblem(t *testing.T) {
 	now := time.Date(2026, 6, 30, 12, 0, 0, 0, time.UTC)
 	service, resolver, _ := testSessionService(t, now, CapabilitySnapshot{})
@@ -195,4 +235,14 @@ func validSessionContextRequest(now time.Time) SessionContextRequest {
 
 func testDeviceBindingProofValue(deviceBindingID string) string {
 	return "v1:" + deviceBindingID + ":test-device-secret-026"
+}
+
+type failingRouteAuthIdempotencyStore struct{}
+
+func (failingRouteAuthIdempotencyStore) Begin(context.Context, idempotency.Record) (idempotency.BeginResult, error) {
+	return idempotency.BeginResult{}, errors.New("route auth context must not begin durable idempotency")
+}
+
+func (failingRouteAuthIdempotencyStore) Complete(context.Context, string, string, string, int, []byte) error {
+	return errors.New("route auth context must not complete durable idempotency")
 }

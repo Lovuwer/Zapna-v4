@@ -758,6 +758,115 @@ func TestSourceTruthDiagnosticsRateLimitBucketUsesAuthenticatedActorAndSupportCa
 	}
 }
 
+func TestActorTenantRouteRateLimitBucketUsesAuthenticatedContext(t *testing.T) {
+	record := api.RouteRecord{
+		Method: http.MethodGet,
+		Path:   "/v1/catalog/categories",
+	}
+	policy := ratelimit.Policy{BucketKeyTemplate: "actor:tenant:route"}
+	first := httptest.NewRequest(http.MethodGet, "/v1/catalog/categories", nil)
+	first = ensureStorefrontRouteTelemetryState(first)
+	recordStorefrontRouteSecurityContext(first, RouteSecurityContext{
+		Actor:       authz.Actor{ID: "44444444-4444-4444-8444-444444444444", Type: "service", TenantID: sourceTruthHTTPStoreID},
+		TenantInput: authz.TenantResolutionInput{AuthenticatedTenantID: sourceTruthHTTPStoreID},
+		Object:      authz.Object{TenantID: sourceTruthHTTPStoreID},
+	}, sourceTruthHTTPStoreID)
+
+	firstAgain := httptest.NewRequest(http.MethodGet, "/v1/catalog/categories", nil)
+	firstAgain = ensureStorefrontRouteTelemetryState(firstAgain)
+	recordStorefrontRouteSecurityContext(firstAgain, RouteSecurityContext{
+		Actor:       authz.Actor{ID: "44444444-4444-4444-8444-444444444444", Type: "service", TenantID: sourceTruthHTTPStoreID},
+		TenantInput: authz.TenantResolutionInput{AuthenticatedTenantID: sourceTruthHTTPStoreID},
+		Object:      authz.Object{TenantID: sourceTruthHTTPStoreID},
+	}, sourceTruthHTTPStoreID)
+
+	otherTenant := httptest.NewRequest(http.MethodGet, "/v1/catalog/categories", nil)
+	otherTenant = ensureStorefrontRouteTelemetryState(otherTenant)
+	recordStorefrontRouteSecurityContext(otherTenant, RouteSecurityContext{
+		Actor:       authz.Actor{ID: "44444444-4444-4444-8444-444444444444", Type: "service", TenantID: sourceTruthHTTPOutletID},
+		TenantInput: authz.TenantResolutionInput{AuthenticatedTenantID: sourceTruthHTTPOutletID},
+		Object:      authz.Object{TenantID: sourceTruthHTTPOutletID},
+	}, sourceTruthHTTPOutletID)
+
+	gotFirst := routeRateLimitBucketKey(policy, record, first)
+	if gotFirst == "" {
+		t.Fatal("actor/tenant route bucket key is empty")
+	}
+	if gotFirst != routeRateLimitBucketKey(policy, record, firstAgain) {
+		t.Fatalf("same actor/tenant produced different buckets: %q vs %q", gotFirst, routeRateLimitBucketKey(policy, record, firstAgain))
+	}
+	if gotFirst == routeRateLimitBucketKey(policy, record, otherTenant) {
+		t.Fatalf("different tenants collided in bucket %q", gotFirst)
+	}
+	if strings.Contains(gotFirst, "44444444-4444-4444-8444-444444444444") || strings.Contains(gotFirst, sourceTruthHTTPStoreID) {
+		t.Fatalf("bucket key leaked raw actor or tenant id: %q", gotFirst)
+	}
+
+	headerTenant := httptest.NewRequest(http.MethodGet, "/v1/catalog/categories", nil)
+	headerTenant.Header.Set("X-Zapna-Tenant-ID", sourceTruthHTTPStoreID)
+	headerTenant.Header.Set("Authorization", "Bearer catalog-read-token")
+	otherHeaderTenant := httptest.NewRequest(http.MethodGet, "/v1/catalog/categories", nil)
+	otherHeaderTenant.Header.Set("X-Zapna-Tenant-ID", sourceTruthHTTPOutletID)
+	otherHeaderTenant.Header.Set("Authorization", "Bearer catalog-read-token")
+	gotHeaderTenant := routeRateLimitBucketKey(policy, record, headerTenant)
+	if gotHeaderTenant == "" {
+		t.Fatal("actor/tenant route bucket key is empty without pre-recorded auth context")
+	}
+	if gotHeaderTenant == routeRateLimitBucketKey(policy, record, otherHeaderTenant) {
+		t.Fatalf("header tenant fallback collided across tenants in bucket %q", gotHeaderTenant)
+	}
+}
+
+func TestCatalogReadRateLimitUsesResolvedSecurityBeforeTenantBucket(t *testing.T) {
+	const (
+		tenantID = "22222222-2222-4222-8222-222222222222"
+		actorID  = "11111111-1111-4111-8111-111111111111"
+	)
+	record := routeRecordsByKey(api.RuntimeRouteRecords(testBuildInfo()))[routeKey(http.MethodGet, "/v1/catalog/categories")]
+	resolverCalls := 0
+	handlerCalls := 0
+	handler := withRouteSecurityControls(record, Options{
+		RouteSecurityResolver: func(_ *http.Request, _ api.RouteRecord) (RouteSecurityContext, error) {
+			resolverCalls++
+			return RouteSecurityContext{
+				Actor: authz.Actor{
+					ID:                  actorID,
+					Type:                "customer",
+					TenantID:            tenantID,
+					MembershipTenantIDs: []string{tenantID},
+					Capabilities:        []string{"catalog.read"},
+				},
+				TenantInput: authz.TenantResolutionInput{
+					AuthenticatedTenantID: tenantID,
+				},
+				Object: authz.Object{TenantID: tenantID},
+			}, nil
+		},
+		IdempotencyAuditWriter: &audit.MemoryWriter{},
+	}, ratelimit.NewLimiter(), func(w http.ResponseWriter, r *http.Request) {
+		handlerCalls++
+		if _, ok := storefrontRouteSecurityContext(r); !ok {
+			t.Fatal("handler reached without recorded route security context")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	request := httptest.NewRequest(http.MethodGet, "/v1/catalog/categories", nil)
+	request.Header.Set("Authorization", "Bearer customer-session")
+	response := httptest.NewRecorder()
+	correlationMiddleware(http.HandlerFunc(handler)).ServeHTTP(response, request)
+
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("catalog read status = %d, want 204; body=%s", response.Code, response.Body.String())
+	}
+	if resolverCalls != 1 {
+		t.Fatalf("security resolver calls = %d, want auth before rate bucket", resolverCalls)
+	}
+	if handlerCalls != 1 {
+		t.Fatalf("handler calls = %d, want request allowed after resolved actor/tenant bucket", handlerCalls)
+	}
+}
+
 func TestSourceTruthRoutesEmitRuntimeMetrics(t *testing.T) {
 	observability.ResetStorefrontRuntimeTelemetryForTest()
 	flags := sourcetruth.DefaultSourceTruthFlags()

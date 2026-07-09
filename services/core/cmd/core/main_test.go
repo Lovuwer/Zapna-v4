@@ -29,6 +29,7 @@ import (
 	"github.com/zapna/core/internal/authstepup"
 	"github.com/zapna/core/internal/authz"
 	"github.com/zapna/core/internal/buildinfo"
+	"github.com/zapna/core/internal/catalog"
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/httpserver"
 	"github.com/zapna/core/internal/idempotency"
@@ -304,6 +305,200 @@ func TestProductionSourceTruthGuardrailRouteUsesConfiguredServiceTokenScope(t *t
 	unauthorized.Header.Set("Authorization", "Bearer wrong-token")
 	if _, err := options.SourceTruthGuardrailRouteSecurityResolver(unauthorized, record); !errors.Is(err, authz.ErrCapabilityMissing) {
 		t.Fatalf("unauthorized source truth token error = %v, want capability denial", err)
+	}
+}
+
+func TestProductionCatalogReadRoutesWireDefaultOffGuardAndPostgresSource(t *testing.T) {
+	const tenantID = "11111111-1111-4111-8111-111111111111"
+	const storeID = "22222222-2222-4222-8222-222222222222"
+	const outletID = "33333333-3333-4333-8333-333333333333"
+	const actorID = "44444444-4444-4444-8444-444444444444"
+
+	env := readyProductionEnv()
+	env["ZAPNA_DATABASE_URL"] = "postgres://zapna_test:zapna_test@127.0.0.1:1/zapna_test?sslmode=disable&connect_timeout=1"
+	env["ZAPNA_CORE_CATALOG_READ_SERVICE_TOKEN_SHA256"] = sha256Hex("catalog-read-token")
+	env["ZAPNA_CORE_CATALOG_READ_ACTOR_ID"] = actorID
+	env["ZAPNA_CORE_CATALOG_READ_TENANT_ID"] = tenantID
+	env["ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET"] = "catalog-read-cursor-secret-with-enough-entropy-024"
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=public", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	options := productionHTTPOptions(config, testBuildInfo())
+	if options.CatalogReadDataSource == nil {
+		t.Fatal("production catalog read data source is nil with ZAPNA_DATABASE_URL configured")
+	}
+	if !options.CatalogGuardSnapshot.SnapshotAvailable ||
+		!options.CatalogGuardSnapshot.SecurityBoundaryInvariant ||
+		options.CatalogGuardSnapshot.PublishedReadsEnabled {
+		t.Fatalf("catalog guard snapshot = %#v, want available, invariant-held, default-off", options.CatalogGuardSnapshot)
+	}
+	if options.CatalogReadRouteSecurityResolver == nil {
+		t.Fatal("production catalog read route security resolver is nil with catalog auth config")
+	}
+	if options.CatalogReadPaginationCursorSecret == "" {
+		t.Fatal("production catalog read cursor secret is empty with catalog cursor config")
+	}
+	handler := httpserver.NewWithOptions(testBuildInfo(), options)
+
+	request := httptest.NewRequest(http.MethodGet, "/v1/catalog/categories", nil)
+	request.Header.Set("X-Zapna-Tenant-ID", tenantID)
+	request.Header.Set(catalog.StoreIDHeader, storeID)
+	request.Header.Set(catalog.OutletIDHeader, outletID)
+	request.Header.Set("Authorization", "Bearer catalog-read-token")
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	assertProblem(t, response, http.StatusNotFound, "catalog.feature_disabled")
+}
+
+func TestProductionCatalogReadRouteUsesConfiguredServiceTokenResolver(t *testing.T) {
+	const tenantID = "11111111-1111-4111-8111-111111111111"
+	const storeID = "22222222-2222-4222-8222-222222222222"
+	const outletID = "33333333-3333-4333-8333-333333333333"
+
+	env := readyProductionEnv()
+	env["ZAPNA_DATABASE_URL"] = "postgres://zapna_test:zapna_test@127.0.0.1:1/zapna_test?sslmode=disable&connect_timeout=1"
+	env["ZAPNA_CORE_CATALOG_READ_SERVICE_TOKEN_SHA256"] = sha256Hex("catalog-read-token")
+	env["ZAPNA_CORE_CATALOG_READ_ACTOR_ID"] = "44444444-4444-4444-8444-444444444444"
+	env["ZAPNA_CORE_CATALOG_READ_TENANT_ID"] = tenantID
+	env["ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET"] = "catalog-read-cursor-secret-with-enough-entropy-024"
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=public", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	handler := newProductionHandler(config, testBuildInfo())
+
+	request := httptest.NewRequest(http.MethodGet, "/v1/catalog/categories", nil)
+	request.Header.Set("X-Zapna-Tenant-ID", tenantID)
+	request.Header.Set(catalog.StoreIDHeader, storeID)
+	request.Header.Set(catalog.OutletIDHeader, outletID)
+	request.Header.Set("Authorization", "Bearer catalog-read-token")
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	assertProblem(t, response, http.StatusNotFound, "catalog.feature_disabled")
+}
+
+func TestProductionCatalogReadServiceTokenWorksWhenSessionAuthIsConfigured(t *testing.T) {
+	const tenantID = "11111111-1111-4111-8111-111111111111"
+	const storeID = "22222222-2222-4222-8222-222222222222"
+	const outletID = "33333333-3333-4333-8333-333333333333"
+	const actorID = "44444444-4444-4444-8444-444444444444"
+
+	env := readyProductionEnv()
+	env["ZAPNA_DATABASE_URL"] = "postgres://zapna_test:zapna_test@127.0.0.1:1/zapna_test?sslmode=disable&connect_timeout=1"
+	env["ZAPNA_CORE_CATALOG_READ_SERVICE_TOKEN_SHA256"] = sha256Hex("catalog-read-token")
+	env["ZAPNA_CORE_CATALOG_READ_ACTOR_ID"] = actorID
+	env["ZAPNA_CORE_CATALOG_READ_TENANT_ID"] = tenantID
+	env["ZAPNA_CORE_CATALOG_READ_ACTOR_TYPE"] = "service"
+	env["ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET"] = "catalog-read-cursor-secret-with-enough-entropy-024"
+	env["ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET"] = "v2-026-production-reference-hmac-key"
+	env["ZAPNA_CORE_KRATOS_PUBLIC_URL"] = "https://kratos-public.example.test"
+	env["ZAPNA_CORE_KRATOS_ADMIN_URL"] = "https://kratos-admin.example.test"
+	env["ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN"] = "kratos-admin-token"
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=public", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	options := productionHTTPOptions(config, testBuildInfo())
+	record := api.RouteRecord{}
+	for _, candidate := range api.RuntimeRouteRecords(testBuildInfo()) {
+		if candidate.Method == http.MethodGet && candidate.Path == "/v1/catalog/categories" {
+			record = candidate
+			break
+		}
+	}
+	if record.OperationID == "" {
+		t.Fatal("catalog categories route record not found")
+	}
+	securityRequest := httptest.NewRequest(http.MethodGet, "/v1/catalog/categories", nil)
+	securityRequest.Header.Set("Authorization", "Bearer catalog-read-token")
+	security, err := options.CatalogReadRouteSecurityResolver(securityRequest, record)
+	if err != nil {
+		t.Fatalf("resolve catalog service token with session auth configured: %v", err)
+	}
+	if security.Actor.ID != actorID || security.Actor.Type != "service" || security.Actor.TenantID != tenantID {
+		t.Fatalf("catalog service-token actor = %#v", security.Actor)
+	}
+
+	handler := newProductionHandler(config, testBuildInfo())
+	request := httptest.NewRequest(http.MethodGet, "/v1/catalog/categories", nil)
+	request.Header.Set("X-Zapna-Tenant-ID", tenantID)
+	request.Header.Set(catalog.StoreIDHeader, storeID)
+	request.Header.Set(catalog.OutletIDHeader, outletID)
+	request.Header.Set("Authorization", "Bearer catalog-read-token")
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	assertProblem(t, response, http.StatusNotFound, "catalog.feature_disabled")
+}
+
+func TestProductionCatalogPublishedReadsEnabledRequiresRuntimeAuthAndCursorConfig(t *testing.T) {
+	env := readyProductionEnv()
+	env["ZAPNA_CORE_CATALOG_PUBLISHED_READS_ENABLED"] = "true"
+	_, err := loadRuntimeConfig([]string{"--environment=production", "--listener=public", "--addr=:0"}, env.lookup)
+	if err == nil || !strings.Contains(err.Error(), "ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET") {
+		t.Fatalf("catalog reads enabled without cursor secret error = %v", err)
+	}
+
+	env["ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET"] = "catalog-read-cursor-secret-with-enough-entropy-024"
+	_, err = loadRuntimeConfig([]string{"--environment=production", "--listener=public", "--addr=:0"}, env.lookup)
+	if err == nil || !strings.Contains(err.Error(), "session auth or catalog service token auth") {
+		t.Fatalf("catalog reads enabled without auth path error = %v", err)
+	}
+
+	env["ZAPNA_CORE_CATALOG_READ_SERVICE_TOKEN_SHA256"] = sha256Hex("catalog-read-token")
+	env["ZAPNA_CORE_CATALOG_READ_ACTOR_ID"] = "44444444-4444-4444-8444-444444444444"
+	env["ZAPNA_CORE_CATALOG_READ_TENANT_ID"] = "11111111-1111-4111-8111-111111111111"
+	env["ZAPNA_DATABASE_URL"] = "://not-a-valid-catalog-dsn"
+	if _, err = loadRuntimeConfig([]string{"--environment=production", "--listener=public", "--addr=:0"}, env.lookup); err == nil || !strings.Contains(err.Error(), "valid catalog database URL") {
+		t.Fatalf("catalog reads enabled with malformed database URL error = %v", err)
+	}
+	env["ZAPNA_DATABASE_URL"] = "postgres://zapna_test:zapna_test@127.0.0.1:5432/zapna_test?sslmode=disable"
+	if _, err = loadRuntimeConfig([]string{"--environment=production", "--listener=public", "--addr=:0"}, env.lookup); err != nil {
+		t.Fatalf("catalog reads enabled with service-token auth config should load: %v", err)
+	}
+
+	sessionOnly := readyProductionEnv()
+	sessionOnly["ZAPNA_CORE_CATALOG_PUBLISHED_READS_ENABLED"] = "true"
+	sessionOnly["ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET"] = "catalog-read-cursor-secret-with-enough-entropy-024"
+	sessionOnly["ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET"] = "too-short"
+	sessionOnly["ZAPNA_CORE_KRATOS_PUBLIC_URL"] = "https://kratos-public.example.test"
+	sessionOnly["ZAPNA_CORE_KRATOS_ADMIN_URL"] = "https://kratos-admin.example.test"
+	sessionOnly["ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN"] = "kratos-admin-token"
+	if _, err = loadRuntimeConfig([]string{"--environment=production", "--listener=public", "--addr=:0"}, sessionOnly.lookup); err == nil || !strings.Contains(err.Error(), "session auth or catalog service token auth") {
+		t.Fatalf("catalog reads enabled with invalid session auth secret error = %v", err)
+	}
+}
+
+func TestProductionCatalogPublishedReadGuardCanBeEnabledFromConfig(t *testing.T) {
+	env := readyProductionEnv()
+	env["ZAPNA_DATABASE_URL"] = "postgres://zapna_test:zapna_test@127.0.0.1:1/zapna_test?sslmode=disable&connect_timeout=1"
+	env["ZAPNA_CORE_CATALOG_PUBLISHED_READS_ENABLED"] = "true"
+	env["ZAPNA_CORE_CATALOG_READ_SERVICE_TOKEN_SHA256"] = sha256Hex("catalog-read-token")
+	env["ZAPNA_CORE_CATALOG_READ_ACTOR_ID"] = "44444444-4444-4444-8444-444444444444"
+	env["ZAPNA_CORE_CATALOG_READ_TENANT_ID"] = "11111111-1111-4111-8111-111111111111"
+	env["ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET"] = "catalog-read-cursor-secret-with-enough-entropy-024"
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=public", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	options := productionHTTPOptions(config, testBuildInfo())
+	if !options.CatalogGuardSnapshot.PublishedReadsEnabled {
+		t.Fatalf("catalog guard snapshot = %#v, want published reads enabled from env", options.CatalogGuardSnapshot)
+	}
+	if options.CatalogReadDataSource == nil {
+		t.Fatal("production catalog read data source is nil when published reads are enabled")
+	}
+	if options.CatalogReadRouteSecurityResolver == nil {
+		t.Fatal("production catalog read route security resolver is nil when published reads are enabled")
+	}
+	if options.CatalogReadPaginationCursorSecret == "" {
+		t.Fatal("production catalog read cursor secret is empty when published reads are enabled")
 	}
 }
 

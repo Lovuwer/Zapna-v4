@@ -32,6 +32,7 @@ import (
 	"github.com/zapna/core/internal/authstepup"
 	"github.com/zapna/core/internal/authz"
 	"github.com/zapna/core/internal/buildinfo"
+	"github.com/zapna/core/internal/catalog"
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/httpserver"
 	"github.com/zapna/core/internal/idempotency"
@@ -69,6 +70,12 @@ type runtimeConfig struct {
 	SourceTruthGuardrailChecksEnabled bool
 	SourceTruthImportEmergencyPause   bool
 	SourceTruthDiagnosticsEnabled     bool
+	CatalogPublishedReadsEnabled      bool
+	CatalogReadTokenHash              string
+	CatalogReadActorID                string
+	CatalogReadTenantID               string
+	CatalogReadActorType              string
+	CatalogReadCursorSecret           string
 	IdempotencyStore                  idempotency.Store
 	AuditWriter                       audit.Writer
 	CompatibilityTelemetryBackend     string
@@ -187,6 +194,12 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		SourceTruthGuardrailChecksEnabled: readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_GUARDRAIL_CHECKS_ENABLED", "true")),
 		SourceTruthImportEmergencyPause:   readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_IMPORT_EMERGENCY_PAUSE", "")),
 		SourceTruthDiagnosticsEnabled:     readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_ENABLED", "")),
+		CatalogPublishedReadsEnabled:      readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_PUBLISHED_READS_ENABLED", "")),
+		CatalogReadTokenHash:              strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_READ_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
+		CatalogReadActorID:                strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_READ_ACTOR_ID", "")),
+		CatalogReadTenantID:               strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_READ_TENANT_ID", "")),
+		CatalogReadActorType:              strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_READ_ACTOR_TYPE", "service")),
+		CatalogReadCursorSecret:           stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET", ""), // #nosec G101 -- environment variable name, not secret material.
 		CompatibilityTelemetryBackend:     strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND", "transient"))),
 		StepUpTokenIssuer:                 stringFromEnv(lookup, "ZAPNA_CORE_STEP_UP_TOKEN_ISSUER", ""),
 		AuthReferenceHMACSecret:           stringFromEnv(lookup, "ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET", ""),
@@ -230,6 +243,9 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 	config.StepUpSigningKey = stepUpSigningKey
 	config.StepUpSigningKeyConfigured = signingKeyConfigured
 	if err := validateRuntimeStepUpTokenConfig(config); err != nil {
+		return runtimeConfig{}, err
+	}
+	if err := validateRuntimeCatalogReadConfig(config); err != nil {
 		return runtimeConfig{}, err
 	}
 	config.Readiness = readinessCheckerFromEnv(config.Environment, lookup)
@@ -327,6 +343,7 @@ func newProductionHandler(config runtimeConfig, info buildinfo.Info) http.Handle
 
 func productionHTTPOptions(config runtimeConfig, _ buildinfo.Info) httpserver.Options {
 	sourceTruthGuardrailEventStore := newProductionSourceTruthGuardrailEventStore(config)
+	sessionService := newProductionSessionService(config)
 	return httpserver.Options{
 		Environment:                config.Environment,
 		Listener:                   config.Listener,
@@ -340,14 +357,180 @@ func productionHTTPOptions(config runtimeConfig, _ buildinfo.Info) httpserver.Op
 		SourceTruthDiagnosticsRouteSecurityResolver: productionSourceTruthDiagnosticsRouteSecurityResolver(config),
 		SourceTruthGuardrailEventStore:              sourceTruthGuardrailEventStore,
 		SourceTruthFlags:                            sourceTruthFlagsFromConfig(config),
+		CatalogReadDataSource:                       newProductionCatalogReadDataSource(config),
+		CatalogReadRouteSecurityResolver:            productionCatalogReadRouteSecurityResolver(config, sessionService),
+		CatalogGuardSnapshot:                        catalogGuardSnapshotFromConfig(config),
 		InternalContractBearerTokenSHA256:           config.AdminBearerTokenSHA256,
 		PaginationCursorSecret:                      config.AdminContextHMACSecret,
+		CatalogReadPaginationCursorSecret:           config.CatalogReadCursorSecret,
 		StepUpJWKSProvider:                          config.StepUpJWKSProvider,
-		SessionService:                              newProductionSessionService(config),
+		SessionService:                              sessionService,
 		StepUpChallengeService:                      newProductionStepUpChallengeService(config),
 		SupportRecoveryService:                      newProductionSupportRecoveryService(config),
 		IdempotencyStore:                            newProductionIdempotencyStore(config),
 		IdempotencyAuditWriter:                      newProductionAuditWriter(config),
+	}
+}
+
+func catalogGuardSnapshotFromConfig(config runtimeConfig) catalog.CatalogGuardSnapshot {
+	return catalog.CatalogGuardSnapshot{
+		SnapshotAvailable:         true,
+		PublishedReadsEnabled:     config.CatalogPublishedReadsEnabled,
+		SecurityBoundaryInvariant: true,
+	}
+}
+
+func newProductionCatalogReadDataSource(config runtimeConfig) catalog.PublishedReadDataSource {
+	if strings.TrimSpace(config.RegistryDatabaseURL) == "" {
+		return nil
+	}
+	pool, err := pgxpool.New(context.Background(), config.RegistryDatabaseURL)
+	if err != nil {
+		log.Printf("V2-024 catalog read data source unavailable: %v", err)
+		return nil
+	}
+	return catalog.NewPublishedReadPostgresDataSource(pool)
+}
+
+type routeAuthContextService interface {
+	RouteAuthContext(context.Context, authstepup.RouteAuthContextRequest) (authstepup.RouteAuthContextResponse, error)
+}
+
+func productionCatalogReadRouteSecurityResolver(config runtimeConfig, sessionService authstepup.SessionAPI) httpserver.RouteSecurityResolver {
+	sessionResolver := productionCatalogReadSessionRouteSecurityResolver(sessionService)
+	serviceTokenResolver := productionCatalogReadServiceTokenRouteSecurityResolver(config)
+	switch {
+	case sessionResolver == nil:
+		return serviceTokenResolver
+	case serviceTokenResolver == nil:
+		return sessionResolver
+	default:
+		return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
+			if context, err := serviceTokenResolver(r, record); err == nil {
+				return context, nil
+			}
+			return sessionResolver(r, record)
+		}
+	}
+}
+
+func productionCatalogReadSessionRouteSecurityResolver(sessionService authstepup.SessionAPI) httpserver.RouteSecurityResolver {
+	authenticator, ok := sessionService.(routeAuthContextService)
+	if !ok || authenticator == nil {
+		return nil
+	}
+	return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
+		response, err := authenticator.RouteAuthContext(r.Context(), authstepup.RouteAuthContextRequest{
+			Method:             r.Method,
+			Path:               record.Path,
+			RawQuery:           r.URL.RawQuery,
+			RequestID:          catalogReadRequestID(r),
+			CorrelationID:      r.Header.Get("X-Correlation-ID"),
+			ClientOperationID:  r.Header.Get("X-Client-Operation-ID"),
+			RawSessionEvidence: catalogReadSessionEvidence(r),
+			DeviceBindingProof: strings.TrimSpace(r.Header.Get("X-Device-Binding-Proof")),
+			ClientSurface:      catalogReadClientSurface(r),
+			Operation:          "catalog_read",
+		})
+		if err != nil {
+			return httpserver.RouteSecurityContext{}, errors.New(authstepup.SessionProblemFromError(err).Code)
+		}
+		context := response.Context
+		tenantID := strings.TrimSpace(context.TenantID)
+		actor := authz.Actor{
+			ID:                  strings.TrimSpace(context.ActorID),
+			Type:                string(context.ActorType),
+			TenantID:            tenantID,
+			Capabilities:        append([]string(nil), context.Capabilities.Capabilities...),
+			MembershipTenantIDs: []string{tenantID},
+		}
+		object := authz.Object{
+			ID:       "catalog-read",
+			Type:     "catalog",
+			TenantID: tenantID,
+			Exists:   true,
+		}
+		return httpserver.RouteSecurityContext{
+			Actor: actor,
+			TenantInput: authz.TenantResolutionInput{
+				AuthenticatedTenantID: tenantID,
+				ObjectTenantID:        tenantID,
+			},
+			Object: object,
+		}, nil
+	}
+}
+
+func productionCatalogReadServiceTokenRouteSecurityResolver(config runtimeConfig) httpserver.RouteSecurityResolver {
+	expectedHash := strings.ToLower(strings.TrimSpace(config.CatalogReadTokenHash))
+	actorID := strings.TrimSpace(config.CatalogReadActorID)
+	tenantID := strings.TrimSpace(config.CatalogReadTenantID)
+	actorType := catalogReadActorType(config.CatalogReadActorType)
+	if expectedHash == "" || actorID == "" || tenantID == "" || actorType == "" {
+		return nil
+	}
+	return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
+		token, ok := bearerToken(r.Header.Get("Authorization"))
+		if !ok || sha256Hex(token) != expectedHash {
+			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		actor := authz.Actor{
+			ID:                  actorID,
+			Type:                actorType,
+			TenantID:            tenantID,
+			Capabilities:        []string{record.Capability},
+			MembershipTenantIDs: []string{tenantID},
+		}
+		object := authz.Object{
+			ID:       "catalog-read",
+			Type:     "catalog",
+			TenantID: tenantID,
+			Exists:   true,
+		}
+		return httpserver.RouteSecurityContext{
+			Actor: actor,
+			TenantInput: authz.TenantResolutionInput{
+				AuthenticatedTenantID: tenantID,
+				ObjectTenantID:        tenantID,
+			},
+			Object: object,
+		}, nil
+	}
+}
+
+func catalogReadRequestID(r *http.Request) string {
+	requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
+	return requestID
+}
+
+func catalogReadSessionEvidence(r *http.Request) string {
+	if value := strings.TrimSpace(r.Header.Get("Authorization")); value != "" {
+		return value
+	}
+	if value := strings.TrimSpace(r.Header.Get("Cookie")); value != "" {
+		return value
+	}
+	if value := strings.TrimSpace(r.Header.Get("X-Kratos-Session")); value != "" {
+		return value
+	}
+	return ""
+}
+
+func catalogReadClientSurface(r *http.Request) string {
+	if r.Header.Get(apiversioning.MobileAppHeader) != "" ||
+		r.Header.Get(apiversioning.MobilePlatformHeader) != "" ||
+		r.Header.Get(apiversioning.MobileAPIClientVersionHeader) != "" {
+		return "mobile"
+	}
+	return "api"
+}
+
+func catalogReadActorType(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "customer", "tenant_member", "platform_member", "service", "worker":
+		return strings.ToLower(strings.TrimSpace(value))
+	default:
+		return ""
 	}
 }
 
@@ -2822,6 +3005,46 @@ func validateRuntimeConfig(config runtimeConfig) error {
 		}
 	}
 	return nil
+}
+
+func validateRuntimeCatalogReadConfig(config runtimeConfig) error {
+	environment := strings.ToLower(strings.TrimSpace(config.Environment))
+	if environment != api.EnvironmentStaging && environment != api.EnvironmentProduction {
+		return nil
+	}
+	if !config.CatalogPublishedReadsEnabled {
+		return nil
+	}
+	if strings.TrimSpace(config.CatalogReadCursorSecret) == "" {
+		return errors.New("ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET is required when catalog published reads are enabled")
+	}
+	if _, err := pgxpool.ParseConfig(config.RegistryDatabaseURL); err != nil {
+		return fmt.Errorf("ZAPNA_DATABASE_URL must be a valid catalog database URL when catalog published reads are enabled: %w", err)
+	}
+	if !catalogReadSessionAuthConfigured(config) && !catalogReadServiceTokenAuthConfigured(config) {
+		return errors.New("catalog published reads require session auth or catalog service token auth in staging and production")
+	}
+	return nil
+}
+
+func catalogReadSessionAuthConfigured(config runtimeConfig) bool {
+	if _, err := authstepup.NewReferenceHasher([]byte(config.AuthReferenceHMACSecret)); err != nil {
+		return false
+	}
+	return strings.TrimSpace(config.RegistryDatabaseURL) != "" &&
+		strings.TrimSpace(config.AuthReferenceHMACSecret) != "" &&
+		strings.TrimSpace(config.KratosPublicURL) != "" &&
+		strings.TrimSpace(config.KratosAdminURL) != "" &&
+		strings.TrimSpace(config.KratosAdminBearerToken) != "" &&
+		strings.TrimSpace(config.StepUpTokenIssuer) != "" &&
+		len(productionStepUpVerificationKeys(config.StepUpJWKSProvider)) > 0
+}
+
+func catalogReadServiceTokenAuthConfigured(config runtimeConfig) bool {
+	return strings.TrimSpace(config.CatalogReadTokenHash) != "" &&
+		strings.TrimSpace(config.CatalogReadActorID) != "" &&
+		strings.TrimSpace(config.CatalogReadTenantID) != "" &&
+		catalogReadActorType(config.CatalogReadActorType) != ""
 }
 
 func validateRuntimeStepUpTokenConfig(config runtimeConfig) error {

@@ -31,9 +31,13 @@ type UpsertCatalogCategoryParams struct {
 }
 
 type ListPublishedCategoriesParams struct {
-	TenantID string
-	StoreID  string
-	OutletID string
+	TenantID         string
+	StoreID          string
+	OutletID         string
+	AfterSortOrder   sql.NullInt32
+	AfterDisplayName string
+	AfterCategoryID  string
+	LimitCount       int32
 }
 
 type CatalogProduct struct {
@@ -252,8 +256,17 @@ func (q *Queries) ListPublishedCategories(ctx context.Context, arg ListPublished
 		  AND store_id = $2::uuid
 		  AND outlet_id = $3::uuid
 		  AND status = 'active'
-		ORDER BY sort_order, display_name, category_id
-	`, arg.TenantID, arg.StoreID, arg.OutletID)
+		  AND (
+		    $4::integer IS NULL
+		    OR (sort_order, display_name, category_id::text) > (
+		      $4::integer,
+		      $5::text,
+		      $6::text
+		    )
+		  )
+		ORDER BY sort_order, display_name, category_id::text
+		LIMIT $7
+	`, arg.TenantID, arg.StoreID, arg.OutletID, arg.AfterSortOrder, arg.AfterDisplayName, arg.AfterCategoryID, arg.LimitCount)
 	if err != nil {
 		return nil, err
 	}
@@ -384,7 +397,7 @@ func (q *Queries) ListPublishedListings(ctx context.Context, arg ListPublishedLi
 		    $7::integer IS NULL
 		    OR (c.sort_order, p.display_name, l.listing_id::text) > ($7::integer, $8::text, $9::text)
 		  )
-		ORDER BY c.sort_order, p.display_name, l.listing_id
+		ORDER BY c.sort_order, p.display_name, l.listing_id::text
 		LIMIT $6
 	`, arg.TenantID, arg.StoreID, arg.OutletID, arg.CategoryID, arg.SearchText, arg.LimitCount,
 		nullInt32Arg(arg.AfterCategorySortOrder), arg.AfterProductDisplayName, arg.AfterListingID)

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +25,8 @@ const (
 	catalogCategoryMaxLimit         = 200
 	catalogListingDefaultLimit      = 25
 	catalogListingMaxLimit          = 100
+	catalogSearchMaxLength          = 80
+	catalogCursorMaxLength          = 2048
 	catalogReadCursorMaxAge         = 24 * time.Hour
 	catalogCategoriesOperationID    = "listCatalogCategories"
 	catalogListingsOperationID      = "listCatalogListings"
@@ -101,6 +102,10 @@ func (h publishedReadHTTPHandler) serveCategories(w http.ResponseWriter, r *http
 	var after CatalogCategoryResponse
 	hasCursor := false
 	if cursor := strings.TrimSpace(query.Get("cursor")); cursor != "" {
+		if len(cursor) > catalogCursorMaxLength {
+			writeCatalogProblem(w, r, "request.validation_failed", nil, map[string]any{"reason_code": "cursor_too_long"})
+			return
+		}
 		cursorParams, err := h.decodeCategoryCursor(cursor, scope, filterHash)
 		if err != nil {
 			writeCatalogProblem(w, r, "request.validation_failed", nil, map[string]any{"reason_code": "invalid_cursor"})
@@ -110,13 +115,20 @@ func (h publishedReadHTTPHandler) serveCategories(w http.ResponseWriter, r *http
 		hasCursor = true
 	}
 	var rows []coredb.CatalogCategory
+	params := coredb.ListPublishedCategoriesParams{
+		TenantID:   scope.TenantID,
+		StoreID:    scope.StoreID,
+		OutletID:   scope.OutletID,
+		LimitCount: int32(limit + 1),
+	}
+	if hasCursor {
+		params.AfterSortOrder = sql.NullInt32{Int32: after.SortOrder, Valid: true}
+		params.AfterDisplayName = after.DisplayName
+		params.AfterCategoryID = after.CategoryID
+	}
 	err := h.config.DataSource.WithTenant(r.Context(), tenantContext(scope), func(ctx context.Context, queries PublishedReadQueries) error {
 		var err error
-		rows, err = queries.ListPublishedCategories(ctx, coredb.ListPublishedCategoriesParams{
-			TenantID: scope.TenantID,
-			StoreID:  scope.StoreID,
-			OutletID: scope.OutletID,
-		})
+		rows, err = queries.ListPublishedCategories(ctx, params)
 		return err
 	})
 	if err != nil {
@@ -124,9 +136,6 @@ func (h publishedReadHTTPHandler) serveCategories(w http.ResponseWriter, r *http
 		return
 	}
 	categories := categoryResponses(rows, scope)
-	if hasCursor {
-		categories = categoriesAfter(categories, after)
-	}
 	hasMore := len(categories) > limit
 	if hasMore {
 		categories = categories[:limit]
@@ -170,19 +179,28 @@ func (h publishedReadHTTPHandler) serveListings(w http.ResponseWriter, r *http.R
 		writeCatalogProblem(w, r, "request.validation_failed", nil, map[string]any{"reason_code": "invalid_category_id"})
 		return
 	}
+	searchText := strings.TrimSpace(query.Get("search"))
+	if len(searchText) > catalogSearchMaxLength {
+		writeCatalogProblem(w, r, "request.validation_failed", nil, map[string]any{"reason_code": "search_too_long"})
+		return
+	}
 	filterHash := pagination.FilterHash(map[string]string{
 		"category_id": categoryID,
-		"search":      strings.TrimSpace(query.Get("search")),
+		"search":      searchText,
 	})
 	params := coredb.ListPublishedListingsParams{
 		TenantID:   scope.TenantID,
 		StoreID:    scope.StoreID,
 		OutletID:   scope.OutletID,
 		CategoryID: categoryID,
-		SearchText: strings.TrimSpace(query.Get("search")),
+		SearchText: searchText,
 		LimitCount: int32(limit + 1),
 	}
 	if cursor := strings.TrimSpace(query.Get("cursor")); cursor != "" {
+		if len(cursor) > catalogCursorMaxLength {
+			writeCatalogProblem(w, r, "request.validation_failed", nil, map[string]any{"reason_code": "cursor_too_long"})
+			return
+		}
 		cursorParams, err := h.decodeListingCursor(cursor, scope, filterHash)
 		if err != nil {
 			writeCatalogProblem(w, r, "request.validation_failed", nil, map[string]any{"reason_code": "invalid_cursor"})
@@ -381,47 +399,7 @@ func categoryResponses(rows []coredb.CatalogCategory, scope PublishedReadScope) 
 			SortOrder:        row.SortOrder,
 		})
 	}
-	sort.SliceStable(result, func(i, j int) bool {
-		if result[i].SortOrder != result[j].SortOrder {
-			return result[i].SortOrder < result[j].SortOrder
-		}
-		if result[i].DisplayName != result[j].DisplayName {
-			return result[i].DisplayName < result[j].DisplayName
-		}
-		return result[i].CategoryID < result[j].CategoryID
-	})
 	return result
-}
-
-func categoriesAfter(rows []CatalogCategoryResponse, after CatalogCategoryResponse) []CatalogCategoryResponse {
-	for index, row := range rows {
-		if compareCategoryCursorTuple(row, after) > 0 {
-			return rows[index:]
-		}
-	}
-	return []CatalogCategoryResponse{}
-}
-
-func compareCategoryCursorTuple(left CatalogCategoryResponse, right CatalogCategoryResponse) int {
-	if left.SortOrder < right.SortOrder {
-		return -1
-	}
-	if left.SortOrder > right.SortOrder {
-		return 1
-	}
-	if left.DisplayName < right.DisplayName {
-		return -1
-	}
-	if left.DisplayName > right.DisplayName {
-		return 1
-	}
-	if left.CategoryID < right.CategoryID {
-		return -1
-	}
-	if left.CategoryID > right.CategoryID {
-		return 1
-	}
-	return 0
 }
 
 func listingRows(rows []coredb.PublishedCatalogListing, scope PublishedReadScope) []coredb.PublishedCatalogListing {
@@ -432,15 +410,6 @@ func listingRows(rows []coredb.PublishedCatalogListing, scope PublishedReadScope
 		}
 		result = append(result, row)
 	}
-	sort.SliceStable(result, func(i, j int) bool {
-		if result[i].CategorySortOrder != result[j].CategorySortOrder {
-			return result[i].CategorySortOrder < result[j].CategorySortOrder
-		}
-		if result[i].ProductDisplayName != result[j].ProductDisplayName {
-			return result[i].ProductDisplayName < result[j].ProductDisplayName
-		}
-		return result[i].ListingID < result[j].ListingID
-	})
 	return result
 }
 

@@ -538,8 +538,10 @@ func TestOpenAPICatalogReadContract(t *testing.T) {
 			operation["x-zapna-tenant-source"] != TenantSourceJWTMembership ||
 			operation["x-zapna-object-auth"] != "none" ||
 			operation["x-zapna-capability"] != "catalog.read" ||
+			operation["x-zapna-auth-audience"] != "customer_or_staff_or_service" ||
+			operation["x-zapna-rate-limit"] != "catalog.read.default.v1" ||
 			operation["x-zapna-idempotency-scope"] != "" {
-			t.Fatalf("%s auth metadata = class:%v tenant:%v object:%v capability:%v idempotency:%v", tc.path, operation["x-zapna-auth-class"], operation["x-zapna-tenant-source"], operation["x-zapna-object-auth"], operation["x-zapna-capability"], operation["x-zapna-idempotency-scope"])
+			t.Fatalf("%s auth metadata = class:%v tenant:%v object:%v capability:%v audience:%v rate_limit:%v idempotency:%v", tc.path, operation["x-zapna-auth-class"], operation["x-zapna-tenant-source"], operation["x-zapna-object-auth"], operation["x-zapna-capability"], operation["x-zapna-auth-audience"], operation["x-zapna-rate-limit"], operation["x-zapna-idempotency-scope"])
 		}
 		if !openAPIOperationHasRequiredHeader(operation, "X-Zapna-Store-ID") ||
 			!openAPIOperationHasRequiredHeader(operation, "X-Zapna-Outlet-ID") {

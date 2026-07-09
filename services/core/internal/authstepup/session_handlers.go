@@ -28,6 +28,7 @@ const (
 	DefaultLogoutIdempotencyScope         = "auth.session.logout.v1"
 	DefaultLogoutAllIdempotencyScope      = "auth.session.logout_all.v1"
 	DefaultSessionRevokeIdempotencyScope  = "auth.session.revoke.v1"
+	DefaultRouteAuthContextScope          = "auth.route.context.v1"
 
 	logoutAdapterContextScope        = "auth.session.logout.adapter_context.v1"
 	logoutAllAdapterContextScope     = "auth.session.logout_all.adapter_context.v1"
@@ -94,6 +95,29 @@ type SessionContextResponse struct {
 	Capabilities    []string       `json:"capabilities"`
 	ExpiresAt       time.Time      `json:"expires_at"`
 	Replayed        bool           `json:"-"`
+}
+
+type RouteAuthContextRequest struct {
+	Method             string
+	Path               string
+	RawQuery           string
+	RequestID          string
+	CorrelationID      string
+	ClientOperationID  string
+	RawSessionEvidence string
+	DeviceBindingProof string
+	ClientSurface      string
+	Operation          string
+}
+
+type RouteAuthContextResponse struct {
+	Context   AuthContext
+	ExpiresAt time.Time
+	Replayed  bool
+}
+
+type routeReadOnlyAuthContextAdapter interface {
+	ResolveReadOnlyAdapterContext(context.Context, AdapterContextRequest) (AdapterContextResult, error)
 }
 
 type LogoutRequest struct {
@@ -444,6 +468,33 @@ func (s *SessionService) SessionContext(ctx context.Context, request SessionCont
 	response := publicSessionContext(authenticated.context, authenticated.evidence.ExpiresAt)
 	response.Replayed = result.Replayed
 	return response, nil
+}
+
+func (s *SessionService) RouteAuthContext(ctx context.Context, request RouteAuthContextRequest) (RouteAuthContextResponse, error) {
+	authenticated, result, err := s.authenticateRouteReadOnly(ctx, sessionAuthRequest{
+		Method:             firstNonEmpty(request.Method, http.MethodGet),
+		Path:               request.Path,
+		RawQuery:           request.RawQuery,
+		Body:               []byte("{}"),
+		RequestID:          request.RequestID,
+		CorrelationID:      request.CorrelationID,
+		ClientOperationID:  request.ClientOperationID,
+		RawSessionEvidence: request.RawSessionEvidence,
+		ClientSurface:      request.ClientSurface,
+		DeviceBindingProof: request.DeviceBindingProof,
+		Operation:          firstNonEmpty(request.Operation, "route_auth"),
+	})
+	if err != nil {
+		return RouteAuthContextResponse{}, err
+	}
+	if !result.Decision.Allowed {
+		return RouteAuthContextResponse{}, SessionProblem(sessionProblemCodeFromDecision(result.Decision), errors.New("route auth context denied"))
+	}
+	return RouteAuthContextResponse{
+		Context:   authenticated.context,
+		ExpiresAt: authenticated.evidence.ExpiresAt,
+		Replayed:  result.Replayed,
+	}, nil
 }
 
 func (s *SessionService) Logout(ctx context.Context, request LogoutRequest) (LogoutResponse, error) {
@@ -908,6 +959,54 @@ func (s *SessionService) authenticate(ctx context.Context, request sessionAuthRe
 	return authenticatedSession{context: adapterResult.Context, evidence: resolved.Evidence}, adapterResult, nil
 }
 
+func (s *SessionService) authenticateRouteReadOnly(ctx context.Context, request sessionAuthRequest) (authenticatedSession, AdapterContextResult, error) {
+	if s == nil || s.AdapterContext == nil || s.EvidenceResolver == nil {
+		return authenticatedSession{}, AdapterContextResult{}, SessionProblem(CodeIdentityAdapterUnavailable, errors.New("session adapter unavailable"))
+	}
+	adapter, ok := s.AdapterContext.(routeReadOnlyAuthContextAdapter)
+	if !ok || adapter == nil {
+		return authenticatedSession{}, AdapterContextResult{}, SessionProblem(CodeIdentityAdapterUnavailable, errors.New("read-only session adapter unavailable"))
+	}
+	if strings.TrimSpace(request.RawSessionEvidence) == "" {
+		return authenticatedSession{}, AdapterContextResult{}, SessionProblem(CodeIdentitySessionInvalid, errors.New("session evidence missing"))
+	}
+	resolved, err := s.EvidenceResolver.ResolveSessionEvidence(ctx, SessionEvidenceRequest{
+		RawSessionEvidence: request.RawSessionEvidence,
+		ClientSurface:      request.ClientSurface,
+		DeviceBindingProof: request.DeviceBindingProof,
+		RequestID:          request.RequestID,
+		Operation:          request.Operation,
+	})
+	if err != nil {
+		return authenticatedSession{}, AdapterContextResult{}, normalizeSessionError(err, CodeIdentityAdapterUnavailable)
+	}
+	deviceProof, err := s.deviceBindingProofForAdapter(request.DeviceBindingProof, resolved.DeviceBindingID, request.Operation)
+	if err != nil {
+		return authenticatedSession{}, AdapterContextResult{}, err
+	}
+	adapterResult, err := adapter.ResolveReadOnlyAdapterContext(ctx, AdapterContextRequest{
+		Method:                 request.Method,
+		Path:                   request.Path,
+		RawQuery:               request.RawQuery,
+		Body:                   request.Body,
+		TenantID:               resolved.TenantID,
+		DeviceBindingID:        resolved.DeviceBindingID,
+		DeviceBindingProof:     deviceProof,
+		RequestID:              request.RequestID,
+		CorrelationID:          request.CorrelationID,
+		ClientOperationID:      request.ClientOperationID,
+		RequiredAssuranceLevel: AssuranceLevel1,
+		Evidence:               resolved.Evidence,
+	})
+	if err != nil {
+		return authenticatedSession{}, AdapterContextResult{}, normalizeSessionError(err, CodeIdentityAdapterUnavailable)
+	}
+	if !adapterResult.Decision.Allowed {
+		return authenticatedSession{}, adapterResult, nil
+	}
+	return authenticatedSession{context: adapterResult.Context, evidence: resolved.Evidence}, adapterResult, nil
+}
+
 func (s *SessionService) deviceBindingProofForAdapter(rawProof string, resolvedDeviceBindingID string, operation string) (DeviceBindingProof, error) {
 	if strings.TrimSpace(rawProof) == "" && strings.TrimSpace(resolvedDeviceBindingID) != "" {
 		if !operationAllowsTrustedDeviceBinding(operation) {
@@ -938,6 +1037,8 @@ func (s *SessionService) deviceBindingProofForAdapter(rawProof string, resolvedD
 func operationAllowsTrustedDeviceBinding(operation string) bool {
 	switch strings.TrimSpace(operation) {
 	case "logout", "logout_all", "session_list", "session_revoke":
+		return true
+	case "catalog_read":
 		return true
 	case StepUpActionSupportRecoveryRiskUnlock:
 		return true
