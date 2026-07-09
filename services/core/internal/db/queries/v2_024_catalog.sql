@@ -225,7 +225,8 @@ WHERE tenant_id = @tenant_id
   AND (
     (status = 'published' AND @status = 'hidden' AND @is_orderable = false)
     OR (status = 'hidden' AND @status = 'published' AND @is_orderable = true)
-    OR (status = 'published' AND @status = 'published' AND @is_orderable = false)
+    OR (status = 'published' AND is_orderable = true AND @status = 'published' AND @is_orderable = false)
+    OR (status = 'published' AND is_orderable = false AND @status = 'published' AND @is_orderable = true)
   )
   AND (
     @status <> 'published'

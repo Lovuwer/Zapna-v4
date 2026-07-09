@@ -71,7 +71,7 @@ CREATE TABLE IF NOT EXISTS listing (
   selling_price_paise INTEGER,
   is_orderable BOOLEAN NOT NULL DEFAULT false,
   status TEXT NOT NULL,
-  source_import_run_id UUID,
+  source_import_run_id UUID NOT NULL,
   version BIGINT NOT NULL DEFAULT 1,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS stock_snapshot (
   listing_id UUID NOT NULL,
   quantity_available TEXT NOT NULL,
   stock_state TEXT NOT NULL,
-  source_import_run_id UUID,
+  source_import_run_id UUID NOT NULL,
   freshness_at TIMESTAMPTZ NOT NULL,
   version BIGINT NOT NULL DEFAULT 1,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -106,7 +106,7 @@ CREATE TABLE IF NOT EXISTS stock_snapshot (
   PRIMARY KEY (tenant_id, store_id, outlet_id, stock_snapshot_id),
   CONSTRAINT stock_snapshot_listing_fkey FOREIGN KEY (tenant_id, store_id, outlet_id, listing_id) REFERENCES listing (tenant_id, store_id, outlet_id, listing_id),
   CONSTRAINT stock_snapshot_listing_unique UNIQUE (tenant_id, store_id, outlet_id, listing_id),
-  CONSTRAINT stock_snapshot_quantity_available_fixed_scale_check CHECK (quantity_available ~ '^(0|[1-9][0-9]*)(\.[0-9]{1,3})?$'),
+  CONSTRAINT stock_snapshot_quantity_available_fixed_scale_check CHECK (quantity_available ~ '^(0|[1-9][0-9]*)\.[0-9]{3}$'),
   CONSTRAINT stock_snapshot_stock_state_check CHECK (stock_state IN ('in_stock', 'low_stock', 'out_of_stock', 'unknown', 'paused')),
   CONSTRAINT stock_snapshot_version_positive_check CHECK (version >= 1)
 );

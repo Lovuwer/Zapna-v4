@@ -79,7 +79,7 @@ type CatalogListing struct {
 	SellingPricePaise sql.NullInt32
 	IsOrderable       bool
 	Status            string
-	SourceImportRunID sql.NullString
+	SourceImportRunID string
 	Version           int64
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
@@ -96,7 +96,7 @@ type UpsertCatalogListingParams struct {
 	SellingPricePaise sql.NullInt32
 	IsOrderable       bool
 	Status            string
-	SourceImportRunID sql.NullString
+	SourceImportRunID string
 	Version           int64
 }
 
@@ -119,7 +119,7 @@ type StockSnapshot struct {
 	ListingID         string
 	QuantityAvailable string
 	StockState        string
-	SourceImportRunID sql.NullString
+	SourceImportRunID string
 	FreshnessAt       time.Time
 	Version           int64
 	CreatedAt         time.Time
@@ -134,7 +134,7 @@ type UpsertStockSnapshotParams struct {
 	ListingID         string
 	QuantityAvailable string
 	StockState        string
-	SourceImportRunID sql.NullString
+	SourceImportRunID string
 	FreshnessAt       time.Time
 	Version           int64
 }
@@ -332,7 +332,7 @@ func (q *Queries) UpsertCatalogListing(ctx context.Context, arg UpsertCatalogLis
 		          is_orderable, status, source_import_run_id::text, version, created_at, updated_at
 	`, arg.TenantID, arg.StoreID, arg.OutletID, arg.ListingID, arg.ProductID,
 		arg.CategoryID, nullInt32Arg(arg.MRPpaise), nullInt32Arg(arg.SellingPricePaise),
-		arg.IsOrderable, arg.Status, nullStringArg(arg.SourceImportRunID), arg.Version))
+		arg.IsOrderable, arg.Status, arg.SourceImportRunID, arg.Version))
 }
 
 func (q *Queries) UpsertStockSnapshot(ctx context.Context, arg UpsertStockSnapshotParams) (StockSnapshot, error) {
@@ -354,7 +354,7 @@ func (q *Queries) UpsertStockSnapshot(ctx context.Context, arg UpsertStockSnapsh
 		          listing_id::text, quantity_available, stock_state, source_import_run_id::text,
 		          freshness_at, version, created_at, updated_at
 	`, arg.TenantID, arg.StoreID, arg.OutletID, arg.StockSnapshotID, arg.ListingID,
-		arg.QuantityAvailable, arg.StockState, nullStringArg(arg.SourceImportRunID),
+		arg.QuantityAvailable, arg.StockState, arg.SourceImportRunID,
 		arg.FreshnessAt, arg.Version))
 }
 
@@ -434,7 +434,8 @@ func (q *Queries) UpdateListingVisibility(ctx context.Context, arg UpdateListing
 		  AND (
 		    (status = 'published' AND $6 = 'hidden' AND $7 = false)
 		    OR (status = 'hidden' AND $6 = 'published' AND $7 = true)
-		    OR (status = 'published' AND $6 = 'published' AND $7 = false)
+		    OR (status = 'published' AND is_orderable = true AND $6 = 'published' AND $7 = false)
+		    OR (status = 'published' AND is_orderable = false AND $6 = 'published' AND $7 = true)
 		  )
 		  AND (
 		    $6 <> 'published'

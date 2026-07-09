@@ -284,6 +284,82 @@ test("database gate rejects V2-024 money and quantity drift", async () => {
   assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-024-MONEY-QUANTITY"));
 });
 
+test("database gate rejects V2-024 flexible-scale quantity text", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2024-flexible-quantity");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(root, validV2032GuardrailEventMigrationFixture());
+  const flexibleQuantityMigration = validV2024CatalogMigrationFixture().replace(
+    "\\.[0-9]{3}",
+    "(\\.[0-9]{1,3})?",
+  );
+  assert.notEqual(flexibleQuantityMigration, validV2024CatalogMigrationFixture());
+  await writeV2024Migration(root, flexibleQuantityMigration);
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-024-MONEY-QUANTITY"));
+});
+
+test("database gate rejects V2-024 listing and stock without required publish lineage", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2024-null-lineage");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(root, validV2032GuardrailEventMigrationFixture());
+  await writeV2024Migration(
+    root,
+    validV2024CatalogMigrationFixture()
+      .replace(
+        "source_import_run_id UUID NOT NULL,\n      version BIGINT NOT NULL DEFAULT 1,",
+        "source_import_run_id UUID,\n      version BIGINT NOT NULL DEFAULT 1,",
+      )
+      .replace(
+        "source_import_run_id UUID NOT NULL,\n      freshness_at TIMESTAMPTZ NOT NULL,",
+        "source_import_run_id UUID,\n      freshness_at TIMESTAMPTZ NOT NULL,",
+      ),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-024-CATALOG-TABLES"));
+});
+
 test("database gate rejects V2-024 listings without selling price not above MRP", async () => {
   const root = await fixtureRoot("zapna-db-gate-v2024-mrp");
   await writeMigration(root, v2004MigrationFixture());
@@ -3307,7 +3383,7 @@ function validV2024CatalogMigrationFixture() {
       selling_price_paise INTEGER,
       is_orderable BOOLEAN NOT NULL DEFAULT false,
       status TEXT NOT NULL,
-      source_import_run_id UUID,
+      source_import_run_id UUID NOT NULL,
       version BIGINT NOT NULL DEFAULT 1,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -3334,7 +3410,7 @@ function validV2024CatalogMigrationFixture() {
       listing_id UUID NOT NULL,
       quantity_available TEXT NOT NULL,
       stock_state TEXT NOT NULL,
-      source_import_run_id UUID,
+      source_import_run_id UUID NOT NULL,
       freshness_at TIMESTAMPTZ NOT NULL,
       version BIGINT NOT NULL DEFAULT 1,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -3342,7 +3418,7 @@ function validV2024CatalogMigrationFixture() {
       PRIMARY KEY (tenant_id, store_id, outlet_id, stock_snapshot_id),
       CONSTRAINT stock_snapshot_listing_fkey FOREIGN KEY (tenant_id, store_id, outlet_id, listing_id) REFERENCES listing (tenant_id, store_id, outlet_id, listing_id),
       CONSTRAINT stock_snapshot_listing_unique UNIQUE (tenant_id, store_id, outlet_id, listing_id),
-      CONSTRAINT stock_snapshot_quantity_available_fixed_scale_check CHECK (quantity_available ~ '^(0|[1-9][0-9]*)(\\.[0-9]{1,3})?$'),
+      CONSTRAINT stock_snapshot_quantity_available_fixed_scale_check CHECK (quantity_available ~ '^(0|[1-9][0-9]*)\\.[0-9]{3}$'),
       CONSTRAINT stock_snapshot_stock_state_check CHECK (stock_state IN ('in_stock', 'low_stock', 'out_of_stock', 'unknown', 'paused')),
       CONSTRAINT stock_snapshot_version_positive_check CHECK (version >= 1)
     );

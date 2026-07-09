@@ -1100,6 +1100,37 @@ func TestV2024CatalogRLS(t *testing.T) {
 			TenantID:       testTenantA,
 			StoreID:        storeA,
 			OutletID:       outletA,
+			ListingID:      fixtureA.listingID,
+			CurrentVersion: 4,
+			Status:         "published",
+			IsOrderable:    false,
+			UpdatedAt:      time.Now().UTC(),
+		})
+		if err != pgx.ErrNoRows {
+			return fmt.Errorf("replayed pause listing ordering err = %v, want pgx.ErrNoRows", err)
+		}
+
+		resumed, err := queries.UpdateListingVisibility(ctx, UpdateListingVisibilityParams{
+			TenantID:       testTenantA,
+			StoreID:        storeA,
+			OutletID:       outletA,
+			ListingID:      fixtureA.listingID,
+			CurrentVersion: 4,
+			Status:         "published",
+			IsOrderable:    true,
+			UpdatedAt:      time.Now().UTC(),
+		})
+		if err != nil {
+			return fmt.Errorf("resume listing ordering: %w", err)
+		}
+		if resumed.Status != "published" || !resumed.IsOrderable || resumed.Version != 5 {
+			return fmt.Errorf("resumed listing = %#v, want published orderable version 5", resumed)
+		}
+
+		_, err = queries.UpdateListingVisibility(ctx, UpdateListingVisibilityParams{
+			TenantID:       testTenantA,
+			StoreID:        storeA,
+			OutletID:       outletA,
 			ListingID:      fixtureDraft.listingID,
 			CurrentVersion: 1,
 			Status:         "published",
@@ -1228,7 +1259,7 @@ func insertV2024CatalogFixture(t *testing.T, ctx context.Context, db Beginner, f
 			SellingPricePaise: sql.NullInt32{Int32: 9900, Valid: true},
 			IsOrderable:       listingStatus == "published",
 			Status:            listingStatus,
-			SourceImportRunID: sql.NullString{String: fixture.sourceImportRunID, Valid: true},
+			SourceImportRunID: fixture.sourceImportRunID,
 			Version:           1,
 		}); err != nil {
 			return fmt.Errorf("upsert listing: %w", err)
@@ -1243,7 +1274,7 @@ func insertV2024CatalogFixture(t *testing.T, ctx context.Context, db Beginner, f
 				ListingID:         fixture.listingID,
 				QuantityAvailable: "4.000",
 				StockState:        "in_stock",
-				SourceImportRunID: sql.NullString{String: fixture.sourceImportRunID, Valid: true},
+				SourceImportRunID: fixture.sourceImportRunID,
 				FreshnessAt:       time.Now().UTC(),
 				Version:           1,
 			}); err != nil {

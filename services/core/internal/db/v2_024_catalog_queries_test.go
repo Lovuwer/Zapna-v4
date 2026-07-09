@@ -72,7 +72,7 @@ var _ = UpsertCatalogListingParams{
 	SellingPricePaise: sql.NullInt32{Int32: 9900, Valid: true},
 	IsOrderable:       true,
 	Status:            "published",
-	SourceImportRunID: sql.NullString{String: "77777777-7777-4777-8777-777777777777", Valid: true},
+	SourceImportRunID: "77777777-7777-4777-8777-777777777777",
 	Version:           1,
 }
 
@@ -84,7 +84,7 @@ var _ = UpsertStockSnapshotParams{
 	ListingID:         "66666666-6666-4666-8666-666666666666",
 	QuantityAvailable: "4.000",
 	StockState:        "in_stock",
-	SourceImportRunID: sql.NullString{String: "77777777-7777-4777-8777-777777777777", Valid: true},
+	SourceImportRunID: "77777777-7777-4777-8777-777777777777",
 	FreshnessAt:       time.Date(2026, 7, 9, 12, 0, 0, 0, time.UTC),
 	Version:           1,
 }

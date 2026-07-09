@@ -3227,7 +3227,7 @@ function v2024ListingTablePresent(table) {
     /mrp_paise\s+INTEGER/i.test(table) &&
     /selling_price_paise\s+INTEGER/i.test(table) &&
     /is_orderable\s+BOOLEAN\s+NOT\s+NULL/i.test(table) &&
-    /source_import_run_id\s+UUID/i.test(table) &&
+    /source_import_run_id\s+UUID\s+NOT\s+NULL/i.test(table) &&
     /version\s+BIGINT\s+NOT\s+NULL/i.test(table) &&
     /PRIMARY\s+KEY\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*\)/i.test(table) &&
     /FOREIGN\s+KEY\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*product_id\s*\)\s+REFERENCES\s+product\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*product_id\s*\)/i.test(table) &&
@@ -3251,7 +3251,7 @@ function v2024StockSnapshotTablePresent(table) {
     /listing_id\s+UUID\s+NOT\s+NULL/i.test(table) &&
     /quantity_available\s+TEXT\s+NOT\s+NULL/i.test(table) &&
     /stock_state\s+TEXT\s+NOT\s+NULL/i.test(table) &&
-    /source_import_run_id\s+UUID/i.test(table) &&
+    /source_import_run_id\s+UUID\s+NOT\s+NULL/i.test(table) &&
     /freshness_at\s+TIMESTAMPTZ\s+NOT\s+NULL/i.test(table) &&
     /version\s+BIGINT\s+NOT\s+NULL/i.test(table) &&
     /PRIMARY\s+KEY\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*stock_snapshot_id\s*\)/i.test(table) &&
@@ -3316,7 +3316,7 @@ function v2024CatalogMoneyAndQuantityPresent(tables) {
     /\bquantity_available\s+TEXT\s+NOT\s+NULL\b/i.test(
       tables.stock_snapshot,
     ) &&
-    /quantity_available\s*~\s*['"]\^\(0\|\[1-9\]\[0-9\]\*\)\(\\\.\[0-9\]\{1,3\}\)\?\$['"]/i.test(
+    /quantity_available\s*~\s*['"]\^\(0\|\[1-9\]\[0-9\]\*\)\\\.\[0-9\]\{3\}\$['"]/i.test(
       quantityCheck,
     )
   );
