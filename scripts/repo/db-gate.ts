@@ -539,6 +539,18 @@ const v2050RuntimeRouteSeeds = [
   ["/v1/_meta/support/blocked-client", "GET"],
 ];
 const forbiddenActiveNamespaceAliases = ["/v1/op", "/v1/platform", "/operator"];
+const v2032GuardrailEventMigrationPath = `${migrationDir}/202607050032_v2_032_source_truth_guardrail_event.sql`;
+const v2032SourceSpecs = ["V2-029", "V2-033", "V2-035", "V2-025", "V2-024"];
+const v2032GuardrailCodes = [
+  "guardrail.source_file_not_checkout_authority",
+  "guardrail.staged_row_not_checkout_authority",
+  "guardrail.ai_not_publish_authority",
+  "guardrail.approval_required_before_apply",
+  "guardrail.published_catalog_required_for_checkout",
+  "guardrail.pending_import_invisible_to_customer",
+  "guardrail.phase2_pos_not_phase1_blocker",
+  "guardrail.domain_guard_cannot_weaken_security",
+];
 
 export async function collectDatabaseMigrationChecks(root = process.cwd()) {
   const sql = await readMigrations(root);
@@ -2120,6 +2132,8 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
     ),
   );
 
+  checks.push(...sourceTruthGuardrailEventChecks(sql));
+
   const unapprovedBypass = unapprovedBypassRLSStatements(sql);
   checks.push(
     check(
@@ -3043,6 +3057,422 @@ function isV2026AuthRateLimitPolicyCandidate(policy, expectedKeys) {
   return policy.policy_key.startsWith("auth.");
 }
 
+function sourceTruthGuardrailEventChecks(sql) {
+  const table = tableDefinition(sql, "source_truth_guardrail_event");
+  const safeRefFunction = functionDefinition(
+    sql,
+    "source_truth_guardrail_safe_ref_is_safe",
+  );
+  const tenantPolicy = policyDefinition(
+    sql,
+    "source_truth_guardrail_event_tenant_read_write",
+    "source_truth_guardrail_event",
+  ) || rawPolicyDefinition(
+    sql,
+    "source_truth_guardrail_event_tenant_read_write",
+    "source_truth_guardrail_event",
+  );
+  const supportPolicy = policyDefinition(
+    sql,
+    "source_truth_guardrail_event_platform_support_select",
+    "source_truth_guardrail_event",
+  ) || rawPolicyDefinition(
+    sql,
+    "source_truth_guardrail_event_platform_support_select",
+    "source_truth_guardrail_event",
+  );
+  const supportCaseScopeTable = tableDefinition(
+    sql,
+    "source_truth_guardrail_support_case_scope",
+  );
+  const supportCaseScopeSelectPolicy = policyDefinition(
+    sql,
+    "source_truth_guardrail_support_case_scope_platform_select",
+    "source_truth_guardrail_support_case_scope",
+  ) || rawPolicyDefinition(
+    sql,
+    "source_truth_guardrail_support_case_scope_platform_select",
+    "source_truth_guardrail_support_case_scope",
+  );
+  const supportCaseScopeInsertPolicy = policyDefinition(
+    sql,
+    "source_truth_guardrail_support_case_scope_platform_insert",
+    "source_truth_guardrail_support_case_scope",
+  ) || rawPolicyDefinition(
+    sql,
+    "source_truth_guardrail_support_case_scope_platform_insert",
+    "source_truth_guardrail_support_case_scope",
+  );
+  return [
+    check(
+      sourceTruthGuardrailEventTablePresent(table),
+      "DRIFT-DB-V2-032-GUARDRAIL-EVENT-TABLE",
+      "V2-032 source_truth_guardrail_event stores tiny scoped event evidence columns.",
+      "Add source_truth_guardrail_event with UUID event/tenant/store/outlet ids, source_spec, guardrail_code, result, safe_ref, optional audit_event_id, and created_at.",
+      [v2032GuardrailEventMigrationPath],
+    ),
+    check(
+      sourceTruthGuardrailEventChecksPresent(table),
+      "DRIFT-DB-V2-032-GUARDRAIL-EVENT-CHECKS",
+      "V2-032 source_truth_guardrail_event constrains source specs, guardrail codes, and result values.",
+      "Add CHECK constraints limiting source_spec, guardrail_code, and result to the canonical V2-032 values.",
+      [v2032GuardrailEventMigrationPath],
+    ),
+    check(
+      sourceTruthGuardrailEventSafeRefCheck(table, safeRefFunction),
+      "DRIFT-DB-V2-032-GUARDRAIL-EVENT-SAFE-REF",
+      "V2-032 source_truth_guardrail_event rejects unsafe safe_ref values at the database layer.",
+      "Add source_truth_guardrail_safe_ref_is_safe and a table CHECK rejecting whitespace, URL/signed-query/object-key/raw-row/PII/provider-token safe refs.",
+      [v2032GuardrailEventMigrationPath],
+    ),
+    check(
+      sourceTruthGuardrailEventIndexesPresent(sql),
+      "DRIFT-DB-V2-032-GUARDRAIL-EVENT-INDEXES",
+      "V2-032 source_truth_guardrail_event has scope, code/result, and safe_ref time-window indexes.",
+      "Add indexes on (tenant_id, store_id, outlet_id, created_at DESC), (guardrail_code, result, created_at DESC), and (safe_ref, created_at DESC).",
+      [v2032GuardrailEventMigrationPath],
+    ),
+    check(
+      sourceTruthGuardrailSupportCaseScopePresent(
+        sql,
+        supportCaseScopeTable,
+        supportCaseScopeSelectPolicy,
+        supportCaseScopeInsertPolicy,
+      ),
+      "DRIFT-DB-V2-032-GUARDRAIL-SUPPORT-CASE-SCOPE",
+      "V2-032 source_truth guardrail support reads require an authoritative active case-to-store/outlet scope row.",
+      "Add source_truth_guardrail_support_case_scope with forced RLS, support_read SELECT policy, support_case_scope.write INSERT policy, and active case/store/outlet expiry checks.",
+      [v2032GuardrailEventMigrationPath],
+    ),
+    check(
+      sourceTruthGuardrailEventRLSPresent(sql, tenantPolicy, supportPolicy),
+      "DRIFT-DB-V2-032-GUARDRAIL-EVENT-RLS",
+      "V2-032 source_truth_guardrail_event enforces forced tenant RLS and case-bound platform support reads.",
+      "Enable and force RLS, add tenant read/write policy using app.tenant_id, and add platform support SELECT policy requiring source_truth.guardrail_event.support_read plus an active source_truth_guardrail_support_case_scope row bound to app.support_case_id/store/outlet settings.",
+      [v2032GuardrailEventMigrationPath],
+    ),
+    check(
+      sourceTruthGuardrailEventAuditLinkPresent(table),
+      "DRIFT-DB-V2-032-GUARDRAIL-EVENT-AUDIT",
+      "V2-032 blocked protected guardrail events require api_audit_log linkage.",
+      "Add audit_event_id foreign key to api_audit_log(id) and a CHECK requiring audit_event_id for blocked protected guardrail results.",
+      [v2032GuardrailEventMigrationPath],
+    ),
+    check(
+      sourceTruthGuardrailEventAppendOnly(sql),
+      "DRIFT-DB-V2-032-GUARDRAIL-EVENT-APPEND-ONLY",
+      "V2-032 source_truth_guardrail_event is append-only.",
+      "Add a BEFORE UPDATE OR DELETE trigger that raises for source_truth_guardrail_event mutations.",
+      [v2032GuardrailEventMigrationPath],
+    ),
+  ];
+}
+
+function sourceTruthGuardrailEventTablePresent(table) {
+  return (
+    /event_id\s+UUID\s+PRIMARY\s+KEY/i.test(table) &&
+    /tenant_id\s+UUID\s+NOT\s+NULL/i.test(table) &&
+    /store_id\s+UUID\s+NOT\s+NULL/i.test(table) &&
+    /outlet_id\s+UUID\s+NOT\s+NULL/i.test(table) &&
+    /source_spec\s+TEXT\s+NOT\s+NULL/i.test(table) &&
+    /guardrail_code\s+TEXT\s+NOT\s+NULL/i.test(table) &&
+    /result\s+TEXT\s+NOT\s+NULL/i.test(table) &&
+    /safe_ref\s+TEXT\s+NOT\s+NULL/i.test(table) &&
+    /^tenant_id\s*=\s*store_id$/i.test(
+      checkConstraintExpression(
+        table,
+        "source_truth_guardrail_event_tenant_store_match_check",
+      ).replace(/\s+/g, " ").trim(),
+    ) &&
+    /created_at\s+TIMESTAMPTZ\s+NOT\s+NULL\s+DEFAULT\s+now\s*\(\s*\)/i.test(
+      table,
+    )
+  );
+}
+
+function sourceTruthGuardrailEventChecksPresent(table) {
+  return (
+    exactStringSet(sqlInLiteralValues(table, "source_spec"), v2032SourceSpecs) &&
+    exactStringSet(
+      sqlInLiteralValues(table, "guardrail_code"),
+      v2032GuardrailCodes,
+    ) &&
+    exactStringSet(sqlInLiteralValues(table, "result"), [
+      "passed",
+      "blocked",
+      "warned",
+    ])
+  );
+}
+
+function sourceTruthGuardrailEventSafeRefCheck(table, safeRefFunction) {
+  const normalizedFunction = safeRefFunction
+    .replace(/\s+/g, " ")
+    .replace(/\\\\\./g, "\\.");
+  const sensitiveMarkerSQL =
+    "'(pay|payment|pos|pos[-_]?payload|pi|card|upi|txn|razorpay|msg91|twilio|provider|provider[-_]?payload|customer|raw[-_]?row|raw[-_]?stock|prompt|signed[-_]?url|object[-_]?key)'";
+  return (
+    /source_truth_guardrail_event_safe_ref_check[\s\S]*source_truth_guardrail_safe_ref_is_safe\s*\(\s*safe_ref\s*\)/i.test(
+      table,
+    ) &&
+    /length\s*\(\s*value\s*\)\s+BETWEEN\s+3\s+AND\s+160/i.test(
+      safeRefFunction,
+    ) &&
+    /value\s+!~\s*['"](?:\\s|\[\[:space:\]\])['"]/i.test(
+      safeRefFunction,
+    ) &&
+    /value\s+!~\*\s*['"]\^\[a-z\]\[a-z0-9\+\.\-\]\*:\/\/['"]/i.test(
+      safeRefFunction,
+    ) &&
+    /x-amz-/i.test(safeRefFunction) &&
+    /signature=/i.test(safeRefFunction) &&
+    /expires=/i.test(safeRefFunction) &&
+    /token=/i.test(safeRefFunction) &&
+    /x-goog-/i.test(safeRefFunction) &&
+    safeRefFunction.includes("[A-Z0-9._%+-]+@") &&
+    safeRefFunction.includes("[A-Z0-9.-]+") &&
+    /regexp_replace\s*\(\s*split_part\s*\(\s*value\s*,\s*['"]\:['"]\s*,\s*2\s*\)/i.test(
+      safeRefFunction,
+    ) &&
+    normalizedFunction.includes(
+      "regexp_replace(split_part(value, ':', 2), '[^0-9]', '', 'g') !~ '(91|0)?[6-9][0-9]{9}'",
+    ) &&
+    normalizedFunction.includes(
+      "substring(value from '^flag:source_truth\\.(.*)$') !~* " +
+        sensitiveMarkerSQL,
+    ) &&
+    normalizedFunction.includes(
+      "split_part(value, ':', 2) !~* " + sensitiveMarkerSQL,
+    ) &&
+    /lower\s*\(\s*regexp_replace\s*\(\s*substring\s*\(\s*value\s+from\s+['"]\^flag:source_truth\\\.\(\.\*\)\$['"]/i.test(
+      normalizedFunction,
+    ) &&
+    /pos_writeback/i.test(safeRefFunction) &&
+    /provider\[-_\]\?payload|raw\[-_\]\?row|raw\[-_\]\?stock|prompt|signed\[-_\]\?url|object\[-_\]\?key|pos\[-_\]\?payload/i.test(
+      safeRefFunction,
+    ) &&
+    /split_part\s*\(\s*value\s*,\s*['"]\:['"]\s*,\s*1\s*\)\s+IN\s*\([\s\S]*upload[\s\S]*parse_run[\s\S]*mapping_run[\s\S]*import_run[\s\S]*listing[\s\S]*order[\s\S]*flag/i.test(
+      safeRefFunction,
+    ) &&
+    /flag:source_truth/i.test(safeRefFunction)
+  );
+}
+
+function sourceTruthGuardrailEventIndexesPresent(sql) {
+  return (
+    /CREATE\s+INDEX[\s\S]*source_truth_guardrail_event_scope_created_idx[\s\S]*source_truth_guardrail_event\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*created_at\s+DESC\s*\)/i.test(
+      sql,
+    ) &&
+    /CREATE\s+INDEX[\s\S]*source_truth_guardrail_event_code_result_created_idx[\s\S]*source_truth_guardrail_event\s*\(\s*guardrail_code\s*,\s*result\s*,\s*created_at\s+DESC\s*\)/i.test(
+      sql,
+    ) &&
+    /CREATE\s+INDEX[\s\S]*source_truth_guardrail_event_safe_ref_created_idx[\s\S]*source_truth_guardrail_event\s*\(\s*safe_ref\s*,\s*created_at\s+DESC\s*\)/i.test(
+      sql,
+    )
+  );
+}
+
+function sourceTruthGuardrailEventRLSPresent(sql, tenantPolicy, supportPolicy) {
+  const platformTenant = new RegExp(
+    currentTenantSettingPattern() + String.raw`\s*=\s*` + platformTenantPattern(),
+    "i",
+  );
+  const supportPolicyWithoutLiterals = stripSQLStringLiterals(supportPolicy);
+  return (
+    exactStringSet(policyNamesForTable(sql, "source_truth_guardrail_event"), [
+      "source_truth_guardrail_event_tenant_read_write",
+      "source_truth_guardrail_event_platform_support_select",
+    ]) &&
+    /ALTER\s+TABLE\s+source_truth_guardrail_event\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY/i.test(
+      sql,
+    ) &&
+    /ALTER\s+TABLE\s+source_truth_guardrail_event\s+FORCE\s+ROW\s+LEVEL\s+SECURITY/i.test(
+      sql,
+    ) &&
+    tenantPolicyEnforcesCurrentTenant(tenantPolicy) &&
+    sourceTruthGuardrailTenantPolicyExcludesPlatform(tenantPolicy) &&
+    /FOR\s+SELECT/i.test(supportPolicy) &&
+    !/\bOR\b/i.test(supportPolicyWithoutLiterals) &&
+    /source_truth\.guardrail_event\.support_read/i.test(supportPolicy) &&
+    /app\.support_case_id/i.test(supportPolicy) &&
+    /app\.support_case_store_id/i.test(supportPolicy) &&
+    /app\.support_case_outlet_id/i.test(supportPolicy) &&
+    /EXISTS\s*\([\s\S]*source_truth_guardrail_support_case_scope[\s\S]*support_case_id[\s\S]*current_setting\s*\(\s*['"]app\.support_case_id['"]/i.test(
+      supportPolicy,
+    ) &&
+    /source_truth_guardrail_support_case_scope[\s\S]*status\s*=\s*['"]active['"][\s\S]*expires_at\s*>\s*now\s*\(\s*\)/i.test(
+      supportPolicy,
+    ) &&
+    /source_truth_guardrail_support_case_authorizes_target\s*\(/i.test(
+      supportPolicy,
+    ) &&
+    /current_setting\s*\(\s*['"]app\.actor_id['"]\s*,\s*true\s*\)\s*~\s*['"]\^\[0-9a-f\]/i.test(
+      supportPolicy,
+    ) &&
+    /current_setting\s*\(\s*['"]app\.support_case_store_id['"]\s*,\s*true\s*\)\s*=\s*store_id\s*::\s*text/i.test(
+      supportPolicy,
+    ) &&
+    /current_setting\s*\(\s*['"]app\.support_case_outlet_id['"]\s*,\s*true\s*\)\s*=\s*outlet_id\s*::\s*text/i.test(
+      supportPolicy,
+    ) &&
+    !/service:source-truth-diagnostics/i.test(supportPolicy) &&
+    platformTenant.test(supportPolicy)
+  );
+}
+
+function sourceTruthGuardrailSupportCaseScopePresent(
+  sql,
+  table,
+  selectPolicy,
+  insertPolicy,
+) {
+  const selectPolicyWithoutLiterals = stripSQLStringLiterals(selectPolicy);
+  const insertPolicyWithoutLiterals = stripSQLStringLiterals(insertPolicy);
+  return (
+    /support_case_id\s+UUID\s+NOT\s+NULL\s+REFERENCES\s+auth_support_recovery_case\s*\(\s*case_id\s*\)/i.test(
+      table,
+    ) &&
+    /store_id\s+UUID\s+NOT\s+NULL/i.test(table) &&
+    /outlet_id\s+UUID\s+NOT\s+NULL/i.test(table) &&
+    /status\s+TEXT\s+NOT\s+NULL/i.test(table) &&
+    /expires_at\s+TIMESTAMPTZ\s+NOT\s+NULL/i.test(table) &&
+    /PRIMARY\s+KEY\s*\(\s*support_case_id\s*,\s*store_id\s*,\s*outlet_id\s*\)/i.test(
+      table,
+    ) &&
+    exactStringSet(sqlInLiteralValues(table, "status"), [
+      "active",
+      "revoked",
+      "expired",
+    ]) &&
+    /CREATE\s+INDEX[\s\S]*source_truth_guardrail_support_case_scope_active_idx[\s\S]*source_truth_guardrail_support_case_scope\s*\(\s*support_case_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*expires_at\s*\)[\s\S]*WHERE\s+status\s*=\s*['"]active['"]/i.test(
+      sql,
+    ) &&
+    /ALTER\s+TABLE\s+source_truth_guardrail_support_case_scope\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY/i.test(
+      sql,
+    ) &&
+    /ALTER\s+TABLE\s+source_truth_guardrail_support_case_scope\s+FORCE\s+ROW\s+LEVEL\s+SECURITY/i.test(
+      sql,
+    ) &&
+    /CREATE\s+OR\s+REPLACE\s+FUNCTION\s+source_truth_guardrail_support_case_authorizes_target\s*\([\s\S]*auth_two_person_approval_scope_visible\s*\(\s*NULL\s*,\s*support_case_id_arg\s*\)[\s\S]*auth_support_recovery_case[\s\S]*source_truth_guardrail_scope:/i.test(
+      sql,
+    ) &&
+    exactStringSet(
+      policyNamesForTable(sql, "source_truth_guardrail_support_case_scope"),
+      [
+        "source_truth_guardrail_support_case_scope_platform_select",
+        "source_truth_guardrail_support_case_scope_platform_insert",
+      ],
+    ) &&
+    /FOR\s+SELECT/i.test(selectPolicy) &&
+    !/\bOR\b/i.test(selectPolicyWithoutLiterals) &&
+    /source_truth\.guardrail_event\.support_read/i.test(selectPolicy) &&
+    /current_setting\s*\(\s*['"]app\.support_case_id['"]\s*,\s*true\s*\)\s*=\s*support_case_id\s*::\s*text/i.test(
+      selectPolicy,
+    ) &&
+    /current_setting\s*\(\s*['"]app\.support_case_store_id['"]\s*,\s*true\s*\)\s*=\s*store_id\s*::\s*text/i.test(
+      selectPolicy,
+    ) &&
+    /current_setting\s*\(\s*['"]app\.support_case_outlet_id['"]\s*,\s*true\s*\)\s*=\s*outlet_id\s*::\s*text/i.test(
+      selectPolicy,
+    ) &&
+    /status\s*=\s*['"]active['"]/i.test(selectPolicy) &&
+    /expires_at\s*>\s*now\s*\(\s*\)/i.test(selectPolicy) &&
+    /current_setting\s*\(\s*['"]app\.actor_id['"]\s*,\s*true\s*\)\s*~\s*['"]\^\[0-9a-f\]/i.test(
+      selectPolicy,
+    ) &&
+    /auth_two_person_approval_scope_visible\s*\(\s*NULL\s*,\s*support_case_id\s*\)/i.test(
+      selectPolicy,
+    ) &&
+    !/service:source-truth-diagnostics/i.test(selectPolicy) &&
+    /FOR\s+INSERT/i.test(insertPolicy) &&
+    !/\bOR\b/i.test(insertPolicyWithoutLiterals) &&
+    /source_truth\.guardrail_event\.support_case_scope\.write/i.test(
+      insertPolicy,
+    ) &&
+    /current_setting\s*\(\s*['"]app\.actor_id['"]\s*,\s*true\s*\)\s*~\s*['"]\^\[0-9a-f\]/i.test(
+      insertPolicy,
+    ) &&
+    /auth_two_person_approval_scope_visible\s*\(\s*NULL\s*,\s*support_case_id\s*\)/i.test(
+      insertPolicy,
+    ) &&
+    !/service:source-truth-diagnostics/i.test(insertPolicy) &&
+    /current_setting\s*\(\s*['"]app\.support_case_id['"]\s*,\s*true\s*\)\s*=\s*support_case_id\s*::\s*text/i.test(
+      insertPolicy,
+    ) &&
+    /current_setting\s*\(\s*['"]app\.support_case_store_id['"]\s*,\s*true\s*\)\s*=\s*store_id\s*::\s*text/i.test(
+      insertPolicy,
+    ) &&
+    /current_setting\s*\(\s*['"]app\.support_case_outlet_id['"]\s*,\s*true\s*\)\s*=\s*outlet_id\s*::\s*text/i.test(
+      insertPolicy,
+    )
+  );
+}
+
+function sourceTruthGuardrailEventAuditLinkPresent(table) {
+  const auditCheck = checkConstraintExpression(
+    table,
+    "source_truth_guardrail_event_blocked_audit_required_check",
+  );
+  const normalizedAuditCheck = auditCheck.replace(/\s+/g, " ").trim();
+  const allowedBlockedAuditExceptions = sqlStringLiterals(auditCheck).filter(
+    (value) => v2032GuardrailCodes.includes(value),
+  );
+  return (
+    /audit_event_id\s+UUID\s+REFERENCES\s+api_audit_log\s*\(\s*id\s*\)/i.test(
+      table,
+    ) &&
+    /result\s*<>\s*['"]blocked['"]/i.test(auditCheck) &&
+    /audit_event_id\s+IS\s+NOT\s+NULL/i.test(auditCheck) &&
+    /^result\s*<>\s*['"]blocked['"]\s+OR\s+guardrail_code\s*=\s*['"]guardrail\.phase2_pos_not_phase1_blocker['"]\s+OR\s+audit_event_id\s+IS\s+NOT\s+NULL$/i.test(
+      normalizedAuditCheck,
+    ) &&
+    exactStringSet(allowedBlockedAuditExceptions, [
+      "guardrail.phase2_pos_not_phase1_blocker",
+    ]) &&
+    /guardrail_code\s*=\s*['"]guardrail\.phase2_pos_not_phase1_blocker['"]/i.test(
+      auditCheck,
+    ) &&
+    v2032GuardrailCodes
+      .filter((code) => code !== "guardrail.phase2_pos_not_phase1_blocker")
+      .every((code) => table.includes(code))
+  );
+}
+
+function sourceTruthGuardrailEventAppendOnly(sql) {
+  const activeSQL = stripGooseDownSections(sql);
+  const inspectionSQL = activeSQL.includes("source_truth_guardrail_event")
+    ? activeSQL
+    : sql;
+  const body = functionDefinition(
+    inspectionSQL,
+    "prevent_source_truth_guardrail_event_mutation",
+  );
+  return (
+    /RAISE\s+EXCEPTION[\s\S]*append-only/i.test(body) &&
+    /--\s*\+goose\s+StatementBegin[\s\S]*?CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+prevent_source_truth_guardrail_event_mutation\s*\([\s\S]*?\)\s*RETURNS\s+trigger[\s\S]*?AS\s+\$\$[\s\S]*?RAISE\s+EXCEPTION[\s\S]*append-only[\s\S]*?\$\$\s*;[\s\S]*?--\s*\+goose\s+StatementEnd/i.test(
+      inspectionSQL,
+    ) &&
+    /CREATE\s+TRIGGER\s+source_truth_guardrail_event_append_only[\s\S]*BEFORE\s+UPDATE\s+OR\s+DELETE\s+ON\s+source_truth_guardrail_event/i.test(
+      inspectionSQL,
+    ) &&
+    /CREATE\s+TRIGGER\s+source_truth_guardrail_event_append_only[\s\S]*FOR\s+EACH\s+ROW[\s\S]*EXECUTE\s+FUNCTION\s+prevent_source_truth_guardrail_event_mutation\s*\(\s*\)/i.test(
+      inspectionSQL,
+    )
+  );
+}
+
+function sourceTruthGuardrailTenantPolicyExcludesPlatform(policySQL) {
+  const uncommented = stripSQLComments(policySQL);
+  const using = parenthesizedClauseAfter(uncommented, /\bUSING\b/i);
+  const withCheck = parenthesizedClauseAfter(uncommented, /\bWITH\s+CHECK\b/i);
+  const platformTenant = platformTenantPattern();
+  const excludesPlatform = new RegExp(
+    String.raw`tenant_id\s*<>\s*${platformTenant}`,
+    "i",
+  );
+  return excludesPlatform.test(using) && excludesPlatform.test(withCheck);
+}
+
 function v2026AuthRateLimitRouteCandidate(routePattern) {
   return (
     routePattern === "/v1/auth" ||
@@ -3126,6 +3556,21 @@ function tableDefinition(sql, table) {
   return match?.[1] ?? "";
 }
 
+function checkConstraintExpression(sql, constraintName) {
+  const match = new RegExp(
+    `CONSTRAINT\\s+${escapeRegExp(constraintName)}\\s+CHECK\\s*`,
+    "i",
+  ).exec(sql);
+  if (!match) {
+    return "";
+  }
+  const openIndex = sql.indexOf("(", match.index + match[0].length);
+  if (openIndex === -1) {
+    return "";
+  }
+  return balancedParenthesizedContent(sql, openIndex);
+}
+
 function alterAddedColumnDefinitions(sql, tables) {
   const definitions = [];
   for (const table of tables) {
@@ -3170,16 +3615,33 @@ function functionDefinition(sql, functionName) {
 
 function policyDefinition(sql, policyName, tableName) {
   const activeSQL = stripGooseDownSections(sql);
+  return rawPolicyDefinition(activeSQL, policyName, tableName);
+}
+
+function rawPolicyDefinition(sql, policyName, tableName) {
   const pattern = new RegExp(
     `CREATE\\s+POLICY\\s+${escapeRegExp(policyName)}\\s+ON\\s+${escapeRegExp(tableName)}\\b([\\s\\S]*?);`,
     "ig",
   );
   let body = "";
   let match;
-  while ((match = pattern.exec(activeSQL)) !== null) {
+  while ((match = pattern.exec(sql)) !== null) {
     body = match[0] ?? "";
   }
   return body;
+}
+
+function policyNamesForTable(sql, tableName) {
+  const activeSQL = stripGooseDownSections(sql);
+  const pattern = new RegExp(
+    `CREATE\\s+POLICY\\s+([A-Za-z_][A-Za-z0-9_]*)\\s+ON\\s+${escapeRegExp(tableName)}\\b`,
+    "ig",
+  );
+  return Array.from(activeSQL.matchAll(pattern)).map((match) => match[1] ?? "");
+}
+
+function stripSQLStringLiterals(sql) {
+  return sql.replace(/'([^']|'')*'/g, "''");
 }
 
 function tenantPolicyEnforcesCurrentTenant(policySQL) {
@@ -3314,6 +3776,12 @@ function sqlInLiteralValues(sql, columnName) {
     return [];
   }
   return Array.from(match[1].matchAll(/['"]([^'"]+)['"]/g)).map(
+    (literal) => literal[1],
+  );
+}
+
+function sqlStringLiterals(sql) {
+  return Array.from(sql.matchAll(/['"]([^'"]+)['"]/g)).map(
     (literal) => literal[1],
   );
 }

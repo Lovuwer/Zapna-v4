@@ -25,6 +25,7 @@ func BuildAPI(info buildinfo.Info) huma.API {
 	registerV2050MetaDocumentationRoutes(app)
 	registerV2050AdminDocumentationRoutes(app)
 	registerV2026AuthDocumentationRoutes(app)
+	registerV2032SourceTruthDocumentationRoutes(app)
 	applyV2026AuthSchemaConstraints(app)
 	ApplyProblemEnvelope(app)
 	return app
@@ -120,6 +121,76 @@ type blockedClientSupportInput struct {
 
 type blockedClientSupportOutput struct {
 	Body BlockedClientSupportEnvelope `nameHint:"BlockedClientSupportEnvelope"`
+}
+
+type SourceTruthGuardrailCheckRequest struct {
+	StoreID        string            `json:"store_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"UUID store reference for tenant-scoped worker assertions."`
+	OutletID       string            `json:"outlet_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"UUID outlet reference for tenant-scoped worker assertions."`
+	SourceSpec     string            `json:"source_spec" required:"true" enum:"V2-029,V2-033,V2-035,V2-025,V2-024" doc:"V2 source spec being asserted."`
+	CurrentState   string            `json:"current_state" required:"true" enum:"source_evidence_uploaded,source_evidence_staged,mapping_suggested,publish_review_pending,publish_approved_not_applied,zapna_published_authority,import_paused" doc:"Current V2-032 authority state."`
+	ProposedAction string            `json:"proposed_action" required:"true" enum:"checkout_authority,upload_source_evidence,parse_source_evidence,suggest_mapping,approve_publish,publish_apply,phase2_pos_writeback_failure,feature_flag_update" doc:"Proposed action to check against V2-032 authority rules."`
+	SafeRef        string            `json:"safe_ref" required:"true" minLength:"3" maxLength:"160" pattern:"^(?:(?:upload|parse_run|mapping_run|import_run|listing|order):[A-Za-z0-9][A-Za-z0-9_-]{0,127}|flag:source_truth\\.[A-Za-z0-9][A-Za-z0-9_.-]{0,127})$" doc:"Opaque safe reference such as upload:<id>, import_run:<id>, listing:<id>, order:<id>, or flag:source_truth.<key>."`
+	RequestContext map[string]string `json:"request_context,omitempty" doc:"Bounded context keys only: approval_ref, change_intent, effect, flag_key, flag_value, reason_code, requested_value. Values must be opaque safe refs or compact tokens; raw rows, prompts, provider payloads, URLs, and object keys are forbidden."`
+}
+
+type SourceTruthGuardrailCheckResponse struct {
+	GuardrailCode string `json:"guardrail_code" enum:"guardrail.source_file_not_checkout_authority,guardrail.staged_row_not_checkout_authority,guardrail.ai_not_publish_authority,guardrail.approval_required_before_apply,guardrail.published_catalog_required_for_checkout,guardrail.pending_import_invisible_to_customer,guardrail.phase2_pos_not_phase1_blocker,guardrail.domain_guard_cannot_weaken_security"`
+	Result        string `json:"result" enum:"passed,warned,blocked"`
+	SafeRef       string `json:"safe_ref"`
+	Message       string `json:"message"`
+	EvidenceRef   string `json:"evidence_ref"`
+}
+
+type SourceTruthGuardrailCheckEnvelope struct {
+	Data SourceTruthGuardrailCheckResponse `json:"data"`
+	Meta ResponseMeta                      `json:"meta"`
+}
+
+type sourceTruthGuardrailCheckInput struct {
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for safe replay of this source-truth guardrail assertion."`
+	Body           SourceTruthGuardrailCheckRequest
+}
+
+type sourceTruthGuardrailCheckOutput struct {
+	ZapnaIdempotencyReplayed string                            `header:"X-Zapna-Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
+	IdempotencyReplayed      string                            `header:"Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
+	Body                     SourceTruthGuardrailCheckEnvelope `nameHint:"SourceTruthGuardrailCheckEnvelope"`
+}
+
+type SourceTruthDiagnosticsRequest struct {
+	StoreID  string `path:"store_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"UUID store scope for the support case."`
+	OutletID string `path:"outlet_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"UUID outlet scope for the support case."`
+	CaseID   string `query:"case_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Support case ID authorized for this store/outlet diagnostics read."`
+}
+
+type SourceTruthDiagnosticsEventCount struct {
+	GuardrailCode string `json:"guardrail_code" enum:"guardrail.source_file_not_checkout_authority,guardrail.staged_row_not_checkout_authority,guardrail.ai_not_publish_authority,guardrail.approval_required_before_apply,guardrail.published_catalog_required_for_checkout,guardrail.pending_import_invisible_to_customer,guardrail.phase2_pos_not_phase1_blocker,guardrail.domain_guard_cannot_weaken_security"`
+	Result        string `json:"result" enum:"passed,warned,blocked"`
+	SourceSpec    string `json:"source_spec" enum:"V2-029,V2-033,V2-035,V2-025,V2-024"`
+	Count         int    `json:"count" minimum:"0" maximum:"100"`
+}
+
+type SourceTruthDiagnosticsResponse struct {
+	StoreID               string                             `json:"store_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	OutletID              string                             `json:"outlet_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	DerivedAuthorityState string                             `json:"derived_authority_state" enum:"source_evidence_uploaded,source_evidence_staged,mapping_suggested,publish_review_pending,publish_approved_not_applied,zapna_published_authority,import_paused"`
+	EventCounts           []SourceTruthDiagnosticsEventCount `json:"event_counts" maxItems:"32"`
+	LatestSafeRefs        []string                           `json:"latest_safe_refs" maxItems:"10" doc:"Opaque safe references only; no raw rows, prompts, object keys, signed URLs, provider payloads, or PII."`
+	PauseStatus           string                             `json:"pause_status" enum:"active,inactive"`
+	NextActions           []string                           `json:"next_actions" maxItems:"8" doc:"Support-safe action labels only."`
+}
+
+type SourceTruthDiagnosticsEnvelope struct {
+	Data SourceTruthDiagnosticsResponse `json:"data"`
+	Meta ResponseMeta                   `json:"meta"`
+}
+
+type sourceTruthDiagnosticsInput struct {
+	SourceTruthDiagnosticsRequest
+}
+
+type sourceTruthDiagnosticsOutput struct {
+	Body SourceTruthDiagnosticsEnvelope `nameHint:"SourceTruthDiagnosticsEnvelope"`
 }
 
 type StepUpJWKS struct {
@@ -780,6 +851,37 @@ func applyV2026AuthSchemaConstraints(app huma.API) {
 	}
 }
 
+func registerV2032SourceTruthDocumentationRoutes(app huma.API) {
+	huma.Register(app, operationWithProblem(sourceTruthGuardrailCheckRouteRecord(), "checkSourceTruthGuardrail"), func(context.Context, *sourceTruthGuardrailCheckInput) (*sourceTruthGuardrailCheckOutput, error) {
+		return &sourceTruthGuardrailCheckOutput{Body: SourceTruthGuardrailCheckEnvelope{
+			Data: SourceTruthGuardrailCheckResponse{
+				GuardrailCode: "guardrail.published_catalog_required_for_checkout",
+				Result:        "passed",
+				SafeRef:       "listing:listing-001",
+				Message:       "Checkout authority is V2-024 Zapna published catalog and stock.",
+				EvidenceRef:   "44444444-4444-4444-8444-444444444444",
+			},
+			Meta: sampleResponseMeta(),
+		}}, nil
+	})
+	huma.Register(app, operationWithProblem(sourceTruthDiagnosticsRouteRecord(), "getSourceTruthDiagnostics"), func(context.Context, *sourceTruthDiagnosticsInput) (*sourceTruthDiagnosticsOutput, error) {
+		return &sourceTruthDiagnosticsOutput{Body: SourceTruthDiagnosticsEnvelope{
+			Data: SourceTruthDiagnosticsResponse{
+				StoreID:               "11111111-1111-4111-8111-111111111111",
+				OutletID:              "22222222-2222-4222-8222-222222222222",
+				DerivedAuthorityState: "zapna_published_authority",
+				EventCounts: []SourceTruthDiagnosticsEventCount{
+					{GuardrailCode: "guardrail.published_catalog_required_for_checkout", Result: "passed", SourceSpec: "V2-024", Count: 1},
+				},
+				LatestSafeRefs: []string{"listing:listing-001"},
+				PauseStatus:    "inactive",
+				NextActions:    []string{"continue_guarded_import_flow", "confirm_published_catalog_for_checkout"},
+			},
+			Meta: sampleResponseMeta(),
+		}}, nil
+	})
+}
+
 func registerV2050AdminDocumentationRoutes(app huma.API) {
 	listEnvelope := func() adminListOutput {
 		return adminListOutput{Body: NewListEnvelope(nil, PageMetadata{Limit: 100, Sort: "created_at DESC"}, "", "v1", zeroServedAt(), "")}
@@ -856,6 +958,7 @@ func BuildOpenAPIDocument(info buildinfo.Info) (map[string]any, error) {
 		return nil, err
 	}
 	normalizeMetricsOpenAPIContent(doc)
+	applyV2032SourceTruthEnumModes(doc)
 	applyOpenAPIExamples(doc, info)
 	return doc, nil
 }
@@ -886,6 +989,133 @@ func normalizeMetricsOpenAPIContent(doc map[string]any) {
 			"schema": map[string]any{"type": "string"},
 		},
 	}
+}
+
+func applyV2032SourceTruthEnumModes(doc map[string]any) {
+	schemas, ok := openAPISchemas(doc)
+	if !ok {
+		return
+	}
+	for _, item := range []struct {
+		schemaName string
+		fields     []string
+	}{
+		{schemaName: "SourceTruthGuardrailCheckRequest", fields: []string{"source_spec", "current_state", "proposed_action"}},
+		{schemaName: "SourceTruthGuardrailCheckResponse", fields: []string{"guardrail_code", "result"}},
+		{schemaName: "SourceTruthDiagnosticsResponse", fields: []string{"derived_authority_state", "pause_status"}},
+		{schemaName: "SourceTruthDiagnosticsEventCount", fields: []string{"guardrail_code", "result", "source_spec"}},
+	} {
+		schema, ok := schemas[item.schemaName].(map[string]any)
+		if !ok {
+			continue
+		}
+		properties, ok := schema["properties"].(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, field := range item.fields {
+			property, ok := properties[field].(map[string]any)
+			if !ok {
+				continue
+			}
+			property["x-zapna-enum-mode"] = "closed"
+		}
+	}
+	applyV2032SourceTruthSchemaConstraints(schemas)
+}
+
+const sourceTruthSensitivePhoneValuePattern = `(?:91|0)?[6-9](?:[_.:-]*[0-9]){9}`
+const sourceTruthSensitiveDisallowedFragmentPattern = `(?:[Pp][Aa][Yy]|[Pp][Aa][Yy][Mm][Ee][Nn][Tt]|[Pp][Oo][Ss]|[Pp][Oo][Ss][-_]?[Pp][Aa][Yy][Ll][Oo][Aa][Dd]|[Cc][Aa][Rr][Dd]|[Uu][Pp][Ii]|[Tt][Xx][Nn]|[Rr][Aa][Zz][Oo][Rr][Pp][Aa][Yy]|[Mm][Ss][Gg]91|[Tt][Ww][Ii][Ll][Ii][Oo]|[Pp][Rr][Oo][Vv][Ii][Dd][Ee][Rr]|[Pp][Rr][Oo][Vv][Ii][Dd][Ee][Rr][-_]?[Pp][Aa][Yy][Ll][Oo][Aa][Dd]|[Cc][Uu][Ss][Tt][Oo][Mm][Ee][Rr]|[Rr][Aa][Ww][-_]?[Rr][Oo][Ww]|[Rr][Aa][Ww][-_]?[Ss][Tt][Oo][Cc][Kk]|[Pp][Rr][Oo][Mm][Pp][Tt]|[Ss][Ii][Gg][Nn][Ee][Dd][-_]?[Uu][Rr][Ll]|[Oo][Bb][Jj][Ee][Cc][Tt][-_]?[Kk][Ee][Yy]|[Pp][Ii])`
+const sourceTruthSensitiveValueExclusionPattern = `(?![A-Za-z0-9_.:-]*` + sourceTruthSensitivePhoneValuePattern + `)(?![A-Za-z0-9_.:-]*` + sourceTruthSensitiveDisallowedFragmentPattern + `)`
+const sourceTruthPolicyMarkerPattern = `(?:auth[_.-]bypass|bypass[_.-]auth|disable[_.-]auth|auth[_.-]disabled|rls[_.-]bypass|bypass[_.-]rls|disable[_.-]rls|rls[_.-]disabled|audit[_.-]bypass|bypass[_.-]audit|disable[_.-]audit|audit[_.-]disabled|idempotency[_.-]bypass|bypass[_.-]idempotency|disable[_.-]idempotency|idempotency[_.-]disabled|tenant[_.-]bypass|disable[_.-]tenant|outlet[_.-]bypass|disable[_.-]outlet|tenant[_.-]outlet[_.-]bypass|skip[_.-]scan[_.-]clean|disable[_.-]scan[_.-]clean|skip[_.-]validation|skip[_.-]approval|disable[_.-]validation|disable[_.-]approval|live[_.-]pos[_.-]authority|pos[_.-]authority|checkout[_.-]pos[_.-]authority|ai[_.-]publish[_.-]authority|ai[_.-]direct[_.-]publish|pos[_.-]writeback|direct[_.-]erp[_.-]access|erp[_.-]direct[_.-]access)`
+const sourceTruthContextValuePattern = `(?:` + sourceTruthPolicyMarkerPattern + `|` + sourceTruthSensitiveValueExclusionPattern + `[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})`
+const sourceTruthUUIDPattern = `^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`
+
+func applyV2032SourceTruthSchemaConstraints(schemas map[string]any) {
+	requestSchema, ok := schemas["SourceTruthGuardrailCheckRequest"].(map[string]any)
+	if !ok {
+		return
+	}
+	properties, ok := requestSchema["properties"].(map[string]any)
+	if !ok {
+		return
+	}
+	for _, item := range []struct {
+		field   string
+		example string
+	}{
+		{field: "store_id", example: "11111111-1111-4111-8111-111111111111"},
+		{field: "outlet_id", example: "22222222-2222-4222-8222-222222222222"},
+	} {
+		if property, ok := properties[item.field].(map[string]any); ok {
+			property["minLength"] = float64(36)
+			property["maxLength"] = float64(36)
+			property["pattern"] = sourceTruthUUIDPattern
+			property["example"] = item.example
+		}
+	}
+	// Huma struct tags use Go RE2 regexes; the emitted JSON Schema can carry
+	// lookahead-based exclusions that keep docs/client contracts aligned with
+	// runtime privacy validation.
+	if safeRef, ok := properties["safe_ref"].(map[string]any); ok {
+		safeRef["pattern"] = `^(?:(?:upload|parse_run|mapping_run|import_run|listing|order):` + sourceTruthSensitiveValueExclusionPattern + `[A-Za-z0-9][A-Za-z0-9_-]{0,127}|flag:source_truth\.(?:` + sourceTruthPolicyMarkerPattern + `|` + sourceTruthSensitiveValueExclusionPattern + `[A-Za-z0-9][A-Za-z0-9_.-]{0,127}))$`
+		safeRef["example"] = "listing:listing-001"
+	}
+	if responseSchema, ok := schemas["SourceTruthGuardrailCheckResponse"].(map[string]any); ok {
+		if responseProperties, ok := responseSchema["properties"].(map[string]any); ok {
+			if guardrailCode, ok := responseProperties["guardrail_code"].(map[string]any); ok {
+				guardrailCode["example"] = "guardrail.source_file_not_checkout_authority"
+			}
+			if result, ok := responseProperties["result"].(map[string]any); ok {
+				result["example"] = "blocked"
+			}
+			if message, ok := responseProperties["message"].(map[string]any); ok {
+				message["example"] = "Uploaded source evidence is not checkout authority."
+			}
+			if safeRef, ok := responseProperties["safe_ref"].(map[string]any); ok {
+				safeRef["example"] = "listing:listing-001"
+			}
+			if evidenceRef, ok := responseProperties["evidence_ref"].(map[string]any); ok {
+				evidenceRef["minLength"] = float64(36)
+				evidenceRef["maxLength"] = float64(36)
+				evidenceRef["pattern"] = sourceTruthUUIDPattern
+				evidenceRef["example"] = "44444444-4444-4444-8444-444444444444"
+			}
+		}
+	}
+	if requestContext, ok := properties["request_context"].(map[string]any); ok {
+		requestContext["type"] = "object"
+		requestContext["additionalProperties"] = false
+		requestContext["maxProperties"] = 7
+		requestContext["properties"] = map[string]any{
+			"approval_ref":    sourceTruthContextStringSchema(`^approval:`+sourceTruthSensitiveValueExclusionPattern+`[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`, "approval:approval-001"),
+			"change_intent":   sourceTruthContextStringSchema(`^`+sourceTruthContextValuePattern+`$`, "preserve_guardrails"),
+			"effect":          sourceTruthContextStringSchema(`^`+sourceTruthContextValuePattern+`$`, "preserve_guardrails"),
+			"flag_key":        sourceTruthContextStringSchema(`^source_truth\.[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`, "source_truth.guardrail_checks.enabled"),
+			"flag_value":      sourceTruthContextStringSchema(`^`+sourceTruthContextValuePattern+`$`, "enabled"),
+			"reason_code":     sourceTruthContextStringSchema(`^`+sourceTruthContextValuePattern+`$`, "guardrail_review"),
+			"requested_value": sourceTruthContextStringSchema(`^`+sourceTruthContextValuePattern+`$`, "enabled"),
+		}
+	}
+}
+
+func sourceTruthContextStringSchema(pattern string, example string) map[string]any {
+	return map[string]any{
+		"type":      "string",
+		"minLength": 1,
+		"maxLength": 128,
+		"pattern":   pattern,
+		"example":   example,
+	}
+}
+
+func openAPISchemas(doc map[string]any) (map[string]any, bool) {
+	components, ok := doc["components"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	schemas, ok := components["schemas"].(map[string]any)
+	return schemas, ok
 }
 
 func applyOpenAPIExamples(doc map[string]any, info buildinfo.Info) {
@@ -932,7 +1162,17 @@ func applyOpenAPIRequestExamples(operation map[string]any, doc map[string]any, r
 	}
 	for mediaType, rawMedia := range content {
 		media, ok := rawMedia.(map[string]any)
-		if !ok || mediaHasExample(media) {
+		if !ok {
+			continue
+		}
+		if mediaType == ProblemContentType {
+			continue
+		}
+		if hasRecord && record.RequestSchema == "SourceTruthGuardrailCheckRequest" && record.Example != nil {
+			media["example"] = record.Example
+			continue
+		}
+		if mediaHasExample(media) {
 			continue
 		}
 		example := openAPIExampleValueForSchema(media["schema"], doc, "")
@@ -941,9 +1181,6 @@ func applyOpenAPIRequestExamples(operation map[string]any, doc map[string]any, r
 		}
 		if isEmptyOpenAPIExample(example) {
 			example = map[string]any{"example": "redacted"}
-		}
-		if mediaType == ProblemContentType {
-			continue
 		}
 		media["example"] = example
 	}
@@ -1075,6 +1312,9 @@ func openAPIExampleValueForSchemaSeen(schema any, doc map[string]any, fieldName 
 			return openAPIExampleValueForSchemaSeen(resolved, doc, fieldName, seen)
 		}
 	}
+	if value, ok := schemaMap["example"]; ok {
+		return value
+	}
 	if values, ok := schemaMap["enum"].([]any); ok && len(values) > 0 {
 		return values[0]
 	}
@@ -1181,6 +1421,14 @@ func openAPISchemaType(schema map[string]any) string {
 
 func openAPIStringExample(schema map[string]any, fieldName string) string {
 	lowerField := strings.ToLower(fieldName)
+	switch lowerField {
+	case "safe_ref":
+		return "listing:listing-001"
+	case "approval_ref":
+		return "approval:approval-001"
+	case "flag_key":
+		return "source_truth.guardrail_checks.enabled"
+	}
 	if strings.Contains(lowerField, "token") || strings.Contains(lowerField, "secret") ||
 		strings.Contains(lowerField, "password") || strings.Contains(lowerField, "signature") ||
 		strings.Contains(lowerField, "otp") || strings.Contains(lowerField, "phone") ||

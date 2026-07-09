@@ -99,7 +99,11 @@ func resolveAndRecordRouteSecurityContext(r *http.Request, record api.RouteRecor
 		return security, err
 	}
 	security.TenantInput.Source = record.TenantSource
-	security.TenantInput.HeaderTenantID = strings.TrimSpace(r.Header.Get("X-Zapna-Tenant-ID"))
+	headerTenantID := strings.TrimSpace(r.Header.Get("X-Zapna-Tenant-ID"))
+	if record.TenantSource == api.TenantSourceWorkerSource {
+		headerTenantID = ""
+	}
+	security.TenantInput.HeaderTenantID = headerTenantID
 	security.TenantInput.HeaderAllowed = true
 	if security.TenantInput.AuthenticatedTenantID == "" {
 		security.TenantInput.AuthenticatedTenantID = security.Actor.TenantID
@@ -109,6 +113,9 @@ func resolveAndRecordRouteSecurityContext(r *http.Request, record api.RouteRecor
 	}
 	if security.TenantInput.PlatformCaseTenantID == "" {
 		security.TenantInput.PlatformCaseTenantID = security.Object.TenantID
+	}
+	if security.TenantInput.WorkerSourceTenantID == "" {
+		security.TenantInput.WorkerSourceTenantID = firstRouteAuditValue(security.Actor.TenantID, security.Object.TenantID)
 	}
 	resolvedTenant, err := authz.ResolveTenant(security.TenantInput)
 	if err != nil {
@@ -174,6 +181,7 @@ func defaultLocalRouteSecurityContext(r *http.Request, record api.RouteRecord) R
 			AuthenticatedTenantID: actor.TenantID,
 			ObjectTenantID:        object.TenantID,
 			PlatformCaseTenantID:  object.TenantID,
+			WorkerSourceTenantID:  actor.TenantID,
 		},
 		Object: object,
 	}
@@ -193,6 +201,19 @@ func routeSecurityCapabilities(record api.RouteRecord) []string {
 }
 
 func routeSecurityObjectID(r *http.Request, record api.RouteRecord) string {
+	if record.OperationID == "checkSourceTruthGuardrail" && record.Path == "/v1/internal/source-truth/guardrails/check" {
+		if value := strings.TrimSpace(requestJSONFields(r, "outlet_id")["outlet_id"]); value != "" {
+			return value
+		}
+	}
+	if record.OperationID == "getSourceTruthDiagnostics" && record.Path == "/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}" {
+		if value := strings.TrimSpace(r.URL.Query().Get("case_id")); value != "" {
+			return value
+		}
+		if value := strings.TrimSpace(r.Header.Get("X-Zapna-Support-Case-ID")); value != "" {
+			return value
+		}
+	}
 	for _, name := range []string{"case_id", "challenge_id", "session_id", "target_id"} {
 		if value := strings.TrimSpace(chi.URLParam(r, name)); value != "" {
 			return value
@@ -216,6 +237,8 @@ func routeSecurityObjectType(record api.RouteRecord) string {
 		return "step_up_challenge"
 	case "case_actor_target", "platform_case":
 		return "support_case"
+	case "support_case_access":
+		return "support_case"
 	case "zapna_local_session_or_case_actor_target":
 		return "auth_session"
 	default:
@@ -228,6 +251,8 @@ func routeObjectPredicate(predicate string) string {
 	case "step_up_target", "step_up_challenge":
 		return authz.PredicateCustomerOwnership
 	case "case_actor_target", "zapna_local_session_or_case_actor_target":
+		return authz.PredicateSupportCaseAccess
+	case "support_case_access":
 		return authz.PredicateSupportCaseAccess
 	case "platform_case":
 		return authz.PredicatePlatformAdminCase

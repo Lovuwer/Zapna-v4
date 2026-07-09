@@ -1,0 +1,325 @@
+{
+  "schema_version": "gate-output.v1",
+  "gate": "source-truth:flow",
+  "gate_id": "source-truth-flow",
+  "status_check_name": "source-truth-flow",
+  "command": "C:\\Users\\Joel\\.local\\bin\\node.exe C:\\Users\\Joel\\.config\\superpowers\\worktrees\\Zapna-v3-master\\v2-032-01-guardrail-registry\\scripts\\repo\\source-truth-flow-gate.ts -- --spec V2-032 --report json",
+  "exit_code": 0,
+  "result": "passed",
+  "mode": "blocking",
+  "status": "pass",
+  "generated_at": "2026-07-09T03:18:00.240Z",
+  "started_at": "2026-07-09T03:18:00.240Z",
+  "ended_at": "2026-07-09T03:18:00.240Z",
+  "duration_ms": 0,
+  "commit_sha": "ce02a49bd83f9f094942c0a1dcb19b3b8073ef4f",
+  "branch": "local",
+  "ci_run_id": "local",
+  "correlation_id": "local-source-truth:flow",
+  "owner": "Platform/SRE",
+  "artifacts": [
+    {
+      "path": "scripts/repo/fixtures/v2-032",
+      "privacy_classification": "internal_operational"
+    }
+  ],
+  "errors": [],
+  "privacy_classification": "internal_operational",
+  "owner_resolution_pending": false,
+  "summary": {
+    "passed": 23,
+    "failed": 0,
+    "warnings": 0
+  },
+  "checks": [
+    {
+      "code": "SOURCE-TRUTH-FLOW-AUTHORITY-MATRIX",
+      "status": "pass",
+      "message": "services/core/internal/sourcetruth/fixtures/authority_matrix.json covers upload, staged-row, AI, approval, publish, pause, POS-writeback, and domain-guard authority cases.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/sourcetruth/fixtures/authority_matrix.json"
+      ],
+      "metadata": {
+        "covered_guardrail_codes": [
+          "guardrail.ai_not_publish_authority",
+          "guardrail.approval_required_before_apply",
+          "guardrail.domain_guard_cannot_weaken_security",
+          "guardrail.pending_import_invisible_to_customer",
+          "guardrail.phase2_pos_not_phase1_blocker",
+          "guardrail.published_catalog_required_for_checkout",
+          "guardrail.source_file_not_checkout_authority",
+          "guardrail.staged_row_not_checkout_authority"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-FLOW-FIXTURE-PRIVACY",
+      "status": "pass",
+      "message": "scripts/repo/fixtures/v2-032/checkout-from-published.valid.json contains only safe authority evidence references.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "scripts/repo/fixtures/v2-032/checkout-from-published.valid.json"
+      ],
+      "metadata": {}
+    },
+    {
+      "code": "SOURCE-TRUTH-FLOW-CHECKOUT-FIXTURE",
+      "status": "pass",
+      "message": "scripts/repo/fixtures/v2-032/checkout-from-published.valid.json proves checkout authority comes only from V2-024 published catalog and stock.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "scripts/repo/fixtures/v2-032/checkout-from-published.valid.json"
+      ],
+      "metadata": {}
+    },
+    {
+      "code": "SOURCE-TRUTH-FLOW-FIXTURE-PRIVACY",
+      "status": "pass",
+      "message": "scripts/repo/fixtures/v2-032/checkout-from-staged-row.invalid.json contains only safe authority evidence references.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "scripts/repo/fixtures/v2-032/checkout-from-staged-row.invalid.json"
+      ],
+      "metadata": {}
+    },
+    {
+      "code": "SOURCE-TRUTH-FLOW-CHECKOUT-FIXTURE",
+      "status": "pass",
+      "message": "scripts/repo/fixtures/v2-032/checkout-from-staged-row.invalid.json proves staged-row and live-POS checkout authority attempts are blocked.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "scripts/repo/fixtures/v2-032/checkout-from-staged-row.invalid.json"
+      ],
+      "metadata": {}
+    },
+    {
+      "code": "SOURCE-TRUTH-FLOW-OPENAPI-ASSERTION-ROUTE",
+      "status": "pass",
+      "message": "packages/api-contracts/openapi/core.v1.json keeps the source-truth assertion route internal, service-token scoped, and V2-024-published in all checkout examples.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-contracts/openapi/core.v1.json"
+      ],
+      "metadata": {}
+    },
+    {
+      "code": "SOURCE-TRUTH-FLOW-OPENAPI-SCHEMAS",
+      "status": "pass",
+      "message": "packages/api-contracts/openapi/core.v1.json exposes the canonical V2-032 source specs, states, actions, safe refs, and guardrail codes.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-contracts/openapi/core.v1.json"
+      ],
+      "metadata": {}
+    },
+    {
+      "code": "SOURCE-TRUTH-FLOW-OPENAPI-CUSTOMER-AUTHORITY",
+      "status": "pass",
+      "message": "packages/api-contracts/openapi/core.v1.json has no customer-facing checkout route using upload, staged-row, mapping, POS/ERP, or support diagnostics as authority.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-contracts/openapi/core.v1.json"
+      ],
+      "metadata": {}
+    },
+    {
+      "code": "SOURCE-TRUTH-FLOW-OPENAPI-ASSERTION-ROUTE",
+      "status": "pass",
+      "message": "packages/api-contracts/openapi/storefront-api.v1.openapi.json keeps the source-truth assertion route internal, service-token scoped, and V2-024-published in all checkout examples.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-contracts/openapi/storefront-api.v1.openapi.json"
+      ],
+      "metadata": {}
+    },
+    {
+      "code": "SOURCE-TRUTH-FLOW-OPENAPI-SCHEMAS",
+      "status": "pass",
+      "message": "packages/api-contracts/openapi/storefront-api.v1.openapi.json exposes the canonical V2-032 source specs, states, actions, safe refs, and guardrail codes.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-contracts/openapi/storefront-api.v1.openapi.json"
+      ],
+      "metadata": {}
+    },
+    {
+      "code": "SOURCE-TRUTH-FLOW-OPENAPI-CUSTOMER-AUTHORITY",
+      "status": "pass",
+      "message": "packages/api-contracts/openapi/storefront-api.v1.openapi.json has no customer-facing checkout route using upload, staged-row, mapping, POS/ERP, or support diagnostics as authority.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-contracts/openapi/storefront-api.v1.openapi.json"
+      ],
+      "metadata": {}
+    },
+    {
+      "code": "SOURCE-TRUTH-FLOW-GENERATED-CLIENT",
+      "status": "pass",
+      "message": "packages/api-client-ts/src/generated/core.ts preserves the generated source-truth assertion client contract and canonical source_truth.* namespace.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-client-ts/src/generated/core.ts"
+      ],
+      "metadata": {}
+    },
+    {
+      "code": "SOURCE-TRUTH-FLOW-GENERATED-CLIENT-CHECKOUT",
+      "status": "pass",
+      "message": "packages/api-client-ts/src/generated/core.ts does not expose a generated customer checkout contract sourced from upload, staged-row, mapping, POS/ERP, or support diagnostics evidence.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-client-ts/src/generated/core.ts"
+      ],
+      "metadata": {}
+    },
+    {
+      "code": "SOURCE-TRUTH-FLOW-ROUTE-METADATA",
+      "status": "pass",
+      "message": "services/core/internal/api/route_record.go keeps source-truth guardrail checks worker-scoped and published-catalog based.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/api/route_record.go"
+      ],
+      "metadata": {}
+    },
+    {
+      "code": "SOURCE-TRUTH-FLOW-ROUTE-METADATA-CUSTOMER-AUTHORITY",
+      "status": "pass",
+      "message": "services/core/internal/api/route_record.go has no customer-facing route metadata using upload, staged-row, mapping, POS/ERP, or support diagnostics as checkout authority.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/api/route_record.go"
+      ],
+      "metadata": {}
+    },
+    {
+      "code": "SOURCE-TRUTH-FLOW-ARTIFACT-PRIVACY",
+      "status": "pass",
+      "message": "artifacts/v2-032/slice04/source-truth-flow-after-review-fixes.json contains no raw V2-032 evidence classes.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "artifacts/v2-032/slice04/source-truth-flow-after-review-fixes.json"
+      ],
+      "metadata": {}
+    },
+    {
+      "code": "SOURCE-TRUTH-FLOW-ARTIFACT-PRIVACY",
+      "status": "pass",
+      "message": "artifacts/v2-032/slice04/source-truth-flow-final.json contains no raw V2-032 evidence classes.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "artifacts/v2-032/slice04/source-truth-flow-final.json"
+      ],
+      "metadata": {}
+    },
+    {
+      "code": "SOURCE-TRUTH-FLOW-ARTIFACT-PRIVACY",
+      "status": "pass",
+      "message": "artifacts/v2-032/slice04/source-truth-flow.json contains no raw V2-032 evidence classes.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "artifacts/v2-032/slice04/source-truth-flow.json"
+      ],
+      "metadata": {}
+    },
+    {
+      "code": "SOURCE-TRUTH-FLOW-ARTIFACT-PRIVACY",
+      "status": "pass",
+      "message": "artifacts/v2-032/slice04/source-truth-guardrail-after-docs.json contains no raw V2-032 evidence classes.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "artifacts/v2-032/slice04/source-truth-guardrail-after-docs.json"
+      ],
+      "metadata": {}
+    },
+    {
+      "code": "SOURCE-TRUTH-FLOW-ARTIFACT-PRIVACY",
+      "status": "pass",
+      "message": "artifacts/v2-032/slice04/source-truth-guardrail-after-review-fixes.json contains no raw V2-032 evidence classes.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "artifacts/v2-032/slice04/source-truth-guardrail-after-review-fixes.json"
+      ],
+      "metadata": {}
+    },
+    {
+      "code": "SOURCE-TRUTH-FLOW-ARTIFACT-PRIVACY",
+      "status": "pass",
+      "message": "artifacts/v2-032/slice04/source-truth-guardrail-final.json contains no raw V2-032 evidence classes.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "artifacts/v2-032/slice04/source-truth-guardrail-final.json"
+      ],
+      "metadata": {}
+    },
+    {
+      "code": "SOURCE-TRUTH-FLOW-ARTIFACT-PRIVACY",
+      "status": "pass",
+      "message": "artifacts/v2-032/slice04/source-truth-guardrail.json contains no raw V2-032 evidence classes.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "artifacts/v2-032/slice04/source-truth-guardrail.json"
+      ],
+      "metadata": {}
+    },
+    {
+      "code": "SOURCE-TRUTH-FLOW-CHECKED-FILES",
+      "status": "pass",
+      "message": "source-truth flow gate checked 8 matrix, fixture, OpenAPI, generated-client, and route metadata artifact(s).",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/sourcetruth/fixtures/authority_matrix.json",
+        "scripts/repo/fixtures/v2-032/checkout-from-published.valid.json",
+        "scripts/repo/fixtures/v2-032/checkout-from-staged-row.invalid.json",
+        "packages/api-contracts/openapi/core.v1.json",
+        "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+        "packages/api-client-ts/src/generated/core.ts",
+        "services/core/internal/api/route_record.go",
+        "artifacts/v2-032/slice04/*.json"
+      ],
+      "metadata": {
+        "checked_files": [
+          "services/core/internal/sourcetruth/fixtures/authority_matrix.json",
+          "scripts/repo/fixtures/v2-032/checkout-from-published.valid.json",
+          "scripts/repo/fixtures/v2-032/checkout-from-staged-row.invalid.json",
+          "packages/api-contracts/openapi/core.v1.json",
+          "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+          "packages/api-client-ts/src/generated/core.ts",
+          "services/core/internal/api/route_record.go",
+          "artifacts/v2-032/slice04/*.json"
+        ]
+      }
+    }
+  ],
+  "reviewed_checkout": {
+    "commit_sha": "ce02a49bd83f9f094942c0a1dcb19b3b8073ef4f",
+    "dirty": true,
+    "dirty_paths_sha256": "sha256:e25cba575aea160d8f6c2d23acf48f3b76a4e5a03655525a44176ffc5e1cb422",
+    "dirty_tree_sha256": "sha256:71b43c2ca98af9d4e8ccebcf115ea10517c9a552f74b2b83cb74a6c8dab7633d",
+    "dirty_path_count": 82
+  }
+}

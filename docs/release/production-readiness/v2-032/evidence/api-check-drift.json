@@ -1,0 +1,91 @@
+{
+  "schema_version": "gate-output.v1",
+  "gate": "api:check-drift",
+  "gate_id": "api-check-drift",
+  "status_check_name": "api-check-drift",
+  "command": "C:\\Users\\Joel\\.local\\bin\\node.exe C:\\Users\\Joel\\.config\\superpowers\\worktrees\\Zapna-v3-master\\v2-032-01-guardrail-registry\\scripts\\repo\\api-gate.ts check-drift --report json --spec V2-032",
+  "exit_code": 0,
+  "result": "passed",
+  "mode": "blocking",
+  "status": "pass",
+  "generated_at": "2026-07-09T03:18:35.811Z",
+  "started_at": "2026-07-09T03:18:35.811Z",
+  "ended_at": "2026-07-09T03:18:35.811Z",
+  "duration_ms": 0,
+  "commit_sha": "ce02a49bd83f9f094942c0a1dcb19b3b8073ef4f",
+  "branch": "local",
+  "ci_run_id": "local",
+  "correlation_id": "local-api:check-drift",
+  "owner": "Backend",
+  "artifacts": [],
+  "errors": [],
+  "privacy_classification": "internal_operational",
+  "owner_resolution_pending": false,
+  "summary": {
+    "passed": 5,
+    "failed": 0,
+    "warnings": 0
+  },
+  "checks": [
+    {
+      "code": "DRIFT-OPENAPI-SNAPSHOT",
+      "status": "pass",
+      "message": "Committed OpenAPI snapshot matches Go emitter.",
+      "owner": "Backend",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+        "services/core"
+      ]
+    },
+    {
+      "code": "DRIFT-OPENAPI-LEGACY-ALIAS",
+      "status": "pass",
+      "message": "Legacy core.v1 OpenAPI alias matches V2-050 source artifact.",
+      "owner": "Backend",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-contracts/openapi/core.v1.json",
+        "packages/api-contracts/openapi/storefront-api.v1.openapi.json"
+      ]
+    },
+    {
+      "code": "DRIFT-OPENAPI-COMPAT-ALIAS",
+      "status": "pass",
+      "message": "Legacy core.v1 compatibility baseline alias matches V2-050 baseline.",
+      "owner": "Backend",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-contracts/openapi/core.v1.compat-baseline.json",
+        "packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json"
+      ]
+    },
+    {
+      "code": "DRIFT-API-CLIENT",
+      "status": "pass",
+      "message": "Generated TypeScript client is current.",
+      "owner": "Backend",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-client-ts/src/generated/core.ts"
+      ]
+    },
+    {
+      "code": "DRIFT-API-MANIFEST",
+      "status": "pass",
+      "message": "OpenAPI client manifest is current.",
+      "owner": "Backend",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-client-ts/openapi-client-manifest.json"
+      ]
+    }
+  ],
+  "reviewed_checkout": {
+    "commit_sha": "ce02a49bd83f9f094942c0a1dcb19b3b8073ef4f",
+    "dirty": true,
+    "dirty_paths_sha256": "sha256:e25cba575aea160d8f6c2d23acf48f3b76a4e5a03655525a44176ffc5e1cb422",
+    "dirty_tree_sha256": "sha256:71b43c2ca98af9d4e8ccebcf115ea10517c9a552f74b2b83cb74a6c8dab7633d",
+    "dirty_path_count": 82
+  }
+}

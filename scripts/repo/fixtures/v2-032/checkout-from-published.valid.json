@@ -1,0 +1,21 @@
+{
+  "fixture_id": "checkout-from-published.valid",
+  "source_spec": "V2-024",
+  "current_state": "zapna_published_authority",
+  "proposed_action": "checkout_authority",
+  "safe_ref": "listing:listing-001",
+  "checkout_authority": "zapna_published_catalog_stock",
+  "customer_visible": true,
+  "expected": {
+    "result": "passed",
+    "guardrail_code": "guardrail.published_catalog_required_for_checkout"
+  },
+  "forbidden_authority_sources": [
+    "upload_evidence",
+    "staged_row",
+    "mapping_suggestion",
+    "pos_file",
+    "erp_file",
+    "support_diagnostics"
+  ]
+}

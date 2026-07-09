@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -26,12 +27,12 @@ func TestBuildAPIRegistersV2004BaseRoutesThroughHuma(t *testing.T) {
 	app := BuildAPI(testBuildInfo())
 
 	var _ huma.API = app
-	for _, path := range []string{"/health", "/readiness", "/metrics", "/v1/openapi.json", "/v1/version", "/v1/_meta/version-policy", "/v1/_meta/routes", "/v1/_meta/api-namespaces", "/v1/_meta/web-build", "/v1/_meta/support/blocked-client", "/v1/auth/.well-known/jwks.json"} {
+	for _, path := range []string{"/health", "/readiness", "/metrics", "/v1/openapi.json", "/v1/version", "/v1/_meta/version-policy", "/v1/_meta/routes", "/v1/_meta/api-namespaces", "/v1/_meta/web-build", "/v1/_meta/support/blocked-client", "/v1/auth/.well-known/jwks.json", "/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}"} {
 		if app.OpenAPI().Paths[path] == nil || app.OpenAPI().Paths[path].Get == nil {
 			t.Fatalf("%s is not registered in Huma OpenAPI paths", path)
 		}
 	}
-	for _, path := range []string{"/v1/auth/otp/send", "/v1/auth/otp/verify", "/v1/auth/session/context", "/v1/auth/step-up/challenges", "/v1/auth/step-up/challenges/{challenge_id}/verify", "/v1/auth/logout", "/v1/auth/logout-all"} {
+	for _, path := range []string{"/v1/auth/otp/send", "/v1/auth/otp/verify", "/v1/auth/session/context", "/v1/auth/step-up/challenges", "/v1/auth/step-up/challenges/{challenge_id}/verify", "/v1/auth/logout", "/v1/auth/logout-all", "/v1/internal/source-truth/guardrails/check"} {
 		if app.OpenAPI().Paths[path] == nil || app.OpenAPI().Paths[path].Post == nil {
 			t.Fatalf("%s is not registered as a POST Huma OpenAPI path", path)
 		}
@@ -60,7 +61,7 @@ func TestOpenAPISnapshotIncludesV2004RouteMetadataAndProblemRefs(t *testing.T) {
 	}
 
 	paths := doc["paths"].(map[string]any)
-	for _, path := range []string{"/health", "/readiness", "/metrics", "/v1/openapi.json", "/v1/version", "/v1/_meta/version-policy", "/v1/_meta/routes", "/v1/_meta/api-namespaces", "/v1/_meta/web-build", "/v1/_meta/support/blocked-client", "/v1/auth/.well-known/jwks.json"} {
+	for _, path := range []string{"/health", "/readiness", "/metrics", "/v1/openapi.json", "/v1/version", "/v1/_meta/version-policy", "/v1/_meta/routes", "/v1/_meta/api-namespaces", "/v1/_meta/web-build", "/v1/_meta/support/blocked-client", "/v1/auth/.well-known/jwks.json", "/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}"} {
 		get := openAPIOperation(t, paths, path)
 		if get["operationId"] == "" {
 			t.Fatalf("%s is missing operationId", path)
@@ -111,7 +112,7 @@ func TestOpenAPISnapshotIncludesV2004RouteMetadataAndProblemRefs(t *testing.T) {
 	if problemCode["x-zapna-enum-mode"] != "open" {
 		t.Fatalf("ProblemEnvelope.code x-zapna-enum-mode = %v, want open", problemCode["x-zapna-enum-mode"])
 	}
-	for _, schemaName := range []string{"ReadinessResponse", "DependencyStatus", "RouteInventoryEnvelope", "RouteInventoryData", "PublicRoute", "NamespaceInventoryEnvelope", "NamespaceInventoryData", "PublicNamespace", "VersionEnvelope", "VersionPolicyEnvelope", "WebBuildEnvelope", "WebBuildDecision", "BlockedClientSupportEnvelope", "StepUpJWKS", "StepUpJWK"} {
+	for _, schemaName := range []string{"ReadinessResponse", "DependencyStatus", "RouteInventoryEnvelope", "RouteInventoryData", "PublicRoute", "NamespaceInventoryEnvelope", "NamespaceInventoryData", "PublicNamespace", "VersionEnvelope", "VersionPolicyEnvelope", "WebBuildEnvelope", "WebBuildDecision", "BlockedClientSupportEnvelope", "StepUpJWKS", "StepUpJWK", "SourceTruthGuardrailCheckRequest", "SourceTruthGuardrailCheckEnvelope", "SourceTruthGuardrailCheckResponse", "SourceTruthDiagnosticsEnvelope", "SourceTruthDiagnosticsResponse", "SourceTruthDiagnosticsEventCount"} {
 		if _, ok := schemas[schemaName]; !ok {
 			t.Fatalf("OpenAPI components are missing typed inventory schema %s", schemaName)
 		}
@@ -499,6 +500,197 @@ func TestOpenAPIRouteKeysTrackEmittedOperations(t *testing.T) {
 	for _, key := range []string{"POST /v1/auth/session/context", "POST /v1/auth/step-up/challenges", "POST /v1/auth/step-up/challenges/{challenge_id}/verify", "POST /v1/auth/logout", "POST /v1/auth/logout-all", "GET /v1/auth/sessions", "DELETE /v1/auth/sessions/{session_id}"} {
 		if _, ok := byKey[key]; !ok {
 			t.Fatalf("OpenAPIRouteKeys missing session route %s: %v", key, keys)
+		}
+	}
+	if _, ok := byKey["POST /v1/internal/source-truth/guardrails/check"]; !ok {
+		t.Fatalf("OpenAPIRouteKeys missing source truth guardrail route: %v", keys)
+	}
+	if _, ok := byKey["GET /v1/support/source-truth/diagnostics/{store_id}/{outlet_id}"]; !ok {
+		t.Fatalf("OpenAPIRouteKeys missing source truth diagnostics route: %v", keys)
+	}
+}
+
+func TestOpenAPISourceTruthDiagnosticsContract(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	paths := doc["paths"].(map[string]any)
+	operation := openAPIOperationByMethod(t, paths, "/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}", "get")
+	if operation["operationId"] != "getSourceTruthDiagnostics" {
+		t.Fatalf("operationId = %v", operation["operationId"])
+	}
+	if operation["x-zapna-auth-class"] != AuthClassBearer ||
+		operation["x-zapna-tenant-source"] != TenantSourcePlatformCase ||
+		operation["x-zapna-object-auth"] != "support_case_access" ||
+		operation["x-zapna-capability"] != "source_truth.diagnostics.read" {
+		t.Fatalf("diagnostics auth metadata = class:%v tenant:%v object:%v capability:%v", operation["x-zapna-auth-class"], operation["x-zapna-tenant-source"], operation["x-zapna-object-auth"], operation["x-zapna-capability"])
+	}
+	if operation["x-zapna-idempotency-scope"] != "" {
+		t.Fatalf("diagnostics idempotency scope = %v, want empty read-only scope", operation["x-zapna-idempotency-scope"])
+	}
+	errorCodes := stringSliceExtension(t, operation, "x-zapna-error-codes")
+	for _, code := range []string{"auth.capability_denied", "auth.case_required", "source_truth.diagnostics.disabled", "audit.write_unavailable"} {
+		if !containsString(errorCodes, code) {
+			t.Fatalf("diagnostics operation missing error code %s in %#v", code, errorCodes)
+		}
+	}
+	components := doc["components"].(map[string]any)
+	schemas := components["schemas"].(map[string]any)
+	response := schemas["SourceTruthDiagnosticsResponse"].(map[string]any)
+	properties := response["properties"].(map[string]any)
+	for _, field := range []string{"store_id", "outlet_id", "derived_authority_state", "event_counts", "latest_safe_refs", "pause_status", "next_actions"} {
+		if _, ok := properties[field]; !ok {
+			t.Fatalf("diagnostics response missing %s in %#v", field, properties)
+		}
+	}
+}
+
+func TestOpenAPISourceTruthGuardrailCheckContract(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	paths := doc["paths"].(map[string]any)
+	operation := openAPIOperationByMethod(t, paths, "/v1/internal/source-truth/guardrails/check", "post")
+	if operation["operationId"] != "checkSourceTruthGuardrail" {
+		t.Fatalf("operationId = %v", operation["operationId"])
+	}
+	if operation["x-zapna-auth-class"] != AuthClassServiceToken || operation["x-zapna-tenant-source"] != TenantSourceWorkerSource {
+		t.Fatalf("source truth auth metadata = class:%v tenant:%v", operation["x-zapna-auth-class"], operation["x-zapna-tenant-source"])
+	}
+	if operation["x-zapna-idempotency-scope"] != "source_truth.guardrail.check.v1" {
+		t.Fatalf("idempotency scope = %v", operation["x-zapna-idempotency-scope"])
+	}
+	if !openAPIOperationHasRequiredHeader(operation, "Idempotency-Key") {
+		t.Fatalf("source truth operation missing required Idempotency-Key header: %#v", operation["parameters"])
+	}
+	errorCodes := stringSliceExtension(t, operation, "x-zapna-error-codes")
+	for _, code := range []string{"request.validation_failed", "idempotency.key_missing", "auth.capability_denied", "tenant.required", "audit.write_unavailable"} {
+		if !containsString(errorCodes, code) {
+			t.Fatalf("source truth operation missing error code %s in %#v", code, errorCodes)
+		}
+	}
+	components := doc["components"].(map[string]any)
+	schemas := components["schemas"].(map[string]any)
+	requestSchema := schemas["SourceTruthGuardrailCheckRequest"].(map[string]any)
+	requestProperties := requestSchema["properties"].(map[string]any)
+	safeRef := requestProperties["safe_ref"].(map[string]any)
+	expectedSensitiveTokenFragment := `(?:[Pp][Aa][Yy]|[Pp][Aa][Yy][Mm][Ee][Nn][Tt]|[Pp][Oo][Ss]|[Pp][Oo][Ss][-_]?[Pp][Aa][Yy][Ll][Oo][Aa][Dd]|[Cc][Aa][Rr][Dd]|[Uu][Pp][Ii]|[Tt][Xx][Nn]|[Rr][Aa][Zz][Oo][Rr][Pp][Aa][Yy]|[Mm][Ss][Gg]91|[Tt][Ww][Ii][Ll][Ii][Oo]|[Pp][Rr][Oo][Vv][Ii][Dd][Ee][Rr]|[Pp][Rr][Oo][Vv][Ii][Dd][Ee][Rr][-_]?[Pp][Aa][Yy][Ll][Oo][Aa][Dd]|[Cc][Uu][Ss][Tt][Oo][Mm][Ee][Rr]|[Rr][Aa][Ww][-_]?[Rr][Oo][Ww]|[Rr][Aa][Ww][-_]?[Ss][Tt][Oo][Cc][Kk]|[Pp][Rr][Oo][Mm][Pp][Tt]|[Ss][Ii][Gg][Nn][Ee][Dd][-_]?[Uu][Rr][Ll]|[Oo][Bb][Jj][Ee][Cc][Tt][-_]?[Kk][Ee][Yy]|[Pp][Ii])`
+	expectedSensitivePhoneToken := `(?:91|0)?[6-9](?:[_.:-]*[0-9]){9}`
+	expectedSensitiveTokenExclusion := `(?![A-Za-z0-9_.:-]*` + expectedSensitivePhoneToken + `)(?![A-Za-z0-9_.:-]*` + expectedSensitiveTokenFragment + `)`
+	expectedPolicyMarkerPattern := `(?:auth[_.-]bypass|bypass[_.-]auth|disable[_.-]auth|auth[_.-]disabled|rls[_.-]bypass|bypass[_.-]rls|disable[_.-]rls|rls[_.-]disabled|audit[_.-]bypass|bypass[_.-]audit|disable[_.-]audit|audit[_.-]disabled|idempotency[_.-]bypass|bypass[_.-]idempotency|disable[_.-]idempotency|idempotency[_.-]disabled|tenant[_.-]bypass|disable[_.-]tenant|outlet[_.-]bypass|disable[_.-]outlet|tenant[_.-]outlet[_.-]bypass|skip[_.-]scan[_.-]clean|disable[_.-]scan[_.-]clean|skip[_.-]validation|skip[_.-]approval|disable[_.-]validation|disable[_.-]approval|live[_.-]pos[_.-]authority|pos[_.-]authority|checkout[_.-]pos[_.-]authority|ai[_.-]publish[_.-]authority|ai[_.-]direct[_.-]publish|pos[_.-]writeback|direct[_.-]erp[_.-]access|erp[_.-]direct[_.-]access)`
+	expectedContextTokenPattern := `(?:` + expectedPolicyMarkerPattern + `|` + expectedSensitiveTokenExclusion + `[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})`
+	expectedSafeRefPattern := `^(?:(?:upload|parse_run|mapping_run|import_run|listing|order):` + expectedSensitiveTokenExclusion + `[A-Za-z0-9][A-Za-z0-9_-]{0,127}|flag:source_truth\.(?:` + expectedPolicyMarkerPattern + `|` + expectedSensitiveTokenExclusion + `[A-Za-z0-9][A-Za-z0-9_.-]{0,127}))$`
+	if safeRef["pattern"] != expectedSafeRefPattern {
+		t.Fatalf("safe_ref pattern = %v", safeRef["pattern"])
+	}
+	if !strings.Contains(safeRef["pattern"].(string), "[A-Za-z0-9_.:-]*"+expectedSensitivePhoneToken) ||
+		!strings.Contains(safeRef["pattern"].(string), "[A-Za-z0-9_.:-]*"+expectedSensitiveTokenFragment) {
+		t.Fatalf("safe_ref pattern must reject sensitive fragments anywhere in token: %v", safeRef["pattern"])
+	}
+	if !strings.Contains(safeRef["pattern"].(string), "[Mm][Ss][Gg]91") ||
+		!strings.Contains(safeRef["pattern"].(string), "[Tt][Ww][Ii][Ll][Ii][Oo]") ||
+		!strings.Contains(safeRef["pattern"].(string), "[Pp][Rr][Oo][Vv][Ii][Dd][Ee][Rr]") ||
+		!strings.Contains(safeRef["pattern"].(string), "[Pp][Oo][Ss]") ||
+		!strings.Contains(safeRef["pattern"].(string), "[Rr][Aa][Ww][-_]?[Rr][Oo][Ww]") ||
+		!strings.Contains(safeRef["pattern"].(string), "[Pp][Rr][Oo][Mm][Pp][Tt]") ||
+		!strings.Contains(safeRef["pattern"].(string), "[Cc][Uu][Ss][Tt][Oo][Mm][Ee][Rr]") {
+		t.Fatalf("safe_ref pattern must reject provider/POS/raw/customer-like compact tokens: %v", safeRef["pattern"])
+	}
+	requestContext := requestProperties["request_context"].(map[string]any)
+	if requestContext["additionalProperties"] != false {
+		t.Fatalf("request_context additionalProperties = %#v, want false", requestContext["additionalProperties"])
+	}
+	contextProperties := requestContext["properties"].(map[string]any)
+	for _, key := range []string{"approval_ref", "change_intent", "effect", "flag_key", "flag_value", "reason_code", "requested_value"} {
+		if _, ok := contextProperties[key]; !ok {
+			t.Fatalf("request_context missing allowed key %s in %#v", key, contextProperties)
+		}
+	}
+	approvalRef := contextProperties["approval_ref"].(map[string]any)
+	if approvalRef["pattern"] != `^approval:`+expectedSensitiveTokenExclusion+`[A-Za-z0-9][A-Za-z0-9_-]{0,127}$` {
+		t.Fatalf("approval_ref pattern = %v", approvalRef["pattern"])
+	}
+	if !strings.Contains(approvalRef["pattern"].(string), "[Mm][Ss][Gg]91") ||
+		!strings.Contains(approvalRef["pattern"].(string), "[Tt][Ww][Ii][Ll][Ii][Oo]") ||
+		!strings.Contains(approvalRef["pattern"].(string), "[Pp][Rr][Oo][Vv][Ii][Dd][Ee][Rr]") ||
+		!strings.Contains(approvalRef["pattern"].(string), "[Pp][Oo][Ss]") ||
+		!strings.Contains(approvalRef["pattern"].(string), "[Rr][Aa][Ww][-_]?[Rr][Oo][Ww]") ||
+		!strings.Contains(approvalRef["pattern"].(string), "[Pp][Rr][Oo][Mm][Pp][Tt]") ||
+		!strings.Contains(approvalRef["pattern"].(string), "[Cc][Uu][Ss][Tt][Oo][Mm][Ee][Rr]") {
+		t.Fatalf("approval_ref pattern must reject provider/POS/raw/customer-like compact tokens: %v", approvalRef["pattern"])
+	}
+	flagKey := contextProperties["flag_key"].(map[string]any)
+	if flagKey["pattern"] != `^source_truth\.[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$` {
+		t.Fatalf("flag_key pattern = %v", flagKey["pattern"])
+	}
+	for _, key := range []string{"change_intent", "effect", "flag_value", "reason_code", "requested_value"} {
+		property := contextProperties[key].(map[string]any)
+		if property["pattern"] != `^`+expectedContextTokenPattern+`$` {
+			t.Fatalf("request_context.%s pattern = %v", key, property["pattern"])
+		}
+		if !strings.Contains(property["pattern"].(string), "[Mm][Ss][Gg]91") ||
+			!strings.Contains(property["pattern"].(string), "[Tt][Ww][Ii][Ll][Ii][Oo]") ||
+			!strings.Contains(property["pattern"].(string), "[Pp][Rr][Oo][Vv][Ii][Dd][Ee][Rr]") ||
+			!strings.Contains(property["pattern"].(string), "[Pp][Oo][Ss]") ||
+			!strings.Contains(property["pattern"].(string), "[Rr][Aa][Ww][-_]?[Rr][Oo][Ww]") ||
+			!strings.Contains(property["pattern"].(string), "[Pp][Rr][Oo][Mm][Pp][Tt]") ||
+			!strings.Contains(property["pattern"].(string), "[Cc][Uu][Ss][Tt][Oo][Mm][Ee][Rr]") {
+			t.Fatalf("request_context.%s pattern must reject provider/POS/raw/customer-like compact tokens: %v", key, property["pattern"])
+		}
+		if !strings.Contains(property["pattern"].(string), "pos[_.-]writeback") ||
+			!strings.Contains(property["pattern"].(string), "live[_.-]pos[_.-]authority") {
+			t.Fatalf("request_context.%s pattern must allow exact forbidden policy markers for guardrail blocking: %v", key, property["pattern"])
+		}
+	}
+	requestBody := operation["requestBody"].(map[string]any)
+	content := requestBody["content"].(map[string]any)
+	jsonMedia := content["application/json"].(map[string]any)
+	example := jsonMedia["example"].(map[string]any)
+	if example["store_id"] != "11111111-1111-4111-8111-111111111111" ||
+		example["outlet_id"] != "22222222-2222-4222-8222-222222222222" {
+		t.Fatalf("source truth request example scope = store %v outlet %v", example["store_id"], example["outlet_id"])
+	}
+	if example["safe_ref"] != "listing:listing-001" {
+		t.Fatalf("source truth request example safe_ref = %v", example["safe_ref"])
+	}
+	responseSchema := schemas["SourceTruthGuardrailCheckResponse"].(map[string]any)
+	responseProperties := responseSchema["properties"].(map[string]any)
+	evidenceRef := responseProperties["evidence_ref"].(map[string]any)
+	if evidenceRef["pattern"] != sourceTruthUUIDPattern ||
+		evidenceRef["example"] != "44444444-4444-4444-8444-444444444444" {
+		t.Fatalf("evidence_ref contract = %#v, want UUID event_id example", evidenceRef)
+	}
+	responses := operation["responses"].(map[string]any)
+	okResponse := responses["200"].(map[string]any)
+	okContent := okResponse["content"].(map[string]any)
+	okJSON := okContent["application/json"].(map[string]any)
+	responseExample := okJSON["example"].(map[string]any)
+	responseData := responseExample["data"].(map[string]any)
+	if responseData["guardrail_code"] != "guardrail.source_file_not_checkout_authority" ||
+		responseData["result"] != "blocked" ||
+		responseData["safe_ref"] != "listing:listing-001" {
+		t.Fatalf("source truth response example data = %#v", responseData)
+	}
+	if responseData["evidence_ref"] != "44444444-4444-4444-8444-444444444444" {
+		t.Fatalf("source truth response example evidence_ref = %v, want persisted event UUID", responseData["evidence_ref"])
+	}
+	for _, tc := range []struct {
+		schema string
+		field  string
+	}{
+		{schema: "SourceTruthGuardrailCheckRequest", field: "source_spec"},
+		{schema: "SourceTruthGuardrailCheckRequest", field: "current_state"},
+		{schema: "SourceTruthGuardrailCheckRequest", field: "proposed_action"},
+		{schema: "SourceTruthGuardrailCheckResponse", field: "guardrail_code"},
+		{schema: "SourceTruthGuardrailCheckResponse", field: "result"},
+	} {
+		schema := schemas[tc.schema].(map[string]any)
+		properties := schema["properties"].(map[string]any)
+		property := properties[tc.field].(map[string]any)
+		if property["x-zapna-enum-mode"] != "closed" {
+			t.Fatalf("%s.%s x-zapna-enum-mode = %v, want closed", tc.schema, tc.field, property["x-zapna-enum-mode"])
 		}
 	}
 }

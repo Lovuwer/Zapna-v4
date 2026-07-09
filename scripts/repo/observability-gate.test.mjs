@@ -9,6 +9,30 @@ import { test } from "node:test";
 const execFileAsync = promisify(execFile);
 const observabilityGate = await import("./observability-gate.ts");
 
+test("V2-032 observability gate accepts bounded source-truth guardrail metrics", async () => {
+  const root = join(tmpdir(), "zapna-observability-v2-032-pass");
+  await writeFileAt(root, "scripts/repo/fixtures/v2-032/source-truth-observability.prom", validV2032MetricsFixture());
+
+  const checks = await observabilityGate.collectObservabilityChecks(root, "V2-032");
+
+  assert.equal(checks.every((check) => check.status !== "fail"), true, JSON.stringify(checks.filter((check) => check.status === "fail"), null, 2));
+  assert.equal(checks.some((check) => check.code === "OBS-V2-032-METRIC" && check.status === "pass"), true);
+  assert.equal(checks.some((check) => check.code === "OBS-V2-032-BOUNDED-LABELS" && check.status === "pass"), true);
+});
+
+test("V2-032 observability gate rejects missing metrics and unsafe labels", async () => {
+  const root = join(tmpdir(), "zapna-observability-v2-032-fail");
+  await writeFileAt(root, "scripts/repo/fixtures/v2-032/source-truth-observability.prom", [
+    'source_truth_guardrail_check_total{guardrail_code="guardrail.source_file_not_checkout_authority",result="blocked",source_spec="V2-029",env="test",store_id="11111111-1111-4111-8111-111111111111"} 1',
+    'source_truth_guardrail_block_total{guardrail_code="guardrail.source_file_not_checkout_authority",result="blocked",source_spec="V2-029",env="test"} 1',
+  ].join("\n"));
+
+  const checks = await observabilityGate.collectObservabilityChecks(root, "V2-032");
+
+  assert.equal(checks.some((check) => check.code === "OBS-V2-032-METRIC" && check.status === "fail"), true);
+  assert.equal(checks.some((check) => check.code === "OBS-V2-032-BOUNDED-LABELS" && check.status === "fail"), true);
+});
+
 test("V2-004 observability gate rejects descriptor-only runtime telemetry", async () => {
   const root = join(tmpdir(), "zapna-observability-v2-004-runtime-gap");
   await writeV2004ObservabilityFixture(root, { descriptorOnlyRuntime: true });
@@ -396,6 +420,16 @@ async function writeJson(root, path, value) {
 async function writeFileAt(root, path, content) {
   await mkdir(join(root, path, ".."), { recursive: true });
   await writeFile(join(root, path), content);
+}
+
+function validV2032MetricsFixture() {
+  return [
+    'source_truth_guardrail_check_total{guardrail_code="guardrail.source_file_not_checkout_authority",result="blocked",source_spec="V2-029",env="test"} 1',
+    'source_truth_guardrail_block_total{guardrail_code="guardrail.source_file_not_checkout_authority",result="blocked",source_spec="V2-029",env="test"} 1',
+    'source_truth_import_pause_active{env="test"} 0',
+    'source_truth_diagnostics_read_total{result="passed",env="test"} 1',
+    "",
+  ].join("\n");
 }
 
 function v2004Alerts(options = {}) {

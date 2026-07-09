@@ -21,6 +21,8 @@ var canonicalNamespacePrefixes = []string{
 	"/v1/owner",
 	"/v1/admin",
 	"/v1/auth",
+	"/v1/internal",
+	"/v1/support",
 	"/v1/mobile/customer",
 	"/v1/mobile/picker",
 	"/v1/mobile/rider",

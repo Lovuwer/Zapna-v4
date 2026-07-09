@@ -36,13 +36,13 @@
 
 ## Execution Order
 
-- [ ] Start with `V2-032-01-guardrail-registry-and-spec-lint.md`; it defines the stable states, guardrail codes, and forbidden-scope lint shared by every later slice.
-- [ ] Run `V2-032-02-source-truth-assertion-runtime.md` after plan 01 defines canonical constants and policy decisions.
-- [ ] Run `V2-032-03-guardrail-event-store.md` after plan 02 defines assertion result shapes.
-- [ ] Run `V2-032-04-import-publish-checkout-authority-tests.md` after plans 01 through 03 provide reusable policy, route, and event hooks.
-- [ ] Run `V2-032-05-emergency-pause-and-diagnostics.md` after the event store exists and after the assertion runtime can distinguish `blocked`, `warned`, and `passed` outcomes.
-- [ ] Run `V2-032-06-forbidden-scope-negative-evidence.md` after plans 01 through 05 create positive guardrail evidence.
-- [ ] Run `V2-032-07-production-readiness-review.md` only after all earlier slices attach fresh verification evidence and no forbidden Phase 1 scope remains.
+- [x] Start with `V2-032-01-guardrail-registry-and-spec-lint.md`; it defines the stable states, guardrail codes, and forbidden-scope lint shared by every later slice.
+- [x] Run `V2-032-02-source-truth-assertion-runtime.md` after plan 01 defines canonical constants and policy decisions.
+- [x] Run `V2-032-03-guardrail-event-store.md` after plan 02 defines assertion result shapes.
+- [x] Run `V2-032-04-import-publish-checkout-authority-tests.md` after plans 01 through 03 provide reusable policy, route, and event hooks.
+- [x] Run `V2-032-05-emergency-pause-and-diagnostics.md` after the event store exists and after the assertion runtime can distinguish `blocked`, `warned`, and `passed` outcomes.
+- [x] Run `V2-032-06-forbidden-scope-negative-evidence.md` after plans 01 through 05 create positive guardrail evidence.
+- [x] Run `V2-032-07-production-readiness-review.md` only after all earlier slices attach fresh verification evidence and no forbidden Phase 1 scope remains.
 
 ## Parallel Agent Split
 

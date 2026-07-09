@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -26,6 +27,7 @@ import (
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/observability"
 	"github.com/zapna/core/internal/ratelimit"
+	"github.com/zapna/core/internal/sourcetruth"
 )
 
 func testBuildInfo() buildinfo.Info {
@@ -498,7 +500,9 @@ func TestRouteInventoryMetaEndpointsExcludeInternalRoutes(t *testing.T) {
 	if response.Header().Get("Cache-Control") != "public, max-age=300" {
 		t.Fatalf("Cache-Control = %q", response.Header().Get("Cache-Control"))
 	}
-	if strings.Contains(response.Body.String(), "/metrics") || strings.Contains(response.Body.String(), "private-diagnostics") {
+	if strings.Contains(response.Body.String(), "/metrics") ||
+		strings.Contains(response.Body.String(), "private-diagnostics") ||
+		strings.Contains(response.Body.String(), "/v1/internal/source-truth/guardrails/check") {
 		t.Fatalf("public route inventory leaked internal data: %s", response.Body.String())
 	}
 
@@ -517,6 +521,554 @@ func TestPublicRouteInventoryBuildsFromRuntimeRecords(t *testing.T) {
 	if _, err := publicRouteInventory(testBuildInfo()); err != nil {
 		t.Fatalf("public route inventory must build from runtime route records: %v", err)
 	}
+}
+
+func sourceTruthTestRouteSecurityResolver(storeID string, outletID string) RouteSecurityResolver {
+	return func(r *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
+		if strings.TrimSpace(r.Header.Get("Authorization")) == "" {
+			return RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		return RouteSecurityContext{
+			Actor: authz.Actor{
+				ID:           "source-truth-worker",
+				Type:         "service",
+				TenantID:     storeID,
+				Capabilities: []string{record.Capability},
+			},
+			TenantInput: authz.TenantResolutionInput{
+				AuthenticatedTenantID: storeID,
+				ObjectTenantID:        storeID,
+				WorkerSourceTenantID:  storeID,
+			},
+			Object: authz.Object{
+				ID:       outletID,
+				Type:     "outlet",
+				TenantID: storeID,
+				Exists:   true,
+			},
+		}, nil
+	}
+}
+
+func sourceTruthTestDiagnosticsRouteSecurityResolver(storeID string, actorID string) RouteSecurityResolver {
+	return func(r *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
+		if strings.TrimSpace(r.Header.Get("Authorization")) == "" {
+			return RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		caseID := strings.TrimSpace(r.URL.Query().Get("case_id"))
+		if caseID == "" {
+			return RouteSecurityContext{}, errors.New("auth.case_required")
+		}
+		return RouteSecurityContext{
+			Actor: authz.Actor{
+				ID:                   actorID,
+				Type:                 "support",
+				TenantID:             storeID,
+				Capabilities:         []string{record.Capability},
+				MembershipTenantIDs:  []string{storeID},
+				SupportCaseTenantIDs: []string{storeID},
+				SupportCaseObjectIDs: []string{caseID},
+			},
+			TenantInput: authz.TenantResolutionInput{
+				AuthenticatedTenantID: storeID,
+				ObjectTenantID:        storeID,
+				PlatformCaseTenantID:  storeID,
+			},
+			Object: authz.Object{
+				ID:       caseID,
+				Type:     "support_case",
+				TenantID: storeID,
+				Exists:   true,
+			},
+		}, nil
+	}
+}
+
+const (
+	sourceTruthHTTPStoreID        = "11111111-1111-4111-8111-111111111111"
+	sourceTruthHTTPOutletID       = "22222222-2222-4222-8222-222222222222"
+	sourceTruthHTTPStoreIDB       = "77777777-7777-4777-8777-777777777777"
+	sourceTruthHTTPOutletIDB      = "88888888-8888-4888-8888-888888888888"
+	sourceTruthHTTPEventID        = "44444444-4444-4444-8444-444444444444"
+	sourceTruthHTTPSecondEventID  = "99999999-9999-4999-8999-999999999999"
+	sourceTruthHTTPSupportCaseID  = "33333333-3333-4333-8333-333333333333"
+	sourceTruthHTTPSupportActorID = "55555555-5555-4555-8555-555555555555"
+)
+
+type recordingHTTPGuardrailEventStore struct {
+	eventID string
+	inputs  []sourcetruth.GuardrailCheckEventInput
+	events  []sourcetruth.GuardrailEvent
+	filter  sourcetruth.GuardrailEventListFilter
+	err     error
+}
+
+func (s *recordingHTTPGuardrailEventStore) RecordCheck(_ context.Context, input sourcetruth.GuardrailCheckEventInput) (sourcetruth.GuardrailEvent, error) {
+	s.inputs = append(s.inputs, input)
+	if s.err != nil {
+		return sourcetruth.GuardrailEvent{}, s.err
+	}
+	return sourcetruth.GuardrailEvent{
+		EventID:       s.eventID,
+		TenantID:      input.Request.StoreID,
+		StoreID:       input.Request.StoreID,
+		OutletID:      input.Request.OutletID,
+		SourceSpec:    input.Request.SourceSpec,
+		GuardrailCode: input.Response.GuardrailCode,
+		Result:        input.Response.Result,
+		SafeRef:       input.Response.SafeRef,
+		CreatedAt:     input.CreatedAt,
+	}, nil
+}
+
+func (s *recordingHTTPGuardrailEventStore) ListSupportEvents(_ context.Context, filter sourcetruth.GuardrailEventListFilter) ([]sourcetruth.GuardrailEvent, error) {
+	s.filter = filter
+	if s.err != nil {
+		return nil, s.err
+	}
+	return append([]sourcetruth.GuardrailEvent(nil), s.events...), nil
+}
+
+func TestSourceTruthDiagnosticsRouteIsFlagDisabledByDefault(t *testing.T) {
+	eventStore := &recordingHTTPGuardrailEventStore{}
+	server := NewWithOptions(testBuildInfo(), Options{
+		Now:                            fixedHTTPTestNow,
+		IdempotencyAuditWriter:         &audit.MemoryWriter{},
+		SourceTruthGuardrailEventStore: eventStore,
+	})
+	request := httptest.NewRequest(http.MethodGet, "/v1/support/source-truth/diagnostics/"+sourceTruthHTTPStoreID+"/"+sourceTruthHTTPOutletID+"?case_id="+sourceTruthHTTPSupportCaseID, nil)
+	request.Header.Set("Authorization", "Bearer support-session")
+	request.Header.Set("X-Zapna-Tenant-ID", sourceTruthHTTPStoreID)
+	request.Header.Set(sourcetruth.DiagnosticsActorIDHeader, sourceTruthHTTPSupportActorID)
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	assertProblem(t, response, http.StatusNotFound, "source_truth.diagnostics.disabled")
+	if eventStore.filter.SupportCaseID != "" {
+		t.Fatalf("diagnostics reader was called while disabled: %#v", eventStore.filter)
+	}
+}
+
+func TestSourceTruthDiagnosticsRouteReadsCaseBoundSummaryAndAudits(t *testing.T) {
+	flags := sourcetruth.DefaultSourceTruthFlags()
+	flags.DiagnosticsEnabled = true
+	createdAt := fixedHTTPTestNow()
+	eventStore := &recordingHTTPGuardrailEventStore{
+		events: []sourcetruth.GuardrailEvent{
+			{
+				EventID:       sourceTruthHTTPEventID,
+				StoreID:       sourceTruthHTTPStoreID,
+				OutletID:      sourceTruthHTTPOutletID,
+				SourceSpec:    sourcetruth.SourceSpecV2024,
+				GuardrailCode: sourcetruth.GuardrailPublishedCatalogRequiredCheckout,
+				Result:        sourcetruth.CheckResultPassed,
+				SafeRef:       "listing:listing-001",
+				CreatedAt:     createdAt,
+			},
+		},
+	}
+	auditWriter := &audit.MemoryWriter{}
+	server := NewWithOptions(testBuildInfo(), Options{
+		Now:                            fixedHTTPTestNow,
+		IdempotencyAuditWriter:         auditWriter,
+		SourceTruthGuardrailEventStore: eventStore,
+		SourceTruthDiagnosticsRouteSecurityResolver: sourceTruthTestDiagnosticsRouteSecurityResolver(
+			sourceTruthHTTPStoreID,
+			sourceTruthHTTPSupportActorID,
+		),
+		SourceTruthFlags: flags,
+	})
+	request := httptest.NewRequest(http.MethodGet, "/v1/support/source-truth/diagnostics/"+sourceTruthHTTPStoreID+"/"+sourceTruthHTTPOutletID+"?case_id="+sourceTruthHTTPSupportCaseID, nil)
+	request.Header.Set("Authorization", "Bearer support-session")
+	request.Header.Set("X-Zapna-Tenant-ID", sourceTruthHTTPStoreID)
+	request.Header.Set(sourcetruth.DiagnosticsActorIDHeader, "99999999-9999-4999-8999-999999999999")
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("diagnostics status = %d, want 200: %s", response.Code, response.Body.String())
+	}
+	if eventStore.filter.SupportCaseID != sourceTruthHTTPSupportCaseID ||
+		eventStore.filter.SupportCaseStoreID != sourceTruthHTTPStoreID ||
+		eventStore.filter.SupportCaseOutletID != sourceTruthHTTPOutletID ||
+		eventStore.filter.ActorID != sourceTruthHTTPSupportActorID {
+		t.Fatalf("diagnostics support filter = %#v", eventStore.filter)
+	}
+	var envelope struct {
+		Data sourcetruth.DiagnosticsResponse `json:"data"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("diagnostics response is not JSON: %v; body=%s", err, response.Body.String())
+	}
+	if envelope.Data.DerivedAuthorityState != sourcetruth.AuthorityStateZapnaPublishedAuthority ||
+		len(envelope.Data.LatestSafeRefs) != 1 ||
+		envelope.Data.LatestSafeRefs[0] != "listing:listing-001" {
+		t.Fatalf("diagnostics data = %#v", envelope.Data)
+	}
+	if len(auditWriter.Entries) != 1 {
+		t.Fatalf("diagnostics audit entries = %d, want 1", len(auditWriter.Entries))
+	}
+	entry := auditWriter.Entries[0]
+	if entry.Action != sourcetruth.CapabilitySourceTruthDiagnosticsRead ||
+		entry.TargetID != "case:"+sourceTruthHTTPSupportCaseID ||
+		entry.ActorID != sourceTruthHTTPSupportActorID ||
+		entry.SafeNew["case_ref"] != "case:"+sourceTruthHTTPSupportCaseID {
+		t.Fatalf("diagnostics audit entry = %#v", entry)
+	}
+}
+
+func TestSourceTruthDiagnosticsRateLimitBucketUsesAuthenticatedActorAndSupportCase(t *testing.T) {
+	record := api.RouteRecord{
+		Method: http.MethodGet,
+		Path:   "/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}",
+	}
+	policy := ratelimit.Policy{BucketKeyTemplate: "actor_id:support_case_id"}
+	first := httptest.NewRequest(http.MethodGet, "/v1/support/source-truth/diagnostics/"+sourceTruthHTTPStoreID+"/"+sourceTruthHTTPOutletID+"?case_id="+sourceTruthHTTPSupportCaseID, nil)
+	first = ensureStorefrontRouteTelemetryState(first)
+	recordStorefrontRouteSecurityContext(first, RouteSecurityContext{
+		Actor: authz.Actor{ID: sourceTruthHTTPSupportActorID, Type: "support", TenantID: sourceTruthHTTPStoreID},
+	}, sourceTruthHTTPStoreID)
+
+	firstAgain := httptest.NewRequest(http.MethodGet, "/v1/support/source-truth/diagnostics/"+sourceTruthHTTPStoreID+"/"+sourceTruthHTTPOutletID+"?case_id="+sourceTruthHTTPSupportCaseID, nil)
+	firstAgain = ensureStorefrontRouteTelemetryState(firstAgain)
+	recordStorefrontRouteSecurityContext(firstAgain, RouteSecurityContext{
+		Actor: authz.Actor{ID: sourceTruthHTTPSupportActorID, Type: "support", TenantID: sourceTruthHTTPStoreID},
+	}, sourceTruthHTTPStoreID)
+
+	secondCase := httptest.NewRequest(http.MethodGet, "/v1/support/source-truth/diagnostics/"+sourceTruthHTTPStoreID+"/"+sourceTruthHTTPOutletID+"?case_id=66666666-6666-4666-8666-666666666666", nil)
+	secondCase = ensureStorefrontRouteTelemetryState(secondCase)
+	recordStorefrontRouteSecurityContext(secondCase, RouteSecurityContext{
+		Actor: authz.Actor{ID: sourceTruthHTTPSupportActorID, Type: "support", TenantID: sourceTruthHTTPStoreID},
+	}, sourceTruthHTTPStoreID)
+
+	gotFirst := routeRateLimitBucketKey(policy, record, first)
+	if gotFirst == "" {
+		t.Fatal("support diagnostics bucket key is empty")
+	}
+	if gotFirst != routeRateLimitBucketKey(policy, record, firstAgain) {
+		t.Fatalf("same actor/case produced different buckets: %q vs %q", gotFirst, routeRateLimitBucketKey(policy, record, firstAgain))
+	}
+	if gotFirst == routeRateLimitBucketKey(policy, record, secondCase) {
+		t.Fatalf("different support cases collided in bucket %q", gotFirst)
+	}
+	if strings.Contains(gotFirst, sourceTruthHTTPSupportActorID) || strings.Contains(gotFirst, sourceTruthHTTPSupportCaseID) {
+		t.Fatalf("bucket key leaked raw actor or case id: %q", gotFirst)
+	}
+}
+
+func TestSourceTruthRoutesEmitRuntimeMetrics(t *testing.T) {
+	observability.ResetStorefrontRuntimeTelemetryForTest()
+	flags := sourcetruth.DefaultSourceTruthFlags()
+	flags.DiagnosticsEnabled = true
+	eventStore := &recordingHTTPGuardrailEventStore{
+		eventID: sourceTruthHTTPEventID,
+		events: []sourcetruth.GuardrailEvent{
+			{
+				EventID:       sourceTruthHTTPEventID,
+				StoreID:       sourceTruthHTTPStoreID,
+				OutletID:      sourceTruthHTTPOutletID,
+				SourceSpec:    sourcetruth.SourceSpecV2029,
+				GuardrailCode: sourcetruth.GuardrailSourceFileNotCheckoutAuthority,
+				Result:        sourcetruth.CheckResultBlocked,
+				SafeRef:       "upload:batch-001",
+				CreatedAt:     fixedHTTPTestNow(),
+			},
+		},
+	}
+	server := NewWithOptions(testBuildInfo(), Options{
+		Now:                    fixedHTTPTestNow,
+		Listener:               api.ListenerInternal,
+		IdempotencyStore:       idempotency.NewMemoryStore(),
+		IdempotencyAuditWriter: &audit.MemoryWriter{},
+		SourceTruthGuardrailRouteSecurityResolver: sourceTruthTestRouteSecurityResolver(sourceTruthHTTPStoreID, sourceTruthHTTPOutletID),
+		SourceTruthDiagnosticsRouteSecurityResolver: sourceTruthTestDiagnosticsRouteSecurityResolver(
+			sourceTruthHTTPStoreID,
+			sourceTruthHTTPSupportActorID,
+		),
+		SourceTruthGuardrailEventStore: eventStore,
+		SourceTruthFlags:               flags,
+	})
+
+	check := httptest.NewRequest(http.MethodPost, "/v1/internal/source-truth/guardrails/check", strings.NewReader(`{
+		"store_id":"11111111-1111-4111-8111-111111111111",
+		"outlet_id":"22222222-2222-4222-8222-222222222222",
+		"source_spec":"V2-029",
+		"current_state":"source_evidence_uploaded",
+		"proposed_action":"checkout_authority",
+		"safe_ref":"upload:batch-001"
+	}`))
+	check.Header.Set(apiversioning.InternalAPIVersionHeader, apiversioning.InternalAPIVersion)
+	check.Header.Set(idempotency.Header, "source-truth-metrics-check")
+	check.Header.Set("Authorization", "Bearer worker-source-token")
+	checkResponse := httptest.NewRecorder()
+	server.ServeHTTP(checkResponse, check)
+	if checkResponse.Code != http.StatusOK {
+		t.Fatalf("guardrail check status = %d, want 200: %s", checkResponse.Code, checkResponse.Body.String())
+	}
+
+	diagnostics := httptest.NewRequest(http.MethodGet, "/v1/support/source-truth/diagnostics/"+sourceTruthHTTPStoreID+"/"+sourceTruthHTTPOutletID+"?case_id="+sourceTruthHTTPSupportCaseID, nil)
+	diagnostics.Header.Set("Authorization", "Bearer support-session")
+	diagnosticsResponse := httptest.NewRecorder()
+	server.ServeHTTP(diagnosticsResponse, diagnostics)
+	if diagnosticsResponse.Code != http.StatusOK {
+		t.Fatalf("diagnostics status = %d, want 200: %s", diagnosticsResponse.Code, diagnosticsResponse.Body.String())
+	}
+
+	metricsRequest := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	metricsRequest.Header.Set(apiversioning.InternalAPIVersionHeader, apiversioning.InternalAPIVersion)
+	metricsResponse := httptest.NewRecorder()
+	server.ServeHTTP(metricsResponse, metricsRequest)
+	if metricsResponse.Code != http.StatusOK {
+		t.Fatalf("metrics status = %d, want 200: %s", metricsResponse.Code, metricsResponse.Body.String())
+	}
+	metrics := metricsResponse.Body.String()
+	for _, required := range []string{
+		`source_truth_guardrail_check_total{guardrail_code="guardrail.source_file_not_checkout_authority",result="blocked",source_spec="V2-029",env="local"} 1`,
+		`source_truth_guardrail_block_total{guardrail_code="guardrail.source_file_not_checkout_authority",result="blocked",source_spec="V2-029",env="local"} 1`,
+		`source_truth_import_pause_active{env="local"} 0`,
+		`source_truth_diagnostics_read_total{result="passed",env="local"} 1`,
+	} {
+		if !strings.Contains(metrics, required) {
+			t.Fatalf("metrics missing %s in:\n%s", required, metrics)
+		}
+	}
+}
+
+func TestSourceTruthGuardrailCheckRouteIsInternalOnlyAndIdempotent(t *testing.T) {
+	eventStore := &recordingHTTPGuardrailEventStore{eventID: sourceTruthHTTPEventID}
+	server := NewWithOptions(testBuildInfo(), Options{
+		Now:                    fixedHTTPTestNow,
+		Listener:               api.ListenerInternal,
+		IdempotencyStore:       idempotency.NewMemoryStore(),
+		IdempotencyAuditWriter: &audit.MemoryWriter{},
+		SourceTruthGuardrailRouteSecurityResolver: sourceTruthTestRouteSecurityResolver(sourceTruthHTTPStoreID, sourceTruthHTTPOutletID),
+		SourceTruthGuardrailEventStore:            eventStore,
+	})
+	body := `{"store_id":"11111111-1111-4111-8111-111111111111","outlet_id":"22222222-2222-4222-8222-222222222222","source_spec":"V2-024","current_state":"zapna_published_authority","proposed_action":"checkout_authority","safe_ref":"listing:listing-001"}`
+	first := httptest.NewRequest(http.MethodPost, "/v1/internal/source-truth/guardrails/check", strings.NewReader(body))
+	first.Header.Set(idempotency.Header, "source-truth-check-replay")
+	first.Header.Set("Authorization", "Bearer worker-source-token")
+	first.Header.Set("X-Zapna-Tenant-ID", "spoofed_store")
+	firstResponse := httptest.NewRecorder()
+
+	server.ServeHTTP(firstResponse, first)
+
+	if firstResponse.Code != http.StatusOK {
+		t.Fatalf("first check status = %d, want 200: %s", firstResponse.Code, firstResponse.Body.String())
+	}
+	var envelope struct {
+		Data sourcetruth.CheckResponse `json:"data"`
+	}
+	if err := json.Unmarshal(firstResponse.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("source truth response is not JSON: %v; body=%s", err, firstResponse.Body.String())
+	}
+	if envelope.Data.Result != sourcetruth.CheckResultPassed || envelope.Data.SafeRef != "listing:listing-001" {
+		t.Fatalf("source truth response = %#v", envelope.Data)
+	}
+	if envelope.Data.EvidenceRef != sourceTruthHTTPEventID {
+		t.Fatalf("evidence_ref = %q, want persisted event id %q", envelope.Data.EvidenceRef, sourceTruthHTTPEventID)
+	}
+	if len(eventStore.inputs) != 1 {
+		t.Fatalf("guardrail event store calls = %d, want 1", len(eventStore.inputs))
+	}
+	if eventStore.inputs[0].RequestID == "" || eventStore.inputs[0].Request.StoreID != sourceTruthHTTPStoreID || eventStore.inputs[0].Request.OutletID != sourceTruthHTTPOutletID {
+		t.Fatalf("guardrail event input = %#v", eventStore.inputs[0])
+	}
+
+	replay := httptest.NewRequest(http.MethodPost, "/v1/internal/source-truth/guardrails/check", strings.NewReader(body))
+	replay.Header.Set(idempotency.Header, "source-truth-check-replay")
+	replay.Header.Set("Authorization", "Bearer worker-source-token")
+	replay.Header.Set("X-Zapna-Tenant-ID", "spoofed_store")
+	replayResponse := httptest.NewRecorder()
+	server.ServeHTTP(replayResponse, replay)
+	if replayResponse.Code != http.StatusOK ||
+		replayResponse.Header().Get("X-Zapna-Idempotency-Replayed") != "true" ||
+		replayResponse.Header().Get("Idempotency-Replayed") != "true" {
+		t.Fatalf("replay response = %d headers=%q/%q body=%s", replayResponse.Code, replayResponse.Header().Get("X-Zapna-Idempotency-Replayed"), replayResponse.Header().Get("Idempotency-Replayed"), replayResponse.Body.String())
+	}
+	if len(eventStore.inputs) != 1 {
+		t.Fatalf("idempotency replay recorded another guardrail event: calls=%d", len(eventStore.inputs))
+	}
+
+	publicServer := NewWithOptions(testBuildInfo(), Options{
+		Environment: api.EnvironmentProduction,
+		Listener:    api.ListenerPublic,
+	})
+	publicRequest := httptest.NewRequest(http.MethodPost, "/v1/internal/source-truth/guardrails/check", strings.NewReader(body))
+	publicResponse := httptest.NewRecorder()
+	publicServer.ServeHTTP(publicResponse, publicRequest)
+	assertProblem(t, publicResponse, http.StatusNotFound, "object.not_found")
+}
+
+func TestSourceTruthGuardrailCheckPassesAuthenticatedActorToEventStore(t *testing.T) {
+	eventStore := &recordingHTTPGuardrailEventStore{eventID: sourceTruthHTTPEventID}
+	server := NewWithOptions(testBuildInfo(), Options{
+		Now:                    fixedHTTPTestNow,
+		Listener:               api.ListenerInternal,
+		IdempotencyStore:       idempotency.NewMemoryStore(),
+		IdempotencyAuditWriter: &audit.MemoryWriter{},
+		SourceTruthGuardrailRouteSecurityResolver: sourceTruthTestRouteSecurityResolver(sourceTruthHTTPStoreID, sourceTruthHTTPOutletID),
+		SourceTruthGuardrailEventStore:            eventStore,
+	})
+	body := `{"store_id":"11111111-1111-4111-8111-111111111111","outlet_id":"22222222-2222-4222-8222-222222222222","source_spec":"V2-029","current_state":"source_evidence_uploaded","proposed_action":"checkout_authority","safe_ref":"upload:batch001"}`
+	request := httptest.NewRequest(http.MethodPost, "/v1/internal/source-truth/guardrails/check", strings.NewReader(body))
+	request.Header.Set(idempotency.Header, "source-truth-check-actor-propagation")
+	request.Header.Set("Authorization", "Bearer worker-source-token")
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("source truth check status = %d, want 200: %s", response.Code, response.Body.String())
+	}
+	if len(eventStore.inputs) != 1 {
+		t.Fatalf("guardrail event store calls = %d, want 1", len(eventStore.inputs))
+	}
+	if eventStore.inputs[0].Response.Result != sourcetruth.CheckResultBlocked {
+		t.Fatalf("guardrail event result = %q, want blocked", eventStore.inputs[0].Response.Result)
+	}
+	if eventStore.inputs[0].ActorID != "source-truth-worker" {
+		t.Fatalf("guardrail event actor_id = %q, want authenticated route actor", eventStore.inputs[0].ActorID)
+	}
+}
+
+func TestSourceTruthGuardrailCheckRejectsDefaultWorkerScopeInCI(t *testing.T) {
+	server := NewWithOptions(testBuildInfo(), Options{
+		Now:                    fixedHTTPTestNow,
+		Environment:            api.EnvironmentCI,
+		Listener:               api.ListenerInternal,
+		IdempotencyStore:       idempotency.NewMemoryStore(),
+		IdempotencyAuditWriter: &audit.MemoryWriter{},
+	})
+	body := `{"store_id":"11111111-1111-4111-8111-111111111111","outlet_id":"22222222-2222-4222-8222-222222222222","source_spec":"V2-024","current_state":"zapna_published_authority","proposed_action":"checkout_authority","safe_ref":"listing:listing-001"}`
+	request := httptest.NewRequest(http.MethodPost, "/v1/internal/source-truth/guardrails/check", strings.NewReader(body))
+	request.Header.Set(idempotency.Header, "source-truth-check-default-scope")
+	request.Header.Set("Authorization", "Bearer worker-source-token")
+	request.Header.Set("X-Zapna-Tenant-ID", sourceTruthHTTPStoreID)
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	assertProblem(t, response, http.StatusForbidden, "auth.capability_denied")
+}
+
+func TestSourceTruthGuardrailIdempotencyUsesTrustedWorkerScope(t *testing.T) {
+	store := idempotency.NewMemoryStore()
+	first := NewWithOptions(testBuildInfo(), Options{
+		Now:                    fixedHTTPTestNow,
+		Listener:               api.ListenerInternal,
+		IdempotencyStore:       store,
+		IdempotencyAuditWriter: &audit.MemoryWriter{},
+		SourceTruthGuardrailRouteSecurityResolver: sourceTruthTestRouteSecurityResolver(sourceTruthHTTPStoreID, sourceTruthHTTPOutletID),
+		SourceTruthGuardrailEventStore:            &recordingHTTPGuardrailEventStore{eventID: sourceTruthHTTPEventID},
+	})
+	second := NewWithOptions(testBuildInfo(), Options{
+		Now:                    fixedHTTPTestNow,
+		Listener:               api.ListenerInternal,
+		IdempotencyStore:       store,
+		IdempotencyAuditWriter: &audit.MemoryWriter{},
+		SourceTruthGuardrailRouteSecurityResolver: sourceTruthTestRouteSecurityResolver(sourceTruthHTTPStoreIDB, sourceTruthHTTPOutletIDB),
+		SourceTruthGuardrailEventStore:            &recordingHTTPGuardrailEventStore{eventID: sourceTruthHTTPSecondEventID},
+	})
+	firstBody := `{"store_id":"11111111-1111-4111-8111-111111111111","outlet_id":"22222222-2222-4222-8222-222222222222","source_spec":"V2-024","current_state":"zapna_published_authority","proposed_action":"checkout_authority","safe_ref":"listing:listing-001"}`
+	secondBody := `{"store_id":"77777777-7777-4777-8777-777777777777","outlet_id":"88888888-8888-4888-8888-888888888888","source_spec":"V2-024","current_state":"zapna_published_authority","proposed_action":"checkout_authority","safe_ref":"listing:listing-002"}`
+	firstRequest := httptest.NewRequest(http.MethodPost, "/v1/internal/source-truth/guardrails/check", strings.NewReader(firstBody))
+	firstRequest.Header.Set(idempotency.Header, "source-truth-shared-key")
+	firstRequest.Header.Set("Authorization", "Bearer worker-source-token")
+	firstResponse := httptest.NewRecorder()
+	first.ServeHTTP(firstResponse, firstRequest)
+	if firstResponse.Code != http.StatusOK {
+		t.Fatalf("first scoped check status = %d, want 200: %s", firstResponse.Code, firstResponse.Body.String())
+	}
+
+	secondRequest := httptest.NewRequest(http.MethodPost, "/v1/internal/source-truth/guardrails/check", strings.NewReader(secondBody))
+	secondRequest.Header.Set(idempotency.Header, "source-truth-shared-key")
+	secondRequest.Header.Set("Authorization", "Bearer worker-source-token")
+	secondResponse := httptest.NewRecorder()
+	second.ServeHTTP(secondResponse, secondRequest)
+	if secondResponse.Code != http.StatusOK {
+		t.Fatalf("second scoped check status = %d, want 200 without cross-scope replay collision: %s", secondResponse.Code, secondResponse.Body.String())
+	}
+	if secondResponse.Header().Get("X-Zapna-Idempotency-Replayed") == "true" || strings.Contains(secondResponse.Body.String(), "listing:listing-001") {
+		t.Fatalf("second scoped check reused first scoped idempotency response: headers=%v body=%s", secondResponse.Header(), secondResponse.Body.String())
+	}
+}
+
+func TestSourceTruthGuardrailCheckRejectsMissingServiceAuth(t *testing.T) {
+	server := NewWithOptions(testBuildInfo(), Options{
+		Now:                    fixedHTTPTestNow,
+		Listener:               api.ListenerInternal,
+		IdempotencyStore:       idempotency.NewMemoryStore(),
+		IdempotencyAuditWriter: &audit.MemoryWriter{},
+		SourceTruthGuardrailRouteSecurityResolver: sourceTruthTestRouteSecurityResolver(sourceTruthHTTPStoreID, sourceTruthHTTPOutletID),
+		SourceTruthGuardrailEventStore:            &recordingHTTPGuardrailEventStore{eventID: sourceTruthHTTPEventID},
+	})
+	body := `{"store_id":"11111111-1111-4111-8111-111111111111","outlet_id":"22222222-2222-4222-8222-222222222222","source_spec":"V2-024","current_state":"zapna_published_authority","proposed_action":"checkout_authority","safe_ref":"listing:listing-001"}`
+	request := httptest.NewRequest(http.MethodPost, "/v1/internal/source-truth/guardrails/check", strings.NewReader(body))
+	request.Header.Set(idempotency.Header, "source-truth-check-auth")
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	assertProblem(t, response, http.StatusForbidden, "auth.capability_denied")
+}
+
+func TestSourceTruthGuardrailCheckRejectsMismatchedWorkerScope(t *testing.T) {
+	server := NewWithOptions(testBuildInfo(), Options{
+		Now:                    fixedHTTPTestNow,
+		Listener:               api.ListenerInternal,
+		IdempotencyStore:       idempotency.NewMemoryStore(),
+		IdempotencyAuditWriter: &audit.MemoryWriter{},
+		SourceTruthGuardrailRouteSecurityResolver: sourceTruthTestRouteSecurityResolver(sourceTruthHTTPStoreID, sourceTruthHTTPOutletID),
+		SourceTruthGuardrailEventStore:            &recordingHTTPGuardrailEventStore{eventID: sourceTruthHTTPEventID},
+	})
+	for _, tt := range []struct {
+		name string
+		body string
+		key  string
+	}{
+		{
+			name: "store mismatch",
+			body: `{"store_id":"99999999-9999-4999-8999-999999999999","outlet_id":"22222222-2222-4222-8222-222222222222","source_spec":"V2-024","current_state":"zapna_published_authority","proposed_action":"checkout_authority","safe_ref":"listing:listing-001"}`,
+			key:  "source-truth-check-store-mismatch",
+		},
+		{
+			name: "outlet mismatch",
+			body: `{"store_id":"11111111-1111-4111-8111-111111111111","outlet_id":"99999999-9999-4999-8999-999999999999","source_spec":"V2-024","current_state":"zapna_published_authority","proposed_action":"checkout_authority","safe_ref":"listing:listing-001"}`,
+			key:  "source-truth-check-outlet-mismatch",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, "/v1/internal/source-truth/guardrails/check", strings.NewReader(tt.body))
+			request.Header.Set(idempotency.Header, tt.key)
+			request.Header.Set("Authorization", "Bearer worker-source-token")
+			response := httptest.NewRecorder()
+
+			server.ServeHTTP(response, request)
+
+			assertProblem(t, response, http.StatusBadRequest, "request.validation_failed")
+		})
+	}
+}
+
+func TestSourceTruthGuardrailCheckRequiresIdempotencyKeyBeforePolicy(t *testing.T) {
+	server := NewWithOptions(testBuildInfo(), Options{
+		Now:      fixedHTTPTestNow,
+		Listener: api.ListenerInternal,
+		SourceTruthGuardrailRouteSecurityResolver: sourceTruthTestRouteSecurityResolver(sourceTruthHTTPStoreID, sourceTruthHTTPOutletID),
+		SourceTruthGuardrailEventStore:            &recordingHTTPGuardrailEventStore{eventID: sourceTruthHTTPEventID},
+	})
+	body := `{"store_id":"11111111-1111-4111-8111-111111111111","outlet_id":"22222222-2222-4222-8222-222222222222","source_spec":"V2-024","current_state":"zapna_published_authority","proposed_action":"checkout_authority","safe_ref":"listing:listing-001"}`
+	request := httptest.NewRequest(http.MethodPost, "/v1/internal/source-truth/guardrails/check", strings.NewReader(body))
+	request.Header.Set("Authorization", "Bearer worker-source-token")
+	request.Header.Set("X-Zapna-Tenant-ID", "22222222-2222-4222-8222-222222222222")
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	assertProblem(t, response, http.StatusBadRequest, "idempotency.key_missing")
 }
 
 func TestStepUpJWKSPublicRoutePublishesConfiguredKeys(t *testing.T) {
@@ -2104,6 +2656,7 @@ func TestRuntimeRateLimitPoliciesMatchCommittedConfig(t *testing.T) {
 		"public.meta.read.v1",
 		"admin.read.default.v1",
 		"admin.high_risk.default.v1",
+		"support.source_truth.diagnostics.read.case.60s.v1",
 	} {
 		record := api.RouteRecord{RateLimitPolicyKey: key}
 		got, ok := routeRateLimitPolicy(record, Options{})

@@ -124,6 +124,7 @@ func allowedRoutePath(path string) bool {
 	}
 	for _, prefix := range []string{
 		"/v1/customer/", "/v1/operator/", "/v1/owner/", "/v1/admin/", "/v1/auth/",
+		"/v1/internal/", "/v1/support/",
 		"/v1/mobile/customer/", "/v1/mobile/picker/", "/v1/mobile/rider/",
 		"/v1/web/", "/v1/webhooks/", "/v1/_meta/",
 	} {
@@ -423,6 +424,7 @@ func inferNamespacePathPrefix(path string) string {
 func isCanonicalNamespace(prefix string) bool {
 	switch prefix {
 	case "/v1/customer", "/v1/operator", "/v1/owner", "/v1/admin", "/v1/auth",
+		"/v1/internal", "/v1/support",
 		"/v1/mobile/customer", "/v1/mobile/picker", "/v1/mobile/rider",
 		"/v1/web/{surface}", "/v1/webhooks/{provider}", "/v1/_meta", "/v1/openapi.json", "/v1/version":
 		return true
@@ -461,6 +463,8 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		baseRouteRecord(http.MethodGet, "/metrics", "getInternalMetrics", "metrics.read", AuthClassInternalNetwork, "internal", true),
 		openAPIRouteRecord(),
 		versionRouteRecord(info),
+		sourceTruthGuardrailCheckRouteRecord(),
+		sourceTruthDiagnosticsRouteRecord(),
 		metaRouteRecord(http.MethodGet, "/v1/_meta/version-policy", "getVersionPolicy"),
 		metaRouteRecord(http.MethodGet, "/v1/_meta/routes", "listAPIRoutes"),
 		metaRouteRecord(http.MethodGet, "/v1/_meta/api-namespaces", "listAPINamespaces"),
@@ -489,6 +493,77 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		adminRouteRecord(http.MethodGet, "/v1/admin/api-versioning/compatibility", "getAPIVersioningCompatibility", "api.versioning.read", "", "api_version.registry_viewed"),
 		adminRouteRecord(http.MethodPost, "/v1/admin/api-versioning/eas-rollouts/{rollout_id}/decision", "recordAPIVersioningEASRolloutDecision", "api.versioning.eas_rollout.write", "api.versioning.eas_rollout.write.v1", "api_version.eas_rollout_decision"),
 	}
+}
+
+func sourceTruthGuardrailCheckRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/internal/source-truth/guardrails/check", "checkSourceTruthGuardrail", "source_truth.guardrail.check", AuthClassServiceToken, "internal", true)
+	record.RequestSchema = "SourceTruthGuardrailCheckRequest"
+	record.ResponseSchema = "SourceTruthGuardrailCheckEnvelope"
+	record.Example = map[string]any{
+		"store_id":        "11111111-1111-4111-8111-111111111111",
+		"outlet_id":       "22222222-2222-4222-8222-222222222222",
+		"source_spec":     "V2-024",
+		"current_state":   "zapna_published_authority",
+		"proposed_action": "checkout_authority",
+		"safe_ref":        "listing:listing-001",
+	}
+	record.AuthAdapter = "ZapnaServiceTokenAdapter"
+	record.TenantSource = TenantSourceWorkerSource
+	record.ObjectPredicate = "none"
+	record.IdempotencyScope = "source_truth.guardrail.check.v1"
+	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
+	record.AuditEvent = "source_truth.guardrail.checked"
+	record.ErrorCodes = []string{
+		"idempotency.key_missing",
+		"idempotency.key_invalid",
+		"idempotency.in_progress",
+		"idempotency.key_reuse",
+		"request.invalid_json",
+		"request.validation_failed",
+		"auth.capability_denied",
+		"tenant.required",
+		"tenant.context_ambiguous",
+		"rate.limit_exceeded",
+		"audit.write_unavailable",
+		"system.internal",
+	}
+	record.GeneratedClientTag = "internal-source-truth"
+	record.PackageExportName = "checkSourceTruthGuardrail"
+	record.Hidden = true
+	return normalizeRouteRecord(record)
+}
+
+func sourceTruthDiagnosticsRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodGet, "/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}", "getSourceTruthDiagnostics", "source_truth.diagnostics.read", AuthClassBearer, "support", false)
+	record.RequestSchema = "SourceTruthDiagnosticsRequest"
+	record.ResponseSchema = "SourceTruthDiagnosticsEnvelope"
+	record.Example = map[string]any{
+		"store_id":                "11111111-1111-4111-8111-111111111111",
+		"outlet_id":               "22222222-2222-4222-8222-222222222222",
+		"derived_authority_state": "zapna_published_authority",
+		"pause_status":            "inactive",
+		"latest_safe_refs":        []any{"listing:listing-001"},
+	}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourcePlatformCase
+	record.ObjectPredicate = "support_case_access"
+	record.RateLimitPolicyKey = "support.source_truth.diagnostics.read.case.60s.v1"
+	record.AuditEvent = "source_truth.diagnostics.read"
+	record.ErrorCodes = []string{
+		"request.validation_failed",
+		"auth.capability_denied",
+		"auth.case_required",
+		"tenant.required",
+		"tenant.context_ambiguous",
+		"rate.limit_exceeded",
+		"source_truth.diagnostics.disabled",
+		"audit.write_unavailable",
+		"system.dependency_unready",
+		"system.internal",
+	}
+	record.GeneratedClientTag = "support-source-truth"
+	record.PackageExportName = "getSourceTruthDiagnostics"
+	return normalizeRouteRecord(record)
 }
 
 func authStepUpJWKSRouteRecord() RouteRecord {

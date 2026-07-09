@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -350,6 +351,239 @@ test("V2-026 requires the single independent review artifact from the slice plan
   assert.deepEqual(readiness.requiredReviewersForSpec("V2-026"), [
     "v2-026-independent-production-readiness-review",
   ]);
+});
+
+test("V2-032 requires first-class production readiness commands and reviewer verdict", () => {
+  assert.deepEqual(readiness.requiredReviewersForSpec("V2-032"), [
+    "v2-032-independent-production-readiness-review",
+  ]);
+  assert.deepEqual(pack.requiredCommandsForSpec("V2-032"), evidence.REQUIRED_V2_032_VERIFICATION_COMMANDS);
+  assert.equal(pack.defaultOutForSpecForTest?.("V2-032") ?? "docs/release/production-readiness/v2-032/reviewer-packet.md", "docs/release/production-readiness/v2-032/reviewer-packet.md");
+});
+
+test("V2-032 reviewer packet uses source-truth evidence and excludes V2-001 fallback scope", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-032-packet-"));
+  const evidenceDir = "docs/release/production-readiness/v2-032/evidence";
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2032VerificationLedger());
+  await writeJson(root, `${evidenceDir}/source-truth-guardrail.json`, v2032GateEvidence("source-truth:guardrail", { passed: 421 }));
+  await writeJson(root, `${evidenceDir}/source-truth-flow.json`, v2032GateEvidence("source-truth:flow", { passed: 23 }));
+  await writeJson(root, `${evidenceDir}/source-truth-forbidden-scope.json`, v2032GateEvidence("source-truth:forbidden-scope", { passed: 266 }));
+  await writeJson(root, `${evidenceDir}/db-migration-check.json`, v2032GateEvidence("db:migration:check", { passed: 48 }));
+  await writeJson(root, `${evidenceDir}/api-lint.json`, v2032GateEvidence("api:lint", { passed: 882 }));
+  await writeJson(root, `${evidenceDir}/api-check-drift.json`, v2032GateEvidence("api:check-drift", { passed: 5 }));
+  await writeJson(root, `${evidenceDir}/api-compat.json`, v2032GateEvidence("api:compat", { passed: 2 }));
+  await writeJson(root, `${evidenceDir}/observability-gate.json`, v2032GateEvidence("repo:observability", { passed: 5 }));
+  await writeJson(root, `${evidenceDir}/security-gate.json`, v2032GateEvidence("repo:security", { passed: 35 }));
+  await writeFixture(root, "docs/release/production-readiness/v2-032/forbidden-scope-checklist.md", v2032ForbiddenScopeChecklist());
+  await writeFixture(root, "docs/release/production-readiness/v2-032/rollback-drill.md", v2032RollbackDrill());
+  await writeFixture(root, "docs/release/production-readiness/v2-032/reviewer-verdict.md", v2032ReviewerVerdict("BLOCK_NOT_PRODUCTION_READY"));
+
+  const result = await pack.buildReviewerPacket({ root, spec: "V2-032" });
+
+  assert.equal(result.ok, true, result.errors?.join("\n"));
+  assert.equal(result.out, "docs/release/production-readiness/v2-032/reviewer-packet.md");
+  assert.equal(result.evidencePath, `${evidenceDir}/verification-commands.json`);
+
+  const packet = await readFile(join(root, result.out), "utf8");
+  assert.match(packet, /# V2-032 Production Readiness Reviewer Packet/);
+  assert.match(packet, /source-truth guardrail/i);
+  assert.match(packet, /source_truth\.guardrail_checks\.enabled/);
+  assert.match(packet, /checkout\/order creation uses V2-024 published records only/i);
+  assert.match(packet, /V2-029 uploads, V2-033 staged rows, and V2-035 suggestions cannot publish without V2-025 approval/i);
+  assert.match(packet, /forbidden-scope-checklist\.md/);
+  assert.match(packet, /rollback-drill\.md/);
+  assert.match(packet, /reviewer-verdict\.md/);
+  assert.doesNotMatch(packet, /V2-001-01 workspace\/toolchain baseline/);
+});
+
+test("V2-032 production readiness rejects missing evidence, conditional approval, and sensitive packet data", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-032-ready-blockers-"));
+  const packetPath = "docs/release/production-readiness/v2-032/reviewer-packet.md";
+  await writeFixture(root, packetPath, "# V2-032 packet\nraw phone +919876543210\n");
+  await writeFixture(root, "docs/release/production-readiness/v2-032/reviewer-verdict.md", v2032ReviewerVerdict("APPROVE_PRODUCTION_READY", { conditional: true }));
+  await writeJson(root, "docs/release/production-readiness/v2-032/evidence/verification-commands.json", v2032VerificationLedger({
+    omitCommand: "corepack pnpm source-truth:guardrail -- --spec V2-032 --report json",
+  }));
+
+  const checks = await readiness.buildV2032EvidenceChecks(root, { packetPath });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-032-VERIFICATION-COMMANDS-COVERAGE").status, "fail");
+  assert.equal(byCode.get("V2-032-SOURCE-TRUTH-GUARDRAIL").status, "fail");
+  assert.equal(byCode.get("V2-032-EVIDENCE-PRIVACY").status, "fail");
+  assert.equal(byCode.get("V2-032-REVIEWER-VERDICT").status, "fail");
+});
+
+test("V2-032 production readiness checks pass with attested blocking independent verdict and complete evidence", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-032-ready-pass-"));
+  const packetPath = "docs/release/production-readiness/v2-032/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-032/evidence";
+  const packet = v2032Packet();
+  await writeFixture(root, packetPath, packet);
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2032VerificationLedger());
+  await writeJson(root, `${evidenceDir}/source-truth-guardrail.json`, v2032GateEvidence("source-truth:guardrail", { passed: 421 }));
+  await writeJson(root, `${evidenceDir}/source-truth-flow.json`, v2032GateEvidence("source-truth:flow", { passed: 23 }));
+  await writeJson(root, `${evidenceDir}/source-truth-forbidden-scope.json`, v2032GateEvidence("source-truth:forbidden-scope", { passed: 266 }));
+  await writeJson(root, `${evidenceDir}/db-migration-check.json`, v2032GateEvidence("db:migration:check", { passed: 48 }));
+  await writeJson(root, `${evidenceDir}/api-lint.json`, v2032GateEvidence("api:lint", { passed: 882 }));
+  await writeJson(root, `${evidenceDir}/api-check-drift.json`, v2032GateEvidence("api:check-drift", { passed: 5 }));
+  await writeJson(root, `${evidenceDir}/api-compat.json`, v2032GateEvidence("api:compat", { passed: 2 }));
+  await writeJson(root, `${evidenceDir}/observability-gate.json`, v2032GateEvidence("repo:observability", { passed: 5 }));
+  await writeJson(root, `${evidenceDir}/security-gate.json`, v2032GateEvidence("repo:security", { passed: 35 }));
+  await writeFixture(root, "docs/release/production-readiness/v2-032/forbidden-scope-checklist.md", v2032ForbiddenScopeChecklist());
+  await writeFixture(root, "docs/release/production-readiness/v2-032/rollback-drill.md", v2032RollbackDrill());
+  await writeFixture(root, "docs/release/production-readiness/v2-032/reviewer-verdict.md", v2032ReviewerVerdict("BLOCK_NOT_PRODUCTION_READY", { packetContent: packet }));
+
+  const checks = await readiness.buildV2032EvidenceChecks(root, { packetPath });
+  assert.deepEqual(checks.filter((check) => check.status !== "pass"), []);
+});
+
+test("V2-032 production readiness rejects stale gate artifact checkout evidence", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-032-ready-stale-artifact-"));
+  const packetPath = "docs/release/production-readiness/v2-032/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-032/evidence";
+  const packet = v2032Packet();
+  await writeFixture(root, packetPath, packet);
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2032VerificationLedger());
+  await writeJson(root, `${evidenceDir}/source-truth-guardrail.json`, v2032GateEvidence("source-truth:guardrail", { passed: 421 }));
+  await writeJson(root, `${evidenceDir}/source-truth-flow.json`, v2032GateEvidence("source-truth:flow", {
+    passed: 23,
+    reviewedCheckout: v2032CheckoutStamp({ commitSha: "stale-artifact" }),
+  }));
+  await writeJson(root, `${evidenceDir}/source-truth-forbidden-scope.json`, v2032GateEvidence("source-truth:forbidden-scope", { passed: 266 }));
+  await writeJson(root, `${evidenceDir}/db-migration-check.json`, v2032GateEvidence("db:migration:check", { passed: 48 }));
+  await writeJson(root, `${evidenceDir}/api-lint.json`, v2032GateEvidence("api:lint", { passed: 882 }));
+  await writeJson(root, `${evidenceDir}/api-check-drift.json`, v2032GateEvidence("api:check-drift", { passed: 5 }));
+  await writeJson(root, `${evidenceDir}/api-compat.json`, v2032GateEvidence("api:compat", { passed: 2 }));
+  await writeJson(root, `${evidenceDir}/observability-gate.json`, v2032GateEvidence("repo:observability", { passed: 5 }));
+  await writeJson(root, `${evidenceDir}/security-gate.json`, v2032GateEvidence("repo:security", { passed: 35 }));
+  await writeFixture(root, "docs/release/production-readiness/v2-032/forbidden-scope-checklist.md", v2032ForbiddenScopeChecklist());
+  await writeFixture(root, "docs/release/production-readiness/v2-032/rollback-drill.md", v2032RollbackDrill());
+  await writeFixture(root, "docs/release/production-readiness/v2-032/reviewer-verdict.md", v2032ReviewerVerdict("BLOCK_NOT_PRODUCTION_READY", { packetContent: packet }));
+
+  const checks = await readiness.buildV2032EvidenceChecks(root, { packetPath });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-032-CURRENT-CHECKOUT-EVIDENCE").status, "fail");
+});
+
+test("V2-032 production readiness rejects internally consistent stale checkout evidence", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-032-ready-stale-checkout-"));
+  spawnSync("git", ["init"], { cwd: root });
+  await writeFixture(root, "README.md", "v2-032 checkout binding\n");
+  spawnSync("git", ["add", "README.md"], { cwd: root });
+  spawnSync("git", ["-c", "user.name=Zapna Test", "-c", "user.email=zapna-test@example.invalid", "commit", "-m", "init"], { cwd: root });
+
+  const packetPath = "docs/release/production-readiness/v2-032/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-032/evidence";
+  const staleCheckout = v2032CheckoutStamp({ commitSha: "stale-consistent-checkout" });
+  const packet = v2032Packet({ reviewedCheckout: staleCheckout });
+  await writeFixture(root, packetPath, packet);
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2032VerificationLedger({ reviewedCheckout: staleCheckout }));
+  await writeJson(root, `${evidenceDir}/source-truth-guardrail.json`, v2032GateEvidence("source-truth:guardrail", { passed: 421, reviewedCheckout: staleCheckout }));
+  await writeJson(root, `${evidenceDir}/source-truth-flow.json`, v2032GateEvidence("source-truth:flow", { passed: 23, reviewedCheckout: staleCheckout }));
+  await writeJson(root, `${evidenceDir}/source-truth-forbidden-scope.json`, v2032GateEvidence("source-truth:forbidden-scope", { passed: 266, reviewedCheckout: staleCheckout }));
+  await writeJson(root, `${evidenceDir}/db-migration-check.json`, v2032GateEvidence("db:migration:check", { passed: 48, reviewedCheckout: staleCheckout }));
+  await writeJson(root, `${evidenceDir}/api-lint.json`, v2032GateEvidence("api:lint", { passed: 882, reviewedCheckout: staleCheckout }));
+  await writeJson(root, `${evidenceDir}/api-check-drift.json`, v2032GateEvidence("api:check-drift", { passed: 5, reviewedCheckout: staleCheckout }));
+  await writeJson(root, `${evidenceDir}/api-compat.json`, v2032GateEvidence("api:compat", { passed: 2, reviewedCheckout: staleCheckout }));
+  await writeJson(root, `${evidenceDir}/observability-gate.json`, v2032GateEvidence("repo:observability", { passed: 5, reviewedCheckout: staleCheckout }));
+  await writeJson(root, `${evidenceDir}/security-gate.json`, v2032GateEvidence("repo:security", { passed: 35, reviewedCheckout: staleCheckout }));
+  await writeFixture(root, "docs/release/production-readiness/v2-032/forbidden-scope-checklist.md", v2032ForbiddenScopeChecklist());
+  await writeFixture(root, "docs/release/production-readiness/v2-032/rollback-drill.md", v2032RollbackDrill());
+  await writeFixture(root, "docs/release/production-readiness/v2-032/reviewer-verdict.md", v2032ReviewerVerdict("BLOCK_NOT_PRODUCTION_READY", {
+    packetContent: packet,
+    reviewedCheckout: staleCheckout,
+  }));
+
+  const checks = await readiness.buildV2032EvidenceChecks(root, { packetPath });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-032-CURRENT-CHECKOUT-EVIDENCE").status, "fail");
+});
+
+test("V2-032 current checkout stamp includes scanned review evidence content", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-032-reviewed-evidence-content-"));
+  spawnSync("git", ["init"], { cwd: root });
+  await writeFixture(root, "README.md", "v2-032 checkout binding\n");
+  spawnSync("git", ["add", "README.md"], { cwd: root });
+  spawnSync("git", ["-c", "user.name=Zapna Test", "-c", "user.email=zapna-test@example.invalid", "commit", "-m", "init"], { cwd: root });
+
+  const before = await readiness.currentV2032ReviewedCheckout(root);
+  await writeFixture(root, "docs/release/production-readiness/v2-032/reviews/v2-032-07-review-loop-findings.md", "# Review Findings\n\nNo active forbidden scope.\n");
+  const after = await readiness.currentV2032ReviewedCheckout(root);
+
+  assert.equal(before.dirty, false);
+  assert.equal(after.dirty, false);
+  assert.equal(before.dirty_path_count, 0);
+  assert.equal(after.dirty_path_count, 0);
+  assert.notEqual(after.dirty_tree_sha256, before.dirty_tree_sha256);
+});
+
+test("V2-032 production readiness rejects placeholder reviewer verdict evidence", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-032-ready-placeholder-verdict-"));
+  const packetPath = "docs/release/production-readiness/v2-032/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-032/evidence";
+  const packet = v2032Packet();
+  await writeFixture(root, packetPath, packet);
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2032VerificationLedger());
+  await writeJson(root, `${evidenceDir}/source-truth-guardrail.json`, v2032GateEvidence("source-truth:guardrail", { passed: 421 }));
+  await writeJson(root, `${evidenceDir}/source-truth-flow.json`, v2032GateEvidence("source-truth:flow", { passed: 23 }));
+  await writeJson(root, `${evidenceDir}/source-truth-forbidden-scope.json`, v2032GateEvidence("source-truth:forbidden-scope", { passed: 266 }));
+  await writeJson(root, `${evidenceDir}/db-migration-check.json`, v2032GateEvidence("db:migration:check", { passed: 48 }));
+  await writeJson(root, `${evidenceDir}/api-lint.json`, v2032GateEvidence("api:lint", { passed: 882 }));
+  await writeJson(root, `${evidenceDir}/api-check-drift.json`, v2032GateEvidence("api:check-drift", { passed: 5 }));
+  await writeJson(root, `${evidenceDir}/api-compat.json`, v2032GateEvidence("api:compat", { passed: 2 }));
+  await writeJson(root, `${evidenceDir}/observability-gate.json`, v2032GateEvidence("repo:observability", { passed: 5 }));
+  await writeJson(root, `${evidenceDir}/security-gate.json`, v2032GateEvidence("repo:security", { passed: 35 }));
+  await writeFixture(root, "docs/release/production-readiness/v2-032/forbidden-scope-checklist.md", v2032ForbiddenScopeChecklist());
+  await writeFixture(root, "docs/release/production-readiness/v2-032/rollback-drill.md", v2032RollbackDrill());
+  await writeFixture(root, "docs/release/production-readiness/v2-032/reviewer-verdict.md", `BLOCK_NOT_PRODUCTION_READY
+
+Reviewer: v2-032-independent-production-readiness-review
+Reviewer Actor: pending:gpt-5.4-review-loop
+Reviewed At: 2026-07-09T00:30:00.000Z
+Reviewed Packet SHA256: sha256:0000000000000000000000000000000000000000000000000000000000000000
+Reviewed Checkout: commit_sha=local-uncommitted dirty=true dirty_paths_sha256=sha256:0000000000000000000000000000000000000000000000000000000000000000 dirty_tree_sha256=sha256:0000000000000000000000000000000000000000000000000000000000000000 dirty_path_count=0
+Review Source: trusted_independent_review:pending
+Independence Attestation: independent review has not yet approved production readiness
+`);
+
+  const checks = await readiness.buildV2032EvidenceChecks(root, { packetPath });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-032-REVIEWER-VERDICT").status, "fail");
+});
+
+test("V2-032 production readiness rejects missing release paths listed by forbidden-scope checklist", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-032-ready-missing-checklist-path-"));
+  const packetPath = "docs/release/production-readiness/v2-032/reviewer-packet.md";
+  const evidenceDir = "docs/release/production-readiness/v2-032/evidence";
+  const packet = v2032Packet();
+  await writeFixture(root, packetPath, packet);
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2032VerificationLedger());
+  await writeJson(root, `${evidenceDir}/source-truth-guardrail.json`, v2032GateEvidence("source-truth:guardrail", { passed: 421 }));
+  await writeJson(root, `${evidenceDir}/source-truth-flow.json`, v2032GateEvidence("source-truth:flow", { passed: 23 }));
+  await writeJson(root, `${evidenceDir}/source-truth-forbidden-scope.json`, v2032GateEvidence("source-truth:forbidden-scope", { passed: 266 }));
+  await writeJson(root, `${evidenceDir}/db-migration-check.json`, v2032GateEvidence("db:migration:check", { passed: 48 }));
+  await writeJson(root, `${evidenceDir}/api-lint.json`, v2032GateEvidence("api:lint", { passed: 882 }));
+  await writeJson(root, `${evidenceDir}/api-check-drift.json`, v2032GateEvidence("api:check-drift", { passed: 5 }));
+  await writeJson(root, `${evidenceDir}/api-compat.json`, v2032GateEvidence("api:compat", { passed: 2 }));
+  await writeJson(root, `${evidenceDir}/observability-gate.json`, v2032GateEvidence("repo:observability", { passed: 5 }));
+  await writeJson(root, `${evidenceDir}/security-gate.json`, v2032GateEvidence("repo:security", { passed: 35 }));
+  await writeFixture(root, "docs/release/production-readiness/v2-032/forbidden-scope-checklist.md", `${v2032ForbiddenScopeChecklist()}
+
+## Exact scanned files
+
+- \`docs/release/production-readiness/v2-032/evidence/missing-gate.json\`
+`);
+  await writeFixture(root, "docs/release/production-readiness/v2-032/rollback-drill.md", v2032RollbackDrill());
+  await writeFixture(root, "docs/release/production-readiness/v2-032/reviewer-verdict.md", v2032ReviewerVerdict("BLOCK_NOT_PRODUCTION_READY", { packetContent: packet }));
+
+  const checks = await readiness.buildV2032EvidenceChecks(root, { packetPath });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  assert.equal(byCode.get("V2-032-FORBIDDEN-SCOPE-CHECKLIST-PATHS").status, "fail");
 });
 
 test("V2-026 production readiness rejects fixture-derived staging smoke evidence", async () => {
@@ -1216,6 +1450,151 @@ function v2026VerificationLedger(options = {}) {
       artifacts: [],
     })),
   };
+}
+
+function v2032VerificationLedger(options = {}) {
+  const checkout = options.reviewedCheckout ?? v2032CheckoutStamp();
+  return {
+    schema_version: "verification-command-evidence.v1",
+    spec_id: "V2-032",
+    commit_sha: checkout.commit_sha,
+    reviewed_checkout: checkout,
+    commands: evidence.REQUIRED_V2_032_VERIFICATION_COMMANDS
+      .filter((command) => command !== options.omitCommand)
+      .map((command, index) => ({
+        command,
+        exit_code: 0,
+        result: "passed",
+        status: "pass",
+        summary: `${command} passed with failed=0`,
+        started_at: `2026-07-09T00:${String(index).padStart(2, "0")}:00.000Z`,
+        ended_at: `2026-07-09T00:${String(index).padStart(2, "0")}:30.000Z`,
+        actor: "codex",
+        tool: "shell",
+        artifacts: v2032ArtifactsForCommand(command),
+      })),
+  };
+}
+
+function v2032CheckoutStamp({ commitSha = "test-current" } = {}) {
+  return {
+    commit_sha: commitSha,
+    dirty: false,
+    dirty_paths_sha256: EMPTY_DIRTY_PATHS_HASH,
+    dirty_tree_sha256: EMPTY_DIRTY_TREE_HASH,
+    dirty_path_count: 0,
+  };
+}
+
+function v2032CheckoutStampLine(stamp) {
+  return `commit_sha=${stamp.commit_sha} dirty=${stamp.dirty} dirty_paths_sha256=${stamp.dirty_paths_sha256} dirty_tree_sha256=${stamp.dirty_tree_sha256} dirty_path_count=${stamp.dirty_path_count}`;
+}
+
+function v2032ArtifactsForCommand(command) {
+  const evidenceDir = "docs/release/production-readiness/v2-032/evidence";
+  if (command.includes("source-truth:guardrail")) return [`${evidenceDir}/source-truth-guardrail.json`];
+  if (command.includes("source-truth:flow")) return [`${evidenceDir}/source-truth-flow.json`];
+  if (command.includes("source-truth:forbidden-scope")) return [`${evidenceDir}/source-truth-forbidden-scope.json`];
+  if (command.includes("db:migration:check")) return [`${evidenceDir}/db-migration-check.json`];
+  if (command.includes("api:lint")) return [`${evidenceDir}/api-lint.json`];
+  if (command.includes("api:check-drift")) return [`${evidenceDir}/api-check-drift.json`];
+  if (command.includes("api:compat")) return [`${evidenceDir}/api-compat.json`];
+  if (command.includes("repo:observability")) return [`${evidenceDir}/observability-gate.json`];
+  if (command.includes("repo:security")) return [`${evidenceDir}/security-gate.json`];
+  if (command.includes("production-readiness:pack")) return ["docs/release/production-readiness/v2-032/reviewer-packet.md"];
+  if (command.includes("repo:production-ready")) return ["docs/release/production-readiness/v2-032/reviewer-verdict.md"];
+  if (command.includes("flags:contract")) return ["specs/_feature_flag_registry.md"];
+  if (command.includes("sourcetruth")) return ["services/core/internal/sourcetruth"];
+  return [];
+}
+
+function v2032GateEvidence(gate, { passed = 1, reviewedCheckout = v2032CheckoutStamp() } = {}) {
+  return {
+    schema_version: "gate-output.v1",
+    spec_id: "V2-032",
+    gate,
+    commit_sha: reviewedCheckout.commit_sha,
+    reviewed_checkout: reviewedCheckout,
+    result: "passed",
+    status: "pass",
+    exit_code: 0,
+    privacy_classification: "internal_operational",
+    summary: { passed, failed: 0, warnings: 0 },
+    checks: [
+      { code: `${gate.toUpperCase().replace(/[^A-Z0-9]+/g, "-")}-PASS`, status: "pass", message: `${gate} passed.` },
+    ],
+  };
+}
+
+function v2032Packet(options = {}) {
+  const checkout = options.reviewedCheckout ?? v2032CheckoutStamp();
+  return `# V2-032 Production Readiness Reviewer Packet
+
+Commit SHA: ${checkout.commit_sha}
+Evidence Checkout: ${v2032CheckoutStampLine(checkout)}
+
+## Implemented Scope
+
+- V2-032 source-truth guardrail evidence only.
+- checkout/order creation uses V2-024 published records only.
+- Checkout/order authority does not read upload files, staged rows, AI suggestions, POS files, search projections, caches, or support diagnostics.
+- V2-029 uploads, V2-033 staged rows, and V2-035 suggestions cannot publish without V2-025 approval.
+- source_truth.guardrail_checks.enabled, source_truth.import_emergency_pause, and source_truth.diagnostics.enabled are canonical.
+- Legacy byo_erp.* feature flags are not active V2-032 runtime guardrails.
+- source_truth.import_emergency_pause blocks unsafe new actions while preserving existing published reads, audit/event history, support diagnostics where case-bound, and repair paths.
+- Detailed forbidden-scope exclusions are carried by the checklist artifact; excluded runtime and storage-readiness surfaces are absent.
+
+## Evidence
+
+- docs/release/production-readiness/v2-032/rollback-drill.md
+- docs/release/production-readiness/v2-032/reviewer-verdict.md
+- docs/release/production-readiness/v2-032/forbidden-scope-checklist.md
+`;
+}
+
+function v2032RollbackDrill() {
+  return `# V2-032 Rollback Drill
+
+Verdict: passed
+
+- Disable source_truth.guardrail_checks.enabled to stop new source-truth guardrail assertions from allowing unsafe upload/parse/map/approve/apply actions.
+- Disable source_truth.diagnostics.enabled to close support diagnostics while preserving existing guardrail events.
+- Existing published V2-024 reads, existing orders, audit records, support repair paths, and source_truth_guardrail_event history remain readable.
+- Re-enable requires the same approval gate and independent review as rollout.
+- No raw stock rows, raw prompts, provider payloads, object keys, signed URLs, phone numbers, emails, addresses, or payment identifiers are included.
+`;
+}
+
+function v2032ForbiddenScopeChecklist() {
+  return `# V2-032 Forbidden Scope Checklist
+
+- live POS/ERP transport: absent from active implementation
+- local-agent integration: absent from active implementation
+- Frappe/ERPNext/POSNext runtime scaffold: absent from active implementation
+- connector marketplace: absent from active implementation
+- POS writeback and ERP stock mutation: absent from active implementation
+- object-lock/KMS/sealed-download readiness claim: absent from V2-032 implementation
+- AI direct publish: absent from active implementation
+`;
+}
+
+function v2032ReviewerVerdict(verdict, options = {}) {
+  const checkout = options.reviewedCheckout ?? v2032CheckoutStamp();
+  const packetSha = options.packetContent
+    ? `sha256:${createHash("sha256").update(options.packetContent).digest("hex")}`
+    : "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  return `${verdict}
+
+Reviewer: v2-032-independent-production-readiness-review
+Reviewer Actor: reviewer:v2-032-independent
+Reviewed At: 2026-07-09T00:30:00.000Z
+Reviewed Packet SHA256: ${packetSha}
+Reviewed Checkout: ${v2032CheckoutStampLine(checkout)}
+Review Source: trusted_independent_review:v2-032
+Independence Attestation: independent reviewer, separate from implementation agent
+
+${options.conditional ? "Approval is conditional on later evidence." : "No production readiness approval is granted when the verdict blocks."}
+`;
 }
 
 function v2004VerificationLedger(options = {}) {

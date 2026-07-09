@@ -23,49 +23,65 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zapna/core/internal/api"
 	"github.com/zapna/core/internal/apiversioning"
 	"github.com/zapna/core/internal/audit"
 	"github.com/zapna/core/internal/authstepup"
+	"github.com/zapna/core/internal/authz"
 	"github.com/zapna/core/internal/buildinfo"
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/httpserver"
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/jobs"
 	"github.com/zapna/core/internal/ratelimit"
+	"github.com/zapna/core/internal/sourcetruth"
 )
 
 type envLookup func(string) (string, bool)
 
 type runtimeConfig struct {
-	EmitOpenAPI                   string
-	Addr                          string
-	Environment                   string
-	Listener                      string
-	Readiness                     api.ReadinessChecker
-	MobileKillSwitch              mobileKillSwitchConfig
-	ReadHeaderTimeout             time.Duration
-	ReadTimeout                   time.Duration
-	WriteTimeout                  time.Duration
-	IdleTimeout                   time.Duration
-	ShutdownTimeout               time.Duration
-	RegistryDatabaseURL           string
-	AdminBearerTokenSHA256        string
-	AdminCapabilities             []string
-	AdminContextHMACSecret        string
-	CompatibilityTelemetryBackend string
-	CompatibilityTelemetry        apiversioning.CompatibilityTelemetrySink
-	EASRolloutMetrics             jobs.EASRolloutMetricsReader
-	StepUpJWKSProvider            authstepup.StepUpJWKSProvider
-	StepUpTokenIssuer             string
-	StepUpSigningKey              authstepup.StepUpSigningKey
-	StepUpSigningKeyConfigured    bool
-	AuthReferenceHMACSecret       string
-	KratosPublicURL               string
-	KratosAdminURL                string
-	KratosAdminBearerToken        string
+	EmitOpenAPI                       string
+	Addr                              string
+	Environment                       string
+	Listener                          string
+	Readiness                         api.ReadinessChecker
+	MobileKillSwitch                  mobileKillSwitchConfig
+	ReadHeaderTimeout                 time.Duration
+	ReadTimeout                       time.Duration
+	WriteTimeout                      time.Duration
+	IdleTimeout                       time.Duration
+	ShutdownTimeout                   time.Duration
+	RegistryDatabaseURL               string
+	AdminBearerTokenSHA256            string
+	AdminCapabilities                 []string
+	AdminContextHMACSecret            string
+	SourceTruthGuardrailTokenHash     string
+	SourceTruthGuardrailStoreID       string
+	SourceTruthGuardrailOutletID      string
+	SourceTruthDiagnosticsTokenHash   string
+	SourceTruthDiagnosticsActorID     string
+	SourceTruthDiagnosticsStoreID     string
+	SourceTruthDiagnosticsOutletID    string
+	SourceTruthDiagnosticsCaseID      string
+	SourceTruthGuardrailChecksEnabled bool
+	SourceTruthImportEmergencyPause   bool
+	SourceTruthDiagnosticsEnabled     bool
+	IdempotencyStore                  idempotency.Store
+	AuditWriter                       audit.Writer
+	CompatibilityTelemetryBackend     string
+	CompatibilityTelemetry            apiversioning.CompatibilityTelemetrySink
+	EASRolloutMetrics                 jobs.EASRolloutMetricsReader
+	StepUpJWKSProvider                authstepup.StepUpJWKSProvider
+	StepUpTokenIssuer                 string
+	StepUpSigningKey                  authstepup.StepUpSigningKey
+	StepUpSigningKeyConfigured        bool
+	AuthReferenceHMACSecret           string
+	KratosPublicURL                   string
+	KratosAdminURL                    string
+	KratosAdminBearerToken            string
 }
 
 type mobileKillSwitchConfig struct {
@@ -148,24 +164,35 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		lookup = os.LookupEnv
 	}
 	config := runtimeConfig{
-		Addr:                          stringFromEnv(lookup, "ZAPNA_CORE_ADDR", ":8080"),
-		Environment:                   stringFromEnv(lookup, "ZAPNA_CORE_ENVIRONMENT", api.EnvironmentLocal),
-		Listener:                      stringFromEnv(lookup, "ZAPNA_CORE_LISTENER", api.ListenerPublic),
-		ReadHeaderTimeout:             durationFromEnv(lookup, "ZAPNA_CORE_READ_HEADER_TIMEOUT", 5*time.Second),
-		ReadTimeout:                   durationFromEnv(lookup, "ZAPNA_CORE_READ_TIMEOUT", 15*time.Second),
-		WriteTimeout:                  durationFromEnv(lookup, "ZAPNA_CORE_WRITE_TIMEOUT", 15*time.Second),
-		IdleTimeout:                   durationFromEnv(lookup, "ZAPNA_CORE_IDLE_TIMEOUT", 60*time.Second),
-		ShutdownTimeout:               durationFromEnv(lookup, "ZAPNA_CORE_SHUTDOWN_TIMEOUT", 10*time.Second),
-		RegistryDatabaseURL:           stringFromEnv(lookup, "ZAPNA_CORE_ROUTE_REGISTRY_DATABASE_URL", stringFromEnv(lookup, "ZAPNA_DATABASE_URL", "")),
-		AdminBearerTokenSHA256:        strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_ADMIN_BEARER_TOKEN_SHA256", ""))),
-		AdminCapabilities:             setValuesFromCSV(stringFromEnv(lookup, "ZAPNA_CORE_ADMIN_CAPABILITIES", "")),
-		AdminContextHMACSecret:        stringFromEnv(lookup, "ZAPNA_CORE_ADMIN_CONTEXT_HMAC_SECRET", ""),
-		CompatibilityTelemetryBackend: strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND", "transient"))),
-		StepUpTokenIssuer:             stringFromEnv(lookup, "ZAPNA_CORE_STEP_UP_TOKEN_ISSUER", ""),
-		AuthReferenceHMACSecret:       stringFromEnv(lookup, "ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET", ""),
-		KratosPublicURL:               stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_PUBLIC_URL", ""),
-		KratosAdminURL:                stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_ADMIN_URL", ""),
-		KratosAdminBearerToken:        stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN", ""),
+		Addr:                              stringFromEnv(lookup, "ZAPNA_CORE_ADDR", ":8080"),
+		Environment:                       stringFromEnv(lookup, "ZAPNA_CORE_ENVIRONMENT", api.EnvironmentLocal),
+		Listener:                          stringFromEnv(lookup, "ZAPNA_CORE_LISTENER", api.ListenerPublic),
+		ReadHeaderTimeout:                 durationFromEnv(lookup, "ZAPNA_CORE_READ_HEADER_TIMEOUT", 5*time.Second),
+		ReadTimeout:                       durationFromEnv(lookup, "ZAPNA_CORE_READ_TIMEOUT", 15*time.Second),
+		WriteTimeout:                      durationFromEnv(lookup, "ZAPNA_CORE_WRITE_TIMEOUT", 15*time.Second),
+		IdleTimeout:                       durationFromEnv(lookup, "ZAPNA_CORE_IDLE_TIMEOUT", 60*time.Second),
+		ShutdownTimeout:                   durationFromEnv(lookup, "ZAPNA_CORE_SHUTDOWN_TIMEOUT", 10*time.Second),
+		RegistryDatabaseURL:               stringFromEnv(lookup, "ZAPNA_CORE_ROUTE_REGISTRY_DATABASE_URL", stringFromEnv(lookup, "ZAPNA_DATABASE_URL", "")),
+		AdminBearerTokenSHA256:            strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_ADMIN_BEARER_TOKEN_SHA256", ""))),
+		AdminCapabilities:                 setValuesFromCSV(stringFromEnv(lookup, "ZAPNA_CORE_ADMIN_CAPABILITIES", "")),
+		AdminContextHMACSecret:            stringFromEnv(lookup, "ZAPNA_CORE_ADMIN_CONTEXT_HMAC_SECRET", ""),
+		SourceTruthGuardrailTokenHash:     strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_GUARDRAIL_SERVICE_TOKEN_SHA256", ""))),
+		SourceTruthGuardrailStoreID:       strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_GUARDRAIL_STORE_ID", "")),
+		SourceTruthGuardrailOutletID:      strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_GUARDRAIL_OUTLET_ID", "")),
+		SourceTruthDiagnosticsTokenHash:   strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_SUPPORT_TOKEN_SHA256", ""))),
+		SourceTruthDiagnosticsActorID:     strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_SUPPORT_ACTOR_ID", "")),
+		SourceTruthDiagnosticsStoreID:     strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_SUPPORT_STORE_ID", "")),
+		SourceTruthDiagnosticsOutletID:    strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_SUPPORT_OUTLET_ID", "")),
+		SourceTruthDiagnosticsCaseID:      strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_SUPPORT_CASE_ID", "")),
+		SourceTruthGuardrailChecksEnabled: readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_GUARDRAIL_CHECKS_ENABLED", "true")),
+		SourceTruthImportEmergencyPause:   readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_IMPORT_EMERGENCY_PAUSE", "")),
+		SourceTruthDiagnosticsEnabled:     readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_ENABLED", "")),
+		CompatibilityTelemetryBackend:     strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND", "transient"))),
+		StepUpTokenIssuer:                 stringFromEnv(lookup, "ZAPNA_CORE_STEP_UP_TOKEN_ISSUER", ""),
+		AuthReferenceHMACSecret:           stringFromEnv(lookup, "ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET", ""),
+		KratosPublicURL:                   stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_PUBLIC_URL", ""),
+		KratosAdminURL:                    stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_ADMIN_URL", ""),
+		KratosAdminBearerToken:            stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN", ""),
 	}
 
 	fs := flag.NewFlagSet("core", flag.ContinueOnError)
@@ -295,24 +322,148 @@ func newConfiguredHTTPServer(config runtimeConfig, handler http.Handler) *http.S
 }
 
 func newProductionHandler(config runtimeConfig, info buildinfo.Info) http.Handler {
-	return httpserver.NewWithOptions(info, httpserver.Options{
-		Environment:                       config.Environment,
-		Listener:                          config.Listener,
-		Readiness:                         config.Readiness,
-		MobileKillSwitch:                  mobileKillSwitchEvaluator(config.MobileKillSwitch),
-		CompatibilityStateResolver:        newProductionCompatibilityStateResolver(config),
-		CompatibilityTelemetry:            config.CompatibilityTelemetry,
-		AdminService:                      newProductionAdminService(config),
-		AdminContextResolver:              productionAdminContextResolver(config),
-		InternalContractBearerTokenSHA256: config.AdminBearerTokenSHA256,
-		PaginationCursorSecret:            config.AdminContextHMACSecret,
-		StepUpJWKSProvider:                config.StepUpJWKSProvider,
-		SessionService:                    newProductionSessionService(config),
-		StepUpChallengeService:            newProductionStepUpChallengeService(config),
-		SupportRecoveryService:            newProductionSupportRecoveryService(config),
-		IdempotencyStore:                  newProductionIdempotencyStore(config),
-		IdempotencyAuditWriter:            newProductionAuditWriter(config),
-	})
+	return httpserver.NewWithOptions(info, productionHTTPOptions(config, info))
+}
+
+func productionHTTPOptions(config runtimeConfig, _ buildinfo.Info) httpserver.Options {
+	sourceTruthGuardrailEventStore := newProductionSourceTruthGuardrailEventStore(config)
+	return httpserver.Options{
+		Environment:                config.Environment,
+		Listener:                   config.Listener,
+		Readiness:                  config.Readiness,
+		MobileKillSwitch:           mobileKillSwitchEvaluator(config.MobileKillSwitch),
+		CompatibilityStateResolver: newProductionCompatibilityStateResolver(config),
+		CompatibilityTelemetry:     config.CompatibilityTelemetry,
+		AdminService:               newProductionAdminService(config),
+		AdminContextResolver:       productionAdminContextResolver(config),
+		SourceTruthGuardrailRouteSecurityResolver:   productionSourceTruthGuardrailRouteSecurityResolver(config),
+		SourceTruthDiagnosticsRouteSecurityResolver: productionSourceTruthDiagnosticsRouteSecurityResolver(config),
+		SourceTruthGuardrailEventStore:              sourceTruthGuardrailEventStore,
+		SourceTruthFlags:                            sourceTruthFlagsFromConfig(config),
+		InternalContractBearerTokenSHA256:           config.AdminBearerTokenSHA256,
+		PaginationCursorSecret:                      config.AdminContextHMACSecret,
+		StepUpJWKSProvider:                          config.StepUpJWKSProvider,
+		SessionService:                              newProductionSessionService(config),
+		StepUpChallengeService:                      newProductionStepUpChallengeService(config),
+		SupportRecoveryService:                      newProductionSupportRecoveryService(config),
+		IdempotencyStore:                            newProductionIdempotencyStore(config),
+		IdempotencyAuditWriter:                      newProductionAuditWriter(config),
+	}
+}
+
+func sourceTruthFlagsFromConfig(config runtimeConfig) sourcetruth.SourceTruthFlags {
+	return sourcetruth.SourceTruthFlags{
+		SnapshotAvailable:      true,
+		GuardrailChecksEnabled: config.SourceTruthGuardrailChecksEnabled,
+		ImportEmergencyPause:   config.SourceTruthImportEmergencyPause,
+		DiagnosticsEnabled:     config.SourceTruthDiagnosticsEnabled,
+	}
+}
+
+func newProductionSourceTruthGuardrailEventStore(config runtimeConfig) sourcetruth.GuardrailEventStore {
+	if strings.TrimSpace(config.RegistryDatabaseURL) == "" {
+		return nil
+	}
+	pool, err := pgxpool.New(context.Background(), config.RegistryDatabaseURL)
+	if err != nil {
+		log.Printf("V2-032 source truth guardrail event store unavailable: %v", err)
+		return nil
+	}
+	return sourcetruth.NewPostgresGuardrailEventStore(pool)
+}
+
+func productionSourceTruthGuardrailRouteSecurityResolver(config runtimeConfig) httpserver.RouteSecurityResolver {
+	expectedHash := strings.ToLower(strings.TrimSpace(config.SourceTruthGuardrailTokenHash))
+	storeID := strings.TrimSpace(config.SourceTruthGuardrailStoreID)
+	outletID := strings.TrimSpace(config.SourceTruthGuardrailOutletID)
+	if expectedHash == "" || storeID == "" || outletID == "" {
+		return nil
+	}
+	return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
+		token, ok := bearerToken(r.Header.Get("Authorization"))
+		if !ok || sha256Hex(token) != expectedHash {
+			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		actor := authz.Actor{
+			ID:                  "source-truth-guardrail-service",
+			Type:                "service",
+			TenantID:            storeID,
+			Capabilities:        []string{record.Capability},
+			MembershipTenantIDs: []string{storeID},
+		}
+		object := authz.Object{
+			ID:       outletID,
+			Type:     "source_truth_guardrail_scope",
+			TenantID: storeID,
+			Exists:   true,
+		}
+		return httpserver.RouteSecurityContext{
+			Actor: actor,
+			TenantInput: authz.TenantResolutionInput{
+				AuthenticatedTenantID: storeID,
+				ObjectTenantID:        storeID,
+				WorkerSourceTenantID:  storeID,
+			},
+			Object: object,
+		}, nil
+	}
+}
+
+func productionSourceTruthDiagnosticsRouteSecurityResolver(config runtimeConfig) httpserver.RouteSecurityResolver {
+	expectedHash := strings.ToLower(strings.TrimSpace(config.SourceTruthDiagnosticsTokenHash))
+	actorID := strings.TrimSpace(config.SourceTruthDiagnosticsActorID)
+	storeID := strings.TrimSpace(config.SourceTruthDiagnosticsStoreID)
+	outletID := strings.TrimSpace(config.SourceTruthDiagnosticsOutletID)
+	expectedCaseID := strings.TrimSpace(config.SourceTruthDiagnosticsCaseID)
+	if expectedHash == "" || actorID == "" || storeID == "" || outletID == "" || expectedCaseID == "" {
+		return nil
+	}
+	return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
+		token, ok := bearerToken(r.Header.Get("Authorization"))
+		if !ok || sha256Hex(token) != expectedHash {
+			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		if pathStoreID := strings.TrimSpace(chi.URLParam(r, "store_id")); pathStoreID != "" && pathStoreID != storeID {
+			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		if pathOutletID := strings.TrimSpace(chi.URLParam(r, "outlet_id")); pathOutletID != "" && pathOutletID != outletID {
+			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		caseID := firstNonEmpty(
+			r.URL.Query().Get("case_id"),
+			r.Header.Get(sourcetruth.DiagnosticsSupportCaseIDHeader),
+		)
+		if caseID == "" {
+			return httpserver.RouteSecurityContext{}, errors.New("auth.case_required")
+		}
+		if caseID != expectedCaseID {
+			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		actor := authz.Actor{
+			ID:                   actorID,
+			Type:                 "support",
+			TenantID:             storeID,
+			Capabilities:         []string{record.Capability},
+			MembershipTenantIDs:  []string{storeID},
+			SupportCaseTenantIDs: []string{storeID},
+			SupportCaseObjectIDs: []string{expectedCaseID},
+		}
+		object := authz.Object{
+			ID:       expectedCaseID,
+			Type:     "support_case",
+			TenantID: storeID,
+			Exists:   true,
+		}
+		return httpserver.RouteSecurityContext{
+			Actor: actor,
+			TenantInput: authz.TenantResolutionInput{
+				AuthenticatedTenantID: storeID,
+				ObjectTenantID:        storeID,
+				PlatformCaseTenantID:  storeID,
+			},
+			Object: object,
+		}, nil
+	}
 }
 
 func newProductionSupportRecoveryService(config runtimeConfig) authstepup.SupportRecoveryAPI {
@@ -535,6 +686,9 @@ func newProductionStepUpChallengeService(config runtimeConfig) authstepup.StepUp
 }
 
 func newProductionIdempotencyStore(config runtimeConfig) idempotency.Store {
+	if config.IdempotencyStore != nil {
+		return config.IdempotencyStore
+	}
 	if strings.TrimSpace(config.RegistryDatabaseURL) == "" {
 		return nil
 	}
@@ -546,6 +700,9 @@ func newProductionIdempotencyStore(config runtimeConfig) idempotency.Store {
 }
 
 func newProductionAuditWriter(config runtimeConfig) audit.Writer {
+	if config.AuditWriter != nil {
+		return config.AuditWriter
+	}
 	if strings.TrimSpace(config.RegistryDatabaseURL) == "" {
 		return nil
 	}

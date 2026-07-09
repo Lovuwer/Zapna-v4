@@ -178,6 +178,8 @@ func TestRouteRecordV2050MetadataAndCanonicalRoots(t *testing.T) {
 		{name: "web surface", path: "/v1/web/admin/bootstrap", namespace: "/v1/web/{surface}"},
 		{name: "webhook provider", path: "/v1/webhooks/razorpay", namespace: "/v1/webhooks/{provider}"},
 		{name: "meta", path: "/v1/_meta/routes", namespace: "/v1/_meta"},
+		{name: "internal", path: "/v1/internal/source-truth/guardrails/check", namespace: "/v1/internal"},
+		{name: "support", path: "/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}", namespace: "/v1/support"},
 		{name: "openapi", path: "/v1/openapi.json", namespace: "/v1/openapi.json"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -195,6 +197,64 @@ func TestRouteRecordV2050MetadataAndCanonicalRoots(t *testing.T) {
 				t.Fatalf("ValidateRouteRecord(%s) returned error: %v", tc.path, err)
 			}
 		})
+	}
+}
+
+func TestSourceTruthDiagnosticsRouteIsSupportCaseBoundReadOnly(t *testing.T) {
+	record := sourceTruthDiagnosticsRouteRecord()
+	if err := ValidateRouteRecord(record); err != nil {
+		t.Fatalf("source truth diagnostics route metadata must validate: %v", err)
+	}
+	if record.Method != http.MethodGet || record.IdempotencyScope != "" {
+		t.Fatalf("diagnostics route must be read-only without idempotency, got method:%s idempotency:%q", record.Method, record.IdempotencyScope)
+	}
+	if record.AuthAudience != "support" || record.AuthClass != AuthClassBearer || record.AuthAdapter != "ZapnaAuthAdapter" {
+		t.Fatalf("diagnostics auth metadata = audience:%s class:%s adapter:%s", record.AuthAudience, record.AuthClass, record.AuthAdapter)
+	}
+	if record.TenantSource != TenantSourcePlatformCase || record.ObjectPredicate != "support_case_access" {
+		t.Fatalf("diagnostics tenant/object metadata = tenant:%s object:%s", record.TenantSource, record.ObjectPredicate)
+	}
+	if record.Capability != "source_truth.diagnostics.read" || record.AuditEvent != "source_truth.diagnostics.read" {
+		t.Fatalf("diagnostics capability/audit = %s/%s", record.Capability, record.AuditEvent)
+	}
+	if record.Internal || record.Hidden {
+		t.Fatalf("diagnostics support route should be documented but protected, internal:%t hidden:%t", record.Internal, record.Hidden)
+	}
+	for _, code := range []string{"auth.capability_denied", "auth.case_required", "request.validation_failed", "source_truth.diagnostics.disabled", "audit.write_unavailable"} {
+		if !stringSliceContains(record.ErrorCodes, code) {
+			t.Fatalf("source truth diagnostics route missing problem code %s in %#v", code, record.ErrorCodes)
+		}
+	}
+}
+
+func TestSourceTruthGuardrailCheckRouteRequiresInternalServiceAuthAndIdempotency(t *testing.T) {
+	record := sourceTruthGuardrailCheckRouteRecord()
+	if err := ValidateRouteRecord(record); err != nil {
+		t.Fatalf("source truth route metadata must validate: %v", err)
+	}
+	if record.AuthAudience != "internal" || record.AuthClass != AuthClassServiceToken || !record.Internal || !record.Hidden {
+		t.Fatalf("source truth auth/exposure metadata = audience:%s class:%s internal:%t hidden:%t", record.AuthAudience, record.AuthClass, record.Internal, record.Hidden)
+	}
+	if record.TenantSource != TenantSourceWorkerSource || record.ObjectPredicate != "none" {
+		t.Fatalf("source truth tenant/object metadata = tenant:%s object:%s", record.TenantSource, record.ObjectPredicate)
+	}
+	if record.IdempotencyScope != "source_truth.guardrail.check.v1" {
+		t.Fatalf("idempotency scope = %q", record.IdempotencyScope)
+	}
+	for _, code := range []string{"idempotency.key_missing", "idempotency.key_reuse", "request.invalid_json", "request.validation_failed", "auth.capability_denied", "tenant.required", "tenant.context_ambiguous", "audit.write_unavailable"} {
+		if !stringSliceContains(record.ErrorCodes, code) {
+			t.Fatalf("source truth route missing problem code %s in %#v", code, record.ErrorCodes)
+		}
+	}
+	op, err := OperationFromRouteRecord(record)
+	if err != nil {
+		t.Fatalf("source truth operation returned error: %v", err)
+	}
+	if len(op.Security) != 1 {
+		t.Fatalf("security = %#v, want ServiceTokenAuth only", op.Security)
+	}
+	if _, ok := op.Security[0]["ServiceTokenAuth"]; !ok {
+		t.Fatalf("security = %#v, want ServiceTokenAuth", op.Security)
 	}
 }
 

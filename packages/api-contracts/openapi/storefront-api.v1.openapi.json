@@ -1179,6 +1179,7 @@
               "api.eas_rollout_missing_evidence",
               "api.mobile_policy_active_conflict",
               "audit.write_unavailable",
+              "source_truth.diagnostics.disabled",
               "mobile.force_upgrade_required",
               "mobile.runtime_blocked",
               "mobile.unsupported_api_client",
@@ -1451,6 +1452,386 @@
         "required": [
           "data",
           "meta"
+        ],
+        "type": "object"
+      },
+      "SourceTruthDiagnosticsEnvelope": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://api.zapna.invalid/schemas/SourceTruthDiagnosticsEnvelope.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SourceTruthDiagnosticsResponse"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ResponseMeta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
+      "SourceTruthDiagnosticsEventCount": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "format": "int64",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "guardrail_code": {
+            "enum": [
+              "guardrail.source_file_not_checkout_authority",
+              "guardrail.staged_row_not_checkout_authority",
+              "guardrail.ai_not_publish_authority",
+              "guardrail.approval_required_before_apply",
+              "guardrail.published_catalog_required_for_checkout",
+              "guardrail.pending_import_invisible_to_customer",
+              "guardrail.phase2_pos_not_phase1_blocker",
+              "guardrail.domain_guard_cannot_weaken_security"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
+          },
+          "result": {
+            "enum": [
+              "passed",
+              "warned",
+              "blocked"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
+          },
+          "source_spec": {
+            "enum": [
+              "V2-029",
+              "V2-033",
+              "V2-035",
+              "V2-025",
+              "V2-024"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
+          }
+        },
+        "required": [
+          "guardrail_code",
+          "result",
+          "source_spec",
+          "count"
+        ],
+        "type": "object"
+      },
+      "SourceTruthDiagnosticsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "derived_authority_state": {
+            "enum": [
+              "source_evidence_uploaded",
+              "source_evidence_staged",
+              "mapping_suggested",
+              "publish_review_pending",
+              "publish_approved_not_applied",
+              "zapna_published_authority",
+              "import_paused"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
+          },
+          "event_counts": {
+            "items": {
+              "$ref": "#/components/schemas/SourceTruthDiagnosticsEventCount"
+            },
+            "maxItems": 32,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "latest_safe_refs": {
+            "description": "Opaque safe references only; no raw rows, prompts, object keys, signed URLs, provider payloads, or PII.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "next_actions": {
+            "description": "Support-safe action labels only.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "outlet_id": {
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "pause_status": {
+            "enum": [
+              "active",
+              "inactive"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
+          },
+          "store_id": {
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "store_id",
+          "outlet_id",
+          "derived_authority_state",
+          "event_counts",
+          "latest_safe_refs",
+          "pause_status",
+          "next_actions"
+        ],
+        "type": "object"
+      },
+      "SourceTruthGuardrailCheckEnvelope": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://api.zapna.invalid/schemas/SourceTruthGuardrailCheckEnvelope.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SourceTruthGuardrailCheckResponse"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ResponseMeta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
+      "SourceTruthGuardrailCheckRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://api.zapna.invalid/schemas/SourceTruthGuardrailCheckRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "current_state": {
+            "description": "Current V2-032 authority state.",
+            "enum": [
+              "source_evidence_uploaded",
+              "source_evidence_staged",
+              "mapping_suggested",
+              "publish_review_pending",
+              "publish_approved_not_applied",
+              "zapna_published_authority",
+              "import_paused"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
+          },
+          "outlet_id": {
+            "description": "UUID outlet reference for tenant-scoped worker assertions.",
+            "example": "22222222-2222-4222-8222-222222222222",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "proposed_action": {
+            "description": "Proposed action to check against V2-032 authority rules.",
+            "enum": [
+              "checkout_authority",
+              "upload_source_evidence",
+              "parse_source_evidence",
+              "suggest_mapping",
+              "approve_publish",
+              "publish_apply",
+              "phase2_pos_writeback_failure",
+              "feature_flag_update"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
+          },
+          "request_context": {
+            "additionalProperties": false,
+            "description": "Bounded context keys only: approval_ref, change_intent, effect, flag_key, flag_value, reason_code, requested_value. Values must be opaque safe refs or compact tokens; raw rows, prompts, provider payloads, URLs, and object keys are forbidden.",
+            "maxProperties": 7,
+            "properties": {
+              "approval_ref": {
+                "example": "approval:approval-001",
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^approval:(?![A-Za-z0-9_.:-]*(?:91|0)?[6-9](?:[_.:-]*[0-9]){9})(?![A-Za-z0-9_.:-]*(?:[Pp][Aa][Yy]|[Pp][Aa][Yy][Mm][Ee][Nn][Tt]|[Pp][Oo][Ss]|[Pp][Oo][Ss][-_]?[Pp][Aa][Yy][Ll][Oo][Aa][Dd]|[Cc][Aa][Rr][Dd]|[Uu][Pp][Ii]|[Tt][Xx][Nn]|[Rr][Aa][Zz][Oo][Rr][Pp][Aa][Yy]|[Mm][Ss][Gg]91|[Tt][Ww][Ii][Ll][Ii][Oo]|[Pp][Rr][Oo][Vv][Ii][Dd][Ee][Rr]|[Pp][Rr][Oo][Vv][Ii][Dd][Ee][Rr][-_]?[Pp][Aa][Yy][Ll][Oo][Aa][Dd]|[Cc][Uu][Ss][Tt][Oo][Mm][Ee][Rr]|[Rr][Aa][Ww][-_]?[Rr][Oo][Ww]|[Rr][Aa][Ww][-_]?[Ss][Tt][Oo][Cc][Kk]|[Pp][Rr][Oo][Mm][Pp][Tt]|[Ss][Ii][Gg][Nn][Ee][Dd][-_]?[Uu][Rr][Ll]|[Oo][Bb][Jj][Ee][Cc][Tt][-_]?[Kk][Ee][Yy]|[Pp][Ii]))[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+                "type": "string"
+              },
+              "change_intent": {
+                "example": "preserve_guardrails",
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^(?:(?:auth[_.-]bypass|bypass[_.-]auth|disable[_.-]auth|auth[_.-]disabled|rls[_.-]bypass|bypass[_.-]rls|disable[_.-]rls|rls[_.-]disabled|audit[_.-]bypass|bypass[_.-]audit|disable[_.-]audit|audit[_.-]disabled|idempotency[_.-]bypass|bypass[_.-]idempotency|disable[_.-]idempotency|idempotency[_.-]disabled|tenant[_.-]bypass|disable[_.-]tenant|outlet[_.-]bypass|disable[_.-]outlet|tenant[_.-]outlet[_.-]bypass|skip[_.-]scan[_.-]clean|disable[_.-]scan[_.-]clean|skip[_.-]validation|skip[_.-]approval|disable[_.-]validation|disable[_.-]approval|live[_.-]pos[_.-]authority|pos[_.-]authority|checkout[_.-]pos[_.-]authority|ai[_.-]publish[_.-]authority|ai[_.-]direct[_.-]publish|pos[_.-]writeback|direct[_.-]erp[_.-]access|erp[_.-]direct[_.-]access)|(?![A-Za-z0-9_.:-]*(?:91|0)?[6-9](?:[_.:-]*[0-9]){9})(?![A-Za-z0-9_.:-]*(?:[Pp][Aa][Yy]|[Pp][Aa][Yy][Mm][Ee][Nn][Tt]|[Pp][Oo][Ss]|[Pp][Oo][Ss][-_]?[Pp][Aa][Yy][Ll][Oo][Aa][Dd]|[Cc][Aa][Rr][Dd]|[Uu][Pp][Ii]|[Tt][Xx][Nn]|[Rr][Aa][Zz][Oo][Rr][Pp][Aa][Yy]|[Mm][Ss][Gg]91|[Tt][Ww][Ii][Ll][Ii][Oo]|[Pp][Rr][Oo][Vv][Ii][Dd][Ee][Rr]|[Pp][Rr][Oo][Vv][Ii][Dd][Ee][Rr][-_]?[Pp][Aa][Yy][Ll][Oo][Aa][Dd]|[Cc][Uu][Ss][Tt][Oo][Mm][Ee][Rr]|[Rr][Aa][Ww][-_]?[Rr][Oo][Ww]|[Rr][Aa][Ww][-_]?[Ss][Tt][Oo][Cc][Kk]|[Pp][Rr][Oo][Mm][Pp][Tt]|[Ss][Ii][Gg][Nn][Ee][Dd][-_]?[Uu][Rr][Ll]|[Oo][Bb][Jj][Ee][Cc][Tt][-_]?[Kk][Ee][Yy]|[Pp][Ii]))[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$",
+                "type": "string"
+              },
+              "effect": {
+                "example": "preserve_guardrails",
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^(?:(?:auth[_.-]bypass|bypass[_.-]auth|disable[_.-]auth|auth[_.-]disabled|rls[_.-]bypass|bypass[_.-]rls|disable[_.-]rls|rls[_.-]disabled|audit[_.-]bypass|bypass[_.-]audit|disable[_.-]audit|audit[_.-]disabled|idempotency[_.-]bypass|bypass[_.-]idempotency|disable[_.-]idempotency|idempotency[_.-]disabled|tenant[_.-]bypass|disable[_.-]tenant|outlet[_.-]bypass|disable[_.-]outlet|tenant[_.-]outlet[_.-]bypass|skip[_.-]scan[_.-]clean|disable[_.-]scan[_.-]clean|skip[_.-]validation|skip[_.-]approval|disable[_.-]validation|disable[_.-]approval|live[_.-]pos[_.-]authority|pos[_.-]authority|checkout[_.-]pos[_.-]authority|ai[_.-]publish[_.-]authority|ai[_.-]direct[_.-]publish|pos[_.-]writeback|direct[_.-]erp[_.-]access|erp[_.-]direct[_.-]access)|(?![A-Za-z0-9_.:-]*(?:91|0)?[6-9](?:[_.:-]*[0-9]){9})(?![A-Za-z0-9_.:-]*(?:[Pp][Aa][Yy]|[Pp][Aa][Yy][Mm][Ee][Nn][Tt]|[Pp][Oo][Ss]|[Pp][Oo][Ss][-_]?[Pp][Aa][Yy][Ll][Oo][Aa][Dd]|[Cc][Aa][Rr][Dd]|[Uu][Pp][Ii]|[Tt][Xx][Nn]|[Rr][Aa][Zz][Oo][Rr][Pp][Aa][Yy]|[Mm][Ss][Gg]91|[Tt][Ww][Ii][Ll][Ii][Oo]|[Pp][Rr][Oo][Vv][Ii][Dd][Ee][Rr]|[Pp][Rr][Oo][Vv][Ii][Dd][Ee][Rr][-_]?[Pp][Aa][Yy][Ll][Oo][Aa][Dd]|[Cc][Uu][Ss][Tt][Oo][Mm][Ee][Rr]|[Rr][Aa][Ww][-_]?[Rr][Oo][Ww]|[Rr][Aa][Ww][-_]?[Ss][Tt][Oo][Cc][Kk]|[Pp][Rr][Oo][Mm][Pp][Tt]|[Ss][Ii][Gg][Nn][Ee][Dd][-_]?[Uu][Rr][Ll]|[Oo][Bb][Jj][Ee][Cc][Tt][-_]?[Kk][Ee][Yy]|[Pp][Ii]))[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$",
+                "type": "string"
+              },
+              "flag_key": {
+                "example": "source_truth.guardrail_checks.enabled",
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^source_truth\\.[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              "flag_value": {
+                "example": "enabled",
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^(?:(?:auth[_.-]bypass|bypass[_.-]auth|disable[_.-]auth|auth[_.-]disabled|rls[_.-]bypass|bypass[_.-]rls|disable[_.-]rls|rls[_.-]disabled|audit[_.-]bypass|bypass[_.-]audit|disable[_.-]audit|audit[_.-]disabled|idempotency[_.-]bypass|bypass[_.-]idempotency|disable[_.-]idempotency|idempotency[_.-]disabled|tenant[_.-]bypass|disable[_.-]tenant|outlet[_.-]bypass|disable[_.-]outlet|tenant[_.-]outlet[_.-]bypass|skip[_.-]scan[_.-]clean|disable[_.-]scan[_.-]clean|skip[_.-]validation|skip[_.-]approval|disable[_.-]validation|disable[_.-]approval|live[_.-]pos[_.-]authority|pos[_.-]authority|checkout[_.-]pos[_.-]authority|ai[_.-]publish[_.-]authority|ai[_.-]direct[_.-]publish|pos[_.-]writeback|direct[_.-]erp[_.-]access|erp[_.-]direct[_.-]access)|(?![A-Za-z0-9_.:-]*(?:91|0)?[6-9](?:[_.:-]*[0-9]){9})(?![A-Za-z0-9_.:-]*(?:[Pp][Aa][Yy]|[Pp][Aa][Yy][Mm][Ee][Nn][Tt]|[Pp][Oo][Ss]|[Pp][Oo][Ss][-_]?[Pp][Aa][Yy][Ll][Oo][Aa][Dd]|[Cc][Aa][Rr][Dd]|[Uu][Pp][Ii]|[Tt][Xx][Nn]|[Rr][Aa][Zz][Oo][Rr][Pp][Aa][Yy]|[Mm][Ss][Gg]91|[Tt][Ww][Ii][Ll][Ii][Oo]|[Pp][Rr][Oo][Vv][Ii][Dd][Ee][Rr]|[Pp][Rr][Oo][Vv][Ii][Dd][Ee][Rr][-_]?[Pp][Aa][Yy][Ll][Oo][Aa][Dd]|[Cc][Uu][Ss][Tt][Oo][Mm][Ee][Rr]|[Rr][Aa][Ww][-_]?[Rr][Oo][Ww]|[Rr][Aa][Ww][-_]?[Ss][Tt][Oo][Cc][Kk]|[Pp][Rr][Oo][Mm][Pp][Tt]|[Ss][Ii][Gg][Nn][Ee][Dd][-_]?[Uu][Rr][Ll]|[Oo][Bb][Jj][Ee][Cc][Tt][-_]?[Kk][Ee][Yy]|[Pp][Ii]))[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$",
+                "type": "string"
+              },
+              "reason_code": {
+                "example": "guardrail_review",
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^(?:(?:auth[_.-]bypass|bypass[_.-]auth|disable[_.-]auth|auth[_.-]disabled|rls[_.-]bypass|bypass[_.-]rls|disable[_.-]rls|rls[_.-]disabled|audit[_.-]bypass|bypass[_.-]audit|disable[_.-]audit|audit[_.-]disabled|idempotency[_.-]bypass|bypass[_.-]idempotency|disable[_.-]idempotency|idempotency[_.-]disabled|tenant[_.-]bypass|disable[_.-]tenant|outlet[_.-]bypass|disable[_.-]outlet|tenant[_.-]outlet[_.-]bypass|skip[_.-]scan[_.-]clean|disable[_.-]scan[_.-]clean|skip[_.-]validation|skip[_.-]approval|disable[_.-]validation|disable[_.-]approval|live[_.-]pos[_.-]authority|pos[_.-]authority|checkout[_.-]pos[_.-]authority|ai[_.-]publish[_.-]authority|ai[_.-]direct[_.-]publish|pos[_.-]writeback|direct[_.-]erp[_.-]access|erp[_.-]direct[_.-]access)|(?![A-Za-z0-9_.:-]*(?:91|0)?[6-9](?:[_.:-]*[0-9]){9})(?![A-Za-z0-9_.:-]*(?:[Pp][Aa][Yy]|[Pp][Aa][Yy][Mm][Ee][Nn][Tt]|[Pp][Oo][Ss]|[Pp][Oo][Ss][-_]?[Pp][Aa][Yy][Ll][Oo][Aa][Dd]|[Cc][Aa][Rr][Dd]|[Uu][Pp][Ii]|[Tt][Xx][Nn]|[Rr][Aa][Zz][Oo][Rr][Pp][Aa][Yy]|[Mm][Ss][Gg]91|[Tt][Ww][Ii][Ll][Ii][Oo]|[Pp][Rr][Oo][Vv][Ii][Dd][Ee][Rr]|[Pp][Rr][Oo][Vv][Ii][Dd][Ee][Rr][-_]?[Pp][Aa][Yy][Ll][Oo][Aa][Dd]|[Cc][Uu][Ss][Tt][Oo][Mm][Ee][Rr]|[Rr][Aa][Ww][-_]?[Rr][Oo][Ww]|[Rr][Aa][Ww][-_]?[Ss][Tt][Oo][Cc][Kk]|[Pp][Rr][Oo][Mm][Pp][Tt]|[Ss][Ii][Gg][Nn][Ee][Dd][-_]?[Uu][Rr][Ll]|[Oo][Bb][Jj][Ee][Cc][Tt][-_]?[Kk][Ee][Yy]|[Pp][Ii]))[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$",
+                "type": "string"
+              },
+              "requested_value": {
+                "example": "enabled",
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^(?:(?:auth[_.-]bypass|bypass[_.-]auth|disable[_.-]auth|auth[_.-]disabled|rls[_.-]bypass|bypass[_.-]rls|disable[_.-]rls|rls[_.-]disabled|audit[_.-]bypass|bypass[_.-]audit|disable[_.-]audit|audit[_.-]disabled|idempotency[_.-]bypass|bypass[_.-]idempotency|disable[_.-]idempotency|idempotency[_.-]disabled|tenant[_.-]bypass|disable[_.-]tenant|outlet[_.-]bypass|disable[_.-]outlet|tenant[_.-]outlet[_.-]bypass|skip[_.-]scan[_.-]clean|disable[_.-]scan[_.-]clean|skip[_.-]validation|skip[_.-]approval|disable[_.-]validation|disable[_.-]approval|live[_.-]pos[_.-]authority|pos[_.-]authority|checkout[_.-]pos[_.-]authority|ai[_.-]publish[_.-]authority|ai[_.-]direct[_.-]publish|pos[_.-]writeback|direct[_.-]erp[_.-]access|erp[_.-]direct[_.-]access)|(?![A-Za-z0-9_.:-]*(?:91|0)?[6-9](?:[_.:-]*[0-9]){9})(?![A-Za-z0-9_.:-]*(?:[Pp][Aa][Yy]|[Pp][Aa][Yy][Mm][Ee][Nn][Tt]|[Pp][Oo][Ss]|[Pp][Oo][Ss][-_]?[Pp][Aa][Yy][Ll][Oo][Aa][Dd]|[Cc][Aa][Rr][Dd]|[Uu][Pp][Ii]|[Tt][Xx][Nn]|[Rr][Aa][Zz][Oo][Rr][Pp][Aa][Yy]|[Mm][Ss][Gg]91|[Tt][Ww][Ii][Ll][Ii][Oo]|[Pp][Rr][Oo][Vv][Ii][Dd][Ee][Rr]|[Pp][Rr][Oo][Vv][Ii][Dd][Ee][Rr][-_]?[Pp][Aa][Yy][Ll][Oo][Aa][Dd]|[Cc][Uu][Ss][Tt][Oo][Mm][Ee][Rr]|[Rr][Aa][Ww][-_]?[Rr][Oo][Ww]|[Rr][Aa][Ww][-_]?[Ss][Tt][Oo][Cc][Kk]|[Pp][Rr][Oo][Mm][Pp][Tt]|[Ss][Ii][Gg][Nn][Ee][Dd][-_]?[Uu][Rr][Ll]|[Oo][Bb][Jj][Ee][Cc][Tt][-_]?[Kk][Ee][Yy]|[Pp][Ii]))[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "safe_ref": {
+            "description": "Opaque safe reference such as upload:\u003cid\u003e, import_run:\u003cid\u003e, listing:\u003cid\u003e, order:\u003cid\u003e, or flag:source_truth.\u003ckey\u003e.",
+            "example": "listing:listing-001",
+            "maxLength": 160,
+            "minLength": 3,
+            "pattern": "^(?:(?:upload|parse_run|mapping_run|import_run|listing|order):(?![A-Za-z0-9_.:-]*(?:91|0)?[6-9](?:[_.:-]*[0-9]){9})(?![A-Za-z0-9_.:-]*(?:[Pp][Aa][Yy]|[Pp][Aa][Yy][Mm][Ee][Nn][Tt]|[Pp][Oo][Ss]|[Pp][Oo][Ss][-_]?[Pp][Aa][Yy][Ll][Oo][Aa][Dd]|[Cc][Aa][Rr][Dd]|[Uu][Pp][Ii]|[Tt][Xx][Nn]|[Rr][Aa][Zz][Oo][Rr][Pp][Aa][Yy]|[Mm][Ss][Gg]91|[Tt][Ww][Ii][Ll][Ii][Oo]|[Pp][Rr][Oo][Vv][Ii][Dd][Ee][Rr]|[Pp][Rr][Oo][Vv][Ii][Dd][Ee][Rr][-_]?[Pp][Aa][Yy][Ll][Oo][Aa][Dd]|[Cc][Uu][Ss][Tt][Oo][Mm][Ee][Rr]|[Rr][Aa][Ww][-_]?[Rr][Oo][Ww]|[Rr][Aa][Ww][-_]?[Ss][Tt][Oo][Cc][Kk]|[Pp][Rr][Oo][Mm][Pp][Tt]|[Ss][Ii][Gg][Nn][Ee][Dd][-_]?[Uu][Rr][Ll]|[Oo][Bb][Jj][Ee][Cc][Tt][-_]?[Kk][Ee][Yy]|[Pp][Ii]))[A-Za-z0-9][A-Za-z0-9_-]{0,127}|flag:source_truth\\.(?:(?:auth[_.-]bypass|bypass[_.-]auth|disable[_.-]auth|auth[_.-]disabled|rls[_.-]bypass|bypass[_.-]rls|disable[_.-]rls|rls[_.-]disabled|audit[_.-]bypass|bypass[_.-]audit|disable[_.-]audit|audit[_.-]disabled|idempotency[_.-]bypass|bypass[_.-]idempotency|disable[_.-]idempotency|idempotency[_.-]disabled|tenant[_.-]bypass|disable[_.-]tenant|outlet[_.-]bypass|disable[_.-]outlet|tenant[_.-]outlet[_.-]bypass|skip[_.-]scan[_.-]clean|disable[_.-]scan[_.-]clean|skip[_.-]validation|skip[_.-]approval|disable[_.-]validation|disable[_.-]approval|live[_.-]pos[_.-]authority|pos[_.-]authority|checkout[_.-]pos[_.-]authority|ai[_.-]publish[_.-]authority|ai[_.-]direct[_.-]publish|pos[_.-]writeback|direct[_.-]erp[_.-]access|erp[_.-]direct[_.-]access)|(?![A-Za-z0-9_.:-]*(?:91|0)?[6-9](?:[_.:-]*[0-9]){9})(?![A-Za-z0-9_.:-]*(?:[Pp][Aa][Yy]|[Pp][Aa][Yy][Mm][Ee][Nn][Tt]|[Pp][Oo][Ss]|[Pp][Oo][Ss][-_]?[Pp][Aa][Yy][Ll][Oo][Aa][Dd]|[Cc][Aa][Rr][Dd]|[Uu][Pp][Ii]|[Tt][Xx][Nn]|[Rr][Aa][Zz][Oo][Rr][Pp][Aa][Yy]|[Mm][Ss][Gg]91|[Tt][Ww][Ii][Ll][Ii][Oo]|[Pp][Rr][Oo][Vv][Ii][Dd][Ee][Rr]|[Pp][Rr][Oo][Vv][Ii][Dd][Ee][Rr][-_]?[Pp][Aa][Yy][Ll][Oo][Aa][Dd]|[Cc][Uu][Ss][Tt][Oo][Mm][Ee][Rr]|[Rr][Aa][Ww][-_]?[Rr][Oo][Ww]|[Rr][Aa][Ww][-_]?[Ss][Tt][Oo][Cc][Kk]|[Pp][Rr][Oo][Mm][Pp][Tt]|[Ss][Ii][Gg][Nn][Ee][Dd][-_]?[Uu][Rr][Ll]|[Oo][Bb][Jj][Ee][Cc][Tt][-_]?[Kk][Ee][Yy]|[Pp][Ii]))[A-Za-z0-9][A-Za-z0-9_.-]{0,127}))$",
+            "type": "string"
+          },
+          "source_spec": {
+            "description": "V2 source spec being asserted.",
+            "enum": [
+              "V2-029",
+              "V2-033",
+              "V2-035",
+              "V2-025",
+              "V2-024"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
+          },
+          "store_id": {
+            "description": "UUID store reference for tenant-scoped worker assertions.",
+            "example": "11111111-1111-4111-8111-111111111111",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "store_id",
+          "outlet_id",
+          "source_spec",
+          "current_state",
+          "proposed_action",
+          "safe_ref"
+        ],
+        "type": "object"
+      },
+      "SourceTruthGuardrailCheckResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence_ref": {
+            "example": "44444444-4444-4444-8444-444444444444",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "guardrail_code": {
+            "enum": [
+              "guardrail.source_file_not_checkout_authority",
+              "guardrail.staged_row_not_checkout_authority",
+              "guardrail.ai_not_publish_authority",
+              "guardrail.approval_required_before_apply",
+              "guardrail.published_catalog_required_for_checkout",
+              "guardrail.pending_import_invisible_to_customer",
+              "guardrail.phase2_pos_not_phase1_blocker",
+              "guardrail.domain_guard_cannot_weaken_security"
+            ],
+            "example": "guardrail.source_file_not_checkout_authority",
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
+          },
+          "message": {
+            "example": "Uploaded source evidence is not checkout authority.",
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "passed",
+              "warned",
+              "blocked"
+            ],
+            "example": "blocked",
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
+          },
+          "safe_ref": {
+            "example": "listing:listing-001",
+            "type": "string"
+          }
+        },
+        "required": [
+          "guardrail_code",
+          "result",
+          "safe_ref",
+          "message",
+          "evidence_ref"
         ],
         "type": "object"
       },
@@ -10708,6 +11089,347 @@
         "x-zapna-tenant-source": "object_lookup"
       }
     },
+    "/v1/internal/source-truth/guardrails/check": {
+      "post": {
+        "operationId": "checkSourceTruthGuardrail",
+        "parameters": [
+          {
+            "description": "Unique key for safe replay of this source-truth guardrail assertion.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "Unique key for safe replay of this source-truth guardrail assertion.",
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "current_state": "zapna_published_authority",
+                "outlet_id": "22222222-2222-4222-8222-222222222222",
+                "proposed_action": "checkout_authority",
+                "safe_ref": "listing:listing-001",
+                "source_spec": "V2-024",
+                "store_id": "11111111-1111-4111-8111-111111111111"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/SourceTruthGuardrailCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "data": {
+                    "evidence_ref": "44444444-4444-4444-8444-444444444444",
+                    "guardrail_code": "guardrail.source_file_not_checkout_authority",
+                    "message": "Uploaded source evidence is not checkout authority.",
+                    "result": "blocked",
+                    "safe_ref": "listing:listing-001"
+                  },
+                  "meta": {
+                    "api_version": "example",
+                    "request_id": "example",
+                    "served_at": "example"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/SourceTruthGuardrailCheckEnvelope"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Idempotency-Replayed": {
+                "schema": {
+                  "description": "Set to true when the response is an exact idempotency replay.",
+                  "type": "string"
+                }
+              },
+              "X-Zapna-Idempotency-Replayed": {
+                "schema": {
+                  "description": "Set to true when the response is an exact idempotency replay.",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 400,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.capability_denied",
+                  "detail": "The actor lacks the required capability.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "Capability denied",
+                  "type": "https://api.zapna.invalid/problems/auth.capability_denied"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 404,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.in_progress",
+                  "detail": "The same request is still in progress.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 409,
+                  "title": "Idempotency in progress",
+                  "type": "https://api.zapna.invalid/problems/idempotency.in_progress"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "rate.limit_exceeded",
+                  "detail": "The request exceeded its rate limit.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 429,
+                  "title": "Rate limit exceeded",
+                  "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "system.internal",
+                  "detail": "An internal system error occurred.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal error",
+                  "type": "https://api.zapna.invalid/problems/system.internal"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "audit.write_unavailable",
+                  "detail": "The immutable audit write could not be persisted.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 503,
+                  "title": "Audit unavailable",
+                  "type": "https://api.zapna.invalid/problems/audit.write_unavailable"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "system.internal",
+                  "detail": "An internal system error occurred.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal error",
+                  "type": "https://api.zapna.invalid/problems/system.internal"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          }
+        },
+        "security": [
+          {
+            "ServiceTokenAuth": []
+          }
+        ],
+        "summary": "checkSourceTruthGuardrail",
+        "tags": [
+          "internal-source-truth"
+        ],
+        "x-zapna-api-major": 1,
+        "x-zapna-audit-event": "source_truth.guardrail.checked",
+        "x-zapna-auth-adapter": "ZapnaServiceTokenAdapter",
+        "x-zapna-auth-class": "service_token",
+        "x-zapna-capabilities": [
+          "source_truth.guardrail.check"
+        ],
+        "x-zapna-capability": "source_truth.guardrail.check",
+        "x-zapna-error-codes": [
+          "idempotency.key_missing",
+          "idempotency.key_invalid",
+          "idempotency.in_progress",
+          "idempotency.key_reuse",
+          "request.invalid_json",
+          "request.validation_failed",
+          "auth.capability_denied",
+          "tenant.required",
+          "tenant.context_ambiguous",
+          "rate.limit_exceeded",
+          "audit.write_unavailable",
+          "system.internal"
+        ],
+        "x-zapna-example": {
+          "current_state": "zapna_published_authority",
+          "outlet_id": "22222222-2222-4222-8222-222222222222",
+          "proposed_action": "checkout_authority",
+          "safe_ref": "listing:listing-001",
+          "source_spec": "V2-024",
+          "store_id": "11111111-1111-4111-8111-111111111111"
+        },
+        "x-zapna-force-upgrade-allowed": false,
+        "x-zapna-generated-client-tag": "internal-source-truth",
+        "x-zapna-idempotency-scope": "source_truth.guardrail.check.v1",
+        "x-zapna-kill-switch-allowed": false,
+        "x-zapna-migration-doc-url": "",
+        "x-zapna-mobile-impact-required": false,
+        "x-zapna-namespace-path-prefix": "/v1/internal",
+        "x-zapna-object-auth": "none",
+        "x-zapna-package-export": "checkSourceTruthGuardrail",
+        "x-zapna-pagination": null,
+        "x-zapna-rate-limit": "admin.high_risk.default.v1",
+        "x-zapna-replacement-route": "",
+        "x-zapna-route-lifecycle-status": "active",
+        "x-zapna-schema-version": "1.0.0",
+        "x-zapna-tenant-source": "worker_source"
+      }
+    },
     "/v1/openapi.json": {
       "get": {
         "operationId": "getOpenAPI",
@@ -10916,6 +11638,323 @@
         "x-zapna-route-lifecycle-status": "active",
         "x-zapna-schema-version": "1.0.0",
         "x-zapna-tenant-source": "none"
+      }
+    },
+    "/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}": {
+      "get": {
+        "operationId": "getSourceTruthDiagnostics",
+        "parameters": [
+          {
+            "description": "UUID store scope for the support case.",
+            "in": "path",
+            "name": "store_id",
+            "required": true,
+            "schema": {
+              "description": "UUID store scope for the support case.",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "UUID outlet scope for the support case.",
+            "in": "path",
+            "name": "outlet_id",
+            "required": true,
+            "schema": {
+              "description": "UUID outlet scope for the support case.",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Support case ID authorized for this store/outlet diagnostics read.",
+            "explode": false,
+            "in": "query",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "description": "Support case ID authorized for this store/outlet diagnostics read.",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "data": {
+                    "derived_authority_state": "source_evidence_uploaded",
+                    "event_counts": [],
+                    "latest_safe_refs": [],
+                    "next_actions": [],
+                    "outlet_id": "example",
+                    "pause_status": "active",
+                    "store_id": "example"
+                  },
+                  "meta": {
+                    "api_version": "example",
+                    "request_id": "example",
+                    "served_at": "example"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/SourceTruthDiagnosticsEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "request.validation_failed",
+                  "detail": "The request did not pass validation.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 400,
+                  "title": "Validation failed",
+                  "type": "https://api.zapna.invalid/problems/request.validation_failed"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "request.validation_failed",
+                  "detail": "The request did not pass validation.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "Validation failed",
+                  "type": "https://api.zapna.invalid/problems/request.validation_failed"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.capability_denied",
+                  "detail": "The actor lacks the required capability.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "Capability denied",
+                  "type": "https://api.zapna.invalid/problems/auth.capability_denied"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "source_truth.diagnostics.disabled",
+                  "detail": "Source-truth support diagnostics are not enabled for this environment or request context.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 404,
+                  "title": "Source truth diagnostics disabled",
+                  "type": "https://api.zapna.invalid/problems/source_truth.diagnostics.disabled"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "request.validation_failed",
+                  "detail": "The request did not pass validation.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "Validation failed",
+                  "type": "https://api.zapna.invalid/problems/request.validation_failed"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "rate.limit_exceeded",
+                  "detail": "The request exceeded its rate limit.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 429,
+                  "title": "Rate limit exceeded",
+                  "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "system.internal",
+                  "detail": "An internal system error occurred.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal error",
+                  "type": "https://api.zapna.invalid/problems/system.internal"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "audit.write_unavailable",
+                  "detail": "The immutable audit write could not be persisted.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 503,
+                  "title": "Audit unavailable",
+                  "type": "https://api.zapna.invalid/problems/audit.write_unavailable"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "system.internal",
+                  "detail": "An internal system error occurred.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal error",
+                  "type": "https://api.zapna.invalid/problems/system.internal"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "getSourceTruthDiagnostics",
+        "tags": [
+          "support-source-truth"
+        ],
+        "x-zapna-api-major": 1,
+        "x-zapna-audit-event": "source_truth.diagnostics.read",
+        "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+        "x-zapna-auth-class": "bearer",
+        "x-zapna-capabilities": [
+          "source_truth.diagnostics.read"
+        ],
+        "x-zapna-capability": "source_truth.diagnostics.read",
+        "x-zapna-error-codes": [
+          "request.validation_failed",
+          "auth.capability_denied",
+          "auth.case_required",
+          "tenant.required",
+          "tenant.context_ambiguous",
+          "rate.limit_exceeded",
+          "source_truth.diagnostics.disabled",
+          "audit.write_unavailable",
+          "system.dependency_unready",
+          "system.internal"
+        ],
+        "x-zapna-example": {
+          "derived_authority_state": "zapna_published_authority",
+          "latest_safe_refs": [
+            "listing:listing-001"
+          ],
+          "outlet_id": "22222222-2222-4222-8222-222222222222",
+          "pause_status": "inactive",
+          "store_id": "11111111-1111-4111-8111-111111111111"
+        },
+        "x-zapna-force-upgrade-allowed": false,
+        "x-zapna-generated-client-tag": "support-source-truth",
+        "x-zapna-idempotency-scope": "",
+        "x-zapna-kill-switch-allowed": false,
+        "x-zapna-migration-doc-url": "",
+        "x-zapna-mobile-impact-required": false,
+        "x-zapna-namespace-path-prefix": "/v1/support",
+        "x-zapna-object-auth": "support_case_access",
+        "x-zapna-package-export": "getSourceTruthDiagnostics",
+        "x-zapna-pagination": null,
+        "x-zapna-rate-limit": "support.source_truth.diagnostics.read.case.60s.v1",
+        "x-zapna-replacement-route": "",
+        "x-zapna-route-lifecycle-status": "active",
+        "x-zapna-schema-version": "1.0.0",
+        "x-zapna-tenant-source": "platform_case"
       }
     },
     "/v1/version": {

@@ -1221,6 +1221,12 @@ function isAllowedV2004Path(path) {
   ].some((prefix) => path.startsWith(prefix)) && !path.startsWith("/v1/op/") && !path.startsWith("/v1/platform/") && !path.includes("{tenant_slug}");
 }
 
+function isAllowedV2032Path(path) {
+  return path === "/v1/internal/source-truth/guardrails/check" ||
+    path === "/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}" ||
+    isAllowedV2004Path(path);
+}
+
 function isRetiredV2050CompatibilityAlias(operation) {
   return operation.key === "get /v1/version" && operation.operationId === "getVersion";
 }
@@ -1234,6 +1240,7 @@ function isRetiredV2050CompatibilityAliasPath(path, item, spec) {
 }
 
 export function isAllowedAPIPath(path, spec) {
+  if (spec === "V2-032") return isAllowedV2032Path(path);
   if (!usesCurrentAPIRouteRoots(spec)) return isAllowedV2004Path(path);
   if (["/health", "/readiness", "/metrics", "/v1/openapi.json"].includes(path)) return true;
   if (isStaticAssetPath(path)) return true;
@@ -1268,6 +1275,8 @@ export function isAllowedAPIPath(path, spec) {
     /^\/v1\/operator\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))?$/,
     /^\/v1\/owner\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))?$/,
     /^\/v1\/admin\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))?$/,
+    /^\/v1\/internal\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))*$/,
+    /^\/v1\/support\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))*$/,
     /^\/v1\/mobile\/(?:customer|picker|rider)\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))?$/,
     /^\/v1\/web\/\{surface\}\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))?$/,
   ].some((pattern) => pattern.test(path));

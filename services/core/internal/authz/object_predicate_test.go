@@ -105,6 +105,42 @@ func TestEvaluateObjectPredicateAllowsSupportCaseAccessForCaseTenant(t *testing.
 	}
 }
 
+func TestEvaluateObjectPredicateRequiresExactSupportCaseWhenActorIsCaseBound(t *testing.T) {
+	decision := EvaluateObjectPredicate(
+		Actor{
+			ID:                   "support-1",
+			Type:                 "platform_member",
+			Capabilities:         []string{"support.case.read"},
+			SupportCaseTenantIDs: []string{"tenant-b"},
+			SupportCaseObjectIDs: []string{"case-object-1"},
+		},
+		Object{ID: "case-object-2", TenantID: "tenant-b", Exists: true},
+		"support.case.read",
+		PredicateSupportCaseAccess,
+	)
+	if decision.Allowed || decision.Code != "object.not_found" {
+		t.Fatalf("expected support case access to deny wrong exact case, got %#v", decision)
+	}
+}
+
+func TestEvaluateObjectPredicateAllowsExactSupportCaseWhenActorIsCaseBound(t *testing.T) {
+	decision := EvaluateObjectPredicate(
+		Actor{
+			ID:                   "support-1",
+			Type:                 "platform_member",
+			Capabilities:         []string{"support.case.read"},
+			SupportCaseTenantIDs: []string{"tenant-b"},
+			SupportCaseObjectIDs: []string{"case-object-1"},
+		},
+		Object{ID: "case-object-1", TenantID: "tenant-b", Exists: true},
+		"support.case.read",
+		PredicateSupportCaseAccess,
+	)
+	if !decision.Allowed {
+		t.Fatalf("expected support case access to allow exact case, got %#v", decision)
+	}
+}
+
 func TestEvaluateObjectPredicateHidesProviderMappingForNonProviderActor(t *testing.T) {
 	decision := EvaluateObjectPredicate(
 		Actor{

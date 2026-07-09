@@ -88,6 +88,24 @@ export const REQUIRED_V2_026_VERIFICATION_COMMANDS = [
   "corepack pnpm launch:smoke -- --spec V2-026 --window v2-026-staging-candidate-001 --env staging --mode auth-rollback --actor-role role:sre_oncall --request-id req_v2_026_rollback_001",
 ];
 
+export const REQUIRED_V2_032_VERIFICATION_COMMANDS = [
+  "Push-Location services/core; go test ./internal/sourcetruth -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }",
+  "corepack pnpm source-truth:guardrail -- --spec V2-032 --report json",
+  "corepack pnpm source-truth:flow -- --spec V2-032 --report json",
+  "corepack pnpm source-truth:forbidden-scope -- --spec V2-032 --report json",
+  "corepack pnpm db:migration:check --report json --spec V2-032",
+  "corepack pnpm repo:spec",
+  "corepack pnpm flags:contract",
+  "corepack pnpm api:lint --report json --spec V2-032",
+  "corepack pnpm api:check-drift --report json --spec V2-032",
+  "corepack pnpm api:compat --report json --spec V2-032",
+  "corepack pnpm repo:observability -- --spec V2-032 --report json",
+  "corepack pnpm repo:security -- --spec V2-032 --report json",
+  "corepack pnpm repo:production-ready:test",
+  "corepack pnpm production-readiness:pack -- --spec V2-032 --out docs/release/production-readiness/v2-032/reviewer-packet.md",
+  "corepack pnpm repo:production-ready -- --spec V2-032 --packet docs/release/production-readiness/v2-032/reviewer-packet.md --report json",
+];
+
 const V2_026_SENSITIVE_KEY_PATTERN = /(?:^|_)(?:raw_)?(?:otp|phone|token|refresh_token|bearer_token|cookie|cookies|kratos_session_id|raw_kratos_session|webauthn_payload|totp_secret|provider_secret|private_key|payment_identifier|payment_id|razorpay_payment_id|upi_id|vpa|full_address|address_line1|address_line2|provider_payload|request_body|response_body)(?:$|_)/i;
 const V2_026_SENSITIVE_VALUE_PATTERNS = [
   { label: "raw phone", pattern: /\+91[- ]?[6-9][0-9]{9}\b/i },
@@ -101,7 +119,8 @@ const V2_026_SENSITIVE_VALUE_PATTERNS = [
 ];
 
 export function validateVerificationEvidence(entries, requiredCommands = REQUIRED_V2_001_VERIFICATION_COMMANDS) {
-  const validateSensitiveEvidence = requiredCommands === REQUIRED_V2_026_VERIFICATION_COMMANDS;
+  const validateSensitiveEvidence = requiredCommands === REQUIRED_V2_026_VERIFICATION_COMMANDS
+    || requiredCommands === REQUIRED_V2_032_VERIFICATION_COMMANDS;
   const evidenceByCommand = new Map(entries.map((entry) => [entry.command, entry]));
   const missing_commands = requiredCommands.filter((command) => !evidenceByCommand.has(command));
   const invalid_entries = entries

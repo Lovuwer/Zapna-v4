@@ -64,11 +64,11 @@ func EvaluateObjectPredicate(actor Actor, object Object, capability string, pred
 			return allow("authorization.owner.allowed")
 		}
 	case PredicateSupportCaseAccess:
-		if slices.Contains(actor.SupportCaseTenantIDs, object.TenantID) {
+		if actorHasSupportCaseAccess(actor, object) {
 			return allow("authorization.support_case.allowed")
 		}
 	case PredicatePlatformAdminCase:
-		if actor.PlatformAdmin && slices.Contains(actor.SupportCaseTenantIDs, object.TenantID) {
+		if actor.PlatformAdmin && actorHasSupportCaseAccess(actor, object) {
 			return allow("authorization.platform_case.allowed")
 		}
 	case PredicateSystemWorkerSource:
@@ -91,12 +91,19 @@ func actorCanCrossTenant(actor Actor, object Object, predicate string) bool {
 	case PredicateProviderServerMapping:
 		return actor.Type == "provider" && object.ProviderAccountRef != ""
 	case PredicateSupportCaseAccess:
-		return slices.Contains(actor.SupportCaseTenantIDs, object.TenantID)
+		return actorHasSupportCaseAccess(actor, object)
 	case PredicatePlatformAdminCase:
-		return actor.PlatformAdmin && slices.Contains(actor.SupportCaseTenantIDs, object.TenantID)
+		return actor.PlatformAdmin && actorHasSupportCaseAccess(actor, object)
 	default:
 		return false
 	}
+}
+
+func actorHasSupportCaseAccess(actor Actor, object Object) bool {
+	if !slices.Contains(actor.SupportCaseTenantIDs, object.TenantID) {
+		return false
+	}
+	return len(actor.SupportCaseObjectIDs) == 0 || slices.Contains(actor.SupportCaseObjectIDs, object.ID)
 }
 
 func allow(event string) Decision {

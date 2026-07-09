@@ -30,6 +30,7 @@ import (
 	"github.com/zapna/core/internal/observability"
 	"github.com/zapna/core/internal/pagination"
 	"github.com/zapna/core/internal/ratelimit"
+	"github.com/zapna/core/internal/sourcetruth"
 )
 
 type Options struct {
@@ -38,27 +39,32 @@ type Options struct {
 	Readiness   api.ReadinessChecker
 	Now         func() time.Time
 
-	RouteLifecycleOverrides           map[string]apiversioning.RouteLifecycleDecision
-	CompatibilityPolicy               *apiversioning.CompatibilityPolicy
-	CompatibilityStateResolver        apiversioning.CompatibilityStateResolver
-	CompatibilityTelemetry            apiversioning.RawCompatibilityTelemetrySink
-	MobileKillSwitch                  MobileKillSwitchEvaluator
-	MobileSurfaceRegistered           MobileSurfaceRegistrationEvaluator
-	WebBuilds                         map[string]apiversioning.WebBuildPolicy
-	StepUpJWKSProvider                authstepup.StepUpJWKSProvider
-	OTPService                        authstepup.OTPAPI
-	SessionService                    authstepup.SessionAPI
-	StepUpChallengeService            authstepup.StepUpChallengeAPI
-	SupportRecoveryService            authstepup.SupportRecoveryAPI
-	IdempotencyStore                  idempotency.Store
-	IdempotencyAuditWriter            audit.Writer
-	RouteSecurityResolver             RouteSecurityResolver
-	AdminService                      *apiversioning.AdminService
-	AdminContextResolver              AdminContextResolver
-	InternalContractBearerTokenSHA256 string
-	PaginationCursorSecret            string
-	MetaRateLimit                     int
-	MetaRateLimitWindow               time.Duration
+	RouteLifecycleOverrides                     map[string]apiversioning.RouteLifecycleDecision
+	CompatibilityPolicy                         *apiversioning.CompatibilityPolicy
+	CompatibilityStateResolver                  apiversioning.CompatibilityStateResolver
+	CompatibilityTelemetry                      apiversioning.RawCompatibilityTelemetrySink
+	MobileKillSwitch                            MobileKillSwitchEvaluator
+	MobileSurfaceRegistered                     MobileSurfaceRegistrationEvaluator
+	WebBuilds                                   map[string]apiversioning.WebBuildPolicy
+	StepUpJWKSProvider                          authstepup.StepUpJWKSProvider
+	OTPService                                  authstepup.OTPAPI
+	SessionService                              authstepup.SessionAPI
+	StepUpChallengeService                      authstepup.StepUpChallengeAPI
+	SupportRecoveryService                      authstepup.SupportRecoveryAPI
+	IdempotencyStore                            idempotency.Store
+	IdempotencyAuditWriter                      audit.Writer
+	RouteSecurityResolver                       RouteSecurityResolver
+	SourceTruthGuardrailRouteSecurityResolver   RouteSecurityResolver
+	SourceTruthGuardrailEventStore              sourcetruth.GuardrailEventStore
+	SourceTruthDiagnosticsRouteSecurityResolver RouteSecurityResolver
+	SourceTruthDiagnosticsEventReader           sourcetruth.GuardrailSupportEventReader
+	SourceTruthFlags                            sourcetruth.SourceTruthFlags
+	AdminService                                *apiversioning.AdminService
+	AdminContextResolver                        AdminContextResolver
+	InternalContractBearerTokenSHA256           string
+	PaginationCursorSecret                      string
+	MetaRateLimit                               int
+	MetaRateLimitWindow                         time.Duration
 }
 
 type MobileKillSwitchEvaluator func(*http.Request, apiversioning.MobileHeaders, apiversioning.RouteContext) bool
@@ -90,6 +96,9 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 	}
 	if options.Now == nil {
 		options.Now = func() time.Time { return time.Now().UTC() }
+	}
+	if options.SourceTruthFlags.IsZero() {
+		options.SourceTruthFlags = sourcetruth.DefaultSourceTruthFlags()
 	}
 	routeRecordList := api.RuntimeRouteRecords(info)
 	controlPlan := newRuntimeRouteControlPlan(routeRecordList)
@@ -230,6 +239,54 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 			"api_version":    apiversioning.DefaultAPIVersion,
 		}, requestIDFromResponse(w), apiversioning.DefaultAPIVersion, options.Now()))
 	})))
+
+	sourceTruthGuardrailRecord := routeRecords[routeKey(http.MethodPost, "/v1/internal/source-truth/guardrails/check")]
+	registerRuntimeRouteControls(controlPlan, sourceTruthGuardrailRecord,
+		runtimeControlEvidence(runtimeControlTenant, "worker_source_tenant_context"),
+		runtimeControlEvidence(runtimeControlRateLimit, "admin_high_risk_policy"),
+		runtimeControlEvidence(runtimeControlIdempotency, "http_idempotency_middleware"),
+		runtimeControlEvidence(runtimeControlAudit, "source_truth_guardrail_check_audit"),
+	)
+	sourceTruthGuardrailOptions := options
+	if options.SourceTruthGuardrailRouteSecurityResolver != nil {
+		sourceTruthGuardrailOptions.RouteSecurityResolver = options.SourceTruthGuardrailRouteSecurityResolver
+	} else {
+		sourceTruthGuardrailOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+	}
+	sourceTruthGuardrailHandler := withRouteSecurityControls(sourceTruthGuardrailRecord, sourceTruthGuardrailOptions, routeLimiter, sourcetruth.NewStoredCheckHTTPHandlerWithActorAndFlags(options.Now, sourceTruthGuardrailScopeValidator, options.SourceTruthGuardrailEventStore, sourceTruthGuardrailActorID, options.SourceTruthFlags))
+	router.Post("/v1/internal/source-truth/guardrails/check", withRouteLifecycle(sourceTruthGuardrailRecord, options, func(w http.ResponseWriter, r *http.Request) {
+		if options.Listener != api.ListenerInternal {
+			writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+			return
+		}
+		if internalContractRequired(options) && !internalAPIVersionAllowed(r, options) {
+			writeProblem(w, r, api.NewProblem("api.internal_version_unsupported", requestIDFromResponse(w), nil, map[string]any{"required_internal_api_version": apiversioning.InternalAPIVersion}), nil)
+			return
+		}
+		sourceTruthGuardrailHandler(w, r)
+	}))
+
+	sourceTruthDiagnosticsRecord := routeRecords[routeKey(http.MethodGet, "/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}")]
+	registerRuntimeRouteControls(controlPlan, sourceTruthDiagnosticsRecord,
+		runtimeControlEvidence(runtimeControlTenant, "support_source_truth_diagnostics_case_context"),
+		runtimeControlEvidence(runtimeControlRateLimit, "support_source_truth_diagnostics_read_policy"),
+		runtimeControlEvidence(runtimeControlObject, "support_case_access"),
+		runtimeControlEvidence(runtimeControlAudit, "source_truth_diagnostics_read_audit"),
+	)
+	sourceTruthDiagnosticsOptions := options
+	if options.SourceTruthDiagnosticsRouteSecurityResolver != nil {
+		sourceTruthDiagnosticsOptions.RouteSecurityResolver = options.SourceTruthDiagnosticsRouteSecurityResolver
+	} else if options.Environment == api.EnvironmentProduction {
+		sourceTruthDiagnosticsOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+	}
+	sourceTruthDiagnosticsReader := options.SourceTruthDiagnosticsEventReader
+	if sourceTruthDiagnosticsReader == nil {
+		if supportReader, ok := options.SourceTruthGuardrailEventStore.(sourcetruth.GuardrailSupportEventReader); ok {
+			sourceTruthDiagnosticsReader = supportReader
+		}
+	}
+	sourceTruthDiagnosticsHandler := withRouteSecurityControls(sourceTruthDiagnosticsRecord, sourceTruthDiagnosticsOptions, routeLimiter, sourcetruth.NewDiagnosticsHTTPHandlerWithActor(options.Now, sourceTruthDiagnosticsReader, options.IdempotencyAuditWriter, options.SourceTruthFlags, sourceTruthDiagnosticsActorID))
+	router.Get("/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}", withRouteLifecycle(sourceTruthDiagnosticsRecord, options, sourceTruthDiagnosticsHandler))
 
 	versionPolicyRecord := routeRecords[routeKey(http.MethodGet, "/v1/_meta/version-policy")]
 	registerRuntimeRouteControls(controlPlan, versionPolicyRecord,
@@ -615,6 +672,54 @@ func withRouteSecurityControls(record api.RouteRecord, options Options, limiter 
 		handler = withRouteTenantAuthorization(record, options, handler)
 	}
 	return handler
+}
+
+func sourceTruthGuardrailScopeValidator(r *http.Request, request sourcetruth.CheckRequest) error {
+	security, ok := storefrontRouteSecurityContext(r)
+	if !ok {
+		return sourcetruth.ValidationError{Field: "store_id", Message: "trusted worker scope is required"}
+	}
+	storeID := firstRouteAuditValue(
+		security.TenantInput.WorkerSourceTenantID,
+		security.Actor.TenantID,
+		security.TenantInput.AuthenticatedTenantID,
+		security.Object.TenantID,
+		security.TenantInput.ObjectTenantID,
+	)
+	if storeID == "" {
+		return sourcetruth.ValidationError{Field: "store_id", Message: "trusted worker store scope is required"}
+	}
+	if strings.TrimSpace(request.StoreID) != storeID {
+		return sourcetruth.ValidationError{Field: "store_id", Message: "store_id does not match authenticated worker scope"}
+	}
+	outletID := strings.TrimSpace(security.Object.ID)
+	if outletID == "" || outletID == "checkSourceTruthGuardrail" {
+		return sourcetruth.ValidationError{Field: "outlet_id", Message: "trusted worker outlet scope is required"}
+	}
+	if strings.TrimSpace(request.OutletID) != outletID {
+		return sourcetruth.ValidationError{Field: "outlet_id", Message: "outlet_id does not match authenticated worker scope"}
+	}
+	return nil
+}
+
+func sourceTruthGuardrailActorID(r *http.Request) string {
+	security, ok := storefrontRouteSecurityContext(r)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(security.Actor.ID)
+}
+
+func sourceTruthDiagnosticsActorID(r *http.Request) string {
+	security, ok := storefrontRouteSecurityContext(r)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(security.Actor.ID)
+}
+
+func sourceTruthGuardrailMissingRouteSecurityResolver(*http.Request, api.RouteRecord) (RouteSecurityContext, error) {
+	return RouteSecurityContext{}, authz.ErrCapabilityMissing
 }
 
 func withAdminRateLimit(record api.RouteRecord, options Options, limiter *ratelimit.Limiter, next http.HandlerFunc) http.HandlerFunc {
@@ -1752,6 +1857,24 @@ func routeRateLimitBucketKey(policy ratelimit.Policy, record api.RouteRecord, r 
 		return valueOrUnknown(chi.URLParam(r, "challenge_id"), "unknown_challenge") + ":" + route
 	case "case_id":
 		return valueOrUnknown(chi.URLParam(r, "case_id"), "unknown_case") + ":" + route
+	case "actor_id:support_case_id":
+		actorID := ""
+		if security, ok := storefrontRouteSecurityContext(r); ok {
+			actorID = strings.TrimSpace(security.Actor.ID)
+		}
+		if actorID == "" {
+			actorID = authSessionEvidenceMaterial(r)
+		}
+		supportCaseID := strings.TrimSpace(r.URL.Query().Get("case_id"))
+		if supportCaseID == "" {
+			supportCaseID = strings.TrimSpace(r.Header.Get(sourcetruth.DiagnosticsSupportCaseIDHeader))
+		}
+		if supportCaseID == "" {
+			supportCaseID = strings.TrimSpace(chi.URLParam(r, "case_id"))
+		}
+		return audit.HashValue("rate_limit_actor", valueOrUnknown(actorID, "unknown_actor")) + ":" +
+			audit.HashValue("rate_limit_support_case", valueOrUnknown(supportCaseID, "unknown_case")) + ":" +
+			route
 	}
 	authorization := strings.TrimSpace(r.Header.Get("Authorization"))
 	session := strings.TrimSpace(r.Header.Get("Cookie")) + "\x00" + strings.TrimSpace(r.Header.Get("X-Kratos-Session"))

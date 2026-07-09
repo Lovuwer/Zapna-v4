@@ -1,0 +1,88 @@
+{
+  "schema_version": "gate-output.v1",
+  "gate": "repo:observability",
+  "gate_id": "repo-observability",
+  "status_check_name": "repo-observability",
+  "command": "C:\\Users\\Joel\\.local\\bin\\node.exe C:\\Users\\Joel\\.config\\superpowers\\worktrees\\Zapna-v3-master\\v2-032-01-guardrail-registry\\scripts\\repo\\observability-gate.ts -- --spec V2-032 --report json",
+  "exit_code": 0,
+  "result": "passed",
+  "mode": "blocking",
+  "status": "pass",
+  "generated_at": "2026-07-09T03:18:38.807Z",
+  "started_at": "2026-07-09T03:18:38.807Z",
+  "ended_at": "2026-07-09T03:18:38.807Z",
+  "duration_ms": 0,
+  "commit_sha": "ce02a49bd83f9f094942c0a1dcb19b3b8073ef4f",
+  "branch": "local",
+  "ci_run_id": "local",
+  "correlation_id": "local-repo:observability",
+  "owner": "Platform/SRE",
+  "artifacts": [],
+  "errors": [],
+  "privacy_classification": "internal_operational",
+  "owner_resolution_pending": false,
+  "summary": {
+    "passed": 5,
+    "failed": 0,
+    "warnings": 0
+  },
+  "checks": [
+    {
+      "code": "OBS-V2-032-METRIC",
+      "status": "pass",
+      "message": "source_truth_guardrail_check_total is declared in the V2-032 source-truth observability fixture.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "scripts/repo/fixtures/v2-032/source-truth-observability.prom"
+      ]
+    },
+    {
+      "code": "OBS-V2-032-METRIC",
+      "status": "pass",
+      "message": "source_truth_guardrail_block_total is declared in the V2-032 source-truth observability fixture.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "scripts/repo/fixtures/v2-032/source-truth-observability.prom"
+      ]
+    },
+    {
+      "code": "OBS-V2-032-METRIC",
+      "status": "pass",
+      "message": "source_truth_import_pause_active is declared in the V2-032 source-truth observability fixture.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "scripts/repo/fixtures/v2-032/source-truth-observability.prom"
+      ]
+    },
+    {
+      "code": "OBS-V2-032-METRIC",
+      "status": "pass",
+      "message": "source_truth_diagnostics_read_total is declared in the V2-032 source-truth observability fixture.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "scripts/repo/fixtures/v2-032/source-truth-observability.prom"
+      ]
+    },
+    {
+      "code": "OBS-V2-032-BOUNDED-LABELS",
+      "status": "pass",
+      "message": "V2-032 source-truth metrics use bounded labels only.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "scripts/repo/fixtures/v2-032/source-truth-observability.prom"
+      ]
+    }
+  ],
+  "reviewed_checkout": {
+    "commit_sha": "ce02a49bd83f9f094942c0a1dcb19b3b8073ef4f",
+    "dirty": true,
+    "dirty_paths_sha256": "sha256:e25cba575aea160d8f6c2d23acf48f3b76a4e5a03655525a44176ffc5e1cb422",
+    "dirty_tree_sha256": "sha256:71b43c2ca98af9d4e8ccebcf115ea10517c9a552f74b2b83cb74a6c8dab7633d",
+    "dirty_path_count": 82
+  }
+}

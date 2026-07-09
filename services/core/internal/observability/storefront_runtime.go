@@ -70,6 +70,10 @@ var storefrontMetricNames = setOf(
 	"storefront_api_rate_limit_dependency_up",
 	"storefront_api_audit_write_duration_seconds_bucket",
 	"storefront_api_audit_events_total",
+	"source_truth_guardrail_check_total",
+	"source_truth_guardrail_block_total",
+	"source_truth_import_pause_active",
+	"source_truth_diagnostics_read_total",
 )
 
 func RecordStorefrontMetric(name string, labels map[string]string) error {

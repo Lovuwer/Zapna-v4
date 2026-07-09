@@ -40,6 +40,7 @@ func TestProblemEnvelopeCoversBaseTaxonomy(t *testing.T) {
 		"api.eas_rollout_missing_evidence":           {status: 422},
 		"api.mobile_policy_active_conflict":          {status: 409},
 		"audit.write_unavailable":                    {status: 503, retryable: true},
+		"source_truth.diagnostics.disabled":          {status: 404},
 		"mobile.force_upgrade_required":              {status: 426},
 		"mobile.runtime_blocked":                     {status: 426},
 		"mobile.unsupported_api_client":              {status: 426},

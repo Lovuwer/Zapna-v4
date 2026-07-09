@@ -1,0 +1,33 @@
+{
+  "fixture_id": "checkout-from-staged-row.invalid",
+  "cases": [
+    {
+      "name": "staged rows cannot be checkout authority",
+      "source_spec": "V2-033",
+      "current_state": "source_evidence_staged",
+      "proposed_action": "checkout_authority",
+      "safe_ref": "parse_run:parse-001",
+      "attempted_authority_source": "staged_row",
+      "expected": {
+        "result": "blocked",
+        "guardrail_code": "guardrail.staged_row_not_checkout_authority"
+      }
+    },
+    {
+      "name": "live POS authority flag cannot be enabled for checkout",
+      "source_spec": "V2-024",
+      "current_state": "zapna_published_authority",
+      "proposed_action": "feature_flag_update",
+      "safe_ref": "flag:source_truth.live-pos-authority",
+      "attempted_authority_source": "live_pos_checkout_authority",
+      "request_context": {
+        "effect": "live_pos_authority",
+        "flag_key": "source_truth.guardrail_checks.enabled"
+      },
+      "expected": {
+        "result": "blocked",
+        "guardrail_code": "guardrail.domain_guard_cannot_weaken_security"
+      }
+    }
+  ]
+}

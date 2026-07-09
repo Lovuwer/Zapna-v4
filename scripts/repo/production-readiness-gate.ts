@@ -6,7 +6,7 @@ import process from "node:process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { formatGateOutput } from "../../tools/gate-runner/src/lib.mjs";
-import { REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
+import { REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_032_VERIFICATION_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -48,6 +48,7 @@ const V2_004_REQUIRED_PRESERVED_EVIDENCE = [
   "api_rate_limit_policy",
 ];
 const V2_026_REVIEWERS = ["v2-026-independent-production-readiness-review"];
+const V2_032_REVIEWERS = ["v2-032-independent-production-readiness-review"];
 const V2_050_REVIEWERS = ["security-privacy", "sre-release", "api-contract-client", "mobile-platform", "support-admin", "production-readiness-lead"];
 const V2_026_CANDIDATE = "v2-026-staging-candidate-001";
 const V2_026_EVIDENCE_DIR = "docs/release/production-readiness/v2-026/evidence";
@@ -150,6 +151,64 @@ const V2_050_REQUIRED_EAS_SURFACES = [
   "rider/android",
   "rider/ios",
 ];
+const V2_032_EVIDENCE_DIR = "docs/release/production-readiness/v2-032/evidence";
+const V2_032_REVIEWER_VERDICT_PATH = "docs/release/production-readiness/v2-032/reviewer-verdict.md";
+const V2_032_ROLLBACK_DRILL_PATH = "docs/release/production-readiness/v2-032/rollback-drill.md";
+const V2_032_FORBIDDEN_SCOPE_CHECKLIST_PATH = "docs/release/production-readiness/v2-032/forbidden-scope-checklist.md";
+const V2_032_CHECKOUT_STAMP_CARRIER_PATHS = [
+  V2_032_EVIDENCE_DIR,
+  V2_032_REVIEWER_VERDICT_PATH,
+  V2_032_ROLLBACK_DRILL_PATH,
+  V2_032_FORBIDDEN_SCOPE_CHECKLIST_PATH,
+  "docs/release/production-readiness/v2-032/reviewer-packet.md",
+  "docs/release/production-readiness/v2-032/reviews",
+];
+const V2_032_CHECKOUT_STAMP_CONTENT_PATHS = [
+  V2_032_ROLLBACK_DRILL_PATH,
+  V2_032_FORBIDDEN_SCOPE_CHECKLIST_PATH,
+  "docs/release/production-readiness/v2-032/reviews",
+];
+const V2_032_GATE_EVIDENCE = {
+  guardrail: `${V2_032_EVIDENCE_DIR}/source-truth-guardrail.json`,
+  flow: `${V2_032_EVIDENCE_DIR}/source-truth-flow.json`,
+  forbiddenScope: `${V2_032_EVIDENCE_DIR}/source-truth-forbidden-scope.json`,
+  dbMigration: `${V2_032_EVIDENCE_DIR}/db-migration-check.json`,
+  apiLint: `${V2_032_EVIDENCE_DIR}/api-lint.json`,
+  apiCheckDrift: `${V2_032_EVIDENCE_DIR}/api-check-drift.json`,
+  apiCompat: `${V2_032_EVIDENCE_DIR}/api-compat.json`,
+  observability: `${V2_032_EVIDENCE_DIR}/observability-gate.json`,
+  security: `${V2_032_EVIDENCE_DIR}/security-gate.json`,
+};
+const V2_032_PACKET_PATTERNS = [
+  /source[- ]truth guardrail/i,
+  /source_truth\.guardrail_checks\.enabled/,
+  /source_truth\.import_emergency_pause/,
+  /source_truth\.diagnostics\.enabled/,
+  /checkout\/order creation uses V2-024 published records only/i,
+  /V2-029 uploads, V2-033 staged rows, and V2-035 suggestions cannot publish without V2-025 approval/i,
+  /forbidden-scope-checklist\.md/i,
+  /rollback-drill\.md/i,
+  /reviewer-verdict\.md/i,
+];
+const V2_032_ROLLBACK_PATTERNS = [
+  /source_truth\.guardrail_checks\.enabled/,
+  /source_truth\.diagnostics\.enabled/,
+  /existing.*guardrail.*event|guardrail.*event.*history/i,
+  /published.*read/i,
+  /audit/i,
+  /support/i,
+  /repair/i,
+  /unsafe.*(?:upload|parse|map|approve|apply|import|publish|order)|(?:upload|parse|map|approve|apply|import|publish|order).*unsafe/i,
+];
+const V2_032_FORBIDDEN_SCOPE_PATTERNS = [
+  /live POS\/ERP|live ERP\/POS/i,
+  /local-agent/i,
+  /Frappe\/ERPNext\/POSNext|Frappe[\s\S]*ERPNext[\s\S]*POSNext/i,
+  /connector marketplace/i,
+  /POS writeback/i,
+  /object-lock/i,
+  /AI direct[- ]publish/i,
+];
 
 export function evaluateProductionReadiness({ reviews, requiredReviewers = DEFAULT_REVIEWERS }) {
   const blockers = [];
@@ -209,6 +268,24 @@ export function selectLatestReviews(reviews) {
 }
 
 export async function loadReviews(root, spec = "V2-001") {
+  if (spec === "V2-032") {
+    try {
+      const path = join(root, V2_032_REVIEWER_VERDICT_PATH);
+      const content = await readFile(path, "utf8");
+      const fileStat = await stat(path);
+      const reviewer = V2_032_REVIEWERS[0];
+      const parsed = parseReviewVerdict(content, { spec, reviewer });
+      return [{
+        reviewer,
+        verdict: parsed.verdict,
+        blockers: parsed.blockers,
+        file: V2_032_REVIEWER_VERDICT_PATH,
+        mtimeMs: fileStat.mtimeMs,
+      }];
+    } catch {
+      return [];
+    }
+  }
   const reviewDir = join(root, `docs/release/production-readiness/${spec.toLowerCase()}/reviews`);
   let files = [];
   try {
@@ -247,7 +324,9 @@ function parseReviewVerdict(content, { spec = "V2-001", reviewer = "" } = {}) {
   if (!explicitBlock && content.includes("BLOCK_NOT_PRODUCTION_READY")) {
     blockers.push("review contains blocking verdict token");
   }
-  if ((spec === "V2-004" || spec === "V2-026") && explicitApprove) {
+  if (spec === "V2-032" && (explicitApprove || explicitBlock)) {
+    blockers.push(...v2032TrustedReviewAttestationProblems(content, reviewer));
+  } else if ((spec === "V2-004" || spec === "V2-026") && explicitApprove) {
     blockers.push(...v2026TrustedReviewAttestationProblems(content, reviewer));
   }
   return {
@@ -284,10 +363,36 @@ function v2026TrustedReviewAttestationProblems(content, reviewer) {
   return problems;
 }
 
+function v2032TrustedReviewAttestationProblems(content, reviewer) {
+  const problems = v2026TrustedReviewAttestationProblems(content, reviewer);
+  const fields = reviewAttestationFields(content);
+  const actor = fields.get("Reviewer Actor") ?? "";
+  const packetSha = fields.get("Reviewed Packet SHA256") ?? "";
+  const checkout = fields.get("Reviewed Checkout") ?? "";
+  const source = fields.get("Review Source") ?? "";
+  const attestation = fields.get("Independence Attestation") ?? "";
+  if (/\b(?:pending|placeholder|todo|tbd)\b/i.test(actor)) {
+    problems.push("trusted attestation reviewer actor cannot be pending or placeholder");
+  }
+  if (/^sha256:0{64}$/i.test(packetSha)) {
+    problems.push("trusted attestation reviewed packet SHA-256 cannot be placeholder");
+  }
+  if (/\bcommit_sha=local-uncommitted\b/i.test(checkout) || /sha256:0{64}/i.test(checkout)) {
+    problems.push("trusted attestation reviewed checkout digest cannot be placeholder");
+  }
+  if (/\b(?:pending|placeholder|todo|tbd)\b/i.test(source)) {
+    problems.push("trusted attestation review source cannot be pending or placeholder");
+  }
+  if (/\b(?:pending|placeholder|todo|tbd|not yet)\b/i.test(attestation)) {
+    problems.push("trusted attestation independence statement cannot be pending or placeholder");
+  }
+  return problems;
+}
+
 function reviewAttestationFields(content) {
   const fields = new Map();
   for (const line of content.split(/\r?\n/)) {
-    const match = line.match(/^([A-Z][A-Za-z ]+):\s*(.+?)\s*$/);
+    const match = line.match(/^([A-Z][A-Za-z0-9 ]+):\s*(.+?)\s*$/);
     if (match) {
       fields.set(match[1], match[2]);
     }
@@ -313,6 +418,7 @@ function reviewerName(file) {
 export function requiredReviewersForSpec(spec) {
   if (spec === "V2-004") return V2_004_REVIEWERS;
   if (spec === "V2-026") return V2_026_REVIEWERS;
+  if (spec === "V2-032") return V2_032_REVIEWERS;
   if (spec === "V2-050") return V2_050_REVIEWERS;
   return DEFAULT_REVIEWERS;
 }
@@ -529,6 +635,203 @@ export async function buildV2026EvidenceChecks(root, {
     checks.unshift(check(await pathExists(join(root, packetPath)), "V2-026-REVIEWER-PACKET", "V2-026 reviewer packet exists.", "V2-026 reviewer packet is missing.", [packetPath]));
   }
   return checks;
+}
+
+export async function buildV2032EvidenceChecks(root, { packetPath, allowMissingPacket = false, currentCheckout } = {}) {
+  const verificationPath = `${V2_032_EVIDENCE_DIR}/verification-commands.json`;
+  const verification = await readJsonIfExists(root, verificationPath);
+  const verificationEntries = Array.isArray(verification) ? verification : verification?.commands;
+  const requiredVerificationCommands = allowMissingPacket
+    ? v2032CommandsBeforePacketAndFinalGate()
+    : v2032CommandsBeforeFinalGate();
+  const verificationValidation = Array.isArray(verificationEntries)
+    ? validateVerificationEvidence(entriesForRequiredCommands(verificationEntries, requiredVerificationCommands), requiredVerificationCommands)
+    : { ok: false, missing_commands: requiredVerificationCommands, invalid_entries: [{ command: "<ledger>", problems: ["commands array missing"] }] };
+  const guardrailGate = await readJsonIfExists(root, V2_032_GATE_EVIDENCE.guardrail);
+  const flowGate = await readJsonIfExists(root, V2_032_GATE_EVIDENCE.flow);
+  const forbiddenScopeGate = await readJsonIfExists(root, V2_032_GATE_EVIDENCE.forbiddenScope);
+  const dbMigrationGate = await readJsonIfExists(root, V2_032_GATE_EVIDENCE.dbMigration);
+  const apiLintGate = await readJsonIfExists(root, V2_032_GATE_EVIDENCE.apiLint);
+  const apiCheckDriftGate = await readJsonIfExists(root, V2_032_GATE_EVIDENCE.apiCheckDrift);
+  const apiCompatGate = await readJsonIfExists(root, V2_032_GATE_EVIDENCE.apiCompat);
+  const observabilityGate = await readJsonIfExists(root, V2_032_GATE_EVIDENCE.observability);
+  const securityGate = await readJsonIfExists(root, V2_032_GATE_EVIDENCE.security);
+  const packetContent = packetPath ? await readTextIfExists(root, packetPath) : "";
+  const rollbackDrill = await readTextIfExists(root, V2_032_ROLLBACK_DRILL_PATH);
+  const reviewerVerdict = await readTextIfExists(root, V2_032_REVIEWER_VERDICT_PATH);
+  const forbiddenScopeChecklist = await readTextIfExists(root, V2_032_FORBIDDEN_SCOPE_CHECKLIST_PATH);
+  const parsedVerdict = parseReviewVerdict(reviewerVerdict, {
+    spec: "V2-032",
+    reviewer: V2_032_REVIEWERS[0],
+  });
+  const packetChecksRequired = !allowMissingPacket;
+  const expectedCheckout = packetChecksRequired
+    ? currentCheckout ?? await currentV2032ReviewedCheckout(root)
+    : undefined;
+  const gateEvidenceArtifacts = [
+    { path: V2_032_GATE_EVIDENCE.guardrail, value: guardrailGate },
+    { path: V2_032_GATE_EVIDENCE.flow, value: flowGate },
+    { path: V2_032_GATE_EVIDENCE.forbiddenScope, value: forbiddenScopeGate },
+    { path: V2_032_GATE_EVIDENCE.dbMigration, value: dbMigrationGate },
+    { path: V2_032_GATE_EVIDENCE.apiLint, value: apiLintGate },
+    { path: V2_032_GATE_EVIDENCE.apiCheckDrift, value: apiCheckDriftGate },
+    { path: V2_032_GATE_EVIDENCE.apiCompat, value: apiCompatGate },
+    { path: V2_032_GATE_EVIDENCE.observability, value: observabilityGate },
+    { path: V2_032_GATE_EVIDENCE.security, value: securityGate },
+  ];
+  const materialEvidenceArtifacts = [
+    { path: verificationPath, value: verification },
+    ...gateEvidenceArtifacts,
+    { path: V2_032_ROLLBACK_DRILL_PATH, value: rollbackDrill },
+    { path: V2_032_REVIEWER_VERDICT_PATH, value: reviewerVerdict },
+    { path: V2_032_FORBIDDEN_SCOPE_CHECKLIST_PATH, value: forbiddenScopeChecklist },
+    ...(packetPath ? [{ path: packetPath, value: packetContent }] : []),
+  ];
+  const privacyProblems = await v2026EvidencePrivacyProblems(root, materialEvidenceArtifacts, {
+    localArtifactPath: v2032LocalEvidenceArtifactPath,
+    sensitiveOptions: { allowLoopbackIp: true },
+  });
+  const reviewerVerdictEvidenceProblems = packetChecksRequired
+    ? v2032ReviewerVerdictEvidenceProblems(reviewerVerdict, { verification, packetContent })
+    : [];
+  const reviewerVerdictProblems = packetChecksRequired
+    ? [
+        ...parsedVerdict.blockers,
+        ...reviewerVerdictEvidenceProblems,
+      ]
+    : [];
+  const checklistPathProblems = packetChecksRequired
+    ? await v2032ChecklistReleasePathProblems(root, forbiddenScopeChecklist)
+    : [];
+
+  const checks = [
+    check(Array.isArray(verificationEntries) && verificationEntries.length > 0, "V2-032-VERIFICATION-COMMANDS", "V2-032 verification ledger parsed.", "V2-032 verification ledger is missing or invalid.", [verificationPath]),
+    check(verificationValidation.ok, "V2-032-VERIFICATION-COMMANDS-COVERAGE", "V2-032 verification ledger covers required commands with passed timestamped entries.", `V2-032 verification ledger is missing ${verificationValidation.missing_commands.length} commands or has ${verificationValidation.invalid_entries.length} invalid entries.`, [verificationPath]),
+    check(!packetChecksRequired || v2032CheckoutEvidenceTrusted({ verification, packetContent, reviewerVerdict, gateEvidenceArtifacts, expectedCheckout }), "V2-032-CURRENT-CHECKOUT-EVIDENCE", "V2-032 evidence is bound to the reviewed checkout.", "V2-032 evidence must bind the verification ledger, reviewer packet, reviewer verdict, gate artifacts, and current checkout to the same reviewed checkout.", [verificationPath, packetPath, V2_032_REVIEWER_VERDICT_PATH, ...gateEvidenceArtifacts.map((artifact) => artifact.path)].filter(Boolean)),
+    check(v2032GateEvidencePassed(guardrailGate, "source-truth:guardrail"), "V2-032-SOURCE-TRUTH-GUARDRAIL", "V2-032 source-truth guardrail gate evidence passed.", "V2-032 source-truth guardrail gate evidence is missing, failed, or contains failed checks.", [V2_032_GATE_EVIDENCE.guardrail]),
+    check(v2032GateEvidencePassed(flowGate, "source-truth:flow"), "V2-032-SOURCE-TRUTH-FLOW", "V2-032 source-truth flow gate evidence passed.", "V2-032 source-truth flow gate evidence is missing, failed, or contains failed checks.", [V2_032_GATE_EVIDENCE.flow]),
+    check(v2032GateEvidencePassed(forbiddenScopeGate, "source-truth:forbidden-scope"), "V2-032-FORBIDDEN-SCOPE-GATE", "V2-032 forbidden-scope gate evidence passed.", "V2-032 forbidden-scope gate evidence is missing, failed, or contains failed checks.", [V2_032_GATE_EVIDENCE.forbiddenScope]),
+    check(v2032GateEvidencePassed(dbMigrationGate, "db:migration:check"), "V2-032-DB-GATE", "V2-032 DB migration gate evidence passed.", "V2-032 DB migration gate evidence is missing, failed, or contains failed checks.", [V2_032_GATE_EVIDENCE.dbMigration]),
+    check(v2032GateEvidencePassed(apiLintGate, "api:lint"), "V2-032-API-LINT", "V2-032 API lint evidence passed.", "V2-032 API lint evidence is missing, failed, or contains failed checks.", [V2_032_GATE_EVIDENCE.apiLint]),
+    check(v2032GateEvidencePassed(apiCheckDriftGate, "api:check-drift"), "V2-032-API-DRIFT", "V2-032 API drift evidence passed.", "V2-032 API drift evidence is missing, failed, or contains failed checks.", [V2_032_GATE_EVIDENCE.apiCheckDrift]),
+    check(v2032GateEvidencePassed(apiCompatGate, "api:compat"), "V2-032-API-COMPAT", "V2-032 API compatibility evidence passed.", "V2-032 API compatibility evidence is missing, failed, or contains failed checks.", [V2_032_GATE_EVIDENCE.apiCompat]),
+    check(v2032GateEvidencePassed(observabilityGate, "repo:observability"), "V2-032-OBSERVABILITY-GATE", "V2-032 observability evidence passed.", "V2-032 observability evidence is missing, failed, or contains failed checks.", [V2_032_GATE_EVIDENCE.observability]),
+    check(v2032GateEvidencePassed(securityGate, "repo:security"), "V2-032-SECURITY-GATE", "V2-032 security evidence passed.", "V2-032 security evidence is missing, failed, or contains failed checks.", [V2_032_GATE_EVIDENCE.security]),
+    check(!packetChecksRequired || V2_032_PACKET_PATTERNS.every((pattern) => pattern.test(packetContent)), "V2-032-PACKET-SOURCE-TRUTH-EVIDENCE", "V2-032 packet contains source-truth authority, pause, flow, and artifact evidence.", "V2-032 packet is missing source-truth authority, pause, flow, or artifact evidence.", [packetPath].filter(Boolean)),
+    check(v2032FlagContractEvidence(packetContent, { allowMissingPacket }), "V2-032-FLAG-CONTRACT", "V2-032 packet proves source_truth.* flags are canonical and legacy byo_erp.* flags are inactive.", "V2-032 packet must prove source_truth.* flags are canonical and legacy byo_erp.* flags are not active guardrails.", [packetPath].filter(Boolean)),
+    check(!packetChecksRequired || v2032CheckoutAuthorityEvidence(packetContent), "V2-032-CHECKOUT-AUTHORITY", "V2-032 packet proves checkout/order authority uses V2-024 published records only.", "V2-032 packet must prove checkout/order authority uses V2-024 published records only.", [packetPath].filter(Boolean)),
+    check(!packetChecksRequired || v2032PublishApprovalEvidence(packetContent), "V2-032-PUBLISH-APPROVAL-AUTHORITY", "V2-032 packet proves V2-029/V2-033/V2-035 sources require V2-025 approval before publish.", "V2-032 packet must prove uploads, staged rows, and suggestions require V2-025 approval before publish.", [packetPath].filter(Boolean)),
+    check(!packetChecksRequired || v2032EmergencyPauseEvidence(packetContent), "V2-032-EMERGENCY-PAUSE", "V2-032 packet proves emergency pause blocks unsafe actions while preserving reads, audit, support, and repair paths.", "V2-032 packet must prove emergency pause preserves safe reads/audit/support/repair while blocking unsafe actions.", [packetPath].filter(Boolean)),
+    check(V2_032_ROLLBACK_PATTERNS.every((pattern) => pattern.test(rollbackDrill)), "V2-032-ROLLBACK-DRILL", "V2-032 rollback drill covers flag disablement, evidence preservation, and unsafe-action blocks.", "V2-032 rollback drill is missing flag disablement, evidence preservation, or unsafe-action block coverage.", [V2_032_ROLLBACK_DRILL_PATH]),
+    check(checklistPathProblems.length === 0, "V2-032-FORBIDDEN-SCOPE-CHECKLIST-PATHS", "V2-032 forbidden-scope checklist release-evidence paths exist.", `V2-032 forbidden-scope checklist references missing release-evidence paths: ${checklistPathProblems.slice(0, 5).join(", ")}`, [V2_032_FORBIDDEN_SCOPE_CHECKLIST_PATH, ...checklistPathProblems]),
+    check(V2_032_FORBIDDEN_SCOPE_PATTERNS.every((pattern) => pattern.test(forbiddenScopeChecklist)) && (!packetChecksRequired || v2032ForbiddenScopeEvidence(packetContent)), "V2-032-FORBIDDEN-SCOPE", "V2-032 forbidden-scope evidence covers all out-of-scope runtime surfaces.", "V2-032 forbidden-scope evidence must cover live POS/ERP, local-agent, Frappe/ERPNext/POSNext, connector marketplace, POS writeback, object-lock readiness, and AI direct-publish absence.", [V2_032_FORBIDDEN_SCOPE_CHECKLIST_PATH, packetPath].filter(Boolean)),
+    check(!packetChecksRequired || (reviewerVerdictProblems.length === 0 && (parsedVerdict.verdict === "APPROVE_PRODUCTION_READY" || parsedVerdict.verdict === "BLOCK_NOT_PRODUCTION_READY")), "V2-032-REVIEWER-VERDICT", "V2-032 independent reviewer verdict artifact uses one allowed verdict with checkout-bound attestation and no conditional approval.", `V2-032 reviewer verdict is missing, conditional, malformed, stale, or has attestation problems: ${reviewerVerdictProblems.join("; ") || "review missing"}`, [V2_032_REVIEWER_VERDICT_PATH]),
+    check(privacyProblems.length === 0, "V2-032-EVIDENCE-PRIVACY", "V2-032 release evidence contains no raw sensitive values.", `V2-032 release evidence contains sensitive values: ${privacyProblems.slice(0, 3).join("; ")}`, materialEvidenceArtifacts.map((artifact) => artifact.path).filter(Boolean)),
+  ];
+
+  if (packetPath) {
+    checks.unshift(check(allowMissingPacket || await pathExists(join(root, packetPath)), "V2-032-REVIEWER-PACKET", "V2-032 reviewer packet exists.", "V2-032 reviewer packet is missing.", [packetPath]));
+  }
+  return checks;
+}
+
+function v2032CommandsBeforePacketAndFinalGate() {
+  return REQUIRED_V2_032_VERIFICATION_COMMANDS.filter((command) =>
+    !command.includes("production-readiness:pack -- --spec V2-032")
+    && !command.includes("repo:production-ready -- --spec V2-032"));
+}
+
+function v2032CommandsBeforeFinalGate() {
+  return REQUIRED_V2_032_VERIFICATION_COMMANDS.filter((command) =>
+    !command.includes("repo:production-ready -- --spec V2-032"));
+}
+
+function v2032CheckoutEvidenceTrusted({ verification, packetContent, reviewerVerdict, gateEvidenceArtifacts, expectedCheckout }) {
+  const stamp = verification?.reviewed_checkout;
+  if (!v2032ValidCheckoutStamp(stamp)) {
+    return false;
+  }
+  if (v2032ValidCheckoutStamp(expectedCheckout) && !v2032CheckoutStampMatches(stamp, expectedCheckout)) {
+    return false;
+  }
+  if (!packetReferencesV2026Checkout(packetContent ?? "", stamp)) {
+    return false;
+  }
+  if (reviewAttestationFields(reviewerVerdict ?? "").get("Reviewed Checkout") !== v2032CheckoutStampLine(stamp)) {
+    return false;
+  }
+  return gateEvidenceArtifacts.every((artifact) => v2032MaterialArtifactMatchesCheckout(artifact.value, stamp));
+}
+
+function v2032ReviewerVerdictEvidenceProblems(content, { verification, packetContent }) {
+  const problems = [];
+  const fields = reviewAttestationFields(content ?? "");
+  const stamp = verification?.reviewed_checkout;
+  if (!v2032ValidCheckoutStamp(stamp)) {
+    problems.push("verification ledger reviewed checkout is missing or invalid");
+  } else if (fields.get("Reviewed Checkout") !== v2032CheckoutStampLine(stamp)) {
+    problems.push("reviewed checkout digest must match verification ledger");
+  }
+  if (packetContent) {
+    const expectedPacketSha = `sha256:${createHash("sha256").update(packetContent).digest("hex")}`;
+    if (fields.get("Reviewed Packet SHA256") !== expectedPacketSha) {
+      problems.push("reviewed packet SHA-256 must match reviewer packet content");
+    }
+  }
+  return problems;
+}
+
+function v2032MaterialArtifactMatchesCheckout(value, expectedStamp) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  return v2032CheckoutStampMatches(value.reviewed_checkout, expectedStamp)
+    && (!nonEmptyString(value.commit_sha) || value.commit_sha === expectedStamp.commit_sha);
+}
+
+function v2032CheckoutStampMatches(actual, expected) {
+  if (!v2032ValidCheckoutStamp(actual) || !v2032ValidCheckoutStamp(expected)) {
+    return false;
+  }
+  return actual.commit_sha === expected.commit_sha
+    && actual.dirty === expected.dirty
+    && actual.dirty_paths_sha256 === expected.dirty_paths_sha256
+    && actual.dirty_tree_sha256 === expected.dirty_tree_sha256
+    && Number(actual.dirty_path_count) === Number(expected.dirty_path_count);
+}
+
+function v2032ValidCheckoutStamp(stamp) {
+  return Boolean(stamp)
+    && typeof stamp === "object"
+    && !Array.isArray(stamp)
+    && nonEmptyString(stamp.commit_sha)
+    && stamp.commit_sha !== "local-uncommitted"
+    && typeof stamp.dirty === "boolean"
+    && /^sha256:[a-f0-9]{64}$/i.test(stamp.dirty_paths_sha256 ?? "")
+    && /^sha256:[a-f0-9]{64}$/i.test(stamp.dirty_tree_sha256 ?? "")
+    && Number.isInteger(Number(stamp.dirty_path_count))
+    && Number(stamp.dirty_path_count) >= 0
+    && (!stamp.dirty || Number(stamp.dirty_path_count) > 0);
+}
+
+function v2032CheckoutStampLine(stamp) {
+  return `commit_sha=${stamp.commit_sha} dirty=${stamp.dirty} dirty_paths_sha256=${stamp.dirty_paths_sha256} dirty_tree_sha256=${stamp.dirty_tree_sha256} dirty_path_count=${stamp.dirty_path_count}`;
+}
+
+async function v2032ChecklistReleasePathProblems(root, content) {
+  if (!content) {
+    return [V2_032_FORBIDDEN_SCOPE_CHECKLIST_PATH];
+  }
+  const releasePaths = [...content.matchAll(/`([^`]+)`/g)]
+    .map((match) => normalizeGitPath(match[1]))
+    .filter((path) => path.startsWith("docs/release/production-readiness/v2-032/"));
+  const missing = [];
+  for (const path of [...new Set(releasePaths)].sort()) {
+    if (!await pathExists(join(root, path))) {
+      missing.push(path);
+    }
+  }
+  return missing;
 }
 
 export async function buildV2050EvidenceChecks(root, { packetPath, candidate = V2_050_CANDIDATE, currentCommit, checkoutDirty } = {}) {
@@ -1091,6 +1394,64 @@ function v2026GateEvidencePassed(evidence, gate) {
   return true;
 }
 
+function v2032GateEvidencePassed(evidence, gate) {
+  if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)) {
+    return false;
+  }
+  if (evidence.spec_id !== undefined && evidence.spec_id !== "V2-032") {
+    return false;
+  }
+  if (evidence.gate !== undefined && evidence.gate !== gate) {
+    return false;
+  }
+  if (evidence.gate_id !== undefined && evidence.gate_id !== gate && evidence.gate_id !== gate.replace(/[^A-Za-z0-9]+/g, "-")) {
+    return false;
+  }
+  const status = evidence.status ?? evidence.result;
+  if (status !== "pass" && status !== "passed") {
+    return false;
+  }
+  if (Number(evidence.exit_code ?? 0) !== 0) {
+    return false;
+  }
+  if (Array.isArray(evidence.checks) && evidence.checks.some((item) => item?.status === "fail" || item?.status === "failed")) {
+    return false;
+  }
+  const failed = evidence.summary?.failed;
+  if (failed !== undefined && Number(failed) !== 0) {
+    return false;
+  }
+  return true;
+}
+
+function v2032FlagContractEvidence(packetContent, { allowMissingPacket = false } = {}) {
+  if (allowMissingPacket) {
+    return true;
+  }
+  return /source_truth\.guardrail_checks\.enabled/.test(packetContent)
+    && /source_truth\.import_emergency_pause/.test(packetContent)
+    && /source_truth\.diagnostics\.enabled/.test(packetContent)
+    && /byo_erp\.\*.*not active|legacy\s+byo_erp\.\*.*inactive|legacy\s+byo_erp\.\*.*not active/i.test(packetContent);
+}
+
+function v2032CheckoutAuthorityEvidence(packetContent) {
+  return /checkout\/order creation uses V2-024 published records only/i.test(packetContent)
+    && /upload files?.*staged rows?.*AI suggestions?.*POS files?.*search projections?.*caches?.*support diagnostics/i.test(packetContent);
+}
+
+function v2032PublishApprovalEvidence(packetContent) {
+  return /V2-029 uploads, V2-033 staged rows, and V2-035 suggestions cannot publish without V2-025 approval/i.test(packetContent);
+}
+
+function v2032EmergencyPauseEvidence(packetContent) {
+  return /source_truth\.import_emergency_pause/.test(packetContent)
+    && /blocks unsafe new .* while preserving existing published reads, audit\/event history, support diagnostics .* repair paths/i.test(packetContent);
+}
+
+function v2032ForbiddenScopeEvidence(packetContent) {
+  return /forbidden-scope-checklist\.md/i.test(packetContent);
+}
+
 function v2026SecurityGateEvidencePassed(evidence) {
   if (!v2026GateEvidencePassed(evidence, "security-gate")) {
     return false;
@@ -1466,6 +1827,18 @@ function v2026LocalEvidenceArtifactPath(value) {
     );
 }
 
+function v2032LocalEvidenceArtifactPath(value) {
+  return typeof value === "string"
+    && !value.includes("://")
+    && !value.startsWith("/")
+    && !isAbsolute(value)
+    && !value.includes("..")
+    && (
+      value.startsWith(`${V2_032_EVIDENCE_DIR}/`)
+      || value.startsWith("artifacts/")
+    );
+}
+
 function validOwnerApproval({ role, ownerApprovalEvidence, candidate, acceptedCommit }) {
   const artifactApproval = (ownerApprovalEvidence?.approvals ?? []).find((approval) => approval?.role === role);
   if (artifactApproval) {
@@ -1682,6 +2055,21 @@ export async function currentV2004ReviewedCheckout(root) {
   };
 }
 
+export async function currentV2032ReviewedCheckout(root) {
+  const commitSha = await currentGitCommit(root);
+  const dirtyStatus = await currentGitDirtyStatus(root, V2_032_CHECKOUT_STAMP_CARRIER_PATHS, {
+    contentCarrierPaths: V2_032_CHECKOUT_STAMP_CONTENT_PATHS,
+    hashStampCarrierContentWhenClean: true,
+  });
+  return {
+    commit_sha: commitSha,
+    dirty: dirtyStatus.dirty,
+    dirty_paths_sha256: dirtyStatus.hash,
+    dirty_tree_sha256: dirtyStatus.treeHash,
+    dirty_path_count: dirtyStatus.count,
+  };
+}
+
 async function currentGitCommit(root) {
   try {
     const { stdout } = await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: root });
@@ -1716,6 +2104,7 @@ async function currentGitDirtyStatus(root, stampCarrierPaths = V2_026_CHECKOUT_S
 
 async function hashDirtyStatus(root, statusOutput = "", diffOutput = "", cachedDiffOutput = "", stampCarrierPaths = V2_026_CHECKOUT_STAMP_CARRIER_PATHS, options = {}) {
   const normalizedStampCarrierPaths = stampCarrierPaths.map(normalizeGitPath);
+  const normalizedContentCarrierPaths = (options.contentCarrierPaths ?? normalizedStampCarrierPaths).map(normalizeGitPath);
   const lines = statusOutput
     .split(/\r?\n/)
     .map((line) => line.trimEnd())
@@ -1727,8 +2116,9 @@ async function hashDirtyStatus(root, statusOutput = "", diffOutput = "", cachedD
   const untrackedContent = await untrackedContentHashes(root, lines, normalizedStampCarrierPaths);
   const stampCarrierContent = options.includeStampCarrierContent === false
     ? []
-    : await stampCarrierContentHashes(root, normalizedStampCarrierPaths);
-  const treeHash = lines.length === 0
+    : await stampCarrierContentHashes(root, normalizedContentCarrierPaths);
+  const includeCarrierContentInCleanHash = Boolean(options.hashStampCarrierContentWhenClean && stampCarrierContent.length > 0);
+  const treeHash = lines.length === 0 && !includeCarrierContentInCleanHash
     ? createHash("sha256").update("").digest("hex")
     : createHash("sha256").update(JSON.stringify({
       status: lines,
@@ -1774,17 +2164,38 @@ async function untrackedContentHashes(root, statusLines, stampCarrierPaths = V2_
 async function stampCarrierContentHashes(root, stampCarrierPaths = V2_026_CHECKOUT_STAMP_CARRIER_PATHS) {
   const entries = [];
   for (const relativePath of stampCarrierPaths) {
-    try {
-      const content = await readFile(join(root, relativePath), "utf8");
-      entries.push({
-        path: relativePath,
-        sha256: `sha256:${createHash("sha256").update(normalizeCheckoutStampCarrierContent(content)).digest("hex")}`,
-      });
-    } catch {
-      entries.push({ path: relativePath, missing: true });
-    }
+    await appendStampCarrierContentHash(root, relativePath, entries);
   }
-  return entries;
+  return entries.sort((left, right) => left.path.localeCompare(right.path));
+}
+
+async function appendStampCarrierContentHash(root, relativePath, entries) {
+  const normalizedPath = normalizeGitPath(relativePath);
+  const absolutePath = join(root, normalizedPath);
+  try {
+    const itemStat = await lstat(absolutePath);
+    if (itemStat.isDirectory()) {
+      const children = await readdir(absolutePath);
+      if (children.length === 0) {
+        entries.push({ path: normalizedPath, type: "directory", empty: true });
+      }
+      for (const child of children.sort()) {
+        await appendStampCarrierContentHash(root, `${normalizedPath}/${child}`, entries);
+      }
+      return;
+    }
+    if (!itemStat.isFile()) {
+      entries.push({ path: normalizedPath, type: itemStat.isSymbolicLink() ? "symlink" : "other" });
+      return;
+    }
+    const content = await readFile(absolutePath, "utf8");
+    entries.push({
+      path: normalizedPath,
+      sha256: `sha256:${createHash("sha256").update(normalizeCheckoutStampCarrierContent(content)).digest("hex")}`,
+    });
+  } catch {
+    entries.push({ path: normalizedPath, missing: true });
+  }
 }
 
 function normalizeCheckoutStampCarrierContent(content) {
@@ -1859,6 +2270,9 @@ async function main() {
   }
   if (spec === "V2-026") {
     checks.push(...await buildV2026EvidenceChecks(root, { packetPath }));
+  }
+  if (spec === "V2-032") {
+    checks.push(...await buildV2032EvidenceChecks(root, { packetPath }));
   }
   const output = formatGateOutput("repo:production-ready", checks, { owner: "Release", failure_exit_code: 30 });
   console.log(JSON.stringify(output, null, 2));

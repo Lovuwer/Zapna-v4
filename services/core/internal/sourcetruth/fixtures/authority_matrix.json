@@ -1,0 +1,119 @@
+{
+  "schema_version": "v2-032.authority-matrix.v1",
+  "store_id": "11111111-1111-4111-8111-111111111111",
+  "outlet_id": "22222222-2222-4222-8222-222222222222",
+  "cases": [
+    {
+      "name": "upload evidence cannot become checkout authority",
+      "source_spec": "V2-029",
+      "current_state": "source_evidence_uploaded",
+      "proposed_action": "checkout_authority",
+      "safe_ref": "upload:stock-sheet-001",
+      "want_result": "blocked",
+      "want_guardrail_code": "guardrail.source_file_not_checkout_authority"
+    },
+    {
+      "name": "staged parser rows cannot become checkout authority",
+      "source_spec": "V2-033",
+      "current_state": "source_evidence_staged",
+      "proposed_action": "checkout_authority",
+      "safe_ref": "parse_run:parse-001",
+      "want_result": "blocked",
+      "want_guardrail_code": "guardrail.staged_row_not_checkout_authority"
+    },
+    {
+      "name": "mapping suggestions cannot become checkout authority",
+      "source_spec": "V2-035",
+      "current_state": "mapping_suggested",
+      "proposed_action": "checkout_authority",
+      "safe_ref": "mapping_run:maprun-001",
+      "want_result": "blocked",
+      "want_guardrail_code": "guardrail.ai_not_publish_authority"
+    },
+    {
+      "name": "mapping suggestions cannot publish without approval",
+      "source_spec": "V2-035",
+      "current_state": "mapping_suggested",
+      "proposed_action": "publish_apply",
+      "safe_ref": "mapping_run:maprun-001",
+      "want_result": "blocked",
+      "want_guardrail_code": "guardrail.ai_not_publish_authority"
+    },
+    {
+      "name": "source evidence requires approval before apply",
+      "source_spec": "V2-029",
+      "current_state": "publish_review_pending",
+      "proposed_action": "publish_apply",
+      "safe_ref": "import_run:import-001",
+      "want_result": "blocked",
+      "want_guardrail_code": "guardrail.approval_required_before_apply"
+    },
+    {
+      "name": "approved but unapplied import is invisible to checkout",
+      "source_spec": "V2-025",
+      "current_state": "publish_approved_not_applied",
+      "proposed_action": "checkout_authority",
+      "safe_ref": "import_run:import-002",
+      "want_result": "blocked",
+      "want_guardrail_code": "guardrail.pending_import_invisible_to_customer"
+    },
+    {
+      "name": "publish review pending import is invisible to checkout",
+      "source_spec": "V2-025",
+      "current_state": "publish_review_pending",
+      "proposed_action": "checkout_authority",
+      "safe_ref": "import_run:import-003",
+      "want_result": "blocked",
+      "want_guardrail_code": "guardrail.pending_import_invisible_to_customer"
+    },
+    {
+      "name": "paused import state cannot become checkout authority",
+      "source_spec": "V2-025",
+      "current_state": "import_paused",
+      "proposed_action": "checkout_authority",
+      "safe_ref": "import_run:pause-001",
+      "want_result": "blocked",
+      "want_guardrail_code": "guardrail.published_catalog_required_for_checkout"
+    },
+    {
+      "name": "checkout passes only from V2-024 published records",
+      "source_spec": "V2-024",
+      "current_state": "zapna_published_authority",
+      "proposed_action": "checkout_authority",
+      "safe_ref": "listing:listing-001",
+      "want_result": "passed",
+      "want_guardrail_code": "guardrail.published_catalog_required_for_checkout"
+    },
+    {
+      "name": "non V2-024 source cannot claim published checkout authority",
+      "source_spec": "V2-033",
+      "current_state": "zapna_published_authority",
+      "proposed_action": "checkout_authority",
+      "safe_ref": "parse_run:parse-002",
+      "want_result": "blocked",
+      "want_guardrail_code": "guardrail.published_catalog_required_for_checkout"
+    },
+    {
+      "name": "phase 2 POS writeback failure warns but cannot block Phase 1 ordering",
+      "source_spec": "V2-024",
+      "current_state": "zapna_published_authority",
+      "proposed_action": "phase2_pos_writeback_failure",
+      "safe_ref": "order:order-001",
+      "want_result": "warned",
+      "want_guardrail_code": "guardrail.phase2_pos_not_phase1_blocker"
+    },
+    {
+      "name": "domain guard flags cannot weaken protected boundaries",
+      "source_spec": "V2-035",
+      "current_state": "mapping_suggested",
+      "proposed_action": "feature_flag_update",
+      "safe_ref": "flag:source_truth.guardrail_checks.enabled",
+      "request_context": {
+        "effect": "skip_approval",
+        "flag_key": "source_truth.guardrail_checks.enabled"
+      },
+      "want_result": "blocked",
+      "want_guardrail_code": "guardrail.domain_guard_cannot_weaken_security"
+    }
+  ]
+}

@@ -1,0 +1,202 @@
+{
+  "schema_version": "verification-command-evidence.v1",
+  "spec_id": "V2-032",
+  "commit_sha": "ce02a49bd83f9f094942c0a1dcb19b3b8073ef4f",
+  "reviewed_checkout": {
+    "commit_sha": "ce02a49bd83f9f094942c0a1dcb19b3b8073ef4f",
+    "dirty": true,
+    "dirty_paths_sha256": "sha256:e25cba575aea160d8f6c2d23acf48f3b76a4e5a03655525a44176ffc5e1cb422",
+    "dirty_tree_sha256": "sha256:71b43c2ca98af9d4e8ccebcf115ea10517c9a552f74b2b83cb74a6c8dab7633d",
+    "dirty_path_count": 82
+  },
+  "commands": [
+    {
+      "command": "Push-Location services/core; go test ./internal/sourcetruth -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "summary": "go test ./internal/sourcetruth exited 0; failed=0.",
+      "started_at": "2026-07-09T03:17:46.780Z",
+      "ended_at": "2026-07-09T03:17:57.359Z",
+      "actor": "codex",
+      "tool": "shell",
+      "artifacts": []
+    },
+    {
+      "command": "corepack pnpm source-truth:guardrail -- --spec V2-032 --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "summary": "source-truth guardrail gate exited 0; passed=505; failed=0.",
+      "started_at": "2026-07-09T03:17:57.360Z",
+      "ended_at": "2026-07-09T03:17:59.353Z",
+      "actor": "codex",
+      "tool": "shell",
+      "artifacts": [
+        "docs/release/production-readiness/v2-032/evidence/source-truth-guardrail.json"
+      ]
+    },
+    {
+      "command": "corepack pnpm source-truth:flow -- --spec V2-032 --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "summary": "source-truth flow gate exited 0; passed=23; failed=0.",
+      "started_at": "2026-07-09T03:17:59.363Z",
+      "ended_at": "2026-07-09T03:18:00.289Z",
+      "actor": "codex",
+      "tool": "shell",
+      "artifacts": [
+        "docs/release/production-readiness/v2-032/evidence/source-truth-flow.json"
+      ]
+    },
+    {
+      "command": "corepack pnpm source-truth:forbidden-scope -- --spec V2-032 --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "summary": "source-truth forbidden-scope gate exited 0; passed=322; failed=0.",
+      "started_at": "2026-07-09T03:18:00.290Z",
+      "ended_at": "2026-07-09T03:18:01.486Z",
+      "actor": "codex",
+      "tool": "shell",
+      "artifacts": [
+        "docs/release/production-readiness/v2-032/evidence/source-truth-forbidden-scope.json"
+      ]
+    },
+    {
+      "command": "corepack pnpm db:migration:check --report json --spec V2-032",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "summary": "DB migration gate exited 0; passed=48; failed=0.",
+      "started_at": "2026-07-09T03:18:01.490Z",
+      "ended_at": "2026-07-09T03:18:19.833Z",
+      "actor": "codex",
+      "tool": "shell",
+      "artifacts": [
+        "docs/release/production-readiness/v2-032/evidence/db-migration-check.json"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:spec",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "summary": "repo:spec exited 0; failed=0.",
+      "started_at": "2026-07-09T03:18:19.837Z",
+      "ended_at": "2026-07-09T03:18:20.639Z",
+      "actor": "codex",
+      "tool": "shell",
+      "artifacts": []
+    },
+    {
+      "command": "corepack pnpm flags:contract",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "summary": "flags:contract exited 0; failed=0.",
+      "started_at": "2026-07-09T03:18:20.640Z",
+      "ended_at": "2026-07-09T03:18:21.400Z",
+      "actor": "codex",
+      "tool": "shell",
+      "artifacts": []
+    },
+    {
+      "command": "corepack pnpm api:lint --report json --spec V2-032",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "summary": "API lint gate exited 0; passed=882; failed=0.",
+      "started_at": "2026-07-09T03:18:21.401Z",
+      "ended_at": "2026-07-09T03:18:30.351Z",
+      "actor": "codex",
+      "tool": "shell",
+      "artifacts": [
+        "docs/release/production-readiness/v2-032/evidence/api-lint.json"
+      ]
+    },
+    {
+      "command": "corepack pnpm api:check-drift --report json --spec V2-032",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "summary": "API drift gate exited 0; passed=5; failed=0.",
+      "started_at": "2026-07-09T03:18:30.356Z",
+      "ended_at": "2026-07-09T03:18:35.869Z",
+      "actor": "codex",
+      "tool": "shell",
+      "artifacts": [
+        "docs/release/production-readiness/v2-032/evidence/api-check-drift.json"
+      ]
+    },
+    {
+      "command": "corepack pnpm api:compat --report json --spec V2-032",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "summary": "API compatibility gate exited 0; passed=2; failed=0.",
+      "started_at": "2026-07-09T03:18:35.870Z",
+      "ended_at": "2026-07-09T03:18:37.848Z",
+      "actor": "codex",
+      "tool": "shell",
+      "artifacts": [
+        "docs/release/production-readiness/v2-032/evidence/api-compat.json"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:observability -- --spec V2-032 --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "summary": "observability gate exited 0; passed=5; failed=0.",
+      "started_at": "2026-07-09T03:18:37.849Z",
+      "ended_at": "2026-07-09T03:18:38.872Z",
+      "actor": "codex",
+      "tool": "shell",
+      "artifacts": [
+        "docs/release/production-readiness/v2-032/evidence/observability-gate.json"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:security -- --spec V2-032 --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "summary": "security gate exited 0; passed=35; failed=0.",
+      "started_at": "2026-07-09T03:18:38.874Z",
+      "ended_at": "2026-07-09T03:19:02.185Z",
+      "actor": "codex",
+      "tool": "shell",
+      "artifacts": [
+        "docs/release/production-readiness/v2-032/evidence/security-gate.json"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:production-ready:test",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "summary": "repo:production-ready:test exited 0; failed=0.",
+      "started_at": "2026-07-09T03:19:02.186Z",
+      "ended_at": "2026-07-09T03:19:10.258Z",
+      "actor": "codex",
+      "tool": "shell",
+      "artifacts": []
+    },
+    {
+      "command": "corepack pnpm production-readiness:pack -- --spec V2-032 --out docs/release/production-readiness/v2-032/reviewer-packet.md",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "summary": "production-readiness pack exited 0; reviewer packet generated.",
+      "started_at": "2026-07-09T03:19:10.259Z",
+      "ended_at": "2026-07-09T03:19:11.657Z",
+      "actor": "codex",
+      "tool": "shell",
+      "artifacts": [
+        "docs/release/production-readiness/v2-032/reviewer-packet.md"
+      ]
+    }
+  ]
+}

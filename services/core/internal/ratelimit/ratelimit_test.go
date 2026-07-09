@@ -143,6 +143,29 @@ func TestRateLimitPolicyConfigIncludesV2026AuthBuckets(t *testing.T) {
 	}
 }
 
+func TestRateLimitPolicyConfigIncludesV2032SupportDiagnosticsBucket(t *testing.T) {
+	config, err := LoadConfig(filepath.Join("..", "..", "config", "api_rate_limit_policy.v1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, ok := config.ByKey("support.source_truth.diagnostics.read.case.60s.v1")
+	if !ok {
+		t.Fatalf("missing support.source_truth.diagnostics.read.case.60s.v1 policy")
+	}
+	if policy.RoutePattern != "/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}" ||
+		policy.Method != http.MethodGet ||
+		policy.BucketKeyTemplate != "actor_id:support_case_id" ||
+		policy.Limit != 60 ||
+		policy.WindowSeconds != 60 ||
+		policy.Burst != 10 ||
+		policy.Scope != "v2_032_support_diagnostics" ||
+		policy.Owner != "Security" ||
+		policy.RedisUnavailable != "fail_closed" ||
+		policy.ProblemCode != "rate.limit_exceeded" {
+		t.Fatalf("support diagnostics policy = %#v", policy)
+	}
+}
+
 func TestRateLimitMiddlewareUsesPolicyProblemCodeAndRetryAfterCap(t *testing.T) {
 	limiter := NewLimiter()
 	now := time.Unix(1_000, 0)

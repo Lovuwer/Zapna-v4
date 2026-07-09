@@ -18,14 +18,14 @@
 
 ## Mandatory Worker Skills
 
-- [ ] Use `superpowers:using-git-worktrees` before implementation; create one isolated worktree and branch for this slice, then keep commits scoped to the owned files below.
-- [ ] Use `superpowers:test-driven-development`.
-- [ ] Use `superpowers:zapna-with-tenant`.
-- [ ] Use `superpowers:zapna-pii-scrubber-india`.
-- [ ] Use `superpowers:zapna-idempotency-pattern`.
-- [ ] Use `superpowers:systematic-debugging` before fixing failed runtime or route tests.
-- [ ] Use `superpowers:verification-before-completion`.
-- [ ] Use `superpowers:requesting-code-review` after implementation verification.
+- [x] Use `superpowers:using-git-worktrees` before implementation; create one isolated worktree and branch for this slice, then keep commits scoped to the owned files below.
+- [x] Use `superpowers:test-driven-development`.
+- [x] Use `superpowers:zapna-with-tenant`.
+- [x] Use `superpowers:zapna-pii-scrubber-india`.
+- [x] Use `superpowers:zapna-idempotency-pattern`.
+- [x] Use `superpowers:systematic-debugging` before fixing failed runtime or route tests.
+- [x] Use `superpowers:verification-before-completion`.
+- [x] Use `superpowers:requesting-code-review` after implementation verification.
 
 ## Owned Files And Directories
 
@@ -43,19 +43,19 @@
 
 ## Tasks
 
-- [ ] Define `CheckRequest` with `store_id`, `outlet_id`, `source_spec`, `current_state`, `proposed_action`, `safe_ref`, and `request_context`.
-- [ ] Reject any request missing `store_id`, `outlet_id`, `source_spec`, `current_state`, `proposed_action`, or `safe_ref`.
-- [ ] Validate `safe_ref` accepts only stable references such as `upload:<id>`, `parse_run:<id>`, `mapping_run:<id>`, `import_run:<id>`, `listing:<id>`, `order:<id>`, and `flag:<key>`.
-- [ ] Block checkout authority attempts from `source_evidence_uploaded`, `source_evidence_staged`, `mapping_suggested`, `publish_review_pending`, and `publish_approved_not_applied`.
-- [ ] Pass checkout authority only when `current_state = zapna_published_authority` and `source_spec = V2-024`.
-- [ ] Block publish/apply attempts from V2-029, V2-033, or V2-035 unless V2-025 approval evidence is present in `request_context.approval_ref`.
-- [ ] Warn but do not block `phase2_pos_writeback_failure` because Phase 2 POS writeback is not a Phase 1 ordering blocker.
-- [ ] Block any feature-flag action that attempts to weaken auth, RLS, audit, idempotency, tenant/outlet checks, scan-clean requirements, validation, or approval.
-- [ ] Register `POST /v1/internal/source-truth/guardrails/check` as an internal route with service auth, idempotency required, no public route discovery leak, and problem+json errors.
-- [ ] Wire the route through the existing HTTP server registration path in `services/core/internal/httpserver/server.go`; do not create a parallel router or standalone service.
-- [ ] Extend route inventory tests so the internal source-truth route is versioned and auditable but excluded from public customer route discovery.
-- [ ] Return `guardrail_code`, `result`, `safe_ref`, `message`, and `evidence_ref`; do not return raw rows, raw prompts, object keys, signed URLs, POS payloads, or provider payloads.
-- [ ] Update OpenAPI and generated TypeScript clients through the existing API generation path.
+- [x] Define `CheckRequest` with `store_id`, `outlet_id`, `source_spec`, `current_state`, `proposed_action`, `safe_ref`, and `request_context`.
+- [x] Reject any request missing `store_id`, `outlet_id`, `source_spec`, `current_state`, `proposed_action`, or `safe_ref`.
+- [x] Validate `safe_ref` accepts only stable references such as `upload:<id>`, `parse_run:<id>`, `mapping_run:<id>`, `import_run:<id>`, `listing:<id>`, `order:<id>`, and `flag:<key>`.
+- [x] Block checkout authority attempts from `source_evidence_uploaded`, `source_evidence_staged`, `mapping_suggested`, `publish_review_pending`, and `publish_approved_not_applied`.
+- [x] Pass checkout authority only when `current_state = zapna_published_authority` and `source_spec = V2-024`.
+- [x] Block publish/apply attempts from V2-029, V2-033, or V2-035 unless V2-025 approval evidence is present in `request_context.approval_ref`.
+- [x] Warn but do not block `phase2_pos_writeback_failure` because Phase 2 POS writeback is not a Phase 1 ordering blocker.
+- [x] Block any feature-flag action that attempts to weaken auth, RLS, audit, idempotency, tenant/outlet checks, scan-clean requirements, validation, or approval.
+- [x] Register `POST /v1/internal/source-truth/guardrails/check` as an internal route with service auth, idempotency required, no public route discovery leak, and problem+json errors.
+- [x] Wire the route through the existing HTTP server registration path in `services/core/internal/httpserver/server.go`; do not create a parallel router or standalone service.
+- [x] Extend route inventory tests so the internal source-truth route is versioned and auditable but excluded from public customer route discovery.
+- [x] Return `guardrail_code`, `result`, `safe_ref`, `message`, and `evidence_ref`; do not return raw rows, raw prompts, object keys, signed URLs, POS payloads, or provider payloads.
+- [x] Update OpenAPI and generated TypeScript clients through the existing API generation path.
 
 ## Verification Commands
 
@@ -76,7 +76,13 @@ Expected output:
 
 ## Acceptance Criteria
 
-- [ ] Tests and workers have one internal assertion route for V2-032 authority checks.
-- [ ] The route cannot be used as a product workflow API or public ERP/POS integration API.
-- [ ] Pending uploads, staged rows, and AI suggestions are blocked as checkout authority.
-- [ ] V2-024 published authority is the only passing checkout authority state.
+- [x] Tests and workers have one internal assertion route for V2-032 authority checks.
+- [x] The route cannot be used as a product workflow API or public ERP/POS integration API.
+- [x] Pending uploads, staged rows, and AI suggestions are blocked as checkout authority.
+- [x] V2-024 published authority is the only passing checkout authority state.
+
+## Completion Evidence
+
+- Verification evidence is recorded in `docs/release/production-readiness/v2-032/reviews/v2-032-review-findings-backlog.md` and raw artifacts under `artifacts/v2-032/slice02/`.
+- Independent GPT-5.4 focused re-review returned `APPROVE_SLICE` from spec/compliance, code-quality, and security/privacy reviewers.
+- Production readiness was not evaluated or approved by this slice.

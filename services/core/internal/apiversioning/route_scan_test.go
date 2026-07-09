@@ -31,6 +31,7 @@ func TestRouteInventorySanitizesPublicRoutesAndNamespaces(t *testing.T) {
 		{Method: http.MethodGet, Path: "/v1/customer/orders", NamespacePathPrefix: "/v1/customer", APIMajor: 1, SchemaVersion: "1.0.0", Status: RouteStatusActive, AuthClass: "bearer"},
 		{Method: http.MethodGet, Path: "/v1/customer/legacy-orders", NamespacePathPrefix: "/v1/customer", APIMajor: 1, SchemaVersion: "1.0.0", Status: RouteStatusDeprecated, AuthClass: "bearer", ReplacementRoute: "/v2/customer/orders", MigrationDocURL: "https://docs.zapna.test/orders-v2"},
 		{Method: http.MethodGet, Path: "/v1/admin/private-diagnostics", NamespacePathPrefix: "/v1/admin", APIMajor: 1, SchemaVersion: "1.0.0", Status: RouteStatusActive, AuthClass: "internal_network", Internal: true, Hidden: true},
+		{Method: http.MethodPost, Path: "/v1/internal/source-truth/guardrails/check", NamespacePathPrefix: "/v1/internal", APIMajor: 1, SchemaVersion: "1.0.0", Status: RouteStatusActive, AuthClass: "service_token", Internal: true, Hidden: true},
 		{Method: http.MethodGet, Path: "/metrics", APIMajor: 0, SchemaVersion: "1.0.0", Status: RouteStatusActive, Internal: true},
 	}
 
@@ -51,6 +52,23 @@ func TestRouteInventorySanitizesPublicRoutesAndNamespaces(t *testing.T) {
 	}
 	if len(inventory.Namespaces) != 1 || inventory.Namespaces[0].PathPrefix != "/v1/customer" {
 		t.Fatalf("public namespaces = %#v", inventory.Namespaces)
+	}
+
+	internalInventory, err := BuildRouteInventory(routes, RuntimeInventoryOptions{IncludeInternal: true})
+	if err != nil {
+		t.Fatalf("BuildRouteInventory internal returned error: %v", err)
+	}
+	found := false
+	for _, route := range internalInventory.Routes {
+		if route.RoutePattern == "/v1/internal/source-truth/guardrails/check" {
+			found = true
+			if !route.Internal || !route.Hidden || route.AuthClass != "internal" {
+				t.Fatalf("internal source truth route = %#v, want hidden internal auth class", route)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("internal inventory missing source truth route: %#v", internalInventory.Routes)
 	}
 }
 
@@ -86,6 +104,27 @@ func TestStartupRouteRegistryReconcileMatchesSeededRegistry(t *testing.T) {
 	}
 	if report.FailClosed || report.WarningMode || len(report.Mismatches) != 0 {
 		t.Fatalf("unexpected reconcile report: %#v", report)
+	}
+}
+
+func TestStartupRouteRegistryReconcileAllowsEmittedHiddenInternalRoutes(t *testing.T) {
+	report := ReconcileReport{Environment: "ci"}
+	routes := []RuntimeRoute{{
+		Method:              http.MethodPost,
+		Path:                "/v1/internal/source-truth/guardrails/check",
+		NamespacePathPrefix: "/v1/internal",
+		APIMajor:            1,
+		SchemaVersion:       "1.0.0",
+		Status:              RouteStatusActive,
+		AuthClass:           "service_token",
+		Internal:            true,
+		Hidden:              true,
+	}}
+
+	reconcileOpenAPIRouteKeys(&report, routes, []string{"POST /v1/internal/source-truth/guardrails/check"})
+
+	if len(report.Mismatches) != 0 {
+		t.Fatalf("hidden internal emitted route should reconcile without mismatch: %#v", report.Mismatches)
 	}
 }
 

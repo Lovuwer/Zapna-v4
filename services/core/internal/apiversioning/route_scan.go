@@ -381,9 +381,6 @@ func reconcileOpenAPIRouteKeys(report *ReconcileReport, routes []RuntimeRoute, o
 	runtimeByKey := map[string]RuntimeRoute{}
 	openAPIByKey := map[string]struct{}{}
 	for _, route := range routes {
-		if route.Hidden {
-			continue
-		}
 		runtimeByKey[openAPIRouteKey(route.Method, route.Path)] = route
 	}
 	for _, key := range openAPIRouteKeys {

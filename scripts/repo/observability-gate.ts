@@ -449,9 +449,20 @@ const V2_026_PLAN22_RUNTIME_SPANS = [
 
 const PII_PATTERN = /(?:bearer\s+[a-z0-9._~+/=-]{8,}|\+?91[- ]?[6-9][0-9]{9}\b|\botp(?:\s|=|:|-)*[0-9]{4,8}\b|[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}\b|raw_body|request_body|response_body|webhook_secret|provider_secret|["']?(?:tenant_id|actor_id|target_id|install_id|device_id|account_id|tenant_name|order_id|payment_id)["']?\s*[:=]|pay_[a-z0-9]{8,})/i;
 const UNSAFE_LABEL_PATTERN = /\b(?:tenant_id|tenant_name|phone|phone_number|order_id|object_id|actor_id|idempotency_key|raw_body|request_body|response_body|address|bearer_token|payment_id|install_id|device_id|account_id|raw_ip|ip_address)\b/i;
+const V2_032_OBSERVABILITY_FIXTURE_PATH = "scripts/repo/fixtures/v2-032/source-truth-observability.prom";
+const V2_032_REQUIRED_METRICS = [
+  "source_truth_guardrail_check_total",
+  "source_truth_guardrail_block_total",
+  "source_truth_import_pause_active",
+  "source_truth_diagnostics_read_total",
+];
+const V2_032_ALLOWED_LABELS = new Set(["env", "guardrail_code", "result", "source_spec"]);
 
 export async function collectObservabilityChecks(root = process.cwd(), spec = "V2-001") {
   const normalizedSpec = spec.toUpperCase();
+  if (normalizedSpec === "V2-032") {
+    return collectV2032ObservabilityChecks(root);
+  }
   if (normalizedSpec === "V2-026") {
     return collectV2026ObservabilityChecks(root);
   }
@@ -478,6 +489,36 @@ export async function collectObservabilityChecks(root = process.cwd(), spec = "V
   return checks;
 }
 
+export async function collectV2032ObservabilityChecks(root = process.cwd()) {
+  const text = await readTextIfExists(root, V2_032_OBSERVABILITY_FIXTURE_PATH);
+  if (text === "") {
+    return [check(false, "OBS-V2-032-METRIC", `${V2_032_OBSERVABILITY_FIXTURE_PATH} exists.`, `${V2_032_OBSERVABILITY_FIXTURE_PATH} must declare the Slice 05 source-truth runtime metrics.`, [V2_032_OBSERVABILITY_FIXTURE_PATH])];
+  }
+  const metrics = parsePrometheusMetrics(text);
+  const names = new Set(metrics.map((metric) => metric.name));
+  const checks = [];
+  for (const metric of V2_032_REQUIRED_METRICS) {
+    checks.push(check(
+      names.has(metric),
+      "OBS-V2-032-METRIC",
+      `${metric} is declared in the V2-032 source-truth observability fixture.`,
+      `${V2_032_OBSERVABILITY_FIXTURE_PATH} must declare ${metric}.`,
+      [V2_032_OBSERVABILITY_FIXTURE_PATH],
+    ));
+  }
+  const unsafeMetrics = metrics.filter((metric) =>
+    PII_PATTERN.test(metric.raw)
+    || [...metric.labels.keys()].some((label) => !V2_032_ALLOWED_LABELS.has(label) || UNSAFE_LABEL_PATTERN.test(label)));
+  checks.push(check(
+    unsafeMetrics.length === 0,
+    "OBS-V2-032-BOUNDED-LABELS",
+    "V2-032 source-truth metrics use bounded labels only.",
+    `${V2_032_OBSERVABILITY_FIXTURE_PATH} must not use raw IDs, tenant/store/outlet labels, support text, PII, tokens, or provider payload labels.`,
+    [V2_032_OBSERVABILITY_FIXTURE_PATH],
+  ));
+  return checks;
+}
+
 export async function collectV2004ObservabilityChecks(root = process.cwd()) {
   const checks = [];
   checks.push(...(await checkV2004Dashboards(root)));
@@ -488,6 +529,38 @@ export async function collectV2004ObservabilityChecks(root = process.cwd()) {
   checks.push(...(await checkV2004GoDescriptors(root)));
   checks.push(...(await checkV2004RuntimeTelemetry(root)));
   return checks;
+}
+
+function parsePrometheusMetrics(text) {
+  const metrics = [];
+  for (const rawLine of text.split(/\r?\n/)) {
+    const raw = rawLine.trim();
+    if (raw === "" || raw.startsWith("#")) {
+      continue;
+    }
+    const match = /^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{([^}]*)\})?\s+[-+]?(?:\d+|\d*\.\d+)(?:[eE][-+]?\d+)?(?:\s+\d+)?$/.exec(raw);
+    if (!match) {
+      continue;
+    }
+    metrics.push({ name: match[1], labels: parsePrometheusLabels(match[2] ?? ""), raw });
+  }
+  return metrics;
+}
+
+function parsePrometheusLabels(text) {
+  const labels = new Map();
+  if (text.trim() === "") {
+    return labels;
+  }
+  for (const part of text.split(",")) {
+    const [rawKey, ...rawValueParts] = part.split("=");
+    const key = rawKey.trim();
+    const value = rawValueParts.join("=").trim().replace(/^"|"$/g, "");
+    if (key !== "") {
+      labels.set(key, value);
+    }
+  }
+  return labels;
 }
 
 export async function collectV2050ObservabilityChecks(root = process.cwd()) {

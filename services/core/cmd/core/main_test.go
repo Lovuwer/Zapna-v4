@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,10 +25,15 @@ import (
 	"github.com/pressly/goose/v3"
 	"github.com/zapna/core/internal/api"
 	"github.com/zapna/core/internal/apiversioning"
+	"github.com/zapna/core/internal/audit"
 	"github.com/zapna/core/internal/authstepup"
+	"github.com/zapna/core/internal/authz"
 	"github.com/zapna/core/internal/buildinfo"
 	coredb "github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/httpserver"
+	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/jobs"
+	"github.com/zapna/core/internal/sourcetruth"
 )
 
 func TestNewHTTPServerSetsTimeouts(t *testing.T) {
@@ -176,6 +182,305 @@ func TestProductionInternalListenerWiringExposesInternalControls(t *testing.T) {
 	if !strings.Contains(response.Body.String(), `"openapi"`) {
 		t.Fatalf("authorized internal OpenAPI response missing schema bytes: %s", response.Body.String())
 	}
+}
+
+type recordingMainGuardrailEventStore struct {
+	eventID string
+}
+
+func (s *recordingMainGuardrailEventStore) RecordCheck(_ context.Context, input sourcetruth.GuardrailCheckEventInput) (sourcetruth.GuardrailEvent, error) {
+	return sourcetruth.GuardrailEvent{
+		EventID:       s.eventID,
+		TenantID:      input.Request.StoreID,
+		StoreID:       input.Request.StoreID,
+		OutletID:      input.Request.OutletID,
+		SourceSpec:    input.Request.SourceSpec,
+		GuardrailCode: input.Response.GuardrailCode,
+		Result:        input.Response.Result,
+		SafeRef:       input.Response.SafeRef,
+		CreatedAt:     input.CreatedAt,
+	}, nil
+}
+
+type recordingMainSupportEventReader struct {
+	events []sourcetruth.GuardrailEvent
+	filter sourcetruth.GuardrailEventListFilter
+}
+
+func (r *recordingMainSupportEventReader) ListSupportEvents(_ context.Context, filter sourcetruth.GuardrailEventListFilter) ([]sourcetruth.GuardrailEvent, error) {
+	r.filter = filter
+	return append([]sourcetruth.GuardrailEvent(nil), r.events...), nil
+}
+
+func TestProductionSourceTruthGuardrailRouteUsesConfiguredServiceTokenScope(t *testing.T) {
+	const storeID = "11111111-1111-4111-8111-111111111111"
+	const outletID = "22222222-2222-4222-8222-222222222222"
+	env := readyProductionEnv()
+	env["ZAPNA_CORE_ADMIN_BEARER_TOKEN_SHA256"] = sha256Hex("source-truth-token")
+	env["ZAPNA_CORE_SOURCE_TRUTH_GUARDRAIL_SERVICE_TOKEN_SHA256"] = sha256Hex("source-truth-token")
+	env["ZAPNA_CORE_SOURCE_TRUTH_GUARDRAIL_STORE_ID"] = storeID
+	env["ZAPNA_CORE_SOURCE_TRUTH_GUARDRAIL_OUTLET_ID"] = outletID
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=internal", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	config.IdempotencyStore = idempotency.NewMemoryStore()
+	config.AuditWriter = &audit.MemoryWriter{}
+	options := productionHTTPOptions(config, testBuildInfo())
+	options.SourceTruthGuardrailEventStore = &recordingMainGuardrailEventStore{eventID: "44444444-4444-4444-8444-444444444444"}
+	handler := httpserver.NewWithOptions(testBuildInfo(), options)
+	body := `{
+		"store_id": "11111111-1111-4111-8111-111111111111",
+		"outlet_id": "22222222-2222-4222-8222-222222222222",
+		"source_spec": "V2-024",
+		"current_state": "zapna_published_authority",
+		"proposed_action": "checkout_authority",
+		"safe_ref": "listing:listing-001"
+	}`
+	httpRequest := httptest.NewRequest(http.MethodPost, "/v1/internal/source-truth/guardrails/check", strings.NewReader(body))
+	httpRequest.RemoteAddr = "10.0.0.10:12345"
+	httpRequest.Header.Set(apiversioning.InternalAPIVersionHeader, apiversioning.InternalAPIVersion)
+	httpRequest.Header.Set("Authorization", "Bearer source-truth-token")
+	httpRequest.Header.Set("Content-Type", "application/json")
+	httpRequest.Header.Set("Idempotency-Key", "source-truth-production-test-001")
+	httpResponse := httptest.NewRecorder()
+
+	handler.ServeHTTP(httpResponse, httpRequest)
+
+	if httpResponse.Code != http.StatusOK {
+		t.Fatalf("source truth guardrail production status = %d, want 200: %s", httpResponse.Code, httpResponse.Body.String())
+	}
+	var envelope struct {
+		Data struct {
+			Result      string `json:"result"`
+			EvidenceRef string `json:"evidence_ref"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(httpResponse.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("source truth guardrail response is not JSON: %v; body=%s", err, httpResponse.Body.String())
+	}
+	if envelope.Data.Result != "passed" {
+		t.Fatalf("source truth guardrail result = %q, want passed; body=%s", envelope.Data.Result, httpResponse.Body.String())
+	}
+	if envelope.Data.EvidenceRef != "44444444-4444-4444-8444-444444444444" {
+		t.Fatalf("source truth guardrail evidence_ref = %q, want persisted event id", envelope.Data.EvidenceRef)
+	}
+
+	if options.RouteSecurityResolver != nil {
+		t.Fatal("source truth guardrail resolver must not replace the global route security resolver")
+	}
+	if options.SourceTruthGuardrailRouteSecurityResolver == nil {
+		t.Fatal("production source truth guardrail route security resolver is nil")
+	}
+	var record api.RouteRecord
+	for _, candidate := range api.RuntimeRouteRecords(testBuildInfo()) {
+		if candidate.OperationID == "checkSourceTruthGuardrail" {
+			record = candidate
+			break
+		}
+	}
+	if record.OperationID == "" {
+		t.Fatal("source truth guardrail route record not found")
+	}
+	request := httptest.NewRequest(http.MethodPost, "/v1/internal/source-truth/guardrails/check", nil)
+	request.RemoteAddr = "10.0.0.10:12345"
+	request.Header.Set(apiversioning.InternalAPIVersionHeader, apiversioning.InternalAPIVersion)
+	request.Header.Set("Authorization", "Bearer source-truth-token")
+	security, err := options.SourceTruthGuardrailRouteSecurityResolver(request, record)
+	if err != nil {
+		t.Fatalf("resolve production source truth route security: %v", err)
+	}
+	if security.Actor.TenantID != storeID || security.TenantInput.WorkerSourceTenantID != storeID {
+		t.Fatalf("source truth guardrail tenant scope = %#v, want %s", security, storeID)
+	}
+	if security.Object.ID != outletID || security.Object.TenantID != storeID {
+		t.Fatalf("source truth guardrail object scope = %#v, want %s/%s", security, outletID, storeID)
+	}
+	if !security.Actor.HasCapability(record.Capability) {
+		t.Fatalf("source truth guardrail actor missing capability %q: %#v", record.Capability, security.Actor)
+	}
+
+	unauthorized := httptest.NewRequest(http.MethodPost, "/v1/internal/source-truth/guardrails/check", nil)
+	unauthorized.Header.Set("Authorization", "Bearer wrong-token")
+	if _, err := options.SourceTruthGuardrailRouteSecurityResolver(unauthorized, record); !errors.Is(err, authz.ErrCapabilityMissing) {
+		t.Fatalf("unauthorized source truth token error = %v, want capability denial", err)
+	}
+}
+
+func TestProductionSourceTruthDiagnosticsRouteUsesConfiguredSupportTokenScope(t *testing.T) {
+	const storeID = "11111111-1111-4111-8111-111111111111"
+	const outletID = "22222222-2222-4222-8222-222222222222"
+	const supportActorID = "55555555-5555-4555-8555-555555555555"
+	const supportCaseID = "33333333-3333-4333-8333-333333333333"
+	env := readyProductionEnv()
+	env["ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_ENABLED"] = "true"
+	env["ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_SUPPORT_TOKEN_SHA256"] = sha256Hex("support-token")
+	env["ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_SUPPORT_ACTOR_ID"] = supportActorID
+	env["ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_SUPPORT_STORE_ID"] = storeID
+	env["ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_SUPPORT_OUTLET_ID"] = outletID
+	env["ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_SUPPORT_CASE_ID"] = supportCaseID
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=public", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	reader := &recordingMainSupportEventReader{events: []sourcetruth.GuardrailEvent{
+		{
+			EventID:       "44444444-4444-4444-8444-444444444444",
+			StoreID:       storeID,
+			OutletID:      outletID,
+			SourceSpec:    sourcetruth.SourceSpecV2024,
+			GuardrailCode: sourcetruth.GuardrailPublishedCatalogRequiredCheckout,
+			Result:        sourcetruth.CheckResultPassed,
+			SafeRef:       "listing:listing-001",
+			CreatedAt:     time.Date(2026, 7, 9, 12, 0, 0, 0, time.UTC),
+		},
+	}}
+	options := productionHTTPOptions(config, testBuildInfo())
+	options.SourceTruthDiagnosticsEventReader = reader
+	options.IdempotencyAuditWriter = &audit.MemoryWriter{}
+	handler := httpserver.NewWithOptions(testBuildInfo(), options)
+
+	request := httptest.NewRequest(http.MethodGet, "/v1/support/source-truth/diagnostics/"+storeID+"/"+outletID+"?case_id="+supportCaseID, nil)
+	request.RemoteAddr = "10.0.0.10:12345"
+	request.Header.Set("Authorization", "Bearer support-token")
+	request.Header.Set("X-Zapna-Tenant-ID", storeID)
+	request.Header.Set(sourcetruth.DiagnosticsActorIDHeader, "99999999-9999-4999-8999-999999999999")
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("source truth diagnostics production status = %d, want 200: %s", response.Code, response.Body.String())
+	}
+	if reader.filter.ActorID != supportActorID ||
+		reader.filter.SupportCaseID != supportCaseID ||
+		reader.filter.SupportCaseStoreID != storeID ||
+		reader.filter.SupportCaseOutletID != outletID {
+		t.Fatalf("diagnostics reader filter = %#v", reader.filter)
+	}
+	if options.SourceTruthDiagnosticsRouteSecurityResolver == nil {
+		t.Fatal("production source truth diagnostics route security resolver is nil")
+	}
+	var record api.RouteRecord
+	for _, candidate := range api.RuntimeRouteRecords(testBuildInfo()) {
+		if candidate.OperationID == "getSourceTruthDiagnostics" {
+			record = candidate
+			break
+		}
+	}
+	if record.OperationID == "" {
+		t.Fatal("source truth diagnostics route record not found")
+	}
+	unauthorized := httptest.NewRequest(http.MethodGet, "/v1/support/source-truth/diagnostics/"+storeID+"/"+outletID+"?case_id="+supportCaseID, nil)
+	unauthorized.Header.Set("Authorization", "Bearer wrong-token")
+	if _, err := options.SourceTruthDiagnosticsRouteSecurityResolver(unauthorized, record); !errors.Is(err, authz.ErrCapabilityMissing) {
+		t.Fatalf("unauthorized diagnostics support token error = %v, want capability denial", err)
+	}
+
+	wrongCase := httptest.NewRequest(http.MethodGet, "/v1/support/source-truth/diagnostics/"+storeID+"/"+outletID+"?case_id=66666666-6666-4666-8666-666666666666", nil)
+	wrongCase.Header.Set("Authorization", "Bearer support-token")
+	if _, err := options.SourceTruthDiagnosticsRouteSecurityResolver(wrongCase, record); !errors.Is(err, authz.ErrCapabilityMissing) {
+		t.Fatalf("wrong diagnostics support case error = %v, want capability denial", err)
+	}
+
+	wrongOutlet := httptest.NewRequest(http.MethodGet, "/v1/support/source-truth/diagnostics/"+storeID+"/66666666-6666-4666-8666-666666666666?case_id="+supportCaseID, nil)
+	wrongOutlet.RemoteAddr = "10.0.0.10:12345"
+	wrongOutlet.Header.Set("Authorization", "Bearer support-token")
+	wrongOutletResponse := httptest.NewRecorder()
+	handler.ServeHTTP(wrongOutletResponse, wrongOutlet)
+	assertProblem(t, wrongOutletResponse, http.StatusForbidden, "auth.capability_denied")
+}
+
+func TestProductionSourceTruthDiagnosticsRouteMissingConfigFailsClosed(t *testing.T) {
+	const storeID = "11111111-1111-4111-8111-111111111111"
+	const outletID = "22222222-2222-4222-8222-222222222222"
+	const supportCaseID = "33333333-3333-4333-8333-333333333333"
+	env := readyProductionEnv()
+	env["ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_ENABLED"] = "true"
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=public", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	config.AuditWriter = &audit.MemoryWriter{}
+	config.IdempotencyStore = idempotency.NewMemoryStore()
+	handler := newProductionHandler(config, testBuildInfo())
+
+	request := httptest.NewRequest(http.MethodGet, "/v1/support/source-truth/diagnostics/"+storeID+"/"+outletID+"?case_id="+supportCaseID, nil)
+	request.RemoteAddr = "10.0.0.10:12345"
+	request.Header.Set("Authorization", "Bearer support-token")
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	assertProblem(t, response, http.StatusForbidden, "auth.capability_denied")
+}
+
+func TestProductionSourceTruthGuardrailRouteMissingConfigFailsClosed(t *testing.T) {
+	env := readyProductionEnv()
+	env["ZAPNA_CORE_ADMIN_BEARER_TOKEN_SHA256"] = sha256Hex("admin-token")
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=internal", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	config.IdempotencyStore = idempotency.NewMemoryStore()
+	config.AuditWriter = &audit.MemoryWriter{}
+	handler := newProductionHandler(config, testBuildInfo())
+	body := `{
+		"store_id": "11111111-1111-4111-8111-111111111111",
+		"outlet_id": "22222222-2222-4222-8222-222222222222",
+		"source_spec": "V2-024",
+		"current_state": "zapna_published_authority",
+		"proposed_action": "checkout_authority",
+		"safe_ref": "listing:listing-001"
+	}`
+	request := httptest.NewRequest(http.MethodPost, "/v1/internal/source-truth/guardrails/check", strings.NewReader(body))
+	request.RemoteAddr = "10.0.0.10:12345"
+	request.Header.Set(apiversioning.InternalAPIVersionHeader, apiversioning.InternalAPIVersion)
+	request.Header.Set("Authorization", "Bearer source-truth-token")
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", "source-truth-missing-config")
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	assertProblem(t, response, http.StatusForbidden, "auth.capability_denied")
+}
+
+func TestProductionSourceTruthGuardrailRouteWithoutEventStoreFailsPersistenceUnavailable(t *testing.T) {
+	const storeID = "11111111-1111-4111-8111-111111111111"
+	const outletID = "22222222-2222-4222-8222-222222222222"
+	env := readyProductionEnv()
+	env["ZAPNA_CORE_ADMIN_BEARER_TOKEN_SHA256"] = sha256Hex("source-truth-token")
+	env["ZAPNA_CORE_SOURCE_TRUTH_GUARDRAIL_SERVICE_TOKEN_SHA256"] = sha256Hex("source-truth-token")
+	env["ZAPNA_CORE_SOURCE_TRUTH_GUARDRAIL_STORE_ID"] = storeID
+	env["ZAPNA_CORE_SOURCE_TRUTH_GUARDRAIL_OUTLET_ID"] = outletID
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=internal", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	config.RegistryDatabaseURL = ""
+	config.IdempotencyStore = idempotency.NewMemoryStore()
+	config.AuditWriter = &audit.MemoryWriter{}
+	handler := newProductionHandler(config, testBuildInfo())
+	body := `{
+		"store_id": "11111111-1111-4111-8111-111111111111",
+		"outlet_id": "22222222-2222-4222-8222-222222222222",
+		"source_spec": "V2-024",
+		"current_state": "zapna_published_authority",
+		"proposed_action": "checkout_authority",
+		"safe_ref": "listing:listing-001"
+	}`
+	request := httptest.NewRequest(http.MethodPost, "/v1/internal/source-truth/guardrails/check", strings.NewReader(body))
+	request.RemoteAddr = "10.0.0.10:12345"
+	request.Header.Set(apiversioning.InternalAPIVersionHeader, apiversioning.InternalAPIVersion)
+	request.Header.Set("Authorization", "Bearer source-truth-token")
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", "source-truth-no-event-store")
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	assertProblem(t, response, http.StatusServiceUnavailable, "audit.write_unavailable")
 }
 
 func TestProductionHandlerWiresAdminServiceWhenRegistryDatabaseConfigured(t *testing.T) {

@@ -1,0 +1,12 @@
+# HELP source_truth_guardrail_check_total Source-truth guardrail assertions evaluated by bounded guardrail/result/source spec labels.
+# TYPE source_truth_guardrail_check_total counter
+source_truth_guardrail_check_total{guardrail_code="guardrail.source_file_not_checkout_authority",result="blocked",source_spec="V2-029",env="test"} 1
+# HELP source_truth_guardrail_block_total Source-truth guardrail assertions blocked by bounded guardrail/result/source spec labels.
+# TYPE source_truth_guardrail_block_total counter
+source_truth_guardrail_block_total{guardrail_code="guardrail.source_file_not_checkout_authority",result="blocked",source_spec="V2-029",env="test"} 1
+# HELP source_truth_import_pause_active Source-truth import emergency pause state as a bounded environment gauge.
+# TYPE source_truth_import_pause_active gauge
+source_truth_import_pause_active{env="test"} 0
+# HELP source_truth_diagnostics_read_total Case-bound source-truth diagnostics reads by bounded result label.
+# TYPE source_truth_diagnostics_read_total counter
+source_truth_diagnostics_read_total{result="passed",env="test"} 1

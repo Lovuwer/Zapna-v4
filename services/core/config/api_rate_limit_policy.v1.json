@@ -390,6 +390,25 @@
       "retry_after_cap_seconds": 3600,
       "staging_drill_per_minute": 0,
       "window_source": ""
+    },
+    {
+      "policy_key": "support.source_truth.diagnostics.read.case.60s.v1",
+      "policy_version": 1,
+      "route_pattern": "/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}",
+      "method": "GET",
+      "bucket_key_template": "actor_id:support_case_id",
+      "limit": 60,
+      "window_seconds": 60,
+      "burst": 10,
+      "scope": "v2_032_support_diagnostics",
+      "owner": "Security",
+      "production": true,
+      "counter_source": "redis",
+      "redis_unavailable": "fail_closed",
+      "problem_code": "rate.limit_exceeded",
+      "retry_after_cap_seconds": 60,
+      "staging_drill_per_minute": 0,
+      "window_source": ""
     }
   ]
 }

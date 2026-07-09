@@ -4,8 +4,8 @@ import { dirname, join } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { formatGateOutput } from "../../tools/gate-runner/src/lib.mjs";
-import { REQUIRED_V2_001_VERIFICATION_COMMANDS, REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, formatEvidenceMarkdown, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
-import { buildV2026EvidenceChecks } from "./production-readiness-gate.ts";
+import { REQUIRED_V2_001_VERIFICATION_COMMANDS, REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_032_VERIFICATION_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, formatEvidenceMarkdown, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
+import { buildV2026EvidenceChecks, buildV2032EvidenceChecks } from "./production-readiness-gate.ts";
 
 const DEFAULT_OUT = "docs/release/production-readiness/v2-001/reviewer-packet.md";
 const DEFAULT_EVIDENCE = "docs/release/production-readiness/v2-001/evidence/verification-commands.json";
@@ -128,6 +128,44 @@ const V2_026_OWNED_PATHS = [
   "tools/storefront-api-usage",
 ];
 
+const V2_032_OWNED_PATHS = [
+  "docs/plans/V2-032",
+  "docs/release/production-readiness/v2-032",
+  "docs/specs/V2-032-byo-erp-integration-foundation-external-system-of-record-mode.md",
+  "package.json",
+  "packages/api-client-ts",
+  "packages/api-contracts",
+  "scripts/repo/api-gate.ts",
+  "scripts/repo/api-gate.test.mjs",
+  "scripts/repo/db-gate.ts",
+  "scripts/repo/db-gate.test.mjs",
+  "scripts/repo/fixtures",
+  "scripts/repo/observability-gate.ts",
+  "scripts/repo/observability-gate.test.mjs",
+  "scripts/repo/production-readiness-evidence.ts",
+  "scripts/repo/production-readiness-gate.ts",
+  "scripts/repo/production-readiness-pack.ts",
+  "scripts/repo/production-readiness.test.mjs",
+  "scripts/repo/source-truth-flow-gate.ts",
+  "scripts/repo/source-truth-flow-gate.test.mjs",
+  "scripts/repo/source-truth-forbidden-scope-gate.ts",
+  "scripts/repo/source-truth-forbidden-scope-gate.test.mjs",
+  "scripts/repo/source-truth-guardrail-gate.ts",
+  "scripts/repo/source-truth-guardrail-gate.test.mjs",
+  "services/core/cmd/core",
+  "services/core/internal/api",
+  "services/core/internal/authz",
+  "services/core/internal/db",
+  "services/core/internal/httpserver",
+  "services/core/internal/observability",
+  "services/core/internal/sourcetruth",
+  "services/core/migrations/202607050032_v2_032_source_truth_guardrail_event.sql",
+  "services/core/sqlc.yaml",
+  "specs/_feature_flag_registry.md",
+  "tools/gate-runner/src/static-gate-cli.mjs",
+  "tools/gate-runner/src/static-gate.test.mjs",
+];
+
 export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001", out, evidencePath } = {}) {
   const normalizedSpec = spec.toUpperCase();
   out ??= defaultOutForSpec(normalizedSpec);
@@ -143,8 +181,9 @@ export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001
   }
 
   const requiredCommands = requiredCommandsForSpec(normalizedSpec);
-  const entriesForValidation = entriesForPacketValidation(normalizedSpec, evidenceResult.entries, requiredCommands);
-  const validation = validateVerificationEvidence(entriesForValidation, requiredCommands);
+  const packetRequiredCommands = requiredCommandsForPacketValidation(normalizedSpec, requiredCommands);
+  const entriesForValidation = entriesForPacketValidation(normalizedSpec, evidenceResult.entries, packetRequiredCommands);
+  const validation = validateVerificationEvidence(entriesForValidation, packetRequiredCommands);
   if (!validation.ok) {
     return {
       ok: false,
@@ -158,6 +197,18 @@ export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001
   }
   if (normalizedSpec === "V2-026") {
     const evidenceChecks = await buildV2026EvidenceChecks(root);
+    const failedEvidenceChecks = evidenceChecks.filter((check) => check.status !== "pass");
+    if (failedEvidenceChecks.length > 0) {
+      return {
+        ok: false,
+        out,
+        evidencePath,
+        errors: failedEvidenceChecks.map((check) => check.message),
+      };
+    }
+  }
+  if (normalizedSpec === "V2-032") {
+    const evidenceChecks = await buildV2032EvidenceChecks(root, { packetPath: out, allowMissingPacket: true });
     const failedEvidenceChecks = evidenceChecks.filter((check) => check.status !== "pass");
     if (failedEvidenceChecks.length > 0) {
       return {
@@ -189,14 +240,14 @@ export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001
     commitSha: commit.stdout.trim(),
     reviewedCheckout: evidenceResult.metadata?.reviewed_checkout,
   });
-  if (normalizedSpec === "V2-026") {
+  if (normalizedSpec === "V2-026" || normalizedSpec === "V2-032") {
     const privacyProblems = validateNoV2026SensitiveEvidence(packet, out, { rejectSensitiveKeys: false });
     if (privacyProblems.length > 0) {
       return {
         ok: false,
         out,
         evidencePath,
-        errors: privacyProblems.map((problem) => `V2-026 reviewer packet contains sensitive evidence: ${problem}`),
+        errors: privacyProblems.map((problem) => `${normalizedSpec} reviewer packet contains sensitive evidence: ${problem}`),
       };
     }
   }
@@ -213,16 +264,30 @@ function renderPacket({ spec, status, changed, diffStat, evidencePath, evidence,
   if (spec === "V2-026") {
     return renderV2026Packet({ status, changed, diffStat, evidencePath, evidence, commitSha, reviewedCheckout });
   }
+  if (spec === "V2-032") {
+    return renderV2032Packet({ status, changed, diffStat, evidencePath, evidence, commitSha, reviewedCheckout });
+  }
   if (spec === "V2-004") {
     return renderV2004Packet({ status, changed, diffStat, evidencePath, evidence, commitSha, reviewedCheckout });
   }
   return renderV2001Packet({ spec, status, changed, diffStat, evidencePath, evidence });
 }
 
+function requiredCommandsForPacketValidation(spec, requiredCommands) {
+  if (spec !== "V2-032") {
+    return requiredCommands;
+  }
+  return requiredCommands.filter((command) =>
+    !command.includes("production-readiness:pack -- --spec V2-032")
+    && !command.includes("repo:production-ready -- --spec V2-032"));
+}
+
 function entriesForPacketValidation(spec, entries, requiredCommands) {
   const scopedEntries = spec === "V2-004"
     ? entriesForRequiredCommands(entries, requiredCommands)
-    : entries;
+    : spec === "V2-032"
+      ? entriesForRequiredCommands(entries, requiredCommands)
+      : entries;
   if (spec !== "V2-004") {
     return scopedEntries;
   }
@@ -629,8 +694,100 @@ Reviewer instruction: Your only requirement is production readiness for the decl
 `;
 }
 
+function renderV2032Packet({ status, changed, diffStat, evidencePath, evidence, commitSha, reviewedCheckout }) {
+  return `# V2-032 Production Readiness Reviewer Packet
+
+Generated: ${new Date().toISOString()}
+Commit SHA: ${commitSha || "unknown"}
+Evidence Checkout: ${formatReviewedCheckout(reviewedCheckout)}
+
+## Implemented Scope
+
+- V2-032 source-truth guardrail evidence for external-system-of-record mode only.
+- Source truth guardrail runtime evaluates upload, parse, map, approve, apply, publish, order, support diagnostics, repair, pause, and forbidden-scope boundaries.
+- source_truth.guardrail_checks.enabled, source_truth.import_emergency_pause, and source_truth.diagnostics.enabled are the canonical V2-032 flags.
+- Legacy byo_erp.* feature flags are not active V2-032 runtime guardrails.
+- checkout/order creation uses V2-024 published records only.
+- V2-029 uploads, V2-033 staged rows, and V2-035 suggestions cannot publish without V2-025 approval.
+- Emergency pause blocks unsafe new upload/import/map/approve/apply/order assertions while preserving existing published reads, audit/event history, support diagnostics where case-bound, and repair paths.
+- Detailed forbidden-scope exclusions are carried by the checklist artifact; the implementation keeps those excluded runtime and storage-readiness surfaces absent from active behavior.
+
+## Source Inputs
+
+- Plan index: docs/plans/V2-032/V2-032-00-plan-index.md
+- Slice plans: docs/plans/V2-032/V2-032-01-guardrail-registry-and-spec-lint.md through docs/plans/V2-032/V2-032-07-production-readiness-review.md
+- Primary spec: docs/specs/V2-032-byo-erp-integration-foundation-external-system-of-record-mode.md
+- Guardrail registry: specs/_feature_flag_registry.md
+- Readiness tooling: scripts/repo/production-readiness-pack.ts, scripts/repo/production-readiness-gate.ts, scripts/repo/production-readiness-evidence.ts
+
+## Key Artifacts
+
+- Source-truth runtime and tests: services/core/internal/sourcetruth
+- Assertion route and diagnostics wiring: services/core/internal/httpserver, services/core/internal/api
+- Guardrail event store migration/query: services/core/migrations/202607050032_v2_032_source_truth_guardrail_event.sql, services/core/internal/db/queries/v2_032_source_truth_guardrails.sql
+- Source-truth gate outputs: docs/release/production-readiness/v2-032/evidence/source-truth-guardrail.json, docs/release/production-readiness/v2-032/evidence/source-truth-flow.json, docs/release/production-readiness/v2-032/evidence/source-truth-forbidden-scope.json
+- API, DB, observability, and security outputs: docs/release/production-readiness/v2-032/evidence/db-migration-check.json, docs/release/production-readiness/v2-032/evidence/api-lint.json, docs/release/production-readiness/v2-032/evidence/api-check-drift.json, docs/release/production-readiness/v2-032/evidence/api-compat.json, docs/release/production-readiness/v2-032/evidence/observability-gate.json, docs/release/production-readiness/v2-032/evidence/security-gate.json
+- Forbidden-scope checklist: docs/release/production-readiness/v2-032/forbidden-scope-checklist.md
+- Rollback drill: docs/release/production-readiness/v2-032/rollback-drill.md
+- Independent reviewer verdict: docs/release/production-readiness/v2-032/reviewer-verdict.md
+
+## Git Status
+
+\`\`\`text
+${status.stdout.trim()}
+\`\`\`
+
+## V2-032 Changed Files
+
+\`\`\`text
+${changed.stdout.trim()}
+\`\`\`
+
+## V2-032 Diff Stat
+
+\`\`\`text
+${diffStat.stdout.trim() || "No tracked diff stat available for untracked V2-032 files."}
+\`\`\`
+
+## Verification Command Evidence
+
+Evidence ledger: ${evidencePath}
+
+${formatEvidenceMarkdown(evidence)}
+
+## Review Focus
+
+- Verify source_truth.guardrail_checks.enabled blocks unsafe source-truth assertions and cannot be replaced by legacy byo_erp.* flags.
+- Verify source_truth.import_emergency_pause blocks new unsafe actions while published reads, audit history, support diagnostics, and repair flows remain available within their scoped contracts.
+- Verify source_truth.diagnostics.enabled only exposes case-bound, masked diagnostic summaries and never sensitive operational, customer, payment, credential, object-locator, or support-note content.
+- Verify checkout/order creation uses V2-024 published records only and cannot read upload files, staged rows, AI suggestions, POS files, search projections, caches, or support diagnostics as checkout authority.
+- Verify V2-029 uploads, V2-033 staged rows, and V2-035 suggestions cannot publish without V2-025 approval.
+- Verify guardrail events are persisted to source_truth_guardrail_event with evidence references and remain available for support/repair after rollback.
+- Verify the forbidden-scope checklist remains the detailed negative-evidence source and that no excluded implementation surface is active.
+- Verify reviewer-packet, rollback-drill, forbidden-scope checklist, gate outputs, and verification ledger are scrubbed of secrets and PII.
+
+## Required Independent Reviewer Prompt
+
+The independent reviewer must record the verdict in docs/release/production-readiness/v2-032/reviewer-verdict.md and return exactly APPROVE_PRODUCTION_READY or BLOCK_NOT_PRODUCTION_READY. Conditional approval is BLOCK_NOT_PRODUCTION_READY.
+
+- Full V2-032 source-truth guardrail scope, all evidence files, and no conditional approval.
+- Security/privacy coverage: readiness evidence contains no sensitive operational, customer, payment, credential, object-locator, or support-note content.
+- SRE/release coverage: source_truth.* flags, emergency pause, rollback drill, diagnostics disablement, event preservation, observability evidence, and security gate output.
+- API/generated-client coverage: assertion and diagnostics route contracts, OpenAPI drift/compatibility evidence, generated-client route authority boundaries, and no route namespace drift.
+- Catalog/checkout coverage: V2-024 published records are the only checkout/order authority and V2-025 approval is required before any V2-029/V2-033/V2-035 upstream source can publish.
+
+Reviewer instruction: Your only requirement is production readiness for the declared V2-032 scope. Return APPROVE_PRODUCTION_READY or BLOCK_NOT_PRODUCTION_READY. Do not return conditional approval.
+
+## Known Production Readiness Gate
+
+- Implementation agents cannot self-approve production readiness.
+- V2-032 remains production-enable gated until docs/release/production-readiness/v2-032/reviewer-verdict.md contains an independent APPROVE_PRODUCTION_READY verdict and the production-readiness gate approves all V2-032 evidence.
+`;
+}
+
 export function requiredCommandsForSpec(spec) {
   if (spec === "V2-050") return REQUIRED_V2_050_VERIFICATION_COMMANDS;
+  if (spec === "V2-032") return REQUIRED_V2_032_VERIFICATION_COMMANDS;
   if (spec === "V2-026") return REQUIRED_V2_026_VERIFICATION_COMMANDS;
   if (spec === "V2-004") return REQUIRED_V2_004_VERIFICATION_COMMANDS;
   return REQUIRED_V2_001_VERIFICATION_COMMANDS;
@@ -638,6 +795,7 @@ export function requiredCommandsForSpec(spec) {
 
 function defaultOutForSpec(spec) {
   if (spec === "V2-050") return "docs/release/production-readiness/v2-050/reviewer-packet.md";
+  if (spec === "V2-032") return "docs/release/production-readiness/v2-032/reviewer-packet.md";
   if (spec === "V2-026") return "docs/release/production-readiness/v2-026/reviewer-packet.md";
   if (spec === "V2-004") return "docs/release/production-readiness/v2-004/reviewer-packet.md";
   return DEFAULT_OUT;
@@ -645,6 +803,7 @@ function defaultOutForSpec(spec) {
 
 function defaultEvidenceForSpec(spec) {
   if (spec === "V2-050") return "docs/release/production-readiness/v2-050/evidence/verification-commands.json";
+  if (spec === "V2-032") return "docs/release/production-readiness/v2-032/evidence/verification-commands.json";
   if (spec === "V2-026") return "docs/release/production-readiness/v2-026/evidence/verification-commands.json";
   if (spec === "V2-004") return "docs/release/production-readiness/v2-004/evidence/verification-commands.json";
   return DEFAULT_EVIDENCE;
@@ -652,6 +811,7 @@ function defaultEvidenceForSpec(spec) {
 
 function ownedPathsForSpec(spec) {
   if (spec === "V2-050") return V2_050_OWNED_PATHS;
+  if (spec === "V2-032") return V2_032_OWNED_PATHS;
   if (spec === "V2-026") return V2_026_OWNED_PATHS;
   if (spec === "V2-004") return V2_004_OWNED_PATHS;
   return undefined;

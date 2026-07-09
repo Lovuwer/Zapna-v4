@@ -56,17 +56,20 @@ Known duplicate flag ownership conflicts pending owner resolution:
 | auth_step_up_enforce_staff_v1 | V2-026 | default off; disabled until owning rollout evidence passes; no bypass flag exists | ready_for_immediate_implementation |
 | auth_step_up_shadow_v1 | V2-026 | default off; disabled until owning rollout evidence passes; no bypass flag exists | ready_for_immediate_implementation |
 | auth_support_recovery_case_v1 | V2-026 | default off; disabled until owning rollout evidence passes; no bypass flag exists | ready_for_immediate_implementation |
-| byo_erp.adapter_enabled | V2-032 | default false; Phase 1 buildable only for manual_upload registry/source metadata | phase1_default_off_implementation |
+| source_truth.guardrail_checks.enabled | V2-032 | default on in tests/staging; enables explicit guardrail assertion checks; no bypass flag exists | phase1_default_on_test_staging |
+| source_truth.import_emergency_pause | V2-032 | default off; emergency pause stops new upload/parse/map/approve/apply actions while preserving published reads, audit, support diagnostics, and repair paths; no bypass flag exists | phase1_default_off_implementation |
+| source_truth.diagnostics.enabled | V2-032 | default off; enables case-bound safe support diagnostics only; no bypass flag exists | phase1_default_off_implementation |
+| byo_erp.adapter_enabled | V2-032 | tombstoned legacy name; must not be read by active V2-032 runtime; migrate active source-truth behavior to source_truth.guardrail_checks.enabled | migration_rejection_only |
 | byo_erp.connector_marketplace_catalog_enabled | V2-032 | default false; reserved Zapna-owned connector marketplace/catalog distribution scope; no activation allowed until a future accepted numbered spec/ADR approves this scope | reserved_no_implementation_until_future_spec |
 | byo_erp.direct_erp_http_api_transport_enabled | V2-032 | default false; reserved direct ERP HTTP/API transport scope; no activation allowed until a future accepted numbered spec/ADR approves this scope | reserved_no_implementation_until_future_spec |
-| byo_erp.emergency_pause | V2-032 | default false; when true, BYO resolver returns paused for BYO tenants without enabling checkout or external ERP authority | phase1_default_off_implementation |
+| byo_erp.emergency_pause | V2-032 | tombstoned legacy name; must not be read by active V2-032 runtime; migrate to source_truth.import_emergency_pause | migration_rejection_only |
 | byo_erp.enabled | V2-033 | default false; Phase 1 buildable only for generic CSV/XLSX manual-upload parsing | phase1_default_off_implementation |
 | byo_erp.external_checkout_enabled | V2-032 | invalid; reject if present outside migration cleanup | migration_rejection_only |
 | byo_erp.file_drop_enabled | V2-032 | default false; reserved file-drop transport scope; no activation allowed until a future accepted numbered spec/ADR approves this scope | reserved_no_implementation_until_future_spec |
-| byo_erp.global_enabled | V2-032 | default false; enables only assisted import foundation after gates | phase1_default_off_implementation |
+| byo_erp.global_enabled | V2-032 | tombstoned legacy name; must not be read by active V2-032 runtime; migration cleanup only | migration_rejection_only |
 | byo_erp.local_agent_transport_enabled | V2-032 | default false; reserved local-agent transport scope; no activation allowed until a future accepted numbered spec/ADR approves this scope | reserved_no_implementation_until_future_spec |
-| byo_erp.sync_jobs_enabled | V2-032 | default false; enables only read-only reconciliation handoff after V2-036 gates | phase1_default_off_implementation |
-| byo_erp.tenant_enabled | V2-032 | default false; tenant opt-in for assisted import only | phase1_default_off_implementation |
+| byo_erp.sync_jobs_enabled | V2-032 | tombstoned legacy name; must not be read by active V2-032 runtime; migration cleanup only | migration_rejection_only |
+| byo_erp.tenant_enabled | V2-032 | tombstoned legacy name; must not be read by active V2-032 runtime; migration cleanup only | migration_rejection_only |
 | byo_erp.voucher_writeback_enabled | V2-032 | invalid; reject if present outside migration cleanup | migration_rejection_only |
 | byo_erp_external_flip_enabled | V2-037 | invalid; reject if present outside migration cleanup; legacy external-mode flip name must not enable Phase 1 behavior | migration_rejection_only |
 | byo_erp_mapping_agent_sample_enabled | V2-035 | invalid until a future local-agent spec enables sample provenance | reserved_no_implementation_until_future_spec |

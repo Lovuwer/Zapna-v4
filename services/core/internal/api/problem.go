@@ -64,6 +64,7 @@ func BaseProblemCodeSpecs() []ProblemCodeSpec {
 		{Code: "api.eas_rollout_missing_evidence", Title: "EAS rollout evidence missing", Status: 422, Detail: "Required EAS rollout decision evidence is missing."},
 		{Code: "api.mobile_policy_active_conflict", Title: "Mobile policy conflict", Status: 409, Detail: "An active mobile policy already exists for this app, platform, and environment."},
 		{Code: "audit.write_unavailable", Title: "Audit unavailable", Status: 503, Retryable: true, Detail: "The immutable audit write could not be persisted."},
+		{Code: "source_truth.diagnostics.disabled", Title: "Source truth diagnostics disabled", Status: 404, Detail: "Source-truth support diagnostics are not enabled for this environment or request context."},
 		{Code: "mobile.force_upgrade_required", Title: "Update required", Status: 426, Detail: "This app version is no longer supported."},
 		{Code: "mobile.runtime_blocked", Title: "Update required", Status: 426, Detail: "This runtime needs a native app build update."},
 		{Code: "mobile.unsupported_api_client", Title: "Update required", Status: 426, Detail: "This bundled API client version is no longer supported."},

@@ -45,6 +45,7 @@ type Actor struct {
 	MembershipTenantIDs  []string
 	AssignmentObjectIDs  []string
 	SupportCaseTenantIDs []string
+	SupportCaseObjectIDs []string
 	PlatformAdmin        bool
 	TokenExpired         bool
 }

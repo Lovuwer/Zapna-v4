@@ -5,6 +5,7 @@ sql:
       - internal/db/queries/v2_004_base.sql
       - internal/db/queries/v2_026_auth_step_up.sql
       - internal/db/queries/v2_050_api_versioning.sql
+      - internal/db/queries/v2_032_source_truth_guardrails.sql
     schema: migrations
     gen:
       go:

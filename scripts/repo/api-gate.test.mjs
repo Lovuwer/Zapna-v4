@@ -399,6 +399,13 @@ test("V2-050 API lint allows canonical meta roots and rejects forbidden aliases"
   assert.equal(apiGate.isAllowedAPIPath("/v1/platform/config", "V2-050"), false);
   assert.equal(apiGate.isAllowedAPIPath("/operator/orders", "V2-050"), false);
   assert.equal(apiGate.isAllowedAPIPath("/v1/webhooks/{provider}/{event_family}", "V2-050"), false);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}", "V2-032"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}", "V2-050"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/support/source-truth/diagnostics/{store_id}", "V2-032"), false);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/support/source-truth/export/{store_id}/{outlet_id}", "V2-032"), false);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/internal/source-truth/guardrails/check", "V2-032"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/internal/source-truth/guardrails/check/debug", "V2-032"), false);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/internal/source-truth/events", "V2-032"), false);
   assert.equal(apiGate.isAllowedAPIPath("/v1/admin/auth-support-recovery/{case}/risk-unlock", "V2-026"), false);
   assert.equal(apiGate.isAllowedAPIPath("/v1/admin/auth-support-recovery/{case_id}/risk-unlock/", "V2-026"), false);
   assert.equal(apiGate.isAllowedAPIPath("/v1/admin/auth-support-recovery/{case_id}/risk-unlock/approve", "V2-026"), false);

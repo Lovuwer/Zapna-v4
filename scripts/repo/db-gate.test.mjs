@@ -28,6 +28,7 @@ test("database gate accepts standard tenant tables and controlled V2-004 tables"
   await writeV2050Migration(root, validV2050MigrationFixture());
   await writeV2026Migration(root, validV2026MigrationFixture());
   await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(root, validV2032GuardrailEventMigrationFixture());
 
   const checks = await dbGate.collectDatabaseMigrationChecks(root);
 
@@ -134,6 +135,812 @@ test("database gate accepts standard tenant tables and controlled V2-004 tables"
       ?.status,
     "pass",
   );
+  assert.equal(
+    checks.find((check) => check.code === "DRIFT-DB-V2-032-GUARDRAIL-EVENT-TABLE")
+      ?.status,
+    "pass",
+  );
+  assert.equal(
+    checks.find((check) => check.code === "DRIFT-DB-V2-032-GUARDRAIL-EVENT-SAFE-REF")
+      ?.status,
+    "pass",
+  );
+  assert.equal(
+    checks.find((check) => check.code === "DRIFT-DB-V2-032-GUARDRAIL-EVENT-AUDIT")
+      ?.status,
+    "pass",
+  );
+});
+
+test("database gate rejects V2-032 guardrail event migration without safe-ref constraints", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2032-safe-ref");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(
+    root,
+    validV2032GuardrailEventMigrationFixture().replace(
+      /CREATE\s+OR\s+REPLACE\s+FUNCTION\s+source_truth_guardrail_safe_ref_is_safe[\s\S]*?\$\$;\s*/i,
+      "",
+    ),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(
+    failedCodes(checks).includes("DRIFT-DB-V2-032-GUARDRAIL-EVENT-SAFE-REF"),
+  );
+});
+
+test("database gate rejects V2-032 safe-ref checks that miss decorated phone-like references", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2032-safe-ref-decorated-phone");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(
+    root,
+    validV2032GuardrailEventMigrationFixture().replace(
+      "AND regexp_replace(split_part(value, ':', 2), '[^0-9]', '', 'g') !~ '(91|0)?[6-9][0-9]{9}'",
+      "AND regexp_replace(split_part(value, ':', 2), '[[:space:]().+-]', '', 'g') !~ '^(91)?[6-9][0-9]{9}$'",
+    ),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(
+    failedCodes(checks).includes("DRIFT-DB-V2-032-GUARDRAIL-EVENT-SAFE-REF"),
+  );
+});
+
+test("database gate rejects V2-032 safe-ref checks that allow concatenated payment or provider markers", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2032-safe-ref-provider-marker");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(
+    root,
+    validV2032GuardrailEventMigrationFixture().replace(
+      "AND split_part(value, ':', 2) !~* '(pay|payment|pos|pos[-_]?payload|pi|card|upi|txn|razorpay|msg91|twilio|provider|provider[-_]?payload|customer|raw[-_]?row|raw[-_]?stock|prompt|signed[-_]?url|object[-_]?key)'",
+      "AND split_part(value, ':', 2) !~* '^(pay|payment|pi|card|upi|txn|razorpay|msg91|twilio|provider)[_.:-]'",
+    ),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(
+    failedCodes(checks).includes("DRIFT-DB-V2-032-GUARDRAIL-EVENT-SAFE-REF"),
+  );
+});
+
+test("database gate rejects V2-032 safe-ref checks that allow customer or concatenated pi markers", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2032-safe-ref-customer-pi");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(
+    root,
+    validV2032GuardrailEventMigrationFixture().replace(
+      "AND split_part(value, ':', 2) !~* '(pay|payment|pos|pos[-_]?payload|pi|card|upi|txn|razorpay|msg91|twilio|provider|provider[-_]?payload|customer|raw[-_]?row|raw[-_]?stock|prompt|signed[-_]?url|object[-_]?key)'",
+      "AND split_part(value, ':', 2) !~* '(pay|payment|card|upi|txn|razorpay|msg91|twilio|provider)'",
+    ),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(
+    failedCodes(checks).includes("DRIFT-DB-V2-032-GUARDRAIL-EVENT-SAFE-REF"),
+  );
+});
+
+test("database gate rejects V2-032 safe-ref checks that allow raw evidence markers", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2032-safe-ref-raw-markers");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(
+    root,
+    validV2032GuardrailEventMigrationFixture().replace(
+      "AND split_part(value, ':', 2) !~* '(pay|payment|pos|pos[-_]?payload|pi|card|upi|txn|razorpay|msg91|twilio|provider|provider[-_]?payload|customer|raw[-_]?row|raw[-_]?stock|prompt|signed[-_]?url|object[-_]?key)'",
+      "AND split_part(value, ':', 2) !~* '(pay|payment|pos|pos[-_]?payload|pi|card|upi|txn|razorpay|msg91|twilio|provider|provider[-_]?payload|customer)'",
+    ),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(
+    failedCodes(checks).includes("DRIFT-DB-V2-032-GUARDRAIL-EVENT-SAFE-REF"),
+  );
+});
+
+test("database gate rejects V2-032 safe-ref checks that allow POS payload markers", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2032-safe-ref-pos-payload");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(
+    root,
+    validV2032GuardrailEventMigrationFixture().replace(
+      "AND split_part(value, ':', 2) !~* '(pay|payment|pos|pos[-_]?payload|pi|card|upi|txn|razorpay|msg91|twilio|provider|provider[-_]?payload|customer|raw[-_]?row|raw[-_]?stock|prompt|signed[-_]?url|object[-_]?key)'",
+      "AND split_part(value, ':', 2) !~* '(pay|payment|pi|card|upi|txn|razorpay|msg91|twilio|provider|customer)'",
+    ),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(
+    failedCodes(checks).includes("DRIFT-DB-V2-032-GUARDRAIL-EVENT-SAFE-REF"),
+  );
+});
+
+test("database gate rejects V2-032 safe-ref checks that miss signed-query expiry or token markers", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2032-safe-ref-signed-query");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(
+    root,
+    validV2032GuardrailEventMigrationFixture().replace(
+      "AND value !~* '[?&](x-amz-|signature=|expires=|token=|x-goog-)'",
+      "AND value !~* '[?&](x-amz-|signature=|x-goog-)'",
+    ),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(
+    failedCodes(checks).includes("DRIFT-DB-V2-032-GUARDRAIL-EVENT-SAFE-REF"),
+  );
+});
+
+test("database gate rejects V2-032 guardrail events without tenant-store alignment", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2032-tenant-store-alignment");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(
+    root,
+    validV2032GuardrailEventMigrationFixture().replace(
+      "      CONSTRAINT source_truth_guardrail_event_tenant_store_match_check CHECK (tenant_id = store_id),\n",
+      "",
+    ),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(
+    failedCodes(checks).includes("DRIFT-DB-V2-032-GUARDRAIL-EVENT-TABLE"),
+  );
+});
+
+test("database gate rejects V2-032 blocked guardrail events without audit linkage", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2032-audit-link");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(
+    root,
+    validV2032GuardrailEventMigrationFixture()
+      .replace("audit_event_id UUID REFERENCES api_audit_log(id)", "audit_event_id UUID")
+      .replace(/,\s*CONSTRAINT\s+source_truth_guardrail_event_blocked_audit_required_check[\s\S]*?\n\s*\)/i, "\n    )"),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(
+    failedCodes(checks).includes("DRIFT-DB-V2-032-GUARDRAIL-EVENT-AUDIT"),
+  );
+});
+
+test("database gate rejects V2-032 blocked guardrail audit checks that exempt protected codes", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2032-audit-weak-exemption");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(
+    root,
+    validV2032GuardrailEventMigrationFixture().replace(
+      "OR guardrail_code = 'guardrail.phase2_pos_not_phase1_blocker'",
+      "OR guardrail_code IN ('guardrail.phase2_pos_not_phase1_blocker', 'guardrail.source_file_not_checkout_authority')",
+    ),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(
+    failedCodes(checks).includes("DRIFT-DB-V2-032-GUARDRAIL-EVENT-AUDIT"),
+  );
+});
+
+test("database gate rejects V2-032 blocked guardrail audit checks with null-audit escape hatches", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2032-audit-null-escape");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(
+    root,
+    validV2032GuardrailEventMigrationFixture().replace(
+      "OR audit_event_id IS NOT NULL",
+      "OR audit_event_id IS NULL OR audit_event_id IS NOT NULL",
+    ),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(
+    failedCodes(checks).includes("DRIFT-DB-V2-032-GUARDRAIL-EVENT-AUDIT"),
+  );
+});
+
+test("database gate rejects V2-032 support case scope without canonical support case FK", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2032-support-scope-case-fk");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(
+    root,
+    validV2032GuardrailEventMigrationFixture().replace(
+      "support_case_id UUID NOT NULL REFERENCES auth_support_recovery_case(case_id)",
+      "support_case_id UUID NOT NULL",
+    ),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(
+    failedCodes(checks).includes(
+      "DRIFT-DB-V2-032-GUARDRAIL-SUPPORT-CASE-SCOPE",
+    ),
+  );
+});
+
+test("database gate rejects V2-032 support reads without case-bound store and outlet", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2032-support-case-scope");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(
+    root,
+    validV2032GuardrailEventMigrationFixture().replace(
+      v2032SupportCaseScopeBindingFixture(),
+      "",
+    ),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(
+    failedCodes(checks).includes("DRIFT-DB-V2-032-GUARDRAIL-EVENT-RLS"),
+  );
+});
+
+test("database gate rejects V2-032 support reads without authoritative case scope table", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2032-missing-support-scope-table");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(
+    root,
+    validV2032GuardrailEventMigrationFixture()
+      .replace(v2032SupportCaseScopeTableFixture(), "")
+      .replace(v2032SupportCaseScopeExistsBindingFixture(), ""),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(
+    failedCodes(checks).includes(
+      "DRIFT-DB-V2-032-GUARDRAIL-SUPPORT-CASE-SCOPE",
+    ),
+  );
+});
+
+test("database gate rejects V2-032 support case scope writes without row binding", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2032-support-scope-write-binding");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(
+    root,
+    validV2032GuardrailEventMigrationFixture().replace(
+      v2032SupportCaseScopeInsertPolicyBindingFixture(),
+      `AND current_setting('app.platform_action', true) = 'source_truth.guardrail_event.support_case_scope.write'
+        AND current_setting('app.actor_id', true) ~ '^[0-9a-f]'`,
+    ),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(
+    failedCodes(checks).includes(
+      "DRIFT-DB-V2-032-GUARDRAIL-SUPPORT-CASE-SCOPE",
+    ),
+  );
+});
+
+test("database gate rejects V2-032 support reads without canonical support case target binding", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2032-support-case-target-binding");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(
+    root,
+    validV2032GuardrailEventMigrationFixture().replace(
+      "source_truth_guardrail_scope:",
+      "legacy_guardrail_scope:",
+    ),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(
+    failedCodes(checks).includes(
+      "DRIFT-DB-V2-032-GUARDRAIL-SUPPORT-CASE-SCOPE",
+    ),
+  );
+});
+
+test("database gate rejects V2-032 extra source-truth guardrail event RLS policies", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2032-extra-rls-policy");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(
+    root,
+    validV2032GuardrailEventMigrationFixture() + `
+      CREATE POLICY source_truth_guardrail_event_debug_select ON source_truth_guardrail_event
+        FOR SELECT
+        USING (true);
+    `,
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(
+    failedCodes(checks).includes("DRIFT-DB-V2-032-GUARDRAIL-EVENT-RLS"),
+  );
+});
+
+test("database gate rejects V2-032 tenant write policy that permits platform sentinel rows", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2032-platform-write-scope");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(
+    root,
+    validV2032GuardrailEventMigrationFixture().replaceAll(
+      `tenant_id <> '00000000-0000-0000-0000-000000000000'::uuid
+        AND `,
+      "",
+    ),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(
+    failedCodes(checks).includes("DRIFT-DB-V2-032-GUARDRAIL-EVENT-RLS"),
+  );
+});
+
+test("database gate rejects V2-032 append-only function without a terminated dollar-quote statement", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2032-append-only-terminated");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(
+    root,
+    validV2032GuardrailEventMigrationFixture().replace(
+      "    $$;\n    -- +goose StatementEnd",
+      "    $$\n    -- +goose StatementEnd",
+    ),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(
+    failedCodes(checks).includes(
+      "DRIFT-DB-V2-032-GUARDRAIL-EVENT-APPEND-ONLY",
+    ),
+  );
+});
+
+test("database gate rejects V2-032 append-only trigger that does not call the guard function", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2032-append-only-trigger-binding");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(
+    root,
+    validV2032GuardrailEventMigrationFixture().replace(
+      "EXECUTE FUNCTION prevent_source_truth_guardrail_event_mutation();",
+      "EXECUTE FUNCTION source_truth_guardrail_safe_ref_is_safe();",
+    ),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(
+    failedCodes(checks).includes(
+      "DRIFT-DB-V2-032-GUARDRAIL-EVENT-APPEND-ONLY",
+    ),
+  );
+});
+
+test("database gate rejects V2-032 append-only function without Goose statement boundaries", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2032-append-only-goose");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2004RepairMigration(
+    root,
+    validV2004AuditRepairMigrationFixture(),
+  );
+  await writeV2004WebhookRepairMigration(
+    root,
+    validV2004WebhookReceiptRepairMigrationFixture(),
+  );
+  await writeV2004IdempotencyKeyRepairMigration(
+    root,
+    validV2004IdempotencyKeyRepairMigrationFixture(),
+  );
+  await writeV2004PlatformAuditRepairMigration(
+    root,
+    validV2004PlatformAuditRepairMigrationFixture(),
+  );
+  await writeV2050Migration(root, validV2050MigrationFixture());
+  await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(
+    root,
+    validV2032GuardrailEventMigrationFixture()
+      .replace("    -- +goose StatementBegin\n", "")
+      .replace("    -- +goose StatementEnd\n", ""),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(
+    failedCodes(checks).includes(
+      "DRIFT-DB-V2-032-GUARDRAIL-EVENT-APPEND-ONLY",
+    ),
+  );
 });
 
 test("database gate rejects platform sentinel tenant policy that can bypass tenant isolation", async () => {
@@ -171,6 +978,7 @@ test("database gate rejects platform sentinel tenant policy that can bypass tena
   await writeV2050Migration(root, validV2050MigrationFixture());
   await writeV2026Migration(root, validV2026MigrationFixture());
   await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(root, validV2032GuardrailEventMigrationFixture());
 
   const checks = await dbGate.collectDatabaseMigrationChecks(root);
 
@@ -212,6 +1020,7 @@ test("database gate accepts tenant policies that explicitly exclude the platform
   await writeV2050Migration(root, validV2050MigrationFixture());
   await writeV2026Migration(root, validV2026MigrationFixture());
   await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
+  await writeV2032Migration(root, validV2032GuardrailEventMigrationFixture());
 
   const checks = await dbGate.collectDatabaseMigrationChecks(root);
 
@@ -2104,6 +2913,16 @@ async function writeV2026Migration(root, sql) {
   );
 }
 
+async function writeV2032Migration(root, sql) {
+  await writeFile(
+    join(
+      root,
+      "services/core/migrations/202607050032_v2_032_source_truth_guardrail_event.sql",
+    ),
+    sql,
+  );
+}
+
 async function writeV2026RateLimitConfig(root, config) {
   await mkdir(join(root, "services/core/config"), { recursive: true });
   await writeFile(
@@ -2124,6 +2943,225 @@ function restoreEnv(name, value) {
     return;
   }
   process.env[name] = value;
+}
+
+function validV2032GuardrailEventMigrationFixture() {
+  return `
+    -- +goose Up
+    CREATE OR REPLACE FUNCTION source_truth_guardrail_safe_ref_is_safe(value TEXT)
+    RETURNS BOOLEAN
+    LANGUAGE sql
+    IMMUTABLE
+    AS $$
+      SELECT value IS NOT NULL
+        AND length(value) BETWEEN 3 AND 160
+        AND value ~ '^[a-z_]+:[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$'
+        AND value !~ '[[:space:]]'
+        AND value !~* '^[a-z][a-z0-9+.-]*://'
+        AND value !~* '[?&](x-amz-|signature=|expires=|token=|x-goog-)'
+        AND value !~* '^[[:space:]]*[\\\\{\\\\[]'
+        AND value !~* '[A-Z0-9._%+-]+@[A-Z0-9.-]+\\\\.[A-Z]{2,}'
+        AND regexp_replace(split_part(value, ':', 2), '[^0-9]', '', 'g') !~ '(91|0)?[6-9][0-9]{9}'
+        AND split_part(value, ':', 1) IN ('upload', 'parse_run', 'mapping_run', 'import_run', 'listing', 'order', 'flag')
+        AND (
+          (
+            split_part(value, ':', 1) = 'flag'
+            AND value ~ '^flag:source_truth\\\\.[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$'
+            AND (
+              lower(regexp_replace(substring(value from '^flag:source_truth\\\\.(.*)$'), '[.-]', '_', 'g')) IN (
+                'auth_bypass', 'bypass_auth', 'disable_auth', 'auth_disabled',
+                'rls_bypass', 'bypass_rls', 'disable_rls', 'rls_disabled',
+                'audit_bypass', 'bypass_audit', 'disable_audit', 'audit_disabled',
+                'idempotency_bypass', 'bypass_idempotency', 'disable_idempotency', 'idempotency_disabled',
+                'tenant_bypass', 'disable_tenant', 'outlet_bypass', 'disable_outlet', 'tenant_outlet_bypass',
+                'skip_scan_clean', 'disable_scan_clean', 'skip_validation', 'skip_approval',
+                'disable_validation', 'disable_approval', 'live_pos_authority', 'pos_authority',
+                'checkout_pos_authority', 'ai_publish_authority', 'ai_direct_publish',
+                'pos_writeback', 'direct_erp_access', 'erp_direct_access'
+              )
+              OR substring(value from '^flag:source_truth\\\\.(.*)$') !~* '(pay|payment|pos|pos[-_]?payload|pi|card|upi|txn|razorpay|msg91|twilio|provider|provider[-_]?payload|customer|raw[-_]?row|raw[-_]?stock|prompt|signed[-_]?url|object[-_]?key)'
+            )
+          )
+          OR (
+            split_part(value, ':', 1) <> 'flag'
+            AND value !~ '\\\\.'
+            AND split_part(value, ':', 2) !~* '(pay|payment|pos|pos[-_]?payload|pi|card|upi|txn|razorpay|msg91|twilio|provider|provider[-_]?payload|customer|raw[-_]?row|raw[-_]?stock|prompt|signed[-_]?url|object[-_]?key)'
+          )
+        )
+    $$;
+
+    ${v2032SupportCaseScopeTableFixture()}
+
+    CREATE TABLE source_truth_guardrail_event (
+      event_id UUID PRIMARY KEY,
+      tenant_id UUID NOT NULL,
+      store_id UUID NOT NULL,
+      outlet_id UUID NOT NULL,
+      source_spec TEXT NOT NULL,
+      guardrail_code TEXT NOT NULL,
+      result TEXT NOT NULL,
+      safe_ref TEXT NOT NULL,
+      audit_event_id UUID REFERENCES api_audit_log(id),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      CONSTRAINT source_truth_guardrail_event_source_spec_check CHECK (source_spec IN ('V2-029', 'V2-033', 'V2-035', 'V2-025', 'V2-024')),
+      CONSTRAINT source_truth_guardrail_event_guardrail_code_check CHECK (guardrail_code IN (
+        'guardrail.source_file_not_checkout_authority',
+        'guardrail.staged_row_not_checkout_authority',
+        'guardrail.ai_not_publish_authority',
+        'guardrail.approval_required_before_apply',
+        'guardrail.published_catalog_required_for_checkout',
+        'guardrail.pending_import_invisible_to_customer',
+        'guardrail.phase2_pos_not_phase1_blocker',
+        'guardrail.domain_guard_cannot_weaken_security'
+      )),
+      CONSTRAINT source_truth_guardrail_event_result_check CHECK (result IN ('passed', 'blocked', 'warned')),
+      CONSTRAINT source_truth_guardrail_event_tenant_store_match_check CHECK (tenant_id = store_id),
+      CONSTRAINT source_truth_guardrail_event_safe_ref_check CHECK (source_truth_guardrail_safe_ref_is_safe(safe_ref)),
+      CONSTRAINT source_truth_guardrail_event_blocked_audit_required_check CHECK (
+        result <> 'blocked'
+        OR guardrail_code = 'guardrail.phase2_pos_not_phase1_blocker'
+        OR audit_event_id IS NOT NULL
+      )
+    );
+    CREATE INDEX source_truth_guardrail_event_scope_created_idx ON source_truth_guardrail_event (tenant_id, store_id, outlet_id, created_at DESC);
+    CREATE INDEX source_truth_guardrail_event_code_result_created_idx ON source_truth_guardrail_event (guardrail_code, result, created_at DESC);
+    CREATE INDEX source_truth_guardrail_event_safe_ref_created_idx ON source_truth_guardrail_event (safe_ref, created_at DESC);
+    ALTER TABLE source_truth_guardrail_event ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE source_truth_guardrail_event FORCE ROW LEVEL SECURITY;
+    CREATE POLICY source_truth_guardrail_event_tenant_read_write ON source_truth_guardrail_event
+      FOR ALL
+      USING (
+        tenant_id <> '00000000-0000-0000-0000-000000000000'::uuid
+        AND tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+      )
+      WITH CHECK (
+        tenant_id <> '00000000-0000-0000-0000-000000000000'::uuid
+        AND tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+      );
+    CREATE POLICY source_truth_guardrail_event_platform_support_select ON source_truth_guardrail_event
+      FOR SELECT
+      USING (
+        NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
+        AND current_setting('app.platform_action', true) = 'source_truth.guardrail_event.support_read'
+        AND current_setting('app.actor_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        AND current_setting('app.support_case_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        ${v2032SupportCaseScopeBindingFixture()}
+      );
+    -- +goose StatementBegin
+    CREATE OR REPLACE FUNCTION prevent_source_truth_guardrail_event_mutation()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+    BEGIN
+      RAISE EXCEPTION 'source_truth_guardrail_event rows are append-only'
+        USING ERRCODE = '23514', CONSTRAINT = 'source_truth_guardrail_event_append_only';
+    END;
+    $$;
+    -- +goose StatementEnd
+    CREATE TRIGGER source_truth_guardrail_event_append_only
+      BEFORE UPDATE OR DELETE ON source_truth_guardrail_event
+      FOR EACH ROW
+      EXECUTE FUNCTION prevent_source_truth_guardrail_event_mutation();
+  `;
+}
+
+function v2032SupportCaseScopeBindingFixture() {
+  return `AND current_setting('app.support_case_store_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        AND current_setting('app.support_case_outlet_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        AND current_setting('app.support_case_store_id', true) = store_id::text
+        AND current_setting('app.support_case_outlet_id', true) = outlet_id::text
+        AND source_truth_guardrail_support_case_authorizes_target(
+          current_setting('app.support_case_id', true)::uuid,
+          store_id,
+          outlet_id,
+          now()
+        )
+        ${v2032SupportCaseScopeExistsBindingFixture()}`;
+}
+
+function v2032SupportCaseScopeExistsBindingFixture() {
+  return `AND EXISTS (
+          SELECT 1
+          FROM source_truth_guardrail_support_case_scope scope
+          WHERE scope.support_case_id = current_setting('app.support_case_id', true)::uuid
+            AND scope.store_id = source_truth_guardrail_event.store_id
+            AND scope.outlet_id = source_truth_guardrail_event.outlet_id
+            AND scope.status = 'active'
+            AND scope.expires_at > now()
+        )`;
+}
+
+function v2032SupportCaseScopeTableFixture() {
+  return `CREATE TABLE source_truth_guardrail_support_case_scope (
+      support_case_id UUID NOT NULL REFERENCES auth_support_recovery_case(case_id),
+      store_id UUID NOT NULL,
+      outlet_id UUID NOT NULL,
+      status TEXT NOT NULL,
+      expires_at TIMESTAMPTZ NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (support_case_id, store_id, outlet_id),
+      CONSTRAINT source_truth_guardrail_support_case_scope_status_check CHECK (status IN ('active', 'revoked', 'expired')),
+      CONSTRAINT source_truth_guardrail_support_case_scope_expires_after_created_check CHECK (expires_at > created_at)
+    );
+    CREATE INDEX source_truth_guardrail_support_case_scope_active_idx
+      ON source_truth_guardrail_support_case_scope (support_case_id, store_id, outlet_id, expires_at)
+      WHERE status = 'active';
+    ALTER TABLE source_truth_guardrail_support_case_scope ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE source_truth_guardrail_support_case_scope FORCE ROW LEVEL SECURITY;
+    CREATE OR REPLACE FUNCTION source_truth_guardrail_support_case_authorizes_target(
+      support_case_id_arg UUID,
+      store_id_arg UUID,
+      outlet_id_arg UUID,
+      now_at TIMESTAMPTZ
+    )
+    RETURNS BOOLEAN
+    LANGUAGE sql
+    STABLE
+    AS $$
+      SELECT auth_two_person_approval_scope_visible(NULL, support_case_id_arg)
+        AND EXISTS (
+          SELECT 1
+          FROM auth_support_recovery_case support_case
+          WHERE support_case.case_id = support_case_id_arg
+            AND support_case.status IN ('approved', 'executed')
+            AND support_case.expires_at > now_at
+            AND (
+              'source_truth_guardrail_scope:' || store_id_arg::text || ':' || outlet_id_arg::text
+            ) = ANY(support_case.evidence_refs)
+        )
+    $$;
+    CREATE POLICY source_truth_guardrail_support_case_scope_platform_select ON source_truth_guardrail_support_case_scope
+      FOR SELECT
+      USING (
+        NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
+        AND current_setting('app.platform_action', true) = 'source_truth.guardrail_event.support_read'
+        AND current_setting('app.actor_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        AND current_setting('app.support_case_id', true) = support_case_id::text
+        AND current_setting('app.support_case_store_id', true) = store_id::text
+        AND current_setting('app.support_case_outlet_id', true) = outlet_id::text
+        AND auth_two_person_approval_scope_visible(NULL, support_case_id)
+        AND status = 'active'
+        AND expires_at > now()
+      );
+    CREATE POLICY source_truth_guardrail_support_case_scope_platform_insert ON source_truth_guardrail_support_case_scope
+      FOR INSERT
+      WITH CHECK (
+        NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
+        ${v2032SupportCaseScopeInsertPolicyBindingFixture()}
+      );`;
+}
+
+function v2032SupportCaseScopeInsertPolicyBindingFixture() {
+  return `AND current_setting('app.platform_action', true) = 'source_truth.guardrail_event.support_case_scope.write'
+        AND current_setting('app.actor_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        AND auth_two_person_approval_scope_visible(NULL, support_case_id)
+        ${v2032SupportCaseScopeInsertBindingFixture()}`;
+}
+
+function v2032SupportCaseScopeInsertBindingFixture() {
+  return `AND current_setting('app.support_case_id', true) = support_case_id::text
+        AND current_setting('app.support_case_store_id', true) = store_id::text
+        AND current_setting('app.support_case_outlet_id', true) = outlet_id::text`;
 }
 
 function validV2004AuditRepairMigrationFixture() {
