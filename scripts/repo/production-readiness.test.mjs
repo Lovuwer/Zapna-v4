@@ -512,6 +512,37 @@ test("V2-024 reviewer packet requires catalog fixture evidence and remains indep
   const restoredPacket = await pack.buildReviewerPacket({ root, spec: "V2-024" });
   assert.equal(restoredPacket.ok, true, restoredPacket.errors?.join("\n"));
 
+  const crlfEvidencePaths = [
+    `${evidenceDir}/db-migration-check.json`,
+    `${evidenceDir}/api-lint.json`,
+    `${evidenceDir}/api-check-drift.json`,
+    `${evidenceDir}/api-compat.json`,
+    `${evidenceDir}/observability-gate.json`,
+    `${evidenceDir}/security-gate.json`,
+    packetPath,
+  ];
+  for (const path of crlfEvidencePaths) {
+    const contents = await readFile(join(root, path), "utf8");
+    await writeFixture(root, path, contents.replace(/\n/g, "\r\n"));
+  }
+  const crlfChecks = await readiness.buildV2024EvidenceChecks(root, { packetPath });
+  const crlfCheckByCode = new Map(crlfChecks.map((check) => [check.code, check]));
+  for (const code of [
+    "V2-024-VERIFICATION-ARTIFACT-LINKS",
+    "V2-024-DB-EVIDENCE",
+    "V2-024-API-LINT-EVIDENCE",
+    "V2-024-API-DRIFT-EVIDENCE",
+    "V2-024-API-COMPAT-EVIDENCE",
+    "V2-024-OBSERVABILITY-EVIDENCE",
+    "V2-024-SECURITY-EVIDENCE",
+    "V2-024-PACKET-VERIFICATION-LEDGER",
+  ]) {
+    assert.equal(crlfCheckByCode.get(code).status, "pass", `${code} must be line-ending independent`);
+  }
+  await writeV2024GateEvidenceSet(root);
+  const restoredPacketAfterCRLF = await pack.buildReviewerPacket({ root, spec: "V2-024" });
+  assert.equal(restoredPacketAfterCRLF.ok, true, restoredPacketAfterCRLF.errors?.join("\n"));
+
   await writeFixture(root, "docs/release/production-readiness/v2-024/reviews/v2-024-independent-production-readiness-review.md", v2024ReviewerVerdict("APPROVE_PRODUCTION_READY", { packetContent: "wrong packet" }));
   const mismatchedReviewChecks = await readiness.buildV2024EvidenceChecks(root, { packetPath });
   assert.equal(mismatchedReviewChecks.some((check) => check.code === "V2-024-INDEPENDENT-REVIEWER-VERDICT" && check.status === "fail"), true);
@@ -669,6 +700,23 @@ test("V2-024 readiness scans nested gate artifacts and rejects missing linked fi
   const ledger = v2024VerificationLedger({ reviewedCheckout: checkout });
   ledger.commands[0].artifacts = ["artifacts/security/missing-v2-024-evidence.json"];
   await writeJson(root, `${evidenceDir}/verification-commands.json`, ledger);
+  checks = await readiness.buildV2024EvidenceChecks(root, { allowMissingPacket: true });
+  assert.equal(checks.some((check) => check.code === "V2-024-EVIDENCE-PRIVACY" && check.status === "fail"), true);
+});
+
+test("V2-024 readiness permits only approved confidential scanner reports to remain external", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-024-external-security-evidence-"));
+  const evidenceDir = "docs/release/production-readiness/v2-024/evidence";
+  const checkout = v2024CheckoutStamp();
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2024VerificationLedger({ reviewedCheckout: checkout }));
+  await writeV2024GateEvidenceSet(root, { checkout, includeSecurityArtifacts: false });
+
+  let checks = await readiness.buildV2024EvidenceChecks(root, { allowMissingPacket: true });
+  assert.equal(checks.some((check) => check.code === "V2-024-EVIDENCE-PRIVACY" && check.status === "fail"), false, JSON.stringify(checks, null, 2));
+
+  const securityGate = JSON.parse(await readFile(join(root, `${evidenceDir}/security-gate.json`), "utf8"));
+  securityGate.artifacts.push({ path: "artifacts/security/unapproved-v2-024-evidence.json" });
+  await writeJson(root, `${evidenceDir}/security-gate.json`, securityGate);
   checks = await readiness.buildV2024EvidenceChecks(root, { allowMissingPacket: true });
   assert.equal(checks.some((check) => check.code === "V2-024-EVIDENCE-PRIVACY" && check.status === "fail"), true);
 });
@@ -1799,13 +1847,15 @@ const V2_024_TEST_SECURITY_ARTIFACTS = [
   "artifacts/security/zizmor.json",
 ];
 
-async function writeV2024GateEvidenceSet(root, { checkout, checkoutForGate } = {}) {
+async function writeV2024GateEvidenceSet(root, { checkout, checkoutForGate, includeSecurityArtifacts = true } = {}) {
   for (const [path, gate] of Object.entries(v2024GateArtifacts())) {
     const reviewedCheckout = checkoutForGate?.(gate) ?? checkout ?? v2024CheckoutStamp();
     await writeJson(root, path, v2024GateEvidence(gate, { reviewedCheckout }));
   }
-  for (const path of V2_024_TEST_SECURITY_ARTIFACTS) {
-    await writeJson(root, path, { result: "redacted" });
+  if (includeSecurityArtifacts) {
+    for (const path of V2_024_TEST_SECURITY_ARTIFACTS) {
+      await writeJson(root, path, { result: "redacted" });
+    }
   }
   const evidenceDir = "docs/release/production-readiness/v2-024/evidence";
   try {

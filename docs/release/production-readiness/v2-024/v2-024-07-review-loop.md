@@ -14,13 +14,14 @@ Declared scope: V2-024-07 contracts, default-off catalog guard evidence, observa
 - Require every V2-024 DB and API gate check emitted by the source gates, including MRP, published-price, approval-evidence, index, generated-client, and legacy-guard controls.
 - Include `.gitleaks.toml` and the generated API-client manifest in the V2-024 packet's owned-path inventory.
 - Refreshed the verification ledger and the blocked packet so unit-test counts are consistent with the authoritative evidence.
-- Link each required V2-024 gate artifact to the ledger with its raw SHA-256 digest, render that digest in the reviewer packet, and reject both artifact-content changes and a packet regenerated after a ledger-digest change.
+- Link each required V2-024 gate artifact to the ledger with a canonical UTF-8/LF-normalized SHA-256 digest, render that digest in the reviewer packet, and reject both artifact-content changes and a packet regenerated after a ledger-digest change.
 - Make V2-024 packet generation report broken artifact linkage even when another required command has failed, so blocked packets retain all material evidence failures.
 - Restrict `catalog_import_apply_failures_total` to `system.internal` publication failures; request validation, tenant, guard, and approval rejections no longer inflate an operational apply-failure signal.
 - Require every mandatory V2-024 gate check to report `pass`; `not_applicable` is only accepted for non-mandatory checks.
 - Stop request-body store/outlet mismatches from emitting the RLS-denial metric, and stop stock-shortage rejections from emitting the quantity-precision metric.
 - Allow evidence-only descendant commits after an ancestry check and exact dirty-state comparison; reject both source drift and unrelated Git histories.
 - Treat a successfully written blocked V2-024 reviewer packet as a successful packet-generation command while preserving its blockers in the packet and retaining the failed repository-unit command as readiness-blocking evidence.
+- Normalize CRLF/LF differences before validating V2-024 evidence digests or extracting the reviewer-packet ledger. The nine fixed confidential scanner-report references emitted by `repo:security` remain external to Git; arbitrary artifact references remain resolved and privacy-scanned fail-closed.
 
 ## Final Verification
 
@@ -33,6 +34,7 @@ Declared scope: V2-024-07 contracts, default-off catalog guard evidence, observa
 
 - The GPT-5.4 high-risk evidence pass found that V2-024 required checks accepted `not_applicable`, blocked packet generation self-invalidated the packet command, and checked-in evidence required restamping after hardening. The mandatory-check and packet-command findings were fixed; the stale-evidence finding is resolved by the final restamp below. The suggested acceptance of the failing V2-032 full-unit result was not adopted because the plan and AGENTS.md require that command to remain blocking.
 - The GPT Luna production pass found the RLS and quantity-metric misclassifications and the evidence-only ancestry gap. All three were fixed with regression coverage.
+- A subsequent GPT-5.4 xhigh production pass found that Windows CRLF checkouts broke artifact digests and packet-ledger parsing, and that clean checkouts could not contain ignored confidential scanner reports. Both conditions now have focused regression coverage and are resolved without weakening arbitrary artifact validation.
 
 ## Review Status
 

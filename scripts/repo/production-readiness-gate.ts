@@ -799,6 +799,7 @@ function v2024PacketHasCurrentVerificationLedger(packetContent, verificationEntr
   if (typeof packetContent !== "string" || !Array.isArray(verificationEntries)) {
     return false;
   }
+  packetContent = v2024CanonicalEvidenceText(packetContent);
   const sectionPrefix = "## Verification Ledger\n\n";
   const sectionStart = packetContent.indexOf(sectionPrefix);
   if (sectionStart === -1) {
@@ -922,7 +923,7 @@ async function v2024EvidenceArtifactLinked(root, entries, requirement) {
   }
   try {
     const contents = await readFile(join(root, requirement.path));
-    const actualDigest = `sha256:${createHash("sha256").update(contents).digest("hex")}`;
+    const actualDigest = v2024EvidenceArtifactDigest(contents);
     return entry.artifact_sha256.toLowerCase() === actualDigest;
   } catch {
     return false;
@@ -984,6 +985,8 @@ function collectV2024EvidenceArtifactPaths(value, sourcePath, pendingArtifactPat
         problems.push(`${sourcePath} contains an artifact reference without a path`);
       } else if (!v2024SafeEvidenceArtifactPath(artifactPath)) {
         problems.push(`${sourcePath} contains an unsafe evidence artifact path: ${artifactPath}`);
+      } else if (v2024ApprovedExternalSecurityArtifact(sourcePath, value, artifactPath)) {
+        // Confidential scanner reports are produced by the security gate and intentionally excluded from Git.
       } else {
         pendingArtifactPaths.push(artifactPath);
       }
@@ -995,6 +998,20 @@ function collectV2024EvidenceArtifactPaths(value, sourcePath, pendingArtifactPat
       collectV2024EvidenceArtifactPaths(child, sourcePath, pendingArtifactPaths, problems);
     }
   }
+}
+
+function v2024ApprovedExternalSecurityArtifact(sourcePath, value, artifactPath) {
+  return sourcePath === `${V2_024_EVIDENCE_DIR}/security-gate.json`
+    && value?.gate === "repo:security"
+    && V2_024_SECURITY_ARTIFACT_PATHS.includes(artifactPath);
+}
+
+function v2024EvidenceArtifactDigest(contents) {
+  return `sha256:${createHash("sha256").update(v2024CanonicalEvidenceText(contents.toString("utf8")), "utf8").digest("hex")}`;
+}
+
+function v2024CanonicalEvidenceText(value) {
+  return value.replace(/\r\n?/g, "\n");
 }
 
 async function v2024CheckoutEvidenceTrusted({ root, verification, packetContent, gateEvidenceArtifacts, expectedCheckout, requirePacket }) {
