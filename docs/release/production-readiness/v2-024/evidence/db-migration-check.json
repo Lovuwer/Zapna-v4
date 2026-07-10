@@ -12,7 +12,7 @@
   "started_at": "2026-07-10T07:01:05.000Z",
   "ended_at": "2026-07-10T07:01:30.603Z",
   "duration_ms": 25603,
-  "commit_sha": "9cb73e72d9080dadd41f69df0b0c121640b13b39",
+  "commit_sha": "6748675e3adf27392d93a3be624d5ed5e7de646c",
   "branch": "local",
   "ci_run_id": "local",
   "correlation_id": "local-db:migration:check",
@@ -602,7 +602,7 @@
   ],
   "spec_id": "V2-024",
   "reviewed_checkout": {
-    "commit_sha": "9cb73e72d9080dadd41f69df0b0c121640b13b39",
+    "commit_sha": "6748675e3adf27392d93a3be624d5ed5e7de646c",
     "dirty": false,
     "dirty_paths_sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "dirty_tree_sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
