@@ -1017,6 +1017,8 @@ async function v2024EvidenceOnlyCommitDescendant(root, stampedCheckout, currentC
   if (!root
     || !v2024ValidCheckoutStamp(stampedCheckout)
     || !v2024ValidCheckoutStamp(currentCheckout)
+    || !v2024CanonicalCommitSHA(stampedCheckout.commit_sha)
+    || !v2024CanonicalCommitSHA(currentCheckout.commit_sha)
     || stampedCheckout.commit_sha === currentCheckout.commit_sha
     || stampedCheckout.dirty !== currentCheckout.dirty
     || stampedCheckout.dirty_paths_sha256 !== currentCheckout.dirty_paths_sha256
@@ -1025,6 +1027,7 @@ async function v2024EvidenceOnlyCommitDescendant(root, stampedCheckout, currentC
     return false;
   }
   try {
+    await execFileAsync("git", ["merge-base", "--is-ancestor", stampedCheckout.commit_sha, currentCheckout.commit_sha], { cwd: root });
     const { stdout } = await execFileAsync("git", ["diff", "--name-only", `${stampedCheckout.commit_sha}..${currentCheckout.commit_sha}`], { cwd: root });
     const changedPaths = stdout.split(/\r?\n/).map((path) => normalizeGitPath(path)).filter(Boolean);
     return changedPaths.length > 0
@@ -1032,6 +1035,10 @@ async function v2024EvidenceOnlyCommitDescendant(root, stampedCheckout, currentC
   } catch {
     return false;
   }
+}
+
+function v2024CanonicalCommitSHA(value) {
+  return typeof value === "string" && /^[a-f0-9]{40}$/i.test(value);
 }
 
 function v2024MaterialArtifactMatchesCheckout(value, expectedStamp) {

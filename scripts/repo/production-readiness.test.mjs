@@ -635,6 +635,12 @@ test("V2-024 accepts a committed evidence-only descendant and rejects later sour
   let checks = await readiness.buildV2024EvidenceChecks(root, { packetPath, allowMissingPacket: true });
   assert.equal(checks.some((check) => check.code === "V2-024-CURRENT-CHECKOUT-EVIDENCE" && check.status === "fail"), false, JSON.stringify(checks, null, 2));
 
+  spawnSync("git", ["checkout", "--orphan", "unrelated-evidence"], { cwd: root });
+  spawnSync("git", ["add", "."], { cwd: root });
+  spawnSync("git", ["-c", "user.name=Zapna Test", "-c", "user.email=zapna-test@example.invalid", "commit", "-m", "unrelated-evidence"], { cwd: root });
+  checks = await readiness.buildV2024EvidenceChecks(root, { packetPath, allowMissingPacket: true });
+  assert.equal(checks.some((check) => check.code === "V2-024-CURRENT-CHECKOUT-EVIDENCE" && check.status === "fail"), true);
+
   await writeFixture(root, "README.md", "v2-024 source drift\n");
   spawnSync("git", ["add", "README.md"], { cwd: root });
   spawnSync("git", ["-c", "user.name=Zapna Test", "-c", "user.email=zapna-test@example.invalid", "commit", "-m", "source-drift"], { cwd: root });
