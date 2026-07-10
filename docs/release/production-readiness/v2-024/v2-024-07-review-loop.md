@@ -29,7 +29,7 @@ Declared scope: V2-024-07 contracts, default-off catalog guard evidence, observa
 - Focused V2-024 API, database, observability, and production-readiness tests passed.
 - Focused Go catalog and observability tests passed, including the apply-failure metric regression.
 - API generation, lint, drift, compatibility, database-migration, observability, security, and TypeScript typecheck gates passed.
-- The repository unit suite remains blocked with `passed=453 failed=4`. The four failures are V2-032 forbidden-scope checklist/collector tests requiring the V2-024 migration path in V2-032 evidence. That is outside this slice's declared ownership and is recorded without alteration.
+- The repository unit suite remains blocked with `passed=454 failed=4`. The four failures are V2-032 forbidden-scope checklist/collector tests requiring the V2-024 migration path in V2-032 evidence. That is outside this slice's declared ownership and is recorded without alteration.
 
 ## Independent Review Outcomes
 
@@ -37,7 +37,8 @@ Declared scope: V2-024-07 contracts, default-off catalog guard evidence, observa
 - The GPT Luna production pass found the RLS and quantity-metric misclassifications and the evidence-only ancestry gap. All three were fixed with regression coverage.
 - A subsequent GPT-5.4 xhigh production pass found that Windows CRLF checkouts broke artifact digests and packet-ledger parsing, and that clean checkouts could not contain ignored confidential scanner reports. Both conditions now have focused regression coverage and are resolved without weakening arbitrary artifact validation.
 - The following GPT-5.4 xhigh re-review found that the scanner-report allowlist was presence-only and that reviewer packet attestations still hashed raw line endings. Both were corrected with adversarial tests for an existing safe but unapproved artifact and a valid LF attestation checked out as CRLF.
+- Final GPT-5.4 `high` and `xhigh` re-reviews at `bbc767250281151541cc524f1ecc02d3c15471c1` found no valid blocking or material V2-024-07 findings. Both classified the failed V2-032 unit command as inherited and the formal independent production verdict as the Plan 08 future gate.
 
 ## Review Status
 
-Independent review found and resolved the V2-024-07 material code-scope issues above. This is not a production-readiness approval. The required repository unit suite remains blocked by four inherited V2-032 failures, and the V2-024 independent production-readiness verdict remains outstanding.
+Independent review found and resolved the V2-024-07 material code-scope issues above. The final GPT-5.4 `high` and `xhigh` re-reviews are clean for this declared slice scope. This is not a production-readiness approval. The required repository unit suite remains blocked by four inherited V2-032 failures, and the V2-024 independent production-readiness verdict remains outstanding.
