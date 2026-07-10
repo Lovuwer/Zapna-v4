@@ -668,11 +668,18 @@ test("V2-024 accepts a committed evidence-only descendant and rejects later sour
   await writeV2024GateEvidenceSet(root, { checkout: sourceCheckout });
   const packetResult = await pack.buildReviewerPacket({ root, spec: "V2-024" });
   assert.equal(packetResult.ok, true, packetResult.errors?.join("\n"));
+  const reviewedPacket = await readFile(join(root, packetPath), "utf8");
+  await writeFixture(
+    root,
+    "docs/release/production-readiness/v2-024/reviews/v2-024-independent-production-readiness-review.md",
+    v2024ReviewerVerdict("BLOCK_NOT_PRODUCTION_READY", { reviewedCheckout: sourceCheckout, packetContent: reviewedPacket }),
+  );
   spawnSync("git", ["add", "docs/release/production-readiness/v2-024", "artifacts/security"], { cwd: root });
   spawnSync("git", ["-c", "user.name=Zapna Test", "-c", "user.email=zapna-test@example.invalid", "commit", "-m", "evidence"], { cwd: root });
 
   let checks = await readiness.buildV2024EvidenceChecks(root, { packetPath, allowMissingPacket: true });
   assert.equal(checks.some((check) => check.code === "V2-024-CURRENT-CHECKOUT-EVIDENCE" && check.status === "fail"), false, JSON.stringify(checks, null, 2));
+  assert.equal(checks.some((check) => check.code === "V2-024-INDEPENDENT-REVIEWER-VERDICT" && check.status === "fail"), false, JSON.stringify(checks, null, 2));
 
   spawnSync("git", ["checkout", "--orphan", "unrelated-evidence"], { cwd: root });
   spawnSync("git", ["add", "."], { cwd: root });
