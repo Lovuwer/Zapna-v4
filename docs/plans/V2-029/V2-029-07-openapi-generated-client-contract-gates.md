@@ -30,6 +30,11 @@
 - Modify: `scripts/repo/api-gate.ts`
 - Modify: `scripts/repo/api-gate.test.mjs`
 
+## Draft PR Continuity
+
+- [ ] Before implementation, confirm the open V2-029 draft PR created by Plan 01 targets `main` and this worktree is on its head branch.
+- [ ] After scoped verification, commit only these owned files and push the existing draft PR branch. Do not open another PR.
+
 ## Tasks
 
 - [ ] Add failing API-gate tests for the five public V2-029 routes and two internal readiness routes, exact methods, operation IDs, auth metadata, internal-version header on readiness, and idempotency header on every mutation.

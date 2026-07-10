@@ -32,6 +32,11 @@
 - Modify: `scripts/repo/db-gate.ts`
 - Modify: `scripts/repo/db-gate.test.mjs`
 
+## Draft PR Continuity
+
+- [ ] Before implementation, confirm the open V2-029 draft PR created by Plan 01 targets `main` and this worktree is on its head branch.
+- [ ] After scoped verification, commit only these owned files and push the existing draft PR branch. Do not open another PR.
+
 ## Tasks
 
 - [ ] Add failing DB-gate tests requiring `upload_object`, `product_image_variant`, and `upload_guard_policy`; tenant/store/outlet columns; forced RLS; constrained lifecycle fields; and absence of public storage-reference columns in safe query output.

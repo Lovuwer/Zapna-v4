@@ -15,6 +15,7 @@
 - Primary spec: `docs/specs/V2-029-upload-service.md`
 - Workflow map: `docs/specs/00-phase1-workflow-map.md`
 - Foundation usage guide: `docs/agent-guides/v2-foundation-spec-usage.md`
+- Reusable execution and review prompts: `docs/agent-guides/v2-029-universal-prompts.md`
 - API/runtime foundation: `docs/plans/V2-004/V2-004-00-plan-index.md`
 - Authorization foundation: `docs/plans/V2-026/V2-026-00-plan-index.md`
 - Route/client foundation: `docs/plans/V2-050/V2-050-00-plan-index.md`
@@ -37,11 +38,19 @@
 ## Mandatory Completion And Review Protocol
 
 - [ ] Every implementation slice uses `verification-before-completion` and records each command, exit code, summary, and artifact path.
-- [ ] Every slice uses an isolated worktree and a focused branch; commits contain only its owned files.
+- [ ] Plan 01 establishes one isolated V2-029 delivery worktree and the draft-PR branch. Plans 02 through 08 commit only their owned files to that same branch.
 - [ ] A failed prerequisite, missing Postgres service, missing scanner configuration, unavailable object store, or missing independent approval is recorded as `blocked`, with the exact dependency named.
 - [ ] V2-029 guards are upload-domain policy with the defaults in the spec. They do not use V2-048 rollout, experiment, SDK, or kill-switch surfaces.
 - [ ] Guards never bypass RLS, tenant/store/outlet matching, capability checks, idempotency, audit, checksum verification, scan-clean requirements, or quarantine.
 - [ ] Independent reviewers use the declared scope and return `APPROVE_PRODUCTION_READY` or `BLOCK_NOT_PRODUCTION_READY`; a conditional verdict is a block.
+
+## Draft PR Delivery Workflow
+
+- [ ] Plan 01 starts the delivery branch from the approved V2-029 planning commit, verifies its baseline, fixes the V2-032 gate issue, commits the repair, pushes the branch, and opens a draft PR to `main` titled `feat: implement V2-029 uploads`.
+- [ ] The draft PR body records that Plans 02 through 08 remain pending and links this plan index, the V2-029 spec, the V2-004/V2-026/V2-050 foundations, and the V2-032 repair evidence.
+- [ ] Before starting each later plan, confirm the delivery worktree is on the draft PR head branch and that the PR is still open and targets `main`.
+- [ ] After each later plan passes its scoped verification, commit only its owned files and push that same draft PR branch. Do not create a per-slice branch, a replacement PR, or an unrelated commit.
+- [ ] Plan 09 records independent review on the same PR. Convert the PR from draft to ready only when the review verdict is `APPROVE_PRODUCTION_READY`; otherwise keep it draft with exact blockers.
 
 ## Execution Order
 
@@ -57,7 +66,7 @@
 
 ## Parallel Ownership Boundaries
 
-- [ ] Plan 01 owns only the V2-032 aggregate gate and its tests.
+- [ ] Plan 01 owns the V2-032 aggregate gate and its tests, plus creation of the single V2-029 delivery draft PR.
 - [ ] Plan 02 owns migrations, sqlc queries, generated DB code, DB integration tests, and DB-gate assertions.
 - [ ] Plan 03 owns `services/core/internal/uploads` pure domain policy and its unit tests.
 - [ ] Plan 04 owns public upload transfer handlers and their route wiring.

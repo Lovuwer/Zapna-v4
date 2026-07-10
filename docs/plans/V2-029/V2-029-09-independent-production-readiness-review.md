@@ -32,6 +32,11 @@
 - Create: `docs/release/production-readiness/v2-029/production-readiness-verdict.json`
 - Create: `docs/release/production-readiness/v2-029/verification-commands.json`
 
+## Draft PR Continuity
+
+- [ ] Review the same V2-029 draft PR created by Plan 01; do not create a review-only PR.
+- [ ] Keep it draft if the verdict is `BLOCK_NOT_PRODUCTION_READY`. Convert it to ready only after the independent verdict is `APPROVE_PRODUCTION_READY`.
+
 ## Tasks
 
 - [ ] Confirm Plan 01 has fresh test-first evidence that the aggregate V2-032 baseline repair passes and still rejects active forbidden claims.
