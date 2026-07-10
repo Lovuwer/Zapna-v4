@@ -103,6 +103,8 @@ func TestCatalogFailureMetricsRemainScopedAndAvoidSnapshotDoubleCounting(t *test
 
 	publishedReadRequest := httptest.NewRequest(http.MethodGet, "/v1/catalog/listings/listing-123", nil)
 	recordCatalogProblemMetrics(publishedReadRequest, "tenant.required", nil)
+	recordCatalogProblemMetrics(publishedReadRequest, string(ProblemWrongStoreOrOutlet), nil)
+	recordCatalogProblemMetrics(snapshotRequest, string(ProblemStockUnavailable), []api.ProblemField{{Name: "requested_quantity", Reason: "quantity_exceeds_available"}})
 
 	metricText := observability.StorefrontPrometheusMetricText()
 	if !strings.Contains(metricText, `catalog_checkout_snapshot_rejections_total{reason_code="stock_unavailable"} 1`) {
@@ -110,6 +112,17 @@ func TestCatalogFailureMetricsRemainScopedAndAvoidSnapshotDoubleCounting(t *test
 	}
 	if !strings.Contains(metricText, `catalog_rls_denied_total{reason_code="tenant_context_denied"} 1`) {
 		t.Fatalf("catalog tenant denial metric was not recorded: %s", metricText)
+	}
+	if strings.Contains(metricText, `catalog_rls_denied_total{reason_code="wrong_store_or_outlet"}`) {
+		t.Fatalf("request scope mismatch must not be reported as an RLS denial: %s", metricText)
+	}
+	if strings.Contains(metricText, "catalog_quantity_precision_rejections_total") {
+		t.Fatalf("stock shortage must not be reported as a quantity precision rejection: %s", metricText)
+	}
+
+	recordCatalogProblemMetrics(snapshotRequest, string(ProblemStockUnavailable), []api.ProblemField{{Name: "requested_quantity", Reason: "invalid_requested_quantity"}})
+	if metricText := observability.StorefrontPrometheusMetricText(); !strings.Contains(metricText, `catalog_quantity_precision_rejections_total{reason_code="fixed_scale_required"} 1`) {
+		t.Fatalf("invalid requested quantity must be recorded as a precision rejection: %s", metricText)
 	}
 }
 

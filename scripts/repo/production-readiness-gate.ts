@@ -52,6 +52,7 @@ const V2_024_REVIEWERS = ["v2-024-independent-production-readiness-review"];
 const V2_024_EVIDENCE_DIR = "docs/release/production-readiness/v2-024/evidence";
 const V2_024_REVIEWER_VERDICT_PATH = "docs/release/production-readiness/v2-024/reviews/v2-024-independent-production-readiness-review.md";
 const V2_024_CHECKOUT_STAMP_CARRIER_PATHS = [
+  "artifacts/security",
   V2_024_EVIDENCE_DIR,
   V2_024_REVIEWER_VERDICT_PATH,
   "docs/release/production-readiness/v2-024/reviewer-packet.md",
@@ -773,7 +774,7 @@ export async function buildV2024EvidenceChecks(root, { packetPath, allowMissingP
   const checks = [
     check(verificationShapeValid && verificationEntries.length > 0, "V2-024-VERIFICATION-COMMANDS", "V2-024 verification ledger has the required V2-024 schema and command array.", "V2-024 verification ledger is missing its V2-024 schema, spec identity, or commands array.", [verificationPath]),
     check(verificationValidation.ok, "V2-024-VERIFICATION-COMMANDS-COVERAGE", "V2-024 verification ledger covers every required pre-packet command with passing timestamped entries.", `V2-024 verification ledger is missing ${verificationValidation.missing_commands.length} commands or has ${verificationValidation.invalid_entries.length} invalid entries.`, [verificationPath]),
-    check(v2024CheckoutEvidenceTrusted({ verification, packetContent, gateEvidenceArtifacts, expectedCheckout, requirePacket: packetChecksRequired }), "V2-024-CURRENT-CHECKOUT-EVIDENCE", "V2-024 verification ledger and gate artifacts are bound to the reviewed checkout, with the reviewer packet bound when present.", "V2-024 evidence must bind the verification ledger and every gate artifact to the current reviewed checkout, and bind the reviewer packet once generated.", [verificationPath, packetPath, ...gateEvidenceArtifacts.map((artifact) => artifact.requirement.path)].filter(Boolean)),
+    check(await v2024CheckoutEvidenceTrusted({ root, verification, packetContent, gateEvidenceArtifacts, expectedCheckout, requirePacket: packetChecksRequired }), "V2-024-CURRENT-CHECKOUT-EVIDENCE", "V2-024 verification ledger and gate artifacts are bound to the reviewed checkout, with the reviewer packet bound when present.", "V2-024 evidence must bind the verification ledger and every gate artifact to the current reviewed checkout, and bind the reviewer packet once generated.", [verificationPath, packetPath, ...gateEvidenceArtifacts.map((artifact) => artifact.requirement.path)].filter(Boolean)),
     check(gateArtifactsLinked, "V2-024-VERIFICATION-ARTIFACT-LINKS", "V2-024 command ledger links each required gate command to its evidence artifact.", "V2-024 verification ledger must link DB, API, observability, and security commands to their required evidence artifacts.", [verificationPath, ...V2_024_GATE_EVIDENCE.map((requirement) => requirement.path)]),
     ...gateEvidenceArtifacts.map(({ requirement, value, linked }) => check(
       v2024GateEvidencePassed(value, requirement.gate) && linked,
@@ -860,7 +861,11 @@ function v2024GateEvidencePassed(evidence, gate) {
   for (const code of requiredCheckCodes) {
     requiredCheckCodeCounts.set(code, (requiredCheckCodeCounts.get(code) ?? 0) + 1);
   }
-  if (![...requiredCheckCodeCounts].every(([code, count]) => checkCodeCounts.get(code) === count)
+  const requiredChecksPassed = [...requiredCheckCodeCounts].every(([code, count]) => {
+    const matches = evidence.checks.filter((item) => item.code === code);
+    return checkCodeCounts.get(code) === count && matches.every((item) => item.status === "pass");
+  });
+  if (!requiredChecksPassed
     || !evidence.checks.every((item) => item.status === "pass" || item.status === "not_applicable")) {
     return false;
   }
@@ -992,18 +997,41 @@ function collectV2024EvidenceArtifactPaths(value, sourcePath, pendingArtifactPat
   }
 }
 
-function v2024CheckoutEvidenceTrusted({ verification, packetContent, gateEvidenceArtifacts, expectedCheckout, requirePacket }) {
+async function v2024CheckoutEvidenceTrusted({ root, verification, packetContent, gateEvidenceArtifacts, expectedCheckout, requirePacket }) {
   const stamp = verification?.reviewed_checkout;
   if (!v2024ValidCheckoutStamp(stamp)) {
     return false;
   }
   if (v2024ValidCheckoutStamp(expectedCheckout) && !v2024CheckoutStampMatches(stamp, expectedCheckout)) {
-    return false;
+    if (!await v2024EvidenceOnlyCommitDescendant(root, stamp, expectedCheckout)) {
+      return false;
+    }
   }
   if (requirePacket && !packetReferencesV2026Checkout(packetContent ?? "", stamp)) {
     return false;
   }
   return gateEvidenceArtifacts.every(({ value }) => v2024MaterialArtifactMatchesCheckout(value, stamp));
+}
+
+async function v2024EvidenceOnlyCommitDescendant(root, stampedCheckout, currentCheckout) {
+  if (!root
+    || !v2024ValidCheckoutStamp(stampedCheckout)
+    || !v2024ValidCheckoutStamp(currentCheckout)
+    || stampedCheckout.commit_sha === currentCheckout.commit_sha
+    || stampedCheckout.dirty !== currentCheckout.dirty
+    || stampedCheckout.dirty_paths_sha256 !== currentCheckout.dirty_paths_sha256
+    || stampedCheckout.dirty_tree_sha256 !== currentCheckout.dirty_tree_sha256
+    || Number(stampedCheckout.dirty_path_count) !== Number(currentCheckout.dirty_path_count)) {
+    return false;
+  }
+  try {
+    const { stdout } = await execFileAsync("git", ["diff", "--name-only", `${stampedCheckout.commit_sha}..${currentCheckout.commit_sha}`], { cwd: root });
+    const changedPaths = stdout.split(/\r?\n/).map((path) => normalizeGitPath(path)).filter(Boolean);
+    return changedPaths.length > 0
+      && changedPaths.every((path) => checkoutStampCarrierPath(path, V2_024_CHECKOUT_STAMP_CARRIER_PATHS));
+  } catch {
+    return false;
+  }
 }
 
 function v2024MaterialArtifactMatchesCheckout(value, expectedStamp) {

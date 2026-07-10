@@ -460,6 +460,15 @@ test("V2-024 reviewer packet requires catalog fixture evidence and remains indep
 
   await writeV2024GateEvidenceSet(root);
 
+  const notApplicableRequiredApiEvidence = v2024GateEvidence("api:lint");
+  notApplicableRequiredApiEvidence.checks.find((check) => check.code === "API-LINT-V2-024-ROUTES").status = "not_applicable";
+  notApplicableRequiredApiEvidence.summary.passed -= 1;
+  await writeJson(root, `${evidenceDir}/api-lint.json`, notApplicableRequiredApiEvidence);
+  const notApplicableRequiredApiChecks = await readiness.buildV2024EvidenceChecks(root, { packetPath, allowMissingPacket: true });
+  assert.equal(notApplicableRequiredApiChecks.some((check) => check.code === "V2-024-API-LINT-EVIDENCE" && check.status === "fail"), true);
+
+  await writeV2024GateEvidenceSet(root);
+
   const result = await pack.buildReviewerPacket({ root, spec: "V2-024" });
   assert.equal(result.ok, true, result.errors?.join("\n"));
   const packet = await readFile(join(root, packetPath), "utf8");
@@ -563,6 +572,24 @@ test("V2-024 readiness rejects incomplete gate artifacts and mismatched checkout
   assert.equal(byCode.get("V2-024-API-LINT-EVIDENCE").status, "fail");
 });
 
+test("V2-024 pack command succeeds after writing a blocked reviewer packet", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-024-blocked-pack-command-"));
+  const evidenceDir = "docs/release/production-readiness/v2-024/evidence";
+  const packetPath = "docs/release/production-readiness/v2-024/reviewer-packet.md";
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2024VerificationLedger({ failedCommand: "corepack pnpm repo:test:unit --report json" }));
+  await writeV2024GateEvidenceSet(root);
+  await writeFixture(root, "services/core/internal/catalog/publish_test.go", "func TestCatalogPublishAppliesRowsLedgerAndSafeAudit() {}\nrepair_required\nrollback\n");
+  await writeFixture(root, "services/core/internal/catalog/snapshot_test.go", "func TestSnapshotHTTPHandlerReturnsAuthoritativePublishedCatalogSnapshot() {}\nfunc TestSnapshotHTTPHandlerRejectsUnsafePublishedFacts() {}\nstock_unavailable\nstale_version\n");
+  await writeFixture(root, "services/core/internal/catalog/visibility_test.go", "func TestVisibilityHTTPHandlerAppliesNarrowOverlaysAndWritesSafeAudit() {}\nfunc TestVisibilityHTTPHandlerRollsBackMutationWhenAuditUnavailable() {}\naudit.write_unavailable\n");
+  await writeFixture(root, "services/core/internal/catalog/read_handlers_test.go", "func TestCatalogReadListingsUsePublishedRowsPricePaiseStockAndSignedCursor() {}\nfunc TestCatalogReadListingDetailClassifiesMissesAndReturnsSafeSourceRefs() {}\npublished catalog authority\n");
+
+  const result = spawnSync(process.execPath, ["--experimental-strip-types", join(process.cwd(), "scripts/repo/production-readiness-pack.ts"), "--spec", "V2-024", "--out", packetPath], { cwd: root, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.status, "pass");
+  assert.match(await readFile(join(root, packetPath), "utf8"), /BLOCK_NOT_PRODUCTION_READY/);
+});
+
 test("V2-024 packet generation rejects stale checkout evidence before the packet exists", async () => {
   const root = await mkdtemp(join(tmpdir(), "zapna-v2-024-stale-packet-"));
   spawnSync("git", ["init"], { cwd: root });
@@ -582,6 +609,37 @@ test("V2-024 packet generation rejects stale checkout evidence before the packet
   const result = await pack.buildReviewerPacket({ root, spec: "V2-024" });
   assert.equal(result.ok, false);
   assert.equal(result.errors.some((error) => error.includes("must bind the verification ledger")), true, JSON.stringify(result));
+});
+
+test("V2-024 accepts a committed evidence-only descendant and rejects later source drift", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-024-evidence-commit-"));
+  const evidenceDir = "docs/release/production-readiness/v2-024/evidence";
+  const packetPath = "docs/release/production-readiness/v2-024/reviewer-packet.md";
+  spawnSync("git", ["init"], { cwd: root });
+  await writeFixture(root, "README.md", "v2-024 source checkout\n");
+  await writeFixture(root, "services/core/internal/catalog/publish_test.go", "func TestCatalogPublishAppliesRowsLedgerAndSafeAudit() {}\nrepair_required\nrollback\n");
+  await writeFixture(root, "services/core/internal/catalog/snapshot_test.go", "func TestSnapshotHTTPHandlerReturnsAuthoritativePublishedCatalogSnapshot() {}\nfunc TestSnapshotHTTPHandlerRejectsUnsafePublishedFacts() {}\nstock_unavailable\nstale_version\n");
+  await writeFixture(root, "services/core/internal/catalog/visibility_test.go", "func TestVisibilityHTTPHandlerAppliesNarrowOverlaysAndWritesSafeAudit() {}\nfunc TestVisibilityHTTPHandlerRollsBackMutationWhenAuditUnavailable() {}\naudit.write_unavailable\n");
+  await writeFixture(root, "services/core/internal/catalog/read_handlers_test.go", "func TestCatalogReadListingsUsePublishedRowsPricePaiseStockAndSignedCursor() {}\nfunc TestCatalogReadListingDetailClassifiesMissesAndReturnsSafeSourceRefs() {}\npublished catalog authority\n");
+  spawnSync("git", ["add", "."], { cwd: root });
+  spawnSync("git", ["-c", "user.name=Zapna Test", "-c", "user.email=zapna-test@example.invalid", "commit", "-m", "source"], { cwd: root });
+
+  const sourceCheckout = await readiness.currentV2024ReviewedCheckout(root);
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2024VerificationLedger({ reviewedCheckout: sourceCheckout }));
+  await writeV2024GateEvidenceSet(root, { checkout: sourceCheckout });
+  const packetResult = await pack.buildReviewerPacket({ root, spec: "V2-024" });
+  assert.equal(packetResult.ok, true, packetResult.errors?.join("\n"));
+  spawnSync("git", ["add", "docs/release/production-readiness/v2-024", "artifacts/security"], { cwd: root });
+  spawnSync("git", ["-c", "user.name=Zapna Test", "-c", "user.email=zapna-test@example.invalid", "commit", "-m", "evidence"], { cwd: root });
+
+  let checks = await readiness.buildV2024EvidenceChecks(root, { packetPath, allowMissingPacket: true });
+  assert.equal(checks.some((check) => check.code === "V2-024-CURRENT-CHECKOUT-EVIDENCE" && check.status === "fail"), false, JSON.stringify(checks, null, 2));
+
+  await writeFixture(root, "README.md", "v2-024 source drift\n");
+  spawnSync("git", ["add", "README.md"], { cwd: root });
+  spawnSync("git", ["-c", "user.name=Zapna Test", "-c", "user.email=zapna-test@example.invalid", "commit", "-m", "source-drift"], { cwd: root });
+  checks = await readiness.buildV2024EvidenceChecks(root, { packetPath, allowMissingPacket: true });
+  assert.equal(checks.some((check) => check.code === "V2-024-CURRENT-CHECKOUT-EVIDENCE" && check.status === "fail"), true);
 });
 
 test("V2-024 readiness scans nested gate artifacts and rejects missing linked files", async () => {

@@ -638,18 +638,14 @@ func recordCatalogProblemMetrics(r *http.Request, code string, fields []api.Prob
 	if path == "/v1/internal/catalog/publish" && catalogPublishApplyFailureProblem(code) {
 		_ = observability.RecordStorefrontMetric("catalog_import_apply_failures_total", map[string]string{"reason_code": reason})
 	}
-	if code == "tenant.required" || code == "tenant.context_ambiguous" || code == string(ProblemWrongStoreOrOutlet) {
-		rlsReason := "tenant_context_denied"
-		if code == string(ProblemWrongStoreOrOutlet) {
-			rlsReason = "wrong_store_or_outlet"
-		}
-		_ = observability.RecordStorefrontMetric("catalog_rls_denied_total", map[string]string{"reason_code": rlsReason})
+	if code == "tenant.required" || code == "tenant.context_ambiguous" {
+		_ = observability.RecordStorefrontMetric("catalog_rls_denied_total", map[string]string{"reason_code": "tenant_context_denied"})
 	}
 	if code == string(ProblemPriceAboveMRP) {
 		_ = observability.RecordStorefrontMetric("catalog_mrp_violation_total", map[string]string{"reason_code": "price_above_mrp"})
 	}
 	for _, field := range fields {
-		if field.Name == "quantity_available" || field.Name == "requested_quantity" {
+		if catalogQuantityPrecisionProblem(code, field) {
 			_ = observability.RecordStorefrontMetric("catalog_quantity_precision_rejections_total", map[string]string{"reason_code": "fixed_scale_required"})
 			break
 		}
@@ -658,6 +654,17 @@ func recordCatalogProblemMetrics(r *http.Request, code string, fields []api.Prob
 
 func catalogPublishApplyFailureProblem(code string) bool {
 	return strings.TrimSpace(code) == "system.internal"
+}
+
+func catalogQuantityPrecisionProblem(code string, field api.ProblemField) bool {
+	if field.Reason == "fixed_scale_required" {
+		return true
+	}
+	if code != string(ProblemStockUnavailable) {
+		return false
+	}
+	return (field.Name == "quantity_available" && field.Reason == "invalid_available_quantity") ||
+		(field.Name == "requested_quantity" && field.Reason == "invalid_requested_quantity")
 }
 
 func catalogOperationalMetricReason(code string) string {

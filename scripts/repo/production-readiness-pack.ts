@@ -325,7 +325,7 @@ async function writeV2024BlockedPacket({ root, out, evidencePath, evidence, revi
   }
   await mkdir(dirname(join(root, out)), { recursive: true });
   await writeFile(join(root, out), packet);
-  return { ok: false, out, evidencePath, errors };
+  return { ok: false, packetWritten: true, out, evidencePath, errors };
 }
 
 function renderPacket({ spec, status, changed, diffStat, evidencePath, evidence, commitSha, reviewedCheckout }) {
@@ -985,14 +985,17 @@ async function main() {
   const out = valueAfter("--out") ?? defaultOutForSpec(spec);
   const evidencePath = valueAfter("--evidence") ?? defaultEvidenceForSpec(spec);
   const result = await buildReviewerPacket({ root: process.cwd(), spec, out, evidencePath });
-  const checks = result.ok
+  const blockedV2024PacketWritten = spec === "V2-024" && result.packetWritten === true;
+  const checks = result.ok || blockedV2024PacketWritten
     ? [
         {
           code: "EVIDENCE-PRODUCTION-READINESS-PACKET",
           status: "pass",
-          message: "Production readiness packet generated with command evidence.",
+          message: result.ok
+            ? "Production readiness packet generated with command evidence."
+            : "Blocked V2-024 production readiness packet generated with recorded blockers.",
           owner: "Release",
-          action: "No action required.",
+          action: result.ok ? "No action required." : "Resolve recorded blockers before requesting production readiness approval.",
           paths: [out, evidencePath],
         },
       ]
