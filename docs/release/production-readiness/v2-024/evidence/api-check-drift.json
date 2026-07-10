@@ -12,7 +12,7 @@
   "started_at": "2026-07-10T07:00:45.000Z",
   "ended_at": "2026-07-10T07:00:51.000Z",
   "duration_ms": 6000,
-  "commit_sha": "fb09feb3514c5183597e349cb3603862ca8b760f",
+  "commit_sha": "9cb73e72d9080dadd41f69df0b0c121640b13b39",
   "branch": "local",
   "ci_run_id": "local",
   "correlation_id": "local-api:check-drift",
@@ -83,10 +83,10 @@
   ],
   "spec_id": "V2-024",
   "reviewed_checkout": {
-    "commit_sha": "fb09feb3514c5183597e349cb3603862ca8b760f",
+    "commit_sha": "9cb73e72d9080dadd41f69df0b0c121640b13b39",
     "dirty": false,
     "dirty_paths_sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "dirty_tree_sha256": "sha256:646df2a0588d12392775ab77f2f2443ab2c13cfcc284d04bb597b02caf6be723",
+    "dirty_tree_sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "dirty_path_count": 0
   }
 }
