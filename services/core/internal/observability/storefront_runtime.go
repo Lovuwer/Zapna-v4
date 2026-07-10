@@ -57,6 +57,13 @@ var storefrontMetricNames = setOf(
 	"storefront_api_idempotency_conflicts_total",
 	"storefront_api_catalog_snapshot_total",
 	"storefront_api_catalog_visibility_total",
+	"catalog_checkout_snapshot_rejections_total",
+	"catalog_import_apply_failures_total",
+	"catalog_mrp_violation_total",
+	"catalog_quantity_precision_rejections_total",
+	"catalog_rls_denied_total",
+	"catalog_visibility_actions_total",
+	"catalog_visibility_audit_failures_total",
 	"storefront_api_rls_denials_total",
 	"storefront_api_authz_denials_total",
 	"storefront_api_rate_limited_total",
@@ -77,6 +84,13 @@ var storefrontMetricNames = setOf(
 	"source_truth_import_pause_active",
 	"source_truth_diagnostics_read_total",
 )
+
+var catalogMetricReasonCodes = setOf(
+	"none", "other", "audit_write_failed", "feature_disabled", "fixed_scale_required", "invalid_request", "invalid_listing_id", "invalid_reason_code", "expected_listing_version_required", "not_found", "not_published", "price_above_mrp", "publish_not_approved", "request_rejected", "request_scope_mismatch", "rls_denied", "scope_invalid", "stale_version", "stock_unavailable", "stock_unknown", "tenant_context_denied", "updated", "wrong_store_or_outlet", "emergency_pause_new_orders", "guard_disabled", "guard_snapshot_unavailable", "security_boundary_invariant_failed", "checkout_revalidation_required", "ordering_disabled", "snapshot_unavailable", "security_boundary_weakened", "checkout_revalidation_disabled", "invalid_visibility_scope", "path_body_listing_mismatch", "unsupported_action", "idempotency_hash_mismatch", "capability_denied", "datasource_missing", "datasource_error", "unhide_published_dependencies_required",
+)
+
+var catalogVisibilityActions = setOf("hide", "unhide", "pause", "unknown")
+var catalogVisibilityOutcomes = setOf("attempted", "success", "denied", "error", "audit_failed")
 
 func RecordStorefrontMetric(name string, labels map[string]string) error {
 	descriptor, ok := requiredMetricDescriptor(name)
@@ -257,6 +271,9 @@ func safeStorefrontMetricLabels(name string, descriptor MetricDescriptor, labels
 		if strings.TrimSpace(value) == "" || ContainsUnsafeTelemetryValue(value) {
 			return nil, nil, fmt.Errorf("metric %s label %s contains unsafe telemetry", name, key)
 		}
+		if !catalogMetricLabelValueAllowed(name, key, strings.TrimSpace(value)) {
+			return nil, nil, fmt.Errorf("metric %s label %s is not a bounded catalog value", name, key)
+		}
 	}
 	for _, label := range descriptor.Labels {
 		value := strings.TrimSpace(labels[label])
@@ -267,6 +284,25 @@ func safeStorefrontMetricLabels(name string, descriptor MetricDescriptor, labels
 		values = append(values, value)
 	}
 	return safeLabels, values, nil
+}
+
+func catalogMetricLabelValueAllowed(name string, key string, value string) bool {
+	if !strings.HasPrefix(name, "catalog_") {
+		return true
+	}
+	switch key {
+	case "reason_code":
+		_, ok := catalogMetricReasonCodes[value]
+		return ok
+	case "action":
+		_, ok := catalogVisibilityActions[value]
+		return ok
+	case "outcome":
+		_, ok := catalogVisibilityOutcomes[value]
+		return ok
+	default:
+		return false
+	}
 }
 
 func storefrontMetricCounterFor(name string, typ string, labels []string, values []string, bounds []string) *storefrontMetricCounter {

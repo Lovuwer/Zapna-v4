@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -17,24 +18,24 @@ import (
 )
 
 const (
-	publishTenantID       = "11111111-1111-4111-8111-111111111111"
-	publishStoreID        = "22222222-2222-4222-8222-222222222222"
-	publishOutletID       = "33333333-3333-4333-8333-333333333333"
-	publishImportRunID    = "44444444-4444-4444-8444-444444444444"
-	publishActorID        = "service:v2-025-publish-worker"
-	publishApprovedActor  = "55555555-5555-4555-8555-555555555555"
-	publishCategoryID     = "66666666-6666-4666-8666-666666666666"
-	publishProductID      = "77777777-7777-4777-8777-777777777777"
-	publishListingID      = "88888888-8888-4888-8888-888888888888"
-	publishStockSnapshot  = "99999999-9999-4999-8999-999999999999"
-	publishLedgerID       = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-	publishRequestID      = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-	publishApprovalRef    = "approval:approval-001"
-	publishIdempotencyKey = "publish-route-idempotency-key-001"
+	publishTenantID      = "11111111-1111-4111-8111-111111111111"
+	publishStoreID       = "22222222-2222-4222-8222-222222222222"
+	publishOutletID      = "33333333-3333-4333-8333-333333333333"
+	publishImportRunID   = "44444444-4444-4444-8444-444444444444"
+	publishActorID       = "service:v2-025-publish-worker"
+	publishApprovedActor = "55555555-5555-4555-8555-555555555555"
+	publishCategoryID    = "66666666-6666-4666-8666-666666666666"
+	publishProductID     = "77777777-7777-4777-8777-777777777777"
+	publishListingID     = "88888888-8888-4888-8888-888888888888"
+	publishStockSnapshot = "99999999-9999-4999-8999-999999999999"
+	publishLedgerID      = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	publishRequestID     = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	publishApprovalRef   = "approval:approval-001"
+	publishReplayToken   = "publish-route-replay-token-001"
 )
 
 var (
-	publishIdempotencyRef = audit.SafeIdempotencyReference(publishIdempotencyKey)
+	publishIdempotencyRef = audit.SafeIdempotencyReference(publishReplayToken)
 )
 
 func TestCatalogPublishDisabledGuardBlocksBeforeApply(t *testing.T) {
@@ -54,6 +55,22 @@ func TestCatalogPublishDisabledGuardBlocksBeforeApply(t *testing.T) {
 	assertPublishProblem(t, response, http.StatusNotFound, string(ProblemFeatureDisabled))
 	if store.ApplyCount() != 0 {
 		t.Fatalf("disabled guard must not apply rows, got %d applies", store.ApplyCount())
+	}
+}
+
+func TestNullablePaiseInt32UsesValidatedStorageRange(t *testing.T) {
+	maximumPaise := int64(math.MaxInt32)
+	valid, ok := paisePointer(&maximumPaise)
+	if !ok {
+		t.Fatal("maximum int32 paise must be accepted for storage")
+	}
+	stored := nullablePaiseInt32(valid)
+	if !stored.Valid || stored.Int32 != math.MaxInt32 {
+		t.Fatalf("nullablePaiseInt32() = %#v, want maximum int32 paise", stored)
+	}
+	overflowPaise := maximumPaise + 1
+	if _, ok := paisePointer(&overflowPaise); ok {
+		t.Fatal("paise outside int32 storage range must be rejected")
 	}
 }
 
@@ -767,7 +784,7 @@ func serveCatalogPublish(t *testing.T, handler http.Handler, request PublishAppl
 	}
 	httpRequest := httptest.NewRequest(http.MethodPost, "/v1/internal/catalog/publish", bytes.NewReader(body))
 	httpRequest.Header.Set(api.RequestIDHeader, publishRequestID)
-	httpRequest.Header.Set(idempotency.Header, publishIdempotencyKey)
+	httpRequest.Header.Set(idempotency.Header, publishReplayToken)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httpRequest)
 	return response

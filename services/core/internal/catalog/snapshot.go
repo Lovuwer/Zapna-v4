@@ -585,7 +585,7 @@ func snapshotReasonCode(value string) string {
 	switch strings.TrimSpace(value) {
 	case "emergency_pause_new_orders":
 		return "emergency_pause_new_orders"
-	case "guard_disabled", "ordering_disabled", "snapshot_unavailable", "security_boundary_weakened", "checkout_revalidation_disabled":
+	case "guard_disabled", "guard_snapshot_unavailable", "security_boundary_invariant_failed", "checkout_revalidation_required", "ordering_disabled", "snapshot_unavailable", "security_boundary_weakened", "checkout_revalidation_disabled":
 		return strings.TrimSpace(value)
 	default:
 		return "feature_disabled"
@@ -605,6 +605,11 @@ func recordCatalogSnapshotMetric(outcome string, reason string) {
 		"outcome":     outcome,
 		"reason_code": reason,
 	})
+	if outcome == "rejected" || outcome == "blocked" {
+		_ = observability.RecordStorefrontMetric("catalog_checkout_snapshot_rejections_total", map[string]string{
+			"reason_code": catalogOperationalMetricReason(reason),
+		})
+	}
 }
 
 func snapshotListingSafeRef(listingID string) string {

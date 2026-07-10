@@ -8626,7 +8626,7 @@ export interface operations {
                      *           "source_refs": [],
                      *           "stock": {
                      *             "freshness_at": "1970-01-01T00:00:00Z",
-                     *             "quantity_available": "example",
+                     *             "quantity_available": "4.000",
                      *             "state": "example",
                      *             "version": 1
                      *           }
@@ -8843,7 +8843,7 @@ export interface operations {
                 /** @example {
                  *       "listing_id": "example",
                  *       "outlet_id": "example",
-                 *       "requested_quantity": "example",
+                 *       "requested_quantity": "1.000",
                  *       "store_id": "example"
                  *     } */
                 "application/json": components["schemas"]["CatalogSnapshotRequest"];
@@ -8882,7 +8882,7 @@ export interface operations {
                      *           "source_refs": [],
                      *           "stock": {
                      *             "freshness_at": "1970-01-01T00:00:00Z",
-                     *             "quantity_available": "example",
+                     *             "quantity_available": "4.000",
                      *             "state": "example",
                      *             "version": 1
                      *           }

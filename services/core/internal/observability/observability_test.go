@@ -91,6 +91,13 @@ func TestStorefrontMetricDescriptorsCoverOperationalAlertSupportSignals(t *testi
 	}
 
 	required := map[string][]string{
+		"catalog_checkout_snapshot_rejections_total":         {"reason_code"},
+		"catalog_import_apply_failures_total":                {"reason_code"},
+		"catalog_mrp_violation_total":                        {"reason_code"},
+		"catalog_quantity_precision_rejections_total":        {"reason_code"},
+		"catalog_rls_denied_total":                           {"reason_code"},
+		"catalog_visibility_actions_total":                   {"action", "outcome", "reason_code"},
+		"catalog_visibility_audit_failures_total":            {"reason_code"},
 		"storefront_api_rls_force_enabled":                   {"table"},
 		"storefront_api_catalog_snapshot_total":              {"outcome", "reason_code"},
 		"storefront_api_catalog_visibility_total":            {"outcome", "action", "reason_code"},
@@ -163,6 +170,15 @@ func TestRuntimeStorefrontMetricRecorderCoversDeclaredDescriptorsAndRejectsUndec
 	}
 	if err := RecordStorefrontMetric("auth_step_up_denied_total", map[string]string{"action_key": "account_delete", "reason_code": "target_mismatch"}); err == nil {
 		t.Fatalf("non-Storefront metric descriptor must be rejected by Storefront recorder")
+	}
+	if err := RecordStorefrontMetric("catalog_checkout_snapshot_rejections_total", map[string]string{"reason_code": "unbounded_runtime_value"}); err == nil {
+		t.Fatalf("catalog metric recorder must reject unbounded reason codes")
+	}
+	if err := RecordStorefrontMetric("catalog_visibility_actions_total", map[string]string{"action": "unbounded_action", "outcome": "success", "reason_code": "updated"}); err == nil {
+		t.Fatalf("catalog metric recorder must reject unbounded actions")
+	}
+	if err := RecordStorefrontMetric("catalog_visibility_actions_total", map[string]string{"action": "hide", "outcome": "success", "reason_code": "none"}); err != nil {
+		t.Fatalf("catalog visibility success metric must accept bounded none reason: %v", err)
 	}
 }
 
@@ -591,6 +607,20 @@ func storefrontMetricLabelsForTest(name string) map[string]string {
 		return map[string]string{"outcome": "success", "reason_code": "none"}
 	case "storefront_api_catalog_visibility_total":
 		return map[string]string{"outcome": "success", "action": "hide", "reason_code": "none"}
+	case "catalog_checkout_snapshot_rejections_total":
+		return map[string]string{"reason_code": "stock_unavailable"}
+	case "catalog_import_apply_failures_total":
+		return map[string]string{"reason_code": "publish_not_approved"}
+	case "catalog_mrp_violation_total":
+		return map[string]string{"reason_code": "price_above_mrp"}
+	case "catalog_quantity_precision_rejections_total":
+		return map[string]string{"reason_code": "fixed_scale_required"}
+	case "catalog_rls_denied_total":
+		return map[string]string{"reason_code": "tenant_context_denied"}
+	case "catalog_visibility_actions_total":
+		return map[string]string{"action": "hide", "outcome": "success", "reason_code": "updated"}
+	case "catalog_visibility_audit_failures_total":
+		return map[string]string{"reason_code": "audit_write_failed"}
 	case "storefront_api_rls_denials_total":
 		return map[string]string{"table": "api_audit_log", "operation": "select"}
 	case "storefront_api_authz_denials_total":

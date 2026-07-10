@@ -1,0 +1,229 @@
+{
+  "schema_version": "gate-output.v1",
+  "gate": "repo:observability",
+  "gate_id": "repo-observability",
+  "status_check_name": "repo-observability",
+  "command": "C:\\Users\\Joel\\.local\\bin\\node.exe C:\\Users\\Joel\\.config\\superpowers\\worktrees\\Zapna-v3-master\\codex-v2-024-pr\\scripts\\repo\\observability-gate.ts --spec V2-024 --report json",
+  "exit_code": 0,
+  "result": "passed",
+  "mode": "blocking",
+  "status": "pass",
+  "generated_at": "2026-07-10T04:49:55.101Z",
+  "started_at": "2026-07-10T04:49:55.101Z",
+  "ended_at": "2026-07-10T04:49:55.101Z",
+  "duration_ms": 0,
+  "commit_sha": "95c0aede39ff8b75d01e67f6de1a02923be8858b",
+  "branch": "local",
+  "ci_run_id": "local",
+  "correlation_id": "local-repo:observability",
+  "owner": "Platform/SRE",
+  "artifacts": [
+    {
+      "path": "scripts/repo/fixtures/v2-024/catalog-observability.prom",
+      "privacy_classification": "internal_operational"
+    }
+  ],
+  "errors": [],
+  "privacy_classification": "internal_operational",
+  "owner_resolution_pending": false,
+  "summary": {
+    "passed": 15,
+    "failed": 0,
+    "warnings": 0
+  },
+  "checks": [
+    {
+      "code": "OBS-V2-024-METRIC",
+      "status": "pass",
+      "message": "catalog_checkout_snapshot_rejections_total declares only its required bounded labels.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "scripts/repo/fixtures/v2-024/catalog-observability.prom"
+      ]
+    },
+    {
+      "code": "OBS-V2-024-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "catalog_checkout_snapshot_rejections_total has a bounded descriptor and non-test production recording callsite.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal/observability/storefront_runtime.go",
+        "services/core/internal/catalog",
+        "services/core/internal/api",
+        "services/core/internal/httpserver",
+        "services/core/cmd/core"
+      ]
+    },
+    {
+      "code": "OBS-V2-024-METRIC",
+      "status": "pass",
+      "message": "catalog_import_apply_failures_total declares only its required bounded labels.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "scripts/repo/fixtures/v2-024/catalog-observability.prom"
+      ]
+    },
+    {
+      "code": "OBS-V2-024-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "catalog_import_apply_failures_total has a bounded descriptor and non-test production recording callsite.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal/observability/storefront_runtime.go",
+        "services/core/internal/catalog",
+        "services/core/internal/api",
+        "services/core/internal/httpserver",
+        "services/core/cmd/core"
+      ]
+    },
+    {
+      "code": "OBS-V2-024-METRIC",
+      "status": "pass",
+      "message": "catalog_mrp_violation_total declares only its required bounded labels.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "scripts/repo/fixtures/v2-024/catalog-observability.prom"
+      ]
+    },
+    {
+      "code": "OBS-V2-024-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "catalog_mrp_violation_total has a bounded descriptor and non-test production recording callsite.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal/observability/storefront_runtime.go",
+        "services/core/internal/catalog",
+        "services/core/internal/api",
+        "services/core/internal/httpserver",
+        "services/core/cmd/core"
+      ]
+    },
+    {
+      "code": "OBS-V2-024-METRIC",
+      "status": "pass",
+      "message": "catalog_quantity_precision_rejections_total declares only its required bounded labels.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "scripts/repo/fixtures/v2-024/catalog-observability.prom"
+      ]
+    },
+    {
+      "code": "OBS-V2-024-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "catalog_quantity_precision_rejections_total has a bounded descriptor and non-test production recording callsite.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal/observability/storefront_runtime.go",
+        "services/core/internal/catalog",
+        "services/core/internal/api",
+        "services/core/internal/httpserver",
+        "services/core/cmd/core"
+      ]
+    },
+    {
+      "code": "OBS-V2-024-METRIC",
+      "status": "pass",
+      "message": "catalog_rls_denied_total declares only its required bounded labels.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "scripts/repo/fixtures/v2-024/catalog-observability.prom"
+      ]
+    },
+    {
+      "code": "OBS-V2-024-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "catalog_rls_denied_total has a bounded descriptor and non-test production recording callsite.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal/observability/storefront_runtime.go",
+        "services/core/internal/catalog",
+        "services/core/internal/api",
+        "services/core/internal/httpserver",
+        "services/core/cmd/core"
+      ]
+    },
+    {
+      "code": "OBS-V2-024-METRIC",
+      "status": "pass",
+      "message": "catalog_visibility_actions_total declares only its required bounded labels.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "scripts/repo/fixtures/v2-024/catalog-observability.prom"
+      ]
+    },
+    {
+      "code": "OBS-V2-024-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "catalog_visibility_actions_total has a bounded descriptor and non-test production recording callsite.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal/observability/storefront_runtime.go",
+        "services/core/internal/catalog",
+        "services/core/internal/api",
+        "services/core/internal/httpserver",
+        "services/core/cmd/core"
+      ]
+    },
+    {
+      "code": "OBS-V2-024-METRIC",
+      "status": "pass",
+      "message": "catalog_visibility_audit_failures_total declares only its required bounded labels.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "scripts/repo/fixtures/v2-024/catalog-observability.prom"
+      ]
+    },
+    {
+      "code": "OBS-V2-024-RUNTIME-METRIC",
+      "status": "pass",
+      "message": "catalog_visibility_audit_failures_total has a bounded descriptor and non-test production recording callsite.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go",
+        "services/core/internal/observability/storefront_runtime.go",
+        "services/core/internal/catalog",
+        "services/core/internal/api",
+        "services/core/internal/httpserver",
+        "services/core/cmd/core"
+      ]
+    },
+    {
+      "code": "OBS-V2-024-BOUNDED-LABELS",
+      "status": "pass",
+      "message": "V2-024 catalog metric fixtures use safe bounded labels and values only.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "scripts/repo/fixtures/v2-024/catalog-observability.prom"
+      ]
+    }
+  ],
+  "spec_id": "V2-024",
+  "reviewed_checkout": {
+    "commit_sha": "95c0aede39ff8b75d01e67f6de1a02923be8858b",
+    "dirty": true,
+    "dirty_paths_sha256": "sha256:667a168af213ea9df2cf3e87f9f5f095786b6255982ffbf354e8b9b2194d81fa",
+    "dirty_tree_sha256": "sha256:3d78eb5873c6002af61d265c1bb85d0dcfed1955d34f1aebc8452044a3bf097a",
+    "dirty_path_count": 27
+  }
+}

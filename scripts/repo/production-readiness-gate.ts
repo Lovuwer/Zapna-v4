@@ -6,7 +6,7 @@ import process from "node:process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { formatGateOutput } from "../../tools/gate-runner/src/lib.mjs";
-import { REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_032_VERIFICATION_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
+import { REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_024_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_032_VERIFICATION_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, formatEvidenceMarkdown, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -48,6 +48,82 @@ const V2_004_REQUIRED_PRESERVED_EVIDENCE = [
   "api_rate_limit_policy",
 ];
 const V2_026_REVIEWERS = ["v2-026-independent-production-readiness-review"];
+const V2_024_REVIEWERS = ["v2-024-independent-production-readiness-review"];
+const V2_024_EVIDENCE_DIR = "docs/release/production-readiness/v2-024/evidence";
+const V2_024_REVIEWER_VERDICT_PATH = "docs/release/production-readiness/v2-024/reviews/v2-024-independent-production-readiness-review.md";
+const V2_024_CHECKOUT_STAMP_CARRIER_PATHS = [
+  V2_024_EVIDENCE_DIR,
+  V2_024_REVIEWER_VERDICT_PATH,
+  "docs/release/production-readiness/v2-024/reviewer-packet.md",
+  "docs/release/production-readiness/v2-024/reviews",
+];
+const V2_024_CHECKOUT_STAMP_CONTENT_PATHS = [
+  "docs/release/production-readiness/v2-024/reviews",
+];
+const V2_024_GATE_EVIDENCE = [
+  { code: "V2-024-DB-EVIDENCE", path: `${V2_024_EVIDENCE_DIR}/db-migration-check.json`, gate: "db:migration:check", command: "corepack pnpm db:migration:check --report json --spec V2-024" },
+  { code: "V2-024-API-LINT-EVIDENCE", path: `${V2_024_EVIDENCE_DIR}/api-lint.json`, gate: "api:lint", command: "corepack pnpm api:lint --report json --spec V2-024" },
+  { code: "V2-024-API-DRIFT-EVIDENCE", path: `${V2_024_EVIDENCE_DIR}/api-check-drift.json`, gate: "api:check-drift", command: "corepack pnpm api:check-drift --report json --spec V2-024" },
+  { code: "V2-024-API-COMPAT-EVIDENCE", path: `${V2_024_EVIDENCE_DIR}/api-compat.json`, gate: "api:compat", command: "corepack pnpm api:compat --report json --spec V2-024" },
+  { code: "V2-024-OBSERVABILITY-EVIDENCE", path: `${V2_024_EVIDENCE_DIR}/observability-gate.json`, gate: "repo:observability", command: "corepack pnpm repo:observability -- --spec V2-024 --report json" },
+  { code: "V2-024-SECURITY-EVIDENCE", path: `${V2_024_EVIDENCE_DIR}/security-gate.json`, gate: "repo:security", command: "corepack pnpm repo:security -- --spec V2-024 --report json" },
+];
+const V2_024_REQUIRED_GATE_CHECK_CODES = new Map([
+  ["db:migration:check", ["DRIFT-DB-V2-024-CATALOG-TABLES", "DRIFT-DB-V2-024-CATALOG-RLS", "DRIFT-DB-V2-024-MONEY-QUANTITY", "DRIFT-DB-V2-024-LISTING-MRP", "DRIFT-DB-V2-024-PUBLISHED-PRICE", "DRIFT-DB-V2-024-PUBLISH-LEDGER", "DRIFT-DB-V2-024-PUBLISH-APPROVAL-EVIDENCE", "DRIFT-DB-V2-024-CATALOG-INDEXES"]],
+  ["api:lint", ["API-LINT-V2-024-ROUTES", "API-LINT-V2-024-PROBLEM-CODES", "API-LINT-V2-024-IDEMPOTENCY", "API-LINT-V2-024-PAISE-QUANTITY", "API-LINT-V2-024-GENERATED-CLIENT", "API-LINT-V2-024-GUARD-REGISTRY", "API-LINT-V2-024-LEGACY-GUARD-REFERENCE", "API-LINT-V2-024-FORBIDDEN-SCOPE"]],
+  ["api:check-drift", ["DRIFT-OPENAPI-SNAPSHOT", "DRIFT-OPENAPI-LEGACY-ALIAS", "DRIFT-OPENAPI-COMPAT-ALIAS", "DRIFT-API-CLIENT", "DRIFT-API-MANIFEST"]],
+  ["api:compat", ["DRIFT-API-COMPAT", "DRIFT-OLD-CLIENT-COMPAT-FIXTURES"]],
+  ["repo:observability", [...Array(7).fill("OBS-V2-024-METRIC"), ...Array(7).fill("OBS-V2-024-RUNTIME-METRIC"), "OBS-V2-024-BOUNDED-LABELS"]],
+  ["repo:security", Array(10).fill("V2-001-POLICY-SECURITY-SCANNER")],
+]);
+const V2_024_SECURITY_ARTIFACT_PATHS = [
+  "artifacts/security/gitleaks.json",
+  "artifacts/security/osv-scanner.json",
+  "artifacts/security/pnpm-audit.json",
+  "artifacts/security/license-policy.json",
+  "artifacts/security/syft.cyclonedx.json",
+  "artifacts/security/grype.json",
+  "artifacts/security/gosec.json",
+  "artifacts/security/actionlint.json",
+  "artifacts/security/zizmor.json",
+];
+const V2_024_SENSITIVE_EVIDENCE_KEY_PATTERN = /(?:^|_)(?:raw(?:_body|_source|_row|_rows)?|source_rows?|object_key|signed_url|prompt|provider_(?:response|payload)|support_(?:note|text)|address|idempotency_key(?!_hash(?:$|_))|payment(?:_data)?)(?:$|_)/i;
+const V2_024_SENSITIVE_EVIDENCE_VALUE_PATTERNS = [
+  { label: "email address", pattern: /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i },
+  { label: "signed URL", pattern: /https?:\/\/\S+[?&](?:X-Amz-Signature|X-Goog-Signature|signature|token|expires)=/i },
+  { label: "object storage locator", pattern: /\b(?:s3|gs|azure):\/\/[^\s]+/i },
+];
+const V2_024_PACKET_PATTERNS = [
+  /Phase 1 one-store canonical catalog contract and evidence only/i,
+  /catalog\.published_reads\.enabled/,
+  /catalog\.publish_apply\.enabled/,
+  /catalog\.ordering\.enabled/,
+  /catalog\.operator_visibility\.enabled/,
+  /catalog\.emergency_pause_new_orders/,
+  /publish_test\.go/,
+  /snapshot_test\.go/,
+  /visibility_test\.go/,
+  /read_handlers_test\.go/,
+  /BLOCK_NOT_PRODUCTION_READY/,
+];
+const V2_024_FIXTURE_REQUIREMENTS = [
+  {
+    path: "services/core/internal/catalog/publish_test.go",
+    patterns: [/TestCatalogPublishAppliesRowsLedgerAndSafeAudit/, /repair_required/],
+  },
+  {
+    path: "services/core/internal/catalog/snapshot_test.go",
+    patterns: [/TestSnapshotHTTPHandlerReturnsAuthoritativePublishedCatalogSnapshot/, /TestSnapshotHTTPHandlerRejectsUnsafePublishedFacts/],
+  },
+  {
+    path: "services/core/internal/catalog/visibility_test.go",
+    patterns: [/TestVisibilityHTTPHandlerAppliesNarrowOverlaysAndWritesSafeAudit/, /TestVisibilityHTTPHandlerRollsBackMutationWhenAuditUnavailable/],
+  },
+  {
+    path: "services/core/internal/catalog/read_handlers_test.go",
+    patterns: [/TestCatalogReadListingsUsePublishedRowsPricePaiseStockAndSignedCursor/, /TestCatalogReadListingDetailClassifiesMissesAndReturnsSafeSourceRefs/],
+  },
+];
 const V2_032_REVIEWERS = ["v2-032-independent-production-readiness-review"];
 const V2_050_REVIEWERS = ["security-privacy", "sre-release", "api-contract-client", "mobile-platform", "support-admin", "production-readiness-lead"];
 const V2_026_CANDIDATE = "v2-026-staging-candidate-001";
@@ -324,7 +400,7 @@ function parseReviewVerdict(content, { spec = "V2-001", reviewer = "" } = {}) {
   if (!explicitBlock && content.includes("BLOCK_NOT_PRODUCTION_READY")) {
     blockers.push("review contains blocking verdict token");
   }
-  if (spec === "V2-032" && (explicitApprove || explicitBlock)) {
+  if ((spec === "V2-024" || spec === "V2-032") && (explicitApprove || explicitBlock)) {
     blockers.push(...v2032TrustedReviewAttestationProblems(content, reviewer));
   } else if ((spec === "V2-004" || spec === "V2-026") && explicitApprove) {
     blockers.push(...v2026TrustedReviewAttestationProblems(content, reviewer));
@@ -417,6 +493,7 @@ function reviewerName(file) {
 
 export function requiredReviewersForSpec(spec) {
   if (spec === "V2-004") return V2_004_REVIEWERS;
+  if (spec === "V2-024") return V2_024_REVIEWERS;
   if (spec === "V2-026") return V2_026_REVIEWERS;
   if (spec === "V2-032") return V2_032_REVIEWERS;
   if (spec === "V2-050") return V2_050_REVIEWERS;
@@ -635,6 +712,377 @@ export async function buildV2026EvidenceChecks(root, {
     checks.unshift(check(await pathExists(join(root, packetPath)), "V2-026-REVIEWER-PACKET", "V2-026 reviewer packet exists.", "V2-026 reviewer packet is missing.", [packetPath]));
   }
   return checks;
+}
+
+export async function buildV2024EvidenceChecks(root, { packetPath, allowMissingPacket = false, currentCheckout } = {}) {
+  const verificationPath = `${V2_024_EVIDENCE_DIR}/verification-commands.json`;
+  const verification = await readJsonIfExists(root, verificationPath);
+  const verificationEntries = Array.isArray(verification) ? verification : verification?.commands;
+  const verificationShapeValid = Boolean(verification)
+    && typeof verification === "object"
+    && !Array.isArray(verification)
+    && verification.schema_version === "verification-commands.v1"
+    && verification.spec_id === "V2-024"
+    && Array.isArray(verificationEntries);
+  const packetChecksRequired = !allowMissingPacket;
+  const requiredVerificationCommands = packetChecksRequired
+    ? REQUIRED_V2_024_VERIFICATION_COMMANDS
+    : v2024CommandsBeforePacket();
+  const verificationValidation = Array.isArray(verificationEntries)
+    ? validateVerificationEvidence(entriesForRequiredCommands(verificationEntries, requiredVerificationCommands), requiredVerificationCommands)
+    : { ok: false, missing_commands: requiredVerificationCommands, invalid_entries: [{ command: "<ledger>", problems: ["commands array missing"] }] };
+  const fixtureProblems = [];
+  for (const requirement of V2_024_FIXTURE_REQUIREMENTS) {
+    const content = await readTextIfExists(root, requirement.path);
+    for (const pattern of requirement.patterns) {
+      if (!pattern.test(content)) {
+        fixtureProblems.push(`${requirement.path} missing ${pattern}`);
+      }
+    }
+  }
+  const gateEvidenceArtifacts = await Promise.all(V2_024_GATE_EVIDENCE.map(async (requirement) => ({
+    requirement,
+    value: await readJsonIfExists(root, requirement.path),
+    linked: await v2024EvidenceArtifactLinked(root, verificationEntries, requirement),
+  })));
+  const gateArtifactsLinked = Array.isArray(verificationEntries)
+    && gateEvidenceArtifacts.every(({ linked }) => linked);
+  const expectedCheckout = currentCheckout ?? await currentV2024ReviewedCheckout(root);
+  const packetContent = packetPath ? await readTextIfExists(root, packetPath) : "";
+  const packetLedgerMatches = v2024PacketHasCurrentVerificationLedger(packetContent, verificationEntries);
+  const reviewerVerdict = await readTextIfExists(root, V2_024_REVIEWER_VERDICT_PATH);
+  const parsedVerdict = parseReviewVerdict(reviewerVerdict, {
+    spec: "V2-024",
+    reviewer: V2_024_REVIEWERS[0],
+  });
+  const reviewerVerdictProblems = packetChecksRequired
+    ? [
+        ...parsedVerdict.blockers,
+        ...v2024ReviewerVerdictEvidenceProblems(reviewerVerdict, { verification, packetContent }),
+      ]
+    : parsedVerdict.blockers;
+  const reviewerValid = reviewerVerdict !== ""
+    && reviewerVerdictProblems.length === 0
+    && (parsedVerdict.verdict === "APPROVE_PRODUCTION_READY" || parsedVerdict.verdict === "BLOCK_NOT_PRODUCTION_READY");
+  const privacyProblems = await v2024EvidencePrivacyProblems(root, [
+    { path: verificationPath, value: verification },
+    ...gateEvidenceArtifacts.map(({ requirement, value }) => ({ path: requirement.path, value })),
+    { path: packetPath, value: packetContent },
+    { path: V2_024_REVIEWER_VERDICT_PATH, value: reviewerVerdict },
+  ]);
+  const checks = [
+    check(verificationShapeValid && verificationEntries.length > 0, "V2-024-VERIFICATION-COMMANDS", "V2-024 verification ledger has the required V2-024 schema and command array.", "V2-024 verification ledger is missing its V2-024 schema, spec identity, or commands array.", [verificationPath]),
+    check(verificationValidation.ok, "V2-024-VERIFICATION-COMMANDS-COVERAGE", "V2-024 verification ledger covers every required pre-packet command with passing timestamped entries.", `V2-024 verification ledger is missing ${verificationValidation.missing_commands.length} commands or has ${verificationValidation.invalid_entries.length} invalid entries.`, [verificationPath]),
+    check(v2024CheckoutEvidenceTrusted({ verification, packetContent, gateEvidenceArtifacts, expectedCheckout, requirePacket: packetChecksRequired }), "V2-024-CURRENT-CHECKOUT-EVIDENCE", "V2-024 verification ledger and gate artifacts are bound to the reviewed checkout, with the reviewer packet bound when present.", "V2-024 evidence must bind the verification ledger and every gate artifact to the current reviewed checkout, and bind the reviewer packet once generated.", [verificationPath, packetPath, ...gateEvidenceArtifacts.map((artifact) => artifact.requirement.path)].filter(Boolean)),
+    check(gateArtifactsLinked, "V2-024-VERIFICATION-ARTIFACT-LINKS", "V2-024 command ledger links each required gate command to its evidence artifact.", "V2-024 verification ledger must link DB, API, observability, and security commands to their required evidence artifacts.", [verificationPath, ...V2_024_GATE_EVIDENCE.map((requirement) => requirement.path)]),
+    ...gateEvidenceArtifacts.map(({ requirement, value, linked }) => check(
+      v2024GateEvidencePassed(value, requirement.gate) && linked,
+      requirement.code,
+      `${requirement.gate} evidence exists, matches the gate, and passed.`,
+      `${requirement.path} is missing, does not match ${requirement.gate}, failed, or is not linked by the verification ledger.`,
+      [requirement.path, verificationPath],
+    )),
+    check(fixtureProblems.length === 0, "V2-024-CATALOG-FIXTURES", "V2-024 publish, snapshot, visibility, rollback/repair, and non-authority fixtures are present.", `V2-024 catalog fixture evidence is incomplete: ${fixtureProblems.join("; ")}.`, V2_024_FIXTURE_REQUIREMENTS.map((requirement) => requirement.path)),
+    check(!packetChecksRequired || V2_024_PACKET_PATTERNS.every((pattern) => pattern.test(packetContent)), "V2-024-REVIEWER-PACKET-CONTENT", "V2-024 packet declares scope, default-off guards, fixture paths, non-authority boundaries, and blocked readiness status.", "V2-024 reviewer packet is missing required scope, guard, fixture, non-authority, or blocked-verdict evidence.", [packetPath].filter(Boolean)),
+    check(!packetChecksRequired || packetLedgerMatches, "V2-024-PACKET-VERIFICATION-LEDGER", "V2-024 reviewer packet renders the exact current verification ledger.", "V2-024 reviewer packet verification ledger is missing or differs from the current verification-commands.json entries.", [packetPath, verificationPath].filter(Boolean)),
+    check(!packetChecksRequired || reviewerValid, "V2-024-INDEPENDENT-REVIEWER-VERDICT", "V2-024 independent reviewer artifact uses an allowed unconditional verdict with a trusted packet and checkout attestation.", `V2-024 independent reviewer verdict is missing, conditional, malformed, or unattested: ${reviewerVerdictProblems.join("; ") || "review missing"}.`, [V2_024_REVIEWER_VERDICT_PATH]),
+    check(privacyProblems.length === 0, "V2-024-EVIDENCE-PRIVACY", "V2-024 verification evidence and reviewer packet contain no raw sensitive values.", `V2-024 verification evidence contains sensitive values: ${privacyProblems.slice(0, 3).join("; ")}.`, [verificationPath, packetPath, V2_024_REVIEWER_VERDICT_PATH, ...V2_024_GATE_EVIDENCE.map((requirement) => requirement.path)].filter(Boolean)),
+  ];
+  if (packetPath) {
+    checks.unshift(check(allowMissingPacket || await pathExists(join(root, packetPath)), "V2-024-REVIEWER-PACKET", "V2-024 reviewer packet exists.", "V2-024 reviewer packet is missing.", [packetPath]));
+  }
+  return checks;
+}
+
+function v2024PacketHasCurrentVerificationLedger(packetContent, verificationEntries) {
+  if (typeof packetContent !== "string" || !Array.isArray(verificationEntries)) {
+    return false;
+  }
+  const sectionPrefix = "## Verification Ledger\n\n";
+  const sectionStart = packetContent.indexOf(sectionPrefix);
+  if (sectionStart === -1) {
+    return false;
+  }
+  const actualStart = sectionStart + sectionPrefix.length;
+  const nextSection = packetContent.indexOf("\n\n## ", actualStart);
+  const actualLedger = (nextSection === -1 ? packetContent.slice(actualStart) : packetContent.slice(actualStart, nextSection)).trimEnd();
+  return actualLedger === formatEvidenceMarkdown(verificationEntries);
+}
+
+function v2024CommandsBeforePacket() {
+  return REQUIRED_V2_024_VERIFICATION_COMMANDS.filter((command) =>
+    !command.includes("production-readiness:pack -- --spec V2-024"));
+}
+
+function v2024GateEvidencePassed(evidence, gate) {
+  if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)) {
+    return false;
+  }
+  if (evidence.schema_version !== "gate-output.v1" || evidence.spec_id !== "V2-024") {
+    return false;
+  }
+  if (evidence.gate !== gate || evidence.gate_id !== gate.replace(/[^A-Za-z0-9]+/g, "-")) {
+    return false;
+  }
+  if (evidence.status !== "pass" || evidence.result !== "passed" || evidence.exit_code !== 0) {
+    return false;
+  }
+  if (!v2024ValidCheckoutStamp(evidence.reviewed_checkout)
+    || evidence.commit_sha !== evidence.reviewed_checkout.commit_sha) {
+    return false;
+  }
+  if (!evidence.summary || typeof evidence.summary !== "object"
+    || !Number.isInteger(evidence.summary.passed) || evidence.summary.passed < 1
+    || !Number.isInteger(evidence.summary.failed) || evidence.summary.failed !== 0
+    || !Number.isInteger(evidence.summary.warnings) || evidence.summary.warnings < 0
+    || !Array.isArray(evidence.checks) || evidence.checks.length === 0) {
+    return false;
+  }
+  if (!v2024GateCommandMatches(evidence.command, gate) || !v2024GateTimestampFieldsValid(evidence)) {
+    return false;
+  }
+  const statusCounts = { pass: 0, fail: 0, warning: 0, not_applicable: 0 };
+  const checkCodeCounts = new Map();
+  for (const item of evidence.checks) {
+    if (!item || typeof item !== "object" || !nonEmptyString(item.code) || !Object.hasOwn(statusCounts, item.status)) {
+      return false;
+    }
+    statusCounts[item.status] += 1;
+    checkCodeCounts.set(item.code, (checkCodeCounts.get(item.code) ?? 0) + 1);
+  }
+  if (evidence.summary.passed !== statusCounts.pass
+    || evidence.summary.failed !== statusCounts.fail
+    || evidence.summary.warnings !== statusCounts.warning) {
+    return false;
+  }
+  const requiredCheckCodes = V2_024_REQUIRED_GATE_CHECK_CODES.get(gate) ?? [];
+  const requiredCheckCodeCounts = new Map();
+  for (const code of requiredCheckCodes) {
+    requiredCheckCodeCounts.set(code, (requiredCheckCodeCounts.get(code) ?? 0) + 1);
+  }
+  if (![...requiredCheckCodeCounts].every(([code, count]) => checkCodeCounts.get(code) === count)
+    || !evidence.checks.every((item) => item.status === "pass" || item.status === "not_applicable")) {
+    return false;
+  }
+  if (gate !== "repo:security") {
+    return true;
+  }
+  const securityArtifactPaths = new Set(v2024DirectArtifactPaths(evidence));
+  return V2_024_SECURITY_ARTIFACT_PATHS.every((path) => securityArtifactPaths.has(path));
+}
+
+function v2024GateCommandMatches(command, gate) {
+  if (!nonEmptyString(command) || !command.includes("--spec V2-024")) {
+    return false;
+  }
+  const commandPatterns = {
+    "db:migration:check": /scripts[\\/]repo[\\/]db-gate\.ts\b/,
+    "api:lint": /scripts[\\/]repo[\\/]api-gate\.ts\s+lint\b/,
+    "api:check-drift": /scripts[\\/]repo[\\/]api-gate\.ts\s+check-drift\b/,
+    "api:compat": /scripts[\\/]repo[\\/]api-gate\.ts\s+compat\b/,
+    "repo:observability": /scripts[\\/]repo[\\/]observability-gate\.ts\b/,
+    "repo:security": /tools[\\/]gate-runner[\\/]src[\\/]security-cli\.mjs\b/,
+  };
+  return commandPatterns[gate]?.test(command) ?? false;
+}
+
+function v2024GateTimestampFieldsValid(evidence) {
+  return [evidence.generated_at, evidence.started_at, evidence.ended_at].every((value) =>
+    nonEmptyString(value) && !Number.isNaN(Date.parse(value)))
+    && Number.isInteger(evidence.duration_ms)
+    && evidence.duration_ms >= 0;
+}
+
+function v2024DirectArtifactPaths(value) {
+  if (!Array.isArray(value?.artifacts)) {
+    return [];
+  }
+  return value.artifacts.flatMap((artifact) => {
+    if (typeof artifact === "string") return [artifact];
+    if (nonEmptyString(artifact?.path)) return [artifact.path];
+    if (nonEmptyString(artifact?.artifact_path)) return [artifact.artifact_path];
+    return [];
+  });
+}
+
+async function v2024EvidenceArtifactLinked(root, entries, requirement) {
+  if (!Array.isArray(entries)) {
+    return false;
+  }
+  const entry = entries.find((candidate) => candidate?.command === requirement.command
+    && Array.isArray(candidate.artifacts)
+    && candidate.artifacts.includes(requirement.path));
+  if (!entry || !/^sha256:[a-f0-9]{64}$/i.test(entry.artifact_sha256 ?? "")) {
+    return false;
+  }
+  try {
+    const contents = await readFile(join(root, requirement.path));
+    const actualDigest = `sha256:${createHash("sha256").update(contents).digest("hex")}`;
+    return entry.artifact_sha256.toLowerCase() === actualDigest;
+  } catch {
+    return false;
+  }
+}
+
+async function v2024EvidencePrivacyProblems(root, evidenceArtifacts) {
+  const problems = validateNoV2026SensitiveEvidence(
+    Object.fromEntries(evidenceArtifacts.map(({ path, value }) => [path ?? "unknown", value])),
+    "v2-024 evidence",
+    { rejectSensitiveKeys: false },
+  );
+  const pendingArtifactPaths = [];
+  for (const artifact of evidenceArtifacts) {
+    collectV2024SensitiveEvidenceProblems(artifact.value, artifact.path ?? "unknown", problems);
+    collectV2024EvidenceArtifactPaths(artifact.value, artifact.path ?? "unknown", pendingArtifactPaths, problems);
+  }
+  const scannedArtifactPaths = new Set();
+  while (pendingArtifactPaths.length > 0) {
+    const artifactPath = pendingArtifactPaths.shift();
+    if (!artifactPath || scannedArtifactPaths.has(artifactPath)) {
+      continue;
+    }
+    scannedArtifactPaths.add(artifactPath);
+    const artifact = await readArtifactIfExists(root, artifactPath);
+    if (artifact === undefined) {
+      problems.push(`referenced evidence artifact is missing: ${artifactPath}`);
+      continue;
+    }
+    problems.push(...validateNoV2026SensitiveEvidence(artifact, artifactPath, { rejectSensitiveKeys: false }));
+    collectV2024SensitiveEvidenceProblems(artifact, artifactPath, problems);
+    collectV2024EvidenceArtifactPaths(artifact, artifactPath, pendingArtifactPaths, problems);
+  }
+  return [...new Set(problems)];
+}
+
+function v2024SafeEvidenceArtifactPath(path) {
+  return nonEmptyString(path) && !isAbsolute(path) && !path.split(/[\\/]/).includes("..");
+}
+
+function collectV2024EvidenceArtifactPaths(value, sourcePath, pendingArtifactPaths, problems) {
+  if (!value || typeof value !== "object") {
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item) => collectV2024EvidenceArtifactPaths(item, sourcePath, pendingArtifactPaths, problems));
+    return;
+  }
+  if (Array.isArray(value.artifacts)) {
+    for (const artifact of value.artifacts) {
+      const artifactPath = typeof artifact === "string"
+        ? artifact
+        : typeof artifact?.path === "string"
+          ? artifact.path
+          : typeof artifact?.artifact_path === "string"
+            ? artifact.artifact_path
+            : undefined;
+      if (!artifactPath) {
+        problems.push(`${sourcePath} contains an artifact reference without a path`);
+      } else if (!v2024SafeEvidenceArtifactPath(artifactPath)) {
+        problems.push(`${sourcePath} contains an unsafe evidence artifact path: ${artifactPath}`);
+      } else {
+        pendingArtifactPaths.push(artifactPath);
+      }
+      collectV2024EvidenceArtifactPaths(artifact, sourcePath, pendingArtifactPaths, problems);
+    }
+  }
+  for (const [key, child] of Object.entries(value)) {
+    if (key !== "artifacts") {
+      collectV2024EvidenceArtifactPaths(child, sourcePath, pendingArtifactPaths, problems);
+    }
+  }
+}
+
+function v2024CheckoutEvidenceTrusted({ verification, packetContent, gateEvidenceArtifacts, expectedCheckout, requirePacket }) {
+  const stamp = verification?.reviewed_checkout;
+  if (!v2024ValidCheckoutStamp(stamp)) {
+    return false;
+  }
+  if (v2024ValidCheckoutStamp(expectedCheckout) && !v2024CheckoutStampMatches(stamp, expectedCheckout)) {
+    return false;
+  }
+  if (requirePacket && !packetReferencesV2026Checkout(packetContent ?? "", stamp)) {
+    return false;
+  }
+  return gateEvidenceArtifacts.every(({ value }) => v2024MaterialArtifactMatchesCheckout(value, stamp));
+}
+
+function v2024MaterialArtifactMatchesCheckout(value, expectedStamp) {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value))
+    && v2024CheckoutStampMatches(value.reviewed_checkout, expectedStamp)
+    && value.commit_sha === expectedStamp.commit_sha;
+}
+
+function v2024CheckoutStampMatches(actual, expected) {
+  return v2024ValidCheckoutStamp(actual)
+    && v2024ValidCheckoutStamp(expected)
+    && actual.commit_sha === expected.commit_sha
+    && actual.dirty === expected.dirty
+    && actual.dirty_paths_sha256 === expected.dirty_paths_sha256
+    && actual.dirty_tree_sha256 === expected.dirty_tree_sha256
+    && Number(actual.dirty_path_count) === Number(expected.dirty_path_count);
+}
+
+function v2024ValidCheckoutStamp(stamp) {
+  return Boolean(stamp)
+    && typeof stamp === "object"
+    && !Array.isArray(stamp)
+    && nonEmptyString(stamp.commit_sha)
+    && stamp.commit_sha !== "local-uncommitted"
+    && typeof stamp.dirty === "boolean"
+    && /^sha256:[a-f0-9]{64}$/i.test(stamp.dirty_paths_sha256 ?? "")
+    && /^sha256:[a-f0-9]{64}$/i.test(stamp.dirty_tree_sha256 ?? "")
+    && Number.isInteger(Number(stamp.dirty_path_count))
+    && Number(stamp.dirty_path_count) >= 0
+    && (!stamp.dirty || Number(stamp.dirty_path_count) > 0);
+}
+
+function v2024CheckoutStampLine(stamp) {
+  return `commit_sha=${stamp.commit_sha} dirty=${stamp.dirty} dirty_paths_sha256=${stamp.dirty_paths_sha256} dirty_tree_sha256=${stamp.dirty_tree_sha256} dirty_path_count=${stamp.dirty_path_count}`;
+}
+
+function v2024ReviewerVerdictEvidenceProblems(content, { verification, packetContent }) {
+  const problems = [];
+  const fields = reviewAttestationFields(content ?? "");
+  const stamp = verification?.reviewed_checkout;
+  if (!v2024ValidCheckoutStamp(stamp)) {
+    problems.push("verification ledger reviewed checkout is missing or invalid");
+  } else if (fields.get("Reviewed Checkout") !== v2024CheckoutStampLine(stamp)) {
+    problems.push("reviewed checkout digest must match verification ledger");
+  }
+  if (packetContent) {
+    const expectedPacketSha = `sha256:${createHash("sha256").update(packetContent).digest("hex")}`;
+    if (fields.get("Reviewed Packet SHA256") !== expectedPacketSha) {
+      problems.push("reviewed packet SHA-256 must match reviewer packet content");
+    }
+  }
+  return problems;
+}
+
+function collectV2024SensitiveEvidenceProblems(value, path, problems) {
+  if (value === null || value === undefined) {
+    return;
+  }
+  if (typeof value === "string") {
+    for (const { label, pattern } of V2_024_SENSITIVE_EVIDENCE_VALUE_PATTERNS) {
+      if (pattern.test(value)) {
+        problems.push(`${path} contains ${label}`);
+      }
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => collectV2024SensitiveEvidenceProblems(item, `${path}[${index}]`, problems));
+    return;
+  }
+  if (typeof value === "object") {
+    for (const [key, child] of Object.entries(value)) {
+      const childPath = `${path}.${key}`;
+      if (V2_024_SENSITIVE_EVIDENCE_KEY_PATTERN.test(key)) {
+        problems.push(`${childPath} uses forbidden V2-024 evidence key`);
+      }
+      collectV2024SensitiveEvidenceProblems(child, childPath, problems);
+    }
+  }
 }
 
 export async function buildV2032EvidenceChecks(root, { packetPath, allowMissingPacket = false, currentCheckout } = {}) {
@@ -2055,6 +2503,21 @@ export async function currentV2004ReviewedCheckout(root) {
   };
 }
 
+export async function currentV2024ReviewedCheckout(root) {
+  const commitSha = await currentGitCommit(root);
+  const dirtyStatus = await currentGitDirtyStatus(root, V2_024_CHECKOUT_STAMP_CARRIER_PATHS, {
+    contentCarrierPaths: V2_024_CHECKOUT_STAMP_CONTENT_PATHS,
+    hashStampCarrierContentWhenClean: true,
+  });
+  return {
+    commit_sha: commitSha,
+    dirty: dirtyStatus.dirty,
+    dirty_paths_sha256: dirtyStatus.hash,
+    dirty_tree_sha256: dirtyStatus.treeHash,
+    dirty_path_count: dirtyStatus.count,
+  };
+}
+
 export async function currentV2032ReviewedCheckout(root) {
   const commitSha = await currentGitCommit(root);
   const dirtyStatus = await currentGitDirtyStatus(root, V2_032_CHECKOUT_STAMP_CARRIER_PATHS, {
@@ -2264,6 +2727,9 @@ async function main() {
   });
   if (spec === "V2-004") {
     checks.push(...await buildV2004EvidenceChecks(root, { packetPath }));
+  }
+  if (spec === "V2-024") {
+    checks.push(...await buildV2024EvidenceChecks(root, { packetPath }));
   }
   if (spec === "V2-050") {
     checks.push(...await buildV2050EvidenceChecks(root, { packetPath }));

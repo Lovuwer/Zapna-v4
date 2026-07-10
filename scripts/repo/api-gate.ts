@@ -52,6 +52,42 @@ const REQUIRED_V2_050_META_ROUTES = [
   "/v1/openapi.json",
   "/v1/_meta/support/blocked-client",
 ];
+const V2_024_CATALOG_ROUTES = [
+  { path: "/v1/catalog/categories", method: "get", operationId: "listCatalogCategories", guard: "catalog.published_reads.enabled", idempotencyScope: "" },
+  { path: "/v1/catalog/listings", method: "get", operationId: "listCatalogListings", guard: "catalog.published_reads.enabled", idempotencyScope: "" },
+  { path: "/v1/catalog/listings/{listing_id}", method: "get", operationId: "getCatalogListing", guard: "catalog.published_reads.enabled", idempotencyScope: "" },
+  { path: "/v1/internal/catalog/publish", method: "post", operationId: "publishCatalog", guard: "catalog.publish_apply.enabled", idempotencyScope: "catalog.publish.apply.v1" },
+  { path: "/v1/internal/catalog/listings/{listing_id}/snapshot", method: "post", operationId: "createCatalogListingSnapshot", guard: "catalog.ordering.enabled", emergencyGuard: "catalog.emergency_pause_new_orders", idempotencyScope: "catalog.checkout.snapshot.v1" },
+  { path: "/v1/operator/catalog/listings/{listing_id}/visibility", method: "post", operationId: "updateCatalogListingVisibility", guard: "catalog.operator_visibility.enabled", idempotencyScope: "catalog.operator_visibility.v1" },
+];
+const V2_024_CATALOG_GUARDS = [
+  "catalog.published_reads.enabled",
+  "catalog.publish_apply.enabled",
+  "catalog.ordering.enabled",
+  "catalog.operator_visibility.enabled",
+  "catalog.emergency_pause_new_orders",
+];
+const V2_024_CATALOG_PROBLEM_CODES = [
+  "catalog.listing_not_found",
+  "catalog.listing_not_published",
+  "catalog.price_above_mrp",
+  "catalog.stock_unavailable",
+  "catalog.stock_unknown",
+  "catalog.stale_version",
+  "catalog.wrong_store_or_outlet",
+  "catalog.publish_not_approved",
+  "catalog.feature_disabled",
+];
+const V2_024_LEGACY_GUARD_REFERENCES = [
+  "catalog.global_merge_enabled",
+  "catalog.v2_writes_enabled",
+  "catalog.checkout_snapshot_enabled",
+  "catalog.inventory_balance_reservable",
+];
+const V2_024_FORBIDDEN_SCOPE_PATTERNS = [
+  /\bV2-048\b/i, /\bglobal\s+catalog\b/i, /\bdedup(?:lication)?\s+platform\b/i, /\b(?:live\s+)?erp\s+(?:checkout(?:\s+authority)?|writeback|adapter|connector|integration|authority|source(?:\s+of\s+truth)?)\b/i, /\b(?:live\s+)?pos\s+(?:checkout(?:\s+authority)?|writeback|adapter|connector|integration|authority|source(?:\s+of\s+truth)?)\b/i, /\blocal[- ]agent\b/i, /\bFrappe\b/i, /\bERPNext\b/i, /\bPOSNext\b/i, /\bTally(?:\s+writeback)?\b/i, /\bODBC\b/i, /\bMeilisearch\b/i, /\bconnector\s+marketplace\b/i, /\bAI\s+direct[- ]publish\b/i, /\b(?:search(?:[-_\s]+engine)?(?:[-_\s]+)(?:authority|source[-_\s]+of[-_\s]+truth))\b/i, /\b(?:PhonePe\s+active\s+payments?|payments?\s+(?:provider|lifecycle))\b/i, /\border\s+lifecycle\b/i, /\b(?:picker|rider)\s+assignment\b/i, /\broute\s+optimization\b/i, /\b3PL\b/i, /\bautomatic\s+reconciliation\b/i, /\bstandalone\s+platform\s+admin\b/i,
+];
+const V2_024_FIXED_SCALE_QUANTITY_PATTERN = "^[0-9]+\\.[0-9]{3}$";
 const V2_026_STEP_UP_ACTIONS_FIXTURE_PATH = "packages/api-contracts/fixtures/v2-026-step-up-actions.valid.json";
 const V2_026_AUTH_PROBLEM_CODES_FIXTURE_PATH = "packages/api-contracts/fixtures/v2-026-auth-problem-codes.valid.json";
 const V2_026_CLIENT_ANALYTICS_INVALID_FIXTURE_PATH = "packages/api-contracts/fixtures/v2-026-client-analytics.invalid.json";
@@ -397,6 +433,10 @@ export async function lintOpenAPI(root) {
   }
   if (spec === "V2-026") {
     checks.push(...await collectV2026AuthSurfaceChecks(root, openapi));
+  }
+  if (spec === "V2-024") {
+    checks.push(...await collectV2024CatalogContractChecks(root, openapi));
+    checks.push(...await collectV2024CatalogGuardChecks(root));
   }
 
   for (const [path, item] of Object.entries(openapi.paths ?? {})) {
@@ -1231,6 +1271,7 @@ function isAllowedV2024Path(path) {
   return /^\/v1\/catalog\/(?:categories|listings(?:\/\{listing_id\})?)$/.test(path) ||
     path === "/v1/internal/catalog/publish" ||
     path === "/v1/internal/catalog/listings/{listing_id}/snapshot" ||
+    path === "/v1/operator/catalog/listings/{listing_id}/visibility" ||
     path === "/v1/internal/source-truth/guardrails/check" ||
     path === "/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}" ||
     isAllowedV2004Path(path);
@@ -1335,6 +1376,201 @@ function apiPromotionEvidenceComplete(evidence) {
   if (evidence.old_client_fixtures_passing !== true) return false;
   if (!lessThanNumber(evidence.non_blocking_flaky_warning_rate, 0.01)) return false;
   return evidence.no_request_or_response_bodies === true;
+}
+
+export async function collectV2024CatalogContractChecks(root, openapi) {
+  const checks = [];
+  const routeFindings = [];
+  const idempotencyFindings = [];
+  const problemCodeFindings = [];
+
+  const activeCatalogPaths = Object.keys(openapi.paths ?? {}).filter((path) => path.includes("/catalog/"));
+  const expectedCatalogPaths = new Set(V2_024_CATALOG_ROUTES.map((route) => route.path));
+  for (const path of activeCatalogPaths) {
+    if (!expectedCatalogPaths.has(path)) {
+      routeFindings.push(`${path} is outside the V2-024 catalog route allowlist`);
+    }
+  }
+
+  for (const expected of V2_024_CATALOG_ROUTES) {
+    const item = openapi.paths?.[expected.path];
+    const operation = item?.[expected.method];
+    if (!operation || typeof operation !== "object") {
+      routeFindings.push(`${expected.method.toUpperCase()} ${expected.path} is missing`);
+      continue;
+    }
+    if (operation.operationId !== expected.operationId) {
+      routeFindings.push(`${expected.method.toUpperCase()} ${expected.path} operationId must be ${expected.operationId}`);
+    }
+    if (operation["x-zapna-catalog-guard"] !== expected.guard) {
+      routeFindings.push(`${expected.method.toUpperCase()} ${expected.path} must declare catalog guard ${expected.guard}`);
+    }
+    if ((operation["x-zapna-catalog-emergency-guard"] ?? "") !== (expected.emergencyGuard ?? "")) {
+      routeFindings.push(`${expected.method.toUpperCase()} ${expected.path} emergency guard metadata drifted`);
+    }
+
+    const idempotencyHeader = operation.parameters?.find((parameter) =>
+      parameter?.in === "header" && String(parameter?.name).toLowerCase() === "idempotency-key",
+    );
+    if (expected.idempotencyScope === "") {
+      if (operation["x-zapna-idempotency-scope"] !== "" || idempotencyHeader?.required === true) {
+        idempotencyFindings.push(`${expected.method.toUpperCase()} ${expected.path} must not require Idempotency-Key`);
+      }
+    } else if (operation["x-zapna-idempotency-scope"] !== expected.idempotencyScope || idempotencyHeader?.required !== true) {
+      idempotencyFindings.push(`${expected.method.toUpperCase()} ${expected.path} must require Idempotency-Key with scope ${expected.idempotencyScope}`);
+    }
+  }
+
+  const routeErrorCodes = new Set();
+  for (const route of V2_024_CATALOG_ROUTES) {
+    const operation = openapi.paths?.[route.path]?.[route.method];
+    for (const code of operation?.["x-zapna-error-codes"] ?? []) {
+      routeErrorCodes.add(code);
+    }
+  }
+  const problemEnum = new Set(openapi.components?.schemas?.ProblemEnvelope?.properties?.code?.enum ?? []);
+  for (const code of V2_024_CATALOG_PROBLEM_CODES) {
+    if (!problemEnum.has(code)) problemCodeFindings.push(`${code} is missing from ProblemEnvelope.code`);
+    if (!routeErrorCodes.has(code)) problemCodeFindings.push(`${code} is not declared by a V2-024 catalog operation`);
+  }
+
+  const paiseAndQuantityFindings = collectV2024PaiseAndQuantityFindings(openapi);
+  const generatedClient = await readTextIfExists(root, GENERATED_PATH);
+  const generatedClientFindings = V2_024_CATALOG_ROUTES
+    .filter((route) => !generatedClient.includes(`\"${route.path}\"`) || !generatedClient.includes(route.operationId))
+    .map((route) => `${route.operationId} is missing from ${GENERATED_PATH}`);
+
+  checks.push(check(routeFindings.length === 0, "API-LINT-V2-024-ROUTES", "V2-024 exposes only the six approved catalog routes with guard metadata.", `Fix V2-024 catalog route contract drift: ${routeFindings.join("; ")}.`, [OPENAPI_PATH]));
+  checks.at(-1).findings = routeFindings;
+  checks.push(check(problemCodeFindings.length === 0, "API-LINT-V2-024-PROBLEM-CODES", "V2-024 stable catalog problem codes are present in route and shared schemas.", `Fix V2-024 catalog problem-code drift: ${problemCodeFindings.join("; ")}.`, [OPENAPI_PATH]));
+  checks.at(-1).findings = problemCodeFindings;
+  checks.push(check(idempotencyFindings.length === 0, "API-LINT-V2-024-IDEMPOTENCY", "V2-024 mutating routes require idempotency and catalog reads do not.", `Fix V2-024 idempotency contract drift: ${idempotencyFindings.join("; ")}.`, [OPENAPI_PATH]));
+  checks.at(-1).findings = idempotencyFindings;
+  checks.push(check(paiseAndQuantityFindings.length === 0, "API-LINT-V2-024-PAISE-QUANTITY", "V2-024 catalog schemas and examples use integer paise and fixed-scale quantities.", `Fix V2-024 paise or quantity contract drift: ${paiseAndQuantityFindings.join("; ")}.`, [OPENAPI_PATH]));
+  checks.at(-1).findings = paiseAndQuantityFindings;
+  checks.push(check(generatedClientFindings.length === 0, "API-LINT-V2-024-GENERATED-CLIENT", "V2-024 catalog operations are present in the generated TypeScript client.", `Regenerate the V2-050 client for V2-024 operations: ${generatedClientFindings.join("; ")}.`, [GENERATED_PATH]));
+  checks.at(-1).findings = generatedClientFindings;
+  return checks;
+}
+
+export async function collectV2024CatalogGuardChecks(root) {
+  const guardPath = "services/core/internal/catalog/guards.go";
+  const guardText = await readTextIfExists(root, guardPath);
+  const exactGuardNames = [...guardText.matchAll(/\"(catalog\.[a-z0-9_.]+)\"/g)].map((match) => match[1]);
+  const guardSet = new Set(exactGuardNames);
+  const missingGuards = V2_024_CATALOG_GUARDS.filter((guard) => !guardSet.has(guard));
+  const extraGuards = [...guardSet].filter((guard) => !V2_024_CATALOG_GUARDS.includes(guard));
+  const defaultsOff = /func\s+DefaultCatalogGuardSnapshot\s*\(\s*\)\s*CatalogGuardSnapshot\s*\{\s*return\s+CatalogGuardSnapshot\s*\{\s*\}\s*\}/s.test(guardText);
+  const sourceFiles = await collectV2024ProductionCatalogFiles(root);
+  const sourceTexts = await Promise.all(sourceFiles.map(async (path) => ({ path, text: await readTextIfExists(root, path) })));
+  const legacyReferences = sourceTexts.flatMap(({ path, text }) => V2_024_LEGACY_GUARD_REFERENCES
+    .filter((reference) => text.includes(reference))
+    .map((reference) => `${path}: ${reference}`));
+  const forbiddenScopeReferences = sourceTexts.flatMap(({ path, text }) => {
+    const matches = V2_024_FORBIDDEN_SCOPE_PATTERNS
+      .map((pattern) => text.match(pattern)?.[0])
+      .filter(Boolean);
+    return matches.map((match) => `${path}: ${match}`);
+  });
+
+  const checks = [
+    check(missingGuards.length === 0 && extraGuards.length === 0 && defaultsOff, "API-LINT-V2-024-GUARD-REGISTRY", "V2-024 uses exactly five default-off catalog guards.", `V2-024 guard registry drifted: missing ${missingGuards.join(", ") || "none"}; extra ${extraGuards.join(", ") || "none"}; defaults_off=${defaultsOff}.`, [guardPath]),
+    check(legacyReferences.length === 0, "API-LINT-V2-024-LEGACY-GUARD-REFERENCE", "V2-024 has no legacy global-catalog guard references.", `Remove legacy catalog guard references: ${legacyReferences.join("; ")}.`, sourceFiles),
+    check(forbiddenScopeReferences.length === 0, "API-LINT-V2-024-FORBIDDEN-SCOPE", "V2-024 production catalog sources contain no V2-048 or forbidden Phase 1 dependency.", `Remove V2-048 or forbidden Phase 1 dependency references: ${forbiddenScopeReferences.join("; ")}.`, sourceFiles),
+  ];
+  checks[0].findings = [...missingGuards.map((guard) => `missing ${guard}`), ...extraGuards.map((guard) => `extra ${guard}`), ...(defaultsOff ? [] : ["default catalog guards are not all off"])];
+  checks[1].findings = legacyReferences;
+  checks[2].findings = forbiddenScopeReferences;
+  return checks;
+}
+
+function collectV2024PaiseAndQuantityFindings(openapi) {
+  const findings = [];
+  const schemas = Object.entries(openapi.components?.schemas ?? {}).filter(([name]) => name.startsWith("Catalog"));
+  for (const [schemaName, schema] of schemas) {
+    collectV2024SchemaFieldFindings(schema, `components.schemas.${schemaName}`, findings);
+  }
+  for (const route of V2_024_CATALOG_ROUTES) {
+    const operation = openapi.paths?.[route.path]?.[route.method];
+    collectV2024ExampleFieldFindings(operation, `${route.method.toUpperCase()} ${route.path}`, findings);
+  }
+  return findings;
+}
+
+function collectV2024SchemaFieldFindings(value, location, findings) {
+  if (!value || typeof value !== "object") return;
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => collectV2024SchemaFieldFindings(item, `${location}[${index}]`, findings));
+    return;
+  }
+  for (const [key, child] of Object.entries(value.properties ?? {})) {
+    const childLocation = `${location}.properties.${key}`;
+    if (key.endsWith("_paise") && (!schemaAllowsType(child, "integer") || schemaAllowsType(child, "number"))) {
+      findings.push(`${childLocation} must be integer paise`);
+    }
+    if ((key === "quantity_available" || key === "requested_quantity") && (!schemaAllowsType(child, "string") || schemaAllowsType(child, "number") || child.pattern !== V2_024_FIXED_SCALE_QUANTITY_PATTERN)) {
+      findings.push(`${childLocation} must be fixed-scale quantity string`);
+    }
+    collectV2024SchemaFieldFindings(child, childLocation, findings);
+  }
+  for (const [key, child] of Object.entries(value)) {
+    if (key !== "properties") collectV2024SchemaFieldFindings(child, `${location}.${key}`, findings);
+  }
+}
+
+function schemaAllowsType(schema, type) {
+  const types = Array.isArray(schema?.type) ? schema.type : [schema?.type];
+  return types.includes(type);
+}
+
+function collectV2024ExampleFieldFindings(value, location, findings, fieldName = "") {
+  if (value === null || value === undefined) return;
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => collectV2024ExampleFieldFindings(item, `${location}[${index}]`, findings, fieldName));
+    return;
+  }
+  if (typeof value !== "object") {
+    if (fieldName.endsWith("_paise") && (!Number.isInteger(value) || value < 0)) findings.push(`${location} must use non-negative integer paise example`);
+    if ((fieldName === "quantity_available" || fieldName === "requested_quantity") && (typeof value !== "string" || !new RegExp(V2_024_FIXED_SCALE_QUANTITY_PATTERN).test(value))) findings.push(`${location} must use fixed-scale quantity example`);
+    return;
+  }
+  for (const [key, child] of Object.entries(value)) {
+    if (key === "example" || key === "examples" || key === "x-zapna-example") {
+      collectV2024ExampleFieldFindings(child, `${location}.${key}`, findings, fieldName);
+    } else if (key.endsWith("_paise") || key === "quantity_available" || key === "requested_quantity") {
+      collectV2024ExampleFieldFindings(child, `${location}.${key}`, findings, key);
+    } else {
+      collectV2024ExampleFieldFindings(child, `${location}.${key}`, findings, fieldName);
+    }
+  }
+}
+
+async function collectV2024ProductionCatalogFiles(root) {
+  const sourceRoots = [
+    "services/core/internal/catalog",
+    "services/core/internal/api",
+    "services/core/internal/httpserver",
+    "services/core/cmd/core",
+  ];
+  const files = (await Promise.all(sourceRoots.map((sourceRoot) =>
+    collectV2026SourceFiles(join(root, sourceRoot), root)))).flat();
+  return [...new Set([
+    ...files.filter((path) => path.endsWith(".go") && !path.endsWith("_test.go")),
+    "services/core/internal/api/openapi.go",
+    "services/core/internal/api/route_record.go",
+    OPENAPI_PATH,
+    LEGACY_OPENAPI_ALIAS_PATH,
+    GENERATED_PATH,
+    MANIFEST_PATH,
+  ])].sort();
+}
+
+async function readTextIfExists(root, path) {
+  try {
+    return await readFile(join(root, path), "utf8");
+  } catch {
+    return "";
+  }
 }
 
 export async function collectV2026AuthSurfaceChecks(root, openapi) {

@@ -457,11 +457,37 @@ const V2_032_REQUIRED_METRICS = [
   "source_truth_diagnostics_read_total",
 ];
 const V2_032_ALLOWED_LABELS = new Set(["env", "guardrail_code", "result", "source_spec"]);
+const V2_024_OBSERVABILITY_FIXTURE_PATH = "scripts/repo/fixtures/v2-024/catalog-observability.prom";
+const V2_024_RUNTIME_DESCRIPTOR_PATH = "services/core/internal/observability/metrics.go";
+const V2_024_RUNTIME_RECORDER_PATH = "services/core/internal/observability/storefront_runtime.go";
+const V2_024_RUNTIME_SOURCE_ROOTS = [
+  "services/core/internal/catalog",
+  "services/core/internal/api",
+  "services/core/internal/httpserver",
+  "services/core/cmd/core",
+];
+const V2_024_REQUIRED_METRICS = new Map([
+  ["catalog_checkout_snapshot_rejections_total", ["reason_code"]],
+  ["catalog_import_apply_failures_total", ["reason_code"]],
+  ["catalog_mrp_violation_total", ["reason_code"]],
+  ["catalog_quantity_precision_rejections_total", ["reason_code"]],
+  ["catalog_rls_denied_total", ["reason_code"]],
+  ["catalog_visibility_actions_total", ["action", "outcome", "reason_code"]],
+  ["catalog_visibility_audit_failures_total", ["reason_code"]],
+]);
+const V2_024_ALLOWED_REASON_CODES = new Set([
+  "none", "other", "audit_write_failed", "feature_disabled", "fixed_scale_required", "invalid_request", "invalid_listing_id", "invalid_reason_code", "expected_listing_version_required", "not_found", "not_published", "price_above_mrp", "publish_not_approved", "request_rejected", "request_scope_mismatch", "rls_denied", "scope_invalid", "stale_version", "stock_unavailable", "stock_unknown", "tenant_context_denied", "updated", "wrong_store_or_outlet", "emergency_pause_new_orders", "guard_disabled", "guard_snapshot_unavailable", "security_boundary_invariant_failed", "checkout_revalidation_required", "ordering_disabled", "snapshot_unavailable", "security_boundary_weakened", "checkout_revalidation_disabled", "invalid_visibility_scope", "path_body_listing_mismatch", "unsupported_action", "idempotency_hash_mismatch", "capability_denied", "datasource_missing", "datasource_error", "unhide_published_dependencies_required",
+]);
+const V2_024_ALLOWED_ACTIONS = new Set(["hide", "unhide", "pause", "unknown"]);
+const V2_024_ALLOWED_OUTCOMES = new Set(["attempted", "success", "denied", "error", "audit_failed"]);
 
 export async function collectObservabilityChecks(root = process.cwd(), spec = "V2-001") {
   const normalizedSpec = spec.toUpperCase();
   if (normalizedSpec === "V2-032") {
     return collectV2032ObservabilityChecks(root);
+  }
+  if (normalizedSpec === "V2-024") {
+    return collectV2024ObservabilityChecks(root);
   }
   if (normalizedSpec === "V2-026") {
     return collectV2026ObservabilityChecks(root);
@@ -519,6 +545,75 @@ export async function collectV2032ObservabilityChecks(root = process.cwd()) {
   return checks;
 }
 
+export async function collectV2024ObservabilityChecks(root = process.cwd()) {
+  const text = await readTextIfExists(root, V2_024_OBSERVABILITY_FIXTURE_PATH);
+  if (text === "") {
+    return [check(false, "OBS-V2-024-METRIC", `${V2_024_OBSERVABILITY_FIXTURE_PATH} exists.`, `${V2_024_OBSERVABILITY_FIXTURE_PATH} must declare the V2-024 catalog metrics.`, [V2_024_OBSERVABILITY_FIXTURE_PATH])];
+  }
+  const metrics = parsePrometheusMetrics(text);
+  const byName = new Map(metrics.map((metric) => [metric.name, metric]));
+  const descriptorSource = await readTextIfExists(root, V2_024_RUNTIME_DESCRIPTOR_PATH);
+  const recorderSource = await readTextIfExists(root, V2_024_RUNTIME_RECORDER_PATH);
+  const productionRuntimeSource = await v2024ProductionRuntimeSource(root);
+  const checks = [];
+  for (const [name, labels] of V2_024_REQUIRED_METRICS) {
+    const metric = byName.get(name);
+    const observedLabels = metric ? [...metric.labels.keys()].sort() : [];
+    const expectedLabels = [...labels].sort();
+    checks.push(check(
+      Boolean(metric) && sameStringSet(observedLabels, expectedLabels),
+      "OBS-V2-024-METRIC",
+      `${name} declares only its required bounded labels.`,
+      `${V2_024_OBSERVABILITY_FIXTURE_PATH} must declare ${name} with labels ${expectedLabels.join(", ")}.`,
+      [V2_024_OBSERVABILITY_FIXTURE_PATH],
+    ));
+    checks.push(check(
+      v2024MetricDescriptorDeclared(descriptorSource, name, labels)
+        && /func\s+RecordStorefrontMetric/.test(recorderSource)
+        && /catalogMetricReasonCodes/.test(recorderSource)
+        && new RegExp(`\\bRecordStorefrontMetric\\s*\\(\\s*["']${escapeRegExp(name)}["']`).test(productionRuntimeSource),
+      "OBS-V2-024-RUNTIME-METRIC",
+      `${name} has a bounded descriptor and non-test production recording callsite.`,
+      `${name} must have a bounded Storefront metric descriptor and a non-test V2-024 production recording callsite; fixture-only declarations are insufficient.`,
+      [V2_024_RUNTIME_DESCRIPTOR_PATH, V2_024_RUNTIME_RECORDER_PATH, ...V2_024_RUNTIME_SOURCE_ROOTS],
+    ));
+  }
+  const unsafeMetrics = metrics.filter((metric) => !V2_024_REQUIRED_METRICS.has(metric.name)
+    || PII_PATTERN.test(metric.raw)
+    || [...metric.labels.entries()].some(([key, value]) => !v2024MetricLabelIsSafe(key, value)));
+  checks.push(check(
+    unsafeMetrics.length === 0,
+    "OBS-V2-024-BOUNDED-LABELS",
+    "V2-024 catalog metric fixtures use safe bounded labels and values only.",
+    `${V2_024_OBSERVABILITY_FIXTURE_PATH} must not use raw IDs, tenant/store/outlet labels, free text, PII, tokens, or unknown reason-code labels.`,
+    [V2_024_OBSERVABILITY_FIXTURE_PATH],
+  ));
+  return checks;
+}
+
+function v2024MetricDescriptorDeclared(source, name, labels) {
+  const labelsPattern = labels.map((label) => `\\s*["']${escapeRegExp(label)}["']\\s*`).join(",");
+  return new RegExp(`Name:\\s*["']${escapeRegExp(name)}["'][\\s\\S]{0,280}?Labels:\\s*\\[\\]string\\s*\\{${labelsPattern}\\}`).test(source);
+}
+
+async function v2024ProductionRuntimeSource(root) {
+  const files = [];
+  for (const sourceRoot of V2_024_RUNTIME_SOURCE_ROOTS) {
+    files.push(...await listFiles(root, sourceRoot));
+  }
+  const productionFiles = [...new Set(files)].filter((path) => path.endsWith(".go") && !path.endsWith("_test.go"));
+  const contents = await Promise.all(productionFiles.map((path) => readTextIfExists(root, path)));
+  return contents.join("\n");
+}
+
+function v2024MetricLabelIsSafe(key, value) {
+  if (UNSAFE_LABEL_PATTERN.test(key) || PII_PATTERN.test(value)) return false;
+  if (key === "reason_code") return V2_024_ALLOWED_REASON_CODES.has(value);
+  if (key === "action") return V2_024_ALLOWED_ACTIONS.has(value);
+  if (key === "outcome") return V2_024_ALLOWED_OUTCOMES.has(value);
+  return false;
+}
+
 export async function collectV2004ObservabilityChecks(root = process.cwd()) {
   const checks = [];
   checks.push(...(await checkV2004Dashboards(root)));
@@ -561,6 +656,10 @@ function parsePrometheusLabels(text) {
     }
   }
   return labels;
+}
+
+function sameStringSet(left, right) {
+  return left.length === right.length && left.every((value) => right.includes(value));
 }
 
 export async function collectV2050ObservabilityChecks(root = process.cwd()) {
@@ -1737,9 +1836,15 @@ async function addSpecEvidenceMetadata(output, spec) {
 async function main() {
   const spec = valueAfter("--spec") ?? "V2-001";
   const checks = await collectObservabilityChecks(process.cwd(), spec);
+  const normalizedSpec = spec.toUpperCase();
+  const artifacts = normalizedSpec === "V2-024"
+    ? [{ path: V2_024_OBSERVABILITY_FIXTURE_PATH, privacy_classification: "internal_operational" }]
+    : ["V2-004", "V2-026", "V2-050"].includes(normalizedSpec)
+      ? [{ path: "infra/observability", privacy_classification: "internal_operational" }]
+      : [];
   const output = await addSpecEvidenceMetadata(formatGateOutput("repo:observability", checks, {
     owner: "Platform/SRE",
-    artifacts: ["V2-004", "V2-026", "V2-050"].includes(spec.toUpperCase()) ? [{ path: "infra/observability", privacy_classification: "internal_operational" }] : [],
+    artifacts,
   }), spec);
   await writeOutputIfRequested(output);
   console.log(JSON.stringify(output, null, 2));

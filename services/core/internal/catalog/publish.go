@@ -232,10 +232,10 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 	warnings := publishApplyWarnings(request.Rows)
 	classification := PublishClassificationApplied
 	rowCounts := PublishApplyRowCounts{
-		Category: int32(len(params.categories)),
-		Product:  int32(len(params.products)),
-		Listing:  int32(len(params.listings)),
-		Stock:    int32(len(params.stocks)),
+		Category: publishRowCount(len(params.categories)),
+		Product:  publishRowCount(len(params.products)),
+		Listing:  publishRowCount(len(params.listings)),
+		Stock:    publishRowCount(len(params.stocks)),
 	}
 
 	appliedAt := h.config.Now().UTC()
@@ -616,8 +616,8 @@ func (h publishApplyHTTPHandler) prepareApplyRows(request PublishApplyRequest, s
 			ListingID:         row.Listing.ListingID,
 			ProductID:         row.Listing.ProductID,
 			CategoryID:        row.Listing.CategoryID,
-			MRPpaise:          nullablePaiseInt32(row.Listing.MRPPaise),
-			SellingPricePaise: nullablePaiseInt32(row.Listing.SellingPricePaise),
+			MRPpaise:          nullablePaiseInt32(mrp),
+			SellingPricePaise: nullablePaiseInt32(selling),
 			IsOrderable:       row.Listing.IsOrderable,
 			Status:            row.Listing.Status,
 			SourceImportRunID: request.SourceImportRunID,
@@ -956,11 +956,19 @@ func paisePointer(value *int64) (*Paise, bool) {
 	return &paise, true
 }
 
-func nullablePaiseInt32(value *int64) sql.NullInt32 {
+func nullablePaiseInt32(value *Paise) sql.NullInt32 {
 	if value == nil {
 		return sql.NullInt32{}
 	}
-	return sql.NullInt32{Int32: int32(*value), Valid: true}
+	// Callers receive Paise only from paisePointer, which rejects values outside int32 storage range.
+	return sql.NullInt32{Int32: int32(*value), Valid: true} // #nosec G115 -- Paise is range-checked before persistence.
+}
+
+func publishRowCount(value int) int32 {
+	if value < 0 || value > publishApplyMaxRows {
+		return 0
+	}
+	return int32(value) // #nosec G115 -- validated request rows and each derived entity slice are capped at 1,000.
 }
 
 func nullableUUID(value string) sql.NullString {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFile } from "node:child_process";
@@ -31,6 +31,34 @@ test("V2-032 observability gate rejects missing metrics and unsafe labels", asyn
 
   assert.equal(checks.some((check) => check.code === "OBS-V2-032-METRIC" && check.status === "fail"), true);
   assert.equal(checks.some((check) => check.code === "OBS-V2-032-BOUNDED-LABELS" && check.status === "fail"), true);
+});
+
+test("V2-024 observability gate requires bounded catalog metrics and rejects unsafe labels", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-observability-v2-024-catalog-"));
+  const fixturePath = "scripts/repo/fixtures/v2-024/catalog-observability.prom";
+  await writeFileAt(root, fixturePath, [
+    'catalog_checkout_snapshot_rejections_total{reason_code="stock_unavailable"} 1',
+    'catalog_import_apply_failures_total{reason_code="publish_not_approved"} 1',
+    'catalog_mrp_violation_total{reason_code="price_above_mrp"} 1',
+    'catalog_quantity_precision_rejections_total{reason_code="fixed_scale_required"} 1',
+    'catalog_rls_denied_total{reason_code="rls_denied"} 1',
+    'catalog_visibility_actions_total{action="hide",outcome="success",reason_code="updated"} 1',
+    'catalog_visibility_audit_failures_total{reason_code="audit_write_failed"} 1',
+  ].join("\n"));
+
+  const fixtureOnlyChecks = await observabilityGate.collectObservabilityChecks(root, "V2-024");
+  assert.equal(fixtureOnlyChecks.some((check) => check.code === "OBS-V2-024-RUNTIME-METRIC" && check.status === "fail"), true);
+
+  await writeV2024RuntimeMetricProof(root);
+  const passingChecks = await observabilityGate.collectObservabilityChecks(root, "V2-024");
+  assert.equal(passingChecks.every((check) => check.status !== "fail"), true, JSON.stringify(passingChecks.filter((check) => check.status === "fail"), null, 2));
+  assert.equal(passingChecks.some((check) => check.code === "OBS-V2-024-METRIC" && check.status === "pass"), true);
+  assert.equal(passingChecks.some((check) => check.code === "OBS-V2-024-RUNTIME-METRIC" && check.status === "pass"), true);
+  assert.equal(passingChecks.some((check) => check.code === "OBS-V2-024-BOUNDED-LABELS" && check.status === "pass"), true);
+
+  await writeFileAt(root, fixturePath, 'catalog_checkout_snapshot_rejections_total{reason_code="stock_unavailable",listing_id="11111111-1111-4111-8111-111111111111"} 1');
+  const failingChecks = await observabilityGate.collectObservabilityChecks(root, "V2-024");
+  assert.equal(failingChecks.some((check) => check.code === "OBS-V2-024-BOUNDED-LABELS" && check.status === "fail"), true);
 });
 
 test("V2-004 observability gate rejects descriptor-only runtime telemetry", async () => {
@@ -420,6 +448,28 @@ async function writeJson(root, path, value) {
 async function writeFileAt(root, path, content) {
   await mkdir(join(root, path, ".."), { recursive: true });
   await writeFile(join(root, path), content);
+}
+
+async function writeV2024RuntimeMetricProof(root) {
+  const metrics = [
+    ["catalog_checkout_snapshot_rejections_total", "reason_code"],
+    ["catalog_import_apply_failures_total", "reason_code"],
+    ["catalog_mrp_violation_total", "reason_code"],
+    ["catalog_quantity_precision_rejections_total", "reason_code"],
+    ["catalog_rls_denied_total", "reason_code"],
+    ["catalog_visibility_actions_total", "action", "outcome", "reason_code"],
+    ["catalog_visibility_audit_failures_total", "reason_code"],
+  ];
+  await writeFileAt(root, "services/core/internal/observability/metrics.go", metrics
+    .map(([name, ...labels]) => `{Name: "${name}", Labels: []string{${labels.map((label) => `"${label}"`).join(", ")}}}`)
+    .join("\n"));
+  await writeFileAt(root, "services/core/internal/observability/storefront_runtime.go", `
+func RecordStorefrontMetric(name string, labels map[string]string) error { return nil }
+var catalogMetricReasonCodes = setOf("guard_snapshot_unavailable", "security_boundary_invariant_failed", "checkout_revalidation_required")
+`);
+  await writeFileAt(root, "services/core/internal/catalog/runtime_metrics.go", metrics
+    .map(([name]) => `observability.RecordStorefrontMetric("${name}", map[string]string{})`)
+    .join("\n"));
 }
 
 function validV2032MetricsFixture() {

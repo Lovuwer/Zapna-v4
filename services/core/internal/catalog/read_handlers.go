@@ -16,6 +16,7 @@ import (
 	"github.com/zapna/core/internal/api"
 	"github.com/zapna/core/internal/apiversioning"
 	coredb "github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/observability"
 	"github.com/zapna/core/internal/pagination"
 )
 
@@ -119,7 +120,7 @@ func (h publishedReadHTTPHandler) serveCategories(w http.ResponseWriter, r *http
 		TenantID:   scope.TenantID,
 		StoreID:    scope.StoreID,
 		OutletID:   scope.OutletID,
-		LimitCount: int32(limit + 1),
+		LimitCount: catalogPageLimitCount(limit, catalogCategoryMaxLimit),
 	}
 	if hasCursor {
 		params.AfterSortOrder = sql.NullInt32{Int32: after.SortOrder, Valid: true}
@@ -194,7 +195,7 @@ func (h publishedReadHTTPHandler) serveListings(w http.ResponseWriter, r *http.R
 		OutletID:   scope.OutletID,
 		CategoryID: categoryID,
 		SearchText: searchText,
-		LimitCount: int32(limit + 1),
+		LimitCount: catalogPageLimitCount(limit, catalogListingMaxLimit),
 	}
 	if cursor := strings.TrimSpace(query.Get("cursor")); cursor != "" {
 		if len(cursor) > catalogCursorMaxLength {
@@ -621,10 +622,73 @@ func writeCatalogDBProblem(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func writeCatalogProblem(w http.ResponseWriter, r *http.Request, code string, fields []api.ProblemField, meta map[string]any) {
+	recordCatalogProblemMetrics(r, code, fields)
 	problem := api.NewProblem(code, catalogRequestID(w, r), fields, meta)
 	apiversioning.ApplyProblemHeaders(w.Header(), problem.RequestID)
 	w.WriteHeader(problem.Status)
 	_ = json.NewEncoder(w).Encode(problem)
+}
+
+func recordCatalogProblemMetrics(r *http.Request, code string, fields []api.ProblemField) {
+	if r == nil {
+		return
+	}
+	reason := catalogOperationalMetricReason(code)
+	path := r.URL.Path
+	if path == "/v1/internal/catalog/publish" && catalogPublishApplyFailureProblem(code) {
+		_ = observability.RecordStorefrontMetric("catalog_import_apply_failures_total", map[string]string{"reason_code": reason})
+	}
+	if code == "tenant.required" || code == "tenant.context_ambiguous" || code == string(ProblemWrongStoreOrOutlet) {
+		rlsReason := "tenant_context_denied"
+		if code == string(ProblemWrongStoreOrOutlet) {
+			rlsReason = "wrong_store_or_outlet"
+		}
+		_ = observability.RecordStorefrontMetric("catalog_rls_denied_total", map[string]string{"reason_code": rlsReason})
+	}
+	if code == string(ProblemPriceAboveMRP) {
+		_ = observability.RecordStorefrontMetric("catalog_mrp_violation_total", map[string]string{"reason_code": "price_above_mrp"})
+	}
+	for _, field := range fields {
+		if field.Name == "quantity_available" || field.Name == "requested_quantity" {
+			_ = observability.RecordStorefrontMetric("catalog_quantity_precision_rejections_total", map[string]string{"reason_code": "fixed_scale_required"})
+			break
+		}
+	}
+}
+
+func catalogPublishApplyFailureProblem(code string) bool {
+	return strings.TrimSpace(code) == "system.internal"
+}
+
+func catalogOperationalMetricReason(code string) string {
+	switch strings.TrimSpace(code) {
+	case "audit_write_failed", "feature_disabled", "fixed_scale_required", "invalid_request", "not_found", "not_published", "price_above_mrp", "publish_not_approved", "request_rejected", "rls_denied", "scope_invalid", "stale_version", "stock_unavailable", "stock_unknown", "tenant_context_denied", "updated", "wrong_store_or_outlet", "emergency_pause_new_orders", "guard_disabled", "guard_snapshot_unavailable", "security_boundary_invariant_failed", "checkout_revalidation_required", "ordering_disabled", "snapshot_unavailable", "security_boundary_weakened", "checkout_revalidation_disabled":
+		return strings.TrimSpace(code)
+	case string(ProblemListingNotFound), "object.not_found":
+		return "not_found"
+	case string(ProblemListingNotPublished):
+		return "not_published"
+	case string(ProblemPriceAboveMRP):
+		return "price_above_mrp"
+	case string(ProblemStockUnavailable):
+		return "stock_unavailable"
+	case string(ProblemStockUnknown):
+		return "stock_unknown"
+	case string(ProblemStaleVersion):
+		return "stale_version"
+	case string(ProblemWrongStoreOrOutlet):
+		return "wrong_store_or_outlet"
+	case string(ProblemPublishNotApproved):
+		return "publish_not_approved"
+	case string(ProblemFeatureDisabled):
+		return "feature_disabled"
+	case "tenant.required", "tenant.context_ambiguous":
+		return "tenant_context_denied"
+	case "audit.write_unavailable":
+		return "audit_write_failed"
+	default:
+		return "request_rejected"
+	}
 }
 
 func writeCatalogJSON(w http.ResponseWriter, r *http.Request, status int, body any) {
@@ -657,6 +721,16 @@ func queryInt(value string) int {
 		return 0
 	}
 	return result
+}
+
+func catalogPageLimitCount(limit int, maximum int) int32 {
+	if maximum <= 0 {
+		maximum = catalogListingMaxLimit
+	}
+	if limit <= 0 || limit > maximum {
+		limit = maximum
+	}
+	return int32(limit) + 1 // #nosec G115 -- limit is clamped to the catalog maximum (200).
 }
 
 type publishedReadPostgresDataSource struct {

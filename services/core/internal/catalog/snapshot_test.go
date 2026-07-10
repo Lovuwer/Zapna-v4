@@ -14,6 +14,7 @@ import (
 	"github.com/zapna/core/internal/api"
 	"github.com/zapna/core/internal/audit"
 	coredb "github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/observability"
 )
 
 func TestSnapshotHTTPHandlerReturnsAuthoritativePublishedCatalogSnapshot(t *testing.T) {
@@ -90,6 +91,77 @@ func TestSnapshotHTTPHandlerReturnsAuthoritativePublishedCatalogSnapshot(t *test
 		entry.SafeNew["selling_price_paise"] != row.SellingPricePaise.Int32 ||
 		entry.SafeNew["stock_state"] != string(StockStateInStock) {
 		t.Fatalf("snapshot creation audit entry = %#v", entry)
+	}
+}
+
+func TestCatalogFailureMetricsRemainScopedAndAvoidSnapshotDoubleCounting(t *testing.T) {
+	observability.ResetStorefrontRuntimeTelemetryForTest()
+
+	recordCatalogSnapshotMetric("rejected", "stock_unavailable")
+	snapshotRequest := httptest.NewRequest(http.MethodPost, "/v1/internal/catalog/listings/listing-123/snapshot", nil)
+	recordCatalogProblemMetrics(snapshotRequest, string(ProblemStockUnavailable), nil)
+
+	publishedReadRequest := httptest.NewRequest(http.MethodGet, "/v1/catalog/listings/listing-123", nil)
+	recordCatalogProblemMetrics(publishedReadRequest, "tenant.required", nil)
+
+	metricText := observability.StorefrontPrometheusMetricText()
+	if !strings.Contains(metricText, `catalog_checkout_snapshot_rejections_total{reason_code="stock_unavailable"} 1`) {
+		t.Fatalf("snapshot rejection metric was not recorded once: %s", metricText)
+	}
+	if !strings.Contains(metricText, `catalog_rls_denied_total{reason_code="tenant_context_denied"} 1`) {
+		t.Fatalf("catalog tenant denial metric was not recorded: %s", metricText)
+	}
+}
+
+func TestCatalogImportApplyFailureMetricExcludesRequestAndGuardRejections(t *testing.T) {
+	observability.ResetStorefrontRuntimeTelemetryForTest()
+	publishRequest := httptest.NewRequest(http.MethodPost, "/v1/internal/catalog/publish", nil)
+
+	for _, code := range []string{
+		"request.validation_failed",
+		"tenant.required",
+		string(ProblemFeatureDisabled),
+		string(ProblemPublishNotApproved),
+	} {
+		recordCatalogProblemMetrics(publishRequest, code, nil)
+	}
+	if metricText := observability.StorefrontPrometheusMetricText(); strings.Contains(metricText, "catalog_import_apply_failures_total") {
+		t.Fatalf("request and guard rejections must not be counted as import apply failures: %s", metricText)
+	}
+
+	recordCatalogProblemMetrics(publishRequest, "system.internal", nil)
+	if metricText := observability.StorefrontPrometheusMetricText(); !strings.Contains(metricText, `catalog_import_apply_failures_total{reason_code="request_rejected"} 1`) {
+		t.Fatalf("internal import apply failure metric was not recorded: %s", metricText)
+	}
+}
+
+func TestCatalogOperationalMetricReasonsAreBounded(t *testing.T) {
+	cases := map[string]string{
+		string(ProblemStockUnavailable):      "stock_unavailable",
+		string(ProblemWrongStoreOrOutlet):    "wrong_store_or_outlet",
+		"tenant.required":                    "tenant_context_denied",
+		"emergency_pause_new_orders":         "emergency_pause_new_orders",
+		"guard_snapshot_unavailable":         "guard_snapshot_unavailable",
+		"security_boundary_invariant_failed": "security_boundary_invariant_failed",
+		"checkout_revalidation_required":     "checkout_revalidation_required",
+		"unexpected.database.detail":         "request_rejected",
+	}
+	for code, want := range cases {
+		if got := catalogOperationalMetricReason(code); got != want {
+			t.Errorf("catalogOperationalMetricReason(%q) = %q, want %q", code, got, want)
+		}
+	}
+
+	observability.ResetStorefrontRuntimeTelemetryForTest()
+	recordCatalogSnapshotMetric("blocked", "emergency_pause_new_orders")
+	if metricText := observability.StorefrontPrometheusMetricText(); !strings.Contains(metricText, `catalog_checkout_snapshot_rejections_total{reason_code="emergency_pause_new_orders"} 1`) {
+		t.Fatalf("emergency pause metric reason was not preserved: %s", metricText)
+	}
+	for _, reason := range []string{"guard_snapshot_unavailable", "security_boundary_invariant_failed", "checkout_revalidation_required"} {
+		recordCatalogSnapshotMetric("blocked", reason)
+		if metricText := observability.StorefrontPrometheusMetricText(); !strings.Contains(metricText, `catalog_checkout_snapshot_rejections_total{reason_code="`+reason+`"} 1`) {
+			t.Fatalf("guard reason %q was not preserved: %s", reason, metricText)
+		}
 	}
 }
 

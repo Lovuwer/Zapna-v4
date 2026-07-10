@@ -1121,6 +1121,9 @@
           },
           "quantity_available": {
             "description": "Fixed-scale decimal quantity string.",
+            "examples": [
+              "4.000"
+            ],
             "pattern": "^[0-9]+\\.[0-9]{3}$",
             "type": [
               "string",
@@ -1894,6 +1897,9 @@
           },
           "requested_quantity": {
             "description": "Fixed-scale decimal checkout quantity string.",
+            "examples": [
+              "1.000"
+            ],
             "pattern": "^[0-9]+\\.[0-9]{3}$",
             "type": "string"
           },
@@ -3761,6 +3767,8 @@
           "public.read"
         ],
         "x-zapna-capability": "public.read",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "system.internal",
           "system.dependency_unready",
@@ -3968,6 +3976,8 @@
           "metrics.read"
         ],
         "x-zapna-capability": "metrics.read",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "api.internal_version_unsupported",
           "object.not_found",
@@ -4159,6 +4169,8 @@
           "system.readiness.read"
         ],
         "x-zapna-capability": "system.readiness.read",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "system.internal",
           "system.dependency_unready",
@@ -4370,6 +4382,8 @@
           "public.read"
         ],
         "x-zapna-capability": "public.read",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "rate.limit_exceeded",
           "system.internal"
@@ -4591,6 +4605,8 @@
           "public.read"
         ],
         "x-zapna-capability": "public.read",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "rate.limit_exceeded",
           "system.internal"
@@ -4868,6 +4884,8 @@
           "public.read"
         ],
         "x-zapna-capability": "public.read",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "api.invalid_blocked_client_support_request",
           "rate.limit_exceeded",
@@ -5178,6 +5196,8 @@
           "public.read"
         ],
         "x-zapna-capability": "public.read",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "api.invalid_version_policy_request",
           "rate.limit_exceeded",
@@ -5455,6 +5475,8 @@
           "public.read"
         ],
         "x-zapna-capability": "public.read",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "api.invalid_version_policy_request",
           "rate.limit_exceeded",
@@ -5775,6 +5797,8 @@
           "api.versioning.read"
         ],
         "x-zapna-capability": "api.versioning.read",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "auth.capability_denied",
           "auth.step_up_required",
@@ -6110,6 +6134,8 @@
           "api.versioning.eas_rollout.write"
         ],
         "x-zapna-capability": "api.versioning.eas_rollout.write",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "auth.capability_denied",
           "auth.step_up_required",
@@ -6408,6 +6434,8 @@
           "api.versioning.read"
         ],
         "x-zapna-capability": "api.versioning.read",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "auth.capability_denied",
           "auth.step_up_required",
@@ -6725,6 +6753,8 @@
           "api.versioning.mobile_policy.write"
         ],
         "x-zapna-capability": "api.versioning.mobile_policy.write",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "auth.capability_denied",
           "auth.step_up_required",
@@ -7035,6 +7065,8 @@
           "api.versioning.mobile_policy.write"
         ],
         "x-zapna-capability": "api.versioning.mobile_policy.write",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "auth.capability_denied",
           "auth.step_up_required",
@@ -7326,6 +7358,8 @@
           "api.versioning.read"
         ],
         "x-zapna-capability": "api.versioning.read",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "auth.capability_denied",
           "auth.step_up_required",
@@ -7638,6 +7672,8 @@
           "api.versioning.namespace.write"
         ],
         "x-zapna-capability": "api.versioning.namespace.write",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "auth.capability_denied",
           "auth.step_up_required",
@@ -7945,6 +7981,8 @@
           "api.versioning.read"
         ],
         "x-zapna-capability": "api.versioning.read",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "auth.capability_denied",
           "auth.step_up_required",
@@ -8261,6 +8299,8 @@
           "api.versioning.route.write"
         ],
         "x-zapna-capability": "api.versioning.route.write",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "auth.capability_denied",
           "auth.step_up_required",
@@ -8571,6 +8611,8 @@
           "api.versioning.route.write"
         ],
         "x-zapna-capability": "api.versioning.route.write",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "auth.capability_denied",
           "auth.step_up_required",
@@ -8881,6 +8923,8 @@
           "api.versioning.emergency_sunset"
         ],
         "x-zapna-capability": "api.versioning.emergency_sunset",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "auth.capability_denied",
           "auth.step_up_required",
@@ -9250,6 +9294,8 @@
           "support.auth_recovery.risk_unlock"
         ],
         "x-zapna-capability": "support.auth_recovery.risk_unlock",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "idempotency.key_missing",
           "idempotency.key_invalid",
@@ -9505,6 +9551,8 @@
           "public.read"
         ],
         "x-zapna-capability": "public.read",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "rate.limit_exceeded",
           "auth.step_up_unavailable",
@@ -9786,6 +9834,8 @@
           "auth.session.logout_current"
         ],
         "x-zapna-capability": "auth.session.logout_current",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "idempotency.key_missing",
           "idempotency.key_invalid",
@@ -10102,6 +10152,8 @@
           "auth.session.revoke_any"
         ],
         "x-zapna-capability": "auth.session.logout_all_own",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "idempotency.key_missing",
           "idempotency.key_invalid",
@@ -10452,6 +10504,8 @@
           "public.auth.otp.send"
         ],
         "x-zapna-capability": "public.auth.otp.send",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "idempotency.key_missing",
           "idempotency.key_invalid",
@@ -10789,6 +10843,8 @@
           "public.auth.otp.verify"
         ],
         "x-zapna-capability": "public.auth.otp.verify",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "idempotency.key_missing",
           "idempotency.key_invalid",
@@ -11106,6 +11162,8 @@
           "auth.session.context"
         ],
         "x-zapna-capability": "auth.session.context",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "idempotency.key_missing",
           "idempotency.key_invalid",
@@ -11381,6 +11439,8 @@
           "auth.session.read_any"
         ],
         "x-zapna-capability": "auth.session.context",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "auth.capability_denied",
           "auth.case_required",
@@ -11732,6 +11792,8 @@
           "auth.session.revoke_any"
         ],
         "x-zapna-capability": "auth.session.logout_current",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "idempotency.key_missing",
           "idempotency.key_invalid",
@@ -12084,6 +12146,8 @@
           "action_registry_capability"
         ],
         "x-zapna-capability": "auth.step_up.challenge.create",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "idempotency.key_missing",
           "idempotency.key_invalid",
@@ -12443,6 +12507,8 @@
           "action_registry_capability"
         ],
         "x-zapna-capability": "auth.step_up.challenge.verify",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "idempotency.key_missing",
           "idempotency.key_invalid",
@@ -12775,6 +12841,8 @@
           "catalog.read"
         ],
         "x-zapna-capability": "catalog.read",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "catalog.published_reads.enabled",
         "x-zapna-error-codes": [
           "request.validation_failed",
           "auth.capability_denied",
@@ -13134,6 +13202,8 @@
           "catalog.read"
         ],
         "x-zapna-capability": "catalog.read",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "catalog.published_reads.enabled",
         "x-zapna-error-codes": [
           "request.validation_failed",
           "auth.capability_denied",
@@ -13253,7 +13323,7 @@
                       "source_refs": [],
                       "stock": {
                         "freshness_at": "1970-01-01T00:00:00Z",
-                        "quantity_available": "example",
+                        "quantity_available": "4.000",
                         "state": "example",
                         "version": 1
                       }
@@ -13480,6 +13550,8 @@
           "catalog.read"
         ],
         "x-zapna-capability": "catalog.read",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "catalog.published_reads.enabled",
         "x-zapna-error-codes": [
           "request.validation_failed",
           "auth.capability_denied",
@@ -13569,7 +13641,7 @@
               "example": {
                 "listing_id": "example",
                 "outlet_id": "example",
-                "requested_quantity": "example",
+                "requested_quantity": "1.000",
                 "store_id": "example"
               },
               "schema": {
@@ -13607,7 +13679,7 @@
                       "source_refs": [],
                       "stock": {
                         "freshness_at": "1970-01-01T00:00:00Z",
-                        "quantity_available": "example",
+                        "quantity_available": "4.000",
                         "state": "example",
                         "version": 1
                       }
@@ -13911,6 +13983,8 @@
           "catalog.checkout.snapshot"
         ],
         "x-zapna-capability": "catalog.checkout.snapshot",
+        "x-zapna-catalog-emergency-guard": "catalog.emergency_pause_new_orders",
+        "x-zapna-catalog-guard": "catalog.ordering.enabled",
         "x-zapna-error-codes": [
           "idempotency.key_missing",
           "idempotency.key_invalid",
@@ -14310,6 +14384,8 @@
           "catalog.publish.apply"
         ],
         "x-zapna-capability": "catalog.publish.apply",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "catalog.publish_apply.enabled",
         "x-zapna-error-codes": [
           "idempotency.key_missing",
           "idempotency.key_invalid",
@@ -14661,6 +14737,8 @@
           "source_truth.guardrail.check"
         ],
         "x-zapna-capability": "source_truth.guardrail.check",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "idempotency.key_missing",
           "idempotency.key_invalid",
@@ -14885,6 +14963,8 @@
           "api.contract.read"
         ],
         "x-zapna-capability": "api.contract.read",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "api.internal_version_unsupported",
           "auth.identity_session_invalid",
@@ -15254,6 +15334,8 @@
           "catalog.visibility.pause"
         ],
         "x-zapna-capability": "catalog.visibility.write",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "catalog.operator_visibility.enabled",
         "x-zapna-error-codes": [
           "idempotency.key_missing",
           "idempotency.key_invalid",
@@ -15581,6 +15663,8 @@
           "source_truth.diagnostics.read"
         ],
         "x-zapna-capability": "source_truth.diagnostics.read",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "request.validation_failed",
           "auth.capability_denied",
@@ -15809,6 +15893,8 @@
           "public.read"
         ],
         "x-zapna-capability": "public.read",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
         "x-zapna-error-codes": [
           "rate.limit_exceeded",
           "system.internal"

@@ -498,9 +498,18 @@ func visibilityAuditEventRef(scope VisibilityScope, request VisibilityRequest, a
 }
 
 func recordCatalogVisibilityMetric(outcome string, action string, reason string) {
+	outcome = visibilityMetricOutcome(outcome)
+	action = visibilityMetricAction(action)
+	reason = visibilityMetricReason(reason)
 	_ = observability.RecordStorefrontMetric("storefront_api_catalog_visibility_total", map[string]string{
-		"outcome": visibilityMetricOutcome(outcome), "action": visibilityMetricAction(action), "reason_code": visibilityMetricReason(reason),
+		"outcome": outcome, "action": action, "reason_code": reason,
 	})
+	_ = observability.RecordStorefrontMetric("catalog_visibility_actions_total", map[string]string{
+		"outcome": outcome, "action": action, "reason_code": reason,
+	})
+	if outcome == "audit_failed" {
+		_ = observability.RecordStorefrontMetric("catalog_visibility_audit_failures_total", map[string]string{"reason_code": reason})
+	}
 }
 
 func visibilityMetricOutcome(value string) string {

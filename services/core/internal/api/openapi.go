@@ -185,7 +185,7 @@ type CatalogListingPriceResponse struct {
 }
 
 type CatalogListingStockResponse struct {
-	QuantityAvailable *string `json:"quantity_available" pattern:"^[0-9]+\\.[0-9]{3}$" doc:"Fixed-scale decimal quantity string."`
+	QuantityAvailable *string `json:"quantity_available" pattern:"^[0-9]+\\.[0-9]{3}$" example:"4.000" doc:"Fixed-scale decimal quantity string."`
 	State             string  `json:"state" minLength:"1" maxLength:"32"`
 	Version           *int64  `json:"version" minimum:"0"`
 	FreshnessAt       *string `json:"freshness_at" format:"date-time"`
@@ -250,7 +250,7 @@ type CatalogSnapshotRequest struct {
 	ListingID              string `json:"listing_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
 	ExpectedListingVersion int64  `json:"expected_listing_version,omitempty" minimum:"0" doc:"Rejects stale listing facts when supplied."`
 	ExpectedStockVersion   int64  `json:"expected_stock_version,omitempty" minimum:"0" doc:"Rejects stale stock facts when supplied."`
-	RequestedQuantity      string `json:"requested_quantity" required:"true" pattern:"^[0-9]+\\.[0-9]{3}$" doc:"Fixed-scale decimal checkout quantity string."`
+	RequestedQuantity      string `json:"requested_quantity" required:"true" pattern:"^[0-9]+\\.[0-9]{3}$" example:"1.000" doc:"Fixed-scale decimal checkout quantity string."`
 	SourceAuthority        string `json:"source_authority,omitempty" enum:"zapna_published_catalog" doc:"Checkout snapshots are authoritative only from the Zapna published catalog."`
 	SourceRef              string `json:"source_ref,omitempty" minLength:"9" maxLength:"160" pattern:"^listing:[A-Za-z0-9][A-Za-z0-9_-]{0,127}$" doc:"Opaque safe listing reference only; not a raw source row or provider object."`
 	IdempotencyKeyHash     string `json:"idempotency_key_hash,omitempty" minLength:"71" maxLength:"71" pattern:"^sha256:[0-9a-f]{64}$"`
@@ -1449,6 +1449,7 @@ func BuildOpenAPIDocument(info buildinfo.Info) (map[string]any, error) {
 	applyV2024CatalogPublishEnumModes(doc)
 	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/catalog/listings/{listing_id}/snapshot", "post", "header", apiversioning.InternalAPIVersionHeader)
 	applyOpenAPIExamples(doc, info)
+	applyV2024CatalogFixedScaleExamples(doc)
 	return doc, nil
 }
 
@@ -1706,6 +1707,47 @@ func applyOpenAPIExamples(doc map[string]any, info buildinfo.Info) {
 			}
 			applyOpenAPIRequestExamples(operation, doc, record, hasRecord)
 			applyOpenAPIResponseExamples(operation, doc, record, hasRecord)
+		}
+	}
+}
+
+func applyV2024CatalogFixedScaleExamples(doc map[string]any) {
+	paths, ok := doc["paths"].(map[string]any)
+	if !ok {
+		return
+	}
+	for _, route := range []string{
+		"/v1/catalog/categories",
+		"/v1/catalog/listings",
+		"/v1/catalog/listings/{listing_id}",
+		"/v1/internal/catalog/publish",
+		"/v1/internal/catalog/listings/{listing_id}/snapshot",
+		"/v1/operator/catalog/listings/{listing_id}/visibility",
+	} {
+		if item, ok := paths[route]; ok {
+			replaceV2024CatalogQuantityPlaceholders(item)
+		}
+	}
+}
+
+func replaceV2024CatalogQuantityPlaceholders(value any) {
+	switch typed := value.(type) {
+	case map[string]any:
+		for key, child := range typed {
+			if text, ok := child.(string); ok && text == "example" {
+				switch key {
+				case "quantity_available":
+					typed[key] = "4.000"
+				case "requested_quantity":
+					typed[key] = "1.000"
+				}
+				continue
+			}
+			replaceV2024CatalogQuantityPlaceholders(child)
+		}
+	case []any:
+		for _, child := range typed {
+			replaceV2024CatalogQuantityPlaceholders(child)
 		}
 	}
 }

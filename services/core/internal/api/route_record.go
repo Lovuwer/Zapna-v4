@@ -52,42 +52,44 @@ type PaginationMetadata struct {
 }
 
 type RouteRecord struct {
-	Method               string
-	Path                 string
-	OperationID          string
-	RequestSchema        string
-	ResponseSchema       string
-	Example              map[string]any
-	AuthAudience         string
-	AuthClass            string
-	AuthAdapter          string
-	TokenFreshness       string
-	TenantSource         string
-	ObjectPredicate      string
-	Capability           string
-	Capabilities         []string
-	StepUpAction         string
-	StepUpActions        []string
-	IdempotencyScope     string
-	RateLimitPolicyKey   string
-	AuditEvent           string
-	ErrorCodes           []string
-	Pagination           *PaginationMetadata
-	GeneratedClientTag   string
-	PackageExportName    string
-	APIMajor             int
-	SchemaVersion        string
-	NamespacePathPrefix  string
-	LifecycleStatus      string
-	DeprecatedAt         time.Time
-	SunsetAt             time.Time
-	ForceUpgradeAllowed  bool
-	KillSwitchAllowed    bool
-	MobileImpactRequired bool
-	ReplacementRoute     string
-	MigrationDocURL      string
-	Internal             bool
-	Hidden               bool
+	Method                string
+	Path                  string
+	OperationID           string
+	RequestSchema         string
+	ResponseSchema        string
+	Example               map[string]any
+	AuthAudience          string
+	AuthClass             string
+	AuthAdapter           string
+	TokenFreshness        string
+	TenantSource          string
+	ObjectPredicate       string
+	Capability            string
+	Capabilities          []string
+	StepUpAction          string
+	StepUpActions         []string
+	IdempotencyScope      string
+	CatalogGuard          string
+	CatalogEmergencyGuard string
+	RateLimitPolicyKey    string
+	AuditEvent            string
+	ErrorCodes            []string
+	Pagination            *PaginationMetadata
+	GeneratedClientTag    string
+	PackageExportName     string
+	APIMajor              int
+	SchemaVersion         string
+	NamespacePathPrefix   string
+	LifecycleStatus       string
+	DeprecatedAt          time.Time
+	SunsetAt              time.Time
+	ForceUpgradeAllowed   bool
+	KillSwitchAllowed     bool
+	MobileImpactRequired  bool
+	ReplacementRoute      string
+	MigrationDocURL       string
+	Internal              bool
+	Hidden                bool
 }
 
 func ValidateRouteRecord(record RouteRecord) error {
@@ -155,29 +157,31 @@ func OperationFromRouteRecord(record RouteRecord) (huma.Operation, error) {
 	}
 	security := securityRequirementFor(record)
 	extensions := map[string]any{
-		"x-zapna-tenant-source":          record.TenantSource,
-		"x-zapna-auth-audience":          record.AuthAudience,
-		"x-zapna-auth-class":             record.AuthClass,
-		"x-zapna-auth-adapter":           record.AuthAdapter,
-		"x-zapna-capability":             record.Capability,
-		"x-zapna-capabilities":           append([]string(nil), record.Capabilities...),
-		"x-zapna-object-auth":            record.ObjectPredicate,
-		"x-zapna-idempotency-scope":      record.IdempotencyScope,
-		"x-zapna-rate-limit":             record.RateLimitPolicyKey,
-		"x-zapna-audit-event":            record.AuditEvent,
-		"x-zapna-pagination":             record.Pagination,
-		"x-zapna-error-codes":            record.ErrorCodes,
-		"x-zapna-generated-client-tag":   record.GeneratedClientTag,
-		"x-zapna-package-export":         record.PackageExportName,
-		"x-zapna-api-major":              record.APIMajor,
-		"x-zapna-schema-version":         record.SchemaVersion,
-		"x-zapna-namespace-path-prefix":  record.NamespacePathPrefix,
-		"x-zapna-route-lifecycle-status": record.LifecycleStatus,
-		"x-zapna-force-upgrade-allowed":  record.ForceUpgradeAllowed,
-		"x-zapna-kill-switch-allowed":    record.KillSwitchAllowed,
-		"x-zapna-mobile-impact-required": record.MobileImpactRequired,
-		"x-zapna-replacement-route":      record.ReplacementRoute,
-		"x-zapna-migration-doc-url":      record.MigrationDocURL,
+		"x-zapna-tenant-source":           record.TenantSource,
+		"x-zapna-auth-audience":           record.AuthAudience,
+		"x-zapna-auth-class":              record.AuthClass,
+		"x-zapna-auth-adapter":            record.AuthAdapter,
+		"x-zapna-capability":              record.Capability,
+		"x-zapna-capabilities":            append([]string(nil), record.Capabilities...),
+		"x-zapna-object-auth":             record.ObjectPredicate,
+		"x-zapna-idempotency-scope":       record.IdempotencyScope,
+		"x-zapna-catalog-guard":           record.CatalogGuard,
+		"x-zapna-catalog-emergency-guard": record.CatalogEmergencyGuard,
+		"x-zapna-rate-limit":              record.RateLimitPolicyKey,
+		"x-zapna-audit-event":             record.AuditEvent,
+		"x-zapna-pagination":              record.Pagination,
+		"x-zapna-error-codes":             record.ErrorCodes,
+		"x-zapna-generated-client-tag":    record.GeneratedClientTag,
+		"x-zapna-package-export":          record.PackageExportName,
+		"x-zapna-api-major":               record.APIMajor,
+		"x-zapna-schema-version":          record.SchemaVersion,
+		"x-zapna-namespace-path-prefix":   record.NamespacePathPrefix,
+		"x-zapna-route-lifecycle-status":  record.LifecycleStatus,
+		"x-zapna-force-upgrade-allowed":   record.ForceUpgradeAllowed,
+		"x-zapna-kill-switch-allowed":     record.KillSwitchAllowed,
+		"x-zapna-mobile-impact-required":  record.MobileImpactRequired,
+		"x-zapna-replacement-route":       record.ReplacementRoute,
+		"x-zapna-migration-doc-url":       record.MigrationDocURL,
 	}
 	if !record.DeprecatedAt.IsZero() {
 		extensions["x-zapna-deprecated-at"] = record.DeprecatedAt.UTC().Format(time.RFC3339)
@@ -512,6 +516,7 @@ func catalogCategoriesRouteRecord() RouteRecord {
 	record.ObjectPredicate = "none"
 	record.RateLimitPolicyKey = "catalog.read.default.v1"
 	record.AuditEvent = "catalog.categories.read"
+	record.CatalogGuard = "catalog.published_reads.enabled"
 	record.ErrorCodes = []string{
 		"request.validation_failed",
 		"auth.capability_denied",
@@ -543,6 +548,7 @@ func catalogListingsRouteRecord() RouteRecord {
 	record.ObjectPredicate = "none"
 	record.RateLimitPolicyKey = "catalog.read.default.v1"
 	record.AuditEvent = "catalog.listings.read"
+	record.CatalogGuard = "catalog.published_reads.enabled"
 	record.ErrorCodes = []string{
 		"request.validation_failed",
 		"auth.capability_denied",
@@ -574,6 +580,7 @@ func catalogListingDetailRouteRecord() RouteRecord {
 	record.ObjectPredicate = "none"
 	record.RateLimitPolicyKey = "catalog.read.default.v1"
 	record.AuditEvent = "catalog.listing.read"
+	record.CatalogGuard = "catalog.published_reads.enabled"
 	record.ErrorCodes = []string{
 		"request.validation_failed",
 		"auth.capability_denied",
@@ -610,6 +617,7 @@ func catalogPublishRouteRecord() RouteRecord {
 	record.IdempotencyScope = "catalog.publish.apply.v1"
 	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
 	record.AuditEvent = "catalog.publish.accepted"
+	record.CatalogGuard = "catalog.publish_apply.enabled"
 	record.ErrorCodes = []string{
 		"idempotency.key_missing",
 		"idempotency.key_invalid",
@@ -657,6 +665,8 @@ func catalogSnapshotRouteRecord() RouteRecord {
 	record.IdempotencyScope = "catalog.checkout.snapshot.v1"
 	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
 	record.AuditEvent = "catalog.checkout.snapshot.created"
+	record.CatalogGuard = "catalog.ordering.enabled"
+	record.CatalogEmergencyGuard = "catalog.emergency_pause_new_orders"
 	record.ErrorCodes = []string{
 		"idempotency.key_missing",
 		"idempotency.key_invalid",
@@ -707,6 +717,7 @@ func catalogVisibilityRouteRecord() RouteRecord {
 	record.IdempotencyScope = "catalog.operator_visibility.v1"
 	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
 	record.AuditEvent = "catalog.visibility.updated"
+	record.CatalogGuard = "catalog.operator_visibility.enabled"
 	record.ErrorCodes = []string{
 		"idempotency.key_missing",
 		"idempotency.key_invalid",

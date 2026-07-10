@@ -21,6 +21,13 @@ var requiredMetrics = []MetricDescriptor{
 	{Name: "storefront_api_idempotency_conflicts_total", Type: "counter", Description: "Idempotency conflicts by scope and reason.", Labels: []string{"scope", "reason"}, Owner: "Commerce Platform"},
 	{Name: "storefront_api_catalog_snapshot_total", Type: "counter", Description: "V2-024 checkout snapshot outcomes by bounded outcome and reason code.", Labels: []string{"outcome", "reason_code"}, Owner: "Commerce Platform"},
 	{Name: "storefront_api_catalog_visibility_total", Type: "counter", Description: "V2-024 operator visibility outcomes by bounded action, outcome, and reason code.", Labels: []string{"outcome", "action", "reason_code"}, Owner: "Commerce Platform"},
+	{Name: "catalog_checkout_snapshot_rejections_total", Type: "counter", Description: "V2-024 checkout snapshot rejections by bounded reason code.", Labels: []string{"reason_code"}, Owner: "Commerce Platform"},
+	{Name: "catalog_import_apply_failures_total", Type: "counter", Description: "V2-024 approved catalog publish failures by bounded reason code.", Labels: []string{"reason_code"}, Owner: "Commerce Platform"},
+	{Name: "catalog_mrp_violation_total", Type: "counter", Description: "V2-024 MRP validation rejections by bounded reason code.", Labels: []string{"reason_code"}, Owner: "Commerce Platform"},
+	{Name: "catalog_quantity_precision_rejections_total", Type: "counter", Description: "V2-024 fixed-scale quantity rejections by bounded reason code.", Labels: []string{"reason_code"}, Owner: "Commerce Platform"},
+	{Name: "catalog_rls_denied_total", Type: "counter", Description: "V2-024 tenant-context and RLS denials by bounded reason code.", Labels: []string{"reason_code"}, Owner: "Security"},
+	{Name: "catalog_visibility_actions_total", Type: "counter", Description: "V2-024 visibility actions by bounded action, outcome, and reason code.", Labels: []string{"action", "outcome", "reason_code"}, Owner: "Commerce Platform"},
+	{Name: "catalog_visibility_audit_failures_total", Type: "counter", Description: "V2-024 visibility audit failures by bounded reason code.", Labels: []string{"reason_code"}, Owner: "Security"},
 	{Name: "storefront_api_rls_denials_total", Type: "counter", Description: "Postgres RLS denial count by controlled table and operation.", Labels: []string{"table", "operation"}, Owner: "Security"},
 	{Name: "storefront_api_authz_denials_total", Type: "counter", Description: "Authorization denials by route capability and stable reason.", Labels: []string{"route", "capability", "reason"}, Owner: "Security"},
 	{Name: "storefront_api_rate_limited_total", Type: "counter", Description: "Rate-limit rejections by route and policy key.", Labels: []string{"route", "policy"}, Owner: "SRE"},
@@ -242,7 +249,7 @@ func RequiredMetricDescriptors() []MetricDescriptor {
 func RequiredStorefrontMetricDescriptors() []MetricDescriptor {
 	descriptors := []MetricDescriptor{}
 	for _, descriptor := range requiredMetrics {
-		if !strings.HasPrefix(descriptor.Name, "storefront_api_") {
+		if !strings.HasPrefix(descriptor.Name, "storefront_api_") && !strings.HasPrefix(descriptor.Name, "catalog_") {
 			continue
 		}
 		descriptor.Labels = append([]string(nil), descriptor.Labels...)
