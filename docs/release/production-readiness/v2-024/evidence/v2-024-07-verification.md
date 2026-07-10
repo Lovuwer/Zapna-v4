@@ -2,7 +2,7 @@
 
 Status: `BLOCKED`
 
-The V2-024-07 implementation, contract, database, observability, generated-client, typecheck, and security commands passed. The required repository-wide unit suite did not: 453 tests passed and four V2-032 source-truth guardrail CLI/collector tests failed. Those tests are outside the V2-024-07 owned scope, so this slice does not modify them.
+The V2-024-07 implementation, contract, database, observability, generated-client, typecheck, and security commands passed. The required repository-wide unit suite did not: 454 tests passed and four V2-032 source-truth guardrail CLI/collector tests failed. Those tests are outside the V2-024-07 owned scope, so this slice does not modify them.
 
 The exact command ledger, timestamps, exit codes, summaries, and artifact paths are in `verification-commands.json` beside this record. The required packet command returned exit code 0 after it emitted `reviewer-packet.md` with the blocking evidence; the repository-unit result remains the readiness blocker. Production readiness remains blocked.
 

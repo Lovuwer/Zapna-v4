@@ -8,8 +8,8 @@
       "exit_code": 0,
       "result": "passed",
       "status": "pass",
-      "started_at": "2026-07-10T06:02:17Z",
-      "ended_at": "2026-07-10T06:02:23Z",
+      "started_at": "2026-07-10T06:37:00.000Z",
+      "ended_at": "2026-07-10T06:37:09.000Z",
       "summary": "V2-024 API contract and guard test run completed: tests=65 passed=65 failed=0.",
       "artifacts": [],
       "actor": "Codex implementation agent",
@@ -20,8 +20,8 @@
       "exit_code": 0,
       "result": "passed",
       "status": "pass",
-      "started_at": "2026-07-10T06:02:23Z",
-      "ended_at": "2026-07-10T06:03:01Z",
+      "started_at": "2026-07-10T06:37:00.000Z",
+      "ended_at": "2026-07-10T06:37:48.000Z",
       "summary": "V2-024 database gate test run completed: tests=119 passed=119 failed=0.",
       "artifacts": [],
       "actor": "Codex implementation agent",
@@ -32,8 +32,8 @@
       "exit_code": 0,
       "result": "passed",
       "status": "pass",
-      "started_at": "2026-07-10T06:03:01Z",
-      "ended_at": "2026-07-10T06:03:04Z",
+      "started_at": "2026-07-10T06:37:00.000Z",
+      "ended_at": "2026-07-10T06:37:05.000Z",
       "summary": "V2-024 observability gate test run completed: tests=23 passed=23 failed=0.",
       "artifacts": [],
       "actor": "Codex implementation agent",
@@ -44,8 +44,8 @@
       "exit_code": 0,
       "result": "passed",
       "status": "pass",
-      "started_at": "2026-07-10T06:03:33Z",
-      "ended_at": "2026-07-10T06:03:34Z",
+      "started_at": "2026-07-10T06:38:02.000Z",
+      "ended_at": "2026-07-10T06:38:18.579Z",
       "summary": "OpenAPI snapshot, generated TypeScript client, and manifest regenerated: passed=1 failed=0.",
       "artifacts": [
         "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
@@ -61,99 +61,99 @@
       "exit_code": 0,
       "result": "passed",
       "status": "pass",
-      "started_at": "2026-07-10T06:03:37Z",
-      "ended_at": "2026-07-10T06:03:38Z",
+      "started_at": "2026-07-10T06:38:30.000Z",
+      "ended_at": "2026-07-10T06:38:35.129Z",
       "summary": "API lint completed: passed=1055 failed=0.",
       "artifacts": [
         "docs/release/production-readiness/v2-024/evidence/api-lint.json"
       ],
       "actor": "Codex implementation agent",
       "tool": "pnpm api:lint",
-      "artifact_sha256": "sha256:d7622a1786392f3cc73b23a50c5d02082b3dd32d6a84de4dc99dc71b1aba753b"
+      "artifact_sha256": "sha256:a76531a6f2a603c3cbe466a03851705a8b3830812ee824cbc581e6ca3a45f40d"
     },
     {
       "command": "corepack pnpm api:check-drift --report json --spec V2-024",
       "exit_code": 0,
       "result": "passed",
       "status": "pass",
-      "started_at": "2026-07-10T06:03:38Z",
-      "ended_at": "2026-07-10T06:03:39Z",
+      "started_at": "2026-07-10T06:38:30.000Z",
+      "ended_at": "2026-07-10T06:38:35.720Z",
       "summary": "API drift gate completed: passed=5 failed=0.",
       "artifacts": [
         "docs/release/production-readiness/v2-024/evidence/api-check-drift.json"
       ],
       "actor": "Codex implementation agent",
       "tool": "pnpm api:check-drift",
-      "artifact_sha256": "sha256:03136c985e03364d6486fa637a0299f8fe36df890a6514e4125f47a71b0cee50"
+      "artifact_sha256": "sha256:9cdb97d698ba4a8674855d98a8d3f302cc57aded1d09a9f6516441d5757458df"
     },
     {
       "command": "corepack pnpm api:compat --report json --spec V2-024",
       "exit_code": 0,
       "result": "passed",
       "status": "pass",
-      "started_at": "2026-07-10T06:03:39Z",
-      "ended_at": "2026-07-10T06:03:40Z",
+      "started_at": "2026-07-10T06:38:30.000Z",
+      "ended_at": "2026-07-10T06:38:33.347Z",
       "summary": "API compatibility gate completed: passed=2 failed=0.",
       "artifacts": [
         "docs/release/production-readiness/v2-024/evidence/api-compat.json"
       ],
       "actor": "Codex implementation agent",
       "tool": "pnpm api:compat",
-      "artifact_sha256": "sha256:bf6b5ce59c19b0415950f7b1a3281ab03d5ea79fb821f7f8f5a43e8ea365bb64"
+      "artifact_sha256": "sha256:6a9493c5f740d3bb49f7399721bd31cac21aad48ef279bfeab88a998d9eb5543"
     },
     {
       "command": "corepack pnpm db:migration:check --report json --spec V2-024",
       "exit_code": 0,
       "result": "passed",
       "status": "pass",
-      "started_at": "2026-07-10T06:03:40Z",
-      "ended_at": "2026-07-10T06:03:41Z",
+      "started_at": "2026-07-10T06:38:45.000Z",
+      "ended_at": "2026-07-10T06:39:10.367Z",
       "summary": "Database migration gate completed: passed=56 failed=0.",
       "artifacts": [
         "docs/release/production-readiness/v2-024/evidence/db-migration-check.json"
       ],
       "actor": "Codex implementation agent",
       "tool": "pnpm db:migration:check",
-      "artifact_sha256": "sha256:2886f2d88a2cd450f830fa4101cd40dbfbdee5d4968bd1246ccc42b4d260f348"
+      "artifact_sha256": "sha256:67f3e161e08c75e2bb8958595cc0ccedc0682d655d238a12222d07848a289532"
     },
     {
       "command": "corepack pnpm repo:observability -- --spec V2-024 --report json",
       "exit_code": 0,
       "result": "passed",
       "status": "pass",
-      "started_at": "2026-07-10T06:03:41Z",
-      "ended_at": "2026-07-10T06:03:42Z",
+      "started_at": "2026-07-10T06:39:18.000Z",
+      "ended_at": "2026-07-10T06:39:19.864Z",
       "summary": "Observability gate completed: passed=15 failed=0.",
       "artifacts": [
         "docs/release/production-readiness/v2-024/evidence/observability-gate.json"
       ],
       "actor": "Codex implementation agent",
       "tool": "pnpm repo:observability",
-      "artifact_sha256": "sha256:8619127fecfba05517e40811df0d7c20eaabb6a9a8350f3b4c1763bc9a18fff8"
+      "artifact_sha256": "sha256:a3fa5c50f8f5580d50d302a7c55e56d0f0f17cfa918a596eea94789fb34479ae"
     },
     {
       "command": "corepack pnpm repo:security -- --spec V2-024 --report json",
       "exit_code": 0,
       "result": "passed",
       "status": "pass",
-      "started_at": "2026-07-10T06:04:37Z",
-      "ended_at": "2026-07-10T06:04:38Z",
+      "started_at": "2026-07-10T06:39:28.000Z",
+      "ended_at": "2026-07-10T06:40:10.920Z",
       "summary": "Security gate completed: passed=35 failed=0.",
       "artifacts": [
         "docs/release/production-readiness/v2-024/evidence/security-gate.json"
       ],
       "actor": "Codex implementation agent",
       "tool": "pnpm repo:security",
-      "artifact_sha256": "sha256:c89a5561f3d969072a631d7cdad8a453229b290c5fa5b47493c52279bc212177"
+      "artifact_sha256": "sha256:a5bd5d03e0da6f695cd58016fa9d06a8942a0917bdb05bc307fec2e09aa6c466"
     },
     {
       "command": "corepack pnpm repo:test:unit --report json",
       "exit_code": 1,
       "result": "failed",
       "status": "fail",
-      "started_at": "2026-07-10T06:04:39Z",
-      "ended_at": "2026-07-10T06:05:27Z",
-      "summary": "Repository unit suite completed: passed=453 failed=4. Failures are V2-032 forbidden-scope checklist and collector tests outside V2-024-07 ownership.",
+      "started_at": "2026-07-10T06:40:34.000Z",
+      "ended_at": "2026-07-10T06:41:25.000Z",
+      "summary": "Repository unit suite completed: passed=454 failed=4. Failures are V2-032 forbidden-scope checklist and collector tests outside V2-024-07 ownership.",
       "artifacts": [],
       "actor": "Codex implementation agent",
       "tool": "pnpm repo:test:unit"
@@ -163,8 +163,8 @@
       "exit_code": 0,
       "result": "passed",
       "status": "pass",
-      "started_at": "2026-07-10T06:05:29Z",
-      "ended_at": "2026-07-10T06:05:30Z",
+      "started_at": "2026-07-10T06:40:25.000Z",
+      "ended_at": "2026-07-10T06:40:26.232Z",
       "summary": "Repository TypeScript typecheck completed: passed=1 failed=0.",
       "artifacts": [],
       "actor": "Codex implementation agent",
@@ -175,8 +175,8 @@
       "exit_code": 0,
       "result": "passed",
       "status": "pass",
-      "started_at": "2026-07-10T06:06:00Z",
-      "ended_at": "2026-07-10T06:06:02Z",
+      "started_at": "2026-07-10T06:42:00.000Z",
+      "ended_at": "2026-07-10T06:42:01.000Z",
       "summary": "Blocked V2-024 reviewer packet generated; the repository-unit command records four V2-032 forbidden-scope checklist and collector failures.",
       "artifacts": [
         "docs/release/production-readiness/v2-024/reviewer-packet.md"
@@ -185,9 +185,9 @@
       "tool": "pnpm production-readiness:pack"
     }
   ],
-  "commit_sha": "e442c384a7c5d89bcc74a9d5724f7e7f75ccfb7d",
+  "commit_sha": "56235df6ac48022f9269771086b9030759149ff2",
   "reviewed_checkout": {
-    "commit_sha": "e442c384a7c5d89bcc74a9d5724f7e7f75ccfb7d",
+    "commit_sha": "56235df6ac48022f9269771086b9030759149ff2",
     "dirty": false,
     "dirty_paths_sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "dirty_tree_sha256": "sha256:646df2a0588d12392775ab77f2f2443ab2c13cfcc284d04bb597b02caf6be723",
