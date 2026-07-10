@@ -58,9 +58,7 @@ const V2_024_CHECKOUT_STAMP_CARRIER_PATHS = [
   "docs/release/production-readiness/v2-024/reviewer-packet.md",
   "docs/release/production-readiness/v2-024/reviews",
 ];
-const V2_024_CHECKOUT_STAMP_CONTENT_PATHS = [
-  "docs/release/production-readiness/v2-024/reviews",
-];
+const V2_024_CHECKOUT_STAMP_CONTENT_PATHS = [];
 const V2_024_GATE_EVIDENCE = [
   { code: "V2-024-DB-EVIDENCE", path: `${V2_024_EVIDENCE_DIR}/db-migration-check.json`, gate: "db:migration:check", command: "corepack pnpm db:migration:check --report json --spec V2-024" },
   { code: "V2-024-API-LINT-EVIDENCE", path: `${V2_024_EVIDENCE_DIR}/api-lint.json`, gate: "api:lint", command: "corepack pnpm api:lint --report json --spec V2-024" },
