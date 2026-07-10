@@ -17,14 +17,23 @@ Declared scope: V2-024-07 contracts, default-off catalog guard evidence, observa
 - Link each required V2-024 gate artifact to the ledger with its raw SHA-256 digest, render that digest in the reviewer packet, and reject both artifact-content changes and a packet regenerated after a ledger-digest change.
 - Make V2-024 packet generation report broken artifact linkage even when another required command has failed, so blocked packets retain all material evidence failures.
 - Restrict `catalog_import_apply_failures_total` to `system.internal` publication failures; request validation, tenant, guard, and approval rejections no longer inflate an operational apply-failure signal.
+- Require every mandatory V2-024 gate check to report `pass`; `not_applicable` is only accepted for non-mandatory checks.
+- Stop request-body store/outlet mismatches from emitting the RLS-denial metric, and stop stock-shortage rejections from emitting the quantity-precision metric.
+- Allow evidence-only descendant commits after an ancestry check and exact dirty-state comparison; reject both source drift and unrelated Git histories.
+- Treat a successfully written blocked V2-024 reviewer packet as a successful packet-generation command while preserving its blockers in the packet and retaining the failed repository-unit command as readiness-blocking evidence.
 
 ## Final Verification
 
 - Focused V2-024 API, database, observability, and production-readiness tests passed.
 - Focused Go catalog and observability tests passed, including the apply-failure metric regression.
 - API generation, lint, drift, compatibility, database-migration, observability, security, and TypeScript typecheck gates passed.
-- The repository unit suite remains blocked with `passed=451 failed=4`. The four failures are V2-032 forbidden-scope checklist/collector tests requiring the V2-024 migration path in V2-032 evidence. That is outside this slice's declared ownership and is recorded without alteration.
+- The repository unit suite remains blocked with `passed=453 failed=4`. The four failures are V2-032 forbidden-scope checklist/collector tests requiring the V2-024 migration path in V2-032 evidence. That is outside this slice's declared ownership and is recorded without alteration.
+
+## Independent Review Outcomes
+
+- The GPT-5.4 high-risk evidence pass found that V2-024 required checks accepted `not_applicable`, blocked packet generation self-invalidated the packet command, and checked-in evidence required restamping after hardening. The mandatory-check and packet-command findings were fixed; the stale-evidence finding is resolved by the final restamp below. The suggested acceptance of the failing V2-032 full-unit result was not adopted because the plan and AGENTS.md require that command to remain blocking.
+- The GPT Luna production pass found the RLS and quantity-metric misclassifications and the evidence-only ancestry gap. All three were fixed with regression coverage.
 
 ## Review Status
 
-The final independent model-review rerun is pending. This is not a production-readiness approval. The required repository unit suite remains blocked by four inherited V2-032 failures, and the V2-024 independent production-readiness verdict remains outstanding.
+Independent review found and resolved the V2-024-07 material code-scope issues above. This is not a production-readiness approval. The required repository unit suite remains blocked by four inherited V2-032 failures, and the V2-024 independent production-readiness verdict remains outstanding.
