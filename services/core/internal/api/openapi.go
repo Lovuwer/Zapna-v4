@@ -23,6 +23,7 @@ func BuildAPI(info buildinfo.Info) huma.API {
 	app := humachi.New(router, Config(info))
 	RegisterHealthRoutes(app, info)
 	registerV2050MetaDocumentationRoutes(app)
+	registerV2024CatalogDocumentationRoutes(app)
 	registerV2050AdminDocumentationRoutes(app)
 	registerV2026AuthDocumentationRoutes(app)
 	registerV2032SourceTruthDocumentationRoutes(app)
@@ -121,6 +122,343 @@ type blockedClientSupportInput struct {
 
 type blockedClientSupportOutput struct {
 	Body BlockedClientSupportEnvelope `nameHint:"BlockedClientSupportEnvelope"`
+}
+
+type CatalogScopeHeaders struct {
+	StoreID  string `header:"X-Zapna-Store-ID" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Store scope resolved with the authenticated tenant context."`
+	OutletID string `header:"X-Zapna-Outlet-ID" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Outlet scope resolved with the authenticated tenant context."`
+}
+
+type catalogCategoryListInput struct {
+	CatalogScopeHeaders
+	Limit  int    `query:"limit" required:"false" minimum:"1" maximum:"200" doc:"Page size. Defaults to 100."`
+	Cursor string `query:"cursor" required:"false" maxLength:"2048" doc:"Opaque signed cursor from the previous page."`
+}
+
+type catalogListingListInput struct {
+	CatalogScopeHeaders
+	CategoryID string `query:"category_id" required:"false" minLength:"36" maxLength:"36" pattern:"^$|^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Optional category UUID filter."`
+	Search     string `query:"search" required:"false" maxLength:"80" doc:"Optional product search text. Matching is bounded to published catalog identity fields."`
+	Limit      int    `query:"limit" required:"false" minimum:"1" maximum:"100" doc:"Page size. Defaults to 25."`
+	Cursor     string `query:"cursor" required:"false" maxLength:"2048" doc:"Opaque signed cursor from the previous page."`
+}
+
+type catalogListingDetailInput struct {
+	CatalogScopeHeaders
+	ListingID string `path:"listing_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Opaque listing UUID."`
+}
+
+type CatalogCategoryResponse struct {
+	CategoryID       string  `json:"category_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	ParentCategoryID *string `json:"parent_category_id,omitempty" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	DisplayName      string  `json:"display_name" minLength:"1" maxLength:"120"`
+	SortOrder        int32   `json:"sort_order" minimum:"0"`
+}
+
+type CatalogCategoryListResponse struct {
+	Categories []CatalogCategoryResponse   `json:"categories" nullable:"false" maxItems:"200"`
+	Page       CatalogCategoryPageMetadata `json:"page"`
+}
+
+type CatalogCategoryListEnvelope struct {
+	Data CatalogCategoryListResponse `json:"data"`
+	Meta ResponseMeta                `json:"meta"`
+}
+
+type CatalogListingProductResponse struct {
+	ProductID     string  `json:"product_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	DisplayName   string  `json:"display_name" minLength:"1" maxLength:"180"`
+	Brand         *string `json:"brand,omitempty" maxLength:"120"`
+	PackSize      string  `json:"pack_size" minLength:"1" maxLength:"80"`
+	UnitOfMeasure string  `json:"unit_of_measure" minLength:"1" maxLength:"24"`
+	ImageUploadID *string `json:"image_upload_id,omitempty" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Upload reference ID only; no object keys or signed URLs."`
+}
+
+type CatalogListingCategoryResponse struct {
+	CategoryID  string `json:"category_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	DisplayName string `json:"display_name" minLength:"1" maxLength:"120"`
+}
+
+type CatalogListingPriceResponse struct {
+	MRPPaise          *int32 `json:"mrp_paise" minimum:"0" doc:"Integer paise. Never rupees or floats."`
+	SellingPricePaise *int32 `json:"selling_price_paise" minimum:"0" doc:"Integer paise. Never rupees or floats."`
+}
+
+type CatalogListingStockResponse struct {
+	QuantityAvailable *string `json:"quantity_available" pattern:"^[0-9]+\\.[0-9]{3}$" example:"4.000" doc:"Fixed-scale decimal quantity string."`
+	State             string  `json:"state" minLength:"1" maxLength:"32"`
+	Version           *int64  `json:"version" minimum:"0"`
+	FreshnessAt       *string `json:"freshness_at" format:"date-time"`
+}
+
+type CatalogSourceRef struct {
+	Kind string `json:"kind" minLength:"1" maxLength:"40"`
+	ID   string `json:"id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+}
+
+type CatalogListingSummary struct {
+	ListingID      string                         `json:"listing_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	Product        CatalogListingProductResponse  `json:"product"`
+	Category       CatalogListingCategoryResponse `json:"category"`
+	Price          CatalogListingPriceResponse    `json:"price"`
+	Stock          CatalogListingStockResponse    `json:"stock"`
+	IsOrderable    bool                           `json:"is_orderable"`
+	ListingVersion int64                          `json:"listing_version" minimum:"0"`
+}
+
+type CatalogListingDetail struct {
+	CatalogListingSummary
+	SourceRefs []CatalogSourceRef `json:"source_refs" nullable:"false" maxItems:"4" doc:"Safe source import run references only."`
+}
+
+type CatalogCategoryPageMetadata struct {
+	Limit      int    `json:"limit" minimum:"1" maximum:"200"`
+	NextCursor string `json:"next_cursor" maxLength:"2048"`
+	HasMore    bool   `json:"has_more"`
+	Sort       string `json:"sort" minLength:"1" maxLength:"120"`
+}
+
+type CatalogPageMetadata struct {
+	Limit      int    `json:"limit" minimum:"1" maximum:"100"`
+	NextCursor string `json:"next_cursor" maxLength:"2048"`
+	HasMore    bool   `json:"has_more"`
+	Sort       string `json:"sort" minLength:"1" maxLength:"120"`
+}
+
+type CatalogListingListResponse struct {
+	Listings []CatalogListingSummary `json:"listings" nullable:"false" maxItems:"100"`
+	Page     CatalogPageMetadata     `json:"page"`
+}
+
+type CatalogListingListEnvelope struct {
+	Data CatalogListingListResponse `json:"data"`
+	Meta ResponseMeta               `json:"meta"`
+}
+
+type CatalogListingDetailResponse struct {
+	Listing CatalogListingDetail `json:"listing"`
+}
+
+type CatalogListingDetailEnvelope struct {
+	Data CatalogListingDetailResponse `json:"data"`
+	Meta ResponseMeta                 `json:"meta"`
+}
+
+type CatalogSnapshotRequest struct {
+	StoreID                string `json:"store_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	OutletID               string `json:"outlet_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	ListingID              string `json:"listing_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	ExpectedListingVersion int64  `json:"expected_listing_version,omitempty" minimum:"0" doc:"Rejects stale listing facts when supplied."`
+	ExpectedStockVersion   int64  `json:"expected_stock_version,omitempty" minimum:"0" doc:"Rejects stale stock facts when supplied."`
+	RequestedQuantity      string `json:"requested_quantity" required:"true" pattern:"^[0-9]+\\.[0-9]{3}$" example:"1.000" doc:"Fixed-scale decimal checkout quantity string."`
+	SourceAuthority        string `json:"source_authority,omitempty" enum:"zapna_published_catalog" doc:"Checkout snapshots are authoritative only from the Zapna published catalog."`
+	SourceRef              string `json:"source_ref,omitempty" minLength:"9" maxLength:"160" pattern:"^listing:[A-Za-z0-9][A-Za-z0-9_-]{0,127}$" doc:"Opaque safe listing reference only; not a raw source row or provider object."`
+	IdempotencyKeyHash     string `json:"idempotency_key_hash,omitempty" minLength:"71" maxLength:"71" pattern:"^sha256:[0-9a-f]{64}$"`
+}
+
+type CatalogSnapshotProductResponse struct {
+	ProductID     string  `json:"product_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	DisplayName   string  `json:"display_name" minLength:"1" maxLength:"180"`
+	Brand         *string `json:"brand,omitempty" maxLength:"120"`
+	PackSize      string  `json:"pack_size" minLength:"1" maxLength:"80"`
+	UnitOfMeasure string  `json:"unit_of_measure" minLength:"1" maxLength:"24"`
+	Barcode       *string `json:"barcode,omitempty" maxLength:"64" doc:"Product barcode identity only; no raw source payload."`
+	LocalSKU      *string `json:"local_sku,omitempty" maxLength:"80"`
+	ImageUploadID *string `json:"image_upload_id,omitempty" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Upload reference ID only; no object keys or signed URLs."`
+}
+
+type CatalogSnapshot struct {
+	ListingID      string                         `json:"listing_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	Product        CatalogSnapshotProductResponse `json:"product"`
+	Category       CatalogListingCategoryResponse `json:"category"`
+	Price          CatalogListingPriceResponse    `json:"price"`
+	Stock          CatalogListingStockResponse    `json:"stock"`
+	IsOrderable    bool                           `json:"is_orderable"`
+	ListingVersion int64                          `json:"listing_version" minimum:"0"`
+	SourceRefs     []CatalogSourceRef             `json:"source_refs" nullable:"false" maxItems:"4" doc:"Safe source import run references only."`
+	SnapshotHash   string                         `json:"snapshot_hash" minLength:"71" maxLength:"71" pattern:"^sha256:[0-9a-f]{64}$"`
+}
+
+type CatalogSnapshotResponse struct {
+	Snapshot CatalogSnapshot `json:"snapshot"`
+}
+
+type CatalogSnapshotEnvelope struct {
+	Data CatalogSnapshotResponse `json:"data"`
+	Meta ResponseMeta            `json:"meta"`
+}
+
+type CatalogVisibilityRequest struct {
+	StoreID                string `json:"store_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	OutletID               string `json:"outlet_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	ListingID              string `json:"listing_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	Action                 string `json:"action" required:"true" enum:"hide,unhide,pause" doc:"Narrow post-publish visibility action; it cannot change product, price, stock, image, or import facts."`
+	ReasonCode             string `json:"reason_code" required:"true" enum:"inventory_review,incident_response,stock_unavailable,quality_hold,compliance_hold,catalog_correction,seasonal_pause,operator_review" doc:"Closed operational reason code only; free-form operator text is not accepted."`
+	ExpectedListingVersion int64  `json:"expected_listing_version" required:"true" minimum:"1" doc:"Required optimistic-lock version for the current listing."`
+	IdempotencyKeyHash     string `json:"idempotency_key_hash,omitempty" minLength:"71" maxLength:"71" pattern:"^sha256:[0-9a-f]{64}$" doc:"Optional echo of Idempotency-Key hash; when sent it must match the request header and does not affect replay identity."`
+}
+
+type CatalogVisibilityListingResponse struct {
+	ListingID         string `json:"listing_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	PreviousStatus    string `json:"previous_status" enum:"published,hidden"`
+	Status            string `json:"status" enum:"published,hidden"`
+	IsOrderable       bool   `json:"is_orderable"`
+	Version           int64  `json:"version" minimum:"1"`
+	SourceImportRunID string `json:"source_import_run_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+}
+
+type CatalogVisibilityResponse struct {
+	Listing       CatalogVisibilityListingResponse `json:"listing"`
+	AuditEventRef string                           `json:"audit_event_ref" minLength:"71" maxLength:"71" pattern:"^sha256:[0-9a-f]{64}$"`
+}
+
+type CatalogVisibilityEnvelope struct {
+	Data CatalogVisibilityResponse `json:"data"`
+	Meta ResponseMeta              `json:"meta"`
+}
+
+type CatalogPublishApplyRequest struct {
+	StoreID              string                   `json:"store_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	OutletID             string                   `json:"outlet_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	SourceImportRunID    string                   `json:"source_import_run_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	Approved             bool                     `json:"approved" required:"true"`
+	ApprovedEvidenceRef  string                   `json:"approved_evidence_ref" required:"true" minLength:"10" maxLength:"160" pattern:"^approval:[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"`
+	ApprovedEvidenceHash string                   `json:"approved_evidence_hash" required:"true" minLength:"71" maxLength:"71" pattern:"^sha256:[0-9a-f]{64}$"`
+	ApprovedByActorID    string                   `json:"approved_by_actor_id" required:"true" minLength:"1" maxLength:"128" pattern:"^([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|(owner|manager|operator|tenant_member|platform_member|human):[A-Za-z0-9][A-Za-z0-9_-]{0,127})$"`
+	ApprovedAt           time.Time                `json:"approved_at" required:"true" format:"date-time"`
+	IdempotencyKeyHash   string                   `json:"idempotency_key_hash,omitempty" minLength:"71" maxLength:"71" pattern:"^sha256:[0-9a-f]{64}$"`
+	Rows                 []CatalogPublishApplyRow `json:"rows" required:"true" nullable:"false" minItems:"1" maxItems:"1000"`
+}
+
+type CatalogPublishApplyRow struct {
+	Category CatalogPublishCategoryInput `json:"category" required:"true"`
+	Product  CatalogPublishProductInput  `json:"product" required:"true"`
+	Listing  CatalogPublishListingInput  `json:"listing" required:"true"`
+	Stock    CatalogPublishStockInput    `json:"stock" required:"true"`
+}
+
+type CatalogPublishCategoryInput struct {
+	CategoryID       string `json:"category_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	ParentCategoryID string `json:"parent_category_id,omitempty" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	DisplayName      string `json:"display_name" required:"true" minLength:"1" maxLength:"120"`
+	SortOrder        int32  `json:"sort_order" minimum:"0"`
+	Status           string `json:"status" required:"true" enum:"active,hidden"`
+}
+
+type CatalogPublishProductInput struct {
+	ProductID     string `json:"product_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	DisplayName   string `json:"display_name" required:"true" minLength:"1" maxLength:"180"`
+	Brand         string `json:"brand,omitempty" maxLength:"120"`
+	PackSize      string `json:"pack_size" required:"true" minLength:"1" maxLength:"80"`
+	UnitOfMeasure string `json:"unit_of_measure" required:"true" minLength:"1" maxLength:"24"`
+	Barcode       string `json:"barcode,omitempty" maxLength:"64"`
+	LocalSKU      string `json:"local_sku,omitempty" maxLength:"80"`
+	ImageUploadID string `json:"image_upload_id,omitempty" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Upload reference ID only; no object keys or signed URLs."`
+	Status        string `json:"status" required:"true" enum:"draft,published,hidden,archived"`
+}
+
+type CatalogPublishListingInput struct {
+	ListingID         string `json:"listing_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	ProductID         string `json:"product_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	CategoryID        string `json:"category_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	MRPPaise          *int64 `json:"mrp_paise,omitempty" minimum:"0" maximum:"2147483647" doc:"Integer paise. Never rupees or floats."`
+	SellingPricePaise *int64 `json:"selling_price_paise,omitempty" minimum:"0" maximum:"2147483647" doc:"Integer paise. Never rupees or floats."`
+	IsOrderable       bool   `json:"is_orderable"`
+	Status            string `json:"status" required:"true" enum:"draft,published,hidden,out_of_stock,archived"`
+	Version           int64  `json:"version" minimum:"1"`
+}
+
+type CatalogPublishStockInput struct {
+	StockSnapshotID   string    `json:"stock_snapshot_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	ListingID         string    `json:"listing_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	QuantityAvailable string    `json:"quantity_available" required:"true" pattern:"^[0-9]+\\.[0-9]{3}$" doc:"Fixed-scale decimal quantity string."`
+	StockState        string    `json:"stock_state" required:"true" enum:"unknown,in_stock,low_stock,out_of_stock,paused"`
+	FreshnessAt       time.Time `json:"freshness_at" required:"true" format:"date-time"`
+	Version           int64     `json:"version" minimum:"1"`
+}
+
+type CatalogPublishApplyResponse struct {
+	PublishLedgerID   string                       `json:"publish_ledger_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	SourceImportRunID string                       `json:"source_import_run_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	Classification    string                       `json:"classification" enum:"applied,repair_required"`
+	BeforeHash        string                       `json:"before_hash" minLength:"71" maxLength:"71" pattern:"^sha256:[0-9a-f]{64}$"`
+	AfterHash         string                       `json:"after_hash" minLength:"71" maxLength:"71" pattern:"^sha256:[0-9a-f]{64}$"`
+	RowCounts         CatalogPublishApplyRowCounts `json:"row_counts"`
+	MutationCounts    CatalogPublishMutationCounts `json:"mutation_counts"`
+	Warnings          []CatalogPublishApplyWarning `json:"warnings" nullable:"false" maxItems:"32"`
+	AppliedAt         string                       `json:"applied_at" format:"date-time"`
+}
+
+type CatalogPublishMutationCounts struct {
+	Created CatalogPublishApplyRowCounts `json:"created"`
+	Updated CatalogPublishApplyRowCounts `json:"updated"`
+}
+
+type CatalogPublishApplyRowCounts struct {
+	Category int32 `json:"category" minimum:"0"`
+	Product  int32 `json:"product" minimum:"0"`
+	Listing  int32 `json:"listing" minimum:"0"`
+	Stock    int32 `json:"stock" minimum:"0"`
+}
+
+type CatalogPublishApplyWarning struct {
+	Code   string `json:"code" enum:"catalog.duplicate_barcode_same_scope,catalog.duplicate_local_sku_same_scope"`
+	Count  int    `json:"count" minimum:"1"`
+	Detail string `json:"detail" maxLength:"80"`
+}
+
+type CatalogPublishApplyEnvelope struct {
+	Data CatalogPublishApplyResponse `json:"data"`
+	Meta ResponseMeta                `json:"meta"`
+}
+
+type catalogCategoryListOutput struct {
+	Body CatalogCategoryListEnvelope `nameHint:"CatalogCategoryListEnvelope"`
+}
+
+type catalogListingListOutput struct {
+	Body CatalogListingListEnvelope `nameHint:"CatalogListingListEnvelope"`
+}
+
+type catalogListingDetailOutput struct {
+	Body CatalogListingDetailEnvelope `nameHint:"CatalogListingDetailEnvelope"`
+}
+
+type catalogPublishApplyInput struct {
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for safe replay of this approved catalog publish apply request."`
+	Body           CatalogPublishApplyRequest
+}
+
+type catalogSnapshotInput struct {
+	ListingID          string `path:"listing_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Opaque listing UUID for the published catalog row to snapshot."`
+	InternalAPIVersion string `header:"X-Internal-API-Version" required:"true" enum:"1" doc:"Internal API contract version required for staging and production internal callers."`
+	IdempotencyKey     string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for safe replay of this checkout snapshot request."`
+	Body               CatalogSnapshotRequest
+}
+
+type catalogPublishApplyOutput struct {
+	Status                   int                         `status:"202"`
+	ZapnaIdempotencyReplayed string                      `header:"X-Zapna-Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
+	IdempotencyReplayed      string                      `header:"Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
+	Body                     CatalogPublishApplyEnvelope `nameHint:"CatalogPublishApplyEnvelope"`
+}
+
+type catalogSnapshotOutput struct {
+	ZapnaIdempotencyReplayed string                  `header:"X-Zapna-Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
+	IdempotencyReplayed      string                  `header:"Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
+	Body                     CatalogSnapshotEnvelope `nameHint:"CatalogSnapshotEnvelope"`
+}
+
+type catalogVisibilityInput struct {
+	ListingID      string `path:"listing_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Opaque listing UUID for the existing published catalog row."`
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for safe replay of this visibility overlay request."`
+	Body           CatalogVisibilityRequest
+}
+
+type catalogVisibilityOutput struct {
+	ZapnaIdempotencyReplayed string                    `header:"X-Zapna-Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
+	IdempotencyReplayed      string                    `header:"Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
+	Body                     CatalogVisibilityEnvelope `nameHint:"CatalogVisibilityEnvelope"`
 }
 
 type SourceTruthGuardrailCheckRequest struct {
@@ -709,6 +1047,155 @@ func registerV2050MetaDocumentationRoutes(app huma.API) {
 	})
 }
 
+func registerV2024CatalogDocumentationRoutes(app huma.API) {
+	huma.Register(app, operationWithProblem(catalogCategoriesRouteRecord(), "listCatalogCategories"), func(context.Context, *catalogCategoryListInput) (*catalogCategoryListOutput, error) {
+		parent := "11111111-aaaa-4aaa-8aaa-111111111111"
+		return &catalogCategoryListOutput{Body: CatalogCategoryListEnvelope{
+			Data: CatalogCategoryListResponse{Categories: []CatalogCategoryResponse{
+				{CategoryID: parent, DisplayName: "Staples", SortOrder: 10},
+				{CategoryID: "22222222-aaaa-4aaa-8aaa-222222222222", ParentCategoryID: &parent, DisplayName: "Rice", SortOrder: 20},
+			}, Page: CatalogCategoryPageMetadata{Limit: 100, NextCursor: "", HasMore: false, Sort: "sort_order ASC, display_name ASC, category_id ASC"}},
+			Meta: sampleResponseMeta(),
+		}}, nil
+	})
+	huma.Register(app, operationWithProblem(catalogListingsRouteRecord(), "listCatalogListings"), func(context.Context, *catalogListingListInput) (*catalogListingListOutput, error) {
+		mrp := int32(12000)
+		selling := int32(9900)
+		quantity := "4.000"
+		stockVersion := int64(7)
+		freshness := "2026-07-09T12:00:00Z"
+		brand := "Zapna"
+		imageUploadID := "99999999-9999-4999-8999-999999999999"
+		return &catalogListingListOutput{Body: CatalogListingListEnvelope{
+			Data: CatalogListingListResponse{
+				Listings: []CatalogListingSummary{{
+					ListingID: "11111111-bbbb-4bbb-8bbb-111111111111",
+					Product: CatalogListingProductResponse{
+						ProductID:     "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+						DisplayName:   "Basmati Rice",
+						Brand:         &brand,
+						PackSize:      "1 kg",
+						UnitOfMeasure: "kg",
+						ImageUploadID: &imageUploadID,
+					},
+					Category:       CatalogListingCategoryResponse{CategoryID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", DisplayName: "Staples"},
+					Price:          CatalogListingPriceResponse{MRPPaise: &mrp, SellingPricePaise: &selling},
+					Stock:          CatalogListingStockResponse{QuantityAvailable: &quantity, State: "in_stock", Version: &stockVersion, FreshnessAt: &freshness},
+					IsOrderable:    true,
+					ListingVersion: 3,
+				}},
+				Page: CatalogPageMetadata{Limit: 25, NextCursor: "", HasMore: false, Sort: "category_sort_order ASC, product_display_name ASC, listing_id ASC"},
+			},
+			Meta: sampleResponseMeta(),
+		}}, nil
+	})
+	huma.Register(app, operationWithProblem(catalogListingDetailRouteRecord(), "getCatalogListing"), func(context.Context, *catalogListingDetailInput) (*catalogListingDetailOutput, error) {
+		mrp := int32(12000)
+		selling := int32(9900)
+		quantity := "4.000"
+		stockVersion := int64(7)
+		freshness := "2026-07-09T12:00:00Z"
+		brand := "Zapna"
+		imageUploadID := "99999999-9999-4999-8999-999999999999"
+		return &catalogListingDetailOutput{Body: CatalogListingDetailEnvelope{
+			Data: CatalogListingDetailResponse{Listing: CatalogListingDetail{
+				CatalogListingSummary: CatalogListingSummary{
+					ListingID: "11111111-bbbb-4bbb-8bbb-111111111111",
+					Product: CatalogListingProductResponse{
+						ProductID:     "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+						DisplayName:   "Basmati Rice",
+						Brand:         &brand,
+						PackSize:      "1 kg",
+						UnitOfMeasure: "kg",
+						ImageUploadID: &imageUploadID,
+					},
+					Category:       CatalogListingCategoryResponse{CategoryID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", DisplayName: "Staples"},
+					Price:          CatalogListingPriceResponse{MRPPaise: &mrp, SellingPricePaise: &selling},
+					Stock:          CatalogListingStockResponse{QuantityAvailable: &quantity, State: "in_stock", Version: &stockVersion, FreshnessAt: &freshness},
+					IsOrderable:    true,
+					ListingVersion: 3,
+				},
+				SourceRefs: []CatalogSourceRef{
+					{Kind: "listing_import_run", ID: "77777777-7777-4777-8777-777777777777"},
+					{Kind: "stock_import_run", ID: "88888888-8888-4888-8888-888888888888"},
+				},
+			}},
+			Meta: sampleResponseMeta(),
+		}}, nil
+	})
+	publishOp := operationWithProblem(catalogPublishRouteRecord(), "publishCatalog")
+	publishOp.DefaultStatus = http.StatusAccepted
+	huma.Register(app, publishOp, func(context.Context, *catalogPublishApplyInput) (*catalogPublishApplyOutput, error) {
+		return &catalogPublishApplyOutput{Status: http.StatusAccepted, Body: CatalogPublishApplyEnvelope{
+			Data: CatalogPublishApplyResponse{
+				PublishLedgerID:   "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+				SourceImportRunID: "33333333-3333-4333-8333-333333333333",
+				Classification:    "applied",
+				BeforeHash:        "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+				AfterHash:         "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+				RowCounts:         CatalogPublishApplyRowCounts{Category: 1, Product: 1, Listing: 1, Stock: 1},
+				MutationCounts:    CatalogPublishMutationCounts{Created: CatalogPublishApplyRowCounts{Category: 1, Product: 1, Listing: 1, Stock: 1}},
+				Warnings:          []CatalogPublishApplyWarning{},
+				AppliedAt:         "2026-07-09T12:00:00Z",
+			},
+			Meta: sampleResponseMeta(),
+		}}, nil
+	})
+	huma.Register(app, operationWithProblem(catalogSnapshotRouteRecord(), "createCatalogListingSnapshot"), func(context.Context, *catalogSnapshotInput) (*catalogSnapshotOutput, error) {
+		mrp := int32(12000)
+		selling := int32(9900)
+		quantity := "4.000"
+		stockVersion := int64(7)
+		freshness := "2026-07-10T12:00:00Z"
+		brand := "Zapna"
+		barcode := "8901234567890"
+		localSKU := "RICE-001"
+		imageUploadID := "99999999-9999-4999-8999-999999999999"
+		return &catalogSnapshotOutput{Body: CatalogSnapshotEnvelope{
+			Data: CatalogSnapshotResponse{Snapshot: CatalogSnapshot{
+				ListingID: "33333333-3333-4333-8333-333333333333",
+				Product: CatalogSnapshotProductResponse{
+					ProductID:     "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+					DisplayName:   "Basmati Rice",
+					Brand:         &brand,
+					PackSize:      "1 kg",
+					UnitOfMeasure: "kg",
+					Barcode:       &barcode,
+					LocalSKU:      &localSKU,
+					ImageUploadID: &imageUploadID,
+				},
+				Category:       CatalogListingCategoryResponse{CategoryID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", DisplayName: "Staples"},
+				Price:          CatalogListingPriceResponse{MRPPaise: &mrp, SellingPricePaise: &selling},
+				Stock:          CatalogListingStockResponse{QuantityAvailable: &quantity, State: "in_stock", Version: &stockVersion, FreshnessAt: &freshness},
+				IsOrderable:    true,
+				ListingVersion: 42,
+				SourceRefs: []CatalogSourceRef{
+					{Kind: "listing_import_run", ID: "77777777-7777-4777-8777-777777777777"},
+					{Kind: "stock_import_run", ID: "88888888-8888-4888-8888-888888888888"},
+				},
+				SnapshotHash: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			}},
+			Meta: sampleResponseMeta(),
+		}}, nil
+	})
+	huma.Register(app, operationWithProblem(catalogVisibilityRouteRecord(), "updateCatalogListingVisibility"), func(context.Context, *catalogVisibilityInput) (*catalogVisibilityOutput, error) {
+		return &catalogVisibilityOutput{Body: CatalogVisibilityEnvelope{
+			Data: CatalogVisibilityResponse{
+				Listing: CatalogVisibilityListingResponse{
+					ListingID:         "33333333-3333-4333-8333-333333333333",
+					PreviousStatus:    "published",
+					Status:            "hidden",
+					IsOrderable:       false,
+					Version:           43,
+					SourceImportRunID: "77777777-7777-4777-8777-777777777777",
+				},
+				AuditEventRef: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			},
+			Meta: sampleResponseMeta(),
+		}}, nil
+	})
+}
+
 func registerV2026AuthDocumentationRoutes(app huma.API) {
 	huma.Register(app, operationWithProblem(authStepUpJWKSRouteRecord(), "getAuthStepUpJWKS"), func(context.Context, *struct{}) (*authJWKSOutput, error) {
 		return &authJWKSOutput{Body: StepUpJWKS{Keys: []StepUpJWK{}}}, nil
@@ -959,7 +1446,10 @@ func BuildOpenAPIDocument(info buildinfo.Info) (map[string]any, error) {
 	}
 	normalizeMetricsOpenAPIContent(doc)
 	applyV2032SourceTruthEnumModes(doc)
+	applyV2024CatalogPublishEnumModes(doc)
+	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/catalog/listings/{listing_id}/snapshot", "post", "header", apiversioning.InternalAPIVersionHeader)
 	applyOpenAPIExamples(doc, info)
+	applyV2024CatalogFixedScaleExamples(doc)
 	return doc, nil
 }
 
@@ -1022,6 +1512,76 @@ func applyV2032SourceTruthEnumModes(doc map[string]any) {
 		}
 	}
 	applyV2032SourceTruthSchemaConstraints(schemas)
+}
+
+func applyV2024CatalogPublishEnumModes(doc map[string]any) {
+	schemas, ok := openAPISchemas(doc)
+	if !ok {
+		return
+	}
+	for _, item := range []struct {
+		schemaName string
+		fields     []string
+	}{
+		{schemaName: "CatalogPublishCategoryInput", fields: []string{"status"}},
+		{schemaName: "CatalogPublishProductInput", fields: []string{"status"}},
+		{schemaName: "CatalogPublishListingInput", fields: []string{"status"}},
+		{schemaName: "CatalogPublishStockInput", fields: []string{"stock_state"}},
+		{schemaName: "CatalogPublishApplyResponse", fields: []string{"classification"}},
+		{schemaName: "CatalogPublishApplyWarning", fields: []string{"code"}},
+		{schemaName: "CatalogSnapshotRequest", fields: []string{"source_authority"}},
+		{schemaName: "CatalogVisibilityRequest", fields: []string{"action", "reason_code"}},
+		{schemaName: "CatalogVisibilityListingResponse", fields: []string{"previous_status", "status"}},
+	} {
+		schema, ok := schemas[item.schemaName].(map[string]any)
+		if !ok {
+			continue
+		}
+		properties, ok := schema["properties"].(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, field := range item.fields {
+			property, ok := properties[field].(map[string]any)
+			if !ok {
+				continue
+			}
+			property["x-zapna-enum-mode"] = "closed"
+		}
+	}
+}
+
+func applyClosedEnumModeToOperationParameter(doc map[string]any, path string, method string, in string, name string) {
+	paths, ok := doc["paths"].(map[string]any)
+	if !ok {
+		return
+	}
+	pathItem, ok := paths[path].(map[string]any)
+	if !ok {
+		return
+	}
+	operation, ok := pathItem[method].(map[string]any)
+	if !ok {
+		return
+	}
+	parameters, ok := operation["parameters"].([]any)
+	if !ok {
+		return
+	}
+	for _, candidate := range parameters {
+		parameter, ok := candidate.(map[string]any)
+		if !ok || parameter["in"] != in || parameter["name"] != name {
+			continue
+		}
+		schema, ok := parameter["schema"].(map[string]any)
+		if !ok {
+			return
+		}
+		if _, hasEnum := schema["enum"]; hasEnum {
+			schema["x-zapna-enum-mode"] = "closed"
+		}
+		return
+	}
 }
 
 const sourceTruthSensitivePhoneValuePattern = `(?:91|0)?[6-9](?:[_.:-]*[0-9]){9}`
@@ -1147,6 +1707,47 @@ func applyOpenAPIExamples(doc map[string]any, info buildinfo.Info) {
 			}
 			applyOpenAPIRequestExamples(operation, doc, record, hasRecord)
 			applyOpenAPIResponseExamples(operation, doc, record, hasRecord)
+		}
+	}
+}
+
+func applyV2024CatalogFixedScaleExamples(doc map[string]any) {
+	paths, ok := doc["paths"].(map[string]any)
+	if !ok {
+		return
+	}
+	for _, route := range []string{
+		"/v1/catalog/categories",
+		"/v1/catalog/listings",
+		"/v1/catalog/listings/{listing_id}",
+		"/v1/internal/catalog/publish",
+		"/v1/internal/catalog/listings/{listing_id}/snapshot",
+		"/v1/operator/catalog/listings/{listing_id}/visibility",
+	} {
+		if item, ok := paths[route]; ok {
+			replaceV2024CatalogQuantityPlaceholders(item)
+		}
+	}
+}
+
+func replaceV2024CatalogQuantityPlaceholders(value any) {
+	switch typed := value.(type) {
+	case map[string]any:
+		for key, child := range typed {
+			if text, ok := child.(string); ok && text == "example" {
+				switch key {
+				case "quantity_available":
+					typed[key] = "4.000"
+				case "requested_quantity":
+					typed[key] = "1.000"
+				}
+				continue
+			}
+			replaceV2024CatalogQuantityPlaceholders(child)
+		}
+	case []any:
+		for _, child := range typed {
+			replaceV2024CatalogQuantityPlaceholders(child)
 		}
 	}
 }

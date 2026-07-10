@@ -1,0 +1,7 @@
+catalog_checkout_snapshot_rejections_total{reason_code="stock_unavailable"} 1
+catalog_import_apply_failures_total{reason_code="publish_not_approved"} 1
+catalog_mrp_violation_total{reason_code="price_above_mrp"} 1
+catalog_quantity_precision_rejections_total{reason_code="fixed_scale_required"} 1
+catalog_rls_denied_total{reason_code="tenant_context_denied"} 1
+catalog_visibility_actions_total{action="hide",outcome="success",reason_code="updated"} 1
+catalog_visibility_audit_failures_total{reason_code="audit_write_failed"} 1

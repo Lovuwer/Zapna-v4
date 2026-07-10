@@ -41,6 +41,19 @@
       "production": true
     },
     {
+      "policy_key": "catalog.read.default.v1",
+      "policy_version": 1,
+      "route_pattern": "/v1/catalog/*",
+      "method": "GET",
+      "bucket_key_template": "actor:tenant:route",
+      "limit": 1200,
+      "window_seconds": 60,
+      "burst": 200,
+      "scope": "catalog_read",
+      "owner": "SRE",
+      "production": true
+    },
+    {
       "policy_key": "customer.read.default.v1",
       "policy_version": 1,
       "route_pattern": "/v1/customer/*",

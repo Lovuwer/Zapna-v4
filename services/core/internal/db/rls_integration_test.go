@@ -845,6 +845,475 @@ func TestRLSV2004QueryMethods(t *testing.T) {
 	}
 }
 
+func TestV2024CatalogRLS(t *testing.T) {
+	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
+	if dsn == "" {
+		requireRLSIntegrationDatabaseOrSkip(t)
+	}
+
+	ctx := context.Background()
+	runMigrations(t, dsn)
+
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect test database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	assertRLSRoleCannotBypass(t, ctx, pool)
+
+	suffix := fmt.Sprintf("%012x", time.Now().UnixNano()&0xffffffffffff)
+	storeA := testTenantA
+	outletA := "aaaaaaaa-aaaa-4aaa-8aaa-" + suffix
+	outletOther := "bbbbbbbb-bbbb-4bbb-8bbb-" + suffix
+	storeB := testTenantB
+	outletB := "cccccccc-cccc-4ccc-8ccc-" + suffix
+	sourceImportRunID := "77777777-7777-4777-8777-" + suffix
+
+	fixtureA := v2024CatalogFixture{
+		tenantID:          testTenantA,
+		storeID:           storeA,
+		outletID:          outletA,
+		categoryID:        "11111111-aaaa-4aaa-8aaa-" + suffix,
+		productID:         "22222222-aaaa-4aaa-8aaa-" + suffix,
+		listingID:         "33333333-aaaa-4aaa-8aaa-" + suffix,
+		stockSnapshotID:   "44444444-aaaa-4aaa-8aaa-" + suffix,
+		publishLedgerID:   "55555555-aaaa-4aaa-8aaa-" + suffix,
+		sourceImportRunID: sourceImportRunID,
+		displayName:       "Tenant A rice " + suffix,
+	}
+	fixtureOtherOutlet := v2024CatalogFixture{
+		tenantID:          testTenantA,
+		storeID:           storeA,
+		outletID:          outletOther,
+		categoryID:        "11111111-bbbb-4bbb-8bbb-" + suffix,
+		productID:         "22222222-bbbb-4bbb-8bbb-" + suffix,
+		listingID:         "33333333-bbbb-4bbb-8bbb-" + suffix,
+		stockSnapshotID:   "44444444-bbbb-4bbb-8bbb-" + suffix,
+		publishLedgerID:   "55555555-bbbb-4bbb-8bbb-" + suffix,
+		sourceImportRunID: sourceImportRunID,
+		displayName:       "Tenant A other outlet rice " + suffix,
+	}
+	fixtureB := v2024CatalogFixture{
+		tenantID:          testTenantB,
+		storeID:           storeB,
+		outletID:          outletB,
+		categoryID:        "11111111-cccc-4ccc-8ccc-" + suffix,
+		productID:         "22222222-cccc-4ccc-8ccc-" + suffix,
+		listingID:         "33333333-cccc-4ccc-8ccc-" + suffix,
+		stockSnapshotID:   "44444444-cccc-4ccc-8ccc-" + suffix,
+		publishLedgerID:   "55555555-cccc-4ccc-8ccc-" + suffix,
+		sourceImportRunID: sourceImportRunID,
+		displayName:       "Tenant B rice " + suffix,
+	}
+	fixtureNoStock := v2024CatalogFixture{
+		tenantID:          testTenantA,
+		storeID:           storeA,
+		outletID:          outletA,
+		categoryID:        fixtureA.categoryID,
+		productID:         "22222222-dddd-4ddd-8ddd-" + suffix,
+		listingID:         "33333333-dddd-4ddd-8ddd-" + suffix,
+		stockSnapshotID:   "44444444-dddd-4ddd-8ddd-" + suffix,
+		publishLedgerID:   "55555555-dddd-4ddd-8ddd-" + suffix,
+		sourceImportRunID: "88888888-7777-4777-8777-" + suffix,
+		displayName:       "Tenant A no stock item",
+		skipStock:         true,
+	}
+	fixtureDraft := v2024CatalogFixture{
+		tenantID:          testTenantA,
+		storeID:           storeA,
+		outletID:          outletA,
+		categoryID:        fixtureA.categoryID,
+		productID:         "22222222-eeee-4eee-8eee-" + suffix,
+		listingID:         "33333333-eeee-4eee-8eee-" + suffix,
+		stockSnapshotID:   "44444444-eeee-4eee-8eee-" + suffix,
+		publishLedgerID:   "55555555-eeee-4eee-8eee-" + suffix,
+		sourceImportRunID: "99999999-7777-4777-8777-" + suffix,
+		displayName:       "Tenant A draft item",
+		listingStatus:     "draft",
+		skipStock:         true,
+	}
+
+	insertV2024CatalogFixture(t, ctx, pool, fixtureA)
+	insertV2024CatalogFixture(t, ctx, pool, fixtureNoStock)
+	insertV2024CatalogFixture(t, ctx, pool, fixtureDraft)
+	insertV2024CatalogFixture(t, ctx, pool, fixtureOtherOutlet)
+	insertV2024CatalogFixture(t, ctx, pool, fixtureB)
+
+	var noContextCount int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM listing WHERE listing_id = $1", fixtureA.listingID).Scan(&noContextCount); err != nil {
+		t.Fatalf("select V2-024 listing without tenant context: %v", err)
+	}
+	if noContextCount != 0 {
+		t.Fatalf("select V2-024 listing without tenant context returned %d rows, want 0", noContextCount)
+	}
+
+	if err := WithTenant(ctx, pool, TenantContext{TenantID: testTenantA, RequestID: testRequest, ActorID: testActor}, func(ctx context.Context, tx Tx) error {
+		queries := New(tx)
+		categories, err := queries.ListPublishedCategories(ctx, ListPublishedCategoriesParams{
+			TenantID:   testTenantA,
+			StoreID:    storeA,
+			OutletID:   outletA,
+			LimitCount: 10,
+		})
+		if err != nil {
+			return fmt.Errorf("list published categories: %w", err)
+		}
+		if len(categories) != 1 || categories[0].CategoryID != fixtureA.categoryID {
+			return fmt.Errorf("published categories = %#v, want fixture category", categories)
+		}
+
+		listings, err := queries.ListPublishedListings(ctx, ListPublishedListingsParams{
+			TenantID:   testTenantA,
+			StoreID:    storeA,
+			OutletID:   outletA,
+			SearchText: suffix,
+			LimitCount: 10,
+		})
+		if err != nil {
+			return fmt.Errorf("list published listings: %w", err)
+		}
+		if len(listings) != 1 || listings[0].ListingID != fixtureA.listingID || listings[0].SellingPricePaise.Int32 != 9900 {
+			return fmt.Errorf("published listings = %#v, want fixture listing with paise price", listings)
+		}
+
+		snapshot, err := queries.ReadCheckoutListingSnapshot(ctx, ReadCheckoutListingSnapshotParams{
+			TenantID:               testTenantA,
+			StoreID:                storeA,
+			OutletID:               outletA,
+			ListingID:              fixtureA.listingID,
+			ExpectedListingVersion: 1,
+		})
+		if err != nil {
+			return fmt.Errorf("read checkout listing snapshot: %w", err)
+		}
+		if snapshot.QuantityAvailable.String != "4.000" || snapshot.StockState.String != "in_stock" {
+			return fmt.Errorf("checkout snapshot = %#v, want published stock", snapshot)
+		}
+		noStockSnapshot, err := queries.ReadCheckoutListingSnapshot(ctx, ReadCheckoutListingSnapshotParams{
+			TenantID:               testTenantA,
+			StoreID:                storeA,
+			OutletID:               outletA,
+			ListingID:              fixtureNoStock.listingID,
+			ExpectedListingVersion: 1,
+		})
+		if err != nil {
+			return fmt.Errorf("read checkout listing snapshot without stock: %w", err)
+		}
+		if noStockSnapshot.ListingID != fixtureNoStock.listingID ||
+			noStockSnapshot.QuantityAvailable.Valid || noStockSnapshot.StockState.Valid ||
+			noStockSnapshot.StockVersion.Valid || noStockSnapshot.FreshnessAt.Valid {
+			return fmt.Errorf("checkout snapshot without stock = %#v, want listing with unknown stock", noStockSnapshot)
+		}
+
+		ledgers, err := queries.GetCatalogPublishLedgersBySourceImportRun(ctx, GetCatalogPublishLedgersBySourceImportRunParams{
+			TenantID:          testTenantA,
+			StoreID:           storeA,
+			OutletID:          outletA,
+			SourceImportRunID: sourceImportRunID,
+		})
+		if err != nil {
+			return fmt.Errorf("lookup publish ledger: %w", err)
+		}
+		if len(ledgers) != 1 || ledgers[0].PublishLedgerID != fixtureA.publishLedgerID {
+			return fmt.Errorf("publish ledgers = %#v, want fixture ledger", ledgers)
+		}
+
+		_, err = queries.UpdateListingVisibility(ctx, UpdateListingVisibilityParams{
+			TenantID:       testTenantA,
+			StoreID:        storeA,
+			OutletID:       outletA,
+			ListingID:      fixtureA.listingID,
+			CurrentVersion: 1,
+			Status:         "draft",
+			IsOrderable:    false,
+			UpdatedAt:      time.Now().UTC(),
+		})
+		if err != pgx.ErrNoRows {
+			return fmt.Errorf("visibility update to draft err = %v, want pgx.ErrNoRows", err)
+		}
+
+		hidden, err := queries.UpdateListingVisibility(ctx, UpdateListingVisibilityParams{
+			TenantID:       testTenantA,
+			StoreID:        storeA,
+			OutletID:       outletA,
+			ListingID:      fixtureA.listingID,
+			CurrentVersion: 1,
+			Status:         "hidden",
+			IsOrderable:    false,
+			UpdatedAt:      time.Now().UTC(),
+		})
+		if err != nil {
+			return fmt.Errorf("hide published listing: %w", err)
+		}
+		if hidden.Status != "hidden" || hidden.IsOrderable || hidden.Version != 2 {
+			return fmt.Errorf("hidden listing = %#v, want hidden version 2", hidden)
+		}
+
+		_, err = queries.UpdateListingVisibility(ctx, UpdateListingVisibilityParams{
+			TenantID:       testTenantA,
+			StoreID:        storeA,
+			OutletID:       outletA,
+			ListingID:      fixtureA.listingID,
+			CurrentVersion: 2,
+			Status:         "archived",
+			IsOrderable:    false,
+			UpdatedAt:      time.Now().UTC(),
+		})
+		if err != pgx.ErrNoRows {
+			return fmt.Errorf("visibility update to archived err = %v, want pgx.ErrNoRows", err)
+		}
+
+		unhidden, err := queries.UpdateListingVisibility(ctx, UpdateListingVisibilityParams{
+			TenantID:       testTenantA,
+			StoreID:        storeA,
+			OutletID:       outletA,
+			ListingID:      fixtureA.listingID,
+			CurrentVersion: 2,
+			Status:         "published",
+			IsOrderable:    true,
+			UpdatedAt:      time.Now().UTC(),
+		})
+		if err != nil {
+			return fmt.Errorf("unhide listing: %w", err)
+		}
+		if unhidden.Status != "published" || !unhidden.IsOrderable || unhidden.Version != 3 {
+			return fmt.Errorf("unhidden listing = %#v, want published orderable version 3", unhidden)
+		}
+
+		paused, err := queries.UpdateListingVisibility(ctx, UpdateListingVisibilityParams{
+			TenantID:       testTenantA,
+			StoreID:        storeA,
+			OutletID:       outletA,
+			ListingID:      fixtureA.listingID,
+			CurrentVersion: 3,
+			Status:         "published",
+			IsOrderable:    false,
+			UpdatedAt:      time.Now().UTC(),
+		})
+		if err != nil {
+			return fmt.Errorf("pause listing ordering: %w", err)
+		}
+		if paused.Status != "published" || paused.IsOrderable || paused.Version != 4 {
+			return fmt.Errorf("paused listing = %#v, want published non-orderable version 4", paused)
+		}
+
+		_, err = queries.UpdateListingVisibility(ctx, UpdateListingVisibilityParams{
+			TenantID:       testTenantA,
+			StoreID:        storeA,
+			OutletID:       outletA,
+			ListingID:      fixtureA.listingID,
+			CurrentVersion: 4,
+			Status:         "published",
+			IsOrderable:    false,
+			UpdatedAt:      time.Now().UTC(),
+		})
+		if err != pgx.ErrNoRows {
+			return fmt.Errorf("replayed pause listing ordering err = %v, want pgx.ErrNoRows", err)
+		}
+
+		resumed, err := queries.UpdateListingVisibility(ctx, UpdateListingVisibilityParams{
+			TenantID:       testTenantA,
+			StoreID:        storeA,
+			OutletID:       outletA,
+			ListingID:      fixtureA.listingID,
+			CurrentVersion: 4,
+			Status:         "published",
+			IsOrderable:    true,
+			UpdatedAt:      time.Now().UTC(),
+		})
+		if err != nil {
+			return fmt.Errorf("resume listing ordering: %w", err)
+		}
+		if resumed.Status != "published" || !resumed.IsOrderable || resumed.Version != 5 {
+			return fmt.Errorf("resumed listing = %#v, want published orderable version 5", resumed)
+		}
+
+		_, err = queries.UpdateListingVisibility(ctx, UpdateListingVisibilityParams{
+			TenantID:       testTenantA,
+			StoreID:        storeA,
+			OutletID:       outletA,
+			ListingID:      fixtureDraft.listingID,
+			CurrentVersion: 1,
+			Status:         "published",
+			IsOrderable:    true,
+			UpdatedAt:      time.Now().UTC(),
+		})
+		if err != pgx.ErrNoRows {
+			return fmt.Errorf("draft visibility publish err = %v, want pgx.ErrNoRows", err)
+		}
+
+		if err := tx.QueryRow(ctx, "SELECT count(*) FROM listing WHERE listing_id = $1", fixtureB.listingID).Scan(&noContextCount); err != nil {
+			return fmt.Errorf("tenant A read tenant B listing count: %w", err)
+		}
+		if noContextCount != 0 {
+			return fmt.Errorf("tenant A saw tenant B V2-024 listing rows = %d, want 0", noContextCount)
+		}
+
+		_, err = queries.UpdateListingVisibility(ctx, UpdateListingVisibilityParams{
+			TenantID:       testTenantA,
+			StoreID:        storeA,
+			OutletID:       outletA,
+			ListingID:      fixtureOtherOutlet.listingID,
+			CurrentVersion: 1,
+			Status:         "hidden",
+			IsOrderable:    false,
+			UpdatedAt:      time.Now().UTC(),
+		})
+		if err != pgx.ErrNoRows {
+			return fmt.Errorf("outlet A visibility update for outlet B listing err = %v, want pgx.ErrNoRows", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("tenant A V2-024 query isolation: %v", err)
+	}
+
+	var afterContextCount int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM listing WHERE listing_id IN ($1, $2, $3)", fixtureA.listingID, fixtureOtherOutlet.listingID, fixtureB.listingID).Scan(&afterContextCount); err != nil {
+		t.Fatalf("select V2-024 listing after tenant transaction: %v", err)
+	}
+	if afterContextCount != 0 {
+		t.Fatalf("tenant context leaked into pooled V2-024 transaction: got %d rows without context", afterContextCount)
+	}
+}
+
+type v2024CatalogFixture struct {
+	tenantID          string
+	storeID           string
+	outletID          string
+	categoryID        string
+	productID         string
+	listingID         string
+	stockSnapshotID   string
+	publishLedgerID   string
+	sourceImportRunID string
+	displayName       string
+	listingStatus     string
+	skipStock         bool
+}
+
+func insertV2024CatalogFixture(t *testing.T, ctx context.Context, db Beginner, fixture v2024CatalogFixture) {
+	t.Helper()
+
+	err := WithTenant(ctx, db, TenantContext{
+		TenantID:  fixture.tenantID,
+		RequestID: testRequest,
+		ActorID:   testActor,
+	}, func(ctx context.Context, tx Tx) error {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO store (tenant_id, store_id, name, status, created_at, updated_at)
+			VALUES ($1::uuid, $2::uuid, 'Zapna test store', 'active', now(), now())
+			ON CONFLICT (tenant_id, store_id) DO UPDATE
+			SET status = EXCLUDED.status,
+			    updated_at = now()
+		`, fixture.tenantID, fixture.storeID); err != nil {
+			return fmt.Errorf("insert store: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO outlet (tenant_id, store_id, outlet_id, name, status, created_at, updated_at)
+			VALUES ($1::uuid, $2::uuid, $3::uuid, 'Zapna test outlet', 'active', now(), now())
+			ON CONFLICT (tenant_id, store_id, outlet_id) DO UPDATE
+			SET status = EXCLUDED.status,
+			    updated_at = now()
+		`, fixture.tenantID, fixture.storeID, fixture.outletID); err != nil {
+			return fmt.Errorf("insert outlet: %w", err)
+		}
+
+		queries := New(tx)
+		if _, err := queries.UpsertCatalogCategory(ctx, UpsertCatalogCategoryParams{
+			TenantID:    fixture.tenantID,
+			StoreID:     fixture.storeID,
+			OutletID:    fixture.outletID,
+			CategoryID:  fixture.categoryID,
+			DisplayName: "Staples",
+			SortOrder:   10,
+			Status:      "active",
+		}); err != nil {
+			return fmt.Errorf("upsert category: %w", err)
+		}
+		if _, err := queries.UpsertCatalogProduct(ctx, UpsertCatalogProductParams{
+			TenantID:      fixture.tenantID,
+			StoreID:       fixture.storeID,
+			OutletID:      fixture.outletID,
+			ProductID:     fixture.productID,
+			DisplayName:   fixture.displayName,
+			Brand:         sql.NullString{String: "Zapna Test", Valid: true},
+			PackSize:      "1 kg",
+			UnitOfMeasure: "kg",
+			Barcode:       sql.NullString{String: "890" + fixture.productID[24:], Valid: true},
+			LocalSKU:      sql.NullString{String: "sku-" + fixture.productID[24:], Valid: true},
+			Status:        "published",
+		}); err != nil {
+			return fmt.Errorf("upsert product: %w", err)
+		}
+		listingStatus := fixture.listingStatus
+		if listingStatus == "" {
+			listingStatus = "published"
+		}
+		if _, err := queries.UpsertCatalogListing(ctx, UpsertCatalogListingParams{
+			TenantID:          fixture.tenantID,
+			StoreID:           fixture.storeID,
+			OutletID:          fixture.outletID,
+			ListingID:         fixture.listingID,
+			ProductID:         fixture.productID,
+			CategoryID:        fixture.categoryID,
+			MRPpaise:          sql.NullInt32{Int32: 12000, Valid: true},
+			SellingPricePaise: sql.NullInt32{Int32: 9900, Valid: true},
+			IsOrderable:       listingStatus == "published",
+			Status:            listingStatus,
+			SourceImportRunID: fixture.sourceImportRunID,
+			Version:           1,
+		}); err != nil {
+			return fmt.Errorf("upsert listing: %w", err)
+		}
+		stockRowCount := int32(0)
+		if !fixture.skipStock {
+			if _, err := queries.UpsertStockSnapshot(ctx, UpsertStockSnapshotParams{
+				TenantID:          fixture.tenantID,
+				StoreID:           fixture.storeID,
+				OutletID:          fixture.outletID,
+				StockSnapshotID:   fixture.stockSnapshotID,
+				ListingID:         fixture.listingID,
+				QuantityAvailable: "4.000",
+				StockState:        "in_stock",
+				SourceImportRunID: fixture.sourceImportRunID,
+				FreshnessAt:       time.Now().UTC(),
+				Version:           1,
+			}); err != nil {
+				return fmt.Errorf("upsert stock snapshot: %w", err)
+			}
+			stockRowCount = 1
+		}
+		if _, err := queries.InsertCatalogPublishLedger(ctx, InsertCatalogPublishLedgerParams{
+			TenantID:             fixture.tenantID,
+			StoreID:              fixture.storeID,
+			OutletID:             fixture.outletID,
+			PublishLedgerID:      fixture.publishLedgerID,
+			SourceImportRunID:    fixture.sourceImportRunID,
+			ActorID:              testActor,
+			ApprovedByActorID:    "owner:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+			ApprovedAt:           time.Now().UTC(),
+			Classification:       "applied",
+			BeforeHash:           "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			AfterHash:            "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			CategoryRowCount:     1,
+			ProductRowCount:      1,
+			ListingRowCount:      1,
+			StockRowCount:        stockRowCount,
+			CategoryCreatedCount: 1,
+			ProductCreatedCount:  1,
+			ListingCreatedCount:  1,
+			StockCreatedCount:    stockRowCount,
+			IdempotencyKeyHash:   "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+		}); err != nil {
+			return fmt.Errorf("insert publish ledger: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("insert V2-024 catalog fixture %+v: %v", fixture, err)
+	}
+}
+
 func assertRLSRoleCannotBypass(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	t.Helper()
 	rows, err := pool.Query(ctx, `

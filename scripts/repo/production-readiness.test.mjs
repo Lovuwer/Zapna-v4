@@ -396,6 +396,354 @@ test("V2-032 reviewer packet uses source-truth evidence and excludes V2-001 fall
   assert.doesNotMatch(packet, /V2-001-01 workspace\/toolchain baseline/);
 });
 
+test("V2-024 reviewer packet requires catalog fixture evidence and remains independently blocked", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-024-packet-"));
+  const evidenceDir = "docs/release/production-readiness/v2-024/evidence";
+  const packetPath = "docs/release/production-readiness/v2-024/reviewer-packet.md";
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2024VerificationLedger());
+  await writeFixture(root, "services/core/internal/catalog/publish_test.go", "func TestCatalogPublishAppliesRowsLedgerAndSafeAudit() {}\nrepair_required\nrollback\n");
+  await writeFixture(root, "services/core/internal/catalog/snapshot_test.go", "func TestSnapshotHTTPHandlerReturnsAuthoritativePublishedCatalogSnapshot() {}\nfunc TestSnapshotHTTPHandlerRejectsUnsafePublishedFacts() {}\nstock_unavailable\nstale_version\n");
+  await writeFixture(root, "services/core/internal/catalog/visibility_test.go", "func TestVisibilityHTTPHandlerAppliesNarrowOverlaysAndWritesSafeAudit() {}\nfunc TestVisibilityHTTPHandlerRollsBackMutationWhenAuditUnavailable() {}\naudit.write_unavailable\n");
+  await writeFixture(root, "services/core/internal/catalog/read_handlers_test.go", "func TestCatalogReadListingsUsePublishedRowsPricePaiseStockAndSignedCursor() {}\nfunc TestCatalogReadListingDetailClassifiesMissesAndReturnsSafeSourceRefs() {}\npublished catalog authority\n");
+
+  const missingArtifactChecks = await readiness.buildV2024EvidenceChecks(root, { packetPath, allowMissingPacket: true });
+  assert.equal(missingArtifactChecks.some((check) => check.code === "V2-024-API-LINT-EVIDENCE" && check.status === "fail"), true);
+
+  await writeV2024GateEvidenceSet(root);
+  const prePacketChecks = await readiness.buildV2024EvidenceChecks(root, { packetPath, allowMissingPacket: true });
+  assert.equal(prePacketChecks.every((check) => check.status === "pass"), true, JSON.stringify(prePacketChecks, null, 2));
+
+  const failedUnitAndDigestlessLedger = JSON.parse(await readFile(join(root, `${evidenceDir}/verification-commands.json`), "utf8"));
+  const unitEntry = failedUnitAndDigestlessLedger.commands.find((entry) => entry.command === "corepack pnpm repo:test:unit --report json");
+  unitEntry.exit_code = 1;
+  unitEntry.result = "failed";
+  unitEntry.status = "fail";
+  unitEntry.summary = "passed=1 failed=1";
+  const lintEntry = failedUnitAndDigestlessLedger.commands.find((entry) => entry.command === "corepack pnpm api:lint --report json --spec V2-024");
+  delete lintEntry.artifact_sha256;
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, failedUnitAndDigestlessLedger);
+  const digestBlockedPacket = await pack.buildReviewerPacket({ root, spec: "V2-024" });
+  assert.equal(digestBlockedPacket.ok, false);
+  assert.match(await readFile(join(root, packetPath), "utf8"), /must link DB, API, observability, and security commands to their required evidence artifacts/i);
+
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2024VerificationLedger());
+  await writeV2024GateEvidenceSet(root);
+
+  const alteredLintEvidence = v2024GateEvidence("api:lint");
+  alteredLintEvidence.correlation_id = "tampered-evidence-content";
+  await writeJson(root, `${evidenceDir}/api-lint.json`, alteredLintEvidence);
+  const alteredLintChecks = await readiness.buildV2024EvidenceChecks(root, { packetPath, allowMissingPacket: true });
+  assert.equal(alteredLintChecks.some((check) => check.code === "V2-024-VERIFICATION-ARTIFACT-LINKS" && check.status === "fail"), true);
+
+  await writeV2024GateEvidenceSet(root);
+
+  const incompleteDbEvidence = v2024GateEvidence("db:migration:check");
+  incompleteDbEvidence.checks = incompleteDbEvidence.checks.filter((check) => check.code !== "DRIFT-DB-V2-024-LISTING-MRP");
+  await writeJson(root, `${evidenceDir}/db-migration-check.json`, incompleteDbEvidence);
+  const incompleteDbChecks = await readiness.buildV2024EvidenceChecks(root, { packetPath, allowMissingPacket: true });
+  assert.equal(incompleteDbChecks.some((check) => check.code === "V2-024-DB-EVIDENCE" && check.status === "fail"), true);
+
+  const incompleteApiEvidence = v2024GateEvidence("api:lint");
+  incompleteApiEvidence.checks = incompleteApiEvidence.checks.filter((check) => check.code !== "API-LINT-V2-024-LEGACY-GUARD-REFERENCE");
+  await writeJson(root, `${evidenceDir}/api-lint.json`, incompleteApiEvidence);
+  const incompleteApiChecks = await readiness.buildV2024EvidenceChecks(root, { packetPath, allowMissingPacket: true });
+  assert.equal(incompleteApiChecks.some((check) => check.code === "V2-024-API-LINT-EVIDENCE" && check.status === "fail"), true);
+
+  await writeV2024GateEvidenceSet(root);
+
+  const duplicateRequiredApiEvidence = v2024GateEvidence("api:lint");
+  duplicateRequiredApiEvidence.checks.push({ ...duplicateRequiredApiEvidence.checks[0] });
+  duplicateRequiredApiEvidence.summary.passed = duplicateRequiredApiEvidence.checks.length;
+  await writeJson(root, `${evidenceDir}/api-lint.json`, duplicateRequiredApiEvidence);
+  const duplicateRequiredApiChecks = await readiness.buildV2024EvidenceChecks(root, { packetPath, allowMissingPacket: true });
+  assert.equal(duplicateRequiredApiChecks.some((check) => check.code === "V2-024-API-LINT-EVIDENCE" && check.status === "fail"), true);
+
+  await writeV2024GateEvidenceSet(root);
+
+  const notApplicableRequiredApiEvidence = v2024GateEvidence("api:lint");
+  notApplicableRequiredApiEvidence.checks.find((check) => check.code === "API-LINT-V2-024-ROUTES").status = "not_applicable";
+  notApplicableRequiredApiEvidence.summary.passed -= 1;
+  await writeJson(root, `${evidenceDir}/api-lint.json`, notApplicableRequiredApiEvidence);
+  const notApplicableRequiredApiChecks = await readiness.buildV2024EvidenceChecks(root, { packetPath, allowMissingPacket: true });
+  assert.equal(notApplicableRequiredApiChecks.some((check) => check.code === "V2-024-API-LINT-EVIDENCE" && check.status === "fail"), true);
+
+  await writeV2024GateEvidenceSet(root);
+
+  const result = await pack.buildReviewerPacket({ root, spec: "V2-024" });
+  assert.equal(result.ok, true, result.errors?.join("\n"));
+  const packet = await readFile(join(root, packetPath), "utf8");
+  assert.match(packet, /# V2-024 Production Readiness Reviewer Packet/);
+  assert.match(packet, /\| Artifact SHA-256 \|/);
+  assert.match(packet, /BLOCK_NOT_PRODUCTION_READY/);
+  assert.match(packet, /catalog\.published_reads\.enabled/);
+  assert.match(packet, /publish_test\.go/);
+  assert.match(packet, /snapshot_test\.go/);
+  assert.match(packet, /visibility_test\.go/);
+  assert.match(packet, /no non-authority source/i);
+
+  const completeLedger = JSON.parse(await readFile(join(root, `${evidenceDir}/verification-commands.json`), "utf8"));
+  const packetCommand = "corepack pnpm production-readiness:pack -- --spec V2-024 --out docs/release/production-readiness/v2-024/reviewer-packet.md";
+  completeLedger.commands = completeLedger.commands.filter((entry) => entry.command !== packetCommand);
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, completeLedger);
+  const missingPacketCommandChecks = await readiness.buildV2024EvidenceChecks(root, { packetPath });
+  assert.equal(missingPacketCommandChecks.some((check) => check.code === "V2-024-VERIFICATION-COMMANDS-COVERAGE" && check.status === "fail"), true);
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2024VerificationLedger());
+
+  const finalChecks = await readiness.buildV2024EvidenceChecks(root, { packetPath });
+  assert.equal(finalChecks.some((check) => check.code === "V2-024-INDEPENDENT-REVIEWER-VERDICT" && check.status === "fail"), true);
+
+  await writeFixture(root, "docs/release/production-readiness/v2-024/reviews/v2-024-independent-production-readiness-review.md", v2024ReviewerVerdict("APPROVE_PRODUCTION_READY", { packetContent: packet }));
+  const attestedReviewChecks = await readiness.buildV2024EvidenceChecks(root, { packetPath });
+  assert.equal(attestedReviewChecks.some((check) => check.code === "V2-024-INDEPENDENT-REVIEWER-VERDICT" && check.status === "fail"), false);
+
+  const digestRewrittenLedger = JSON.parse(await readFile(join(root, `${evidenceDir}/verification-commands.json`), "utf8"));
+  const digestRewrittenEntry = digestRewrittenLedger.commands.find((entry) => entry.command === "corepack pnpm api:lint --report json --spec V2-024");
+  digestRewrittenEntry.artifact_sha256 = `sha256:${"a".repeat(64)}`;
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, digestRewrittenLedger);
+  const digestRewrittenPacket = await pack.buildReviewerPacket({ root, spec: "V2-024" });
+  assert.equal(digestRewrittenPacket.ok, false);
+  const packetWithAlteredDigest = await readFile(join(root, packetPath), "utf8");
+  assert.match(packetWithAlteredDigest, new RegExp(digestRewrittenEntry.artifact_sha256));
+  const alteredDigestReviewChecks = await readiness.buildV2024EvidenceChecks(root, { packetPath });
+  assert.equal(alteredDigestReviewChecks.some((check) => check.code === "V2-024-INDEPENDENT-REVIEWER-VERDICT" && check.status === "fail"), true);
+
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2024VerificationLedger());
+  await writeV2024GateEvidenceSet(root);
+  const restoredPacket = await pack.buildReviewerPacket({ root, spec: "V2-024" });
+  assert.equal(restoredPacket.ok, true, restoredPacket.errors?.join("\n"));
+
+  const crlfEvidencePaths = [
+    `${evidenceDir}/db-migration-check.json`,
+    `${evidenceDir}/api-lint.json`,
+    `${evidenceDir}/api-check-drift.json`,
+    `${evidenceDir}/api-compat.json`,
+    `${evidenceDir}/observability-gate.json`,
+    `${evidenceDir}/security-gate.json`,
+    packetPath,
+  ];
+  for (const path of crlfEvidencePaths) {
+    const contents = await readFile(join(root, path), "utf8");
+    await writeFixture(root, path, contents.replace(/\n/g, "\r\n"));
+  }
+  const crlfChecks = await readiness.buildV2024EvidenceChecks(root, { packetPath });
+  const crlfCheckByCode = new Map(crlfChecks.map((check) => [check.code, check]));
+  for (const code of [
+    "V2-024-VERIFICATION-ARTIFACT-LINKS",
+    "V2-024-DB-EVIDENCE",
+    "V2-024-API-LINT-EVIDENCE",
+    "V2-024-API-DRIFT-EVIDENCE",
+    "V2-024-API-COMPAT-EVIDENCE",
+    "V2-024-OBSERVABILITY-EVIDENCE",
+    "V2-024-SECURITY-EVIDENCE",
+    "V2-024-PACKET-VERIFICATION-LEDGER",
+  ]) {
+    assert.equal(crlfCheckByCode.get(code).status, "pass", `${code} must be line-ending independent`);
+  }
+  const crlfPacket = await readFile(join(root, packetPath), "utf8");
+  await writeFixture(
+    root,
+    "docs/release/production-readiness/v2-024/reviews/v2-024-independent-production-readiness-review.md",
+    v2024ReviewerVerdict("APPROVE_PRODUCTION_READY", { packetContent: crlfPacket.replace(/\r\n?/g, "\n") }),
+  );
+  const crlfAttestedReviewChecks = await readiness.buildV2024EvidenceChecks(root, { packetPath });
+  assert.equal(crlfAttestedReviewChecks.some((check) => check.code === "V2-024-INDEPENDENT-REVIEWER-VERDICT" && check.status === "fail"), false, "reviewer packet attestations must be line-ending independent");
+  await writeV2024GateEvidenceSet(root);
+  const restoredPacketAfterCRLF = await pack.buildReviewerPacket({ root, spec: "V2-024" });
+  assert.equal(restoredPacketAfterCRLF.ok, true, restoredPacketAfterCRLF.errors?.join("\n"));
+
+  await writeFixture(root, "docs/release/production-readiness/v2-024/reviews/v2-024-independent-production-readiness-review.md", v2024ReviewerVerdict("APPROVE_PRODUCTION_READY", { packetContent: "wrong packet" }));
+  const mismatchedReviewChecks = await readiness.buildV2024EvidenceChecks(root, { packetPath });
+  assert.equal(mismatchedReviewChecks.some((check) => check.code === "V2-024-INDEPENDENT-REVIEWER-VERDICT" && check.status === "fail"), true);
+
+  const stalePacketLedger = v2024VerificationLedger();
+  stalePacketLedger.commands[0].summary = "passed=0 failed=1";
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, stalePacketLedger);
+  const stalePacketLedgerChecks = await readiness.buildV2024EvidenceChecks(root, { packetPath });
+  assert.equal(stalePacketLedgerChecks.some((check) => check.code === "V2-024-PACKET-VERIFICATION-LEDGER" && check.status === "fail"), true);
+
+  await writeFixture(root, `${evidenceDir}/unsafe-evidence.txt`, "support note contact ops@example.com with signed URL https://example.invalid/object?X-Amz-Signature=redacted\n");
+  const unsafeEvidence = JSON.parse(JSON.stringify(v2024VerificationLedger()));
+  unsafeEvidence.commands[0].artifacts.push(`${evidenceDir}/unsafe-evidence.txt`);
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, unsafeEvidence);
+  const privacyChecks = await readiness.buildV2024EvidenceChecks(root, { packetPath });
+  assert.equal(privacyChecks.some((check) => check.code === "V2-024-EVIDENCE-PRIVACY" && check.status === "fail"), true);
+
+  const blockedRoot = await mkdtemp(join(tmpdir(), "zapna-v2-024-blocked-packet-"));
+  await writeJson(blockedRoot, `${evidenceDir}/verification-commands.json`, v2024VerificationLedger({ failedCommand: "corepack pnpm repo:test:unit --report json" }));
+  await writeFixture(blockedRoot, "services/core/internal/catalog/publish_test.go", "func TestCatalogPublishAppliesRowsLedgerAndSafeAudit() {}\nrepair_required\nrollback\n");
+  await writeFixture(blockedRoot, "services/core/internal/catalog/snapshot_test.go", "func TestSnapshotHTTPHandlerReturnsAuthoritativePublishedCatalogSnapshot() {}\nfunc TestSnapshotHTTPHandlerRejectsUnsafePublishedFacts() {}\nstock_unavailable\nstale_version\n");
+  await writeFixture(blockedRoot, "services/core/internal/catalog/visibility_test.go", "func TestVisibilityHTTPHandlerAppliesNarrowOverlaysAndWritesSafeAudit() {}\nfunc TestVisibilityHTTPHandlerRollsBackMutationWhenAuditUnavailable() {}\naudit.write_unavailable\n");
+  await writeFixture(blockedRoot, "services/core/internal/catalog/read_handlers_test.go", "func TestCatalogReadListingsUsePublishedRowsPricePaiseStockAndSignedCursor() {}\nfunc TestCatalogReadListingDetailClassifiesMissesAndReturnsSafeSourceRefs() {}\npublished catalog authority\n");
+  await writeV2024GateEvidenceSet(blockedRoot);
+  const blockedResult = await pack.buildReviewerPacket({ root: blockedRoot, spec: "V2-024" });
+  assert.equal(blockedResult.ok, false);
+  const blockedPacket = await readFile(join(blockedRoot, packetPath), "utf8");
+  assert.match(blockedPacket, /BLOCK_NOT_PRODUCTION_READY/);
+  assert.match(blockedPacket, /repo:test:unit/);
+});
+
+test("V2-024 readiness rejects incomplete gate artifacts and mismatched checkout evidence", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-024-evidence-integrity-"));
+  const evidenceDir = "docs/release/production-readiness/v2-024/evidence";
+  const packetPath = "docs/release/production-readiness/v2-024/reviewer-packet.md";
+  const currentCheckout = v2024CheckoutStamp({ commitSha: "current-v2-024-checkout" });
+  const staleCheckout = v2024CheckoutStamp({ commitSha: "stale-v2-024-checkout" });
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2024VerificationLedger({ reviewedCheckout: currentCheckout }));
+  await writeV2024GateEvidenceSet(root, {
+    checkoutForGate: (gate) => gate === "api:lint" ? staleCheckout : currentCheckout,
+  });
+  await writeFixture(root, packetPath, `Evidence Checkout: ${v2024CheckoutStampLine(currentCheckout)}\n`);
+
+  let checks = await readiness.buildV2024EvidenceChecks(root, { packetPath, currentCheckout });
+  let byCode = new Map(checks.map((check) => [check.code, check]));
+  assert.equal(byCode.get("V2-024-CURRENT-CHECKOUT-EVIDENCE").status, "fail");
+
+  await writeJson(root, `${evidenceDir}/api-lint.json`, { gate: "api:lint", status: "pass" });
+  checks = await readiness.buildV2024EvidenceChecks(root, { packetPath, allowMissingPacket: true });
+  byCode = new Map(checks.map((check) => [check.code, check]));
+  assert.equal(byCode.get("V2-024-API-LINT-EVIDENCE").status, "fail");
+
+  const forgedLintEvidence = v2024GateEvidence("api:lint", { reviewedCheckout: currentCheckout });
+  forgedLintEvidence.checks = [{ code: "FORGED-PASS", status: "pass" }];
+  await writeJson(root, `${evidenceDir}/api-lint.json`, forgedLintEvidence);
+  checks = await readiness.buildV2024EvidenceChecks(root, { packetPath, allowMissingPacket: true });
+  byCode = new Map(checks.map((check) => [check.code, check]));
+  assert.equal(byCode.get("V2-024-API-LINT-EVIDENCE").status, "fail");
+});
+
+test("V2-024 pack command succeeds after writing a blocked reviewer packet", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-024-blocked-pack-command-"));
+  const evidenceDir = "docs/release/production-readiness/v2-024/evidence";
+  const packetPath = "docs/release/production-readiness/v2-024/reviewer-packet.md";
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2024VerificationLedger({ failedCommand: "corepack pnpm repo:test:unit --report json" }));
+  await writeV2024GateEvidenceSet(root);
+  await writeFixture(root, "services/core/internal/catalog/publish_test.go", "func TestCatalogPublishAppliesRowsLedgerAndSafeAudit() {}\nrepair_required\nrollback\n");
+  await writeFixture(root, "services/core/internal/catalog/snapshot_test.go", "func TestSnapshotHTTPHandlerReturnsAuthoritativePublishedCatalogSnapshot() {}\nfunc TestSnapshotHTTPHandlerRejectsUnsafePublishedFacts() {}\nstock_unavailable\nstale_version\n");
+  await writeFixture(root, "services/core/internal/catalog/visibility_test.go", "func TestVisibilityHTTPHandlerAppliesNarrowOverlaysAndWritesSafeAudit() {}\nfunc TestVisibilityHTTPHandlerRollsBackMutationWhenAuditUnavailable() {}\naudit.write_unavailable\n");
+  await writeFixture(root, "services/core/internal/catalog/read_handlers_test.go", "func TestCatalogReadListingsUsePublishedRowsPricePaiseStockAndSignedCursor() {}\nfunc TestCatalogReadListingDetailClassifiesMissesAndReturnsSafeSourceRefs() {}\npublished catalog authority\n");
+
+  const result = spawnSync(process.execPath, ["--experimental-strip-types", join(process.cwd(), "scripts/repo/production-readiness-pack.ts"), "--spec", "V2-024", "--out", packetPath], { cwd: root, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.status, "pass");
+  assert.match(await readFile(join(root, packetPath), "utf8"), /BLOCK_NOT_PRODUCTION_READY/);
+});
+
+test("V2-024 packet generation rejects stale checkout evidence before the packet exists", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-024-stale-packet-"));
+  spawnSync("git", ["init"], { cwd: root });
+  await writeFixture(root, "README.md", "v2-024 checkout binding\n");
+  spawnSync("git", ["add", "README.md"], { cwd: root });
+  spawnSync("git", ["-c", "user.name=Zapna Test", "-c", "user.email=zapna-test@example.invalid", "commit", "-m", "init"], { cwd: root });
+
+  const evidenceDir = "docs/release/production-readiness/v2-024/evidence";
+  const staleCheckout = v2024CheckoutStamp({ commitSha: "stale-v2-024-checkout" });
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2024VerificationLedger({ reviewedCheckout: staleCheckout }));
+  await writeV2024GateEvidenceSet(root, { checkout: staleCheckout });
+  await writeFixture(root, "services/core/internal/catalog/publish_test.go", "func TestCatalogPublishAppliesRowsLedgerAndSafeAudit() {}\nrepair_required\n");
+  await writeFixture(root, "services/core/internal/catalog/snapshot_test.go", "func TestSnapshotHTTPHandlerReturnsAuthoritativePublishedCatalogSnapshot() {}\nfunc TestSnapshotHTTPHandlerRejectsUnsafePublishedFacts() {}\n");
+  await writeFixture(root, "services/core/internal/catalog/visibility_test.go", "func TestVisibilityHTTPHandlerAppliesNarrowOverlaysAndWritesSafeAudit() {}\nfunc TestVisibilityHTTPHandlerRollsBackMutationWhenAuditUnavailable() {}\n");
+  await writeFixture(root, "services/core/internal/catalog/read_handlers_test.go", "func TestCatalogReadListingsUsePublishedRowsPricePaiseStockAndSignedCursor() {}\nfunc TestCatalogReadListingDetailClassifiesMissesAndReturnsSafeSourceRefs() {}\n");
+
+  const result = await pack.buildReviewerPacket({ root, spec: "V2-024" });
+  assert.equal(result.ok, false);
+  assert.equal(result.errors.some((error) => error.includes("must bind the verification ledger")), true, JSON.stringify(result));
+});
+
+test("V2-024 accepts a committed evidence-only descendant and rejects later source drift", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-024-evidence-commit-"));
+  const evidenceDir = "docs/release/production-readiness/v2-024/evidence";
+  const packetPath = "docs/release/production-readiness/v2-024/reviewer-packet.md";
+  spawnSync("git", ["init"], { cwd: root });
+  await writeFixture(root, "README.md", "v2-024 source checkout\n");
+  await writeFixture(root, "services/core/internal/catalog/publish_test.go", "func TestCatalogPublishAppliesRowsLedgerAndSafeAudit() {}\nrepair_required\nrollback\n");
+  await writeFixture(root, "services/core/internal/catalog/snapshot_test.go", "func TestSnapshotHTTPHandlerReturnsAuthoritativePublishedCatalogSnapshot() {}\nfunc TestSnapshotHTTPHandlerRejectsUnsafePublishedFacts() {}\nstock_unavailable\nstale_version\n");
+  await writeFixture(root, "services/core/internal/catalog/visibility_test.go", "func TestVisibilityHTTPHandlerAppliesNarrowOverlaysAndWritesSafeAudit() {}\nfunc TestVisibilityHTTPHandlerRollsBackMutationWhenAuditUnavailable() {}\naudit.write_unavailable\n");
+  await writeFixture(root, "services/core/internal/catalog/read_handlers_test.go", "func TestCatalogReadListingsUsePublishedRowsPricePaiseStockAndSignedCursor() {}\nfunc TestCatalogReadListingDetailClassifiesMissesAndReturnsSafeSourceRefs() {}\npublished catalog authority\n");
+  spawnSync("git", ["add", "."], { cwd: root });
+  spawnSync("git", ["-c", "user.name=Zapna Test", "-c", "user.email=zapna-test@example.invalid", "commit", "-m", "source"], { cwd: root });
+
+  const sourceCheckout = await readiness.currentV2024ReviewedCheckout(root);
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2024VerificationLedger({ reviewedCheckout: sourceCheckout }));
+  await writeV2024GateEvidenceSet(root, { checkout: sourceCheckout });
+  const packetResult = await pack.buildReviewerPacket({ root, spec: "V2-024" });
+  assert.equal(packetResult.ok, true, packetResult.errors?.join("\n"));
+  const reviewedPacket = await readFile(join(root, packetPath), "utf8");
+  await writeFixture(
+    root,
+    "docs/release/production-readiness/v2-024/reviews/v2-024-independent-production-readiness-review.md",
+    v2024ReviewerVerdict("BLOCK_NOT_PRODUCTION_READY", { reviewedCheckout: sourceCheckout, packetContent: reviewedPacket }),
+  );
+  spawnSync("git", ["add", "docs/release/production-readiness/v2-024", "artifacts/security"], { cwd: root });
+  spawnSync("git", ["-c", "user.name=Zapna Test", "-c", "user.email=zapna-test@example.invalid", "commit", "-m", "evidence"], { cwd: root });
+
+  let checks = await readiness.buildV2024EvidenceChecks(root, { packetPath, allowMissingPacket: true });
+  assert.equal(checks.some((check) => check.code === "V2-024-CURRENT-CHECKOUT-EVIDENCE" && check.status === "fail"), false, JSON.stringify(checks, null, 2));
+  assert.equal(checks.some((check) => check.code === "V2-024-INDEPENDENT-REVIEWER-VERDICT" && check.status === "fail"), false, JSON.stringify(checks, null, 2));
+
+  const attestedPacket = await readFile(join(root, packetPath), "utf8");
+  const regeneratedPacket = await pack.buildReviewerPacket({ root, spec: "V2-024" });
+  assert.equal(regeneratedPacket.ok, true, regeneratedPacket.errors?.join("\n"));
+  assert.equal(await readFile(join(root, packetPath), "utf8"), attestedPacket, "rebuilding a committed V2-024 evidence packet must preserve its reviewer attestation");
+  checks = await readiness.buildV2024EvidenceChecks(root, { packetPath, allowMissingPacket: true });
+  assert.equal(checks.some((check) => check.code === "V2-024-INDEPENDENT-REVIEWER-VERDICT" && check.status === "fail"), false, JSON.stringify(checks, null, 2));
+
+  spawnSync("git", ["checkout", "--orphan", "unrelated-evidence"], { cwd: root });
+  spawnSync("git", ["add", "."], { cwd: root });
+  spawnSync("git", ["-c", "user.name=Zapna Test", "-c", "user.email=zapna-test@example.invalid", "commit", "-m", "unrelated-evidence"], { cwd: root });
+  checks = await readiness.buildV2024EvidenceChecks(root, { packetPath, allowMissingPacket: true });
+  assert.equal(checks.some((check) => check.code === "V2-024-CURRENT-CHECKOUT-EVIDENCE" && check.status === "fail"), true);
+
+  await writeFixture(root, "README.md", "v2-024 source drift\n");
+  spawnSync("git", ["add", "README.md"], { cwd: root });
+  spawnSync("git", ["-c", "user.name=Zapna Test", "-c", "user.email=zapna-test@example.invalid", "commit", "-m", "source-drift"], { cwd: root });
+  checks = await readiness.buildV2024EvidenceChecks(root, { packetPath, allowMissingPacket: true });
+  assert.equal(checks.some((check) => check.code === "V2-024-CURRENT-CHECKOUT-EVIDENCE" && check.status === "fail"), true);
+});
+
+test("V2-024 readiness scans nested gate artifacts and rejects missing linked files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-024-nested-evidence-"));
+  const evidenceDir = "docs/release/production-readiness/v2-024/evidence";
+  const checkout = v2024CheckoutStamp();
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2024VerificationLedger({ reviewedCheckout: checkout }));
+  await writeV2024GateEvidenceSet(root, { checkout });
+  const nestedApiEvidence = v2024GateEvidence("api:lint", { reviewedCheckout: checkout });
+  nestedApiEvidence.artifacts = [{ path: "artifacts/security/nested-v2-024-evidence.json" }];
+  await writeJson(root, `${evidenceDir}/api-lint.json`, nestedApiEvidence);
+  await writeJson(root, "artifacts/security/nested-v2-024-evidence.json", { support_note: "redacted", contact: "ops@example.com" });
+
+  let checks = await readiness.buildV2024EvidenceChecks(root, { allowMissingPacket: true });
+  assert.equal(checks.some((check) => check.code === "V2-024-EVIDENCE-PRIVACY" && check.status === "fail"), true);
+
+  await writeJson(root, "artifacts/security/nested-v2-024-evidence.json", { status: "redacted", idempotency_key_hash: "sha256:0123456789abcdef" });
+  checks = await readiness.buildV2024EvidenceChecks(root, { allowMissingPacket: true });
+  assert.equal(checks.some((check) => check.code === "V2-024-EVIDENCE-PRIVACY" && check.status === "fail"), false);
+
+  const ledger = v2024VerificationLedger({ reviewedCheckout: checkout });
+  ledger.commands[0].artifacts = ["artifacts/security/missing-v2-024-evidence.json"];
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, ledger);
+  checks = await readiness.buildV2024EvidenceChecks(root, { allowMissingPacket: true });
+  assert.equal(checks.some((check) => check.code === "V2-024-EVIDENCE-PRIVACY" && check.status === "fail"), true);
+});
+
+test("V2-024 readiness permits only approved confidential scanner reports to remain external", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-024-external-security-evidence-"));
+  const evidenceDir = "docs/release/production-readiness/v2-024/evidence";
+  const checkout = v2024CheckoutStamp();
+  await writeJson(root, `${evidenceDir}/verification-commands.json`, v2024VerificationLedger({ reviewedCheckout: checkout }));
+  await writeV2024GateEvidenceSet(root, { checkout, includeSecurityArtifacts: false });
+
+  let checks = await readiness.buildV2024EvidenceChecks(root, { allowMissingPacket: true });
+  assert.equal(checks.some((check) => check.code === "V2-024-EVIDENCE-PRIVACY" && check.status === "fail"), false, JSON.stringify(checks, null, 2));
+
+  const securityGate = JSON.parse(await readFile(join(root, `${evidenceDir}/security-gate.json`), "utf8"));
+  securityGate.artifacts.push({ path: "artifacts/security/unapproved-v2-024-evidence.json" });
+  await writeJson(root, "artifacts/security/unapproved-v2-024-evidence.json", { status: "safe" });
+  await writeJson(root, `${evidenceDir}/security-gate.json`, securityGate);
+  checks = await readiness.buildV2024EvidenceChecks(root, { allowMissingPacket: true });
+  assert.equal(checks.some((check) => check.code === "V2-024-EVIDENCE-PRIVACY" && check.status === "fail"), true, "unapproved scanner artifacts must be rejected even when a safe local file exists");
+});
+
 test("V2-032 production readiness rejects missing evidence, conditional approval, and sensitive packet data", async () => {
   const root = await mkdtemp(join(tmpdir(), "zapna-v2-032-ready-blockers-"));
   const packetPath = "docs/release/production-readiness/v2-032/reviewer-packet.md";
@@ -1452,6 +1800,153 @@ function v2026VerificationLedger(options = {}) {
   };
 }
 
+function v2024VerificationLedger(options = {}) {
+  const checkout = options.reviewedCheckout ?? v2024CheckoutStamp();
+  const commands = [
+    'node --experimental-strip-types --test scripts/repo/api-gate.test.mjs --test-name-pattern "V2-024"',
+    'node --experimental-strip-types --test scripts/repo/db-gate.test.mjs --test-name-pattern "V2-024"',
+    'node --experimental-strip-types --test scripts/repo/observability-gate.test.mjs --test-name-pattern "V2-024"',
+    "corepack pnpm api:generate --report json --spec V2-024",
+    "corepack pnpm api:lint --report json --spec V2-024",
+    "corepack pnpm api:check-drift --report json --spec V2-024",
+    "corepack pnpm api:compat --report json --spec V2-024",
+    "corepack pnpm db:migration:check --report json --spec V2-024",
+    "corepack pnpm repo:observability -- --spec V2-024 --report json",
+    "corepack pnpm repo:security -- --spec V2-024 --report json",
+    "corepack pnpm repo:test:unit --report json",
+    "corepack pnpm repo:typecheck --report json",
+  ];
+  return {
+    schema_version: "verification-commands.v1",
+    spec_id: "V2-024",
+    commit_sha: checkout.commit_sha,
+    reviewed_checkout: checkout,
+    commands: commands
+      .filter((command) => command !== options.omitCommand)
+      .map((command) => ({
+        command,
+        exit_code: command === options.failedCommand ? 1 : 0,
+        result: command === options.failedCommand ? "failed" : "passed",
+        status: command === options.failedCommand ? "fail" : "pass",
+        started_at: "2026-07-10T00:00:00Z",
+        ended_at: "2026-07-10T00:01:00Z",
+        summary: command === options.failedCommand ? "passed=1 failed=1" : "passed=1 failed=0",
+        artifacts: v2024ArtifactsForCommand(command),
+        actor: "role:catalog_release_engineer",
+        tool: "codex",
+      })),
+  };
+}
+
+function v2024GateArtifacts() {
+  const evidenceDir = "docs/release/production-readiness/v2-024/evidence";
+  return {
+    [`${evidenceDir}/db-migration-check.json`]: "db:migration:check",
+    [`${evidenceDir}/api-lint.json`]: "api:lint",
+    [`${evidenceDir}/api-check-drift.json`]: "api:check-drift",
+    [`${evidenceDir}/api-compat.json`]: "api:compat",
+    [`${evidenceDir}/observability-gate.json`]: "repo:observability",
+    [`${evidenceDir}/security-gate.json`]: "repo:security",
+  };
+}
+
+const V2_024_TEST_GATE_CHECK_CODES = {
+  "db:migration:check": ["DRIFT-DB-V2-024-CATALOG-TABLES", "DRIFT-DB-V2-024-CATALOG-RLS", "DRIFT-DB-V2-024-MONEY-QUANTITY", "DRIFT-DB-V2-024-LISTING-MRP", "DRIFT-DB-V2-024-PUBLISHED-PRICE", "DRIFT-DB-V2-024-PUBLISH-LEDGER", "DRIFT-DB-V2-024-PUBLISH-APPROVAL-EVIDENCE", "DRIFT-DB-V2-024-CATALOG-INDEXES"],
+  "api:lint": ["API-LINT-V2-024-ROUTES", "API-LINT-V2-024-PROBLEM-CODES", "API-LINT-V2-024-IDEMPOTENCY", "API-LINT-V2-024-PAISE-QUANTITY", "API-LINT-V2-024-GENERATED-CLIENT", "API-LINT-V2-024-GUARD-REGISTRY", "API-LINT-V2-024-LEGACY-GUARD-REFERENCE", "API-LINT-V2-024-FORBIDDEN-SCOPE"],
+  "api:check-drift": ["DRIFT-OPENAPI-SNAPSHOT", "DRIFT-OPENAPI-LEGACY-ALIAS", "DRIFT-OPENAPI-COMPAT-ALIAS", "DRIFT-API-CLIENT", "DRIFT-API-MANIFEST"],
+  "api:compat": ["DRIFT-API-COMPAT", "DRIFT-OLD-CLIENT-COMPAT-FIXTURES"],
+  "repo:observability": [...Array(7).fill("OBS-V2-024-METRIC"), ...Array(7).fill("OBS-V2-024-RUNTIME-METRIC"), "OBS-V2-024-BOUNDED-LABELS"],
+  "repo:security": Array(10).fill("V2-001-POLICY-SECURITY-SCANNER"),
+};
+const V2_024_TEST_SECURITY_ARTIFACTS = [
+  "artifacts/security/gitleaks.json",
+  "artifacts/security/osv-scanner.json",
+  "artifacts/security/pnpm-audit.json",
+  "artifacts/security/license-policy.json",
+  "artifacts/security/syft.cyclonedx.json",
+  "artifacts/security/grype.json",
+  "artifacts/security/gosec.json",
+  "artifacts/security/actionlint.json",
+  "artifacts/security/zizmor.json",
+];
+
+async function writeV2024GateEvidenceSet(root, { checkout, checkoutForGate, includeSecurityArtifacts = true } = {}) {
+  for (const [path, gate] of Object.entries(v2024GateArtifacts())) {
+    const reviewedCheckout = checkoutForGate?.(gate) ?? checkout ?? v2024CheckoutStamp();
+    await writeJson(root, path, v2024GateEvidence(gate, { reviewedCheckout }));
+  }
+  if (includeSecurityArtifacts) {
+    for (const path of V2_024_TEST_SECURITY_ARTIFACTS) {
+      await writeJson(root, path, { result: "redacted" });
+    }
+  }
+  const evidenceDir = "docs/release/production-readiness/v2-024/evidence";
+  try {
+    const ledgerPath = `${evidenceDir}/verification-commands.json`;
+    const ledger = JSON.parse(await readFile(join(root, ledgerPath), "utf8"));
+    for (const entry of ledger.commands ?? []) {
+      const artifactPath = entry.artifacts?.[0];
+      if (typeof artifactPath !== "string" || !artifactPath.startsWith(`${evidenceDir}/`)) continue;
+      entry.artifact_sha256 = `sha256:${createHash("sha256").update(await readFile(join(root, artifactPath))).digest("hex")}`;
+    }
+    await writeJson(root, ledgerPath, ledger);
+  } catch {
+    // Tests that deliberately omit the ledger exercise missing-evidence failures.
+  }
+}
+
+function v2024GateEvidence(gate, { reviewedCheckout = v2024CheckoutStamp() } = {}) {
+  const checks = V2_024_TEST_GATE_CHECK_CODES[gate].map((code) => ({ code, status: "pass" }));
+  const commands = {
+    "db:migration:check": "C:\\fixture\\scripts\\repo\\db-gate.ts --report json --spec V2-024",
+    "api:lint": "C:\\fixture\\scripts\\repo\\api-gate.ts lint --report json --spec V2-024",
+    "api:check-drift": "C:\\fixture\\scripts\\repo\\api-gate.ts check-drift --report json --spec V2-024",
+    "api:compat": "C:\\fixture\\scripts\\repo\\api-gate.ts compat --report json --spec V2-024",
+    "repo:observability": "C:\\fixture\\scripts\\repo\\observability-gate.ts --spec V2-024 --report json",
+    "repo:security": "C:\\fixture\\tools\\gate-runner\\src\\security-cli.mjs --spec V2-024 --report json",
+  };
+  return {
+    schema_version: "gate-output.v1",
+    spec_id: "V2-024",
+    gate,
+    gate_id: gate.replace(/[^A-Za-z0-9]+/g, "-"),
+    commit_sha: reviewedCheckout.commit_sha,
+    reviewed_checkout: reviewedCheckout,
+    status: "pass",
+    result: "passed",
+    exit_code: 0,
+    command: commands[gate],
+    generated_at: "2026-07-10T00:00:00.000Z",
+    started_at: "2026-07-10T00:00:00.000Z",
+    ended_at: "2026-07-10T00:00:00.000Z",
+    duration_ms: 0,
+    summary: { passed: checks.length, failed: 0, warnings: 0 },
+    checks,
+    artifacts: gate === "repo:security"
+      ? V2_024_TEST_SECURITY_ARTIFACTS.map((path) => ({ path }))
+      : [],
+  };
+}
+
+function v2024ArtifactsForCommand(command) {
+  const evidenceDir = "docs/release/production-readiness/v2-024/evidence";
+  if (command.includes("db:migration:check")) return [`${evidenceDir}/db-migration-check.json`];
+  if (command.includes("api:lint")) return [`${evidenceDir}/api-lint.json`];
+  if (command.includes("api:check-drift")) return [`${evidenceDir}/api-check-drift.json`];
+  if (command.includes("api:compat")) return [`${evidenceDir}/api-compat.json`];
+  if (command.includes("repo:observability")) return [`${evidenceDir}/observability-gate.json`];
+  if (command.includes("repo:security")) return [`${evidenceDir}/security-gate.json`];
+  return [];
+}
+
+function v2024CheckoutStamp(options = {}) {
+  return v2032CheckoutStamp(options);
+}
+
+function v2024CheckoutStampLine(stamp) {
+  return v2032CheckoutStampLine(stamp);
+}
+
 function v2032VerificationLedger(options = {}) {
   const checkout = options.reviewedCheckout ?? v2032CheckoutStamp();
   return {
@@ -1594,6 +2089,23 @@ Review Source: trusted_independent_review:v2-032
 Independence Attestation: independent reviewer, separate from implementation agent
 
 ${options.conditional ? "Approval is conditional on later evidence." : "No production readiness approval is granted when the verdict blocks."}
+`;
+}
+
+function v2024ReviewerVerdict(verdict, options = {}) {
+  const checkout = options.reviewedCheckout ?? v2024CheckoutStamp();
+  const packetSha = options.packetContent
+    ? `sha256:${createHash("sha256").update(options.packetContent).digest("hex")}`
+    : "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  return `${verdict}
+
+Reviewer: v2-024-independent-production-readiness-review
+Reviewer Actor: reviewer:v2-024-independent
+Reviewed At: 2026-07-10T00:30:00.000Z
+Reviewed Packet SHA256: ${packetSha}
+Reviewed Checkout: ${v2024CheckoutStampLine(checkout)}
+Review Source: trusted_independent_review:v2-024
+Independence Attestation: independent reviewer, separate from implementation agent
 `;
 }
 

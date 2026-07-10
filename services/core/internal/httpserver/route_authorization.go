@@ -10,6 +10,7 @@ import (
 	"github.com/zapna/core/internal/api"
 	"github.com/zapna/core/internal/audit"
 	"github.com/zapna/core/internal/authz"
+	"github.com/zapna/core/internal/catalog"
 	coredb "github.com/zapna/core/internal/db"
 )
 
@@ -53,8 +54,25 @@ func withRouteTenantAuthorization(record api.RouteRecord, options Options, next 
 			writeProblem(w, r, api.NewProblem(routeAuthorizationProblemCode(err), requestIDFromResponse(w), nil, nil), nil)
 			return
 		}
+		if required := routeActionCapability(r, record); required != "" && !security.Actor.HasCapability(required) {
+			code := "auth.capability_denied"
+			if auditErr := writeAuthorizationDeniedAudit(r, requestIDFromResponse(w), record, security, "authorization.route.denied", code, map[string]any{"authz_outcome": "deny", "required_capability": required}, options); auditErr != nil {
+				writeProblem(w, r, api.NewProblem("audit.write_unavailable", requestIDFromResponse(w), nil, nil), nil)
+				return
+			}
+			writeProblem(w, r, api.NewProblem(code, requestIDFromResponse(w), nil, nil), nil)
+			return
+		}
 		next(w, r)
 	}
+}
+
+func routeActionCapability(r *http.Request, record api.RouteRecord) string {
+	if record.OperationID != "updateCatalogListingVisibility" || record.Path != "/v1/operator/catalog/listings/{listing_id}/visibility" {
+		return ""
+	}
+	action := catalog.VisibilityAction(strings.TrimSpace(requestJSONFields(r, "action")["action"]))
+	return catalog.VisibilityActionCapability(action)
 }
 
 func withRouteObjectAuthorization(record api.RouteRecord, options Options, next http.HandlerFunc) http.HandlerFunc {

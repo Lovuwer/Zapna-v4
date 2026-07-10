@@ -31,6 +31,7 @@ type MiddlewareConfig struct {
 	TTL                time.Duration
 	AuditWriter        audit.Writer
 	ReplayEvidenceHash func(*http.Request, []byte) string
+	CanonicalizeBody   func([]byte) ([]byte, error)
 	MaxBodyBytes       int64
 }
 
@@ -58,12 +59,20 @@ func Middleware(config MiddlewareConfig, next http.Handler) http.Handler {
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
+		hashBody := body
+		if config.CanonicalizeBody != nil {
+			hashBody, err = config.CanonicalizeBody(body)
+			if err != nil {
+				writeProblem(w, api.NewProblem("request.validation_failed", r.Header.Get(api.RequestIDHeader), nil, nil))
+				return
+			}
+		}
 		identity := requestIdentity(config, r)
 		requestHash, err := CanonicalRequestHash(HashInput{
 			Method:             r.Method,
 			Path:               r.URL.Path,
 			RawQuery:           r.URL.RawQuery,
-			Body:               body,
+			Body:               hashBody,
 			ActorID:            identity.ActorID,
 			ActorType:          identity.ActorType,
 			TenantID:           identity.TenantID,

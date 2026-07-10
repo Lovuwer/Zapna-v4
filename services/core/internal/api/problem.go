@@ -121,12 +121,12 @@ func V2026AuthProblemCodeSpecs() []ProblemCodeSpec {
 }
 
 func ProblemCodeSpecs() []ProblemCodeSpec {
-	return appendUniqueProblemSpecs(BaseProblemCodeSpecs(), V2026AuthProblemCodeSpecs())
+	return appendUniqueProblemSpecs(appendUniqueProblemSpecs(BaseProblemCodeSpecs(), catalogProblemCodeSpecs()), V2026AuthProblemCodeSpecs())
 }
 
 func ProblemEnvelopeCodeSpecs() []ProblemCodeSpec {
 	return appendUniqueProblemSpecs(
-		appendUniqueProblemSpecs(nonV2026AuthProblemSpecs(BaseProblemCodeSpecs()), internalAPIProblemCodeSpecs()),
+		appendUniqueProblemSpecs(appendUniqueProblemSpecs(nonV2026AuthProblemSpecs(BaseProblemCodeSpecs()), internalAPIProblemCodeSpecs()), catalogProblemCodeSpecs()),
 		V2026AuthProblemCodeSpecs(),
 	)
 }
@@ -185,6 +185,20 @@ func internalAPIProblemCodeSpecs() []ProblemCodeSpec {
 	return []ProblemCodeSpec{
 		{Code: "api.internal_version_unsupported", Title: "Internal API version unsupported", Status: 426, Detail: "The internal API version is missing or unsupported."},
 		{Code: "api.route_sunset", Title: "Route sunset", Status: 410, Detail: "The requested API route has been sunset."},
+	}
+}
+
+func catalogProblemCodeSpecs() []ProblemCodeSpec {
+	return []ProblemCodeSpec{
+		{Code: "catalog.listing_not_found", Title: "Not found", Status: 404, Detail: "The requested catalog listing was not found."},
+		{Code: "catalog.listing_not_published", Title: "Not found", Status: 404, Detail: "The requested catalog listing is not published."},
+		{Code: "catalog.price_above_mrp", Title: "Invalid catalog price", Status: 409, Detail: "The catalog selling price cannot exceed MRP."},
+		{Code: "catalog.stock_unavailable", Title: "Stock unavailable", Status: 409, Detail: "Requested stock is unavailable."},
+		{Code: "catalog.stock_unknown", Title: "Stock unknown", Status: 409, Retryable: true, Detail: "Current stock state is unknown."},
+		{Code: "catalog.stale_version", Title: "Stale catalog version", Status: 409, Retryable: true, Detail: "The catalog version is stale."},
+		{Code: "catalog.wrong_store_or_outlet", Title: "Not found", Status: 404, Detail: "The requested catalog listing is not in this store or outlet scope."},
+		{Code: "catalog.publish_not_approved", Title: "Publish not approved", Status: 409, Detail: "Catalog publish approval has not been recorded."},
+		{Code: "catalog.feature_disabled", Title: "Not found", Status: 404, Detail: "Published catalog reads are disabled."},
 	}
 }
 

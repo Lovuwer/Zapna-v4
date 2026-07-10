@@ -4,8 +4,8 @@ import { dirname, join } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { formatGateOutput } from "../../tools/gate-runner/src/lib.mjs";
-import { REQUIRED_V2_001_VERIFICATION_COMMANDS, REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_032_VERIFICATION_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, formatEvidenceMarkdown, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
-import { buildV2026EvidenceChecks, buildV2032EvidenceChecks } from "./production-readiness-gate.ts";
+import { REQUIRED_V2_001_VERIFICATION_COMMANDS, REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_024_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_032_VERIFICATION_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, formatEvidenceMarkdown, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
+import { buildV2024EvidenceChecks, buildV2026EvidenceChecks, buildV2032EvidenceChecks } from "./production-readiness-gate.ts";
 
 const DEFAULT_OUT = "docs/release/production-readiness/v2-001/reviewer-packet.md";
 const DEFAULT_EVIDENCE = "docs/release/production-readiness/v2-001/evidence/verification-commands.json";
@@ -58,6 +58,32 @@ const V2_004_CANDIDATE_EVIDENCE = {
 const V2_004_BLOCKING_PACKET_EVIDENCE_COMMANDS = new Set(
   REQUIRED_V2_004_VERIFICATION_COMMANDS.filter((command) => command.includes("corepack pnpm launch:smoke")),
 );
+
+const V2_024_OWNED_PATHS = [
+  ".gitleaks.toml",
+  "docs/plans/V2-024",
+  "docs/release/production-readiness/v2-024",
+  "docs/specs/V2-024-universal-catalog-data-model.md",
+  "packages/api-contracts/openapi",
+  "packages/api-client-ts/src/generated/core.ts",
+  "packages/api-client-ts/openapi-client-manifest.json",
+  "scripts/repo/api-gate.ts",
+  "scripts/repo/api-gate.test.mjs",
+  "scripts/repo/db-gate.ts",
+  "scripts/repo/db-gate.test.mjs",
+  "scripts/repo/observability-gate.ts",
+  "scripts/repo/observability-gate.test.mjs",
+  "scripts/repo/fixtures/v2-024",
+  "scripts/repo/production-readiness-evidence.ts",
+  "scripts/repo/production-readiness-gate.ts",
+  "scripts/repo/production-readiness-pack.ts",
+  "scripts/repo/production-readiness.test.mjs",
+  "services/core/internal/api",
+  "services/core/internal/catalog",
+  "services/core/internal/db",
+  "services/core/internal/observability",
+  "services/core/migrations/202607090024_v2_024_catalog_core.sql",
+];
 
 const V2_050_OWNED_PATHS = [
   ".github/workflows/repo-baseline.yml",
@@ -172,6 +198,9 @@ export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001
   evidencePath ??= defaultEvidenceForSpec(normalizedSpec);
   const evidenceResult = await loadVerificationEvidence(root, evidencePath);
   if (!evidenceResult.ok) {
+    if (normalizedSpec === "V2-024") {
+      return writeV2024BlockedPacket({ root, out, evidencePath, evidence: [], errors: evidenceResult.errors });
+    }
     return {
       ok: false,
       out,
@@ -184,16 +213,19 @@ export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001
   const packetRequiredCommands = requiredCommandsForPacketValidation(normalizedSpec, requiredCommands);
   const entriesForValidation = entriesForPacketValidation(normalizedSpec, evidenceResult.entries, packetRequiredCommands);
   const validation = validateVerificationEvidence(entriesForValidation, packetRequiredCommands);
+  const validationErrors = validation.ok ? [] : [
+    ...validation.missing_commands.map((command) => `Missing verification evidence for: ${command}`),
+    ...validation.invalid_entries.map((entry) => `Invalid verification evidence for ${entry.command}: ${entry.problems.join("; ")}`),
+  ];
   if (!validation.ok) {
-    return {
-      ok: false,
-      out,
-      evidencePath,
-      errors: [
-        ...validation.missing_commands.map((command) => `Missing verification evidence for: ${command}`),
-        ...validation.invalid_entries.map((entry) => `Invalid verification evidence for ${entry.command}: ${entry.problems.join("; ")}`),
-      ],
-    };
+    if (normalizedSpec !== "V2-024") {
+      return {
+        ok: false,
+        out,
+        evidencePath,
+        errors: validationErrors,
+      };
+    }
   }
   if (normalizedSpec === "V2-026") {
     const evidenceChecks = await buildV2026EvidenceChecks(root);
@@ -205,6 +237,14 @@ export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001
         evidencePath,
         errors: failedEvidenceChecks.map((check) => check.message),
       };
+    }
+  }
+  if (normalizedSpec === "V2-024") {
+    const evidenceChecks = await buildV2024EvidenceChecks(root, { packetPath: out, allowMissingPacket: true });
+    const failedEvidenceChecks = evidenceChecks.filter((check) => check.status !== "pass");
+    const errors = [...new Set([...validationErrors, ...failedEvidenceChecks.map((check) => check.message)])];
+    if (errors.length > 0) {
+      return writeV2024BlockedPacket({ root, out, evidencePath, evidence: evidenceResult.entries, reviewedCheckout: evidenceResult.metadata?.reviewed_checkout, errors });
     }
   }
   if (normalizedSpec === "V2-032") {
@@ -220,27 +260,21 @@ export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001
     }
   }
 
-  const status = run(root, "git", ["status", "--short", "--branch"]);
-  const ownedPaths = ownedPathsForSpec(normalizedSpec);
-  const changed = ownedPaths
-    ? run(root, "git", ["ls-files", "--others", "--modified", "--exclude-standard", "--", ...ownedPaths])
-    : run(root, "git", ["ls-files", "--others", "--modified", "--exclude-standard"]);
-  const diffStat = ownedPaths
-    ? run(root, "git", ["diff", "--stat", "--", ...ownedPaths])
-    : run(root, "git", ["diff", "--stat"]);
-  const commit = run(root, "git", ["rev-parse", "HEAD"]);
-  const packetGit = gitOutputsForPacket(normalizedSpec, { status, changed, diffStat });
+  const reviewedCheckout = evidenceResult.metadata?.reviewed_checkout;
+  const packetInputs = normalizedSpec === "V2-024"
+    ? v2024StablePacketInputs(reviewedCheckout)
+    : currentPacketInputs(root, normalizedSpec);
   const packet = renderPacket({
     spec: normalizedSpec,
-    status: packetGit.status,
-    changed: packetGit.changed,
-    diffStat: packetGit.diffStat,
+    status: packetInputs.status,
+    changed: packetInputs.changed,
+    diffStat: packetInputs.diffStat,
     evidencePath,
     evidence: evidenceForPacket(normalizedSpec, evidenceResult.entries),
-    commitSha: commit.stdout.trim(),
-    reviewedCheckout: evidenceResult.metadata?.reviewed_checkout,
+    commitSha: packetInputs.commitSha,
+    reviewedCheckout,
   });
-  if (normalizedSpec === "V2-026" || normalizedSpec === "V2-032") {
+  if (normalizedSpec === "V2-024" || normalizedSpec === "V2-026" || normalizedSpec === "V2-032") {
     const privacyProblems = validateNoV2026SensitiveEvidence(packet, out, { rejectSensitiveKeys: false });
     if (privacyProblems.length > 0) {
       return {
@@ -257,9 +291,61 @@ export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001
   return { ok: true, out, evidencePath, errors: [] };
 }
 
+async function writeV2024BlockedPacket({ root, out, evidencePath, evidence, reviewedCheckout, errors }) {
+  const packetInputs = v2024StablePacketInputs(reviewedCheckout);
+  const packet = renderV2024Packet({
+    status: packetInputs.status,
+    changed: packetInputs.changed,
+    diffStat: packetInputs.diffStat,
+    evidencePath,
+    evidence: evidenceForPacket("V2-024", evidence),
+    commitSha: packetInputs.commitSha,
+    reviewedCheckout,
+    blockers: errors,
+  });
+  const privacyProblems = validateNoV2026SensitiveEvidence(packet, out, { rejectSensitiveKeys: false });
+  if (privacyProblems.length > 0) {
+    return {
+      ok: false,
+      out,
+      evidencePath,
+      errors: [...errors, ...privacyProblems.map((problem) => `V2-024 reviewer packet contains sensitive evidence: ${problem}`)],
+    };
+  }
+  await mkdir(dirname(join(root, out)), { recursive: true });
+  await writeFile(join(root, out), packet);
+  return { ok: false, packetWritten: true, out, evidencePath, errors };
+}
+
+function currentPacketInputs(root, spec) {
+  const status = run(root, "git", ["status", "--short", "--branch"]);
+  const ownedPaths = ownedPathsForSpec(spec);
+  const changed = ownedPaths
+    ? run(root, "git", ["ls-files", "--others", "--modified", "--exclude-standard", "--", ...ownedPaths])
+    : run(root, "git", ["ls-files", "--others", "--modified", "--exclude-standard"]);
+  const diffStat = ownedPaths
+    ? run(root, "git", ["diff", "--stat", "--", ...ownedPaths])
+    : run(root, "git", ["diff", "--stat"]);
+  const commit = run(root, "git", ["rev-parse", "HEAD"]);
+  const packetGit = gitOutputsForPacket(spec, { status, changed, diffStat });
+  return { ...packetGit, commitSha: commit.stdout.trim() };
+}
+
+function v2024StablePacketInputs(reviewedCheckout) {
+  return {
+    status: { stdout: "" },
+    changed: { stdout: "Changed-path evidence is bound to the reviewed checkout and verification ledger." },
+    diffStat: { stdout: "Diff evidence is bound to the reviewed checkout and verification ledger." },
+    commitSha: reviewedCheckout?.commit_sha ?? "unknown",
+  };
+}
+
 function renderPacket({ spec, status, changed, diffStat, evidencePath, evidence, commitSha, reviewedCheckout }) {
   if (spec === "V2-050") {
     return renderV2050Packet({ status, changed, diffStat, evidencePath, evidence, commitSha });
+  }
+  if (spec === "V2-024") {
+    return renderV2024Packet({ status, changed, diffStat, evidencePath, evidence, commitSha, reviewedCheckout });
   }
   if (spec === "V2-026") {
     return renderV2026Packet({ status, changed, diffStat, evidencePath, evidence, commitSha, reviewedCheckout });
@@ -274,18 +360,18 @@ function renderPacket({ spec, status, changed, diffStat, evidencePath, evidence,
 }
 
 function requiredCommandsForPacketValidation(spec, requiredCommands) {
-  if (spec !== "V2-032") {
+  if (spec !== "V2-024" && spec !== "V2-032") {
     return requiredCommands;
   }
   return requiredCommands.filter((command) =>
-    !command.includes("production-readiness:pack -- --spec V2-032")
-    && !command.includes("repo:production-ready -- --spec V2-032"));
+    !command.includes(`production-readiness:pack -- --spec ${spec}`)
+    && !command.includes(`repo:production-ready -- --spec ${spec}`));
 }
 
 function entriesForPacketValidation(spec, entries, requiredCommands) {
   const scopedEntries = spec === "V2-004"
     ? entriesForRequiredCommands(entries, requiredCommands)
-    : spec === "V2-032"
+    : spec === "V2-024" || spec === "V2-032"
       ? entriesForRequiredCommands(entries, requiredCommands)
       : entries;
   if (spec !== "V2-004") {
@@ -509,6 +595,71 @@ Reviewer instruction: Your only requirement is production readiness for the decl
 
 - Implementation agents cannot self-approve production readiness.
 - V2-004 remains production-enable gated until independent review artifacts exist under docs/release/production-readiness/v2-004/reviews and the production-readiness gate approves them.
+`;
+}
+
+function renderV2024Packet({ status, changed, diffStat, evidencePath, evidence, commitSha, reviewedCheckout, blockers = [] }) {
+  return `# V2-024 Production Readiness Reviewer Packet
+
+Commit SHA: ${commitSha || reviewedCheckout?.commit_sha || "unknown"}
+Evidence Checkout: ${formatReviewedCheckout(reviewedCheckout)}
+
+## Declared Scope
+
+- Phase 1 one-store canonical catalog contract and evidence only: published read, approved publish, checkout snapshot, and operator visibility routes.
+- Owning foundations: V2-004 tenant/RLS/idempotency/audit controls, V2-026 capability enforcement, and V2-050 route and generated-client tooling.
+- The checkout authority remains Zapna published V2-024 records only. Uploads, staged rows, AI suggestions, POS files, search projections, and client caches are not authority.
+
+## Explicitly Out Of Scope
+
+- Global catalog or dedup platform, V2-048 rollout/experiment dependencies, live POS/ERP, local agent, Frappe/ERPNext/POSNext, Tally, ODBC, search authority, AI direct publish, order lifecycle, payments, picker/rider assignment, route optimization, and automatic reconciliation.
+
+## Default-Off Safe Disable
+
+- catalog.published_reads.enabled, catalog.publish_apply.enabled, catalog.ordering.enabled, catalog.operator_visibility.enabled, and catalog.emergency_pause_new_orders remain default-off contract guards.
+- Incident rollback disables catalog mutation/snapshot guards, preserves published records and catalog_publish_ledger, and blocks new publish, snapshot, and visibility mutations while repair evidence is collected.
+
+## Required Fixture Evidence
+
+- Publish, ledger, repair, and rollback smoke: services/core/internal/catalog/publish_test.go
+- Checkout snapshot rejection and authoritative-record fixtures: services/core/internal/catalog/snapshot_test.go
+- Operator visibility action, capability, idempotency, and audit fixtures: services/core/internal/catalog/visibility_test.go
+- Published-read and non-authority boundary fixtures: services/core/internal/catalog/read_handlers_test.go
+- No non-authority source may become catalog or checkout authority.
+- Route/contract, DB, observability, and security evidence is recorded in ${evidencePath}.
+
+## Privacy And Security
+
+- Evidence contains only safe IDs, hashes, counts, enums, reason codes, and artifact paths. It excludes source rows, object keys, signed URLs, prompts, support text, addresses, phone numbers, payment data, and idempotency keys.
+- The required foundation usage guide path docs/agent-guides/v2-foundation-spec-usage.md is absent in this checkout. Foundation ownership and forbidden dependencies are recorded here from AGENTS.md and the V2-024 plan instead of inventing a substitute dependency.
+
+## Verification Ledger
+
+${formatEvidenceMarkdown(evidence)}
+
+## V2-024 Changed Files
+
+${changed.stdout.trim() || "No V2-024 owned paths are currently dirty."}
+
+## V2-024 Diff Stat
+
+${diffStat.stdout.trim() || "No tracked V2-024 owned-path diff stat is available."}
+
+## Reviewed Checkout
+
+- Commit: ${commitSha || "unknown"}
+
+## Independent Reviewer Verdict
+
+BLOCK_NOT_PRODUCTION_READY
+
+The V2-024-07 packet is intentionally initialized as blocked. Only the independent V2-024-08 reviewer may record APPROVE_PRODUCTION_READY after fresh evidence is complete. Conditional approval is blocking.
+
+## Current Verification Blockers
+
+${blockers.length === 0 ? "- Awaiting independent V2-024-08 review evidence." : blockers.map((blocker) => `- ${blocker}`).join("\n")}
+
+Expected reviewer artifact: docs/release/production-readiness/v2-024/reviews/v2-024-independent-production-readiness-review.md
 `;
 }
 
@@ -789,6 +940,7 @@ export function requiredCommandsForSpec(spec) {
   if (spec === "V2-050") return REQUIRED_V2_050_VERIFICATION_COMMANDS;
   if (spec === "V2-032") return REQUIRED_V2_032_VERIFICATION_COMMANDS;
   if (spec === "V2-026") return REQUIRED_V2_026_VERIFICATION_COMMANDS;
+  if (spec === "V2-024") return REQUIRED_V2_024_VERIFICATION_COMMANDS;
   if (spec === "V2-004") return REQUIRED_V2_004_VERIFICATION_COMMANDS;
   return REQUIRED_V2_001_VERIFICATION_COMMANDS;
 }
@@ -797,6 +949,7 @@ function defaultOutForSpec(spec) {
   if (spec === "V2-050") return "docs/release/production-readiness/v2-050/reviewer-packet.md";
   if (spec === "V2-032") return "docs/release/production-readiness/v2-032/reviewer-packet.md";
   if (spec === "V2-026") return "docs/release/production-readiness/v2-026/reviewer-packet.md";
+  if (spec === "V2-024") return "docs/release/production-readiness/v2-024/reviewer-packet.md";
   if (spec === "V2-004") return "docs/release/production-readiness/v2-004/reviewer-packet.md";
   return DEFAULT_OUT;
 }
@@ -805,6 +958,7 @@ function defaultEvidenceForSpec(spec) {
   if (spec === "V2-050") return "docs/release/production-readiness/v2-050/evidence/verification-commands.json";
   if (spec === "V2-032") return "docs/release/production-readiness/v2-032/evidence/verification-commands.json";
   if (spec === "V2-026") return "docs/release/production-readiness/v2-026/evidence/verification-commands.json";
+  if (spec === "V2-024") return "docs/release/production-readiness/v2-024/evidence/verification-commands.json";
   if (spec === "V2-004") return "docs/release/production-readiness/v2-004/evidence/verification-commands.json";
   return DEFAULT_EVIDENCE;
 }
@@ -813,6 +967,7 @@ function ownedPathsForSpec(spec) {
   if (spec === "V2-050") return V2_050_OWNED_PATHS;
   if (spec === "V2-032") return V2_032_OWNED_PATHS;
   if (spec === "V2-026") return V2_026_OWNED_PATHS;
+  if (spec === "V2-024") return V2_024_OWNED_PATHS;
   if (spec === "V2-004") return V2_004_OWNED_PATHS;
   return undefined;
 }
@@ -842,14 +997,17 @@ async function main() {
   const out = valueAfter("--out") ?? defaultOutForSpec(spec);
   const evidencePath = valueAfter("--evidence") ?? defaultEvidenceForSpec(spec);
   const result = await buildReviewerPacket({ root: process.cwd(), spec, out, evidencePath });
-  const checks = result.ok
+  const blockedV2024PacketWritten = spec === "V2-024" && result.packetWritten === true;
+  const checks = result.ok || blockedV2024PacketWritten
     ? [
         {
           code: "EVIDENCE-PRODUCTION-READINESS-PACKET",
           status: "pass",
-          message: "Production readiness packet generated with command evidence.",
+          message: result.ok
+            ? "Production readiness packet generated with command evidence."
+            : "Blocked V2-024 production readiness packet generated with recorded blockers.",
           owner: "Release",
-          action: "No action required.",
+          action: result.ok ? "No action required." : "Resolve recorded blockers before requesting production readiness approval.",
           paths: [out, evidencePath],
         },
       ]

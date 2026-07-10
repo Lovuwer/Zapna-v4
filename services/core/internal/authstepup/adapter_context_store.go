@@ -423,6 +423,112 @@ func (s *AdapterContextService) ValidateAdapterContext(ctx context.Context, requ
 	return result, s.completeIdempotency(ctx, request, result)
 }
 
+func (s *AdapterContextService) ResolveReadOnlyAdapterContext(ctx context.Context, request AdapterContextRequest) (result AdapterContextResult, err error) {
+	started := time.Now()
+	defer func() {
+		result.Latency = time.Since(started)
+		if s != nil && s.Metrics != nil {
+			s.Metrics.ObserveAdapterContextValidation(result.Latency)
+		}
+		outcome := "accepted"
+		if err != nil {
+			outcome = "failed"
+		} else if !result.Decision.Allowed {
+			outcome = "denied"
+		}
+		reason := authTelemetryReasonCode(string(result.Decision.DenialReason))
+		actorType := firstNonEmpty(string(result.Context.ActorType), "unknown")
+		assurance := firstNonEmpty(string(result.Context.AssuranceLevel), string(request.Evidence.AssuranceLevel), "unknown")
+		recordAuthMetric("auth_identity_adapter_context_total", map[string]string{
+			"actor_type":  actorType,
+			"outcome":     authTelemetryOutcome(outcome),
+			"reason_code": reason,
+		})
+		recordAuthHistogram("auth_identity_adapter_latency_seconds", map[string]string{"outcome": authTelemetryOutcome(outcome)}, result.Latency.Seconds())
+		recordAuthMetric("auth_kratos_session_evidence_total", map[string]string{
+			"outcome":         authTelemetryOutcome(outcome),
+			"assurance_level": assurance,
+		})
+		eventName := string(EventAuthIdentityAdapterAccepted)
+		if outcome != "accepted" {
+			eventName = string(EventAuthIdentityAdapterDenied)
+		}
+		event := authTelemetryEvent(eventName, request.RequestID, outcome, reason, started)
+		event.Provider = "kratos"
+		attachAuthTelemetryContext(&event, result.Context)
+		emitAuthOperationalTelemetryFromContext(ctx, event, AuthTelemetryMetric{}, AuthTelemetrySpan{
+			Name: "auth.identity_adapter.read_only",
+			Attributes: mergeAuthTelemetryAttributes(map[string]string{
+				"request_id":  firstNonEmpty(request.RequestID, "unavailable"),
+				"actor_type":  actorType,
+				"outcome":     authTelemetryOutcome(outcome),
+				"reason_code": reason,
+			}, authTelemetryContextAttributes(result.Context)),
+		})
+		recordAuthTraceSpanFromContext(ctx, "auth.identity_adapter.read_only", request.RequestID, mergeAuthTelemetryAttributes(map[string]string{
+			"actor_type":  actorType,
+			"outcome":     authTelemetryOutcome(outcome),
+			"reason_code": reason,
+		}, authTelemetryContextAttributes(result.Context)))
+	}()
+
+	if s == nil || s.Store == nil {
+		decision := AdapterDecision{
+			Code:         CodeIdentityAdapterUnavailable,
+			DenialReason: DenialReasonAdapterUnavailable,
+			AuditEvent:   AuditEventIdentityAdapterDenied,
+			SafeAuditFields: map[string]any{
+				"safe_denial_reason": "adapter_context_store",
+			},
+		}
+		return AdapterContextResult{Context: AuthContext{DenialReason: decision.DenialReason}, Decision: decision}, nil
+	}
+	ctx = adapterContextContext(ctx, request.RequestID)
+	now := s.now()
+	policy := EvidencePolicy{
+		Now:                    now,
+		RequiredAssuranceLevel: request.RequiredAssuranceLevel,
+		ReferenceHasher:        s.ReferenceHasher,
+	}
+	evidenceDecision := ValidateKratosEvidence(request.Evidence, policy)
+	if !evidenceDecision.Allowed {
+		authContext := AuthContext{DenialReason: evidenceDecision.DenialReason}
+		return AdapterContextResult{Context: authContext, Decision: evidenceDecision}, nil
+	}
+	actor, actorDecision, err := s.lookupActor(ctx, request.Evidence.KratosIdentityID)
+	if err != nil {
+		return AdapterContextResult{}, err
+	}
+	if !actorDecision.Allowed {
+		decision := adapterDecisionFromAuthorization(actorDecision)
+		return AdapterContextResult{Decision: decision}, nil
+	}
+	proof := request.DeviceBindingProof
+	if proof.DeviceBindingID == "" {
+		proof.DeviceBindingID = request.DeviceBindingID
+	}
+	device, deviceDecision, err := s.Store.LookupActiveDevice(ctx, actor, request.TenantID, proof)
+	if err != nil {
+		return AdapterContextResult{}, err
+	}
+	if !deviceDecision.Allowed {
+		decision := adapterDecisionFromAuthorization(deviceDecision)
+		authContext := s.authContext(request, actor, CapabilitySnapshot{}, DevicePosture{}, decision.DenialReason)
+		return AdapterContextResult{Context: authContext, Decision: decision}, nil
+	}
+	capabilities, err := s.Store.CurrentCapabilitySnapshot(ctx, actor, request.TenantID)
+	if err != nil {
+		return AdapterContextResult{}, err
+	}
+	authContext := s.authContext(request, actor, capabilities, device, DenialReasonNone)
+	decision := AdapterDecision{
+		Allowed:         true,
+		AuditEvent:      AuditEventIdentityAdapterValidated,
+		SafeAuditFields: authContext.SafeAuditFields(),
+	}
+	return AdapterContextResult{Context: authContext, Decision: decision}, nil
+}
+
 func (s *AdapterContextService) DeviceBindingSecretDigest(deviceBindingID string, secret string) ([]byte, error) {
 	if s == nil {
 		return nil, ErrReferenceHashKeyRequired

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -401,6 +401,14 @@ test("V2-050 API lint allows canonical meta roots and rejects forbidden aliases"
   assert.equal(apiGate.isAllowedAPIPath("/v1/webhooks/{provider}/{event_family}", "V2-050"), false);
   assert.equal(apiGate.isAllowedAPIPath("/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}", "V2-032"), true);
   assert.equal(apiGate.isAllowedAPIPath("/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}", "V2-050"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/catalog/categories", "V2-024"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/catalog/listings", "V2-024"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/catalog/listings/{listing_id}", "V2-024"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/internal/catalog/publish", "V2-024"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/internal/catalog/listings/{listing_id}/snapshot", "V2-024"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/internal/catalog/publish/debug", "V2-024"), false);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/internal/catalog/listings/{listing_id}/snapshot/debug", "V2-024"), false);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/catalog/search/projections", "V2-024"), false);
   assert.equal(apiGate.isAllowedAPIPath("/v1/support/source-truth/diagnostics/{store_id}", "V2-032"), false);
   assert.equal(apiGate.isAllowedAPIPath("/v1/support/source-truth/export/{store_id}/{outlet_id}", "V2-032"), false);
   assert.equal(apiGate.isAllowedAPIPath("/v1/internal/source-truth/guardrails/check", "V2-032"), true);
@@ -413,6 +421,67 @@ test("V2-050 API lint allows canonical meta roots and rejects forbidden aliases"
   assert.equal(apiGate.isAllowedAPIPath("/v1/auth/step-up/challenges/{id}/verify", "V2-026"), false);
   assert.equal(apiGate.isAllowedAPIPath("/v1/auth/step-up/challenges/{challenge_id}/verify/", "V2-026"), false);
   assert.equal(apiGate.isAllowedAPIPath("/v1/auth/step-up/challenges/{challenge_id}/verify/complete", "V2-026"), false);
+});
+
+test("V2-024 contract gate enforces exact catalog routes, stable problems, idempotency, paise, quantity, and guards", async () => {
+  const root = process.cwd();
+  const openapi = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
+
+  const contractChecks = await apiGate.collectV2024CatalogContractChecks(root, openapi);
+  const guardChecks = await apiGate.collectV2024CatalogGuardChecks(root);
+
+  assert.equal(apiGate.isAllowedAPIPath("/v1/operator/catalog/listings/{listing_id}/visibility", "V2-024"), true);
+  assert.equal(contractChecks.every((check) => check.status === "pass"), true, JSON.stringify(contractChecks, null, 2));
+  assert.equal(guardChecks.every((check) => check.status === "pass"), true, JSON.stringify(guardChecks, null, 2));
+
+  const drifted = structuredClone(openapi);
+  delete drifted.paths["/v1/operator/catalog/listings/{listing_id}/visibility"];
+  drifted.paths["/v1/internal/catalog/publish"].post.parameters = [];
+  drifted.components.schemas.CatalogPublishListingInput.properties.selling_price_paise.type = "number";
+  drifted.components.schemas.CatalogPublishStockInput.properties.quantity_available.type = "number";
+	 drifted.paths["/v1/internal/catalog/publish"].post["x-zapna-example"] = { selling_price_paise: 99.5, quantity_available: "1.0" };
+
+  const driftChecks = await apiGate.collectV2024CatalogContractChecks(root, drifted);
+  assert.equal(driftChecks.some((check) => check.code === "API-LINT-V2-024-ROUTES" && check.status === "fail"), true);
+  assert.equal(driftChecks.some((check) => check.code === "API-LINT-V2-024-IDEMPOTENCY" && check.status === "fail"), true);
+  assert.equal(driftChecks.some((check) => check.code === "API-LINT-V2-024-PAISE-QUANTITY" && check.status === "fail"), true);
+});
+
+test("V2-024 catalog guard gate rejects legacy flags and V2-048 dependencies", async () => {
+  const root = join(tmpdir(), `zapna-api-gate-v2-024-guard-drift-${process.pid}-${Date.now()}`);
+  const catalogDir = join(root, "services/core/internal/catalog");
+  await mkdir(catalogDir, { recursive: true });
+  await writeFile(
+    join(catalogDir, "guards.go"),
+    `package catalog\n\nconst (\n  GuardPublishedReadsEnabled GuardName = \"catalog.published_reads.enabled\"\n  GuardPublishApplyEnabled GuardName = \"catalog.publish_apply.enabled\"\n  GuardOrderingEnabled GuardName = \"catalog.ordering.enabled\"\n  GuardOperatorVisibilityEnabled GuardName = \"catalog.operator_visibility.enabled\"\n  GuardEmergencyPauseNewOrders GuardName = \"catalog.emergency_pause_new_orders\"\n)\n\nfunc DefaultCatalogGuardSnapshot() CatalogGuardSnapshot { return CatalogGuardSnapshot{} }\n`,
+  );
+  await writeFile(join(catalogDir, "legacy.go"), "const legacyGuard = \"catalog.global_merge_enabled\"\n");
+
+  const checks = await apiGate.collectV2024CatalogGuardChecks(root);
+
+  assert.equal(checks.some((check) => check.code === "API-LINT-V2-024-LEGACY-GUARD-REFERENCE" && check.status === "fail"), true);
+
+  const contractDir = join(root, "packages/api-contracts/openapi");
+  await mkdir(contractDir, { recursive: true });
+  await writeFile(join(contractDir, "storefront-api.v1.openapi.json"), "{\"forbidden_dependency\":\"V2-048\"}\n");
+  const contractChecks = await apiGate.collectV2024CatalogGuardChecks(root);
+  assert.equal(contractChecks.some((check) => check.code === "API-LINT-V2-024-FORBIDDEN-SCOPE" && check.status === "fail"), true);
+
+  await writeFile(join(contractDir, "storefront-api.v1.openapi.json"), "{\"forbidden_dependency\":\"search authority\"}\n");
+  const searchAuthorityChecks = await apiGate.collectV2024CatalogGuardChecks(root);
+  assert.equal(searchAuthorityChecks.some((check) => check.code === "API-LINT-V2-024-FORBIDDEN-SCOPE" && check.status === "fail"), true);
+
+  for (const forbiddenDependency of ["global catalog", "connector marketplace", "PhonePe active payments", "order lifecycle", "picker rider assignment", "route optimization", "3PL", "automatic reconciliation", "search-engine authority"]) {
+    await writeFile(join(contractDir, "storefront-api.v1.openapi.json"), JSON.stringify({ forbidden_dependency: forbiddenDependency }));
+    const forbiddenScopeChecks = await apiGate.collectV2024CatalogGuardChecks(root);
+    assert.equal(forbiddenScopeChecks.some((check) => check.code === "API-LINT-V2-024-FORBIDDEN-SCOPE" && check.status === "fail"), true, forbiddenDependency);
+  }
+
+  const httpServerDir = join(root, "services/core/internal/httpserver");
+  await mkdir(httpServerDir, { recursive: true });
+  await writeFile(join(httpServerDir, "catalog_runtime.go"), "package httpserver\n// live erp checkout authority\n");
+  const lowercaseExternalScopeChecks = await apiGate.collectV2024CatalogGuardChecks(root);
+  assert.equal(lowercaseExternalScopeChecks.some((check) => check.code === "API-LINT-V2-024-FORBIDDEN-SCOPE" && check.status === "fail"), true);
 });
 
 test("V2-050 API lint allows only exact retired version compatibility alias", async () => {

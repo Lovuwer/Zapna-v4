@@ -42,6 +42,22 @@ export const REQUIRED_V2_004_VERIFICATION_COMMANDS = [
   "corepack pnpm repo:release-dry-run -- --spec V2-004 --candidate v2-004-staging-candidate-001 --env staging --report json",
 ];
 
+export const REQUIRED_V2_024_VERIFICATION_COMMANDS = [
+  'node --experimental-strip-types --test scripts/repo/api-gate.test.mjs --test-name-pattern "V2-024"',
+  'node --experimental-strip-types --test scripts/repo/db-gate.test.mjs --test-name-pattern "V2-024"',
+  'node --experimental-strip-types --test scripts/repo/observability-gate.test.mjs --test-name-pattern "V2-024"',
+  "corepack pnpm api:generate --report json --spec V2-024",
+  "corepack pnpm api:lint --report json --spec V2-024",
+  "corepack pnpm api:check-drift --report json --spec V2-024",
+  "corepack pnpm api:compat --report json --spec V2-024",
+  "corepack pnpm db:migration:check --report json --spec V2-024",
+  "corepack pnpm repo:observability -- --spec V2-024 --report json",
+  "corepack pnpm repo:security -- --spec V2-024 --report json",
+  "corepack pnpm repo:test:unit --report json",
+  "corepack pnpm repo:typecheck --report json",
+  "corepack pnpm production-readiness:pack -- --spec V2-024 --out docs/release/production-readiness/v2-024/reviewer-packet.md",
+];
+
 export const REQUIRED_V2_050_VERIFICATION_COMMANDS = [
   "$env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:5432/zapna_test?sslmode=disable'; Push-Location services/core; go test ./... -count=1; $code=$LASTEXITCODE; Pop-Location; exit $code",
   "corepack pnpm db:migration:check --report json --spec V2-050",
@@ -119,7 +135,8 @@ const V2_026_SENSITIVE_VALUE_PATTERNS = [
 ];
 
 export function validateVerificationEvidence(entries, requiredCommands = REQUIRED_V2_001_VERIFICATION_COMMANDS) {
-  const validateSensitiveEvidence = requiredCommands === REQUIRED_V2_026_VERIFICATION_COMMANDS
+  const validateSensitiveEvidence = requiredCommands === REQUIRED_V2_024_VERIFICATION_COMMANDS
+    || requiredCommands === REQUIRED_V2_026_VERIFICATION_COMMANDS
     || requiredCommands === REQUIRED_V2_032_VERIFICATION_COMMANDS;
   const evidenceByCommand = new Map(entries.map((entry) => [entry.command, entry]));
   const missing_commands = requiredCommands.filter((command) => !evidenceByCommand.has(command));
@@ -146,11 +163,11 @@ export function entriesForRequiredCommands(entries, requiredCommands) {
 
 export function formatEvidenceMarkdown(entries) {
   const lines = [
-    "| Command | Exit | Result | Summary | Artifacts |",
-    "| --- | ---: | --- | --- | --- |",
+    "| Command | Exit | Result | Summary | Artifacts | Artifact SHA-256 |",
+    "| --- | ---: | --- | --- | --- | --- |",
   ];
   for (const entry of entries) {
-    lines.push(`| \`${escapeTable(entry.command)}\` | ${entry.exit_code} | ${escapeTable(entry.result ?? "")} | ${escapeTable(entry.summary)} | ${escapeTable((entry.artifacts ?? []).join(", ") || "none")} |`);
+    lines.push(`| \`${escapeTable(entry.command)}\` | ${entry.exit_code} | ${escapeTable(entry.result ?? "")} | ${escapeTable(entry.summary)} | ${escapeTable((entry.artifacts ?? []).join(", ") || "none")} | ${escapeTable(entry.artifact_sha256 ?? "none")} |`);
   }
   return lines.join("\n");
 }

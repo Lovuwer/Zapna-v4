@@ -52,42 +52,44 @@ type PaginationMetadata struct {
 }
 
 type RouteRecord struct {
-	Method               string
-	Path                 string
-	OperationID          string
-	RequestSchema        string
-	ResponseSchema       string
-	Example              map[string]any
-	AuthAudience         string
-	AuthClass            string
-	AuthAdapter          string
-	TokenFreshness       string
-	TenantSource         string
-	ObjectPredicate      string
-	Capability           string
-	Capabilities         []string
-	StepUpAction         string
-	StepUpActions        []string
-	IdempotencyScope     string
-	RateLimitPolicyKey   string
-	AuditEvent           string
-	ErrorCodes           []string
-	Pagination           *PaginationMetadata
-	GeneratedClientTag   string
-	PackageExportName    string
-	APIMajor             int
-	SchemaVersion        string
-	NamespacePathPrefix  string
-	LifecycleStatus      string
-	DeprecatedAt         time.Time
-	SunsetAt             time.Time
-	ForceUpgradeAllowed  bool
-	KillSwitchAllowed    bool
-	MobileImpactRequired bool
-	ReplacementRoute     string
-	MigrationDocURL      string
-	Internal             bool
-	Hidden               bool
+	Method                string
+	Path                  string
+	OperationID           string
+	RequestSchema         string
+	ResponseSchema        string
+	Example               map[string]any
+	AuthAudience          string
+	AuthClass             string
+	AuthAdapter           string
+	TokenFreshness        string
+	TenantSource          string
+	ObjectPredicate       string
+	Capability            string
+	Capabilities          []string
+	StepUpAction          string
+	StepUpActions         []string
+	IdempotencyScope      string
+	CatalogGuard          string
+	CatalogEmergencyGuard string
+	RateLimitPolicyKey    string
+	AuditEvent            string
+	ErrorCodes            []string
+	Pagination            *PaginationMetadata
+	GeneratedClientTag    string
+	PackageExportName     string
+	APIMajor              int
+	SchemaVersion         string
+	NamespacePathPrefix   string
+	LifecycleStatus       string
+	DeprecatedAt          time.Time
+	SunsetAt              time.Time
+	ForceUpgradeAllowed   bool
+	KillSwitchAllowed     bool
+	MobileImpactRequired  bool
+	ReplacementRoute      string
+	MigrationDocURL       string
+	Internal              bool
+	Hidden                bool
 }
 
 func ValidateRouteRecord(record RouteRecord) error {
@@ -123,7 +125,7 @@ func allowedRoutePath(path string) bool {
 		return true
 	}
 	for _, prefix := range []string{
-		"/v1/customer/", "/v1/operator/", "/v1/owner/", "/v1/admin/", "/v1/auth/",
+		"/v1/customer/", "/v1/operator/", "/v1/owner/", "/v1/admin/", "/v1/auth/", "/v1/catalog/",
 		"/v1/internal/", "/v1/support/",
 		"/v1/mobile/customer/", "/v1/mobile/picker/", "/v1/mobile/rider/",
 		"/v1/web/", "/v1/webhooks/", "/v1/_meta/",
@@ -155,28 +157,31 @@ func OperationFromRouteRecord(record RouteRecord) (huma.Operation, error) {
 	}
 	security := securityRequirementFor(record)
 	extensions := map[string]any{
-		"x-zapna-tenant-source":          record.TenantSource,
-		"x-zapna-auth-class":             record.AuthClass,
-		"x-zapna-auth-adapter":           record.AuthAdapter,
-		"x-zapna-capability":             record.Capability,
-		"x-zapna-capabilities":           append([]string(nil), record.Capabilities...),
-		"x-zapna-object-auth":            record.ObjectPredicate,
-		"x-zapna-idempotency-scope":      record.IdempotencyScope,
-		"x-zapna-rate-limit":             record.RateLimitPolicyKey,
-		"x-zapna-audit-event":            record.AuditEvent,
-		"x-zapna-pagination":             record.Pagination,
-		"x-zapna-error-codes":            record.ErrorCodes,
-		"x-zapna-generated-client-tag":   record.GeneratedClientTag,
-		"x-zapna-package-export":         record.PackageExportName,
-		"x-zapna-api-major":              record.APIMajor,
-		"x-zapna-schema-version":         record.SchemaVersion,
-		"x-zapna-namespace-path-prefix":  record.NamespacePathPrefix,
-		"x-zapna-route-lifecycle-status": record.LifecycleStatus,
-		"x-zapna-force-upgrade-allowed":  record.ForceUpgradeAllowed,
-		"x-zapna-kill-switch-allowed":    record.KillSwitchAllowed,
-		"x-zapna-mobile-impact-required": record.MobileImpactRequired,
-		"x-zapna-replacement-route":      record.ReplacementRoute,
-		"x-zapna-migration-doc-url":      record.MigrationDocURL,
+		"x-zapna-tenant-source":           record.TenantSource,
+		"x-zapna-auth-audience":           record.AuthAudience,
+		"x-zapna-auth-class":              record.AuthClass,
+		"x-zapna-auth-adapter":            record.AuthAdapter,
+		"x-zapna-capability":              record.Capability,
+		"x-zapna-capabilities":            append([]string(nil), record.Capabilities...),
+		"x-zapna-object-auth":             record.ObjectPredicate,
+		"x-zapna-idempotency-scope":       record.IdempotencyScope,
+		"x-zapna-catalog-guard":           record.CatalogGuard,
+		"x-zapna-catalog-emergency-guard": record.CatalogEmergencyGuard,
+		"x-zapna-rate-limit":              record.RateLimitPolicyKey,
+		"x-zapna-audit-event":             record.AuditEvent,
+		"x-zapna-pagination":              record.Pagination,
+		"x-zapna-error-codes":             record.ErrorCodes,
+		"x-zapna-generated-client-tag":    record.GeneratedClientTag,
+		"x-zapna-package-export":          record.PackageExportName,
+		"x-zapna-api-major":               record.APIMajor,
+		"x-zapna-schema-version":          record.SchemaVersion,
+		"x-zapna-namespace-path-prefix":   record.NamespacePathPrefix,
+		"x-zapna-route-lifecycle-status":  record.LifecycleStatus,
+		"x-zapna-force-upgrade-allowed":   record.ForceUpgradeAllowed,
+		"x-zapna-kill-switch-allowed":     record.KillSwitchAllowed,
+		"x-zapna-mobile-impact-required":  record.MobileImpactRequired,
+		"x-zapna-replacement-route":       record.ReplacementRoute,
+		"x-zapna-migration-doc-url":       record.MigrationDocURL,
 	}
 	if !record.DeprecatedAt.IsZero() {
 		extensions["x-zapna-deprecated-at"] = record.DeprecatedAt.UTC().Format(time.RFC3339)
@@ -423,7 +428,7 @@ func inferNamespacePathPrefix(path string) string {
 
 func isCanonicalNamespace(prefix string) bool {
 	switch prefix {
-	case "/v1/customer", "/v1/operator", "/v1/owner", "/v1/admin", "/v1/auth",
+	case "/v1/customer", "/v1/operator", "/v1/owner", "/v1/admin", "/v1/auth", "/v1/catalog",
 		"/v1/internal", "/v1/support",
 		"/v1/mobile/customer", "/v1/mobile/picker", "/v1/mobile/rider",
 		"/v1/web/{surface}", "/v1/webhooks/{provider}", "/v1/_meta", "/v1/openapi.json", "/v1/version":
@@ -463,6 +468,12 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		baseRouteRecord(http.MethodGet, "/metrics", "getInternalMetrics", "metrics.read", AuthClassInternalNetwork, "internal", true),
 		openAPIRouteRecord(),
 		versionRouteRecord(info),
+		catalogCategoriesRouteRecord(),
+		catalogListingsRouteRecord(),
+		catalogListingDetailRouteRecord(),
+		catalogPublishRouteRecord(),
+		catalogSnapshotRouteRecord(),
+		catalogVisibilityRouteRecord(),
 		sourceTruthGuardrailCheckRouteRecord(),
 		sourceTruthDiagnosticsRouteRecord(),
 		metaRouteRecord(http.MethodGet, "/v1/_meta/version-policy", "getVersionPolicy"),
@@ -493,6 +504,245 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		adminRouteRecord(http.MethodGet, "/v1/admin/api-versioning/compatibility", "getAPIVersioningCompatibility", "api.versioning.read", "", "api_version.registry_viewed"),
 		adminRouteRecord(http.MethodPost, "/v1/admin/api-versioning/eas-rollouts/{rollout_id}/decision", "recordAPIVersioningEASRolloutDecision", "api.versioning.eas_rollout.write", "api.versioning.eas_rollout.write.v1", "api_version.eas_rollout_decision"),
 	}
+}
+
+func catalogCategoriesRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodGet, "/v1/catalog/categories", "listCatalogCategories", "catalog.read", AuthClassBearer, "customer_or_staff_or_service", false)
+	record.RequestSchema = "CatalogCategoryListRequest"
+	record.ResponseSchema = "CatalogCategoryListEnvelope"
+	record.Example = map[string]any{"categories": []any{map[string]any{"category_id": "11111111-aaaa-4aaa-8aaa-111111111111", "display_name": "Staples", "sort_order": 10}}}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "none"
+	record.RateLimitPolicyKey = "catalog.read.default.v1"
+	record.AuditEvent = "catalog.categories.read"
+	record.CatalogGuard = "catalog.published_reads.enabled"
+	record.ErrorCodes = []string{
+		"request.validation_failed",
+		"auth.capability_denied",
+		"tenant.required",
+		"tenant.context_ambiguous",
+		"rate.limit_exceeded",
+		"catalog.feature_disabled",
+		"system.dependency_unready",
+		"system.internal",
+	}
+	record.Pagination = &PaginationMetadata{
+		CursorFields:   []string{"sort_order", "display_name", "category_id"},
+		DefaultSort:    "sort_order ASC, display_name ASC, category_id ASC",
+		MaxLimit:       200,
+		AllowedFilters: []string{},
+	}
+	record.GeneratedClientTag = "catalog"
+	record.PackageExportName = "listCatalogCategories"
+	return normalizeRouteRecord(record)
+}
+
+func catalogListingsRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodGet, "/v1/catalog/listings", "listCatalogListings", "catalog.read", AuthClassBearer, "customer_or_staff_or_service", false)
+	record.RequestSchema = "CatalogListingListRequest"
+	record.ResponseSchema = "CatalogListingListEnvelope"
+	record.Example = map[string]any{"listings": []any{map[string]any{"listing_id": "11111111-bbbb-4bbb-8bbb-111111111111", "selling_price_paise": 9900, "quantity_available": "4.000"}}}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "none"
+	record.RateLimitPolicyKey = "catalog.read.default.v1"
+	record.AuditEvent = "catalog.listings.read"
+	record.CatalogGuard = "catalog.published_reads.enabled"
+	record.ErrorCodes = []string{
+		"request.validation_failed",
+		"auth.capability_denied",
+		"tenant.required",
+		"tenant.context_ambiguous",
+		"rate.limit_exceeded",
+		"catalog.feature_disabled",
+		"system.dependency_unready",
+		"system.internal",
+	}
+	record.Pagination = &PaginationMetadata{
+		CursorFields:   []string{"category_sort_order", "product_display_name", "listing_id"},
+		DefaultSort:    "category_sort_order ASC, product_display_name ASC, listing_id ASC",
+		MaxLimit:       100,
+		AllowedFilters: []string{"category_id", "search"},
+	}
+	record.GeneratedClientTag = "catalog"
+	record.PackageExportName = "listCatalogListings"
+	return normalizeRouteRecord(record)
+}
+
+func catalogListingDetailRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodGet, "/v1/catalog/listings/{listing_id}", "getCatalogListing", "catalog.read", AuthClassBearer, "customer_or_staff_or_service", false)
+	record.RequestSchema = "CatalogListingDetailRequest"
+	record.ResponseSchema = "CatalogListingDetailEnvelope"
+	record.Example = map[string]any{"listing_id": "11111111-bbbb-4bbb-8bbb-111111111111", "source_refs": []any{map[string]any{"kind": "listing_import_run", "id": "77777777-7777-4777-8777-777777777777"}}}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "none"
+	record.RateLimitPolicyKey = "catalog.read.default.v1"
+	record.AuditEvent = "catalog.listing.read"
+	record.CatalogGuard = "catalog.published_reads.enabled"
+	record.ErrorCodes = []string{
+		"request.validation_failed",
+		"auth.capability_denied",
+		"tenant.required",
+		"tenant.context_ambiguous",
+		"rate.limit_exceeded",
+		"catalog.feature_disabled",
+		"catalog.listing_not_found",
+		"catalog.listing_not_published",
+		"catalog.wrong_store_or_outlet",
+		"system.dependency_unready",
+		"system.internal",
+	}
+	record.GeneratedClientTag = "catalog"
+	record.PackageExportName = "getCatalogListing"
+	return normalizeRouteRecord(record)
+}
+
+func catalogPublishRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/internal/catalog/publish", "publishCatalog", "catalog.publish.apply", AuthClassServiceToken, "internal", true)
+	record.RequestSchema = "CatalogPublishApplyRequest"
+	record.ResponseSchema = "CatalogPublishApplyEnvelope"
+	record.Example = map[string]any{
+		"store_id":               "11111111-1111-4111-8111-111111111111",
+		"outlet_id":              "22222222-2222-4222-8222-222222222222",
+		"source_import_run_id":   "33333333-3333-4333-8333-333333333333",
+		"approved":               true,
+		"approved_evidence_ref":  "approval:publish-approval-001",
+		"approved_evidence_hash": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	}
+	record.AuthAdapter = "ZapnaServiceTokenAdapter"
+	record.TenantSource = TenantSourceWorkerSource
+	record.ObjectPredicate = "none"
+	record.IdempotencyScope = "catalog.publish.apply.v1"
+	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
+	record.AuditEvent = "catalog.publish.accepted"
+	record.CatalogGuard = "catalog.publish_apply.enabled"
+	record.ErrorCodes = []string{
+		"idempotency.key_missing",
+		"idempotency.key_invalid",
+		"idempotency.in_progress",
+		"idempotency.key_reuse",
+		"request.invalid_json",
+		"request.body_too_large",
+		"request.validation_failed",
+		"auth.capability_denied",
+		"tenant.required",
+		"tenant.context_ambiguous",
+		"rate.limit_exceeded",
+		"audit.write_unavailable",
+		"catalog.feature_disabled",
+		"catalog.wrong_store_or_outlet",
+		"catalog.publish_not_approved",
+		"catalog.price_above_mrp",
+		"catalog.stock_unavailable",
+		"catalog.stock_unknown",
+		"catalog.stale_version",
+		"system.dependency_unready",
+		"system.internal",
+	}
+	record.GeneratedClientTag = "internal-catalog"
+	record.PackageExportName = "publishCatalog"
+	record.Hidden = true
+	return normalizeRouteRecord(record)
+}
+
+func catalogSnapshotRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/internal/catalog/listings/{listing_id}/snapshot", "createCatalogListingSnapshot", "catalog.checkout.snapshot", AuthClassServiceToken, "internal", true)
+	record.RequestSchema = "CatalogSnapshotRequest"
+	record.ResponseSchema = "CatalogSnapshotEnvelope"
+	record.Example = map[string]any{
+		"store_id":                 "11111111-1111-4111-8111-111111111111",
+		"outlet_id":                "22222222-2222-4222-8222-222222222222",
+		"listing_id":               "33333333-3333-4333-8333-333333333333",
+		"expected_listing_version": 42,
+		"expected_stock_version":   7,
+		"requested_quantity":       "1.000",
+	}
+	record.AuthAdapter = "ZapnaServiceTokenAdapter"
+	record.TenantSource = TenantSourceWorkerSource
+	record.ObjectPredicate = "none"
+	record.IdempotencyScope = "catalog.checkout.snapshot.v1"
+	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
+	record.AuditEvent = "catalog.checkout.snapshot.created"
+	record.CatalogGuard = "catalog.ordering.enabled"
+	record.CatalogEmergencyGuard = "catalog.emergency_pause_new_orders"
+	record.ErrorCodes = []string{
+		"idempotency.key_missing",
+		"idempotency.key_invalid",
+		"idempotency.in_progress",
+		"idempotency.key_reuse",
+		"request.invalid_json",
+		"request.body_too_large",
+		"request.validation_failed",
+		"auth.capability_denied",
+		"api.internal_version_unsupported",
+		"tenant.required",
+		"tenant.context_ambiguous",
+		"rate.limit_exceeded",
+		"audit.write_unavailable",
+		"catalog.feature_disabled",
+		"catalog.listing_not_found",
+		"catalog.listing_not_published",
+		"catalog.wrong_store_or_outlet",
+		"catalog.price_above_mrp",
+		"catalog.stock_unavailable",
+		"catalog.stock_unknown",
+		"catalog.stale_version",
+		"system.dependency_unready",
+		"system.internal",
+	}
+	record.GeneratedClientTag = "internal-catalog"
+	record.PackageExportName = "createCatalogListingSnapshot"
+	record.Hidden = true
+	return normalizeRouteRecord(record)
+}
+
+func catalogVisibilityRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/operator/catalog/listings/{listing_id}/visibility", "updateCatalogListingVisibility", "catalog.visibility.write", AuthClassBearer, "operator", false)
+	record.RequestSchema = "CatalogVisibilityRequest"
+	record.ResponseSchema = "CatalogVisibilityEnvelope"
+	record.Example = map[string]any{
+		"store_id":                 "11111111-1111-4111-8111-111111111111",
+		"outlet_id":                "22222222-2222-4222-8222-222222222222",
+		"listing_id":               "33333333-3333-4333-8333-333333333333",
+		"action":                   "hide",
+		"reason_code":              "inventory_review",
+		"expected_listing_version": 42,
+	}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "operator_tenant_membership"
+	record.Capabilities = []string{"catalog.visibility.hide", "catalog.visibility.unhide", "catalog.visibility.pause"}
+	record.IdempotencyScope = "catalog.operator_visibility.v1"
+	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
+	record.AuditEvent = "catalog.visibility.updated"
+	record.CatalogGuard = "catalog.operator_visibility.enabled"
+	record.ErrorCodes = []string{
+		"idempotency.key_missing",
+		"idempotency.key_invalid",
+		"idempotency.in_progress",
+		"idempotency.key_reuse",
+		"request.invalid_json",
+		"request.body_too_large",
+		"request.validation_failed",
+		"auth.capability_denied",
+		"tenant.required",
+		"tenant.context_ambiguous",
+		"rate.limit_exceeded",
+		"audit.write_unavailable",
+		"catalog.feature_disabled",
+		"catalog.listing_not_found",
+		"catalog.listing_not_published",
+		"catalog.wrong_store_or_outlet",
+		"catalog.price_above_mrp",
+		"catalog.stale_version",
+		"system.dependency_unready",
+		"system.internal",
+	}
+	record.GeneratedClientTag = "operator-catalog"
+	record.PackageExportName = "updateCatalogListingVisibility"
+	return normalizeRouteRecord(record)
 }
 
 func sourceTruthGuardrailCheckRouteRecord() RouteRecord {

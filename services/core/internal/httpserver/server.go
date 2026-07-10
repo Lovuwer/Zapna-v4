@@ -25,6 +25,7 @@ import (
 	"github.com/zapna/core/internal/authstepup"
 	"github.com/zapna/core/internal/authz"
 	"github.com/zapna/core/internal/buildinfo"
+	"github.com/zapna/core/internal/catalog"
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/observability"
@@ -59,10 +60,21 @@ type Options struct {
 	SourceTruthDiagnosticsRouteSecurityResolver RouteSecurityResolver
 	SourceTruthDiagnosticsEventReader           sourcetruth.GuardrailSupportEventReader
 	SourceTruthFlags                            sourcetruth.SourceTruthFlags
+	CatalogReadDataSource                       catalog.PublishedReadDataSource
+	CatalogReadRouteSecurityResolver            RouteSecurityResolver
+	CatalogPublishDataSource                    catalog.PublishApplyDataSource
+	CatalogPublishRouteSecurityResolver         RouteSecurityResolver
+	CatalogPublishApprovalVerifier              catalog.PublishApprovalVerifier
+	CatalogSnapshotDataSource                   catalog.SnapshotDataSource
+	CatalogSnapshotRouteSecurityResolver        RouteSecurityResolver
+	CatalogVisibilityDataSource                 catalog.VisibilityDataSource
+	CatalogVisibilityRouteSecurityResolver      RouteSecurityResolver
+	CatalogGuardSnapshot                        catalog.CatalogGuardSnapshot
 	AdminService                                *apiversioning.AdminService
 	AdminContextResolver                        AdminContextResolver
 	InternalContractBearerTokenSHA256           string
 	PaginationCursorSecret                      string
+	CatalogReadPaginationCursorSecret           string
 	MetaRateLimit                               int
 	MetaRateLimitWindow                         time.Duration
 }
@@ -239,6 +251,161 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 			"api_version":    apiversioning.DefaultAPIVersion,
 		}, requestIDFromResponse(w), apiversioning.DefaultAPIVersion, options.Now()))
 	})))
+
+	catalogReadHandler := catalog.NewPublishedReadHTTPHandler(catalog.PublishedReadHTTPConfig{
+		DataSource:             options.CatalogReadDataSource,
+		GuardSnapshot:          options.CatalogGuardSnapshot,
+		ScopeResolver:          catalogReadScopeFromRouteSecurity,
+		Now:                    options.Now,
+		PaginationCursorSecret: catalogReadPaginationSecret(options),
+	})
+	for _, catalogRoute := range []struct {
+		method string
+		path   string
+	}{
+		{method: http.MethodGet, path: "/v1/catalog/categories"},
+		{method: http.MethodGet, path: "/v1/catalog/listings"},
+		{method: http.MethodGet, path: "/v1/catalog/listings/{listing_id}"},
+	} {
+		record := routeRecords[routeKey(catalogRoute.method, catalogRoute.path)]
+		registerRuntimeRouteControls(controlPlan, record,
+			runtimeControlEvidence(runtimeControlTenant, "catalog_read_authenticated_tenant_context"),
+			runtimeControlEvidence(runtimeControlRateLimit, "catalog_read_rate_limit_policy"),
+			runtimeControlEvidence(runtimeControlAudit, "catalog_read_response_audit_metadata"),
+		)
+		catalogRuntimeHandler := func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+			catalogReadHandler.ServeHTTP(w, r)
+		}
+		catalogRouteOptions := options
+		if options.CatalogReadRouteSecurityResolver != nil {
+			catalogRouteOptions.RouteSecurityResolver = options.CatalogReadRouteSecurityResolver
+		} else if options.Environment == api.EnvironmentProduction {
+			catalogRouteOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+		}
+		securedHandler := withRouteSecurityControls(record, catalogRouteOptions, routeLimiter, catalogRuntimeHandler)
+		router.Get(catalogRoute.path, withRouteLifecycle(record, options, securedHandler))
+	}
+
+	catalogPublishRecord := routeRecords[routeKey(http.MethodPost, "/v1/internal/catalog/publish")]
+	registerRuntimeRouteControls(controlPlan, catalogPublishRecord,
+		runtimeControlEvidence(runtimeControlTenant, "catalog_publish_worker_tenant_context"),
+		runtimeControlEvidence(runtimeControlRateLimit, "admin_high_risk_policy"),
+		runtimeControlEvidence(runtimeControlIdempotency, "http_idempotency_middleware"),
+		runtimeControlEvidence(runtimeControlAudit, "catalog_publish_apply_audit"),
+	)
+	catalogPublishHandler := catalog.NewPublishApplyHTTPHandler(catalog.PublishApplyHTTPConfig{
+		DataSource:       options.CatalogPublishDataSource,
+		GuardSnapshot:    options.CatalogGuardSnapshot,
+		ScopeResolver:    catalogPublishScopeFromRouteSecurity,
+		ApprovalVerifier: options.CatalogPublishApprovalVerifier,
+		AuditWriter:      options.IdempotencyAuditWriter,
+		Now:              options.Now,
+	})
+	catalogPublishOptions := options
+	if options.CatalogPublishRouteSecurityResolver != nil {
+		catalogPublishOptions.RouteSecurityResolver = options.CatalogPublishRouteSecurityResolver
+	} else if options.Environment == api.EnvironmentProduction {
+		catalogPublishOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+	}
+	catalogPublishRuntimeHandler := withRouteSecurityControls(catalogPublishRecord, catalogPublishOptions, routeLimiter, func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+		catalogPublishHandler.ServeHTTP(w, r)
+	})
+	router.Post("/v1/internal/catalog/publish", withRouteLifecycle(catalogPublishRecord, options, func(w http.ResponseWriter, r *http.Request) {
+		if options.Listener != api.ListenerInternal {
+			writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+			return
+		}
+		if internalContractRequired(options) && !internalAPIVersionAllowed(r, options) {
+			writeProblem(w, r, api.NewProblem("api.internal_version_unsupported", requestIDFromResponse(w), nil, map[string]any{"required_internal_api_version": apiversioning.InternalAPIVersion}), nil)
+			return
+		}
+		catalogPublishRuntimeHandler(w, r)
+	}))
+
+	catalogSnapshotRecord := routeRecords[routeKey(http.MethodPost, "/v1/internal/catalog/listings/{listing_id}/snapshot")]
+	registerRuntimeRouteControls(controlPlan, catalogSnapshotRecord,
+		runtimeControlEvidence(runtimeControlTenant, "catalog_snapshot_worker_tenant_context"),
+		runtimeControlEvidence(runtimeControlRateLimit, "admin_high_risk_policy"),
+		runtimeControlEvidence(runtimeControlIdempotency, "http_idempotency_middleware"),
+		runtimeControlEvidence(runtimeControlAudit, "catalog_snapshot_checkout_audit"),
+	)
+	catalogSnapshotHandler := catalog.NewSnapshotHTTPHandler(catalog.SnapshotHTTPConfig{
+		DataSource:    options.CatalogSnapshotDataSource,
+		GuardSnapshot: options.CatalogGuardSnapshot,
+		ScopeResolver: catalogSnapshotScopeFromRouteSecurity,
+		AuditWriter:   options.IdempotencyAuditWriter,
+		Now:           options.Now,
+	})
+	catalogSnapshotOptions := options
+	if options.CatalogSnapshotRouteSecurityResolver != nil {
+		catalogSnapshotOptions.RouteSecurityResolver = options.CatalogSnapshotRouteSecurityResolver
+	} else if options.Environment == api.EnvironmentProduction {
+		catalogSnapshotOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+	}
+	catalogSnapshotRuntimeHandler := withRouteSecurityControls(catalogSnapshotRecord, catalogSnapshotOptions, routeLimiter, func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+		catalogSnapshotHandler.ServeHTTP(w, r)
+	})
+	router.Post("/v1/internal/catalog/listings/{listing_id}/snapshot", withRouteLifecycle(catalogSnapshotRecord, options, func(w http.ResponseWriter, r *http.Request) {
+		if options.Listener != api.ListenerInternal {
+			writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+			return
+		}
+		if internalContractRequired(options) && !internalAPIVersionAllowed(r, options) {
+			writeProblem(w, r, api.NewProblem("api.internal_version_unsupported", requestIDFromResponse(w), nil, map[string]any{"required_internal_api_version": apiversioning.InternalAPIVersion}), nil)
+			return
+		}
+		catalogSnapshotRuntimeHandler(w, r)
+	}))
+
+	catalogVisibilityRecord := routeRecords[routeKey(http.MethodPost, "/v1/operator/catalog/listings/{listing_id}/visibility")]
+	registerRuntimeRouteControls(controlPlan, catalogVisibilityRecord,
+		runtimeControlEvidence(runtimeControlTenant, "catalog_visibility_operator_tenant_context"),
+		runtimeControlEvidence(runtimeControlObject, "catalog_visibility_operator_outlet_scope"),
+		runtimeControlEvidence(runtimeControlRateLimit, "admin_high_risk_policy"),
+		runtimeControlEvidence(runtimeControlIdempotency, "http_idempotency_middleware"),
+		runtimeControlEvidence(runtimeControlAudit, "catalog_visibility_audit"),
+	)
+	catalogVisibilityHandler := catalog.NewVisibilityHTTPHandler(catalog.VisibilityHTTPConfig{
+		DataSource:    options.CatalogVisibilityDataSource,
+		GuardSnapshot: options.CatalogGuardSnapshot,
+		ScopeResolver: catalogVisibilityScopeFromRouteSecurity,
+		AuditWriter:   options.IdempotencyAuditWriter,
+		Now:           options.Now,
+	})
+	catalogVisibilityOptions := options
+	if options.CatalogVisibilityRouteSecurityResolver != nil {
+		catalogVisibilityOptions.RouteSecurityResolver = options.CatalogVisibilityRouteSecurityResolver
+	} else if options.Environment == api.EnvironmentProduction {
+		catalogVisibilityOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+	}
+	catalogVisibilityRuntimeHandler := withRouteSecurityControls(catalogVisibilityRecord, catalogVisibilityOptions, routeLimiter, func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+		catalogVisibilityHandler.ServeHTTP(w, r)
+	})
+	catalogVisibilityDisabledHandler := withRouteRateLimit(catalogVisibilityRecord, catalogVisibilityOptions, routeLimiter, func(r *http.Request) string {
+		return clientIP(r.RemoteAddr) + ":" + catalogVisibilityRecord.Method + ":" + catalogVisibilityRecord.Path
+	}, func(w http.ResponseWriter, r *http.Request) {
+		decision := catalog.EvaluateGuard(catalog.GuardedActionOperatorVisibility, options.CatalogGuardSnapshot)
+		writeProblem(w, r, api.NewProblem(string(decision.ProblemCode), requestIDFromResponse(w), nil, map[string]any{
+			"guard":       string(decision.GuardName),
+			"reason_code": decision.ReasonCode,
+		}), nil)
+	})
+	router.Post("/v1/operator/catalog/listings/{listing_id}/visibility", withRouteLifecycle(catalogVisibilityRecord, options, func(w http.ResponseWriter, r *http.Request) {
+		if options.Listener != api.ListenerPublic {
+			writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+			return
+		}
+		if decision := catalog.EvaluateGuard(catalog.GuardedActionOperatorVisibility, options.CatalogGuardSnapshot); !decision.Allowed &&
+			options.Environment == api.EnvironmentProduction && options.CatalogVisibilityRouteSecurityResolver == nil {
+			catalogVisibilityDisabledHandler(w, r)
+			return
+		}
+		catalogVisibilityRuntimeHandler(w, r)
+	}))
 
 	sourceTruthGuardrailRecord := routeRecords[routeKey(http.MethodPost, "/v1/internal/source-truth/guardrails/check")]
 	registerRuntimeRouteControls(controlPlan, sourceTruthGuardrailRecord,
@@ -668,10 +835,182 @@ func withRouteSecurityControls(record api.RouteRecord, options Options, limiter 
 			return routeRateLimitBucketKey(policy, record, r)
 		}, handler)
 	}
+	// Wrappers execute outermost last; keep tenant authorization outside rate
+	// limiting so actor:tenant buckets can use the resolved security context.
 	if runtimeRouteRequiresAuthorization(record) {
 		handler = withRouteTenantAuthorization(record, options, handler)
 	}
 	return handler
+}
+
+func catalogReadScopeFromRouteSecurity(r *http.Request) (catalog.PublishedReadScope, error) {
+	security, ok := storefrontRouteSecurityContext(r)
+	if !ok {
+		return catalog.PublishedReadScope{}, errors.New("tenant.required")
+	}
+	storeID, err := catalogReadScopeValue(r, catalog.StoreIDHeader, "store_id")
+	if err != nil {
+		return catalog.PublishedReadScope{}, err
+	}
+	outletID, err := catalogReadScopeValue(r, catalog.OutletIDHeader, "outlet_id")
+	if err != nil {
+		return catalog.PublishedReadScope{}, err
+	}
+	requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
+	return catalog.PublishedReadScope{
+		TenantID: firstRouteAuditValue(
+			security.TenantInput.AuthenticatedTenantID,
+			security.Actor.TenantID,
+			security.Object.TenantID,
+		),
+		StoreID:   storeID,
+		OutletID:  outletID,
+		RequestID: requestID,
+		ActorID:   strings.TrimSpace(security.Actor.ID),
+		CandidateTenantIDs: []string{
+			security.TenantInput.HeaderTenantID,
+			security.TenantInput.AuthenticatedTenantID,
+			security.Actor.TenantID,
+			security.Object.TenantID,
+		},
+	}, nil
+}
+
+func catalogPublishScopeFromRouteSecurity(r *http.Request) (catalog.PublishApplyScope, error) {
+	security, ok := storefrontRouteSecurityContext(r)
+	if !ok {
+		return catalog.PublishApplyScope{}, errors.New("tenant.required")
+	}
+	storeID := strings.TrimSpace(security.Object.ProviderAccountRef)
+	outletID := strings.TrimSpace(security.Object.ID)
+	if security.Object.Type != "catalog_publish_scope" || storeID == "" || outletID == "" {
+		fields := requestJSONFields(r, "store_id", "outlet_id")
+		storeID = strings.TrimSpace(fields["store_id"])
+		outletID = strings.TrimSpace(fields["outlet_id"])
+	}
+	if storeID == "" || outletID == "" {
+		return catalog.PublishApplyScope{}, errors.New("tenant.required")
+	}
+	if objectID := strings.TrimSpace(security.Object.ID); objectID != "" && objectID != "publishCatalog" && objectID != outletID {
+		return catalog.PublishApplyScope{}, errors.New("tenant.context_ambiguous")
+	}
+	requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
+	return catalog.PublishApplyScope{
+		TenantID: firstRouteAuditValue(
+			security.TenantInput.WorkerSourceTenantID,
+			security.TenantInput.AuthenticatedTenantID,
+			security.Actor.TenantID,
+			security.Object.TenantID,
+		),
+		StoreID:   storeID,
+		OutletID:  outletID,
+		RequestID: requestID,
+		ActorID:   strings.TrimSpace(security.Actor.ID),
+		CandidateTenantIDs: []string{
+			security.TenantInput.WorkerSourceTenantID,
+			security.TenantInput.AuthenticatedTenantID,
+			security.Actor.TenantID,
+			security.Object.TenantID,
+		},
+	}, nil
+}
+
+func catalogSnapshotScopeFromRouteSecurity(r *http.Request) (catalog.SnapshotScope, error) {
+	security, ok := storefrontRouteSecurityContext(r)
+	if !ok {
+		return catalog.SnapshotScope{}, errors.New("tenant.required")
+	}
+	storeID := strings.TrimSpace(security.Object.ProviderAccountRef)
+	outletID := strings.TrimSpace(security.Object.ID)
+	if security.Object.Type != "catalog_snapshot_scope" || storeID == "" || outletID == "" {
+		fields := requestJSONFields(r, "store_id", "outlet_id")
+		storeID = strings.TrimSpace(fields["store_id"])
+		outletID = strings.TrimSpace(fields["outlet_id"])
+	}
+	if storeID == "" || outletID == "" {
+		return catalog.SnapshotScope{}, errors.New("tenant.required")
+	}
+	if objectID := strings.TrimSpace(security.Object.ID); objectID != "" && objectID != "createCatalogListingSnapshot" && objectID != outletID {
+		return catalog.SnapshotScope{}, errors.New("tenant.context_ambiguous")
+	}
+	requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
+	return catalog.SnapshotScope{
+		TenantID: firstRouteAuditValue(
+			security.TenantInput.WorkerSourceTenantID,
+			security.TenantInput.AuthenticatedTenantID,
+			security.Actor.TenantID,
+			security.Object.TenantID,
+		),
+		StoreID:   storeID,
+		OutletID:  outletID,
+		RequestID: requestID,
+		ActorID:   strings.TrimSpace(security.Actor.ID),
+		CandidateTenantIDs: []string{
+			security.TenantInput.WorkerSourceTenantID,
+			security.TenantInput.AuthenticatedTenantID,
+			security.Actor.TenantID,
+			security.Object.TenantID,
+		},
+	}, nil
+}
+
+func catalogVisibilityScopeFromRouteSecurity(r *http.Request) (catalog.VisibilityScope, error) {
+	security, ok := storefrontRouteSecurityContext(r)
+	if !ok {
+		return catalog.VisibilityScope{}, errors.New("tenant.required")
+	}
+	storeID := strings.TrimSpace(security.Object.ProviderAccountRef)
+	outletID := strings.TrimSpace(security.Object.ID)
+	if security.Object.Type != "catalog_visibility_scope" || strings.TrimSpace(security.Object.TenantID) == "" || storeID == "" || outletID == "" {
+		return catalog.VisibilityScope{}, errors.New("tenant.context_ambiguous")
+	}
+	tenantID := firstRouteAuditValue(
+		security.TenantInput.AuthenticatedTenantID,
+		security.Actor.TenantID,
+		security.Object.TenantID,
+	)
+	if tenantID == "" || tenantID != strings.TrimSpace(security.Object.TenantID) {
+		return catalog.VisibilityScope{}, errors.New("tenant.context_ambiguous")
+	}
+	requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
+	return catalog.VisibilityScope{
+		TenantID:          tenantID,
+		StoreID:           storeID,
+		OutletID:          outletID,
+		RequestID:         requestID,
+		ActorID:           strings.TrimSpace(security.Actor.ID),
+		ActorCapabilities: append([]string(nil), security.Actor.Capabilities...),
+		CandidateTenantIDs: []string{
+			security.TenantInput.AuthenticatedTenantID,
+			security.Actor.TenantID,
+			security.Object.TenantID,
+		},
+	}, nil
+}
+
+func catalogReadScopeValue(r *http.Request, headerName string, queryName string) (string, error) {
+	headerValue := strings.TrimSpace(r.Header.Get(headerName))
+	queryValue := strings.TrimSpace(r.URL.Query().Get(queryName))
+	if headerValue != "" && queryValue != "" && headerValue != queryValue {
+		return "", errors.New("tenant.context_ambiguous")
+	}
+	if headerValue != "" {
+		return headerValue, nil
+	}
+	return queryValue, nil
+}
+
+func catalogReadPaginationSecret(options Options) []byte {
+	if secret := strings.TrimSpace(options.CatalogReadPaginationCursorSecret); secret != "" {
+		return []byte(secret)
+	}
+	if options.Environment != api.EnvironmentProduction && options.Environment != api.EnvironmentStaging {
+		if secret := strings.TrimSpace(options.PaginationCursorSecret); secret != "" {
+			return []byte(secret)
+		}
+		return []byte("zapna-local-catalog-pagination-cursor-secret")
+	}
+	return nil
 }
 
 func sourceTruthGuardrailScopeValidator(r *http.Request, request sourcetruth.CheckRequest) error {
@@ -1618,6 +1957,8 @@ func withRouteIdempotency(record api.RouteRecord, options Options, next http.Han
 		TTL:                10 * time.Minute,
 		AuditWriter:        options.IdempotencyAuditWriter,
 		ReplayEvidenceHash: routeReplayEvidenceHash(record),
+		CanonicalizeBody:   routeIdempotencyBodyCanonicalizer(record),
+		MaxBodyBytes:       routeIdempotencyMaxBodyBytes(record),
 	}, http.HandlerFunc(next))
 	return handler.ServeHTTP
 }
@@ -1644,8 +1985,19 @@ func withAdminDurableRouteIdempotency(record api.RouteRecord, options Options, n
 		TTL:                10 * time.Minute,
 		AuditWriter:        options.IdempotencyAuditWriter,
 		ReplayEvidenceHash: routeReplayEvidenceHash(record),
+		MaxBodyBytes:       routeIdempotencyMaxBodyBytes(record),
 	}, http.HandlerFunc(next))
 	return handler.ServeHTTP
+}
+
+func routeIdempotencyMaxBodyBytes(record api.RouteRecord) int64 {
+	if record.Method == http.MethodPost && record.Path == "/v1/internal/catalog/publish" {
+		return catalog.PublishApplyMaxBodyBytes
+	}
+	if record.Method == http.MethodPost && record.Path == "/v1/operator/catalog/listings/{listing_id}/visibility" {
+		return catalog.VisibilityMaxBodyBytes
+	}
+	return 0
 }
 
 func adminRouteIdempotencyIdentity(r *http.Request) idempotency.Identity {
@@ -1875,6 +2227,32 @@ func routeRateLimitBucketKey(policy ratelimit.Policy, record api.RouteRecord, r 
 		return audit.HashValue("rate_limit_actor", valueOrUnknown(actorID, "unknown_actor")) + ":" +
 			audit.HashValue("rate_limit_support_case", valueOrUnknown(supportCaseID, "unknown_case")) + ":" +
 			route
+	case "actor:tenant:route":
+		actorID := ""
+		tenantID := ""
+		if security, ok := storefrontRouteSecurityContext(r); ok {
+			actorID = strings.TrimSpace(security.Actor.ID)
+			tenantID = firstRouteAuditValue(
+				security.TenantInput.AuthenticatedTenantID,
+				security.Actor.TenantID,
+				security.Object.TenantID,
+			)
+		}
+		if actorID == "" {
+			actorID = authSessionEvidenceMaterial(r)
+		}
+		if tenantID == "" {
+			tenantID = firstRouteAuditValue(
+				strings.TrimSpace(r.Header.Get("X-Zapna-Tenant-ID")),
+				strings.TrimSpace(r.URL.Query().Get("tenant_id")),
+			)
+		}
+		if tenantID == "" {
+			return ""
+		}
+		return audit.HashValue("rate_limit_actor", valueOrUnknown(actorID, "unknown_actor")) + ":" +
+			audit.HashValue("rate_limit_tenant", valueOrUnknown(tenantID, "unknown_tenant")) + ":" +
+			route
 	}
 	authorization := strings.TrimSpace(r.Header.Get("Authorization"))
 	session := strings.TrimSpace(r.Header.Get("Cookie")) + "\x00" + strings.TrimSpace(r.Header.Get("X-Kratos-Session"))
@@ -2032,6 +2410,20 @@ func routeReplayEvidenceHash(record api.RouteRecord) func(*http.Request, []byte)
 		}
 		sum := sha256.Sum256([]byte("route-idempotency-evidence-v1\x00" + record.OperationID + "\x00" + material))
 		return "sha256:" + hex.EncodeToString(sum[:])
+	}
+}
+
+func routeIdempotencyBodyCanonicalizer(record api.RouteRecord) func([]byte) ([]byte, error) {
+	if record.Method != http.MethodPost || record.Path != "/v1/operator/catalog/listings/{listing_id}/visibility" {
+		return nil
+	}
+	return func(body []byte) ([]byte, error) {
+		var payload map[string]json.RawMessage
+		if err := json.Unmarshal(body, &payload); err != nil {
+			return nil, err
+		}
+		delete(payload, "idempotency_key_hash")
+		return json.Marshal(payload)
 	}
 }
 
