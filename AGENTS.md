@@ -22,6 +22,9 @@ at the same time.
 ## Required Work Habits
 
 - Read the relevant spec and plan before implementing. (Zapna-v3-master/specs don't use this spec folder, use this : C:\Users\Joel\Documents\Zapna-v3-master\docs\specs)
+- For V2 work, read `docs/agent-guides/v2-foundation-spec-usage.md`
+  before implementing or reviewing; record the owning foundation spec and any
+  forbidden dependencies in the plan or review evidence.
 - Build on the already accepted foundation before adding new scaffolding:
   search the existing apps, packages, services, routes, specs, and plans first,
   then extend the established foundation instead of creating parallel clients,
@@ -55,11 +58,11 @@ Agent confidence is not evidence. Previous output is not fresh evidence.
 
 ## Code Review Model Policy
 
-After a GPT-5.5 implementation agent finishes and verifies work, independent
-`gpt-5.4` reviewers must review the implementation against the relevant
+After a GPT-5.6 implementation agent finishes and verifies work, independent
+`gpt-5.6 Luna` reviewers must review the implementation against the relevant
 plan and spec before the work is treated as review-clean.
 
-Use `gpt-5.4` with reasoning effort `high` by default. Use `xhigh` for
+Use `gpt-5.6 Luna` with reasoning effort `high` by default. Use `xhigh` for
 high-risk changes involving RLS, auth, payments, privacy, migrations,
 production-readiness gates, or repeated review loops.
 
@@ -69,12 +72,12 @@ policy explicitly mandates a reviewer model or reasoning effort, that required
 review remains mandatory and Luna or Terra must not replace it.
 
 When a change has separable review surfaces, spawn multiple independent
-`gpt-5.4` reviewers in parallel and give each reviewer a bounded focus.
+`gpt-5.6 Luna` reviewers in parallel and give each reviewer a bounded focus.
 Fix valid findings, rerun the required verification, rerun the
-`gpt-5.4` review, and repeat until there are no valid blocking or
+`gpt-5.6 Luna` review, and repeat until there are no valid blocking or
 material bug findings. Do not chase stylistic nits or low-value perfection.
 
-`gpt-5.4` code review is required review input, not automatic production
+`gpt-5.6 Luna` code review is required review input, not automatic production
 approval. Implementation agents still cannot self-approve production readiness.
 Do not use `gpt-5.4-mini` for required code-review loops.
 
