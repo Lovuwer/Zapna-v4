@@ -15,6 +15,12 @@ ignored confidential scanner reports. The verifier now canonicalizes text
 evidence line endings and permits only the fixed scanner-report allowlist to
 remain external; arbitrary evidence artifacts remain fail-closed.
 
+The next xhigh review found two adjacent verifier-boundary gaps: an existing
+but unapproved scanner artifact could be accepted, and reviewer packet
+attestations still hashed raw line endings. The direct `repo:security` list is
+now an exact unique allowlist, and every V2-024 packet digest is canonical
+UTF-8/LF-normalized. The final independent re-review remains required.
+
 This is a code-review record only. It is not an
 `APPROVE_PRODUCTION_READY` verdict. The required repository unit command still
 records four V2-032 failures, and the separate V2-024 independent production

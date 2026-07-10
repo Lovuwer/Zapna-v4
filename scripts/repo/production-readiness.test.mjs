@@ -539,6 +539,14 @@ test("V2-024 reviewer packet requires catalog fixture evidence and remains indep
   ]) {
     assert.equal(crlfCheckByCode.get(code).status, "pass", `${code} must be line-ending independent`);
   }
+  const crlfPacket = await readFile(join(root, packetPath), "utf8");
+  await writeFixture(
+    root,
+    "docs/release/production-readiness/v2-024/reviews/v2-024-independent-production-readiness-review.md",
+    v2024ReviewerVerdict("APPROVE_PRODUCTION_READY", { packetContent: crlfPacket.replace(/\r\n?/g, "\n") }),
+  );
+  const crlfAttestedReviewChecks = await readiness.buildV2024EvidenceChecks(root, { packetPath });
+  assert.equal(crlfAttestedReviewChecks.some((check) => check.code === "V2-024-INDEPENDENT-REVIEWER-VERDICT" && check.status === "fail"), false, "reviewer packet attestations must be line-ending independent");
   await writeV2024GateEvidenceSet(root);
   const restoredPacketAfterCRLF = await pack.buildReviewerPacket({ root, spec: "V2-024" });
   assert.equal(restoredPacketAfterCRLF.ok, true, restoredPacketAfterCRLF.errors?.join("\n"));
@@ -685,9 +693,9 @@ test("V2-024 readiness scans nested gate artifacts and rejects missing linked fi
   const checkout = v2024CheckoutStamp();
   await writeJson(root, `${evidenceDir}/verification-commands.json`, v2024VerificationLedger({ reviewedCheckout: checkout }));
   await writeV2024GateEvidenceSet(root, { checkout });
-  const nestedSecurityEvidence = v2024GateEvidence("repo:security", { reviewedCheckout: checkout });
-  nestedSecurityEvidence.artifacts = [{ path: "artifacts/security/nested-v2-024-evidence.json" }];
-  await writeJson(root, `${evidenceDir}/security-gate.json`, nestedSecurityEvidence);
+  const nestedApiEvidence = v2024GateEvidence("api:lint", { reviewedCheckout: checkout });
+  nestedApiEvidence.artifacts = [{ path: "artifacts/security/nested-v2-024-evidence.json" }];
+  await writeJson(root, `${evidenceDir}/api-lint.json`, nestedApiEvidence);
   await writeJson(root, "artifacts/security/nested-v2-024-evidence.json", { support_note: "redacted", contact: "ops@example.com" });
 
   let checks = await readiness.buildV2024EvidenceChecks(root, { allowMissingPacket: true });
@@ -716,9 +724,10 @@ test("V2-024 readiness permits only approved confidential scanner reports to rem
 
   const securityGate = JSON.parse(await readFile(join(root, `${evidenceDir}/security-gate.json`), "utf8"));
   securityGate.artifacts.push({ path: "artifacts/security/unapproved-v2-024-evidence.json" });
+  await writeJson(root, "artifacts/security/unapproved-v2-024-evidence.json", { status: "safe" });
   await writeJson(root, `${evidenceDir}/security-gate.json`, securityGate);
   checks = await readiness.buildV2024EvidenceChecks(root, { allowMissingPacket: true });
-  assert.equal(checks.some((check) => check.code === "V2-024-EVIDENCE-PRIVACY" && check.status === "fail"), true);
+  assert.equal(checks.some((check) => check.code === "V2-024-EVIDENCE-PRIVACY" && check.status === "fail"), true, "unapproved scanner artifacts must be rejected even when a safe local file exists");
 });
 
 test("V2-032 production readiness rejects missing evidence, conditional approval, and sensitive packet data", async () => {

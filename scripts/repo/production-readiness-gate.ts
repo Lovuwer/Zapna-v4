@@ -873,8 +873,11 @@ function v2024GateEvidencePassed(evidence, gate) {
   if (gate !== "repo:security") {
     return true;
   }
-  const securityArtifactPaths = new Set(v2024DirectArtifactPaths(evidence));
-  return V2_024_SECURITY_ARTIFACT_PATHS.every((path) => securityArtifactPaths.has(path));
+  const securityArtifactPaths = v2024DirectArtifactPaths(evidence);
+  const securityArtifactPathSet = new Set(securityArtifactPaths);
+  return securityArtifactPaths.length === V2_024_SECURITY_ARTIFACT_PATHS.length
+    && securityArtifactPathSet.size === V2_024_SECURITY_ARTIFACT_PATHS.length
+    && V2_024_SECURITY_ARTIFACT_PATHS.every((path) => securityArtifactPathSet.has(path));
 }
 
 function v2024GateCommandMatches(command, gate) {
@@ -987,6 +990,8 @@ function collectV2024EvidenceArtifactPaths(value, sourcePath, pendingArtifactPat
         problems.push(`${sourcePath} contains an unsafe evidence artifact path: ${artifactPath}`);
       } else if (v2024ApprovedExternalSecurityArtifact(sourcePath, value, artifactPath)) {
         // Confidential scanner reports are produced by the security gate and intentionally excluded from Git.
+      } else if (v2024SecurityGateArtifactReference(sourcePath, value)) {
+        problems.push(`${sourcePath} contains a non-allowlisted security artifact: ${artifactPath}`);
       } else {
         pendingArtifactPaths.push(artifactPath);
       }
@@ -1001,13 +1006,21 @@ function collectV2024EvidenceArtifactPaths(value, sourcePath, pendingArtifactPat
 }
 
 function v2024ApprovedExternalSecurityArtifact(sourcePath, value, artifactPath) {
-  return sourcePath === `${V2_024_EVIDENCE_DIR}/security-gate.json`
-    && value?.gate === "repo:security"
+  return v2024SecurityGateArtifactReference(sourcePath, value)
     && V2_024_SECURITY_ARTIFACT_PATHS.includes(artifactPath);
 }
 
+function v2024SecurityGateArtifactReference(sourcePath, value) {
+  return sourcePath === `${V2_024_EVIDENCE_DIR}/security-gate.json`
+    && value?.gate === "repo:security";
+}
+
 function v2024EvidenceArtifactDigest(contents) {
-  return `sha256:${createHash("sha256").update(v2024CanonicalEvidenceText(contents.toString("utf8")), "utf8").digest("hex")}`;
+  return v2024CanonicalTextDigest(contents.toString("utf8"));
+}
+
+function v2024CanonicalTextDigest(value) {
+  return `sha256:${createHash("sha256").update(v2024CanonicalEvidenceText(value), "utf8").digest("hex")}`;
 }
 
 function v2024CanonicalEvidenceText(value) {
@@ -1102,7 +1115,7 @@ function v2024ReviewerVerdictEvidenceProblems(content, { verification, packetCon
     problems.push("reviewed checkout digest must match verification ledger");
   }
   if (packetContent) {
-    const expectedPacketSha = `sha256:${createHash("sha256").update(packetContent).digest("hex")}`;
+    const expectedPacketSha = v2024CanonicalTextDigest(packetContent);
     if (fields.get("Reviewed Packet SHA256") !== expectedPacketSha) {
       problems.push("reviewed packet SHA-256 must match reviewer packet content");
     }

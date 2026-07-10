@@ -22,6 +22,7 @@ Declared scope: V2-024-07 contracts, default-off catalog guard evidence, observa
 - Allow evidence-only descendant commits after an ancestry check and exact dirty-state comparison; reject both source drift and unrelated Git histories.
 - Treat a successfully written blocked V2-024 reviewer packet as a successful packet-generation command while preserving its blockers in the packet and retaining the failed repository-unit command as readiness-blocking evidence.
 - Normalize CRLF/LF differences before validating V2-024 evidence digests or extracting the reviewer-packet ledger. The nine fixed confidential scanner-report references emitted by `repo:security` remain external to Git; arbitrary artifact references remain resolved and privacy-scanned fail-closed.
+- Treat the `repo:security` direct artifact list as an exact, unique allowlist of the nine confidential scanner reports. Any additional direct reference fails even if it points to a present, privacy-safe local file. Use the same LF-normalized SHA-256 representation for reviewer packet attestations as for V2-024 evidence artifacts.
 
 ## Final Verification
 
@@ -35,6 +36,7 @@ Declared scope: V2-024-07 contracts, default-off catalog guard evidence, observa
 - The GPT-5.4 high-risk evidence pass found that V2-024 required checks accepted `not_applicable`, blocked packet generation self-invalidated the packet command, and checked-in evidence required restamping after hardening. The mandatory-check and packet-command findings were fixed; the stale-evidence finding is resolved by the final restamp below. The suggested acceptance of the failing V2-032 full-unit result was not adopted because the plan and AGENTS.md require that command to remain blocking.
 - The GPT Luna production pass found the RLS and quantity-metric misclassifications and the evidence-only ancestry gap. All three were fixed with regression coverage.
 - A subsequent GPT-5.4 xhigh production pass found that Windows CRLF checkouts broke artifact digests and packet-ledger parsing, and that clean checkouts could not contain ignored confidential scanner reports. Both conditions now have focused regression coverage and are resolved without weakening arbitrary artifact validation.
+- The following GPT-5.4 xhigh re-review found that the scanner-report allowlist was presence-only and that reviewer packet attestations still hashed raw line endings. Both were corrected with adversarial tests for an existing safe but unapproved artifact and a valid LF attestation checked out as CRLF.
 
 ## Review Status
 
