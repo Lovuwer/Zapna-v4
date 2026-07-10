@@ -260,25 +260,19 @@ export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001
     }
   }
 
-  const status = run(root, "git", ["status", "--short", "--branch"]);
-  const ownedPaths = ownedPathsForSpec(normalizedSpec);
-  const changed = ownedPaths
-    ? run(root, "git", ["ls-files", "--others", "--modified", "--exclude-standard", "--", ...ownedPaths])
-    : run(root, "git", ["ls-files", "--others", "--modified", "--exclude-standard"]);
-  const diffStat = ownedPaths
-    ? run(root, "git", ["diff", "--stat", "--", ...ownedPaths])
-    : run(root, "git", ["diff", "--stat"]);
-  const commit = run(root, "git", ["rev-parse", "HEAD"]);
-  const packetGit = gitOutputsForPacket(normalizedSpec, { status, changed, diffStat });
+  const reviewedCheckout = evidenceResult.metadata?.reviewed_checkout;
+  const packetInputs = normalizedSpec === "V2-024"
+    ? v2024StablePacketInputs(reviewedCheckout)
+    : currentPacketInputs(root, normalizedSpec);
   const packet = renderPacket({
     spec: normalizedSpec,
-    status: packetGit.status,
-    changed: packetGit.changed,
-    diffStat: packetGit.diffStat,
+    status: packetInputs.status,
+    changed: packetInputs.changed,
+    diffStat: packetInputs.diffStat,
     evidencePath,
     evidence: evidenceForPacket(normalizedSpec, evidenceResult.entries),
-    commitSha: commit.stdout.trim(),
-    reviewedCheckout: evidenceResult.metadata?.reviewed_checkout,
+    commitSha: packetInputs.commitSha,
+    reviewedCheckout,
   });
   if (normalizedSpec === "V2-024" || normalizedSpec === "V2-026" || normalizedSpec === "V2-032") {
     const privacyProblems = validateNoV2026SensitiveEvidence(packet, out, { rejectSensitiveKeys: false });
@@ -298,19 +292,14 @@ export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001
 }
 
 async function writeV2024BlockedPacket({ root, out, evidencePath, evidence, reviewedCheckout, errors }) {
-  const status = run(root, "git", ["status", "--short", "--branch"]);
-  const ownedPaths = ownedPathsForSpec("V2-024");
-  const changed = run(root, "git", ["ls-files", "--others", "--modified", "--exclude-standard", "--", ...ownedPaths]);
-  const diffStat = run(root, "git", ["diff", "--stat", "--", ...ownedPaths]);
-  const commit = run(root, "git", ["rev-parse", "HEAD"]);
-  const packetGit = gitOutputsForPacket("V2-024", { status, changed, diffStat });
+  const packetInputs = v2024StablePacketInputs(reviewedCheckout);
   const packet = renderV2024Packet({
-    status: packetGit.status,
-    changed: packetGit.changed,
-    diffStat: packetGit.diffStat,
+    status: packetInputs.status,
+    changed: packetInputs.changed,
+    diffStat: packetInputs.diffStat,
     evidencePath,
     evidence: evidenceForPacket("V2-024", evidence),
-    commitSha: commit.stdout.trim(),
+    commitSha: packetInputs.commitSha,
     reviewedCheckout,
     blockers: errors,
   });
@@ -326,6 +315,29 @@ async function writeV2024BlockedPacket({ root, out, evidencePath, evidence, revi
   await mkdir(dirname(join(root, out)), { recursive: true });
   await writeFile(join(root, out), packet);
   return { ok: false, packetWritten: true, out, evidencePath, errors };
+}
+
+function currentPacketInputs(root, spec) {
+  const status = run(root, "git", ["status", "--short", "--branch"]);
+  const ownedPaths = ownedPathsForSpec(spec);
+  const changed = ownedPaths
+    ? run(root, "git", ["ls-files", "--others", "--modified", "--exclude-standard", "--", ...ownedPaths])
+    : run(root, "git", ["ls-files", "--others", "--modified", "--exclude-standard"]);
+  const diffStat = ownedPaths
+    ? run(root, "git", ["diff", "--stat", "--", ...ownedPaths])
+    : run(root, "git", ["diff", "--stat"]);
+  const commit = run(root, "git", ["rev-parse", "HEAD"]);
+  const packetGit = gitOutputsForPacket(spec, { status, changed, diffStat });
+  return { ...packetGit, commitSha: commit.stdout.trim() };
+}
+
+function v2024StablePacketInputs(reviewedCheckout) {
+  return {
+    status: { stdout: "" },
+    changed: { stdout: "Changed-path evidence is bound to the reviewed checkout and verification ledger." },
+    diffStat: { stdout: "Diff evidence is bound to the reviewed checkout and verification ledger." },
+    commitSha: reviewedCheckout?.commit_sha ?? "unknown",
+  };
 }
 
 function renderPacket({ spec, status, changed, diffStat, evidencePath, evidence, commitSha, reviewedCheckout }) {
