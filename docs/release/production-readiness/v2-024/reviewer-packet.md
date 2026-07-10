@@ -1,7 +1,7 @@
 # V2-024 Production Readiness Reviewer Packet
 
-Commit SHA: bace8ec968cda16080579486cc248893446df7e3
-Evidence Checkout: commit_sha=bace8ec968cda16080579486cc248893446df7e3 dirty=true dirty_paths_sha256=sha256:c15b56ddce76547322a6c6457685d834f352fe02bf8ee09b79aaaad18b859485 dirty_tree_sha256=sha256:3437979afd737511694292c9a8a5ff1fe02adb407d01b2cdf2b0b57387a26219 dirty_path_count=1
+Commit SHA: e442c384a7c5d89bcc74a9d5724f7e7f75ccfb7d
+Evidence Checkout: commit_sha=e442c384a7c5d89bcc74a9d5724f7e7f75ccfb7d dirty=false dirty_paths_sha256=sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 dirty_tree_sha256=sha256:646df2a0588d12392775ab77f2f2443ab2c13cfcc284d04bb597b02caf6be723 dirty_path_count=0
 
 ## Declared Scope
 
@@ -40,12 +40,12 @@ Evidence Checkout: commit_sha=bace8ec968cda16080579486cc248893446df7e3 dirty=tru
 | `node --experimental-strip-types --test scripts/repo/db-gate.test.mjs --test-name-pattern "V2-024"` | 0 | passed | V2-024 database gate test run completed: tests=119 passed=119 failed=0. | none | none |
 | `node --experimental-strip-types --test scripts/repo/observability-gate.test.mjs --test-name-pattern "V2-024"` | 0 | passed | V2-024 observability gate test run completed: tests=23 passed=23 failed=0. | none | none |
 | `corepack pnpm api:generate --report json --spec V2-024` | 0 | passed | OpenAPI snapshot, generated TypeScript client, and manifest regenerated: passed=1 failed=0. | packages/api-contracts/openapi/storefront-api.v1.openapi.json, packages/api-contracts/openapi/core.v1.json, packages/api-client-ts/src/generated/core.ts, packages/api-client-ts/openapi-client-manifest.json | none |
-| `corepack pnpm api:lint --report json --spec V2-024` | 0 | passed | API lint completed: passed=1055 failed=0. | docs/release/production-readiness/v2-024/evidence/api-lint.json | sha256:8f5275117fcae2bd3ef7bb3b4a07b97233ecb54d4ffaab05563a21b837666deb |
-| `corepack pnpm api:check-drift --report json --spec V2-024` | 0 | passed | API drift gate completed: passed=5 failed=0. | docs/release/production-readiness/v2-024/evidence/api-check-drift.json | sha256:ce16b6a3a280cd25bbfe81cd587830ae014dc164ec203b539514bb89bcfda569 |
-| `corepack pnpm api:compat --report json --spec V2-024` | 0 | passed | API compatibility gate completed: passed=2 failed=0. | docs/release/production-readiness/v2-024/evidence/api-compat.json | sha256:fbcb6d8e4ad80e5e106066b299649fe75202f40a63bf6553cd6f16e1e7690ea6 |
-| `corepack pnpm db:migration:check --report json --spec V2-024` | 0 | passed | Database migration gate completed: passed=56 failed=0. | docs/release/production-readiness/v2-024/evidence/db-migration-check.json | sha256:e1ef12a08f60bb10d0c3660ded15bf86453bae4ee28480007c588864c4e76b19 |
-| `corepack pnpm repo:observability -- --spec V2-024 --report json` | 0 | passed | Observability gate completed: passed=15 failed=0. | docs/release/production-readiness/v2-024/evidence/observability-gate.json | sha256:12c3fd933f9a11f295cb811d2cdcfc88fb9e603883df9fb3184eed650545583a |
-| `corepack pnpm repo:security -- --spec V2-024 --report json` | 0 | passed | Security gate completed: passed=35 failed=0. | docs/release/production-readiness/v2-024/evidence/security-gate.json | sha256:6fc396fc1648b731d9365245ae1ff4cb28af430e3f143c29bf375ee5b9f4f546 |
+| `corepack pnpm api:lint --report json --spec V2-024` | 0 | passed | API lint completed: passed=1055 failed=0. | docs/release/production-readiness/v2-024/evidence/api-lint.json | sha256:d7622a1786392f3cc73b23a50c5d02082b3dd32d6a84de4dc99dc71b1aba753b |
+| `corepack pnpm api:check-drift --report json --spec V2-024` | 0 | passed | API drift gate completed: passed=5 failed=0. | docs/release/production-readiness/v2-024/evidence/api-check-drift.json | sha256:03136c985e03364d6486fa637a0299f8fe36df890a6514e4125f47a71b0cee50 |
+| `corepack pnpm api:compat --report json --spec V2-024` | 0 | passed | API compatibility gate completed: passed=2 failed=0. | docs/release/production-readiness/v2-024/evidence/api-compat.json | sha256:bf6b5ce59c19b0415950f7b1a3281ab03d5ea79fb821f7f8f5a43e8ea365bb64 |
+| `corepack pnpm db:migration:check --report json --spec V2-024` | 0 | passed | Database migration gate completed: passed=56 failed=0. | docs/release/production-readiness/v2-024/evidence/db-migration-check.json | sha256:2886f2d88a2cd450f830fa4101cd40dbfbdee5d4968bd1246ccc42b4d260f348 |
+| `corepack pnpm repo:observability -- --spec V2-024 --report json` | 0 | passed | Observability gate completed: passed=15 failed=0. | docs/release/production-readiness/v2-024/evidence/observability-gate.json | sha256:8619127fecfba05517e40811df0d7c20eaabb6a9a8350f3b4c1763bc9a18fff8 |
+| `corepack pnpm repo:security -- --spec V2-024 --report json` | 0 | passed | Security gate completed: passed=35 failed=0. | docs/release/production-readiness/v2-024/evidence/security-gate.json | sha256:c89a5561f3d969072a631d7cdad8a453229b290c5fa5b47493c52279bc212177 |
 | `corepack pnpm repo:test:unit --report json` | 1 | failed | Repository unit suite completed: passed=453 failed=4. Failures are V2-032 forbidden-scope checklist and collector tests outside V2-024-07 ownership. | none | none |
 | `corepack pnpm repo:typecheck --report json` | 0 | passed | Repository TypeScript typecheck completed: passed=1 failed=0. | none | none |
 | `corepack pnpm production-readiness:pack -- --spec V2-024 --out docs/release/production-readiness/v2-024/reviewer-packet.md` | 0 | passed | Blocked V2-024 reviewer packet generated; the repository-unit command records four V2-032 forbidden-scope checklist and collector failures. | docs/release/production-readiness/v2-024/reviewer-packet.md | none |
@@ -58,27 +58,24 @@ docs/release/production-readiness/v2-024/evidence/api-lint.json
 docs/release/production-readiness/v2-024/evidence/db-migration-check.json
 docs/release/production-readiness/v2-024/evidence/observability-gate.json
 docs/release/production-readiness/v2-024/evidence/security-gate.json
-docs/release/production-readiness/v2-024/evidence/v2-024-07-verification.md
 docs/release/production-readiness/v2-024/evidence/verification-commands.json
 docs/release/production-readiness/v2-024/reviewer-packet.md
-services/core/internal/db/tenant_context.go
 
 ## V2-024 Diff Stat
 
-.../v2-024/evidence/api-check-drift.json           | 10 +--
- .../v2-024/evidence/api-compat.json                | 10 +--
- .../v2-024/evidence/api-lint.json                  | 10 +--
- .../v2-024/evidence/db-migration-check.json        | 10 +--
- .../v2-024/evidence/observability-gate.json        | 10 +--
- .../v2-024/evidence/security-gate.json             | 10 +--
- .../v2-024/evidence/v2-024-07-verification.md      |  4 +-
- .../v2-024/evidence/verification-commands.json     | 40 +++++------
- .../production-readiness/v2-024/reviewer-packet.md | 83 ++++++----------------
- 9 files changed, 73 insertions(+), 114 deletions(-)
+.../v2-024/evidence/api-check-drift.json           | 12 ++--
+ .../v2-024/evidence/api-compat.json                | 12 ++--
+ .../v2-024/evidence/api-lint.json                  | 12 ++--
+ .../v2-024/evidence/db-migration-check.json        | 12 ++--
+ .../v2-024/evidence/observability-gate.json        | 12 ++--
+ .../v2-024/evidence/security-gate.json             | 12 ++--
+ .../v2-024/evidence/verification-commands.json     | 76 +++++++++++-----------
+ .../production-readiness/v2-024/reviewer-packet.md | 31 +++++----
+ 8 files changed, 89 insertions(+), 90 deletions(-)
 
 ## Reviewed Checkout
 
-- Commit: bace8ec968cda16080579486cc248893446df7e3
+- Commit: e442c384a7c5d89bcc74a9d5724f7e7f75ccfb7d
 
 ## Independent Reviewer Verdict
 

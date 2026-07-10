@@ -12,7 +12,7 @@
   "started_at": "2026-07-10T04:49:25.746Z",
   "ended_at": "2026-07-10T04:49:25.746Z",
   "duration_ms": 0,
-  "commit_sha": "bace8ec968cda16080579486cc248893446df7e3",
+  "commit_sha": "e442c384a7c5d89bcc74a9d5724f7e7f75ccfb7d",
   "branch": "local",
   "ci_run_id": "local",
   "correlation_id": "local-api:lint",
@@ -11128,10 +11128,10 @@
   ],
   "spec_id": "V2-024",
   "reviewed_checkout": {
-    "commit_sha": "bace8ec968cda16080579486cc248893446df7e3",
-    "dirty": true,
-    "dirty_paths_sha256": "sha256:c15b56ddce76547322a6c6457685d834f352fe02bf8ee09b79aaaad18b859485",
-    "dirty_tree_sha256": "sha256:3437979afd737511694292c9a8a5ff1fe02adb407d01b2cdf2b0b57387a26219",
-    "dirty_path_count": 1
+    "commit_sha": "e442c384a7c5d89bcc74a9d5724f7e7f75ccfb7d",
+    "dirty": false,
+    "dirty_paths_sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "dirty_tree_sha256": "sha256:646df2a0588d12392775ab77f2f2443ab2c13cfcc284d04bb597b02caf6be723",
+    "dirty_path_count": 0
   }
 }
