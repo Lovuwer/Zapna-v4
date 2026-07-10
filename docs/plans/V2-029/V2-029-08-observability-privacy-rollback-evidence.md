@@ -36,6 +36,11 @@
 - Create: `ops/runbooks/v2-029-upload-incident.md`
 - Create: `docs/release/production-readiness/v2-029/rollback-drill.md`
 
+## Draft PR Continuity
+
+- [ ] Before implementation, confirm the open V2-029 draft PR created by Plan 01 targets `main` and this worktree is on its head branch.
+- [ ] After scoped verification, commit only these owned files and push the existing draft PR branch. Do not open another PR.
+
 ## Tasks
 
 - [ ] Add failing observability-gate tests for `upload_requests_total`, `upload_finalize_rejections_total`, `upload_scan_transitions_total`, `upload_processing_failures_total`, `upload_ready_checks_total`, and `upload_emergency_pause_active`.

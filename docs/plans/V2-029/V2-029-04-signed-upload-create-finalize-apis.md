@@ -32,6 +32,11 @@
 - Modify: `services/core/internal/httpserver/server.go`
 - Modify: `services/core/internal/httpserver/server_test.go`
 
+## Draft PR Continuity
+
+- [ ] Before implementation, confirm the open V2-029 draft PR created by Plan 01 targets `main` and this worktree is on its head branch.
+- [ ] After scoped verification, commit only these owned files and push the existing draft PR branch. Do not open another PR.
+
 ## Tasks
 
 - [ ] Add failing handler tests for `POST /v1/uploads/stock-sheets` and `POST /v1/uploads/product-images`: missing capability, wrong store/outlet, disabled guard, invalid kind/type/size, missing idempotency key, replay, and idempotency-key reuse all fail with stable problems.

@@ -31,6 +31,11 @@
 - Modify: `services/core/internal/httpserver/server.go`
 - Modify: `services/core/internal/httpserver/server_test.go`
 
+## Draft PR Continuity
+
+- [ ] Before implementation, confirm the open V2-029 draft PR created by Plan 01 targets `main` and this worktree is on its head branch.
+- [ ] After scoped verification, commit only these owned files and push the existing draft PR branch. Do not open another PR.
+
 ## Tasks
 
 - [ ] Add failing route tests for `GET /v1/internal/uploads/{upload_id}/ready-for-parse` and `GET /v1/internal/uploads/{upload_id}/ready-image`: missing internal-version header, missing service capability, kind mismatch, wrong tenant/store/outlet, non-ready state, non-clean scan, terminal state, and guard-pause recovery behavior.

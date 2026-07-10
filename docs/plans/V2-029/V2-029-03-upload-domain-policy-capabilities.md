@@ -30,6 +30,11 @@
 - Create: `services/core/internal/uploads/policy_test.go`
 - Create: `services/core/internal/uploads/test_fixtures.go`
 
+## Draft PR Continuity
+
+- [ ] Before implementation, confirm the open V2-029 draft PR created by Plan 01 targets `main` and this worktree is on its head branch.
+- [ ] After scoped verification, commit only these owned files and push the existing draft PR branch. Do not open another PR.
+
 ## Tasks
 
 - [ ] Add failing unit tests for the exact stable problem codes: `upload.kind_not_allowed`, `upload.content_type_not_allowed`, `upload.size_limit_exceeded`, `upload.checksum_mismatch`, `upload.not_finalized`, `upload.scan_pending`, `upload.quarantined`, `upload.deleted`, `upload.wrong_store_or_outlet`, and `upload.feature_disabled`.

@@ -33,6 +33,11 @@
 - Create: `services/core/internal/jobs/upload_process_test.go`
 - Modify: `services/core/internal/uploads/postgres_store.go`
 
+## Draft PR Continuity
+
+- [ ] Before implementation, confirm the open V2-029 draft PR created by Plan 01 targets `main` and this worktree is on its head branch.
+- [ ] After scoped verification, commit only these owned files and push the existing draft PR branch. Do not open another PR.
+
 ## Tasks
 
 - [ ] Add failing scanner tests for clean, infected, unavailable, malformed-result, retry, replay, and cross-scope outcomes. Scanner unavailability must leave the upload non-ready and downstream checks must fail closed.
