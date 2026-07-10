@@ -288,6 +288,35 @@ type CatalogSnapshotEnvelope struct {
 	Meta ResponseMeta            `json:"meta"`
 }
 
+type CatalogVisibilityRequest struct {
+	StoreID                string `json:"store_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	OutletID               string `json:"outlet_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	ListingID              string `json:"listing_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	Action                 string `json:"action" required:"true" enum:"hide,unhide,pause" doc:"Narrow post-publish visibility action; it cannot change product, price, stock, image, or import facts."`
+	ReasonCode             string `json:"reason_code" required:"true" enum:"inventory_review,incident_response,stock_unavailable,quality_hold,compliance_hold,catalog_correction,seasonal_pause,operator_review" doc:"Closed operational reason code only; free-form operator text is not accepted."`
+	ExpectedListingVersion int64  `json:"expected_listing_version" required:"true" minimum:"1" doc:"Required optimistic-lock version for the current listing."`
+	IdempotencyKeyHash     string `json:"idempotency_key_hash,omitempty" minLength:"71" maxLength:"71" pattern:"^sha256:[0-9a-f]{64}$" doc:"Optional echo of Idempotency-Key hash; when sent it must match the request header and does not affect replay identity."`
+}
+
+type CatalogVisibilityListingResponse struct {
+	ListingID         string `json:"listing_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	PreviousStatus    string `json:"previous_status" enum:"published,hidden"`
+	Status            string `json:"status" enum:"published,hidden"`
+	IsOrderable       bool   `json:"is_orderable"`
+	Version           int64  `json:"version" minimum:"1"`
+	SourceImportRunID string `json:"source_import_run_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+}
+
+type CatalogVisibilityResponse struct {
+	Listing       CatalogVisibilityListingResponse `json:"listing"`
+	AuditEventRef string                           `json:"audit_event_ref" minLength:"71" maxLength:"71" pattern:"^sha256:[0-9a-f]{64}$"`
+}
+
+type CatalogVisibilityEnvelope struct {
+	Data CatalogVisibilityResponse `json:"data"`
+	Meta ResponseMeta              `json:"meta"`
+}
+
 type CatalogPublishApplyRequest struct {
 	StoreID              string                   `json:"store_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
 	OutletID             string                   `json:"outlet_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
@@ -418,6 +447,18 @@ type catalogSnapshotOutput struct {
 	ZapnaIdempotencyReplayed string                  `header:"X-Zapna-Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
 	IdempotencyReplayed      string                  `header:"Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
 	Body                     CatalogSnapshotEnvelope `nameHint:"CatalogSnapshotEnvelope"`
+}
+
+type catalogVisibilityInput struct {
+	ListingID      string `path:"listing_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Opaque listing UUID for the existing published catalog row."`
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for safe replay of this visibility overlay request."`
+	Body           CatalogVisibilityRequest
+}
+
+type catalogVisibilityOutput struct {
+	ZapnaIdempotencyReplayed string                    `header:"X-Zapna-Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
+	IdempotencyReplayed      string                    `header:"Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
+	Body                     CatalogVisibilityEnvelope `nameHint:"CatalogVisibilityEnvelope"`
 }
 
 type SourceTruthGuardrailCheckRequest struct {
@@ -1137,6 +1178,22 @@ func registerV2024CatalogDocumentationRoutes(app huma.API) {
 			Meta: sampleResponseMeta(),
 		}}, nil
 	})
+	huma.Register(app, operationWithProblem(catalogVisibilityRouteRecord(), "updateCatalogListingVisibility"), func(context.Context, *catalogVisibilityInput) (*catalogVisibilityOutput, error) {
+		return &catalogVisibilityOutput{Body: CatalogVisibilityEnvelope{
+			Data: CatalogVisibilityResponse{
+				Listing: CatalogVisibilityListingResponse{
+					ListingID:         "33333333-3333-4333-8333-333333333333",
+					PreviousStatus:    "published",
+					Status:            "hidden",
+					IsOrderable:       false,
+					Version:           43,
+					SourceImportRunID: "77777777-7777-4777-8777-777777777777",
+				},
+				AuditEventRef: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			},
+			Meta: sampleResponseMeta(),
+		}}, nil
+	})
 }
 
 func registerV2026AuthDocumentationRoutes(app huma.API) {
@@ -1472,6 +1529,8 @@ func applyV2024CatalogPublishEnumModes(doc map[string]any) {
 		{schemaName: "CatalogPublishApplyResponse", fields: []string{"classification"}},
 		{schemaName: "CatalogPublishApplyWarning", fields: []string{"code"}},
 		{schemaName: "CatalogSnapshotRequest", fields: []string{"source_authority"}},
+		{schemaName: "CatalogVisibilityRequest", fields: []string{"action", "reason_code"}},
+		{schemaName: "CatalogVisibilityListingResponse", fields: []string{"previous_status", "status"}},
 	} {
 		schema, ok := schemas[item.schemaName].(map[string]any)
 		if !ok {

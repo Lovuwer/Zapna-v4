@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	coredb "github.com/zapna/core/internal/db"
 )
 
 var (
@@ -170,6 +172,10 @@ type Writer interface {
 	WriteAudit(ctx context.Context, entry Entry) error
 }
 
+type TxWriter interface {
+	WriteAuditTx(ctx context.Context, tx coredb.Tx, entry Entry) error
+}
+
 const AuthSecurityEventSchemaVersion = "auth-security-event-v1"
 
 type SecurityEvent struct {
@@ -231,6 +237,19 @@ func RequiredWrite(ctx context.Context, writer Writer, entry Entry) error {
 			return fmt.Errorf("%w: %v", ErrAuditWriteFailed, err)
 		}
 		return nil
+	}
+	return nil
+}
+
+func RequiredWriteTx(ctx context.Context, writer TxWriter, tx coredb.Tx, entry Entry) error {
+	if err := ValidateEntry(entry); err != nil {
+		return err
+	}
+	if writer == nil || tx == nil {
+		return fmt.Errorf("%w: %v", ErrAuditWriteFailed, ErrAuditStoreUnavailable)
+	}
+	if err := writer.WriteAuditTx(ctx, tx, entry); err != nil {
+		return fmt.Errorf("%w: %v", ErrAuditWriteFailed, err)
 	}
 	return nil
 }
@@ -330,6 +349,10 @@ func (w *MemoryWriter) WriteAudit(_ context.Context, entry Entry) error {
 	defer w.mu.Unlock()
 	w.Entries = append(w.Entries, entry)
 	return nil
+}
+
+func (w *MemoryWriter) WriteAuditTx(ctx context.Context, _ coredb.Tx, entry Entry) error {
+	return w.WriteAudit(ctx, entry)
 }
 
 type MemorySecurityEventWriter struct {

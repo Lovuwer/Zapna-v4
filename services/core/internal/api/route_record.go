@@ -469,6 +469,7 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		catalogListingDetailRouteRecord(),
 		catalogPublishRouteRecord(),
 		catalogSnapshotRouteRecord(),
+		catalogVisibilityRouteRecord(),
 		sourceTruthGuardrailCheckRouteRecord(),
 		sourceTruthDiagnosticsRouteRecord(),
 		metaRouteRecord(http.MethodGet, "/v1/_meta/version-policy", "getVersionPolicy"),
@@ -684,6 +685,52 @@ func catalogSnapshotRouteRecord() RouteRecord {
 	record.GeneratedClientTag = "internal-catalog"
 	record.PackageExportName = "createCatalogListingSnapshot"
 	record.Hidden = true
+	return normalizeRouteRecord(record)
+}
+
+func catalogVisibilityRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/operator/catalog/listings/{listing_id}/visibility", "updateCatalogListingVisibility", "catalog.visibility.write", AuthClassBearer, "operator", false)
+	record.RequestSchema = "CatalogVisibilityRequest"
+	record.ResponseSchema = "CatalogVisibilityEnvelope"
+	record.Example = map[string]any{
+		"store_id":                 "11111111-1111-4111-8111-111111111111",
+		"outlet_id":                "22222222-2222-4222-8222-222222222222",
+		"listing_id":               "33333333-3333-4333-8333-333333333333",
+		"action":                   "hide",
+		"reason_code":              "inventory_review",
+		"expected_listing_version": 42,
+	}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "operator_tenant_membership"
+	record.Capabilities = []string{"catalog.visibility.hide", "catalog.visibility.unhide", "catalog.visibility.pause"}
+	record.IdempotencyScope = "catalog.operator_visibility.v1"
+	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
+	record.AuditEvent = "catalog.visibility.updated"
+	record.ErrorCodes = []string{
+		"idempotency.key_missing",
+		"idempotency.key_invalid",
+		"idempotency.in_progress",
+		"idempotency.key_reuse",
+		"request.invalid_json",
+		"request.body_too_large",
+		"request.validation_failed",
+		"auth.capability_denied",
+		"tenant.required",
+		"tenant.context_ambiguous",
+		"rate.limit_exceeded",
+		"audit.write_unavailable",
+		"catalog.feature_disabled",
+		"catalog.listing_not_found",
+		"catalog.listing_not_published",
+		"catalog.wrong_store_or_outlet",
+		"catalog.price_above_mrp",
+		"catalog.stale_version",
+		"system.dependency_unready",
+		"system.internal",
+	}
+	record.GeneratedClientTag = "operator-catalog"
+	record.PackageExportName = "updateCatalogListingVisibility"
 	return normalizeRouteRecord(record)
 }
 

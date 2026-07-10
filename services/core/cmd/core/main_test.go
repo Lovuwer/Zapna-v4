@@ -422,6 +422,131 @@ func TestProductionCatalogPublishApplyEnabledRequiresDatabaseAndServiceTokenConf
 	}
 }
 
+func TestProductionCatalogOperatorVisibilityRequiresSessionAuthAndDefaultsOff(t *testing.T) {
+	env := readyProductionEnv()
+	env["ZAPNA_DATABASE_URL"] = "postgres://zapna_test:zapna_test@127.0.0.1:1/zapna_test?sslmode=disable&connect_timeout=1"
+	config, err := loadRuntimeConfig([]string{"--environment=production", "--listener=public", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("load default visibility config: %v", err)
+	}
+	options := productionHTTPOptions(config, testBuildInfo())
+	if options.CatalogGuardSnapshot.OperatorVisibilityEnabled {
+		t.Fatalf("catalog operator visibility guard = %#v, want default-off", options.CatalogGuardSnapshot)
+	}
+	if options.CatalogVisibilityDataSource == nil {
+		t.Fatalf("catalog visibility production options missing datasource: %#v", options)
+	}
+	if options.CatalogVisibilityRouteSecurityResolver != nil {
+		t.Fatalf("default-off visibility must not construct a session resolver without session configuration: %#v", options.CatalogVisibilityRouteSecurityResolver)
+	}
+
+	env["ZAPNA_CORE_CATALOG_OPERATOR_VISIBILITY_ENABLED"] = "true"
+	_, err = loadRuntimeConfig([]string{"--environment=production", "--listener=public", "--addr=:0"}, env.lookup)
+	if err == nil || !strings.Contains(err.Error(), "catalog operator visibility requires session auth") {
+		t.Fatalf("visibility enabled without session auth error = %v", err)
+	}
+
+	env["ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET"] = "catalog-visibility-reference-hmac-secret-with-enough-entropy"
+	env["ZAPNA_CORE_KRATOS_PUBLIC_URL"] = "https://kratos-public.zapna.test"
+	env["ZAPNA_CORE_KRATOS_ADMIN_URL"] = "https://kratos-admin.zapna.test"
+	env["ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN"] = "test-admin-token"
+	_, err = loadRuntimeConfig([]string{"--environment=production", "--listener=public", "--addr=:0"}, env.lookup)
+	if err == nil || !strings.Contains(err.Error(), "catalog publish tenant/store/outlet scope") {
+		t.Fatalf("visibility enabled without configured outlet scope error = %v", err)
+	}
+
+	env["ZAPNA_CORE_CATALOG_PUBLISH_TENANT_ID"] = "11111111-1111-4111-8111-111111111111"
+	env["ZAPNA_CORE_CATALOG_PUBLISH_STORE_ID"] = "22222222-2222-4222-8222-222222222222"
+	env["ZAPNA_CORE_CATALOG_PUBLISH_OUTLET_ID"] = "33333333-3333-4333-8333-333333333333"
+	config, err = loadRuntimeConfig([]string{"--environment=production", "--listener=public", "--addr=:0"}, env.lookup)
+	if err != nil {
+		t.Fatalf("visibility enabled with session auth config should load: %v", err)
+	}
+	options = productionHTTPOptions(config, testBuildInfo())
+	if !options.CatalogGuardSnapshot.OperatorVisibilityEnabled || options.CatalogVisibilityRouteSecurityResolver == nil {
+		t.Fatalf("catalog visibility enabled options = %#v", options.CatalogGuardSnapshot)
+	}
+}
+
+func TestProductionCatalogVisibilityRouteBindsSessionToConfiguredOutletScope(t *testing.T) {
+	const tenantID = "11111111-1111-4111-8111-111111111111"
+	const storeID = "22222222-2222-4222-8222-222222222222"
+	const outletID = "33333333-3333-4333-8333-333333333333"
+	service := &visibilityRouteAuthSessionStub{response: authstepup.RouteAuthContextResponse{Context: authstepup.AuthContext{
+		ActorID:   "44444444-4444-4444-8444-444444444444",
+		ActorType: authstepup.ActorTypeTenantMember,
+		TenantID:  tenantID,
+		Capabilities: authstepup.CapabilitySnapshot{
+			Capabilities: []string{"catalog.visibility.write", "catalog.visibility.hide"},
+		},
+	}}}
+	resolver := productionCatalogVisibilityRouteSecurityResolver(runtimeConfig{
+		CatalogPublishTenantID: tenantID,
+		CatalogPublishStoreID:  storeID,
+		CatalogPublishOutletID: outletID,
+	}, service)
+	if resolver == nil {
+		t.Fatal("visibility resolver must be configured for a valid Phase 1 outlet scope")
+	}
+
+	record := routeRecordByOperationForTest(t, "updateCatalogListingVisibility")
+	request := httptest.NewRequest(http.MethodPost, "/v1/operator/catalog/listings/55555555-5555-4555-8555-555555555555/visibility", nil)
+	security, err := resolver(request, record)
+	if err != nil {
+		t.Fatalf("resolve visibility route security: %v", err)
+	}
+	if service.request.Operation != "catalog_operator_visibility" {
+		t.Fatalf("session operation = %q", service.request.Operation)
+	}
+	if security.Object.Type != "catalog_visibility_scope" || security.Object.TenantID != tenantID || security.Object.ProviderAccountRef != storeID || security.Object.ID != outletID {
+		t.Fatalf("visibility object scope = %#v", security.Object)
+	}
+	if security.TenantInput.AuthenticatedTenantID != tenantID || security.TenantInput.ObjectTenantID != tenantID {
+		t.Fatalf("visibility tenant inputs = %#v", security.TenantInput)
+	}
+
+	service.response.Context.TenantID = "99999999-9999-4999-8999-999999999999"
+	if _, err := resolver(request, record); !errors.Is(err, authz.ErrCapabilityMissing) {
+		t.Fatalf("cross-tenant visibility session error = %v, want capability denial", err)
+	}
+	service.response.Context.TenantID = tenantID
+	service.response.Context.ActorType = authstepup.ActorTypeCustomer
+	if _, err := resolver(request, record); !errors.Is(err, authz.ErrCapabilityMissing) {
+		t.Fatalf("customer visibility session error = %v, want capability denial", err)
+	}
+}
+
+type visibilityRouteAuthSessionStub struct {
+	response authstepup.RouteAuthContextResponse
+	request  authstepup.RouteAuthContextRequest
+	err      error
+}
+
+func (s *visibilityRouteAuthSessionStub) RouteAuthContext(_ context.Context, request authstepup.RouteAuthContextRequest) (authstepup.RouteAuthContextResponse, error) {
+	s.request = request
+	return s.response, s.err
+}
+
+func (*visibilityRouteAuthSessionStub) SessionContext(context.Context, authstepup.SessionContextRequest) (authstepup.SessionContextResponse, error) {
+	return authstepup.SessionContextResponse{}, errors.New("not implemented for visibility route test")
+}
+
+func (*visibilityRouteAuthSessionStub) Logout(context.Context, authstepup.LogoutRequest) (authstepup.LogoutResponse, error) {
+	return authstepup.LogoutResponse{}, errors.New("not implemented for visibility route test")
+}
+
+func (*visibilityRouteAuthSessionStub) LogoutAll(context.Context, authstepup.LogoutAllRequest) (authstepup.LogoutAllResponse, error) {
+	return authstepup.LogoutAllResponse{}, errors.New("not implemented for visibility route test")
+}
+
+func (*visibilityRouteAuthSessionStub) ListSessions(context.Context, authstepup.SessionListRequest) (authstepup.SessionListResponse, error) {
+	return authstepup.SessionListResponse{}, errors.New("not implemented for visibility route test")
+}
+
+func (*visibilityRouteAuthSessionStub) RevokeSession(context.Context, authstepup.SessionRevokeRequest) (authstepup.SessionRevokeResponse, error) {
+	return authstepup.SessionRevokeResponse{}, errors.New("not implemented for visibility route test")
+}
+
 func TestProductionCatalogSnapshotRouteUsesConfiguredServiceTokenScope(t *testing.T) {
 	const tenantID = "11111111-1111-4111-8111-111111111111"
 	const storeID = "22222222-2222-4222-8222-222222222222"

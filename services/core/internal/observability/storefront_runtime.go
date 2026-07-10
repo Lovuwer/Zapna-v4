@@ -56,6 +56,7 @@ var storefrontMetricNames = setOf(
 	"storefront_api_idempotency_replays_total",
 	"storefront_api_idempotency_conflicts_total",
 	"storefront_api_catalog_snapshot_total",
+	"storefront_api_catalog_visibility_total",
 	"storefront_api_rls_denials_total",
 	"storefront_api_authz_denials_total",
 	"storefront_api_rate_limited_total",

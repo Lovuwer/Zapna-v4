@@ -67,6 +67,8 @@ type Options struct {
 	CatalogPublishApprovalVerifier              catalog.PublishApprovalVerifier
 	CatalogSnapshotDataSource                   catalog.SnapshotDataSource
 	CatalogSnapshotRouteSecurityResolver        RouteSecurityResolver
+	CatalogVisibilityDataSource                 catalog.VisibilityDataSource
+	CatalogVisibilityRouteSecurityResolver      RouteSecurityResolver
 	CatalogGuardSnapshot                        catalog.CatalogGuardSnapshot
 	AdminService                                *apiversioning.AdminService
 	AdminContextResolver                        AdminContextResolver
@@ -356,6 +358,53 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 			return
 		}
 		catalogSnapshotRuntimeHandler(w, r)
+	}))
+
+	catalogVisibilityRecord := routeRecords[routeKey(http.MethodPost, "/v1/operator/catalog/listings/{listing_id}/visibility")]
+	registerRuntimeRouteControls(controlPlan, catalogVisibilityRecord,
+		runtimeControlEvidence(runtimeControlTenant, "catalog_visibility_operator_tenant_context"),
+		runtimeControlEvidence(runtimeControlObject, "catalog_visibility_operator_outlet_scope"),
+		runtimeControlEvidence(runtimeControlRateLimit, "admin_high_risk_policy"),
+		runtimeControlEvidence(runtimeControlIdempotency, "http_idempotency_middleware"),
+		runtimeControlEvidence(runtimeControlAudit, "catalog_visibility_audit"),
+	)
+	catalogVisibilityHandler := catalog.NewVisibilityHTTPHandler(catalog.VisibilityHTTPConfig{
+		DataSource:    options.CatalogVisibilityDataSource,
+		GuardSnapshot: options.CatalogGuardSnapshot,
+		ScopeResolver: catalogVisibilityScopeFromRouteSecurity,
+		AuditWriter:   options.IdempotencyAuditWriter,
+		Now:           options.Now,
+	})
+	catalogVisibilityOptions := options
+	if options.CatalogVisibilityRouteSecurityResolver != nil {
+		catalogVisibilityOptions.RouteSecurityResolver = options.CatalogVisibilityRouteSecurityResolver
+	} else if options.Environment == api.EnvironmentProduction {
+		catalogVisibilityOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+	}
+	catalogVisibilityRuntimeHandler := withRouteSecurityControls(catalogVisibilityRecord, catalogVisibilityOptions, routeLimiter, func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+		catalogVisibilityHandler.ServeHTTP(w, r)
+	})
+	catalogVisibilityDisabledHandler := withRouteRateLimit(catalogVisibilityRecord, catalogVisibilityOptions, routeLimiter, func(r *http.Request) string {
+		return clientIP(r.RemoteAddr) + ":" + catalogVisibilityRecord.Method + ":" + catalogVisibilityRecord.Path
+	}, func(w http.ResponseWriter, r *http.Request) {
+		decision := catalog.EvaluateGuard(catalog.GuardedActionOperatorVisibility, options.CatalogGuardSnapshot)
+		writeProblem(w, r, api.NewProblem(string(decision.ProblemCode), requestIDFromResponse(w), nil, map[string]any{
+			"guard":       string(decision.GuardName),
+			"reason_code": decision.ReasonCode,
+		}), nil)
+	})
+	router.Post("/v1/operator/catalog/listings/{listing_id}/visibility", withRouteLifecycle(catalogVisibilityRecord, options, func(w http.ResponseWriter, r *http.Request) {
+		if options.Listener != api.ListenerPublic {
+			writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+			return
+		}
+		if decision := catalog.EvaluateGuard(catalog.GuardedActionOperatorVisibility, options.CatalogGuardSnapshot); !decision.Allowed &&
+			options.Environment == api.EnvironmentProduction && options.CatalogVisibilityRouteSecurityResolver == nil {
+			catalogVisibilityDisabledHandler(w, r)
+			return
+		}
+		catalogVisibilityRuntimeHandler(w, r)
 	}))
 
 	sourceTruthGuardrailRecord := routeRecords[routeKey(http.MethodPost, "/v1/internal/source-truth/guardrails/check")]
@@ -898,6 +947,40 @@ func catalogSnapshotScopeFromRouteSecurity(r *http.Request) (catalog.SnapshotSco
 		ActorID:   strings.TrimSpace(security.Actor.ID),
 		CandidateTenantIDs: []string{
 			security.TenantInput.WorkerSourceTenantID,
+			security.TenantInput.AuthenticatedTenantID,
+			security.Actor.TenantID,
+			security.Object.TenantID,
+		},
+	}, nil
+}
+
+func catalogVisibilityScopeFromRouteSecurity(r *http.Request) (catalog.VisibilityScope, error) {
+	security, ok := storefrontRouteSecurityContext(r)
+	if !ok {
+		return catalog.VisibilityScope{}, errors.New("tenant.required")
+	}
+	storeID := strings.TrimSpace(security.Object.ProviderAccountRef)
+	outletID := strings.TrimSpace(security.Object.ID)
+	if security.Object.Type != "catalog_visibility_scope" || strings.TrimSpace(security.Object.TenantID) == "" || storeID == "" || outletID == "" {
+		return catalog.VisibilityScope{}, errors.New("tenant.context_ambiguous")
+	}
+	tenantID := firstRouteAuditValue(
+		security.TenantInput.AuthenticatedTenantID,
+		security.Actor.TenantID,
+		security.Object.TenantID,
+	)
+	if tenantID == "" || tenantID != strings.TrimSpace(security.Object.TenantID) {
+		return catalog.VisibilityScope{}, errors.New("tenant.context_ambiguous")
+	}
+	requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
+	return catalog.VisibilityScope{
+		TenantID:          tenantID,
+		StoreID:           storeID,
+		OutletID:          outletID,
+		RequestID:         requestID,
+		ActorID:           strings.TrimSpace(security.Actor.ID),
+		ActorCapabilities: append([]string(nil), security.Actor.Capabilities...),
+		CandidateTenantIDs: []string{
 			security.TenantInput.AuthenticatedTenantID,
 			security.Actor.TenantID,
 			security.Object.TenantID,
@@ -1874,6 +1957,7 @@ func withRouteIdempotency(record api.RouteRecord, options Options, next http.Han
 		TTL:                10 * time.Minute,
 		AuditWriter:        options.IdempotencyAuditWriter,
 		ReplayEvidenceHash: routeReplayEvidenceHash(record),
+		CanonicalizeBody:   routeIdempotencyBodyCanonicalizer(record),
 		MaxBodyBytes:       routeIdempotencyMaxBodyBytes(record),
 	}, http.HandlerFunc(next))
 	return handler.ServeHTTP
@@ -1909,6 +1993,9 @@ func withAdminDurableRouteIdempotency(record api.RouteRecord, options Options, n
 func routeIdempotencyMaxBodyBytes(record api.RouteRecord) int64 {
 	if record.Method == http.MethodPost && record.Path == "/v1/internal/catalog/publish" {
 		return catalog.PublishApplyMaxBodyBytes
+	}
+	if record.Method == http.MethodPost && record.Path == "/v1/operator/catalog/listings/{listing_id}/visibility" {
+		return catalog.VisibilityMaxBodyBytes
 	}
 	return 0
 }
@@ -2323,6 +2410,20 @@ func routeReplayEvidenceHash(record api.RouteRecord) func(*http.Request, []byte)
 		}
 		sum := sha256.Sum256([]byte("route-idempotency-evidence-v1\x00" + record.OperationID + "\x00" + material))
 		return "sha256:" + hex.EncodeToString(sum[:])
+	}
+}
+
+func routeIdempotencyBodyCanonicalizer(record api.RouteRecord) func([]byte) ([]byte, error) {
+	if record.Method != http.MethodPost || record.Path != "/v1/operator/catalog/listings/{listing_id}/visibility" {
+		return nil
+	}
+	return func(body []byte) ([]byte, error) {
+		var payload map[string]json.RawMessage
+		if err := json.Unmarshal(body, &payload); err != nil {
+			return nil, err
+		}
+		delete(payload, "idempotency_key_hash")
+		return json.Marshal(payload)
 	}
 }
 

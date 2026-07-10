@@ -20,6 +20,7 @@ var requiredMetrics = []MetricDescriptor{
 	{Name: "storefront_api_idempotency_replays_total", Type: "counter", Description: "Idempotency replay outcomes by scope.", Labels: []string{"scope", "outcome"}, Owner: "Commerce Platform"},
 	{Name: "storefront_api_idempotency_conflicts_total", Type: "counter", Description: "Idempotency conflicts by scope and reason.", Labels: []string{"scope", "reason"}, Owner: "Commerce Platform"},
 	{Name: "storefront_api_catalog_snapshot_total", Type: "counter", Description: "V2-024 checkout snapshot outcomes by bounded outcome and reason code.", Labels: []string{"outcome", "reason_code"}, Owner: "Commerce Platform"},
+	{Name: "storefront_api_catalog_visibility_total", Type: "counter", Description: "V2-024 operator visibility outcomes by bounded action, outcome, and reason code.", Labels: []string{"outcome", "action", "reason_code"}, Owner: "Commerce Platform"},
 	{Name: "storefront_api_rls_denials_total", Type: "counter", Description: "Postgres RLS denial count by controlled table and operation.", Labels: []string{"table", "operation"}, Owner: "Security"},
 	{Name: "storefront_api_authz_denials_total", Type: "counter", Description: "Authorization denials by route capability and stable reason.", Labels: []string{"route", "capability", "reason"}, Owner: "Security"},
 	{Name: "storefront_api_rate_limited_total", Type: "counter", Description: "Rate-limit rejections by route and policy key.", Labels: []string{"route", "policy"}, Owner: "SRE"},

@@ -63,6 +63,11 @@ Use `gpt-5.4-mini` with reasoning effort `high` by default. Use `xhigh` for
 high-risk changes involving RLS, auth, payments, privacy, migrations,
 production-readiness gates, or repeated review loops.
 
+GPT Luna and GPT-5.6 Terra reviewers may also be used for code review,
+including as lower-cost supplementary passes. When a task, PR, or higher-level
+policy explicitly mandates a reviewer model or reasoning effort, that required
+review remains mandatory and Luna or Terra must not replace it.
+
 When a change has separable review surfaces, spawn multiple independent
 `gpt-5.4-mini` reviewers in parallel and give each reviewer a bounded focus.
 Fix valid findings, rerun the required verification, rerun the

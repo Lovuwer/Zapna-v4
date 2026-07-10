@@ -673,6 +673,9 @@ func TestOpenAPICatalogPublishContract(t *testing.T) {
 		{schema: "CatalogPublishApplyResponse", field: "classification"},
 		{schema: "CatalogPublishApplyWarning", field: "code"},
 		{schema: "CatalogSnapshotRequest", field: "source_authority"},
+		{schema: "CatalogVisibilityRequest", field: "action"},
+		{schema: "CatalogVisibilityListingResponse", field: "previous_status"},
+		{schema: "CatalogVisibilityListingResponse", field: "status"},
 	} {
 		schema := schemas[tc.schema].(map[string]any)
 		properties := schema["properties"].(map[string]any)
@@ -728,6 +731,43 @@ func TestOpenAPICatalogSnapshotContract(t *testing.T) {
 	for _, code := range []string{"api.internal_version_unsupported", "idempotency.key_missing", "audit.write_unavailable", "catalog.listing_not_published", "catalog.stock_unavailable", "catalog.stale_version"} {
 		if !containsString(errorCodes, code) {
 			t.Fatalf("catalog snapshot operation missing error code %s in %#v", code, errorCodes)
+		}
+	}
+}
+
+func TestOpenAPICatalogVisibilityContract(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	paths := doc["paths"].(map[string]any)
+	operation := openAPIOperationByMethod(t, paths, "/v1/operator/catalog/listings/{listing_id}/visibility", "post")
+	if operation["operationId"] != "updateCatalogListingVisibility" ||
+		operation["x-zapna-auth-class"] != AuthClassBearer ||
+		operation["x-zapna-tenant-source"] != TenantSourceJWTMembership ||
+		operation["x-zapna-capability"] != "catalog.visibility.write" ||
+		operation["x-zapna-auth-audience"] != "operator" ||
+		operation["x-zapna-idempotency-scope"] != "catalog.operator_visibility.v1" {
+		t.Fatalf("catalog visibility metadata = %#v", operation)
+	}
+	if !openAPIOperationHasRequiredHeader(operation, "Idempotency-Key") {
+		t.Fatalf("catalog visibility operation missing required Idempotency-Key header: %#v", operation["parameters"])
+	}
+	components := doc["components"].(map[string]any)
+	schemas := components["schemas"].(map[string]any)
+	requestSchema := schemas["CatalogVisibilityRequest"].(map[string]any)
+	requestProperties := requestSchema["properties"].(map[string]any)
+	if _, ok := requestProperties["idempotency_key_hash"]; !ok {
+		t.Fatalf("catalog visibility request must retain the compatible idempotency hash echo: %#v", requestProperties)
+	}
+	reasonCode := requestProperties["reason_code"].(map[string]any)
+	if enumValues, ok := reasonCode["enum"].([]any); !ok || len(enumValues) == 0 || reasonCode["x-zapna-enum-mode"] != "closed" {
+		t.Fatalf("catalog visibility reason code must be a closed enum: %#v", reasonCode)
+	}
+	errorCodes := stringSliceExtension(t, operation, "x-zapna-error-codes")
+	for _, code := range []string{"auth.capability_denied", "audit.write_unavailable", "catalog.feature_disabled", "catalog.listing_not_found", "catalog.stale_version"} {
+		if !containsString(errorCodes, code) {
+			t.Fatalf("catalog visibility operation missing error code %s in %#v", code, errorCodes)
 		}
 	}
 }

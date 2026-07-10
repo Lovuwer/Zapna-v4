@@ -93,6 +93,7 @@ func TestStorefrontMetricDescriptorsCoverOperationalAlertSupportSignals(t *testi
 	required := map[string][]string{
 		"storefront_api_rls_force_enabled":                   {"table"},
 		"storefront_api_catalog_snapshot_total":              {"outcome", "reason_code"},
+		"storefront_api_catalog_visibility_total":            {"outcome", "action", "reason_code"},
 		"storefront_api_webhook_receipt_age_seconds":         {"provider", "state", "error_code", "resolution_state", "duplicate", "route_class"},
 		"storefront_api_idempotency_in_progress_age_seconds": {"scope"},
 		"storefront_api_rate_limit_dependency_up":            {"traffic_class"},
@@ -588,6 +589,8 @@ func storefrontMetricLabelsForTest(name string) map[string]string {
 		return map[string]string{"scope": "auth.otp.verify.v1", "reason": "key_reuse"}
 	case "storefront_api_catalog_snapshot_total":
 		return map[string]string{"outcome": "success", "reason_code": "none"}
+	case "storefront_api_catalog_visibility_total":
+		return map[string]string{"outcome": "success", "action": "hide", "reason_code": "none"}
 	case "storefront_api_rls_denials_total":
 		return map[string]string{"table": "api_audit_log", "operation": "select"}
 	case "storefront_api_authz_denials_total":
