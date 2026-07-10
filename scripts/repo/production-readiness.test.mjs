@@ -681,6 +681,13 @@ test("V2-024 accepts a committed evidence-only descendant and rejects later sour
   assert.equal(checks.some((check) => check.code === "V2-024-CURRENT-CHECKOUT-EVIDENCE" && check.status === "fail"), false, JSON.stringify(checks, null, 2));
   assert.equal(checks.some((check) => check.code === "V2-024-INDEPENDENT-REVIEWER-VERDICT" && check.status === "fail"), false, JSON.stringify(checks, null, 2));
 
+  const attestedPacket = await readFile(join(root, packetPath), "utf8");
+  const regeneratedPacket = await pack.buildReviewerPacket({ root, spec: "V2-024" });
+  assert.equal(regeneratedPacket.ok, true, regeneratedPacket.errors?.join("\n"));
+  assert.equal(await readFile(join(root, packetPath), "utf8"), attestedPacket, "rebuilding a committed V2-024 evidence packet must preserve its reviewer attestation");
+  checks = await readiness.buildV2024EvidenceChecks(root, { packetPath, allowMissingPacket: true });
+  assert.equal(checks.some((check) => check.code === "V2-024-INDEPENDENT-REVIEWER-VERDICT" && check.status === "fail"), false, JSON.stringify(checks, null, 2));
+
   spawnSync("git", ["checkout", "--orphan", "unrelated-evidence"], { cwd: root });
   spawnSync("git", ["add", "."], { cwd: root });
   spawnSync("git", ["-c", "user.name=Zapna Test", "-c", "user.email=zapna-test@example.invalid", "commit", "-m", "unrelated-evidence"], { cwd: root });
