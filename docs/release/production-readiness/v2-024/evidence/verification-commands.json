@@ -69,7 +69,7 @@
       ],
       "actor": "Codex implementation agent",
       "tool": "pnpm api:lint",
-      "artifact_sha256": "sha256:23e58b8256e210c3ff082ba490f7b91969b89e48a3c8ee95ff02425297551d24"
+      "artifact_sha256": "sha256:8f5275117fcae2bd3ef7bb3b4a07b97233ecb54d4ffaab05563a21b837666deb"
     },
     {
       "command": "corepack pnpm api:check-drift --report json --spec V2-024",
@@ -84,7 +84,7 @@
       ],
       "actor": "Codex implementation agent",
       "tool": "pnpm api:check-drift",
-      "artifact_sha256": "sha256:04249cd8f5b92b95522da2f3fcfb8b1e5bbf2fd529c6a61305db33e028e2a0df"
+      "artifact_sha256": "sha256:ce16b6a3a280cd25bbfe81cd587830ae014dc164ec203b539514bb89bcfda569"
     },
     {
       "command": "corepack pnpm api:compat --report json --spec V2-024",
@@ -99,7 +99,7 @@
       ],
       "actor": "Codex implementation agent",
       "tool": "pnpm api:compat",
-      "artifact_sha256": "sha256:7ed2d0de6148a59bd72be360dd2788ef13291004d89f0a19b161c89df56fdcb2"
+      "artifact_sha256": "sha256:fbcb6d8e4ad80e5e106066b299649fe75202f40a63bf6553cd6f16e1e7690ea6"
     },
     {
       "command": "corepack pnpm db:migration:check --report json --spec V2-024",
@@ -114,7 +114,7 @@
       ],
       "actor": "Codex implementation agent",
       "tool": "pnpm db:migration:check",
-      "artifact_sha256": "sha256:19ea50ac0e6fd1da1e14867d05fc526f51521535f5cf12c8188708bfbfc5e3bb"
+      "artifact_sha256": "sha256:e1ef12a08f60bb10d0c3660ded15bf86453bae4ee28480007c588864c4e76b19"
     },
     {
       "command": "corepack pnpm repo:observability -- --spec V2-024 --report json",
@@ -129,7 +129,7 @@
       ],
       "actor": "Codex implementation agent",
       "tool": "pnpm repo:observability",
-      "artifact_sha256": "sha256:239d5a05d046e2bf66a681421bff76a0aa62403a46030694e1e7066a849a7d5b"
+      "artifact_sha256": "sha256:12c3fd933f9a11f295cb811d2cdcfc88fb9e603883df9fb3184eed650545583a"
     },
     {
       "command": "corepack pnpm repo:security -- --spec V2-024 --report json",
@@ -144,16 +144,16 @@
       ],
       "actor": "Codex implementation agent",
       "tool": "pnpm repo:security",
-      "artifact_sha256": "sha256:ad4fb1ecabfabd3a253f53f25a242d06052982c7b2332e6288e3207a9925d8be"
+      "artifact_sha256": "sha256:6fc396fc1648b731d9365245ae1ff4cb28af430e3f143c29bf375ee5b9f4f546"
     },
     {
       "command": "corepack pnpm repo:test:unit --report json",
       "exit_code": 1,
       "result": "failed",
       "status": "fail",
-      "started_at": "2026-07-10T05:13:20Z",
-      "ended_at": "2026-07-10T05:14:19Z",
-      "summary": "Repository unit suite completed: passed=451 failed=4. Failures are V2-032 forbidden-scope checklist and collector tests outside V2-024-07 ownership.",
+      "started_at": "2026-07-10T05:35:35Z",
+      "ended_at": "2026-07-10T05:36:28Z",
+      "summary": "Repository unit suite completed: passed=453 failed=4. Failures are V2-032 forbidden-scope checklist and collector tests outside V2-024-07 ownership.",
       "artifacts": [],
       "actor": "Codex implementation agent",
       "tool": "pnpm repo:test:unit"
@@ -172,12 +172,12 @@
     },
     {
       "command": "corepack pnpm production-readiness:pack -- --spec V2-024 --out docs/release/production-readiness/v2-024/reviewer-packet.md",
-      "exit_code": 1,
-      "result": "failed",
-      "status": "fail",
-      "started_at": "2026-07-10T05:18:52Z",
-      "ended_at": "2026-07-10T05:18:54Z",
-      "summary": "Packet generation wrote a blocked reviewer packet: repository unit evidence recorded passed=451 failed=4 in V2-032 forbidden-scope checklist and collector tests.",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-10T05:36:30Z",
+      "ended_at": "2026-07-10T05:36:32Z",
+      "summary": "Blocked V2-024 reviewer packet generated; the repository-unit command records four V2-032 forbidden-scope checklist and collector failures.",
       "artifacts": [
         "docs/release/production-readiness/v2-024/reviewer-packet.md"
       ],
@@ -185,12 +185,12 @@
       "tool": "pnpm production-readiness:pack"
     }
   ],
-  "commit_sha": "95c0aede39ff8b75d01e67f6de1a02923be8858b",
+  "commit_sha": "bace8ec968cda16080579486cc248893446df7e3",
   "reviewed_checkout": {
-    "commit_sha": "95c0aede39ff8b75d01e67f6de1a02923be8858b",
+    "commit_sha": "bace8ec968cda16080579486cc248893446df7e3",
     "dirty": true,
-    "dirty_paths_sha256": "sha256:667a168af213ea9df2cf3e87f9f5f095786b6255982ffbf354e8b9b2194d81fa",
-    "dirty_tree_sha256": "sha256:3d78eb5873c6002af61d265c1bb85d0dcfed1955d34f1aebc8452044a3bf097a",
-    "dirty_path_count": 27
+    "dirty_paths_sha256": "sha256:c15b56ddce76547322a6c6457685d834f352fe02bf8ee09b79aaaad18b859485",
+    "dirty_tree_sha256": "sha256:3437979afd737511694292c9a8a5ff1fe02adb407d01b2cdf2b0b57387a26219",
+    "dirty_path_count": 1
   }
 }
