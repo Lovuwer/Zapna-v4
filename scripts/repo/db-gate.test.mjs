@@ -245,9 +245,13 @@ test("V2-029 database gate rejects later migration weakening", async () => {
     "CREATE POLICY upload_object_later_bypass ON upload_object FOR SELECT USING (true);",
     "CREATE INDEX upload_object_later_bypass_idx ON upload_object (state);",
     "CREATE TABLE upload_later_sidecar (sidecar_id UUID PRIMARY KEY);",
+    "CREATE TABLE v2_029_upload_object_alias (alias_id UUID PRIMARY KEY);",
     "DROP TABLE upload_guard_policy;",
     "UPDATE auth_step_up_action SET enabled = true, enforcement_mode = 'enforce' WHERE action_key = 'v2_029_upload_support_case_bind';",
+    "UPDATE auth_step_up_action SET enabled = true WHERE action_key = 'v2_029_' || 'upload_support_case_bind';",
     "DO $$ BEGIN EXECUTE 'ALTER POLICY upload_object_platform_resolver_select ON upload_object USING (true)'; END $$;",
+    "DO $$ BEGIN EXECUTE 'ALTER TABLE ' || 'upload_' || 'object NO FORCE ROW LEVEL SECURITY'; END $$;",
+    'ALTER TABLE U&"upload\\005fobject" NO FORCE ROW LEVEL SECURITY;',
   ];
 
   for (const [index, laterSQL] of laterDrifts.entries()) {
@@ -638,6 +642,58 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
       ),
       queries,
     },
+    ...[
+      [
+        "upload size constraint",
+        "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+        "CONSTRAINT upload_object_size_check CHECK (final_size_bytes IS NULL OR final_size_bytes >= 0),",
+      ],
+      [
+        "upload checksum constraint",
+        "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+        "CONSTRAINT upload_object_checksum_check CHECK (content_sha256 IS NULL OR octet_length(content_sha256) = 32),",
+      ],
+      [
+        "upload work fence constraint",
+        "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+        "CONSTRAINT upload_object_work_version_check CHECK (work_version >= 0),",
+      ],
+      [
+        "upload attempt constraint",
+        "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+        "CONSTRAINT upload_object_attempt_count_check CHECK (attempt_count >= 0),",
+      ],
+      [
+        "upload failure code constraint",
+        "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+        "CONSTRAINT upload_object_failure_code_check CHECK (failure_code IS NULL OR failure_code ~ '^[a-z0-9_]{1,64}$'),",
+      ],
+      [
+        "variant hash constraint",
+        "DRIFT-DB-V2-029-VARIANT-LINEAGE",
+        "CONSTRAINT product_image_variant_hash_check CHECK (octet_length(content_sha256) = 32),",
+      ],
+      [
+        "variant dimensions constraint",
+        "DRIFT-DB-V2-029-VARIANT-LINEAGE",
+        "CONSTRAINT product_image_variant_dimensions_check CHECK (width_pixels > 0 AND height_pixels > 0),",
+      ],
+      [
+        "support binding version constraint",
+        "DRIFT-DB-V2-029-SUPPORT-BINDING",
+        "CONSTRAINT upload_support_case_scope_binding_version_check CHECK (binding_version >= 1),",
+      ],
+      [
+        "support target hash constraint",
+        "DRIFT-DB-V2-029-SUPPORT-BINDING",
+        "CONSTRAINT upload_support_case_scope_target_hash_check CHECK (consumed_target_hash ~ '^v1:[A-Za-z0-9_.:-]+:[A-Za-z0-9_-]{32,}$')",
+      ],
+    ].map(([name, code, constraint]) => ({
+      name: `${name} removed`,
+      code,
+      migration: migration.replace(constraint, ""),
+      queries,
+    })),
     {
       name: "support bind action seed missing",
       code: "DRIFT-DB-V2-029-ACTION-REGISTRY",
