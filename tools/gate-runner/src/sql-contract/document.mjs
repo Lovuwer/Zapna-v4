@@ -1,12 +1,28 @@
 import { tokenizePostgres } from "./lexer.mjs";
+import { parseSqlcDirective } from "./sqlc.mjs";
 
 function executable(tokens) {
   return tokens.filter((entry) => entry.executable);
 }
 
+function isCodeBody(tokens, index) {
+  const words = tokens.map(lower);
+  if (words[0] === "do") return index === tokens.findIndex((entry) => entry.type === "dollar_string");
+  if (words[0] !== "create") return false;
+  let objectIndex = 1;
+  if (words[objectIndex] === "or" && words[objectIndex + 1] === "replace") objectIndex += 2;
+  if (!["function", "procedure"].includes(words[objectIndex])) return false;
+  for (let cursor = index - 1; cursor >= objectIndex; cursor -= 1) {
+    if (words[cursor] === "as") return true;
+    if (tokens[cursor].type === "dollar_string" || tokens[cursor].value === ";") return false;
+  }
+  return false;
+}
+
 function contractTokens(tokens) {
   return tokens.flatMap((entry) => {
-    if (entry.type !== "dollar_string") return entry;
+    const index = tokens.indexOf(entry);
+    if (entry.type !== "dollar_string" || !isCodeBody(tokens, index)) return entry;
     return executable(tokenizePostgres(entry.content, {
       offset: entry.start + entry.delimiter.length,
     }));
@@ -143,25 +159,57 @@ function gooseSections(migrationSource) {
   if (ups.length !== 1 || downs.length !== 1 || ups[0].entry.end >= downs[0].entry.start) {
     throw new SyntaxError("migration must contain exactly one ordered Goose Up and Down section");
   }
-  let statementDepth = 0;
+  let openBlock = null;
+  const blocks = [];
   for (const { entry, directive } of directives) {
-    if (entry.start <= ups[0].entry.end || entry.start >= downs[0].entry.start) continue;
-    if (directive.toLowerCase() === "statementbegin") statementDepth += 1;
-    if (directive.toLowerCase() === "statementend") statementDepth -= 1;
-    if (statementDepth < 0) throw new SyntaxError("Goose StatementEnd has no matching StatementBegin");
+    const normalized = directive.toLowerCase();
+    if (!["statementbegin", "statementend"].includes(normalized)) continue;
+    if (entry.start <= ups[0].entry.end || entry.start >= downs[0].entry.start) {
+      throw new SyntaxError(`Goose ${directive} must be inside the Up section`);
+    }
+    if (normalized === "statementbegin") {
+      if (openBlock) throw new SyntaxError("nested Goose StatementBegin is forbidden");
+      openBlock = entry;
+      continue;
+    }
+    if (!openBlock) throw new SyntaxError("Goose StatementEnd has no matching StatementBegin");
+    blocks.push({
+      index: blocks.length,
+      depth: 1,
+      begin_start: openBlock.start,
+      begin_end: openBlock.end,
+      content_start: openBlock.end,
+      content_end: entry.start,
+      end_start: entry.start,
+      end_end: entry.end,
+    });
+    openBlock = null;
   }
-  if (statementDepth !== 0) throw new SyntaxError("Goose StatementBegin has no matching StatementEnd");
-  return { start: ups[0].entry.end, end: downs[0].entry.start };
+  if (openBlock) throw new SyntaxError("Goose StatementBegin has no matching StatementEnd");
+  return {
+    start: ups[0].entry.end,
+    end: downs[0].entry.start,
+    structure: {
+      up_count: ups.length,
+      down_count: downs.length,
+      up: { start: ups[0].entry.start, end: ups[0].entry.end },
+      down: { start: downs[0].entry.start, end: downs[0].entry.end },
+      statement_blocks: blocks,
+    },
+  };
 }
 
 function parseQueries(querySource) {
   const allTokens = tokenizePostgres(querySource);
   const directives = [];
   for (const entry of allTokens.filter((token) => token.type === "line_comment")) {
-    if (!/^--\s*name\s*:/i.test(entry.value)) continue;
-    const match = /^--\s*name:\s*([A-Za-z_][A-Za-z0-9_]*)\s+:(one|many|exec|execrows|execlastid|copyfrom)\s*$/i.exec(entry.value);
-    if (!match) throw new SyntaxError(`malformed SQLC directive at offset ${entry.start}`);
-    directives.push({ entry, name: match[1], cardinality: match[2].toLowerCase() });
+    let parsed;
+    try {
+      parsed = parseSqlcDirective(entry.value);
+    } catch {
+      throw new SyntaxError(`malformed SQLC directive at offset ${entry.start}`);
+    }
+    if (parsed) directives.push({ entry, ...parsed });
   }
   if (directives.length === 0 && executable(allTokens).length > 0) {
     throw new SyntaxError("query executable text has no SQLC ownership directive");
@@ -189,6 +237,11 @@ function parseQueries(querySource) {
       id: `query.${directive.name}`,
       name: directive.name,
       cardinality: directive.cardinality,
+      directive: {
+        start: directive.entry.start,
+        end: directive.entry.end,
+        text: directive.entry.value,
+      },
       sourceKind: "query",
       start,
       end,
@@ -213,15 +266,52 @@ export function parseSqlContractDocument(input) {
       section.start,
       "migration",
       counts,
-    ).map((unit) => ({ ...unit, text: migrationSource.slice(unit.start, unit.end) }));
+    ).map((unit) => {
+      const blocks = section.structure.statement_blocks.filter((block) =>
+        unit.start >= block.content_start && unit.end <= block.content_end);
+      const crossed = section.structure.statement_blocks.some((block) =>
+        (unit.start < block.content_start && unit.end > block.content_start)
+        || (unit.start < block.content_end && unit.end > block.content_end));
+      if (crossed || blocks.length > 1) {
+        throw new SyntaxError(`ambiguous Goose StatementBegin ownership for ${unit.id}`);
+      }
+      return {
+        ...unit,
+        text: migrationSource.slice(unit.start, unit.end),
+        goose_block: blocks[0]?.index ?? null,
+      };
+    });
+    const blocks = section.structure.statement_blocks.map((block) => ({
+      ...block,
+      unit_ids: migrationUnits.filter((unit) => unit.goose_block === block.index).map((unit) => unit.id),
+    }));
+    if (blocks.some((block) => block.unit_ids.length === 0)) {
+      throw new SyntaxError("Goose StatementBegin block owns no executable unit");
+    }
     const queryUnits = parseQueries(querySource);
     return {
       migrationSource,
       querySource,
+      ...(input?.mutationContext ? { mutationContext: input.mutationContext } : {}),
       units: [...migrationUnits, ...queryUnits],
+      structure: {
+        goose: { ...section.structure, statement_blocks: blocks },
+        sqlc: {
+          directives: queryUnits.map((unit) => ({
+            unit_id: unit.id,
+            name: unit.name,
+            cardinality: unit.cardinality,
+            start: unit.directive.start,
+            end: unit.directive.end,
+          })),
+        },
+      },
     };
   } catch (error) {
-    if (input?.mutationContext) error.mutationContext = input.mutationContext;
+    if (input?.mutationContext) {
+      error.mutationContext = input.mutationContext;
+      error.stableCode = input.mutationContext.stableCode;
+    }
     throw error;
   }
 }

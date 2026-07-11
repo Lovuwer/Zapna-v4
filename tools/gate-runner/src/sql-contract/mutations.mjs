@@ -1,3 +1,5 @@
+import { mutateSqlcDirective } from "./sqlc.mjs";
+
 function findUnit(document, unitId) {
   const unit = document.units.find((candidate) => candidate.id === unitId);
   if (!unit) throw new RangeError(`unknown SQL contract unit ${unitId}`);
@@ -15,7 +17,7 @@ function tokenReplacement(token) {
     case "parameter":
       return token.value === "@contract_mutant" ? "@contract_mutant_2" : "@contract_mutant";
     case "dollar_string":
-      return "$contract_mutant$BEGIN NULL; END$contract_mutant$";
+      return "$contract_mutant$contract_mutant$contract_mutant$";
     case "operator":
       return token.value === "+" ? "-" : "+";
     case "punctuation":
@@ -33,73 +35,6 @@ function sourceFor(document, unit) {
   return unit.sourceKind === "migration" ? document.migrationSource : document.querySource;
 }
 
-function changedDocument(document, unit, changedSource) {
-  const result = {
-    migrationSource: unit.sourceKind === "migration" ? changedSource : document.migrationSource,
-    querySource: unit.sourceKind === "query" ? changedSource : document.querySource,
-    mutationContext: {
-      unitId: unit.id,
-      stableCode: undefined,
-    },
-  };
-  if (result.migrationSource === document.migrationSource && result.querySource === document.querySource) {
-    throw new Error("SQL contract mutation did not change source");
-  }
-  return result;
-}
-
-function contractMutationDocument(document, unit, mutation) {
-  const units = document.units.map((candidate) => ({
-    ...candidate,
-    tokens: candidate.tokens.map((token) => ({ ...token })),
-  }));
-  const index = units.findIndex((candidate) => candidate.id === unit.id);
-  const changedUnit = units[index];
-  const tokenIndex = mutation.tokenIndex;
-  if (mutation.kind === "insert") {
-    changedUnit.tokens.splice(tokenIndex, 0, {
-      type: "identifier", value: "contract_mutant", executable: true, start: -1, end: -1,
-    });
-  } else if (mutation.kind === "delete") {
-    changedUnit.tokens.splice(tokenIndex, 1);
-  } else if (mutation.kind === "replace") {
-    changedUnit.tokens[tokenIndex] = {
-      ...changedUnit.tokens[tokenIndex],
-      type: "identifier",
-      value: changedUnit.tokens[tokenIndex].value === "contract_mutant"
-        ? "contract_mutant_2"
-        : "contract_mutant",
-    };
-  } else if (mutation.kind === "adjacent-swap") {
-    const neighbor = adjacentTokenIndex(changedUnit.tokens, tokenIndex);
-    [changedUnit.tokens[tokenIndex], changedUnit.tokens[neighbor]] =
-      [changedUnit.tokens[neighbor], changedUnit.tokens[tokenIndex]];
-  } else if (mutation.kind === "unit-omit") {
-    units.splice(index, 1);
-  } else if (mutation.kind === "unit-duplicate") {
-    units.splice(index + 1, 0, {
-      ...changedUnit,
-      id: `${changedUnit.id}.contract_duplicate`,
-      tokens: changedUnit.tokens.map((token) => ({ ...token })),
-    });
-  } else if (mutation.kind === "unit-add") {
-    units.splice(index, 0, {
-      id: `${changedUnit.sourceKind}.contract_mutation_extra`,
-      sourceKind: changedUnit.sourceKind,
-      tokens: [{ type: "identifier", value: "contract_mutant", executable: true }],
-    });
-  } else if (mutation.kind === "unit-reorder") {
-    const peer = adjacentUnit(document, unit);
-    const peerIndex = units.findIndex((candidate) => candidate.id === peer.id);
-    [units[index], units[peerIndex]] = [units[peerIndex], units[index]];
-  }
-  return {
-    migrationSource: document.migrationSource,
-    querySource: document.querySource,
-    units,
-  };
-}
-
 function adjacentUnit(document, unit) {
   const peers = document.units.filter((candidate) => candidate.sourceKind === unit.sourceKind);
   const index = peers.findIndex((candidate) => candidate.id === unit.id);
@@ -115,13 +50,114 @@ function adjacentTokenIndex(tokens, tokenIndex) {
   return -1;
 }
 
+function changedSources(document, unit, changedSource, mutation) {
+  const result = {
+    migrationSource: unit.sourceKind === "migration" ? changedSource : document.migrationSource,
+    querySource: unit.sourceKind === "query" ? changedSource : document.querySource,
+    mutationContext: Object.freeze({
+      unitId: unit.id,
+      stableCode: mutation.expectedCode,
+      kind: mutation.kind,
+      ...(Number.isInteger(mutation.tokenIndex) ? { tokenIndex: mutation.tokenIndex } : {}),
+      ...(Number.isInteger(mutation.boundaryIndex) ? { boundaryIndex: mutation.boundaryIndex } : {}),
+      ...(typeof mutation.boundarySide === "string" ? { boundarySide: mutation.boundarySide } : {}),
+    }),
+  };
+  if (result.migrationSource === document.migrationSource && result.querySource === document.querySource) {
+    throw new Error("SQL contract mutation did not change source");
+  }
+  return result;
+}
+
+function mutateDirective(document, unit, mutation) {
+  if (unit.sourceKind !== "query" || !unit.directive) {
+    throw new TypeError(`${mutation.kind} requires a SQLC query unit`);
+  }
+  const source = document.querySource;
+  const directive = source.slice(unit.directive.start, unit.directive.end);
+  switch (mutation.kind) {
+    case "sqlc-directive-remove":
+      return replaceRange(source, unit.directive.start, unit.directive.end, "");
+    case "sqlc-directive-duplicate":
+      return replaceRange(source, unit.directive.start, unit.directive.start, `${directive}\n`);
+    case "sqlc-directive-move": {
+      const removed = replaceRange(source, unit.directive.start, unit.directive.end, "");
+      const adjustedEnd = unit.ownershipEnd - directive.length;
+      return replaceRange(removed, adjustedEnd, adjustedEnd, `\n${directive}`);
+    }
+    case "sqlc-directive-name":
+    case "sqlc-directive-cardinality":
+    case "sqlc-directive-malformed":
+      return replaceRange(
+        source,
+        unit.directive.start,
+        unit.directive.end,
+        mutateSqlcDirective(directive, mutation.kind),
+      );
+    default:
+      throw new TypeError(`unsupported SQLC directive mutation ${mutation.kind}`);
+  }
+}
+
+function boundarySpan(block, side) {
+  if (side === "begin") return [block.begin_start, block.begin_end];
+  if (side === "end") return [block.end_start, block.end_end];
+  throw new TypeError(`invalid Goose boundary side ${side}`);
+}
+
+function mutateGooseBoundary(document, unit, mutation) {
+  if (unit.sourceKind !== "migration") throw new TypeError(`${mutation.kind} requires a migration unit`);
+  const source = document.migrationSource;
+  const blocks = document.structure.goose.statement_blocks;
+  if (mutation.kind === "goose-boundary-remove-all") {
+    const ranges = blocks.flatMap((block) => [
+      [block.begin_start, block.begin_end],
+      [block.end_start, block.end_end],
+    ]).sort((left, right) => right[0] - left[0]);
+    return ranges.reduce((changed, [start, end]) => replaceRange(changed, start, end, ""), source);
+  }
+  if (mutation.kind === "goose-boundary-wrap-table-ddl") {
+    return replaceRange(
+      replaceRange(source, unit.ownershipEnd, unit.ownershipEnd, "\n-- +goose StatementEnd"),
+      unit.ownershipStart,
+      unit.ownershipStart,
+      "-- +goose StatementBegin\n",
+    );
+  }
+  const block = blocks[mutation.boundaryIndex];
+  if (!block) throw new RangeError(`unknown Goose boundary block ${mutation.boundaryIndex}`);
+  const [start, end] = boundarySpan(block, mutation.boundarySide ?? "begin");
+  const boundary = source.slice(start, end);
+  switch (mutation.kind) {
+    case "goose-boundary-remove":
+      return replaceRange(source, start, end, "");
+    case "goose-boundary-duplicate":
+      return replaceRange(source, start, start, `${boundary}\n`);
+    case "goose-boundary-add":
+      return replaceRange(source, block.content_start, block.content_start, "\n-- +goose StatementBegin");
+    case "goose-boundary-move": {
+      const removed = replaceRange(source, start, end, "");
+      const destination = mutation.boundarySide === "end"
+        ? block.content_start - boundary.length
+        : block.content_end - boundary.length;
+      return replaceRange(removed, destination, destination, `\n${boundary}`);
+    }
+    default:
+      throw new TypeError(`unsupported Goose boundary mutation ${mutation.kind}`);
+  }
+}
+
 export function mutateContractUnit(document, unitId, mutation) {
   const unit = findUnit(document, unitId);
   const source = sourceFor(document, unit);
   const tokens = unit.tokens.filter((token) => token.executable);
   let changed;
 
-  if (["insert", "delete", "replace", "adjacent-swap"].includes(mutation.kind)) {
+  if (mutation.kind.startsWith("sqlc-directive-")) {
+    changed = mutateDirective(document, unit, mutation);
+  } else if (mutation.kind.startsWith("goose-boundary-")) {
+    changed = mutateGooseBoundary(document, unit, mutation);
+  } else if (["insert", "delete", "replace", "adjacent-swap"].includes(mutation.kind)) {
     const tokenIndex = mutation.tokenIndex;
     if (!Number.isInteger(tokenIndex) || tokenIndex < 0 || tokenIndex >= tokens.length) {
       throw new RangeError(`invalid token index for ${unitId}`);
@@ -179,10 +215,15 @@ export function mutateContractUnit(document, unitId, mutation) {
   } else {
     throw new TypeError(`unsupported SQL contract mutation ${mutation.kind}`);
   }
-  const result = changedDocument(document, unit, changed);
-  result.mutationContext.stableCode = mutation.expectedCode;
-  result.document = contractMutationDocument(document, unit, mutation);
-  return result;
+  return changedSources(document, unit, changed, mutation);
+}
+
+function mutationEntry(unit, expected, mutation) {
+  return {
+    unitId: unit.id,
+    expectedCode: expected.stable_code,
+    mutation: { ...mutation, expectedCode: expected.stable_code },
+  };
 }
 
 export function generateExecutableTokenMutations(document, manifest) {
@@ -196,22 +237,50 @@ export function generateExecutableTokenMutations(document, manifest) {
       const tokenKinds = ["insert", "delete", "replace"];
       if (adjacentTokenIndex(tokens, tokenIndex) >= 0) tokenKinds.push("adjacent-swap");
       for (const kind of tokenKinds) {
-        mutations.push({
-          unitId: unit.id,
-          expectedCode: expected.stable_code,
-          mutation: { kind, tokenIndex, expectedCode: expected.stable_code },
-        });
+        mutations.push(mutationEntry(unit, expected, { kind, tokenIndex }));
       }
     }
     const unitKinds = ["unit-add", "unit-omit", "unit-duplicate"];
     if (adjacentUnit(document, unit)) unitKinds.push("unit-reorder");
-    for (const kind of unitKinds) {
-      mutations.push({
-        unitId: unit.id,
-        expectedCode: expected.stable_code,
-        mutation: { kind, expectedCode: expected.stable_code },
-      });
+    for (const kind of unitKinds) mutations.push(mutationEntry(unit, expected, { kind }));
+
+    if (unit.sourceKind === "query") {
+      for (const kind of [
+        "sqlc-directive-remove",
+        "sqlc-directive-duplicate",
+        "sqlc-directive-move",
+        "sqlc-directive-name",
+        "sqlc-directive-cardinality",
+        "sqlc-directive-malformed",
+      ]) mutations.push(mutationEntry(unit, expected, { kind }));
     }
   }
+
+  const blocks = document.structure.goose.statement_blocks;
+  for (const block of blocks) {
+    const unit = findUnit(document, block.unit_ids[0]);
+    const expected = manifestById.get(unit.id);
+    for (const side of ["begin", "end"]) {
+      for (const kind of ["goose-boundary-remove", "goose-boundary-duplicate", "goose-boundary-move"]) {
+        mutations.push(mutationEntry(unit, expected, {
+          kind,
+          boundaryIndex: block.index,
+          boundarySide: side,
+        }));
+      }
+    }
+    mutations.push(mutationEntry(unit, expected, {
+      kind: "goose-boundary-add",
+      boundaryIndex: block.index,
+      boundarySide: "begin",
+    }));
+  }
+  if (blocks.length > 0) {
+    const unit = findUnit(document, blocks[0].unit_ids[0]);
+    const expected = manifestById.get(unit.id);
+    mutations.push(mutationEntry(unit, expected, { kind: "goose-boundary-remove-all" }));
+  }
+  const table = document.units.find((unit) => unit.sourceKind === "migration" && unit.id.startsWith("migration.table."));
+  if (table) mutations.push(mutationEntry(table, manifestById.get(table.id), { kind: "goose-boundary-wrap-table-ddl" }));
   return mutations;
 }

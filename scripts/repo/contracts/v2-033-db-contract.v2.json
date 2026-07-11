@@ -1,9 +1,126 @@
 {
-  "schema_version": 1,
-  "contract_id": "v2-033-db-contract.v1",
+  "schema_version": 2,
+  "contract_id": "v2-033-db-contract.v2",
   "sources": {
     "migration": "services/core/migrations/202607110033_v2_033_import_parser.sql",
     "query": "services/core/internal/db/queries/v2_033_import_parser.sql"
+  },
+  "structure": {
+    "goose": {
+      "up_count": 1,
+      "down_count": 1,
+      "statement_blocks": [
+        {
+          "unit_ids": [
+            "migration.do.runtime_role_precondition"
+          ]
+        },
+        {
+          "unit_ids": [
+            "migration.function.seed_import_parser_guards_for_outlet"
+          ]
+        },
+        {
+          "unit_ids": [
+            "migration.function.enforce_stock_import_parse_run_initial_state"
+          ]
+        },
+        {
+          "unit_ids": [
+            "migration.function.protect_stock_import_parse_run_immutable_fields"
+          ]
+        },
+        {
+          "unit_ids": [
+            "migration.function.lock_stock_import_staged_row_parent"
+          ]
+        },
+        {
+          "unit_ids": [
+            "migration.function.public.transition_import_parse_run_v1"
+          ]
+        },
+        {
+          "unit_ids": [
+            "migration.function.public.claim_import_parse_run_for_parsing_v1"
+          ]
+        },
+        {
+          "unit_ids": [
+            "migration.function.public.finalize_import_parse_run_v1"
+          ]
+        },
+        {
+          "unit_ids": [
+            "migration.function.reject_stock_import_staged_row_mutation"
+          ]
+        }
+      ]
+    },
+    "sqlc": {
+      "directives": [
+        {
+          "unit_id": "query.CreateImportParseRun",
+          "name": "CreateImportParseRun",
+          "cardinality": "one"
+        },
+        {
+          "unit_id": "query.GetImportParseRun",
+          "name": "GetImportParseRun",
+          "cardinality": "one"
+        },
+        {
+          "unit_id": "query.TransitionImportParseRun",
+          "name": "TransitionImportParseRun",
+          "cardinality": "one"
+        },
+        {
+          "unit_id": "query.ClaimImportParseRunForParsing",
+          "name": "ClaimImportParseRunForParsing",
+          "cardinality": "one"
+        },
+        {
+          "unit_id": "query.FinalizeImportParseRunCounts",
+          "name": "FinalizeImportParseRunCounts",
+          "cardinality": "one"
+        },
+        {
+          "unit_id": "query.InsertImportStagedRow",
+          "name": "InsertImportStagedRow",
+          "cardinality": "one"
+        },
+        {
+          "unit_id": "query.ListImportStagedRowsSafe",
+          "name": "ListImportStagedRowsSafe",
+          "cardinality": "many"
+        },
+        {
+          "unit_id": "query.ListImportStagedRowsElevatedRaw",
+          "name": "ListImportStagedRowsElevatedRaw",
+          "cardinality": "many"
+        },
+        {
+          "unit_id": "query.ListImportParserScrubbedSampleInput",
+          "name": "ListImportParserScrubbedSampleInput",
+          "cardinality": "many"
+        },
+        {
+          "unit_id": "query.ListImportParserHandoffRefs",
+          "name": "ListImportParserHandoffRefs",
+          "cardinality": "many"
+        },
+        {
+          "unit_id": "query.GetImportParserHandoffCounts",
+          "name": "GetImportParserHandoffCounts",
+          "cardinality": "one"
+        },
+        {
+          "unit_id": "query.GetImportParserGuardSnapshot",
+          "name": "GetImportParserGuardSnapshot",
+          "cardinality": "many"
+        }
+      ]
+    }
   },
   "units": [
     {
@@ -424,84 +541,108 @@
       "source": "query",
       "stable_code": "DRIFT-DB-V2-033-QUERY-SURFACE",
       "token_count": 81,
-      "sha256": "3c486448005f7591198c9c038c8bda2079fcdb15639367b0c7c84dd8925d96f8"
+      "sha256": "3c486448005f7591198c9c038c8bda2079fcdb15639367b0c7c84dd8925d96f8",
+      "sqlc_name": "CreateImportParseRun",
+      "cardinality": "one"
     },
     {
       "id": "query.GetImportParseRun",
       "source": "query",
       "stable_code": "DRIFT-DB-V2-033-QUERY-SURFACE",
       "token_count": 103,
-      "sha256": "df1aad964359ac8b441d7563bfb5e9b24f2aec4b58525f0c94a3becc75754c12"
+      "sha256": "df1aad964359ac8b441d7563bfb5e9b24f2aec4b58525f0c94a3becc75754c12",
+      "sqlc_name": "GetImportParseRun",
+      "cardinality": "one"
     },
     {
       "id": "query.TransitionImportParseRun",
       "source": "query",
       "stable_code": "DRIFT-DB-V2-033-STATE-TRANSITIONS",
       "token_count": 217,
-      "sha256": "1955e80173afb5965b771426dc264257afdfac4c3742e1a5f0d1b9f9235839e5"
+      "sha256": "1955e80173afb5965b771426dc264257afdfac4c3742e1a5f0d1b9f9235839e5",
+      "sqlc_name": "TransitionImportParseRun",
+      "cardinality": "one"
     },
     {
       "id": "query.ClaimImportParseRunForParsing",
       "source": "query",
       "stable_code": "DRIFT-DB-V2-033-MUTATION-FUNCTIONS",
       "token_count": 201,
-      "sha256": "9ac55d8c71a278e030bf6d3da6b6420160aafe6d0494c05250475a0fa5df4af0"
+      "sha256": "9ac55d8c71a278e030bf6d3da6b6420160aafe6d0494c05250475a0fa5df4af0",
+      "sqlc_name": "ClaimImportParseRunForParsing",
+      "cardinality": "one"
     },
     {
       "id": "query.FinalizeImportParseRunCounts",
       "source": "query",
       "stable_code": "DRIFT-DB-V2-033-FINALIZER",
       "token_count": 213,
-      "sha256": "a1fc153ac55fcd93e522a24392b36eb372cbe4c389d628c6c3753e44ad8adad4"
+      "sha256": "a1fc153ac55fcd93e522a24392b36eb372cbe4c389d628c6c3753e44ad8adad4",
+      "sqlc_name": "FinalizeImportParseRunCounts",
+      "cardinality": "one"
     },
     {
       "id": "query.InsertImportStagedRow",
       "source": "query",
       "stable_code": "DRIFT-DB-V2-033-INSERT-PARENT",
       "token_count": 125,
-      "sha256": "9457f7e8465d5d988e67ab528a9be1f6036b5650bae63534288d9ce283f852e4"
+      "sha256": "9457f7e8465d5d988e67ab528a9be1f6036b5650bae63534288d9ce283f852e4",
+      "sqlc_name": "InsertImportStagedRow",
+      "cardinality": "one"
     },
     {
       "id": "query.ListImportStagedRowsSafe",
       "source": "query",
       "stable_code": "DRIFT-DB-V2-033-PAGINATION",
       "token_count": 84,
-      "sha256": "7f8589727d2b1352152f942be13adfbf66dfdc393dcdab3ba4ae80892ea490a0"
+      "sha256": "7f8589727d2b1352152f942be13adfbf66dfdc393dcdab3ba4ae80892ea490a0",
+      "sqlc_name": "ListImportStagedRowsSafe",
+      "cardinality": "many"
     },
     {
       "id": "query.ListImportStagedRowsElevatedRaw",
       "source": "query",
       "stable_code": "DRIFT-DB-V2-033-RAW-PROJECTION",
       "token_count": 261,
-      "sha256": "565d33789f1901e3dfdbc95df908161a8f876c085ecd530f4f12c6ccb677b0df"
+      "sha256": "565d33789f1901e3dfdbc95df908161a8f876c085ecd530f4f12c6ccb677b0df",
+      "sqlc_name": "ListImportStagedRowsElevatedRaw",
+      "cardinality": "many"
     },
     {
       "id": "query.ListImportParserScrubbedSampleInput",
       "source": "query",
       "stable_code": "DRIFT-DB-V2-033-DOWNSTREAM",
       "token_count": 118,
-      "sha256": "08dc774ae18ca9b90c03e468cfb31b3e1b0df1396a13a8a4f3639c02a951d7b6"
+      "sha256": "08dc774ae18ca9b90c03e468cfb31b3e1b0df1396a13a8a4f3639c02a951d7b6",
+      "sqlc_name": "ListImportParserScrubbedSampleInput",
+      "cardinality": "many"
     },
     {
       "id": "query.ListImportParserHandoffRefs",
       "source": "query",
       "stable_code": "DRIFT-DB-V2-033-DOWNSTREAM",
       "token_count": 114,
-      "sha256": "9c1d94d72a1ac10bee50b936f692c35b3f8641b12b771a2af840006bd530f495"
+      "sha256": "9c1d94d72a1ac10bee50b936f692c35b3f8641b12b771a2af840006bd530f495",
+      "sqlc_name": "ListImportParserHandoffRefs",
+      "cardinality": "many"
     },
     {
       "id": "query.GetImportParserHandoffCounts",
       "source": "query",
       "stable_code": "DRIFT-DB-V2-033-DOWNSTREAM",
       "token_count": 128,
-      "sha256": "49dfc5b752d1c0dba3399f81bcf17f047884e525c73d9e5157e471d8741a6e5a"
+      "sha256": "49dfc5b752d1c0dba3399f81bcf17f047884e525c73d9e5157e471d8741a6e5a",
+      "sqlc_name": "GetImportParserHandoffCounts",
+      "cardinality": "one"
     },
     {
       "id": "query.GetImportParserGuardSnapshot",
       "source": "query",
       "stable_code": "DRIFT-DB-V2-033-GUARD-POLICY",
       "token_count": 107,
-      "sha256": "adf4d14941a17ed0844ad1eef785ccb7095791cdca8bee1ea67cd0f28d48d2ca"
+      "sha256": "adf4d14941a17ed0844ad1eef785ccb7095791cdca8bee1ea67cd0f28d48d2ca",
+      "sqlc_name": "GetImportParserGuardSnapshot",
+      "cardinality": "many"
     }
   ]
 }

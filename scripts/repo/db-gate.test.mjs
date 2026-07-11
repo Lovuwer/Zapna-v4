@@ -3425,7 +3425,7 @@ async function readV2033Contract() {
   const [migrationSource, querySource, manifestSource] = await Promise.all([
     readFile("services/core/migrations/202607110033_v2_033_import_parser.sql", "utf8"),
     readFile("services/core/internal/db/queries/v2_033_import_parser.sql", "utf8"),
-    readFile("scripts/repo/contracts/v2-033-db-contract.v1.json", "utf8"),
+    readFile("scripts/repo/contracts/v2-033-db-contract.v2.json", "utf8"),
   ]);
   return {
     migrationSource,
@@ -3438,7 +3438,7 @@ async function readV2033Contract() {
 async function collectV2033Sources(migrationSource, querySource) {
   const root = await fixtureRoot("zapna-db-gate-v2033");
   const manifestSource = await readFile(
-    "scripts/repo/contracts/v2-033-db-contract.v1.json",
+    "scripts/repo/contracts/v2-033-db-contract.v2.json",
     "utf8",
   );
   await writeFile(
@@ -3452,7 +3452,7 @@ async function collectV2033Sources(migrationSource, querySource) {
   );
   await writeSourceFile(
     root,
-    "scripts/repo/contracts/v2-033-db-contract.v1.json",
+    "scripts/repo/contracts/v2-033-db-contract.v2.json",
     manifestSource,
   );
   return {
@@ -3471,7 +3471,7 @@ async function writeV2033Contract(root) {
       "services/core/internal/db/queries/v2_033_import_parser.sql",
       "utf8",
     ),
-    readFile("scripts/repo/contracts/v2-033-db-contract.v1.json", "utf8"),
+    readFile("scripts/repo/contracts/v2-033-db-contract.v2.json", "utf8"),
   ]);
   await writeFile(
     join(root, "services/core/migrations/202607110033_v2_033_import_parser.sql"),
@@ -3484,7 +3484,7 @@ async function writeV2033Contract(root) {
   );
   await writeSourceFile(
     root,
-    "scripts/repo/contracts/v2-033-db-contract.v1.json",
+    "scripts/repo/contracts/v2-033-db-contract.v2.json",
     manifest,
   );
 }

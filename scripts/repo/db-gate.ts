@@ -556,7 +556,7 @@ const v2033ImportParserMigrationPath = `${migrationDir}/202607110033_v2_033_impo
 const v2033ImportParserQueryPath =
   "services/core/internal/db/queries/v2_033_import_parser.sql";
 const v2033ImportParserContractPath =
-  "scripts/repo/contracts/v2-033-db-contract.v1.json";
+  "scripts/repo/contracts/v2-033-db-contract.v2.json";
 const v2032GuardrailEventMigrationPath = `${migrationDir}/202607050032_v2_032_source_truth_guardrail_event.sql`;
 const v2032SourceSpecs = ["V2-029", "V2-033", "V2-035", "V2-025", "V2-024"];
 const v2032GuardrailCodes = [

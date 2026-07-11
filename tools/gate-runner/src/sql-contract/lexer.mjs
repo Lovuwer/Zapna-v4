@@ -2,7 +2,7 @@ const KEYWORDS = new Set(`
   all alter and as asc begin before by case check constraint create current_setting
   declare default deferrable delete desc distinct do drop else elsif enable end exception
   execute exists false for force foreign from function grant if immutable in index insert
-  into is language limit member new not null old on or order perform policy primary
+  into is language limit member new not null old on or order perform policy primary procedure
   raise references replace return returning returns revoke row security select set stable
   table then to trigger true unique update using values volatile when where with
 `.trim().split(/\s+/));
@@ -18,7 +18,8 @@ function token(type, value, start, end, executable, extra = {}) {
   return { type, value, start, end, executable, ...extra };
 }
 
-function readQuoted(source, start, quote, type, prefixLength = 0) {
+function readQuoted(source, start, quote, type, prefix = "") {
+  const prefixLength = prefix.length;
   let cursor = start + prefixLength + 1;
   while (cursor < source.length) {
     if (source[cursor] === quote) {
@@ -26,12 +27,62 @@ function readQuoted(source, start, quote, type, prefixLength = 0) {
         cursor += 2;
         continue;
       }
+      if (quote === "'" && prefix.toLowerCase() === "e") {
+        let backslashes = 0;
+        for (let index = cursor - 1; index >= start + prefixLength + 1 && source[index] === "\\"; index -= 1) {
+          backslashes += 1;
+        }
+        if (backslashes % 2 === 1) {
+          cursor += 1;
+          continue;
+        }
+      }
       const end = cursor + 1;
-      return token(type, source.slice(start, end), start, end, true);
+      return token(type, source.slice(start, end), start, end, true, {
+        prefix,
+        content: source.slice(start + prefixLength + 1, cursor),
+      });
     }
     cursor += 1;
   }
   fail(`unterminated ${type.replaceAll("_", " ")}`, start);
+}
+
+function prefixedQuote(source, start) {
+  if (/^[Uu]&'/.test(source.slice(start))) return { prefix: source.slice(start, start + 2), quote: "'", type: "string" };
+  if (/^[Uu]&"/.test(source.slice(start))) return { prefix: source.slice(start, start + 2), quote: '"', type: "quoted_identifier" };
+  if (/^[EeBbXxNn]'/.test(source.slice(start))) return { prefix: source[start], quote: "'", type: "string" };
+  if (source[start] === "'") return { prefix: "", quote: "'", type: "string" };
+  if (source[start] === '"') return { prefix: "", quote: '"', type: "quoted_identifier" };
+  return null;
+}
+
+function mergeAdjacentNewlineStrings(source, first) {
+  if (first.type !== "string") return first;
+  const segments = [first.value];
+  let cursor = first.end;
+  let end = first.end;
+  while (cursor < source.length) {
+    const whitespaceStart = cursor;
+    while (cursor < source.length && /\s/.test(source[cursor])) cursor += 1;
+    const separator = source.slice(whitespaceStart, cursor);
+    if (!/[\r\n]/.test(separator)) break;
+    const nextPrefix = prefixedQuote(source, cursor);
+    if (!nextPrefix || nextPrefix.type !== "string") break;
+    const next = readQuoted(source, cursor, nextPrefix.quote, nextPrefix.type, nextPrefix.prefix);
+    segments.push(next.value);
+    end = next.end;
+    cursor = next.end;
+  }
+  if (segments.length === 1) return first;
+  return token("string", source.slice(first.start, end), first.start, end, true, {
+    prefix: first.prefix,
+    content: segments.map((segment) => {
+      const prefix = /^[Uu]&/.test(segment) ? segment.slice(0, 2) : /^[EeBbXxNn]'/.test(segment) ? segment[0] : "";
+      return segment.slice(prefix.length + 1, -1);
+    }).join(""),
+    segments,
+  });
 }
 
 function readBlockComment(source, start) {
@@ -107,20 +158,12 @@ export function tokenizePostgres(source, options = {}) {
       cursor = comment.end;
       continue;
     }
-    if ((character === "E" || character === "e") && source[cursor + 1] === "'") {
-      const quoted = readQuoted(source, cursor, "'", "string", 1);
-      tokens.push(quoted);
-      cursor = quoted.end;
-      continue;
-    }
-    if (character === "'") {
-      const quoted = readQuoted(source, cursor, "'", "string");
-      tokens.push(quoted);
-      cursor = quoted.end;
-      continue;
-    }
-    if (character === '"') {
-      const quoted = readQuoted(source, cursor, '"', "quoted_identifier");
+    const quote = prefixedQuote(source, cursor);
+    if (quote) {
+      const quoted = mergeAdjacentNewlineStrings(
+        source,
+        readQuoted(source, cursor, quote.quote, quote.type, quote.prefix),
+      );
       tokens.push(quoted);
       cursor = quoted.end;
       continue;
