@@ -598,6 +598,10 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
     root,
     v2029UploadQueriesPath,
   );
+  const v2029RelatedMigrationsSQL = await readMigrationsMatching(
+    root,
+    (entry) => /_v2_029_/i.test(entry),
+  );
   const checks = [];
 
   for (const table of tenantTables) {
@@ -2172,6 +2176,7 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
       v2029UploadMigrationSQL,
       v2029UploadQueriesSQL,
       sql,
+      v2029RelatedMigrationsSQL,
     ),
   );
   checks.push(...v2024CatalogChecks(sql));
@@ -2231,6 +2236,22 @@ async function readMigrations(root) {
     return "";
   }
   const sqlFiles = entries.filter((entry) => entry.endsWith(".sql")).sort();
+  const contents = await Promise.all(
+    sqlFiles.map((entry) => readFile(join(root, migrationDir, entry), "utf8")),
+  );
+  return contents.join("\n\n");
+}
+
+async function readMigrationsMatching(root, predicate) {
+  let entries = [];
+  try {
+    entries = await readdir(join(root, migrationDir));
+  } catch {
+    return "";
+  }
+  const sqlFiles = entries
+    .filter((entry) => entry.endsWith(".sql") && predicate(entry))
+    .sort();
   const contents = await Promise.all(
     sqlFiles.map((entry) => readFile(join(root, migrationDir, entry), "utf8")),
   );
@@ -3100,10 +3121,18 @@ function isV2026AuthRateLimitPolicyCandidate(policy, expectedKeys) {
   return policy.policy_key.startsWith("auth.");
 }
 
-function v2029UploadDatabaseChecks(sql, querySQL, repositorySQL = sql) {
+function v2029UploadDatabaseChecks(
+  sql,
+  querySQL,
+  repositorySQL = sql,
+  relatedMigrationsSQL = sql,
+) {
   const activeSQL = stripSQLComments(stripGooseDownSections(sql));
   const activeRepositorySQL = stripSQLComments(
     stripGooseDownSections(repositorySQL),
+  );
+  const activeRelatedMigrationsSQL = stripSQLComments(
+    stripGooseDownSections(relatedMigrationsSQL),
   );
   const createdTableNames = activeCreateTableNames(activeSQL);
   const definitions = new Map(
@@ -3525,6 +3554,7 @@ function v2029UploadDatabaseChecks(sql, querySQL, repositorySQL = sql) {
   const actionRegistrySeedIsExact = v2029ActionRegistrySeedIsExact(activeSQL);
   const repositoryFinalStateIsStrict = v2029RepositoryFinalStateIsStrict(
     activeRepositorySQL,
+    activeRelatedMigrationsSQL,
     expectedPolicyNames,
     expectedIndexPairs,
   );
@@ -3732,10 +3762,12 @@ function activeCreatePolicyPairs(sql) {
 
 function v2029RepositoryFinalStateIsStrict(
   sql,
+  relatedSQL,
   expectedPolicyNames,
   expectedIndexPairs,
 ) {
   const statements = topLevelSQLStatements(sql);
+  const relatedStatements = topLevelSQLStatements(relatedSQL);
   const expectedPolicyPairs = Array.from(expectedPolicyNames.entries()).flatMap(
     ([table, policies]) =>
       policies.map((policyName) => `${table}:${policyName}`),
@@ -3748,16 +3780,77 @@ function v2029RepositoryFinalStateIsStrict(
     ...indexNames,
     "v2_029_upload_support_case_bind",
   ];
-  const ownedTableInventory = activeCreateTableNames(sql).filter(
+  const repositoryTableInventory = activeCreateTableNames(sql).filter(
     v2029TableNameIsCandidate,
   );
+  const relatedTableInventory = activeCreateTableNames(relatedSQL);
   const ownedPolicyInventory = activeCreatePolicyPairs(sql).filter((pair) =>
     v2029UploadTables.includes(pair.split(":")[0] ?? ""),
   );
+  const relatedPolicyInventory = activeCreatePolicyPairs(relatedSQL);
   const ownedIndexInventory = activeCreateIndexPairs(sql).filter((pair) =>
     v2029UploadTables.includes(pair.split(":")[0] ?? ""),
   );
-  const ownedRLSInventory = statements
+  const relatedIndexInventory = activeCreateIndexPairs(relatedSQL);
+  const ownedRLSInventory = v2029RLSInventory(statements);
+  const relatedRLSInventory = v2029RLSInventory(relatedStatements);
+  const expectedRLSInventory = v2029UploadTables.flatMap((table) => [
+    `${table}:ENABLE`,
+    `${table}:FORCE`,
+  ]);
+  const repositoryRelevantStatements = statements.filter((statement) =>
+    sqlMentionsAnyIdentifier(
+      v2029IdentifierInspectionText(statement),
+      ownedIdentifiers,
+    ),
+  );
+  const relatedRelevantStatements = relatedStatements.filter((statement) =>
+    sqlMentionsAnyIdentifier(v2029InspectionText(statement), ownedIdentifiers),
+  );
+  const relatedRegistryMutations = relatedStatements.filter((statement) =>
+    v2029RegistryMutationStatement(statement),
+  );
+  const actionScopedRegistryMutations = statements.filter((statement) =>
+    v2029ActionScopedRegistryMutation(statement),
+  );
+  const globalRegistryDestructive = statements.filter((statement) =>
+    v2029GlobalRegistryDestructiveStatement(statement),
+  );
+  return (
+    exactStringSet(repositoryTableInventory, v2029UploadTables) &&
+    exactStringSet(relatedTableInventory, v2029UploadTables) &&
+    exactStringSet(ownedPolicyInventory, expectedPolicyPairs) &&
+    exactStringSet(relatedPolicyInventory, expectedPolicyPairs) &&
+    exactStringSet(ownedIndexInventory, expectedIndexPairs) &&
+    exactStringSet(relatedIndexInventory, expectedIndexPairs) &&
+    exactStringSet(ownedRLSInventory, expectedRLSInventory) &&
+    exactStringSet(relatedRLSInventory, expectedRLSInventory) &&
+    relatedRegistryMutations.length === 1 &&
+    v2029ActionRegistrySeedIsExact(relatedRegistryMutations[0] ?? "") &&
+    actionScopedRegistryMutations.length === 1 &&
+    v2029ActionRegistrySeedIsExact(
+      actionScopedRegistryMutations[0] ?? "",
+    ) &&
+    globalRegistryDestructive.length === 0 &&
+    repositoryRelevantStatements.every((statement) =>
+      v2029RepositoryStatementIsCanonical(
+        statement,
+        expectedPolicyPairs,
+        expectedIndexPairs,
+      ),
+    ) &&
+    relatedRelevantStatements.every((statement) =>
+      v2029RepositoryStatementIsCanonical(
+        statement,
+        expectedPolicyPairs,
+        expectedIndexPairs,
+      ),
+    )
+  );
+}
+
+function v2029RLSInventory(statements) {
+  return statements
     .map((statement) =>
       /^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+(ENABLE|FORCE)\s+ROW\s+LEVEL\s+SECURITY$/i.exec(
         oneLine(statement),
@@ -3771,51 +3864,17 @@ function v2029RepositoryFinalStateIsStrict(
       (match) =>
         `${(match?.[1] ?? "").toLowerCase()}:${(match?.[2] ?? "").toUpperCase()}`,
     );
-  const expectedRLSInventory = v2029UploadTables.flatMap((table) => [
-    `${table}:ENABLE`,
-    `${table}:FORCE`,
-  ]);
-  const registryMutationStatements = statements.filter((statement) =>
-    v2029RegistryMutationStatement(statement),
-  );
-  const relevantStatements = statements.filter((statement) =>
-    sqlMentionsAnyIdentifier(v2029InspectionText(statement), ownedIdentifiers),
-  );
-  const registryInsertKinds = registryMutationStatements.map((statement) => {
-    if (!/^INSERT\s+INTO\s+auth_step_up_action\b/i.test(oneLine(statement))) {
-      return "invalid";
-    }
-    if (v2029ActionRegistrySeedIsExact(statement)) {
-      return "v2029";
-    }
-    return v2026ActionRegistrySeedIsExact(statement) ? "v2026" : "invalid";
-  });
-  const registryInventoryIsExact =
-    exactStringSet(registryInsertKinds, ["v2029"]) ||
-    exactStringSet(registryInsertKinds, ["v2026", "v2029"]);
-  return (
-    exactStringSet(ownedTableInventory, v2029UploadTables) &&
-    exactStringSet(ownedPolicyInventory, expectedPolicyPairs) &&
-    exactStringSet(ownedIndexInventory, expectedIndexPairs) &&
-    exactStringSet(ownedRLSInventory, expectedRLSInventory) &&
-    registryInventoryIsExact &&
-    relevantStatements.every((statement) =>
-      v2029RepositoryStatementIsCanonical(
-        statement,
-        expectedPolicyPairs,
-        expectedIndexPairs,
-      ),
-    )
-  );
 }
 
 function v2029TableNameIsCandidate(tableName) {
   return (
     v2029UploadTables.includes(tableName) ||
-    /(?:^|_)v2_029(?:_|$)/i.test(tableName) ||
-    /(?:^|_)upload(?:_|$)/i.test(tableName) ||
-    /(?:^|_)product_image(?:_|$)/i.test(tableName)
+    /(?:^|_)v2_029(?:_|$)/i.test(tableName)
   );
+}
+
+function v2029IdentifierInspectionText(sql) {
+  return decodePostgresUnicodeEscapes(stripSQLStringLiterals(sql));
 }
 
 function v2029InspectionText(sql) {
@@ -3847,49 +3906,23 @@ function v2029RegistryMutationStatement(statement) {
   );
 }
 
-function v2026ActionRegistrySeedIsExact(statement) {
-  const seededKeys = Array.from(
-    statement.matchAll(/\(\s*['"]([a-z][a-z0-9_]*)['"]\s*,/gi),
-  ).map((match) => match[1] ?? "");
-  const expectedKeys = v2026StepUpActions.map((action) => action.actionKey);
-  const metadataFields = [
-    "owner_spec_id",
-    "capability",
-    "allowed_actor_types",
-    "proof_policy",
-    "ttl_seconds",
-    "target_binding",
-    "two_person_policy",
-    "route_patterns",
-    "audit_event",
-    "enabled",
-    "enforcement_mode",
-    "registry_version",
-  ];
+function v2029ActionScopedRegistryMutation(statement) {
   return (
-    exactStringSet(seededKeys, expectedKeys) &&
-    v2026StepUpActions.every((action) =>
-      stepUpActionTupleRegex(action).test(statement),
-    ) &&
-    v2026BlockedStepUpActionKeys.every(
-      (actionKey) => !seededKeys.includes(actionKey),
-    ) &&
-    /ON\s+CONFLICT\s*\(\s*action_key\s*\)\s+DO\s+UPDATE\s+SET\b/i.test(
-      statement,
-    ) &&
-    metadataFields.every((field) =>
-      new RegExp(
-        `${field}\\s*=\\s*EXCLUDED\\.${field}(?:\\s*,|\\s*$)`,
-        "i",
-      ).test(statement),
-    ) &&
-    ["disabled_at", "disabled_reason", "disabled_by_actor_id"].every(
-      (field) =>
-        new RegExp(`${field}\\s*=\\s*NULL(?:\\s*,|\\s*$)`, "i").test(
-          statement,
-        ),
-    ) &&
-    !/\bphonepe\b/i.test(statement)
+    v2029RegistryMutationStatement(statement) &&
+    sqlMentionsAnyIdentifier(v2029InspectionText(statement), [
+      "v2_029_upload_support_case_bind",
+    ])
+  );
+}
+
+function v2029GlobalRegistryDestructiveStatement(statement) {
+  const inspection = v2029InspectionText(statement);
+  return (
+    /\bauth_step_up_action\b/i.test(inspection) &&
+    /\b(?:TRUNCATE|DROP|ALTER)\b/i.test(inspection) &&
+    /^(?:TRUNCATE|DROP|ALTER|DO|CALL|SELECT|WITH)\b/i.test(
+      oneLine(statement),
+    )
   );
 }
 

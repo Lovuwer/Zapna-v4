@@ -4206,8 +4206,17 @@ function mutateV2029TableDefinition(sql, tableName, mutate) {
     sql.indexOf("CREATE TABLE IF NOT EXISTS", start + marker.length),
     sql.indexOf("CREATE INDEX IF NOT EXISTS", start + marker.length),
   ].filter((position) => position !== -1);
+  assert.ok(
+    followingMarkers.length > 0,
+    `${tableName} fixture must have an explicit following boundary`,
+  );
   const end = Math.min(...followingMarkers);
   const definition = sql.slice(start, end);
+  assert.equal(
+    Array.from(definition.matchAll(/CREATE TABLE IF NOT EXISTS/g)).length,
+    1,
+    `${tableName} mutation region must contain exactly one table`,
+  );
   const mutated = mutate(definition);
   assert.notEqual(
     mutated,
@@ -4229,8 +4238,17 @@ function mutateV2029PolicyDefinition(sql, policyName, mutate) {
   const followingMarkers = [nextPolicy, nextComment].filter(
     (position) => position !== -1,
   );
+  assert.ok(
+    followingMarkers.length > 0,
+    `${policyName} fixture must have an explicit following boundary`,
+  );
   const end = Math.min(...followingMarkers);
   const definition = sql.slice(start, end);
+  assert.equal(
+    Array.from(definition.matchAll(/CREATE POLICY/g)).length,
+    1,
+    `${policyName} mutation region must contain exactly one policy`,
+  );
   const mutated = mutate(definition);
   assert.notEqual(
     mutated,
