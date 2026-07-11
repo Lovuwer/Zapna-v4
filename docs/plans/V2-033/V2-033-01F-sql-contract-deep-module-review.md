@@ -54,4 +54,3 @@ git diff --check
 - [ ] Manifest inventory, order, token counts, fingerprints, coverage totals, live return assertions, SQLC provenance, and evidence ledgers are independently reproducible.
 - [ ] No production SQL drift was hidden inside the verifier repair.
 - [ ] Terra and both Luna reviewers made no repository edits and record `APPROVE_SLICE_SCOPE` before Plan 01C begins.
-
