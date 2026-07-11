@@ -3,6 +3,11 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { parseSqlContractDocument } from "../../tools/gate-runner/src/sql-contract/document.mjs";
+import {
+  generateExecutableTokenMutations,
+  mutateContractUnit,
+} from "../../tools/gate-runner/src/sql-contract/mutations.mjs";
 
 const dbGate = await import("./db-gate.ts");
 
@@ -14,300 +19,41 @@ test("V2-033 database gate accepts the parser staging boundary", async () => {
   assert.deepEqual(failedCodes(v2033Checks), []);
 });
 
-test("V2-033 database gate rejects missing scoped tables and forced RLS", async () => {
-  const { checks } = await collectMutatedV2033((sql) =>
-    sql
-      .replace(/tenant_id UUID NOT NULL/i, "tenant_id UUID")
-      .replace("ALTER TABLE stock_import_staged_row FORCE ROW LEVEL SECURITY;", ""),
+test("V2-033 database gate propagates a shared manifest mutation code", async () => {
+  const { document, manifest } = await readV2033Contract();
+  const mutation = generateExecutableTokenMutations(document, manifest).find(
+    (entry) =>
+      entry.unitId === "migration.index.stock_import_parse_run_worker_pickup_idx"
+      && entry.mutation.kind === "replace",
   );
+  assert.ok(mutation, "shared mutation must exist");
 
-  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-PARSER-TABLES"));
-  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-PARSER-RLS"));
-});
+  const changed = mutateContractUnit(document, mutation.unitId, mutation.mutation);
+  const { checks } = await collectV2033Sources(changed.migrationSource, changed.querySource);
 
-test("V2-033 database gate rejects parser state, row evidence, and lineage drift", async () => {
-  const { checks } = await collectMutatedV2033((sql) =>
-    sql
-      .replace("'failed_unsafe_file',", "")
-      .replace("source_row_number >= 1", "source_row_number >= 0")
-      .replace("upload_sha256 ~ '^sha256:[0-9a-f]{64}$'", "upload_sha256 <> ''"),
+  assert.equal(
+    checks.find((check) => check.code === mutation.expectedCode)?.status,
+    "fail",
   );
-
-  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-RUN-INVARIANTS"));
-  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-ROW-INVARIANTS"));
 });
 
-test("V2-033 database gate rejects parser errors that are not safe code and field-path objects", async () => {
-  const { checks } = await collectMutatedV2033((sql) =>
-    sql.replace(
-      "import_parser_errors_are_safe(parser_errors_json)",
-      "jsonb_typeof(parser_errors_json) = 'array'",
-    ),
+test("V2-033 database gate fails closed for malformed shared-module input", async () => {
+  const { document, manifest } = await readV2033Contract();
+  const unit = document.units.find(
+    (candidate) => candidate.id === "migration.grant.public.finalize_import_parse_run_v1",
   );
+  const semicolon = unit.tokens.findIndex((token) => token.value === ";");
+  const changed = mutateContractUnit(document, unit.id, {
+    kind: "delete",
+    tokenIndex: semicolon,
+    expectedCode: manifest.units.find((entry) => entry.id === unit.id).stable_code,
+  });
+  const { checks } = await collectV2033Sources(changed.migrationSource, changed.querySource);
 
-  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-ROW-INVARIANTS"));
-});
-
-test("V2-033 database gate rejects mutable staged rows and tenant cleanup bypasses", async () => {
-  const { checks } = await collectMutatedV2033((sql) =>
-    sql
-      .replace("BEFORE UPDATE OR DELETE ON stock_import_staged_row", "BEFORE UPDATE ON stock_import_staged_row")
-      .replace("REVOKE UPDATE, DELETE ON stock_import_staged_row FROM PUBLIC;", ""),
+  assert.equal(
+    checks.find((check) => check.code === "DRIFT-DB-V2-033-FINALIZER")?.status,
+    "fail",
   );
-
-  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-STAGED-ROW-IMMUTABLE"));
-});
-
-test("V2-033 database gate rejects guard key/default and index drift", async () => {
-  const { checks } = await collectMutatedV2033((sql) =>
-    sql
-      .replace("'import.parser.emergency_stop'", "'import.parser.rollout'")
-      .replace("enabled BOOLEAN NOT NULL DEFAULT false", "enabled BOOLEAN NOT NULL DEFAULT true")
-      .replace(/CREATE INDEX IF NOT EXISTS stock_import_staged_row_hash_idx[\s\S]*?;/i, ""),
-  );
-
-  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-GUARD-POLICY"));
-  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-PARSER-INDEXES"));
-});
-
-test("V2-033 database gate rejects inline and table-level global dedup uniqueness", async () => {
-  const inline = await collectMutatedV2033((sql) =>
-    sql
-      .replace("upload_sha256 TEXT NOT NULL", "upload_sha256 TEXT NOT NULL UNIQUE")
-      .replace("row_hash TEXT NOT NULL", "row_hash TEXT NOT NULL UNIQUE"),
-  );
-  assert.ok(failedCodes(inline.checks).includes("DRIFT-DB-V2-033-PARSER-INDEXES"));
-
-  const tableLevel = await collectMutatedV2033((sql) =>
-    sql
-      .replace(
-        "CONSTRAINT stock_import_parse_run_outlet_fkey",
-        "UNIQUE (upload_sha256),\n  CONSTRAINT stock_import_parse_run_outlet_fkey",
-      )
-      .replace(
-        "CONSTRAINT stock_import_staged_row_parse_run_fkey",
-        "UNIQUE (row_hash),\n  CONSTRAINT stock_import_staged_row_parse_run_fkey",
-      ),
-  );
-  assert.ok(failedCodes(tableLevel.checks).includes("DRIFT-DB-V2-033-PARSER-INDEXES"));
-});
-
-test("V2-033 database gate rejects named global dedup unique constraints", async () => {
-  const { checks } = await collectMutatedV2033((sql) =>
-    sql.replace(
-      "CONSTRAINT stock_import_staged_row_parse_run_fkey",
-      "CONSTRAINT stock_import_staged_row_global_hash_unique UNIQUE (row_hash),\n  CONSTRAINT stock_import_staged_row_parse_run_fkey",
-    ),
-  );
-
-  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-PARSER-INDEXES"));
-});
-
-test("V2-033 database gate rejects ALTER TABLE global dedup unique constraints", async () => {
-  const { checks } = await collectMutatedV2033((sql) =>
-    sql.replace(
-      "CREATE INDEX IF NOT EXISTS stock_import_parse_run_scope_idx",
-      "ALTER TABLE stock_import_parse_run ADD CONSTRAINT stock_import_parse_run_global_upload_unique UNIQUE (upload_sha256);\n\nCREATE INDEX IF NOT EXISTS stock_import_parse_run_scope_idx",
-    ),
-  );
-
-  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-PARSER-INDEXES"));
-});
-
-test("V2-033 database gate allows same-scope dedup uniqueness", async () => {
-  const { checks } = await collectMutatedV2033((sql) =>
-    sql
-      .replace(
-        "CONSTRAINT stock_import_parse_run_outlet_fkey",
-        "CONSTRAINT stock_import_parse_run_scoped_upload_unique UNIQUE (tenant_id, store_id, outlet_id, upload_sha256),\n  CONSTRAINT stock_import_parse_run_outlet_fkey",
-      )
-      .replace(
-        "CONSTRAINT stock_import_staged_row_parse_run_fkey",
-        "CONSTRAINT stock_import_staged_row_scoped_hash_unique UNIQUE (tenant_id, store_id, outlet_id, row_hash),\n  CONSTRAINT stock_import_staged_row_parse_run_fkey",
-      ),
-  );
-
-  assert.ok(!failedCodes(checks).includes("DRIFT-DB-V2-033-PARSER-INDEXES"));
-});
-
-test("V2-033 database gate rejects incomplete SQLC operations and unsafe projections", async () => {
-  const { checks } = await collectMutatedV2033(
-    (sql) => sql,
-    (queries) => queries
-      .replace("-- name: GetImportParseRun :one", "-- name: MissingGetImportParseRun :one")
-      .replace(/-- name: ListImportStagedRowsSafe :many[\s\S]*?;/i, (statement) =>
-        statement.replace("normalized_values_json", "raw_values_json, normalized_values_json"),
-      )
-      .replace(/AND capability = @required_capability/i, ""),
-  );
-
-  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-QUERY-SURFACE"));
-  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-RAW-PROJECTION"));
-});
-
-test("V2-033 database gate rejects semantic index definition drift", async () => {
-  const cases = [
-    ["wrong table", (sql) => sql.replace("ON stock_import_staged_row (tenant_id ASC, store_id ASC, outlet_id ASC, parse_run_id ASC, row_hash ASC)", "ON stock_import_parse_run (tenant_id ASC, store_id ASC, outlet_id ASC, parse_run_id ASC, row_hash ASC)")],
-    ["reordered key", (sql) => sql.replace("tenant_id ASC, store_id ASC, outlet_id ASC, created_at DESC, parse_run_id ASC", "tenant_id ASC, outlet_id ASC, store_id ASC, created_at DESC, parse_run_id ASC")],
-    ["direction drift", (sql) => sql.replace("created_at DESC, parse_run_id", "created_at ASC, parse_run_id")],
-    ["predicate removal", (sql) => sql.replace("\n  WHERE state = 'upload_verified';", ";")],
-  ];
-  for (const [name, mutate] of cases) {
-    await assertV2033MutationFails(name, mutate, (queries) => queries, "DRIFT-DB-V2-033-PARSER-INDEXES");
-  }
-});
-
-test("V2-033 database gate rejects finalizer and state semantic drift", async () => {
-  const migrationCases = [
-    ["security invoker", (sql) => mutateV2033Function(sql, "finalize_import_parse_run_v1", (fn) => fn.replace("VOLATILE SECURITY DEFINER", "VOLATILE SECURITY INVOKER"))],
-    ["stable finalizer", (sql) => mutateV2033Function(sql, "finalize_import_parse_run_v1", (fn) => fn.replace("LANGUAGE plpgsql VOLATILE SECURITY DEFINER", "LANGUAGE plpgsql STABLE SECURITY DEFINER"))],
-    ["unsafe search path", (sql) => mutateV2033Function(sql, "finalize_import_parse_run_v1", (fn) => fn.replace("SET search_path = pg_catalog, pg_temp", "SET search_path = public, pg_catalog"))],
-    ["missing parent lock", (sql) => mutateV2033Function(sql, "finalize_import_parse_run_v1", (fn) => fn.replace("FOR UPDATE;", ";"))],
-  ];
-  for (const [name, mutate] of migrationCases) {
-    await assertV2033MutationFails(name, mutate, (queries) => queries, "DRIFT-DB-V2-033-FINALIZER");
-  }
-
-  await assertV2033MutationFails(
-    "SQLC bypass",
-    (migration) => migration,
-    (sql) => sql.replace("FROM public.finalize_import_parse_run_v1(", "FROM public.stock_import_parse_run /* bypass */ WHERE ("),
-    "DRIFT-DB-V2-033-FINALIZER",
-  );
-  const transitionCases = [
-    ["generic staged entry", (sql) => mutateV2033Function(sql, "transition_import_parse_run_v1", (fn) => fn.replace("'failed_parser_error', 'cancelled'))", "'failed_parser_error', 'cancelled', 'staged'))"))],
-    ["failure child predicate", (sql) => mutateV2033Function(sql, "transition_import_parse_run_v1", (fn) => fn.replace("IF FOUND THEN RETURN; END IF;", "IF NOT FOUND THEN RETURN; END IF;"))],
-  ];
-  for (const [name, mutate] of transitionCases) {
-    await assertV2033MutationFails(name, mutate, (queries) => queries, "DRIFT-DB-V2-033-STATE-TRANSITIONS");
-  }
-});
-
-test("V2-033 database gate rejects parent lock and typed-keyset drift", async () => {
-  await assertV2033MutationFails(
-    "insert parent state",
-    (sql) => sql.replace("parent_state <> 'parsing'", "false"),
-    (queries) => queries,
-    "DRIFT-DB-V2-033-INSERT-PARENT",
-  );
-  for (const [name, mutate] of [
-    ["UUID text cast", (sql) => sql.replace("ORDER BY source_sheet_name, source_row_number, staged_row_id", "ORDER BY source_sheet_name, source_row_number, staged_row_id::text")],
-    ["offset", (sql) => sql.replace("ORDER BY source_sheet_name, source_row_number, staged_row_id\nLIMIT @limit_count;", "ORDER BY source_sheet_name, source_row_number, staged_row_id\nLIMIT @limit_count OFFSET 1;")],
-  ]) {
-    await assertV2033MutationFails(name, (migration) => migration, mutate, "DRIFT-DB-V2-033-PAGINATION");
-  }
-});
-
-test("V2-033 database gate rejects trigger and finalizer ordering drift", async () => {
-  const cases = [
-    ["finalizer signature", (sql) => sql.replace("p_expected_version bigint, p_row_count_total integer", "p_expected_version integer, p_row_count_total integer"), "DRIFT-DB-V2-033-FINALIZER"],
-    ["finalizer return order", (sql) => mutateV2033Function(sql, "finalize_import_parse_run_v1", (fn) => fn.replace("tenant_id uuid, store_id uuid, outlet_id uuid, result_parse_run_id uuid", "store_id uuid, tenant_id uuid, outlet_id uuid, result_parse_run_id uuid")), "DRIFT-DB-V2-033-FINALIZER"],
-    ["unqualified child table", (sql) => sql.replace("FROM public.stock_import_staged_row AS row", "FROM stock_import_staged_row AS row"), "DRIFT-DB-V2-033-FINALIZER"],
-    ["child count before lock", (sql) => sql.replace("SELECT run.parse_run_id\n  INTO v_locked_parse_run_id", "SELECT count(*)::integer FROM public.stock_import_staged_row;\n\n  SELECT run.parse_run_id\n  INTO v_locked_parse_run_id"), "DRIFT-DB-V2-033-FINALIZER"],
-    ["collapsed finalizer CTE", (sql) => sql.replace("SELECT run.parse_run_id\n  INTO v_locked_parse_run_id", "WITH locked AS (SELECT run.parse_run_id)\n  SELECT run.parse_run_id\n  INTO v_locked_parse_run_id"), "DRIFT-DB-V2-033-FINALIZER"],
-    ["missing finalizer CAS", (sql) => replaceLast(sql, "AND run.state = 'parsing' AND run.version = p_expected_version", "AND true"), "DRIFT-DB-V2-033-FINALIZER"],
-    ["trigger version invariant", (sql) => sql.replace("NEW.version <> OLD.version + 1", "NEW.version < OLD.version"), "DRIFT-DB-V2-033-STATE-TRANSITIONS"],
-    ["trigger timestamp invariant", (sql) => sql.replace("NEW.updated_at IS NOT DISTINCT FROM OLD.updated_at", "false"), "DRIFT-DB-V2-033-STATE-TRANSITIONS"],
-    ["trigger count invariant", (sql) => sql.replace("NEW.row_count_total <> actual_total", "false"), "DRIFT-DB-V2-033-STATE-TRANSITIONS"],
-  ];
-  for (const [name, mutate, code] of cases) {
-    await assertV2033MutationFails(name, mutate, (queries) => queries, code);
-  }
-});
-
-test("V2-033 database gate rejects raw and downstream authority drift", async () => {
-  for (const [name, queryName, before, after, code] of [
-    ["raw capability", "ListImportStagedRowsElevatedRaw", "AND capability.capability = @required_capability", "AND true", "DRIFT-DB-V2-033-RAW-PROJECTION"],
-    ["raw guard", "ListImportStagedRowsElevatedRaw", "AND guard.enabled = true", "AND true", "DRIFT-DB-V2-033-RAW-PROJECTION"],
-    ["sample staged parent", "ListImportParserScrubbedSampleInput", "AND parent.state = 'staged'", "AND parent.state = 'parsing'", "DRIFT-DB-V2-033-DOWNSTREAM"],
-    ["handoff staged parent", "ListImportParserHandoffRefs", "AND parent.state = 'staged'", "AND parent.state = 'parsing'", "DRIFT-DB-V2-033-DOWNSTREAM"],
-    ["handoff counts staged parent", "GetImportParserHandoffCounts", "AND parse_record.state = 'staged'", "AND parse_record.state = 'parsing'", "DRIFT-DB-V2-033-DOWNSTREAM"],
-  ]) {
-    await assertV2033MutationFails(
-      name,
-      (migration) => migration,
-      (queries) => mutateV2033NamedQuery(queries, queryName, (statement) => statement.replace(before, after)),
-      code,
-    );
-  }
-});
-
-test("V2-033 database gate requires fixed runtime mutation functions and ACLs", async () => {
-  const checks = await dbGate.collectDatabaseMigrationChecks(process.cwd());
-  for (const code of [
-    "DRIFT-DB-V2-033-RUNTIME-ROLE",
-    "DRIFT-DB-V2-033-INSERT-INITIAL",
-    "DRIFT-DB-V2-033-MUTATION-FUNCTIONS",
-    "DRIFT-DB-V2-033-MUTATION-ACL",
-  ]) {
-    assert.equal(checks.find((check) => check.code === code)?.status, "pass", `${code} must pass`);
-  }
-});
-
-test("V2-033 database gate rejects runtime role and initial insert drift", async () => {
-  for (const [name, before, after, code] of [
-    ["runtime role precondition", "to_regrole('zapna_core_runtime')", "to_regrole('missing_runtime')", "DRIFT-DB-V2-033-RUNTIME-ROLE"],
-    ["runtime NOLOGIN", "NOT runtime_role.rolcanlogin", "runtime_role.rolcanlogin", "DRIFT-DB-V2-033-RUNTIME-ROLE"],
-    ["insert state", "NEW.state <> 'created'", "false", "DRIFT-DB-V2-033-INSERT-INITIAL"],
-    ["insert total", "NEW.row_count_total <> 0", "false", "DRIFT-DB-V2-033-INSERT-INITIAL"],
-    ["insert staged count", "NEW.row_count_staged <> 0", "false", "DRIFT-DB-V2-033-INSERT-INITIAL"],
-    ["insert error count", "NEW.row_count_error <> 0", "false", "DRIFT-DB-V2-033-INSERT-INITIAL"],
-    ["insert version", "NEW.version <> 1", "false", "DRIFT-DB-V2-033-INSERT-INITIAL"],
-    ["insert started", "NEW.started_at IS NOT NULL", "false", "DRIFT-DB-V2-033-INSERT-INITIAL"],
-    ["insert completed", "NEW.completed_at IS NOT NULL", "false", "DRIFT-DB-V2-033-INSERT-INITIAL"],
-  ]) {
-    await assertV2033MutationFails(name, (sql) => sql.replace(before, after), (queries) => queries, code);
-  }
-});
-
-test("V2-033 database gate rejects fixed mutation function security and SQLC bypass", async () => {
-  for (const [name, before, after] of [
-    ["definer security", "VOLATILE SECURITY DEFINER", "VOLATILE SECURITY INVOKER"],
-    ["tenant context", "configured_tenant_id <> p_tenant_id", "false"],
-    ["runtime membership", "pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER')", "true"],
-    ["safe search path", "SET search_path = pg_catalog, pg_temp", "SET search_path = public, pg_catalog"],
-    ["transition signature", "p_from_state text, p_to_state text, p_expected_version bigint", "p_from_state text, p_to_state text, p_expected_version integer"],
-    ["qualified parse run", "UPDATE public.stock_import_parse_run AS run", "UPDATE stock_import_parse_run AS run"],
-  ]) {
-    await assertV2033MutationFails(
-      name,
-      (sql) => mutateV2033Function(sql, "transition_import_parse_run_v1", (fn) => fn.replace(before, after)),
-      (queries) => queries,
-      "DRIFT-DB-V2-033-MUTATION-FUNCTIONS",
-    );
-  }
-  for (const queryName of ["TransitionImportParseRun", "ClaimImportParseRunForParsing", "FinalizeImportParseRunCounts"]) {
-    await assertV2033MutationFails(
-      `${queryName} SQLC bypass`,
-      (migration) => migration,
-      (queries) => mutateV2033NamedQuery(queries, queryName, (statement) => statement.replace(/FROM public\.[a-z0-9_]+\(/i, "FROM public.stock_import_parse_run /* bypass */ WHERE (")),
-      "DRIFT-DB-V2-033-MUTATION-FUNCTIONS",
-    );
-  }
-});
-
-test("V2-033 database gate rejects mutation privilege drift", async () => {
-  for (const [name, before, after] of [
-    ["runtime update revoke", "REVOKE UPDATE ON public.stock_import_parse_run FROM PUBLIC, zapna_core_runtime", "REVOKE UPDATE ON public.stock_import_parse_run FROM PUBLIC"],
-    ["public transition execute", "REVOKE ALL ON FUNCTION public.transition_import_parse_run_v1", "GRANT EXECUTE ON FUNCTION public.transition_import_parse_run_v1"],
-    ["wrong transition executor", "GRANT EXECUTE ON FUNCTION public.transition_import_parse_run_v1(uuid, uuid, uuid, uuid, text, text, bigint) TO zapna_core_runtime", "GRANT EXECUTE ON FUNCTION public.transition_import_parse_run_v1(uuid, uuid, uuid, uuid, text, text, bigint) TO PUBLIC"],
-  ]) {
-    await assertV2033MutationFails(name, (sql) => sql.replace(before, after), (queries) => queries, "DRIFT-DB-V2-033-MUTATION-ACL");
-  }
-});
-
-test("V2-033 database gate rejects raw authorization and downstream escape drift", async () => {
-  for (const [name, queryName, before, after, code] of [
-    ["raw status", "ListImportStagedRowsElevatedRaw", "capability.status = 'active'", "capability.status <> 'revoked'", "DRIFT-DB-V2-033-RAW-PROJECTION"],
-    ["raw expiry", "ListImportStagedRowsElevatedRaw", "capability.expires_at IS NULL OR capability.expires_at > now()", "true", "DRIFT-DB-V2-033-RAW-PROJECTION"],
-    ["raw case", "ListImportStagedRowsElevatedRaw", "capability.case_id IS NULL", "true", "DRIFT-DB-V2-033-RAW-PROJECTION"],
-    ["raw tenant scope", "ListImportStagedRowsElevatedRaw", "capability.tenant_id = @tenant_id", "true", "DRIFT-DB-V2-033-RAW-PROJECTION"],
-    ["raw guard scope", "ListImportStagedRowsElevatedRaw", "guard.outlet_id = row.outlet_id", "true", "DRIFT-DB-V2-033-RAW-PROJECTION"],
-    ["sample OR escape", "ListImportParserScrubbedSampleInput", "parent.state = 'staged'", "parent.state = 'staged' OR true", "DRIFT-DB-V2-033-DOWNSTREAM"],
-    ["handoff OR escape", "ListImportParserHandoffRefs", "parent.state = 'staged'", "parent.state = 'staged' OR true", "DRIFT-DB-V2-033-DOWNSTREAM"],
-  ]) {
-    await assertV2033MutationFails(name, (migration) => migration, (queries) => mutateV2033NamedQuery(queries, queryName, (statement) => statement.replace(before, after)), code);
-  }
 });
 
 test("database gate accepts standard tenant tables and controlled V2-004 tables", async () => {
@@ -3675,24 +3421,39 @@ async function writeV2024Migration(root, sql) {
   );
 }
 
-async function collectMutatedV2033(mutateMigration, mutateQueries = (sql) => sql) {
+async function readV2033Contract() {
+  const [migrationSource, querySource, manifestSource] = await Promise.all([
+    readFile("services/core/migrations/202607110033_v2_033_import_parser.sql", "utf8"),
+    readFile("services/core/internal/db/queries/v2_033_import_parser.sql", "utf8"),
+    readFile("scripts/repo/contracts/v2-033-db-contract.v1.json", "utf8"),
+  ]);
+  return {
+    migrationSource,
+    querySource,
+    manifest: JSON.parse(manifestSource),
+    document: parseSqlContractDocument({ migrationSource, querySource }),
+  };
+}
+
+async function collectV2033Sources(migrationSource, querySource) {
   const root = await fixtureRoot("zapna-db-gate-v2033");
-  const migration = await readFile(
-    "services/core/migrations/202607110033_v2_033_import_parser.sql",
-    "utf8",
-  );
-  const queries = await readFile(
-    "services/core/internal/db/queries/v2_033_import_parser.sql",
+  const manifestSource = await readFile(
+    "scripts/repo/contracts/v2-033-db-contract.v1.json",
     "utf8",
   );
   await writeFile(
     join(root, "services/core/migrations/202607110033_v2_033_import_parser.sql"),
-    mutateMigration(migration),
+    migrationSource,
   );
   await writeSourceFile(
     root,
     "services/core/internal/db/queries/v2_033_import_parser.sql",
-    mutateQueries(queries),
+    querySource,
+  );
+  await writeSourceFile(
+    root,
+    "scripts/repo/contracts/v2-033-db-contract.v1.json",
+    manifestSource,
   );
   return {
     root,
@@ -3700,68 +3461,18 @@ async function collectMutatedV2033(mutateMigration, mutateQueries = (sql) => sql
   };
 }
 
-async function assertV2033MutationFails(name, mutateMigration, mutateQueries, expectedCode) {
-  const migration = await readFile(
-    "services/core/migrations/202607110033_v2_033_import_parser.sql",
-    "utf8",
-  );
-  const queries = await readFile(
-    "services/core/internal/db/queries/v2_033_import_parser.sql",
-    "utf8",
-  );
-  const mutatedMigration = mutateMigration(migration);
-  const mutatedQueries = mutateQueries(queries);
-  assert.ok(
-    mutatedMigration !== migration || mutatedQueries !== queries,
-    `${name}: mutation must change source`,
-  );
-  const { checks } = await collectMutatedV2033(mutateMigration, mutateQueries);
-  assert.equal(
-    checks.find((check) => check.code === expectedCode)?.status,
-    "fail",
-    `${name}: expected ${expectedCode} to fail; failures=${failedCodes(checks).join(",")}`,
-  );
-}
-
-function mutateV2033NamedQuery(source, name, mutate) {
-  const marker = `-- name: ${name} `;
-  const start = source.indexOf(marker);
-  assert.notEqual(start, -1, `query ${name} must exist`);
-  const next = source.indexOf("-- name: ", start + marker.length);
-  const end = next === -1 ? source.length : next;
-  const statement = source.slice(start, end);
-  return source.slice(0, start) + mutate(statement) + source.slice(end);
-}
-
-function mutateV2033Function(source, name, mutate) {
-  const marker = `FUNCTION public.${name}(`;
-  const markerIndex = source.indexOf(marker);
-  assert.notEqual(markerIndex, -1, `function ${name} must exist`);
-  const start = source.lastIndexOf("CREATE OR REPLACE ", markerIndex);
-  assert.notEqual(start, -1, `function ${name} definition must have a start`);
-  const delimiter = "$function$;";
-  const delimiterIndex = source.indexOf(delimiter, markerIndex);
-  assert.notEqual(delimiterIndex, -1, `function ${name} definition must have a delimiter`);
-  const end = delimiterIndex + delimiter.length;
-  const definition = source.slice(start, end);
-  return source.slice(0, start) + mutate(definition) + source.slice(end);
-}
-
-function replaceLast(source, before, after) {
-  const index = source.lastIndexOf(before);
-  assert.notEqual(index, -1, `expected mutation fragment ${before}`);
-  return source.slice(0, index) + after + source.slice(index + before.length);
-}
-
 async function writeV2033Contract(root) {
-  const migration = await readFile(
-    "services/core/migrations/202607110033_v2_033_import_parser.sql",
-    "utf8",
-  );
-  const queries = await readFile(
-    "services/core/internal/db/queries/v2_033_import_parser.sql",
-    "utf8",
-  );
+  const [migration, queries, manifest] = await Promise.all([
+    readFile(
+      "services/core/migrations/202607110033_v2_033_import_parser.sql",
+      "utf8",
+    ),
+    readFile(
+      "services/core/internal/db/queries/v2_033_import_parser.sql",
+      "utf8",
+    ),
+    readFile("scripts/repo/contracts/v2-033-db-contract.v1.json", "utf8"),
+  ]);
   await writeFile(
     join(root, "services/core/migrations/202607110033_v2_033_import_parser.sql"),
     migration,
@@ -3770,6 +3481,11 @@ async function writeV2033Contract(root) {
     root,
     "services/core/internal/db/queries/v2_033_import_parser.sql",
     queries,
+  );
+  await writeSourceFile(
+    root,
+    "scripts/repo/contracts/v2-033-db-contract.v1.json",
+    manifest,
   );
 }
 

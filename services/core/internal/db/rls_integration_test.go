@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1624,6 +1625,114 @@ func TestV2033ImportParserRuntimeMutations(t *testing.T) {
 	})
 }
 
+func TestV2033ImportParserFullReturnContract(t *testing.T) {
+	migratorDSN, runtimeDSN := requireV2033Plan01ADSNS(t)
+	ctx := context.Background()
+	runMigrations(t, migratorDSN)
+	pool, err := pgxpool.New(ctx, runtimeDSN)
+	if err != nil {
+		t.Fatalf("connect runtime database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	migratorPool, err := pgxpool.New(ctx, migratorDSN)
+	if err != nil {
+		t.Fatalf("connect migrator database: %v", err)
+	}
+	t.Cleanup(migratorPool.Close)
+
+	suffix := fmt.Sprintf("%012x", time.Now().UnixNano()&0xffffffffffff)
+	tenantID := "91000000-0000-4000-8000-000000000001"
+	storeID := "92000000-0000-4000-8000-000000000002"
+	outletID := fmt.Sprintf("93000000-0000-4000-8000-%s", suffix)
+	transitionRun := fmt.Sprintf("94000000-0000-4000-8000-%s", suffix)
+	claimRun := fmt.Sprintf("95000000-0000-4000-8000-%s", suffix)
+	transitionUp := fmt.Sprintf("96000000-0000-4000-8000-%s", suffix)
+	claimUpload := fmt.Sprintf("97000000-0000-4000-8000-%s", suffix)
+	actorID := fmt.Sprintf("98000000-0000-4000-8000-%s", suffix)
+	assertV2033PairwiseDistinctUUIDs(t, tenantID, storeID, outletID, transitionRun, transitionUp, actorID)
+	assertV2033PairwiseDistinctUUIDs(t, tenantID, storeID, outletID, claimRun, claimUpload, actorID)
+	insertV2033ScopeFixture(t, ctx, migratorPool, tenantID, storeID, outletID)
+
+	tenantContext := TenantContext{TenantID: tenantID, RequestID: testRequest, ActorID: actorID}
+	if err := WithTenant(ctx, pool, tenantContext, func(ctx context.Context, tx Tx) error {
+		const createdAt = "2026-07-11T12:34:56Z"
+		for _, fixture := range []struct {
+			runID    string
+			uploadID string
+			created  string
+		}{
+			{transitionRun, transitionUp, createdAt},
+			{claimRun, claimUpload, "2026-07-11T12:35:56Z"},
+		} {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO stock_import_parse_run (
+					tenant_id, store_id, outlet_id, parse_run_id, upload_id,
+					upload_sha256, parser_version, state, source_format,
+					started_by_actor_id, created_at, updated_at
+				) VALUES (
+					$1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,
+					$6,'v2.033-full-return.1','created','csv',$7,$8::timestamptz,$8::timestamptz
+				)
+			`, tenantID, storeID, outletID, fixture.runID, fixture.uploadID,
+				"sha256:"+strings.Repeat("b", 64), actorID, fixture.created); err != nil {
+				return fmt.Errorf("insert full-return fixture %s: %w", fixture.runID, err)
+			}
+		}
+
+		queries := New(tx)
+		transitioned, err := queries.TransitionImportParseRun(ctx, tx, TransitionImportParseRunParams{
+			TenantID: mustV2033UUID(t, tenantID), StoreID: mustV2033UUID(t, storeID),
+			OutletID: mustV2033UUID(t, outletID), ParseRunID: mustV2033UUID(t, transitionRun),
+			FromState: "created", ToState: "upload_verified", ExpectedVersion: 1,
+		})
+		if err != nil {
+			return fmt.Errorf("transition full-return fixture: %w", err)
+		}
+		assertV2033FullReturnRow(t, transitioned, v2033FullReturnWant{
+			tenantID: tenantID, storeID: storeID, outletID: outletID,
+			parseRunID: transitionRun, uploadID: transitionUp,
+			uploadSHA256:  "sha256:" + strings.Repeat("b", 64),
+			parserVersion: "v2.033-full-return.1", state: "upload_verified",
+			sourceFormat: "csv", actorID: actorID, version: 2,
+			startedValid: false, completedValid: false,
+			createdAt: createdAt,
+		})
+		if _, err := queries.TransitionImportParseRun(ctx, tx, TransitionImportParseRunParams{
+			TenantID: mustV2033UUID(t, tenantID), StoreID: mustV2033UUID(t, storeID),
+			OutletID: mustV2033UUID(t, outletID), ParseRunID: mustV2033UUID(t, transitionRun),
+			FromState: "upload_verified", ToState: "cancelled", ExpectedVersion: 2,
+		}); err != nil {
+			return fmt.Errorf("remove transition fixture from claim queue: %w", err)
+		}
+		if _, err := queries.TransitionImportParseRun(ctx, tx, TransitionImportParseRunParams{
+			TenantID: mustV2033UUID(t, tenantID), StoreID: mustV2033UUID(t, storeID),
+			OutletID: mustV2033UUID(t, outletID), ParseRunID: mustV2033UUID(t, claimRun),
+			FromState: "created", ToState: "upload_verified", ExpectedVersion: 1,
+		}); err != nil {
+			return fmt.Errorf("prepare claim fixture: %w", err)
+		}
+		claimed, err := queries.ClaimImportParseRunForParsing(ctx, tx, ClaimImportParseRunForParsingParams{
+			TenantID: mustV2033UUID(t, tenantID), StoreID: mustV2033UUID(t, storeID),
+			OutletID: mustV2033UUID(t, outletID),
+		})
+		if err != nil {
+			return fmt.Errorf("claim full-return fixture: %w", err)
+		}
+		assertV2033FullReturnRow(t, claimed, v2033FullReturnWant{
+			tenantID: tenantID, storeID: storeID, outletID: outletID,
+			parseRunID: claimRun, uploadID: claimUpload,
+			uploadSHA256:  "sha256:" + strings.Repeat("b", 64),
+			parserVersion: "v2.033-full-return.1", state: "parsing",
+			sourceFormat: "csv", actorID: actorID, version: 3,
+			startedValid: true, completedValid: false,
+			createdAt: "2026-07-11T12:35:56Z",
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestV2033ImportParserInsertInvariants(t *testing.T) {
 	migratorDSN, _ := requireV2033Plan01ADSNS(t)
 	ctx := context.Background()
@@ -2036,6 +2145,95 @@ func TestV2033ImportParserHostileOrdering(t *testing.T) {
 		_ = insertTx.Rollback(testCtx)
 		assertV2033Plan01ARunCounts(t, testCtx, pool, scope, runID, 0, 0, 0)
 	})
+}
+
+type v2033FullReturnWant struct {
+	tenantID, storeID, outletID, parseRunID, uploadID string
+	uploadSHA256, parserVersion, state, sourceFormat  string
+	rowCountTotal, rowCountStaged, rowCountError      int32
+	actorID                                           string
+	startedValid, completedValid                      bool
+	version                                           int64
+	createdAt                                         string
+}
+
+func assertV2033PairwiseDistinctUUIDs(t *testing.T, values ...string) {
+	t.Helper()
+	seen := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		_ = mustV2033UUID(t, value)
+		if _, exists := seen[value]; exists {
+			t.Fatalf("full-return UUID sentinel %s is not pairwise distinct", value)
+		}
+		seen[value] = struct{}{}
+	}
+}
+
+func assertV2033FullReturnRow(t *testing.T, row any, want v2033FullReturnWant) {
+	t.Helper()
+	value := reflect.ValueOf(row)
+	typ := value.Type()
+	expectedFields := []string{
+		"TenantID", "StoreID", "OutletID", "ResultParseRunID", "UploadID",
+		"UploadSha256", "ParserVersion", "State", "SourceFormat",
+		"RowCountTotal", "RowCountStaged", "RowCountError", "StartedByActorID",
+		"StartedAt", "CompletedAt", "Version", "CreatedAt", "UpdatedAt",
+	}
+	if typ.NumField() != len(expectedFields) {
+		t.Fatalf("%s full-return field count=%d, want %d", typ.Name(), typ.NumField(), len(expectedFields))
+	}
+	for index, name := range expectedFields {
+		if typ.Field(index).Name != name {
+			t.Fatalf("%s full-return field %d=%s, want %s", typ.Name(), index, typ.Field(index).Name, name)
+		}
+	}
+
+	wantUUIDs := []string{want.tenantID, want.storeID, want.outletID, want.parseRunID, want.uploadID}
+	for index, expected := range wantUUIDs {
+		got, ok := value.Field(index).Interface().(pgtype.UUID)
+		if !ok || got != mustV2033UUID(t, expected) {
+			t.Fatalf("%s %s=%v, want %s", typ.Name(), expectedFields[index], got, expected)
+		}
+	}
+	wantStrings := map[int]string{
+		5: want.uploadSHA256, 6: want.parserVersion, 7: want.state,
+		8: want.sourceFormat, 12: want.actorID,
+	}
+	for index, expected := range wantStrings {
+		if got := value.Field(index).String(); got != expected {
+			t.Fatalf("%s %s=%q, want %q", typ.Name(), expectedFields[index], got, expected)
+		}
+	}
+	wantCounts := []int64{
+		int64(want.rowCountTotal), int64(want.rowCountStaged), int64(want.rowCountError),
+	}
+	for offset, expected := range wantCounts {
+		index := 9 + offset
+		if got := value.Field(index).Int(); got != expected {
+			t.Fatalf("%s %s=%d, want %d", typ.Name(), expectedFields[index], got, expected)
+		}
+	}
+	if got := value.Field(15).Int(); got != want.version {
+		t.Fatalf("%s Version=%d, want %d", typ.Name(), got, want.version)
+	}
+	started := value.Field(13).Interface().(pgtype.Timestamptz)
+	completed := value.Field(14).Interface().(pgtype.Timestamptz)
+	if started.Valid != want.startedValid || completed.Valid != want.completedValid {
+		t.Fatalf("%s lifecycle timestamps started=%t completed=%t, want %t/%t",
+			typ.Name(), started.Valid, completed.Valid, want.startedValid, want.completedValid)
+	}
+	created := value.Field(16).Interface().(pgtype.Timestamptz)
+	updated := value.Field(17).Interface().(pgtype.Timestamptz)
+	wantCreated, err := time.Parse(time.RFC3339, want.createdAt)
+	if err != nil {
+		t.Fatalf("parse expected created_at: %v", err)
+	}
+	if !created.Valid || !created.Time.Equal(wantCreated) {
+		t.Fatalf("%s CreatedAt=%v valid=%t, want %v", typ.Name(), created.Time, created.Valid, wantCreated)
+	}
+	if !updated.Valid || updated.Time.Before(created.Time) {
+		t.Fatalf("%s UpdatedAt=%v valid=%t, want at or after %v", typ.Name(), updated.Time, updated.Valid, created.Time)
+	}
 }
 
 type v2033Plan01AScope struct {
