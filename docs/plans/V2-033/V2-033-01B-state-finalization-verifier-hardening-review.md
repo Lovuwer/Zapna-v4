@@ -20,8 +20,8 @@
 
 ## Tasks
 
-- [ ] Terra traces the exact transition graph, parent lock acquisition order, insert/finalize conflict behavior, child-count snapshot, timestamp/version invariants, and Plan 11 ownership boundary.
-- [ ] Luna independently reviews migration safety, pg lock modes, SQLC body semantics, typed UUID keysets, exact index definitions, mutation-source assertions, and test determinism. Use a second Luna when concurrency and verifier surfaces cannot fit one bounded review.
+- [ ] Terra traces the exact transition graph, zero-child failure/cancel rule, insert/finalize conflict behavior, and the PL/pgSQL finalizer's three separate volatile statements. Confirm the child count obtains a READ COMMITTED snapshot only after the standalone parent `FOR UPDATE` completes, then review trigger-owned timestamp/count/version invariants and the Plan 11 ownership boundary.
+- [ ] Luna independently reviews migration safety, the exact `finalize_import_parse_run_v1` signature/return order, `VOLATILE SECURITY INVOKER`, safe search path/schema qualification, pg lock modes, SQLC-only function call, rejection of same-statement CTE finalization, typed UUID keysets, exact index definitions, mutation-source assertions, and test determinism. Use a second Luna when concurrency and verifier surfaces cannot fit one bounded review.
 - [ ] Re-run the exact Plan 01A verification commands below in a disposable PostgreSQL 16.8 instance using a non-superuser, `NOBYPASSRLS` test role.
 - [ ] Report findings first with severity, path/line, failure class, executable evidence, and required invariant. Classify each as `slice_owned`, `inherited_global`, `external_evidence`, or `future_full_spec_gate`.
 - [ ] If a material finding exists, a separate Terra adjudicator writes only a minimal TDD repair brief in `finding-resolution.json`. The Plan 01A owner uses `receiving-code-review`, reproduces RED, applies one invariant repair, reruns all checks, and requests fresh Terra/Luna review.
@@ -40,6 +40,6 @@ git diff --check
 
 ## Acceptance Criteria
 
-- [ ] No unresolved material state, finalization, concurrency, pagination, index, semantic-gate, or Plan 11 boundary finding remains.
+- [ ] No unresolved material state, post-lock snapshot, finalizer signature/security, zero-child failure/cancel, trigger invariant, concurrency, pagination, index, semantic-gate, or Plan 11 boundary finding remains.
 - [ ] Review artifacts bind the reviewed base/head SHAs, exact commands/exits, database role attributes, and generated-file hashes.
 - [ ] Both reviewers made no repository edits and `slice_scope_verdict: APPROVE_SLICE_SCOPE` is recorded before Plan 01C begins.

@@ -41,9 +41,22 @@ staged -> superseded
 failed_upload_not_ready | failed_unsafe_file | failed_parser_error | cancelled | superseded -> no state
 ```
 
-`TransitionImportParseRun` must reject `to_state='staged'`. `ClaimImportParseRunForParsing` is the worker-pickup specialization of `upload_verified -> parsing`. Every successful state mutation increments `version` exactly once; a stale expected version changes no row. `started_at` is set once when entering `parsing`. `completed_at` is set once when first entering `staged` or a failure/cancel state, and `staged -> superseded` retains the prior completion time. Generic transitions never alter counts.
+`TransitionImportParseRun` must reject `to_state='staged'`. `ClaimImportParseRunForParsing` is the worker-pickup specialization of `upload_verified -> parsing`. A transition into `failed_upload_not_ready`, `failed_unsafe_file`, `failed_parser_error`, or `cancelled` is permitted only when the exact-scope run has zero child rows; `staged -> superseded` retains its children. Every successful state mutation increments `version` exactly once; a stale expected version changes no row. `started_at` is set once when entering `parsing`. `completed_at` is set once when first entering `staged` or a failure/cancel state, and `staged -> superseded` retains the prior completion time. Generic transitions never alter counts.
 
-The finalizer must lock the exact tenant/store/outlet/run parent `FOR UPDATE` before counting children, require `state='parsing'` and the expected version, require `row_count_total = count(*)`, derive staged/error counts from `row_state`, set `completed_at`, and increment version once. The insert trigger must lock the same exact-scope parent `FOR SHARE` and accept only `state='parsing'`. Consequently an insert that locks first is included after it commits; a finalizer that locks first causes the later insert to fail after finalization commits.
+A migration-owned `public.finalize_import_parse_run_v1(uuid, uuid, uuid, uuid, bigint, integer)` PL/pgSQL function is the SQLC finalization boundary. Parameters are tenant, store, outlet, parse run, expected version, and physical row total. It is `VOLATILE SECURITY INVOKER SET search_path = pg_catalog, pg_temp`, schema-qualifies every `public` object, and returns exactly:
+
+```text
+tenant_id uuid, store_id uuid, outlet_id uuid, result_parse_run_id uuid,
+upload_id uuid, upload_sha256 text, parser_version text, state text,
+source_format text, row_count_total integer, row_count_staged integer,
+row_count_error integer, started_by_actor_id text, started_at timestamptz,
+completed_at timestamptz, version bigint, created_at timestamptz,
+updated_at timestamptz
+```
+
+Inside the function, a standalone `SELECT ... FOR UPDATE` statement first locks the exact-scope parent and requires `state='parsing'` plus the expected version. Only after that statement returns does a second standalone statement count exact-scope children. A third statement validates the supplied total, performs the state/version CAS update, and `RETURN QUERY` emits the explicit contract. PL/pgSQL's separate volatile statements are required so the child-count statement takes its READ COMMITTED snapshot after lock acquisition; a same-statement CTE, including `MATERIALIZED`, is forbidden because its snapshot may be fixed before waiting for the parent lock.
+
+The insert trigger must lock the same exact-scope parent `FOR SHARE` and accept only `state='parsing'`. The parse-run transition trigger enforces the exact edge, zero-child failure/cancel, count, timestamp, and `version = OLD.version + 1` rules for every update. Consequently an insert that locks first is visible to the post-lock count after it commits; a finalizer that locks first causes the later insert to fail after finalization commits.
 
 ## Exact Index Contract
 
@@ -62,7 +75,7 @@ The gate must parse each definition and compare table, ordered columns, explicit
 
 ### Task 1: RED tests for state and hostile ordering
 
-- [ ] Add real-Postgres tests covering every allowed and forbidden edge, generic rejection of `staged`, stale versions, single-assignment timestamps, exact counts, and both hostile schedules.
+- [ ] Add real-Postgres tests covering every allowed and forbidden edge, generic rejection of `staged`, failure/cancel denial when any exact-scope child exists, stale versions, single-assignment timestamps, exact counts, transition-trigger enforcement, and both hostile schedules.
 - [ ] Use two independent pgx connections and channels: schedule A holds the insert transaction after the trigger takes `FOR SHARE`, starts finalization, commits insert, then requires finalization to include the row; schedule B holds finalization after `FOR UPDATE`, starts insert, commits finalization, then requires insert SQLSTATE `55000` and unchanged counts.
 - [ ] Run the integration test before implementation and record non-zero exit plus the violated invariant.
 
@@ -71,27 +84,66 @@ $env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:5432/za
 Push-Location services/core; go test -tags=integration ./internal/db -run "TestV2033ImportParser(StateGraph|FinalizeCounts|HostileOrdering)" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -eq 0) { throw 'RED test unexpectedly passed' }
 ```
 
-### Task 2: Serialize insert and finalization in the original migration/query
+### Task 2: Serialize insert and finalization with separate volatile statements
 
 - [ ] Add a `BEFORE INSERT` trigger whose function selects the exact-scope parent `FOR SHARE`, raises SQLSTATE `55000` when absent or not `parsing`, and returns `NEW` only for `parsing`.
-- [ ] Rewrite finalization around a materialized `locked_run` CTE that selects the exact-scope expected-version parent `FOR UPDATE`, then counts only that run's rows and updates only the locked parent.
-- [ ] Strengthen parse-run checks and transition SQL to enforce the locked graph, count, timestamp, and version rules above. Keep the migration expand-only and keep the ordinary immutable staged-row trigger.
+- [ ] Add `public.finalize_import_parse_run_v1(uuid, uuid, uuid, uuid, bigint, integer)` with the exact language, volatility, invoker security, search path, parameter order, return columns, schema qualification, and three-statement lock/count/CAS sequence above. SQLC `FinalizeImportParseRunCounts` must be only an explicit projection from this function.
+- [ ] Strengthen the generic transition SQL with zero-child predicates for failure/cancel and no `staged` destination. Extend the parse-run transition trigger to reject every illegal edge and enforce zero-child failure/cancel, immutable counts outside finalization, exact derived counts during finalization, single-assignment timestamps, one-step version increments, and changed `updated_at`.
+- [ ] Keep the migration expand-only, keep the ordinary immutable staged-row trigger, and prohibit any same-statement finalization CTE.
 
 ```sql
-WITH locked_run AS MATERIALIZED (
-  SELECT tenant_id, store_id, outlet_id, parse_run_id
-  FROM stock_import_parse_run
-  WHERE tenant_id = @tenant_id AND store_id = @store_id
-    AND outlet_id = @outlet_id AND parse_run_id = @parse_run_id
-    AND state = 'parsing' AND version = @expected_version
-  FOR UPDATE
-), row_counts AS (
-  SELECT count(*)::integer AS total_count,
-    count(*) FILTER (WHERE row_state = 'staged')::integer AS staged_count,
-    count(*) FILTER (WHERE row_state = 'parser_error')::integer AS error_count
-  FROM stock_import_staged_row AS row
-  JOIN locked_run USING (tenant_id, store_id, outlet_id, parse_run_id)
+CREATE FUNCTION public.finalize_import_parse_run_v1(
+  p_tenant_id uuid, p_store_id uuid, p_outlet_id uuid, p_parse_run_id uuid,
+  p_expected_version bigint, p_row_count_total integer
+) RETURNS TABLE (
+  tenant_id uuid, store_id uuid, outlet_id uuid, result_parse_run_id uuid,
+  upload_id uuid, upload_sha256 text, parser_version text, state text,
+  source_format text, row_count_total integer, row_count_staged integer,
+  row_count_error integer, started_by_actor_id text, started_at timestamptz,
+  completed_at timestamptz, version bigint, created_at timestamptz, updated_at timestamptz
 )
+LANGUAGE plpgsql VOLATILE SECURITY INVOKER
+SET search_path = pg_catalog, pg_temp
+AS $function$
+DECLARE
+  v_locked_parse_run_id uuid;
+  v_actual_total integer;
+  v_staged_count integer;
+  v_error_count integer;
+BEGIN
+  SELECT run.parse_run_id
+  INTO v_locked_parse_run_id
+  FROM public.stock_import_parse_run AS run
+  WHERE run.tenant_id = p_tenant_id AND run.store_id = p_store_id
+    AND run.outlet_id = p_outlet_id AND run.parse_run_id = p_parse_run_id
+    AND run.state = 'parsing' AND run.version = p_expected_version
+  FOR UPDATE;
+  IF NOT FOUND THEN RETURN; END IF;
+
+  SELECT count(*)::integer,
+    count(*) FILTER (WHERE row.row_state = 'staged')::integer,
+    count(*) FILTER (WHERE row.row_state = 'parser_error')::integer
+  INTO v_actual_total, v_staged_count, v_error_count
+  FROM public.stock_import_staged_row AS row
+  WHERE row.tenant_id = p_tenant_id AND row.store_id = p_store_id
+    AND row.outlet_id = p_outlet_id AND row.parse_run_id = p_parse_run_id;
+  IF p_row_count_total <> v_actual_total THEN RETURN; END IF;
+
+  RETURN QUERY
+  UPDATE public.stock_import_parse_run AS run
+  SET state = 'staged', row_count_total = p_row_count_total,
+    row_count_staged = v_staged_count, row_count_error = v_error_count,
+    completed_at = now(), version = run.version + 1, updated_at = now()
+  WHERE run.tenant_id = p_tenant_id AND run.store_id = p_store_id
+    AND run.outlet_id = p_outlet_id AND run.parse_run_id = v_locked_parse_run_id
+    AND run.state = 'parsing' AND run.version = p_expected_version
+  RETURNING run.tenant_id, run.store_id, run.outlet_id, run.parse_run_id,
+    run.upload_id, run.upload_sha256, run.parser_version, run.state,
+    run.source_format, run.row_count_total, run.row_count_staged,
+    run.row_count_error, run.started_by_actor_id, run.started_at,
+    run.completed_at, run.version, run.created_at, run.updated_at;
+END
+$function$;
 ```
 
 ### Task 3: Replace text-cast pagination with UUID keysets
@@ -103,8 +155,8 @@ WITH locked_run AS MATERIALIZED (
 ### Task 4: Make DB gates semantic and mutation-complete
 
 - [ ] Replace name/presence-only checks with named-query body checks for transition, claim, finalize, insert, safe page, raw page, sample, handoff refs, and handoff counts.
-- [ ] Assert the exact transition graph and generic staged exclusion; lock-before-count finalization; parent-state insert trigger; expected version and version increment; UUID keysets/no `OFFSET`; raw authorization; same-scope staged parent for sample/handoff; staged-only handoff counts; and explicit projections.
-- [ ] Add one mutation per semantic assertion. Each mutation must first prove the source text changed, then run the gate and require the specific `DRIFT-DB-V2-033-*` failure. Include wrong index table, reordered/missing key, direction drift, predicate removal/change, lock removal, count-before-lock, generic staged entry, parent-state removal, UUID-to-text cast, `OFFSET`, raw guard/capability removal, sample parent-state removal, and handoff parent-state removal.
+- [ ] Assert the exact transition graph, zero-child failure/cancel, generic staged exclusion, exact finalizer signature/return order, PL/pgSQL `VOLATILE SECURITY INVOKER`, safe search path, schema qualification, three ordered standalone statements, SQLC function call, parent-state insert trigger, trigger-owned timestamp/count/version invariants, UUID keysets/no `OFFSET`, raw authorization, same-scope staged parent for sample/handoff, staged-only handoff counts, and explicit projections.
+- [ ] Add one mutation per semantic assertion. Each mutation must first prove the source text changed, then run the gate and require the specific `DRIFT-DB-V2-033-*` failure. Include wrong index table, reordered/missing key, direction drift, predicate removal/change, finalizer signature/return drift, `SECURITY DEFINER`, `STABLE`, unsafe search path, unqualified public object, missing parent lock, child count before lock, lock/count collapsed into one CTE statement, missing CAS, SQLC bypass of the function, generic staged entry, failure/cancel child predicate removal, trigger timestamp/count/version check removal, parent-state removal, UUID-to-text cast, `OFFSET`, raw guard/capability removal, sample parent-state removal, and handoff parent-state removal.
 
 ```js
 assert.notEqual(mutatedSource, source, "mutation must change source");
@@ -133,7 +185,8 @@ Push-Location services/core; go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.29.0 ge
 ## Acceptance Criteria
 
 - [ ] Every staged-row insert and finalization is serialized on the exact-scope parent, and both hostile schedules pass against real Postgres.
-- [ ] Only the dedicated finalizer can enter `staged`; counts, timestamps, state edges, and versions satisfy the locked contract.
+- [ ] SQLC enters `staged` only through the exact `VOLATILE SECURITY INVOKER` finalizer; its child count occurs in a separate statement after the parent lock, and generic transitions cannot enter `staged`.
+- [ ] Failure/cancel transitions require zero children, and the transition trigger enforces every count, timestamp, edge, and version invariant.
 - [ ] Every named index and SQLC operation is semantically gated, every mutation proves it changed source, and each mutation fails the intended check.
 - [ ] Safe/raw pagination uses typed UUID keysets without text casts or `OFFSET` and passes multi-page tests.
 - [ ] Plan 11 retains worker transaction/River retry/tenant reload ownership; no worker or API behavior is added here.

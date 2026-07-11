@@ -101,8 +101,8 @@ Plan 01 reached the repeated-failure trigger: authorization boundary findings, i
 | Active V2-033 area | Owning plans |
 | --- | --- |
 | Core data model, forced RLS, immutable evidence baseline | 01, final umbrella 02 |
-| Exact database transition graph, serialized inserts/finalization, count/timestamp/version invariants, UUID keysets, semantic SQLC/index gates | 01A-01B, final umbrella 02 |
-| V2-004-provisioned database roles, raw column ACL, fixed raw-reader function, maintenance cleanup function, live privilege evidence | 01C-01D, final umbrella 02 |
+| Exact database transition graph, zero-child failure/cancel, separate-statement invoker finalization, serialized inserts/finalization, count/timestamp/version trigger invariants, UUID keysets, semantic SQLC/index gates | 01A-01B, final umbrella 02 |
+| V2-004-provisioned `NOLOGIN` database groups, four distinct test identities/DSNs, raw column ACL, fixed raw-reader function, maintenance cleanup function, live privilege evidence | 01C-01D, final umbrella 02 |
 | Stable errors, guards, states, capabilities, candidate normalization, row hashes | 03-04 |
 | CSV parsing, encodings, headers, blank/error rows, 50 MiB/50,000-row limits | 05-06 |
 | XLSX streaming, hidden sheets, formulas, macros, links, 10-sheet/1,000,000-cell limits | 07-08 |
@@ -145,7 +145,10 @@ corepack pnpm install --frozen-lockfile
 Push-Location services/core; go test ./internal/importparser ./internal/db ./internal/jobs ./internal/api ./internal/httpserver -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
 node --experimental-strip-types --test scripts/repo/db-gate.test.mjs --test-name-pattern "V2-033"
 corepack pnpm db:migration:check --report json --spec V2-033
-$env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_migrator:zapna_migrator@127.0.0.1:5432/zapna_test?sslmode=disable'
+$env:ZAPNA_TEST_MIGRATOR_DATABASE_URL='postgres://zapna_test_migrator:zapna_test_migrator@127.0.0.1:5432/zapna_test?sslmode=disable'
+$env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_test_runtime:zapna_test_runtime@127.0.0.1:5432/zapna_test?sslmode=disable'
+$env:ZAPNA_TEST_RAW_EXECUTOR_DATABASE_URL='postgres://zapna_test_raw_executor:zapna_test_raw_executor@127.0.0.1:5432/zapna_test?sslmode=disable'
+$env:ZAPNA_TEST_MAINTENANCE_DATABASE_URL='postgres://zapna_test_maintenance:zapna_test_maintenance@127.0.0.1:5432/zapna_test?sslmode=disable'
 Push-Location services/core; go test -tags=integration ./internal/db -run "TestV2033ImportParser(RLS|Privileges|RawExecutor|Maintenance)" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
 corepack pnpm source-truth:forbidden-scope -- --spec V2-033 --report json
 corepack pnpm api:lint --report json --spec V2-033

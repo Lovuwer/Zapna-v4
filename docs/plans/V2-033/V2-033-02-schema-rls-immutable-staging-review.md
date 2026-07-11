@@ -30,8 +30,10 @@ The active V2-033 spec and Plan 00 control. Any discrepancy blocks slice approva
 - [ ] Confirm Plans 01B and 01D each record `slice_scope_verdict: APPROVE_SLICE_SCOPE`; otherwise stop without reviewing or starting Plan 03.
 - [ ] Dispatch independent Luna `xhigh` reviews split between RLS/authorization/ACLs and migration/query/concurrency/verifier coverage. Supply the active spec, Plans 00/01/01A-01D, the complete commit range, and fresh evidence.
 - [ ] Require findings first with severity, file/line, failure class, proof, and required invariant. Ignore formatting and speculative refactors.
-- [ ] Confirm real-role tests use distinct migrator, runtime, raw-executor, and maintainer identities; deny no-context/cross-scope access, `SELECT raw_values_json`, `SELECT *`, `COPY`, raw `RETURNING`, direct delete, role escalation, and cleanup bypass; and prove only the fixed raw-reader and maintenance functions perform their bounded operations.
-- [ ] Confirm transition/finalization locking, exact index definitions, semantic query mutation coverage, UUID keysets, staged-only downstream visibility, object ownership, function `SECURITY DEFINER` settings, revoked `PUBLIC` execute, and exact grants against live Postgres catalogs.
+- [ ] Confirm a disposable admin bootstrap creates the three application groups as `NOLOGIN`, four distinct non-superuser/non-bypass login identities, and only the three matching group memberships. Require all four named DSNs, migration only through the migrator DSN, and runtime/raw/maintenance assertions only through their matching DSNs.
+- [ ] Confirm real-role tests deny no-context/cross-scope access, `SELECT raw_values_json`, `SELECT *`, `COPY`, raw `RETURNING`, direct delete, cross-group role escalation, and cleanup bypass; and prove only the fixed raw-reader and maintenance functions perform their bounded operations.
+- [ ] Confirm finalization uses the exact `VOLATILE SECURITY INVOKER` PL/pgSQL signature and return contract, a standalone parent lock followed by a separately snapshotted child count and CAS update, zero-child failure/cancel transitions, trigger-owned timestamp/count/version invariants, exact index definitions, semantic query mutation coverage, UUID keysets, and staged-only downstream visibility.
+- [ ] Confirm object ownership, raw/maintenance `SECURITY DEFINER` settings, `search_path=pg_catalog,pg_temp`, schema qualification of every `public` object, revoked `PUBLIC` execute, and exact grants against live Postgres catalogs.
 - [ ] If findings exist, use a separate Terra adjudicator to validate them and produce a minimal TDD repair brief. The Plan 01 owner applies accepted repairs one at a time and records the test that fails before each fix.
 - [ ] Run fresh Terra/Luna review after repairs. Promote any repeated failure class into a DB constraint, exact query surface, test, or gate before approval.
 - [ ] Record both verdicts using `zapna-slice-review-verdict`; full production readiness remains blocked.
@@ -42,7 +44,11 @@ The active V2-033 spec and Plan 00 control. Any discrepancy blocks slice approva
 corepack pnpm db:migration:check --report json --spec V2-033
 node --experimental-strip-types --test scripts/repo/db-gate.test.mjs --test-name-pattern "V2-033"
 Push-Location services/core; go test ./internal/db -run "TestV2033|TestRLS" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
-$env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_migrator:zapna_migrator@127.0.0.1:5432/zapna_test?sslmode=disable'; Push-Location services/core; go test -tags=integration ./internal/db -run "TestV2033ImportParser(RLS|Privileges|RawExecutor|Maintenance)" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
+$env:ZAPNA_TEST_MIGRATOR_DATABASE_URL='postgres://zapna_test_migrator:zapna_test_migrator@127.0.0.1:5432/zapna_test?sslmode=disable'
+$env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_test_runtime:zapna_test_runtime@127.0.0.1:5432/zapna_test?sslmode=disable'
+$env:ZAPNA_TEST_RAW_EXECUTOR_DATABASE_URL='postgres://zapna_test_raw_executor:zapna_test_raw_executor@127.0.0.1:5432/zapna_test?sslmode=disable'
+$env:ZAPNA_TEST_MAINTENANCE_DATABASE_URL='postgres://zapna_test_maintenance:zapna_test_maintenance@127.0.0.1:5432/zapna_test?sslmode=disable'
+Push-Location services/core; go test -tags=integration ./internal/db -run "TestV2033ImportParser(RLS|Privileges|RawExecutor|Maintenance)" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
 ```
 
 ## Acceptance Criteria
