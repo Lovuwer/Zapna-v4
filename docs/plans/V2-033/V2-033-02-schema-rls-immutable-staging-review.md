@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `subagent-driven-development` (recommended) or `executing-plans` to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Independently determine whether Plan 01 safely establishes the V2-033 persistence boundary.
+**Goal:** Independently determine whether Plan 01 plus mandatory repairs 01A-01D safely establish the complete V2-033 persistence boundary.
 
-**Architecture:** Read-only Terra and Luna reviewers inspect the Plan 01 diff and fresh database evidence. Reviewers do not patch; validated findings become a separate Terra repair brief for the implementation owner.
+**Architecture:** After Plans 01B and 01D approve their bounded repair surfaces, read-only Terra and Luna reviewers inspect every Plan 01/01A/01C commit and fresh separate-role database evidence as one umbrella schema/RLS/immutability boundary. Reviewers do not patch; validated findings become a separate Terra repair brief for the responsible implementation owner.
 
 **Tech Stack:** GPT-5.6 Terra/Luna (`xhigh`), Postgres/RLS evidence, `zapna-slice-review-verdict`.
 
@@ -18,17 +18,20 @@ The active V2-033 spec and Plan 00 control. Any discrepancy blocks slice approva
 
 ## Review Inputs And Artifacts
 
-- Input: Plan 01 merge-base/head diff, migration, SQLC source/generated output, DB-gate reports, RLS test logs, and verification ledger.
-- Create: `docs/release/production-readiness/v2-033/reviews/01-schema/review.md`
-- Create: `docs/release/production-readiness/v2-033/reviews/01-schema/finding-resolution.json`
-- Create: `docs/release/production-readiness/v2-033/reviews/01-schema/verification-commands.json`
+- Input: the accepted planning merge base; every Plan 01, 01A, and 01C implementation/repair commit including `1395997` and `b67ec68`; Plans 01B and 01D verdict artifacts; migration; SQLC source/generated output and provenance hash; DB-gate reports; RLS/concurrency logs; separate migrator/runtime/raw-executor/maintainer logs; live ACL/owner/function-security reports; and the complete verification ledger.
+- Create: `docs/release/production-readiness/v2-033/reviews/02-schema-umbrella/review.md`
+- Create: `docs/release/production-readiness/v2-033/reviews/02-schema-umbrella/finding-resolution.json`
+- Create: `docs/release/production-readiness/v2-033/reviews/02-schema-umbrella/verification-commands.json`
+- Create: `docs/release/production-readiness/v2-033/reviews/02-schema-umbrella/live-acl-review.json`
 
 ## Tasks
 
 - [ ] Dispatch a read-only Terra `xhigh` review focused on schema fidelity, append-only semantics, same-scope foreign keys, safe/raw projection separation, rollback compatibility, and migration risk.
-- [ ] Dispatch independent Luna `xhigh` reviews split between RLS/authorization and migration/query/test coverage. Supply only the active spec, Plans 00/01, diff, and evidence.
+- [ ] Confirm Plans 01B and 01D each record `slice_scope_verdict: APPROVE_SLICE_SCOPE`; otherwise stop without reviewing or starting Plan 03.
+- [ ] Dispatch independent Luna `xhigh` reviews split between RLS/authorization/ACLs and migration/query/concurrency/verifier coverage. Supply the active spec, Plans 00/01/01A-01D, the complete commit range, and fresh evidence.
 - [ ] Require findings first with severity, file/line, failure class, proof, and required invariant. Ignore formatting and speculative refactors.
-- [ ] Confirm real-role tests deny no-context and cross-scope access, ordinary paths cannot mutate rows or read raw JSON, and privileged maintenance cannot become an application bypass.
+- [ ] Confirm real-role tests use distinct migrator, runtime, raw-executor, and maintainer identities; deny no-context/cross-scope access, `SELECT raw_values_json`, `SELECT *`, `COPY`, raw `RETURNING`, direct delete, role escalation, and cleanup bypass; and prove only the fixed raw-reader and maintenance functions perform their bounded operations.
+- [ ] Confirm transition/finalization locking, exact index definitions, semantic query mutation coverage, UUID keysets, staged-only downstream visibility, object ownership, function `SECURITY DEFINER` settings, revoked `PUBLIC` execute, and exact grants against live Postgres catalogs.
 - [ ] If findings exist, use a separate Terra adjudicator to validate them and produce a minimal TDD repair brief. The Plan 01 owner applies accepted repairs one at a time and records the test that fails before each fix.
 - [ ] Run fresh Terra/Luna review after repairs. Promote any repeated failure class into a DB constraint, exact query surface, test, or gate before approval.
 - [ ] Record both verdicts using `zapna-slice-review-verdict`; full production readiness remains blocked.
@@ -37,11 +40,14 @@ The active V2-033 spec and Plan 00 control. Any discrepancy blocks slice approva
 
 ```powershell
 corepack pnpm db:migration:check --report json --spec V2-033
-$env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:5432/zapna_test?sslmode=disable'; Push-Location services/core; go test -tags=integration ./internal/db -run "TestV2033ImportParserRLS" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
+node --experimental-strip-types --test scripts/repo/db-gate.test.mjs --test-name-pattern "V2-033"
+Push-Location services/core; go test ./internal/db -run "TestV2033|TestRLS" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
+$env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_migrator:zapna_migrator@127.0.0.1:5432/zapna_test?sslmode=disable'; Push-Location services/core; go test -tags=integration ./internal/db -run "TestV2033ImportParser(RLS|Privileges|RawExecutor|Maintenance)" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
 ```
 
 ## Acceptance Criteria
 
 - [ ] No unresolved slice-owned RLS, immutability, migration, raw-access, or verifier finding remains.
+- [ ] Plan 02 reviewed all Plan 01, 01A, and 01C commits and the separate-role live-database evidence, not only the original Plan 01 commit.
 - [ ] Reviewers made no code changes; repairs and evidence are committed by the implementation owner to the same draft PR.
-- [ ] `slice_scope_verdict: APPROVE_SLICE_SCOPE` and `production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY` are recorded before Plan 03 starts.
+- [ ] `slice_scope_verdict: APPROVE_SLICE_SCOPE` and `production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY` are recorded before Plan 03 starts; conditional approval is `BLOCK_SLICE_SCOPE`.

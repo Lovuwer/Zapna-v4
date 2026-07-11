@@ -4,7 +4,7 @@
 
 **Goal:** Deliver the narrow Phase 1 CSV/XLSX parser and immutable staging boundary between V2-029 clean uploads and V2-035/V2-025 review flows.
 
-**Architecture:** V2-033 extends the accepted V2-004 tenant/RLS/idempotency/worker runtime, V2-026 capability and audit controls, and V2-050 route/generated-client lifecycle. Ten single-session implementation slices are each followed by an independent production-focused review slice; no parser output can publish catalog or stock records.
+**Architecture:** V2-033 extends the accepted V2-004 tenant/RLS/idempotency/worker runtime, V2-026 capability and audit controls, and V2-050 route/generated-client lifecycle. The original ten implementation/review pairs remain, with two decision-complete implementation/review repair pairs inserted between Plan 01 and the final Plan 02 umbrella review; no parser output can publish catalog or stock records.
 
 **Tech Stack:** Go 1.26.4, `encoding/csv`, Excelize v2.11.0, Huma v2, chi v5, pgx v5, goose v3, sqlc, Postgres 16.8 forced RLS, River workers, OpenAPI/Redocly, openapi-typescript, Node.js 22.16.0, pnpm 10.12.1.
 
@@ -22,6 +22,7 @@
 
 - Owning product/spec slice: V2-033 Phase 1 CSV/XLSX Parser And Staging Boundary.
 - API/runtime/RLS/idempotency/workers: V2-004; extend `services/core/internal/db`, `internal/idempotency`, `internal/jobs`, `internal/api`, and `internal/httpserver`.
+- Database cluster-role provisioning: V2-004; V2-033 may require and verify named database roles and object privileges, but never creates a production cluster role or a substitute deployment bootstrap.
 - Auth/capability/audit: V2-026; use existing capability metadata, protected-route guard, support case binding, and audit writers.
 - Route/OpenAPI/generated clients: V2-050; use `RouteRecord`, `/v1`, internal API versioning, OpenAPI snapshots, and the existing TypeScript client.
 - Release evidence/gates: V2-001/V2-004/V2-050 tooling under `scripts/repo`, `scripts/launch`, and `docs/release/production-readiness`.
@@ -60,12 +61,19 @@ Stop and add another implementation/review pair before executing a slice when an
 
 Update the execution table and coverage matrix on the same draft PR before continuing. Never hide a split inside an oversized commit.
 
+### Split Trigger Evidence Recorded 2026-07-11
+
+Plan 01 reached the repeated-failure trigger: authorization boundary findings, insert/finalize concurrency findings, and verifier mutation gaps recurred across implementation commit `1395997` and repair commit `b67ec68`. Those failures cross two independently reviewable boundaries: database state/finalization correctness and database object privileges/raw-evidence access. Plans 01A-01D are therefore mandatory corrections, not optional follow-up. Plan 02 cannot approve the original Plan 01 diff in isolation, and Plan 03 cannot start until Plans 01B, 01D, and 02 each record `APPROVE_SLICE_SCOPE`.
+
 ## Ordered Plan Pairs
 
 | Order | Implementation plan | Required paired review | Dependency |
 | --- | --- | --- | --- |
-| 01-02 | Schema, forced RLS, immutable staged rows | RLS/migration/raw-column review (`xhigh`) | V2-004 DB foundation |
-| 03-04 | Domain states, guards, errors, normalization, hashes | Spec/paise/determinism review (`high`) | 01 approved |
+| 01 | Schema, forced RLS, immutable staged rows | Approval deferred to repaired umbrella Plan 02 | V2-004 DB foundation |
+| 01A-01B | State/finalization concurrency and semantic verifier hardening | Independent state/query/index review (`xhigh`) | Plan 01 implementation committed |
+| 01C-01D | Raw-evidence database roles, ACLs, definer functions, maintenance boundary | Independent privilege/function-security review (`xhigh`) | 01B approved; V2-004 role provisioning contract |
+| 02 | Umbrella schema/RLS/immutability approval over Plan 01 plus 01A-01D | Terra/Luna final slice review (`xhigh`) | 01B and 01D approved |
+| 03-04 | Domain states, guards, errors, normalization, hashes | Spec/paise/determinism review (`high`) | 01B, 01D, and 02 approved |
 | 05-06 | Streaming CSV and fixture oracles | Encoding/limits/row-evidence review (`high`) | 03 approved |
 | 07-08 | XLSX safety preflight and streaming rows | Workbook/adversarial safety review (`xhigh`) | 03 approved |
 | 09-10 | Parse-start API, V2-029 readiness, enqueue | Auth/idempotency/upstream-boundary review (`xhigh`) | 01, 03, V2-029 contract |
@@ -92,7 +100,9 @@ Update the execution table and coverage matrix on the same draft PR before conti
 
 | Active V2-033 area | Owning plans |
 | --- | --- |
-| Core data model, RLS, immutability, row access separation | 01-02 |
+| Core data model, forced RLS, immutable evidence baseline | 01, final umbrella 02 |
+| Exact database transition graph, serialized inserts/finalization, count/timestamp/version invariants, UUID keysets, semantic SQLC/index gates | 01A-01B, final umbrella 02 |
+| V2-004-provisioned database roles, raw column ACL, fixed raw-reader function, maintenance cleanup function, live privilege evidence | 01C-01D, final umbrella 02 |
 | Stable errors, guards, states, capabilities, candidate normalization, row hashes | 03-04 |
 | CSV parsing, encodings, headers, blank/error rows, 50 MiB/50,000-row limits | 05-06 |
 | XLSX streaming, hidden sheets, formulas, macros, links, 10-sheet/1,000,000-cell limits | 07-08 |
@@ -107,7 +117,7 @@ Update the execution table and coverage matrix on the same draft PR before conti
 ## Reusable Slice Implementation Prompt
 
 ```text
-Implement only V2-033 Plan NN on branch codex/v2-033-parser-staging and the existing draft PR.
+Set the concrete slice identifier from the execution table, then implement only that V2-033 slice on branch codex/v2-033-parser-staging and the existing draft PR.
 Read AGENTS.md, the active docs/specs V2-033 file, this index, the named implementation plan, and its paired review plan. The active spec wins every discrepancy.
 Use codebase-memory-mcp before text search. Extend V2-004/V2-026/V2-050 and the accepted V2-029 contract; do not create parallel foundations.
 Use the mandatory skills named by the plan, TDD, fresh verification evidence, and one scoped commit. Stop if V2-029, Postgres, the pilot fixture, or another required contract is absent.
@@ -117,7 +127,7 @@ Push the same draft PR, then run the paired Terra/Luna review. Do not begin the 
 ## Reusable Paired Review Prompt
 
 ```text
-Review V2-033 Plan NN against AGENTS.md, the active docs/specs V2-033 source, Plan 00, the slice plan, the merge-base diff, and fresh verification evidence.
+Set the concrete slice identifier from the execution table, then review that V2-033 slice against AGENTS.md, the active docs/specs V2-033 source, Plan 00, the slice plan, the merge-base diff, and fresh verification evidence.
 This is production-risk review, not style review. Reviewers are read-only and must not patch.
 Terra: deep spec, architecture, data-flow, and failure-mode review. Luna: independent repository-mandated code review. Use xhigh for RLS, migrations, privacy, XLSX safety, auth/idempotency, and worker atomicity; otherwise high.
 Return findings first with severity, file/line, failure class, evidence, and required invariant. Classify blockers as slice_owned, inherited_global, external_evidence, or future_full_spec_gate.
@@ -127,11 +137,16 @@ If findings exist, route them to a separate Terra adjudicator for a minimal TDD 
 
 ## Final Verification For The Plan Set
 
+Final verification is ineligible to support Plan 03 or later work until review artifacts for Plans 01B and 01D record `APPROVE_SLICE_SCOPE` and Plan 02 records its umbrella `APPROVE_SLICE_SCOPE`. The Plan 01C production-readiness classification remains `external_evidence` blocked until the deployment environment proves that V2-004 provisions the three required database roles before the V2-033 migration runs.
+
 ```powershell
 corepack enable
 corepack pnpm install --frozen-lockfile
 Push-Location services/core; go test ./internal/importparser ./internal/db ./internal/jobs ./internal/api ./internal/httpserver -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
+node --experimental-strip-types --test scripts/repo/db-gate.test.mjs --test-name-pattern "V2-033"
 corepack pnpm db:migration:check --report json --spec V2-033
+$env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_migrator:zapna_migrator@127.0.0.1:5432/zapna_test?sslmode=disable'
+Push-Location services/core; go test -tags=integration ./internal/db -run "TestV2033ImportParser(RLS|Privileges|RawExecutor|Maintenance)" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
 corepack pnpm source-truth:forbidden-scope -- --spec V2-033 --report json
 corepack pnpm api:lint --report json --spec V2-033
 corepack pnpm api:generate --report json --spec V2-033
@@ -151,5 +166,7 @@ corepack pnpm repo:production-ready -- --spec V2-033 --packet docs/release/produ
 - [ ] Every active spec requirement maps to an implementation/review pair and no supplemental retired scope is planned.
 - [ ] Every slice is independently testable, committable, reviewable, and blocked rather than stubbed when a foundation is absent.
 - [ ] Every paired review uses read-only Terra and Luna reviewers plus the separate adjudication/repair workflow.
+- [ ] Plans 01B and 01D approve their bounded repair diffs, then Plan 02 approves the combined Plan 01/01A/01C commit range and separate-role evidence before Plan 03 starts.
+- [ ] V2-004 remains the sole owner of production database-role provisioning; V2-026 remains the sole owner of actor, capability, support-case, and audit semantics.
 - [ ] One future draft PR contains all V2-033 implementation and review commits.
 - [ ] Production remains blocked until the pilot fixture, upstream contracts, staging/rollback evidence, all slice verdicts, and Plan 21 approval exist.

@@ -46,8 +46,9 @@ The ephemeral Go generator settings are `sql_package: pgx/v5` and
 `emit_methods_with_db_argument: true`, matching the existing package `DBTX`
 boundary without copying temporary support files. Use explicit result aliases
 where needed so the native query file declares query-local row types instead
-of referring to temporary schema models. The generation command is
-`go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.29.0 generate --file <absolute-temporary-config>`;
+of referring to temporary schema models. Set `$sqlcConfig = Join-Path $env:TEMP
+'zapna-v2033-sqlc-review\sqlc.yaml'`; the generation command is
+`go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.29.0 generate --file $sqlcConfig`;
 verify the copied file hash equals SQLC's native query-file hash before deleting
 the temporary directory.
 
@@ -57,6 +58,18 @@ on fragile model expansion. Use explicit, stable column lists. Run the full
 repository config separately and record its inherited exit `1`; that command
 is diagnostic evidence and must not be claimed clean or repaired in this
 slice.
+
+## Mandatory Split Repair Sequence
+
+Plan 01 implementation exists in commits `1395997` and `b67ec68`, but Plan 01 is not approved. Repeated authorization, concurrency, and verifier failures activated the Plan 00 split triggers. Before Plan 02 may issue an umbrella verdict, execute these documents in order:
+
+1. `V2-033-01A-state-finalization-verifier-hardening.md`
+2. `V2-033-01B-state-finalization-verifier-hardening-review.md`
+3. `V2-033-01C-raw-evidence-database-privileges.md`
+4. `V2-033-01D-raw-evidence-database-privileges-review.md`
+5. `V2-033-02-schema-rls-immutable-staging-review.md`
+
+All repairs amend the original migration, query source, generated query file, gates, and tests. They must not add a second V2-033 migration. Plan 03 remains blocked until Plans 01B, 01D, and 02 each record `APPROVE_SLICE_SCOPE`.
 
 ## Mandatory Skills And PR Continuity
 
@@ -90,3 +103,4 @@ $env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:5432/za
 - [ ] Staged rows are immutable after final insertion, and safe reads cannot expose raw values.
 - [ ] Exact active states and guard defaults are database constrained.
 - [ ] No catalog, mapping, upload, adapter, or flag-platform table is introduced.
+- [ ] Plans 01A-01D are complete and approved, and Plan 02 has reviewed their combined result; this original plan does not independently claim slice approval.
