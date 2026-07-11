@@ -1412,12 +1412,109 @@ func TestV2033ImportParserRLS(t *testing.T) {
 		t.Fatalf("V2-033 safe/elevated projection authorization: %v", err)
 	}
 
+	assertV2033NonStagedDownstreamRowsHidden(
+		t, ctx, pool, tenantUUID, storeUUID, outletUUID, authorizedActorID, suffix,
+	)
+
 	var pooledCount int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM stock_import_parse_run WHERE parse_run_id = $1`, parseRunID).Scan(&pooledCount); err != nil {
 		t.Fatalf("read parse run after tenant transaction: %v", err)
 	}
 	if pooledCount != 0 {
 		t.Fatalf("tenant context leaked into pooled V2-033 connection: got %d rows", pooledCount)
+	}
+}
+
+func assertV2033NonStagedDownstreamRowsHidden(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	tenantID pgtype.UUID,
+	storeID pgtype.UUID,
+	outletID pgtype.UUID,
+	actorID string,
+	suffix string,
+) {
+	t.Helper()
+	queries := New(pool)
+	states := []string{"parsing", "failed_parser_error", "cancelled", "superseded"}
+
+	if err := WithTenant(ctx, pool, TenantContext{
+		TenantID: testTenantA, RequestID: testRequest, ActorID: actorID,
+	}, func(ctx context.Context, tx Tx) error {
+		for index, state := range states {
+			parseRunID := fmt.Sprintf("%08x-0330-4033-8033-%s", index+1, suffix)
+			uploadID := fmt.Sprintf("%08x-1330-4033-8033-%s", index+1, suffix)
+			stagedRowID := fmt.Sprintf("%08x-2330-4033-8033-%s", index+1, suffix)
+			completed := state != "parsing"
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO stock_import_parse_run (
+					tenant_id, store_id, outlet_id, parse_run_id, upload_id,
+					upload_sha256, parser_version, state, source_format,
+					started_by_actor_id, started_at, completed_at
+				)
+				VALUES (
+					$1, $2, $3, $4::uuid, $5::uuid,
+					$6, 'v2.033-test.1', $7, 'csv', $8,
+					CASE WHEN $7 = 'parsing' THEN now() ELSE NULL END,
+					CASE WHEN $9::boolean THEN now() ELSE NULL END
+				)
+			`, tenantID, storeID, outletID, parseRunID, uploadID,
+				"sha256:"+strings.Repeat(fmt.Sprintf("%x", index+1), 64),
+				state, actorID, completed); err != nil {
+				return fmt.Errorf("insert %s parse run: %w", state, err)
+			}
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO stock_import_staged_row (
+					tenant_id, store_id, outlet_id, parse_run_id, staged_row_id,
+					source_sheet_name, source_row_number, source_columns_json,
+					raw_values_json, normalized_values_json, parser_errors_json,
+					row_hash, row_state
+				)
+				VALUES (
+					$1, $2, $3, $4::uuid, $5::uuid, 'csv', 2,
+					'["Item"]'::jsonb, '{"Item":"Rice"}'::jsonb,
+					'{"display_name":"Rice"}'::jsonb, '[]'::jsonb,
+					$6, 'staged'
+				)
+			`, tenantID, storeID, outletID, parseRunID, stagedRowID,
+				"sha256:"+strings.Repeat(fmt.Sprintf("%x", index+5), 64)); err != nil {
+				return fmt.Errorf("insert %s staged row: %w", state, err)
+			}
+
+			parseRunUUID := mustV2033UUID(t, parseRunID)
+			sampleRows, err := queries.ListImportParserScrubbedSampleInput(ctx, tx, ListImportParserScrubbedSampleInputParams{
+				TenantID: tenantID, StoreID: storeID, OutletID: outletID,
+				ParseRunID: parseRunUUID, LimitCount: 10,
+			})
+			if err != nil {
+				return fmt.Errorf("read %s sample rows: %w", state, err)
+			}
+			if len(sampleRows) != 0 {
+				return fmt.Errorf("%s parent exposed %d sample rows, want zero", state, len(sampleRows))
+			}
+
+			handoffRows, err := queries.ListImportParserHandoffRefs(ctx, tx, ListImportParserHandoffRefsParams{
+				TenantID: tenantID, StoreID: storeID, OutletID: outletID,
+				ParseRunID: parseRunUUID, LimitCount: 10,
+			})
+			if err != nil {
+				return fmt.Errorf("read %s handoff rows: %w", state, err)
+			}
+			if len(handoffRows) != 0 {
+				return fmt.Errorf("%s parent exposed %d handoff rows, want zero", state, len(handoffRows))
+			}
+
+			_, err = queries.GetImportParserHandoffCounts(ctx, tx, GetImportParserHandoffCountsParams{
+				TenantID: tenantID, StoreID: storeID, OutletID: outletID, ParseRunID: parseRunUUID,
+			})
+			if err != pgx.ErrNoRows {
+				return fmt.Errorf("%s handoff counts error = %v, want pgx.ErrNoRows", state, err)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("non-staged downstream row visibility: %v", err)
 	}
 }
 

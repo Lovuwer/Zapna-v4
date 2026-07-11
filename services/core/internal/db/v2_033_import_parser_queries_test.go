@@ -28,6 +28,32 @@ func TestV2033GeneratedProjectionTypesSeparateRawEvidence(t *testing.T) {
 	}
 }
 
+func TestV2033DownstreamRowQueriesRequireStagedSameScopeParent(t *testing.T) {
+	content, err := os.ReadFile("queries/v2_033_import_parser.sql")
+	if err != nil {
+		t.Fatalf("read v2_033_import_parser.sql: %v", err)
+	}
+	sql := string(content)
+	for _, queryName := range []string{
+		"ListImportParserScrubbedSampleInput",
+		"ListImportParserHandoffRefs",
+	} {
+		statement := queryStatement(t, sql, queryName)
+		for _, required := range []string{
+			"JOIN stock_import_parse_run AS parent",
+			"parent.tenant_id = staged.tenant_id",
+			"parent.store_id = staged.store_id",
+			"parent.outlet_id = staged.outlet_id",
+			"parent.parse_run_id = staged.parse_run_id",
+			"parent.state = 'staged'",
+		} {
+			if !strings.Contains(statement, required) {
+				t.Errorf("%s missing staged-parent fragment %q", queryName, required)
+			}
+		}
+	}
+}
+
 func TestV2033ImportParserQuerySurfaceSeparatesRawEvidence(t *testing.T) {
 	content, err := os.ReadFile("queries/v2_033_import_parser.sql")
 	if err != nil {

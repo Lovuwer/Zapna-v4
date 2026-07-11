@@ -70,6 +70,66 @@ test("V2-033 database gate rejects guard key/default and index drift", async () 
   assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-PARSER-INDEXES"));
 });
 
+test("V2-033 database gate rejects inline and table-level global dedup uniqueness", async () => {
+  const inline = await collectMutatedV2033((sql) =>
+    sql
+      .replace("upload_sha256 TEXT NOT NULL", "upload_sha256 TEXT NOT NULL UNIQUE")
+      .replace("row_hash TEXT NOT NULL", "row_hash TEXT NOT NULL UNIQUE"),
+  );
+  assert.ok(failedCodes(inline.checks).includes("DRIFT-DB-V2-033-PARSER-INDEXES"));
+
+  const tableLevel = await collectMutatedV2033((sql) =>
+    sql
+      .replace(
+        "CONSTRAINT stock_import_parse_run_outlet_fkey",
+        "UNIQUE (upload_sha256),\n  CONSTRAINT stock_import_parse_run_outlet_fkey",
+      )
+      .replace(
+        "CONSTRAINT stock_import_staged_row_parse_run_fkey",
+        "UNIQUE (row_hash),\n  CONSTRAINT stock_import_staged_row_parse_run_fkey",
+      ),
+  );
+  assert.ok(failedCodes(tableLevel.checks).includes("DRIFT-DB-V2-033-PARSER-INDEXES"));
+});
+
+test("V2-033 database gate rejects named global dedup unique constraints", async () => {
+  const { checks } = await collectMutatedV2033((sql) =>
+    sql.replace(
+      "CONSTRAINT stock_import_staged_row_parse_run_fkey",
+      "CONSTRAINT stock_import_staged_row_global_hash_unique UNIQUE (row_hash),\n  CONSTRAINT stock_import_staged_row_parse_run_fkey",
+    ),
+  );
+
+  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-PARSER-INDEXES"));
+});
+
+test("V2-033 database gate rejects ALTER TABLE global dedup unique constraints", async () => {
+  const { checks } = await collectMutatedV2033((sql) =>
+    sql.replace(
+      "CREATE INDEX IF NOT EXISTS stock_import_parse_run_scope_idx",
+      "ALTER TABLE stock_import_parse_run ADD CONSTRAINT stock_import_parse_run_global_upload_unique UNIQUE (upload_sha256);\n\nCREATE INDEX IF NOT EXISTS stock_import_parse_run_scope_idx",
+    ),
+  );
+
+  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-PARSER-INDEXES"));
+});
+
+test("V2-033 database gate allows same-scope dedup uniqueness", async () => {
+  const { checks } = await collectMutatedV2033((sql) =>
+    sql
+      .replace(
+        "CONSTRAINT stock_import_parse_run_outlet_fkey",
+        "CONSTRAINT stock_import_parse_run_scoped_upload_unique UNIQUE (tenant_id, store_id, outlet_id, upload_sha256),\n  CONSTRAINT stock_import_parse_run_outlet_fkey",
+      )
+      .replace(
+        "CONSTRAINT stock_import_staged_row_parse_run_fkey",
+        "CONSTRAINT stock_import_staged_row_scoped_hash_unique UNIQUE (tenant_id, store_id, outlet_id, row_hash),\n  CONSTRAINT stock_import_staged_row_parse_run_fkey",
+      ),
+  );
+
+  assert.ok(!failedCodes(checks).includes("DRIFT-DB-V2-033-PARSER-INDEXES"));
+});
+
 test("V2-033 database gate rejects incomplete SQLC operations and unsafe projections", async () => {
   const { checks } = await collectMutatedV2033(
     (sql) => sql,

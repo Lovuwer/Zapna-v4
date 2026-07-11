@@ -513,14 +513,21 @@ func (q *Queries) InsertImportStagedRow(ctx context.Context, db DBTX, arg Insert
 }
 
 const listImportParserHandoffRefs = `-- name: ListImportParserHandoffRefs :many
-SELECT staged_row_id, source_sheet_name, source_row_number,
-  normalized_values_json, parser_errors_json, row_hash, row_state
-FROM stock_import_staged_row
-WHERE tenant_id = $1
-  AND store_id = $2
-  AND outlet_id = $3
-  AND parse_run_id = $4
-ORDER BY source_sheet_name, source_row_number, staged_row_id::text
+SELECT staged.staged_row_id, staged.source_sheet_name, staged.source_row_number,
+  staged.normalized_values_json, staged.parser_errors_json,
+  staged.row_hash, staged.row_state
+FROM stock_import_staged_row AS staged
+JOIN stock_import_parse_run AS parent
+  ON parent.tenant_id = staged.tenant_id
+  AND parent.store_id = staged.store_id
+  AND parent.outlet_id = staged.outlet_id
+  AND parent.parse_run_id = staged.parse_run_id
+  AND parent.state = 'staged'
+WHERE staged.tenant_id = $1
+  AND staged.store_id = $2
+  AND staged.outlet_id = $3
+  AND staged.parse_run_id = $4
+ORDER BY staged.source_sheet_name, staged.source_row_number, staged.staged_row_id::text
 LIMIT $5
 `
 
@@ -577,14 +584,21 @@ func (q *Queries) ListImportParserHandoffRefs(ctx context.Context, db DBTX, arg 
 }
 
 const listImportParserScrubbedSampleInput = `-- name: ListImportParserScrubbedSampleInput :many
-SELECT staged_row_id, source_sheet_name, source_row_number, source_columns_json,
-  normalized_values_json, parser_errors_json, row_hash, row_state
-FROM stock_import_staged_row
-WHERE tenant_id = $1
-  AND store_id = $2
-  AND outlet_id = $3
-  AND parse_run_id = $4
-ORDER BY source_sheet_name, source_row_number, staged_row_id::text
+SELECT staged.staged_row_id, staged.source_sheet_name, staged.source_row_number,
+  staged.source_columns_json, staged.normalized_values_json,
+  staged.parser_errors_json, staged.row_hash, staged.row_state
+FROM stock_import_staged_row AS staged
+JOIN stock_import_parse_run AS parent
+  ON parent.tenant_id = staged.tenant_id
+  AND parent.store_id = staged.store_id
+  AND parent.outlet_id = staged.outlet_id
+  AND parent.parse_run_id = staged.parse_run_id
+  AND parent.state = 'staged'
+WHERE staged.tenant_id = $1
+  AND staged.store_id = $2
+  AND staged.outlet_id = $3
+  AND staged.parse_run_id = $4
+ORDER BY staged.source_sheet_name, staged.source_row_number, staged.staged_row_id::text
 LIMIT $5
 `
 

@@ -196,25 +196,39 @@ ORDER BY row.source_sheet_name, row.source_row_number, row.staged_row_id::text
 LIMIT @limit_count;
 
 -- name: ListImportParserScrubbedSampleInput :many
-SELECT staged_row_id, source_sheet_name, source_row_number, source_columns_json,
-  normalized_values_json, parser_errors_json, row_hash, row_state
-FROM stock_import_staged_row
-WHERE tenant_id = @tenant_id
-  AND store_id = @store_id
-  AND outlet_id = @outlet_id
-  AND parse_run_id = @parse_run_id
-ORDER BY source_sheet_name, source_row_number, staged_row_id::text
+SELECT staged.staged_row_id, staged.source_sheet_name, staged.source_row_number,
+  staged.source_columns_json, staged.normalized_values_json,
+  staged.parser_errors_json, staged.row_hash, staged.row_state
+FROM stock_import_staged_row AS staged
+JOIN stock_import_parse_run AS parent
+  ON parent.tenant_id = staged.tenant_id
+  AND parent.store_id = staged.store_id
+  AND parent.outlet_id = staged.outlet_id
+  AND parent.parse_run_id = staged.parse_run_id
+  AND parent.state = 'staged'
+WHERE staged.tenant_id = @tenant_id
+  AND staged.store_id = @store_id
+  AND staged.outlet_id = @outlet_id
+  AND staged.parse_run_id = @parse_run_id
+ORDER BY staged.source_sheet_name, staged.source_row_number, staged.staged_row_id::text
 LIMIT @limit_count;
 
 -- name: ListImportParserHandoffRefs :many
-SELECT staged_row_id, source_sheet_name, source_row_number,
-  normalized_values_json, parser_errors_json, row_hash, row_state
-FROM stock_import_staged_row
-WHERE tenant_id = @tenant_id
-  AND store_id = @store_id
-  AND outlet_id = @outlet_id
-  AND parse_run_id = @parse_run_id
-ORDER BY source_sheet_name, source_row_number, staged_row_id::text
+SELECT staged.staged_row_id, staged.source_sheet_name, staged.source_row_number,
+  staged.normalized_values_json, staged.parser_errors_json,
+  staged.row_hash, staged.row_state
+FROM stock_import_staged_row AS staged
+JOIN stock_import_parse_run AS parent
+  ON parent.tenant_id = staged.tenant_id
+  AND parent.store_id = staged.store_id
+  AND parent.outlet_id = staged.outlet_id
+  AND parent.parse_run_id = staged.parse_run_id
+  AND parent.state = 'staged'
+WHERE staged.tenant_id = @tenant_id
+  AND staged.store_id = @store_id
+  AND staged.outlet_id = @outlet_id
+  AND staged.parse_run_id = @parse_run_id
+ORDER BY staged.source_sheet_name, staged.source_row_number, staged.staged_row_id::text
 LIMIT @limit_count;
 
 -- name: GetImportParserHandoffCounts :one

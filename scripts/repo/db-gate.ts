@@ -3346,7 +3346,76 @@ function v2033ParserIndexesPresent(sql) {
   ];
   return (
     required.every((name) => new RegExp(`CREATE\\s+INDEX\\s+IF\\s+NOT\\s+EXISTS\\s+${name}\\b`, "i").test(sql)) &&
-    !/CREATE\s+UNIQUE\s+INDEX[\s\S]{0,200}(?:upload_sha256|row_hash)/i.test(sql)
+    !v2033HasGlobalDedupUniqueness(sql)
+  );
+}
+
+function v2033HasGlobalDedupUniqueness(sql) {
+  return [
+    {
+      tableName: "stock_import_parse_run",
+      dedupColumn: "upload_sha256",
+      requiredScope: ["tenant_id", "store_id", "outlet_id"],
+    },
+    {
+      tableName: "stock_import_staged_row",
+      dedupColumn: "row_hash",
+      requiredScope: ["tenant_id", "store_id", "outlet_id"],
+    },
+  ].some(({ tableName, dedupColumn, requiredScope }) => {
+    const table = tableDefinition(sql, tableName);
+    const inlineUnique = new RegExp(
+      `\\b${dedupColumn}\\b[^,\\n]*\\bUNIQUE\\b`,
+      "i",
+    ).test(table);
+    if (inlineUnique) return true;
+
+    const uniqueColumnLists = [
+      ...v2033UniqueColumnLists(table),
+      ...v2033UniqueColumnListsForAlterTable(sql, tableName),
+      ...v2033UniqueIndexColumnLists(sql, tableName),
+    ];
+    return uniqueColumnLists.some((columns) =>
+      v2033DedupListIsGlobal(columns, dedupColumn, requiredScope),
+    );
+  });
+}
+
+function v2033UniqueColumnLists(fragment) {
+  return Array.from(
+    fragment.matchAll(/\bUNIQUE(?:\s+NULLS\s+NOT\s+DISTINCT)?\s*\(([^)]*)\)/gi),
+    (match) => match[1],
+  );
+}
+
+function v2033UniqueColumnListsForAlterTable(sql, tableName) {
+  const lists = [];
+  const pattern = new RegExp(
+    `ALTER\\s+TABLE\\s+(?:ONLY\\s+)?${tableName}\\b[\\s\\S]*?ADD\\s+(?:CONSTRAINT\\s+[A-Za-z_][A-Za-z0-9_]*\\s+)?UNIQUE(?:\\s+NULLS\\s+NOT\\s+DISTINCT)?\\s*\\(([^)]*)\\)`,
+    "gi",
+  );
+  for (const match of sql.matchAll(pattern)) lists.push(match[1]);
+  return lists;
+}
+
+function v2033UniqueIndexColumnLists(sql, tableName) {
+  const lists = [];
+  const pattern = new RegExp(
+    `CREATE\\s+UNIQUE\\s+INDEX(?:\\s+IF\\s+NOT\\s+EXISTS)?\\s+[A-Za-z_][A-Za-z0-9_]*\\s+ON\\s+(?:ONLY\\s+)?${tableName}\\s*\\(([^)]*)\\)`,
+    "gi",
+  );
+  for (const match of sql.matchAll(pattern)) lists.push(match[1]);
+  return lists;
+}
+
+function v2033DedupListIsGlobal(columns, dedupColumn, requiredScope) {
+  const containsColumn = (column) =>
+    new RegExp(`(?:^|[^A-Za-z0-9_])${column}(?:$|[^A-Za-z0-9_])`, "i").test(
+      columns,
+    );
+  return (
+    containsColumn(dedupColumn) &&
+    !requiredScope.every((scopeColumn) => containsColumn(scopeColumn))
   );
 }
 
