@@ -195,6 +195,7 @@ const v2029UploadGateCodes = [
   "DRIFT-DB-V2-029-SUPPORT-BINDING",
   "DRIFT-DB-V2-029-UPLOAD-INDEXES",
   "DRIFT-DB-V2-029-SAFE-QUERY",
+  "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE",
 ];
 
 test("V2-029 database gate accepts the exact upload persistence contract", async () => {
@@ -299,6 +300,15 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
       ),
       queries,
     })),
+    {
+      name: "owned migration creates an extra table",
+      code: "DRIFT-DB-V2-029-UPLOAD-TABLES",
+      migration: `${migration}
+    CREATE TABLE IF NOT EXISTS upload_unowned_sidecar (
+      sidecar_id UUID PRIMARY KEY
+    );`,
+      queries,
+    },
     ...tableNames.flatMap((tableName) =>
       ["tenant_id", "store_id", "outlet_id"].map((columnName) => ({
         name: `${tableName} missing ${columnName} scope`,
@@ -690,6 +700,45 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
       code: "DRIFT-DB-V2-029-SAFE-QUERY",
       migration,
       queries: queries.replace(predicate, ""),
+    })),
+    ...[
+      [
+        "platform policy widened after creation",
+        "ALTER POLICY upload_object_platform_resolver_select ON upload_object USING (true);",
+      ],
+      [
+        "platform policy dropped after creation",
+        "DROP POLICY upload_support_case_scope_platform_resolve_select ON upload_support_case_scope;",
+      ],
+      [
+        "platform policy renamed after creation",
+        "ALTER POLICY upload_support_case_scope_platform_bind_select ON upload_support_case_scope RENAME TO upload_support_case_scope_platform_bind_select_old;",
+      ],
+      [
+        "lifecycle constraint dropped after creation",
+        "ALTER TABLE upload_object DROP CONSTRAINT upload_object_state_check;",
+      ],
+      [
+        "forced RLS disabled after creation",
+        "ALTER TABLE upload_object NO FORCE ROW LEVEL SECURITY;",
+      ],
+      [
+        "RLS disabled after creation",
+        "ALTER TABLE upload_object DISABLE ROW LEVEL SECURITY;",
+      ],
+      [
+        "owned table dropped after creation",
+        "DROP TABLE upload_guard_policy;",
+      ],
+      [
+        "owned migration adds an unrelated policy",
+        "CREATE POLICY outlet_v2029_unrelated_policy ON outlet FOR SELECT USING (true);",
+      ],
+    ].map(([name, appendedSQL]) => ({
+      name,
+      code: "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE",
+      migration: `${migration}\n    ${appendedSQL}`,
+      queries,
     })),
   ];
 
