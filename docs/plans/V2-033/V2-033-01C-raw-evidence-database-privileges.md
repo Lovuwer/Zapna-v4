@@ -4,7 +4,7 @@
 
 **Goal:** Enforce raw-evidence and retention boundaries with live PostgreSQL object privileges and fixed security-definer functions while preserving V2-004 and V2-026 ownership.
 
-**Architecture:** Amend the original V2-033 migration; do not add a second migration. V2-004 externally provisions three least-privilege database roles before migration, while the migrator remains a separate object owner. Runtime receives column-scoped access without raw reads, one fixed raw-executor function authorizes bounded staged-only raw pages, and one fixed maintainer function performs exact-scope terminal cleanup without exposing raw values or a direct mutation grant.
+**Architecture:** Amend the original V2-033 migration; do not add a second migration. Plan 01A already requires the V2-004-provisioned runtime group, separate migrator/runtime identities, definer-only parse-run mutations, and parse-run ACLs. Plan 01C extends the precondition with the V2-004-provisioned raw-executor and maintenance groups, adds column-scoped raw-evidence access, one fixed raw-reader function, and one fixed maintainer function without weakening the accepted Plan 01A boundary.
 
 **Tech Stack:** PostgreSQL 16.8 roles/ACLs, PL/pgSQL `SECURITY DEFINER`, goose v3, sqlc v1.29.0, pgx v5, Go 1.26.4, Node DB gate.
 
@@ -12,7 +12,7 @@
 
 ## Foundation Ownership And Production Block
 
-- V2-004 owns external cluster-role provisioning. The V2-033 migration requires but never executes `CREATE ROLE`, `ALTER ROLE`, `GRANT role TO role`, or a production bootstrap for `zapna_core_runtime`, `zapna_import_parser_raw_executor`, or `zapna_import_parser_maintenance`.
+- V2-004 owns external cluster-role provisioning. Plan 01A requires `zapna_core_runtime`; Plan 01C extends the same migration precondition to `zapna_import_parser_raw_executor` and `zapna_import_parser_maintenance`. The migration never executes `CREATE ROLE`, `ALTER ROLE`, `GRANT role TO role`, or a production bootstrap for any of them.
 - V2-033 owns only privileges on its database objects. V2-026 retains ownership of actor context, capability `import.parser.raw_values.read`, `case_id`, capability status/expiry, and audit semantics.
 - Production readiness remains `external_evidence` blocked until deployment evidence proves V2-004 provisions all three roles before the V2-033 migrator runs. Do not modify V2-026 evidence compose or represent a test-role bootstrap as production provisioning.
 - Raw support-case mode remains unavailable until a later accepted V2-026-backed Plan 13 path defines case-bound authorization and audit. This plan permits only `case_id IS NULL`; callers cannot supply a capability name or choose a support mode.
@@ -57,7 +57,7 @@ ZAPNA_TEST_MAINTENANCE_DATABASE_URL
 | Identity | Required access | Explicitly absent |
 | --- | --- | --- |
 | migrator/current migration owner | distinct login; owns V2-033 tables/functions and applies DDL | membership in runtime/raw/maintenance groups; runtime assertion use |
-| `zapna_core_runtime` | scoped table operations; column-level staged-row `SELECT` excluding `raw_values_json`; column-level `INSERT` including raw input; parse-run/guard access required by Plan 01 | raw column `SELECT`, table-wide staged-row `SELECT`, staged-row `DELETE`, raw/maintenance function execute, role membership/admin option |
+| `zapna_core_runtime` | Plan 01A's exact transition/claim/finalize function execute; parse-run safe `SELECT`/`INSERT` without direct `UPDATE`; guard access; column-level staged-row `SELECT` excluding `raw_values_json`; column-level `INSERT` including raw input | direct parse-run `UPDATE`, raw column `SELECT`, table-wide staged-row `SELECT`, staged-row `DELETE`, raw/maintenance function execute, role membership/admin option |
 | `zapna_import_parser_raw_executor` | `EXECUTE` only on the exact raw-reader signature | direct table/sequence/raw-column access, maintenance execute, role membership/admin option |
 | `zapna_import_parser_maintenance` | `EXECUTE` only on the exact cleanup signature | direct table/raw-column/`DELETE` access, raw-reader execute, role membership/admin option |
 | `PUBLIC` | none on V2-033 tables/functions | all table privileges and function execute |
@@ -103,10 +103,11 @@ Create `public.cleanup_import_parser_staged_rows_v1(uuid, uuid, uuid, uuid, text
 - [ ] Add RED tests for runtime direct `SELECT raw_values_json`, `SELECT *`, `COPY (SELECT raw_values_json ...)`, `INSERT ... RETURNING raw_values_json`, direct `DELETE`, `SET ROLE`/membership escalation, raw executor direct table access, maintainer direct delete/raw access, arbitrary action, active-run cleanup, marker spoof, and cross-scope function calls.
 - [ ] Add positive tests for runtime safe reads/raw inserts without raw return, raw executor fixed staged-only pages, and maintainer terminal exact-scope cleanup with a safe result.
 
-### Task 2: Add migration role preconditions and exact ACLs
+### Task 2: Extend migration role preconditions and exact ACLs
 
-- [ ] At the top of the original migration add a `DO` precondition that resolves all three roles with `to_regrole`/`pg_roles` and raises a role-specific exception before creating V2-033 objects when one is absent. Do not create or alter roles.
+- [ ] Preserve Plan 01A's early `zapna_core_runtime` precondition and extend it to resolve the raw-executor and maintenance groups with `to_regrole`/`pg_roles`, raising a role-specific exception before V2-033 object creation when either is absent. Do not create or alter roles.
 - [ ] After object creation revoke `ALL` from `PUBLIC` and the three application roles, then apply the grant matrix above using explicit column lists. Include `raw_values_json` in runtime `INSERT` columns and exclude it from runtime `SELECT` columns.
+- [ ] Preserve Plan 01A's migrator-owned `SECURITY DEFINER` transition/claim/finalize functions, runtime-only exact execute grants, direct parse-run `UPDATE` denial, safe search path, and tenant/member authorization; Plan 01C must not replace or widen them.
 - [ ] Ensure `InsertImportStagedRow RETURNING` omits `raw_values_json`; regenerate SQLC because the result type must no longer carry raw input back to runtime.
 
 ### Task 3: Add fixed security-definer functions
@@ -117,7 +118,7 @@ Create `public.cleanup_import_parser_staged_rows_v1(uuid, uuid, uuid, uuid, text
 
 ### Task 4: Gate live ACLs, owners, and function security
 
-- [ ] Extend `db:migration:check --spec V2-033` static checks to reject role creation, missing role preconditions, a named application group without `NOLOGIN`, table-wide runtime select, raw select grants, raw/delete grants, public function execute, unsafe search paths, unqualified `public` objects, wrong owner targets, mutable capability parameters, missing staged/case/guard/context checks, weak cleanup states/actions/marker/role checks, and raw-returning insert SQL.
+- [ ] Extend `db:migration:check --spec V2-033` static checks without weakening Plan 01A. Reject role creation, missing raw/maintenance role preconditions, a named application group without `NOLOGIN`, table-wide runtime select, raw select grants, raw/delete grants, public function execute, unsafe search paths, unqualified `public` objects, wrong owner targets, mutable capability parameters, missing staged/case/guard/context checks, weak cleanup states/actions/marker/role checks, and raw-returning insert SQL.
 - [ ] Add live catalog checks using `pg_roles`, `pg_class`, `pg_proc`, `pg_namespace`, `information_schema.role_column_grants`, `aclexplode`, `has_table_privilege`, `has_column_privilege`, and `has_function_privilege`. The report must identify actual owner, `prosecdef`, `proconfig`, exact signature ACLs, and each allowed/denied matrix cell.
 - [ ] Add mutation tests for every static/live contract. Every mutation asserts source changed before expecting the named gate failure.
 
@@ -149,7 +150,7 @@ git diff --check
 
 ## Acceptance Criteria
 
-- [ ] The migration requires but never creates the three V2-004-owned database roles, and missing-role migration behavior is tested before object creation.
+- [ ] The combined migration requires but never creates the three V2-004-owned database roles; Plan 01A's runtime precondition and mutation ACL remain intact while Plan 01C adds and tests the raw/maintenance missing-role behavior before object creation.
 - [ ] The three privilege groups are `NOLOGIN`; disposable tests use four distinct login DSNs, migration runs only as migrator, and each runtime/raw/maintenance assertion uses its own identity.
 - [ ] Runtime cannot directly read/return/copy raw evidence or delete staged rows; raw executor and maintainer have only their exact function execute grants.
 - [ ] Raw reads use fixed tenant/actor/request context, hardcoded capability, `case_id IS NULL`, active/unexpired capability, enabled guard, staged parent, bounded UUID pagination, `search_path=pg_catalog,pg_temp`, and schema-qualified `public` objects.

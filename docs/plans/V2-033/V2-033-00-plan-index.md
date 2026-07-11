@@ -23,6 +23,7 @@
 - Owning product/spec slice: V2-033 Phase 1 CSV/XLSX Parser And Staging Boundary.
 - API/runtime/RLS/idempotency/workers: V2-004; extend `services/core/internal/db`, `internal/idempotency`, `internal/jobs`, `internal/api`, and `internal/httpserver`.
 - Database cluster-role provisioning: V2-004; V2-033 may require and verify named database roles and object privileges, but never creates a production cluster role or a substitute deployment bootstrap.
+- Plan 01A requires the V2-004-owned `zapna_core_runtime` `NOLOGIN` group before the V2-033 migration runs, uses a separate migrator login and runtime login in disposable verification, and owns only V2-033 object/function grants. Plan 01C later adds the raw-executor and maintenance role preconditions and raw-evidence ACLs.
 - Auth/capability/audit: V2-026; use existing capability metadata, protected-route guard, support case binding, and audit writers.
 - Route/OpenAPI/generated clients: V2-050; use `RouteRecord`, `/v1`, internal API versioning, OpenAPI snapshots, and the existing TypeScript client.
 - Release evidence/gates: V2-001/V2-004/V2-050 tooling under `scripts/repo`, `scripts/launch`, and `docs/release/production-readiness`.
@@ -65,13 +66,15 @@ Update the execution table and coverage matrix on the same draft PR before conti
 
 Plan 01 reached the repeated-failure trigger: authorization boundary findings, insert/finalize concurrency findings, and verifier mutation gaps recurred across implementation commit `1395997` and repair commit `b67ec68`. Those failures cross two independently reviewable boundaries: database state/finalization correctness and database object privileges/raw-evidence access. Plans 01A-01D are therefore mandatory corrections, not optional follow-up. Plan 02 cannot approve the original Plan 01 diff in isolation, and Plan 03 cannot start until Plans 01B, 01D, and 02 each record `APPROVE_SLICE_SCOPE`.
 
+Plan 01A review then found the same authorization/verifier failure class again at implementation commit `b21948d`: `SECURITY INVOKER` left runtime mutation dependent on direct table `UPDATE`, insert invariants were incomplete, concurrency tests were not bounded against hangs, and regex gates did not prove the executable expressions they claimed. The adjudicated mechanism replaces every runtime parse-run mutation with migration-owned fixed `SECURITY DEFINER` functions, removes runtime direct `UPDATE`, moves the runtime-role precondition and separate migrator/runtime identities into Plan 01A, and requires live catalog/ACL plus mutation-complete verifier evidence in Plan 01B. This correction supersedes every earlier Plan 01A/01B reference to an invoker finalizer.
+
 ## Ordered Plan Pairs
 
 | Order | Implementation plan | Required paired review | Dependency |
 | --- | --- | --- | --- |
 | 01 | Schema, forced RLS, immutable staged rows | Approval deferred to repaired umbrella Plan 02 | V2-004 DB foundation |
-| 01A-01B | State/finalization concurrency and semantic verifier hardening | Independent state/query/index review (`xhigh`) | Plan 01 implementation committed |
-| 01C-01D | Raw-evidence database roles, ACLs, definer functions, maintenance boundary | Independent privilege/function-security review (`xhigh`) | 01B approved; V2-004 role provisioning contract |
+| 01A-01B | Fixed definer-only parse-run mutations, state/finalization concurrency, runtime ACL, and semantic verifier hardening | Independent state/query/index/function-security review (`xhigh`) | Plan 01 implementation committed; V2-004 runtime-role provisioning contract |
+| 01C-01D | Raw-evidence executor/maintenance roles, raw ACLs, raw reader, and maintenance boundary | Independent privilege/function-security review (`xhigh`) | 01B approved; V2-004 raw/maintenance role provisioning contract |
 | 02 | Umbrella schema/RLS/immutability approval over Plan 01 plus 01A-01D | Terra/Luna final slice review (`xhigh`) | 01B and 01D approved |
 | 03-04 | Domain states, guards, errors, normalization, hashes | Spec/paise/determinism review (`high`) | 01B, 01D, and 02 approved |
 | 05-06 | Streaming CSV and fixture oracles | Encoding/limits/row-evidence review (`high`) | 03 approved |
@@ -93,6 +96,7 @@ Plan 01 reached the repeated-failure trigger: authorization boundary findings, i
 - Stable public problem codes are exactly: `import_parser.upload_not_ready`, `import_parser.unsupported_file_type`, `import_parser.file_too_large`, `import_parser.too_many_rows`, `import_parser.unsafe_xlsx_features`, `import_parser.duplicate_headers`, `import_parser.no_data_rows`, `import_parser.wrong_store_or_outlet`, and `import_parser.feature_disabled`.
 - Guard keys/defaults are exactly: `import.parser.enabled=false`, `import.parser.xlsx.enabled=false`, `import.parser.safe_raw_values.enabled=false`, and `import.parser.emergency_stop=false`.
 - Parser states are `created -> upload_verified -> parsing -> staged`, with terminal/recovery states `failed_upload_not_ready`, `failed_unsafe_file`, `failed_parser_error`, `cancelled`, and `superseded`.
+- Runtime state writes are available only through the fixed migration-owned `transition_import_parse_run_v1`, `claim_import_parse_run_for_parsing_v1`, and `finalize_import_parse_run_v1` `SECURITY DEFINER` signatures. Runtime and `PUBLIC` have no direct `stock_import_parse_run UPDATE`; every function validates exact tenant context and runtime database-role membership.
 - Raw cell strings and source headers are restricted evidence. Candidate values are advisory: MRP/selling price are integer paise, stock quantity is a fixed-scale decimal string, unknown headers remain preserved, and V2-035/V2-025 decide mapping/approval.
 - Staged rows, samples, suggestions, uploads, caches, and search data are never catalog, stock, publish, or checkout authority.
 
@@ -101,8 +105,8 @@ Plan 01 reached the repeated-failure trigger: authorization boundary findings, i
 | Active V2-033 area | Owning plans |
 | --- | --- |
 | Core data model, forced RLS, immutable evidence baseline | 01, final umbrella 02 |
-| Exact database transition graph, zero-child failure/cancel, separate-statement invoker finalization, serialized inserts/finalization, count/timestamp/version trigger invariants, UUID keysets, semantic SQLC/index gates | 01A-01B, final umbrella 02 |
-| V2-004-provisioned `NOLOGIN` database groups, four distinct test identities/DSNs, raw column ACL, fixed raw-reader function, maintenance cleanup function, live privilege evidence | 01C-01D, final umbrella 02 |
+| Exact database transition graph, definer-only transition/claim/finalize signatures, runtime role/ACL, zero-child failure/cancel, separate-statement finalization, serialized inserts/finalization, insert/update trigger invariants, bounded hostile tests, UUID keysets, semantic SQLC/index/function gates, live catalog evidence | 01A-01B, final umbrella 02 |
+| V2-004-provisioned raw-executor and maintenance `NOLOGIN` groups, raw column ACL, fixed raw-reader function, maintenance cleanup function, four-identity combined evidence | 01C-01D, final umbrella 02 |
 | Stable errors, guards, states, capabilities, candidate normalization, row hashes | 03-04 |
 | CSV parsing, encodings, headers, blank/error rows, 50 MiB/50,000-row limits | 05-06 |
 | XLSX streaming, hidden sheets, formulas, macros, links, 10-sheet/1,000,000-cell limits | 07-08 |
