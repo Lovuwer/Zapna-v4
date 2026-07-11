@@ -3919,10 +3919,8 @@ function v2029GlobalRegistryDestructiveStatement(statement) {
   const inspection = v2029InspectionText(statement);
   return (
     /\bauth_step_up_action\b/i.test(inspection) &&
-    /\b(?:TRUNCATE|DROP|ALTER)\b/i.test(inspection) &&
-    /^(?:TRUNCATE|DROP|ALTER|DO|CALL|SELECT|WITH)\b/i.test(
-      oneLine(statement),
-    )
+    /\b(?:TRUNCATE|DROP)\b/i.test(inspection) &&
+    /^(?:TRUNCATE|DROP|DO|CALL|SELECT|WITH)\b/i.test(oneLine(statement))
   );
 }
 

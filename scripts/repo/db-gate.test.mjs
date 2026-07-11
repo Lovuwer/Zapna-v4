@@ -292,6 +292,9 @@ test("V2-029 database gate ignores unrelated later migration work", async () => 
     );
     INSERT INTO upload_future_feature (id, note)
     VALUES ('00000000-0000-0000-0000-000000000099', 'upload_object');
+    ALTER TABLE auth_step_up_action
+      ADD COLUMN IF NOT EXISTS future_metadata JSONB;
+    ALTER TABLE auth_step_up_action ENABLE ROW LEVEL SECURITY;
     INSERT INTO auth_step_up_action (action_key)
     VALUES ('v2_099_future_action');`,
   );
