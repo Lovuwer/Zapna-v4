@@ -1,0 +1,130 @@
+# V2-033 Parser Staging Progress
+
+## Non-Negotiable Maintainability Direction
+
+> Long term maintainability is a core priority. If you add new functionality, first check if there is shared logic that can be extracted to a separate module. Duplicate logic across multiple files is a code smell and should be avoided. Don't be afraid to change existing code. Don't take shortcuts by just adding local logic to solve a problem.
+
+This direction is a required design and review gate for all remaining work. In particular, the SQL-contract verifier must be implemented as a deep reusable module under `tools/gate-runner`, not as more V2-033-local regex or slicing logic in `scripts/repo/db-gate.ts` or `scripts/repo/db-gate.test.mjs`.
+
+## Branch And Scope
+
+- Worktree: `C:\Users\Joel\.config\superpowers\worktrees\Zapna-v3-master\codex-v2-033-parser-staging`
+- Branch: `codex/v2-033-parser-staging`
+- Current HEAD before this progress commit: `d5d4b7cd7a0e23a9774883bf549577129389101b`
+- Branch position: 10 commits ahead of `origin/main` when this file was created.
+- Remote branch has not been pushed and no PR has been opened.
+- Authorized implementation scope remains V2-033 independent work only. Do not integrate V2-029 and do not begin Plan 09 or later.
+- Plans 03-08 have not started because the repaired schema/verifier review gate is still blocked.
+
+## Completed Work
+
+The isolated worktree, planning baseline, and initial Plan 01 persistence slice are committed. The important commits are:
+
+- `1395997` — initial V2-033 parser staging schema.
+- `b67ec68` — staged handoff boundary repair.
+- `6e283f6` / `b4aba5c` — mandatory Plan 01 repair split and corrected plans.
+- `b21948d` — state graph, finalizer, hostile ordering, UUID keysets, and first semantic gate implementation.
+- `74a3983` — corrected runtime mutation-authority plans after review proved the invoker-only design unenforceable.
+- `185708b` — fixed least-privilege mutation boundary and tests.
+- `d5d4b7c` — Plan 01A verification evidence.
+
+The current database implementation now includes:
+
+- A `created`-only initial parse-run insert invariant.
+- Exact transition, claim, and finalization functions owned by the migrator and exposed as fixed `SECURITY DEFINER` boundaries.
+- Safe `search_path`, schema-qualified objects, tenant-context and runtime-role checks.
+- No direct runtime `UPDATE` privilege on `stock_import_parse_run`; runtime receives only exact function execution.
+- Separate migrator/runtime disposable identities with non-superuser, non-`BYPASSRLS` evidence.
+- Exact transition graph, zero-child failure/cancel behavior, version/timestamp/count trigger invariants, and typed UUID pagination.
+- Bounded hostile-ordering tests with distinct backend PIDs, observed lock waits, rollback cleanup, deadlines, and joined goroutines.
+
+Evidence is under `docs/release/production-readiness/v2-033/reviews/01a-state-finalization/`.
+
+## Fresh Verification Already Recorded
+
+The Plan 01A evidence ledger records:
+
+- Focused V2-033 gate: 21/21 passed.
+- Migration gate: 74 passed, 0 failed, 0 warnings.
+- Distinct-role PostgreSQL integration: passed, including runtime denial, insert invariants, owner trigger invariants, state graph, mixed finalization counts, hostile ordering, and RLS.
+- Isolated SQLC v1.29 generation: tracked/generated SHA-256 matched (`DB396F206D5CE277D59531E5FB380BEA45F7B5B0565D7C00919A2EA01AAC74F6`).
+- Full repository SQLC generation still exits 1 only for inherited V2-024/V2-026/V2-050 ambiguities; none reference V2-033.
+- V2-004 production proof for external database-role provisioning remains an `external_evidence` blocker.
+
+Do not repeat these claims without running fresh verification for the new head.
+
+## Current Blocker
+
+Plan 01B has failed two independent review rounds with `BLOCK_SLICE_SCOPE`. Reviewers found the current migration/query behavior correct, but the verifier still accepts executable drift. Examples reproduced outside the worktree include:
+
+- Extra transition edges and changed initial create state.
+- Removed transition/finalizer/raw/sample/handoff scope predicates.
+- Reordered transition/claim return declarations or projections.
+- Wrong finalizer staged-count or version expressions.
+- Removed worker-pickup index.
+- Extra function grantees or forbidden runtime role-membership grants.
+- Weakened actor binding.
+- Parent-lock function security/search-path/schema-qualification drift.
+
+The Plan 01A ledger statement calling the 21 tests a complete mutation matrix is therefore overstated and must be corrected while preserving its historical commands, exits, timings, hashes, and live results.
+
+## Mandatory Next Step: Plans 01E And 01F
+
+The repeated verifier failure triggers a new implementation/review split. Plans 01E and 01F were adjudicated but have not yet been added to the repository.
+
+Plan 01E must:
+
+1. Add decision-complete Plan 01E/01F documents and amend Plans 00/01A/01B/02. Commit these documentation changes before implementation.
+2. Build reusable pure Node ESM modules under `tools/gate-runner/src/sql-contract/` for PostgreSQL/PLpgSQL/SQLC tokenization, executable-unit extraction, canonicalization, manifest verification, fingerprints, and token-aware mutations.
+3. Keep a small shared interface and put complexity behind it. `db-gate.ts` must become a thin adapter.
+4. Add `scripts/repo/contracts/v2-033-db-contract.v1.json` with exact unit inventory, ordering, stable drift codes, token counts, and SHA-256 fingerprints.
+5. Prove every executable token/unit addition, omission, replacement, duplication, or order drift fails its stable code, while benign whitespace/comments/keyword case/dollar-delimiter changes retain fingerprints.
+6. Add full live return assertions for Transition and Claim using pairwise-distinct UUID sentinels and checking every returned field.
+7. Correct the Plan 01A ledger completeness claim and create Plan 01E verification/coverage evidence.
+8. Avoid changing the migration, SQLC source, or generated Go unless the exact verifier reveals a real production defect; such a defect requires separate adjudication before modification.
+
+Plan 01F must be read-only and use:
+
+- Terra `xhigh` for contract coverage and evidence fidelity.
+- Luna `xhigh` for deep-module maintainability, tokenizer failure behavior, and duplication removal.
+- A second Luna `xhigh` for exhaustive mutations, inventory, fingerprints, live return tests, and adapter integration.
+
+Plan 01C must not start until Plan 01F records `APPROVE_SLICE_SCOPE`. Plan 01B is historical blocked evidence and must not receive a third local regex-patch loop.
+
+## Remaining Independent Delivery Sequence
+
+After Plan 01F approval:
+
+1. Execute and review Plans 01C-01D for raw-evidence/maintenance privilege separation.
+2. Run the Plan 02 umbrella schema/RLS/immutability review.
+3. Push `codex/v2-033-parser-staging` and open the single draft PR only after the repaired schema boundary is review-clean.
+4. Execute implementation/review pairs `03->04`, `05->06`, and `07->08` sequentially.
+5. Stop. Do not integrate V2-029 or start Plan 09 in this independent tranche.
+
+The missing representative pilot CSV/XLSX remains `external_evidence`: Plans 05-08 may receive slice approval with that classification, but full production readiness remains blocked.
+
+## Suggested Skills
+
+- `using-superpowers`
+- `executing-plans`
+- `subagent-driven-development`
+- `codebase-design`
+- `test-driven-development`
+- `systematic-debugging`
+- `review-failure-invariants`
+- `verification-before-completion`
+- `requesting-code-review`
+- `receiving-code-review`
+- `zapna-slice-review-verdict`
+- `zapna-with-tenant`
+- `zapna-pii-scrubber-india`
+- `zapna-paise-discipline` for Plan 03 and later parser normalization work
+
+## Guardrails
+
+- Preserve unrelated worktrees and dirty files.
+- Do not use the stale `codex/execute-v2-033-parser` branch.
+- Do not add V2-048, live ERP/POS adapters, local agents, Tally writeback, Frappe-family runtime, catalog publication, or parallel upload/auth/API foundations.
+- V2-004 owns production database-role provisioning; V2-026 owns capability/audit semantics; V2-050 owns route/OpenAPI/generated-client lifecycle.
+- Keep commits scoped and record exact commands, exit codes, summaries, and artifact paths.
+- Never mark production ready from slice-local verification.
