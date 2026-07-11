@@ -654,6 +654,7 @@ BEGIN
          OLD.executed_at
        )
        OR NEW.executed_at IS NOT NULL
+       OR OLD.expires_at > statement_timestamp()
        OR NEW.reason_code <> 'two_person_required' THEN
       RAISE EXCEPTION 'v2029_upload_two_person_expiry_transition_invalid'
         USING ERRCODE = 'check_violation';
@@ -779,7 +780,6 @@ CREATE POLICY auth_two_person_approval_v2029_upload_lifecycle_select
           )
           OR (
             status IN ('requested', 'pending_approval', 'approved')
-            AND request_id = v2029_current_uuid_setting('app.two_person_request_id')
             AND expires_at > now()
           )
         )
@@ -822,7 +822,6 @@ CREATE POLICY auth_two_person_approval_v2029_upload_lifecycle_update
       OR (
         current_setting('app.two_person_lifecycle_operation', true) = 'request'
         AND status IN ('requested', 'pending_approval', 'approved')
-        AND expires_at <= now()
       )
     )
   )

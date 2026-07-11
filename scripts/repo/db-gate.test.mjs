@@ -934,15 +934,15 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
       queries,
     },
     {
-      name: "active request retry loses exact request binding",
+      name: "active duplicate request becomes current-request-only",
       code: "DRIFT-DB-V2-029-UPLOAD-RLS",
       migration: mutateV2029PolicyDefinition(
         migration,
         "auth_two_person_approval_v2029_upload_lifecycle_select",
         (definition) =>
           definition.replace(
-            "AND request_id = v2029_current_uuid_setting('app.two_person_request_id')",
-            "",
+            "AND expires_at > now()",
+            "AND request_id = v2029_current_uuid_setting('app.two_person_request_id') AND expires_at > now()",
           ),
       ),
       queries,
@@ -992,6 +992,32 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
         migration,
         "v2029_guard_upload_two_person_transition",
         (definition) => definition.replace("BEGIN", "BEGIN\n  RETURN NEW;"),
+      ),
+      queries,
+    },
+    {
+      name: "approval transition guard allows premature expiry",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: mutateV2029FunctionDefinition(
+        migration,
+        "v2029_guard_upload_two_person_transition",
+        (definition) => definition.replace(
+          "OR OLD.expires_at > statement_timestamp()",
+          "",
+        ),
+      ),
+      queries,
+    },
+    {
+      name: "request lock policy hides active duplicate approval",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: mutateV2029PolicyDefinition(
+        migration,
+        "auth_two_person_approval_v2029_upload_lifecycle_update",
+        (definition) => definition.replace(
+          "current_setting('app.two_person_lifecycle_operation', true) = 'request'\n        AND status IN ('requested', 'pending_approval', 'approved')",
+          "current_setting('app.two_person_lifecycle_operation', true) = 'request'\n        AND status IN ('requested', 'pending_approval', 'approved')\n        AND expires_at <= now()",
+        ),
       ),
       queries,
     },

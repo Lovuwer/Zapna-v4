@@ -583,7 +583,7 @@ const v2029ExpectedViewNames = [
 // body so an added early return or widened transition cannot preserve a few
 // expected fragments while silently bypassing the rest of the state machine.
 const v2029ApprovalTransitionGuardBodySHA256 =
-  "bd23dca2bc8d2917e724c7c00ee7a78d95f2357201d5a83208fa10606e1b8db4";
+  "8f17986c8fc5406298a6ca52f478f4863a993be4b3d1fec2ad90cd39903e6687";
 // The support authority view is a single, security-sensitive join boundary.
 // Lock its normalized statement so consumers cannot retain the view name while
 // a join, expiry, actor, capability, or post-consume predicate is weakened.
@@ -4770,7 +4770,7 @@ function v2029PlatformPoliciesAreExact(sql) {
     "v2029_upload_two_person_lifecycle_visible(request_id, action_key, target_hash, tenant_id, case_id, requester_actor_id)";
   const lifecycleSelect = [
     lifecycleAuthority,
-    "((current_setting('app.two_person_lifecycle_operation', true) = 'request' AND ((status IN ('requested', 'pending_approval', 'approved', 'expired') AND expires_at <= now()) OR (status IN ('requested', 'pending_approval', 'approved') AND request_id = v2029_current_uuid_setting('app.two_person_request_id') AND expires_at > now()))) OR (current_setting('app.two_person_lifecycle_operation', true) = 'approve' AND status IN ('requested', 'pending_approval', 'approved', 'expired')))"
+    "((current_setting('app.two_person_lifecycle_operation', true) = 'request' AND ((status IN ('requested', 'pending_approval', 'approved', 'expired') AND expires_at <= now()) OR (status IN ('requested', 'pending_approval', 'approved') AND expires_at > now()))) OR (current_setting('app.two_person_lifecycle_operation', true) = 'approve' AND status IN ('requested', 'pending_approval', 'approved', 'expired')))",
   ].join(" AND ");
   const lifecycleInsert = [
     "current_setting('app.two_person_lifecycle_operation', true) = 'request'",
@@ -4784,7 +4784,7 @@ function v2029PlatformPoliciesAreExact(sql) {
   ].join(" AND ");
   const lifecycleUpdateUsing = [
     lifecycleAuthority,
-    "((current_setting('app.two_person_lifecycle_operation', true) = 'approve' AND status IN ('requested', 'pending_approval', 'approved')) OR (current_setting('app.two_person_lifecycle_operation', true) = 'request' AND status IN ('requested', 'pending_approval', 'approved') AND expires_at <= now()))",
+    "((current_setting('app.two_person_lifecycle_operation', true) = 'approve' AND status IN ('requested', 'pending_approval', 'approved')) OR (current_setting('app.two_person_lifecycle_operation', true) = 'request' AND status IN ('requested', 'pending_approval', 'approved')))",
   ].join(" AND ");
   const lifecycleUpdateCheck = [
     lifecycleAuthority,

@@ -317,6 +317,27 @@ func TestV2029UploadSupportApprovalLifecycleExpiresExactPriorRequestBeforeReplac
 	assertV2029SupportApprovalLifecycleCounts(t, ctx, pool, replacement, 1, 0, 1)
 }
 
+func TestV2029UploadSupportApprovalLifecycleReturnsExistingActiveDuplicate(t *testing.T) {
+	ctx, pool := authStoreIntegrationPool(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	runID := now.UnixNano()
+	fixture := seedV2029UploadSupportPendingApprovalFixture(t, ctx, pool, runID, 6_500, now)
+
+	duplicate := fixture.approvalCreateRequest(now)
+	duplicate.RequestID = integrationUUID(runID, 6_599)
+	store := NewPostgresTwoPersonApprovalStore(pool, audit.NewPostgresWriter(pool))
+	store.Now = func() time.Time { return now }
+
+	approval, decision, err := store.RequestTwoPersonApproval(ctx, duplicate)
+	if err != nil || !decision.Allowed {
+		t.Fatalf("active duplicate approval=%#v decision=%#v err=%v", approval, decision, err)
+	}
+	if approval.RequestID != fixture.approvalID || approval.Status != TwoPersonApprovalStatusPendingApproval {
+		t.Fatalf("active duplicate returned approval=%#v, want existing request %s", approval, fixture.approvalID)
+	}
+	assertV2029SupportApprovalLifecycleCounts(t, ctx, pool, fixture, 1, 0, 1)
+}
+
 func TestV2029UploadSupportApprovalLifecycleRejectsDirectSQLAuthorityRewrites(t *testing.T) {
 	ctx, pool := authStoreIntegrationPool(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -356,6 +377,31 @@ func TestV2029UploadSupportApprovalLifecycleRejectsDirectSQLAuthorityRewrites(t 
 		assertV2029CheckViolation(t, err, "consume expiry rewrite")
 		if status := readV2029SupportApprovalStatus(t, ctx, pool, fixture); status != TwoPersonApprovalStatusApproved {
 			t.Fatalf("approval status after rejected direct consume = %s", status)
+		}
+	})
+
+	t.Run("request cannot expire active approval early", func(t *testing.T) {
+		fixture := seedV2029UploadSupportPendingApprovalFixture(t, ctx, pool, runID, 8_500, now)
+		err := db.WithTenant(ctx, pool, db.TenantContext{
+			TenantID: fixture.tenantID, RequestID: fixture.approvalID, ActorID: fixture.actorID,
+		}, func(ctx context.Context, tx db.Tx) error {
+			if err := setTwoPersonApprovalLifecycleContext(ctx, tx, twoPersonApprovalLifecycleContext{
+				Operation: twoPersonLifecycleOperationRequest, ApprovalActionKey: V2029UploadSupportBindAction,
+				RequestID: fixture.approvalID, TargetHash: fixture.targetHash, TenantID: fixture.tenantID,
+				CaseID: fixture.caseID, RequiredCapability: V2029UploadSupportBindCapability,
+			}); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, `
+				UPDATE auth_two_person_approval
+				SET status = 'expired', reason_code = 'two_person_required'
+				WHERE request_id = $1::uuid
+			`, fixture.approvalID)
+			return err
+		})
+		assertV2029CheckViolation(t, err, "premature request expiry")
+		if status := readV2029SupportApprovalStatus(t, ctx, pool, fixture); status != TwoPersonApprovalStatusPendingApproval {
+			t.Fatalf("approval status after premature expiry attempt = %s", status)
 		}
 	})
 }
