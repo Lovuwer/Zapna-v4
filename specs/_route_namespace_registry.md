@@ -26,7 +26,7 @@ Generated from all rewritten specs on 2026-06-13. V2-050 owns lifecycle enforcem
 | /v1/health | 1 |
 | /v1/i18n | 3 |
 | /v1/integrations | 1 |
-| /v1/internal | 29 |
+| /v1/internal | 31 |
 | /v1/invoices | 2 |
 | /v1/location | 6 |
 | /v1/magic-list | 6 |
@@ -36,7 +36,7 @@ Generated from all rewritten specs on 2026-06-13. V2-050 owns lifecycle enforcem
 | /v1/onboarding | 39 |
 | /v1/onboarding-act-0-are-you-ready-preflight | 1 |
 | /v1/openapi.json | 1 |
-| /v1/operator | 188 |
+| /v1/operator | 192 |
 | /v1/orders | 13 |
 | /v1/orders?active=true | 1 |
 | /v1/outlet-transfers | 5 |
@@ -401,6 +401,7 @@ Generated from all rewritten specs on 2026-06-13. V2-050 owns lifecycle enforcem
 | /v1/i18n | ANY | /v1/i18n/resolve-locale | V2-041 | dependency_or_open_question_gated |
 | /v1/integrations | ANY | /v1/integrations/erpnext/events | V2-002 | reserved_no_implementation_until_future_spec |
 | /v1/internal | ANY | /v1/internal/catalog/checkout-snapshot | V2-024 | dependency_or_open_question_gated |
+| /v1/internal | POST | /v1/internal/catalog-image-regeneration/requests | V2-066 | dependency_or_open_question_gated |
 | /v1/internal | ANY | /v1/internal/e2e/first-tenant/runs | V2-007 | dependency_or_open_question_gated |
 | /v1/internal | ANY | /v1/internal/e2e/first-tenant/runs/{run_id} | V2-007 | dependency_or_open_question_gated |
 | /v1/internal | ANY | /v1/internal/e2e/first-tenant/runs/{run_id}/rollback-rehearsal | V2-007 | dependency_or_open_question_gated |
@@ -429,6 +430,7 @@ Generated from all rewritten specs on 2026-06-13. V2-050 owns lifecycle enforcem
 | /v1/internal | POST | /v1/internal/retention/decisions:classify | V2-052 | dependency_or_open_question_gated |
 | /v1/internal | ANY | /v1/internal/returns/{return_event_id}/credit-note | V2-040 | dependency_or_open_question_gated |
 | /v1/internal | POST | /v1/internal/uploads/materialize-external-image | V2-029 | dependency_or_open_question_gated |
+| /v1/internal | POST | /v1/internal/uploads/materialize-generated-image | V2-029 | dependency_or_open_question_gated |
 | /v1/invoices | GET | /v1/invoices/{invoice_id} | V2-040 | dependency_or_open_question_gated |
 | /v1/invoices | GET | /v1/invoices/{invoice_id}/pdf | V2-010 | dependency_or_open_question_gated |
 | /v1/location | ANY | /v1/location/eta | V2-014 | legacy_shape_alias_provenance |
@@ -500,6 +502,10 @@ Generated from all rewritten specs on 2026-06-13. V2-050 owns lifecycle enforcem
 | /v1/operator | ANY | /v1/operator/audit | V2-013 | dependency_or_open_question_gated |
 | /v1/operator | GET | /v1/operator/bootstrap | V2-013 | dependency_or_open_question_gated |
 | /v1/operator | ANY | /v1/operator/cancellations | V2-013 | dependency_or_open_question_gated |
+| /v1/operator | POST | /v1/operator/catalog-image-regeneration/requests | V2-066 | dependency_or_open_question_gated |
+| /v1/operator | GET | /v1/operator/catalog-image-regeneration/requests/{run_id} | V2-066 | dependency_or_open_question_gated |
+| /v1/operator | POST | /v1/operator/catalog-image-regeneration/requests/{run_id}/retry | V2-066 | dependency_or_open_question_gated |
+| /v1/operator | POST | /v1/operator/catalog-image-regeneration/requests/{run_id}/source-upload | V2-066 | dependency_or_open_question_gated |
 | /v1/operator | ANY | /v1/operator/catalog/change-requests | V2-024 | dependency_or_open_question_gated |
 | /v1/operator | ANY | /v1/operator/catalog/image-extractions | V2-025 | dependency_or_open_question_gated |
 | /v1/operator | ANY | /v1/operator/catalog/import-batches | V2-025 | dependency_or_open_question_gated |

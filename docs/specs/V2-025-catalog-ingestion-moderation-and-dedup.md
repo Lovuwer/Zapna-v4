@@ -24,7 +24,11 @@ staged rows
 -> apply approved rows to V2-024
 ```
 
-V2-025 is the only Phase 1 publish gate. AI suggestions, parser output, source files, and POS data cannot publish without this pipeline.
+V2-025 is the only Phase 1 gate for structured catalog, listing, price, and
+stock publication. AI suggestions, parser output, source files, and POS data
+cannot publish those facts without this pipeline. V2-066 is a narrow media-only
+exception: after a listing exists, it may autonomously attach a technically
+ready generated primary image without changing any structured catalog fact.
 
 ## Phase 1 Scope
 
@@ -38,12 +42,20 @@ V2-025 is the only Phase 1 publish gate. AI suggestions, parser output, source f
 - Let operator accept, edit, reject, or hold rows.
 - Apply approved rows atomically into V2-024 product/category/listing/stock
   records after protected publish approval.
+- Emit committed listing identity/version evidence that V2-066 may consume;
+  V2-066 must wait for apply before attaching a generated primary image.
 - Record apply ledger with before/after hashes and row counts.
 - Preserve rejected rows for evidence without showing them to customers.
 
 ## Out Of Scope
 
-- Full marketplace moderation, global product dedup platform, AI/vector dedup, Open Food Facts or GS1 enrichment, restricted SKU platform, cold-chain platform, promotions, GST invoice automation, returns/RTO, POS writeback, connector marketplace, live POS checkout authority, Frappe, ERPNext, POSNext, generic BYO ERP platform, live Tally, ODBC, local-agent integration, customer checkout dependency on POS data, or AI direct publish.
+- Full marketplace moderation, global product dedup platform, AI/vector dedup,
+  restricted SKU platform, cold-chain platform, promotions, GST invoice
+  automation, returns/RTO, POS writeback, connector marketplace, live POS
+  checkout authority, Frappe, ERPNext, POSNext, generic BYO ERP platform, live
+  Tally, ODBC, local-agent integration, customer checkout dependency on POS
+  data, or AI direct publication of structured catalog facts. GTIN image lookup
+  and autonomous generated-image attachment are owned exclusively by V2-066.
 - Customer order, payment, picker, rider, or serviceability behavior.
 
 ## Dependencies And Foundation
@@ -54,6 +66,7 @@ V2-025 is the only Phase 1 publish gate. AI suggestions, parser output, source f
 | V2-033 | Parse runs and staged rows. |
 | V2-035 | Optional mapping suggestions and active approved mapping profile. |
 | V2-024 | Canonical publish target. |
+| V2-066 | Consumes committed listing identity/version; never bypasses row approval for structured catalog facts. |
 | V2-004 | Transactions, RLS, idempotency, worker foundation. |
 | V2-026 | Operator/owner capabilities and protected actions. |
 | V2-050 | `/v1` API and generated clients. |
@@ -154,8 +167,9 @@ High-risk actions such as approving a preview, applying rows, or repairing faile
 | `catalog_import.apply.enabled` | Off | Enables V2-024 canonical apply. |
 | `catalog_import.emergency_pause` | Off | Stops new create/validate/approve/apply while preserving reads and repair. |
 
-Import publish guards cannot bypass validation, human approval, tenant/outlet
-checks, idempotency, audit, or V2-024 constraints.
+Import publish guards cannot bypass validation, human approval for structured
+row publication, tenant/outlet checks, idempotency, audit, or V2-024
+constraints. V2-066 image attachment is a separate post-listing media lane.
 
 ## State Machine
 
@@ -190,6 +204,8 @@ Only `applied` rows are customer-visible through V2-024. `approved` is not custo
 - Operator rejects half the rows: rejected rows are retained as evidence and never applied; rows can publish only after protected publish approval.
 - Publish fails after some rows are applied: apply must run in one transaction where practical; otherwise ledger marks `repair_required` with before/after hashes and blocks further apply until repaired.
 - Customer tries to order during pending import: checkout uses current V2-024 published records only.
+- V2-066 finishes generation before a new row is applied: it waits for the
+  committed listing id/version and cannot create the listing itself.
 - Same file uploaded twice: import preview hash and row hashes expose duplicate run; operator can cancel or deliberately approve a new import.
 - Import publish guard disabled mid-review: new apply is blocked, but preview and existing decisions remain visible for recovery.
 
@@ -200,7 +216,9 @@ Implementation must record:
 - Exact commands and exit codes for validator, preview, row decision, approval, apply, repair, RLS, idempotency, and generated-client tests.
 - Fixture evidence for missing price, missing stock, duplicate SKU/barcode, price above MRP, suspicious unit, unsafe image, clean image variant attachment, rejected row, edited row, and accepted row.
 - Apply evidence: import run id, preview hash, approved row count, V2-024 rows created/updated, ledger before/after hashes, and event/audit ids.
-- Negative evidence proving AI suggestions, parser rows, and uploads cannot publish without V2-025 approval.
+- Negative evidence proving AI suggestions, parser rows, and uploads cannot
+  publish structured catalog facts without V2-025 approval, plus evidence that
+  only the V2-066 image-only lane can attach autonomously after listing apply.
 - Rollback/repair drill evidence for failed apply and emergency pause.
 
 ## Definition Of Done
@@ -210,5 +228,7 @@ Implementation must record:
   for publish.
 - Apply writes only approved rows to V2-024 and records an apply ledger.
 - Rejected and held rows remain out of storefront, checkout, picker, and rider flows.
-- AI output and source files are proposal/evidence only and never direct publish authority.
+- AI output and source files are proposal/evidence only for structured catalog
+  facts. V2-066 alone may autonomously attach a technically ready generated
+  primary image to a committed listing.
 - Safe-disable behavior preserves review evidence, audit, and repair paths.
