@@ -22,6 +22,9 @@ test("quality gates run the exact non-recursive format, integration, and build s
           "docs/agent-guides/v2-foundation-spec-usage.md",
           "package.json",
           "packages/active/src.ts",
+          "scripts/check.js",
+          "scripts/check.mjs",
+          "scripts/check.cjs",
           "services/core/main.go",
         ].join("\0"),
         stderr: "",
@@ -75,7 +78,10 @@ test("quality gates run the exact non-recursive format, integration, and build s
       (item) =>
         item.purpose === "prettier" &&
         item.args.includes("--check") &&
-        item.args.includes("package.json"),
+        item.args.includes("package.json") &&
+        item.args.includes("scripts/check.js") &&
+        item.args.includes("scripts/check.mjs") &&
+        item.args.includes("scripts/check.cjs"),
     ),
     true,
   );
@@ -143,6 +149,13 @@ test("quality gates run the exact non-recursive format, integration, and build s
     commands.some((item) => /repo:build/.test(item.args.join(" "))),
     false,
     "build gate recursed through root",
+  );
+  assert.equal(
+    commands
+      .filter((item) => item.gate === "repo:build")
+      .every((item) => item.environment?.ZAPNA_REPOSITORY_BUILD_ACTIVE === "1"),
+    true,
+    "build children did not inherit the recursion guard",
   );
 
   const integration = repositoryQualityGateOutput(
@@ -271,6 +284,122 @@ test("build rejects deferred workspace scripts and still enumerates active build
   );
 });
 
+test("build fails closed on recursion, aliases, no-ops, and non-canonical workspace names", async () => {
+  const recursiveRoot = await fixtureRoot("recursive-build");
+  const recursiveCommands = [];
+  const recursiveChecks = await collectRepositoryQualityChecks(
+    "repo:build",
+    recursiveRoot,
+    {
+      environment: { ZAPNA_REPOSITORY_BUILD_ACTIVE: "1" },
+      runCommand: async (invocation) => {
+        recursiveCommands.push(invocation);
+        return { exitCode: 0, stdout: "ok", stderr: "" };
+      },
+    },
+  );
+  assert.equal(recursiveCommands.length, 0);
+  assert.equal(
+    recursiveChecks.some(
+      (check) =>
+        check.code === "V2-001-POLICY-BUILD-RECURSION" &&
+        check.status === "fail",
+    ),
+    true,
+  );
+
+  const root = await fixtureRoot("unsafe-builds");
+  await writeAt(
+    root,
+    "packages/direct-recursion/package.json",
+    JSON.stringify({
+      name: "@zapna/direct-recursion",
+      scripts: {
+        build:
+          "node ../../tools/gate-runner/src/repository-quality-gate.mjs repo:build",
+      },
+    }),
+  );
+  await writeAt(
+    root,
+    "packages/renamed-recursion/package.json",
+    JSON.stringify({
+      name: "@zapna/renamed-recursion",
+      scripts: {
+        build: "pnpm run compile",
+        compile:
+          "node ../../tools/gate-runner/src/repository-quality-gate.mjs repo:build",
+      },
+    }),
+  );
+  await writeAt(
+    root,
+    "packages/no-op/package.json",
+    JSON.stringify({
+      name: "@zapna/no-op",
+      scripts: { build: 'node -e "process.exit(0)"' },
+    }),
+  );
+  await writeAt(
+    root,
+    "packages/metachar/package.json",
+    JSON.stringify({
+      name: "@zapna/metachar;whoami",
+      scripts: { build: "tsc -p tsconfig.json --noEmit" },
+    }),
+  );
+  await writeAt(
+    root,
+    "apps/real-web/package.json",
+    JSON.stringify({
+      name: "@zapna/real-web",
+      scripts: { build: "vite build" },
+    }),
+  );
+  await writeAt(
+    root,
+    "tools/real-cli/package.json",
+    JSON.stringify({
+      name: "@zapna/real-cli",
+      scripts: { build: "node src/cli.mjs --report json" },
+    }),
+  );
+
+  const commands = [];
+  const checks = await collectRepositoryQualityChecks("repo:build", root, {
+    environment: {},
+    runCommand: async (invocation) => {
+      commands.push(invocation);
+      return { exitCode: 0, stdout: "ok", stderr: "" };
+    },
+  });
+  const rejected = checks.filter(
+    (check) =>
+      check.code === "V2-001-POLICY-DEFERRED-BUILD" && check.status === "fail",
+  );
+  assert.equal(rejected.length, 4);
+  for (const name of [
+    "@zapna/direct-recursion",
+    "@zapna/renamed-recursion",
+    "@zapna/no-op",
+    "@zapna/metachar;whoami",
+  ])
+    assert.equal(
+      commands.some((item) => item.args.includes(name)),
+      false,
+      name,
+    );
+  for (const name of ["@zapna/active", "@zapna/real-web", "@zapna/real-cli"])
+    assert.equal(
+      commands.some(
+        (item) =>
+          item.purpose === "workspace-build" && item.args.includes(name),
+      ),
+      true,
+      name,
+    );
+});
+
 test("spec lint blocks stale paths, repeated filler, hidden blockers, and invalid allowlists", async () => {
   const root = await fixtureRoot("spec-lint", {
     specs: {
@@ -390,6 +519,68 @@ test("docs ignores planned inline-code paths but detects canonical index drift",
   );
 });
 
+test("docs validates normative inline-code paths and ignores declared future work", async () => {
+  const root = await fixtureRoot("normative-inline-docs");
+  await writeAt(
+    root,
+    "AGENTS.md",
+    [
+      "# Instructions",
+      "",
+      "The canonical runtime is `services/core/main.go`.",
+      "The missing canonical guide is `docs/agent-guides/missing.md`.",
+      "Create: `docs/release/future-review.md`.",
+      "Historical evidence only: `artifacts/old/missing.json`.",
+      "",
+    ].join("\n"),
+  );
+  await writeAt(
+    root,
+    "specs/V2-002-planned-inline.md",
+    "# Planned\n\nModify: `apps/future-app/package.json`\n\nTest: `packages/future/test.mjs`\n",
+  );
+
+  const checks = await collectRepositoryQualityChecks("repo:docs", root);
+  const references = checks.find(
+    (check) => check.code === "DRIFT-DOCS-REFERENCE",
+  );
+  assert.equal(references?.status, "fail");
+  assert.deepEqual(
+    references?.findings.filter(
+      (finding) => finding.source === "AGENTS.md" && finding.target,
+    ),
+    [
+      {
+        source: "AGENTS.md",
+        target: "docs/agent-guides/missing.md",
+        path: "AGENTS.md",
+      },
+    ],
+  );
+  assert.doesNotMatch(references?.message ?? "", /Validated 0/);
+
+  const noReferencesRoot = await fixtureRoot("no-live-doc-references");
+  await writeAt(
+    noReferencesRoot,
+    "docs/agent-guides/v2-foundation-spec-usage.md",
+    "# Foundation guide\n",
+  );
+  const noReferenceChecks = await collectRepositoryQualityChecks(
+    "repo:docs",
+    noReferencesRoot,
+  );
+  const noReferences = noReferenceChecks.find(
+    (check) => check.code === "DRIFT-DOCS-REFERENCE",
+  );
+  assert.equal(noReferences?.status, "fail");
+  assert.equal(
+    noReferences?.findings.some(
+      (finding) => finding.reason === "no_live_references",
+    ),
+    true,
+  );
+});
+
 test("unknown repository quality gate fails closed", async () => {
   await assert.rejects(
     collectRepositoryQualityChecks(
@@ -443,7 +634,7 @@ async function fixtureRoot(name, options = {}) {
     JSON.stringify({
       name: "@zapna/active",
       private: true,
-      scripts: { build: "node build.mjs" },
+      scripts: { build: "tsc -p tsconfig.json --noEmit" },
     }),
   );
   if (options.deferredBuild) {

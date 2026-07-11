@@ -16,7 +16,11 @@ export const QUALITY_GATE_IDS = [
 ];
 
 const OWNER = "Platform/SRE";
+const BUILD_RECURSION_GUARD = "ZAPNA_REPOSITORY_BUILD_ACTIVE";
 const FORMAT_EXTENSIONS = new Set([
+  ".cjs",
+  ".js",
+  ".mjs",
   ".md",
   ".json",
   ".yaml",
@@ -67,7 +71,8 @@ export async function collectRepositoryQualityChecks(
       options.environment ?? process.env,
       options.probes ?? { tcp: probeTcp, http: probeHttp },
     );
-  if (gate === "repo:build") return collectBuildChecks(root, run);
+  if (gate === "repo:build")
+    return collectBuildChecks(root, run, options.environment ?? process.env);
   if (gate === "repo:spec")
     return collectSpecChecks(root, options.now ?? new Date());
   return collectDocumentationChecks(root);
@@ -287,14 +292,29 @@ async function collectIntegrationChecks(root, run, environment, probes) {
   return checks;
 }
 
-async function collectBuildChecks(root, run) {
+async function collectBuildChecks(root, run, environment) {
+  if (environment[BUILD_RECURSION_GUARD] === "1")
+    return [
+      failCheck(
+        "V2-001-POLICY-BUILD-RECURSION",
+        "repo:build was invoked recursively by an existing repository build.",
+        "Remove the recursive build command and invoke a real package or application build.",
+        ["package.json", "apps", "packages", "tools"],
+      ),
+    ];
+
   const checks = [];
+  const childEnvironment = {
+    ...environment,
+    [BUILD_RECURSION_GUARD]: "1",
+  };
   const goInvocation = {
     purpose: "go-build",
     gate: "repo:build",
     command: "go",
     args: ["build", "./..."],
     cwd: resolve(root, "services/core"),
+    environment: childEnvironment,
   };
   checks.push(
     commandCheck(
@@ -318,6 +338,7 @@ async function collectBuildChecks(root, run) {
       "V2-001",
     ],
     cwd: root,
+    environment: childEnvironment,
   };
   checks.push(
     commandCheck(
@@ -338,7 +359,7 @@ async function collectBuildChecks(root, run) {
     const invocation = {
       purpose: "expo-prebuild-config",
       gate: "repo:build",
-      command: "corepack",
+      command: corepackCommand(),
       args: [
         "pnpm",
         "--filter",
@@ -350,6 +371,7 @@ async function collectBuildChecks(root, run) {
         "prebuild",
       ],
       cwd: root,
+      environment: childEnvironment,
     };
     checks.push(
       commandCheck(
@@ -388,10 +410,18 @@ async function collectBuildChecks(root, run) {
       continue;
     }
     const script = data.scripts?.build;
-    if (
-      !script ||
-      /deferred-gate\.mjs|(?:pnpm|npm\s+run)\s+repo:build/i.test(script)
-    ) {
+    if (!isCanonicalWorkspaceName(data.name)) {
+      checks.push(
+        failCheck(
+          "V2-001-POLICY-DEFERRED-BUILD",
+          `${data.name ?? manifest.path} is not a canonical @zapna/<slug> workspace name.`,
+          "Use a lowercase canonical @zapna/<slug> name without shell metacharacters.",
+          [manifest.path],
+        ),
+      );
+      continue;
+    }
+    if (!isAllowedWorkspaceBuild(manifest.path, script)) {
       checks.push(
         failCheck(
           "V2-001-POLICY-DEFERRED-BUILD",
@@ -405,9 +435,10 @@ async function collectBuildChecks(root, run) {
     const invocation = {
       purpose: "workspace-build",
       gate: "repo:build",
-      command: "corepack",
+      command: corepackCommand(),
       args: ["pnpm", "--filter", data.name, "run", "build"],
       cwd: root,
+      environment: childEnvironment,
     };
     checks.push(
       commandCheck(
@@ -421,6 +452,55 @@ async function collectBuildChecks(root, run) {
     );
   }
   return checks;
+}
+
+function isCanonicalWorkspaceName(name) {
+  return (
+    typeof name === "string" && /^@zapna\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)
+  );
+}
+
+function isAllowedWorkspaceBuild(manifestPath, script) {
+  if (typeof script !== "string") return false;
+  const command = script.trim();
+  if (
+    !command ||
+    /[;&|><`$\r\n]/.test(command) ||
+    /(?:deferred-gate|repository-quality-gate|repo:build)/i.test(command) ||
+    /^(?:pnpm|npm|yarn)\s+(?:run\s+)?/i.test(command)
+  )
+    return false;
+
+  const safeArguments = "(?:\\s+[-a-z0-9_./:=]+)*";
+  const workspaceType = manifestPath.split("/", 1)[0];
+  const families = {
+    apps: [
+      new RegExp(`^(?:next|vite)\\s+build${safeArguments}$`, "i"),
+      new RegExp(`^expo\\s+export${safeArguments}$`, "i"),
+      new RegExp(`^tsc${safeArguments}$`, "i"),
+    ],
+    packages: [
+      new RegExp(`^(?:tsc|tsup|rollup)${safeArguments}$`, "i"),
+      new RegExp(`^vite\\s+build${safeArguments}$`, "i"),
+      new RegExp(
+        `^node\\s+--experimental-strip-types\\s+(?:\\.\\.\\/)*scripts/repo/[a-z0-9_./-]+\\.ts\\s+(?:lint|check|gate)${safeArguments}$`,
+        "i",
+      ),
+    ],
+    tools: [
+      new RegExp(
+        `^node\\s+(?:--experimental-strip-types\\s+)?src/[a-z0-9_./-]+\\.(?:cjs|js|mjs|ts)${safeArguments}$`,
+        "i",
+      ),
+    ],
+  };
+  return (families[workspaceType] ?? []).some((pattern) =>
+    pattern.test(command),
+  );
+}
+
+function corepackCommand() {
+  return process.platform === "win32" ? "corepack.cmd" : "corepack";
 }
 
 async function collectSpecChecks(root, now) {
@@ -669,6 +749,17 @@ async function collectDocumentationChecks(root) {
   const broken = [];
   let referencesChecked = 0;
 
+  const inspectReference = async (file, source, target) => {
+    const localTarget = localReferenceTarget(target);
+    if (localTarget === undefined || localTarget.includes("*")) return;
+    referencesChecked += 1;
+    const destination = isRepositoryRootReference(localTarget)
+      ? resolve(root, localTarget.replace(/^\//, ""))
+      : resolve(file, "..", localTarget);
+    if (!isInsideRoot(root, destination) || !(await pathExists(destination)))
+      broken.push({ source, target, path: source });
+  };
+
   for (const file of markdownFiles) {
     const markdown = stripFencedCode(await readFile(file, "utf8"));
     const source = slash(relative(root, file));
@@ -679,26 +770,28 @@ async function collectDocumentationChecks(root) {
     );
     for (const target of historicalEvidence
       ? []
-      : documentationTargets(markdown)) {
-      const localTarget = localReferenceTarget(target);
-      if (localTarget === undefined || localTarget.includes("*")) continue;
-      referencesChecked += 1;
-      const rootRelative =
-        localTarget.startsWith("/") ||
-        localTarget.startsWith("docs/") ||
-        localTarget.startsWith("specs/") ||
-        localTarget === "AGENTS.md";
-      const destination = rootRelative
-        ? resolve(root, localTarget.replace(/^\//, ""))
-        : resolve(file, "..", localTarget);
-      if (
-        !isInsideRoot(root, destination) ||
-        !(await pathExists(destination))
-      ) {
-        broken.push({ source, target, path: source });
-      }
-    }
+      : documentationTargets(markdown))
+      await inspectReference(file, source, target);
   }
+
+  const agentsFile = resolve(root, "AGENTS.md");
+  const normativeFiles = [
+    ...((await pathExists(agentsFile)) ? [agentsFile] : []),
+    ...(await markdownFilesUnder(resolve(root, "docs/agent-guides"))),
+    ...(await markdownFilesUnder(resolve(root, "specs"))),
+  ];
+  for (const file of normativeFiles) {
+    const markdown = stripFencedCode(await readFile(file, "utf8"));
+    const source = slash(relative(root, file));
+    for (const target of inlineCodeRepositoryTargets(markdown))
+      await inspectReference(file, source, target);
+  }
+
+  if (referencesChecked === 0)
+    broken.push({
+      path: "docs",
+      reason: "no_live_references",
+    });
 
   const generatedIndexDrift = docsExists
     ? await collectGeneratedIndexDrift(root, markdownFiles)
@@ -849,6 +942,49 @@ function documentationTargets(markdown) {
   return [...new Set(markdownLinkTargets(markdown))];
 }
 
+function inlineCodeRepositoryTargets(markdown) {
+  const targets = new Set();
+  let ignoredSectionLevel;
+  for (const line of markdown.split(/\r?\n/)) {
+    const heading = line.match(/^\s*(#{1,6})\s+(.+)$/);
+    if (heading) {
+      const level = heading[1].length;
+      if (ignoredSectionLevel !== undefined && level <= ignoredSectionLevel)
+        ignoredSectionLevel = undefined;
+      if (/\b(?:historical|evidence[- ]only)\b/i.test(heading[2]))
+        ignoredSectionLevel = level;
+    }
+    if (
+      ignoredSectionLevel !== undefined ||
+      /\b(?:historical|evidence[- ]only)\b/i.test(line) ||
+      /^\s*(?:[-*]\s*)?(?:\*\*)?(?:create|modify|test|files?|plan(?: file)?)(?:\*\*)?\s*:/i.test(
+        line,
+      )
+    )
+      continue;
+
+    for (const match of line.matchAll(/`([^`\r\n]+)`/g)) {
+      const target = normalizeInlineRepositoryTarget(match[1]);
+      if (target !== undefined) targets.add(target);
+    }
+  }
+  return [...targets];
+}
+
+function normalizeInlineRepositoryTarget(value) {
+  const normalized = value
+    .trim()
+    .replaceAll("\\", "/")
+    .replace(/^\.\//, "")
+    .replace(/:\d+(?:-\d+)?$/, "");
+  if (/\s/.test(normalized)) return undefined;
+  return /^(?:AGENTS\.md|package\.json|pnpm-(?:lock|workspace)\.yaml|(?:\.github|apps|artifacts|docs|packages|scripts|services|specs|tools)\/[^/].*)$/i.test(
+    normalized,
+  )
+    ? normalized
+    : undefined;
+}
+
 function markdownLinkTargets(markdown) {
   const targets = [];
   const pattern = /!?\[[^\]]*\]\((<[^>]+>|[^\s)]+)(?:\s+["'][^"']*["'])?\)/g;
@@ -867,6 +1003,15 @@ function localReferenceTarget(target) {
   } catch {
     return withoutFragment;
   }
+}
+
+function isRepositoryRootReference(target) {
+  return (
+    target.startsWith("/") ||
+    /^(?:AGENTS\.md|package\.json|pnpm-(?:lock|workspace)\.yaml|(?:\.github|apps|artifacts|docs|packages|scripts|services|specs|tools)\/)/i.test(
+      target,
+    )
+  );
 }
 
 function stripFencedCode(markdown) {
@@ -1007,7 +1152,7 @@ function runCommand(invocation) {
     const child = spawn(invocation.command, invocation.args, {
       cwd: invocation.cwd,
       env: invocation.environment ?? process.env,
-      shell: process.platform === "win32" && invocation.command === "corepack",
+      shell: false,
       windowsHide: true,
     });
     let stdout = "";
