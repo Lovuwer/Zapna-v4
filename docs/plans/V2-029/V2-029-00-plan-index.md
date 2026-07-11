@@ -46,15 +46,15 @@
 
 ## Draft PR Delivery Workflow
 
-- [ ] Plan 01 starts the delivery branch from the approved V2-029 planning commit, verifies its baseline, fixes the V2-032 gate issue, commits the repair, pushes the branch, and opens a draft PR to `main` titled `feat: implement V2-029 uploads`.
-- [ ] The draft PR body records that Plans 02 through 08 remain pending and links this plan index, the V2-029 spec, the V2-004/V2-026/V2-050 foundations, and the V2-032 repair evidence.
+- [x] Plan 01 starts the delivery branch from the approved V2-029 planning commit, verifies its baseline, fixes the V2-032 gate issue, commits the repair, pushes the branch, and opens a draft PR to `main` titled `feat: implement V2-029 uploads`.
+- [x] The draft PR body records that Plans 02 through 08 remain pending and links this plan index, the V2-029 spec, the V2-004/V2-026/V2-050 foundations, and the V2-032 repair evidence.
 - [ ] Before starting each later plan, confirm the delivery worktree is on the draft PR head branch and that the PR is still open and targets `main`.
 - [ ] After each later plan passes its scoped verification, commit only its owned files and push that same draft PR branch. Do not create a per-slice branch, a replacement PR, or an unrelated commit.
 - [ ] Plan 09 records independent review on the same PR. Convert the PR from draft to ready only when the review verdict is `APPROVE_PRODUCTION_READY`; otherwise keep it draft with exact blockers.
 
 ## Execution Order
 
-- [ ] Execute `V2-029-01-v2-032-negative-test-guardrail-repair.md` first. It repairs the known baseline false positive without reducing detection of active forbidden behavior.
+- [x] Execute `V2-029-01-v2-032-negative-test-guardrail-repair.md` first. It repairs the known baseline false positive without reducing detection of active forbidden behavior.
 - [ ] Execute `V2-029-02-upload-schema-rls-queries.md` next. It establishes the only durable upload, variant, and guard-policy records.
 - [ ] Execute `V2-029-03-upload-domain-policy-capabilities.md` after Plan 02. It supplies states, stable problems, guard decisions, and capability vocabulary for every later route and worker.
 - [ ] Execute `V2-029-04-signed-upload-create-finalize-apis.md` after Plans 02 and 03.
@@ -66,7 +66,7 @@
 
 ## Parallel Ownership Boundaries
 
-- [ ] Plan 01 owns the V2-032 aggregate gate and its tests, plus creation of the single V2-029 delivery draft PR.
+- [x] Plan 01 owns the V2-032 aggregate gate and its tests, plus creation of the single V2-029 delivery draft PR.
 - [ ] Plan 02 owns migrations, sqlc queries, generated DB code, DB integration tests, and DB-gate assertions.
 - [ ] Plan 03 owns `services/core/internal/uploads` pure domain policy and its unit tests.
 - [ ] Plan 04 owns public upload transfer handlers and their route wiring.
@@ -89,6 +89,13 @@
 | Route metadata, OpenAPI, generated TypeScript client, contract compatibility | `V2-029-07-openapi-generated-client-contract-gates.md` |
 | Metrics, logs, privacy, emergency pause, recovery, rollback, evidence | `V2-029-08-observability-privacy-rollback-evidence.md` |
 | Definition of Done and independent production-readiness verdict | `V2-029-09-independent-production-readiness-review.md` |
+
+## Current Delivery Status
+
+- [x] Plan 01 completed on 2026-07-11 with evidence in `docs/release/production-readiness/v2-029/plan-01-verification.md`.
+- [x] Single delivery draft PR opened: [#3 feat: implement V2-029 uploads](https://github.com/Lovuwer/Zapna-v4/pull/3).
+- [ ] Plan-set repair checkpoint: close signed-transfer replay, provider/runtime wiring, route/capability registration, policy constants, evidence ownership, and final-verdict ordering gaps before Plan 02.
+- [ ] Plans 02 through 09 remain pending.
 
 ## Final Verification For The Plan Set
 
