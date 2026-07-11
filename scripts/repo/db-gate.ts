@@ -3522,6 +3522,7 @@ function activeCreateTableNames(sql) {
 
 function v2029MigrationFinalStateIsStrict(sql, expectedPolicyNames) {
   const statements = topLevelSQLStatements(sql);
+  const statementsAreOwned = statements.every(v2029OwnedStatementIsAllowed);
   const alterTableStatements = statements.filter((statement) =>
     /^ALTER\s+TABLE\b/i.test(statement),
   );
@@ -3567,9 +3568,29 @@ function v2029MigrationFinalStateIsStrict(sql, expectedPolicyNames) {
     expectedPolicyPairs,
   );
   return (
+    statementsAreOwned &&
     rlsInventoryIsExact &&
     !forbiddenFinalStateStatement &&
     policyInventoryIsExact
+  );
+}
+
+function v2029OwnedStatementIsAllowed(statement) {
+  const normalized = oneLine(statement);
+  return (
+    /^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[A-Za-z_][A-Za-z0-9_]*\s*\(/i.test(
+      normalized,
+    ) ||
+    /^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?[A-Za-z_][A-Za-z0-9_]*\s+ON\s+[A-Za-z_][A-Za-z0-9_]*\s*\(/i.test(
+      normalized,
+    ) ||
+    /^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?[A-Za-z_][A-Za-z0-9_]*\s+(?:ENABLE|FORCE)\s+ROW\s+LEVEL\s+SECURITY$/i.test(
+      normalized,
+    ) ||
+    /^CREATE\s+POLICY\s+[A-Za-z_][A-Za-z0-9_]*\s+ON\s+[A-Za-z_][A-Za-z0-9_]*\b/i.test(
+      normalized,
+    ) ||
+    /^INSERT\s+INTO\s+auth_step_up_action\b/i.test(normalized)
   );
 }
 
