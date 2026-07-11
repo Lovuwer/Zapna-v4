@@ -87,6 +87,9 @@ func (s *PostgresTwoPersonApprovalStore) RequestTwoPersonApproval(ctx context.Co
 			decision = stepUpProofDenied(CodeStepUpProofInvalid, err.Error())
 			return nil
 		}
+		if err := lockTwoPersonApprovalActiveKey(ctx, tx, request.Action.ActionKey, request.TargetHash, request.Requester.ActorID); err != nil {
+			return err
+		}
 		if err := expireActiveTwoPersonApprovals(ctx, tx, request.Action.ActionKey, request.TargetHash, request.Requester.ActorID, now); err != nil {
 			return err
 		}
@@ -884,6 +887,24 @@ func loadActiveTwoPersonApproval(ctx context.Context, tx db.Tx, actionKey string
 		LIMIT 1
 		FOR UPDATE
 	`, actionKey, targetHash, requesterActorID, now))
+}
+
+// lockTwoPersonApprovalActiveKey serializes the missing-row path before the
+// active unique index can race. The lock is transaction-scoped and shared by
+// every two-person action, while the length-prefixed key avoids ambiguous
+// concatenations. Hash collisions only serialize unrelated requests.
+func lockTwoPersonApprovalActiveKey(ctx context.Context, tx db.Tx, actionKey string, targetHash string, requesterActorID string) error {
+	actionKey = strings.TrimSpace(actionKey)
+	targetHash = strings.TrimSpace(targetHash)
+	requesterActorID = strings.TrimSpace(requesterActorID)
+	lockKey := fmt.Sprintf(
+		"two-person-approval:%d:%s:%d:%s:%d:%s",
+		len(actionKey), actionKey,
+		len(targetHash), targetHash,
+		len(requesterActorID), requesterActorID,
+	)
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, lockKey)
+	return err
 }
 
 func loadApprovedTwoPersonApprovalForRequest(ctx context.Context, tx db.Tx, request TwoPersonApprovalLookupRequest, now time.Time) (TwoPersonApproval, AuthorizationDecision, error) {

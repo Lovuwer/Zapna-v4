@@ -338,6 +338,73 @@ func TestV2029UploadSupportApprovalLifecycleReturnsExistingActiveDuplicate(t *te
 	assertV2029SupportApprovalLifecycleCounts(t, ctx, pool, fixture, 1, 0, 1)
 }
 
+func TestV2029UploadSupportApprovalLifecycleConcurrentDuplicateCommitsOnce(t *testing.T) {
+	ctx, pool := authStoreIntegrationPool(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	runID := now.UnixNano()
+	fixture := seedV2029UploadSupportUnrequestedFixture(t, ctx, pool, runID, 6_700, now)
+	request := fixture.approvalCreateRequest(now)
+	store := NewPostgresTwoPersonApprovalStore(pool, audit.NewPostgresWriter(pool))
+	store.Now = func() time.Time { return now }
+	installV2029ConcurrentApprovalInsertDelay(t, ctx, pool)
+
+	type result struct {
+		approval TwoPersonApproval
+		decision AuthorizationDecision
+		err      error
+	}
+	start := make(chan struct{})
+	results := make(chan result, 2)
+	var wait sync.WaitGroup
+	for range 2 {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			<-start
+			approval, decision, err := store.RequestTwoPersonApproval(ctx, request)
+			results <- result{approval: approval, decision: decision, err: err}
+		}()
+	}
+	close(start)
+	wait.Wait()
+	close(results)
+
+	for got := range results {
+		if got.err != nil || !got.decision.Allowed {
+			t.Fatalf("concurrent duplicate approval=%#v decision=%#v err=%v", got.approval, got.decision, got.err)
+		}
+		if got.approval.RequestID != fixture.approvalID || got.approval.Status != TwoPersonApprovalStatusPendingApproval {
+			t.Fatalf("concurrent duplicate returned approval=%#v, want request %s", got.approval, fixture.approvalID)
+		}
+	}
+	assertV2029SupportApprovalLifecycleCounts(t, ctx, pool, fixture, 1, 0, 1)
+}
+
+func installV2029ConcurrentApprovalInsertDelay(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+	t.Helper()
+	_, err := pool.Exec(ctx, `
+		CREATE OR REPLACE FUNCTION v2029_test_delay_two_person_insert()
+		RETURNS TRIGGER
+		LANGUAGE plpgsql
+		AS $$
+		BEGIN
+		  IF NEW.action_key = 'v2_029_upload_support_case_bind' THEN
+		    PERFORM pg_sleep(0.2);
+		  END IF;
+		  RETURN NEW;
+		END;
+		$$;
+
+		CREATE TRIGGER auth_two_person_approval_v2029_test_insert_delay
+		BEFORE INSERT ON auth_two_person_approval
+		FOR EACH ROW
+		EXECUTE FUNCTION v2029_test_delay_two_person_insert();
+	`)
+	if err != nil {
+		t.Fatalf("install V2-029 concurrent approval insert delay: %v", err)
+	}
+}
+
 func TestV2029UploadSupportApprovalLifecycleRejectsDirectSQLAuthorityRewrites(t *testing.T) {
 	ctx, pool := authStoreIntegrationPool(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -720,14 +787,26 @@ func seedV2029UploadSupportFixture(t *testing.T, ctx context.Context, pool *pgxp
 }
 
 func seedV2029UploadSupportFixtureWithApprovalTTL(t *testing.T, ctx context.Context, pool *pgxpool.Pool, runID int64, offset int64, now time.Time, approvalTTL time.Duration) v2029UploadSupportFixture {
-	return seedV2029UploadSupportLifecycleFixture(t, ctx, pool, runID, offset, now, approvalTTL, true)
+	return seedV2029UploadSupportLifecycleFixture(t, ctx, pool, runID, offset, now, approvalTTL, v2029UploadSupportApprovalApproved)
 }
 
 func seedV2029UploadSupportPendingApprovalFixture(t *testing.T, ctx context.Context, pool *pgxpool.Pool, runID int64, offset int64, now time.Time) v2029UploadSupportFixture {
-	return seedV2029UploadSupportLifecycleFixture(t, ctx, pool, runID, offset, now, 10*time.Minute, false)
+	return seedV2029UploadSupportLifecycleFixture(t, ctx, pool, runID, offset, now, 10*time.Minute, v2029UploadSupportApprovalPending)
 }
 
-func seedV2029UploadSupportLifecycleFixture(t *testing.T, ctx context.Context, pool *pgxpool.Pool, runID int64, offset int64, now time.Time, approvalTTL time.Duration, approve bool) v2029UploadSupportFixture {
+func seedV2029UploadSupportUnrequestedFixture(t *testing.T, ctx context.Context, pool *pgxpool.Pool, runID int64, offset int64, now time.Time) v2029UploadSupportFixture {
+	return seedV2029UploadSupportLifecycleFixture(t, ctx, pool, runID, offset, now, 10*time.Minute, v2029UploadSupportApprovalUnrequested)
+}
+
+type v2029UploadSupportApprovalFixtureMode string
+
+const (
+	v2029UploadSupportApprovalUnrequested v2029UploadSupportApprovalFixtureMode = "unrequested"
+	v2029UploadSupportApprovalPending     v2029UploadSupportApprovalFixtureMode = "pending"
+	v2029UploadSupportApprovalApproved    v2029UploadSupportApprovalFixtureMode = "approved"
+)
+
+func seedV2029UploadSupportLifecycleFixture(t *testing.T, ctx context.Context, pool *pgxpool.Pool, runID int64, offset int64, now time.Time, approvalTTL time.Duration, mode v2029UploadSupportApprovalFixtureMode) v2029UploadSupportFixture {
 	t.Helper()
 	fixture := v2029UploadSupportFixture{
 		now:              now,
@@ -805,6 +884,9 @@ func seedV2029UploadSupportLifecycleFixture(t *testing.T, ctx context.Context, p
 		V2029UploadSupportBindAction, V2029UploadSupportBindCapability, fixture.targetHash, fixture.caseID,
 		GeneratedStepUpActions[V2029UploadSupportBindAction].RegistryVersion, now, fixture.approvalID,
 		v2029UploadSupportTargetType, fixture.uploadID)
+	if mode == v2029UploadSupportApprovalUnrequested {
+		return fixture
+	}
 	approvalStore := NewPostgresTwoPersonApprovalStore(pool, audit.NewPostgresWriter(pool))
 	approvalStore.Now = func() time.Time { return now }
 	approvalStore.NewEventID = func() string { return integrationUUID(runID, offset+1900) }
@@ -812,8 +894,11 @@ func seedV2029UploadSupportLifecycleFixture(t *testing.T, ctx context.Context, p
 	if err != nil || !decision.Allowed || approval.Status != TwoPersonApprovalStatusPendingApproval {
 		t.Fatalf("request V2-029 support approval: approval=%#v decision=%#v err=%v", approval, decision, err)
 	}
-	if !approve {
+	if mode == v2029UploadSupportApprovalPending {
 		return fixture
+	}
+	if mode != v2029UploadSupportApprovalApproved {
+		t.Fatalf("unsupported V2-029 support approval fixture mode %q", mode)
 	}
 	approverProofHash := testDigest("v2029-approver-proof:" + fixture.approvalID)
 	approver := fixture.approverAuthContext(now)
