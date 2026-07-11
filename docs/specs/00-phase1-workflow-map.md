@@ -13,7 +13,9 @@ flowchart TD
   C --> D["Gemini/deterministic mapping suggestions"]
   D --> E["Operator/owner review and protected publish approval"]
   E --> F["Zapna canonical catalog, listing, price, and stock"]
-  F --> G["Postgres-first browse/search"]
+  F --> R["GTIN image lookup or operator source upload"]
+  R --> S["AI regenerate and autonomously attach primary image"]
+  S --> G["Postgres-first browse/search"]
   G --> H["Customer app cart and checkout"]
   H --> I["Serviceability decision snapshot"]
   I --> J["Razorpay or manual payment"]
@@ -32,6 +34,10 @@ flowchart TD
   V2-025 approved apply into V2-024.
 - Uploads, parser rows, Gemini suggestions, POS files, search projections, app
   caches, and notification hints are not authority.
+- V2-066 is the narrow image-only exception to the general AI proposal rule. It
+  may autonomously attach a technically ready generated primary image only to
+  an existing/current V2-024 listing; it cannot create or change structured
+  catalog, price, stock, tax, or listing identity.
 - V2-003 owns order state. V2-028 owns delivery-task state. V2-015 and V2-016
   are clients of backend state, not independent state authorities.
 - Live POS/ERP adapters, local agents, Tally writeback, PhonePe active payments,
@@ -48,6 +54,7 @@ flowchart TD
 | Mapping help | V2-035 | Suggest mappings only; never publish directly. |
 | Review/publish | V2-025 | Validate, preview, row-review, protected publish approval, and apply. |
 | Canonical catalog | V2-024 | Store published product/category/listing/price/stock authority. |
+| Primary product image | V2-066, V2-029, V2-022 | Resolve by GTIN, request upload when absent, regenerate one front-facing image, and autonomously attach after technical readiness. |
 | Browse/search | V2-018 | Use Postgres-first search hints and revalidate canonical records at checkout. |
 | Customer journey | V2-010 | Browse, cart, checkout, and track using generated clients and backend state. |
 | Serviceability | V2-014 | Produce the decision snapshot required before delivery order/payment handoff. |
@@ -66,6 +73,8 @@ flowchart TD
   contracts instead of creating a parallel service/client/app?
 - Can every customer-visible catalog, stock, payment, order, picking, delivery,
   and notification state be traced to exactly one backend authority?
+- Does any autonomous image attach come only from V2-066, target a committed
+  current listing, and leave every structured catalog fact unchanged?
 - Does checkout revalidate V2-024/V2-003 authority instead of trusting search,
   client cache, upload data, POS files, or AI output?
 - Do deferred systems remain visibly deferred and non-blocking for the pilot?
