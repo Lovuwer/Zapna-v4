@@ -734,6 +734,14 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
         "owned migration adds an unrelated policy",
         "CREATE POLICY outlet_v2029_unrelated_policy ON outlet FOR SELECT USING (true);",
       ],
+      [
+        "dynamic SQL widens a policy",
+        "DO $$ BEGIN EXECUTE 'ALTER POLICY upload_object_platform_resolver_select ON upload_object USING (true)'; END $$;",
+      ],
+      [
+        "owned migration grants a BYPASSRLS role",
+        "ALTER ROLE v2_029_unapproved_worker BYPASSRLS;",
+      ],
     ].map(([name, appendedSQL]) => ({
       name,
       code: "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE",
