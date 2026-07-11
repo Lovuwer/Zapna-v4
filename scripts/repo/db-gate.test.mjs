@@ -213,6 +213,27 @@ test("V2-029 database gate accepts the exact upload persistence contract", async
   }
 });
 
+test("V2-029 database gate rejects upload schema outside its owned migration", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2029-wrong-migration");
+  await writeSourceFile(
+    root,
+    "services/core/migrations/202607100099_unowned_upload_schema.sql",
+    validV2029UploadMigrationFixture(),
+  );
+  await writeV2029Queries(root, validV2029UploadQueriesFixture());
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  for (const code of v2029UploadGateCodes.filter(
+    (candidate) => candidate !== "DRIFT-DB-V2-029-SAFE-QUERY",
+  )) {
+    assert.ok(
+      failedCodes(checks).includes(code),
+      `${code} must inspect the owned V2-029 migration rather than aggregate SQL`,
+    );
+  }
+});
+
 test("V2-029 database gate rejects upload persistence drift", async () => {
   const migration = validV2029UploadMigrationFixture();
   const queries = validV2029UploadQueriesFixture();
@@ -226,6 +247,38 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
     "upload_object",
     "product_image_variant",
     "upload_guard_policy",
+  ];
+  const platformPolicies = [
+    {
+      table: "upload_object",
+      name: "upload_object_platform_resolver_select",
+      command: "SELECT",
+      action: "v2_029_upload_worker_discover",
+    },
+    {
+      table: "upload_support_case_scope",
+      name: "upload_support_case_scope_platform_bind_select",
+      command: "SELECT",
+      action: "v2_029_upload_support_case_bind",
+    },
+    {
+      table: "upload_support_case_scope",
+      name: "upload_support_case_scope_platform_bind_insert",
+      command: "INSERT",
+      action: "v2_029_upload_support_case_bind",
+    },
+    {
+      table: "upload_support_case_scope",
+      name: "upload_support_case_scope_platform_bind_update",
+      command: "UPDATE",
+      action: "v2_029_upload_support_case_bind",
+    },
+    {
+      table: "upload_support_case_scope",
+      name: "upload_support_case_scope_platform_resolve_select",
+      command: "SELECT",
+      action: "v2_029_upload_support_case_resolve",
+    },
   ];
   const indexDefinitions = [
     "CREATE INDEX IF NOT EXISTS upload_object_scope_lookup_idx ON upload_object (tenant_id, store_id, outlet_id, upload_id);",
@@ -336,6 +389,84 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
     CREATE POLICY upload_support_case_scope_tenant_isolation ON upload_support_case_scope
       FOR SELECT
       USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);`,
+      ),
+      queries,
+    },
+    ...platformPolicies.flatMap((policy) => [
+      {
+        name: `${policy.name} missing`,
+        code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+        migration: migration.replace(
+          `CREATE POLICY ${policy.name} ON ${policy.table}`,
+          `CREATE POLICY ${policy.name}_drift ON ${policy.table}`,
+        ),
+        queries,
+      },
+      {
+        name: `${policy.name} command widened`,
+        code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+        migration: mutateV2029PolicyDefinition(
+          migration,
+          policy.name,
+          (definition) =>
+            definition.replace(`FOR ${policy.command}`, "FOR ALL"),
+        ),
+        queries,
+      },
+      {
+        name: `${policy.name} action drift`,
+        code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+        migration: mutateV2029PolicyDefinition(
+          migration,
+          policy.name,
+          (definition) =>
+            definition.replace(
+              `'${policy.action}'`,
+              "'v2_029_unapproved_action'",
+            ),
+        ),
+        queries,
+      },
+      {
+        name: `${policy.name} platform sentinel removed`,
+        code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+        migration: mutateV2029PolicyDefinition(
+          migration,
+          policy.name,
+          (definition) =>
+            definition.replace(
+              "NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid",
+              "true",
+            ),
+        ),
+        queries,
+      },
+      {
+        name: `${policy.name} actor context removed`,
+        code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+        migration: mutateV2029PolicyDefinition(
+          migration,
+          policy.name,
+          (definition) =>
+            definition.replace(
+              "AND NULLIF(current_setting('app.actor_id', true), '') IS NOT NULL",
+              "",
+            ),
+        ),
+        queries,
+      },
+    ]),
+    {
+      name: "upload resolver action allowlist gains an arbitrary action",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: mutateV2029PolicyDefinition(
+        migration,
+        "upload_object_platform_resolver_select",
+        (definition) =>
+          definition.replace(
+            "'v2_029_upload_support_case_resolve'",
+            "'v2_029_upload_support_case_resolve', 'v2_029_unapproved_action'",
+          ),
       ),
       queries,
     },
@@ -501,6 +632,53 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
       code: "DRIFT-DB-V2-029-SAFE-QUERY",
       migration,
       queries: queries.replace("SELECT\n  upload_id,", "SELECT\n  *,\n  upload_id,"),
+    },
+    ...[
+      "storage_ref",
+      "storage_reference",
+      "sealed_storage_ref",
+      "object_storage_reference",
+    ].map((columnName) => ({
+      name: `${columnName} safe projection alias exposed`,
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration,
+      queries: queries.replace(
+        "  upload_id,",
+        `  upload_id,\n  ${columnName},`,
+      ),
+    })),
+    {
+      name: "safe projection gains a non-contract column",
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration,
+      queries: queries.replace(
+        "  upload_id,",
+        "  upload_id,\n  failure_code,",
+      ),
+    },
+    {
+      name: "safe projection omits a contract column",
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration,
+      queries: queries.replace("  created_at,\n", ""),
+    },
+    {
+      name: "safe projection renames a contract output",
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration,
+      queries: queries.replace(
+        "  original_filename,",
+        "  original_filename AS filename,",
+      ),
+    },
+    {
+      name: "sealed storage source hides behind a safe alias",
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration,
+      queries: queries.replace(
+        "  original_filename,",
+        "  storage_ref AS original_filename,",
+      ),
     },
     ...[
       "WHERE tenant_id = $1",
@@ -3929,6 +4107,17 @@ function validV2029UploadMigrationFixture() {
       FOR ALL
       USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
       WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+    CREATE POLICY upload_object_platform_resolver_select ON upload_object
+      FOR SELECT
+      USING (
+        NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
+        AND NULLIF(current_setting('app.actor_id', true), '') IS NOT NULL
+        AND current_setting('app.platform_action', true) IN (
+          'v2_029_upload_worker_discover',
+          'v2_029_upload_worker_resolve',
+          'v2_029_upload_support_case_resolve'
+        )
+      );
     CREATE POLICY product_image_variant_tenant_isolation ON product_image_variant
       FOR ALL
       USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
@@ -3937,6 +4126,39 @@ function validV2029UploadMigrationFixture() {
       FOR ALL
       USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
       WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+    CREATE POLICY upload_support_case_scope_platform_bind_select ON upload_support_case_scope
+      FOR SELECT
+      USING (
+        NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
+        AND NULLIF(current_setting('app.actor_id', true), '') IS NOT NULL
+        AND current_setting('app.platform_action', true) = 'v2_029_upload_support_case_bind'
+      );
+    CREATE POLICY upload_support_case_scope_platform_bind_insert ON upload_support_case_scope
+      FOR INSERT
+      WITH CHECK (
+        NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
+        AND NULLIF(current_setting('app.actor_id', true), '') IS NOT NULL
+        AND current_setting('app.platform_action', true) = 'v2_029_upload_support_case_bind'
+      );
+    CREATE POLICY upload_support_case_scope_platform_bind_update ON upload_support_case_scope
+      FOR UPDATE
+      USING (
+        NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
+        AND NULLIF(current_setting('app.actor_id', true), '') IS NOT NULL
+        AND current_setting('app.platform_action', true) = 'v2_029_upload_support_case_bind'
+      )
+      WITH CHECK (
+        NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
+        AND NULLIF(current_setting('app.actor_id', true), '') IS NOT NULL
+        AND current_setting('app.platform_action', true) = 'v2_029_upload_support_case_bind'
+      );
+    CREATE POLICY upload_support_case_scope_platform_resolve_select ON upload_support_case_scope
+      FOR SELECT
+      USING (
+        NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
+        AND NULLIF(current_setting('app.actor_id', true), '') IS NOT NULL
+        AND current_setting('app.platform_action', true) = 'v2_029_upload_support_case_resolve'
+      );
     -- upload_support_case_scope deliberately has no ordinary tenant policy.
   `;
 }
