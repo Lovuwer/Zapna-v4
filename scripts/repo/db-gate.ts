@@ -3172,6 +3172,18 @@ function v2029UploadDatabaseChecks(
       "outlet",
       ["tenant_id", "store_id", "outlet_id"],
     ) &&
+    namedForeignKeyMatches(
+      uploadObject,
+      "upload_object_uploaded_by_actor_fkey",
+      ["uploaded_by_actor_id"],
+      "auth_actor_identity",
+      ["actor_id"],
+    ) &&
+    namedUniqueConstraintMatches(
+      uploadObject,
+      "upload_object_tenant_upload_unique",
+      ["tenant_id", "upload_id"],
+    ) &&
     tableHasExactPrimaryKey(productImageVariant, [
       "tenant_id",
       "store_id",
@@ -3190,6 +3202,13 @@ function v2029UploadDatabaseChecks(
       ["tenant_id", "store_id", "outlet_id"],
       "outlet",
       ["tenant_id", "store_id", "outlet_id"],
+    ) &&
+    namedForeignKeyMatches(
+      uploadGuardPolicy,
+      "upload_guard_policy_updater_actor_fkey",
+      ["updated_by_actor_id"],
+      "auth_actor_identity",
+      ["actor_id"],
     );
 
   const expectedPolicyNames = new Map([
@@ -3197,7 +3216,9 @@ function v2029UploadDatabaseChecks(
       "upload_object",
       [
         "upload_object_tenant_isolation",
-        "upload_object_platform_resolver_select",
+        "upload_object_platform_worker_discover_select",
+        "upload_object_platform_worker_resolve_select",
+        "upload_object_platform_support_resolve_select",
       ],
     ],
     [
@@ -3210,8 +3231,16 @@ function v2029UploadDatabaseChecks(
       [
         "upload_support_case_scope_platform_bind_select",
         "upload_support_case_scope_platform_bind_insert",
-        "upload_support_case_scope_platform_bind_update",
+        "upload_support_case_scope_platform_revoke_update",
         "upload_support_case_scope_platform_resolve_select",
+      ],
+    ],
+    [
+      "auth_two_person_approval",
+      [
+        "auth_two_person_approval_v2029_upload_bind_select",
+        "auth_two_person_approval_v2029_upload_bind_insert",
+        "auth_two_person_approval_v2029_upload_bind_update",
       ],
     ],
   ]);
@@ -3244,45 +3273,11 @@ function v2029UploadDatabaseChecks(
         policyDefinition(activeSQL, policyName, table),
       );
     }) &&
-    platformPolicyIsExact(
-      activeSQL,
-      "upload_object_platform_resolver_select",
-      "upload_object",
-      "SELECT",
-      [
-        "v2_029_upload_worker_discover",
-        "v2_029_upload_worker_resolve",
-        "v2_029_upload_support_case_resolve",
-      ],
+    exactStringSet(
+      policyNamesForTable(activeSQL, "auth_two_person_approval"),
+      expectedPolicyNames.get("auth_two_person_approval") ?? [],
     ) &&
-    platformPolicyIsExact(
-      activeSQL,
-      "upload_support_case_scope_platform_bind_select",
-      "upload_support_case_scope",
-      "SELECT",
-      ["v2_029_upload_support_case_bind"],
-    ) &&
-    platformPolicyIsExact(
-      activeSQL,
-      "upload_support_case_scope_platform_bind_insert",
-      "upload_support_case_scope",
-      "INSERT",
-      ["v2_029_upload_support_case_bind"],
-    ) &&
-    platformPolicyIsExact(
-      activeSQL,
-      "upload_support_case_scope_platform_bind_update",
-      "upload_support_case_scope",
-      "UPDATE",
-      ["v2_029_upload_support_case_bind"],
-    ) &&
-    platformPolicyIsExact(
-      activeSQL,
-      "upload_support_case_scope_platform_resolve_select",
-      "upload_support_case_scope",
-      "SELECT",
-      ["v2_029_upload_support_case_resolve"],
-    );
+    v2029PlatformPoliciesAreExact(activeSQL);
   const migrationFinalStateIsStrict = v2029MigrationFinalStateIsStrict(
     activeSQL,
     expectedPolicyNames,
@@ -3376,6 +3371,29 @@ function v2029UploadDatabaseChecks(
       "upload_object_failure_code_check",
       /^failure_code\s+IS\s+NULL\s+OR\s+failure_code\s*~\s*'\^\[a-z0-9_\]\{1,64\}\$'$/i,
     ) &&
+    /(?:^|,)\s*storage_reference_envelope\s+BYTEA\s+NOT\s+NULL\b/i.test(
+      uploadObject,
+    ) &&
+    exactCheckConstraintMatches(
+      uploadObject,
+      "upload_object_storage_envelope_check",
+      /^octet_length\s*\(\s*storage_reference_envelope\s*\)\s*>\s*0$/i,
+    ) &&
+    exactCheckConstraintMatches(
+      uploadObject,
+      "upload_object_finalized_metadata_group_check",
+      /^num_nonnulls\s*\(\s*detected_content_type\s*,\s*final_size_bytes\s*,\s*content_sha256\s*,\s*finalized_at\s*\)\s+IN\s*\(\s*0\s*,\s*4\s*\)$/i,
+    ) &&
+    exactCheckConstraintMatches(
+      uploadObject,
+      "upload_object_finalized_state_metadata_check",
+      /^state\s+NOT\s+IN\s*\(\s*'finalize_pending'\s*,\s*'scan_queued'\s*,\s*'scanning'\s*,\s*'processing'\s*,\s*'ready'\s*,\s*'failed_validation'\s*,\s*'failed_processing'\s*,\s*'quarantined'\s*\)\s+OR\s+\(\s*detected_content_type\s+IS\s+NOT\s+NULL\s+AND\s+final_size_bytes\s+IS\s+NOT\s+NULL\s+AND\s+content_sha256\s+IS\s+NOT\s+NULL\s+AND\s+finalized_at\s+IS\s+NOT\s+NULL\s*\)$/i,
+    ) &&
+    exactCheckConstraintMatches(
+      uploadObject,
+      "upload_object_lease_pair_check",
+      /^\(\s*lease_owner\s+IS\s+NULL\s+AND\s+lease_expires_at\s+IS\s+NULL\s*\)\s+OR\s+\(\s*lease_owner\s+IS\s+NOT\s+NULL\s+AND\s+lease_expires_at\s+IS\s+NOT\s+NULL\s*\)$/i,
+    ) &&
     namedUniqueConstraintMatches(
       uploadObject,
       "upload_object_scope_kind_unique",
@@ -3454,10 +3472,17 @@ function v2029UploadDatabaseChecks(
     ) &&
     namedForeignKeyMatches(
       supportCaseScope,
+      "upload_support_case_scope_binder_actor_fkey",
+      ["binder_actor_id"],
+      "auth_actor_identity",
+      ["actor_id"],
+    ) &&
+    namedForeignKeyMatches(
+      supportCaseScope,
       "upload_support_case_scope_consumed_request_fkey",
-      ["consumed_bind_request_id"],
+      ["consumed_bind_request_id", "consumed_target_hash"],
       "auth_two_person_approval",
-      ["request_id"],
+      ["request_id", "target_hash"],
     ) &&
     namedUniqueConstraintMatches(
       supportCaseScope,
@@ -3473,9 +3498,31 @@ function v2029UploadDatabaseChecks(
       supportCaseScope,
       "upload_support_case_scope_target_hash_check",
       /^consumed_target_hash\s*~\s*'\^v1:\[A-Za-z0-9_\.:-\]\+:\[A-Za-z0-9_-\]\{32,\}\$'$/i,
-    );
+    ) &&
+    exactCheckConstraintMatches(
+      supportCaseScope,
+      "upload_support_case_scope_expiry_check",
+      /^expires_at\s*>\s*created_at$/i,
+    ) &&
+    exactCheckConstraintMatches(
+      supportCaseScope,
+      "upload_support_case_scope_revocation_check",
+      /^\(\s*status\s*=\s*'revoked'\s*\)\s*=\s*\(\s*revoked_at\s+IS\s+NOT\s+NULL\s*\)$/i,
+    ) &&
+    namedIndexMatches(activeSQL, {
+      name: "auth_two_person_approval_request_target_v2029_idx",
+      table: "auth_two_person_approval",
+      columns: ["request_id", "target_hash"],
+      unique: true,
+    });
 
   const requiredIndexes = [
+    {
+      name: "auth_two_person_approval_request_target_v2029_idx",
+      table: "auth_two_person_approval",
+      columns: ["request_id", "target_hash"],
+      unique: true,
+    },
     {
       name: "upload_object_scope_lookup_idx",
       table: "upload_object",
@@ -3485,13 +3532,28 @@ function v2029UploadDatabaseChecks(
       name: "upload_object_state_scan_work_idx",
       table: "upload_object",
       columns: [
-        "tenant_id",
-        "store_id",
-        "outlet_id",
         "state",
         "scan_state",
         "next_attempt_at",
         "lease_expires_at",
+        "tenant_id",
+        "store_id",
+        "outlet_id",
+        "upload_id",
+      ],
+    },
+    {
+      name: "upload_object_processing_work_idx",
+      table: "upload_object",
+      columns: [
+        "state",
+        "processing_state",
+        "next_attempt_at",
+        "lease_expires_at",
+        "tenant_id",
+        "store_id",
+        "outlet_id",
+        "upload_id",
       ],
     },
     {
@@ -3512,7 +3574,7 @@ function v2029UploadDatabaseChecks(
         "tenant_id",
         "store_id",
         "outlet_id",
-        "uploader_actor_id",
+        "uploaded_by_actor_id",
         "created_at DESC",
       ],
     },
@@ -3784,13 +3846,23 @@ function v2029RepositoryFinalStateIsStrict(
     v2029TableNameIsCandidate,
   );
   const relatedTableInventory = activeCreateTableNames(relatedSQL);
-  const ownedPolicyInventory = activeCreatePolicyPairs(sql).filter((pair) =>
-    v2029UploadTables.includes(pair.split(":")[0] ?? ""),
-  );
+  const ownedPolicyInventory = activeCreatePolicyPairs(sql).filter((pair) => {
+    const [table, policyName] = pair.split(":");
+    return (
+      v2029UploadTables.includes(table ?? "") ||
+      (table === "auth_two_person_approval" &&
+        /^auth_two_person_approval_v2029_upload_/i.test(policyName ?? ""))
+    );
+  });
   const relatedPolicyInventory = activeCreatePolicyPairs(relatedSQL);
-  const ownedIndexInventory = activeCreateIndexPairs(sql).filter((pair) =>
-    v2029UploadTables.includes(pair.split(":")[0] ?? ""),
-  );
+  const ownedIndexInventory = activeCreateIndexPairs(sql).filter((pair) => {
+    const [table, indexName] = pair.split(":");
+    return (
+      v2029UploadTables.includes(table ?? "") ||
+      (table === "auth_two_person_approval" &&
+        indexName === "auth_two_person_approval_request_target_v2029_idx")
+    );
+  });
   const relatedIndexInventory = activeCreateIndexPairs(relatedSQL);
   const ownedRLSInventory = v2029RLSInventory(statements);
   const relatedRLSInventory = v2029RLSInventory(relatedStatements);
@@ -4242,115 +4314,197 @@ function exactEqualityCheckConstraint(
 
 function namedIndexMatches(sql, expected) {
   const pattern = new RegExp(
-    `\\bCREATE\\s+INDEX\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?${escapeRegExp(expected.name)}\\s+ON\\s+${escapeRegExp(expected.table)}\\s*\\(([^()]*)\\)\\s*(?:WHERE\\s+([^;]+?))?\\s*;`,
+    `\\bCREATE\\s+(?:(UNIQUE)\\s+)?INDEX\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?${escapeRegExp(expected.name)}\\s+ON\\s+${escapeRegExp(expected.table)}\\s*\\(([^()]*)\\)\\s*(?:WHERE\\s+([^;]+?))?\\s*;`,
     "gi",
   );
   const matches = Array.from(sql.matchAll(pattern));
   if (
     matches.length !== 1 ||
-    !sqlColumnListMatches(matches[0][1] ?? "", expected.columns)
+    Boolean(matches[0][1]) !== Boolean(expected.unique) ||
+    !sqlColumnListMatches(matches[0][2] ?? "", expected.columns)
   ) {
     return false;
   }
-  const actualPredicate = oneLine(matches[0][2] ?? "").toLowerCase();
+  const actualPredicate = oneLine(matches[0][3] ?? "").toLowerCase();
   const expectedPredicate = oneLine(expected.predicate ?? "").toLowerCase();
   return actualPredicate === expectedPredicate;
 }
 
-function platformPolicyIsExact(
-  sql,
-  policyName,
-  tableName,
-  expectedCommand,
-  expectedActions,
-) {
-  const policy = policyDefinition(sql, policyName, tableName);
+function v2029PlatformPoliciesAreExact(sql) {
+  const uuidPattern =
+    "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
+  const platformSentinel =
+    "NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid";
+  const workerActor =
+    "current_setting('app.actor_id', true) = 'service:v2-029-upload-worker'";
+  const humanActor = `current_setting('app.actor_id', true) ~ '${uuidPattern}'`;
+  const workerDiscovery = [
+    platformSentinel,
+    workerActor,
+    "current_setting('app.platform_action', true) = 'v2_029_upload_worker_discover'",
+    `( (state = 'scan_queued' AND scan_state = 'queued' AND COALESCE(next_attempt_at, '-infinity'::timestamptz) <= now()) OR (state = 'scanning' AND lease_expires_at <= now()) OR ( state = 'processing' AND ( (processing_state IN ('queued', 'blocked_by_policy') AND COALESCE(next_attempt_at, '-infinity'::timestamptz) <= now()) OR (processing_state = 'in_progress' AND lease_expires_at <= now()) ) ) )`,
+  ].join(" AND ");
+  const workerResolve = [
+    platformSentinel,
+    workerActor,
+    "current_setting('app.platform_action', true) = 'v2_029_upload_worker_resolve'",
+    "current_setting('app.upload_worker_upload_id', true) = upload_id::text",
+  ].join(" AND ");
+  const supportResolveUpload = [
+    platformSentinel,
+    humanActor,
+    "current_setting('app.platform_action', true) = 'v2_029_upload_support_case_resolve'",
+    `current_setting('app.support_case_id', true) ~ '${uuidPattern}'`,
+    "current_setting('app.support_upload_id', true) = upload_id::text",
+    `( SELECT 1 FROM upload_support_case_scope scope WHERE scope.case_id = current_setting('app.support_case_id', true)::uuid AND scope.tenant_id = upload_object.tenant_id AND scope.store_id = upload_object.store_id AND scope.outlet_id = upload_object.outlet_id AND scope.upload_id = upload_object.upload_id AND scope.status = 'active' AND scope.expires_at > now() )`,
+  ];
+  const supportBindBase = [
+    platformSentinel,
+    humanActor,
+    "current_setting('app.platform_action', true) = 'v2_029_upload_support_case_bind'",
+    "current_setting('app.support_case_id', true) = case_id::text",
+    "current_setting('app.support_upload_id', true) = upload_id::text",
+  ];
+  const supportBindSelect = [
+    ...supportBindBase,
+    "current_setting('app.two_person_request_id', true) = consumed_bind_request_id::text",
+    "current_setting('app.actor_id', true) = binder_actor_id::text",
+    "status = 'active'",
+    "expires_at > now()",
+  ].join(" AND ");
+  const supportRevokeUsing = [
+    ...supportBindBase,
+    "status = 'active'",
+    "expires_at > now()",
+  ].join(" AND ");
+  const supportRevokeCheck = [
+    ...supportBindBase,
+    "status = 'revoked'",
+    "revoked_at IS NOT NULL",
+  ].join(" AND ");
+  const supportResolveScope = [
+    platformSentinel,
+    humanActor,
+    "current_setting('app.platform_action', true) = 'v2_029_upload_support_case_resolve'",
+    "current_setting('app.support_case_id', true) = case_id::text",
+    "current_setting('app.support_upload_id', true) = upload_id::text",
+    "status = 'active'",
+    "expires_at > now()",
+  ].join(" AND ");
+  const approvalAuthority = [
+    platformSentinel,
+    "current_setting('app.platform_action', true) = 'v2_029_upload_support_case_bind'",
+    humanActor,
+    "current_setting('app.support_case_id', true) = case_id::text",
+    "current_setting('app.two_person_request_id', true) = request_id::text",
+    `current_setting('app.support_upload_id', true) ~ '${uuidPattern}'`,
+    "action_key = 'v2_029_upload_support_case_bind'",
+    "tenant_id IS NOT NULL",
+    "requester_actor_id = current_setting('app.actor_id', true)::uuid",
+    `EXISTS ( SELECT 1 FROM auth_actor_capability capability WHERE capability.actor_id = requester_actor_id AND capability.source = 'support_case' AND capability.case_id = auth_two_person_approval.case_id AND capability.capability = 'upload.metadata_read' AND capability.status = 'active' AND (capability.expires_at IS NULL OR capability.expires_at > now()) )`,
+  ].join(" AND ");
+  const policies = [
+    {
+      name: "upload_object_platform_worker_discover_select",
+      table: "upload_object",
+      command: "SELECT",
+      using: workerDiscovery,
+      withCheck: "",
+    },
+    {
+      name: "upload_object_platform_worker_resolve_select",
+      table: "upload_object",
+      command: "SELECT",
+      using: workerResolve,
+      withCheck: "",
+    },
+    {
+      name: "upload_object_platform_support_resolve_select",
+      table: "upload_object",
+      command: "SELECT",
+      using: `${supportResolveUpload.slice(0, -1).join(" AND ")} AND EXISTS ${supportResolveUpload.at(-1)}`,
+      withCheck: "",
+    },
+    {
+      name: "upload_support_case_scope_platform_bind_select",
+      table: "upload_support_case_scope",
+      command: "SELECT",
+      using: supportBindSelect,
+      withCheck: "",
+    },
+    {
+      name: "upload_support_case_scope_platform_bind_insert",
+      table: "upload_support_case_scope",
+      command: "INSERT",
+      using: "",
+      withCheck: supportBindSelect,
+    },
+    {
+      name: "upload_support_case_scope_platform_revoke_update",
+      table: "upload_support_case_scope",
+      command: "UPDATE",
+      using: supportRevokeUsing,
+      withCheck: supportRevokeCheck,
+    },
+    {
+      name: "upload_support_case_scope_platform_resolve_select",
+      table: "upload_support_case_scope",
+      command: "SELECT",
+      using: supportResolveScope,
+      withCheck: "",
+    },
+    {
+      name: "auth_two_person_approval_v2029_upload_bind_select",
+      table: "auth_two_person_approval",
+      command: "SELECT",
+      using: approvalAuthority,
+      withCheck: "",
+    },
+    {
+      name: "auth_two_person_approval_v2029_upload_bind_insert",
+      table: "auth_two_person_approval",
+      command: "INSERT",
+      using: "",
+      withCheck: approvalAuthority,
+    },
+    {
+      name: "auth_two_person_approval_v2029_upload_bind_update",
+      table: "auth_two_person_approval",
+      command: "UPDATE",
+      using: approvalAuthority,
+      withCheck: approvalAuthority,
+    },
+  ];
+  return policies.every((policy) => v2029PolicyMatchesExact(sql, policy));
+}
+
+function v2029PolicyMatchesExact(sql, expected) {
+  const policy = policyDefinition(sql, expected.name, expected.table);
   const commands = Array.from(
     policy.matchAll(/\bFOR\s+(ALL|SELECT|INSERT|UPDATE|DELETE)\b/gi),
   ).map((match) => (match[1] ?? "").toUpperCase());
   if (
     policy === "" ||
     commands.length !== 1 ||
-    commands[0] !== expectedCommand
+    commands[0] !== expected.command
   ) {
     return false;
   }
   const using = parenthesizedClauseAfter(policy, /\bUSING\b/i);
   const withCheck = parenthesizedClauseAfter(policy, /\bWITH\s+CHECK\b/i);
-  if (expectedCommand === "SELECT") {
-    return (
-      withCheck === "" &&
-      platformPolicyExpressionIsExact(using, expectedActions)
-    );
-  }
-  if (expectedCommand === "INSERT") {
-    return (
-      using === "" &&
-      platformPolicyExpressionIsExact(withCheck, expectedActions)
-    );
-  }
-  if (expectedCommand === "UPDATE") {
-    return (
-      platformPolicyExpressionIsExact(using, expectedActions) &&
-      platformPolicyExpressionIsExact(withCheck, expectedActions)
-    );
-  }
-  return false;
-}
-
-function platformPolicyExpressionIsExact(expression, expectedActions) {
-  const terms = splitTopLevelAnd(oneLine(expression));
-  if (terms.length !== 3) {
-    return false;
-  }
-  const platformSentinel = new RegExp(
-    `^${currentTenantSettingPattern()}\\s*=\\s*${platformTenantPattern()}$`,
-    "i",
-  );
-  const actorContext =
-    /^NULLIF\s*\(\s*current_setting\s*\(\s*['"]app\.actor_id['"]\s*,\s*true\s*\)\s*,\s*''\s*\)\s+IS\s+NOT\s+NULL$/i;
-  const platformSentinelTerms = terms.filter((term) =>
-    platformSentinel.test(oneLine(term)),
-  );
-  const actorContextTerms = terms.filter((term) =>
-    actorContext.test(oneLine(term)),
-  );
-  const actionTerms = terms.filter((term) =>
-    platformActionTermIsExact(oneLine(term), expectedActions),
-  );
   return (
-    platformSentinelTerms.length === 1 &&
-    actorContextTerms.length === 1 &&
-    actionTerms.length === 1
+    v2029SQLExpressionIsExact(using, expected.using) &&
+    v2029SQLExpressionIsExact(withCheck, expected.withCheck)
   );
 }
 
-function platformActionTermIsExact(term, expectedActions) {
-  const setting = String.raw`current_setting\s*\(\s*['"]app\.platform_action['"]\s*,\s*true\s*\)`;
-  if (expectedActions.length === 1) {
-    return new RegExp(
-      `^${setting}\\s*=\\s*'${escapeRegExp(expectedActions[0])}'$`,
-      "i",
-    ).test(term);
-  }
-  const match = new RegExp(`^${setting}\\s+IN\\s*\\((.*)\\)$`, "i").exec(
-    term,
-  );
-  if (!match) {
-    return false;
-  }
-  const literalList = match[1] ?? "";
-  if (
-    !/^\s*'(?:[^']|'')*'(?:\s*,\s*'(?:[^']|'')*')*\s*$/.test(
-      literalList,
-    )
-  ) {
-    return false;
-  }
-  const actualActions = Array.from(
-    literalList.matchAll(/'((?:[^']|'')*)'/g),
-  ).map((literal) => (literal[1] ?? "").replaceAll("''", "'"));
-  return exactStringSet(actualActions, expectedActions);
+function v2029SQLExpressionIsExact(actual, expected) {
+  const normalize = (value) =>
+    oneLine(value)
+      .toLowerCase()
+      .replace(/\s*([(),])\s*/g, "$1")
+      .replace(/\s*(::|<=|>=|=|~)\s*/g, "$1");
+  return normalize(actual) === normalize(expected);
 }
 
 function splitTopLevelAnd(expression) {
@@ -4419,7 +4573,7 @@ function v2029SafeMetadataQueryIsStrict(sql) {
     "content_sha256",
     "scan_state",
     "processing_state",
-    "uploader_actor_id",
+    "uploaded_by_actor_id",
     "created_at",
     "updated_at",
   ];
