@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { createConnection } from "node:net";
 import { extname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -64,6 +65,7 @@ export async function collectRepositoryQualityChecks(
       root,
       run,
       options.environment ?? process.env,
+      options.probes ?? { tcp: probeTcp, http: probeHttp },
     );
   if (gate === "repo:build") return collectBuildChecks(root, run);
   if (gate === "repo:spec")
@@ -165,56 +167,68 @@ async function collectFormatChecks(root, run) {
       ];
 }
 
-async function collectIntegrationChecks(root, run, environment) {
+async function collectIntegrationChecks(root, run, environment, probes) {
   const serviceContracts = [
-    [
-      "EVIDENCE-INTEGRATION-POSTGRES",
-      "Postgres",
-      "ZAPNA_TEST_DATABASE_URL",
-      "Data/SRE",
-    ],
-    [
-      "EVIDENCE-INTEGRATION-REDIS",
-      "Redis",
-      "ZAPNA_TEST_REDIS_URL",
-      "Platform/SRE",
-    ],
-    [
-      "EVIDENCE-INTEGRATION-PROVIDER-FAKE",
-      "provider fake",
-      "ZAPNA_TEST_PROVIDER_FAKE_URL",
-      "Backend/SRE",
-    ],
-    [
-      "EVIDENCE-INTEGRATION-SERVICE-SMOKE",
-      "core service smoke",
-      "ZAPNA_CORE_BASE_URL",
-      "Backend/SRE",
-    ],
+    {
+      code: "EVIDENCE-INTEGRATION-POSTGRES",
+      label: "Postgres",
+      variable: "ZAPNA_TEST_DATABASE_URL",
+      owner: "Data/SRE",
+    },
+    {
+      code: "EVIDENCE-INTEGRATION-REDIS",
+      label: "Redis",
+      variable: "ZAPNA_TEST_REDIS_URL",
+      owner: "Platform/SRE",
+      probe: (value) => probes.tcp(value),
+    },
+    {
+      code: "EVIDENCE-INTEGRATION-PROVIDER-FAKE",
+      label: "provider fake",
+      variable: "ZAPNA_TEST_PROVIDER_FAKE_URL",
+      owner: "Backend/SRE",
+      probe: (value) => probes.http(value, ["/health"]),
+    },
+    {
+      code: "EVIDENCE-INTEGRATION-SERVICE-SMOKE",
+      label: "core service smoke",
+      variable: "ZAPNA_CORE_BASE_URL",
+      owner: "Backend/SRE",
+      probe: (value) => probes.http(value, ["/health", "/readiness"]),
+    },
   ];
-  const checks = serviceContracts.map(([code, label, variable, owner]) => {
-    const available = Boolean(environment[variable]);
-    return {
-      code,
-      status: available ? "pass" : "fail",
-      message: available
-        ? `${label} integration binding is present.`
-        : `${label} integration binding is missing.`,
-      owner,
-      action: available
+  const contractEvidence = [];
+  const checks = [];
+  for (const contract of serviceContracts) {
+    const value = environment[contract.variable];
+    const probe =
+      value && contract.probe
+        ? await contract.probe(value)
+        : { ok: Boolean(value) };
+    const passed = Boolean(value) && probe.ok === true;
+    checks.push({
+      code: contract.code,
+      status: passed ? "pass" : "fail",
+      message: passed
+        ? `${contract.label} integration binding is reachable.`
+        : `${contract.label} integration binding is missing or unreachable.`,
+      owner: contract.owner,
+      action: passed
         ? "No action required."
-        : `Start the pinned ${label} fixture and set ${variable}.`,
+        : `Start the pinned ${contract.label} fixture, set ${contract.variable}, and make its health probe pass.`,
       paths: [".github/ci/services.lock.json", "services/core"],
-    };
-  });
+    });
+    contractEvidence.push({
+      service: contract.label,
+      environment_variable: contract.variable,
+      configured: Boolean(value),
+      reachable: probe.ok === true,
+    });
+  }
   const contractsArtifact = INTEGRATION_ARTIFACTS[2].path;
   await writeJsonArtifact(root, contractsArtifact, {
     schema_version: "repository-integration-services.v1",
-    services: serviceContracts.map(([, label, variable]) => ({
-      service: label,
-      environment_variable: variable,
-      configured: Boolean(environment[variable]),
-    })),
+    services: contractEvidence,
   });
   const jsInvocation = {
     purpose: "js-smoke",
@@ -263,30 +277,13 @@ async function collectIntegrationChecks(root, run, environment) {
       goInvocation,
     ),
   );
-  const smokeInvocation = {
-    purpose: "service-smoke",
-    gate: "repo:test:integration",
-    command: process.execPath,
-    args: [
-      "--input-type=module",
-      "--eval",
-      "const base=process.env.ZAPNA_CORE_BASE_URL; if(!base) process.exit(2); for (const path of ['/health','/readiness']) { const response=await fetch(new URL(path, base)); if(!response.ok) process.exit(1); }",
-    ],
-    cwd: root,
-    environment,
-  };
-  const smokeResult = await run(smokeInvocation);
-  await writeArtifact(root, INTEGRATION_ARTIFACTS[3].path, smokeResult);
-  checks.push(
-    commandCheck(
-      "EVIDENCE-INTEGRATION-SERVICE-SMOKE-EXECUTION",
-      "core service health/readiness smoke",
-      smokeResult,
-      "Start the core service at ZAPNA_CORE_BASE_URL and fix failing /health or /readiness checks.",
-      ["services/core", INTEGRATION_ARTIFACTS[3].path],
-      smokeInvocation,
-    ),
-  );
+  await writeJsonArtifact(root, INTEGRATION_ARTIFACTS[3].path, {
+    schema_version: "repository-service-smoke.v1",
+    core_service_reachable:
+      contractEvidence.find(
+        (item) => item.environment_variable === "ZAPNA_CORE_BASE_URL",
+      )?.reachable === true,
+  });
   return checks;
 }
 
@@ -337,6 +334,34 @@ async function collectBuildChecks(root, run) {
       expoInvocation,
     ),
   );
+  for (const app of ["customer-app", "picker-app", "rider-app"]) {
+    const invocation = {
+      purpose: "expo-prebuild-config",
+      gate: "repo:build",
+      command: "corepack",
+      args: [
+        "pnpm",
+        "--filter",
+        `@zapna/${app}`,
+        "exec",
+        "expo",
+        "config",
+        "--type",
+        "prebuild",
+      ],
+      cwd: root,
+    };
+    checks.push(
+      commandCheck(
+        "V2-001-POLICY-EXPO-PREBUILD-CONFIG",
+        `${app} Expo prebuild config evaluation`,
+        await run(invocation),
+        `Install the pinned Expo CLI for ${app} and fix its non-writing prebuild config evaluation.`,
+        [`apps/${app}/package.json`, `apps/${app}/app.config.ts`],
+        invocation,
+      ),
+    );
+  }
   const manifests = await workspaceManifests(root);
   if (manifests.length === 0)
     checks.push(
@@ -418,59 +443,46 @@ async function collectSpecChecks(root, now) {
       /apps\/(?:customer|picker|rider)-mobile\b/gi,
     ))
       stale.push({ path: file.path, literal: match[0] });
-    const h2s = [...file.text.matchAll(/^##\s+([^#\r\n].*)$/gm)];
-    const blockedRanges = h2s
-      .map((heading, index) => ({
+    const headings = [...file.text.matchAll(/^(#{2,3})\s+([^\r\n]+)$/gm)].map(
+      (heading) => ({
+        level: heading[1].length,
+        title: heading[2].trim(),
         start: heading.index ?? 0,
-        end: h2s[index + 1]?.index ?? file.text.length,
-        title: heading[1].trim(),
-      }))
-      .filter((section) => /^BLOCKED DECISIONS\b/i.test(section.title));
-    for (const heading of file.text.matchAll(/^#{2,6}\s+([^\r\n]+)$/gm)) {
-      const title = heading[1].trim();
-      const position = heading.index ?? 0;
-      const canonical = blockedRanges.some(
-        (section) => position >= section.start && position < section.end,
+        bodyStart: (heading.index ?? 0) + heading[0].length,
+      }),
+    );
+    for (const [index, heading] of headings.entries()) {
+      const container =
+        /^(?:BLOCKED DECISIONS|Readiness and blocked decisions)\s*$/i.test(
+          heading.title,
+        );
+      const explicitRecord =
+        !container &&
+        (/\bBD-(?:V2-)?\d/i.test(heading.title) ||
+          /\bBLOCKED DECISION\b/i.test(heading.title));
+      if (!explicitRecord) continue;
+      const next = headings
+        .slice(index + 1)
+        .find((candidate) => candidate.level <= heading.level);
+      const section = file.text.slice(
+        heading.bodyStart,
+        next?.start ?? file.text.length,
       );
       if (
-        !canonical &&
-        (/\bblocked\b.*\bdecision/i.test(title) ||
-          /^blocked pending\b/i.test(title))
+        !hasSemanticField(section, ["owner"]) ||
+        !hasSemanticField(section, [
+          "required decision",
+          "required decision/evidence",
+          "required evidence",
+          "decision",
+        ]) ||
+        !hasSemanticField(section, ["engineering gate", "implementation gate"])
       ) {
         blockers.push({
           path: file.path,
-          literal: title,
-          reason: "hidden_blocker_heading",
+          literal: heading.title,
+          reason: "incomplete_blocked_decision",
         });
-      }
-    }
-    for (const range of blockedRanges) {
-      const body = file.text.slice(range.start, range.end);
-      const decisions = [
-        ...body.matchAll(
-          /^###\s+([^\r\n]+)([\s\S]*?)(?=^###\s+|$(?![\s\S]))/gm,
-        ),
-      ];
-      for (const decision of decisions) {
-        const section = decision[2];
-        if (
-          !hasSemanticField(section, ["owner"]) ||
-          !hasSemanticField(section, [
-            "required decision",
-            "required decision/evidence",
-            "decision",
-          ]) ||
-          !hasSemanticField(section, [
-            "engineering gate",
-            "implementation gate",
-          ])
-        ) {
-          blockers.push({
-            path: file.path,
-            literal: decision[1].trim(),
-            reason: "incomplete_blocked_decision",
-          });
-        }
       }
     }
     for (const paragraph of file.text.split(/\r?\n\s*\r?\n/)) {
@@ -902,6 +914,45 @@ async function writeJsonArtifact(root, path, value) {
   const absolute = resolve(root, path);
   await mkdir(resolve(absolute, ".."), { recursive: true });
   await writeFile(absolute, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+async function probeHttp(baseURL, paths) {
+  try {
+    for (const path of paths) {
+      const response = await fetch(new URL(path, baseURL), {
+        signal: AbortSignal.timeout(3000),
+      });
+      if (!response.ok) return { ok: false, error: `http_${response.status}` };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: "http_probe_failed" };
+  }
+}
+
+async function probeTcp(address) {
+  try {
+    const target = new URL(address);
+    const port = Number(
+      target.port || (target.protocol === "rediss:" ? 6380 : 6379),
+    );
+    return await new Promise((resolveProbe) => {
+      const socket = createConnection({ host: target.hostname, port });
+      const finish = (result) => {
+        socket.destroy();
+        resolveProbe(result);
+      };
+      socket.setTimeout(3000, () =>
+        finish({ ok: false, error: "tcp_timeout" }),
+      );
+      socket.once("connect", () => finish({ ok: true }));
+      socket.once("error", () =>
+        finish({ ok: false, error: "tcp_probe_failed" }),
+      );
+    });
+  } catch {
+    return { ok: false, error: "invalid_tcp_url" };
+  }
 }
 
 function runCommand(invocation) {

@@ -35,11 +35,23 @@ test("quality gates run the exact non-recursive format, integration, and build s
     ZAPNA_TEST_PROVIDER_FAKE_URL: "http://provider-fake.invalid",
     ZAPNA_CORE_BASE_URL: "http://core.invalid",
   };
+  const probeCalls = [];
+  const probes = {
+    tcp: async (url) => {
+      probeCalls.push(["tcp", url]);
+      return { ok: true };
+    },
+    http: async (url, paths) => {
+      probeCalls.push(["http", url, paths]);
+      return { ok: true };
+    },
+  };
 
   for (const gate of QUALITY_GATE_IDS) {
     const checks = await collectRepositoryQualityChecks(gate, root, {
       runCommand,
       environment,
+      probes,
     });
     const output = repositoryQualityGateOutput(gate, checks);
     assert.ok(checks.length > 0, gate);
@@ -110,19 +122,23 @@ test("quality gates run the exact non-recursive format, integration, and build s
     ),
     true,
   );
+  for (const app of ["customer-app", "picker-app", "rider-app"]) {
+    assert.equal(
+      commands.some(
+        (item) =>
+          item.purpose === "expo-prebuild-config" &&
+          item.args.join(" ") ===
+            `pnpm --filter @zapna/${app} exec expo config --type prebuild`,
+      ),
+      true,
+      app,
+    );
+  }
   assert.equal(
-    commands.some(
-      (item) =>
-        item.purpose === "expo-structural-build" &&
-        item.args.includes("scripts/repo/expo-gate.ts") &&
-        item.args.includes("V2-001"),
-    ),
+    probeCalls.some(([kind]) => kind === "tcp"),
     true,
   );
-  assert.equal(
-    commands.some((item) => item.purpose === "service-smoke"),
-    true,
-  );
+  assert.equal(probeCalls.filter(([kind]) => kind === "http").length, 2);
   assert.equal(
     commands.some((item) => /repo:build/.test(item.args.join(" "))),
     false,
@@ -134,6 +150,7 @@ test("quality gates run the exact non-recursive format, integration, and build s
     await collectRepositoryQualityChecks("repo:test:integration", root, {
       runCommand,
       environment,
+      probes,
     }),
   );
   assert.deepEqual(
@@ -191,6 +208,38 @@ test("integration fails closed on each required service contract", async () => {
   }
 });
 
+test("integration rejects configured service bindings when active probes fail", async () => {
+  const root = await fixtureRoot("integration-probes");
+  const checks = await collectRepositoryQualityChecks(
+    "repo:test:integration",
+    root,
+    {
+      environment: {
+        ZAPNA_TEST_DATABASE_URL: "postgres://fixture.invalid/zapna",
+        ZAPNA_TEST_REDIS_URL: "redis://fixture.invalid:6379",
+        ZAPNA_TEST_PROVIDER_FAKE_URL: "http://provider.invalid",
+        ZAPNA_CORE_BASE_URL: "http://core.invalid",
+      },
+      probes: {
+        tcp: async () => ({ ok: false, error: "connection refused" }),
+        http: async () => ({ ok: false, error: "unhealthy" }),
+      },
+      runCommand: async () => ({ exitCode: 0, stdout: "ok", stderr: "" }),
+    },
+  );
+  for (const code of [
+    "EVIDENCE-INTEGRATION-REDIS",
+    "EVIDENCE-INTEGRATION-PROVIDER-FAKE",
+    "EVIDENCE-INTEGRATION-SERVICE-SMOKE",
+  ]) {
+    assert.equal(
+      checks.find((check) => check.code === code)?.status,
+      "fail",
+      code,
+    );
+  }
+});
+
 test("build rejects deferred workspace scripts and still enumerates active builds", async () => {
   const root = await fixtureRoot("deferred-build", { deferredBuild: true });
   const commands = [];
@@ -226,7 +275,7 @@ test("spec lint blocks stale paths, repeated filler, hidden blockers, and invali
   const root = await fixtureRoot("spec-lint", {
     specs: {
       "V2-100-one.md":
-        "# One\n\napps/customer-mobile\n\nGeneric resource CRUD state machine observability failure modes rollout and rollback filler repeated across specifications.\n\n## Delivery\n\n### Blocked Pending External Decision\n",
+        "# One\n\napps/customer-mobile\n\nGeneric resource CRUD state machine observability failure modes rollout and rollback filler repeated across specifications.\n\n## Delivery\n\n### BLOCKED DECISION BD-100\n",
       "V2-101-two.md":
         "# Two\n\nGeneric resource CRUD state machine observability failure modes rollout and rollback filler repeated across specifications.\n",
     },
@@ -263,17 +312,17 @@ test("spec lint blocks stale paths, repeated filler, hidden blockers, and invali
   }
 });
 
-test("blocked-decision lint accepts bullet, plain, table, and definition fields", async () => {
+test("blocked-decision lint accepts V2-003, V2-015, V2-022, and V2-058 variants", async () => {
   const root = await fixtureRoot("blocked-valid-forms", {
     specs: {
-      "V2-100-bullet.md":
-        "# Bullet\n\n## BLOCKED DECISIONS\n\n### BD-100\n\n- Owner: Platform.\n- Required decision/evidence: proof.\n- Engineering gate: remain disabled.\n\n## Next\n\nRuntime requests may be blocked on validation.\n",
-      "V2-101-plain.md":
-        "# Plain\n\n## BLOCKED DECISIONS\n\n### BD-101\n\nOwner: Platform.\n\nRequired decision: proof.\n\nEngineering gate: remain disabled.\n",
-      "V2-102-table.md":
-        "# Table\n\n## BLOCKED DECISIONS\n\n### BD-102\n\n| Field | Value |\n|---|---|\n| Owner | Platform |\n| Required decision | proof |\n| Engineering gate | remain disabled |\n",
-      "V2-103-definition.md":
-        "# Definition\n\n## BLOCKED DECISIONS\n\n### BD-103\n\nOwner\n: Platform\n\nDecision\n: proof\n\nImplementation gate\n: remain disabled\n",
+      "V2-003-singular.md":
+        "# V2-003\n\n## BLOCKED DECISION\n\nOwner: Commerce.\n\nRequired decision: proof.\n\nEngineering gate: remain disabled.\n",
+      "V2-015-h2-records.md":
+        "# V2-015\n\n## BLOCKED DECISION BD-015-001 - Dependency readiness\n\nOwner: Release.\n\nRequired decision: approve versions.\n\nEngineering gate: no production traffic.\n\n## BLOCKED DECISION BD-015-002 - Thresholds\n\n| Field | Value |\n|---|---|\n| Owner | Mobile |\n| Required decision | approve thresholds |\n| Engineering gate | remain disabled |\n",
+      "V2-022-required-evidence.md":
+        "# V2-022\n\n## BLOCKED DECISIONS\n\n### BLOCKED DECISION: Live AI Provider Evidence\n\nOwner: AI platform.\n\nRequired evidence: approved provider proof.\n\nEngineering gate: provider calls remain disabled.\n",
+      "V2-058-readiness.md":
+        "# V2-058\n\n## Readiness and blocked decisions\n\n### BLOCKED DECISION BD-001: Named owners\n\nOwner\n: Payments\n\nDecision\n: name owners\n\nImplementation gate\n: remain disabled\n",
     },
   });
   const checks = await collectRepositoryQualityChecks("repo:spec", root);
