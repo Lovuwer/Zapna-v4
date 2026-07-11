@@ -22,6 +22,9 @@
 - Authority guardrails: `docs/plans/V2-032/V2-032-00-plan-index.md`
 - Consumer contracts: `docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md`, `docs/specs/V2-025-catalog-ingestion-moderation-and-dedup.md`, and `docs/specs/V2-024-universal-catalog-data-model.md`
 - Historical reference only: `docs/plans/phase1-stock-import-catalog/V2-029-upload-worktree-plan.md`. Do not reuse its V2-048 flag dependency.
+- Reference-only provider research: root `specs/V2-029-upload-service.md`, `specs/_env_secrets_matrix.md`, and the dated upload OSS reports. These may inform adapter selection, but they cannot add upload kinds, routes, lifecycle states, capabilities, or downstream authority to the normative spec.
+
+Authority order is strict: `docs/specs/V2-029-upload-service.md` is normative; V2-004, V2-026, and V2-050 own their foundations; all historical and provider-research documents are non-normative.
 
 ## Foundation Usage Evidence
 
@@ -35,6 +38,35 @@
 - Existing files/routes/gates extended: the V2-032 aggregate guardrail; V2-004 tenant, idempotency, audit, and worker helpers; V2-050 route records and contract gates.
 - New foundation introduced: No. The storage and scanner interfaces are private to `internal/uploads` and serve only the two V2-029 kinds.
 
+## Fixed Implementation Decisions
+
+These values close underspecified implementation gaps without broadening the normative scope. Changing one requires a plan amendment, fresh tests, and review before implementation continues.
+
+| Concern | Decision |
+| --- | --- |
+| Upload provider | Private, versioned Amazon S3 bucket through AWS SDK for Go v2; browser upload uses presigned POST. Server-side HEAD, version-pinned GET, processed-variant PUT, and version-pinned delete are never presigned to clients. |
+| Object security | S3 Block Public Access, bucket-owner-enforced ownership, versioning, SSE-KMS, workload IAM/default credential chain, no ACL field, no source-controlled static AWS credentials, and no production custom endpoint/path-style mode. |
+| Storage reference | A versioned AES-256-GCM server-only envelope containing a non-secret key ID. The length-delimited canonical AAD is domain-separated with `zapna.upload.storage-ref` and binds algorithm `AES-256-GCM`, envelope version, key ID, tenant, store, outlet, upload ID, kind, and phase. `phase=pending` contains provider, bucket, and opaque key but no object version; finalize decrypts with the exact row context and re-seals as `phase=finalized`, which requires the authoritative S3 version ID. A keyring has one encrypting primary plus retained decrypt-only keys for rotation; duplicate IDs or duplicate key-material aliases, unknown IDs, key-ID/algorithm/context/phase swaps, noncanonical encodings, tampering, or removed required keys fail closed. Inventory attributes a live envelope to a key ID only after successful authentication against its exact persisted context. V2-029 rotation means new writes/re-seals use the new primary while old keys remain decrypt-only until natural deletion/retention makes their authenticated live count zero; early rewrap/retirement is outside this scope and blocks readiness if operations require it. Neither form is selected by safe queries or included in logs, audit payloads, traces, events, idempotency bodies, or API schemas. |
+| Stock-sheet types and limit | `text/csv` and `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`; maximum `15_728_640` bytes. |
+| Product-image types and limit | `image/jpeg`, `image/png`, and `image/webp`; maximum `10_485_760` bytes. |
+| Transfer instruction | Presigned POST expires after 10 minutes and is returned with `Cache-Control: no-store`; exact bucket/key, type, size range, checksum, SSE-KMS, and upload metadata are policy-bound. |
+| Checksum | API/domain SHA-256 is lowercase 64-hex; convert to base64 only at the S3 checksum boundary. ETag is never treated as SHA-256. |
+| Display filename | Valid UTF-8, sanitized and bounded to 255 UTF-8 bytes; display only and never part of object-key authority. |
+| Image safety/output | Decode-config before full decode; maximum 40 megapixels and 8192 px per side. Re-encode without source metadata. `thumbnail=256`, `listing=800`, `detail=1600` maximum long edge; preserve aspect ratio, do not upscale; JPEG quality 85 unless alpha requires PNG. |
+| XLSX archive safety | Before any pre-scan ZIP entry is opened, require at most 4096 entries, at most 32 MiB declared uncompressed bytes per entry, at most 128 MiB declared total uncompressed bytes, and at most 20:1 declared aggregate expansion. The MIME detector opens only `[Content_Types].xml` and `_rels/.rels`, each through an actual 1 MiB decompression limit plus one byte and strict streaming XML limits of 16,384 tokens, depth 16, 32 attributes per element, and 8 KiB per text/attribute value; directives/DOCTYPE and custom entities are forbidden. No other entry is decompressed before scanning. After ClamAV is clean, Plan 05 repeats the structural checks and enforces the actual 32 MiB per-entry and 128 MiB aggregate limits through bounded readers before Excelize. Reject traversal, duplicate normalized names, encryption, VBA, external relationships, hidden sheets, and formulas at their owned stage. |
+| Authoritative MIME | Finalize uses the complete bounded version-pinned object bytes, never filename or client-controlled HEAD content type. Read at most the declared kind limit plus one byte. CSV requires full valid UTF-8 (optional BOM), no NUL, and no conflicting binary/container signature. XLSX requires the pre-open archive limits above, an exact-to-EOF ZIP with normalized unique entry names, bounded authoritative OOXML content-type declaration, and bounded root relationship to exactly `xl/workbook.xml`. JPEG, PNG, and WebP require a bounded structural walk through their terminal marker/chunk and exact EOF, with declared lengths, chunk bounds/padding, and PNG CRCs valid; prefix/suffix data, alternate Office archives, duplicate/injected workbook parts, truncation, spoofing, conflicting signatures, and polyglots are rejected before scan enqueue. This pass performs no image pixel allocation, formula execution, or stock-row parsing; Plan 05 still performs deeper post-scan sheet/image safety checks. |
+| Scanner | Private ClamAV `clamd` socket using `zPING`, bounded `zVERSION`, and bounded `zINSTREAM`; 64 KiB chunks, 3-second dial timeout, 60-second scan deadline, and effective `StreamMaxLength` at least `15_728_640` bytes. Pin the production limit profile to `MaxScanSize 160M`, `MaxFileSize 40M`, `MaxRecursion 8`, `MaxFiles 5000`, and `AlertExceedsMax yes`, with container CPU request/limit `500m/2` and memory request/limit `2Gi/4Gi`. Sanitized `clamconf` evidence verifies the effective profile. Any limit/partial-scan alert, including `Heuristics.Limits.Exceeded`, maps to bounded `scanner_limit_exceeded`, can never become `clean`, and leaves the upload failed-validation/non-ready with an operator alert; raw alert/threat text is discarded. Cache only a successfully parsed signature timestamp, never a boolean freshness decision. Recompute its age for every scan; the cached network result expires at `min(observed_at + 5 minutes, signature_timestamp + 24 hours)`. Allow at most 5 minutes of future clock skew and require definitions no older than 24 hours. Missing/malformed/stale/excessively future version data is scanner-unavailable: fail closed, requeue with the fenced retry path, and never treat it as clean. Raw replies and threat names are not retained. |
+| Worker | Postgres state is the durable queue. Poll immediately and every 2 seconds; claim `scan_queued`, `processing/queued`, due recoverable `processing/blocked_by_policy` images, and expired leases left in `scanning` or `processing/in_progress`; batch 16; maximum concurrency 2; lease 2 minutes; bounded exponential retry from 5 seconds to 5 minutes. Every timeout/crash recovery increments the fencing version before new work. Scanner/provider outage keeps the upload non-ready but must not take unrelated commerce globally out of readiness. |
+| Processing state | `not_started|queued|in_progress|blocked_by_policy|complete|failed`; public image variants remain unavailable and the upload remains non-ready while the public-variant guard is off. |
+| Capability strings | Human routes use `upload.request`, `upload.finalize.request`, `upload.metadata_read`, and `upload.cancel`. Server/service identities use `upload.finalize`, `upload.ready_for_parse.read`, `upload.ready_image.read`, and `upload.worker.process`. Audited security operations retain `upload.quarantine_resolve`; it gains no new public route here. |
+| Metadata object predicate | `tenant_upload_scope_or_exact_support_case`: a tenant member still requires the handler's exact tenant/store/outlet object scope. A server-classified cross-tenant support/security actor must supply the canonical `X-Zapna-Support-Case-ID` UUID lookup header and receive a request-local `ExactUploadSupportGrant` from the production resolver over the forced-RLS `upload_support_case_scope` binding. Binding requires a server-computed V2-026 canonical resource target hash for action `v2_029_upload_support_case_bind`, the case, tenant, and exact upload; store/outlet derive from the upload's composite lineage. The resolver later verifies the actor's active case-bound `upload.metadata_read`, approved/executed unexpired V2-026 case, active unexpired exact binding, and uniquely referenced bind approval remains `executed` with matching action/requester/case/tenant/hash before loading safe metadata under `db.WithTenant`; normal JWT/capability snapshots never synthesize this grant. Missing, spoofed, tenant-only, empty, revoked, wrong-object, or guessed cases return the existing hidden-object response. Cancellation rejects the case header and uses its stricter owner/uploader predicate, never this composite. |
+| Support bind approval | Add `v2_029_upload_support_case_bind` through the canonical V2-026 action registry: owner V2-029, `upload.metadata_read`, platform member, `staff_strong_plus_two_person`, 120 seconds, resource target, two-person required, exact non-HTTP operation `CLI upload-access-provision bind`, canonical registry audit `auth.step_up.consumed`, row registry version 1. Seed disabled/shadow, regenerate Go/TypeScript metadata, and activate only through production provisioning. Binding atomically consumes the matching approved request `approved -> executed` through the V2-026 primitive while writing the distinct bounded domain audit `upload.support_case_bind_authorized` with the durable binding; rollback leaves it approved, while committed retry is idempotent and an executed request cannot bind again or rebind after revocation. |
+| Problem semantics | Register all ten upload codes centrally as `status/retryable`: kind `422/false`, content type `415/false`, size `413/false`, checksum `422/false`, not finalized `409/true`, scan pending `409/true`, quarantined `409/false`, deleted `404/false`, wrong scope `404/false`, feature disabled `503/true`. Unknown upload codes must still fail to `system.internal`; routes/OpenAPI must prove every declared upload code resolves to its registered status. |
+| Route namespaces | Add canonical `/v1/uploads` with surface `uploads`; reconcile the already-shared `/v1/internal` namespace with surface `internal` without claiming it as V2-029 product ownership. Seed all seven V2-029 route-version records. |
+| Contract artifacts | Preserve V2-050's `core.v1*.json` compatibility aliases as exact storefront aliases. Add a separate full runtime contract/baseline for server and internal-route reconciliation, then derive the storefront artifact and the one existing TypeScript client by a deterministic visibility filter. This is an explicit V2-050 client-boundary amendment and must pass V2-024, V2-029, and V2-050 gates. |
+| Frozen review scope | Plan 09 records fetched PR-target tip `T0` and reviewed implementation commit `S0`, and requires `T0` to be an ancestor of `S0`; therefore trusted merge-base `B0` must equal `T0`. If not, the branch must first incorporate the target and rerun affected/full slice verification before S0 can freeze. The atomic packet/ledger workflow inventories the complete `T0..S0` change set with status, path, mode, Git blob OID, and SHA-256 content identity, including rename/delete records; both artifacts bind `T0`, `B0=T0`, and `S0`, and the packet binds the completed ledger hash. Target drift, merge conflict, non-ancestor target, omitted paths, dirty non-output deltas, or changed lineage invalidate the review. The independent verdict additionally binds packet, ledger, and pre-review-output hashes. |
+| Idempotent create replay | Reuse V2-004 `idempotency_record.resource_type/resource_id` with handler-managed `resource_refresh`. Atomically create one upload, required audit, and resource-bound completion. Never persist the presigned response; exact replay re-mints credentials for the same transfer-eligible upload. |
+
 ## Mandatory Completion And Review Protocol
 
 - [ ] Every implementation slice uses `verification-before-completion` and records each command, exit code, summary, and artifact path.
@@ -43,6 +75,10 @@
 - [ ] V2-029 guards are upload-domain policy with the defaults in the spec. They do not use V2-048 rollout, experiment, SDK, or kill-switch surfaces.
 - [ ] Guards never bypass RLS, tenant/store/outlet matching, capability checks, idempotency, audit, checksum verification, scan-clean requirements, or quarantine.
 - [ ] Independent reviewers use the declared scope and return `APPROVE_PRODUCTION_READY` or `BLOCK_NOT_PRODUCTION_READY`; a conditional verdict is a block.
+- [ ] Implementation slices 01–08 are marked complete only after their task and acceptance boxes have fresh evidence, required tests exit zero, an independent GPT-5.6 Luna review has no unresolved slice-owned blocking or material finding, the evidence file records `slice_scope_verdict: APPROVE_SLICE_SCOPE`, and the same draft-PR branch is pushed.
+- [ ] Plan 09's review procedure may record `slice_scope_verdict: APPROVE_SLICE_SCOPE` with `production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY` when the independent review is complete but identifies inherited, external-evidence, or production blockers. Those blockers stay explicit, the production-ready row stays unchecked, and the PR stays draft; only a flaw in the review procedure itself blocks Plan 09 slice scope.
+- [ ] Every slice evidence file records both verdict-contract fields. Plans 01–08 must retain `production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY`; Plan 09 alone may record `APPROVE_PRODUCTION_READY` after full evidence. A command that cannot run remains unchecked and records its exact blocker.
+- [ ] Verifier-scope invariant: before completing a slice, map every owned `.go` file to its package, run targeted tests for every affected package, and run `go test ./... -count=1` from `services/core`. Required DB/provider integration tests must fail explicitly when their environment is absent; a skipped integration test is not completion evidence.
 
 ## Draft PR Delivery Workflow
 
@@ -57,14 +93,15 @@
 - [x] Execute `V2-029-01-v2-032-negative-test-guardrail-repair.md` first. It repairs the known baseline false positive without reducing detection of active forbidden behavior.
 - [ ] Execute `V2-029-02-upload-schema-rls-queries.md` next. It establishes the only durable upload, variant, and guard-policy records.
 - [ ] Execute `V2-029-03-upload-domain-policy-capabilities.md` after Plan 02. It supplies states, stable problems, guard decisions, and capability vocabulary for every later route and worker.
-- [ ] Execute `V2-029-04-signed-upload-create-finalize-apis.md` after Plans 02 and 03.
+- [ ] Start Plan 07 Phase A after Plans 02 and 03 to teach the existing API gate and canonical namespace registry about V2-029. Do not mark Plan 07 complete yet.
+- [ ] Execute `V2-029-04-signed-upload-create-finalize-apis.md` after Plans 02, 03, and Plan 07 Phase A.
 - [ ] Execute `V2-029-05-scan-image-processing-workers.md` after Plan 04 defines and verifies the upload storage interface; it may proceed independently from contract-gate work once that interface and lifecycle transitions are stable.
 - [ ] Execute `V2-029-06-safe-readiness-consumer-contracts.md` after Plans 04 and 05.
-- [ ] Execute `V2-029-07-openapi-generated-client-contract-gates.md` after Plans 04 and 06 expose final route records and response models.
+- [ ] Finish Plan 07 Phase B after Plans 04 and 06 expose final route records and response models.
 - [ ] Execute `V2-029-08-observability-privacy-rollback-evidence.md` after Plans 04 through 07 establish concrete metrics, safe payloads, and guard behavior.
 - [ ] Execute `V2-029-09-independent-production-readiness-review.md` only after every preceding plan has fresh evidence and no material review finding remains.
 
-## Parallel Ownership Boundaries
+## Ownership Boundaries
 
 - [x] Plan 01 owns the V2-032 aggregate gate and its tests, plus creation of the single V2-029 delivery draft PR.
 - [ ] Plan 02 owns migrations, sqlc queries, generated DB code, DB integration tests, and DB-gate assertions.
@@ -75,6 +112,8 @@
 - [ ] Plan 07 owns contract snapshots, generated client output, and API-gate tests.
 - [ ] Plan 08 owns upload observability, runbooks, rollback evidence, and observability-gate tests.
 - [ ] Plan 09 is an independent review/evidence slice, not an implementation slice.
+
+The execution is deliberately serial where files overlap. `postgres_store.go`, route records, the HTTP server, runtime composition, and repo gates may be touched by more than one slice; each later slice must build on the pushed earlier slice and stage only its own delta. No two editing agents may modify an overlapping file concurrently.
 
 ## Spec Coverage Matrix
 
@@ -94,34 +133,84 @@
 
 - [x] Plan 01 completed on 2026-07-11 with evidence in `docs/release/production-readiness/v2-029/plan-01-verification.md`.
 - [x] Single delivery draft PR opened: [#3 feat: implement V2-029 uploads](https://github.com/Lovuwer/Zapna-v4/pull/3).
-- [ ] Plan-set repair checkpoint: close signed-transfer replay, provider/runtime wiring, route/capability registration, policy constants, evidence ownership, and final-verdict ordering gaps before Plan 02.
+- [x] Plan-set repair checkpoint completed on 2026-07-11: signed-transfer replay, provider/runtime wiring, route/capability registration, policy constants, evidence ownership, and final-verdict ordering gaps are closed in plan scope. Evidence: `docs/release/production-readiness/v2-029/plan-set-repair-verification.md`.
 - [ ] Plans 02 through 09 remain pending.
+- [ ] Plan 09 independent review procedure completed and recorded, whether its verdict approves or blocks production readiness.
+- [ ] V2-029 production ready for the declared scope: Plan 09 records `APPROVE_PRODUCTION_READY` and the post-recording final validation gate exits zero. A blocking verdict or failed validation leaves this unchecked and PR #3 draft.
+- Production-readiness validation artifact: `Pending`; an approving S3 replaces this only with the immutable exact-S2 artifact/check pointer verified again by the exact-S3 required check.
 
-## Final Verification For The Plan Set
+## Slice Evidence And Status Ledger
+
+Each slice owns `docs/release/production-readiness/v2-029/plan-XX-verification.md`. The file must record UTC run time, exact command, exit code, pass/fail summary, artifact paths, reviewed commit/diff, material finding disposition, `slice_scope_verdict`, `production_readiness_verdict`, and residual blocker. Only verified boxes are checked after the slice; a separate scoped status commit updates the plan, this ledger, and the evidence file before push.
+
+| Slice | Status | Implementation commit | Evidence | Review | Residual blocker |
+| --- | --- | --- | --- | --- | --- |
+| 01 | Complete | `ab3304b909c6a6aef173125594749cccb957c421` plus status commit `3bb758a` | `docs/release/production-readiness/v2-029/plan-01-verification.md` | `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | None in slice scope |
+| 02 | Pending | — | `docs/release/production-readiness/v2-029/plan-02-verification.md` | Pending | None; ready to start |
+| 03 | Pending | — | `docs/release/production-readiness/v2-029/plan-03-verification.md` | Pending | Plan 02 |
+| 04 | Pending | — | `docs/release/production-readiness/v2-029/plan-04-verification.md` | Pending | Plans 02, 03, 07 Phase A |
+| 05 | Pending | — | `docs/release/production-readiness/v2-029/plan-05-verification.md` | Pending | Plan 04 |
+| 06 | Pending | — | `docs/release/production-readiness/v2-029/plan-06-verification.md` | Pending | Plans 04, 05 |
+| 07 | Pending | — | `docs/release/production-readiness/v2-029/plan-07-verification.md` | Pending | Phase A then Plans 04, 06 |
+| 08 | Pending | — | `docs/release/production-readiness/v2-029/plan-08-verification.md` | Pending | Plans 02–07 |
+| 09 | Pending | — | `docs/release/production-readiness/v2-029/plan-09-verification.md` | Pending | Plans 01–08 and deployment evidence |
+
+## Pre-Review Verification For The Plan Set
 
 ```powershell
-node --experimental-strip-types --test scripts/repo/source-truth-guardrail-gate.test.mjs
-corepack pnpm source-truth:guardrail -- --spec V2-032 --report json
-corepack pnpm db:migration:check --report json --spec V2-029
+function Invoke-CheckedNative { param([scriptblock]$Command) & $Command; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+Invoke-CheckedNative { git fetch --no-tags origin main }
+$reviewedSha = (git rev-parse HEAD).Trim(); if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$targetSha = (git rev-parse origin/main).Trim(); if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+Invoke-CheckedNative { git merge-base --is-ancestor $targetSha $reviewedSha }
+$baseSha = (git merge-base $targetSha $reviewedSha).Trim(); if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($baseSha -ne $targetSha) { throw 'reviewed head must contain the fetched PR target; B0 must equal T0' }
+Invoke-CheckedNative { node --experimental-strip-types --test scripts/repo/source-truth-guardrail-gate.test.mjs }
+Invoke-CheckedNative { corepack pnpm source-truth:guardrail -- --spec V2-032 --report json }
+Invoke-CheckedNative { corepack pnpm db:migration:check --report json --spec V2-029 }
 Push-Location services/core; go test ./internal/uploads ./internal/db ./internal/idempotency ./internal/jobs ./internal/httpserver -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
-corepack pnpm api:lint --report json --spec V2-029
-corepack pnpm api:generate --report json --spec V2-029
-corepack pnpm api:check-drift --report json --spec V2-029
-corepack pnpm api:compat --report json --spec V2-029
-corepack pnpm repo:observability -- --spec V2-029 --report json
-corepack pnpm repo:security -- --spec V2-029 --report json
-corepack pnpm repo:typecheck --report json
-corepack pnpm repo:test:unit
-corepack pnpm production-readiness:pack -- --spec V2-029 --out docs/release/production-readiness/v2-029/reviewer-packet.md
-corepack pnpm repo:production-ready -- --spec V2-029 --packet docs/release/production-readiness/v2-029/reviewer-packet.md --report json
+Push-Location services/core; go test ./... -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
+Invoke-CheckedNative { corepack pnpm api:lint --report json --spec V2-029 }
+Invoke-CheckedNative { corepack pnpm api:generate --report json --spec V2-029 }
+Invoke-CheckedNative { corepack pnpm api:check-drift --report json --spec V2-029 }
+Invoke-CheckedNative { corepack pnpm api:compat --report json --spec V2-029 }
+Invoke-CheckedNative { corepack pnpm api:lint --report json --spec V2-024 }
+Invoke-CheckedNative { corepack pnpm api:check-drift --report json --spec V2-024 }
+Invoke-CheckedNative { corepack pnpm api:compat --report json --spec V2-024 }
+Invoke-CheckedNative { corepack pnpm api:lint --report json --spec V2-050 }
+Invoke-CheckedNative { corepack pnpm api:check-drift --report json --spec V2-050 }
+Invoke-CheckedNative { corepack pnpm api:compat --report json --spec V2-050 }
+Invoke-CheckedNative { corepack pnpm storefront-api:usage --report json --spec V2-050 }
+Invoke-CheckedNative { corepack pnpm repo:observability -- --spec V2-029 --report json }
+Invoke-CheckedNative { corepack pnpm repo:security -- --spec V2-029 --report json }
+Invoke-CheckedNative { corepack pnpm repo:typecheck --report json }
+Invoke-CheckedNative { corepack pnpm repo:test:unit }
+Invoke-CheckedNative { corepack pnpm production-readiness:pack -- --spec V2-029 --target-sha $targetSha --base-sha $baseSha --reviewed-sha $reviewedSha --out docs/release/production-readiness/v2-029/reviewer-packet.md --ledger-out docs/release/production-readiness/v2-029/verification-commands.json }
+Invoke-CheckedNative { corepack pnpm repo:production-ready -- --spec V2-029 --phase pre-review --target-sha $targetSha --base-sha $baseSha --reviewed-sha $reviewedSha --packet docs/release/production-readiness/v2-029/reviewer-packet.md --out docs/release/production-readiness/v2-029/pre-review-output.json --report json }
+```
+
+## Post-Review Final Gate
+
+Run only after independent review artifacts are recorded against the frozen implementation SHA. Plan 09 first evaluates the review-artifact commit and writes a bound evaluation artifact. It then records that result and Plan 09 procedure status in an allowlisted `S2` commit while leaving production readiness unchecked, and runs exact-S2 validation. After an approving S2 validation only, a final `S3` commit may change the distinct production-ready checkbox and its validation-artifact pointer; exact-S3 validation must prove that is the only delta and verify the immutable S2 artifact. Each validation output is retained as an immutable PR/CI artifact, so recording results never mutates the commit being validated.
+
+```powershell
+function Invoke-CheckedNative { param([scriptblock]$Command) & $Command; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+Invoke-CheckedNative { corepack pnpm repo:production-ready -- --spec V2-029 --phase final --mode evaluate --packet docs/release/production-readiness/v2-029/reviewer-packet.md --out docs/release/production-readiness/v2-029/final-gate-evaluation.json --report json }
+# After committing only the evaluation artifact, Plan 09 evidence, and review-procedure status as S2:
+Invoke-CheckedNative { corepack pnpm repo:production-ready -- --spec V2-029 --phase final --mode validate --packet docs/release/production-readiness/v2-029/reviewer-packet.md --evaluation docs/release/production-readiness/v2-029/final-gate-evaluation.json --out "$env:TEMP/v2-029-final-gate-validation.json" --report json }
+# After an approving exact-S2 retained check and a status-only S3 commit, rerun validate for exact S3 before making the PR ready.
 ```
 
 ## Acceptance Criteria
 
 - [ ] Only `stock_sheet` and `product_image` exist as Phase 1 upload kinds.
 - [ ] Every operational record and query is tenant/store/outlet scoped and protected by forced RLS.
-- [ ] Raw object keys and signed transfer URLs are never persisted in public payloads, logs, events, metrics, support views, or consumer handoffs.
+- [ ] Raw object keys and signed transfer material are never persisted or logged; signed material appears only in the immediate authorized `no-store` creation response and is re-minted, not replayed from storage.
+- [ ] Storage-reference ciphertext authenticates domain, algorithm, envelope version, key ID, and exact row/kind/phase context; inventory counts only authenticated envelopes, and the explicit primary/decrypt-only rotation lifecycle cannot retire a live key.
+- [ ] Finalize derives type from bounded complete version-pinned bytes; client HEAD metadata, filenames, structural truncation, conflicting lengths, alternate containers, spoofed signatures, trailing data, and polyglots cannot reach scan enqueue.
 - [ ] V2-033 receives only finalized clean stock-sheet metadata; V2-025/V2-024 receive only finalized clean image variants and safe metadata.
 - [ ] Failed, cancelled, quarantined, deleted, scan-pending, and wrong-scope uploads fail closed.
+- [ ] Stale, missing, malformed, or more-than-5-minute future-skewed ClamAV signature metadata can never produce `clean`; work remains non-ready and follows the fenced retry path.
+- [ ] All ten upload problems resolve through the central taxonomy, and support metadata access requires the canonical registered/single-use bind approval, durable exact case/upload binding, canonical lookup header, production resolver, and request-local grant rather than broad cross-tenant membership.
 - [ ] New upload actions default off; emergency pause preserves safe metadata, recovery, audit, and already-published commerce behavior.
 - [ ] The plan set adds no generic file manager, customer file submission, external stock authority, or unapproved AI-originated publishing scope.

@@ -13,7 +13,7 @@
 ## Source Inputs
 
 - Baseline failure: `corepack pnpm repo:test:unit` with one failing aggregate-guardrail CLI test.
-- Flagged V2-024 task: `docs/plans/V2-024/V2-024-02-domain-validation-and-guards.md`, lines 51â€“52.
+- Flagged V2-024 task: `docs/plans/V2-024/V2-024-02-domain-validation-and-guards.md`, lines 51–52.
 - Gate implementation: `scripts/repo/source-truth-guardrail-gate.ts`.
 - Existing gate test harness: `scripts/repo/source-truth-guardrail-gate.test.mjs`.
 - Related negative-evidence policy: `scripts/repo/source-truth-forbidden-scope-gate.ts`.
@@ -52,10 +52,11 @@
 ## Verification Commands
 
 ```powershell
-node --experimental-strip-types --test --test-name-pattern "negative test" scripts/repo/source-truth-guardrail-gate.test.mjs
-node --experimental-strip-types --test scripts/repo/source-truth-guardrail-gate.test.mjs
-corepack pnpm source-truth:guardrail -- --spec V2-032 --report json
-corepack pnpm repo:test:unit
+function Invoke-CheckedNative { param([scriptblock]$Command) & $Command; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+Invoke-CheckedNative { node --experimental-strip-types --test --test-name-pattern "negative test" scripts/repo/source-truth-guardrail-gate.test.mjs }
+Invoke-CheckedNative { node --experimental-strip-types --test scripts/repo/source-truth-guardrail-gate.test.mjs }
+Invoke-CheckedNative { corepack pnpm source-truth:guardrail -- --spec V2-032 --report json }
+Invoke-CheckedNative { corepack pnpm repo:test:unit }
 ```
 
 ## Acceptance Criteria
@@ -69,5 +70,5 @@ corepack pnpm repo:test:unit
 
 - Verification ledger: `docs/release/production-readiness/v2-029/plan-01-verification.md`
 - Draft PR: [#3 feat: implement V2-029 uploads](https://github.com/Lovuwer/Zapna-v4/pull/3)
-- Slice verdict: `APPROVE_SLICE_SCOPE`
-- Full V2-029 production-readiness verdict: `BLOCK_NOT_PRODUCTION_READY` until Plans 02 through 09 complete.
+- `slice_scope_verdict: APPROVE_SLICE_SCOPE` after a clean GPT-5.6 Luna high review with no confirmed defect.
+- `production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY` until Plans 02 through 09 complete.
