@@ -590,6 +590,10 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
     root,
     v2004PlatformAuditRepairMigrationPath,
   );
+  const v2029UploadMigrationSQL = await readTextIfExists(
+    root,
+    v2029UploadMigrationPath,
+  );
   const v2029UploadQueriesSQL = await readTextIfExists(
     root,
     v2029UploadQueriesPath,
@@ -2156,7 +2160,12 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
     ),
   );
 
-  checks.push(...v2029UploadDatabaseChecks(sql, v2029UploadQueriesSQL));
+  checks.push(
+    ...v2029UploadDatabaseChecks(
+      v2029UploadMigrationSQL,
+      v2029UploadQueriesSQL,
+    ),
+  );
   checks.push(...v2024CatalogChecks(sql));
   checks.push(...sourceTruthGuardrailEventChecks(sql));
 
@@ -3138,7 +3147,34 @@ function v2029UploadDatabaseChecks(sql, querySQL) {
       ["tenant_id", "store_id", "outlet_id"],
     );
 
-  const tenantPolicyTables = v2029UploadTables.slice(0, 3);
+  const expectedPolicyNames = new Map([
+    [
+      "upload_object",
+      [
+        "upload_object_tenant_isolation",
+        "upload_object_platform_resolver_select",
+      ],
+    ],
+    [
+      "product_image_variant",
+      ["product_image_variant_tenant_isolation"],
+    ],
+    ["upload_guard_policy", ["upload_guard_policy_tenant_isolation"]],
+    [
+      "upload_support_case_scope",
+      [
+        "upload_support_case_scope_platform_bind_select",
+        "upload_support_case_scope_platform_bind_insert",
+        "upload_support_case_scope_platform_bind_update",
+        "upload_support_case_scope_platform_resolve_select",
+      ],
+    ],
+  ]);
+  const tenantPolicyTables = [
+    "upload_object",
+    "product_image_variant",
+    "upload_guard_policy",
+  ];
   const rowSecurityIsStrict =
     v2029UploadTables.every(
       (table) =>
@@ -3151,16 +3187,57 @@ function v2029UploadDatabaseChecks(sql, querySQL) {
           "i",
         ).test(activeSQL),
     ) &&
+    v2029UploadTables.every((table) =>
+      exactStringSet(
+        policyNamesForTable(activeSQL, table),
+        expectedPolicyNames.get(table) ?? [],
+      ),
+    ) &&
     tenantPolicyTables.every((table) => {
       const policyName = `${table}_tenant_isolation`;
-      return (
-        exactStringSet(policyNamesForTable(activeSQL, table), [policyName]) &&
-        tenantPolicyEnforcesCurrentTenant(
-          policyDefinition(activeSQL, policyName, table),
-        )
+      return tenantPolicyEnforcesCurrentTenant(
+        policyDefinition(activeSQL, policyName, table),
       );
     }) &&
-    policyNamesForTable(activeSQL, "upload_support_case_scope").length === 0;
+    platformPolicyIsExact(
+      activeSQL,
+      "upload_object_platform_resolver_select",
+      "upload_object",
+      "SELECT",
+      [
+        "v2_029_upload_worker_discover",
+        "v2_029_upload_worker_resolve",
+        "v2_029_upload_support_case_resolve",
+      ],
+    ) &&
+    platformPolicyIsExact(
+      activeSQL,
+      "upload_support_case_scope_platform_bind_select",
+      "upload_support_case_scope",
+      "SELECT",
+      ["v2_029_upload_support_case_bind"],
+    ) &&
+    platformPolicyIsExact(
+      activeSQL,
+      "upload_support_case_scope_platform_bind_insert",
+      "upload_support_case_scope",
+      "INSERT",
+      ["v2_029_upload_support_case_bind"],
+    ) &&
+    platformPolicyIsExact(
+      activeSQL,
+      "upload_support_case_scope_platform_bind_update",
+      "upload_support_case_scope",
+      "UPDATE",
+      ["v2_029_upload_support_case_bind"],
+    ) &&
+    platformPolicyIsExact(
+      activeSQL,
+      "upload_support_case_scope_platform_resolve_select",
+      "upload_support_case_scope",
+      "SELECT",
+      ["v2_029_upload_support_case_resolve"],
+    );
 
   const uploadConstraintsAreExact =
     exactInCheckConstraint(
@@ -3528,7 +3605,172 @@ function namedIndexMatches(sql, expected) {
   return actualPredicate === expectedPredicate;
 }
 
+function platformPolicyIsExact(
+  sql,
+  policyName,
+  tableName,
+  expectedCommand,
+  expectedActions,
+) {
+  const policy = policyDefinition(sql, policyName, tableName);
+  const commands = Array.from(
+    policy.matchAll(/\bFOR\s+(ALL|SELECT|INSERT|UPDATE|DELETE)\b/gi),
+  ).map((match) => (match[1] ?? "").toUpperCase());
+  if (
+    policy === "" ||
+    commands.length !== 1 ||
+    commands[0] !== expectedCommand
+  ) {
+    return false;
+  }
+  const using = parenthesizedClauseAfter(policy, /\bUSING\b/i);
+  const withCheck = parenthesizedClauseAfter(policy, /\bWITH\s+CHECK\b/i);
+  if (expectedCommand === "SELECT") {
+    return (
+      withCheck === "" &&
+      platformPolicyExpressionIsExact(using, expectedActions)
+    );
+  }
+  if (expectedCommand === "INSERT") {
+    return (
+      using === "" &&
+      platformPolicyExpressionIsExact(withCheck, expectedActions)
+    );
+  }
+  if (expectedCommand === "UPDATE") {
+    return (
+      platformPolicyExpressionIsExact(using, expectedActions) &&
+      platformPolicyExpressionIsExact(withCheck, expectedActions)
+    );
+  }
+  return false;
+}
+
+function platformPolicyExpressionIsExact(expression, expectedActions) {
+  const terms = splitTopLevelAnd(oneLine(expression));
+  if (terms.length !== 3) {
+    return false;
+  }
+  const platformSentinel = new RegExp(
+    `^${currentTenantSettingPattern()}\\s*=\\s*${platformTenantPattern()}$`,
+    "i",
+  );
+  const actorContext =
+    /^NULLIF\s*\(\s*current_setting\s*\(\s*['"]app\.actor_id['"]\s*,\s*true\s*\)\s*,\s*''\s*\)\s+IS\s+NOT\s+NULL$/i;
+  const platformSentinelTerms = terms.filter((term) =>
+    platformSentinel.test(oneLine(term)),
+  );
+  const actorContextTerms = terms.filter((term) =>
+    actorContext.test(oneLine(term)),
+  );
+  const actionTerms = terms.filter((term) =>
+    platformActionTermIsExact(oneLine(term), expectedActions),
+  );
+  return (
+    platformSentinelTerms.length === 1 &&
+    actorContextTerms.length === 1 &&
+    actionTerms.length === 1
+  );
+}
+
+function platformActionTermIsExact(term, expectedActions) {
+  const setting = String.raw`current_setting\s*\(\s*['"]app\.platform_action['"]\s*,\s*true\s*\)`;
+  if (expectedActions.length === 1) {
+    return new RegExp(
+      `^${setting}\\s*=\\s*'${escapeRegExp(expectedActions[0])}'$`,
+      "i",
+    ).test(term);
+  }
+  const match = new RegExp(`^${setting}\\s+IN\\s*\\((.*)\\)$`, "i").exec(
+    term,
+  );
+  if (!match) {
+    return false;
+  }
+  const literalList = match[1] ?? "";
+  if (
+    !/^\s*'(?:[^']|'')*'(?:\s*,\s*'(?:[^']|'')*')*\s*$/.test(
+      literalList,
+    )
+  ) {
+    return false;
+  }
+  const actualActions = Array.from(
+    literalList.matchAll(/'((?:[^']|'')*)'/g),
+  ).map((literal) => (literal[1] ?? "").replaceAll("''", "'"));
+  return exactStringSet(actualActions, expectedActions);
+}
+
+function splitTopLevelAnd(expression) {
+  const terms = [];
+  let start = 0;
+  let depth = 0;
+  let inSingleQuote = false;
+  for (let index = 0; index < expression.length; index++) {
+    const char = expression[index];
+    const next = expression[index + 1];
+    if (inSingleQuote) {
+      if (char === "'" && next === "'") {
+        index++;
+        continue;
+      }
+      if (char === "'") {
+        inSingleQuote = false;
+      }
+      continue;
+    }
+    if (char === "'") {
+      inSingleQuote = true;
+      continue;
+    }
+    if (char === "(") {
+      depth++;
+      continue;
+    }
+    if (char === ")") {
+      depth--;
+      if (depth < 0) {
+        return [];
+      }
+      continue;
+    }
+    if (
+      depth === 0 &&
+      expression.slice(index, index + 3).toUpperCase() === "AND" &&
+      /[^A-Za-z0-9_]/.test(expression[index - 1] ?? " ") &&
+      /[^A-Za-z0-9_]/.test(expression[index + 3] ?? " ")
+    ) {
+      terms.push(expression.slice(start, index).trim());
+      start = index + 3;
+      index += 2;
+    }
+  }
+  if (inSingleQuote || depth !== 0) {
+    return [];
+  }
+  terms.push(expression.slice(start).trim());
+  return terms.filter(Boolean);
+}
+
 function v2029SafeMetadataQueryIsStrict(sql) {
+  const canonicalProjection = [
+    "upload_id",
+    "tenant_id",
+    "store_id",
+    "outlet_id",
+    "kind",
+    "state",
+    "original_filename",
+    "declared_content_type",
+    "detected_content_type",
+    "final_size_bytes",
+    "content_sha256",
+    "scan_state",
+    "processing_state",
+    "uploader_actor_id",
+    "created_at",
+    "updated_at",
+  ];
   const queries = sqlcNamedQueries(sql, "GetV2029UploadSafeMetadata");
   if (queries.length !== 1 || queries[0].command.toLowerCase() !== "one") {
     return false;
@@ -3552,23 +3794,26 @@ function v2029SafeMetadataQueryIsStrict(sql) {
     return false;
   }
   const projection = select[1]?.trim() ?? "";
-  const projectionWithoutLiterals = stripSQLStringLiterals(projection);
-  const unsafeProjection =
-    /(?:^|[^a-z0-9])(?:storage_reference_envelope|object_?key|sealed|signed|presigned|transfer)(?=$|[^a-z0-9])/i;
   const projectedColumns = projection
     .split(",")
     .map((column) => oneLine(column))
     .filter(Boolean);
-  if (
-    projectedColumns.length === 0 ||
-    /\*/.test(projectionWithoutLiterals) ||
-    unsafeProjection.test(projectionWithoutLiterals) ||
-    !projectedColumns.every((column) =>
-      /^(?:upload_object\s*\.\s*)?[a-z_][a-z0-9_]*(?:\s+AS\s+[a-z_][a-z0-9_]*)?$/i.test(
-        column,
-      ),
-    )
-  ) {
+  if (projectedColumns.length !== canonicalProjection.length) {
+    return false;
+  }
+  const projectionIsExact = projectedColumns.every((column, index) => {
+    const parsed = /^(?:upload_object\s*\.\s*)?([a-z_][a-z0-9_]*)(?:\s+(?:AS\s+)?([a-z_][a-z0-9_]*))?$/i.exec(
+      column,
+    );
+    const expected = canonicalProjection[index];
+    if (!parsed || !expected) {
+      return false;
+    }
+    const source = (parsed[1] ?? "").toLowerCase();
+    const output = (parsed[2] ?? parsed[1] ?? "").toLowerCase();
+    return source === expected && output === expected;
+  });
+  if (!projectionIsExact) {
     return false;
   }
   const where = /^\s*WHERE\b([\s\S]*)$/i.exec(select[2] ?? "")?.[1] ?? "";
@@ -3579,17 +3824,25 @@ function v2029SafeMetadataQueryIsStrict(sql) {
   ) {
     return false;
   }
-  return [
-    ["tenant_id", 1],
-    ["store_id", 2],
-    ["outlet_id", 3],
-    ["upload_id", 4],
-  ].every(([column, parameter]) =>
-    new RegExp(
-      `(?:^|\\bAND\\b)\\s*(?:upload_object\\s*\\.\\s*)?${column}\\s*=\\s*\\$${parameter}(?=\\s*(?:\\bAND\\b|$))`,
-      "i",
-    ).test(normalizedWhere),
-  );
+  const expectedPredicates = new Set([
+    "tenant_id:$1",
+    "store_id:$2",
+    "outlet_id:$3",
+    "upload_id:$4",
+  ]);
+  const predicates = splitTopLevelAnd(normalizedWhere);
+  if (predicates.length !== expectedPredicates.size) {
+    return false;
+  }
+  const actualPredicates = predicates.map((predicate) => {
+    const parsed = /^(?:upload_object\s*\.\s*)?(tenant_id|store_id|outlet_id|upload_id)\s*=\s*(\$[1-4])$/i.exec(
+      oneLine(predicate),
+    );
+    return parsed
+      ? `${(parsed[1] ?? "").toLowerCase()}:${parsed[2] ?? ""}`
+      : "";
+  });
+  return exactStringSet(actualPredicates, Array.from(expectedPredicates));
 }
 
 function sqlcNamedQueries(sql, queryName) {
