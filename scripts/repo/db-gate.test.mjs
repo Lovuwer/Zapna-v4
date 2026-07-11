@@ -1808,6 +1808,8 @@ test("database gate accepts tenant policies that explicitly exclude the platform
   await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
   await writeV2032Migration(root, validV2032GuardrailEventMigrationFixture());
   await writeV2024Migration(root, validV2024CatalogMigrationFixture());
+  await writeV2029Migration(root, validV2029UploadMigrationFixture());
+  await writeV2029Queries(root, validV2029UploadQueriesFixture());
 
   const checks = await dbGate.collectDatabaseMigrationChecks(root);
 
