@@ -8,6 +8,13 @@ import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import openapiTS, { astToString, COMMENT_HEADER } from "openapi-typescript";
 
+import {
+  CANONICAL_API_MAJOR as API_MAJOR,
+  isCanonicalVersionedAPIPathTemplate,
+  isHTTPMethod,
+  parseCanonicalHTTPRoutePattern,
+} from "./api-route-pattern.ts";
+
 const OPENAPI_PATH = "packages/api-contracts/openapi/storefront-api.v1.openapi.json";
 const COMPAT_BASELINE_PATH = "packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json";
 const LEGACY_OPENAPI_ALIAS_PATH = "packages/api-contracts/openapi/core.v1.json";
@@ -28,9 +35,7 @@ const MANIFEST_PATH = "packages/api-client-ts/openapi-client-manifest.json";
 const CLIENT_PACKAGE_PATH = "packages/api-client-ts/package.json";
 const OPENAPI_TYPESCRIPT_VERSION = "7.8.0";
 const REDOCLY_VERSION = "2.35.1";
-const API_MAJOR = 1;
 const CHANGE_RANK = { none: 0, patch: 1, additive: 2, breaking: 3 };
-const HTTP_METHODS = new Set(["get", "put", "post", "delete", "options", "head", "patch", "trace"]);
 const VALID_ZAPNA_AUTH_CLASSES = new Set(["none", "bearer", "internal_network", "service_token", "provider_signature"]);
 const VALID_ZAPNA_TENANT_SOURCES = new Set(["none", "jwt_membership", "object_lookup", "provider_mapping", "platform_case", "worker_source"]);
 const STABLE_ZAPNA_LITERAL_PATTERN = /^[a-z][a-z0-9]*(?:[._][a-z0-9]+)*$/;
@@ -150,8 +155,12 @@ const V2_026_STEP_UP_ACTIONS = [
   { action_key: "csam_evidence_view", owner_spec_id: "V2-022", capability: "trust_safety.evidence.view", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 60, target_binding: "case", two_person_policy: "required", route_patterns: ["POST /v1/admin/trust-safety/evidence/{case_id}/view-session"], audit_event: "auth.step_up.denied", registry_version: 1 },
   { action_key: "gstn_credential_update", owner_spec_id: "V2-040", capability: "tenant.gstn_credentials.write", allowed_actor_types: ["tenant_member"], proof_policy: "staff_totp_or_webauthn", ttl_seconds: 120, target_binding: "tenant", two_person_policy: "conditional_by_payload", route_patterns: ["PUT /v1/operator/gstn-credentials"], audit_event: "auth.step_up.denied", registry_version: 1 },
   { action_key: "network_policy_change", owner_spec_id: "V2-030", capability: "platform.network_policy.write", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 120, target_binding: "resource", two_person_policy: "required", route_patterns: ["PUT /v1/admin/network-policy/{policy_id}"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "v2_029_upload_support_case_bind", owner_spec_id: "V2-029", capability: "upload.metadata_read", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 120, target_binding: "resource", two_person_policy: "required", route_patterns: ["CLI upload-access-provision bind"], audit_event: "auth.step_up.consumed", registry_version: 1 },
 ];
 const V2_026_STEP_UP_ACTION_BY_KEY = new Map(V2_026_STEP_UP_ACTIONS.map((action) => [action.action_key, action]));
+const V2_026_ALLOWED_NON_HTTP_STEP_UP_OPERATIONS = new Map([
+  ["v2_029_upload_support_case_bind", new Set(["CLI upload-access-provision bind"])],
+]);
 const V2_026_BLOCKED_STEP_UP_ACTION_KEYS = [
   "account_merge",
   "dpdp_erasure_request",
@@ -445,7 +454,7 @@ export async function lintOpenAPI(root) {
     const routeRootAllowed = isAllowedAPIPath(path, spec) || isRetiredV2050CompatibilityAliasPath(path, item, spec);
     checks.push(check(routeRootAllowed, routeRootCode, `${path} uses an allowed ${routeRootLabel} route root.`, `${path} is not an allowed ${routeRootLabel} route root.`, [OPENAPI_PATH]));
     for (const [method, operation] of Object.entries(item)) {
-      if (!HTTP_METHODS.has(method.toLowerCase())) continue;
+      if (!isHTTPMethod(method)) continue;
       const opPath = `${path} ${method.toUpperCase()}`;
       checks.push(check(Boolean(operation.operationId), "API-LINT-OPERATION-ID", `${opPath} has operationId.`, `${opPath} must define operationId.`, [OPENAPI_PATH]));
       for (const extension of [
@@ -660,7 +669,7 @@ function collectOperations(openapi) {
   const operations = [];
   for (const [path, item] of Object.entries(openapi.paths ?? {})) {
     for (const [method, operation] of Object.entries(item)) {
-      if (!HTTP_METHODS.has(method.toLowerCase())) continue;
+      if (!isHTTPMethod(method)) continue;
       const successRef = operation.responses?.["200"]?.content?.["application/json"]?.schema?.["$ref"] ?? "";
       operations.push({
         key: `${method.toLowerCase()} ${path}`,
@@ -1285,7 +1294,7 @@ function isRetiredV2050CompatibilityAliasPath(path, item, spec) {
   if (!usesCurrentAPIRouteRoots(spec) || path !== "/v1/version" || !item || typeof item !== "object") {
     return false;
   }
-  const methods = Object.entries(item).filter(([method]) => HTTP_METHODS.has(method.toLowerCase()));
+  const methods = Object.entries(item).filter(([method]) => isHTTPMethod(method));
   return methods.length === 1 && methods[0][0].toLowerCase() === "get" && methods[0][1]?.operationId === "getVersion";
 }
 
@@ -1295,6 +1304,7 @@ export function isAllowedAPIPath(path, spec) {
   if (!usesCurrentAPIRouteRoots(spec)) return isAllowedV2004Path(path);
   if (["/health", "/readiness", "/metrics", "/v1/openapi.json"].includes(path)) return true;
   if (isStaticAssetPath(path)) return true;
+  if (!isCanonicalVersionedAPIPathTemplate(path)) return false;
   if (path === "/v1/_meta" || path.startsWith("/v1/_meta/")) return true;
   if (
     path.startsWith("/v1/op/") ||
@@ -1646,6 +1656,16 @@ export async function collectV2026GeneratedArtifactChecks(root) {
   const expectedStepUpFixture = expectedV2026StepUpActionFixture();
   const expectedProblemFixture = expectedV2026AuthProblemCodeFixture();
 
+  const routePatternFindings = collectV2026StepUpRoutePatternFindings(V2_026_STEP_UP_ACTIONS);
+  checks.push(check(
+    routePatternFindings.length === 0,
+    "API-LINT-V2-026-STEP-UP-ROUTE-PATTERNS",
+    "Every step-up action uses a valid HTTP route pattern or an explicitly allowlisted non-HTTP operation identity.",
+    `Fix invalid step-up route patterns: ${routePatternFindings.map((finding) => finding.message).join("; ")}.`,
+    ["specs/_step_up_action_registry.md", V2_026_STEP_UP_ACTIONS_FIXTURE_PATH]
+  ));
+  checks.at(-1).findings = routePatternFindings;
+
   const stepUpFixture = await safeReadJson(join(root, V2_026_STEP_UP_ACTIONS_FIXTURE_PATH));
   const stepUpFixtureMatches = stepUpFixture.ok && stableStringify(stepUpFixture.value) === stableStringify(expectedStepUpFixture);
   checks.push(check(
@@ -1697,7 +1717,7 @@ function expectedV2026StepUpActionFixture() {
     source: "specs/_step_up_action_registry.md",
     actions: V2_026_STEP_UP_ACTIONS,
     route_inventory: V2_026_STEP_UP_ACTIONS.flatMap((action) =>
-      action.route_patterns.map((routePattern) => {
+      v2026HTTPRoutePatterns(action).map((routePattern) => {
         const route = routePatternToInventoryRoute(routePattern);
         const inventoryKey = `${route.method} ${route.path}:${action.action_key}`;
         return {
@@ -2006,7 +2026,7 @@ function collectV2026RouteMetadataFindings(openapi, routeInventory) {
   const findings = [];
   const registryActionsByRoute = new Map();
   for (const action of V2_026_STEP_UP_ACTIONS) {
-    for (const routePattern of action.route_patterns) {
+    for (const routePattern of v2026HTTPRoutePatterns(action)) {
       const existing = registryActionsByRoute.get(routePattern) ?? [];
       existing.push(action);
       registryActionsByRoute.set(routePattern, existing);
@@ -2022,7 +2042,7 @@ function collectV2026RouteMetadataFindings(openapi, routeInventory) {
 
   for (const [path, item] of Object.entries(openapi.paths ?? {})) {
     for (const [method, operation] of Object.entries(item ?? {})) {
-      if (!HTTP_METHODS.has(method.toLowerCase())) continue;
+      if (!isHTTPMethod(method)) continue;
       const routeKey = `${method.toUpperCase()} ${path}`;
       const actionKeys = collectV2026StepUpActionKeys(operation);
       const registeredRouteActions = registryActionsByRoute.get(routeKey) ?? [];
@@ -2105,7 +2125,7 @@ function collectV2026RouteMetadataFindings(openapi, routeInventory) {
   }
 
   for (const action of V2_026_STEP_UP_ACTIONS) {
-    for (const routePattern of action.route_patterns) {
+    for (const routePattern of v2026HTTPRoutePatterns(action)) {
       const routeKey = `${routePattern}:${action.action_key}`;
       if (!openapiRouteInventory.has(routeKey) && !disabledRouteInventory.has(routeKey)) {
         findings.push({ route: routePattern, message: `${routePattern} for ${action.action_key} is absent from OpenAPI route metadata and route_inventory.` });
@@ -2180,12 +2200,52 @@ function isV2026LocalRefreshAuthorityRoute(path, operation) {
 }
 
 function routePatternToInventoryRoute(routePattern) {
-  const separator = routePattern.indexOf(" ");
-  if (separator < 0) return { method: "", path: routePattern };
-  return {
-    method: routePattern.slice(0, separator),
-    path: routePattern.slice(separator + 1),
-  };
+  return parseCanonicalHTTPRoutePattern(routePattern) ?? { method: "", path: routePattern };
+}
+
+export function collectV2026StepUpRoutePatternFindings(actions) {
+  const findings = [];
+  for (const action of actions) {
+    const actionKey = typeof action?.action_key === "string" ? action.action_key : "<invalid-action-key>";
+    if (!Array.isArray(action?.route_patterns)) {
+      findings.push({
+        action_key: actionKey,
+        route_pattern: action?.route_patterns,
+        message: `${actionKey} must declare route_patterns as an array of valid HTTP route patterns.`,
+      });
+      continue;
+    }
+    if (action.route_patterns.length === 0) {
+      findings.push({
+        action_key: actionKey,
+        route_pattern: undefined,
+        message: `${actionKey} must declare at least one valid HTTP route pattern or explicitly allowlisted non-HTTP operation identity.`,
+      });
+      continue;
+    }
+    for (const routePattern of action.route_patterns) {
+      if (classifyV2026StepUpRoutePattern(actionKey, routePattern) !== "invalid") continue;
+      findings.push({
+        action_key: actionKey,
+        route_pattern: routePattern,
+        message: `${actionKey} route pattern ${JSON.stringify(routePattern)} must be a valid HTTP route pattern or the exact allowlisted non-HTTP operation identity.`,
+      });
+    }
+  }
+  return findings;
+}
+
+function v2026HTTPRoutePatterns(action) {
+  if (!Array.isArray(action?.route_patterns)) return [];
+  return action.route_patterns.filter((routePattern) =>
+    classifyV2026StepUpRoutePattern(action.action_key, routePattern) === "http");
+}
+
+function classifyV2026StepUpRoutePattern(actionKey, routePattern) {
+  if (typeof routePattern !== "string") return "invalid";
+  if (parseCanonicalHTTPRoutePattern(routePattern)) return "http";
+  if (V2_026_ALLOWED_NON_HTTP_STEP_UP_OPERATIONS.get(actionKey)?.has(routePattern)) return "non_http";
+  return "invalid";
 }
 
 async function safeReadJson(path) {

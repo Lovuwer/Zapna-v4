@@ -839,6 +839,65 @@ test("V2-026 auth surface checks accept committed generated registry fixtures", 
   assert.deepEqual(checks.filter((check) => check.status === "fail"), []);
 });
 
+test("V2-029 support bind stays additive and absent from HTTP route inventory", async () => {
+  const fixture = JSON.parse(await readFixture("packages/api-contracts/fixtures/v2-026-step-up-actions.valid.json"));
+  const action = fixture.actions.find((candidate) => candidate.action_key === "v2_029_upload_support_case_bind");
+
+  assert.equal(action?.audit_event, "auth.step_up.consumed");
+  assert.deepEqual(action?.route_patterns, ["CLI upload-access-provision bind"]);
+  assert.equal(fixture.route_inventory.some((route) => route.action_key === "v2_029_upload_support_case_bind"), false);
+});
+
+test("V2-026 route-pattern validation only exempts the exact V2-029 non-HTTP operation", () => {
+  assert.equal(typeof apiGate.collectV2026StepUpRoutePatternFindings, "function");
+
+  const validActions = [
+    { action_key: "account_delete", route_patterns: ["DELETE /v1/users/me"] },
+    { action_key: "v2_029_upload_support_case_bind", route_patterns: ["CLI upload-access-provision bind"] },
+  ];
+  assert.deepEqual(apiGate.collectV2026StepUpRoutePatternFindings(validActions), []);
+
+  const findings = apiGate.collectV2026StepUpRoutePatternFindings([
+    { action_key: "v2_029_upload_support_case_bind", route_patterns: ["CLI upload-access-provision revoke"] },
+    { action_key: "future_non_http_action", route_patterns: ["CLI upload-access-provision bind"] },
+    { action_key: "malformed_http_action", route_patterns: ["POTS /v1/uploads"] },
+    { action_key: "empty_http_action", route_patterns: [] },
+    { action_key: "zero_major_http_action", route_patterns: ["GET /v0/uploads"] },
+    { action_key: "uppercase_http_action", route_patterns: ["GET /v1/Uploads"] },
+    { action_key: "double_slash_http_action", route_patterns: ["GET /v1/uploads//items"] },
+    { action_key: "query_http_action", route_patterns: ["GET /v1/uploads?state=ready"] },
+    { action_key: "fragment_http_action", route_patterns: ["GET /v1/uploads#ready"] },
+    { action_key: "malformed_template_http_action", route_patterns: ["GET /v1/uploads/{upload_id"] },
+  ]);
+
+  assert.deepEqual(findings.map((finding) => finding.action_key), [
+    "v2_029_upload_support_case_bind",
+    "future_non_http_action",
+    "malformed_http_action",
+    "empty_http_action",
+    "zero_major_http_action",
+    "uppercase_http_action",
+    "double_slash_http_action",
+    "query_http_action",
+    "fragment_http_action",
+    "malformed_template_http_action",
+  ]);
+  assert(findings.every((finding) => /valid HTTP route pattern/.test(finding.message)));
+
+  assert.equal(apiGate.isAllowedAPIPath("/v1/_meta/routes", "V2-050"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/auth/.well-known/jwks.json", "V2-050"), true);
+  for (const malformedPath of [
+    "/v0/uploads",
+    "/v1/Uploads",
+    "/v1/uploads//items",
+    "/v1/uploads?state=ready",
+    "/v1/uploads#ready",
+    "/v1/uploads/{upload_id",
+  ]) {
+    assert.equal(apiGate.isAllowedAPIPath(malformedPath, "V2-050"), false, malformedPath);
+  }
+});
+
 test("V2-026 auth problem-code fixture matches the stable spec table", async () => {
   const fixture = JSON.parse(await readFixture("packages/api-contracts/fixtures/v2-026-auth-problem-codes.valid.json"));
   const specRows = parseV2026StableProblemCodeRows(await readFixture("specs/V2-026-auth-step-up-hardening.md"));

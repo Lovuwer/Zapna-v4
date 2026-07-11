@@ -36,7 +36,7 @@ VALUES
     'V2-004/V2-050',
     'API Platform',
     'internal',
-    ARRAY['internal_service', 'generated_service_client']::TEXT[],
+    ARRAY['internal_service']::TEXT[],
     '{}'::jsonb,
     'active',
     '00000000-0000-0000-0000-000000029000'

@@ -2,6 +2,7 @@ package authstepup
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -102,8 +103,8 @@ func ValidateStepUpAction(action StepUpAction) error {
 			return errors.New("step-up action route pattern is blank")
 		}
 	}
-	if strings.TrimSpace(action.AuditEvent) == "" {
-		return errors.New("step-up action audit event is required")
+	if !validStepUpRegistryAuditEvent(action.AuditEvent) {
+		return errors.New("step-up action audit event is invalid")
 	}
 	if !ValidEnforcementMode(action.EnforcementMode) {
 		return errors.New("step-up action enforcement mode is invalid")
@@ -249,7 +250,45 @@ func stepUpActionFromDB(row db.AuthStepUpAction) (StepUpAction, error) {
 	for _, actorType := range row.AllowedActorTypes {
 		action.AllowedActorTypes = append(action.AllowedActorTypes, ActorType(actorType))
 	}
-	return action, ValidateStepUpAction(action)
+	if err := ValidateStepUpAction(action); err != nil {
+		return StepUpAction{}, err
+	}
+	if err := validateGeneratedStepUpActionMetadata(action); err != nil {
+		return StepUpAction{}, err
+	}
+	return action, nil
+}
+
+func validateGeneratedStepUpActionMetadata(action StepUpAction) error {
+	generated, ok := GeneratedStepUpActionMetadataByKey(action.ActionKey)
+	if !ok {
+		return fmt.Errorf("step-up action %q is absent from generated metadata", action.ActionKey)
+	}
+	if action.OwnerSpecID != generated.OwnerSpecID ||
+		action.Capability != generated.Capability ||
+		!slices.Equal(action.AllowedActorTypes, generated.AllowedActorTypes) ||
+		action.ProofPolicy != generated.ProofPolicy ||
+		action.TTLSeconds != generated.TTLSeconds ||
+		action.TargetBinding != generated.TargetBinding ||
+		action.TwoPersonPolicy != generated.TwoPersonPolicy ||
+		!slices.Equal(action.RoutePatterns, generated.RoutePatterns) ||
+		action.AuditEvent != generated.AuditEvent ||
+		action.RegistryVersion != generated.RegistryVersion {
+		return fmt.Errorf("step-up action %q stable metadata differs from generated metadata", action.ActionKey)
+	}
+	return nil
+}
+
+func validStepUpRegistryAuditEvent(event string) bool {
+	switch SecurityEventName(strings.TrimSpace(event)) {
+	case EventAuthStepUpChallengeCreated,
+		EventAuthStepUpProofVerified,
+		EventAuthStepUpDenied,
+		EventAuthStepUpConsumed:
+		return true
+	default:
+		return false
+	}
 }
 
 func validStepUpActorType(actorType ActorType) bool {

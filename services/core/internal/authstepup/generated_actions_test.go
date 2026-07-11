@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-func TestGeneratedActionsMatchV2026PlanRows(t *testing.T) {
+func TestGeneratedActionsMatchCanonicalRegistryRows(t *testing.T) {
 	rows := expectedStepUpRegistryRows()
 	keys := GeneratedStepUpActionKeys()
 	if got, want := len(keys), len(rows); got != want {
@@ -46,15 +46,42 @@ func TestGeneratedActionsMatchV2026PlanRows(t *testing.T) {
 	}
 }
 
+func TestGeneratedActionsPreserveV2026BaseMigrationAsSubset(t *testing.T) {
+	baseRows := parseGeneratedActionMigrationFile(t, filepath.Join("..", "..", "migrations", "202606290053_v2_026_auth_step_up_hardening.sql"))
+	wantRows := expectedV2026BaseStepUpRegistryRows()
+	if got, want := len(baseRows), len(wantRows); got != want {
+		t.Fatalf("V2-026 base migration action count = %d, want %d", got, want)
+	}
+	for _, expected := range wantRows {
+		actual, ok := baseRows[expected.ActionKey]
+		if !ok {
+			t.Fatalf("V2-026 base migration action %q missing", expected.ActionKey)
+		}
+		assertGeneratedActionRow(t, "V2-026 base migration", GeneratedStepUpActionMetadata{
+			ActionKey:         expected.ActionKey,
+			OwnerSpecID:       expected.OwnerSpecID,
+			Capability:        expected.Capability,
+			AllowedActorTypes: expected.AllowedActorTypes,
+			ProofPolicy:       expected.ProofPolicy,
+			TTLSeconds:        expected.TTLSeconds,
+			TargetBinding:     expected.TargetBinding,
+			TwoPersonPolicy:   expected.TwoPersonPolicy,
+			RoutePatterns:     expected.RoutePatterns,
+			AuditEvent:        expected.AuditEvent,
+			RegistryVersion:   expected.RegistryVersion,
+		}, actual)
+	}
+}
+
 func TestGeneratedActionsMatchRegistrySpecAndMigrationSeed(t *testing.T) {
 	specRows := parseGeneratedActionMarkdownRows(t)
 	migrationRows := parseGeneratedActionMigrationRows(t)
 
 	if got, want := sortedGeneratedActionKeys(specRows), GeneratedStepUpActionKeys(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("generated action keys differ from specs/_step_up_action_registry.md:\ngot  %#v\nwant %#v", want, got)
+		t.Fatalf("generated action keys differ from specs/_step_up_action_registry.md:\ngot  %#v\nwant %#v", got, want)
 	}
 	if got, want := sortedGeneratedActionKeys(migrationRows), GeneratedStepUpActionKeys(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("generated action keys differ from auth_step_up_action migration seed:\ngot  %#v\nwant %#v", want, got)
+		t.Fatalf("generated action keys differ from auth_step_up_action migration seed:\ngot  %#v\nwant %#v", got, want)
 	}
 
 	for actionKey, fromSpec := range specRows {
@@ -130,8 +157,8 @@ func parseGeneratedActionMarkdownRows(t *testing.T) map[string]parsedGeneratedAc
 			continue
 		}
 		cells := markdownCells(line)
-		if len(cells) != 9 {
-			t.Fatalf("registry Markdown row has %d cells, want 9: %s", len(cells), line)
+		if len(cells) != 10 {
+			t.Fatalf("registry Markdown row has %d cells, want 10: %s", len(cells), line)
 		}
 		key := trimBackticks(cells[0])
 		rows[key] = parsedGeneratedActionRow{
@@ -144,7 +171,7 @@ func parseGeneratedActionMarkdownRows(t *testing.T) map[string]parsedGeneratedAc
 			TargetBinding:     TargetBinding(cells[6]),
 			TwoPersonPolicy:   TwoPersonPolicy(trimBackticks(cells[7])),
 			RoutePatterns:     parseMarkdownRoutePatterns(cells[8]),
-			AuditEvent:        string(EventAuthStepUpDenied),
+			AuditEvent:        trimBackticks(cells[9]),
 			RegistryVersion:   1,
 		}
 	}
@@ -153,11 +180,44 @@ func parseGeneratedActionMarkdownRows(t *testing.T) map[string]parsedGeneratedAc
 
 func parseGeneratedActionMigrationRows(t *testing.T) map[string]parsedGeneratedActionRow {
 	t.Helper()
-	path := filepath.Join("..", "..", "migrations", "202606290053_v2_026_auth_step_up_hardening.sql")
-	text := readGeneratedActionFixture(t, path)
-	rowPattern := regexp.MustCompile(`\('([^']+)', '([^']+)', '([^']+)', ARRAY\[(.*?)\]::TEXT\[\], '([^']+)', ([0-9]+), '([^']+)', '([^']+)', ARRAY\[(.*?)\]::TEXT\[\], '([^']+)', false, 'shadow', ([0-9]+)\)`)
+	directory := filepath.Join("..", "..", "migrations")
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatalf("read %s: %v", directory, err)
+	}
+	rows := map[string]parsedGeneratedActionRow{}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
+			continue
+		}
+		path := filepath.Join(directory, entry.Name())
+		text := readGeneratedActionFixture(t, path)
+		if !strings.Contains(text, "INSERT INTO auth_step_up_action") {
+			continue
+		}
+		for actionKey, row := range parseGeneratedActionMigrationText(t, path, text) {
+			if _, exists := rows[actionKey]; exists {
+				t.Fatalf("auth_step_up_action %q is seeded by more than one migration", actionKey)
+			}
+			rows[actionKey] = row
+		}
+	}
+	return rows
+}
+
+func parseGeneratedActionMigrationFile(t *testing.T, path string) map[string]parsedGeneratedActionRow {
+	t.Helper()
+	return parseGeneratedActionMigrationText(t, path, readGeneratedActionFixture(t, path))
+}
+
+func parseGeneratedActionMigrationText(t *testing.T, path string, text string) map[string]parsedGeneratedActionRow {
+	t.Helper()
+	rowPattern := regexp.MustCompile(`(?s)\(\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*ARRAY\[(.*?)\]::TEXT\[\]\s*,\s*'([^']+)'\s*,\s*([0-9]+)\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*ARRAY\[(.*?)\]::TEXT\[\]\s*,\s*'([^']+)'\s*,\s*false\s*,\s*'shadow'\s*,\s*([0-9]+)\s*\)`)
 	rows := map[string]parsedGeneratedActionRow{}
 	for _, match := range rowPattern.FindAllStringSubmatch(text, -1) {
+		if _, exists := rows[match[1]]; exists {
+			t.Fatalf("%s seeds auth_step_up_action %q more than once", path, match[1])
+		}
 		rows[match[1]] = parsedGeneratedActionRow{
 			ActionKey:         match[1],
 			OwnerSpecID:       match[2],

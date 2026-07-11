@@ -2,17 +2,22 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/zapna/core/internal/observability"
 )
 
 const PlatformTenantID = "00000000-0000-0000-0000-000000000000"
+
+const tenantScopeRestoreTimeout = 5 * time.Second
 
 type Beginner interface{}
 
@@ -70,23 +75,75 @@ func ErrorCode(err error) string {
 }
 
 func WithTenant(ctx context.Context, beginner any, tenant TenantContext, fn func(context.Context, Tx) error) error {
-	if tenant.TenantID == "" {
+	tenantID, err := normalizedTenantScopeID(tenant.TenantID)
+	if err != nil {
 		recordRLSDenial("tenant_context", "validate")
-		return codedError{code: "tenant.required", err: errors.New("tenant context is required")}
+		return err
 	}
-	if ambiguousTenant(tenant.TenantID, tenant.CandidateTenantIDs) {
+	if ambiguousTenant(tenantID, tenant.CandidateTenantIDs) {
 		recordRLSDenial("tenant_context", "validate")
 		return codedError{code: "tenant.context_ambiguous", err: errors.New("tenant context is ambiguous")}
-	}
-	if tenant.TenantID == PlatformTenantID {
-		recordRLSDenial("tenant_context", "validate")
-		return codedError{code: "tenant.context_ambiguous", err: errors.New("platform sentinel tenant requires audited platform context")}
 	}
 	if tenant.RequestID == "" || tenant.ActorID == "" {
 		recordRLSDenial("tenant_context", "validate")
 		return codedError{code: "tenant.required", err: errors.New("request and actor context are required")}
 	}
-	return withLocalSettings(ctx, beginner, tenant.TenantID, tenant.RequestID, tenant.ActorID, "", fn)
+	return withLocalSettings(ctx, beginner, tenantID, tenant.RequestID, tenant.ActorID, "", fn)
+}
+
+// WithTenantScopeTx temporarily narrows a caller-owned transaction to one
+// tenant and restores its prior tenant context before returning. A platform
+// caller must already carry an audited platform action; request, actor, and
+// platform-action settings remain unchanged.
+func WithTenantScopeTx(ctx context.Context, tx Tx, tenantID string, fn func(context.Context, Tx) error) (err error) {
+	if tx == nil || fn == nil {
+		return codedError{code: "tenant.required", err: errors.New("tenant transaction and callback are required")}
+	}
+	normalizedTenantID, err := normalizedTenantScopeID(tenantID)
+	if err != nil {
+		recordRLSDenial("tenant_context", "switch_tx")
+		return err
+	}
+
+	var previous sql.NullString
+	var platformAction sql.NullString
+	if err := tx.QueryRow(ctx, `SELECT
+		current_setting('app.tenant_id', true),
+		current_setting('app.platform_action', true)`).Scan(&previous, &platformAction); err != nil {
+		return fmt.Errorf("read prior tenant transaction context: %w", err)
+	}
+	previousTenantID, err := normalizedTransactionTenantID(previous)
+	if err != nil {
+		recordRLSDenial("tenant_context", "switch_tx")
+		return err
+	}
+	if previousTenantID != PlatformTenantID && previousTenantID != normalizedTenantID {
+		recordRLSDenial("tenant_context", "switch_tx")
+		return codedError{
+			code: "tenant.context_ambiguous",
+			err:  errors.New("caller transaction cannot switch between tenant scopes"),
+		}
+	}
+	if previousTenantID == PlatformTenantID && (!platformAction.Valid || strings.TrimSpace(platformAction.String) == "") {
+		recordRLSDenial("tenant_context", "switch_tx")
+		return codedError{
+			code: "tenant.context_ambiguous",
+			err:  errors.New("platform caller transaction requires an audited action"),
+		}
+	}
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", normalizedTenantID); err != nil {
+		return fmt.Errorf("set tenant transaction context: %w", err)
+	}
+
+	defer func() {
+		restoreCtx, cancelRestore := context.WithTimeout(context.WithoutCancel(ctx), tenantScopeRestoreTimeout)
+		defer cancelRestore()
+		_, restoreErr := tx.Exec(restoreCtx, "SELECT set_config('app.tenant_id', $1, true)", previousTenantID)
+		if restoreErr != nil {
+			err = errors.Join(err, fmt.Errorf("restore tenant transaction context: %w", restoreErr))
+		}
+	}()
+	return fn(ctx, tx)
 }
 
 func WithPlatformGlobal(ctx context.Context, beginner any, platform PlatformContext, fn func(context.Context, Tx) error) error {
@@ -99,11 +156,42 @@ func WithPlatformGlobal(ctx context.Context, beginner any, platform PlatformCont
 
 func ambiguousTenant(selected string, candidates []string) bool {
 	for _, candidate := range candidates {
-		if candidate != "" && candidate != selected {
+		if strings.TrimSpace(candidate) == "" {
+			continue
+		}
+		normalized, err := normalizedTenantScopeID(candidate)
+		if err != nil || normalized != selected {
 			return true
 		}
 	}
 	return false
+}
+
+func normalizedTenantScopeID(value string) (string, error) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return "", codedError{code: "tenant.required", err: errors.New("tenant context is required")}
+	}
+	parsed, err := uuid.Parse(trimmed)
+	if err != nil {
+		return "", codedError{code: "tenant.required", err: errors.New("tenant context must be a UUID")}
+	}
+	normalized := parsed.String()
+	if normalized == PlatformTenantID {
+		return "", codedError{code: "tenant.context_ambiguous", err: errors.New("platform sentinel tenant requires audited platform context")}
+	}
+	return normalized, nil
+}
+
+func normalizedTransactionTenantID(value sql.NullString) (string, error) {
+	if !value.Valid || strings.TrimSpace(value.String) == "" {
+		return "", codedError{code: "tenant.required", err: errors.New("caller transaction has no tenant context")}
+	}
+	parsed, err := uuid.Parse(strings.TrimSpace(value.String))
+	if err != nil {
+		return "", codedError{code: "tenant.required", err: errors.New("caller transaction tenant context must be a UUID")}
+	}
+	return parsed.String(), nil
 }
 
 func withLocalSettings(ctx context.Context, beginner any, tenantID string, requestID string, actorID string, platformAction string, fn func(context.Context, Tx) error) error {

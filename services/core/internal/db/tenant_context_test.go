@@ -2,7 +2,9 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -181,6 +183,115 @@ func TestPlatformGlobalContextRequiresAuditedAction(t *testing.T) {
 	}
 }
 
+func TestTenantScopeTxRestoresPriorPlatformContext(t *testing.T) {
+	tx := &tenantScopeRecordingTx{previousTenantID: PlatformTenantID, platformAction: "v2_029_upload_support_case_bind"}
+	err := WithTenantScopeTx(context.Background(), tx, testTenantA, func(context.Context, Tx) error {
+		tx.events = append(tx.events, "callback")
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("WithTenantScopeTx returned error: %v", err)
+	}
+	want := []string{
+		"query:SELECT current_setting('app.tenant_id', true), current_setting('app.platform_action', true)",
+		"exec:SELECT set_config('app.tenant_id', $1, true):" + testTenantA,
+		"callback",
+		"exec:SELECT set_config('app.tenant_id', $1, true):" + PlatformTenantID,
+	}
+	if !reflect.DeepEqual(tx.events, want) {
+		t.Fatalf("events = %#v, want %#v", tx.events, want)
+	}
+}
+
+func TestTenantScopeTxRestoresPriorContextAfterCallbackFailure(t *testing.T) {
+	callbackErr := errors.New("tenant work failed")
+	tx := &tenantScopeRecordingTx{previousTenantID: PlatformTenantID, platformAction: "v2_029_upload_support_case_bind"}
+	err := WithTenantScopeTx(context.Background(), tx, testTenantA, func(context.Context, Tx) error {
+		return callbackErr
+	})
+	if !errors.Is(err, callbackErr) {
+		t.Fatalf("WithTenantScopeTx error = %v, want callback error", err)
+	}
+	if got := tx.events[len(tx.events)-1]; got != "exec:SELECT set_config('app.tenant_id', $1, true):"+PlatformTenantID {
+		t.Fatalf("last event = %q, want tenant restoration", got)
+	}
+}
+
+func TestTenantScopeTxRestoresPriorContextAfterCallerCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	tx := &tenantScopeRecordingTx{
+		previousTenantID:   PlatformTenantID,
+		platformAction:     "v2_029_upload_support_case_bind",
+		rejectCanceledExec: true,
+	}
+	callbackErr := errors.New("tenant work cancelled")
+	err := WithTenantScopeTx(ctx, tx, testTenantA, func(context.Context, Tx) error {
+		cancel()
+		return callbackErr
+	})
+	if !errors.Is(err, callbackErr) {
+		t.Fatalf("WithTenantScopeTx error = %v, want callback error", err)
+	}
+	if strings.Contains(err.Error(), "restore tenant transaction context") {
+		t.Fatalf("WithTenantScopeTx error = %v, restore must use cancellation-safe cleanup context", err)
+	}
+	if got := tx.events[len(tx.events)-1]; got != "exec:SELECT set_config('app.tenant_id', $1, true):"+PlatformTenantID {
+		t.Fatalf("last event = %q, want tenant restoration", got)
+	}
+}
+
+func TestTenantScopeTxRejectsCrossTenantSwitch(t *testing.T) {
+	tx := &tenantScopeRecordingTx{previousTenantID: testTenantB}
+	err := WithTenantScopeTx(context.Background(), tx, testTenantA, func(context.Context, Tx) error {
+		t.Fatal("callback must not run for a cross-tenant switch")
+		return nil
+	})
+	if got := ErrorCode(err); got != "tenant.context_ambiguous" {
+		t.Fatalf("ErrorCode(err) = %q, want tenant.context_ambiguous (err=%v)", got, err)
+	}
+	want := []string{"query:SELECT current_setting('app.tenant_id', true), current_setting('app.platform_action', true)"}
+	if !reflect.DeepEqual(tx.events, want) {
+		t.Fatalf("events = %#v, want no context mutation %#v", tx.events, want)
+	}
+}
+
+func TestTenantScopeTxRejectsInvalidOrSentinelTenantBeforeSwitch(t *testing.T) {
+	for _, tenantID := range []string{"not-a-uuid", PlatformTenantID} {
+		t.Run(tenantID, func(t *testing.T) {
+			tx := &tenantScopeRecordingTx{previousTenantID: testTenantB}
+			err := WithTenantScopeTx(context.Background(), tx, tenantID, func(context.Context, Tx) error {
+				t.Fatal("callback must not run")
+				return nil
+			})
+			if err == nil || len(tx.events) != 0 {
+				t.Fatalf("invalid tenant result err=%v events=%#v, want validation denial before DB access", err, tx.events)
+			}
+		})
+	}
+}
+
+func TestTenantScopeTxSurfacesRestoreFailure(t *testing.T) {
+	tx := &tenantScopeRecordingTx{previousTenantID: PlatformTenantID, platformAction: "v2_029_upload_support_case_bind", failExecCall: 2}
+	err := WithTenantScopeTx(context.Background(), tx, testTenantA, func(context.Context, Tx) error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "restore tenant transaction context") {
+		t.Fatalf("WithTenantScopeTx error = %v, want restore failure", err)
+	}
+}
+
+func TestTenantScopeTxRejectsUnauditedPlatformCaller(t *testing.T) {
+	tx := &tenantScopeRecordingTx{previousTenantID: PlatformTenantID}
+	err := WithTenantScopeTx(context.Background(), tx, testTenantA, func(context.Context, Tx) error {
+		t.Fatal("callback must not run for an unaudited platform caller")
+		return nil
+	})
+	if got := ErrorCode(err); got != "tenant.context_ambiguous" {
+		t.Fatalf("ErrorCode(err) = %q, want tenant.context_ambiguous (err=%v)", got, err)
+	}
+	if len(tx.events) != 1 || !strings.HasPrefix(tx.events[0], "query:") {
+		t.Fatalf("events = %#v, want a read-only context check", tx.events)
+	}
+}
+
 type recordingBeginner struct {
 	beginCount int
 	events     []string
@@ -194,6 +305,66 @@ func (r *recordingBeginner) Begin(ctx context.Context) (Tx, error) {
 
 type recordingTx struct {
 	events *[]string
+}
+
+type tenantScopeRecordingTx struct {
+	previousTenantID   string
+	platformAction     string
+	events             []string
+	execCalls          int
+	failExecCall       int
+	rejectCanceledExec bool
+}
+
+func (r *tenantScopeRecordingTx) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
+	r.execCalls++
+	value := ""
+	if len(args) > 0 {
+		value = fmt.Sprint(args[0])
+	}
+	r.events = append(r.events, "exec:"+query+":"+value)
+	if r.failExecCall == r.execCalls {
+		return pgconn.CommandTag{}, errors.New("forced set_config failure")
+	}
+	if r.rejectCanceledExec && ctx.Err() != nil {
+		return pgconn.CommandTag{}, ctx.Err()
+	}
+	return pgconn.CommandTag{}, nil
+}
+
+func (r *tenantScopeRecordingTx) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	panic("Query is not used by tenant scope transaction tests")
+}
+
+func (r *tenantScopeRecordingTx) QueryRow(_ context.Context, query string, _ ...any) pgx.Row {
+	r.events = append(r.events, "query:"+strings.Join(strings.Fields(query), " "))
+	return tenantScopeRow{
+		values: []sql.NullString{
+			{String: r.previousTenantID, Valid: true},
+			{String: r.platformAction, Valid: r.platformAction != ""},
+		},
+	}
+}
+
+func (r *tenantScopeRecordingTx) Commit(context.Context) error   { return nil }
+func (r *tenantScopeRecordingTx) Rollback(context.Context) error { return nil }
+
+type tenantScopeRow struct {
+	values []sql.NullString
+}
+
+func (r tenantScopeRow) Scan(dest ...any) error {
+	if len(dest) != len(r.values) {
+		return fmt.Errorf("tenant scope row destination count = %d, want %d", len(dest), len(r.values))
+	}
+	for index, value := range r.values {
+		target, ok := dest[index].(*sql.NullString)
+		if !ok {
+			return fmt.Errorf("tenant scope row destination %d has type %T", index, dest[index])
+		}
+		*target = value
+	}
+	return nil
 }
 
 func (r *recordingTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {

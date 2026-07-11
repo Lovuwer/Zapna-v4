@@ -95,6 +95,9 @@ importers:
       typescript:
         specifier: 5.8.3
         version: 5.8.3
+      yaml:
+        specifier: 2.9.0
+        version: 2.9.0
 
   apps/admin-dashboard: {}
 

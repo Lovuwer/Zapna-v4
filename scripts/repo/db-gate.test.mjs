@@ -1,10 +1,26 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 const dbGate = await import("./db-gate.ts");
+const v2029UploadMigrationSource = await readFile(
+  new URL("../../services/core/migrations/202607100029_v2_029_uploads.sql", import.meta.url),
+  "utf8",
+);
+const v2029UploadQueriesSource = await readFile(
+  new URL("../../services/core/internal/db/queries/v2_029_uploads.sql", import.meta.url),
+  "utf8",
+);
+const v2029SQLCConfigSource = await readFile(
+  new URL("../../services/core/sqlc.v2_029.yaml", import.meta.url),
+  "utf8",
+);
+const v2029QueryFacadeSource = await readFile(
+  new URL("../../services/core/internal/db/queries_v2_029.go", import.meta.url),
+  "utf8",
+);
 
 test("database gate accepts standard tenant tables and controlled V2-004 tables", async () => {
   const root = await fixtureRoot("zapna-db-gate-pass");
@@ -193,8 +209,13 @@ const v2029UploadGateCodes = [
   "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
   "DRIFT-DB-V2-029-VARIANT-LINEAGE",
   "DRIFT-DB-V2-029-SUPPORT-BINDING",
+  "DRIFT-DB-V2-029-SUPPORT-AUTHORITY",
   "DRIFT-DB-V2-029-UPLOAD-INDEXES",
+  "DRIFT-DB-V2-029-QUERY-CLASSIFICATION",
+  "DRIFT-DB-V2-029-TENANT-QUERY-SCOPE",
+  "DRIFT-DB-V2-029-WORKER-TIMING",
   "DRIFT-DB-V2-029-SAFE-QUERY",
+  "DRIFT-DB-V2-029-SQLC-OWNERSHIP",
   "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE",
   "DRIFT-DB-V2-029-ACTION-REGISTRY",
 ];
@@ -215,6 +236,53 @@ test("V2-029 database gate accepts the exact upload persistence contract", async
   }
 });
 
+test("V2-029 database gate rejects multiple sqlc owners and raw facade SQL", async () => {
+  const drifts = [
+    {
+      name: "duplicate sqlc owner",
+      path: "services/core/sqlc.duplicate.yaml",
+      source: v2029SQLCConfigSource,
+    },
+    {
+      name: "missing sqlc owner",
+      path: "services/core/sqlc.v2_029.yaml",
+      source: v2029SQLCConfigSource.replace(
+        "internal/db/queries/v2_029_uploads.sql",
+        "internal/db/queries/v2_029_uploads_drift.sql",
+      ),
+    },
+    {
+      name: "raw facade SQL",
+      path: "services/core/internal/db/queries_v2_029.go",
+      source: `${v2029QueryFacadeSource}\nconst v2029RawSQL = "DELETE FROM upload_object"\n`,
+    },
+    {
+      name: "missing facade",
+      path: "services/core/internal/db/queries_v2_029.go",
+      source: "",
+    },
+  ];
+
+  for (const drift of drifts) {
+    const root = await fixtureRoot(
+      `zapna-db-gate-v2029-sqlc-${drift.name.replaceAll(" ", "-")}`,
+    );
+    await writeV2029Migration(root, validV2029UploadMigrationFixture());
+    await writeV2029Queries(root, validV2029UploadQueriesFixture());
+    await writeSourceFile(root, drift.path, drift.source);
+
+    const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+    assert.equal(
+      checks.find(
+        (check) => check.code === "DRIFT-DB-V2-029-SQLC-OWNERSHIP",
+      )?.status,
+      "fail",
+      `${drift.name} must fail the recurring V2-029 sqlc ownership gate`,
+    );
+  }
+});
+
 test("V2-029 database gate rejects upload schema outside its owned migration", async () => {
   const root = await fixtureRoot("zapna-db-gate-v2029-wrong-migration");
   await writeSourceFile(
@@ -227,7 +295,12 @@ test("V2-029 database gate rejects upload schema outside its owned migration", a
   const checks = await dbGate.collectDatabaseMigrationChecks(root);
 
   for (const code of v2029UploadGateCodes.filter(
-    (candidate) => candidate !== "DRIFT-DB-V2-029-SAFE-QUERY",
+    (candidate) =>
+      ![
+        "DRIFT-DB-V2-029-QUERY-CLASSIFICATION",
+        "DRIFT-DB-V2-029-TENANT-QUERY-SCOPE",
+        "DRIFT-DB-V2-029-SQLC-OWNERSHIP",
+      ].includes(candidate),
   )) {
     assert.ok(
       failedCodes(checks).includes(code),
@@ -240,7 +313,7 @@ test("V2-029 database gate rejects later migration weakening", async () => {
   const laterDrifts = [
     "ALTER TABLE upload_object NO FORCE ROW LEVEL SECURITY;",
     "ALTER TABLE upload_object DROP CONSTRAINT upload_object_state_check;",
-    "ALTER POLICY upload_object_platform_resolver_select ON upload_object USING (true);",
+    "ALTER POLICY upload_object_platform_worker_resolve_select ON upload_object USING (true);",
     "DROP POLICY upload_support_case_scope_platform_resolve_select ON upload_support_case_scope;",
     "CREATE POLICY upload_object_later_bypass ON upload_object FOR SELECT USING (true);",
     "CREATE INDEX upload_object_later_bypass_idx ON upload_object (state);",
@@ -252,7 +325,7 @@ test("V2-029 database gate rejects later migration weakening", async () => {
     "TRUNCATE TABLE auth_step_up_action;",
     "UPDATE auth_step_up_action SET enabled = true, enforcement_mode = 'enforce' WHERE action_key = 'v2_029_upload_support_case_bind';",
     "UPDATE auth_step_up_action SET enabled = true WHERE action_key = 'v2_029_' || 'upload_support_case_bind';",
-    "DO $$ BEGIN EXECUTE 'ALTER POLICY upload_object_platform_resolver_select ON upload_object USING (true)'; END $$;",
+    "DO $$ BEGIN EXECUTE 'ALTER POLICY upload_object_platform_worker_resolve_select ON upload_object USING (true)'; END $$;",
     "DO $$ BEGIN EXECUTE 'ALTER TABLE ' || 'upload_' || 'object NO FORCE ROW LEVEL SECURITY'; END $$;",
     'ALTER TABLE U&"upload\\005fobject" NO FORCE ROW LEVEL SECURITY;',
   ];
@@ -345,57 +418,54 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
       actorClause:
         "AND current_setting('app.actor_id', true) = 'service:v2-029-upload-worker'",
     },
-    {
-      table: "upload_object",
-      name: "upload_object_platform_support_resolve_select",
-      command: "SELECT",
-      action: "v2_029_upload_support_case_resolve",
-      actorClause:
-        "AND current_setting('app.actor_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'",
-    },
-    {
-      table: "upload_support_case_scope",
-      name: "upload_support_case_scope_platform_bind_select",
-      command: "SELECT",
-      action: "v2_029_upload_support_case_bind",
-      actorClause:
-        "AND current_setting('app.actor_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'",
-    },
-    {
-      table: "upload_support_case_scope",
-      name: "upload_support_case_scope_platform_bind_insert",
-      command: "INSERT",
-      action: "v2_029_upload_support_case_bind",
-      actorClause:
-        "AND current_setting('app.actor_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'",
-    },
-    {
-      table: "upload_support_case_scope",
-      name: "upload_support_case_scope_platform_revoke_update",
-      command: "UPDATE",
-      action: "v2_029_upload_support_case_bind",
-      actorClause:
-        "AND current_setting('app.actor_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'",
-    },
-    {
-      table: "upload_support_case_scope",
-      name: "upload_support_case_scope_platform_resolve_select",
-      command: "SELECT",
-      action: "v2_029_upload_support_case_resolve",
-      actorClause:
-        "AND current_setting('app.actor_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'",
-    },
   ];
   const indexDefinitions = [
     "CREATE UNIQUE INDEX IF NOT EXISTS auth_two_person_approval_request_target_v2029_idx ON auth_two_person_approval (request_id, target_hash, tenant_id, case_id, requester_actor_id);",
-    "CREATE INDEX IF NOT EXISTS upload_object_scope_lookup_idx ON upload_object (tenant_id, store_id, outlet_id, upload_id);",
     "CREATE INDEX IF NOT EXISTS upload_object_state_scan_work_idx ON upload_object (state, scan_state, next_attempt_at, lease_expires_at, tenant_id, store_id, outlet_id, upload_id);",
     "CREATE INDEX IF NOT EXISTS upload_object_processing_work_idx ON upload_object (state, processing_state, next_attempt_at, lease_expires_at, tenant_id, store_id, outlet_id, upload_id);",
     "CREATE INDEX IF NOT EXISTS upload_object_checksum_lookup_idx ON upload_object (tenant_id, store_id, outlet_id, content_sha256) WHERE content_sha256 IS NOT NULL;",
     "CREATE INDEX IF NOT EXISTS upload_object_uploader_history_idx ON upload_object (tenant_id, store_id, outlet_id, uploaded_by_actor_id, created_at DESC);",
-    "CREATE INDEX IF NOT EXISTS product_image_variant_parent_idx ON product_image_variant (tenant_id, store_id, outlet_id, parent_upload_id, variant_name);",
-    "CREATE INDEX IF NOT EXISTS upload_guard_policy_scope_guard_idx ON upload_guard_policy (tenant_id, store_id, outlet_id, guard_key);",
     "CREATE INDEX IF NOT EXISTS upload_support_case_scope_exact_idx ON upload_support_case_scope (case_id, upload_id, binder_actor_id, status, expires_at);",
+  ];
+  const namedTenantScopeQueries = [
+    ["GetV2029UploadForFinalize", ""],
+    ["MarkV2029UploadUploaded", ""],
+    ["MarkV2029UploadFinalizePending", ""],
+    ["QueueV2029UploadForScan", ""],
+    ["CancelV2029PendingUpload", ""],
+    ["GetV2029CleanStockSheetReadiness", ""],
+    ["GetV2029CleanProductImageReadiness", "safe."],
+    ["InsertV2029ProductImageVariantSet", "upload."],
+    ["ListV2029ProductImageVariants", ""],
+    ["ListV2029UploadGuardSnapshot", ""],
+    ["ListV2029LiveStorageReferenceInventory", ""],
+  ];
+  const valueScopedTenantQueries = [
+    "CreateV2029UploadObject",
+    "UpsertV2029UploadGuardPolicy",
+  ];
+  const workerTimingQueries = [
+    ...[
+      "ClaimV2029ScanWork",
+      "ClaimV2029ProcessingWork",
+      "ClaimV2029BlockedImageWork",
+      "TakeOverV2029ExpiredScanWork",
+      "TakeOverV2029ExpiredProcessingWork",
+      "TakeOverV2029ExpiredBlockedImageWork",
+    ].map((queryName) => [queryName, "v2029_upload_lease_window_valid"]),
+    ...[
+      "RequeueV2029ScannerTimeout",
+      "RequeueV2029ProcessingFailure",
+      "MarkV2029UploadProcessingBlocked",
+      "ReleaseV2029BlockedImageWork",
+    ].map((queryName) => [queryName, "v2029_upload_retry_window_valid"]),
+    ...[
+      "MarkV2029UploadScanClean",
+      "MarkV2029UploadQuarantined",
+      "ResumeV2029BlockedImageProcessing",
+      "CompleteV2029UploadProcessing",
+      "FailV2029UploadProcessing",
+    ].map((queryName) => [queryName, "v2029_upload_observed_at_is_current"]),
   ];
   const cases = [
     ...tableNames.map((tableName) => ({
@@ -416,6 +486,95 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
     );`,
       queries,
     },
+    {
+      name: "canonical query source gains an unclassified command",
+      code: "DRIFT-DB-V2-029-QUERY-CLASSIFICATION",
+      migration,
+      queries: `${queries}\n-- name: UnclassifiedV2029Query :one\nSELECT 1;\n`,
+    },
+    ...namedTenantScopeQueries.flatMap(([queryName, qualifier]) =>
+      ["tenant", "store", "outlet"].map((scope) => ({
+        name: `${queryName} loses ${scope} WHERE scope`,
+        code: "DRIFT-DB-V2-029-TENANT-QUERY-SCOPE",
+        migration,
+        queries: mutateV2029QueryDefinition(
+          queries,
+          queryName,
+          (definition) =>
+            definition.replace(
+              new RegExp(
+                `^[ \\t]*(?:WHERE|AND)\\s+${qualifier.replace(".", "\\.")}${scope}_id\\s*=\\s*@${scope}_id::uuid\\s*\\r?\\n`,
+                "mi",
+              ),
+              "",
+            ),
+        ),
+      })),
+    ),
+    ...valueScopedTenantQueries.flatMap((queryName) =>
+      ["tenant", "store", "outlet"].map((scope) => ({
+        name: `${queryName} loses ${scope} value scope`,
+        code: "DRIFT-DB-V2-029-TENANT-QUERY-SCOPE",
+        migration,
+        queries: mutateV2029QueryDefinition(
+          queries,
+          queryName,
+          (definition) =>
+            definition.replace(`@${scope}_id::uuid`, "NULL::uuid"),
+        ),
+      })),
+    ),
+    ...workerTimingQueries.map(([queryName, helperName]) => ({
+      name: `${queryName} loses shared timing helper ${helperName}`,
+      code: "DRIFT-DB-V2-029-WORKER-TIMING",
+      migration,
+      queries: mutateV2029QueryDefinition(
+        queries,
+        queryName,
+        (definition) => definition.replace(helperName, `${helperName}_drift`),
+      ),
+    })),
+    ...[
+      [
+        "observed clock skew widens",
+        "v2029_upload_observed_at_is_current",
+        "statement_timestamp() - INTERVAL '5 seconds'",
+        "statement_timestamp() - INTERVAL '5 minutes'",
+      ],
+      [
+        "lease accepts a variable duration",
+        "v2029_upload_lease_window_valid",
+        "proposed_expiry = observed_at + INTERVAL '2 minutes'",
+        "proposed_expiry <= observed_at + INTERVAL '2 minutes'",
+      ],
+      [
+        "fixed lease duration drifts",
+        "v2029_upload_lease_window_valid",
+        "INTERVAL '2 minutes'",
+        "INTERVAL '1 minute'",
+      ],
+      [
+        "retry lower bound permits immediate retry",
+        "v2029_upload_retry_window_valid",
+        "proposed_attempt >= observed_at + INTERVAL '5 seconds'",
+        "proposed_attempt >= observed_at",
+      ],
+      [
+        "retry upper bound widens",
+        "v2029_upload_retry_window_valid",
+        "INTERVAL '5 minutes'",
+        "INTERVAL '50 minutes'",
+      ],
+    ].map(([name, functionName, expected, replacement]) => ({
+      name,
+      code: "DRIFT-DB-V2-029-WORKER-TIMING",
+      migration: mutateV2029FunctionDefinition(
+        migration,
+        functionName,
+        (definition) => definition.replace(expected, replacement),
+      ),
+      queries,
+    })),
     ...tableNames.flatMap((tableName) =>
       ["tenant_id", "store_id", "outlet_id"].map((columnName) => ({
         name: `${tableName} missing ${columnName} scope`,
@@ -424,7 +583,10 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
           migration,
           tableName,
           (definition) =>
-            definition.replace(`      ${columnName} UUID NOT NULL,`, ""),
+            definition.replace(
+              new RegExp(`\\b${columnName}\\s+UUID\\s+NOT\\s+NULL,?`, "i"),
+              "",
+            ),
         ),
         queries,
       })),
@@ -432,7 +594,8 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
     {
       name: "upload object loses same-scope outlet lineage",
       code: "DRIFT-DB-V2-029-UPLOAD-SCOPE",
-      migration: migration.replace(
+      migration: replaceV2029SQLFragment(
+        migration,
         "CONSTRAINT upload_object_scope_outlet_fkey FOREIGN KEY (tenant_id, store_id, outlet_id) REFERENCES outlet (tenant_id, store_id, outlet_id),",
         "CONSTRAINT upload_object_scope_outlet_fkey FOREIGN KEY (outlet_id) REFERENCES outlet (outlet_id),",
       ),
@@ -450,7 +613,8 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
     {
       name: "guard policy loses same-scope outlet lineage",
       code: "DRIFT-DB-V2-029-UPLOAD-SCOPE",
-      migration: migration.replace(
+      migration: replaceV2029SQLFragment(
+        migration,
         "CONSTRAINT upload_guard_policy_outlet_fkey FOREIGN KEY (tenant_id, store_id, outlet_id) REFERENCES outlet (tenant_id, store_id, outlet_id),",
         "CONSTRAINT upload_guard_policy_outlet_fkey FOREIGN KEY (outlet_id) REFERENCES outlet (outlet_id),",
       ),
@@ -468,7 +632,7 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
     ].map(([name, definition]) => ({
       name,
       code: "DRIFT-DB-V2-029-UPLOAD-SCOPE",
-      migration: migration.replace(definition, ""),
+      migration: replaceV2029SQLFragment(migration, definition, ""),
       queries,
     })),
     ...tableNames.flatMap((tableName) =>
@@ -530,6 +694,18 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
     CREATE POLICY upload_support_case_scope_tenant_isolation ON upload_support_case_scope
       FOR SELECT
       USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);`,
+      ),
+      queries,
+    },
+    {
+      name: "upload object regains a broad support select policy",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: migration.replace(
+        "CREATE POLICY upload_guard_policy_tenant_isolation ON upload_guard_policy",
+        `CREATE POLICY upload_object_platform_support_resolve_select ON upload_object
+      FOR SELECT USING (true);
+
+    CREATE POLICY upload_guard_policy_tenant_isolation ON upload_guard_policy`,
       ),
       queries,
     },
@@ -599,33 +775,9 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
     ]),
     ...[
       [
-        "worker discovery loses eligible-state confinement",
-        "upload_object_platform_worker_discover_select",
-        "(state = 'scan_queued' AND scan_state = 'queued' AND lease_owner IS NULL AND lease_expires_at IS NULL AND COALESCE(next_attempt_at, '-infinity'::timestamptz) <= now())",
-        "true",
-      ],
-      [
-        "worker discovery admits an actively leased queued row",
-        "upload_object_platform_worker_discover_select",
-        "AND lease_owner IS NULL AND lease_expires_at IS NULL",
-        "",
-      ],
-      [
         "worker resolver loses exact upload binding",
         "upload_object_platform_worker_resolve_select",
         "AND current_setting('app.upload_worker_upload_id', true) = upload_id::text",
-        "",
-      ],
-      [
-        "support resolver loses exact case binding",
-        "upload_object_platform_support_resolve_select",
-        "AND current_setting('app.support_case_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'",
-        "",
-      ],
-      [
-        "support resolver loses exact upload binding",
-        "upload_object_platform_support_resolve_select",
-        "AND current_setting('app.support_upload_id', true) = upload_id::text",
         "",
       ],
       [
@@ -637,20 +789,20 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
       [
         "support bind insert loses authenticated binder binding",
         "upload_support_case_scope_platform_bind_insert",
-        "AND current_setting('app.actor_id', true) = binder_actor_id::text",
-        "",
+        "'v2_029_upload_support_case_bind', case_id, upload_id, binder_actor_id",
+        "'v2_029_upload_support_case_bind', case_id, upload_id, NULL::uuid",
       ],
       [
         "support revoke loses exact case binding",
         "upload_support_case_scope_platform_revoke_update",
-        "AND current_setting('app.support_case_id', true) = case_id::text",
-        "",
+        "'v2_029_upload_support_case_bind', case_id, upload_id, binder_actor_id",
+        "'v2_029_upload_support_case_bind', NULL::uuid, upload_id, binder_actor_id",
       ],
       [
         "support resolution loses exact upload binding",
         "upload_support_case_scope_platform_resolve_select",
-        "AND current_setting('app.support_upload_id', true) = upload_id::text",
-        "",
+        "'v2_029_upload_support_case_resolve', case_id, upload_id, binder_actor_id",
+        "'v2_029_upload_support_case_resolve', case_id, NULL::uuid, binder_actor_id",
       ],
     ].map(([name, policyName, expected, replacement]) => ({
       name,
@@ -662,28 +814,97 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
       ),
       queries,
     })),
+    {
+      name: "shared worker eligibility strands blocked-image work",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: mutateV2029FunctionDefinition(
+        migration,
+        "v2029_upload_work_discoverable",
+        (definition) => definition.replace(
+          "WHEN row_state = 'processing' AND row_processing_state = 'blocked_by_policy' THEN",
+          "WHEN false THEN",
+        ),
+      ),
+      queries,
+    },
+    {
+      name: "worker query discovery strands an expired blocked-image lease",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration,
+      queries: mutateV2029QueryDefinition(
+        queries,
+        "DiscoverV2029UploadWorkCandidates",
+        (definition) => definition.replace(
+          "v2029_upload_work_discoverable(",
+          "v2029_upload_work_discoverable_drift(",
+        ),
+      ),
+    },
+    {
+      name: "expired blocked-image takeover query missing",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration,
+      queries: queries.replace(
+        "-- name: TakeOverV2029ExpiredBlockedImageWork :one",
+        "-- name: TakeOverV2029ExpiredBlockedImageWorkDrift :one",
+      ),
+    },
     ...[
-      "auth_two_person_approval_v2029_upload_bind_select",
-      "auth_two_person_approval_v2029_upload_bind_insert",
-      "auth_two_person_approval_v2029_upload_bind_update",
-    ].map((policyName) => ({
+      ["upload_support_case_scope_platform_bind_select", "upload_support_case_scope"],
+      ["upload_support_case_scope_platform_bind_insert", "upload_support_case_scope"],
+      ["upload_support_case_scope_platform_revoke_select", "upload_support_case_scope"],
+      ["upload_support_case_scope_platform_revoke_update", "upload_support_case_scope"],
+      ["upload_support_case_scope_platform_resolve_select", "upload_support_case_scope"],
+      ["auth_actor_capability_v2029_upload_lifecycle_select", "auth_actor_capability"],
+      ["auth_two_person_approval_v2029_upload_bind_select", "auth_two_person_approval"],
+      ["auth_two_person_approval_v2029_upload_lifecycle_select", "auth_two_person_approval"],
+      ["auth_two_person_approval_v2029_upload_lifecycle_insert", "auth_two_person_approval"],
+      ["auth_two_person_approval_v2029_upload_lifecycle_update", "auth_two_person_approval"],
+      ["auth_two_person_approval_v2029_upload_bind_update", "auth_two_person_approval"],
+      ["auth_two_person_approval_v2029_upload_resolve_select", "auth_two_person_approval"],
+      ["auth_two_person_approval_proof_use_v2029_upload_lifecycle_select", "auth_two_person_approval_proof_use"],
+      ["auth_two_person_approval_proof_use_v2029_upload_lifecycle_insert", "auth_two_person_approval_proof_use"],
+      ["auth_two_person_approval_proof_use_v2029_upload_lifecycle_delete", "auth_two_person_approval_proof_use"],
+    ].map(([policyName]) => ({
       name: `${policyName} missing`,
       code: "DRIFT-DB-V2-029-UPLOAD-RLS",
-      migration: migration.replace(
-        `CREATE POLICY ${policyName} ON auth_two_person_approval`,
-        `CREATE POLICY ${policyName}_drift ON auth_two_person_approval`,
+      migration: replaceV2029SQLFragment(
+        migration,
+        `CREATE POLICY ${policyName}`,
+        `CREATE POLICY ${policyName}_drift`,
       ),
       queries,
     })),
+    {
+      name: "shared support authority accepts tenant-bearing support grants",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: migration.replace("AND capability.tenant_id IS NULL", ""),
+      queries,
+    },
+    {
+      name: "shared proof-use authority loses authoritative approval join",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: migration.replace(
+        "AND v2029_upload_two_person_lifecycle_visible(",
+        "AND true /* approval authority removed */ OR v2029_upload_two_person_lifecycle_visible(",
+      ),
+      queries,
+    },
+    {
+      name: "shared support authority becomes security definer",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: migration.replace("LANGUAGE sql\nSTABLE\nAS $$", "LANGUAGE sql\nSTABLE\nSECURITY DEFINER\nAS $$"),
+      queries,
+    },
     ...[
       [
         "approval policy loses exact request binding",
-        "AND current_setting('app.two_person_request_id', true) = request_id::text",
+        "AND current_setting('app.two_person_request_id', true) = row_request_id::text",
         "",
       ],
       [
         "approval policy loses tenant-bearing request requirement",
-        "AND tenant_id IS NOT NULL",
+        "AND row_tenant_id IS NOT NULL",
         "",
       ],
       [
@@ -699,13 +920,162 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
     ].map(([name, expected, replacement]) => ({
       name,
       code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: migration.replace(expected, replacement),
+      queries,
+    })),
+    {
+      name: "UUID setting parser becomes case-sensitive",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: mutateV2029FunctionDefinition(
+        migration,
+        "v2029_current_uuid_setting",
+        (definition) => definition.replace("~*", "~"),
+      ),
+      queries,
+    },
+    {
+      name: "active request retry loses exact request binding",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
       migration: mutateV2029PolicyDefinition(
         migration,
-        "auth_two_person_approval_v2029_upload_bind_select",
+        "auth_two_person_approval_v2029_upload_lifecycle_select",
+        (definition) =>
+          definition.replace(
+            "AND request_id = v2029_current_uuid_setting('app.two_person_request_id')",
+            "",
+          ),
+      ),
+      queries,
+    },
+    {
+      name: "stale request retry loses expiry confinement",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: mutateV2029PolicyDefinition(
+        migration,
+        "auth_two_person_approval_v2029_upload_lifecycle_select",
+        (definition) => definition.replace("AND expires_at <= now()", ""),
+      ),
+      queries,
+    },
+    {
+      name: "lifecycle insert loses current request binding",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: mutateV2029PolicyDefinition(
+        migration,
+        "auth_two_person_approval_v2029_upload_lifecycle_insert",
+        (definition) =>
+          definition.replace(
+            "AND request_id = v2029_current_uuid_setting('app.two_person_request_id')",
+            "",
+          ),
+      ),
+      queries,
+    },
+    {
+      name: "proof-use insert loses current request binding",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: mutateV2029PolicyDefinition(
+        migration,
+        "auth_two_person_approval_proof_use_v2029_upload_lifecycle_insert",
+        (definition) =>
+          definition.replace(
+            "request_id = v2029_current_uuid_setting('app.two_person_request_id')",
+            "true",
+          ),
+      ),
+      queries,
+    },
+    {
+      name: "approval transition guard gains an early bypass",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: mutateV2029FunctionDefinition(
+        migration,
+        "v2029_guard_upload_two_person_transition",
+        (definition) => definition.replace("BEGIN", "BEGIN\n  RETURN NEW;"),
+      ),
+      queries,
+    },
+    {
+      name: "approval transition trigger missing",
+      code: "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE",
+      migration: migration.replace(
+        "CREATE TRIGGER auth_two_person_approval_v2029_transition_guard",
+        "CREATE TRIGGER auth_two_person_approval_v2029_transition_guard_drift",
+      ),
+      queries,
+    },
+    ...[
+      ["support authority disables security invoker", "security_invoker = true", "security_invoker = false"],
+      ["support authority disables security barrier", "security_barrier = true", "security_barrier = false"],
+      ["support authority accepts tenant grants", "AND capability.tenant_id IS NULL", ""],
+      ["support authority accepts pre-consume approval", "AND approval.status = 'executed'", "AND approval.status = 'approved'"],
+      ["support authority loses binding expiry", "AND binding.expires_at > statement_timestamp()", ""],
+    ].map(([name, expected, replacement]) => ({
+      name,
+      code: "DRIFT-DB-V2-029-SUPPORT-AUTHORITY",
+      migration: mutateV2029ViewDefinition(
+        migration,
+        "v2029_upload_support_authority",
         (definition) => definition.replace(expected, replacement),
       ),
       queries,
     })),
+    {
+      name: "exact support retry bypasses authority view",
+      code: "DRIFT-DB-V2-029-SUPPORT-AUTHORITY",
+      migration,
+      queries: mutateV2029QueryDefinition(
+        queries,
+        "GetV2029ExactUploadSupportCaseBinding",
+        (definition) =>
+          definition.replace(
+            "JOIN v2029_upload_support_authority authority",
+            "JOIN upload_support_case_scope authority",
+          ),
+      ),
+    },
+    {
+      name: "exact support retry loses request identity",
+      code: "DRIFT-DB-V2-029-SUPPORT-AUTHORITY",
+      migration,
+      queries: mutateV2029QueryDefinition(
+        queries,
+        "GetV2029ExactUploadSupportCaseBinding",
+        (definition) =>
+          definition.replace(
+            "AND authority.consumed_bind_request_id = @two_person_request_id::uuid",
+            "",
+          ),
+      ),
+    },
+    {
+      name: "support resolution bypasses authority view",
+      code: "DRIFT-DB-V2-029-SUPPORT-AUTHORITY",
+      migration,
+      queries: mutateV2029QueryDefinition(
+        queries,
+        "ResolveV2029UploadSupportCase",
+        (definition) =>
+          definition.replace(
+            "FROM v2029_upload_support_authority authority",
+            "FROM upload_support_case_scope authority",
+          ),
+      ),
+    },
+    {
+      name: "support resolution exposes authority internals",
+      code: "DRIFT-DB-V2-029-SUPPORT-AUTHORITY",
+      migration,
+      queries: mutateV2029QueryDefinition(
+        queries,
+        "ResolveV2029UploadSupportCase",
+        (definition) =>
+          definition.replace(
+            "authority.upload_id::text AS upload_id",
+            "authority.upload_id::text AS upload_id, authority.binding_version",
+          ),
+      ),
+    },
     {
       name: "platform action literal case drift",
       code: "DRIFT-DB-V2-029-UPLOAD-RLS",
@@ -717,16 +1087,6 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
             "'v2_029_upload_worker_resolve'",
             "'V2_029_UPLOAD_WORKER_RESOLVE'",
           ),
-      ),
-      queries,
-    },
-    {
-      name: "platform actor regex literal case drift",
-      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
-      migration: mutateV2029PolicyDefinition(
-        migration,
-        "upload_object_platform_support_resolve_select",
-        (definition) => definition.replace("[0-9a-f]{8}", "[0-9A-F]{8}"),
       ),
       queries,
     },
@@ -785,7 +1145,8 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
     {
       name: "variant parent product-image pin removed",
       code: "DRIFT-DB-V2-029-VARIANT-LINEAGE",
-      migration: migration.replace(
+      migration: replaceV2029SQLFragment(
+        migration,
         "CONSTRAINT product_image_variant_parent_kind_check CHECK (parent_kind = 'product_image'),",
         "",
       ),
@@ -794,7 +1155,8 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
     {
       name: "variant parent discriminator removed",
       code: "DRIFT-DB-V2-029-VARIANT-LINEAGE",
-      migration: migration.replace(
+      migration: replaceV2029SQLFragment(
+        migration,
         "FOREIGN KEY (tenant_id, store_id, outlet_id, parent_upload_id, parent_kind) REFERENCES upload_object (tenant_id, store_id, outlet_id, upload_id, kind)",
         "FOREIGN KEY (tenant_id, store_id, outlet_id, parent_upload_id) REFERENCES upload_object (tenant_id, store_id, outlet_id, upload_id)",
       ),
@@ -803,7 +1165,8 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
     {
       name: "variant parent same-scope lineage removed",
       code: "DRIFT-DB-V2-029-VARIANT-LINEAGE",
-      migration: migration.replace(
+      migration: replaceV2029SQLFragment(
+        migration,
         "FOREIGN KEY (tenant_id, store_id, outlet_id, parent_upload_id, parent_kind) REFERENCES upload_object (tenant_id, store_id, outlet_id, upload_id, kind)",
         "FOREIGN KEY (parent_upload_id, parent_kind) REFERENCES upload_object (upload_id, kind)",
       ),
@@ -835,13 +1198,14 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
     ].map(([name, definition]) => ({
       name,
       code: "DRIFT-DB-V2-029-SUPPORT-BINDING",
-      migration: migration.replace(definition, ""),
+      migration: replaceV2029SQLFragment(migration, definition, ""),
       queries,
     })),
     {
       name: "consumed approval can be reused",
       code: "DRIFT-DB-V2-029-SUPPORT-BINDING",
-      migration: migration.replace(
+      migration: replaceV2029SQLFragment(
+        migration,
         "CONSTRAINT upload_support_case_scope_consumed_request_unique UNIQUE (consumed_bind_request_id),",
         "",
       ),
@@ -850,7 +1214,8 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
     {
       name: "consumed approval target hash is not relationally bound",
       code: "DRIFT-DB-V2-029-SUPPORT-BINDING",
-      migration: migration.replace(
+      migration: replaceV2029SQLFragment(
+        migration,
         "CONSTRAINT upload_support_case_scope_consumed_request_fkey FOREIGN KEY (consumed_bind_request_id, consumed_target_hash, tenant_id, case_id, binder_actor_id) REFERENCES auth_two_person_approval (request_id, target_hash, tenant_id, case_id, requester_actor_id),",
         "CONSTRAINT upload_support_case_scope_consumed_request_fkey FOREIGN KEY (consumed_bind_request_id) REFERENCES auth_two_person_approval (request_id),",
       ),
@@ -859,8 +1224,9 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
     {
       name: "approval request-target relation is not unique",
       code: "DRIFT-DB-V2-029-SUPPORT-BINDING",
-      migration: migration.replace(
-        "    CREATE UNIQUE INDEX IF NOT EXISTS auth_two_person_approval_request_target_v2029_idx ON auth_two_person_approval (request_id, target_hash, tenant_id, case_id, requester_actor_id);\n",
+      migration: replaceV2029SQLFragment(
+        migration,
+        "CREATE UNIQUE INDEX IF NOT EXISTS auth_two_person_approval_request_target_v2029_idx ON auth_two_person_approval (request_id, target_hash, tenant_id, case_id, requester_actor_id);",
         "",
       ),
       queries,
@@ -1000,7 +1366,7 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
     ].map(([name, code, constraint]) => ({
       name: `${name} removed`,
       code,
-      migration: migration.replace(constraint, ""),
+      migration: replaceV2029SQLFragment(migration, constraint, ""),
       queries,
     })),
     {
@@ -1027,7 +1393,7 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
         "'staff_strong_plus_two_person'",
         "'staff_totp_or_webauthn'",
       ],
-      ["TTL", "\n      120,", "\n      121,"],
+      ["TTL", "\n  120,", "\n  121,"],
       ["target binding", "'resource'", "'tenant'"],
       ["two-person policy", "'required'", "'not_required'"],
       [
@@ -1040,9 +1406,9 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
         "'auth.step_up.consumed'",
         "'upload.support_case_bind_authorized'",
       ],
-      ["enabled state", "\n      false,", "\n      true,"],
+      ["enabled state", "\n  false,", "\n  true,"],
       ["enforcement mode", "'shadow'", "'enforce'"],
-      ["registry version", "\n      1\n    )", "\n      2\n    )"],
+      ["registry version", "\n  1\n)", "\n  2\n)"],
       [
         "conflict behavior",
         "ON CONFLICT (action_key) DO UPDATE",
@@ -1050,7 +1416,7 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
       ],
       [
         "metadata synchronization",
-        "        capability = EXCLUDED.capability,\n",
+        "    capability = EXCLUDED.capability,\n",
         "",
       ],
     ].map(([name, expected, replacement]) => ({
@@ -1072,7 +1438,7 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
     ...indexDefinitions.map((definition) => ({
       name: `${definition.match(/EXISTS (\S+)/)?.[1]} removed`,
       code: "DRIFT-DB-V2-029-UPLOAD-INDEXES",
-      migration: migration.replace(definition, ""),
+      migration: replaceV2029SQLFragment(migration, definition, ""),
       queries,
     })),
     ...indexDefinitions
@@ -1080,7 +1446,8 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
       .map((definition) => ({
         name: `${definition.match(/EXISTS (\S+)/)?.[1]} loses tenant-leading scope`,
         code: "DRIFT-DB-V2-029-UPLOAD-INDEXES",
-        migration: migration.replace(
+        migration: replaceV2029SQLFragment(
+          migration,
           definition,
           definition.replace("(tenant_id,", "(store_id,"),
         ),
@@ -1103,26 +1470,44 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
     {
       name: "sealed storage reference exposed",
       code: "DRIFT-DB-V2-029-SAFE-QUERY",
-      migration,
-      queries: queries.replace(
-        "  upload_id,",
-        "  upload_id,\n  storage_reference_envelope,",
+      migration: mutateV2029ViewDefinition(
+        migration,
+        "v2029_upload_safe_metadata",
+        (definition) =>
+          definition.replace(
+            "SELECT upload_id, tenant_id,",
+            "SELECT upload_id, storage_reference_envelope, tenant_id,",
+          ),
       ),
+      queries,
     },
     {
       name: "signed transfer material exposed",
       code: "DRIFT-DB-V2-029-SAFE-QUERY",
-      migration,
-      queries: queries.replace(
-        "  upload_id,",
-        "  upload_id,\n  signed_transfer_url,",
+      migration: mutateV2029ViewDefinition(
+        migration,
+        "v2029_upload_safe_metadata",
+        (definition) =>
+          definition.replace(
+            "SELECT upload_id, tenant_id,",
+            "SELECT upload_id, signed_transfer_url, tenant_id,",
+          ),
       ),
+      queries,
     },
     {
       name: "wildcard safe projection",
       code: "DRIFT-DB-V2-029-SAFE-QUERY",
-      migration,
-      queries: queries.replace("SELECT\n  upload_id,", "SELECT\n  *,\n  upload_id,"),
+      migration: mutateV2029ViewDefinition(
+        migration,
+        "v2029_upload_safe_metadata",
+        (definition) =>
+          definition.replace(
+            "SELECT upload_id, tenant_id,",
+            "SELECT *, upload_id, tenant_id,",
+          ),
+      ),
+      queries,
     },
     ...[
       "storage_ref",
@@ -1132,45 +1517,161 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
     ].map((columnName) => ({
       name: `${columnName} safe projection alias exposed`,
       code: "DRIFT-DB-V2-029-SAFE-QUERY",
-      migration,
-      queries: queries.replace(
-        "  upload_id,",
-        `  upload_id,\n  ${columnName},`,
+      migration: mutateV2029ViewDefinition(
+        migration,
+        "v2029_upload_safe_metadata",
+        (definition) =>
+          definition.replace(
+            "SELECT upload_id, tenant_id,",
+            `SELECT upload_id, ${columnName}, tenant_id,`,
+          ),
       ),
+      queries,
     })),
     {
       name: "safe projection gains a non-contract column",
       code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration: mutateV2029ViewDefinition(
+        migration,
+        "v2029_upload_safe_metadata",
+        (definition) =>
+          definition.replace(
+            "SELECT upload_id, tenant_id,",
+            "SELECT upload_id, failure_code, tenant_id,",
+          ),
+      ),
+      queries,
+    },
+    {
+      name: "stock readiness uses a wildcard projection",
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
       migration,
-      queries: queries.replace(
-        "  upload_id,",
-        "  upload_id,\n  failure_code,",
+      queries: mutateV2029QueryDefinition(
+        queries,
+        "GetV2029CleanStockSheetReadiness",
+        (definition) =>
+          definition.replace(
+            "SELECT safe.*",
+            "SELECT *",
+          ),
       ),
     },
     {
-      name: "safe projection omits a contract column",
+      name: "image readiness uses an alias wildcard projection",
       code: "DRIFT-DB-V2-029-SAFE-QUERY",
       migration,
-      queries: queries.replace("  created_at,\n", ""),
+      queries: mutateV2029QueryDefinition(
+        queries,
+        "GetV2029CleanProductImageReadiness",
+        (definition) =>
+          definition.replace(
+            "SELECT safe.*",
+            "SELECT *",
+          ),
+      ),
+    },
+    {
+      name: "stock readiness bypasses the safe view",
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration,
+      queries: mutateV2029QueryDefinition(
+        queries,
+        "GetV2029CleanStockSheetReadiness",
+        (definition) =>
+          definition.replace(
+            "FROM v2029_upload_safe_metadata safe",
+            "FROM upload_object safe",
+          ),
+      ),
+    },
+    {
+      name: "image readiness bypasses the safe view",
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration,
+      queries: mutateV2029QueryDefinition(
+        queries,
+        "GetV2029CleanProductImageReadiness",
+        (definition) =>
+          definition.replace(
+            "FROM v2029_upload_safe_metadata safe",
+            "FROM upload_object safe",
+          ),
+      ),
+    },
+    ...[
+      ["GetV2029CleanStockSheetReadiness", "AND kind = 'stock_sheet'"],
+      ["GetV2029CleanStockSheetReadiness", "AND state = 'ready'"],
+      ["GetV2029CleanStockSheetReadiness", "AND scan_state = 'clean'"],
+      ["GetV2029CleanStockSheetReadiness", "AND processing_state = 'complete'"],
+      ["GetV2029CleanProductImageReadiness", "AND safe.kind = 'product_image'"],
+      ["GetV2029CleanProductImageReadiness", "AND safe.state = 'ready'"],
+      ["GetV2029CleanProductImageReadiness", "AND safe.scan_state = 'clean'"],
+      ["GetV2029CleanProductImageReadiness", "AND safe.processing_state = 'complete'"],
+      ["GetV2029CleanProductImageReadiness", ") = 3"],
+    ].map(([queryName, predicate]) => ({
+      name: `${queryName} loses readiness predicate ${predicate}`,
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration,
+      queries: mutateV2029QueryDefinition(
+        queries,
+        queryName,
+        (definition) => definition.replace(predicate, ""),
+      ),
+    })),
+    {
+      name: "safe projection omits a contract column",
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration: mutateV2029ViewDefinition(
+        migration,
+        "v2029_upload_safe_metadata",
+        (definition) => definition.replace(
+          "uploaded_by_actor_id, created_at, updated_at",
+          "uploaded_by_actor_id, updated_at",
+        ),
+      ),
+      queries,
     },
     {
       name: "safe projection renames a contract output",
       code: "DRIFT-DB-V2-029-SAFE-QUERY",
-      migration,
-      queries: queries.replace(
-        "  original_filename,",
-        "  original_filename AS filename,",
+      migration: mutateV2029ViewDefinition(
+        migration,
+        "v2029_upload_safe_metadata",
+        (definition) => definition.replace(
+          "  original_filename, declared_content_type,",
+          "  original_filename AS filename, declared_content_type,",
+        ),
       ),
+      queries,
     },
     {
       name: "sealed storage source hides behind a safe alias",
       code: "DRIFT-DB-V2-029-SAFE-QUERY",
-      migration,
-      queries: queries.replace(
-        "  original_filename,",
-        "  storage_ref AS original_filename,",
+      migration: mutateV2029ViewDefinition(
+        migration,
+        "v2029_upload_safe_metadata",
+        (definition) => definition.replace(
+          "  original_filename, declared_content_type,",
+          "  storage_reference_envelope AS original_filename, declared_content_type,",
+        ),
       ),
+      queries,
     },
+    ...[
+      ["safe view disables security invoker", "security_invoker = true", "security_invoker = false"],
+      ["safe view disables security barrier", "security_barrier = true", "security_barrier = false"],
+      ["safe view admits deleted state", "WHERE state <> 'deleted'", "WHERE true"],
+      ["safe view admits deleted rows", "AND deleted_at IS NULL", ""],
+    ].map(([name, expected, replacement]) => ({
+      name,
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration: mutateV2029ViewDefinition(
+        migration,
+        "v2029_upload_safe_metadata",
+        (definition) => definition.replace(expected, replacement),
+      ),
+      queries,
+    })),
     ...[
       "WHERE tenant_id = $1",
       "  AND store_id = $2",
@@ -1185,7 +1686,7 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
     ...[
       [
         "platform policy widened after creation",
-        "ALTER POLICY upload_object_platform_resolver_select ON upload_object USING (true);",
+        "ALTER POLICY upload_object_platform_worker_resolve_select ON upload_object USING (true);",
       ],
       [
         "platform policy dropped after creation",
@@ -1217,7 +1718,7 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
       ],
       [
         "dynamic SQL widens a policy",
-        "DO $$ BEGIN EXECUTE 'ALTER POLICY upload_object_platform_resolver_select ON upload_object USING (true)'; END $$;",
+        "DO $$ BEGIN EXECUTE 'ALTER POLICY upload_object_platform_worker_resolve_select ON upload_object USING (true)'; END $$;",
       ],
       [
         "owned migration grants a BYPASSRLS role",
@@ -4451,6 +4952,16 @@ async function writeV2029Queries(root, sql) {
     "services/core/internal/db/queries/v2_029_uploads.sql",
     sql,
   );
+  await writeSourceFile(
+    root,
+    "services/core/sqlc.v2_029.yaml",
+    v2029SQLCConfigSource,
+  );
+  await writeSourceFile(
+    root,
+    "services/core/internal/db/queries_v2_029.go",
+    v2029QueryFacadeSource,
+  );
 }
 
 async function writeV2026RateLimitConfig(root, config) {
@@ -4507,19 +5018,13 @@ function mutateV2029PolicyDefinition(sql, policyName, mutate) {
   const marker = `CREATE POLICY ${policyName}`;
   const start = sql.indexOf(marker);
   assert.notEqual(start, -1, `${policyName} fixture must exist`);
-  const nextPolicy = sql.indexOf("CREATE POLICY", start + marker.length);
-  const nextComment = sql.indexOf(
-    "-- upload_support_case_scope deliberately",
-    start + marker.length,
+  const semicolon = sql.indexOf(";", start + marker.length);
+  assert.notEqual(
+    semicolon,
+    -1,
+    `${policyName} fixture must have a statement terminator`,
   );
-  const followingMarkers = [nextPolicy, nextComment].filter(
-    (position) => position !== -1,
-  );
-  assert.ok(
-    followingMarkers.length > 0,
-    `${policyName} fixture must have an explicit following boundary`,
-  );
-  const end = Math.min(...followingMarkers);
+  const end = semicolon + 1;
   const definition = sql.slice(start, end);
   assert.equal(
     Array.from(definition.matchAll(/CREATE POLICY/g)).length,
@@ -4535,6 +5040,73 @@ function mutateV2029PolicyDefinition(sql, policyName, mutate) {
   return `${sql.slice(0, start)}${mutated}${sql.slice(end)}`;
 }
 
+function mutateV2029FunctionDefinition(sql, functionName, mutate) {
+  const marker = `CREATE OR REPLACE FUNCTION ${functionName}`;
+  const start = sql.indexOf(marker);
+  assert.notEqual(start, -1, `${functionName} fixture must exist`);
+  const statementEnd = sql.indexOf("-- +goose StatementEnd", start);
+  assert.notEqual(
+    statementEnd,
+    -1,
+    `${functionName} fixture must have a Goose statement boundary`,
+  );
+  const definition = sql.slice(start, statementEnd);
+  assert.equal(
+    Array.from(definition.matchAll(/CREATE OR REPLACE FUNCTION/g)).length,
+    1,
+    `${functionName} mutation region must contain exactly one function`,
+  );
+  const mutated = mutate(definition);
+  assert.notEqual(
+    mutated,
+    definition,
+    `${functionName} mutation must alter its function definition`,
+  );
+  return `${sql.slice(0, start)}${mutated}${sql.slice(statementEnd)}`;
+}
+
+function mutateV2029ViewDefinition(sql, viewName, mutate) {
+  const marker = `CREATE VIEW ${viewName}`;
+  const start = sql.indexOf(marker);
+  assert.notEqual(start, -1, `${viewName} fixture must exist`);
+  const semicolon = sql.indexOf(";", start + marker.length);
+  assert.notEqual(
+    semicolon,
+    -1,
+    `${viewName} fixture must have a statement terminator`,
+  );
+  const end = semicolon + 1;
+  const definition = sql.slice(start, end);
+  assert.equal(
+    Array.from(definition.matchAll(/CREATE VIEW/g)).length,
+    1,
+    `${viewName} mutation region must contain exactly one view`,
+  );
+  const mutated = mutate(definition);
+  assert.notEqual(
+    mutated,
+    definition,
+    `${viewName} mutation must alter its view definition`,
+  );
+  return `${sql.slice(0, start)}${mutated}${sql.slice(end)}`;
+}
+
+function mutateV2029QueryDefinition(sql, queryName, mutate) {
+  const marker = `-- name: ${queryName} `;
+  const start = sql.indexOf(marker);
+  assert.notEqual(start, -1, `${queryName} query fixture must exist`);
+  const next = sql.indexOf("-- name:", start + marker.length);
+  const end = next === -1 ? sql.length : next;
+  const definition = sql.slice(start, end);
+  const mutated = mutate(definition);
+  assert.notEqual(
+    mutated,
+    definition,
+    `${queryName} mutation must alter its query definition`,
+  );
+  return `${sql.slice(0, start)}${mutated}${sql.slice(end)}`;
+}
+
 function mutateV2029ActionSeed(sql, expected, replacement) {
   const seed = v2029ActionSeedFixture();
   assert.ok(seed.includes(expected), "action seed mutation target must exist");
@@ -4544,437 +5116,30 @@ function mutateV2029ActionSeed(sql, expected, replacement) {
   return sql.replace(seed, mutatedSeed);
 }
 
-function validV2029UploadMigrationFixture() {
-  return `
-    -- +goose Up
-    CREATE UNIQUE INDEX IF NOT EXISTS auth_two_person_approval_request_target_v2029_idx ON auth_two_person_approval (request_id, target_hash, tenant_id, case_id, requester_actor_id);
-
-    CREATE TABLE IF NOT EXISTS upload_object (
-      tenant_id UUID NOT NULL,
-      store_id UUID NOT NULL,
-      outlet_id UUID NOT NULL,
-      upload_id UUID NOT NULL,
-      kind TEXT NOT NULL,
-      state TEXT NOT NULL,
-      original_filename TEXT NOT NULL,
-      declared_content_type TEXT NOT NULL,
-      detected_content_type TEXT,
-      final_size_bytes BIGINT,
-      content_sha256 BYTEA,
-      storage_reference_envelope BYTEA NOT NULL,
-      scan_state TEXT NOT NULL DEFAULT 'not_required',
-      processing_state TEXT NOT NULL DEFAULT 'not_started',
-      uploaded_by_actor_id UUID NOT NULL,
-      work_version BIGINT NOT NULL DEFAULT 0,
-      attempt_count INTEGER NOT NULL DEFAULT 0,
-      lease_owner TEXT,
-      lease_expires_at TIMESTAMPTZ,
-      next_attempt_at TIMESTAMPTZ,
-      failure_code TEXT,
-      uploaded_at TIMESTAMPTZ,
-      finalized_at TIMESTAMPTZ,
-      ready_at TIMESTAMPTZ,
-      cancelled_at TIMESTAMPTZ,
-      deleted_at TIMESTAMPTZ,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      PRIMARY KEY (tenant_id, store_id, outlet_id, upload_id),
-      CONSTRAINT upload_object_scope_outlet_fkey FOREIGN KEY (tenant_id, store_id, outlet_id) REFERENCES outlet (tenant_id, store_id, outlet_id),
-      CONSTRAINT upload_object_uploaded_by_actor_fkey FOREIGN KEY (uploaded_by_actor_id) REFERENCES auth_actor_identity (actor_id),
-      CONSTRAINT upload_object_kind_check CHECK (kind IN ('stock_sheet', 'product_image')),
-      CONSTRAINT upload_object_state_check CHECK (state IN ('requested', 'uploaded', 'finalize_pending', 'scan_queued', 'scanning', 'processing', 'ready', 'cancelled', 'failed_validation', 'failed_processing', 'quarantined', 'deleted')),
-      CONSTRAINT upload_object_scan_state_check CHECK (scan_state IN ('not_required', 'queued', 'clean', 'infected', 'failed')),
-      CONSTRAINT upload_object_processing_state_check CHECK (processing_state IN ('not_started', 'queued', 'in_progress', 'blocked_by_policy', 'complete', 'failed')),
-      CONSTRAINT upload_object_size_check CHECK (final_size_bytes IS NULL OR final_size_bytes >= 0),
-      CONSTRAINT upload_object_checksum_check CHECK (content_sha256 IS NULL OR octet_length(content_sha256) = 32),
-      CONSTRAINT upload_object_work_version_check CHECK (work_version >= 0),
-      CONSTRAINT upload_object_attempt_count_check CHECK (attempt_count >= 0),
-      CONSTRAINT upload_object_failure_code_check CHECK (failure_code IS NULL OR failure_code ~ '^[a-z0-9_]{1,64}$'),
-      CONSTRAINT upload_object_storage_envelope_check CHECK (octet_length(storage_reference_envelope) > 0),
-      CONSTRAINT upload_object_finalized_metadata_group_check CHECK (num_nonnulls(detected_content_type, final_size_bytes, content_sha256, finalized_at) IN (0, 4)),
-      CONSTRAINT upload_object_prefinalize_metadata_check CHECK (state NOT IN ('requested', 'uploaded') OR num_nonnulls(detected_content_type, final_size_bytes, content_sha256, finalized_at) = 0),
-      CONSTRAINT upload_object_finalized_state_metadata_check CHECK (
-        state NOT IN ('finalize_pending', 'scan_queued', 'scanning', 'processing', 'ready', 'failed_validation', 'failed_processing', 'quarantined')
-        OR (detected_content_type IS NOT NULL AND final_size_bytes IS NOT NULL AND content_sha256 IS NOT NULL AND finalized_at IS NOT NULL)
-      ),
-      CONSTRAINT upload_object_lease_pair_check CHECK (
-        (lease_owner IS NULL AND lease_expires_at IS NULL)
-        OR (lease_owner IS NOT NULL AND lease_expires_at IS NOT NULL)
-      ),
-      CONSTRAINT upload_object_upload_id_unique UNIQUE (upload_id),
-      CONSTRAINT upload_object_scope_kind_unique UNIQUE (tenant_id, store_id, outlet_id, upload_id, kind)
-    );
-
-    CREATE TABLE IF NOT EXISTS product_image_variant (
-      tenant_id UUID NOT NULL,
-      store_id UUID NOT NULL,
-      outlet_id UUID NOT NULL,
-      variant_id UUID NOT NULL,
-      parent_upload_id UUID NOT NULL,
-      parent_kind TEXT NOT NULL DEFAULT 'product_image',
-      variant_name TEXT NOT NULL,
-      content_sha256 BYTEA NOT NULL,
-      width_pixels INTEGER NOT NULL,
-      height_pixels INTEGER NOT NULL,
-      public_reference TEXT NOT NULL,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      PRIMARY KEY (tenant_id, store_id, outlet_id, variant_id),
-      CONSTRAINT product_image_variant_parent_kind_check CHECK (parent_kind = 'product_image'),
-      CONSTRAINT product_image_variant_name_check CHECK (variant_name IN ('thumbnail', 'listing', 'detail')),
-      CONSTRAINT product_image_variant_hash_check CHECK (octet_length(content_sha256) = 32),
-      CONSTRAINT product_image_variant_dimensions_check CHECK (width_pixels > 0 AND height_pixels > 0),
-      CONSTRAINT product_image_variant_parent_fkey FOREIGN KEY (tenant_id, store_id, outlet_id, parent_upload_id, parent_kind) REFERENCES upload_object (tenant_id, store_id, outlet_id, upload_id, kind),
-      CONSTRAINT product_image_variant_name_unique UNIQUE (tenant_id, store_id, outlet_id, parent_upload_id, variant_name)
-    );
-
-    CREATE TABLE IF NOT EXISTS upload_guard_policy (
-      tenant_id UUID NOT NULL,
-      store_id UUID NOT NULL,
-      outlet_id UUID NOT NULL,
-      guard_key TEXT NOT NULL,
-      enabled BOOLEAN NOT NULL,
-      updated_by_actor_id UUID NOT NULL,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      PRIMARY KEY (tenant_id, store_id, outlet_id, guard_key),
-      CONSTRAINT upload_guard_policy_outlet_fkey FOREIGN KEY (tenant_id, store_id, outlet_id) REFERENCES outlet (tenant_id, store_id, outlet_id),
-      CONSTRAINT upload_guard_policy_updater_actor_fkey FOREIGN KEY (updated_by_actor_id) REFERENCES auth_actor_identity (actor_id),
-      CONSTRAINT upload_guard_policy_guard_key_check CHECK (guard_key IN ('uploads.stock_sheet.enabled', 'uploads.product_image.enabled', 'uploads.scan.enforce', 'uploads.product_image.public_variants.enabled', 'uploads.emergency_pause'))
-    );
-
-    CREATE TABLE IF NOT EXISTS upload_support_case_scope (
-      case_id UUID NOT NULL,
-      tenant_id UUID NOT NULL,
-      store_id UUID NOT NULL,
-      outlet_id UUID NOT NULL,
-      upload_id UUID NOT NULL,
-      status TEXT NOT NULL,
-      expires_at TIMESTAMPTZ NOT NULL,
-      binder_actor_id UUID NOT NULL,
-      binding_version BIGINT NOT NULL DEFAULT 1,
-      consumed_bind_request_id UUID NOT NULL,
-      consumed_target_hash TEXT NOT NULL,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      revoked_at TIMESTAMPTZ,
-      PRIMARY KEY (case_id, tenant_id, store_id, outlet_id, upload_id),
-      CONSTRAINT upload_support_case_scope_case_fkey FOREIGN KEY (case_id) REFERENCES auth_support_recovery_case (case_id),
-      CONSTRAINT upload_support_case_scope_upload_fkey FOREIGN KEY (tenant_id, store_id, outlet_id, upload_id) REFERENCES upload_object (tenant_id, store_id, outlet_id, upload_id),
-      CONSTRAINT upload_support_case_scope_binder_actor_fkey FOREIGN KEY (binder_actor_id) REFERENCES auth_actor_identity (actor_id),
-      CONSTRAINT upload_support_case_scope_consumed_request_fkey FOREIGN KEY (consumed_bind_request_id, consumed_target_hash, tenant_id, case_id, binder_actor_id) REFERENCES auth_two_person_approval (request_id, target_hash, tenant_id, case_id, requester_actor_id),
-      CONSTRAINT upload_support_case_scope_consumed_request_unique UNIQUE (consumed_bind_request_id),
-      CONSTRAINT upload_support_case_scope_status_check CHECK (status IN ('active', 'revoked', 'expired')),
-      CONSTRAINT upload_support_case_scope_binding_version_check CHECK (binding_version >= 1),
-      CONSTRAINT upload_support_case_scope_target_hash_check CHECK (consumed_target_hash ~ '^v1:[A-Za-z0-9_.:-]+:[A-Za-z0-9_-]{32,}$'),
-      CONSTRAINT upload_support_case_scope_expiry_check CHECK (expires_at > created_at),
-      CONSTRAINT upload_support_case_scope_revocation_check CHECK ((status = 'revoked') = (revoked_at IS NOT NULL))
-    );
-
-    CREATE INDEX IF NOT EXISTS upload_object_scope_lookup_idx ON upload_object (tenant_id, store_id, outlet_id, upload_id);
-    CREATE INDEX IF NOT EXISTS upload_object_state_scan_work_idx ON upload_object (state, scan_state, next_attempt_at, lease_expires_at, tenant_id, store_id, outlet_id, upload_id);
-    CREATE INDEX IF NOT EXISTS upload_object_processing_work_idx ON upload_object (state, processing_state, next_attempt_at, lease_expires_at, tenant_id, store_id, outlet_id, upload_id);
-    CREATE INDEX IF NOT EXISTS upload_object_checksum_lookup_idx ON upload_object (tenant_id, store_id, outlet_id, content_sha256) WHERE content_sha256 IS NOT NULL;
-    CREATE INDEX IF NOT EXISTS upload_object_uploader_history_idx ON upload_object (tenant_id, store_id, outlet_id, uploaded_by_actor_id, created_at DESC);
-    CREATE INDEX IF NOT EXISTS product_image_variant_parent_idx ON product_image_variant (tenant_id, store_id, outlet_id, parent_upload_id, variant_name);
-    CREATE INDEX IF NOT EXISTS upload_guard_policy_scope_guard_idx ON upload_guard_policy (tenant_id, store_id, outlet_id, guard_key);
-    CREATE INDEX IF NOT EXISTS upload_support_case_scope_exact_idx ON upload_support_case_scope (case_id, upload_id, binder_actor_id, status, expires_at);
-
-    ALTER TABLE upload_object ENABLE ROW LEVEL SECURITY;
-    ALTER TABLE upload_object FORCE ROW LEVEL SECURITY;
-    ALTER TABLE product_image_variant ENABLE ROW LEVEL SECURITY;
-    ALTER TABLE product_image_variant FORCE ROW LEVEL SECURITY;
-    ALTER TABLE upload_guard_policy ENABLE ROW LEVEL SECURITY;
-    ALTER TABLE upload_guard_policy FORCE ROW LEVEL SECURITY;
-    ALTER TABLE upload_support_case_scope ENABLE ROW LEVEL SECURITY;
-    ALTER TABLE upload_support_case_scope FORCE ROW LEVEL SECURITY;
-
-    CREATE POLICY upload_object_tenant_isolation ON upload_object
-      FOR ALL
-      USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
-      WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
-    CREATE POLICY upload_object_platform_worker_discover_select ON upload_object
-      FOR SELECT
-      USING (
-        NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
-        AND current_setting('app.actor_id', true) = 'service:v2-029-upload-worker'
-        AND current_setting('app.platform_action', true) = 'v2_029_upload_worker_discover'
-        AND (
-          (state = 'scan_queued' AND scan_state = 'queued' AND lease_owner IS NULL AND lease_expires_at IS NULL AND COALESCE(next_attempt_at, '-infinity'::timestamptz) <= now())
-          OR (state = 'scanning' AND lease_expires_at <= now())
-          OR (
-            state = 'processing'
-            AND (
-              (processing_state IN ('queued', 'blocked_by_policy') AND lease_owner IS NULL AND lease_expires_at IS NULL AND COALESCE(next_attempt_at, '-infinity'::timestamptz) <= now())
-              OR (processing_state = 'in_progress' AND lease_expires_at <= now())
-            )
-          )
-        )
-      );
-    CREATE POLICY upload_object_platform_worker_resolve_select ON upload_object
-      FOR SELECT
-      USING (
-        NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
-        AND current_setting('app.actor_id', true) = 'service:v2-029-upload-worker'
-        AND current_setting('app.platform_action', true) = 'v2_029_upload_worker_resolve'
-        AND current_setting('app.upload_worker_upload_id', true) = upload_id::text
-      );
-    CREATE POLICY upload_object_platform_support_resolve_select ON upload_object
-      FOR SELECT
-      USING (
-        NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
-        AND current_setting('app.actor_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-        AND current_setting('app.platform_action', true) = 'v2_029_upload_support_case_resolve'
-        AND current_setting('app.support_case_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-        AND current_setting('app.support_upload_id', true) = upload_id::text
-        AND EXISTS (
-          SELECT 1
-          FROM upload_support_case_scope scope
-          WHERE scope.case_id = current_setting('app.support_case_id', true)::uuid
-            AND scope.tenant_id = upload_object.tenant_id
-            AND scope.store_id = upload_object.store_id
-            AND scope.outlet_id = upload_object.outlet_id
-            AND scope.upload_id = upload_object.upload_id
-            AND scope.status = 'active'
-            AND scope.expires_at > now()
-        )
-      );
-    CREATE POLICY product_image_variant_tenant_isolation ON product_image_variant
-      FOR ALL
-      USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
-      WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
-    CREATE POLICY upload_guard_policy_tenant_isolation ON upload_guard_policy
-      FOR ALL
-      USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
-      WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
-    CREATE POLICY upload_support_case_scope_platform_bind_select ON upload_support_case_scope
-      FOR SELECT
-      USING (
-        NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
-        AND current_setting('app.actor_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-        AND current_setting('app.platform_action', true) = 'v2_029_upload_support_case_bind'
-        AND current_setting('app.support_case_id', true) = case_id::text
-        AND current_setting('app.support_upload_id', true) = upload_id::text
-        AND current_setting('app.two_person_request_id', true) = consumed_bind_request_id::text
-        AND current_setting('app.actor_id', true) = binder_actor_id::text
-        AND status = 'active'
-        AND expires_at > now()
-      );
-    CREATE POLICY upload_support_case_scope_platform_bind_insert ON upload_support_case_scope
-      FOR INSERT
-      WITH CHECK (
-        NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
-        AND current_setting('app.actor_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-        AND current_setting('app.platform_action', true) = 'v2_029_upload_support_case_bind'
-        AND current_setting('app.support_case_id', true) = case_id::text
-        AND current_setting('app.support_upload_id', true) = upload_id::text
-        AND current_setting('app.two_person_request_id', true) = consumed_bind_request_id::text
-        AND current_setting('app.actor_id', true) = binder_actor_id::text
-        AND status = 'active'
-        AND expires_at > now()
-      );
-    CREATE POLICY upload_support_case_scope_platform_revoke_update ON upload_support_case_scope
-      FOR UPDATE
-      USING (
-        NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
-        AND current_setting('app.actor_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-        AND current_setting('app.platform_action', true) = 'v2_029_upload_support_case_bind'
-        AND current_setting('app.support_case_id', true) = case_id::text
-        AND current_setting('app.support_upload_id', true) = upload_id::text
-        AND status = 'active'
-        AND expires_at > now()
-      )
-      WITH CHECK (
-        NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
-        AND current_setting('app.actor_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-        AND current_setting('app.platform_action', true) = 'v2_029_upload_support_case_bind'
-        AND current_setting('app.support_case_id', true) = case_id::text
-        AND current_setting('app.support_upload_id', true) = upload_id::text
-        AND status = 'revoked'
-        AND revoked_at IS NOT NULL
-      );
-    CREATE POLICY upload_support_case_scope_platform_resolve_select ON upload_support_case_scope
-      FOR SELECT
-      USING (
-        NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
-        AND current_setting('app.actor_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-        AND current_setting('app.platform_action', true) = 'v2_029_upload_support_case_resolve'
-        AND current_setting('app.support_case_id', true) = case_id::text
-        AND current_setting('app.support_upload_id', true) = upload_id::text
-        AND status = 'active'
-        AND expires_at > now()
-      );
-    -- upload_support_case_scope deliberately has no ordinary tenant policy.
-
-    CREATE POLICY auth_two_person_approval_v2029_upload_bind_select ON auth_two_person_approval
-      FOR SELECT
-      USING (
-        NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
-        AND current_setting('app.platform_action', true) = 'v2_029_upload_support_case_bind'
-        AND current_setting('app.actor_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-        AND current_setting('app.support_case_id', true) = case_id::text
-        AND current_setting('app.two_person_request_id', true) = request_id::text
-        AND current_setting('app.support_upload_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-        AND action_key = 'v2_029_upload_support_case_bind'
-        AND tenant_id IS NOT NULL
-        AND requester_actor_id = current_setting('app.actor_id', true)::uuid
-        AND EXISTS (
-          SELECT 1
-          FROM auth_actor_capability capability
-          WHERE capability.actor_id = requester_actor_id
-            AND capability.source = 'support_case'
-            AND capability.case_id = auth_two_person_approval.case_id
-            AND capability.capability = 'upload.metadata_read'
-            AND capability.status = 'active'
-            AND (capability.expires_at IS NULL OR capability.expires_at > now())
-        )
-      );
-    CREATE POLICY auth_two_person_approval_v2029_upload_bind_insert ON auth_two_person_approval
-      FOR INSERT
-      WITH CHECK (
-        NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
-        AND current_setting('app.platform_action', true) = 'v2_029_upload_support_case_bind'
-        AND current_setting('app.actor_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-        AND current_setting('app.support_case_id', true) = case_id::text
-        AND current_setting('app.two_person_request_id', true) = request_id::text
-        AND current_setting('app.support_upload_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-        AND action_key = 'v2_029_upload_support_case_bind'
-        AND tenant_id IS NOT NULL
-        AND requester_actor_id = current_setting('app.actor_id', true)::uuid
-        AND EXISTS (
-          SELECT 1
-          FROM auth_actor_capability capability
-          WHERE capability.actor_id = requester_actor_id
-            AND capability.source = 'support_case'
-            AND capability.case_id = auth_two_person_approval.case_id
-            AND capability.capability = 'upload.metadata_read'
-            AND capability.status = 'active'
-            AND (capability.expires_at IS NULL OR capability.expires_at > now())
-        )
-      );
-    CREATE POLICY auth_two_person_approval_v2029_upload_bind_update ON auth_two_person_approval
-      FOR UPDATE
-      USING (
-        NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
-        AND current_setting('app.platform_action', true) = 'v2_029_upload_support_case_bind'
-        AND current_setting('app.actor_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-        AND current_setting('app.support_case_id', true) = case_id::text
-        AND current_setting('app.two_person_request_id', true) = request_id::text
-        AND current_setting('app.support_upload_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-        AND action_key = 'v2_029_upload_support_case_bind'
-        AND tenant_id IS NOT NULL
-        AND requester_actor_id = current_setting('app.actor_id', true)::uuid
-        AND EXISTS (
-          SELECT 1
-          FROM auth_actor_capability capability
-          WHERE capability.actor_id = requester_actor_id
-            AND capability.source = 'support_case'
-            AND capability.case_id = auth_two_person_approval.case_id
-            AND capability.capability = 'upload.metadata_read'
-            AND capability.status = 'active'
-            AND (capability.expires_at IS NULL OR capability.expires_at > now())
-        )
-      )
-      WITH CHECK (
-        NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
-        AND current_setting('app.platform_action', true) = 'v2_029_upload_support_case_bind'
-        AND current_setting('app.actor_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-        AND current_setting('app.support_case_id', true) = case_id::text
-        AND current_setting('app.two_person_request_id', true) = request_id::text
-        AND current_setting('app.support_upload_id', true) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-        AND action_key = 'v2_029_upload_support_case_bind'
-        AND tenant_id IS NOT NULL
-        AND requester_actor_id = current_setting('app.actor_id', true)::uuid
-        AND EXISTS (
-          SELECT 1
-          FROM auth_actor_capability capability
-          WHERE capability.actor_id = requester_actor_id
-            AND capability.source = 'support_case'
-            AND capability.case_id = auth_two_person_approval.case_id
-            AND capability.capability = 'upload.metadata_read'
-            AND capability.status = 'active'
-            AND (capability.expires_at IS NULL OR capability.expires_at > now())
-        )
-      );
-
-    ${v2029ActionSeedFixture()}
-  `;
+function replaceV2029SQLFragment(sql, expected, replacement) {
+  const escaped = expected
+    .trim()
+    .split(/\s+/)
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("\\s+");
+  const mutated = sql.replace(new RegExp(escaped), replacement);
+  assert.notEqual(mutated, sql, "V2-029 SQL mutation target must exist");
+  return mutated;
 }
 
-function v2029ActionSeedFixture() {
-  return `INSERT INTO auth_step_up_action (
-      action_key,
-      owner_spec_id,
-      capability,
-      allowed_actor_types,
-      proof_policy,
-      ttl_seconds,
-      target_binding,
-      two_person_policy,
-      route_patterns,
-      audit_event,
-      enabled,
-      enforcement_mode,
-      registry_version
-    )
-    VALUES (
-      'v2_029_upload_support_case_bind',
-      'V2-029',
-      'upload.metadata_read',
-      ARRAY['platform_member']::TEXT[],
-      'staff_strong_plus_two_person',
-      120,
-      'resource',
-      'required',
-      ARRAY['CLI upload-access-provision bind']::TEXT[],
-      'auth.step_up.consumed',
-      false,
-      'shadow',
-      1
-    )
-    ON CONFLICT (action_key) DO UPDATE
-    SET owner_spec_id = EXCLUDED.owner_spec_id,
-        capability = EXCLUDED.capability,
-        allowed_actor_types = EXCLUDED.allowed_actor_types,
-        proof_policy = EXCLUDED.proof_policy,
-        ttl_seconds = EXCLUDED.ttl_seconds,
-        target_binding = EXCLUDED.target_binding,
-        two_person_policy = EXCLUDED.two_person_policy,
-        route_patterns = EXCLUDED.route_patterns,
-        audit_event = EXCLUDED.audit_event,
-        enabled = EXCLUDED.enabled,
-        enforcement_mode = EXCLUDED.enforcement_mode,
-        registry_version = EXCLUDED.registry_version,
-        disabled_at = NULL,
-        disabled_reason = NULL,
-        disabled_by_actor_id = NULL;`;
+function validV2029UploadMigrationFixture() {
+  return v2029UploadMigrationSource;
 }
 
 function validV2029UploadQueriesFixture() {
-  return `
--- name: GetV2029UploadSafeMetadata :one
-SELECT
-  upload_id,
-  tenant_id,
-  store_id,
-  outlet_id,
-  kind,
-  state,
-  original_filename,
-  declared_content_type,
-  detected_content_type,
-  final_size_bytes,
-  content_sha256,
-  scan_state,
-  processing_state,
-  uploaded_by_actor_id,
-  created_at,
-  updated_at
-FROM upload_object
-WHERE tenant_id = $1
-  AND store_id = $2
-  AND outlet_id = $3
-  AND upload_id = $4;
-  `;
+  return v2029UploadQueriesSource;
+}
+
+function v2029ActionSeedFixture() {
+  const marker = "INSERT INTO auth_step_up_action";
+  const start = v2029UploadMigrationSource.indexOf(marker);
+  assert.notEqual(start, -1, "canonical V2-029 migration must contain its action seed");
+  return v2029UploadMigrationSource.slice(start).trim();
 }
 
 function validV2024CatalogMigrationFixture() {

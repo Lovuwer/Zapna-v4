@@ -3,6 +3,7 @@ package apiversioning
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -10,6 +11,10 @@ import (
 const v2029NamespaceMigration = "202607100030_v2_029_api_namespaces.sql"
 
 func TestV2029NamespaceMigrationContract(t *testing.T) {
+	if !slices.Contains(CanonicalNamespacePrefixes(), "/v1/uploads") {
+		t.Fatalf("V2-029 upload namespace is absent from the runtime canonical registry")
+	}
+
 	content, err := os.ReadFile(filepath.Join("..", "..", "migrations", v2029NamespaceMigration))
 	if err != nil {
 		t.Fatalf("read V2-029 namespace migration: %v", err)
@@ -28,6 +33,9 @@ func TestV2029NamespaceMigrationContract(t *testing.T) {
 		if !strings.Contains(sql, required) {
 			t.Fatalf("V2-029 namespace migration missing %q", required)
 		}
+	}
+	if strings.Contains(sql, "generated_service_client") {
+		t.Fatal("V2-029 must not invent a generated internal-service client identity")
 	}
 }
 
@@ -58,7 +66,7 @@ func TestV2029NamespaceReconciliation(t *testing.T) {
 			owner:   "V2-004/V2-050",
 			team:    "API Platform",
 			surface: "internal",
-			callers: []string{"internal_service", "generated_service_client"},
+			callers: []string{"internal_service"},
 		},
 	}
 

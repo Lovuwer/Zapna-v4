@@ -63,6 +63,7 @@ type TwoPersonApprovalCreateRequest struct {
 
 type TwoPersonApprovalApproveRequest struct {
 	RequestID                  string
+	ExpectedActionKey          string
 	TargetHash                 string
 	Approver                   AuthContext
 	ApproverStepUpTokenJTIHash []byte
@@ -227,6 +228,11 @@ func ValidateTwoPersonApprovalApproveRequest(request TwoPersonApprovalApproveReq
 	}
 	if strings.TrimSpace(request.TargetHash) == "" {
 		return targetMismatchDecision("target_hash_missing")
+	}
+	if strings.TrimSpace(request.Approver.TenantID) != "" &&
+		strings.TrimSpace(request.ApproverStepUpProof.CaseID) != "" &&
+		strings.TrimSpace(request.ExpectedActionKey) == "" {
+		return stepUpProofDenied(CodeStepUpProofInvalid, "expected_action_key_missing")
 	}
 	if err := validateTwoPersonAuthContext(request.Approver, CapabilityGovernanceApprovalApprove, request.ApprovedAt, strings.TrimSpace(request.ApproverStepUpProof.CaseID)); err != nil {
 		return denyAuthorization(CodeCapabilityDenied, DenialReasonCapabilityMissing, string(EventAuthStepUpDenied), map[string]any{

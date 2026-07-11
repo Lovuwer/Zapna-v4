@@ -93,7 +93,7 @@ These values close underspecified implementation gaps without broadening the nor
 - [x] Execute `V2-029-01-v2-032-negative-test-guardrail-repair.md` first. It repairs the known baseline false positive without reducing detection of active forbidden behavior.
 - [ ] Execute `V2-029-02-upload-schema-rls-queries.md` next. It establishes the only durable upload, variant, and guard-policy records.
 - [ ] Execute `V2-029-03-upload-domain-policy-capabilities.md` after Plan 02. It supplies states, stable problems, guard decisions, and capability vocabulary for every later route and worker.
-- [ ] Start Plan 07 Phase A after Plans 02 and 03 to teach the existing API gate and canonical namespace registry about V2-029. Do not mark Plan 07 complete yet.
+- [ ] Start Plan 07 Phase A after Plans 02 and 03 to teach the existing API gate to dispatch and validate V2-029 while verifying/reusing Plan 02's canonical namespace persistence/runtime entries. Do not mark Plan 07 complete yet.
 - [ ] Execute `V2-029-04-signed-upload-create-finalize-apis.md` after Plans 02, 03, and Plan 07 Phase A.
 - [ ] Execute `V2-029-05-scan-image-processing-workers.md` after Plan 04 defines and verifies the upload storage interface; it may proceed independently from contract-gate work once that interface and lifecycle transitions are stable.
 - [ ] Execute `V2-029-06-safe-readiness-consumer-contracts.md` after Plans 04 and 05.
@@ -104,12 +104,12 @@ These values close underspecified implementation gaps without broadening the nor
 ## Ownership Boundaries
 
 - [x] Plan 01 owns the V2-032 aggregate gate and its tests, plus creation of the single V2-029 delivery draft PR.
-- [ ] Plan 02 owns migrations, sqlc queries, generated DB code, DB integration tests, and DB-gate assertions.
+- [ ] Plan 02 owns migrations, sqlc queries, generated DB code, DB integration tests, DB-gate assertions, and the additive `/v1/uploads` plus shared `/v1/internal` namespace persistence/runtime entries.
 - [ ] Plan 03 owns `services/core/internal/uploads` pure domain policy and its unit tests.
 - [ ] Plan 04 owns public upload transfer handlers and their route wiring.
 - [ ] Plan 05 owns scanner, sheet-safety, image-processing, and worker files.
 - [ ] Plan 06 owns internal readiness handlers and the V2-033/V2-025/V2-024-safe DTO boundary.
-- [ ] Plan 07 owns contract snapshots, generated client output, and API-gate tests.
+- [ ] Plan 07 owns V2-029 API-gate dispatch/route-root recognition, route/namespace parity checks, contract snapshots, and generated client output; it reuses rather than recreates Plan 02 namespace truth.
 - [ ] Plan 08 owns upload observability, runbooks, rollback evidence, and observability-gate tests.
 - [ ] Plan 09 is an independent review/evidence slice, not an implementation slice.
 

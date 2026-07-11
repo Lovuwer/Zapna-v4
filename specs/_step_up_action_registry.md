@@ -4,29 +4,30 @@ Generated from V2-026 and worker `introduced_step_up_actions` on 2026-06-13.
 
 V2-026 owns the canonical registry. Other specs may introduce candidate actions only through a V2-026 registry migration, route-diff test, target-binding test, audit event, and permission-denial test.
 
-| Action key | Owner | Capability | Actors | Proof policy | TTL seconds | Target | Two-person | Protected routes |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `account_delete` | V2-027 | `customer.account.delete` | customer | `customer_otp_device` | 180 | actor | `not_required` | `DELETE /v1/users/me` |
-| `payment_method_remove` | V2-012 | `customer.payment_method.delete` | customer | `customer_otp_device` | 180 | resource | `not_required` | `DELETE /v1/users/me/payment-methods/{token_id}` |
-| `address_delete` | V2-010 | `customer.address.delete` | customer | `customer_otp_device` | 180 | resource | `not_required` | `DELETE /v1/users/me/addresses/{address_id}` |
-| `phone_number_change_commit` | V2-055 | `customer.phone.change` | customer | `customer_old_and_new_phone_device` | 120 | actor | `not_required` | `POST /v1/users/me/phone-change/{request_id}/commit` |
-| `support_recovery_risk_unlock` | V2-026/V2-055 | `support.auth_recovery.risk_unlock` | platform_member | `staff_strong_plus_two_person` | 120 | case | `required` | `POST /v1/admin/auth-support-recovery/{case_id}/risk-unlock` |
-| `payout_config_change` | V2-030 | `tenant.payout_config.write` | tenant_member, platform_member | `staff_totp_or_webauthn` | 120 | tenant | `conditional_by_payload` | `PUT /v1/tenants/{tenant_id}/payout-config` |
-| `platform_config_pricing_write` | V2-030/V2-039 | `platform.config.pricing.write` | platform_member | `staff_strong_plus_two_person` | 120 | resource | `required` | `PUT /v1/platform/config/pricing/{key}` |
-| `team_member_suspend` | V2-030 | `platform.team.suspend` | platform_member | `staff_totp_or_webauthn` | 180 | resource | `conditional_by_payload` | `POST /v1/platform/team/{member_id}/suspend` |
-| `two_person_approve` | V2-030 | `governance.approval.approve` | tenant_member, platform_member | `staff_totp_or_webauthn` | 120 | resource | `not_required` | `POST /v1/platform/admin-requests/{request_id}/approve` |
-| `risk_list_write` | V2-043 | `risk.list.write` | platform_member | `staff_totp_or_webauthn` | 120 | resource | `conditional_by_payload` | `POST /v1/admin/risk/lists/{list_id}/entries` |
-| `legal_hold_write` | V2-052 | `legal_hold.write` | platform_member | `staff_strong_plus_two_person` | 120 | case | `required` | `POST /v1/admin/legal-holds` |
-| `compliance_query_run` | V2-052 | `compliance.query.run` | platform_member | `staff_strong_plus_two_person` | 120 | case | `required` | `POST /v1/admin/compliance/queries` |
-| `customer_data_export_download` | V2-053 | `customer.data_export.download` | customer | `customer_otp_device` | 120 | resource | `not_required` | `POST /v1/users/me/data-exports/{export_id}/download-session` |
-| `session_logout_all` | V2-026 | `auth.session.logout_all_own` | customer, tenant_member, platform_member | `customer_or_staff_strong` | 120 | actor | `not_required` | `POST /v1/auth/logout-all`, `DELETE /v1/auth/sessions/{session_id}` |
-| `session_read_any` | V2-026 | `auth.session.read_any` | platform_member | `staff_totp_or_webauthn` | 120 | case | `not_required` | `GET /v1/auth/sessions` |
-| `session_revoke_any` | V2-026 | `auth.session.revoke_any` | platform_member | `staff_totp_or_webauthn` | 120 | case | `not_required` | `DELETE /v1/auth/sessions/{session_id}`, `POST /v1/auth/logout-all` |
-| `customer_data_export_on_behalf` | V2-053 | `dpo.customer_export.on_behalf` | platform_member | `staff_strong_plus_two_person` | 120 | case | `required` | `POST /v1/admin/customer-data-exports/{request_id}/approve` |
-| `tenant_data_export_download` | V2-061 | `tenant.data_export.download` | tenant_member, platform_member | `staff_strong_plus_two_person` | 120 | resource | `required` | `POST /v1/operator/tenant-exports/{export_id}/download-session` |
-| `csam_evidence_view` | V2-022 | `trust_safety.evidence.view` | platform_member | `staff_strong_plus_two_person` | 60 | case | `required` | `POST /v1/admin/trust-safety/evidence/{case_id}/view-session` |
-| `gstn_credential_update` | V2-040 | `tenant.gstn_credentials.write` | tenant_member | `staff_totp_or_webauthn` | 120 | tenant | `conditional_by_payload` | `PUT /v1/operator/gstn-credentials` |
-| `network_policy_change` | V2-030 | `platform.network_policy.write` | platform_member | `staff_strong_plus_two_person` | 120 | resource | `required` | `PUT /v1/admin/network-policy/{policy_id}` |
+| Action key | Owner | Capability | Actors | Proof policy | TTL seconds | Target | Two-person | Protected routes or operation identity | Registry audit event |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `account_delete` | V2-027 | `customer.account.delete` | customer | `customer_otp_device` | 180 | actor | `not_required` | `DELETE /v1/users/me` | `auth.step_up.denied` |
+| `payment_method_remove` | V2-012 | `customer.payment_method.delete` | customer | `customer_otp_device` | 180 | resource | `not_required` | `DELETE /v1/users/me/payment-methods/{token_id}` | `auth.step_up.denied` |
+| `address_delete` | V2-010 | `customer.address.delete` | customer | `customer_otp_device` | 180 | resource | `not_required` | `DELETE /v1/users/me/addresses/{address_id}` | `auth.step_up.denied` |
+| `phone_number_change_commit` | V2-055 | `customer.phone.change` | customer | `customer_old_and_new_phone_device` | 120 | actor | `not_required` | `POST /v1/users/me/phone-change/{request_id}/commit` | `auth.step_up.denied` |
+| `support_recovery_risk_unlock` | V2-026/V2-055 | `support.auth_recovery.risk_unlock` | platform_member | `staff_strong_plus_two_person` | 120 | case | `required` | `POST /v1/admin/auth-support-recovery/{case_id}/risk-unlock` | `auth.step_up.denied` |
+| `payout_config_change` | V2-030 | `tenant.payout_config.write` | tenant_member, platform_member | `staff_totp_or_webauthn` | 120 | tenant | `conditional_by_payload` | `PUT /v1/tenants/{tenant_id}/payout-config` | `auth.step_up.denied` |
+| `platform_config_pricing_write` | V2-030/V2-039 | `platform.config.pricing.write` | platform_member | `staff_strong_plus_two_person` | 120 | resource | `required` | `PUT /v1/platform/config/pricing/{key}` | `auth.step_up.denied` |
+| `team_member_suspend` | V2-030 | `platform.team.suspend` | platform_member | `staff_totp_or_webauthn` | 180 | resource | `conditional_by_payload` | `POST /v1/platform/team/{member_id}/suspend` | `auth.step_up.denied` |
+| `two_person_approve` | V2-030 | `governance.approval.approve` | tenant_member, platform_member | `staff_totp_or_webauthn` | 120 | resource | `not_required` | `POST /v1/platform/admin-requests/{request_id}/approve` | `auth.step_up.denied` |
+| `risk_list_write` | V2-043 | `risk.list.write` | platform_member | `staff_totp_or_webauthn` | 120 | resource | `conditional_by_payload` | `POST /v1/admin/risk/lists/{list_id}/entries` | `auth.step_up.denied` |
+| `legal_hold_write` | V2-052 | `legal_hold.write` | platform_member | `staff_strong_plus_two_person` | 120 | case | `required` | `POST /v1/admin/legal-holds` | `auth.step_up.denied` |
+| `compliance_query_run` | V2-052 | `compliance.query.run` | platform_member | `staff_strong_plus_two_person` | 120 | case | `required` | `POST /v1/admin/compliance/queries` | `auth.step_up.denied` |
+| `customer_data_export_download` | V2-053 | `customer.data_export.download` | customer | `customer_otp_device` | 120 | resource | `not_required` | `POST /v1/users/me/data-exports/{export_id}/download-session` | `auth.step_up.denied` |
+| `session_logout_all` | V2-026 | `auth.session.logout_all_own` | customer, tenant_member, platform_member | `customer_or_staff_strong` | 120 | actor | `not_required` | `POST /v1/auth/logout-all`, `DELETE /v1/auth/sessions/{session_id}` | `auth.step_up.denied` |
+| `session_read_any` | V2-026 | `auth.session.read_any` | platform_member | `staff_totp_or_webauthn` | 120 | case | `not_required` | `GET /v1/auth/sessions` | `auth.step_up.denied` |
+| `session_revoke_any` | V2-026 | `auth.session.revoke_any` | platform_member | `staff_totp_or_webauthn` | 120 | case | `not_required` | `DELETE /v1/auth/sessions/{session_id}`, `POST /v1/auth/logout-all` | `auth.step_up.denied` |
+| `customer_data_export_on_behalf` | V2-053 | `dpo.customer_export.on_behalf` | platform_member | `staff_strong_plus_two_person` | 120 | case | `required` | `POST /v1/admin/customer-data-exports/{request_id}/approve` | `auth.step_up.denied` |
+| `tenant_data_export_download` | V2-061 | `tenant.data_export.download` | tenant_member, platform_member | `staff_strong_plus_two_person` | 120 | resource | `required` | `POST /v1/operator/tenant-exports/{export_id}/download-session` | `auth.step_up.denied` |
+| `csam_evidence_view` | V2-022 | `trust_safety.evidence.view` | platform_member | `staff_strong_plus_two_person` | 60 | case | `required` | `POST /v1/admin/trust-safety/evidence/{case_id}/view-session` | `auth.step_up.denied` |
+| `gstn_credential_update` | V2-040 | `tenant.gstn_credentials.write` | tenant_member | `staff_totp_or_webauthn` | 120 | tenant | `conditional_by_payload` | `PUT /v1/operator/gstn-credentials` | `auth.step_up.denied` |
+| `network_policy_change` | V2-030 | `platform.network_policy.write` | platform_member | `staff_strong_plus_two_person` | 120 | resource | `required` | `PUT /v1/admin/network-policy/{policy_id}` | `auth.step_up.denied` |
+| `v2_029_upload_support_case_bind` | V2-029 | `upload.metadata_read` | platform_member | `staff_strong_plus_two_person` | 120 | resource | `required` | `CLI upload-access-provision bind` | `auth.step_up.consumed` |
 
 Deferred/future action note: `account_merge` is excluded from active registry rows, migration seed data, generated constants, and active route metadata. It must remain absent or fail closed as unregistered/disabled until a future accepted account-merge spec or ADR supplies ownership, capability, target hashing, route metadata, shared guard tests, denial coverage, audit coverage, and route-diff gates.
 

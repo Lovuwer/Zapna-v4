@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -21,6 +22,21 @@ type PostgresTwoPersonApprovalStore struct {
 }
 
 type TwoPersonApprovalMutation func(context.Context, db.Tx) error
+
+const (
+	twoPersonLifecycleOperationRequest = "request"
+	twoPersonLifecycleOperationApprove = "approve"
+)
+
+type twoPersonApprovalLifecycleContext struct {
+	Operation          string
+	ApprovalActionKey  string
+	RequestID          string
+	TargetHash         string
+	TenantID           string
+	CaseID             string
+	RequiredCapability string
+}
 
 func NewPostgresTwoPersonApprovalStore(database db.Beginner, writer audit.SecurityEventTxWriter) *PostgresTwoPersonApprovalStore {
 	return &PostgresTwoPersonApprovalStore{DB: database, SecurityEventWriter: writer}
@@ -45,7 +61,15 @@ func (s *PostgresTwoPersonApprovalStore) RequestTwoPersonApproval(ctx context.Co
 	now := twoPersonFirstNonZeroTime(request.CreatedAt, s.now())
 	var approval TwoPersonApproval
 	decision := allowAuthorization(string(EventAuthTwoPersonRequested), nil)
-	err := s.withApprovalTx(ctx, request.TenantID, request.RequestID, request.Requester.ActorID, "auth.two_person.requested", func(ctx context.Context, tx db.Tx) error {
+	err := s.withApprovalLifecycleTx(ctx, request.TenantID, request.RequestID, request.Requester.ActorID, "auth.two_person.requested", twoPersonApprovalLifecycleContext{
+		Operation:          twoPersonLifecycleOperationRequest,
+		ApprovalActionKey:  request.Action.ActionKey,
+		RequestID:          request.RequestID,
+		TargetHash:         request.TargetHash,
+		TenantID:           request.TenantID,
+		CaseID:             request.CaseID,
+		RequiredCapability: request.Action.Capability,
+	}, func(ctx context.Context, tx db.Tx) error {
 		action, actionDecision, err := loadTwoPersonRegistryAction(ctx, tx, request.Action.ActionKey)
 		if err != nil {
 			return err
@@ -159,7 +183,15 @@ func (s *PostgresTwoPersonApprovalStore) ApproveTwoPersonApproval(ctx context.Co
 	}
 	var approval TwoPersonApproval
 	var decision AuthorizationDecision
-	err := s.withApprovalTx(ctx, request.Approver.TenantID, request.RequestID, request.Approver.ActorID, "auth.two_person.approved", func(ctx context.Context, tx db.Tx) error {
+	err := s.withApprovalLifecycleTx(ctx, request.Approver.TenantID, request.RequestID, request.Approver.ActorID, "auth.two_person.approved", twoPersonApprovalLifecycleContext{
+		Operation:          twoPersonLifecycleOperationApprove,
+		ApprovalActionKey:  request.ExpectedActionKey,
+		RequestID:          request.RequestID,
+		TargetHash:         request.TargetHash,
+		TenantID:           request.Approver.TenantID,
+		CaseID:             request.ApproverStepUpProof.CaseID,
+		RequiredCapability: CapabilityGovernanceApprovalApprove,
+	}, func(ctx context.Context, tx db.Tx) error {
 		row, err := loadTwoPersonApprovalForUpdate(ctx, tx, request.RequestID)
 		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
 			decision = twoPersonRequiredDecision("approval_missing")
@@ -167,6 +199,10 @@ func (s *PostgresTwoPersonApprovalStore) ApproveTwoPersonApproval(ctx context.Co
 		}
 		if err != nil {
 			return err
+		}
+		if strings.TrimSpace(request.ExpectedActionKey) != "" && row.ActionKey != strings.TrimSpace(request.ExpectedActionKey) {
+			decision = targetMismatchDecision("two_person_action_mismatch")
+			return nil
 		}
 		if row.TargetHash != strings.TrimSpace(request.TargetHash) {
 			decision = targetMismatchDecision("two_person_target_mismatch")
@@ -324,34 +360,9 @@ func (s *PostgresTwoPersonApprovalStore) ConsumeApprovedTwoPersonApproval(ctx co
 	now := twoPersonFirstNonZeroTime(request.ExecutedAt, s.now())
 	var decision AuthorizationDecision
 	err := s.withApprovalTx(ctx, request.TenantID, firstNonEmpty(request.RequestContextID, request.RequestID), firstNonEmpty(request.RequestContextActorID, request.RequesterActorID), "auth.two_person.consume", func(ctx context.Context, tx db.Tx) error {
-		row, rowDecision, err := loadApprovedTwoPersonApprovalForRequest(ctx, tx, TwoPersonApprovalLookupRequest{
-			RequestID:             request.RequestID,
-			ActionKey:             request.ActionKey,
-			TargetHash:            request.TargetHash,
-			RequesterActorID:      request.RequesterActorID,
-			TenantID:              request.TenantID,
-			CaseID:                request.CaseID,
-			RequestContextID:      request.RequestContextID,
-			RequestContextActorID: request.RequestContextActorID,
-			Now:                   now,
-		}, now)
-		if err != nil {
-			return err
-		}
-		decision = rowDecision
-		if !decision.Allowed {
-			return nil
-		}
-		event, err := s.twoPersonExecutionEvent(row, request, now)
-		if err != nil {
-			return err
-		}
-		return RequireTwoPersonApprovalExecutionSecurityEventTx(ctx, s.SecurityEventWriter, tx, event, func(ctx context.Context, tx db.Tx) error {
-			if err := mutation(ctx, tx); err != nil {
-				return err
-			}
-			return markTwoPersonApprovalExecuted(ctx, tx, row, request, now)
-		})
+		var consumeErr error
+		decision, consumeErr = s.consumeApprovedTwoPersonApprovalTx(ctx, tx, request, mutation, now)
+		return consumeErr
 	})
 	if err != nil {
 		if decision.Allowed {
@@ -379,6 +390,65 @@ func (s *PostgresTwoPersonApprovalStore) ConsumeApprovedTwoPersonApproval(ctx co
 	return decision, nil
 }
 
+// ConsumeApprovedTwoPersonApprovalTx consumes an approved request inside the
+// caller's transaction so the protected mutation, execution audit, and
+// approval state transition commit or roll back together.
+func (s *PostgresTwoPersonApprovalStore) ConsumeApprovedTwoPersonApprovalTx(ctx context.Context, tx db.Tx, request TwoPersonApprovalConsumeRequest, mutation TwoPersonApprovalMutation) (AuthorizationDecision, error) {
+	if mutation == nil {
+		return twoPersonRequiredDecision("mutation_missing"), errors.New("two-person approval downstream mutation is required")
+	}
+	if s == nil || s.SecurityEventWriter == nil || tx == nil {
+		return twoPersonRequiredDecision("store_unavailable"), ErrTwoPersonApprovalUnavailable
+	}
+
+	now := twoPersonFirstNonZeroTime(request.ExecutedAt, s.now())
+	decision, err := s.consumeApprovedTwoPersonApprovalTx(ctx, tx, request, mutation, now)
+	if err != nil {
+		return decision, err
+	}
+	if decision.Code == "" && !decision.Allowed {
+		decision = twoPersonRequiredDecision("approval_missing")
+	}
+	return decision, nil
+}
+
+func (s *PostgresTwoPersonApprovalStore) consumeApprovedTwoPersonApprovalTx(ctx context.Context, tx db.Tx, request TwoPersonApprovalConsumeRequest, mutation TwoPersonApprovalMutation, now time.Time) (AuthorizationDecision, error) {
+	_, registryDecision, err := loadTwoPersonRegistryAction(ctx, tx, request.ActionKey)
+	if err != nil {
+		return AuthorizationDecision{}, err
+	}
+	if !registryDecision.Allowed {
+		return registryDecision, nil
+	}
+
+	row, decision, err := loadApprovedTwoPersonApprovalForRequest(ctx, tx, TwoPersonApprovalLookupRequest{
+		RequestID:             request.RequestID,
+		ActionKey:             request.ActionKey,
+		TargetHash:            request.TargetHash,
+		RequesterActorID:      request.RequesterActorID,
+		TenantID:              request.TenantID,
+		CaseID:                request.CaseID,
+		RequestContextID:      request.RequestContextID,
+		RequestContextActorID: request.RequestContextActorID,
+		Now:                   now,
+	}, now)
+	if err != nil || !decision.Allowed {
+		return decision, err
+	}
+
+	event, err := s.twoPersonExecutionEvent(row, request, now)
+	if err != nil {
+		return AuthorizationDecision{}, err
+	}
+	err = RequireTwoPersonApprovalExecutionSecurityEventTx(ctx, s.SecurityEventWriter, tx, event, func(ctx context.Context, tx db.Tx) error {
+		if err := mutation(ctx, tx); err != nil {
+			return err
+		}
+		return markTwoPersonApprovalExecuted(ctx, tx, row, request, now)
+	})
+	return decision, err
+}
+
 func (s *PostgresTwoPersonApprovalStore) available() bool {
 	return s != nil && s.DB != nil && s.SecurityEventWriter != nil
 }
@@ -397,6 +467,50 @@ func (s *PostgresTwoPersonApprovalStore) withApprovalTx(ctx context.Context, ten
 		RequestID: requestID,
 		ActorID:   firstNonEmpty(actorID, "service:two-person-approval"),
 	}, fn)
+}
+
+func (s *PostgresTwoPersonApprovalStore) withApprovalLifecycleTx(ctx context.Context, tenantID string, requestID string, actorID string, action string, lifecycle twoPersonApprovalLifecycleContext, fn func(context.Context, db.Tx) error) error {
+	return s.withApprovalTx(ctx, tenantID, requestID, actorID, action, func(ctx context.Context, tx db.Tx) error {
+		if err := setTwoPersonApprovalLifecycleContext(ctx, tx, lifecycle); err != nil {
+			return err
+		}
+		return fn(ctx, tx)
+	})
+}
+
+// setTwoPersonApprovalLifecycleContext narrows the exceptional combined
+// tenant-and-support-case approval path. Tenant-only and case-only V2-026
+// approvals continue to use their existing RLS context unchanged.
+func setTwoPersonApprovalLifecycleContext(ctx context.Context, tx db.Tx, lifecycle twoPersonApprovalLifecycleContext) error {
+	tenantID := strings.TrimSpace(lifecycle.TenantID)
+	caseID := strings.TrimSpace(lifecycle.CaseID)
+	if tenantID == "" || caseID == "" {
+		return nil
+	}
+
+	operation := strings.TrimSpace(lifecycle.Operation)
+	actionKey := strings.TrimSpace(lifecycle.ApprovalActionKey)
+	requestID := strings.TrimSpace(lifecycle.RequestID)
+	targetHash := strings.TrimSpace(lifecycle.TargetHash)
+	capability := strings.TrimSpace(lifecycle.RequiredCapability)
+	if (operation != twoPersonLifecycleOperationRequest && operation != twoPersonLifecycleOperationApprove) ||
+		actionKey == "" || !uuidStringPattern.MatchString(requestID) || targetHash == "" ||
+		!uuidStringPattern.MatchString(tenantID) || !uuidStringPattern.MatchString(caseID) || capability == "" {
+		return errors.New("combined tenant and case two-person lifecycle context is invalid")
+	}
+
+	_, err := tx.Exec(ctx, `
+		SELECT set_config('app.two_person_lifecycle_operation', $1, true),
+		       set_config('app.two_person_lifecycle_action_key', $2, true),
+		       set_config('app.two_person_request_id', $3, true),
+		       set_config('app.two_person_target_hash', $4, true),
+		       set_config('app.support_case_id', $5, true),
+		       set_config('app.two_person_required_capability', $6, true)
+	`, operation, actionKey, requestID, targetHash, caseID, capability)
+	if err != nil {
+		return fmt.Errorf("set combined tenant and case two-person lifecycle context: %w", err)
+	}
+	return nil
 }
 
 func (s *PostgresTwoPersonApprovalStore) now() time.Time {

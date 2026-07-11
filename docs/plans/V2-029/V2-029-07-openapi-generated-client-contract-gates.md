@@ -55,7 +55,7 @@
 
 - [ ] Add failing API-gate tests that route `--spec V2-029` to V2-029 rather than the V2-004 fallback and recognize canonical `/v1/uploads` plus shared `/v1/internal` without admitting arbitrary roots.
 - [ ] Require namespace surface parity: `/v1/uploads -> uploads` and `/v1/internal -> internal` in migration rows, runtime derivation, route metadata, and gate fixtures.
-- [ ] Extend the existing canonical namespace and API-gate registries only enough for Plans 04 and 06 to add contract-first V2-029 routes. Run `node --experimental-strip-types --test --test-name-pattern "V2-029|V2-050" scripts/repo/api-gate.test.mjs` and `go test ./internal/apiversioning -count=1`, commit/push Phase A, and record Plan 07 as in progress; do not mark the slice complete.
+- [ ] Reuse and verify Plan 02's canonical `/v1/uploads` and shared `/v1/internal` persistence/runtime entries; extend only V2-029 API-gate dispatch, route-root recognition, and gate fixtures enough for Plans 04 and 06 to add contract-first routes. Do not create a second namespace source. Run `node --experimental-strip-types --test --test-name-pattern "V2-029|V2-050" scripts/repo/api-gate.test.mjs` and `go test ./internal/apiversioning -count=1`, commit/push Phase A, and record Plan 07 as in progress; do not mark the slice complete.
 
 ### Phase B — final contracts after Plans 04 and 06
 

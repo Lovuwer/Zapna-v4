@@ -49,6 +49,7 @@
     "affected-change-matrix:test": "node --test tools/affected-change-matrix/src/*.test.mjs",
     "github:rulesets:verify": "node tools/github-rulesets-verify/src/cli.mjs",
     "db:migration:check": "node --experimental-strip-types scripts/repo/db-gate.ts",
+    "db:v2-029:sqlc:verify": "node scripts/repo/verify-v2-029-sqlc.mjs",
     "tokens:check-drift": "node tools/gate-runner/src/static-gate-cli.mjs tokens:check-drift Design",
     "flags:contract": "node tools/gate-runner/src/static-gate-cli.mjs flags:contract Platform"
   },
@@ -80,6 +81,7 @@
     "@zapna/ui-web": "workspace:*",
     "openapi-typescript": "7.8.0",
     "testcontainers": "12.0.4",
-    "typescript": "5.8.3"
+    "typescript": "5.8.3",
+    "yaml": "2.9.0"
   }
 }
