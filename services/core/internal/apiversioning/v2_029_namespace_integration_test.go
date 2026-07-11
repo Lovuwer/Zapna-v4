@@ -1,0 +1,104 @@
+package apiversioning
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const v2029NamespaceMigration = "202607100030_v2_029_api_namespaces.sql"
+
+func TestV2029NamespaceMigrationContract(t *testing.T) {
+	content, err := os.ReadFile(filepath.Join("..", "..", "migrations", v2029NamespaceMigration))
+	if err != nil {
+		t.Fatalf("read V2-029 namespace migration: %v", err)
+	}
+	sql := string(content)
+	for _, required := range []string{
+		"'support', 'uploads', 'internal'",
+		"'/v1/uploads'",
+		"'V2-029'",
+		"'uploads'",
+		"'/v1/internal'",
+		"'V2-004/V2-050'",
+		"'internal'",
+		"ON CONFLICT (path_prefix) DO UPDATE",
+	} {
+		if !strings.Contains(sql, required) {
+			t.Fatalf("V2-029 namespace migration missing %q", required)
+		}
+	}
+}
+
+func TestV2029NamespaceReconciliation(t *testing.T) {
+	ctx, _, pool := registryStoreForTest(t)
+	migrationPath := filepath.Join("..", "..", "migrations", v2029NamespaceMigration)
+	migrationSQL, err := os.ReadFile(migrationPath)
+	if err != nil {
+		t.Fatalf("read V2-029 namespace migration: %v", err)
+	}
+
+	expected := []struct {
+		path    string
+		owner   string
+		team    string
+		surface string
+		callers []string
+	}{
+		{
+			path:    "/v1/uploads",
+			owner:   "V2-029",
+			team:    "Upload Operations",
+			surface: "uploads",
+			callers: []string{"tenant_owner", "tenant_operator", "generated_ui_client"},
+		},
+		{
+			path:    "/v1/internal",
+			owner:   "V2-004/V2-050",
+			team:    "API Platform",
+			surface: "internal",
+			callers: []string{"internal_service", "generated_service_client"},
+		},
+	}
+
+	for _, row := range expected {
+		if _, err := pool.Exec(ctx, `
+			UPDATE api_namespace_registry
+			SET owner_spec_id = 'drift', owner_team = 'drift', surface = 'support',
+			    allowed_callers = ARRAY['drift']::text[], status = 'blocked'
+			WHERE path_prefix = $1
+		`, row.path); err != nil {
+			t.Fatalf("drift namespace %s: %v", row.path, err)
+		}
+	}
+	if _, err := pool.Exec(ctx, string(migrationSQL)); err != nil {
+		t.Fatalf("reapply V2-029 namespace migration: %v", err)
+	}
+
+	for _, want := range expected {
+		var owner, team, surface, status string
+		var callers []string
+		err := pool.QueryRow(ctx, `
+			SELECT owner_spec_id, owner_team, surface, allowed_callers, status
+			FROM api_namespace_registry
+			WHERE path_prefix = $1
+		`, want.path).Scan(&owner, &team, &surface, &callers, &status)
+		if err != nil {
+			t.Fatalf("load namespace %s: %v", want.path, err)
+		}
+		if owner != want.owner || team != want.team || surface != want.surface || status != "active" {
+			t.Fatalf(
+				"namespace %s metadata = owner:%q team:%q surface:%q status:%q",
+				want.path,
+				owner,
+				team,
+				surface,
+				status,
+			)
+		}
+		if strings.Join(callers, ",") != strings.Join(want.callers, ",") {
+			t.Fatalf("namespace %s callers = %#v, want %#v", want.path, callers, want.callers)
+		}
+	}
+}
