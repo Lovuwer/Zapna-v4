@@ -30,6 +30,8 @@ test("database gate accepts standard tenant tables and controlled V2-004 tables"
   await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
   await writeV2032Migration(root, validV2032GuardrailEventMigrationFixture());
   await writeV2024Migration(root, validV2024CatalogMigrationFixture());
+  await writeV2029Migration(root, validV2029UploadMigrationFixture());
+  await writeV2029Queries(root, validV2029UploadQueriesFixture());
 
   const checks = await dbGate.collectDatabaseMigrationChecks(root);
 
@@ -182,6 +184,355 @@ test("database gate accepts standard tenant tables and controlled V2-004 tables"
       ?.status,
     "pass",
   );
+});
+
+const v2029UploadGateCodes = [
+  "DRIFT-DB-V2-029-UPLOAD-TABLES",
+  "DRIFT-DB-V2-029-UPLOAD-SCOPE",
+  "DRIFT-DB-V2-029-UPLOAD-RLS",
+  "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+  "DRIFT-DB-V2-029-VARIANT-LINEAGE",
+  "DRIFT-DB-V2-029-SUPPORT-BINDING",
+  "DRIFT-DB-V2-029-UPLOAD-INDEXES",
+  "DRIFT-DB-V2-029-SAFE-QUERY",
+];
+
+test("V2-029 database gate accepts the exact upload persistence contract", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2029-pass");
+  await writeV2029Migration(root, validV2029UploadMigrationFixture());
+  await writeV2029Queries(root, validV2029UploadQueriesFixture());
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  for (const code of v2029UploadGateCodes) {
+    assert.equal(
+      checks.find((check) => check.code === code)?.status,
+      "pass",
+      `${code} must exist and accept the canonical V2-029 fixture`,
+    );
+  }
+});
+
+test("V2-029 database gate rejects upload persistence drift", async () => {
+  const migration = validV2029UploadMigrationFixture();
+  const queries = validV2029UploadQueriesFixture();
+  const tableNames = [
+    "upload_object",
+    "product_image_variant",
+    "upload_guard_policy",
+    "upload_support_case_scope",
+  ];
+  const tenantTables = [
+    "upload_object",
+    "product_image_variant",
+    "upload_guard_policy",
+  ];
+  const indexDefinitions = [
+    "CREATE INDEX IF NOT EXISTS upload_object_scope_lookup_idx ON upload_object (tenant_id, store_id, outlet_id, upload_id);",
+    "CREATE INDEX IF NOT EXISTS upload_object_state_scan_work_idx ON upload_object (tenant_id, store_id, outlet_id, state, scan_state, next_attempt_at, lease_expires_at);",
+    "CREATE INDEX IF NOT EXISTS upload_object_checksum_lookup_idx ON upload_object (tenant_id, store_id, outlet_id, content_sha256) WHERE content_sha256 IS NOT NULL;",
+    "CREATE INDEX IF NOT EXISTS upload_object_uploader_history_idx ON upload_object (tenant_id, store_id, outlet_id, uploader_actor_id, created_at DESC);",
+    "CREATE INDEX IF NOT EXISTS product_image_variant_parent_idx ON product_image_variant (tenant_id, store_id, outlet_id, parent_upload_id, variant_name);",
+    "CREATE INDEX IF NOT EXISTS upload_guard_policy_scope_guard_idx ON upload_guard_policy (tenant_id, store_id, outlet_id, guard_key);",
+    "CREATE INDEX IF NOT EXISTS upload_support_case_scope_exact_idx ON upload_support_case_scope (case_id, upload_id, binder_actor_id, status, expires_at);",
+  ];
+  const cases = [
+    ...tableNames.map((tableName) => ({
+      name: `missing ${tableName} table`,
+      code: "DRIFT-DB-V2-029-UPLOAD-TABLES",
+      migration: migration.replace(
+        `CREATE TABLE IF NOT EXISTS ${tableName}`,
+        `CREATE TABLE IF NOT EXISTS ${tableName}_drift`,
+      ),
+      queries,
+    })),
+    ...tableNames.flatMap((tableName) =>
+      ["tenant_id", "store_id", "outlet_id"].map((columnName) => ({
+        name: `${tableName} missing ${columnName} scope`,
+        code: "DRIFT-DB-V2-029-UPLOAD-SCOPE",
+        migration: mutateV2029TableDefinition(
+          migration,
+          tableName,
+          (definition) =>
+            definition.replace(`      ${columnName} UUID NOT NULL,`, ""),
+        ),
+        queries,
+      })),
+    ),
+    {
+      name: "upload object loses same-scope outlet lineage",
+      code: "DRIFT-DB-V2-029-UPLOAD-SCOPE",
+      migration: migration.replace(
+        "CONSTRAINT upload_object_scope_outlet_fkey FOREIGN KEY (tenant_id, store_id, outlet_id) REFERENCES outlet (tenant_id, store_id, outlet_id),",
+        "CONSTRAINT upload_object_scope_outlet_fkey FOREIGN KEY (outlet_id) REFERENCES outlet (outlet_id),",
+      ),
+      queries,
+    },
+    {
+      name: "guard policy loses same-scope outlet lineage",
+      code: "DRIFT-DB-V2-029-UPLOAD-SCOPE",
+      migration: migration.replace(
+        "CONSTRAINT upload_guard_policy_outlet_fkey FOREIGN KEY (tenant_id, store_id, outlet_id) REFERENCES outlet (tenant_id, store_id, outlet_id),",
+        "CONSTRAINT upload_guard_policy_outlet_fkey FOREIGN KEY (outlet_id) REFERENCES outlet (outlet_id),",
+      ),
+      queries,
+    },
+    ...tableNames.flatMap((tableName) =>
+      ["ENABLE", "FORCE"].map((mode) => ({
+        name: `${tableName} missing ${mode.toLowerCase()} RLS`,
+        code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+        migration: migration.replace(
+          `ALTER TABLE ${tableName} ${mode} ROW LEVEL SECURITY;`,
+          "",
+        ),
+        queries,
+      })),
+    ),
+    ...tenantTables.map((tableName) => ({
+      name: `${tableName} missing strict tenant policy`,
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: migration.replace(
+        `CREATE POLICY ${tableName}_tenant_isolation ON ${tableName}`,
+        `CREATE POLICY ${tableName}_tenant_isolation_drift ON ${tableName}`,
+      ),
+      queries,
+    })),
+    ...tenantTables.flatMap((tableName) => [
+      {
+        name: `${tableName} tenant policy weakens using predicate`,
+        code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+        migration: mutateV2029PolicyDefinition(
+          migration,
+          `${tableName}_tenant_isolation`,
+          (definition) =>
+            definition.replace(
+              "USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)",
+              "USING (true)",
+            ),
+        ),
+        queries,
+      },
+      {
+        name: `${tableName} tenant policy weakens with-check predicate`,
+        code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+        migration: mutateV2029PolicyDefinition(
+          migration,
+          `${tableName}_tenant_isolation`,
+          (definition) =>
+            definition.replace(
+              "WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)",
+              "WITH CHECK (true)",
+            ),
+        ),
+        queries,
+      },
+    ]),
+    {
+      name: "support scope gains an ordinary tenant policy",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: migration.replace(
+        "ALTER TABLE upload_support_case_scope FORCE ROW LEVEL SECURITY;",
+        `ALTER TABLE upload_support_case_scope FORCE ROW LEVEL SECURITY;
+    CREATE POLICY upload_support_case_scope_tenant_isolation ON upload_support_case_scope
+      FOR SELECT
+      USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);`,
+      ),
+      queries,
+    },
+    {
+      name: "lifecycle enum drift",
+      code: "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+      migration: migration.replace(
+        "'failed_processing'",
+        "'failed_processing_drift'",
+      ),
+      queries,
+    },
+    ...[
+      ["kind", "'stock_sheet'", "'stock_sheet_drift'"],
+      ["scan", "'infected'", "'infected_drift'"],
+      ["processing", "'blocked_by_policy'", "'blocked_by_policy_drift'"],
+      ["support status", "'active', 'revoked', 'expired'", "'active', 'revoked', 'expired_drift'"],
+    ].map(([name, expected, replacement]) => ({
+      name: `${name} enum drift`,
+      code: "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+      migration: migration.replace(expected, replacement),
+      queries,
+    })),
+    ...[
+      [
+        "kind",
+        "'stock_sheet', 'product_image'",
+        "'stock_sheet', 'product_image', 'other'",
+      ],
+      [
+        "lifecycle",
+        "'requested', 'uploaded', 'finalize_pending', 'scan_queued', 'scanning', 'processing', 'ready', 'cancelled', 'failed_validation', 'failed_processing', 'quarantined', 'deleted'",
+        "'requested', 'uploaded', 'finalize_pending', 'scan_queued', 'scanning', 'processing', 'ready', 'cancelled', 'failed_validation', 'failed_processing', 'quarantined', 'deleted', 'other'",
+      ],
+      [
+        "scan",
+        "'not_required', 'queued', 'clean', 'infected', 'failed'",
+        "'not_required', 'queued', 'clean', 'infected', 'failed', 'other'",
+      ],
+      [
+        "processing",
+        "'not_started', 'queued', 'in_progress', 'blocked_by_policy', 'complete', 'failed'",
+        "'not_started', 'queued', 'in_progress', 'blocked_by_policy', 'complete', 'failed', 'other'",
+      ],
+      [
+        "support status",
+        "'active', 'revoked', 'expired'",
+        "'active', 'revoked', 'expired', 'other'",
+      ],
+    ].map(([name, exactValues, valuesWithExtra]) => ({
+      name: `${name} enum unauthorized superset`,
+      code: "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+      migration: migration.replace(exactValues, valuesWithExtra),
+      queries,
+    })),
+    {
+      name: "variant parent product-image pin removed",
+      code: "DRIFT-DB-V2-029-VARIANT-LINEAGE",
+      migration: migration.replace(
+        "CONSTRAINT product_image_variant_parent_kind_check CHECK (parent_kind = 'product_image'),",
+        "",
+      ),
+      queries,
+    },
+    {
+      name: "variant parent discriminator removed",
+      code: "DRIFT-DB-V2-029-VARIANT-LINEAGE",
+      migration: migration.replace(
+        "FOREIGN KEY (tenant_id, store_id, outlet_id, parent_upload_id, parent_kind) REFERENCES upload_object (tenant_id, store_id, outlet_id, upload_id, kind)",
+        "FOREIGN KEY (tenant_id, store_id, outlet_id, parent_upload_id) REFERENCES upload_object (tenant_id, store_id, outlet_id, upload_id)",
+      ),
+      queries,
+    },
+    {
+      name: "variant parent same-scope lineage removed",
+      code: "DRIFT-DB-V2-029-VARIANT-LINEAGE",
+      migration: migration.replace(
+        "FOREIGN KEY (tenant_id, store_id, outlet_id, parent_upload_id, parent_kind) REFERENCES upload_object (tenant_id, store_id, outlet_id, upload_id, kind)",
+        "FOREIGN KEY (parent_upload_id, parent_kind) REFERENCES upload_object (upload_id, kind)",
+      ),
+      queries,
+    },
+    {
+      name: "variant name enum drift",
+      code: "DRIFT-DB-V2-029-VARIANT-LINEAGE",
+      migration: migration.replace("'thumbnail', 'listing', 'detail'", "'thumbnail', 'listing', 'detail_drift'"),
+      queries,
+    },
+    ...[
+      [
+        "support case lineage removed",
+        "CONSTRAINT upload_support_case_scope_case_fkey FOREIGN KEY (case_id) REFERENCES auth_support_recovery_case (case_id),",
+      ],
+      [
+        "support upload lineage removed",
+        "CONSTRAINT upload_support_case_scope_upload_fkey FOREIGN KEY (tenant_id, store_id, outlet_id, upload_id) REFERENCES upload_object (tenant_id, store_id, outlet_id, upload_id),",
+      ],
+      [
+        "support consumed request lineage removed",
+        "CONSTRAINT upload_support_case_scope_consumed_request_fkey FOREIGN KEY (consumed_bind_request_id) REFERENCES auth_two_person_approval (request_id),",
+      ],
+    ].map(([name, definition]) => ({
+      name,
+      code: "DRIFT-DB-V2-029-SUPPORT-BINDING",
+      migration: migration.replace(definition, ""),
+      queries,
+    })),
+    {
+      name: "consumed approval can be reused",
+      code: "DRIFT-DB-V2-029-SUPPORT-BINDING",
+      migration: migration.replace(
+        "CONSTRAINT upload_support_case_scope_consumed_request_unique UNIQUE (consumed_bind_request_id),",
+        "",
+      ),
+      queries,
+    },
+    {
+      name: "support exact case-upload key removed",
+      code: "DRIFT-DB-V2-029-SUPPORT-BINDING",
+      migration: migration.replace(
+        "PRIMARY KEY (case_id, tenant_id, store_id, outlet_id, upload_id),",
+        "PRIMARY KEY (case_id, upload_id),",
+      ),
+      queries,
+    },
+    ...indexDefinitions.map((definition) => ({
+      name: `${definition.match(/EXISTS (\S+)/)?.[1]} removed`,
+      code: "DRIFT-DB-V2-029-UPLOAD-INDEXES",
+      migration: migration.replace(definition, ""),
+      queries,
+    })),
+    ...indexDefinitions
+      .filter((definition) => definition.includes("(tenant_id,"))
+      .map((definition) => ({
+        name: `${definition.match(/EXISTS (\S+)/)?.[1]} loses tenant-leading scope`,
+        code: "DRIFT-DB-V2-029-UPLOAD-INDEXES",
+        migration: migration.replace(
+          definition,
+          definition.replace("(tenant_id,", "(store_id,"),
+        ),
+        queries,
+      })),
+    {
+      name: "sealed storage reference exposed",
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration,
+      queries: queries.replace(
+        "  upload_id,",
+        "  upload_id,\n  storage_reference_envelope,",
+      ),
+    },
+    {
+      name: "signed transfer material exposed",
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration,
+      queries: queries.replace(
+        "  upload_id,",
+        "  upload_id,\n  signed_transfer_url,",
+      ),
+    },
+    {
+      name: "wildcard safe projection",
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration,
+      queries: queries.replace("SELECT\n  upload_id,", "SELECT\n  *,\n  upload_id,"),
+    },
+    ...[
+      "WHERE tenant_id = $1",
+      "  AND store_id = $2",
+      "  AND outlet_id = $3",
+      "  AND upload_id = $4",
+    ].map((predicate) => ({
+      name: `safe projection missing ${predicate.trim()} predicate`,
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration,
+      queries: queries.replace(predicate, ""),
+    })),
+  ];
+
+  for (const drift of cases) {
+    assert.ok(
+      drift.migration !== migration || drift.queries !== queries,
+      `${drift.name} fixture must differ from the valid fixture`,
+    );
+    const root = await fixtureRoot(
+      `zapna-db-gate-v2029-${drift.name.replaceAll(" ", "-")}`,
+    );
+    await writeV2029Migration(root, drift.migration);
+    await writeV2029Queries(root, drift.queries);
+
+    const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+    assert.ok(
+      failedCodes(checks).includes(drift.code),
+      `${drift.name} must fail ${drift.code}`,
+    );
+  }
 });
 
 test("database gate rejects missing V2-024 catalog schema and invariants", async () => {
@@ -3369,6 +3720,21 @@ async function writeV2024Migration(root, sql) {
   );
 }
 
+async function writeV2029Migration(root, sql) {
+  await writeFile(
+    join(root, "services/core/migrations/202607100029_v2_029_uploads.sql"),
+    sql,
+  );
+}
+
+async function writeV2029Queries(root, sql) {
+  await writeSourceFile(
+    root,
+    "services/core/internal/db/queries/v2_029_uploads.sql",
+    sql,
+  );
+}
+
 async function writeV2026RateLimitConfig(root, config) {
   await mkdir(join(root, "services/core/config"), { recursive: true });
   await writeFile(
@@ -3389,6 +3755,216 @@ function restoreEnv(name, value) {
     return;
   }
   process.env[name] = value;
+}
+
+function mutateV2029TableDefinition(sql, tableName, mutate) {
+  const marker = `CREATE TABLE IF NOT EXISTS ${tableName}`;
+  const start = sql.indexOf(marker);
+  assert.notEqual(start, -1, `${tableName} fixture must exist`);
+  const followingMarkers = [
+    sql.indexOf("CREATE TABLE IF NOT EXISTS", start + marker.length),
+    sql.indexOf("CREATE INDEX IF NOT EXISTS", start + marker.length),
+  ].filter((position) => position !== -1);
+  const end = Math.min(...followingMarkers);
+  const definition = sql.slice(start, end);
+  const mutated = mutate(definition);
+  assert.notEqual(
+    mutated,
+    definition,
+    `${tableName} mutation must alter its table definition`,
+  );
+  return `${sql.slice(0, start)}${mutated}${sql.slice(end)}`;
+}
+
+function mutateV2029PolicyDefinition(sql, policyName, mutate) {
+  const marker = `CREATE POLICY ${policyName}`;
+  const start = sql.indexOf(marker);
+  assert.notEqual(start, -1, `${policyName} fixture must exist`);
+  const nextPolicy = sql.indexOf("CREATE POLICY", start + marker.length);
+  const nextComment = sql.indexOf(
+    "-- upload_support_case_scope deliberately",
+    start + marker.length,
+  );
+  const followingMarkers = [nextPolicy, nextComment].filter(
+    (position) => position !== -1,
+  );
+  const end = Math.min(...followingMarkers);
+  const definition = sql.slice(start, end);
+  const mutated = mutate(definition);
+  assert.notEqual(
+    mutated,
+    definition,
+    `${policyName} mutation must alter its policy definition`,
+  );
+  return `${sql.slice(0, start)}${mutated}${sql.slice(end)}`;
+}
+
+function validV2029UploadMigrationFixture() {
+  return `
+    -- +goose Up
+    CREATE TABLE IF NOT EXISTS upload_object (
+      tenant_id UUID NOT NULL,
+      store_id UUID NOT NULL,
+      outlet_id UUID NOT NULL,
+      upload_id UUID NOT NULL,
+      kind TEXT NOT NULL,
+      state TEXT NOT NULL,
+      original_filename TEXT NOT NULL,
+      declared_content_type TEXT NOT NULL,
+      detected_content_type TEXT,
+      final_size_bytes BIGINT,
+      content_sha256 BYTEA,
+      storage_reference_envelope BYTEA,
+      scan_state TEXT NOT NULL DEFAULT 'not_required',
+      processing_state TEXT NOT NULL DEFAULT 'not_started',
+      uploader_actor_id UUID NOT NULL,
+      work_version BIGINT NOT NULL DEFAULT 0,
+      attempt_count INTEGER NOT NULL DEFAULT 0,
+      lease_owner TEXT,
+      lease_expires_at TIMESTAMPTZ,
+      next_attempt_at TIMESTAMPTZ,
+      failure_code TEXT,
+      uploaded_at TIMESTAMPTZ,
+      finalized_at TIMESTAMPTZ,
+      ready_at TIMESTAMPTZ,
+      cancelled_at TIMESTAMPTZ,
+      deleted_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (tenant_id, store_id, outlet_id, upload_id),
+      CONSTRAINT upload_object_scope_outlet_fkey FOREIGN KEY (tenant_id, store_id, outlet_id) REFERENCES outlet (tenant_id, store_id, outlet_id),
+      CONSTRAINT upload_object_kind_check CHECK (kind IN ('stock_sheet', 'product_image')),
+      CONSTRAINT upload_object_state_check CHECK (state IN ('requested', 'uploaded', 'finalize_pending', 'scan_queued', 'scanning', 'processing', 'ready', 'cancelled', 'failed_validation', 'failed_processing', 'quarantined', 'deleted')),
+      CONSTRAINT upload_object_scan_state_check CHECK (scan_state IN ('not_required', 'queued', 'clean', 'infected', 'failed')),
+      CONSTRAINT upload_object_processing_state_check CHECK (processing_state IN ('not_started', 'queued', 'in_progress', 'blocked_by_policy', 'complete', 'failed')),
+      CONSTRAINT upload_object_size_check CHECK (final_size_bytes IS NULL OR final_size_bytes >= 0),
+      CONSTRAINT upload_object_checksum_check CHECK (content_sha256 IS NULL OR octet_length(content_sha256) = 32),
+      CONSTRAINT upload_object_work_version_check CHECK (work_version >= 0),
+      CONSTRAINT upload_object_attempt_count_check CHECK (attempt_count >= 0),
+      CONSTRAINT upload_object_failure_code_check CHECK (failure_code IS NULL OR failure_code ~ '^[a-z0-9_]{1,64}$'),
+      CONSTRAINT upload_object_scope_kind_unique UNIQUE (tenant_id, store_id, outlet_id, upload_id, kind)
+    );
+
+    CREATE TABLE IF NOT EXISTS product_image_variant (
+      tenant_id UUID NOT NULL,
+      store_id UUID NOT NULL,
+      outlet_id UUID NOT NULL,
+      variant_id UUID NOT NULL,
+      parent_upload_id UUID NOT NULL,
+      parent_kind TEXT NOT NULL DEFAULT 'product_image',
+      variant_name TEXT NOT NULL,
+      content_sha256 BYTEA NOT NULL,
+      width_pixels INTEGER NOT NULL,
+      height_pixels INTEGER NOT NULL,
+      public_reference TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (tenant_id, store_id, outlet_id, variant_id),
+      CONSTRAINT product_image_variant_parent_kind_check CHECK (parent_kind = 'product_image'),
+      CONSTRAINT product_image_variant_name_check CHECK (variant_name IN ('thumbnail', 'listing', 'detail')),
+      CONSTRAINT product_image_variant_hash_check CHECK (octet_length(content_sha256) = 32),
+      CONSTRAINT product_image_variant_dimensions_check CHECK (width_pixels > 0 AND height_pixels > 0),
+      CONSTRAINT product_image_variant_parent_fkey FOREIGN KEY (tenant_id, store_id, outlet_id, parent_upload_id, parent_kind) REFERENCES upload_object (tenant_id, store_id, outlet_id, upload_id, kind),
+      CONSTRAINT product_image_variant_name_unique UNIQUE (tenant_id, store_id, outlet_id, parent_upload_id, variant_name)
+    );
+
+    CREATE TABLE IF NOT EXISTS upload_guard_policy (
+      tenant_id UUID NOT NULL,
+      store_id UUID NOT NULL,
+      outlet_id UUID NOT NULL,
+      guard_key TEXT NOT NULL,
+      enabled BOOLEAN NOT NULL,
+      updated_by_actor_id UUID NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (tenant_id, store_id, outlet_id, guard_key),
+      CONSTRAINT upload_guard_policy_outlet_fkey FOREIGN KEY (tenant_id, store_id, outlet_id) REFERENCES outlet (tenant_id, store_id, outlet_id),
+      CONSTRAINT upload_guard_policy_guard_key_check CHECK (guard_key IN ('create_enabled', 'finalize_enabled', 'scan_required', 'public_variants_enabled', 'emergency_pause'))
+    );
+
+    CREATE TABLE IF NOT EXISTS upload_support_case_scope (
+      case_id UUID NOT NULL,
+      tenant_id UUID NOT NULL,
+      store_id UUID NOT NULL,
+      outlet_id UUID NOT NULL,
+      upload_id UUID NOT NULL,
+      status TEXT NOT NULL,
+      expires_at TIMESTAMPTZ NOT NULL,
+      binder_actor_id UUID NOT NULL,
+      binding_version BIGINT NOT NULL DEFAULT 1,
+      consumed_bind_request_id UUID NOT NULL,
+      consumed_target_hash TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      revoked_at TIMESTAMPTZ,
+      PRIMARY KEY (case_id, tenant_id, store_id, outlet_id, upload_id),
+      CONSTRAINT upload_support_case_scope_case_fkey FOREIGN KEY (case_id) REFERENCES auth_support_recovery_case (case_id),
+      CONSTRAINT upload_support_case_scope_upload_fkey FOREIGN KEY (tenant_id, store_id, outlet_id, upload_id) REFERENCES upload_object (tenant_id, store_id, outlet_id, upload_id),
+      CONSTRAINT upload_support_case_scope_consumed_request_fkey FOREIGN KEY (consumed_bind_request_id) REFERENCES auth_two_person_approval (request_id),
+      CONSTRAINT upload_support_case_scope_consumed_request_unique UNIQUE (consumed_bind_request_id),
+      CONSTRAINT upload_support_case_scope_status_check CHECK (status IN ('active', 'revoked', 'expired')),
+      CONSTRAINT upload_support_case_scope_binding_version_check CHECK (binding_version >= 1),
+      CONSTRAINT upload_support_case_scope_target_hash_check CHECK (consumed_target_hash ~ '^v1:[A-Za-z0-9_.:-]+:[A-Za-z0-9_-]{32,}$')
+    );
+
+    CREATE INDEX IF NOT EXISTS upload_object_scope_lookup_idx ON upload_object (tenant_id, store_id, outlet_id, upload_id);
+    CREATE INDEX IF NOT EXISTS upload_object_state_scan_work_idx ON upload_object (tenant_id, store_id, outlet_id, state, scan_state, next_attempt_at, lease_expires_at);
+    CREATE INDEX IF NOT EXISTS upload_object_checksum_lookup_idx ON upload_object (tenant_id, store_id, outlet_id, content_sha256) WHERE content_sha256 IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS upload_object_uploader_history_idx ON upload_object (tenant_id, store_id, outlet_id, uploader_actor_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS product_image_variant_parent_idx ON product_image_variant (tenant_id, store_id, outlet_id, parent_upload_id, variant_name);
+    CREATE INDEX IF NOT EXISTS upload_guard_policy_scope_guard_idx ON upload_guard_policy (tenant_id, store_id, outlet_id, guard_key);
+    CREATE INDEX IF NOT EXISTS upload_support_case_scope_exact_idx ON upload_support_case_scope (case_id, upload_id, binder_actor_id, status, expires_at);
+
+    ALTER TABLE upload_object ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE upload_object FORCE ROW LEVEL SECURITY;
+    ALTER TABLE product_image_variant ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE product_image_variant FORCE ROW LEVEL SECURITY;
+    ALTER TABLE upload_guard_policy ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE upload_guard_policy FORCE ROW LEVEL SECURITY;
+    ALTER TABLE upload_support_case_scope ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE upload_support_case_scope FORCE ROW LEVEL SECURITY;
+
+    CREATE POLICY upload_object_tenant_isolation ON upload_object
+      FOR ALL
+      USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+      WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+    CREATE POLICY product_image_variant_tenant_isolation ON product_image_variant
+      FOR ALL
+      USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+      WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+    CREATE POLICY upload_guard_policy_tenant_isolation ON upload_guard_policy
+      FOR ALL
+      USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+      WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+    -- upload_support_case_scope deliberately has no ordinary tenant policy.
+  `;
+}
+
+function validV2029UploadQueriesFixture() {
+  return `
+-- name: GetV2029UploadSafeMetadata :one
+SELECT
+  upload_id,
+  tenant_id,
+  store_id,
+  outlet_id,
+  kind,
+  state,
+  original_filename,
+  declared_content_type,
+  detected_content_type,
+  final_size_bytes,
+  content_sha256,
+  scan_state,
+  processing_state,
+  uploader_actor_id,
+  created_at,
+  updated_at
+FROM upload_object
+WHERE tenant_id = $1
+  AND store_id = $2
+  AND outlet_id = $3
+  AND upload_id = $4;
+  `;
 }
 
 function validV2024CatalogMigrationFixture() {
