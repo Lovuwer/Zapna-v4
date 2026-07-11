@@ -3094,6 +3094,7 @@ function isV2026AuthRateLimitPolicyCandidate(policy, expectedKeys) {
 
 function v2029UploadDatabaseChecks(sql, querySQL) {
   const activeSQL = stripSQLComments(stripGooseDownSections(sql));
+  const createdTableNames = activeCreateTableNames(activeSQL);
   const definitions = new Map(
     v2029UploadTables.map((table) => [table, tableDefinition(activeSQL, table)]),
   );
@@ -3105,6 +3106,10 @@ function v2029UploadDatabaseChecks(sql, querySQL) {
     definitions.get("upload_support_case_scope") ?? "";
   const missingTables = v2029UploadTables.filter(
     (table) => (definitions.get(table) ?? "") === "",
+  );
+  const tableInventoryIsExact = exactStringSet(
+    createdTableNames,
+    v2029UploadTables,
   );
   const requiredScopeColumns = ["tenant_id", "store_id", "outlet_id"];
   const scopeColumnsAreStrict = v2029UploadTables.every((table) => {
@@ -3238,6 +3243,10 @@ function v2029UploadDatabaseChecks(sql, querySQL) {
       "SELECT",
       ["v2_029_upload_support_case_resolve"],
     );
+  const migrationFinalStateIsStrict = v2029MigrationFinalStateIsStrict(
+    activeSQL,
+    expectedPolicyNames,
+  );
 
   const uploadConstraintsAreExact =
     exactInCheckConstraint(
@@ -3429,10 +3438,10 @@ function v2029UploadDatabaseChecks(sql, querySQL) {
 
   return [
     check(
-      missingTables.length === 0,
+      missingTables.length === 0 && tableInventoryIsExact,
       "DRIFT-DB-V2-029-UPLOAD-TABLES",
-      "All V2-029 upload persistence tables are present.",
-      `Add the missing V2-029 upload persistence tables: ${missingTables.join(", ") || "none"}.`,
+      "The owned V2-029 migration creates exactly the four upload persistence tables once each.",
+      `Restore the exact V2-029 CREATE TABLE inventory; missing=${missingTables.join(",") || "none"}, created=${createdTableNames.join(",") || "none"}.`,
       [v2029UploadMigrationPath],
     ),
     check(
@@ -3484,7 +3493,160 @@ function v2029UploadDatabaseChecks(sql, querySQL) {
       "Define exactly one GetV2029UploadSafeMetadata :one query with an explicit safe projection and tenant/store/outlet/upload predicates.",
       [v2029UploadQueriesPath],
     ),
+    check(
+      migrationFinalStateIsStrict,
+      "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE",
+      "The owned V2-029 migration preserves its canonical tables, forced RLS, and exact policy inventory through final state.",
+      "Remove post-create structural or policy mutations; keep exactly one ENABLE and FORCE RLS statement per owned table and exactly the eight canonical policy pairs.",
+      [v2029UploadMigrationPath],
+    ),
   ];
+}
+
+function activeCreateTableNames(sql) {
+  return topLevelSQLStatements(sql)
+    .filter((statement) =>
+      /^CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+)?TABLE\b/i.test(
+        statement,
+      ),
+    )
+    .map((statement, index) => {
+      const match = /^CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?((?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_]*)(?:\s*\.\s*(?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_]*))?)/i.exec(
+        statement,
+      );
+      return match
+        ? normalizeSQLObjectName(match[1] ?? "")
+        : `__unparsed_create_table_${index}`;
+    });
+}
+
+function v2029MigrationFinalStateIsStrict(sql, expectedPolicyNames) {
+  const statements = topLevelSQLStatements(sql);
+  const alterTableStatements = statements.filter((statement) =>
+    /^ALTER\s+TABLE\b/i.test(statement),
+  );
+  const actualRLSStatements = alterTableStatements.map((statement, index) => {
+    const match = /^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+(ENABLE|FORCE)\s+ROW\s+LEVEL\s+SECURITY$/i.exec(
+      oneLine(statement),
+    );
+    return match
+      ? `${(match[1] ?? "").toLowerCase()}:${(match[2] ?? "").toUpperCase()}`
+      : `__invalid_alter_table_${index}`;
+  });
+  const expectedRLSStatements = v2029UploadTables.flatMap((table) => [
+    `${table}:ENABLE`,
+    `${table}:FORCE`,
+  ]);
+  const rlsInventoryIsExact = exactStringSet(
+    actualRLSStatements,
+    expectedRLSStatements,
+  );
+
+  const forbiddenFinalStateStatement = statements.some((statement) =>
+    /^(?:ALTER\s+POLICY|DROP\s+POLICY|DROP\s+TABLE|ALTER\s+INDEX|DROP\s+INDEX)\b/i.test(
+      oneLine(statement),
+    ),
+  );
+  const createPolicyStatements = statements.filter((statement) =>
+    /^CREATE\s+POLICY\b/i.test(statement),
+  );
+  const actualPolicyPairs = createPolicyStatements.map((statement, index) => {
+    const match = /^CREATE\s+POLICY\s+([A-Za-z_][A-Za-z0-9_]*)\s+ON\s+([A-Za-z_][A-Za-z0-9_]*)\b/i.exec(
+      oneLine(statement),
+    );
+    return match
+      ? `${(match[2] ?? "").toLowerCase()}:${(match[1] ?? "").toLowerCase()}`
+      : `__unparsed_create_policy_${index}`;
+  });
+  const expectedPolicyPairs = Array.from(expectedPolicyNames.entries()).flatMap(
+    ([table, policies]) =>
+      policies.map((policyName) => `${table}:${policyName}`),
+  );
+  const policyInventoryIsExact = exactStringSet(
+    actualPolicyPairs,
+    expectedPolicyPairs,
+  );
+  return (
+    rlsInventoryIsExact &&
+    !forbiddenFinalStateStatement &&
+    policyInventoryIsExact
+  );
+}
+
+function topLevelSQLStatements(sql) {
+  const statements = [];
+  let start = 0;
+  let inSingleQuote = false;
+  let inDoubleQuote = false;
+  let dollarTag = "";
+  for (let index = 0; index < sql.length; index++) {
+    if (dollarTag !== "") {
+      if (sql.startsWith(dollarTag, index)) {
+        index += dollarTag.length - 1;
+        dollarTag = "";
+      }
+      continue;
+    }
+    const char = sql[index];
+    const next = sql[index + 1];
+    if (inSingleQuote) {
+      if (char === "'" && next === "'") {
+        index++;
+        continue;
+      }
+      if (char === "'") {
+        inSingleQuote = false;
+      }
+      continue;
+    }
+    if (inDoubleQuote) {
+      if (char === '"' && next === '"') {
+        index++;
+        continue;
+      }
+      if (char === '"') {
+        inDoubleQuote = false;
+      }
+      continue;
+    }
+    if (char === "'") {
+      inSingleQuote = true;
+      continue;
+    }
+    if (char === '"') {
+      inDoubleQuote = true;
+      continue;
+    }
+    if (char === "$") {
+      const match = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.exec(
+        sql.slice(index),
+      );
+      if (match) {
+        dollarTag = match[0];
+        index += dollarTag.length - 1;
+        continue;
+      }
+    }
+    if (char === ";") {
+      const statement = sql.slice(start, index).trim();
+      if (statement !== "") {
+        statements.push(statement);
+      }
+      start = index + 1;
+    }
+  }
+  if (inSingleQuote || inDoubleQuote || dollarTag !== "") {
+    return [`__unparsed_sql__ ${sql}`];
+  }
+  const trailing = sql.slice(start).trim();
+  if (trailing !== "") {
+    statements.push(trailing);
+  }
+  return statements;
+}
+
+function normalizeSQLObjectName(value) {
+  return value.replace(/\s*\.\s*/g, ".").toLowerCase();
 }
 
 function tableHasUUIDNotNullColumn(definition, columnName) {
