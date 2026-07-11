@@ -550,6 +550,32 @@ const v2024CatalogTables = [
   "catalog_publish_ledger",
   "catalog_publish_approval_evidence",
 ];
+const v2033ImportParserMigrationPath = `${migrationDir}/202607110033_v2_033_import_parser.sql`;
+const v2033ImportParserQueryPath =
+  "services/core/internal/db/queries/v2_033_import_parser.sql";
+const v2033ImportParserTables = [
+  "stock_import_parse_run",
+  "stock_import_staged_row",
+  "import_parser_guard_policy",
+];
+const v2033RunStates = [
+  "created",
+  "upload_verified",
+  "parsing",
+  "staged",
+  "failed_upload_not_ready",
+  "failed_unsafe_file",
+  "failed_parser_error",
+  "cancelled",
+  "superseded",
+];
+const v2033RowStates = ["staged", "parser_error", "ignored_blank"];
+const v2033GuardKeys = [
+  "import.parser.enabled",
+  "import.parser.xlsx.enabled",
+  "import.parser.safe_raw_values.enabled",
+  "import.parser.emergency_stop",
+];
 const v2032GuardrailEventMigrationPath = `${migrationDir}/202607050032_v2_032_source_truth_guardrail_event.sql`;
 const v2032SourceSpecs = ["V2-029", "V2-033", "V2-035", "V2-025", "V2-024"];
 const v2032GuardrailCodes = [
@@ -565,6 +591,10 @@ const v2032GuardrailCodes = [
 
 export async function collectDatabaseMigrationChecks(root = process.cwd()) {
   const sql = await readMigrations(root);
+  const v2033ImportParserQueries = await readTextIfExists(
+    root,
+    v2033ImportParserQueryPath,
+  );
   const v2004AuditRepairSQL = await readTextIfExists(
     root,
     v2004AuditRepairMigrationPath,
@@ -2144,6 +2174,7 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
   );
 
   checks.push(...v2024CatalogChecks(sql));
+  checks.push(...v2033ImportParserChecks(sql, v2033ImportParserQueries));
   checks.push(...sourceTruthGuardrailEventChecks(sql));
 
   const unapprovedBypass = unapprovedBypassRLSStatements(sql);
@@ -3136,6 +3167,230 @@ function v2024CatalogChecks(sql) {
       [v2024CatalogMigrationPath],
     ),
   ];
+}
+
+function v2033ImportParserChecks(sql, queries) {
+  const tables = Object.fromEntries(
+    v2033ImportParserTables.map((tableName) => [
+      tableName,
+      tableDefinition(sql, tableName),
+    ]),
+  );
+  return [
+    check(
+      v2033ParserTablesPresent(tables),
+      "DRIFT-DB-V2-033-PARSER-TABLES",
+      "V2-033 parser records are tenant, store, and outlet scoped with same-scope keys.",
+      "Add the three V2-033 parser tables with scoped primary keys, outlet ownership, and a same-scope staged-row-to-run foreign key; upload_id remains lineage only.",
+      [v2033ImportParserMigrationPath],
+    ),
+    check(
+      v2033ParserRLSPresent(sql),
+      "DRIFT-DB-V2-033-PARSER-RLS",
+      "All V2-033 parser tables enforce forced tenant RLS.",
+      "Enable and force RLS on every V2-033 parser table with one strict app.tenant_id policy.",
+      [v2033ImportParserMigrationPath],
+    ),
+    check(
+      v2033RunInvariantsPresent(tables.stock_import_parse_run, sql),
+      "DRIFT-DB-V2-033-RUN-INVARIANTS",
+      "V2-033 parse runs constrain immutable lineage, exact states/formats, counts, timestamps, actors, and optimistic versions.",
+      "Constrain V2-033 parse-run upload SHA-256 lineage, parser version, exact states and source formats, non-negative counts, completion timestamps, actor, and version; protect immutable identity and lineage fields.",
+      [v2033ImportParserMigrationPath],
+    ),
+    check(
+      v2033RowInvariantsPresent(tables.stock_import_staged_row),
+      "DRIFT-DB-V2-033-ROW-INVARIANTS",
+      "V2-033 staged rows preserve ordered headers, raw strings, safe candidates/errors, 1-based locations, hashes, and exact row states.",
+      "Add JSON evidence shape checks, 1-based row numbering, SHA-256 row hashes, and the exact staged/parser_error/ignored_blank state set.",
+      [v2033ImportParserMigrationPath],
+    ),
+    check(
+      v2033StagedRowsImmutable(sql),
+      "DRIFT-DB-V2-033-STAGED-ROW-IMMUTABLE",
+      "V2-033 staged rows reject ordinary UPDATE/DELETE and expose no tenant maintenance bypass.",
+      "Revoke public UPDATE/DELETE and add a terminating immutable-row trigger for both operations; keep maintenance outside tenant application context.",
+      [v2033ImportParserMigrationPath],
+    ),
+    check(
+      v2033GuardPolicyPresent(tables.import_parser_guard_policy, sql),
+      "DRIFT-DB-V2-033-GUARD-POLICY",
+      "V2-033 guard policy permits exactly four scoped default-off keys.",
+      "Constrain guard_key to the four active V2-033 keys, default enabled to false, and seed those four keys false for scoped outlets.",
+      [v2033ImportParserMigrationPath],
+    ),
+    check(
+      v2033ParserIndexesPresent(sql),
+      "DRIFT-DB-V2-033-PARSER-INDEXES",
+      "V2-033 has scoped lookup, upload lineage, worker pickup, row page/hash, and guard indexes without global dedup uniqueness.",
+      "Add the named scoped V2-033 indexes and do not add global upload or row-hash uniqueness.",
+      [v2033ImportParserMigrationPath],
+    ),
+    check(
+      v2033QuerySurfacePresent(queries),
+      "DRIFT-DB-V2-033-QUERY-SURFACE",
+      "V2-033 SQLC exposes the complete parser persistence and handoff surface.",
+      "Add create/get/transition/claim/finalize/insert, safe/raw pages, scrubbed sample, handoff refs/counts, and guard snapshot SQLC operations.",
+      [v2033ImportParserQueryPath],
+    ),
+    check(
+      v2033RawProjectionSeparated(queries),
+      "DRIFT-DB-V2-033-RAW-PROJECTION",
+      "V2-033 safe projections omit raw values and the elevated raw projection is guard- and V2-026-authorization-bound.",
+      "Remove raw_values_json from every safe/sample/handoff projection and require actor-bound active V2-026 capability plus the safe-raw guard in the elevated projection.",
+      [v2033ImportParserQueryPath],
+    ),
+  ];
+}
+
+function v2033ParserTablesPresent(tables) {
+  const scope = (table) =>
+    /tenant_id\s+UUID\s+NOT\s+NULL/i.test(table) &&
+    /store_id\s+UUID\s+NOT\s+NULL/i.test(table) &&
+    /outlet_id\s+UUID\s+NOT\s+NULL/i.test(table);
+  return (
+    v2033ImportParserTables.every((name) => scope(tables[name])) &&
+    /parse_run_id\s+UUID\s+NOT\s+NULL/i.test(tables.stock_import_parse_run) &&
+    /upload_id\s+UUID\s+NOT\s+NULL/i.test(tables.stock_import_parse_run) &&
+    /PRIMARY\s+KEY\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*parse_run_id\s*\)/i.test(tables.stock_import_parse_run) &&
+    /FOREIGN\s+KEY\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*\)\s+REFERENCES\s+outlet/i.test(tables.stock_import_parse_run) &&
+    /PRIMARY\s+KEY\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*parse_run_id\s*,\s*staged_row_id\s*\)/i.test(tables.stock_import_staged_row) &&
+    /FOREIGN\s+KEY\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*parse_run_id\s*\)\s+REFERENCES\s+stock_import_parse_run\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*parse_run_id\s*\)/i.test(tables.stock_import_staged_row) &&
+    /PRIMARY\s+KEY\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*guard_key\s*\)/i.test(tables.import_parser_guard_policy)
+  );
+}
+
+function v2033ParserRLSPresent(sql) {
+  return v2033ImportParserTables.every((table) => {
+    const policy = policyDefinition(sql, `${table}_tenant_isolation`, table);
+    return (
+      new RegExp(`ALTER\\s+TABLE\\s+${table}\\s+ENABLE\\s+ROW\\s+LEVEL\\s+SECURITY`, "i").test(sql) &&
+      new RegExp(`ALTER\\s+TABLE\\s+${table}\\s+FORCE\\s+ROW\\s+LEVEL\\s+SECURITY`, "i").test(sql) &&
+      exactStringSet(policyNamesForTable(sql, table), [`${table}_tenant_isolation`]) &&
+      tenantPolicyEnforcesCurrentTenant(policy)
+    );
+  });
+}
+
+function v2033RunInvariantsPresent(table, sql) {
+  const countCheck = checkConstraintExpression(table, "stock_import_parse_run_counts_check");
+  const completionCheck = checkConstraintExpression(table, "stock_import_parse_run_completion_check");
+  const immutability = functionDefinition(sql, "protect_stock_import_parse_run_immutable_fields");
+  return (
+    /upload_sha256\s+TEXT\s+NOT\s+NULL/i.test(table) &&
+    /upload_sha256\s*~\s*'\^sha256:\[0-9a-f\]\{64\}\$'/i.test(table) &&
+    /parser_version\s+TEXT\s+NOT\s+NULL/i.test(table) &&
+    exactStringSet(sqlInLiteralValues(table, "state"), v2033RunStates) &&
+    exactStringSet(sqlInLiteralValues(table, "source_format"), ["csv", "xlsx"]) &&
+    ["row_count_total", "row_count_staged", "row_count_error"].every((column) =>
+      new RegExp(`${column}\\s+INTEGER\\s+NOT\\s+NULL\\s+DEFAULT\\s+0`, "i").test(table),
+    ) &&
+    /row_count_staged\s*\+\s*row_count_error\s*<=\s*row_count_total/i.test(countCheck) &&
+    /completed_at\s+IS\s+NOT\s+NULL/i.test(completionCheck) &&
+    /started_by_actor_id\s+TEXT\s+NOT\s+NULL/i.test(table) &&
+    /version\s+BIGINT\s+NOT\s+NULL\s+DEFAULT\s+1/i.test(table) &&
+    /NEW\.parser_version\s+IS\s+DISTINCT\s+FROM\s+OLD\.parser_version/i.test(immutability) &&
+    /NEW\.upload_sha256\s+IS\s+DISTINCT\s+FROM\s+OLD\.upload_sha256/i.test(immutability)
+  );
+}
+
+function v2033RowInvariantsPresent(table) {
+  return (
+    /staged_row_id\s+UUID\s+NOT\s+NULL/i.test(table) &&
+    /source_sheet_name\s+TEXT\s+NOT\s+NULL/i.test(table) &&
+    /source_row_number\s+INTEGER\s+NOT\s+NULL/i.test(table) &&
+    /source_row_number\s*>=\s*1/i.test(table) &&
+    /source_columns_json\s+JSONB\s+NOT\s+NULL/i.test(table) &&
+    /raw_values_json\s+JSONB\s+NOT\s+NULL/i.test(table) &&
+    /normalized_values_json\s+JSONB\s+NOT\s+NULL/i.test(table) &&
+    /parser_errors_json\s+JSONB\s+NOT\s+NULL/i.test(table) &&
+    /import_parser_jsonb_string_array\s*\(\s*source_columns_json\s*\)/i.test(table) &&
+    /import_parser_jsonb_string_object\s*\(\s*raw_values_json\s*\)/i.test(table) &&
+    /import_parser_errors_are_safe\s*\(\s*parser_errors_json\s*\)/i.test(table) &&
+    /row_hash\s*~\s*'\^sha256:\[0-9a-f\]\{64\}\$'/i.test(table) &&
+    exactStringSet(sqlInLiteralValues(table, "row_state"), v2033RowStates)
+  );
+}
+
+function v2033StagedRowsImmutable(sql) {
+  const fn = functionDefinition(sql, "reject_stock_import_staged_row_mutation");
+  return (
+    /RAISE\s+EXCEPTION/i.test(fn) &&
+    /CREATE\s+TRIGGER\s+stock_import_staged_row_immutable[\s\S]*?BEFORE\s+UPDATE\s+OR\s+DELETE\s+ON\s+stock_import_staged_row[\s\S]*?EXECUTE\s+FUNCTION\s+reject_stock_import_staged_row_mutation\s*\(\s*\)/i.test(sql) &&
+    /REVOKE\s+UPDATE\s*,\s*DELETE\s+ON\s+stock_import_staged_row\s+FROM\s+PUBLIC/i.test(sql) &&
+    !/app\.tenant_id[\s\S]{0,200}(?:maintenance|cleanup)[\s\S]{0,200}(?:UPDATE|DELETE)/i.test(fn)
+  );
+}
+
+function v2033GuardPolicyPresent(table, sql) {
+  const seed = sql.match(/INSERT\s+INTO\s+import_parser_guard_policy[\s\S]*?ON\s+CONFLICT[\s\S]*?;/i)?.[0] ?? "";
+  return (
+    /guard_key\s+TEXT\s+NOT\s+NULL/i.test(table) &&
+    /enabled\s+BOOLEAN\s+NOT\s+NULL\s+DEFAULT\s+false/i.test(table) &&
+    /version\s+BIGINT\s+NOT\s+NULL\s+DEFAULT\s+1/i.test(table) &&
+    exactStringSet(sqlInLiteralValues(table, "guard_key"), v2033GuardKeys) &&
+    v2033GuardKeys.every((key) => seed.includes(`'${key}'`)) &&
+    /guard_key\s*,\s*enabled/i.test(seed) &&
+    /false/i.test(seed)
+  );
+}
+
+function v2033ParserIndexesPresent(sql) {
+  const required = [
+    "stock_import_parse_run_scope_idx",
+    "stock_import_parse_run_upload_lineage_idx",
+    "stock_import_parse_run_worker_pickup_idx",
+    "stock_import_staged_row_page_idx",
+    "stock_import_staged_row_hash_idx",
+    "import_parser_guard_policy_lookup_idx",
+  ];
+  return (
+    required.every((name) => new RegExp(`CREATE\\s+INDEX\\s+IF\\s+NOT\\s+EXISTS\\s+${name}\\b`, "i").test(sql)) &&
+    !/CREATE\s+UNIQUE\s+INDEX[\s\S]{0,200}(?:upload_sha256|row_hash)/i.test(sql)
+  );
+}
+
+function v2033QuerySurfacePresent(queries) {
+  const names = [
+    "CreateImportParseRun", "GetImportParseRun", "TransitionImportParseRun",
+    "ClaimImportParseRunForParsing", "FinalizeImportParseRunCounts",
+    "InsertImportStagedRow", "ListImportStagedRowsSafe",
+    "ListImportStagedRowsElevatedRaw", "ListImportParserScrubbedSampleInput",
+    "ListImportParserHandoffRefs", "GetImportParserHandoffCounts",
+    "GetImportParserGuardSnapshot",
+  ];
+  return names.every((name) => new RegExp(`--\\s+name:\\s+${name}\\s+:`, "i").test(queries));
+}
+
+function v2033RawProjectionSeparated(queries) {
+  const safe = sqlcNamedQuery(queries, "ListImportStagedRowsSafe");
+  const raw = sqlcNamedQuery(queries, "ListImportStagedRowsElevatedRaw");
+  const scrubbed = sqlcNamedQuery(queries, "ListImportParserScrubbedSampleInput");
+  const handoffRefs = sqlcNamedQuery(queries, "ListImportParserHandoffRefs");
+  const handoffCounts = sqlcNamedQuery(queries, "GetImportParserHandoffCounts");
+  return (
+    safe !== "" && raw !== "" &&
+    !/raw_values_json/i.test(safe) &&
+    !/raw_values_json/i.test(scrubbed) &&
+    !/raw_values_json/i.test(handoffRefs) &&
+    !/raw_values_json/i.test(handoffCounts) &&
+    /raw_values_json/i.test(raw) &&
+    /FROM\s+auth_actor_capability/i.test(raw) &&
+    /capability\.capability\s*=\s*@required_capability/i.test(raw) &&
+    /@authorized_actor_id/i.test(raw) &&
+    /current_setting\s*\(\s*'app\.actor_id'/i.test(raw) &&
+    /import\.parser\.safe_raw_values\.enabled/i.test(raw) &&
+    /guard\.enabled\s*=\s*true/i.test(raw)
+  );
+}
+
+function sqlcNamedQuery(sql, name) {
+  const marker = new RegExp(`--\\s+name:\\s+${name}\\s+:[^\\r\\n]+`, "i");
+  const match = marker.exec(sql);
+  if (!match) return "";
+  const rest = sql.slice(match.index);
+  const next = rest.slice(match[0].length).search(/--\s+name:\s+/i);
+  return next < 0 ? rest : rest.slice(0, match[0].length + next);
 }
 
 function v2024CatalogTablesPresent(tables) {

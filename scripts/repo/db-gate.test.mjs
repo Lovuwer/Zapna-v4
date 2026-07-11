@@ -1,10 +1,89 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 const dbGate = await import("./db-gate.ts");
+
+test("V2-033 database gate accepts the parser staging boundary", async () => {
+  const checks = await dbGate.collectDatabaseMigrationChecks(process.cwd());
+  const v2033Checks = checks.filter((check) => check.code.startsWith("DRIFT-DB-V2-033-"));
+
+  assert.ok(v2033Checks.length >= 9, "expected the complete V2-033 check surface");
+  assert.deepEqual(failedCodes(v2033Checks), []);
+});
+
+test("V2-033 database gate rejects missing scoped tables and forced RLS", async () => {
+  const { checks } = await collectMutatedV2033((sql) =>
+    sql
+      .replace(/tenant_id UUID NOT NULL/i, "tenant_id UUID")
+      .replace("ALTER TABLE stock_import_staged_row FORCE ROW LEVEL SECURITY;", ""),
+  );
+
+  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-PARSER-TABLES"));
+  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-PARSER-RLS"));
+});
+
+test("V2-033 database gate rejects parser state, row evidence, and lineage drift", async () => {
+  const { checks } = await collectMutatedV2033((sql) =>
+    sql
+      .replace("'failed_unsafe_file',", "")
+      .replace("source_row_number >= 1", "source_row_number >= 0")
+      .replace("upload_sha256 ~ '^sha256:[0-9a-f]{64}$'", "upload_sha256 <> ''"),
+  );
+
+  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-RUN-INVARIANTS"));
+  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-ROW-INVARIANTS"));
+});
+
+test("V2-033 database gate rejects parser errors that are not safe code and field-path objects", async () => {
+  const { checks } = await collectMutatedV2033((sql) =>
+    sql.replace(
+      "import_parser_errors_are_safe(parser_errors_json)",
+      "jsonb_typeof(parser_errors_json) = 'array'",
+    ),
+  );
+
+  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-ROW-INVARIANTS"));
+});
+
+test("V2-033 database gate rejects mutable staged rows and tenant cleanup bypasses", async () => {
+  const { checks } = await collectMutatedV2033((sql) =>
+    sql
+      .replace("BEFORE UPDATE OR DELETE ON stock_import_staged_row", "BEFORE UPDATE ON stock_import_staged_row")
+      .replace("REVOKE UPDATE, DELETE ON stock_import_staged_row FROM PUBLIC;", ""),
+  );
+
+  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-STAGED-ROW-IMMUTABLE"));
+});
+
+test("V2-033 database gate rejects guard key/default and index drift", async () => {
+  const { checks } = await collectMutatedV2033((sql) =>
+    sql
+      .replace("'import.parser.emergency_stop'", "'import.parser.rollout'")
+      .replace("enabled BOOLEAN NOT NULL DEFAULT false", "enabled BOOLEAN NOT NULL DEFAULT true")
+      .replace(/CREATE INDEX IF NOT EXISTS stock_import_staged_row_hash_idx[\s\S]*?;/i, ""),
+  );
+
+  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-GUARD-POLICY"));
+  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-PARSER-INDEXES"));
+});
+
+test("V2-033 database gate rejects incomplete SQLC operations and unsafe projections", async () => {
+  const { checks } = await collectMutatedV2033(
+    (sql) => sql,
+    (queries) => queries
+      .replace("-- name: GetImportParseRun :one", "-- name: MissingGetImportParseRun :one")
+      .replace(/-- name: ListImportStagedRowsSafe :many[\s\S]*?;/i, (statement) =>
+        statement.replace("normalized_values_json", "raw_values_json, normalized_values_json"),
+      )
+      .replace(/AND capability = @required_capability/i, ""),
+  );
+
+  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-QUERY-SURFACE"));
+  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-033-RAW-PROJECTION"));
+});
 
 test("database gate accepts standard tenant tables and controlled V2-004 tables", async () => {
   const root = await fixtureRoot("zapna-db-gate-pass");
@@ -30,6 +109,7 @@ test("database gate accepts standard tenant tables and controlled V2-004 tables"
   await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
   await writeV2032Migration(root, validV2032GuardrailEventMigrationFixture());
   await writeV2024Migration(root, validV2024CatalogMigrationFixture());
+  await writeV2033Contract(root);
 
   const checks = await dbGate.collectDatabaseMigrationChecks(root);
 
@@ -1457,6 +1537,7 @@ test("database gate accepts tenant policies that explicitly exclude the platform
   await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
   await writeV2032Migration(root, validV2032GuardrailEventMigrationFixture());
   await writeV2024Migration(root, validV2024CatalogMigrationFixture());
+  await writeV2033Contract(root);
 
   const checks = await dbGate.collectDatabaseMigrationChecks(root);
 
@@ -3366,6 +3447,51 @@ async function writeV2024Migration(root, sql) {
       "services/core/migrations/202607090024_v2_024_catalog_core.sql",
     ),
     sql,
+  );
+}
+
+async function collectMutatedV2033(mutateMigration, mutateQueries = (sql) => sql) {
+  const root = await fixtureRoot("zapna-db-gate-v2033");
+  const migration = await readFile(
+    "services/core/migrations/202607110033_v2_033_import_parser.sql",
+    "utf8",
+  );
+  const queries = await readFile(
+    "services/core/internal/db/queries/v2_033_import_parser.sql",
+    "utf8",
+  );
+  await writeFile(
+    join(root, "services/core/migrations/202607110033_v2_033_import_parser.sql"),
+    mutateMigration(migration),
+  );
+  await writeSourceFile(
+    root,
+    "services/core/internal/db/queries/v2_033_import_parser.sql",
+    mutateQueries(queries),
+  );
+  return {
+    root,
+    checks: await dbGate.collectDatabaseMigrationChecks(root),
+  };
+}
+
+async function writeV2033Contract(root) {
+  const migration = await readFile(
+    "services/core/migrations/202607110033_v2_033_import_parser.sql",
+    "utf8",
+  );
+  const queries = await readFile(
+    "services/core/internal/db/queries/v2_033_import_parser.sql",
+    "utf8",
+  );
+  await writeFile(
+    join(root, "services/core/migrations/202607110033_v2_033_import_parser.sql"),
+    migration,
+  );
+  await writeSourceFile(
+    root,
+    "services/core/internal/db/queries/v2_033_import_parser.sql",
+    queries,
   );
 }
 

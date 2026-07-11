@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
@@ -1174,6 +1175,284 @@ func TestV2024CatalogRLS(t *testing.T) {
 	if afterContextCount != 0 {
 		t.Fatalf("tenant context leaked into pooled V2-024 transaction: got %d rows without context", afterContextCount)
 	}
+}
+
+func TestV2033ImportParserRLS(t *testing.T) {
+	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
+	if dsn == "" {
+		requireRLSIntegrationDatabaseOrSkip(t)
+	}
+
+	ctx := context.Background()
+	runMigrations(t, dsn)
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect test database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	assertRLSRoleCannotBypass(t, ctx, pool)
+
+	suffix := fmt.Sprintf("%012x", time.Now().UnixNano()&0xffffffffffff)
+	storeA := testTenantA
+	outletA := "aaaaaaaa-aaaa-4aaa-8aaa-" + suffix
+	storeOther := "bbbbbbbb-bbbb-4bbb-8bbb-" + suffix
+	outletOther := "cccccccc-cccc-4ccc-8ccc-" + suffix
+	storeB := testTenantB
+	outletB := "dddddddd-dddd-4ddd-8ddd-" + suffix
+	parseRunID := "eeeeeeee-eeee-4eee-8eee-" + suffix
+	uploadID := "ffffffff-ffff-4fff-8fff-" + suffix
+	stagedRowID := "99999999-9999-4999-8999-" + suffix
+	authorizedActorID := "44444444-4444-4444-8444-" + suffix
+	requiredCapability := "import.parser.raw_values.read"
+
+	insertV2033ScopeFixture(t, ctx, pool, testTenantA, storeA, outletA)
+	insertV2033ScopeFixture(t, ctx, pool, testTenantA, storeOther, outletOther)
+	insertV2033ScopeFixture(t, ctx, pool, testTenantB, storeB, outletB)
+
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO auth_actor_identity (
+			actor_id, kratos_identity_id_hash, actor_type, status, created_at, updated_at
+		)
+		VALUES (
+			$1::uuid,
+			decode(md5($1::text) || md5('v2-033:' || $1::text), 'hex'),
+			'tenant_member', 'active', now(), now()
+		)
+		ON CONFLICT (actor_id) DO NOTHING
+	`, authorizedActorID); err != nil {
+		t.Fatalf("insert V2-033 authorized actor fixture: %v", err)
+	}
+
+	tenantUUID := mustV2033UUID(t, testTenantA)
+	storeUUID := mustV2033UUID(t, storeA)
+	outletUUID := mustV2033UUID(t, outletA)
+	parseRunUUID := mustV2033UUID(t, parseRunID)
+	queries := New(pool)
+	if err := WithTenant(ctx, pool, TenantContext{
+		TenantID: testTenantA, RequestID: testRequest, ActorID: authorizedActorID,
+	}, func(ctx context.Context, tx Tx) error {
+		createdID, err := queries.CreateImportParseRun(ctx, tx, CreateImportParseRunParams{
+			TenantID: tenantUUID, StoreID: storeUUID, OutletID: outletUUID,
+			ParseRunID: parseRunUUID, UploadID: mustV2033UUID(t, uploadID),
+			UploadSha256:  "sha256:" + strings.Repeat("a", 64),
+			ParserVersion: "v2.033-test.1", SourceFormat: "csv",
+			StartedByActorID: authorizedActorID,
+		})
+		if err != nil {
+			return fmt.Errorf("create parse run: %w", err)
+		}
+		if createdID != parseRunUUID {
+			return fmt.Errorf("created parse run ID = %v, want %v", createdID, parseRunUUID)
+		}
+		if _, err := queries.InsertImportStagedRow(ctx, tx, InsertImportStagedRowParams{
+			TenantID: tenantUUID, StoreID: storeUUID, OutletID: outletUUID,
+			ParseRunID: parseRunUUID, StagedRowID: mustV2033UUID(t, stagedRowID),
+			SourceSheetName: "csv", SourceRowNumber: 2,
+			SourceColumnsJson:    []byte(`["Phone","Address","Item"]`),
+			RawValuesJson:        []byte(`{"Phone":"+919999999999","Address":"12 Test Road","Item":"Rice"}`),
+			NormalizedValuesJson: []byte(`{"display_name":"Test Rice"}`),
+			ParserErrorsJson:     []byte(`[]`),
+			RowHash:              "sha256:" + strings.Repeat("b", 64), RowState: "staged",
+		}); err != nil {
+			return fmt.Errorf("insert staged row: %w", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("insert V2-033 scoped fixtures: %v", err)
+	}
+
+	var noContextRuns, noContextRows int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM stock_import_parse_run WHERE parse_run_id = $1`, parseRunID).Scan(&noContextRuns); err != nil {
+		t.Fatalf("read parse run without context: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM stock_import_staged_row WHERE staged_row_id = $1`, stagedRowID).Scan(&noContextRows); err != nil {
+		t.Fatalf("read staged row without context: %v", err)
+	}
+	if noContextRuns != 0 || noContextRows != 0 {
+		t.Fatalf("no-context V2-033 reads returned runs=%d rows=%d, want zero", noContextRuns, noContextRows)
+	}
+
+	if err := WithTenant(ctx, pool, TenantContext{
+		TenantID: testTenantB, RequestID: testRequest, ActorID: authorizedActorID,
+	}, func(ctx context.Context, tx Tx) error {
+		_, err := queries.GetImportParseRun(ctx, tx, GetImportParseRunParams{
+			TenantID: tenantUUID, StoreID: storeUUID, OutletID: outletUUID, ParseRunID: parseRunUUID,
+		})
+		if err != pgx.ErrNoRows {
+			return fmt.Errorf("cross-tenant GetImportParseRun error = %v, want pgx.ErrNoRows", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("cross-tenant V2-033 isolation: %v", err)
+	}
+
+	if err := WithTenant(ctx, pool, TenantContext{
+		TenantID: testTenantA, RequestID: testRequest, ActorID: authorizedActorID,
+	}, func(ctx context.Context, tx Tx) error {
+		_, err := queries.GetImportParseRun(ctx, tx, GetImportParseRunParams{
+			TenantID:   tenantUUID,
+			StoreID:    mustV2033UUID(t, storeOther),
+			OutletID:   mustV2033UUID(t, outletOther),
+			ParseRunID: parseRunUUID,
+		})
+		if err != pgx.ErrNoRows {
+			return fmt.Errorf("cross-store/outlet GetImportParseRun error = %v, want pgx.ErrNoRows", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("cross-store/outlet V2-033 isolation: %v", err)
+	}
+
+	crossScopeInsertErr := WithTenant(ctx, pool, TenantContext{
+		TenantID: testTenantA, RequestID: testRequest, ActorID: authorizedActorID,
+	}, func(ctx context.Context, tx Tx) error {
+		_, err := queries.InsertImportStagedRow(ctx, tx, InsertImportStagedRowParams{
+			TenantID:        tenantUUID,
+			StoreID:         mustV2033UUID(t, storeOther),
+			OutletID:        mustV2033UUID(t, outletOther),
+			ParseRunID:      parseRunUUID,
+			StagedRowID:     mustV2033UUID(t, "88888888-8888-4888-8888-"+suffix),
+			SourceSheetName: "csv", SourceRowNumber: 3,
+			SourceColumnsJson: []byte(`["Item"]`), RawValuesJson: []byte(`{"Item":"Rice"}`),
+			NormalizedValuesJson: []byte(`{"display_name":"Rice"}`), ParserErrorsJson: []byte(`[]`),
+			RowHash: "sha256:" + strings.Repeat("c", 64), RowState: "staged",
+		})
+		return err
+	})
+	if crossScopeInsertErr == nil {
+		t.Fatalf("cross-scope staged-row insert unexpectedly succeeded")
+	}
+
+	for _, mutation := range []string{
+		`UPDATE stock_import_staged_row SET row_state = 'parser_error' WHERE staged_row_id = $1`,
+		`DELETE FROM stock_import_staged_row WHERE staged_row_id = $1`,
+	} {
+		err := WithTenant(ctx, pool, TenantContext{
+			TenantID: testTenantA, RequestID: testRequest, ActorID: authorizedActorID,
+		}, func(ctx context.Context, tx Tx) error {
+			_, err := tx.Exec(ctx, mutation, stagedRowID)
+			return err
+		})
+		if err == nil || !strings.Contains(err.Error(), "stock_import_staged_row is immutable") {
+			t.Fatalf("immutable staged-row mutation error = %v", err)
+		}
+	}
+
+	if err := WithTenant(ctx, pool, TenantContext{
+		TenantID: testTenantA, RequestID: testRequest, ActorID: authorizedActorID,
+	}, func(ctx context.Context, tx Tx) error {
+		var enabledCount int
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*) FROM import_parser_guard_policy
+			WHERE store_id = $1 AND outlet_id = $2 AND enabled
+		`, storeA, outletA).Scan(&enabledCount); err != nil {
+			return err
+		}
+		if enabledCount != 0 {
+			return fmt.Errorf("default-enabled parser guards = %d, want zero", enabledCount)
+		}
+
+		rawParams := ListImportStagedRowsElevatedRawParams{
+			TenantID: tenantUUID, StoreID: storeUUID, OutletID: outletUUID,
+			ParseRunID: parseRunUUID, AuthorizedActorID: mustV2033UUID(t, authorizedActorID),
+			RequiredCapability: requiredCapability, LimitCount: 10,
+		}
+		rows, err := queries.ListImportStagedRowsElevatedRaw(ctx, tx, rawParams)
+		if err != nil {
+			return fmt.Errorf("elevated raw read without capability: %w", err)
+		}
+		if len(rows) != 0 {
+			return fmt.Errorf("elevated raw read without capability returned %d rows", len(rows))
+		}
+
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO auth_actor_capability (
+				actor_id, tenant_id, capability, source, status, granted_at
+			)
+			VALUES ($1::uuid, $2::uuid, $3, 'tenant_membership', 'active', now())
+		`, authorizedActorID, testTenantA, requiredCapability); err != nil {
+			return fmt.Errorf("grant raw-read capability: %w", err)
+		}
+		rows, err = queries.ListImportStagedRowsElevatedRaw(ctx, tx, rawParams)
+		if err != nil {
+			return fmt.Errorf("elevated raw read with guard disabled: %w", err)
+		}
+		if len(rows) != 0 {
+			return fmt.Errorf("elevated raw read with guard disabled returned %d rows", len(rows))
+		}
+
+		if _, err := tx.Exec(ctx, `
+			UPDATE import_parser_guard_policy
+			SET enabled = true, updated_by_actor_id = $3, version = version + 1, updated_at = now()
+			WHERE store_id = $1 AND outlet_id = $2
+			  AND guard_key = 'import.parser.safe_raw_values.enabled'
+		`, storeA, outletA, authorizedActorID); err != nil {
+			return fmt.Errorf("enable safe raw values guard: %w", err)
+		}
+		rows, err = queries.ListImportStagedRowsElevatedRaw(ctx, tx, rawParams)
+		if err != nil {
+			return fmt.Errorf("authorized elevated raw read: %w", err)
+		}
+		if len(rows) != 1 || string(rows[0].RawValuesJson) == "" {
+			return fmt.Errorf("authorized elevated raw row count=%d raw_present=%t, want one present raw projection", len(rows), len(rows) == 1 && len(rows[0].RawValuesJson) > 0)
+		}
+
+		safeRows, err := queries.ListImportStagedRowsSafe(ctx, tx, ListImportStagedRowsSafeParams{
+			TenantID: tenantUUID, StoreID: storeUUID, OutletID: outletUUID,
+			ParseRunID: parseRunUUID, LimitCount: 10,
+		})
+		if err != nil {
+			return fmt.Errorf("safe staged-row page: %w", err)
+		}
+		if len(safeRows) != 1 {
+			return fmt.Errorf("safe staged-row page returned %d rows, want one", len(safeRows))
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("V2-033 safe/elevated projection authorization: %v", err)
+	}
+
+	var pooledCount int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM stock_import_parse_run WHERE parse_run_id = $1`, parseRunID).Scan(&pooledCount); err != nil {
+		t.Fatalf("read parse run after tenant transaction: %v", err)
+	}
+	if pooledCount != 0 {
+		t.Fatalf("tenant context leaked into pooled V2-033 connection: got %d rows", pooledCount)
+	}
+}
+
+func insertV2033ScopeFixture(t *testing.T, ctx context.Context, db Beginner, tenantID, storeID, outletID string) {
+	t.Helper()
+	if err := WithTenant(ctx, db, TenantContext{
+		TenantID: tenantID, RequestID: testRequest, ActorID: testActor,
+	}, func(ctx context.Context, tx Tx) error {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO store (tenant_id, store_id, name, status)
+			VALUES ($1::uuid, $2::uuid, 'V2-033 test store', 'active')
+			ON CONFLICT (tenant_id, store_id) DO NOTHING
+		`, tenantID, storeID); err != nil {
+			return fmt.Errorf("insert V2-033 store: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO outlet (tenant_id, store_id, outlet_id, name, status)
+			VALUES ($1::uuid, $2::uuid, $3::uuid, 'V2-033 test outlet', 'active')
+			ON CONFLICT (tenant_id, store_id, outlet_id) DO NOTHING
+		`, tenantID, storeID, outletID); err != nil {
+			return fmt.Errorf("insert V2-033 outlet: %w", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("insert V2-033 scope tenant=%s store=%s outlet=%s: %v", tenantID, storeID, outletID, err)
+	}
+}
+
+func mustV2033UUID(t *testing.T, value string) pgtype.UUID {
+	t.Helper()
+	var result pgtype.UUID
+	if err := result.Scan(value); err != nil {
+		t.Fatalf("parse V2-033 UUID %q: %v", value, err)
+	}
+	return result
 }
 
 type v2024CatalogFixture struct {

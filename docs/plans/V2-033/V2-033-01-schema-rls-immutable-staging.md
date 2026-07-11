@@ -26,6 +26,37 @@ The active `docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo
 - Modify: `services/core/internal/db/rls_integration_test.go`
 - Modify: `scripts/repo/db-gate.ts`
 - Modify: `scripts/repo/db-gate.test.mjs`
+- Modify: `docs/plans/V2-033/V2-033-01-schema-rls-immutable-staging.md` (deterministic SQLC generation correction)
+
+## Deterministic SQLC Generation Correction
+
+The repository-wide `services/core/sqlc.yaml` remains the source inventory, but
+the current full SQLC v1.29.0 invocation is not a usable generator for this
+slice because inherited V2-024/V2-026/V2-050 queries fail strict analysis. For
+Plan 01, run SQLC v1.29.0 with an ephemeral config outside the repository that
+uses the real `services/core/migrations` schema and only
+`services/core/internal/db/queries/v2_033_import_parser.sql`. Generate into a
+temporary directory, copy/rename only SQLC's native generated V2-033 query Go
+file unchanged to `services/core/internal/db/queries_v2_033.go`, and discard
+the temporary `db.go`, `models.go`, config, and directory. Record the exact
+command and provenance in verification evidence. Do not hand-edit generated
+Go and do not commit a parallel SQLC config or script.
+
+The ephemeral Go generator settings are `sql_package: pgx/v5` and
+`emit_methods_with_db_argument: true`, matching the existing package `DBTX`
+boundary without copying temporary support files. Use explicit result aliases
+where needed so the native query file declares query-local row types instead
+of referring to temporary schema models. The generation command is
+`go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.29.0 generate --file <absolute-temporary-config>`;
+verify the copied file hash equals SQLC's native query-file hash before deleting
+the temporary directory.
+
+All V2-033 alias/table star projections (`SELECT alias.*`, `RETURNING table.*`,
+or `RETURNING *`) are forbidden because they make isolated generation depend
+on fragile model expansion. Use explicit, stable column lists. Run the full
+repository config separately and record its inherited exit `1`; that command
+is diagnostic evidence and must not be claimed clean or repaired in this
+slice.
 
 ## Mandatory Skills And PR Continuity
 
