@@ -244,7 +244,9 @@ test("V2-029 database gate rejects later migration weakening", async () => {
     "DROP POLICY upload_support_case_scope_platform_resolve_select ON upload_support_case_scope;",
     "CREATE POLICY upload_object_later_bypass ON upload_object FOR SELECT USING (true);",
     "CREATE INDEX upload_object_later_bypass_idx ON upload_object (state);",
+    "CREATE TABLE upload_later_sidecar (sidecar_id UUID PRIMARY KEY);",
     "DROP TABLE upload_guard_policy;",
+    "UPDATE auth_step_up_action SET enabled = true, enforcement_mode = 'enforce' WHERE action_key = 'v2_029_upload_support_case_bind';",
     "DO $$ BEGIN EXECUTE 'ALTER POLICY upload_object_platform_resolver_select ON upload_object USING (true)'; END $$;",
   ];
 

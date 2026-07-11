@@ -2028,11 +2028,18 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
   const expectedStepUpKeys = v2026StepUpActions.map(
     (action) => action.actionKey,
   );
+  const acceptedAdditiveStepUpKeys = v2029ActionRegistrySeedIsExact(
+    stripSQLComments(stripGooseDownSections(v2029UploadMigrationSQL)),
+  )
+    ? ["v2_029_upload_support_case_bind"]
+    : [];
   const missingStepUpRows = expectedStepUpKeys.filter(
     (key) => !seededStepUpKeys.includes(key),
   );
   const extraStepUpRows = seededStepUpKeys.filter(
-    (key) => !expectedStepUpKeys.includes(key),
+    (key) =>
+      !expectedStepUpKeys.includes(key) &&
+      !acceptedAdditiveStepUpKeys.includes(key),
   );
   const blockedStepUpRows = v2026BlockedStepUpActionKeys.filter((key) =>
     seededStepUpKeys.includes(key),
@@ -2164,6 +2171,7 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
     ...v2029UploadDatabaseChecks(
       v2029UploadMigrationSQL,
       v2029UploadQueriesSQL,
+      sql,
     ),
   );
   checks.push(...v2024CatalogChecks(sql));
@@ -3092,8 +3100,11 @@ function isV2026AuthRateLimitPolicyCandidate(policy, expectedKeys) {
   return policy.policy_key.startsWith("auth.");
 }
 
-function v2029UploadDatabaseChecks(sql, querySQL) {
+function v2029UploadDatabaseChecks(sql, querySQL, repositorySQL = sql) {
   const activeSQL = stripSQLComments(stripGooseDownSections(sql));
+  const activeRepositorySQL = stripSQLComments(
+    stripGooseDownSections(repositorySQL),
+  );
   const createdTableNames = activeCreateTableNames(activeSQL);
   const definitions = new Map(
     v2029UploadTables.map((table) => [table, tableDefinition(activeSQL, table)]),
@@ -3431,8 +3442,18 @@ function v2029UploadDatabaseChecks(sql, querySQL) {
       ],
     },
   ];
-  const indexesAreExact = requiredIndexes.every((expected) =>
-    namedIndexMatches(activeSQL, expected),
+  const expectedIndexPairs = requiredIndexes.map(
+    (index) => `${index.table}:${index.name}`,
+  );
+  const createdIndexPairs = activeCreateIndexPairs(activeSQL);
+  const indexesAreExact =
+    exactStringSet(createdIndexPairs, expectedIndexPairs) &&
+    requiredIndexes.every((expected) => namedIndexMatches(activeSQL, expected));
+  const actionRegistrySeedIsExact = v2029ActionRegistrySeedIsExact(activeSQL);
+  const repositoryFinalStateIsStrict = v2029RepositoryFinalStateIsStrict(
+    activeRepositorySQL,
+    expectedPolicyNames,
+    expectedIndexPairs,
   );
   const safeMetadataQueryIsStrict = v2029SafeMetadataQueryIsStrict(querySQL);
 
@@ -3494,10 +3515,17 @@ function v2029UploadDatabaseChecks(sql, querySQL) {
       [v2029UploadQueriesPath],
     ),
     check(
-      migrationFinalStateIsStrict,
+      migrationFinalStateIsStrict && repositoryFinalStateIsStrict,
       "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE",
-      "The owned V2-029 migration preserves its canonical tables, forced RLS, and exact policy inventory through final state.",
-      "Remove post-create structural or policy mutations; keep exactly one ENABLE and FORCE RLS statement per owned table and exactly the eight canonical policy pairs.",
+      "The repository preserves V2-029 canonical tables, forced RLS, policies, indexes, and action metadata through final migration state.",
+      "Remove owned or later migration drift affecting V2-029 tables, RLS, policies, indexes, dynamic SQL, or action metadata.",
+      [v2029UploadMigrationPath, migrationDir],
+    ),
+    check(
+      actionRegistrySeedIsExact,
+      "DRIFT-DB-V2-029-ACTION-REGISTRY",
+      "The owned V2-029 migration seeds exactly the disabled-shadow support-case bind action with canonical metadata.",
+      "Seed only v2_029_upload_support_case_bind with the exact V2-026 metadata and deterministic ON CONFLICT synchronization.",
       [v2029UploadMigrationPath],
     ),
   ];
@@ -3518,6 +3546,232 @@ function activeCreateTableNames(sql) {
         ? normalizeSQLObjectName(match[1] ?? "")
         : `__unparsed_create_table_${index}`;
     });
+}
+
+function activeCreateIndexPairs(sql) {
+  return topLevelSQLStatements(sql)
+    .filter((statement) =>
+      /^CREATE\s+(?:UNIQUE\s+)?INDEX\b/i.test(statement),
+    )
+    .map((statement, index) => {
+      const match = /^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+ON\s+([A-Za-z_][A-Za-z0-9_]*)\b/i.exec(
+        oneLine(statement),
+      );
+      return match
+        ? `${(match[2] ?? "").toLowerCase()}:${(match[1] ?? "").toLowerCase()}`
+        : `__unparsed_create_index_${index}`;
+    });
+}
+
+function v2029ActionRegistrySeedIsExact(sql) {
+  const statements = topLevelSQLStatements(sql).filter((statement) =>
+    /^INSERT\s+INTO\s+auth_step_up_action\b/i.test(statement),
+  );
+  if (statements.length !== 1) {
+    return false;
+  }
+  const statement = statements[0];
+  const columns = /^INSERT\s+INTO\s+auth_step_up_action\s*\(([^)]*)\)\s*VALUES\b/i.exec(
+    statement,
+  )?.[1];
+  if (
+    !columns ||
+    !sqlColumnListMatches(columns, [
+      "action_key",
+      "owner_spec_id",
+      "capability",
+      "allowed_actor_types",
+      "proof_policy",
+      "ttl_seconds",
+      "target_binding",
+      "two_person_policy",
+      "route_patterns",
+      "audit_event",
+      "enabled",
+      "enforcement_mode",
+      "registry_version",
+    ])
+  ) {
+    return false;
+  }
+  const seededKeys = Array.from(
+    statement.matchAll(/\(\s*['"]([a-z][a-z0-9_]*)['"]\s*,/gi),
+  ).map((match) => match[1] ?? "");
+  const tuple = new RegExp(
+    [
+      String.raw`\(\s*${sqlLiteralPattern("v2_029_upload_support_case_bind")}`,
+      sqlLiteralPattern("V2-029"),
+      sqlLiteralPattern("upload.metadata_read"),
+      sqlArrayPattern(["platform_member"]),
+      sqlLiteralPattern("staff_strong_plus_two_person"),
+      String.raw`120`,
+      sqlLiteralPattern("resource"),
+      sqlLiteralPattern("required"),
+      sqlArrayPattern(["CLI upload-access-provision bind"]),
+      sqlLiteralPattern("auth.step_up.consumed"),
+      String.raw`false`,
+      sqlLiteralPattern("shadow"),
+      String.raw`1\s*\)`,
+    ].join(String.raw`\s*,\s*`),
+    "i",
+  );
+  const conflict = /ON\s+CONFLICT\s*\(\s*action_key\s*\)\s+DO\s+UPDATE\s+SET\s+([\s\S]*)$/i.exec(
+    statement,
+  );
+  if (!exactStringSet(seededKeys, ["v2_029_upload_support_case_bind"]) || !tuple.test(statement) || !conflict) {
+    return false;
+  }
+  const assignments = (conflict[1] ?? "")
+    .split(",")
+    .map((assignment) => oneLine(assignment).toLowerCase())
+    .filter(Boolean);
+  return exactStringSet(assignments, [
+    "owner_spec_id = excluded.owner_spec_id",
+    "capability = excluded.capability",
+    "allowed_actor_types = excluded.allowed_actor_types",
+    "proof_policy = excluded.proof_policy",
+    "ttl_seconds = excluded.ttl_seconds",
+    "target_binding = excluded.target_binding",
+    "two_person_policy = excluded.two_person_policy",
+    "route_patterns = excluded.route_patterns",
+    "audit_event = excluded.audit_event",
+    "enabled = excluded.enabled",
+    "enforcement_mode = excluded.enforcement_mode",
+    "registry_version = excluded.registry_version",
+    "disabled_at = null",
+    "disabled_reason = null",
+    "disabled_by_actor_id = null",
+  ]);
+}
+
+function activeCreatePolicyPairs(sql) {
+  return topLevelSQLStatements(sql)
+    .filter((statement) => /^CREATE\s+POLICY\b/i.test(statement))
+    .map((statement, index) => {
+      const match = /^CREATE\s+POLICY\s+([A-Za-z_][A-Za-z0-9_]*)\s+ON\s+([A-Za-z_][A-Za-z0-9_]*)\b/i.exec(
+        oneLine(statement),
+      );
+      return match
+        ? `${(match[2] ?? "").toLowerCase()}:${(match[1] ?? "").toLowerCase()}`
+        : `__unparsed_create_policy_${index}`;
+    });
+}
+
+function v2029RepositoryFinalStateIsStrict(
+  sql,
+  expectedPolicyNames,
+  expectedIndexPairs,
+) {
+  const statements = topLevelSQLStatements(sql);
+  const expectedPolicyPairs = Array.from(expectedPolicyNames.entries()).flatMap(
+    ([table, policies]) =>
+      policies.map((policyName) => `${table}:${policyName}`),
+  );
+  const policyNames = expectedPolicyPairs.map((pair) => pair.split(":")[1]);
+  const indexNames = expectedIndexPairs.map((pair) => pair.split(":")[1]);
+  const ownedIdentifiers = [
+    ...v2029UploadTables,
+    ...policyNames,
+    ...indexNames,
+    "v2_029_upload_support_case_bind",
+  ];
+  const ownedTableInventory = activeCreateTableNames(sql).filter((table) =>
+    /^(?:upload_|product_image_)/.test(table),
+  );
+  const ownedPolicyInventory = activeCreatePolicyPairs(sql).filter((pair) =>
+    v2029UploadTables.includes(pair.split(":")[0] ?? ""),
+  );
+  const ownedIndexInventory = activeCreateIndexPairs(sql).filter((pair) =>
+    v2029UploadTables.includes(pair.split(":")[0] ?? ""),
+  );
+  const ownedRLSInventory = statements
+    .map((statement) =>
+      /^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+(ENABLE|FORCE)\s+ROW\s+LEVEL\s+SECURITY$/i.exec(
+        oneLine(statement),
+      ),
+    )
+    .filter(
+      (match) =>
+        match && v2029UploadTables.includes((match[1] ?? "").toLowerCase()),
+    )
+    .map(
+      (match) =>
+        `${(match?.[1] ?? "").toLowerCase()}:${(match?.[2] ?? "").toUpperCase()}`,
+    );
+  const expectedRLSInventory = v2029UploadTables.flatMap((table) => [
+    `${table}:ENABLE`,
+    `${table}:FORCE`,
+  ]);
+  const actionStatements = statements.filter((statement) =>
+    /\bauth_step_up_action\b/i.test(statement) &&
+    sqlMentionsAnyIdentifier(statement, ["v2_029_upload_support_case_bind"]),
+  );
+  const relevantStatements = statements.filter((statement) =>
+    sqlMentionsAnyIdentifier(statement, ownedIdentifiers),
+  );
+  return (
+    exactStringSet(ownedTableInventory, v2029UploadTables) &&
+    exactStringSet(ownedPolicyInventory, expectedPolicyPairs) &&
+    exactStringSet(ownedIndexInventory, expectedIndexPairs) &&
+    exactStringSet(ownedRLSInventory, expectedRLSInventory) &&
+    actionStatements.length === 1 &&
+    v2029ActionRegistrySeedIsExact(actionStatements[0] ?? "") &&
+    relevantStatements.every((statement) =>
+      v2029RepositoryStatementIsCanonical(
+        statement,
+        expectedPolicyPairs,
+        expectedIndexPairs,
+      ),
+    )
+  );
+}
+
+function sqlMentionsAnyIdentifier(sql, identifiers) {
+  return identifiers.some((identifier) =>
+    new RegExp(`(?:^|[^A-Za-z0-9_])${escapeRegExp(identifier)}(?:$|[^A-Za-z0-9_])`, "i").test(
+      sql,
+    ),
+  );
+}
+
+function v2029RepositoryStatementIsCanonical(
+  statement,
+  expectedPolicyPairs,
+  expectedIndexPairs,
+) {
+  const normalized = oneLine(statement);
+  const table = /^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(/i.exec(
+    normalized,
+  );
+  if (table) {
+    return v2029UploadTables.includes((table[1] ?? "").toLowerCase());
+  }
+  const policy = /^CREATE\s+POLICY\s+([A-Za-z_][A-Za-z0-9_]*)\s+ON\s+([A-Za-z_][A-Za-z0-9_]*)\b/i.exec(
+    normalized,
+  );
+  if (policy) {
+    return expectedPolicyPairs.includes(
+      `${(policy[2] ?? "").toLowerCase()}:${(policy[1] ?? "").toLowerCase()}`,
+    );
+  }
+  const index = /^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+ON\s+([A-Za-z_][A-Za-z0-9_]*)\b/i.exec(
+    normalized,
+  );
+  if (index) {
+    return expectedIndexPairs.includes(
+      `${(index[2] ?? "").toLowerCase()}:${(index[1] ?? "").toLowerCase()}`,
+    );
+  }
+  const rls = /^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+(ENABLE|FORCE)\s+ROW\s+LEVEL\s+SECURITY$/i.exec(
+    normalized,
+  );
+  if (rls) {
+    return v2029UploadTables.includes((rls[1] ?? "").toLowerCase());
+  }
+  if (/^INSERT\s+INTO\s+auth_step_up_action\b/i.test(normalized)) {
+    return v2029ActionRegistrySeedIsExact(statement);
+  }
+  return false;
 }
 
 function v2029MigrationFinalStateIsStrict(sql, expectedPolicyNames) {
