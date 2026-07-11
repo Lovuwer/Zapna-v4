@@ -91,7 +91,7 @@ These values close underspecified implementation gaps without broadening the nor
 ## Execution Order
 
 - [x] Execute `V2-029-01-v2-032-negative-test-guardrail-repair.md` first. It repairs the known baseline false positive without reducing detection of active forbidden behavior.
-- [ ] Execute `V2-029-02-upload-schema-rls-queries.md` next. It establishes the only durable upload, variant, and guard-policy records.
+- [x] Execute `V2-029-02-upload-schema-rls-queries.md` next. It establishes the only durable upload, variant, and guard-policy records.
 - [ ] Execute `V2-029-03-upload-domain-policy-capabilities.md` after Plan 02. It supplies states, stable problems, guard decisions, and capability vocabulary for every later route and worker.
 - [ ] Start Plan 07 Phase A after Plans 02 and 03 to teach the existing API gate to dispatch and validate V2-029 while verifying/reusing Plan 02's canonical namespace persistence/runtime entries. Do not mark Plan 07 complete yet.
 - [ ] Execute `V2-029-04-signed-upload-create-finalize-apis.md` after Plans 02, 03, and Plan 07 Phase A.
@@ -104,7 +104,7 @@ These values close underspecified implementation gaps without broadening the nor
 ## Ownership Boundaries
 
 - [x] Plan 01 owns the V2-032 aggregate gate and its tests, plus creation of the single V2-029 delivery draft PR.
-- [ ] Plan 02 owns migrations, sqlc queries, generated DB code, DB integration tests, DB-gate assertions, and the additive `/v1/uploads` plus shared `/v1/internal` namespace persistence/runtime entries.
+- [x] Plan 02 owns migrations, sqlc queries, generated DB code, DB integration tests, DB-gate assertions, and the additive `/v1/uploads` plus shared `/v1/internal` namespace persistence/runtime entries.
 - [ ] Plan 03 owns `services/core/internal/uploads` pure domain policy and its unit tests.
 - [ ] Plan 04 owns public upload transfer handlers and their route wiring.
 - [ ] Plan 05 owns scanner, sheet-safety, image-processing, and worker files.
@@ -132,9 +132,10 @@ The execution is deliberately serial where files overlap. `postgres_store.go`, r
 ## Current Delivery Status
 
 - [x] Plan 01 completed on 2026-07-11 with evidence in `docs/release/production-readiness/v2-029/plan-01-verification.md`.
+- [x] Plan 02 completed on 2026-07-11 with slice-scope approval and evidence in `docs/release/production-readiness/v2-029/plan-02-verification.md`.
 - [x] Single delivery draft PR opened: [#3 feat: implement V2-029 uploads](https://github.com/Lovuwer/Zapna-v4/pull/3).
 - [x] Plan-set repair checkpoint completed on 2026-07-11: signed-transfer replay, provider/runtime wiring, route/capability registration, policy constants, evidence ownership, and final-verdict ordering gaps are closed in plan scope. Evidence: `docs/release/production-readiness/v2-029/plan-set-repair-verification.md`.
-- [ ] Plans 02 through 09 remain pending.
+- [ ] Plans 03 through 09 remain pending.
 - [ ] Plan 09 independent review procedure completed and recorded, whether its verdict approves or blocks production readiness.
 - [ ] V2-029 production ready for the declared scope: Plan 09 records `APPROVE_PRODUCTION_READY` and the post-recording final validation gate exits zero. A blocking verdict or failed validation leaves this unchecked and PR #3 draft.
 - Production-readiness validation artifact: `Pending`; an approving S3 replaces this only with the immutable exact-S2 artifact/check pointer verified again by the exact-S3 required check.
@@ -146,8 +147,8 @@ Each slice owns `docs/release/production-readiness/v2-029/plan-XX-verification.m
 | Slice | Status | Implementation commit | Evidence | Review | Residual blocker |
 | --- | --- | --- | --- | --- | --- |
 | 01 | Complete | `ab3304b909c6a6aef173125594749cccb957c421` plus status commit `3bb758a` | `docs/release/production-readiness/v2-029/plan-01-verification.md` | `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | None in slice scope |
-| 02 | Pending | — | `docs/release/production-readiness/v2-029/plan-02-verification.md` | Pending | None; ready to start |
-| 03 | Pending | — | `docs/release/production-readiness/v2-029/plan-03-verification.md` | Pending | Plan 02 |
+| 02 | Complete | `cae44ad231a47942ebdf2fed7e54fdab548cf118` through `25bb1b972b6ef905e764b9437c58740d60b2d199`; evidence/status `ff4a1a9450543278833ba8ae921e0479ebfd4aa1` | `docs/release/production-readiness/v2-029/plan-02-verification.md` | `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | None in slice scope |
+| 03 | Pending | — | `docs/release/production-readiness/v2-029/plan-03-verification.md` | Pending | None; ready to start |
 | 04 | Pending | — | `docs/release/production-readiness/v2-029/plan-04-verification.md` | Pending | Plans 02, 03, 07 Phase A |
 | 05 | Pending | — | `docs/release/production-readiness/v2-029/plan-05-verification.md` | Pending | Plan 04 |
 | 06 | Pending | — | `docs/release/production-readiness/v2-029/plan-06-verification.md` | Pending | Plans 04, 05 |
