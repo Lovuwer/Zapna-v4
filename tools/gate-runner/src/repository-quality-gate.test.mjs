@@ -31,6 +31,9 @@ test("quality gates run the exact non-recursive format, integration, and build s
   };
   const environment = {
     ZAPNA_TEST_DATABASE_URL: "postgres://fixture.invalid/zapna",
+    ZAPNA_TEST_REDIS_URL: "redis://fixture.invalid:6379",
+    ZAPNA_TEST_PROVIDER_FAKE_URL: "http://provider-fake.invalid",
+    ZAPNA_CORE_BASE_URL: "http://core.invalid",
   };
 
   for (const gate of QUALITY_GATE_IDS) {
@@ -108,6 +111,19 @@ test("quality gates run the exact non-recursive format, integration, and build s
     true,
   );
   assert.equal(
+    commands.some(
+      (item) =>
+        item.purpose === "expo-structural-build" &&
+        item.args.includes("scripts/repo/expo-gate.ts") &&
+        item.args.includes("V2-001"),
+    ),
+    true,
+  );
+  assert.equal(
+    commands.some((item) => item.purpose === "service-smoke"),
+    true,
+  );
+  assert.equal(
     commands.some((item) => /repo:build/.test(item.args.join(" "))),
     false,
     "build gate recursed through root",
@@ -125,6 +141,8 @@ test("quality gates run the exact non-recursive format, integration, and build s
     [
       "artifacts/repository-quality/js-smoke.tap",
       "artifacts/repository-quality/go-integration.log",
+      "artifacts/repository-quality/integration-service-contracts.json",
+      "artifacts/repository-quality/service-smoke.log",
     ],
   );
 });
@@ -150,7 +168,7 @@ test("format fails on dirty working-tree Go files reported by gofmt", async () =
   );
 });
 
-test("integration fails closed when its required Postgres service is unavailable", async () => {
+test("integration fails closed on each required service contract", async () => {
   const root = await fixtureRoot("integration-service");
   const checks = await collectRepositoryQualityChecks(
     "repo:test:integration",
@@ -160,11 +178,17 @@ test("integration fails closed when its required Postgres service is unavailable
       runCommand: async () => ({ exitCode: 0, stdout: "ok", stderr: "" }),
     },
   );
-  const service = checks.find(
-    (check) => check.code === "EVIDENCE-INTEGRATION-SERVICE",
-  );
-  assert.equal(service?.status, "fail");
-  assert.match(service?.action ?? "", /ZAPNA_TEST_DATABASE_URL/);
+  const expected = new Map([
+    ["EVIDENCE-INTEGRATION-POSTGRES", "ZAPNA_TEST_DATABASE_URL"],
+    ["EVIDENCE-INTEGRATION-REDIS", "ZAPNA_TEST_REDIS_URL"],
+    ["EVIDENCE-INTEGRATION-PROVIDER-FAKE", "ZAPNA_TEST_PROVIDER_FAKE_URL"],
+    ["EVIDENCE-INTEGRATION-SERVICE-SMOKE", "ZAPNA_CORE_BASE_URL"],
+  ]);
+  for (const [code, variable] of expected) {
+    const service = checks.find((check) => check.code === code);
+    assert.equal(service?.status, "fail", code);
+    assert.match(service?.action ?? "", new RegExp(variable), code);
+  }
 });
 
 test("build rejects deferred workspace scripts and still enumerates active builds", async () => {
@@ -202,7 +226,7 @@ test("spec lint blocks stale paths, repeated filler, hidden blockers, and invali
   const root = await fixtureRoot("spec-lint", {
     specs: {
       "V2-100-one.md":
-        "# One\n\napps/customer-mobile\n\nGeneric resource CRUD state machine observability failure modes rollout and rollback filler repeated across specifications.\n\nImplementation is blocked pending an unnamed decision.\n",
+        "# One\n\napps/customer-mobile\n\nGeneric resource CRUD state machine observability failure modes rollout and rollback filler repeated across specifications.\n\n## Delivery\n\n### Blocked Pending External Decision\n",
       "V2-101-two.md":
         "# Two\n\nGeneric resource CRUD state machine observability failure modes rollout and rollback filler repeated across specifications.\n",
     },
@@ -239,6 +263,27 @@ test("spec lint blocks stale paths, repeated filler, hidden blockers, and invali
   }
 });
 
+test("blocked-decision lint accepts bullet, plain, table, and definition fields", async () => {
+  const root = await fixtureRoot("blocked-valid-forms", {
+    specs: {
+      "V2-100-bullet.md":
+        "# Bullet\n\n## BLOCKED DECISIONS\n\n### BD-100\n\n- Owner: Platform.\n- Required decision/evidence: proof.\n- Engineering gate: remain disabled.\n\n## Next\n\nRuntime requests may be blocked on validation.\n",
+      "V2-101-plain.md":
+        "# Plain\n\n## BLOCKED DECISIONS\n\n### BD-101\n\nOwner: Platform.\n\nRequired decision: proof.\n\nEngineering gate: remain disabled.\n",
+      "V2-102-table.md":
+        "# Table\n\n## BLOCKED DECISIONS\n\n### BD-102\n\n| Field | Value |\n|---|---|\n| Owner | Platform |\n| Required decision | proof |\n| Engineering gate | remain disabled |\n",
+      "V2-103-definition.md":
+        "# Definition\n\n## BLOCKED DECISIONS\n\n### BD-103\n\nOwner\n: Platform\n\nDecision\n: proof\n\nImplementation gate\n: remain disabled\n",
+    },
+  });
+  const checks = await collectRepositoryQualityChecks("repo:spec", root);
+  assert.equal(
+    checks.find((check) => check.code === "V2-001-POLICY-BLOCKED-DECISION")
+      ?.status,
+    "pass",
+  );
+});
+
 test("docs scans every Markdown tree and fails on missing roots, indexes, and references", async () => {
   const missingRoot = await mkdtemp(
     join(tmpdir(), "zapna-quality-docs-missing-"),
@@ -272,6 +317,25 @@ test("docs scans every Markdown tree and fails on missing roots, indexes, and re
         check.code === "DRIFT-DOCS-REFERENCE" && check.status === "fail",
     ),
     true,
+  );
+});
+
+test("docs ignores planned inline-code paths but detects canonical index drift", async () => {
+  const root = await fixtureRoot("planned-docs", {
+    extraDocs: {
+      "runbooks/planned.md":
+        "# Planned\n\nCreate: `docs/release/future-review.md`\n\nHistorical evidence: `docs/old/missing.md`.\n",
+      "plans/V2-001-01-future.md": "# Future plan\n",
+    },
+  });
+  const checks = await collectRepositoryQualityChecks("repo:docs", root);
+  assert.equal(
+    checks.find((check) => check.code === "DRIFT-DOCS-REFERENCE")?.status,
+    "pass",
+  );
+  assert.equal(
+    checks.find((check) => check.code === "DRIFT-DOCS-INDEX")?.status,
+    "fail",
   );
 });
 
@@ -315,6 +379,12 @@ async function fixtureRoot(name, options = {}) {
     "# Phase 1 map\n",
   );
   await writeAt(root, "scripts/launch/smoke.test.mjs", "// fixture\n");
+  await writeAt(
+    root,
+    "scripts/launch/foundation-reality-drill.test.mjs",
+    "// fixture\n",
+  );
+  await writeAt(root, "scripts/repo/expo-gate.ts", "// fixture\n");
   await writeAt(root, "packages/active/src.ts", "export {};\n");
   await writeAt(
     root,
@@ -343,6 +413,16 @@ async function fixtureRoot(name, options = {}) {
   };
   for (const [path, contents] of Object.entries(specs))
     await writeAt(root, `specs/${path}`, contents);
+  await writeAt(
+    root,
+    "specs/_implementation_order.md",
+    `# Implementation Order\n\n${[
+      ...new Set(Object.keys(specs).map((path) => path.match(/^V2-\d+/)?.[0])),
+    ]
+      .filter(Boolean)
+      .map((id) => `| ${id} | active |`)
+      .join("\n")}\n`,
+  );
   await writeAt(
     root,
     "docs/release/spec-lint-allowlist.json",

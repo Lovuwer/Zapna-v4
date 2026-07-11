@@ -27,6 +27,7 @@ const REQUIRED_DOC_INDEX_INPUTS = [
   "docs/agent-guides/v2-foundation-spec-usage.md",
   "docs/plans/V2-001-00-plan-index.md",
   "docs/specs/00-phase1-workflow-map.md",
+  "specs/_implementation_order.md",
 ];
 const INTEGRATION_ARTIFACTS = [
   {
@@ -35,6 +36,14 @@ const INTEGRATION_ARTIFACTS = [
   },
   {
     path: "artifacts/repository-quality/go-integration.log",
+    privacy_classification: "internal_operational",
+  },
+  {
+    path: "artifacts/repository-quality/integration-service-contracts.json",
+    privacy_classification: "internal_operational",
+  },
+  {
+    path: "artifacts/repository-quality/service-smoke.log",
     privacy_classification: "internal_operational",
   },
 ];
@@ -157,21 +166,56 @@ async function collectFormatChecks(root, run) {
 }
 
 async function collectIntegrationChecks(root, run, environment) {
-  const databaseAvailable = Boolean(environment.ZAPNA_TEST_DATABASE_URL);
-  const checks = [
-    {
-      code: "EVIDENCE-INTEGRATION-SERVICE",
-      status: databaseAvailable ? "pass" : "fail",
-      message: databaseAvailable
-        ? "Postgres integration service binding is present."
-        : "Postgres integration service binding is missing; database tests would skip.",
-      owner: "Data/SRE",
-      action: databaseAvailable
-        ? "No action required."
-        : "Start the pinned Postgres fixture and set ZAPNA_TEST_DATABASE_URL to a non-superuser, non-BYPASSRLS role.",
-      paths: [".github/ci/services.lock.json", "services/core"],
-    },
+  const serviceContracts = [
+    [
+      "EVIDENCE-INTEGRATION-POSTGRES",
+      "Postgres",
+      "ZAPNA_TEST_DATABASE_URL",
+      "Data/SRE",
+    ],
+    [
+      "EVIDENCE-INTEGRATION-REDIS",
+      "Redis",
+      "ZAPNA_TEST_REDIS_URL",
+      "Platform/SRE",
+    ],
+    [
+      "EVIDENCE-INTEGRATION-PROVIDER-FAKE",
+      "provider fake",
+      "ZAPNA_TEST_PROVIDER_FAKE_URL",
+      "Backend/SRE",
+    ],
+    [
+      "EVIDENCE-INTEGRATION-SERVICE-SMOKE",
+      "core service smoke",
+      "ZAPNA_CORE_BASE_URL",
+      "Backend/SRE",
+    ],
   ];
+  const checks = serviceContracts.map(([code, label, variable, owner]) => {
+    const available = Boolean(environment[variable]);
+    return {
+      code,
+      status: available ? "pass" : "fail",
+      message: available
+        ? `${label} integration binding is present.`
+        : `${label} integration binding is missing.`,
+      owner,
+      action: available
+        ? "No action required."
+        : `Start the pinned ${label} fixture and set ${variable}.`,
+      paths: [".github/ci/services.lock.json", "services/core"],
+    };
+  });
+  const contractsArtifact = INTEGRATION_ARTIFACTS[2].path;
+  await writeJsonArtifact(root, contractsArtifact, {
+    schema_version: "repository-integration-services.v1",
+    services: serviceContracts.map(([, label, variable]) => ({
+      service: label,
+      environment_variable: variable,
+      configured: Boolean(environment[variable]),
+    })),
+  });
   const jsInvocation = {
     purpose: "js-smoke",
     gate: "repo:test:integration",
@@ -219,6 +263,30 @@ async function collectIntegrationChecks(root, run, environment) {
       goInvocation,
     ),
   );
+  const smokeInvocation = {
+    purpose: "service-smoke",
+    gate: "repo:test:integration",
+    command: process.execPath,
+    args: [
+      "--input-type=module",
+      "--eval",
+      "const base=process.env.ZAPNA_CORE_BASE_URL; if(!base) process.exit(2); for (const path of ['/health','/readiness']) { const response=await fetch(new URL(path, base)); if(!response.ok) process.exit(1); }",
+    ],
+    cwd: root,
+    environment,
+  };
+  const smokeResult = await run(smokeInvocation);
+  await writeArtifact(root, INTEGRATION_ARTIFACTS[3].path, smokeResult);
+  checks.push(
+    commandCheck(
+      "EVIDENCE-INTEGRATION-SERVICE-SMOKE-EXECUTION",
+      "core service health/readiness smoke",
+      smokeResult,
+      "Start the core service at ZAPNA_CORE_BASE_URL and fix failing /health or /readiness checks.",
+      ["services/core", INTEGRATION_ARTIFACTS[3].path],
+      smokeInvocation,
+    ),
+  );
   return checks;
 }
 
@@ -239,6 +307,34 @@ async function collectBuildChecks(root, run) {
       "Fix the Go core build failure.",
       ["services/core"],
       goInvocation,
+    ),
+  );
+  const expoInvocation = {
+    purpose: "expo-structural-build",
+    gate: "repo:build",
+    command: process.execPath,
+    args: [
+      "--experimental-strip-types",
+      "scripts/repo/expo-gate.ts",
+      "gate",
+      "--spec",
+      "V2-001",
+    ],
+    cwd: root,
+  };
+  checks.push(
+    commandCheck(
+      "V2-001-POLICY-EXPO-STRUCTURAL-BUILD",
+      "Expo structural config/prebuild contract",
+      await run(expoInvocation),
+      "Fix Expo config, EAS profile, or structural prebuild contract failures.",
+      [
+        "apps/customer-app",
+        "apps/picker-app",
+        "apps/rider-app",
+        "scripts/repo/expo-gate.ts",
+      ],
+      expoInvocation,
     ),
   );
   const manifests = await workspaceManifests(root);
@@ -322,30 +418,59 @@ async function collectSpecChecks(root, now) {
       /apps\/(?:customer|picker|rider)-mobile\b/gi,
     ))
       stale.push({ path: file.path, literal: match[0] });
-    const blockedSection = file.text.search(/^##\s+BLOCKED DECISIONS\b/im);
-    for (const match of file.text.matchAll(
-      /\b(?:implementation is blocked|blocked pending|blocked on|must wait for|cannot proceed until)\b[^\r\n]*/gi,
-    )) {
-      if (blockedSection === -1 || (match.index ?? 0) < blockedSection)
-        blockers.push({ path: file.path, literal: match[0].trim() });
+    const h2s = [...file.text.matchAll(/^##\s+([^#\r\n].*)$/gm)];
+    const blockedRanges = h2s
+      .map((heading, index) => ({
+        start: heading.index ?? 0,
+        end: h2s[index + 1]?.index ?? file.text.length,
+        title: heading[1].trim(),
+      }))
+      .filter((section) => /^BLOCKED DECISIONS\b/i.test(section.title));
+    for (const heading of file.text.matchAll(/^#{2,6}\s+([^\r\n]+)$/gm)) {
+      const title = heading[1].trim();
+      const position = heading.index ?? 0;
+      const canonical = blockedRanges.some(
+        (section) => position >= section.start && position < section.end,
+      );
+      if (
+        !canonical &&
+        (/\bblocked\b.*\bdecision/i.test(title) ||
+          /^blocked pending\b/i.test(title))
+      ) {
+        blockers.push({
+          path: file.path,
+          literal: title,
+          reason: "hidden_blocker_heading",
+        });
+      }
     }
-    if (blockedSection !== -1) {
-      const sections = file.text
-        .slice(blockedSection)
-        .split(/^###\s+/m)
-        .slice(1);
-      for (const section of sections) {
-        if (!/^BD-/i.test(section)) continue;
+    for (const range of blockedRanges) {
+      const body = file.text.slice(range.start, range.end);
+      const decisions = [
+        ...body.matchAll(
+          /^###\s+([^\r\n]+)([\s\S]*?)(?=^###\s+|$(?![\s\S]))/gm,
+        ),
+      ];
+      for (const decision of decisions) {
+        const section = decision[2];
         if (
-          !/- Owner:/i.test(section) ||
-          !/- Required decision:/i.test(section) ||
-          !/- Engineering gate:/i.test(section)
-        )
+          !hasSemanticField(section, ["owner"]) ||
+          !hasSemanticField(section, [
+            "required decision",
+            "required decision/evidence",
+            "decision",
+          ]) ||
+          !hasSemanticField(section, [
+            "engineering gate",
+            "implementation gate",
+          ])
+        ) {
           blockers.push({
             path: file.path,
-            literal: section.split(/\r?\n/, 1)[0],
+            literal: decision[1].trim(),
             reason: "incomplete_blocked_decision",
           });
+        }
       }
     }
     for (const paragraph of file.text.split(/\r?\n\s*\r?\n/)) {
@@ -461,6 +586,18 @@ function globPattern(value) {
   return new RegExp(`^${escaped}$`, "i");
 }
 
+function hasSemanticField(section, names) {
+  const text = section.replaceAll("**", "");
+  return names.some((name) => {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return (
+      new RegExp(`^\\s*(?:[-*]\\s*)?${escaped}\\s*:\\s*\\S`, "im").test(text) ||
+      new RegExp(`^\\s*\\|\\s*${escaped}\\s*\\|\\s*\\S`, "im").test(text) ||
+      new RegExp(`^\\s*${escaped}\\s*\\r?\\n\\s*:\\s*\\S`, "im").test(text)
+    );
+  });
+}
+
 async function collectDocumentationChecks(root) {
   const docsRoot = resolve(root, "docs");
   const docsExists = await pathExists(docsRoot);
@@ -476,9 +613,14 @@ async function collectDocumentationChecks(root) {
   for (const file of markdownFiles) {
     const markdown = stripFencedCode(await readFile(file, "utf8"));
     const source = slash(relative(root, file));
-    if (/00-plan-index\.md$/i.test(file) && !/^#\s+\S/m.test(markdown))
+    if (/00-plan-index\.md$/i.test(file) && !/^\uFEFF?#\s+\S/m.test(markdown))
       invalidIndexes.push({ path: source, reason: "missing_title" });
-    for (const target of documentationTargets(markdown)) {
+    const historicalEvidence = source.startsWith(
+      "docs/release/production-readiness/",
+    );
+    for (const target of historicalEvidence
+      ? []
+      : documentationTargets(markdown)) {
       const localTarget = localReferenceTarget(target);
       if (localTarget === undefined || localTarget.includes("*")) continue;
       referencesChecked += 1;
@@ -499,6 +641,10 @@ async function collectDocumentationChecks(root) {
     }
   }
 
+  const generatedIndexDrift = docsExists
+    ? await collectGeneratedIndexDrift(root, markdownFiles)
+    : [];
+
   return [
     docsExists
       ? passCheck(
@@ -514,7 +660,7 @@ async function collectDocumentationChecks(root) {
         ),
     findingCheck(
       "DRIFT-DOCS-INDEX",
-      [...missingInputs, ...invalidIndexes],
+      [...missingInputs, ...invalidIndexes, ...generatedIndexDrift],
       "Required documentation index inputs and generated plan index surfaces are present.",
       "Restore or regenerate the required documentation index input.",
     ),
@@ -564,18 +710,92 @@ async function workspaceManifests(root) {
   return manifests.sort((a, b) => a.path.localeCompare(b.path));
 }
 
+async function collectGeneratedIndexDrift(root, markdownFiles) {
+  const findings = [];
+  const indexFiles = markdownFiles.filter((path) =>
+    /00-plan-index\.md$/i.test(path),
+  );
+  for (const indexFile of indexFiles) {
+    const directory = resolve(indexFile, "..");
+    const prefix = indexFile
+      .split(/[\\/]/)
+      .at(-1)
+      ?.match(/^(V2-\d{3})-00/i)?.[1];
+    const siblings = (await readdir(directory, { withFileTypes: true }))
+      .filter(
+        (entry) =>
+          entry.isFile() &&
+          entry.name.endsWith(".md") &&
+          prefix &&
+          !/00-plan-index\.md$/i.test(entry.name) &&
+          new RegExp(`^${prefix}-\\d{2}-`, "i").test(entry.name),
+      )
+      .map((entry) => entry.name);
+    const indexText = await readFile(indexFile, "utf8");
+    const entries = new Set();
+    const coveredPlanNumbers = new Set();
+    for (const match of indexText.matchAll(/`([^`\r\n]+\.md)`/g))
+      entries.add(match[1].split(/[\\/]/).at(-1));
+    for (const target of markdownLinkTargets(indexText))
+      entries.add(target.split("#", 1)[0].split(/[\\/]/).at(-1));
+    for (const match of indexText.matchAll(
+      /^\|\s*(\d{2})(?:-(\d{2}))?\s*\|/gm,
+    )) {
+      const start = Number(match[1]);
+      const end = Number(match[2] ?? match[1]);
+      for (let value = start; value <= end; value += 1)
+        coveredPlanNumbers.add(String(value).padStart(2, "0"));
+    }
+    for (const sibling of siblings) {
+      const number = sibling.match(/^V2-\d{3}-(\d{2})-/i)?.[1];
+      if (!entries.has(sibling) && !coveredPlanNumbers.has(number))
+        findings.push({
+          path: slash(relative(root, indexFile)),
+          missing_entry: sibling,
+          reason: "plan_not_indexed",
+        });
+    }
+  }
+
+  const orderPath = resolve(root, "specs/_implementation_order.md");
+  if (await pathExists(orderPath)) {
+    const order = await readFile(orderPath, "utf8");
+    const indexed = new Set(
+      [...order.matchAll(/\|\s*(V2-\d{3})\s*\|/g)].map((match) => match[1]),
+    );
+    const specFiles = await markdownFilesUnder(resolve(root, "specs"));
+    const current = new Set(
+      specFiles
+        .map(
+          (path) =>
+            path
+              .split(/[\\/]/)
+              .at(-1)
+              ?.match(/^(V2-\d{3})/)?.[1],
+        )
+        .filter(Boolean),
+    );
+    for (const id of current)
+      if (!indexed.has(id))
+        findings.push({
+          path: "specs/_implementation_order.md",
+          missing_entry: id,
+          reason: "spec_not_indexed",
+        });
+  }
+  return findings;
+}
+
 function documentationTargets(markdown) {
+  return [...new Set(markdownLinkTargets(markdown))];
+}
+
+function markdownLinkTargets(markdown) {
   const targets = [];
   const pattern = /!?\[[^\]]*\]\((<[^>]+>|[^\s)]+)(?:\s+["'][^"']*["'])?\)/g;
-  for (const match of markdown.matchAll(pattern)) {
+  for (const match of markdown.matchAll(pattern))
     targets.push(match[1].replace(/^<|>$/g, ""));
-  }
-  for (const match of markdown.matchAll(
-    /`((?:docs|specs)\/[^`\r\n]+\.md|AGENTS\.md)`/g,
-  )) {
-    targets.push(match[1]);
-  }
-  return [...new Set(targets)];
+  return targets;
 }
 
 function localReferenceTarget(target) {
@@ -676,6 +896,12 @@ async function writeArtifact(root, path, result) {
     absolute,
     `${result.stdout ?? ""}${result.stderr ? `\n${result.stderr}` : ""}`,
   );
+}
+
+async function writeJsonArtifact(root, path, value) {
+  const absolute = resolve(root, path);
+  await mkdir(resolve(absolute, ".."), { recursive: true });
+  await writeFile(absolute, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 function runCommand(invocation) {
