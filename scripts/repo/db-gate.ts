@@ -3344,11 +3344,11 @@ function v2029UploadDatabaseChecks(
       "upload_guard_policy_guard_key_check",
       "guard_key",
       [
-        "create_enabled",
-        "finalize_enabled",
-        "scan_required",
-        "public_variants_enabled",
-        "emergency_pause",
+        "uploads.stock_sheet.enabled",
+        "uploads.product_image.enabled",
+        "uploads.scan.enforce",
+        "uploads.product_image.public_variants.enabled",
+        "uploads.emergency_pause",
       ],
     ) &&
     exactCheckConstraintMatches(

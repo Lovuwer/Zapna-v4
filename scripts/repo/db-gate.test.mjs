@@ -4349,7 +4349,7 @@ function validV2029UploadMigrationFixture() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY (tenant_id, store_id, outlet_id, guard_key),
       CONSTRAINT upload_guard_policy_outlet_fkey FOREIGN KEY (tenant_id, store_id, outlet_id) REFERENCES outlet (tenant_id, store_id, outlet_id),
-      CONSTRAINT upload_guard_policy_guard_key_check CHECK (guard_key IN ('create_enabled', 'finalize_enabled', 'scan_required', 'public_variants_enabled', 'emergency_pause'))
+      CONSTRAINT upload_guard_policy_guard_key_check CHECK (guard_key IN ('uploads.stock_sheet.enabled', 'uploads.product_image.enabled', 'uploads.scan.enforce', 'uploads.product_image.public_variants.enabled', 'uploads.emergency_pause'))
     );
 
     CREATE TABLE IF NOT EXISTS upload_support_case_scope (
