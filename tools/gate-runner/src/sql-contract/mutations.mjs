@@ -1,4 +1,5 @@
 import { mutateSqlcDirective } from "./sqlc.mjs";
+import { tokenizePostgres } from "./lexer.mjs";
 
 function findUnit(document, unitId) {
   const unit = document.units.find((candidate) => candidate.id === unitId);
@@ -67,6 +68,51 @@ function changedSources(document, unit, changedSource, mutation) {
     throw new Error("SQL contract mutation did not change source");
   }
   return result;
+}
+
+function notApplicable(kind, unitId) {
+  const error = new RangeError(`${kind} is not applicable to ${unitId}`);
+  error.code = "SQL_CONTRACT_MUTATION_NOT_APPLICABLE";
+  throw error;
+}
+
+function toggleCase(value) {
+  return value === value.toUpperCase() ? value.toLowerCase() : value.toUpperCase();
+}
+
+function mutateBenignSource(document, unit, mutation) {
+  const source = sourceFor(document, unit);
+  const tokens = unit.tokens.filter((entry) => entry.executable);
+  if (mutation.kind === "benign-whitespace") {
+    return replaceRange(source, tokens[0].start, tokens[0].start, "\n  ");
+  }
+  if (mutation.kind === "benign-comment") {
+    return replaceRange(source, tokens[0].start, tokens[0].start, "/* benign contract comment */ ");
+  }
+  if (mutation.kind === "benign-keyword-case" || mutation.kind === "benign-unquoted-identifier-case") {
+    const type = mutation.kind === "benign-keyword-case" ? "keyword" : "identifier";
+    const target = tokens.find((entry) => entry.type === type);
+    if (!target) return notApplicable(mutation.kind, unit.id);
+    return replaceRange(source, target.start, target.end, toggleCase(target.value));
+  }
+  if (mutation.kind === "benign-dollar-delimiter") {
+    const dollar = tokenizePostgres(source).find((entry) =>
+      entry.type === "dollar_string"
+      && entry.start >= unit.ownershipStart
+      && entry.end <= unit.ownershipEnd);
+    if (!dollar) return notApplicable(mutation.kind, unit.id);
+    const candidates = ["$benign_contract$", "$benign_contract_alt$"];
+    const delimiter = candidates.find((candidate) => candidate !== dollar.delimiter && !dollar.content.includes(candidate));
+    if (!delimiter) return notApplicable(mutation.kind, unit.id);
+    const closingChanged = replaceRange(
+      source,
+      dollar.end - dollar.delimiter.length,
+      dollar.end,
+      delimiter,
+    );
+    return replaceRange(closingChanged, dollar.start, dollar.start + dollar.delimiter.length, delimiter);
+  }
+  throw new TypeError(`unsupported benign SQL contract mutation ${mutation.kind}`);
 }
 
 function mutateDirective(document, unit, mutation) {
@@ -153,7 +199,9 @@ export function mutateContractUnit(document, unitId, mutation) {
   const tokens = unit.tokens.filter((token) => token.executable);
   let changed;
 
-  if (mutation.kind.startsWith("sqlc-directive-")) {
+  if (mutation.kind.startsWith("benign-")) {
+    changed = mutateBenignSource(document, unit, mutation);
+  } else if (mutation.kind.startsWith("sqlc-directive-")) {
     changed = mutateDirective(document, unit, mutation);
   } else if (mutation.kind.startsWith("goose-boundary-")) {
     changed = mutateGooseBoundary(document, unit, mutation);

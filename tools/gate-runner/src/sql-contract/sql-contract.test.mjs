@@ -416,43 +416,38 @@ test("canonicalization has exactly five benign case and layout families", () => 
   ]) assert.notEqual(canonicalizeContractUnit(parseUnit(drift)), canonicalizeContractUnit(baseline));
 });
 
-test("every V2-033 unit accepts five benign transform families", async () => {
+test("every applicable V2-033 unit reparses five benign transform families", async (context) => {
   const [migrationSource, querySource, manifestText] = await Promise.all([
     readFile("services/core/migrations/202607110033_v2_033_import_parser.sql", "utf8"),
     readFile("services/core/internal/db/queries/v2_033_import_parser.sql", "utf8"),
     readFile("scripts/repo/contracts/v2-033-db-contract.v2.json", "utf8"),
   ]);
   const document = parseSqlContractDocument({ migrationSource, querySource });
+  const manifest = JSON.parse(manifestText);
+  const familyCounts = Object.fromEntries([
+    "benign-whitespace",
+    "benign-comment",
+    "benign-keyword-case",
+    "benign-dollar-delimiter",
+    "benign-unquoted-identifier-case",
+  ].map((kind) => [kind, 0]));
   for (const unit of document.units) {
-    const transformed = {
-      ...unit,
-      tokens: [
-        { type: "whitespace", value: "\n  ", executable: false },
-        { type: "block_comment", value: "/* benign */", executable: false },
-        ...unit.tokens.map((token) => ["keyword", "identifier"].includes(token.type)
-          ? { ...token, value: token.value === token.value.toUpperCase()
-            ? token.value.toLowerCase()
-            : token.value.toUpperCase() }
-          : token),
-      ],
-    };
-    assert.equal(
-      canonicalizeContractUnit(transformed),
-      canonicalizeContractUnit(unit),
-      unit.id,
-    );
+    const expectedCode = manifest.units.find((entry) => entry.id === unit.id).stable_code;
+    for (const kind of Object.keys(familyCounts)) {
+      let changed;
+      try {
+        changed = mutateContractUnit(document, unit.id, { kind, expectedCode });
+      } catch (error) {
+        if (error.code === "SQL_CONTRACT_MUTATION_NOT_APPLICABLE") continue;
+        throw error;
+      }
+      familyCounts[kind] += 1;
+      const result = verifySqlContractManifest(parseSqlContractDocument(changed), manifest);
+      assert.equal(result.ok, true, `${unit.id} ${kind}`);
+    }
   }
-
-  const delimiterDocument = parseSqlContractDocument({
-    migrationSource: migrationSource
-      .replaceAll("$function$", "$benign_function$")
-      .replaceAll("$$", "$benign_body$"),
-    querySource,
-  });
-  assert.equal(
-    verifySqlContractManifest(delimiterDocument, JSON.parse(manifestText)).ok,
-    true,
-  );
+  for (const [kind, count] of Object.entries(familyCounts)) assert.ok(count > 0, kind);
+  context.diagnostic(JSON.stringify({ benign_real_parse_attempts: familyCounts }));
 });
 
 test("the V2-033 manifest reparses every generated source mutation", { timeout: 240_000 }, async (context) => {
