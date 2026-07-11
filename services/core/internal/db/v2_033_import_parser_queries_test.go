@@ -134,6 +134,56 @@ func TestV2033RowPagesUseUUIDTupleKeysets(t *testing.T) {
 	}
 }
 
+func TestV2033RuntimeMutationsUseFixedDefinerFunctions(t *testing.T) {
+	content, err := os.ReadFile("queries/v2_033_import_parser.sql")
+	if err != nil {
+		t.Fatalf("read v2_033_import_parser.sql: %v", err)
+	}
+	sql := string(content)
+	for queryName, signature := range map[string]string{
+		"TransitionImportParseRun":      "FROM public.transition_import_parse_run_v1(",
+		"ClaimImportParseRunForParsing": "FROM public.claim_import_parse_run_for_parsing_v1(",
+		"FinalizeImportParseRunCounts":  "FROM public.finalize_import_parse_run_v1(",
+	} {
+		statement := queryStatement(t, sql, queryName)
+		if !strings.Contains(statement, signature) {
+			t.Errorf("%s must call %s", queryName, signature)
+		}
+		if strings.Contains(strings.ToUpper(statement), "UPDATE STOCK_IMPORT_PARSE_RUN") {
+			t.Errorf("%s contains forbidden direct parse-run UPDATE", queryName)
+		}
+	}
+}
+
+func TestV2033MigrationDeclaresRuntimeMutationACLAndInsertInvariant(t *testing.T) {
+	content, err := os.ReadFile("../../migrations/202607110033_v2_033_import_parser.sql")
+	if err != nil {
+		t.Fatalf("read V2-033 migration: %v", err)
+	}
+	sql := string(content)
+	for _, required := range []string{
+		"to_regrole('zapna_core_runtime')",
+		"CREATE OR REPLACE FUNCTION public.transition_import_parse_run_v1(",
+		"CREATE OR REPLACE FUNCTION public.claim_import_parse_run_for_parsing_v1(",
+		"CREATE OR REPLACE FUNCTION public.finalize_import_parse_run_v1(",
+		"SECURITY DEFINER",
+		"pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER')",
+		"REVOKE UPDATE ON public.stock_import_parse_run FROM PUBLIC, zapna_core_runtime",
+		"REVOKE ALL ON FUNCTION public.transition_import_parse_run_v1(",
+		"GRANT EXECUTE ON FUNCTION public.transition_import_parse_run_v1(",
+		"BEFORE INSERT ON stock_import_parse_run",
+		"NEW.state <> 'created'",
+		"NEW.row_count_total <> 0",
+		"NEW.version <> 1",
+		"NEW.started_at IS NOT NULL",
+		"NEW.completed_at IS NOT NULL",
+	} {
+		if !strings.Contains(sql, required) {
+			t.Errorf("V2-033 migration missing runtime mutation invariant %q", required)
+		}
+	}
+}
+
 func queryStatement(t *testing.T, sql, name string) string {
 	t.Helper()
 	startMarker := "-- name: " + name + " "

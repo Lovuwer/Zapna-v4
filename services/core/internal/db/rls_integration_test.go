@@ -1361,9 +1361,7 @@ func TestV2033ImportParserRLS(t *testing.T) {
 			_, err := tx.Exec(ctx, mutation, stagedRowID)
 			return err
 		})
-		if err == nil || !strings.Contains(err.Error(), "stock_import_staged_row is immutable") {
-			t.Fatalf("immutable staged-row mutation error = %v", err)
-		}
+		assertV2033SQLState(t, err, "42501", "runtime staged-row mutation")
 	}
 
 	if err := WithTenant(ctx, pool, TenantContext{
@@ -1483,7 +1481,7 @@ func TestV2033ImportParserRLS(t *testing.T) {
 	}
 
 	assertV2033NonStagedDownstreamRowsHidden(
-		t, ctx, pool, tenantUUID, storeUUID, outletUUID, authorizedActorID, suffix,
+		t, ctx, pool, testTenantA, storeA, outletA, authorizedActorID, suffix,
 	)
 
 	var pooledCount int
@@ -1492,6 +1490,223 @@ func TestV2033ImportParserRLS(t *testing.T) {
 	}
 	if pooledCount != 0 {
 		t.Fatalf("tenant context leaked into pooled V2-033 connection: got %d rows", pooledCount)
+	}
+}
+
+func TestV2033ImportParserRuntimeMutations(t *testing.T) {
+	migratorDSN, runtimeDSN := requireV2033Plan01ADSNS(t)
+	ctx := context.Background()
+	runMigrations(t, migratorDSN)
+	runtimePool, err := pgxpool.New(ctx, runtimeDSN)
+	if err != nil {
+		t.Fatalf("connect runtime database: %v", err)
+	}
+	t.Cleanup(runtimePool.Close)
+	migratorPool, err := pgxpool.New(ctx, migratorDSN)
+	if err != nil {
+		t.Fatalf("connect migrator database: %v", err)
+	}
+	t.Cleanup(migratorPool.Close)
+	assertV2033Plan01ARoleIdentity(t, ctx, runtimePool, "zapna_test_runtime", true)
+	assertV2033Plan01ARoleIdentity(t, ctx, migratorPool, "zapna_test_migrator", false)
+
+	t.Run("runtime direct update is denied", func(t *testing.T) {
+		scope := newV2033Plan01AScope(t, ctx, runtimePool, "runtime-direct-update")
+		const runID = "81000000-0000-4000-8000-000000000001"
+		err := WithTenant(ctx, runtimePool, scope.tenantContext(), func(ctx context.Context, tx Tx) error {
+			if err := scope.createRun(ctx, tx, runID, "created"); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, `
+				UPDATE stock_import_parse_run
+				SET state='upload_verified', version=version+1, updated_at=clock_timestamp()
+				WHERE tenant_id=$1 AND store_id=$2 AND outlet_id=$3 AND parse_run_id=$4::uuid
+			`, scope.tenantID, scope.storeID, scope.outletID, runID)
+			return err
+		})
+		assertV2033SQLState(t, err, "42501", "runtime direct parse-run update")
+	})
+
+	t.Run("fixed functions authorize runtime and derive mixed counts", func(t *testing.T) {
+		scope := newV2033Plan01AScope(t, ctx, runtimePool, "runtime-functions")
+		const runID = "81000000-0000-4000-8000-000000000002"
+		err := WithTenant(ctx, runtimePool, scope.tenantContext(), func(ctx context.Context, tx Tx) error {
+			queries := New(tx)
+			if err := scope.createRun(ctx, tx, runID, "created"); err != nil {
+				return fmt.Errorf("create mixed-count run: %w", err)
+			}
+			for index, edge := range [][2]string{{"created", "upload_verified"}, {"upload_verified", "parsing"}} {
+				row, err := queries.TransitionImportParseRun(ctx, tx, TransitionImportParseRunParams{
+					ToState: edge[1], TenantID: mustV2033UUID(t, scope.tenantID),
+					StoreID: mustV2033UUID(t, scope.storeID), OutletID: mustV2033UUID(t, scope.outletID),
+					ParseRunID: mustV2033UUID(t, runID), FromState: edge[0], ExpectedVersion: int64(index + 1),
+				})
+				if err != nil || row.State != edge[1] {
+					return fmt.Errorf("fixed transition %s-to-%s row=%#v err=%w", edge[0], edge[1], row, err)
+				}
+			}
+			for index, state := range []string{"staged", "parser_error", "ignored_blank"} {
+				rowID := fmt.Sprintf("82000000-0000-4000-8000-%012d", index+1)
+				if err := scope.insertRow(ctx, tx, runID, rowID, index+1, state); err != nil {
+					return fmt.Errorf("insert mixed-count row %s: %w", state, err)
+				}
+			}
+			finalized, err := queries.FinalizeImportParseRunCounts(ctx, tx, FinalizeImportParseRunCountsParams{
+				TenantID: mustV2033UUID(t, scope.tenantID), StoreID: mustV2033UUID(t, scope.storeID),
+				OutletID: mustV2033UUID(t, scope.outletID), ParseRunID: mustV2033UUID(t, runID),
+				ExpectedVersion: 3, RowCountTotal: 3,
+			})
+			if err != nil {
+				return fmt.Errorf("finalize mixed-count run: %w", err)
+			}
+			if finalized.State != "staged" || finalized.RowCountTotal != 3 || finalized.RowCountStaged != 1 || finalized.RowCountError != 1 {
+				return fmt.Errorf("mixed final counts = %#v", finalized)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("fixed claim function authorizes runtime", func(t *testing.T) {
+		scope := newV2033Plan01AScope(t, ctx, runtimePool, "runtime-claim")
+		const runID = "81000000-0000-4000-8000-000000000003"
+		err := WithTenant(ctx, runtimePool, scope.tenantContext(), func(ctx context.Context, tx Tx) error {
+			queries := New(tx)
+			if err := scope.createRun(ctx, tx, runID, "created"); err != nil {
+				return err
+			}
+			if _, err := queries.TransitionImportParseRun(ctx, tx, TransitionImportParseRunParams{
+				ToState: "upload_verified", TenantID: mustV2033UUID(t, scope.tenantID),
+				StoreID: mustV2033UUID(t, scope.storeID), OutletID: mustV2033UUID(t, scope.outletID),
+				ParseRunID: mustV2033UUID(t, runID), FromState: "created", ExpectedVersion: 1,
+			}); err != nil {
+				return err
+			}
+			claimed, err := queries.ClaimImportParseRunForParsing(ctx, tx, ClaimImportParseRunForParsingParams{
+				TenantID: mustV2033UUID(t, scope.tenantID), StoreID: mustV2033UUID(t, scope.storeID), OutletID: mustV2033UUID(t, scope.outletID),
+			})
+			if err != nil || claimed.ResultParseRunID != mustV2033UUID(t, runID) || claimed.State != "parsing" {
+				return fmt.Errorf("fixed claim row=%#v err=%w", claimed, err)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("missing context and non-member fail closed", func(t *testing.T) {
+		const call = `SELECT count(*) FROM public.transition_import_parse_run_v1($1::uuid,$2::uuid,$3::uuid,$4::uuid,'created','upload_verified',1)`
+		ids := []string{testTenantA, testTenantA, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "83000000-0000-4000-8000-000000000001"}
+		var count int
+		err := runtimePool.QueryRow(ctx, call, ids[0], ids[1], ids[2], ids[3]).Scan(&count)
+		assertV2033SQLState(t, err, "42501", "fixed transition without tenant context")
+		err = WithTenant(ctx, runtimePool, TenantContext{TenantID: testTenantB, RequestID: testRequest, ActorID: testActor}, func(ctx context.Context, tx Tx) error {
+			return tx.QueryRow(ctx, call, ids[0], ids[1], ids[2], ids[3]).Scan(&count)
+		})
+		assertV2033SQLState(t, err, "42501", "fixed transition with mismatched tenant context")
+		tx, beginErr := runtimePool.Begin(ctx)
+		if beginErr != nil {
+			t.Fatalf("begin malformed-context transaction: %v", beginErr)
+		}
+		defer func() { rollbackV2033Plan01ATx(tx) }()
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', 'not-a-uuid', true)`); err != nil {
+			t.Fatalf("set malformed tenant context: %v", err)
+		}
+		err = tx.QueryRow(ctx, call, ids[0], ids[1], ids[2], ids[3]).Scan(&count)
+		assertV2033SQLState(t, err, "42501", "fixed transition with malformed tenant context")
+		err = WithTenant(ctx, migratorPool, TenantContext{TenantID: testTenantA, RequestID: testRequest, ActorID: testActor}, func(ctx context.Context, tx Tx) error {
+			return tx.QueryRow(ctx, call, ids[0], ids[1], ids[2], ids[3]).Scan(&count)
+		})
+		assertV2033SQLState(t, err, "42501", "fixed transition from non-runtime migrator")
+	})
+}
+
+func TestV2033ImportParserInsertInvariants(t *testing.T) {
+	migratorDSN, _ := requireV2033Plan01ADSNS(t)
+	ctx := context.Background()
+	runMigrations(t, migratorDSN)
+	pool, err := pgxpool.New(ctx, migratorDSN)
+	if err != nil {
+		t.Fatalf("connect migrator database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	scope := newV2033Plan01AScope(t, ctx, pool, "insert-invariants")
+	cases := []struct {
+		name, state string
+		total       int
+		staged      int
+		parserError int
+		version     int
+		started     bool
+		completed   bool
+	}{
+		{name: "state", state: "parsing", version: 1, started: true},
+		{name: "total count", state: "created", total: 1, version: 1},
+		{name: "staged count", state: "created", staged: 1, version: 1},
+		{name: "error count", state: "created", parserError: 1, version: 1},
+		{name: "version", state: "created", version: 2},
+		{name: "started", state: "created", version: 1, started: true},
+		{name: "completed", state: "created", version: 1, completed: true},
+	}
+	for index, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			runID := fmt.Sprintf("84000000-0000-4000-8000-%012d", index+1)
+			err := WithTenant(ctx, pool, scope.tenantContext(), func(ctx context.Context, tx Tx) error {
+				_, err := tx.Exec(ctx, `
+					INSERT INTO stock_import_parse_run (
+						tenant_id,store_id,outlet_id,parse_run_id,upload_id,upload_sha256,
+						parser_version,state,source_format,row_count_total,row_count_staged,row_count_error,
+						started_by_actor_id,started_at,completed_at,version
+					) VALUES ($1,$2,$3,$4::uuid,gen_random_uuid(),$5,'v2.033-insert-test',$6,'csv',$7,$8,$9,$10,
+						CASE WHEN $11::boolean THEN clock_timestamp() END,
+						CASE WHEN $12::boolean THEN clock_timestamp() END,$13)
+				`, scope.tenantID, scope.storeID, scope.outletID, runID,
+					"sha256:"+strings.Repeat("d", 64), tc.state, tc.total, tc.staged, tc.parserError,
+					testActor, tc.started, tc.completed, tc.version)
+				return err
+			})
+			assertV2033SQLState(t, err, "55000", "invalid initial parse-run "+tc.name)
+		})
+	}
+}
+
+func TestV2033ImportParserOwnerTriggerInvariants(t *testing.T) {
+	migratorDSN, _ := requireV2033Plan01ADSNS(t)
+	ctx := context.Background()
+	runMigrations(t, migratorDSN)
+	pool, err := pgxpool.New(ctx, migratorDSN)
+	if err != nil {
+		t.Fatalf("connect migrator database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	assertV2033Plan01ARoleIdentity(t, ctx, pool, "zapna_test_migrator", false)
+	scope := newV2033Plan01AScope(t, ctx, pool, "owner-trigger")
+	cases := []struct {
+		name, setClause string
+	}{
+		{name: "version increment", setClause: "state='upload_verified', version=version+2, updated_at=clock_timestamp()"},
+		{name: "counts outside finalization", setClause: "state='upload_verified', row_count_total=1, version=version+1, updated_at=clock_timestamp()"},
+		{name: "started outside parsing", setClause: "state='upload_verified', started_at=clock_timestamp(), version=version+1, updated_at=clock_timestamp()"},
+		{name: "missing terminal completion", setClause: "state='failed_upload_not_ready', version=version+1, updated_at=clock_timestamp()"},
+		{name: "unchanged updated timestamp", setClause: "state='upload_verified', version=version+1"},
+	}
+	for index, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			runID := fmt.Sprintf("85000000-0000-4000-8000-%012d", index+1)
+			err := WithTenant(ctx, pool, scope.tenantContext(), func(ctx context.Context, tx Tx) error {
+				if err := scope.createRun(ctx, tx, runID, "created"); err != nil {
+					return err
+				}
+				_, err := tx.Exec(ctx, `UPDATE stock_import_parse_run SET `+tc.setClause+`
+					WHERE tenant_id=$1 AND store_id=$2 AND outlet_id=$3 AND parse_run_id=$4::uuid`,
+					scope.tenantID, scope.storeID, scope.outletID, runID)
+				return err
+			})
+			assertV2033SQLState(t, err, "55000", "owner trigger invariant "+tc.name)
+		})
 	}
 }
 
@@ -1522,6 +1737,11 @@ func TestV2033ImportParserStateGraph(t *testing.T) {
 		"parsing":         {"failed_unsafe_file": true, "failed_parser_error": true, "cancelled": true},
 		"staged":          {"superseded": true},
 	}
+	expectedVersions := map[string]int64{
+		"created": 1, "upload_verified": 2, "parsing": 3, "staged": 4,
+		"failed_upload_not_ready": 2, "failed_unsafe_file": 3,
+		"failed_parser_error": 3, "cancelled": 2, "superseded": 5,
+	}
 	err = WithTenant(ctx, pool, scope.tenantContext(), func(ctx context.Context, tx Tx) error {
 		for fromIndex, fromState := range states {
 			for toIndex, toState := range states {
@@ -1532,13 +1752,13 @@ func TestV2033ImportParserStateGraph(t *testing.T) {
 				row, transitionErr := queries.TransitionImportParseRun(ctx, tx, TransitionImportParseRunParams{
 					ToState: toState, TenantID: mustV2033UUID(t, scope.tenantID),
 					StoreID: mustV2033UUID(t, scope.storeID), OutletID: mustV2033UUID(t, scope.outletID),
-					ParseRunID: mustV2033UUID(t, runID), FromState: fromState, ExpectedVersion: 1,
+					ParseRunID: mustV2033UUID(t, runID), FromState: fromState, ExpectedVersion: expectedVersions[fromState],
 				})
 				if allowedGeneric[fromState][toState] {
 					if transitionErr != nil {
 						return fmt.Errorf("allowed %s-to-%s transition: %w", fromState, toState, transitionErr)
 					}
-					if row.Version != 2 || row.RowCountTotal != 0 || row.RowCountStaged != 0 || row.RowCountError != 0 {
+					if row.Version != expectedVersions[fromState]+1 || row.RowCountTotal != 0 || row.RowCountStaged != 0 || row.RowCountError != 0 {
 						return fmt.Errorf("%s-to-%s version/count drift: %#v", fromState, toState, row)
 					}
 					expectStarted := fromState == "parsing" || fromState == "staged" || toState == "parsing"
@@ -1573,7 +1793,7 @@ func TestV2033ImportParserStateGraph(t *testing.T) {
 		`, scope.tenantID, scope.storeID, scope.outletID, "10000000-0000-4000-8000-000000000001")
 		return err
 	})
-	assertV2033SQLState(t, err, "55000", "direct created-to-parsing transition")
+	assertV2033SQLState(t, err, "42501", "runtime direct created-to-parsing update")
 
 	// Failure/cancellation is unavailable once exact-scope child evidence exists.
 	err = WithTenant(ctx, pool, scope.tenantContext(), func(ctx context.Context, tx Tx) error {
@@ -1588,7 +1808,7 @@ func TestV2033ImportParserStateGraph(t *testing.T) {
 			_, err := queries.TransitionImportParseRun(ctx, tx, TransitionImportParseRunParams{
 				TenantID: mustV2033UUID(t, scope.tenantID), StoreID: mustV2033UUID(t, scope.storeID),
 				OutletID: mustV2033UUID(t, scope.outletID), ParseRunID: mustV2033UUID(t, runID),
-				ToState: toState, FromState: "parsing", ExpectedVersion: 1,
+				ToState: toState, FromState: "parsing", ExpectedVersion: 3,
 			})
 			if err != pgx.ErrNoRows {
 				return fmt.Errorf("%s transition with child err = %v, want pgx.ErrNoRows", toState, err)
@@ -1620,13 +1840,13 @@ func TestV2033ImportParserStateGraph(t *testing.T) {
 		row, err := queries.TransitionImportParseRun(ctx, tx, TransitionImportParseRunParams{
 			TenantID: mustV2033UUID(t, scope.tenantID), StoreID: mustV2033UUID(t, scope.storeID),
 			OutletID: mustV2033UUID(t, scope.outletID), ParseRunID: mustV2033UUID(t, runID),
-			ToState: "superseded", FromState: "staged", ExpectedVersion: 1,
+			ToState: "superseded", FromState: "staged", ExpectedVersion: 4,
 		})
 		if err != nil {
 			return err
 		}
-		if row.Version != 2 || !row.CompletedAt.Time.Equal(before) {
-			return fmt.Errorf("superseded version/completion = %d/%v, want 2/%v", row.Version, row.CompletedAt.Time, before)
+		if row.Version != 5 || !row.CompletedAt.Time.Equal(before) {
+			return fmt.Errorf("superseded version/completion = %d/%v, want 5/%v", row.Version, row.CompletedAt.Time, before)
 		}
 		return nil
 	})
@@ -1661,7 +1881,7 @@ func TestV2033ImportParserFinalizeCounts(t *testing.T) {
 			}
 		}
 		var count int
-		err := tx.QueryRow(ctx, `SELECT count(*) FROM public.finalize_import_parse_run_v1($1,$2,$3,$4::uuid,1,2)`, scope.tenantID, scope.storeID, scope.outletID, runID).Scan(&count)
+		err := tx.QueryRow(ctx, `SELECT count(*) FROM public.finalize_import_parse_run_v1($1,$2,$3,$4::uuid,3,2)`, scope.tenantID, scope.storeID, scope.outletID, runID).Scan(&count)
 		if err != nil {
 			return fmt.Errorf("call exact finalizer: %w", err)
 		}
@@ -1676,95 +1896,145 @@ func TestV2033ImportParserFinalizeCounts(t *testing.T) {
 }
 
 func TestV2033ImportParserHostileOrdering(t *testing.T) {
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		requireRLSIntegrationDatabaseOrSkip(t)
-	}
+	migratorDSN, dsn := requireV2033Plan01ADSNS(t)
 	ctx := context.Background()
 	runMigrations(t, dsn)
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		t.Fatalf("connect test database: %v", err)
 	}
-	pool.Config().MaxConns = 6
 	t.Cleanup(pool.Close)
+	migratorPool, err := pgxpool.New(ctx, migratorDSN)
+	if err != nil {
+		t.Fatalf("connect hostile-order migrator database: %v", err)
+	}
+	t.Cleanup(migratorPool.Close)
 
 	t.Run("insert lock wins and finalizer counts committed row", func(t *testing.T) {
-		scope := newV2033Plan01AScope(t, ctx, pool, "hostile-insert")
+		testCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+		defer cancel()
+		scope := newV2033Plan01AScope(t, testCtx, pool, "hostile-insert")
 		const runID = "50000000-0000-4000-8000-000000000001"
-		if err := WithTenant(ctx, pool, scope.tenantContext(), func(ctx context.Context, tx Tx) error {
+		if err := WithTenant(testCtx, pool, scope.tenantContext(), func(ctx context.Context, tx Tx) error {
 			return scope.createRun(ctx, tx, runID, "parsing")
 		}); err != nil {
 			t.Fatal(err)
 		}
 
-		insertTx := beginV2033Plan01ATx(t, ctx, pool, scope, "v2033-hostile-insert-a")
-		if err := scope.insertRow(ctx, insertTx, runID, "60000000-0000-4000-8000-000000000001", 1, "staged"); err != nil {
+		insertTx, insertPID := beginV2033Plan01ATx(t, testCtx, pool, scope, "v2033-hostile-insert-a")
+		defer func() { rollbackV2033Plan01ATx(insertTx) }()
+		if err := scope.insertRow(testCtx, insertTx, runID, "60000000-0000-4000-8000-000000000001", 1, "staged"); err != nil {
 			t.Fatalf("insert row while holding parent share lock: %v", err)
 		}
-		finalizeTx := beginV2033Plan01ATx(t, ctx, pool, scope, "v2033-hostile-finalize-a")
+		finalizeTx, finalizePID := beginV2033Plan01ATx(t, testCtx, pool, scope, "v2033-hostile-finalize-a")
+		defer func() { rollbackV2033Plan01ATx(finalizeTx) }()
+		if insertPID == finalizePID {
+			t.Fatalf("hostile schedule reused backend PID %d", insertPID)
+		}
+		t.Logf("schedule A backend PIDs insert=%d finalizer=%d", insertPID, finalizePID)
 		started := make(chan struct{})
 		result := make(chan error, 1)
+		joined := false
 		go func() {
 			close(started)
 			var returned int
-			err := finalizeTx.QueryRow(ctx, `SELECT count(*) FROM public.finalize_import_parse_run_v1($1,$2,$3,$4::uuid,1,1)`, scope.tenantID, scope.storeID, scope.outletID, runID).Scan(&returned)
+			err := finalizeTx.QueryRow(testCtx, `SELECT count(*) FROM public.finalize_import_parse_run_v1($1,$2,$3,$4::uuid,3,1)`, scope.tenantID, scope.storeID, scope.outletID, runID).Scan(&returned)
 			if err == nil && returned != 1 {
 				err = fmt.Errorf("finalizer returned rows=%d, want 1", returned)
 			}
 			result <- err
 		}()
-		<-started
-		waitV2033Plan01ALock(t, ctx, pool, "v2033-hostile-finalize-a")
-		if err := insertTx.Commit(ctx); err != nil {
+		defer func() {
+			if !joined {
+				cancel()
+				rollbackV2033Plan01ATx(insertTx)
+				rollbackV2033Plan01ATx(finalizeTx)
+				joinV2033Plan01AGoroutine(t, result, "schedule A finalizer cleanup")
+			}
+		}()
+		awaitV2033Plan01AStarted(t, testCtx, started, "schedule A finalizer")
+		if err := waitV2033Plan01ALock(testCtx, pool, "v2033-hostile-finalize-a"); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("schedule A observed finalizer lock wait")
+		if err := insertTx.Commit(testCtx); err != nil {
 			t.Fatalf("commit insert transaction: %v", err)
 		}
-		if err := <-result; err != nil {
-			t.Fatalf("finalize after insert commit: %v", err)
+		finalizeErr := awaitV2033Plan01AResult(t, testCtx, result, "schedule A finalizer")
+		joined = true
+		if finalizeErr != nil {
+			t.Fatalf("finalize after insert commit: %v", finalizeErr)
 		}
-		if err := finalizeTx.Commit(ctx); err != nil {
+		if err := finalizeTx.Commit(testCtx); err != nil {
 			t.Fatalf("commit finalizer transaction: %v", err)
 		}
-		assertV2033Plan01ARunCounts(t, ctx, pool, scope, runID, 1, 1, 0)
+		assertV2033Plan01ARunCounts(t, testCtx, pool, scope, runID, 1, 1, 0)
 	})
 
 	t.Run("finalizer lock wins and later insert fails closed", func(t *testing.T) {
-		scope := newV2033Plan01AScope(t, ctx, pool, "hostile-finalize")
+		testCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+		defer cancel()
+		scope := newV2033Plan01AScope(t, testCtx, pool, "hostile-finalize")
 		const runID = "50000000-0000-4000-8000-000000000002"
-		if err := WithTenant(ctx, pool, scope.tenantContext(), func(ctx context.Context, tx Tx) error {
+		if err := WithTenant(testCtx, pool, scope.tenantContext(), func(ctx context.Context, tx Tx) error {
 			return scope.createRun(ctx, tx, runID, "parsing")
 		}); err != nil {
 			t.Fatal(err)
 		}
 
-		finalizeTx := beginV2033Plan01ATx(t, ctx, pool, scope, "v2033-hostile-finalize-b")
-		if _, err := finalizeTx.Exec(ctx, `
+		finalizeTx, finalizePID := beginV2033Plan01ATx(t, testCtx, migratorPool, scope, "v2033-hostile-finalize-b")
+		defer func() { rollbackV2033Plan01ATx(finalizeTx) }()
+		if _, err := finalizeTx.Exec(testCtx, `
 			SELECT parse_run_id FROM stock_import_parse_run
 			WHERE tenant_id=$1 AND store_id=$2 AND outlet_id=$3 AND parse_run_id=$4::uuid
 			FOR UPDATE
 		`, scope.tenantID, scope.storeID, scope.outletID, runID); err != nil {
 			t.Fatalf("hold finalizer parent lock: %v", err)
 		}
-		insertTx := beginV2033Plan01ATx(t, ctx, pool, scope, "v2033-hostile-insert-b")
+		insertTx, insertPID := beginV2033Plan01ATx(t, testCtx, pool, scope, "v2033-hostile-insert-b")
+		defer func() { rollbackV2033Plan01ATx(insertTx) }()
+		if finalizePID == insertPID {
+			t.Fatalf("hostile schedule reused backend PID %d", finalizePID)
+		}
+		t.Logf("schedule B backend PIDs finalizer=%d insert=%d", finalizePID, insertPID)
 		started := make(chan struct{})
 		result := make(chan error, 1)
+		joined := false
 		go func() {
 			close(started)
-			result <- scope.insertRow(ctx, insertTx, runID, "60000000-0000-4000-8000-000000000002", 1, "staged")
+			result <- scope.insertRow(testCtx, insertTx, runID, "60000000-0000-4000-8000-000000000002", 1, "staged")
 		}()
-		<-started
-		waitV2033Plan01ALock(t, ctx, pool, "v2033-hostile-insert-b")
-		var returned int
-		if err := finalizeTx.QueryRow(ctx, `SELECT count(*) FROM public.finalize_import_parse_run_v1($1,$2,$3,$4::uuid,1,0)`, scope.tenantID, scope.storeID, scope.outletID, runID).Scan(&returned); err != nil || returned != 1 {
-			t.Fatalf("finalize while holding parent lock returned=%d err=%v", returned, err)
+		defer func() {
+			if !joined {
+				cancel()
+				rollbackV2033Plan01ATx(insertTx)
+				rollbackV2033Plan01ATx(finalizeTx)
+				joinV2033Plan01AGoroutine(t, result, "schedule B insert cleanup")
+			}
+		}()
+		awaitV2033Plan01AStarted(t, testCtx, started, "schedule B insert")
+		if err := waitV2033Plan01ALock(testCtx, pool, "v2033-hostile-insert-b"); err != nil {
+			t.Fatal(err)
 		}
-		if err := finalizeTx.Commit(ctx); err != nil {
+		t.Logf("schedule B observed insert lock wait")
+		command, err := finalizeTx.Exec(testCtx, `
+			UPDATE stock_import_parse_run
+			SET state='staged', row_count_total=0, row_count_staged=0, row_count_error=0,
+				completed_at=clock_timestamp(), version=version+1, updated_at=clock_timestamp()
+			WHERE tenant_id=$1 AND store_id=$2 AND outlet_id=$3 AND parse_run_id=$4::uuid
+			  AND state='parsing' AND version=3
+		`, scope.tenantID, scope.storeID, scope.outletID, runID)
+		if err != nil || command.RowsAffected() != 1 {
+			t.Fatalf("owner finalization while holding parent lock rows=%d err=%v", command.RowsAffected(), err)
+		}
+		if err := finalizeTx.Commit(testCtx); err != nil {
 			t.Fatalf("commit finalizer transaction: %v", err)
 		}
-		insertErr := <-result
+		insertErr := awaitV2033Plan01AResult(t, testCtx, result, "schedule B insert")
+		joined = true
 		assertV2033SQLState(t, insertErr, "55000", "insert after finalization")
-		_ = insertTx.Rollback(ctx)
-		assertV2033Plan01ARunCounts(t, ctx, pool, scope, runID, 0, 0, 0)
+		_ = insertTx.Rollback(testCtx)
+		assertV2033Plan01ARunCounts(t, testCtx, pool, scope, runID, 0, 0, 0)
 	})
 }
 
@@ -1772,6 +2042,35 @@ type v2033Plan01AScope struct {
 	tenantID string
 	storeID  string
 	outletID string
+}
+
+func requireV2033Plan01ADSNS(t *testing.T) (string, string) {
+	t.Helper()
+	migratorDSN := os.Getenv("ZAPNA_TEST_MIGRATOR_DATABASE_URL")
+	runtimeDSN := os.Getenv("ZAPNA_TEST_DATABASE_URL")
+	if migratorDSN == "" || runtimeDSN == "" {
+		t.Fatalf("ZAPNA_TEST_MIGRATOR_DATABASE_URL and ZAPNA_TEST_DATABASE_URL are required for %s", t.Name())
+	}
+	if migratorDSN == runtimeDSN {
+		t.Fatalf("migrator and runtime DSNs must be distinct for %s", t.Name())
+	}
+	return migratorDSN, runtimeDSN
+}
+
+func assertV2033Plan01ARoleIdentity(t *testing.T, ctx context.Context, pool *pgxpool.Pool, expectedLogin string, expectRuntimeMembership bool) {
+	t.Helper()
+	var currentUser string
+	var superuser, bypassRLS, runtimeMember bool
+	if err := pool.QueryRow(ctx, `
+		SELECT current_user, role.rolsuper, role.rolbypassrls,
+			pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER')
+		FROM pg_roles AS role WHERE role.rolname = current_user
+	`).Scan(&currentUser, &superuser, &bypassRLS, &runtimeMember); err != nil {
+		t.Fatalf("inspect %s role identity: %v", expectedLogin, err)
+	}
+	if currentUser != expectedLogin || superuser || bypassRLS || runtimeMember != expectRuntimeMembership {
+		t.Fatalf("role identity user=%s superuser=%t bypassrls=%t runtime_member=%t, want %s/false/false/%t", currentUser, superuser, bypassRLS, runtimeMember, expectedLogin, expectRuntimeMembership)
+	}
 }
 
 func newV2033Plan01AScope(t *testing.T, ctx context.Context, pool *pgxpool.Pool, label string) v2033Plan01AScope {
@@ -1791,16 +2090,65 @@ func (scope v2033Plan01AScope) tenantContext() TenantContext {
 }
 
 func (scope v2033Plan01AScope) createRun(ctx context.Context, tx Tx, runID, state string) error {
-	completed := state == "staged" || state == "failed_upload_not_ready" || state == "failed_unsafe_file" || state == "failed_parser_error" || state == "cancelled" || state == "superseded"
 	_, err := tx.Exec(ctx, `
 		INSERT INTO stock_import_parse_run (
 			tenant_id, store_id, outlet_id, parse_run_id, upload_id, upload_sha256,
-			parser_version, state, source_format, started_by_actor_id, started_at, completed_at
-		) VALUES ($1,$2,$3,$4::uuid,gen_random_uuid(),$5,'v2.033-plan01a.1',$6,'csv',$7,
-			CASE WHEN $6 IN ('parsing','staged','superseded') THEN now() END,
-			CASE WHEN $8::boolean THEN now() END)
-	`, scope.tenantID, scope.storeID, scope.outletID, runID, "sha256:"+strings.Repeat("a", 64), state, testActor, completed)
-	return err
+			parser_version, state, source_format, started_by_actor_id
+		) VALUES ($1,$2,$3,$4::uuid,gen_random_uuid(),$5,'v2.033-plan01a.1','created','csv',$6)
+	`, scope.tenantID, scope.storeID, scope.outletID, runID, "sha256:"+strings.Repeat("a", 64), testActor)
+	if err != nil || state == "created" {
+		return err
+	}
+	version := int64(1)
+	transition := func(fromState, toState string) error {
+		var count int
+		err := tx.QueryRow(ctx, `
+			SELECT count(*) FROM public.transition_import_parse_run_v1(
+				$1::uuid,$2::uuid,$3::uuid,$4::uuid,$5,$6,$7
+			)
+		`, scope.tenantID, scope.storeID, scope.outletID, runID, fromState, toState, version).Scan(&count)
+		if err != nil {
+			return err
+		}
+		if count != 1 {
+			return fmt.Errorf("fixture transition %s-to-%s returned %d rows", fromState, toState, count)
+		}
+		version++
+		return nil
+	}
+	switch state {
+	case "upload_verified":
+		return transition("created", "upload_verified")
+	case "parsing", "staged", "superseded", "failed_unsafe_file", "failed_parser_error":
+		if err := transition("created", "upload_verified"); err != nil {
+			return err
+		}
+		if state == "failed_unsafe_file" || state == "failed_parser_error" {
+			return transition("upload_verified", state)
+		}
+		if err := transition("upload_verified", "parsing"); err != nil {
+			return err
+		}
+		if state == "parsing" {
+			return nil
+		}
+		var count int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM public.finalize_import_parse_run_v1($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5,0)`, scope.tenantID, scope.storeID, scope.outletID, runID, version).Scan(&count); err != nil {
+			return err
+		}
+		if count != 1 {
+			return fmt.Errorf("fixture finalization returned %d rows", count)
+		}
+		version++
+		if state == "superseded" {
+			return transition("staged", "superseded")
+		}
+		return nil
+	case "failed_upload_not_ready", "cancelled":
+		return transition("created", state)
+	default:
+		return fmt.Errorf("unsupported V2-033 fixture state %q", state)
+	}
 }
 
 func (scope v2033Plan01AScope) insertRow(ctx context.Context, tx Tx, runID, rowID string, rowNumber int, state string) error {
@@ -1815,7 +2163,7 @@ func (scope v2033Plan01AScope) insertRow(ctx context.Context, tx Tx, runID, rowI
 	return err
 }
 
-func beginV2033Plan01ATx(t *testing.T, ctx context.Context, pool *pgxpool.Pool, scope v2033Plan01AScope, applicationName string) pgx.Tx {
+func beginV2033Plan01ATx(t *testing.T, ctx context.Context, pool *pgxpool.Pool, scope v2033Plan01AScope, applicationName string) (pgx.Tx, int) {
 	t.Helper()
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -1835,13 +2183,39 @@ func beginV2033Plan01ATx(t *testing.T, ctx context.Context, pool *pgxpool.Pool, 
 		_ = tx.Rollback(ctx)
 		t.Fatalf("set application_name %s: %v", applicationName, err)
 	}
-	return tx
+	if _, err := tx.Exec(ctx, `SELECT set_config('statement_timeout', '5000', true)`); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("set statement timeout %s: %v", applicationName, err)
+	}
+	var backendPID int
+	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&backendPID); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("read backend PID %s: %v", applicationName, err)
+	}
+	return tx, backendPID
 }
 
-func waitV2033Plan01ALock(t *testing.T, ctx context.Context, pool *pgxpool.Pool, applicationName string) {
+func rollbackV2033Plan01ATx(tx pgx.Tx) {
+	rollbackCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = tx.Rollback(rollbackCtx)
+}
+
+func joinV2033Plan01AGoroutine(t *testing.T, result <-chan error, action string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	joinCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	select {
+	case <-result:
+	case <-joinCtx.Done():
+		t.Errorf("%s did not join after rollback: %v", action, joinCtx.Err())
+	}
+}
+
+func waitV2033Plan01ALock(ctx context.Context, pool *pgxpool.Pool, applicationName string) error {
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
 		var waiting bool
 		if err := pool.QueryRow(ctx, `
 			SELECT EXISTS (
@@ -1849,14 +2223,37 @@ func waitV2033Plan01ALock(t *testing.T, ctx context.Context, pool *pgxpool.Pool,
 				WHERE application_name = $1 AND wait_event_type = 'Lock'
 			)
 		`, applicationName).Scan(&waiting); err != nil {
-			t.Fatalf("observe %s lock wait: %v", applicationName, err)
+			return fmt.Errorf("observe %s lock wait: %w", applicationName, err)
 		}
 		if waiting {
-			return
+			return nil
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%s did not reach a lock wait: %w", applicationName, ctx.Err())
+		case <-ticker.C:
+		}
 	}
-	t.Fatalf("%s did not reach a lock wait", applicationName)
+}
+
+func awaitV2033Plan01AStarted(t *testing.T, ctx context.Context, started <-chan struct{}, action string) {
+	t.Helper()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatalf("%s did not start: %v", action, ctx.Err())
+	}
+}
+
+func awaitV2033Plan01AResult(t *testing.T, ctx context.Context, result <-chan error, action string) error {
+	t.Helper()
+	select {
+	case err := <-result:
+		return err
+	case <-ctx.Done():
+		t.Fatalf("%s did not join: %v", action, ctx.Err())
+		return ctx.Err()
+	}
 }
 
 func assertV2033Plan01ARunCounts(t *testing.T, ctx context.Context, pool *pgxpool.Pool, scope v2033Plan01AScope, runID string, total, staged, parserError int) {
@@ -1892,71 +2289,45 @@ func assertV2033NonStagedDownstreamRowsHidden(
 	t *testing.T,
 	ctx context.Context,
 	pool *pgxpool.Pool,
-	tenantID pgtype.UUID,
-	storeID pgtype.UUID,
-	outletID pgtype.UUID,
+	tenantID string,
+	storeID string,
+	outletID string,
 	actorID string,
 	suffix string,
 ) {
 	t.Helper()
 	queries := New(pool)
 	states := []string{"parsing", "failed_parser_error", "cancelled", "superseded"}
+	tenantUUID := mustV2033UUID(t, tenantID)
+	storeUUID := mustV2033UUID(t, storeID)
+	outletUUID := mustV2033UUID(t, outletID)
+	scope := v2033Plan01AScope{tenantID: tenantID, storeID: storeID, outletID: outletID}
 
 	if err := WithTenant(ctx, pool, TenantContext{
-		TenantID: testTenantA, RequestID: testRequest, ActorID: actorID,
+		TenantID: tenantID, RequestID: testRequest, ActorID: actorID,
 	}, func(ctx context.Context, tx Tx) error {
 		for index, state := range states {
 			parseRunID := fmt.Sprintf("%08x-0330-4033-8033-%s", index+1, suffix)
-			uploadID := fmt.Sprintf("%08x-1330-4033-8033-%s", index+1, suffix)
 			stagedRowID := fmt.Sprintf("%08x-2330-4033-8033-%s", index+1, suffix)
-			insertState := state
+			fixtureState := state
 			if state == "superseded" {
-				insertState = "parsing"
+				fixtureState = "parsing"
 			}
-			completed := insertState != "parsing"
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO stock_import_parse_run (
-					tenant_id, store_id, outlet_id, parse_run_id, upload_id,
-					upload_sha256, parser_version, state, source_format,
-					started_by_actor_id, started_at, completed_at
-				)
-				VALUES (
-					$1, $2, $3, $4::uuid, $5::uuid,
-					$6, 'v2.033-test.1', $7, 'csv', $8,
-					CASE WHEN $7 = 'parsing' THEN now() ELSE NULL END,
-					CASE WHEN $9::boolean THEN now() ELSE NULL END
-				)
-			`, tenantID, storeID, outletID, parseRunID, uploadID,
-				"sha256:"+strings.Repeat(fmt.Sprintf("%x", index+1), 64),
-				insertState, actorID, completed); err != nil {
-				return fmt.Errorf("insert %s parse run: %w", state, err)
+			if err := scope.createRun(ctx, tx, parseRunID, fixtureState); err != nil {
+				return fmt.Errorf("create %s parse run: %w", state, err)
 			}
-			if insertState == "parsing" {
-				if _, err := tx.Exec(ctx, `
-				INSERT INTO stock_import_staged_row (
-					tenant_id, store_id, outlet_id, parse_run_id, staged_row_id,
-					source_sheet_name, source_row_number, source_columns_json,
-					raw_values_json, normalized_values_json, parser_errors_json,
-					row_hash, row_state
-				)
-				VALUES (
-					$1, $2, $3, $4::uuid, $5::uuid, 'csv', 2,
-					'["Item"]'::jsonb, '{"Item":"Rice"}'::jsonb,
-					'{"display_name":"Rice"}'::jsonb, '[]'::jsonb,
-					$6, 'staged'
-				)
-				`, tenantID, storeID, outletID, parseRunID, stagedRowID,
-					"sha256:"+strings.Repeat(fmt.Sprintf("%x", index+5), 64)); err != nil {
+			if fixtureState == "parsing" {
+				if err := scope.insertRow(ctx, tx, parseRunID, stagedRowID, 2, "staged"); err != nil {
 					return fmt.Errorf("insert %s staged row: %w", state, err)
 				}
 			}
 			if state == "superseded" {
-				if _, err := tx.Exec(ctx, `SELECT * FROM public.finalize_import_parse_run_v1($1,$2,$3,$4::uuid,1,1)`, tenantID, storeID, outletID, parseRunID); err != nil {
+				if _, err := tx.Exec(ctx, `SELECT * FROM public.finalize_import_parse_run_v1($1,$2,$3,$4::uuid,3,1)`, tenantID, storeID, outletID, parseRunID); err != nil {
 					return fmt.Errorf("finalize superseded fixture: %w", err)
 				}
 				if _, err := queries.TransitionImportParseRun(ctx, tx, TransitionImportParseRunParams{
-					ToState: "superseded", TenantID: tenantID, StoreID: storeID, OutletID: outletID,
-					ParseRunID: mustV2033UUID(t, parseRunID), FromState: "staged", ExpectedVersion: 2,
+					ToState: "superseded", TenantID: tenantUUID, StoreID: storeUUID, OutletID: outletUUID,
+					ParseRunID: mustV2033UUID(t, parseRunID), FromState: "staged", ExpectedVersion: 4,
 				}); err != nil {
 					return fmt.Errorf("supersede fixture: %w", err)
 				}
@@ -1964,7 +2335,7 @@ func assertV2033NonStagedDownstreamRowsHidden(
 
 			parseRunUUID := mustV2033UUID(t, parseRunID)
 			sampleRows, err := queries.ListImportParserScrubbedSampleInput(ctx, tx, ListImportParserScrubbedSampleInputParams{
-				TenantID: tenantID, StoreID: storeID, OutletID: outletID,
+				TenantID: tenantUUID, StoreID: storeUUID, OutletID: outletUUID,
 				ParseRunID: parseRunUUID, LimitCount: 10,
 			})
 			if err != nil {
@@ -1975,7 +2346,7 @@ func assertV2033NonStagedDownstreamRowsHidden(
 			}
 
 			handoffRows, err := queries.ListImportParserHandoffRefs(ctx, tx, ListImportParserHandoffRefsParams{
-				TenantID: tenantID, StoreID: storeID, OutletID: outletID,
+				TenantID: tenantUUID, StoreID: storeUUID, OutletID: outletUUID,
 				ParseRunID: parseRunUUID, LimitCount: 10,
 			})
 			if err != nil {
@@ -1986,7 +2357,7 @@ func assertV2033NonStagedDownstreamRowsHidden(
 			}
 
 			_, err = queries.GetImportParserHandoffCounts(ctx, tx, GetImportParserHandoffCountsParams{
-				TenantID: tenantID, StoreID: storeID, OutletID: outletID, ParseRunID: parseRunUUID,
+				TenantID: tenantUUID, StoreID: storeUUID, OutletID: outletUUID, ParseRunID: parseRunUUID,
 			})
 			if err != pgx.ErrNoRows {
 				return fmt.Errorf("%s handoff counts error = %v, want pgx.ErrNoRows", state, err)
@@ -2217,6 +2588,9 @@ func requireRLSIntegrationDatabaseOrSkip(t *testing.T) {
 
 func runMigrations(t *testing.T, dsn string) {
 	t.Helper()
+	if migratorDSN := os.Getenv("ZAPNA_TEST_MIGRATOR_DATABASE_URL"); migratorDSN != "" {
+		dsn = migratorDSN
+	}
 
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

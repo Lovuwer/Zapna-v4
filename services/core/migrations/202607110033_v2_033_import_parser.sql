@@ -1,4 +1,33 @@
 -- +goose Up
+-- +goose StatementBegin
+DO $$
+DECLARE
+  runtime_role record;
+  runtime_role_oid oid;
+BEGIN
+  BEGIN
+    runtime_role_oid := to_regrole('zapna_core_runtime');
+  EXCEPTION WHEN undefined_object THEN
+    RAISE EXCEPTION 'V2-033 requires V2-004-provisioned role zapna_core_runtime before migration';
+  END;
+
+  SELECT rolcanlogin, rolsuper, rolbypassrls, rolcreaterole, rolreplication
+  INTO runtime_role
+  FROM pg_catalog.pg_roles
+  WHERE oid = runtime_role_oid;
+  IF NOT FOUND OR NOT (
+    NOT runtime_role.rolcanlogin
+    AND NOT runtime_role.rolsuper
+    AND NOT runtime_role.rolbypassrls
+    AND NOT runtime_role.rolcreaterole
+    AND NOT runtime_role.rolreplication
+  ) THEN
+    RAISE EXCEPTION 'zapna_core_runtime must be NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOREPLICATION';
+  END IF;
+END;
+$$;
+-- +goose StatementEnd
+
 CREATE OR REPLACE FUNCTION import_parser_jsonb_string_array(value JSONB)
 RETURNS BOOLEAN
 LANGUAGE sql
@@ -201,6 +230,33 @@ AFTER INSERT ON outlet
 FOR EACH ROW EXECUTE FUNCTION seed_import_parser_guards_for_outlet();
 
 -- +goose StatementBegin
+CREATE OR REPLACE FUNCTION enforce_stock_import_parse_run_initial_state()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF NEW.state <> 'created'
+    OR NEW.row_count_total <> 0
+    OR NEW.row_count_staged <> 0
+    OR NEW.row_count_error <> 0
+    OR NEW.version <> 1
+    OR NEW.started_at IS NOT NULL
+    OR NEW.completed_at IS NOT NULL
+  THEN
+    RAISE EXCEPTION 'stock_import_parse_run must start created with zero counts, version one, and null lifecycle timestamps'
+      USING ERRCODE = '55000';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+DROP TRIGGER IF EXISTS stock_import_parse_run_initial_state ON stock_import_parse_run;
+CREATE TRIGGER stock_import_parse_run_initial_state
+BEFORE INSERT ON stock_import_parse_run
+FOR EACH ROW EXECUTE FUNCTION enforce_stock_import_parse_run_initial_state();
+
+-- +goose StatementBegin
 CREATE OR REPLACE FUNCTION protect_stock_import_parse_run_immutable_fields()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -310,7 +366,8 @@ FOR EACH ROW EXECUTE FUNCTION protect_stock_import_parse_run_immutable_fields();
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION lock_stock_import_staged_row_parent()
 RETURNS trigger
-LANGUAGE plpgsql
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
   parent_state text;
@@ -336,6 +393,140 @@ BEFORE INSERT ON stock_import_staged_row
 FOR EACH ROW EXECUTE FUNCTION lock_stock_import_staged_row_parent();
 
 -- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.transition_import_parse_run_v1(
+  p_tenant_id uuid, p_store_id uuid, p_outlet_id uuid, p_parse_run_id uuid,
+  p_from_state text, p_to_state text, p_expected_version bigint
+) RETURNS TABLE (
+  tenant_id uuid, store_id uuid, outlet_id uuid, result_parse_run_id uuid,
+  upload_id uuid, upload_sha256 text, parser_version text, state text,
+  source_format text, row_count_total integer, row_count_staged integer,
+  row_count_error integer, started_by_actor_id text, started_at timestamptz,
+  completed_at timestamptz, version bigint, created_at timestamptz,
+  updated_at timestamptz
+)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $function$
+DECLARE
+  configured_tenant_id uuid;
+  locked_parse_run_id uuid;
+BEGIN
+  BEGIN
+    configured_tenant_id := NULLIF(current_setting('app.tenant_id', true), '')::uuid;
+  EXCEPTION WHEN invalid_text_representation THEN
+    RAISE EXCEPTION 'invalid tenant context for import parser transition' USING ERRCODE = '42501';
+  END;
+  IF configured_tenant_id IS NULL
+    OR configured_tenant_id <> p_tenant_id
+    OR NOT pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER')
+  THEN
+    RAISE EXCEPTION 'runtime role and exact tenant context required for import parser transition'
+      USING ERRCODE = '42501';
+  END IF;
+
+  SELECT run.parse_run_id
+  INTO locked_parse_run_id
+  FROM public.stock_import_parse_run AS run
+  WHERE run.tenant_id = p_tenant_id AND run.store_id = p_store_id
+    AND run.outlet_id = p_outlet_id AND run.parse_run_id = p_parse_run_id
+    AND run.state = p_from_state AND run.version = p_expected_version
+    AND (
+      (p_from_state = 'created' AND p_to_state IN ('upload_verified', 'failed_upload_not_ready', 'cancelled'))
+      OR (p_from_state = 'upload_verified' AND p_to_state IN ('parsing', 'failed_unsafe_file', 'failed_parser_error', 'cancelled'))
+      OR (p_from_state = 'parsing' AND p_to_state IN ('failed_unsafe_file', 'failed_parser_error', 'cancelled'))
+      OR (p_from_state = 'staged' AND p_to_state = 'superseded')
+    )
+  FOR UPDATE;
+  IF NOT FOUND THEN RETURN; END IF;
+
+  IF p_to_state IN ('failed_upload_not_ready', 'failed_unsafe_file', 'failed_parser_error', 'cancelled') THEN
+    PERFORM 1
+    FROM public.stock_import_staged_row AS child
+    WHERE child.tenant_id = p_tenant_id AND child.store_id = p_store_id
+      AND child.outlet_id = p_outlet_id AND child.parse_run_id = locked_parse_run_id
+    LIMIT 1;
+    IF FOUND THEN RETURN; END IF;
+  END IF;
+
+  RETURN QUERY
+  UPDATE public.stock_import_parse_run AS run
+  SET state = p_to_state,
+    started_at = CASE WHEN p_to_state = 'parsing' THEN COALESCE(run.started_at, clock_timestamp()) ELSE run.started_at END,
+    completed_at = CASE
+      WHEN p_to_state IN ('failed_upload_not_ready', 'failed_unsafe_file', 'failed_parser_error', 'cancelled')
+      THEN COALESCE(run.completed_at, clock_timestamp()) ELSE run.completed_at END,
+    version = run.version + 1, updated_at = clock_timestamp()
+  WHERE run.tenant_id = p_tenant_id AND run.store_id = p_store_id
+    AND run.outlet_id = p_outlet_id AND run.parse_run_id = locked_parse_run_id
+    AND run.state = p_from_state AND run.version = p_expected_version
+  RETURNING run.tenant_id, run.store_id, run.outlet_id, run.parse_run_id,
+    run.upload_id, run.upload_sha256, run.parser_version, run.state,
+    run.source_format, run.row_count_total, run.row_count_staged,
+    run.row_count_error, run.started_by_actor_id, run.started_at,
+    run.completed_at, run.version, run.created_at, run.updated_at;
+END
+$function$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.claim_import_parse_run_for_parsing_v1(
+  p_tenant_id uuid, p_store_id uuid, p_outlet_id uuid
+) RETURNS TABLE (
+  tenant_id uuid, store_id uuid, outlet_id uuid, result_parse_run_id uuid,
+  upload_id uuid, upload_sha256 text, parser_version text, state text,
+  source_format text, row_count_total integer, row_count_staged integer,
+  row_count_error integer, started_by_actor_id text, started_at timestamptz,
+  completed_at timestamptz, version bigint, created_at timestamptz,
+  updated_at timestamptz
+)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $function$
+DECLARE
+  configured_tenant_id uuid;
+  locked_parse_run_id uuid;
+  locked_version bigint;
+BEGIN
+  BEGIN
+    configured_tenant_id := NULLIF(current_setting('app.tenant_id', true), '')::uuid;
+  EXCEPTION WHEN invalid_text_representation THEN
+    RAISE EXCEPTION 'invalid tenant context for import parser claim' USING ERRCODE = '42501';
+  END;
+  IF configured_tenant_id IS NULL
+    OR configured_tenant_id <> p_tenant_id
+    OR NOT pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER')
+  THEN
+    RAISE EXCEPTION 'runtime role and exact tenant context required for import parser claim'
+      USING ERRCODE = '42501';
+  END IF;
+
+  SELECT run.parse_run_id, run.version
+  INTO locked_parse_run_id, locked_version
+  FROM public.stock_import_parse_run AS run
+  WHERE run.tenant_id = p_tenant_id AND run.store_id = p_store_id
+    AND run.outlet_id = p_outlet_id AND run.state = 'upload_verified'
+  ORDER BY run.created_at ASC, run.parse_run_id ASC
+  FOR UPDATE SKIP LOCKED
+  LIMIT 1;
+  IF NOT FOUND THEN RETURN; END IF;
+
+  RETURN QUERY
+  UPDATE public.stock_import_parse_run AS run
+  SET state = 'parsing', started_at = COALESCE(run.started_at, clock_timestamp()),
+    version = run.version + 1, updated_at = clock_timestamp()
+  WHERE run.tenant_id = p_tenant_id AND run.store_id = p_store_id
+    AND run.outlet_id = p_outlet_id AND run.parse_run_id = locked_parse_run_id
+    AND run.state = 'upload_verified' AND run.version = locked_version
+  RETURNING run.tenant_id, run.store_id, run.outlet_id, run.parse_run_id,
+    run.upload_id, run.upload_sha256, run.parser_version, run.state,
+    run.source_format, run.row_count_total, run.row_count_staged,
+    run.row_count_error, run.started_by_actor_id, run.started_at,
+    run.completed_at, run.version, run.created_at, run.updated_at;
+END
+$function$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
 CREATE OR REPLACE FUNCTION public.finalize_import_parse_run_v1(
   p_tenant_id uuid, p_store_id uuid, p_outlet_id uuid, p_parse_run_id uuid,
   p_expected_version bigint, p_row_count_total integer
@@ -347,15 +538,29 @@ CREATE OR REPLACE FUNCTION public.finalize_import_parse_run_v1(
   completed_at timestamptz, version bigint, created_at timestamptz,
   updated_at timestamptz
 )
-LANGUAGE plpgsql VOLATILE SECURITY INVOKER
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $function$
 DECLARE
+  configured_tenant_id uuid;
   v_locked_parse_run_id uuid;
   v_actual_total integer;
   v_staged_count integer;
   v_error_count integer;
 BEGIN
+  BEGIN
+    configured_tenant_id := NULLIF(current_setting('app.tenant_id', true), '')::uuid;
+  EXCEPTION WHEN invalid_text_representation THEN
+    RAISE EXCEPTION 'invalid tenant context for import parser finalization' USING ERRCODE = '42501';
+  END;
+  IF configured_tenant_id IS NULL
+    OR configured_tenant_id <> p_tenant_id
+    OR NOT pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER')
+  THEN
+    RAISE EXCEPTION 'runtime role and exact tenant context required for import parser finalization'
+      USING ERRCODE = '42501';
+  END IF;
+
   SELECT run.parse_run_id
   INTO v_locked_parse_run_id
   FROM public.stock_import_parse_run AS run
@@ -451,6 +656,21 @@ CREATE POLICY import_parser_guard_policy_tenant_isolation ON import_parser_guard
   FOR ALL
   USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
   WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+
+REVOKE ALL ON public.stock_import_parse_run FROM PUBLIC, zapna_core_runtime;
+REVOKE ALL ON public.stock_import_staged_row FROM PUBLIC, zapna_core_runtime;
+REVOKE ALL ON public.import_parser_guard_policy FROM PUBLIC, zapna_core_runtime;
+GRANT SELECT, INSERT ON public.stock_import_parse_run TO zapna_core_runtime;
+GRANT SELECT, INSERT ON public.stock_import_staged_row TO zapna_core_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.import_parser_guard_policy TO zapna_core_runtime;
+REVOKE UPDATE ON public.stock_import_parse_run FROM PUBLIC, zapna_core_runtime;
+
+REVOKE ALL ON FUNCTION public.transition_import_parse_run_v1(uuid, uuid, uuid, uuid, text, text, bigint) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.claim_import_parse_run_for_parsing_v1(uuid, uuid, uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.finalize_import_parse_run_v1(uuid, uuid, uuid, uuid, bigint, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.transition_import_parse_run_v1(uuid, uuid, uuid, uuid, text, text, bigint) TO zapna_core_runtime;
+GRANT EXECUTE ON FUNCTION public.claim_import_parse_run_for_parsing_v1(uuid, uuid, uuid) TO zapna_core_runtime;
+GRANT EXECUTE ON FUNCTION public.finalize_import_parse_run_v1(uuid, uuid, uuid, uuid, bigint, integer) TO zapna_core_runtime;
 
 -- +goose Down
 -- Expand-only parser staging migration. Parse lineage and immutable staged evidence are preserved.

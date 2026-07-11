@@ -27,73 +27,61 @@ WHERE parse_record.tenant_id = @tenant_id
   AND parse_record.parse_run_id = @parse_run_id;
 
 -- name: TransitionImportParseRun :one
-UPDATE stock_import_parse_run AS parse_record
-SET state = @to_state,
-    started_at = CASE WHEN @to_state::text = 'parsing' THEN COALESCE(parse_record.started_at, clock_timestamp()) ELSE parse_record.started_at END,
-    completed_at = CASE
-      WHEN @to_state::text IN ('failed_upload_not_ready', 'failed_unsafe_file', 'failed_parser_error', 'cancelled')
-      THEN COALESCE(parse_record.completed_at, clock_timestamp())
-      ELSE parse_record.completed_at
-    END,
-    version = parse_record.version + 1,
-    updated_at = clock_timestamp()
-WHERE parse_record.tenant_id = @tenant_id
-  AND parse_record.store_id = @store_id
-  AND parse_record.outlet_id = @outlet_id
-  AND parse_record.parse_run_id = @parse_run_id
-  AND parse_record.state = @from_state
-  AND parse_record.version = @expected_version
-  AND (
-    (@from_state::text = 'created' AND @to_state::text IN ('upload_verified', 'failed_upload_not_ready', 'cancelled'))
-    OR (@from_state::text = 'upload_verified' AND @to_state::text IN ('parsing', 'failed_unsafe_file', 'failed_parser_error', 'cancelled'))
-    OR (@from_state::text = 'parsing' AND @to_state::text IN ('failed_unsafe_file', 'failed_parser_error', 'cancelled'))
-    OR (@from_state::text = 'staged' AND @to_state::text = 'superseded')
-  )
-  AND (
-    @to_state::text NOT IN ('failed_upload_not_ready', 'failed_unsafe_file', 'failed_parser_error', 'cancelled')
-    OR NOT EXISTS (
-      SELECT 1
-      FROM stock_import_staged_row AS child
-      WHERE child.tenant_id = parse_record.tenant_id
-        AND child.store_id = parse_record.store_id
-        AND child.outlet_id = parse_record.outlet_id
-        AND child.parse_run_id = parse_record.parse_run_id
-    )
-  )
-RETURNING parse_record.tenant_id, parse_record.store_id, parse_record.outlet_id,
-  parse_record.parse_run_id AS result_parse_run_id, parse_record.upload_id, parse_record.upload_sha256,
-  parse_record.parser_version, parse_record.state, parse_record.source_format,
-  parse_record.row_count_total, parse_record.row_count_staged, parse_record.row_count_error,
-  parse_record.started_by_actor_id, parse_record.started_at, parse_record.completed_at,
-  parse_record.version, parse_record.created_at, parse_record.updated_at;
+SELECT transitioned.tenant_id::uuid AS tenant_id,
+  transitioned.store_id::uuid AS store_id,
+  transitioned.outlet_id::uuid AS outlet_id,
+  transitioned.result_parse_run_id::uuid AS result_parse_run_id,
+  transitioned.upload_id::uuid AS upload_id,
+  transitioned.upload_sha256::text AS upload_sha256,
+  transitioned.parser_version::text AS parser_version,
+  transitioned.state::text AS state,
+  transitioned.source_format::text AS source_format,
+  transitioned.row_count_total::integer AS row_count_total,
+  transitioned.row_count_staged::integer AS row_count_staged,
+  transitioned.row_count_error::integer AS row_count_error,
+  transitioned.started_by_actor_id::text AS started_by_actor_id,
+  transitioned.started_at::timestamptz AS started_at,
+  transitioned.completed_at::timestamptz AS completed_at,
+  transitioned.version::bigint AS version,
+  transitioned.created_at::timestamptz AS created_at,
+  transitioned.updated_at::timestamptz AS updated_at
+FROM public.transition_import_parse_run_v1(
+  @tenant_id::uuid, @store_id::uuid, @outlet_id::uuid, @parse_run_id::uuid,
+  @from_state::text, @to_state::text, @expected_version::bigint
+) AS transitioned(
+  tenant_id, store_id, outlet_id, result_parse_run_id, upload_id,
+  upload_sha256, parser_version, state, source_format, row_count_total,
+  row_count_staged, row_count_error, started_by_actor_id, started_at,
+  completed_at, version, created_at, updated_at
+);
 
 -- name: ClaimImportParseRunForParsing :one
-WITH candidate AS (
-  SELECT parse_run_id
-  FROM stock_import_parse_run
-  WHERE tenant_id = @tenant_id
-    AND store_id = @store_id
-    AND outlet_id = @outlet_id
-    AND state = 'upload_verified'
-  ORDER BY created_at, parse_run_id
-  FOR UPDATE SKIP LOCKED
-  LIMIT 1
-)
-UPDATE stock_import_parse_run AS parse_record
-SET state = 'parsing',
-    started_at = COALESCE(parse_record.started_at, clock_timestamp()),
-    version = parse_record.version + 1,
-    updated_at = clock_timestamp()
-FROM candidate
-WHERE parse_record.tenant_id = @tenant_id
-  AND parse_record.store_id = @store_id
-  AND parse_record.outlet_id = @outlet_id
-  AND parse_record.parse_run_id = candidate.parse_run_id
-RETURNING parse_record.tenant_id, parse_record.store_id, parse_record.outlet_id, parse_record.parse_run_id AS result_parse_run_id,
-  parse_record.upload_id, parse_record.upload_sha256, parse_record.parser_version, parse_record.state,
-  parse_record.source_format, parse_record.row_count_total, parse_record.row_count_staged,
-  parse_record.row_count_error, parse_record.started_by_actor_id, parse_record.started_at,
-  parse_record.completed_at, parse_record.version, parse_record.created_at, parse_record.updated_at;
+SELECT claimed.tenant_id::uuid AS tenant_id,
+  claimed.store_id::uuid AS store_id,
+  claimed.outlet_id::uuid AS outlet_id,
+  claimed.result_parse_run_id::uuid AS result_parse_run_id,
+  claimed.upload_id::uuid AS upload_id,
+  claimed.upload_sha256::text AS upload_sha256,
+  claimed.parser_version::text AS parser_version,
+  claimed.state::text AS state,
+  claimed.source_format::text AS source_format,
+  claimed.row_count_total::integer AS row_count_total,
+  claimed.row_count_staged::integer AS row_count_staged,
+  claimed.row_count_error::integer AS row_count_error,
+  claimed.started_by_actor_id::text AS started_by_actor_id,
+  claimed.started_at::timestamptz AS started_at,
+  claimed.completed_at::timestamptz AS completed_at,
+  claimed.version::bigint AS version,
+  claimed.created_at::timestamptz AS created_at,
+  claimed.updated_at::timestamptz AS updated_at
+FROM public.claim_import_parse_run_for_parsing_v1(
+  @tenant_id::uuid, @store_id::uuid, @outlet_id::uuid
+) AS claimed(
+  tenant_id, store_id, outlet_id, result_parse_run_id, upload_id,
+  upload_sha256, parser_version, state, source_format, row_count_total,
+  row_count_staged, row_count_error, started_by_actor_id, started_at,
+  completed_at, version, created_at, updated_at
+);
 
 -- name: FinalizeImportParseRunCounts :one
 SELECT finalized.tenant_id::uuid AS tenant_id,
