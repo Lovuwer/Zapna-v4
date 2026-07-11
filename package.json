@@ -79,6 +79,7 @@
     "@zapna/ui-rn": "workspace:*",
     "@zapna/ui-web": "workspace:*",
     "openapi-typescript": "7.8.0",
+    "prettier": "3.5.3",
     "testcontainers": "12.0.4",
     "typescript": "5.8.3"
   }
