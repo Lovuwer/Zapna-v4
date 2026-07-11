@@ -72,7 +72,12 @@ export async function collectRepositoryQualityChecks(
       options.probes ?? { tcp: probeTcp, http: probeHttp },
     );
   if (gate === "repo:build")
-    return collectBuildChecks(root, run, options.environment ?? process.env);
+    return collectBuildChecks(
+      root,
+      run,
+      options.environment ?? process.env,
+      options.platform ?? process.platform,
+    );
   if (gate === "repo:spec")
     return collectSpecChecks(root, options.now ?? new Date());
   return collectDocumentationChecks(root);
@@ -292,7 +297,7 @@ async function collectIntegrationChecks(root, run, environment, probes) {
   return checks;
 }
 
-async function collectBuildChecks(root, run, environment) {
+async function collectBuildChecks(root, run, environment, platform) {
   if (environment[BUILD_RECURSION_GUARD] === "1")
     return [
       failCheck(
@@ -356,20 +361,26 @@ async function collectBuildChecks(root, run, environment) {
     ),
   );
   for (const app of ["customer-app", "picker-app", "rider-app"]) {
+    const workspaceName = `@zapna/${app}`;
+    if (!isCanonicalWorkspaceName(workspaceName))
+      throw new Error(`Unsafe Expo workspace name: ${workspaceName}`);
     const invocation = {
       purpose: "expo-prebuild-config",
       gate: "repo:build",
-      command: corepackCommand(),
-      args: [
-        "pnpm",
-        "--filter",
-        `@zapna/${app}`,
-        "exec",
-        "expo",
-        "config",
-        "--type",
-        "prebuild",
-      ],
+      ...corepackInvocation(
+        [
+          "pnpm",
+          "--filter",
+          workspaceName,
+          "exec",
+          "expo",
+          "config",
+          "--type",
+          "prebuild",
+        ],
+        platform,
+        environment,
+      ),
       cwd: root,
       environment: childEnvironment,
     };
@@ -435,8 +446,11 @@ async function collectBuildChecks(root, run, environment) {
     const invocation = {
       purpose: "workspace-build",
       gate: "repo:build",
-      command: corepackCommand(),
-      args: ["pnpm", "--filter", data.name, "run", "build"],
+      ...corepackInvocation(
+        ["pnpm", "--filter", data.name, "run", "build"],
+        platform,
+        environment,
+      ),
       cwd: root,
       environment: childEnvironment,
     };
@@ -499,8 +513,19 @@ function isAllowedWorkspaceBuild(manifestPath, script) {
   );
 }
 
-function corepackCommand() {
-  return process.platform === "win32" ? "corepack.cmd" : "corepack";
+function corepackInvocation(args, platform, environment) {
+  if (platform !== "win32") return { command: "corepack", args };
+  if (!args.every((argument) => /^[a-z0-9@_./:-]+$/i.test(argument)))
+    throw new Error(
+      "Unsafe argument rejected before Windows Corepack invocation.",
+    );
+  const commandLine = `"${["corepack.cmd", ...args]
+    .map((argument) => `"${argument}"`)
+    .join(" ")}"`;
+  return {
+    command: environment.ComSpec || environment.COMSPEC || "cmd.exe",
+    args: ["/d", "/s", "/c", commandLine],
+  };
 }
 
 async function collectSpecChecks(root, now) {
@@ -778,7 +803,9 @@ async function collectDocumentationChecks(root) {
   const normativeFiles = [
     ...((await pathExists(agentsFile)) ? [agentsFile] : []),
     ...(await markdownFilesUnder(resolve(root, "docs/agent-guides"))),
-    ...(await markdownFilesUnder(resolve(root, "specs"))),
+    ...(await markdownFilesUnder(resolve(root, "specs"))).filter((path) =>
+      /^V2-\d{3}.*\.md$/i.test(path.split(/[\\/]/).at(-1)),
+    ),
   ];
   for (const file of normativeFiles) {
     const markdown = stripFencedCode(await readFile(file, "utf8"));
@@ -951,15 +978,15 @@ function inlineCodeRepositoryTargets(markdown) {
       const level = heading[1].length;
       if (ignoredSectionLevel !== undefined && level <= ignoredSectionLevel)
         ignoredSectionLevel = undefined;
-      if (/\b(?:historical|evidence[- ]only)\b/i.test(heading[2]))
-        ignoredSectionLevel = level;
+      if (hasNonLiveReferenceQualifier(heading[2])) ignoredSectionLevel = level;
     }
     if (
       ignoredSectionLevel !== undefined ||
-      /\b(?:historical|evidence[- ]only)\b/i.test(line) ||
+      hasNonLiveReferenceQualifier(line) ||
       /^\s*(?:[-*]\s*)?(?:\*\*)?(?:create|modify|test|files?|plan(?: file)?)(?:\*\*)?\s*:/i.test(
         line,
-      )
+      ) ||
+      !hasRequiredReferenceContext(line)
     )
       continue;
 
@@ -971,13 +998,25 @@ function inlineCodeRepositoryTargets(markdown) {
   return [...targets];
 }
 
+function hasNonLiveReferenceQualifier(value) {
+  return /\b(?:future|planned|generated(?:-per-run)?|per[- ]run|historical|evidence[- ]only|templates?|placeholders?|examples?|patterns?|proposed|later phase|post-launch)\b/i.test(
+    value,
+  );
+}
+
+function hasRequiredReferenceContext(value) {
+  return /\b(?:must[- ](?:exist|be present)|source[- ]of[- ]truth|canonical(?:\s+(?:path|file|runtime|guide|location))?|authoritative(?:\s+(?:path|file|source))?|required\s+(?:path|file)|read|use)\b/i.test(
+    value,
+  );
+}
+
 function normalizeInlineRepositoryTarget(value) {
   const normalized = value
     .trim()
     .replaceAll("\\", "/")
     .replace(/^\.\//, "")
     .replace(/:\d+(?:-\d+)?$/, "");
-  if (/\s/.test(normalized)) return undefined;
+  if (/\s|[<>{}*\[\]$]|\.\.\./.test(normalized)) return undefined;
   return /^(?:AGENTS\.md|package\.json|pnpm-(?:lock|workspace)\.yaml|(?:\.github|apps|artifacts|docs|packages|scripts|services|specs|tools)\/[^/].*)$/i.test(
     normalized,
   )

@@ -55,6 +55,7 @@ test("quality gates run the exact non-recursive format, integration, and build s
       runCommand,
       environment,
       probes,
+      platform: "linux",
     });
     const output = repositoryQualityGateOutput(gate, checks);
     assert.ok(checks.length > 0, gate);
@@ -164,6 +165,7 @@ test("quality gates run the exact non-recursive format, integration, and build s
       runCommand,
       environment,
       probes,
+      platform: "linux",
     }),
   );
   assert.deepEqual(
@@ -257,6 +259,7 @@ test("build rejects deferred workspace scripts and still enumerates active build
   const root = await fixtureRoot("deferred-build", { deferredBuild: true });
   const commands = [];
   const checks = await collectRepositoryQualityChecks("repo:build", root, {
+    platform: "linux",
     runCommand: async (invocation) => {
       commands.push(invocation);
       return { exitCode: 0, stdout: "ok", stderr: "" };
@@ -284,7 +287,7 @@ test("build rejects deferred workspace scripts and still enumerates active build
   );
 });
 
-test("build fails closed on recursion, aliases, no-ops, and non-canonical workspace names", async () => {
+test("build uses a safe Windows cmd invocation and rejects recursion, no-ops, and metachar names", async () => {
   const recursiveRoot = await fixtureRoot("recursive-build");
   const recursiveCommands = [];
   const recursiveChecks = await collectRepositoryQualityChecks(
@@ -367,7 +370,8 @@ test("build fails closed on recursion, aliases, no-ops, and non-canonical worksp
 
   const commands = [];
   const checks = await collectRepositoryQualityChecks("repo:build", root, {
-    environment: {},
+    environment: { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
+    platform: "win32",
     runCommand: async (invocation) => {
       commands.push(invocation);
       return { exitCode: 0, stdout: "ok", stderr: "" };
@@ -385,7 +389,7 @@ test("build fails closed on recursion, aliases, no-ops, and non-canonical worksp
     "@zapna/metachar;whoami",
   ])
     assert.equal(
-      commands.some((item) => item.args.includes(name)),
+      commands.some((item) => item.args.join(" ").includes(name)),
       false,
       name,
     );
@@ -393,11 +397,23 @@ test("build fails closed on recursion, aliases, no-ops, and non-canonical worksp
     assert.equal(
       commands.some(
         (item) =>
-          item.purpose === "workspace-build" && item.args.includes(name),
+          item.purpose === "workspace-build" &&
+          item.args.join(" ").includes(name),
       ),
       true,
       name,
     );
+  const windowsBuild = commands.find(
+    (item) =>
+      item.purpose === "workspace-build" &&
+      item.args.join(" ").includes("@zapna/active"),
+  );
+  assert.equal(windowsBuild?.command, "C:\\Windows\\System32\\cmd.exe");
+  assert.deepEqual(windowsBuild?.args.slice(0, 3), ["/d", "/s", "/c"]);
+  assert.equal(
+    windowsBuild?.args[3],
+    '""corepack.cmd" "pnpm" "--filter" "@zapna/active" "run" "build""',
+  );
 });
 
 test("spec lint blocks stale paths, repeated filler, hidden blockers, and invalid allowlists", async () => {
@@ -528,7 +544,7 @@ test("docs validates normative inline-code paths and ignores declared future wor
       "# Instructions",
       "",
       "The canonical runtime is `services/core/main.go`.",
-      "The missing canonical guide is `docs/agent-guides/missing.md`.",
+      "The V2-001 source-of-truth path is must-exist: `docs/agent-guides/missing.md`.",
       "Create: `docs/release/future-review.md`.",
       "Historical evidence only: `artifacts/old/missing.json`.",
       "",
@@ -539,24 +555,34 @@ test("docs validates normative inline-code paths and ignores declared future wor
     "specs/V2-002-planned-inline.md",
     "# Planned\n\nModify: `apps/future-app/package.json`\n\nTest: `packages/future/test.mjs`\n",
   );
+  await writeAt(
+    root,
+    "specs/V2-023-generated-evidence.md",
+    "# V2-023\n\nThe future pilot generates per-run evidence at `artifacts/pilots/<tenant_id>/<NNN>/result.json`.\n\nThe evidence template must use `docs/release/pilots/{run_id}/evidence.json`.\n",
+  );
+  await writeAt(
+    root,
+    "specs/V2-047-template-paths.md",
+    "# V2-047\n\nPlanned template path: `packages/templates/*/schema.json`.\n\nReference example: `docs/privacy/missing-neutral.md`.\n\nThe generated-per-run artifact will be `artifacts/privacy/{tenant_id}/report.json`.\n",
+  );
+  await writeAt(
+    root,
+    "specs/_historical_integration_report.md",
+    "# Historical report\n\nThe archived report says to use `services/missing/history.go`.\n",
+  );
 
   const checks = await collectRepositoryQualityChecks("repo:docs", root);
   const references = checks.find(
     (check) => check.code === "DRIFT-DOCS-REFERENCE",
   );
   assert.equal(references?.status, "fail");
-  assert.deepEqual(
-    references?.findings.filter(
-      (finding) => finding.source === "AGENTS.md" && finding.target,
-    ),
-    [
-      {
-        source: "AGENTS.md",
-        target: "docs/agent-guides/missing.md",
-        path: "AGENTS.md",
-      },
-    ],
-  );
+  assert.deepEqual(references?.findings, [
+    {
+      source: "AGENTS.md",
+      target: "docs/agent-guides/missing.md",
+      path: "AGENTS.md",
+    },
+  ]);
   assert.doesNotMatch(references?.message ?? "", /Validated 0/);
 
   const noReferencesRoot = await fixtureRoot("no-live-doc-references");
