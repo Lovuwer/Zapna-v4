@@ -34,6 +34,12 @@ jobs:
             command: corepack pnpm repo:test:unit
           - context: repo-test-integration
             command: corepack pnpm repo:test:integration --report json
+          - context: api-lint
+            command: corepack pnpm api:lint --report json
+          - context: api-check-drift
+            command: corepack pnpm api:check-drift --report json
+          - context: api-compat
+            command: corepack pnpm api:compat --report json
           - context: api-lint-v2-004
             command: corepack pnpm api:lint --report json --spec V2-004
           - context: api-generate-v2-004
@@ -126,6 +132,15 @@ jobs:
           uvx zizmor@1.25.2 --version
           echo "$HOME/go/bin" >> "$GITHUB_PATH"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Run repo-toolchain required subcheck
+        if: matrix.context == 'repo-layout'
+        shell: bash
+        run: |
+          set +e
+          mkdir -p artifacts/gates
+          corepack pnpm repo:toolchain --report json | tee "artifacts/gates/repo-toolchain.json"
+          status=${PIPESTATUS[0]}
+          exit "$status"
       - name: Run ${{ matrix.context }}
         shell: bash
         run: |
