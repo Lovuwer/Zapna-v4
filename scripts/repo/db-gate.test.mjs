@@ -196,6 +196,7 @@ const v2029UploadGateCodes = [
   "DRIFT-DB-V2-029-UPLOAD-INDEXES",
   "DRIFT-DB-V2-029-SAFE-QUERY",
   "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE",
+  "DRIFT-DB-V2-029-ACTION-REGISTRY",
 ];
 
 test("V2-029 database gate accepts the exact upload persistence contract", async () => {
@@ -231,6 +232,39 @@ test("V2-029 database gate rejects upload schema outside its owned migration", a
     assert.ok(
       failedCodes(checks).includes(code),
       `${code} must inspect the owned V2-029 migration rather than aggregate SQL`,
+    );
+  }
+});
+
+test("V2-029 database gate rejects later migration weakening", async () => {
+  const laterDrifts = [
+    "ALTER TABLE upload_object NO FORCE ROW LEVEL SECURITY;",
+    "ALTER TABLE upload_object DROP CONSTRAINT upload_object_state_check;",
+    "ALTER POLICY upload_object_platform_resolver_select ON upload_object USING (true);",
+    "DROP POLICY upload_support_case_scope_platform_resolve_select ON upload_support_case_scope;",
+    "CREATE POLICY upload_object_later_bypass ON upload_object FOR SELECT USING (true);",
+    "CREATE INDEX upload_object_later_bypass_idx ON upload_object (state);",
+    "DROP TABLE upload_guard_policy;",
+    "DO $$ BEGIN EXECUTE 'ALTER POLICY upload_object_platform_resolver_select ON upload_object USING (true)'; END $$;",
+  ];
+
+  for (const [index, laterSQL] of laterDrifts.entries()) {
+    const root = await fixtureRoot(`zapna-db-gate-v2029-later-drift-${index}`);
+    await writeV2029Migration(root, validV2029UploadMigrationFixture());
+    await writeV2029Queries(root, validV2029UploadQueriesFixture());
+    await writeSourceFile(
+      root,
+      `services/core/migrations/2026071100${index + 10}_v2_029_later_drift.sql`,
+      `-- +goose Up\n${laterSQL}`,
+    );
+
+    const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+    assert.ok(
+      failedCodes(checks).includes(
+        "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE",
+      ),
+      `later migration drift must fail final-state verification: ${laterSQL}`,
     );
   }
 });
@@ -602,6 +636,72 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
       ),
       queries,
     },
+    {
+      name: "support bind action seed missing",
+      code: "DRIFT-DB-V2-029-ACTION-REGISTRY",
+      migration: migration.replace(v2029ActionSeedFixture(), ""),
+      queries,
+    },
+    ...[
+      [
+        "action key",
+        "'v2_029_upload_support_case_bind'",
+        "'v2_029_unapproved_action'",
+      ],
+      ["owner", "'V2-029'", "'V2-048'"],
+      ["capability", "'upload.metadata_read'", "'upload.raw_file.read'"],
+      [
+        "actor type",
+        "ARRAY['platform_member']::TEXT[]",
+        "ARRAY['tenant_member']::TEXT[]",
+      ],
+      [
+        "proof policy",
+        "'staff_strong_plus_two_person'",
+        "'staff_totp_or_webauthn'",
+      ],
+      ["TTL", "\n      120,", "\n      121,"],
+      ["target binding", "'resource'", "'tenant'"],
+      ["two-person policy", "'required'", "'not_required'"],
+      [
+        "operation identity",
+        "ARRAY['CLI upload-access-provision bind']::TEXT[]",
+        "ARRAY['POST /v1/admin/uploads/bind']::TEXT[]",
+      ],
+      [
+        "audit event",
+        "'auth.step_up.consumed'",
+        "'upload.support_case_bind_authorized'",
+      ],
+      ["enabled state", "\n      false,", "\n      true,"],
+      ["enforcement mode", "'shadow'", "'enforce'"],
+      ["registry version", "\n      1\n    )", "\n      2\n    )"],
+      [
+        "conflict behavior",
+        "ON CONFLICT (action_key) DO UPDATE",
+        "ON CONFLICT (action_key) DO NOTHING",
+      ],
+      [
+        "metadata synchronization",
+        "        capability = EXCLUDED.capability,\n",
+        "",
+      ],
+    ].map(([name, expected, replacement]) => ({
+      name: `support bind ${name} drift`,
+      code: "DRIFT-DB-V2-029-ACTION-REGISTRY",
+      migration: mutateV2029ActionSeed(migration, expected, replacement),
+      queries,
+    })),
+    {
+      name: "owned migration seeds an arbitrary second action",
+      code: "DRIFT-DB-V2-029-ACTION-REGISTRY",
+      migration: `${migration}
+    ${v2029ActionSeedFixture().replace(
+      "'v2_029_upload_support_case_bind'",
+      "'v2_029_unapproved_action'",
+    )}`,
+      queries,
+    },
     ...indexDefinitions.map((definition) => ({
       name: `${definition.match(/EXISTS (\S+)/)?.[1]} removed`,
       code: "DRIFT-DB-V2-029-UPLOAD-INDEXES",
@@ -619,6 +719,20 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
         ),
         queries,
       })),
+    {
+      name: "owned migration adds an extra upload index",
+      code: "DRIFT-DB-V2-029-UPLOAD-INDEXES",
+      migration: `${migration}
+    CREATE INDEX upload_object_extra_idx ON upload_object (state);`,
+      queries,
+    },
+    {
+      name: "owned migration adds an unrelated index",
+      code: "DRIFT-DB-V2-029-UPLOAD-INDEXES",
+      migration: `${migration}
+    CREATE INDEX outlet_v2029_unrelated_idx ON outlet (outlet_id);`,
+      queries,
+    },
     {
       name: "sealed storage reference exposed",
       code: "DRIFT-DB-V2-029-SAFE-QUERY",
@@ -4036,6 +4150,15 @@ function mutateV2029PolicyDefinition(sql, policyName, mutate) {
   return `${sql.slice(0, start)}${mutated}${sql.slice(end)}`;
 }
 
+function mutateV2029ActionSeed(sql, expected, replacement) {
+  const seed = v2029ActionSeedFixture();
+  assert.ok(seed.includes(expected), "action seed mutation target must exist");
+  const mutatedSeed = seed.replace(expected, replacement);
+  assert.notEqual(mutatedSeed, seed, "action seed mutation must change SQL");
+  assert.ok(sql.includes(seed), "canonical action seed must exist in fixture");
+  return sql.replace(seed, mutatedSeed);
+}
+
 function validV2029UploadMigrationFixture() {
   return `
     -- +goose Up
@@ -4217,7 +4340,58 @@ function validV2029UploadMigrationFixture() {
         AND current_setting('app.platform_action', true) = 'v2_029_upload_support_case_resolve'
       );
     -- upload_support_case_scope deliberately has no ordinary tenant policy.
+
+    ${v2029ActionSeedFixture()}
   `;
+}
+
+function v2029ActionSeedFixture() {
+  return `INSERT INTO auth_step_up_action (
+      action_key,
+      owner_spec_id,
+      capability,
+      allowed_actor_types,
+      proof_policy,
+      ttl_seconds,
+      target_binding,
+      two_person_policy,
+      route_patterns,
+      audit_event,
+      enabled,
+      enforcement_mode,
+      registry_version
+    )
+    VALUES (
+      'v2_029_upload_support_case_bind',
+      'V2-029',
+      'upload.metadata_read',
+      ARRAY['platform_member']::TEXT[],
+      'staff_strong_plus_two_person',
+      120,
+      'resource',
+      'required',
+      ARRAY['CLI upload-access-provision bind']::TEXT[],
+      'auth.step_up.consumed',
+      false,
+      'shadow',
+      1
+    )
+    ON CONFLICT (action_key) DO UPDATE
+    SET owner_spec_id = EXCLUDED.owner_spec_id,
+        capability = EXCLUDED.capability,
+        allowed_actor_types = EXCLUDED.allowed_actor_types,
+        proof_policy = EXCLUDED.proof_policy,
+        ttl_seconds = EXCLUDED.ttl_seconds,
+        target_binding = EXCLUDED.target_binding,
+        two_person_policy = EXCLUDED.two_person_policy,
+        route_patterns = EXCLUDED.route_patterns,
+        audit_event = EXCLUDED.audit_event,
+        enabled = EXCLUDED.enabled,
+        enforcement_mode = EXCLUDED.enforcement_mode,
+        registry_version = EXCLUDED.registry_version,
+        disabled_at = NULL,
+        disabled_reason = NULL,
+        disabled_by_actor_id = NULL;`;
 }
 
 function validV2029UploadQueriesFixture() {
