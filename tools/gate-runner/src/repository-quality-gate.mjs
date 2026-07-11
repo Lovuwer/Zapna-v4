@@ -600,14 +600,61 @@ function globPattern(value) {
 
 function hasSemanticField(section, names) {
   const text = section.replaceAll("**", "");
-  return names.some((name) => {
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return (
-      new RegExp(`^\\s*(?:[-*]\\s*)?${escaped}\\s*:\\s*\\S`, "im").test(text) ||
-      new RegExp(`^\\s*\\|\\s*${escaped}\\s*\\|\\s*\\S`, "im").test(text) ||
-      new RegExp(`^\\s*${escaped}\\s*\\r?\\n\\s*:\\s*\\S`, "im").test(text)
-    );
-  });
+  return (
+    markdownTableHasSemanticField(text, names) ||
+    names.some((name) => {
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return (
+        new RegExp(`^\\s*(?:[-*]\\s*)?${escaped}\\s*:\\s*\\S`, "im").test(
+          text,
+        ) ||
+        new RegExp(`^\\s*\\|\\s*${escaped}\\s*\\|\\s*\\S`, "im").test(text) ||
+        new RegExp(`^\\s*${escaped}\\s*\\r?\\n\\s*:\\s*\\S`, "im").test(text)
+      );
+    })
+  );
+}
+
+function markdownTableHasSemanticField(text, names) {
+  const expected = new Set(names.map((name) => name.toLowerCase()));
+  const lines = text.split(/\r?\n/);
+
+  for (let index = 0; index < lines.length - 2; index += 1) {
+    const header = markdownTableCells(lines[index]);
+    const separator = markdownTableCells(lines[index + 1]);
+    if (
+      !header ||
+      !separator ||
+      separator.length !== header.length ||
+      !separator.every((cell) => /^:?-{3,}:?$/.test(cell))
+    )
+      continue;
+
+    const matchingColumns = header
+      .map((cell, column) =>
+        expected.has(cell.toLowerCase()) ? column : undefined,
+      )
+      .filter((column) => column !== undefined);
+    if (matchingColumns.length === 0) continue;
+
+    for (let rowIndex = index + 2; rowIndex < lines.length; rowIndex += 1) {
+      const row = markdownTableCells(lines[rowIndex]);
+      if (!row) break;
+      if (matchingColumns.some((column) => /\S/.test(row[column] ?? "")))
+        return true;
+    }
+  }
+
+  return false;
+}
+
+function markdownTableCells(line) {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("|") || !trimmed.endsWith("|")) return undefined;
+  return trimmed
+    .slice(1, -1)
+    .split("|")
+    .map((cell) => cell.trim());
 }
 
 async function collectDocumentationChecks(root) {

@@ -312,13 +312,15 @@ test("spec lint blocks stale paths, repeated filler, hidden blockers, and invali
   }
 });
 
-test("blocked-decision lint accepts V2-003, V2-015, V2-022, and V2-058 variants", async () => {
+test("blocked-decision lint accepts V2-003, V2-015, V2-020, V2-022, and V2-058 variants", async () => {
   const root = await fixtureRoot("blocked-valid-forms", {
     specs: {
       "V2-003-singular.md":
-        "# V2-003\n\n## BLOCKED DECISION\n\nOwner: Commerce.\n\nRequired decision: proof.\n\nEngineering gate: remain disabled.\n",
+        "# V2-003\n\n## BLOCKED DECISION\n\n| ID | Owner | Required decision | Engineering gate |\n|---|---|---|---|\n| BD-001 | Commerce | Approve production compatibility. | Keep customer-paid flags off. |\n",
       "V2-015-h2-records.md":
         "# V2-015\n\n## BLOCKED DECISION BD-015-001 - Dependency readiness\n\nOwner: Release.\n\nRequired decision: approve versions.\n\nEngineering gate: no production traffic.\n\n## BLOCKED DECISION BD-015-002 - Thresholds\n\n| Field | Value |\n|---|---|\n| Owner | Mobile |\n| Required decision | approve thresholds |\n| Engineering gate | remain disabled |\n",
+      "V2-020-global-follow-up.md":
+        "# V2-020\n\n## BLOCKED DECISIONS\n\n### BLOCKED DECISION BD-001: Global follow-up\n\n| ID | Required evidence | Owner | Implementation gate |\n|---|---|---|---|\n| BD-001 | Verify the merged notification contract. | Notifications | Keep Mailgun disabled. |\n",
       "V2-022-required-evidence.md":
         "# V2-022\n\n## BLOCKED DECISIONS\n\n### BLOCKED DECISION: Live AI Provider Evidence\n\nOwner: AI platform.\n\nRequired evidence: approved provider proof.\n\nEngineering gate: provider calls remain disabled.\n",
       "V2-058-readiness.md":
