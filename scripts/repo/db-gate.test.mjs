@@ -278,6 +278,35 @@ test("V2-029 database gate rejects later migration weakening", async () => {
   }
 });
 
+test("V2-029 database gate ignores unrelated later migration work", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2029-unrelated-later-work");
+  await writeV2029Migration(root, validV2029UploadMigrationFixture());
+  await writeV2029Queries(root, validV2029UploadQueriesFixture());
+  await writeSourceFile(
+    root,
+    "services/core/migrations/202607120001_v2_099_unrelated.sql",
+    `-- +goose Up
+    CREATE TABLE upload_future_feature (
+      id UUID PRIMARY KEY,
+      note TEXT NOT NULL
+    );
+    INSERT INTO upload_future_feature (id, note)
+    VALUES ('00000000-0000-0000-0000-000000000099', 'upload_object');
+    INSERT INTO auth_step_up_action (action_key)
+    VALUES ('v2_099_future_action');`,
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  for (const code of v2029UploadGateCodes) {
+    assert.equal(
+      checks.find((check) => check.code === code)?.status,
+      "pass",
+      `${code} must ignore unrelated later migration objects and data`,
+    );
+  }
+});
+
 test("V2-029 database gate rejects upload persistence drift", async () => {
   const migration = validV2029UploadMigrationFixture();
   const queries = validV2029UploadQueriesFixture();
