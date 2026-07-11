@@ -3181,8 +3181,8 @@ function v2029UploadDatabaseChecks(
     ) &&
     namedUniqueConstraintMatches(
       uploadObject,
-      "upload_object_tenant_upload_unique",
-      ["tenant_id", "upload_id"],
+      "upload_object_upload_id_unique",
+      ["upload_id"],
     ) &&
     tableHasExactPrimaryKey(productImageVariant, [
       "tenant_id",
@@ -3366,33 +3366,38 @@ function v2029UploadDatabaseChecks(
       "upload_object_attempt_count_check",
       /^attempt_count\s*>=\s*0$/i,
     ) &&
-    exactCheckConstraintMatches(
+    v2029CheckConstraintIsExact(
       uploadObject,
       "upload_object_failure_code_check",
-      /^failure_code\s+IS\s+NULL\s+OR\s+failure_code\s*~\s*'\^\[a-z0-9_\]\{1,64\}\$'$/i,
+      "failure_code IS NULL OR failure_code ~ '^[a-z0-9_]{1,64}$'",
     ) &&
     /(?:^|,)\s*storage_reference_envelope\s+BYTEA\s+NOT\s+NULL\b/i.test(
       uploadObject,
     ) &&
-    exactCheckConstraintMatches(
+    v2029CheckConstraintIsExact(
       uploadObject,
       "upload_object_storage_envelope_check",
-      /^octet_length\s*\(\s*storage_reference_envelope\s*\)\s*>\s*0$/i,
+      "octet_length(storage_reference_envelope) > 0",
     ) &&
-    exactCheckConstraintMatches(
+    v2029CheckConstraintIsExact(
       uploadObject,
       "upload_object_finalized_metadata_group_check",
-      /^num_nonnulls\s*\(\s*detected_content_type\s*,\s*final_size_bytes\s*,\s*content_sha256\s*,\s*finalized_at\s*\)\s+IN\s*\(\s*0\s*,\s*4\s*\)$/i,
+      "num_nonnulls(detected_content_type, final_size_bytes, content_sha256, finalized_at) IN (0, 4)",
     ) &&
-    exactCheckConstraintMatches(
+    v2029CheckConstraintIsExact(
+      uploadObject,
+      "upload_object_prefinalize_metadata_check",
+      "state NOT IN ('requested', 'uploaded') OR num_nonnulls(detected_content_type, final_size_bytes, content_sha256, finalized_at) = 0",
+    ) &&
+    v2029CheckConstraintIsExact(
       uploadObject,
       "upload_object_finalized_state_metadata_check",
-      /^state\s+NOT\s+IN\s*\(\s*'finalize_pending'\s*,\s*'scan_queued'\s*,\s*'scanning'\s*,\s*'processing'\s*,\s*'ready'\s*,\s*'failed_validation'\s*,\s*'failed_processing'\s*,\s*'quarantined'\s*\)\s+OR\s+\(\s*detected_content_type\s+IS\s+NOT\s+NULL\s+AND\s+final_size_bytes\s+IS\s+NOT\s+NULL\s+AND\s+content_sha256\s+IS\s+NOT\s+NULL\s+AND\s+finalized_at\s+IS\s+NOT\s+NULL\s*\)$/i,
+      "state NOT IN ('finalize_pending', 'scan_queued', 'scanning', 'processing', 'ready', 'failed_validation', 'failed_processing', 'quarantined') OR (detected_content_type IS NOT NULL AND final_size_bytes IS NOT NULL AND content_sha256 IS NOT NULL AND finalized_at IS NOT NULL)",
     ) &&
-    exactCheckConstraintMatches(
+    v2029CheckConstraintIsExact(
       uploadObject,
       "upload_object_lease_pair_check",
-      /^\(\s*lease_owner\s+IS\s+NULL\s+AND\s+lease_expires_at\s+IS\s+NULL\s*\)\s+OR\s+\(\s*lease_owner\s+IS\s+NOT\s+NULL\s+AND\s+lease_expires_at\s+IS\s+NOT\s+NULL\s*\)$/i,
+      "(lease_owner IS NULL AND lease_expires_at IS NULL) OR (lease_owner IS NOT NULL AND lease_expires_at IS NOT NULL)",
     ) &&
     namedUniqueConstraintMatches(
       uploadObject,
@@ -3401,11 +3406,10 @@ function v2029UploadDatabaseChecks(
     );
 
   const variantLineageIsStrict =
-    exactEqualityCheckConstraint(
+    v2029CheckConstraintIsExact(
       productImageVariant,
       "product_image_variant_parent_kind_check",
-      "parent_kind",
-      "product_image",
+      "parent_kind = 'product_image'",
     ) &&
     namedForeignKeyMatches(
       productImageVariant,
@@ -3480,9 +3484,21 @@ function v2029UploadDatabaseChecks(
     namedForeignKeyMatches(
       supportCaseScope,
       "upload_support_case_scope_consumed_request_fkey",
-      ["consumed_bind_request_id", "consumed_target_hash"],
+      [
+        "consumed_bind_request_id",
+        "consumed_target_hash",
+        "tenant_id",
+        "case_id",
+        "binder_actor_id",
+      ],
       "auth_two_person_approval",
-      ["request_id", "target_hash"],
+      [
+        "request_id",
+        "target_hash",
+        "tenant_id",
+        "case_id",
+        "requester_actor_id",
+      ],
     ) &&
     namedUniqueConstraintMatches(
       supportCaseScope,
@@ -3494,25 +3510,31 @@ function v2029UploadDatabaseChecks(
       "upload_support_case_scope_binding_version_check",
       /^binding_version\s*>=\s*1$/i,
     ) &&
-    exactCheckConstraintMatches(
+    v2029CheckConstraintIsExact(
       supportCaseScope,
       "upload_support_case_scope_target_hash_check",
-      /^consumed_target_hash\s*~\s*'\^v1:\[A-Za-z0-9_\.:-\]\+:\[A-Za-z0-9_-\]\{32,\}\$'$/i,
+      "consumed_target_hash ~ '^v1:[A-Za-z0-9_.:-]+:[A-Za-z0-9_-]{32,}$'",
     ) &&
     exactCheckConstraintMatches(
       supportCaseScope,
       "upload_support_case_scope_expiry_check",
       /^expires_at\s*>\s*created_at$/i,
     ) &&
-    exactCheckConstraintMatches(
+    v2029CheckConstraintIsExact(
       supportCaseScope,
       "upload_support_case_scope_revocation_check",
-      /^\(\s*status\s*=\s*'revoked'\s*\)\s*=\s*\(\s*revoked_at\s+IS\s+NOT\s+NULL\s*\)$/i,
+      "(status = 'revoked') = (revoked_at IS NOT NULL)",
     ) &&
     namedIndexMatches(activeSQL, {
       name: "auth_two_person_approval_request_target_v2029_idx",
       table: "auth_two_person_approval",
-      columns: ["request_id", "target_hash"],
+      columns: [
+        "request_id",
+        "target_hash",
+        "tenant_id",
+        "case_id",
+        "requester_actor_id",
+      ],
       unique: true,
     });
 
@@ -3520,7 +3542,13 @@ function v2029UploadDatabaseChecks(
     {
       name: "auth_two_person_approval_request_target_v2029_idx",
       table: "auth_two_person_approval",
-      columns: ["request_id", "target_hash"],
+      columns: [
+        "request_id",
+        "target_hash",
+        "tenant_id",
+        "case_id",
+        "requester_actor_id",
+      ],
       unique: true,
     },
     {
@@ -4342,7 +4370,7 @@ function v2029PlatformPoliciesAreExact(sql) {
     platformSentinel,
     workerActor,
     "current_setting('app.platform_action', true) = 'v2_029_upload_worker_discover'",
-    `( (state = 'scan_queued' AND scan_state = 'queued' AND COALESCE(next_attempt_at, '-infinity'::timestamptz) <= now()) OR (state = 'scanning' AND lease_expires_at <= now()) OR ( state = 'processing' AND ( (processing_state IN ('queued', 'blocked_by_policy') AND COALESCE(next_attempt_at, '-infinity'::timestamptz) <= now()) OR (processing_state = 'in_progress' AND lease_expires_at <= now()) ) ) )`,
+    `( (state = 'scan_queued' AND scan_state = 'queued' AND lease_owner IS NULL AND lease_expires_at IS NULL AND COALESCE(next_attempt_at, '-infinity'::timestamptz) <= now()) OR (state = 'scanning' AND lease_expires_at <= now()) OR ( state = 'processing' AND ( (processing_state IN ('queued', 'blocked_by_policy') AND lease_owner IS NULL AND lease_expires_at IS NULL AND COALESCE(next_attempt_at, '-infinity'::timestamptz) <= now()) OR (processing_state = 'in_progress' AND lease_expires_at <= now()) ) ) )`,
   ].join(" AND ");
   const workerResolve = [
     platformSentinel,
@@ -4499,12 +4527,33 @@ function v2029PolicyMatchesExact(sql, expected) {
 }
 
 function v2029SQLExpressionIsExact(actual, expected) {
-  const normalize = (value) =>
-    oneLine(value)
+  const normalize = (value) => {
+    const literals = [];
+    const protectedSQL = oneLine(value).replace(
+      /'(?:[^']|'')*'/g,
+      (literal) => {
+        const placeholder = `__v2029_literal_${literals.length}__`;
+        literals.push([placeholder, literal]);
+        return placeholder;
+      },
+    );
+    let normalized = protectedSQL
       .toLowerCase()
       .replace(/\s*([(),])\s*/g, "$1")
       .replace(/\s*(::|<=|>=|=|~)\s*/g, "$1");
+    for (const [placeholder, literal] of literals) {
+      normalized = normalized.replaceAll(placeholder, literal);
+    }
+    return normalized;
+  };
   return normalize(actual) === normalize(expected);
+}
+
+function v2029CheckConstraintIsExact(definition, constraintName, expected) {
+  return v2029SQLExpressionIsExact(
+    checkConstraintExpression(definition, constraintName),
+    expected,
+  );
 }
 
 function splitTopLevelAnd(expression) {

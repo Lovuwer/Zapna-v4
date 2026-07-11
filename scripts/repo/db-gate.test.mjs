@@ -295,6 +295,10 @@ test("V2-029 database gate ignores unrelated later migration work", async () => 
     ALTER TABLE auth_step_up_action
       ADD COLUMN IF NOT EXISTS future_metadata JSONB;
     ALTER TABLE auth_step_up_action ENABLE ROW LEVEL SECURITY;
+    CREATE INDEX auth_two_person_approval_v2099_future_idx
+      ON auth_two_person_approval (status);
+    CREATE POLICY auth_two_person_approval_v2099_future_select
+      ON auth_two_person_approval FOR SELECT USING (false);
     INSERT INTO auth_step_up_action (action_key)
     VALUES ('v2_099_future_action');`,
   );
@@ -383,7 +387,7 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
     },
   ];
   const indexDefinitions = [
-    "CREATE UNIQUE INDEX IF NOT EXISTS auth_two_person_approval_request_target_v2029_idx ON auth_two_person_approval (request_id, target_hash);",
+    "CREATE UNIQUE INDEX IF NOT EXISTS auth_two_person_approval_request_target_v2029_idx ON auth_two_person_approval (request_id, target_hash, tenant_id, case_id, requester_actor_id);",
     "CREATE INDEX IF NOT EXISTS upload_object_scope_lookup_idx ON upload_object (tenant_id, store_id, outlet_id, upload_id);",
     "CREATE INDEX IF NOT EXISTS upload_object_state_scan_work_idx ON upload_object (state, scan_state, next_attempt_at, lease_expires_at, tenant_id, store_id, outlet_id, upload_id);",
     "CREATE INDEX IF NOT EXISTS upload_object_processing_work_idx ON upload_object (state, processing_state, next_attempt_at, lease_expires_at, tenant_id, store_id, outlet_id, upload_id);",
@@ -435,10 +439,10 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
       queries,
     },
     {
-      name: "tenant-scoped upload identity becomes ambiguous",
+      name: "platform-resolved upload identity becomes ambiguous",
       code: "DRIFT-DB-V2-029-UPLOAD-SCOPE",
       migration: migration.replace(
-        "CONSTRAINT upload_object_tenant_upload_unique UNIQUE (tenant_id, upload_id),",
+        "CONSTRAINT upload_object_upload_id_unique UNIQUE (upload_id),",
         "",
       ),
       queries,
@@ -597,8 +601,14 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
       [
         "worker discovery loses eligible-state confinement",
         "upload_object_platform_worker_discover_select",
-        "(state = 'scan_queued' AND scan_state = 'queued' AND COALESCE(next_attempt_at, '-infinity'::timestamptz) <= now())",
+        "(state = 'scan_queued' AND scan_state = 'queued' AND lease_owner IS NULL AND lease_expires_at IS NULL AND COALESCE(next_attempt_at, '-infinity'::timestamptz) <= now())",
         "true",
+      ],
+      [
+        "worker discovery admits an actively leased queued row",
+        "upload_object_platform_worker_discover_select",
+        "AND lease_owner IS NULL AND lease_expires_at IS NULL",
+        "",
       ],
       [
         "worker resolver loses exact upload binding",
@@ -697,6 +707,30 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
       queries,
     })),
     {
+      name: "platform action literal case drift",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: mutateV2029PolicyDefinition(
+        migration,
+        "upload_object_platform_worker_resolve_select",
+        (definition) =>
+          definition.replace(
+            "'v2_029_upload_worker_resolve'",
+            "'V2_029_UPLOAD_WORKER_RESOLVE'",
+          ),
+      ),
+      queries,
+    },
+    {
+      name: "platform actor regex literal case drift",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: mutateV2029PolicyDefinition(
+        migration,
+        "upload_object_platform_support_resolve_select",
+        (definition) => definition.replace("[0-9a-f]{8}", "[0-9A-F]{8}"),
+      ),
+      queries,
+    },
+    {
       name: "lifecycle enum drift",
       code: "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
       migration: migration.replace(
@@ -792,7 +826,7 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
       ],
       [
         "support consumed request lineage removed",
-        "CONSTRAINT upload_support_case_scope_consumed_request_fkey FOREIGN KEY (consumed_bind_request_id, consumed_target_hash) REFERENCES auth_two_person_approval (request_id, target_hash),",
+        "CONSTRAINT upload_support_case_scope_consumed_request_fkey FOREIGN KEY (consumed_bind_request_id, consumed_target_hash, tenant_id, case_id, binder_actor_id) REFERENCES auth_two_person_approval (request_id, target_hash, tenant_id, case_id, requester_actor_id),",
       ],
       [
         "support binder actor lineage removed",
@@ -817,7 +851,7 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
       name: "consumed approval target hash is not relationally bound",
       code: "DRIFT-DB-V2-029-SUPPORT-BINDING",
       migration: migration.replace(
-        "CONSTRAINT upload_support_case_scope_consumed_request_fkey FOREIGN KEY (consumed_bind_request_id, consumed_target_hash) REFERENCES auth_two_person_approval (request_id, target_hash),",
+        "CONSTRAINT upload_support_case_scope_consumed_request_fkey FOREIGN KEY (consumed_bind_request_id, consumed_target_hash, tenant_id, case_id, binder_actor_id) REFERENCES auth_two_person_approval (request_id, target_hash, tenant_id, case_id, requester_actor_id),",
         "CONSTRAINT upload_support_case_scope_consumed_request_fkey FOREIGN KEY (consumed_bind_request_id) REFERENCES auth_two_person_approval (request_id),",
       ),
       queries,
@@ -826,7 +860,7 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
       name: "approval request-target relation is not unique",
       code: "DRIFT-DB-V2-029-SUPPORT-BINDING",
       migration: migration.replace(
-        "    CREATE UNIQUE INDEX IF NOT EXISTS auth_two_person_approval_request_target_v2029_idx ON auth_two_person_approval (request_id, target_hash);\n",
+        "    CREATE UNIQUE INDEX IF NOT EXISTS auth_two_person_approval_request_target_v2029_idx ON auth_two_person_approval (request_id, target_hash, tenant_id, case_id, requester_actor_id);\n",
         "",
       ),
       queries,
@@ -855,6 +889,24 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
       migration: migration.replace(
         "storage_reference_envelope BYTEA NOT NULL,",
         "storage_reference_envelope BYTEA,",
+      ),
+      queries,
+    },
+    {
+      name: "bounded failure-code regex literal case drift",
+      code: "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+      migration: migration.replace(
+        "failure_code ~ '^[a-z0-9_]{1,64}$'",
+        "failure_code ~ '^[A-Z0-9_]{1,64}$'",
+      ),
+      queries,
+    },
+    {
+      name: "support target-hash regex literal case drift",
+      code: "DRIFT-DB-V2-029-SUPPORT-BINDING",
+      migration: migration.replace(
+        "consumed_target_hash ~ '^v1:[A-Za-z0-9_.:-]+:[A-Za-z0-9_-]{32,}$'",
+        "consumed_target_hash ~ '^V1:[A-Za-z0-9_.:-]+:[A-Za-z0-9_-]{32,}$'",
       ),
       queries,
     },
@@ -893,6 +945,11 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
         "upload finalized metadata grouping constraint",
         "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
         "CONSTRAINT upload_object_finalized_metadata_group_check CHECK (num_nonnulls(detected_content_type, final_size_bytes, content_sha256, finalized_at) IN (0, 4)),",
+      ],
+      [
+        "upload pre-finalize metadata exclusion constraint",
+        "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+        "CONSTRAINT upload_object_prefinalize_metadata_check CHECK (state NOT IN ('requested', 'uploaded') OR num_nonnulls(detected_content_type, final_size_bytes, content_sha256, finalized_at) = 0),",
       ],
       [
         "upload finalized-state metadata constraint",
@@ -4490,7 +4547,7 @@ function mutateV2029ActionSeed(sql, expected, replacement) {
 function validV2029UploadMigrationFixture() {
   return `
     -- +goose Up
-    CREATE UNIQUE INDEX IF NOT EXISTS auth_two_person_approval_request_target_v2029_idx ON auth_two_person_approval (request_id, target_hash);
+    CREATE UNIQUE INDEX IF NOT EXISTS auth_two_person_approval_request_target_v2029_idx ON auth_two_person_approval (request_id, target_hash, tenant_id, case_id, requester_actor_id);
 
     CREATE TABLE IF NOT EXISTS upload_object (
       tenant_id UUID NOT NULL,
@@ -4535,6 +4592,7 @@ function validV2029UploadMigrationFixture() {
       CONSTRAINT upload_object_failure_code_check CHECK (failure_code IS NULL OR failure_code ~ '^[a-z0-9_]{1,64}$'),
       CONSTRAINT upload_object_storage_envelope_check CHECK (octet_length(storage_reference_envelope) > 0),
       CONSTRAINT upload_object_finalized_metadata_group_check CHECK (num_nonnulls(detected_content_type, final_size_bytes, content_sha256, finalized_at) IN (0, 4)),
+      CONSTRAINT upload_object_prefinalize_metadata_check CHECK (state NOT IN ('requested', 'uploaded') OR num_nonnulls(detected_content_type, final_size_bytes, content_sha256, finalized_at) = 0),
       CONSTRAINT upload_object_finalized_state_metadata_check CHECK (
         state NOT IN ('finalize_pending', 'scan_queued', 'scanning', 'processing', 'ready', 'failed_validation', 'failed_processing', 'quarantined')
         OR (detected_content_type IS NOT NULL AND final_size_bytes IS NOT NULL AND content_sha256 IS NOT NULL AND finalized_at IS NOT NULL)
@@ -4543,7 +4601,7 @@ function validV2029UploadMigrationFixture() {
         (lease_owner IS NULL AND lease_expires_at IS NULL)
         OR (lease_owner IS NOT NULL AND lease_expires_at IS NOT NULL)
       ),
-      CONSTRAINT upload_object_tenant_upload_unique UNIQUE (tenant_id, upload_id),
+      CONSTRAINT upload_object_upload_id_unique UNIQUE (upload_id),
       CONSTRAINT upload_object_scope_kind_unique UNIQUE (tenant_id, store_id, outlet_id, upload_id, kind)
     );
 
@@ -4603,7 +4661,7 @@ function validV2029UploadMigrationFixture() {
       CONSTRAINT upload_support_case_scope_case_fkey FOREIGN KEY (case_id) REFERENCES auth_support_recovery_case (case_id),
       CONSTRAINT upload_support_case_scope_upload_fkey FOREIGN KEY (tenant_id, store_id, outlet_id, upload_id) REFERENCES upload_object (tenant_id, store_id, outlet_id, upload_id),
       CONSTRAINT upload_support_case_scope_binder_actor_fkey FOREIGN KEY (binder_actor_id) REFERENCES auth_actor_identity (actor_id),
-      CONSTRAINT upload_support_case_scope_consumed_request_fkey FOREIGN KEY (consumed_bind_request_id, consumed_target_hash) REFERENCES auth_two_person_approval (request_id, target_hash),
+      CONSTRAINT upload_support_case_scope_consumed_request_fkey FOREIGN KEY (consumed_bind_request_id, consumed_target_hash, tenant_id, case_id, binder_actor_id) REFERENCES auth_two_person_approval (request_id, target_hash, tenant_id, case_id, requester_actor_id),
       CONSTRAINT upload_support_case_scope_consumed_request_unique UNIQUE (consumed_bind_request_id),
       CONSTRAINT upload_support_case_scope_status_check CHECK (status IN ('active', 'revoked', 'expired')),
       CONSTRAINT upload_support_case_scope_binding_version_check CHECK (binding_version >= 1),
@@ -4641,12 +4699,12 @@ function validV2029UploadMigrationFixture() {
         AND current_setting('app.actor_id', true) = 'service:v2-029-upload-worker'
         AND current_setting('app.platform_action', true) = 'v2_029_upload_worker_discover'
         AND (
-          (state = 'scan_queued' AND scan_state = 'queued' AND COALESCE(next_attempt_at, '-infinity'::timestamptz) <= now())
+          (state = 'scan_queued' AND scan_state = 'queued' AND lease_owner IS NULL AND lease_expires_at IS NULL AND COALESCE(next_attempt_at, '-infinity'::timestamptz) <= now())
           OR (state = 'scanning' AND lease_expires_at <= now())
           OR (
             state = 'processing'
             AND (
-              (processing_state IN ('queued', 'blocked_by_policy') AND COALESCE(next_attempt_at, '-infinity'::timestamptz) <= now())
+              (processing_state IN ('queued', 'blocked_by_policy') AND lease_owner IS NULL AND lease_expires_at IS NULL AND COALESCE(next_attempt_at, '-infinity'::timestamptz) <= now())
               OR (processing_state = 'in_progress' AND lease_expires_at <= now())
             )
           )
