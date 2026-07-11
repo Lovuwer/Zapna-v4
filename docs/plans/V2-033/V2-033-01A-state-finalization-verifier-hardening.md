@@ -4,7 +4,7 @@
 
 **Goal:** Make the Plan 01 database safe under hostile insert/finalize ordering and make its gates validate query and index semantics rather than names.
 
-**Architecture:** Amend the original V2-033 migration and SQLC query source; do not add a second migration. Runtime receives no direct parse-run `UPDATE`: three migration-owned fixed `SECURITY DEFINER` functions own transition, claim, and finalization after validating exact tenant context and membership in the externally provisioned V2-004 runtime role. Parent-row locks serialize staged-row insertion with state changes, UUID tuple keysets provide stable pagination, and mutation tests prove every semantic verifier detects source drift. Plan 11 still owns the worker transaction, River retry, and tenant-context reload.
+**Architecture:** Amend the original V2-033 migration and SQLC query source; do not add a second migration. Runtime receives no direct parse-run `UPDATE`: three migration-owned fixed `SECURITY DEFINER` functions own transition, claim, and finalization after validating exact tenant context and membership in the externally provisioned V2-004 runtime role. Parent-row locks serialize staged-row insertion with state changes and UUID tuple keysets provide stable pagination. The original local semantic-verifier approach was later proven incomplete by Plan 01B; Plans 01E-01F supersede that verifier mechanism with a shared token-aware contract module. Plan 11 still owns the worker transaction, River retry, and tenant-context reload.
 
 **Tech Stack:** PostgreSQL 16.8, PL/pgSQL, goose v3, sqlc v1.29.0, pgx v5, Go 1.26.4, Node.js 22.16.0.
 
@@ -163,6 +163,8 @@ $function$;
 
 ### Task 4: Make DB gates semantic and mutation-complete
 
+> **Historical result:** The implementation satisfied the then-enumerated mutations, but two Plan 01B reviews proved that local normalization/body slicing did not establish mutation completeness. Do not add another V2-033-local regex patch here. Plans 01E-01F supersede this task's verifier mechanism and acceptance claim.
+
 - [ ] Replace name/presence-only checks with named-query body checks for transition, claim, finalize, insert, safe page, raw page, sample, handoff refs, and handoff counts.
 - [ ] Parse and compare the exact graph with no missing or extra edge, every tenant/store/outlet/run scope predicate, zero-child polarity, real count/version/timestamp expressions, initial-insert invariants, exact index table/key/direction/predicate definitions, all three function signatures/arguments/return columns/ACL/security/search path/qualification, finalizer statement ordering/CAS, SQLC-only function calls, UUID keysets/no `OFFSET`, complete raw status/expiry/case/guard/scope authorization, and staged-only downstream joins/counts without escape clauses.
 - [ ] Add one source-changing mutation per assertion and require its intended `DRIFT-DB-V2-033-*` code. The matrix includes graph extra/missing edges, scope-column removal, zero-child polarity, count/version/timestamp expression weakening, every initial-insert field, wrong/missing/reordered index keys/directions/predicate, wrong function signature/argument/return order, `SECURITY INVOKER`, `STABLE`, unsafe search path, unqualified `public` object, wrong/missing owner/ACL/member check, missing parent lock, count before lock, one-CTE lock/count, missing CAS, SQLC direct-update bypass, raw status/expiry/case/guard/scope weakening, downstream `OR true`, UUID-to-text cast, and `OFFSET`.
@@ -199,7 +201,7 @@ Push-Location services/core; go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.29.0 ge
 - [ ] Runtime can mutate parse runs only through the three exact `VOLATILE SECURITY DEFINER` functions; direct `UPDATE` is denied, authorization is context/member-bound, finalizer child count occurs in a separate statement after the parent lock, and generic transitions cannot enter `staged`.
 - [ ] Parse-run inserts enforce the exact created/zero-count/version-one/null-timestamp initial state for runtime and owner identities.
 - [ ] Failure/cancel transitions require zero children, and the transition trigger enforces every count, timestamp, edge, and version invariant.
-- [ ] Every named index and SQLC operation is semantically gated, every mutation proves it changed source, and each mutation fails the intended check.
+- [ ] Historical only: every then-named index and SQLC operation was locally gated and every then-enumerated mutation proved it changed source. Plans 01E-01F must establish the complete token/unit invariant before this slice can advance.
 - [ ] Safe/raw pagination uses typed UUID keysets without text casts or `OFFSET` and passes multi-page tests.
 - [ ] Plan 11 retains worker transaction/River retry/tenant reload ownership; no worker or API behavior is added here.
 - [ ] Live catalog evidence proves migrator ownership, exact function ACLs/config/security, runtime membership, and non-superuser/non-BYPASSRLS identities; production remains externally blocked on V2-004 runtime-role provisioning evidence.

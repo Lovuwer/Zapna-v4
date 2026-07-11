@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `subagent-driven-development` (recommended) or `executing-plans` to execute this read-only review plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Independently decide whether Plan 01A closes the state, concurrency, pagination, index, and semantic-verifier failure classes.
+**Goal:** Preserve the historical independent review that found Plan 01A's database behavior acceptable but its local semantic-verifier coverage incomplete.
 
-**Architecture:** One Terra and at least one independent GPT-5.6 Luna reviewer operate read-only at `xhigh`, inspect the exact Plan 01A commit and fresh live-Postgres evidence, and emit dual verdicts. Findings are adjudicated separately and repaired by the implementation owner through TDD; reviewers never edit repository files.
+**Architecture:** Two completed read-only review rounds returned `BLOCK_SLICE_SCOPE` because executable drift remained accepted. This plan is historical evidence and must not receive a third local regex/normalization repair. The adjudicated repair is Plans 01E-01F; Plan 01C remains blocked until Plan 01F approves.
 
 **Tech Stack:** GPT-5.6 Terra/Luna (`xhigh`), PostgreSQL 16.8, Go/pgx, Node DB gate, `zapna-slice-review-verdict`.
 
@@ -21,6 +21,10 @@
 - Reviewers must not modify migration, query, generated, gate, test, or plan files.
 
 ## Tasks
+
+- [x] Record historical `slice_scope_verdict: BLOCK_SLICE_SCOPE` and `production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY` after two independent review rounds reproduced accepted executable drift.
+- [x] Classify the repeated failure mode as verifier coverage/architecture rather than isolated missing regexes and trigger the mandatory Plan 01E-01F split.
+- [ ] Do not change this historical verdict to approval. Plans 01E-01F own the replacement verifier and fresh approval gate.
 
 - [ ] Terra traces the exact transition graph, zero-child failure/cancel rule, initial-insert invariant, insert/finalize conflict behavior, and the PL/pgSQL finalizer's three separate volatile statements. Confirm the child count obtains a READ COMMITTED snapshot only after the standalone parent `FOR UPDATE` completes, then review trigger-owned real timestamp/count/version expressions and the Plan 11 ownership boundary.
 - [ ] Luna independently reviews all three exact mutation-function signatures/argument and return order, `VOLATILE SECURITY DEFINER`, safe search path/schema qualification, migrator ownership, runtime membership/context checks, direct-`UPDATE` denial, exact execute ACLs, pg lock modes, SQLC-only function calls, rejection of same-statement CTE finalization, typed UUID keysets, exact index definitions, mutation-source assertions, and bounded test determinism. Use a second Luna when concurrency and verifier surfaces cannot fit one bounded review.
@@ -47,4 +51,4 @@ git diff --check
 
 - [ ] No unresolved material state, initial-insert, role/ACL/function-security, post-lock snapshot, signature, zero-child failure/cancel, trigger expression, bounded-concurrency, pagination, index, semantic-gate, or Plan 11 boundary finding remains.
 - [ ] Review artifacts bind the reviewed base/head SHAs, exact commands/exits, database role attributes/membership, owners, `prosecdef`, `proconfig`, exact table/function privileges, complete PostgreSQL logs, and generated-file hashes.
-- [ ] Both reviewers made no repository edits and `slice_scope_verdict: APPROVE_SLICE_SCOPE` is recorded before Plan 01C begins.
+- [ ] Historical outcome remains `BLOCK_SLICE_SCOPE`. Plan 01F, not Plan 01B, must record `APPROVE_SLICE_SCOPE` before Plan 01C begins.
