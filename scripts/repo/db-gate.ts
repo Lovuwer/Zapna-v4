@@ -3234,6 +3234,41 @@ function v2033ImportParserChecks(sql, queries) {
       [v2033ImportParserQueryPath],
     ),
     check(
+      v2033StateTransitionSemanticsPresent(sql, queries),
+      "DRIFT-DB-V2-033-STATE-TRANSITIONS",
+      "V2-033 state transitions enforce the exact graph, child-free failures, timestamps, counts, and optimistic versions.",
+      "Restore the exact transition graph in SQLC and the parse-run transition trigger, including zero-child failure/cancel and one-step timestamp/count/version invariants.",
+      [v2033ImportParserMigrationPath, v2033ImportParserQueryPath],
+    ),
+    check(
+      v2033FinalizerSemanticsPresent(sql, queries),
+      "DRIFT-DB-V2-033-FINALIZER",
+      "V2-033 finalization uses the invoker-safe three-statement locked database function.",
+      "Restore public.finalize_import_parse_run_v1 with its exact signature/projection, VOLATILE SECURITY INVOKER safe search path, parent lock, post-lock child count, and CAS update; SQLC must only project from it.",
+      [v2033ImportParserMigrationPath, v2033ImportParserQueryPath],
+    ),
+    check(
+      v2033InsertParentLockPresent(sql),
+      "DRIFT-DB-V2-033-INSERT-PARENT",
+      "V2-033 staged-row inserts lock an exact-scope parsing parent.",
+      "Restore the BEFORE INSERT trigger that locks the exact-scope parent FOR SHARE and rejects every non-parsing or absent parent with SQLSTATE 55000.",
+      [v2033ImportParserMigrationPath],
+    ),
+    check(
+      v2033PaginationSemanticsPresent(queries),
+      "DRIFT-DB-V2-033-PAGINATION",
+      "V2-033 row pages use stable typed UUID tuple keysets without OFFSET or text casts.",
+      "Use (source_sheet_name, source_row_number, staged_row_id) UUID tuple keysets and matching order for safe/raw pages; remove text casts and OFFSET from every row/sample/handoff page.",
+      [v2033ImportParserQueryPath],
+    ),
+    check(
+      v2033DownstreamSemanticsPresent(queries),
+      "DRIFT-DB-V2-033-DOWNSTREAM",
+      "V2-033 sample and handoff reads require an exact-scope staged parent and explicit safe projections.",
+      "Restore exact-scope staged-parent joins for sample/handoff refs, staged-only handoff counts, and explicit projections without raw evidence.",
+      [v2033ImportParserQueryPath],
+    ),
+    check(
       v2033RawProjectionSeparated(queries),
       "DRIFT-DB-V2-033-RAW-PROJECTION",
       "V2-033 safe projections omit raw values and the elevated raw projection is guard- and V2-026-authorization-bound.",
@@ -3336,16 +3371,22 @@ function v2033GuardPolicyPresent(table, sql) {
 }
 
 function v2033ParserIndexesPresent(sql) {
-  const required = [
-    "stock_import_parse_run_scope_idx",
-    "stock_import_parse_run_upload_lineage_idx",
-    "stock_import_parse_run_worker_pickup_idx",
-    "stock_import_staged_row_page_idx",
-    "stock_import_staged_row_hash_idx",
-    "import_parser_guard_policy_lookup_idx",
+  const asc = String.raw`(?:\s+ASC)?`;
+  const definitions = [
+    ["stock_import_parse_run_scope_idx", "stock_import_parse_run", `tenant_id${asc}\\s*,\\s*store_id${asc}\\s*,\\s*outlet_id${asc}\\s*,\\s*created_at\\s+DESC\\s*,\\s*parse_run_id${asc}`, ""],
+    ["stock_import_parse_run_upload_lineage_idx", "stock_import_parse_run", `tenant_id${asc}\\s*,\\s*store_id${asc}\\s*,\\s*outlet_id${asc}\\s*,\\s*upload_id${asc}\\s*,\\s*upload_sha256${asc}\\s*,\\s*created_at\\s+DESC`, ""],
+    ["stock_import_parse_run_worker_pickup_idx", "stock_import_parse_run", `tenant_id${asc}\\s*,\\s*store_id${asc}\\s*,\\s*outlet_id${asc}\\s*,\\s*state${asc}\\s*,\\s*created_at${asc}\\s*,\\s*parse_run_id${asc}`, String.raw`\s+WHERE\s+state\s*=\s*'upload_verified'`],
+    ["stock_import_staged_row_page_idx", "stock_import_staged_row", `tenant_id${asc}\\s*,\\s*store_id${asc}\\s*,\\s*outlet_id${asc}\\s*,\\s*parse_run_id${asc}\\s*,\\s*source_sheet_name${asc}\\s*,\\s*source_row_number${asc}\\s*,\\s*staged_row_id${asc}`, ""],
+    ["stock_import_staged_row_hash_idx", "stock_import_staged_row", `tenant_id${asc}\\s*,\\s*store_id${asc}\\s*,\\s*outlet_id${asc}\\s*,\\s*parse_run_id${asc}\\s*,\\s*row_hash${asc}`, ""],
+    ["import_parser_guard_policy_lookup_idx", "import_parser_guard_policy", `tenant_id${asc}\\s*,\\s*store_id${asc}\\s*,\\s*outlet_id${asc}\\s*,\\s*guard_key${asc}\\s*,\\s*enabled${asc}`, ""],
   ];
   return (
-    required.every((name) => new RegExp(`CREATE\\s+INDEX\\s+IF\\s+NOT\\s+EXISTS\\s+${name}\\b`, "i").test(sql)) &&
+    definitions.every(([name, table, columns, predicate]) =>
+      new RegExp(
+        `CREATE\\s+INDEX\\s+IF\\s+NOT\\s+EXISTS\\s+${name}\\s+ON\\s+${table}\\s*\\(\\s*${columns}\\s*\\)${predicate}\\s*;`,
+        "i",
+      ).test(sql),
+    ) &&
     !v2033HasGlobalDedupUniqueness(sql)
   );
 }
@@ -3429,6 +3470,116 @@ function v2033QuerySurfacePresent(queries) {
     "GetImportParserGuardSnapshot",
   ];
   return names.every((name) => new RegExp(`--\\s+name:\\s+${name}\\s+:`, "i").test(queries));
+}
+
+function v2033StateTransitionSemanticsPresent(sql, queries) {
+  const transition = sqlcNamedQuery(queries, "TransitionImportParseRun");
+  const claim = sqlcNamedQuery(queries, "ClaimImportParseRunForParsing");
+  const trigger = functionDefinition(sql, "protect_stock_import_parse_run_immutable_fields");
+  const exactEdges = [
+    ["created", "upload_verified", "failed_upload_not_ready", "cancelled"],
+    ["upload_verified", "parsing", "failed_unsafe_file", "failed_parser_error", "cancelled"],
+    ["parsing", "failed_unsafe_file", "failed_parser_error", "cancelled"],
+    ["staged", "superseded"],
+  ];
+  return (
+    transition !== "" && claim !== "" && trigger !== "" &&
+    exactEdges.every(([from, ...to]) =>
+      transition.includes(`@from_state::text = '${from}'`) &&
+      to.every((state) => transition.includes(`'${state}'`)),
+    ) &&
+    !/@to_state::text\s*=\s*'staged'|@to_state::text\s+IN\s*\([^)]*'staged'/i.test(transition) &&
+    /NOT\s+EXISTS\s*\([\s\S]*?FROM\s+stock_import_staged_row\s+AS\s+child/i.test(transition) &&
+    /state\s*=\s*'upload_verified'/i.test(claim) && /SET\s+state\s*=\s*'parsing'/i.test(claim) &&
+    /OLD\.state\s*=\s*'parsing'\s+AND\s+NEW\.state\s+IN\s*\(\s*'staged'/i.test(trigger) &&
+    /NEW\.version\s*<>\s*OLD\.version\s*\+\s*1/i.test(trigger) &&
+    /NEW\.updated_at\s+IS\s+NOT\s+DISTINCT\s+FROM\s+OLD\.updated_at/i.test(trigger) &&
+    /failed or cancelled parse run cannot retain staged rows/i.test(trigger) &&
+    /final counts do not match staged evidence/i.test(trigger) &&
+    /completion timestamp is single-assignment/i.test(trigger) &&
+    /parsing start timestamp is single-assignment/i.test(trigger)
+  );
+}
+
+function v2033FinalizerSemanticsPresent(sql, queries) {
+  const definition = sql.match(/CREATE\s+OR\s+REPLACE\s+FUNCTION\s+public\.finalize_import_parse_run_v1\s*\([\s\S]*?AS\s+\$function\$[\s\S]*?\$function\$\s*;/i)?.[0] ?? "";
+  const finalizerQuery = sqlcNamedQuery(queries, "FinalizeImportParseRunCounts");
+  if (definition === "" || finalizerQuery === "") return false;
+  const returned = definition.match(/RETURNS\s+TABLE\s*\(([\s\S]*?)\)\s*LANGUAGE/i)?.[1] ?? "";
+  const returnedColumns = returned.split(",").map((column) => column.trim().replace(/\s+/g, " ").toLowerCase());
+  const expectedReturnedColumns = [
+    "tenant_id uuid", "store_id uuid", "outlet_id uuid", "result_parse_run_id uuid",
+    "upload_id uuid", "upload_sha256 text", "parser_version text", "state text",
+    "source_format text", "row_count_total integer", "row_count_staged integer",
+    "row_count_error integer", "started_by_actor_id text", "started_at timestamptz",
+    "completed_at timestamptz", "version bigint", "created_at timestamptz", "updated_at timestamptz",
+  ];
+  const lock = definition.search(/SELECT\s+run\.parse_run_id[\s\S]*?FOR\s+UPDATE\s*;/i);
+  const count = definition.search(/SELECT\s+count\s*\(\s*\*\s*\)::integer[\s\S]*?FROM\s+public\.stock_import_staged_row/i);
+  const update = definition.search(/RETURN\s+QUERY\s+UPDATE\s+public\.stock_import_parse_run/i);
+  return (
+    /p_tenant_id\s+uuid\s*,\s*p_store_id\s+uuid\s*,\s*p_outlet_id\s+uuid\s*,\s*p_parse_run_id\s+uuid\s*,\s*p_expected_version\s+bigint\s*,\s*p_row_count_total\s+integer/i.test(definition) &&
+    returnedColumns.length === expectedReturnedColumns.length &&
+    returnedColumns.every((column, index) => column === expectedReturnedColumns[index]) &&
+    /LANGUAGE\s+plpgsql\s+VOLATILE\s+SECURITY\s+INVOKER/i.test(definition) &&
+    /SET\s+search_path\s*=\s*pg_catalog\s*,\s*pg_temp/i.test(definition) &&
+    lock >= 0 && count > lock && update > count &&
+    /run\.state\s*=\s*'parsing'\s+AND\s+run\.version\s*=\s*p_expected_version/i.test(definition) &&
+    /IF\s+p_row_count_total\s*<>\s*v_actual_total\s+THEN\s+RETURN/i.test(definition) &&
+    /run\.state\s*=\s*'parsing'\s+AND\s+run\.version\s*=\s*p_expected_version/i.test(definition.slice(update)) &&
+    !/\bWITH\b/i.test(definition) &&
+    /FROM\s+public\.finalize_import_parse_run_v1\s*\(/i.test(finalizerQuery) &&
+    !/UPDATE\s+(?:public\.)?stock_import_parse_run|WITH\s+row_counts/i.test(finalizerQuery)
+  );
+}
+
+function v2033InsertParentLockPresent(sql) {
+  const fn = functionDefinition(sql, "lock_stock_import_staged_row_parent");
+  return (
+    /FROM\s+public\.stock_import_parse_run\s+AS\s+run/i.test(fn) &&
+    ["tenant_id", "store_id", "outlet_id", "parse_run_id"].every((column) =>
+      new RegExp(`run\\.${column}\\s*=\\s*NEW\\.${column}`, "i").test(fn),
+    ) &&
+    /FOR\s+SHARE/i.test(fn) && /parent_state\s*<>\s*'parsing'/i.test(fn) &&
+    /ERRCODE\s*=\s*'55000'/i.test(fn) &&
+    /CREATE\s+TRIGGER\s+stock_import_staged_row_parent_lock[\s\S]*?BEFORE\s+INSERT\s+ON\s+stock_import_staged_row[\s\S]*?lock_stock_import_staged_row_parent/i.test(sql)
+  );
+}
+
+function v2033PaginationSemanticsPresent(queries) {
+  const names = [
+    "ListImportStagedRowsSafe", "ListImportStagedRowsElevatedRaw",
+    "ListImportParserScrubbedSampleInput", "ListImportParserHandoffRefs",
+  ];
+  const statements = names.map((name) => sqlcNamedQuery(queries, name));
+  const safe = statements[0];
+  const raw = statements[1];
+  return (
+    statements.every((statement) => statement !== "" &&
+      !/staged_row_id\s*::\s*text|CAST\s*\(\s*(?:\w+\.)?staged_row_id\s+AS\s+text\s*\)|\bOFFSET\b/i.test(statement)) &&
+    [safe, raw].every((statement) =>
+      /source_sheet_name\s*,\s*(?:\w+\.)?source_row_number\s*,\s*(?:\w+\.)?staged_row_id\s*\)\s*>\s*\([\s\S]*?@after_staged_row_id\s*::\s*uuid/i.test(statement) &&
+      /ORDER\s+BY\s+(?:\w+\.)?source_sheet_name\s*,\s*(?:\w+\.)?source_row_number\s*,\s*(?:\w+\.)?staged_row_id/i.test(statement),
+    )
+  );
+}
+
+function v2033DownstreamSemanticsPresent(queries) {
+  const sample = sqlcNamedQuery(queries, "ListImportParserScrubbedSampleInput");
+  const refs = sqlcNamedQuery(queries, "ListImportParserHandoffRefs");
+  const counts = sqlcNamedQuery(queries, "GetImportParserHandoffCounts");
+  const stagedParent = (statement) =>
+    /JOIN\s+stock_import_parse_run\s+AS\s+parent/i.test(statement) &&
+    ["tenant_id", "store_id", "outlet_id", "parse_run_id"].every((column) =>
+      new RegExp(`parent\\.${column}\\s*=\\s*staged\\.${column}`, "i").test(statement),
+    ) && /parent\.state\s*=\s*'staged'/i.test(statement);
+  return (
+    stagedParent(sample) && stagedParent(refs) &&
+    /parse_record\.state\s*=\s*'staged'/i.test(counts) &&
+    [sample, refs, counts].every((statement) =>
+      statement !== "" && !/raw_values_json|SELECT\s+(?:\w+\.)?\*/i.test(statement),
+    )
+  );
 }
 
 function v2033RawProjectionSeparated(queries) {

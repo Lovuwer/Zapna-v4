@@ -27,32 +27,45 @@ WHERE parse_record.tenant_id = @tenant_id
   AND parse_record.parse_run_id = @parse_run_id;
 
 -- name: TransitionImportParseRun :one
-UPDATE stock_import_parse_run
+UPDATE stock_import_parse_run AS parse_record
 SET state = @to_state,
-    started_at = CASE WHEN @to_state::text = 'parsing' THEN COALESCE(started_at, now()) ELSE started_at END,
+    started_at = CASE WHEN @to_state::text = 'parsing' THEN COALESCE(parse_record.started_at, clock_timestamp()) ELSE parse_record.started_at END,
     completed_at = CASE
-      WHEN @to_state::text IN ('failed_upload_not_ready', 'failed_unsafe_file', 'failed_parser_error', 'cancelled', 'superseded')
-      THEN now()
-      ELSE completed_at
+      WHEN @to_state::text IN ('failed_upload_not_ready', 'failed_unsafe_file', 'failed_parser_error', 'cancelled')
+      THEN COALESCE(parse_record.completed_at, clock_timestamp())
+      ELSE parse_record.completed_at
     END,
-    version = version + 1,
-    updated_at = now()
-WHERE tenant_id = @tenant_id
-  AND store_id = @store_id
-  AND outlet_id = @outlet_id
-  AND parse_run_id = @parse_run_id
-  AND state = @from_state
-  AND version = @expected_version
+    version = parse_record.version + 1,
+    updated_at = clock_timestamp()
+WHERE parse_record.tenant_id = @tenant_id
+  AND parse_record.store_id = @store_id
+  AND parse_record.outlet_id = @outlet_id
+  AND parse_record.parse_run_id = @parse_run_id
+  AND parse_record.state = @from_state
+  AND parse_record.version = @expected_version
   AND (
     (@from_state::text = 'created' AND @to_state::text IN ('upload_verified', 'failed_upload_not_ready', 'cancelled'))
     OR (@from_state::text = 'upload_verified' AND @to_state::text IN ('parsing', 'failed_unsafe_file', 'failed_parser_error', 'cancelled'))
     OR (@from_state::text = 'parsing' AND @to_state::text IN ('failed_unsafe_file', 'failed_parser_error', 'cancelled'))
     OR (@from_state::text = 'staged' AND @to_state::text = 'superseded')
   )
-RETURNING tenant_id, store_id, outlet_id, parse_run_id AS result_parse_run_id, upload_id, upload_sha256,
-  parser_version, state, source_format, row_count_total, row_count_staged,
-  row_count_error, started_by_actor_id, started_at, completed_at, version,
-  created_at, updated_at;
+  AND (
+    @to_state::text NOT IN ('failed_upload_not_ready', 'failed_unsafe_file', 'failed_parser_error', 'cancelled')
+    OR NOT EXISTS (
+      SELECT 1
+      FROM stock_import_staged_row AS child
+      WHERE child.tenant_id = parse_record.tenant_id
+        AND child.store_id = parse_record.store_id
+        AND child.outlet_id = parse_record.outlet_id
+        AND child.parse_run_id = parse_record.parse_run_id
+    )
+  )
+RETURNING parse_record.tenant_id, parse_record.store_id, parse_record.outlet_id,
+  parse_record.parse_run_id AS result_parse_run_id, parse_record.upload_id, parse_record.upload_sha256,
+  parse_record.parser_version, parse_record.state, parse_record.source_format,
+  parse_record.row_count_total, parse_record.row_count_staged, parse_record.row_count_error,
+  parse_record.started_by_actor_id, parse_record.started_at, parse_record.completed_at,
+  parse_record.version, parse_record.created_at, parse_record.updated_at;
 
 -- name: ClaimImportParseRunForParsing :one
 WITH candidate AS (
@@ -68,9 +81,9 @@ WITH candidate AS (
 )
 UPDATE stock_import_parse_run AS parse_record
 SET state = 'parsing',
-    started_at = COALESCE(parse_record.started_at, now()),
+    started_at = COALESCE(parse_record.started_at, clock_timestamp()),
     version = parse_record.version + 1,
-    updated_at = now()
+    updated_at = clock_timestamp()
 FROM candidate
 WHERE parse_record.tenant_id = @tenant_id
   AND parse_record.store_id = @store_id
@@ -83,37 +96,33 @@ RETURNING parse_record.tenant_id, parse_record.store_id, parse_record.outlet_id,
   parse_record.completed_at, parse_record.version, parse_record.created_at, parse_record.updated_at;
 
 -- name: FinalizeImportParseRunCounts :one
-WITH row_counts AS (
-  SELECT
-    count(*) FILTER (WHERE row_state = 'staged')::integer AS staged_count,
-    count(*) FILTER (WHERE row_state = 'parser_error')::integer AS error_count
-  FROM stock_import_staged_row
-  WHERE tenant_id = @tenant_id
-    AND store_id = @store_id
-    AND outlet_id = @outlet_id
-    AND parse_run_id = @parse_run_id
-)
-UPDATE stock_import_parse_run AS parse_record
-SET state = 'staged',
-    row_count_total = @row_count_total,
-    row_count_staged = row_counts.staged_count,
-    row_count_error = row_counts.error_count,
-    completed_at = now(),
-    version = parse_record.version + 1,
-    updated_at = now()
-FROM row_counts
-WHERE parse_record.tenant_id = @tenant_id
-  AND parse_record.store_id = @store_id
-  AND parse_record.outlet_id = @outlet_id
-  AND parse_record.parse_run_id = @parse_run_id
-  AND parse_record.state = 'parsing'
-  AND parse_record.version = @expected_version
-  AND @row_count_total::integer >= row_counts.staged_count + row_counts.error_count
-RETURNING parse_record.tenant_id, parse_record.store_id, parse_record.outlet_id, parse_record.parse_run_id AS result_parse_run_id,
-  parse_record.upload_id, parse_record.upload_sha256, parse_record.parser_version, parse_record.state,
-  parse_record.source_format, parse_record.row_count_total, parse_record.row_count_staged,
-  parse_record.row_count_error, parse_record.started_by_actor_id, parse_record.started_at,
-  parse_record.completed_at, parse_record.version, parse_record.created_at, parse_record.updated_at;
+SELECT finalized.tenant_id::uuid AS tenant_id,
+  finalized.store_id::uuid AS store_id,
+  finalized.outlet_id::uuid AS outlet_id,
+  finalized.result_parse_run_id::uuid AS result_parse_run_id,
+  finalized.upload_id::uuid AS upload_id,
+  finalized.upload_sha256::text AS upload_sha256,
+  finalized.parser_version::text AS parser_version,
+  finalized.state::text AS state,
+  finalized.source_format::text AS source_format,
+  finalized.row_count_total::integer AS row_count_total,
+  finalized.row_count_staged::integer AS row_count_staged,
+  finalized.row_count_error::integer AS row_count_error,
+  finalized.started_by_actor_id::text AS started_by_actor_id,
+  finalized.started_at::timestamptz AS started_at,
+  finalized.completed_at::timestamptz AS completed_at,
+  finalized.version::bigint AS version,
+  finalized.created_at::timestamptz AS created_at,
+  finalized.updated_at::timestamptz AS updated_at
+FROM public.finalize_import_parse_run_v1(
+  @tenant_id::uuid, @store_id::uuid, @outlet_id::uuid, @parse_run_id::uuid,
+  @expected_version::bigint, @row_count_total::integer
+) AS finalized(
+  tenant_id, store_id, outlet_id, result_parse_run_id, upload_id,
+  upload_sha256, parser_version, state, source_format, row_count_total,
+  row_count_staged, row_count_error, started_by_actor_id, started_at,
+  completed_at, version, created_at, updated_at
+);
 
 -- name: InsertImportStagedRow :one
 INSERT INTO stock_import_staged_row AS inserted (
@@ -144,13 +153,13 @@ WHERE tenant_id = @tenant_id
   AND parse_run_id = @parse_run_id
   AND (
     @after_source_sheet_name::text = ''
-    OR (source_sheet_name, source_row_number, staged_row_id::text) > (
+    OR (source_sheet_name, source_row_number, staged_row_id) > (
       @after_source_sheet_name::text,
       @after_source_row_number::integer,
-      @after_staged_row_id::text
+      @after_staged_row_id::uuid
     )
   )
-ORDER BY source_sheet_name, source_row_number, staged_row_id::text
+ORDER BY source_sheet_name, source_row_number, staged_row_id
 LIMIT @limit_count;
 
 -- name: ListImportStagedRowsElevatedRaw :many
@@ -186,13 +195,13 @@ WHERE row.tenant_id = @tenant_id
   )
   AND (
     @after_source_sheet_name::text = ''
-    OR (row.source_sheet_name, row.source_row_number, row.staged_row_id::text) > (
+    OR (row.source_sheet_name, row.source_row_number, row.staged_row_id) > (
       @after_source_sheet_name::text,
       @after_source_row_number::integer,
-      @after_staged_row_id::text
+      @after_staged_row_id::uuid
     )
   )
-ORDER BY row.source_sheet_name, row.source_row_number, row.staged_row_id::text
+ORDER BY row.source_sheet_name, row.source_row_number, row.staged_row_id
 LIMIT @limit_count;
 
 -- name: ListImportParserScrubbedSampleInput :many
@@ -210,7 +219,7 @@ WHERE staged.tenant_id = @tenant_id
   AND staged.store_id = @store_id
   AND staged.outlet_id = @outlet_id
   AND staged.parse_run_id = @parse_run_id
-ORDER BY staged.source_sheet_name, staged.source_row_number, staged.staged_row_id::text
+ORDER BY staged.source_sheet_name, staged.source_row_number, staged.staged_row_id
 LIMIT @limit_count;
 
 -- name: ListImportParserHandoffRefs :many
@@ -228,7 +237,7 @@ WHERE staged.tenant_id = @tenant_id
   AND staged.store_id = @store_id
   AND staged.outlet_id = @outlet_id
   AND staged.parse_run_id = @parse_run_id
-ORDER BY staged.source_sheet_name, staged.source_row_number, staged.staged_row_id::text
+ORDER BY staged.source_sheet_name, staged.source_row_number, staged.staged_row_id
 LIMIT @limit_count;
 
 -- name: GetImportParserHandoffCounts :one

@@ -90,6 +90,50 @@ func TestV2033ImportParserQuerySurfaceSeparatesRawEvidence(t *testing.T) {
 	}
 }
 
+func TestV2033FinalizeUsesLockedDatabaseFunction(t *testing.T) {
+	content, err := os.ReadFile("queries/v2_033_import_parser.sql")
+	if err != nil {
+		t.Fatalf("read v2_033_import_parser.sql: %v", err)
+	}
+	statement := queryStatement(t, string(content), "FinalizeImportParseRunCounts")
+	if !strings.Contains(statement, "FROM public.finalize_import_parse_run_v1(") {
+		t.Fatalf("FinalizeImportParseRunCounts must call the migration-owned finalizer")
+	}
+	for _, forbidden := range []string{"WITH row_counts", "UPDATE stock_import_parse_run"} {
+		if strings.Contains(statement, forbidden) {
+			t.Errorf("FinalizeImportParseRunCounts bypasses the finalizer with %q", forbidden)
+		}
+	}
+}
+
+func TestV2033RowPagesUseUUIDTupleKeysets(t *testing.T) {
+	content, err := os.ReadFile("queries/v2_033_import_parser.sql")
+	if err != nil {
+		t.Fatalf("read v2_033_import_parser.sql: %v", err)
+	}
+	sql := string(content)
+	for _, queryName := range []string{
+		"ListImportStagedRowsSafe",
+		"ListImportStagedRowsElevatedRaw",
+		"ListImportParserScrubbedSampleInput",
+		"ListImportParserHandoffRefs",
+	} {
+		statement := queryStatement(t, sql, queryName)
+		for _, forbidden := range []string{"staged_row_id::text", "CAST(staged_row_id AS text)", "OFFSET"} {
+			if strings.Contains(strings.ToUpper(statement), strings.ToUpper(forbidden)) {
+				t.Errorf("%s contains forbidden pagination fragment %q", queryName, forbidden)
+			}
+		}
+	}
+
+	for _, queryName := range []string{"ListImportStagedRowsSafe", "ListImportStagedRowsElevatedRaw"} {
+		statement := queryStatement(t, sql, queryName)
+		if !strings.Contains(statement, "@after_staged_row_id::uuid") {
+			t.Errorf("%s must use a typed UUID tuple keyset", queryName)
+		}
+	}
+}
+
 func queryStatement(t *testing.T, sql, name string) string {
 	t.Helper()
 	startMarker := "-- name: " + name + " "

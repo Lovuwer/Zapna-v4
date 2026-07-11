@@ -25,9 +25,9 @@ WITH candidate AS (
 )
 UPDATE stock_import_parse_run AS parse_record
 SET state = 'parsing',
-    started_at = COALESCE(parse_record.started_at, now()),
+    started_at = COALESCE(parse_record.started_at, clock_timestamp()),
     version = parse_record.version + 1,
-    updated_at = now()
+    updated_at = clock_timestamp()
 FROM candidate
 WHERE parse_record.tenant_id = $1
   AND parse_record.store_id = $2
@@ -138,46 +138,42 @@ func (q *Queries) CreateImportParseRun(ctx context.Context, db DBTX, arg CreateI
 }
 
 const finalizeImportParseRunCounts = `-- name: FinalizeImportParseRunCounts :one
-WITH row_counts AS (
-  SELECT
-    count(*) FILTER (WHERE row_state = 'staged')::integer AS staged_count,
-    count(*) FILTER (WHERE row_state = 'parser_error')::integer AS error_count
-  FROM stock_import_staged_row
-  WHERE tenant_id = $2
-    AND store_id = $3
-    AND outlet_id = $4
-    AND parse_run_id = $5
+SELECT finalized.tenant_id::uuid AS tenant_id,
+  finalized.store_id::uuid AS store_id,
+  finalized.outlet_id::uuid AS outlet_id,
+  finalized.result_parse_run_id::uuid AS result_parse_run_id,
+  finalized.upload_id::uuid AS upload_id,
+  finalized.upload_sha256::text AS upload_sha256,
+  finalized.parser_version::text AS parser_version,
+  finalized.state::text AS state,
+  finalized.source_format::text AS source_format,
+  finalized.row_count_total::integer AS row_count_total,
+  finalized.row_count_staged::integer AS row_count_staged,
+  finalized.row_count_error::integer AS row_count_error,
+  finalized.started_by_actor_id::text AS started_by_actor_id,
+  finalized.started_at::timestamptz AS started_at,
+  finalized.completed_at::timestamptz AS completed_at,
+  finalized.version::bigint AS version,
+  finalized.created_at::timestamptz AS created_at,
+  finalized.updated_at::timestamptz AS updated_at
+FROM public.finalize_import_parse_run_v1(
+  $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+  $5::bigint, $6::integer
+) AS finalized(
+  tenant_id, store_id, outlet_id, result_parse_run_id, upload_id,
+  upload_sha256, parser_version, state, source_format, row_count_total,
+  row_count_staged, row_count_error, started_by_actor_id, started_at,
+  completed_at, version, created_at, updated_at
 )
-UPDATE stock_import_parse_run AS parse_record
-SET state = 'staged',
-    row_count_total = $1,
-    row_count_staged = row_counts.staged_count,
-    row_count_error = row_counts.error_count,
-    completed_at = now(),
-    version = parse_record.version + 1,
-    updated_at = now()
-FROM row_counts
-WHERE parse_record.tenant_id = $2
-  AND parse_record.store_id = $3
-  AND parse_record.outlet_id = $4
-  AND parse_record.parse_run_id = $5
-  AND parse_record.state = 'parsing'
-  AND parse_record.version = $6
-  AND $1::integer >= row_counts.staged_count + row_counts.error_count
-RETURNING parse_record.tenant_id, parse_record.store_id, parse_record.outlet_id, parse_record.parse_run_id AS result_parse_run_id,
-  parse_record.upload_id, parse_record.upload_sha256, parse_record.parser_version, parse_record.state,
-  parse_record.source_format, parse_record.row_count_total, parse_record.row_count_staged,
-  parse_record.row_count_error, parse_record.started_by_actor_id, parse_record.started_at,
-  parse_record.completed_at, parse_record.version, parse_record.created_at, parse_record.updated_at
 `
 
 type FinalizeImportParseRunCountsParams struct {
-	RowCountTotal   int32
 	TenantID        pgtype.UUID
 	StoreID         pgtype.UUID
 	OutletID        pgtype.UUID
 	ParseRunID      pgtype.UUID
 	ExpectedVersion int64
+	RowCountTotal   int32
 }
 
 type FinalizeImportParseRunCountsRow struct {
@@ -203,12 +199,12 @@ type FinalizeImportParseRunCountsRow struct {
 
 func (q *Queries) FinalizeImportParseRunCounts(ctx context.Context, db DBTX, arg FinalizeImportParseRunCountsParams) (FinalizeImportParseRunCountsRow, error) {
 	row := db.QueryRow(ctx, finalizeImportParseRunCounts,
-		arg.RowCountTotal,
 		arg.TenantID,
 		arg.StoreID,
 		arg.OutletID,
 		arg.ParseRunID,
 		arg.ExpectedVersion,
+		arg.RowCountTotal,
 	)
 	var i FinalizeImportParseRunCountsRow
 	err := row.Scan(
@@ -527,7 +523,7 @@ WHERE staged.tenant_id = $1
   AND staged.store_id = $2
   AND staged.outlet_id = $3
   AND staged.parse_run_id = $4
-ORDER BY staged.source_sheet_name, staged.source_row_number, staged.staged_row_id::text
+ORDER BY staged.source_sheet_name, staged.source_row_number, staged.staged_row_id
 LIMIT $5
 `
 
@@ -598,7 +594,7 @@ WHERE staged.tenant_id = $1
   AND staged.store_id = $2
   AND staged.outlet_id = $3
   AND staged.parse_run_id = $4
-ORDER BY staged.source_sheet_name, staged.source_row_number, staged.staged_row_id::text
+ORDER BY staged.source_sheet_name, staged.source_row_number, staged.staged_row_id
 LIMIT $5
 `
 
@@ -689,13 +685,13 @@ WHERE row.tenant_id = $1
   )
   AND (
     $7::text = ''
-    OR (row.source_sheet_name, row.source_row_number, row.staged_row_id::text) > (
+    OR (row.source_sheet_name, row.source_row_number, row.staged_row_id) > (
       $7::text,
       $8::integer,
-      $9::text
+      $9::uuid
     )
   )
-ORDER BY row.source_sheet_name, row.source_row_number, row.staged_row_id::text
+ORDER BY row.source_sheet_name, row.source_row_number, row.staged_row_id
 LIMIT $10
 `
 
@@ -708,7 +704,7 @@ type ListImportStagedRowsElevatedRawParams struct {
 	RequiredCapability   string
 	AfterSourceSheetName string
 	AfterSourceRowNumber int32
-	AfterStagedRowID     string
+	AfterStagedRowID     pgtype.UUID
 	LimitCount           int32
 }
 
@@ -786,13 +782,13 @@ WHERE tenant_id = $1
   AND parse_run_id = $4
   AND (
     $5::text = ''
-    OR (source_sheet_name, source_row_number, staged_row_id::text) > (
+    OR (source_sheet_name, source_row_number, staged_row_id) > (
       $5::text,
       $6::integer,
-      $7::text
+      $7::uuid
     )
   )
-ORDER BY source_sheet_name, source_row_number, staged_row_id::text
+ORDER BY source_sheet_name, source_row_number, staged_row_id
 LIMIT $8
 `
 
@@ -803,7 +799,7 @@ type ListImportStagedRowsSafeParams struct {
 	ParseRunID           pgtype.UUID
 	AfterSourceSheetName string
 	AfterSourceRowNumber int32
-	AfterStagedRowID     string
+	AfterStagedRowID     pgtype.UUID
 	LimitCount           int32
 }
 
@@ -867,32 +863,45 @@ func (q *Queries) ListImportStagedRowsSafe(ctx context.Context, db DBTX, arg Lis
 }
 
 const transitionImportParseRun = `-- name: TransitionImportParseRun :one
-UPDATE stock_import_parse_run
+UPDATE stock_import_parse_run AS parse_record
 SET state = $1,
-    started_at = CASE WHEN $1::text = 'parsing' THEN COALESCE(started_at, now()) ELSE started_at END,
+    started_at = CASE WHEN $1::text = 'parsing' THEN COALESCE(parse_record.started_at, clock_timestamp()) ELSE parse_record.started_at END,
     completed_at = CASE
-      WHEN $1::text IN ('failed_upload_not_ready', 'failed_unsafe_file', 'failed_parser_error', 'cancelled', 'superseded')
-      THEN now()
-      ELSE completed_at
+      WHEN $1::text IN ('failed_upload_not_ready', 'failed_unsafe_file', 'failed_parser_error', 'cancelled')
+      THEN COALESCE(parse_record.completed_at, clock_timestamp())
+      ELSE parse_record.completed_at
     END,
-    version = version + 1,
-    updated_at = now()
-WHERE tenant_id = $2
-  AND store_id = $3
-  AND outlet_id = $4
-  AND parse_run_id = $5
-  AND state = $6
-  AND version = $7
+    version = parse_record.version + 1,
+    updated_at = clock_timestamp()
+WHERE parse_record.tenant_id = $2
+  AND parse_record.store_id = $3
+  AND parse_record.outlet_id = $4
+  AND parse_record.parse_run_id = $5
+  AND parse_record.state = $6
+  AND parse_record.version = $7
   AND (
     ($6::text = 'created' AND $1::text IN ('upload_verified', 'failed_upload_not_ready', 'cancelled'))
     OR ($6::text = 'upload_verified' AND $1::text IN ('parsing', 'failed_unsafe_file', 'failed_parser_error', 'cancelled'))
     OR ($6::text = 'parsing' AND $1::text IN ('failed_unsafe_file', 'failed_parser_error', 'cancelled'))
     OR ($6::text = 'staged' AND $1::text = 'superseded')
   )
-RETURNING tenant_id, store_id, outlet_id, parse_run_id AS result_parse_run_id, upload_id, upload_sha256,
-  parser_version, state, source_format, row_count_total, row_count_staged,
-  row_count_error, started_by_actor_id, started_at, completed_at, version,
-  created_at, updated_at
+  AND (
+    $1::text NOT IN ('failed_upload_not_ready', 'failed_unsafe_file', 'failed_parser_error', 'cancelled')
+    OR NOT EXISTS (
+      SELECT 1
+      FROM stock_import_staged_row AS child
+      WHERE child.tenant_id = parse_record.tenant_id
+        AND child.store_id = parse_record.store_id
+        AND child.outlet_id = parse_record.outlet_id
+        AND child.parse_run_id = parse_record.parse_run_id
+    )
+  )
+RETURNING parse_record.tenant_id, parse_record.store_id, parse_record.outlet_id,
+  parse_record.parse_run_id AS result_parse_run_id, parse_record.upload_id, parse_record.upload_sha256,
+  parse_record.parser_version, parse_record.state, parse_record.source_format,
+  parse_record.row_count_total, parse_record.row_count_staged, parse_record.row_count_error,
+  parse_record.started_by_actor_id, parse_record.started_at, parse_record.completed_at,
+  parse_record.version, parse_record.created_at, parse_record.updated_at
 `
 
 type TransitionImportParseRunParams struct {

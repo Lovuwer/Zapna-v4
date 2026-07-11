@@ -205,6 +205,10 @@ CREATE OR REPLACE FUNCTION protect_stock_import_parse_run_immutable_fields()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
+DECLARE
+  actual_total integer;
+  actual_staged integer;
+  actual_error integer;
 BEGIN
   IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
     OR NEW.store_id IS DISTINCT FROM OLD.store_id
@@ -220,6 +224,79 @@ BEGIN
     RAISE EXCEPTION 'stock_import_parse_run immutable identity or lineage fields cannot change'
       USING ERRCODE = '55000';
   END IF;
+
+  IF NOT (
+    (OLD.state = 'created' AND NEW.state IN ('upload_verified', 'failed_upload_not_ready', 'cancelled'))
+    OR (OLD.state = 'upload_verified' AND NEW.state IN ('parsing', 'failed_unsafe_file', 'failed_parser_error', 'cancelled'))
+    OR (OLD.state = 'parsing' AND NEW.state IN ('staged', 'failed_unsafe_file', 'failed_parser_error', 'cancelled'))
+    OR (OLD.state = 'staged' AND NEW.state = 'superseded')
+  ) THEN
+    RAISE EXCEPTION 'illegal stock_import_parse_run transition % -> %', OLD.state, NEW.state
+      USING ERRCODE = '55000';
+  END IF;
+
+  IF NEW.version <> OLD.version + 1 THEN
+    RAISE EXCEPTION 'stock_import_parse_run version must increment exactly once'
+      USING ERRCODE = '55000';
+  END IF;
+  IF NEW.updated_at IS NOT DISTINCT FROM OLD.updated_at THEN
+    RAISE EXCEPTION 'stock_import_parse_run updated_at must change'
+      USING ERRCODE = '55000';
+  END IF;
+
+  IF NEW.state = 'parsing' THEN
+    IF OLD.started_at IS NOT NULL OR NEW.started_at IS NULL THEN
+      RAISE EXCEPTION 'stock_import_parse_run parsing start timestamp is single-assignment'
+        USING ERRCODE = '55000';
+    END IF;
+  ELSIF NEW.started_at IS DISTINCT FROM OLD.started_at THEN
+    RAISE EXCEPTION 'stock_import_parse_run started_at cannot change outside parsing entry'
+      USING ERRCODE = '55000';
+  END IF;
+
+  IF NEW.state IN ('staged', 'failed_upload_not_ready', 'failed_unsafe_file', 'failed_parser_error', 'cancelled') THEN
+    IF OLD.completed_at IS NOT NULL OR NEW.completed_at IS NULL THEN
+      RAISE EXCEPTION 'stock_import_parse_run completion timestamp is single-assignment'
+        USING ERRCODE = '55000';
+    END IF;
+  ELSIF NEW.completed_at IS DISTINCT FROM OLD.completed_at THEN
+    RAISE EXCEPTION 'stock_import_parse_run completed_at cannot change after completion'
+      USING ERRCODE = '55000';
+  END IF;
+
+  IF NEW.state IN ('failed_upload_not_ready', 'failed_unsafe_file', 'failed_parser_error', 'cancelled')
+    AND EXISTS (
+      SELECT 1 FROM public.stock_import_staged_row AS child
+      WHERE child.tenant_id = OLD.tenant_id AND child.store_id = OLD.store_id
+        AND child.outlet_id = OLD.outlet_id AND child.parse_run_id = OLD.parse_run_id
+    )
+  THEN
+    RAISE EXCEPTION 'failed or cancelled parse run cannot retain staged rows'
+      USING ERRCODE = '55000';
+  END IF;
+
+  IF OLD.state = 'parsing' AND NEW.state = 'staged' THEN
+    SELECT count(*)::integer,
+      count(*) FILTER (WHERE child.row_state = 'staged')::integer,
+      count(*) FILTER (WHERE child.row_state = 'parser_error')::integer
+    INTO actual_total, actual_staged, actual_error
+    FROM public.stock_import_staged_row AS child
+    WHERE child.tenant_id = OLD.tenant_id AND child.store_id = OLD.store_id
+      AND child.outlet_id = OLD.outlet_id AND child.parse_run_id = OLD.parse_run_id;
+    IF NEW.row_count_total <> actual_total
+      OR NEW.row_count_staged <> actual_staged
+      OR NEW.row_count_error <> actual_error
+    THEN
+      RAISE EXCEPTION 'stock_import_parse_run final counts do not match staged evidence'
+        USING ERRCODE = '55000';
+    END IF;
+  ELSIF NEW.row_count_total IS DISTINCT FROM OLD.row_count_total
+    OR NEW.row_count_staged IS DISTINCT FROM OLD.row_count_staged
+    OR NEW.row_count_error IS DISTINCT FROM OLD.row_count_error
+  THEN
+    RAISE EXCEPTION 'stock_import_parse_run counts change only during finalization'
+      USING ERRCODE = '55000';
+  END IF;
   RETURN NEW;
 END;
 $$;
@@ -229,6 +306,91 @@ DROP TRIGGER IF EXISTS stock_import_parse_run_immutable_fields ON stock_import_p
 CREATE TRIGGER stock_import_parse_run_immutable_fields
 BEFORE UPDATE ON stock_import_parse_run
 FOR EACH ROW EXECUTE FUNCTION protect_stock_import_parse_run_immutable_fields();
+
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION lock_stock_import_staged_row_parent()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  parent_state text;
+BEGIN
+  SELECT run.state
+  INTO parent_state
+  FROM public.stock_import_parse_run AS run
+  WHERE run.tenant_id = NEW.tenant_id AND run.store_id = NEW.store_id
+    AND run.outlet_id = NEW.outlet_id AND run.parse_run_id = NEW.parse_run_id
+  FOR SHARE;
+  IF NOT FOUND OR parent_state <> 'parsing' THEN
+    RAISE EXCEPTION 'stock_import_staged_row parent must be parsing'
+      USING ERRCODE = '55000';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+DROP TRIGGER IF EXISTS stock_import_staged_row_parent_lock ON stock_import_staged_row;
+CREATE TRIGGER stock_import_staged_row_parent_lock
+BEFORE INSERT ON stock_import_staged_row
+FOR EACH ROW EXECUTE FUNCTION lock_stock_import_staged_row_parent();
+
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.finalize_import_parse_run_v1(
+  p_tenant_id uuid, p_store_id uuid, p_outlet_id uuid, p_parse_run_id uuid,
+  p_expected_version bigint, p_row_count_total integer
+) RETURNS TABLE (
+  tenant_id uuid, store_id uuid, outlet_id uuid, result_parse_run_id uuid,
+  upload_id uuid, upload_sha256 text, parser_version text, state text,
+  source_format text, row_count_total integer, row_count_staged integer,
+  row_count_error integer, started_by_actor_id text, started_at timestamptz,
+  completed_at timestamptz, version bigint, created_at timestamptz,
+  updated_at timestamptz
+)
+LANGUAGE plpgsql VOLATILE SECURITY INVOKER
+SET search_path = pg_catalog, pg_temp
+AS $function$
+DECLARE
+  v_locked_parse_run_id uuid;
+  v_actual_total integer;
+  v_staged_count integer;
+  v_error_count integer;
+BEGIN
+  SELECT run.parse_run_id
+  INTO v_locked_parse_run_id
+  FROM public.stock_import_parse_run AS run
+  WHERE run.tenant_id = p_tenant_id AND run.store_id = p_store_id
+    AND run.outlet_id = p_outlet_id AND run.parse_run_id = p_parse_run_id
+    AND run.state = 'parsing' AND run.version = p_expected_version
+  FOR UPDATE;
+  IF NOT FOUND THEN RETURN; END IF;
+
+  SELECT count(*)::integer,
+    count(*) FILTER (WHERE row.row_state = 'staged')::integer,
+    count(*) FILTER (WHERE row.row_state = 'parser_error')::integer
+  INTO v_actual_total, v_staged_count, v_error_count
+  FROM public.stock_import_staged_row AS row
+  WHERE row.tenant_id = p_tenant_id AND row.store_id = p_store_id
+    AND row.outlet_id = p_outlet_id AND row.parse_run_id = p_parse_run_id;
+  IF p_row_count_total <> v_actual_total THEN RETURN; END IF;
+
+  RETURN QUERY
+  UPDATE public.stock_import_parse_run AS run
+  SET state = 'staged', row_count_total = p_row_count_total,
+    row_count_staged = v_staged_count, row_count_error = v_error_count,
+    completed_at = clock_timestamp(), version = run.version + 1,
+    updated_at = clock_timestamp()
+  WHERE run.tenant_id = p_tenant_id AND run.store_id = p_store_id
+    AND run.outlet_id = p_outlet_id AND run.parse_run_id = v_locked_parse_run_id
+    AND run.state = 'parsing' AND run.version = p_expected_version
+  RETURNING run.tenant_id, run.store_id, run.outlet_id, run.parse_run_id,
+    run.upload_id, run.upload_sha256, run.parser_version, run.state,
+    run.source_format, run.row_count_total, run.row_count_staged,
+    run.row_count_error, run.started_by_actor_id, run.started_at,
+    run.completed_at, run.version, run.created_at, run.updated_at;
+END
+$function$;
+-- +goose StatementEnd
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION reject_stock_import_staged_row_mutation()
@@ -252,18 +414,18 @@ COMMENT ON TABLE stock_import_staged_row IS
   'Immutable parser evidence. Retention cleanup requires a separately administered database-maintenance path; tenant application roles have no mutation bypass.';
 
 CREATE INDEX IF NOT EXISTS stock_import_parse_run_scope_idx
-  ON stock_import_parse_run (tenant_id, store_id, outlet_id, created_at DESC, parse_run_id);
+  ON stock_import_parse_run (tenant_id ASC, store_id ASC, outlet_id ASC, created_at DESC, parse_run_id ASC);
 CREATE INDEX IF NOT EXISTS stock_import_parse_run_upload_lineage_idx
-  ON stock_import_parse_run (tenant_id, store_id, outlet_id, upload_id, upload_sha256, created_at DESC);
+  ON stock_import_parse_run (tenant_id ASC, store_id ASC, outlet_id ASC, upload_id ASC, upload_sha256 ASC, created_at DESC);
 CREATE INDEX IF NOT EXISTS stock_import_parse_run_worker_pickup_idx
-  ON stock_import_parse_run (tenant_id, store_id, outlet_id, state, created_at, parse_run_id)
+  ON stock_import_parse_run (tenant_id ASC, store_id ASC, outlet_id ASC, state ASC, created_at ASC, parse_run_id ASC)
   WHERE state = 'upload_verified';
 CREATE INDEX IF NOT EXISTS stock_import_staged_row_page_idx
-  ON stock_import_staged_row (tenant_id, store_id, outlet_id, parse_run_id, source_sheet_name, source_row_number, staged_row_id);
+  ON stock_import_staged_row (tenant_id ASC, store_id ASC, outlet_id ASC, parse_run_id ASC, source_sheet_name ASC, source_row_number ASC, staged_row_id ASC);
 CREATE INDEX IF NOT EXISTS stock_import_staged_row_hash_idx
-  ON stock_import_staged_row (tenant_id, store_id, outlet_id, parse_run_id, row_hash);
+  ON stock_import_staged_row (tenant_id ASC, store_id ASC, outlet_id ASC, parse_run_id ASC, row_hash ASC);
 CREATE INDEX IF NOT EXISTS import_parser_guard_policy_lookup_idx
-  ON import_parser_guard_policy (tenant_id, store_id, outlet_id, guard_key, enabled);
+  ON import_parser_guard_policy (tenant_id ASC, store_id ASC, outlet_id ASC, guard_key ASC, enabled ASC);
 
 ALTER TABLE stock_import_parse_run ENABLE ROW LEVEL SECURITY;
 ALTER TABLE stock_import_parse_run FORCE ROW LEVEL SECURITY;
