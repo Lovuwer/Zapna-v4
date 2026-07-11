@@ -1,0 +1,46 @@
+{
+  "schema_version": "sqlc-provenance.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-01E",
+  "implementation_commit": "1a73fa9841de1636c706fff43992ed8c9d9dd803",
+  "sqlc_version": "1.29.0",
+  "source_hashes": {
+    "manifest_sha256": "06E35BBC822757C0B9B55BE6F122ADFE86AB0D61D48AB9A4B1AFADE0CD2C2C72",
+    "migration_sha256": "3D84270B31CB7B2A847F47AFC598212A7AB68ABBBD5AD9FDE76E8206290B014C",
+    "query_sha256": "DE9150348D0D5DAE61DBF20FF8D020F73A4ED697AF44961E340A6F3CB0658714",
+    "generated_go_sha256": "DB396F206D5CE277D59531E5FB380BEA45F7B5B0565D7C00919A2EA01AAC74F6"
+  },
+  "isolated_generation": {
+    "command": "go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.29.0 generate --file sqlc.v2-033-01e.tmp.yaml",
+    "working_directory": "services/core",
+    "exit_code": 0,
+    "schema": "migrations",
+    "query_source": "internal/db/queries/v2_033_import_parser.sql",
+    "go_options": {
+      "package": "db",
+      "sql_package": "pgx/v5",
+      "emit_methods_with_db_argument": true
+    },
+    "tracked_sha256": "DB396F206D5CE277D59531E5FB380BEA45F7B5B0565D7C00919A2EA01AAC74F6",
+    "generated_sha256": "DB396F206D5CE277D59531E5FB380BEA45F7B5B0565D7C00919A2EA01AAC74F6",
+    "result": "matched"
+  },
+  "full_repository_generation": {
+    "command": "go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.29.0 generate",
+    "working_directory": "services/core",
+    "exit_code": 1,
+    "classification": "inherited_global",
+    "diagnostics": [
+      "internal/db/queries/v2_026_auth_step_up.sql:48:7 actor_id is ambiguous",
+      "internal/db/queries/v2_026_auth_step_up.sql:69:7 actor_id is ambiguous",
+      "internal/db/queries/v2_050_api_versioning.sql:169:7 app is ambiguous",
+      "internal/db/queries/v2_050_api_versioning.sql:319:7 rollout_id is ambiguous",
+      "internal/db/queries/v2_024_catalog.sql:261:7 tenant_id is ambiguous"
+    ],
+    "v2_033_diagnostics": []
+  },
+  "cleanup": {
+    "temporary_config_removed": true,
+    "temporary_output_removed": true
+  }
+}

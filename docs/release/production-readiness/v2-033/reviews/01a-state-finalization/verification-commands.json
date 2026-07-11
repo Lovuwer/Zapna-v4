@@ -65,7 +65,7 @@
       "command": "node --experimental-strip-types --test --test-name-pattern \"V2-033\" scripts/repo/db-gate.test.mjs",
       "working_directory": ".",
       "exit_code": 0,
-      "summary": "21 V2-033 tests passed, 0 failed in 133.9 seconds, including the complete source-changing mutation matrix."
+      "summary": "21 V2-033 tests passed, 0 failed in 133.9 seconds, including the then-implemented source-changing mutation set. Two later Plan 01B reviews proved this set was not complete; Plans 01E-01F own the replacement token/unit completeness invariant."
     },
     {
       "command": "corepack pnpm db:migration:check --report json --spec V2-033",
