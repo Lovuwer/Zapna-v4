@@ -6044,7 +6044,23 @@ function validV2026StepUpRegistryFixture() {
       ('tenant_data_export_download', 'V2-061', 'tenant.data_export.download', ARRAY['tenant_member', 'platform_member']::TEXT[], 'staff_strong_plus_two_person', 120, 'resource', 'required', ARRAY['POST /v1/operator/tenant-exports/{export_id}/download-session']::TEXT[], 'auth.step_up.denied', false, 'shadow', 1),
       ('csam_evidence_view', 'V2-022', 'trust_safety.evidence.view', ARRAY['platform_member']::TEXT[], 'staff_strong_plus_two_person', 60, 'case', 'required', ARRAY['POST /v1/admin/trust-safety/evidence/{case_id}/view-session']::TEXT[], 'auth.step_up.denied', false, 'shadow', 1),
       ('gstn_credential_update', 'V2-040', 'tenant.gstn_credentials.write', ARRAY['tenant_member']::TEXT[], 'staff_totp_or_webauthn', 120, 'tenant', 'conditional_by_payload', ARRAY['PUT /v1/operator/gstn-credentials']::TEXT[], 'auth.step_up.denied', false, 'shadow', 1),
-      ('network_policy_change', 'V2-030', 'platform.network_policy.write', ARRAY['platform_member']::TEXT[], 'staff_strong_plus_two_person', 120, 'resource', 'required', ARRAY['PUT /v1/admin/network-policy/{policy_id}']::TEXT[], 'auth.step_up.denied', false, 'shadow', 1);
+      ('network_policy_change', 'V2-030', 'platform.network_policy.write', ARRAY['platform_member']::TEXT[], 'staff_strong_plus_two_person', 120, 'resource', 'required', ARRAY['PUT /v1/admin/network-policy/{policy_id}']::TEXT[], 'auth.step_up.denied', false, 'shadow', 1)
+    ON CONFLICT (action_key) DO UPDATE
+    SET owner_spec_id = EXCLUDED.owner_spec_id,
+        capability = EXCLUDED.capability,
+        allowed_actor_types = EXCLUDED.allowed_actor_types,
+        proof_policy = EXCLUDED.proof_policy,
+        ttl_seconds = EXCLUDED.ttl_seconds,
+        target_binding = EXCLUDED.target_binding,
+        two_person_policy = EXCLUDED.two_person_policy,
+        route_patterns = EXCLUDED.route_patterns,
+        audit_event = EXCLUDED.audit_event,
+        enabled = EXCLUDED.enabled,
+        enforcement_mode = EXCLUDED.enforcement_mode,
+        registry_version = EXCLUDED.registry_version,
+        disabled_at = NULL,
+        disabled_reason = NULL,
+        disabled_by_actor_id = NULL;
   `;
 }
 

@@ -3309,6 +3309,48 @@ function v2029UploadDatabaseChecks(sql, querySQL, repositorySQL = sql) {
       "upload_support_case_scope_status_check",
       "status",
       ["active", "revoked", "expired"],
+    ) &&
+    exactInCheckConstraint(
+      uploadGuardPolicy,
+      "upload_guard_policy_guard_key_check",
+      "guard_key",
+      [
+        "create_enabled",
+        "finalize_enabled",
+        "scan_required",
+        "public_variants_enabled",
+        "emergency_pause",
+      ],
+    ) &&
+    exactCheckConstraintMatches(
+      uploadObject,
+      "upload_object_size_check",
+      /^final_size_bytes\s+IS\s+NULL\s+OR\s+final_size_bytes\s*>=\s*0$/i,
+    ) &&
+    exactCheckConstraintMatches(
+      uploadObject,
+      "upload_object_checksum_check",
+      /^content_sha256\s+IS\s+NULL\s+OR\s+octet_length\s*\(\s*content_sha256\s*\)\s*=\s*32$/i,
+    ) &&
+    exactCheckConstraintMatches(
+      uploadObject,
+      "upload_object_work_version_check",
+      /^work_version\s*>=\s*0$/i,
+    ) &&
+    exactCheckConstraintMatches(
+      uploadObject,
+      "upload_object_attempt_count_check",
+      /^attempt_count\s*>=\s*0$/i,
+    ) &&
+    exactCheckConstraintMatches(
+      uploadObject,
+      "upload_object_failure_code_check",
+      /^failure_code\s+IS\s+NULL\s+OR\s+failure_code\s*~\s*'\^\[a-z0-9_\]\{1,64\}\$'$/i,
+    ) &&
+    namedUniqueConstraintMatches(
+      uploadObject,
+      "upload_object_scope_kind_unique",
+      ["tenant_id", "store_id", "outlet_id", "upload_id", "kind"],
     );
 
   const variantLineageIsStrict =
@@ -3336,6 +3378,27 @@ function v2029UploadDatabaseChecks(sql, querySQL, repositorySQL = sql) {
       "product_image_variant_name_check",
       "variant_name",
       ["thumbnail", "listing", "detail"],
+    ) &&
+    exactCheckConstraintMatches(
+      productImageVariant,
+      "product_image_variant_hash_check",
+      /^octet_length\s*\(\s*content_sha256\s*\)\s*=\s*32$/i,
+    ) &&
+    exactCheckConstraintMatches(
+      productImageVariant,
+      "product_image_variant_dimensions_check",
+      /^width_pixels\s*>\s*0\s+AND\s+height_pixels\s*>\s*0$/i,
+    ) &&
+    namedUniqueConstraintMatches(
+      productImageVariant,
+      "product_image_variant_name_unique",
+      [
+        "tenant_id",
+        "store_id",
+        "outlet_id",
+        "parent_upload_id",
+        "variant_name",
+      ],
     );
 
   const supportBindingIsStrict =
@@ -3371,6 +3434,16 @@ function v2029UploadDatabaseChecks(sql, querySQL, repositorySQL = sql) {
       supportCaseScope,
       "upload_support_case_scope_consumed_request_unique",
       ["consumed_bind_request_id"],
+    ) &&
+    exactCheckConstraintMatches(
+      supportCaseScope,
+      "upload_support_case_scope_binding_version_check",
+      /^binding_version\s*>=\s*1$/i,
+    ) &&
+    exactCheckConstraintMatches(
+      supportCaseScope,
+      "upload_support_case_scope_target_hash_check",
+      /^consumed_target_hash\s*~\s*'\^v1:\[A-Za-z0-9_\.:-\]\+:\[A-Za-z0-9_-\]\{32,\}\$'$/i,
     );
 
   const requiredIndexes = [
@@ -3675,8 +3748,8 @@ function v2029RepositoryFinalStateIsStrict(
     ...indexNames,
     "v2_029_upload_support_case_bind",
   ];
-  const ownedTableInventory = activeCreateTableNames(sql).filter((table) =>
-    /^(?:upload_|product_image_)/.test(table),
+  const ownedTableInventory = activeCreateTableNames(sql).filter(
+    v2029TableNameIsCandidate,
   );
   const ownedPolicyInventory = activeCreatePolicyPairs(sql).filter((pair) =>
     v2029UploadTables.includes(pair.split(":")[0] ?? ""),
@@ -3702,20 +3775,30 @@ function v2029RepositoryFinalStateIsStrict(
     `${table}:ENABLE`,
     `${table}:FORCE`,
   ]);
-  const actionStatements = statements.filter((statement) =>
-    /\bauth_step_up_action\b/i.test(statement) &&
-    sqlMentionsAnyIdentifier(statement, ["v2_029_upload_support_case_bind"]),
+  const registryMutationStatements = statements.filter((statement) =>
+    v2029RegistryMutationStatement(statement),
   );
   const relevantStatements = statements.filter((statement) =>
-    sqlMentionsAnyIdentifier(statement, ownedIdentifiers),
+    sqlMentionsAnyIdentifier(v2029InspectionText(statement), ownedIdentifiers),
   );
+  const registryInsertKinds = registryMutationStatements.map((statement) => {
+    if (!/^INSERT\s+INTO\s+auth_step_up_action\b/i.test(oneLine(statement))) {
+      return "invalid";
+    }
+    if (v2029ActionRegistrySeedIsExact(statement)) {
+      return "v2029";
+    }
+    return v2026ActionRegistrySeedIsExact(statement) ? "v2026" : "invalid";
+  });
+  const registryInventoryIsExact =
+    exactStringSet(registryInsertKinds, ["v2029"]) ||
+    exactStringSet(registryInsertKinds, ["v2026", "v2029"]);
   return (
     exactStringSet(ownedTableInventory, v2029UploadTables) &&
     exactStringSet(ownedPolicyInventory, expectedPolicyPairs) &&
     exactStringSet(ownedIndexInventory, expectedIndexPairs) &&
     exactStringSet(ownedRLSInventory, expectedRLSInventory) &&
-    actionStatements.length === 1 &&
-    v2029ActionRegistrySeedIsExact(actionStatements[0] ?? "") &&
+    registryInventoryIsExact &&
     relevantStatements.every((statement) =>
       v2029RepositoryStatementIsCanonical(
         statement,
@@ -3723,6 +3806,90 @@ function v2029RepositoryFinalStateIsStrict(
         expectedIndexPairs,
       ),
     )
+  );
+}
+
+function v2029TableNameIsCandidate(tableName) {
+  return (
+    v2029UploadTables.includes(tableName) ||
+    /(?:^|_)v2_029(?:_|$)/i.test(tableName) ||
+    /(?:^|_)upload(?:_|$)/i.test(tableName) ||
+    /(?:^|_)product_image(?:_|$)/i.test(tableName)
+  );
+}
+
+function v2029InspectionText(sql) {
+  const literals = sqlStringLiterals(sql);
+  return [sql, literals.join(""), literals.join(" ")]
+    .map(decodePostgresUnicodeEscapes)
+    .join(" ");
+}
+
+function decodePostgresUnicodeEscapes(value) {
+  return value.replace(
+    /\\(?:\+([0-9A-Fa-f]{6})|([0-9A-Fa-f]{4}))/g,
+    (_match, longCodePoint, shortCodePoint) => {
+      const parsed = Number.parseInt(longCodePoint || shortCodePoint, 16);
+      return Number.isSafeInteger(parsed) && parsed <= 0x10ffff
+        ? String.fromCodePoint(parsed)
+        : _match;
+    },
+  );
+}
+
+function v2029RegistryMutationStatement(statement) {
+  const normalized = oneLine(statement);
+  if (!/\bauth_step_up_action\b/i.test(v2029InspectionText(statement))) {
+    return false;
+  }
+  return /^(?:INSERT|UPDATE|DELETE|MERGE|WITH|DO|CALL|SELECT)\b/i.test(
+    normalized,
+  );
+}
+
+function v2026ActionRegistrySeedIsExact(statement) {
+  const seededKeys = Array.from(
+    statement.matchAll(/\(\s*['"]([a-z][a-z0-9_]*)['"]\s*,/gi),
+  ).map((match) => match[1] ?? "");
+  const expectedKeys = v2026StepUpActions.map((action) => action.actionKey);
+  const metadataFields = [
+    "owner_spec_id",
+    "capability",
+    "allowed_actor_types",
+    "proof_policy",
+    "ttl_seconds",
+    "target_binding",
+    "two_person_policy",
+    "route_patterns",
+    "audit_event",
+    "enabled",
+    "enforcement_mode",
+    "registry_version",
+  ];
+  return (
+    exactStringSet(seededKeys, expectedKeys) &&
+    v2026StepUpActions.every((action) =>
+      stepUpActionTupleRegex(action).test(statement),
+    ) &&
+    v2026BlockedStepUpActionKeys.every(
+      (actionKey) => !seededKeys.includes(actionKey),
+    ) &&
+    /ON\s+CONFLICT\s*\(\s*action_key\s*\)\s+DO\s+UPDATE\s+SET\b/i.test(
+      statement,
+    ) &&
+    metadataFields.every((field) =>
+      new RegExp(
+        `${field}\\s*=\\s*EXCLUDED\\.${field}(?:\\s*,|\\s*$)`,
+        "i",
+      ).test(statement),
+    ) &&
+    ["disabled_at", "disabled_reason", "disabled_by_actor_id"].every(
+      (field) =>
+        new RegExp(`${field}\\s*=\\s*NULL(?:\\s*,|\\s*$)`, "i").test(
+          statement,
+        ),
+    ) &&
+    !/\bphonepe\b/i.test(statement)
   );
 }
 
@@ -4008,6 +4175,13 @@ function exactInCheckConstraint(
     expression.matchAll(/'((?:[^']|'')*)'/g),
   ).map((match) => (match[1] ?? "").replaceAll("''", "'"));
   return structure.test(expression) && exactStringSet(actualValues, expectedValues);
+}
+
+function exactCheckConstraintMatches(definition, constraintName, expected) {
+  const expression = oneLine(
+    stripSQLComments(checkConstraintExpression(definition, constraintName)),
+  );
+  return expression !== "" && expected.test(expression);
 }
 
 function exactEqualityCheckConstraint(
