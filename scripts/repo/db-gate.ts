@@ -3842,7 +3842,7 @@ function v2029RegistryMutationStatement(statement) {
   if (!/\bauth_step_up_action\b/i.test(v2029InspectionText(statement))) {
     return false;
   }
-  return /^(?:INSERT|UPDATE|DELETE|MERGE|WITH|DO|CALL|SELECT)\b/i.test(
+  return /^(?:INSERT|UPDATE|DELETE|MERGE|WITH|DO|CALL|SELECT|TRUNCATE|ALTER|DROP)\b/i.test(
     normalized,
   );
 }
@@ -4088,7 +4088,17 @@ function topLevelSQLStatements(sql) {
 }
 
 function normalizeSQLObjectName(value) {
-  return value.replace(/\s*\.\s*/g, ".").toLowerCase();
+  return value
+    .replace(/\s*\.\s*/g, ".")
+    .split(".")
+    .map((part) => {
+      const trimmed = part.trim();
+      return trimmed.startsWith('"') && trimmed.endsWith('"')
+        ? trimmed.slice(1, -1).replaceAll('""', '"')
+        : trimmed;
+    })
+    .join(".")
+    .toLowerCase();
 }
 
 function tableHasUUIDNotNullColumn(definition, columnName) {
