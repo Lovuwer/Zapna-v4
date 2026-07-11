@@ -6,6 +6,8 @@
 
 **Architecture:** Put PostgreSQL, PL/pgSQL, Goose, and SQLC source knowledge behind a small pure-Node ESM interface under `tools/gate-runner/src/sql-contract/`. A versioned declarative manifest owns the V2-033 executable-unit inventory, order, stable drift codes, token counts, and SHA-256 fingerprints. `scripts/repo/db-gate.ts` becomes a thin file-loading/report adapter, and adapter tests reuse the module's mutation interface instead of maintaining a second normalization or mutation implementation.
 
+> **Historical result:** The deep-module seam and seven-function interface were established, but Plan 01F returned `BLOCK_SLICE_SCOPE`. Its implementation verified synthetic mutated documents and incompletely modeled SQLC directives, Goose boundaries, contextual dollar bodies, PostgreSQL literal/identifier semantics, benign unquoted-identifier case, and exhaustive real-source performance evidence. Plans 01G-01H supersede those mechanisms; do not patch this historical plan or treat its original evidence as review approval.
+
 **Tech Stack:** Node.js 22.16.0 ESM, `node:test`, TypeScript repository gate adapter, SHA-256, PostgreSQL 16.8, PL/pgSQL, Goose v3, SQLC v1.29.0, Go 1.26.4.
 
 ---

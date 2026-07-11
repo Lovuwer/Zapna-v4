@@ -6,6 +6,8 @@
 
 **Architecture:** One Terra and two independent GPT-5.6 Luna reviewers operate read-only at `xhigh`. Terra reviews contract coverage and evidence fidelity; one Luna reviews deep-module maintainability, lexer/parser failure behavior, and duplication removal; the second Luna reviews exhaustive token/unit mutations, manifest inventory/fingerprints, live full-return tests, and adapter integration.
 
+> **Historical verdict:** `slice_scope_verdict: BLOCK_SLICE_SCOPE`; `production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY`. Six material classes were adjudicated: synthetic mutation documents bypassed authoritative reparsing; SQLC directive/cardinality structure was incomplete; Goose boundary structure was incomplete; dollar bodies were not contextual; PostgreSQL literal/identifier/case semantics were incomplete; and exhaustive real-source/performance evidence was not trustworthy. Plans 01G-01H supersede the failed mechanism. Plan 01C remains blocked.
+
 **Tech Stack:** GPT-5.6 Terra/Luna (`xhigh`), Node.js ESM, `node:test`, PostgreSQL 16.8, Go/pgx, SQLC v1.29.0, `zapna-slice-review-verdict`.
 
 ---

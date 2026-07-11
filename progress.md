@@ -6,6 +6,19 @@
 
 This direction is a required design and review gate for all remaining work. In particular, the SQL-contract verifier must be implemented as a deep reusable module under `tools/gate-runner`, not as more V2-033-local regex or slicing logic in `scripts/repo/db-gate.ts` or `scripts/repo/db-gate.test.mjs`.
 
+## Current Resume Point: Mandatory Plans 01G And 01H
+
+Plan 01E implementation is committed, but Plan 01F is now historical `BLOCK_SLICE_SCOPE`. Six findings require a mandatory Plan 01G/01H repair pair before Plan 01C or any later implementation:
+
+- Every mutation must return changed source plus context and reparse it through `parseSqlContractDocument`; synthetic `changed.document` verification is forbidden.
+- Manifest v2 must own exact SQLC names/cardinalities and Goose Up/Down plus nine balanced nonnested StatementBegin/End blocks.
+- Dollar bodies must be contextual; ordinary dollar data stays atomic.
+- The lexer must model all locked PostgreSQL string/identifier prefixes, escape parity, and adjacent-newline concatenation.
+- Exactly five transforms are benign, including unquoted-identifier case folding; quoted/string/dollar-data case drift is not benign.
+- Exhaustive evidence must show every source-changing mutation was really reparsed, zero synthetic attempts, and wall time under 240 seconds without sampling.
+
+Plans 01G/01H are decision-complete in `docs/plans/V2-033/`. Plan 01C and Plans 03+ remain blocked until Plan 01H records `APPROVE_SLICE_SCOPE`. The production migration, SQLC query source, and generated Go are forbidden Plan 01G edit targets.
+
 ## Branch And Scope
 
 - Worktree: `C:\Users\Joel\.config\superpowers\worktrees\Zapna-v3-master\codex-v2-033-parser-staging`
@@ -68,9 +81,9 @@ Plan 01B has failed two independent review rounds with `BLOCK_SLICE_SCOPE`. Revi
 
 The Plan 01A ledger statement calling the 21 tests a complete mutation matrix is therefore overstated and must be corrected while preserving its historical commands, exits, timings, hashes, and live results.
 
-## Mandatory Next Step: Plans 01E And 01F
+## Historical Mandatory Step: Plans 01E And 01F
 
-The repeated verifier failure triggers a new implementation/review split. Plans 01E and 01F were adjudicated but have not yet been added to the repository.
+The repeated verifier failure triggered Plans 01E and 01F. They were added and implemented, but Plan 01F remained blocked and is superseded by Plans 01G and 01H.
 
 Plan 01E must:
 

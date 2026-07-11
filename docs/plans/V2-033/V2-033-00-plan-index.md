@@ -70,6 +70,8 @@ Plan 01A review then found the same authorization/verifier failure class again a
 
 Two independent Plan 01B review rounds then reproduced executable drift accepted by the V2-033-local normalizers and regex/body slicers. The repeated class includes graph edges, function/query scope, return declaration/projection order, count/version expressions, indexes, grantees/membership, actor binding, downstream scope, initial state, and function security/qualification. Plan 01B is therefore historical `BLOCK_SLICE_SCOPE`; it must not receive a third local patch loop. Plans 01E-01F replace that approach with a reusable token-aware SQL-contract deep module, exact versioned manifest, exhaustive token/unit mutations, and live full-return assertions. Plan 01C cannot start until Plan 01F records `APPROVE_SLICE_SCOPE`.
 
+Plan 01F then returned `BLOCK_SLICE_SCOPE` after six material classes showed that the deep module's first implementation still verified synthetic mutated documents, under-modeled SQLC directives and Goose boundaries, recursively interpreted non-code dollar data, incompletely modeled PostgreSQL literal/identifier semantics, misclassified unquoted-identifier case, and lacked trustworthy real-source/performance evidence. Plans 01G-01H supersede the Plan 01E mutation-verification mechanism while retaining its deep module and seven-function interface. Plan 01C cannot start until Plan 01H records `APPROVE_SLICE_SCOPE`; Plan 01F remains historical blocked evidence.
+
 ## Ordered Plan Pairs
 
 | Order | Implementation plan | Required paired review | Dependency |
@@ -77,9 +79,10 @@ Two independent Plan 01B review rounds then reproduced executable drift accepted
 | 01 | Schema, forced RLS, immutable staged rows | Approval deferred to repaired umbrella Plan 02 | V2-004 DB foundation |
 | 01A-01B | Fixed definer-only parse-run mutations, state/finalization concurrency, runtime ACL, and semantic verifier hardening | Independent state/query/index/function-security review (`xhigh`) | Plan 01 implementation committed; V2-004 runtime-role provisioning contract |
 | 01E-01F | Reusable token-aware SQL-contract module, exact manifest, exhaustive drift mutations, and live return assertions | Terra plus two Luna deep-module/coverage reviews (`xhigh`) | Historical Plan 01B block and repeated verifier-failure adjudication |
-| 01C-01D | Raw-evidence executor/maintenance roles, raw ACLs, raw reader, and maintenance boundary | Independent privilege/function-security review (`xhigh`) | 01F approved; V2-004 raw/maintenance role provisioning contract |
-| 02 | Umbrella schema/RLS/immutability approval over Plan 01 plus 01A-01F | Terra/Luna final slice review (`xhigh`) | 01F and 01D approved |
-| 03-04 | Domain states, guards, errors, normalization, hashes | Spec/paise/determinism review (`high`) | 01F, 01D, and 02 approved |
+| 01G-01H | Authoritative real-source reparsing, manifest v2, SQLC/Goose structure, contextual dollar bodies, exact PostgreSQL lexical semantics, and bounded exhaustive evidence | Terra plus two Luna maintainability/grammar/coverage reviews (`xhigh`) | Historical Plan 01F block and six adjudicated verifier findings |
+| 01C-01D | Raw-evidence executor/maintenance roles, raw ACLs, raw reader, and maintenance boundary | Independent privilege/function-security review (`xhigh`) | 01H approved; V2-004 raw/maintenance role provisioning contract |
+| 02 | Umbrella schema/RLS/immutability approval over Plan 01 plus 01A-01H | Terra/Luna final slice review (`xhigh`) | 01H and 01D approved |
+| 03-04 | Domain states, guards, errors, normalization, hashes | Spec/paise/determinism review (`high`) | 01H, 01D, and 02 approved |
 | 05-06 | Streaming CSV and fixture oracles | Encoding/limits/row-evidence review (`high`) | 03 approved |
 | 07-08 | XLSX safety preflight and streaming rows | Workbook/adversarial safety review (`xhigh`) | 03 approved |
 | 09-10 | Parse-start API, V2-029 readiness, enqueue | Auth/idempotency/upstream-boundary review (`xhigh`) | 01, 03, V2-029 contract |
@@ -109,7 +112,7 @@ Two independent Plan 01B review rounds then reproduced executable drift accepted
 | --- | --- |
 | Core data model, forced RLS, immutable evidence baseline | 01, final umbrella 02 |
 | Exact database transition graph, definer-only transition/claim/finalize signatures, runtime role/ACL, zero-child failure/cancel, separate-statement finalization, serialized inserts/finalization, insert/update trigger invariants, bounded hostile tests, UUID keysets, live catalog evidence | 01A and historical 01B, final umbrella 02 |
-| Reusable PostgreSQL/PLpgSQL/Goose/SQLC contract parsing, exact versioned manifest/fingerprints, exhaustive token/unit mutations, stable drift codes, thin DB-gate adapter, and live full-return assertions | 01E-01F, final umbrella 02 |
+| Reusable PostgreSQL/PLpgSQL/Goose/SQLC contract parsing, authoritative changed-source reparsing, manifest v2/fingerprints, exact directives/boundaries, contextual lexical semantics, exhaustive token/unit mutations, stable drift codes, thin DB-gate adapter, and live full-return assertions | historical 01E-01F, repaired 01G-01H, final umbrella 02 |
 | V2-004-provisioned raw-executor and maintenance `NOLOGIN` groups, raw column ACL, fixed raw-reader function, maintenance cleanup function, four-identity combined evidence | 01C-01D, final umbrella 02 |
 | Stable errors, guards, states, capabilities, candidate normalization, row hashes | 03-04 |
 | CSV parsing, encodings, headers, blank/error rows, 50 MiB/50,000-row limits | 05-06 |
@@ -145,7 +148,7 @@ If findings exist, route them to a separate Terra adjudicator for a minimal TDD 
 
 ## Final Verification For The Plan Set
 
-Final verification is ineligible to support Plan 03 or later work until review artifacts for Plans 01F and 01D record `APPROVE_SLICE_SCOPE` and Plan 02 records its umbrella `APPROVE_SLICE_SCOPE`. Plan 01B remains historical `BLOCK_SLICE_SCOPE`. The Plan 01C production-readiness classification remains `external_evidence` blocked until the deployment environment proves that V2-004 provisions the three required database roles before the V2-033 migration runs.
+Final verification is ineligible to support Plan 03 or later work until review artifacts for Plans 01H and 01D record `APPROVE_SLICE_SCOPE` and Plan 02 records its umbrella `APPROVE_SLICE_SCOPE`. Plans 01B and 01F remain historical `BLOCK_SLICE_SCOPE`. The Plan 01C production-readiness classification remains `external_evidence` blocked until the deployment environment proves that V2-004 provisions the three required database roles before the V2-033 migration runs.
 
 ```powershell
 corepack enable
@@ -177,7 +180,7 @@ corepack pnpm repo:production-ready -- --spec V2-033 --packet docs/release/produ
 - [ ] Every active spec requirement maps to an implementation/review pair and no supplemental retired scope is planned.
 - [ ] Every slice is independently testable, committable, reviewable, and blocked rather than stubbed when a foundation is absent.
 - [ ] Every paired review uses read-only Terra and Luna reviewers plus the separate adjudication/repair workflow.
-- [ ] Historical Plan 01B remains blocked, Plan 01F and Plan 01D approve their bounded repair diffs, then Plan 02 approves the combined Plan 01/01A/01E/01C commit range and separate-role evidence before Plan 03 starts.
+- [ ] Historical Plans 01B and 01F remain blocked, Plan 01H and Plan 01D approve their bounded repair diffs, then Plan 02 approves the combined Plan 01/01A/01E/01G/01C commit range and separate-role evidence before Plan 03 starts.
 - [ ] V2-004 remains the sole owner of production database-role provisioning; V2-026 remains the sole owner of actor, capability, support-case, and audit semantics.
 - [ ] One future draft PR contains all V2-033 implementation and review commits.
 - [ ] Production remains blocked until the pilot fixture, upstream contracts, staging/rollback evidence, all slice verdicts, and Plan 21 approval exist.
