@@ -1,0 +1,413 @@
+package uploads
+
+import (
+	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"strings"
+)
+
+const (
+	storageReferenceDomain    = "zapna.upload.storage-ref"
+	storageReferenceAlgorithm = "AES-256-GCM"
+	storageReferenceVersion   = uint16(1)
+	storageEnvelopeMagic      = "ZUSR"
+	storagePlaintextMagic     = "ZUSRREF1"
+)
+
+type storageReferencePhase string
+
+const (
+	storageReferencePending   storageReferencePhase = "pending"
+	storageReferenceFinalized storageReferencePhase = "finalized"
+)
+
+var (
+	errStorageReferenceInvalid        = errors.New("storage reference is invalid")
+	errStorageReferenceEncoding       = errors.New("storage reference encoding is invalid")
+	errStorageReferenceAuthentication = errors.New("storage reference authentication failed")
+	errStorageReferenceUnknownKey     = errors.New("storage reference key is unavailable")
+	errStorageReferenceKeyring        = errors.New("storage reference keyring is invalid")
+)
+
+var storageReferenceKeyIDPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
+
+type storageReferenceKey struct {
+	ID       string
+	Material []byte
+}
+
+type storageReferenceKeyring struct {
+	primaryID string
+	keys      map[string][]byte
+}
+
+type storageReferenceContext struct {
+	Scope    Scope
+	UploadID string
+	Kind     UploadKind
+	Phase    storageReferencePhase
+}
+
+type storageReference struct {
+	Provider  string
+	Bucket    string
+	ObjectKey string
+	VersionID string
+}
+
+type storageReferenceEnvelope struct {
+	Domain     string
+	Algorithm  string
+	Version    uint16
+	KeyID      string
+	Nonce      []byte
+	Ciphertext []byte
+}
+
+func newStorageReferenceKeyring(primary storageReferenceKey, decryptOnly ...storageReferenceKey) (*storageReferenceKeyring, error) {
+	all := append([]storageReferenceKey{primary}, decryptOnly...)
+	keys := make(map[string][]byte, len(all))
+	materialOwners := make(map[[sha256.Size]byte]string, len(all))
+	for _, key := range all {
+		if !storageReferenceKeyIDPattern.MatchString(key.ID) || len(key.Material) != 32 {
+			return nil, errStorageReferenceKeyring
+		}
+		if _, duplicate := keys[key.ID]; duplicate {
+			return nil, errStorageReferenceKeyring
+		}
+		digest := sha256.Sum256(key.Material)
+		if _, duplicate := materialOwners[digest]; duplicate {
+			return nil, errStorageReferenceKeyring
+		}
+		keys[key.ID] = append([]byte(nil), key.Material...)
+		materialOwners[digest] = key.ID
+	}
+	return &storageReferenceKeyring{primaryID: primary.ID, keys: keys}, nil
+}
+
+func (keyring *storageReferenceKeyring) seal(context storageReferenceContext, reference storageReference) ([]byte, error) {
+	if err := validateStorageReferenceContext(context); err != nil {
+		return nil, err
+	}
+	if err := validateStorageReference(context.Phase, reference); err != nil {
+		return nil, err
+	}
+	if keyring == nil {
+		return nil, errStorageReferenceKeyring
+	}
+	key, ok := keyring.keys[keyring.primaryID]
+	if !ok || len(key) != 32 {
+		return nil, errStorageReferenceKeyring
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, fmt.Errorf("%w: cipher", errStorageReferenceKeyring)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, fmt.Errorf("%w: gcm", errStorageReferenceKeyring)
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return nil, fmt.Errorf("%w: nonce", errStorageReferenceInvalid)
+	}
+	plaintext, err := marshalStorageReferencePlaintext(reference)
+	if err != nil {
+		return nil, err
+	}
+	aad, err := storageReferenceAAD(context, keyring.primaryID)
+	if err != nil {
+		return nil, err
+	}
+	envelope := storageReferenceEnvelope{
+		Domain:     storageReferenceDomain,
+		Algorithm:  storageReferenceAlgorithm,
+		Version:    storageReferenceVersion,
+		KeyID:      keyring.primaryID,
+		Nonce:      nonce,
+		Ciphertext: gcm.Seal(nil, nonce, plaintext, aad),
+	}
+	return envelope.marshal()
+}
+
+func (keyring *storageReferenceKeyring) open(context storageReferenceContext, sealed []byte) (storageReference, error) {
+	if err := validateStorageReferenceContext(context); err != nil {
+		return storageReference{}, err
+	}
+	envelope, err := parseStorageReferenceEnvelope(sealed)
+	if err != nil {
+		return storageReference{}, err
+	}
+	if envelope.Domain != storageReferenceDomain ||
+		envelope.Algorithm != storageReferenceAlgorithm ||
+		envelope.Version != storageReferenceVersion {
+		return storageReference{}, errStorageReferenceAuthentication
+	}
+	if keyring == nil {
+		return storageReference{}, errStorageReferenceUnknownKey
+	}
+	key, ok := keyring.keys[envelope.KeyID]
+	if !ok {
+		return storageReference{}, errStorageReferenceUnknownKey
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return storageReference{}, errStorageReferenceAuthentication
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil || len(envelope.Nonce) != gcm.NonceSize() {
+		return storageReference{}, errStorageReferenceEncoding
+	}
+	aad, err := storageReferenceAAD(context, envelope.KeyID)
+	if err != nil {
+		return storageReference{}, err
+	}
+	plaintext, err := gcm.Open(nil, envelope.Nonce, envelope.Ciphertext, aad)
+	if err != nil {
+		return storageReference{}, errStorageReferenceAuthentication
+	}
+	reference, err := parseStorageReferencePlaintext(plaintext)
+	if err != nil {
+		return storageReference{}, err
+	}
+	if err := validateStorageReference(context.Phase, reference); err != nil {
+		return storageReference{}, err
+	}
+	return reference, nil
+}
+
+func validateStorageReferenceContext(context storageReferenceContext) error {
+	if !context.Scope.Complete() ||
+		!exactNonEmpty(context.UploadID) ||
+		(context.Kind != KindStockSheet && context.Kind != KindProductImage) ||
+		(context.Phase != storageReferencePending && context.Phase != storageReferenceFinalized) {
+		return errStorageReferenceInvalid
+	}
+	return nil
+}
+
+func validateStorageReference(phase storageReferencePhase, reference storageReference) error {
+	if reference.Provider != "s3" ||
+		!boundedExact(reference.Bucket, 255) ||
+		!boundedExact(reference.ObjectKey, 1024) ||
+		len(reference.VersionID) > 1024 ||
+		(reference.VersionID != "" && !exactNonEmpty(reference.VersionID)) {
+		return errStorageReferenceInvalid
+	}
+	if phase == storageReferencePending && reference.VersionID != "" {
+		return errStorageReferenceInvalid
+	}
+	if phase == storageReferenceFinalized && reference.VersionID == "" {
+		return errStorageReferenceInvalid
+	}
+	return nil
+}
+
+func exactNonEmpty(value string) bool {
+	return value != "" && value == strings.TrimSpace(value)
+}
+
+func boundedExact(value string, maximum int) bool {
+	return exactNonEmpty(value) && len(value) <= maximum
+}
+
+func storageReferenceAAD(context storageReferenceContext, keyID string) ([]byte, error) {
+	if err := validateStorageReferenceContext(context); err != nil {
+		return nil, err
+	}
+	if !storageReferenceKeyIDPattern.MatchString(keyID) {
+		return nil, errStorageReferenceInvalid
+	}
+	fields := [][]byte{
+		[]byte(storageReferenceDomain),
+		[]byte(storageReferenceAlgorithm),
+		{byte(storageReferenceVersion >> 8), byte(storageReferenceVersion)},
+		[]byte(keyID),
+		[]byte(context.Scope.TenantID),
+		[]byte(context.Scope.StoreID),
+		[]byte(context.Scope.OutletID),
+		[]byte(context.UploadID),
+		[]byte(context.Kind),
+		[]byte(context.Phase),
+	}
+	var encoded bytes.Buffer
+	for _, field := range fields {
+		if err := writeUint32Bytes(&encoded, field); err != nil {
+			return nil, err
+		}
+	}
+	return encoded.Bytes(), nil
+}
+
+func marshalStorageReferencePlaintext(reference storageReference) ([]byte, error) {
+	var encoded bytes.Buffer
+	encoded.WriteString(storagePlaintextMagic)
+	for _, value := range []string{reference.Provider, reference.Bucket, reference.ObjectKey, reference.VersionID} {
+		if err := writeUint32Bytes(&encoded, []byte(value)); err != nil {
+			return nil, err
+		}
+	}
+	return encoded.Bytes(), nil
+}
+
+func parseStorageReferencePlaintext(encoded []byte) (storageReference, error) {
+	reader := bytes.NewReader(encoded)
+	magic := make([]byte, len(storagePlaintextMagic))
+	if _, err := io.ReadFull(reader, magic); err != nil || string(magic) != storagePlaintextMagic {
+		return storageReference{}, errStorageReferenceEncoding
+	}
+	values := make([]string, 4)
+	for index := range values {
+		value, err := readUint32Bytes(reader, 4096)
+		if err != nil {
+			return storageReference{}, err
+		}
+		values[index] = string(value)
+	}
+	if reader.Len() != 0 {
+		return storageReference{}, errStorageReferenceEncoding
+	}
+	return storageReference{
+		Provider:  values[0],
+		Bucket:    values[1],
+		ObjectKey: values[2],
+		VersionID: values[3],
+	}, nil
+}
+
+func (envelope storageReferenceEnvelope) clone() storageReferenceEnvelope {
+	envelope.Nonce = append([]byte(nil), envelope.Nonce...)
+	envelope.Ciphertext = append([]byte(nil), envelope.Ciphertext...)
+	return envelope
+}
+
+func (envelope storageReferenceEnvelope) marshal() ([]byte, error) {
+	var encoded bytes.Buffer
+	encoded.WriteString(storageEnvelopeMagic)
+	if err := writeUint16Bytes(&encoded, []byte(envelope.Domain)); err != nil {
+		return nil, err
+	}
+	if err := writeUint16Bytes(&encoded, []byte(envelope.Algorithm)); err != nil {
+		return nil, err
+	}
+	if err := binary.Write(&encoded, binary.BigEndian, envelope.Version); err != nil {
+		return nil, errStorageReferenceEncoding
+	}
+	if err := writeUint16Bytes(&encoded, []byte(envelope.KeyID)); err != nil {
+		return nil, err
+	}
+	if err := writeUint16Bytes(&encoded, envelope.Nonce); err != nil {
+		return nil, err
+	}
+	if err := writeUint32Bytes(&encoded, envelope.Ciphertext); err != nil {
+		return nil, err
+	}
+	return encoded.Bytes(), nil
+}
+
+func parseStorageReferenceEnvelope(encoded []byte) (storageReferenceEnvelope, error) {
+	reader := bytes.NewReader(encoded)
+	magic := make([]byte, len(storageEnvelopeMagic))
+	if _, err := io.ReadFull(reader, magic); err != nil || string(magic) != storageEnvelopeMagic {
+		return storageReferenceEnvelope{}, errStorageReferenceEncoding
+	}
+	domain, err := readUint16Bytes(reader, 128)
+	if err != nil {
+		return storageReferenceEnvelope{}, err
+	}
+	algorithm, err := readUint16Bytes(reader, 64)
+	if err != nil {
+		return storageReferenceEnvelope{}, err
+	}
+	var version uint16
+	if err := binary.Read(reader, binary.BigEndian, &version); err != nil {
+		return storageReferenceEnvelope{}, errStorageReferenceEncoding
+	}
+	keyID, err := readUint16Bytes(reader, 64)
+	if err != nil {
+		return storageReferenceEnvelope{}, err
+	}
+	nonce, err := readUint16Bytes(reader, 64)
+	if err != nil {
+		return storageReferenceEnvelope{}, err
+	}
+	ciphertext, err := readUint32Bytes(reader, 16*1024)
+	if err != nil {
+		return storageReferenceEnvelope{}, err
+	}
+	if reader.Len() != 0 {
+		return storageReferenceEnvelope{}, errStorageReferenceEncoding
+	}
+	return storageReferenceEnvelope{
+		Domain:     string(domain),
+		Algorithm:  string(algorithm),
+		Version:    version,
+		KeyID:      string(keyID),
+		Nonce:      nonce,
+		Ciphertext: ciphertext,
+	}, nil
+}
+
+func writeUint16Bytes(writer io.Writer, value []byte) error {
+	if len(value) > int(^uint16(0)) {
+		return errStorageReferenceEncoding
+	}
+	if err := binary.Write(writer, binary.BigEndian, uint16(len(value))); err != nil {
+		return errStorageReferenceEncoding
+	}
+	if _, err := writer.Write(value); err != nil {
+		return errStorageReferenceEncoding
+	}
+	return nil
+}
+
+func writeUint32Bytes(writer io.Writer, value []byte) error {
+	if uint64(len(value)) > uint64(^uint32(0)) {
+		return errStorageReferenceEncoding
+	}
+	if err := binary.Write(writer, binary.BigEndian, uint32(len(value))); err != nil {
+		return errStorageReferenceEncoding
+	}
+	if _, err := writer.Write(value); err != nil {
+		return errStorageReferenceEncoding
+	}
+	return nil
+}
+
+func readUint16Bytes(reader *bytes.Reader, maximum int) ([]byte, error) {
+	var size uint16
+	if err := binary.Read(reader, binary.BigEndian, &size); err != nil {
+		return nil, errStorageReferenceEncoding
+	}
+	return readExactBytes(reader, int(size), maximum)
+}
+
+func readUint32Bytes(reader *bytes.Reader, maximum int) ([]byte, error) {
+	var size uint32
+	if err := binary.Read(reader, binary.BigEndian, &size); err != nil {
+		return nil, errStorageReferenceEncoding
+	}
+	if uint64(size) > uint64(maximum) {
+		return nil, errStorageReferenceEncoding
+	}
+	return readExactBytes(reader, int(size), maximum)
+}
+
+func readExactBytes(reader *bytes.Reader, size int, maximum int) ([]byte, error) {
+	if size < 0 || size > maximum || size > reader.Len() {
+		return nil, errStorageReferenceEncoding
+	}
+	value := make([]byte, size)
+	if _, err := io.ReadFull(reader, value); err != nil {
+		return nil, errStorageReferenceEncoding
+	}
+	return value, nil
+}

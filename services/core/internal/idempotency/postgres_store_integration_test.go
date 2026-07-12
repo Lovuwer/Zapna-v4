@@ -189,6 +189,91 @@ func TestPostgresBeginPreservesExpiredRecordsOnRetentionHold(t *testing.T) {
 	}
 }
 
+func TestPostgresResourceRefreshCompletionIsTransactionalAndCarriesNoStoredResponse(t *testing.T) {
+	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("ZAPNA_TEST_DATABASE_URL is not set")
+	}
+
+	ctx := context.Background()
+	runPostgresMigrations(t, dsn)
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect test database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+
+	now := time.Now().UTC()
+	record := Record{
+		TenantID:    postgresTestTenantID,
+		Scope:       "upload.create.stock_sheet.v1." + now.Format("20060102T150405.000000000"),
+		Key:         "idem-upload-resource-refresh",
+		RequestHash: "sha256:resource-refresh",
+		ActorType:   "tenant_member",
+		ActorID:     postgresTestActorID,
+		RequestID:   "33333333-3333-4333-8333-333333333351",
+		ExpiresAt:   now.Add(time.Hour),
+	}
+	store := NewPostgresStore(pool)
+	err = db.WithTenant(ctx, pool, db.TenantContext{
+		TenantID:  record.TenantID,
+		RequestID: record.RequestID,
+		ActorID:   record.ActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		result, err := store.BeginTx(ctx, tx, record)
+		if err != nil {
+			return err
+		}
+		if result.Outcome != BeginStarted {
+			t.Fatalf("transactional begin = %#v, want started", result)
+		}
+		return store.CompleteResourceTx(ctx, tx, ResourceCompletion{
+			TenantID:     record.TenantID,
+			Scope:        record.Scope,
+			Key:          record.Key,
+			ResourceType: "upload_object",
+			ResourceID:   "55555555-5555-4555-8555-555555555555",
+		})
+	})
+	if err != nil {
+		t.Fatalf("complete resource transaction: %v", err)
+	}
+
+	replay, err := store.Begin(ctx, record)
+	if err != nil {
+		t.Fatalf("begin resource replay: %v", err)
+	}
+	if replay.Outcome != BeginReplay {
+		t.Fatalf("resource replay outcome = %q, want replay", replay.Outcome)
+	}
+	if replay.Record.ResourceType != "upload_object" || replay.Record.ResourceID != "55555555-5555-4555-8555-555555555555" {
+		t.Fatalf("resource replay = %#v, want exact upload binding", replay.Record)
+	}
+	if replay.Record.ResponseStatus != 0 || len(replay.Record.ResponseBody) != 0 {
+		t.Fatalf("resource replay persisted response bytes: status=%d body=%q", replay.Record.ResponseStatus, replay.Record.ResponseBody)
+	}
+
+	var responseStatus sql.NullInt32
+	var responseBody []byte
+	err = db.WithTenant(ctx, pool, db.TenantContext{
+		TenantID:  record.TenantID,
+		RequestID: "33333333-3333-4333-8333-333333333352",
+		ActorID:   record.ActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT response_status, response_body
+			FROM idempotency_record
+			WHERE tenant_id = $1 AND scope = $2 AND key = $3
+		`, record.TenantID, record.Scope, record.Key).Scan(&responseStatus, &responseBody)
+	})
+	if err != nil {
+		t.Fatalf("inspect resource replay persistence: %v", err)
+	}
+	if responseStatus.Valid || responseBody != nil {
+		t.Fatalf("resource completion stored response payload: status=%#v body=%q", responseStatus, responseBody)
+	}
+}
+
 type handlerWriter func(status *int, body *[]byte)
 
 func httpHandler(fn handlerWriter) http.Handler {

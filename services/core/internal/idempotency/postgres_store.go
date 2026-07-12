@@ -12,6 +12,7 @@ import (
 )
 
 var ErrStoreUnavailable = errors.New("idempotency store unavailable")
+var ErrResourceCompletionInvalid = errors.New("idempotency resource completion is invalid")
 
 type PostgresStore struct {
 	DB db.Beginner
@@ -36,71 +37,87 @@ func (s *PostgresStore) Begin(ctx context.Context, record Record) (BeginResult, 
 		RequestID: record.RequestID,
 		ActorID:   record.ActorID,
 	}, func(ctx context.Context, tx db.Tx) error {
-		if _, err := tx.Exec(ctx, `
+		var err error
+		result, err = s.beginTxAt(ctx, tx, record, cutoff)
+		return err
+	})
+	return result, err
+}
+
+func (s *PostgresStore) BeginTx(ctx context.Context, tx db.Tx, record Record) (BeginResult, error) {
+	if s == nil || tx == nil {
+		return BeginResult{}, ErrStoreUnavailable
+	}
+	cutoff := time.Now().UTC()
+	if record.ExpiresAt.IsZero() || !cutoff.Before(record.ExpiresAt) {
+		record.ExpiresAt = cutoff.Add(24 * time.Hour)
+	}
+	return s.beginTxAt(ctx, tx, record, cutoff)
+}
+
+func (s *PostgresStore) beginTxAt(ctx context.Context, tx db.Tx, record Record, cutoff time.Time) (BeginResult, error) {
+	if _, err := tx.Exec(ctx, `
 			DELETE FROM idempotency_record
 			WHERE tenant_id = $1 AND scope = $2 AND key = $3 AND expires_at <= $4
 			  AND (retention_hold_until IS NULL OR retention_hold_until <= $4)
 			  AND (reconciliation_hold_until IS NULL OR reconciliation_hold_until <= $4)
-		`, record.TenantID, record.Scope, record.Key, cutoff); err != nil {
-			return err
-		}
-		inserted, err := tx.Exec(ctx, `
+	`, record.TenantID, record.Scope, record.Key, cutoff); err != nil {
+		return BeginResult{}, err
+	}
+	inserted, err := tx.Exec(ctx, `
 			INSERT INTO idempotency_record (
 				tenant_id, scope, key, request_hash, state, actor_type, actor_id,
 				request_id, expires_at, created_at, updated_at
 			)
 			VALUES ($1, $2, $3, $4, 'in_progress', $5, $6, $7, $8, now(), now())
 			ON CONFLICT (tenant_id, scope, key) DO NOTHING
-		`, record.TenantID, record.Scope, record.Key, record.RequestHash, record.ActorType, record.ActorID, record.RequestID, record.ExpiresAt)
-		if err != nil {
-			return err
-		}
-		if inserted.RowsAffected() == 1 {
-			record.State = StateInProgress
-			result = BeginResult{Outcome: BeginStarted, Record: record}
-			return nil
-		}
+	`, record.TenantID, record.Scope, record.Key, record.RequestHash, record.ActorType, record.ActorID, record.RequestID, record.ExpiresAt)
+	if err != nil {
+		return BeginResult{}, err
+	}
+	if inserted.RowsAffected() == 1 {
+		record.State = StateInProgress
+		return BeginResult{Outcome: BeginStarted, Record: record}, nil
+	}
 
-		existing := Record{TenantID: record.TenantID, Scope: record.Scope, Key: record.Key}
-		var existingAgeSeconds float64
-		err = tx.QueryRow(ctx, `
+	existing := Record{TenantID: record.TenantID, Scope: record.Scope, Key: record.Key}
+	var existingAgeSeconds float64
+	err = tx.QueryRow(ctx, `
 			SELECT request_hash, COALESCE(response_status, 0), COALESCE(response_body::text, ''), state,
+			       COALESCE(resource_type, ''), COALESCE(resource_id, ''),
 			       actor_type, actor_id, request_id::text, expires_at,
 			       EXTRACT(EPOCH FROM ($4::timestamptz - created_at))::float8
 			FROM idempotency_record
 			WHERE tenant_id = $1 AND scope = $2 AND key = $3
 		`, record.TenantID, record.Scope, record.Key, cutoff).Scan(
-			&existing.RequestHash,
-			&existing.ResponseStatus,
-			&existing.ResponseBody,
-			&existing.State,
-			&existing.ActorType,
-			&existing.ActorID,
-			&existing.RequestID,
-			&existing.ExpiresAt,
-			&existingAgeSeconds,
-		)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrRecordNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if existing.RequestHash != record.RequestHash {
-			result = BeginResult{Outcome: BeginKeyReuse, Record: existing}
-			return nil
-		}
-		if existing.State == StateCompleted {
-			result = BeginResult{Outcome: BeginReplay, Record: existing}
-			return nil
-		}
-		_ = observability.RecordStorefrontGauge("storefront_api_idempotency_in_progress_age_seconds", map[string]string{
-			"scope": record.Scope,
-		}, existingAgeSeconds)
-		result = BeginResult{Outcome: BeginInProgress, Record: existing}
-		return nil
-	})
-	return result, err
+		&existing.RequestHash,
+		&existing.ResponseStatus,
+		&existing.ResponseBody,
+		&existing.State,
+		&existing.ResourceType,
+		&existing.ResourceID,
+		&existing.ActorType,
+		&existing.ActorID,
+		&existing.RequestID,
+		&existing.ExpiresAt,
+		&existingAgeSeconds,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return BeginResult{}, ErrRecordNotFound
+	}
+	if err != nil {
+		return BeginResult{}, err
+	}
+	if existing.RequestHash != record.RequestHash {
+		return BeginResult{Outcome: BeginKeyReuse, Record: existing}, nil
+	}
+	if existing.State == StateCompleted {
+		return BeginResult{Outcome: BeginReplay, Record: existing}, nil
+	}
+	_ = observability.RecordStorefrontGauge("storefront_api_idempotency_in_progress_age_seconds", map[string]string{
+		"scope": record.Scope,
+	}, existingAgeSeconds)
+	return BeginResult{Outcome: BeginInProgress, Record: existing}, nil
 }
 
 func (s *PostgresStore) Complete(ctx context.Context, tenantID string, scope string, key string, status int, body []byte) error {
@@ -140,4 +157,48 @@ func (s *PostgresStore) CompleteTx(ctx context.Context, tx db.Tx, tenantID strin
 		return ErrRecordNotFound
 	}
 	return nil
+}
+
+func (s *PostgresStore) CompleteResourceTx(ctx context.Context, tx db.Tx, completion ResourceCompletion) error {
+	if s == nil || tx == nil {
+		return ErrStoreUnavailable
+	}
+	if !validResourceCompletion(completion) {
+		return ErrResourceCompletionInvalid
+	}
+	updated, err := tx.Exec(ctx, `
+		UPDATE idempotency_record
+		SET state = 'completed',
+		    resource_type = $4,
+		    resource_id = $5,
+		    response_status = NULL,
+		    response_body = NULL,
+		    updated_at = now()
+		WHERE tenant_id = $1 AND scope = $2 AND key = $3
+		  AND state = 'in_progress'
+		  AND resource_type IS NULL
+		  AND resource_id IS NULL
+	`, completion.TenantID, completion.Scope, completion.Key, completion.ResourceType, completion.ResourceID)
+	if err != nil {
+		return err
+	}
+	if updated.RowsAffected() == 0 {
+		return ErrRecordNotFound
+	}
+	return nil
+}
+
+func validResourceCompletion(completion ResourceCompletion) bool {
+	for _, value := range []string{
+		completion.TenantID,
+		completion.Scope,
+		completion.Key,
+		completion.ResourceType,
+		completion.ResourceID,
+	} {
+		if value == "" || value != strings.TrimSpace(value) {
+			return false
+		}
+	}
+	return true
 }

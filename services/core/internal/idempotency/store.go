@@ -28,11 +28,21 @@ type Record struct {
 	RequestHash    string
 	ResponseStatus int
 	ResponseBody   []byte
+	ResourceType   string
+	ResourceID     string
 	State          string
 	ActorType      string
 	ActorID        string
 	RequestID      string
 	ExpiresAt      time.Time
+}
+
+type ResourceCompletion struct {
+	TenantID     string
+	Scope        string
+	Key          string
+	ResourceType string
+	ResourceID   string
 }
 
 type BeginResult struct {
