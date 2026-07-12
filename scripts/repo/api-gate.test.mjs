@@ -585,6 +585,22 @@ test("V2-029 contract gate rejects support or transfer material in operation exa
   assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-SUPPORT-BOUNDARY")?.status, "fail");
 });
 
+test("V2-029 contract gate keeps transfer material out of create operation examples", async () => {
+  const root = await createV2029ContractFixtureRoot("zapna-v2-029-create-operation-example");
+  const servicePath = join(root, "packages/api-contracts/openapi/core-service.v1.openapi.json");
+  const service = JSON.parse(await readFile(servicePath, "utf8"));
+  service.paths["/v1/uploads/stock-sheets"].post["x-zapna-example"] = {
+    upload_id: "00000000-0000-4000-8000-000000000000",
+    signed_url: "https://signed.invalid/secret",
+  };
+  await writeFile(servicePath, JSON.stringify(service));
+  const storefront = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
+
+  const checks = await apiGate.collectV2029UploadContractChecks(root, storefront);
+
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-SAFE-SCHEMAS")?.status, "fail");
+});
+
 test("V2-029 contract gate rejects route problem substitution and DB route metadata drift", async () => {
   const root = await createV2029ContractFixtureRoot("zapna-v2-029-route-reconcile");
   const servicePath = join(root, "packages/api-contracts/openapi/core-service.v1.openapi.json");
@@ -616,7 +632,7 @@ test("V2-029 contract gate rejects unexpected eighth DB route rows", async () =>
   assert.ok(routeMigration);
   const migrationPath = join(migrationRoot, routeMigration);
   const migration = await readFile(migrationPath, "utf8");
-  const extraRow = ",\n  ('00000000-0000-0000-0000-000000029299', '00000000-0000-0000-0000-000000029101', '/v1/uploads/unexpected', 'GET', 1, '1.0.0', 'active', 'bearer', false, false, false, '{}'::jsonb, '{}'::jsonb)";
+  const extraRow = ",\n  ('00000000-0000-0000-0000-000000029299', '00000000-0000-0000-0000-000000029101', '/v1/catalog/unexpected-v2-029-row', 'GET', 1, '1.0.0', 'active', 'bearer', false, false, false, '{}'::jsonb, '{}'::jsonb)";
   await writeFile(migrationPath, migration.replace("\nON CONFLICT (route_pattern, method, api_major)", `${extraRow}\nON CONFLICT (route_pattern, method, api_major)`));
   const storefront = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
 

@@ -20,7 +20,7 @@ const COMPAT_BASELINE_PATH = "packages/api-contracts/openapi/storefront-api.v1.c
 const SERVICE_OPENAPI_PATH = "packages/api-contracts/openapi/core-service.v1.openapi.json";
 const SERVICE_COMPAT_BASELINE_PATH = "packages/api-contracts/openapi/core-service.v1.compat-baseline.json";
 const FROZEN_STOREFRONT_COMPAT_BASELINE_SHA256 = "sha256:4a66041a7fee4abda0ccedf15eb0817eab4adca6df423b888e3ebf31b447d2fa";
-const FROZEN_SERVICE_COMPAT_BASELINE_SHA256 = "sha256:dbcca1bb702e52a216249d6968957c8cc0a05f7e465ea52272549c5031f51632";
+const FROZEN_SERVICE_COMPAT_BASELINE_SHA256 = "sha256:3f3ae13f5d469f2881234a0d942316bef60dfb77b607a9bf621f8965856071dd";
 const LEGACY_OPENAPI_ALIAS_PATH = "packages/api-contracts/openapi/core.v1.json";
 const LEGACY_COMPAT_ALIAS_PATH = "packages/api-contracts/openapi/core.v1.compat-baseline.json";
 const OLD_CLIENT_COMPAT_FIXTURE_PATH = "packages/api-contracts/fixtures/old-client-compatibility.v1.json";
@@ -1912,7 +1912,7 @@ export async function collectV2029UploadContractChecks(root, storefront) {
   const coreAlias = await readFile(join(root, LEGACY_OPENAPI_ALIAS_PATH), "utf8");
   const storefrontText = await readFile(join(root, OPENAPI_PATH), "utf8");
   const migrationEntries = (await readdir(join(root, "services/core/migrations"), { withFileTypes: true }))
-    .filter((entry) => entry.isFile() && /_v2_029_.*\.sql$/i.test(entry.name));
+    .filter((entry) => entry.isFile() && /_v2_029_(?:public|internal)_route_registry\.sql$/i.test(entry.name));
   const migrationSQL = (await Promise.all(migrationEntries.map((entry) =>
     readFile(join(root, "services/core/migrations", entry.name), "utf8")))).join("\n");
   const routeFindings = [];
@@ -2039,9 +2039,8 @@ export async function collectV2029UploadContractChecks(root, storefront) {
     const operation = service.paths?.[route.path]?.[route.method];
     schemaFindings.push(...collectNamedContractFields(operation, service, forbiddenPrivateFieldPattern, route.operationId)
       .map((finding) => `${finding} exposes forbidden private upload material`));
-    const annotationPattern = route.operationId.startsWith("create") ? persistenceOnlyFieldPattern : transferFieldPattern;
-    schemaFindings.push(...collectNamedContractFields(operationContractAnnotations(operation), service, annotationPattern, `${route.operationId}.annotations`)
-      .map((finding) => `${finding} exposes ${route.operationId.startsWith("create") ? "persistence-only" : "transfer"} material`));
+    schemaFindings.push(...collectNamedContractFields(operationContractAnnotations(operation), service, transferFieldPattern, `${route.operationId}.annotations`)
+      .map((finding) => `${finding} exposes transfer material outside an immediate create response`));
     for (const [surface, value] of [["parameters", operation?.parameters], ["request", operation?.requestBody]]) {
       schemaFindings.push(...collectNamedContractFields(value, service, transferFieldPattern, `${route.operationId}.${surface}`)
         .map((finding) => `${finding} exposes transfer material outside an immediate create response`));
@@ -2152,7 +2151,6 @@ function parseV2029RouteMigrationRows(sql) {
   const rowPattern = /\(\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*(\d+)\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*(true|false)\s*,\s*(true|false)\s*,\s*(true|false)\s*,/gi;
   for (const match of sql.matchAll(rowPattern)) {
     const [, routeVersionID, namespaceID, path, method, apiMajor, schemaVersion, status, authClass, idempotencyRequired, forceUpgradeAllowed, killSwitchAllowed] = match;
-    if (!path.startsWith("/v1/uploads") && !path.startsWith("/v1/internal/uploads")) continue;
     rows.push({
       routeVersionID,
       namespaceID,

@@ -550,11 +550,6 @@ func uploadCreateRouteRecord(kind string) RouteRecord {
 	record.ResponseSchema = "CreateUploadEnvelope"
 	record.Example = map[string]any{
 		"upload_id": "018f0f52-8c17-7a2e-8c2f-67a18d63d001",
-		"transfer": map[string]any{
-			"url":        "https://uploads.example.invalid/",
-			"fields":     map[string]any{"policy": "ephemeral-policy-value"},
-			"expires_at": "2026-07-12T10:10:00Z",
-		},
 	}
 	record.AuthAdapter = "ZapnaAuthAdapter"
 	record.TenantSource = TenantSourceJWTMembership

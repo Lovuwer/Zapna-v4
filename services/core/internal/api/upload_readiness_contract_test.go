@@ -133,3 +133,25 @@ func TestOpenAPIUploadProblemContractsMatchCentralRegistry(t *testing.T) {
 		}
 	}
 }
+
+func TestUploadCreateOperationExamplesExcludeEphemeralTransferMaterial(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument: %v", err)
+	}
+	paths := doc["paths"].(map[string]any)
+	for _, path := range []string{"/v1/uploads/stock-sheets", "/v1/uploads/product-images"} {
+		operation := paths[path].(map[string]any)["post"].(map[string]any)
+		operationExample, _ := json.Marshal(operation["x-zapna-example"])
+		for _, forbidden := range []string{"transfer", "url", "policy", "fields"} {
+			if strings.Contains(strings.ToLower(string(operationExample)), forbidden) {
+				t.Fatalf("%s operation example leaked %q: %s", path, forbidden, operationExample)
+			}
+		}
+		created := operation["responses"].(map[string]any)["201"].(map[string]any)
+		createdExample, _ := json.Marshal(created)
+		if !strings.Contains(strings.ToLower(string(createdExample)), "transfer") {
+			t.Fatalf("%s immediate create response lost transfer example: %s", path, createdExample)
+		}
+	}
+}

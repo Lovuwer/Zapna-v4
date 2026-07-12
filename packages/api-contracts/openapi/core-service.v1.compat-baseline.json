@@ -17475,13 +17475,6 @@
           "system.internal"
         ],
         "x-zapna-example": {
-          "transfer": {
-            "expires_at": "2026-07-12T10:10:00Z",
-            "fields": {
-              "policy": "ephemeral-policy-value"
-            },
-            "url": "https://uploads.example.invalid/"
-          },
           "upload_id": "018f0f52-8c17-7a2e-8c2f-67a18d63d001"
         },
         "x-zapna-force-upgrade-allowed": false,
@@ -17880,13 +17873,6 @@
           "system.internal"
         ],
         "x-zapna-example": {
-          "transfer": {
-            "expires_at": "2026-07-12T10:10:00Z",
-            "fields": {
-              "policy": "ephemeral-policy-value"
-            },
-            "url": "https://uploads.example.invalid/"
-          },
           "upload_id": "018f0f52-8c17-7a2e-8c2f-67a18d63d001"
         },
         "x-zapna-force-upgrade-allowed": false,
