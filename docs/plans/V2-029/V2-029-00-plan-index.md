@@ -93,7 +93,7 @@ These values close underspecified implementation gaps without broadening the nor
 - [x] Execute `V2-029-01-v2-032-negative-test-guardrail-repair.md` first. It repairs the known baseline false positive without reducing detection of active forbidden behavior.
 - [x] Execute `V2-029-02-upload-schema-rls-queries.md` next. It establishes the only durable upload, variant, and guard-policy records.
 - [x] Execute `V2-029-03-upload-domain-policy-capabilities.md` after Plan 02. It supplies states, stable problems, guard decisions, and capability vocabulary for every later route and worker.
-- [ ] Start Plan 07 Phase A after Plans 02 and 03 to teach the existing API gate to dispatch and validate V2-029 while verifying/reusing Plan 02's canonical namespace persistence/runtime entries. Do not mark Plan 07 complete yet.
+- [x] Start Plan 07 Phase A after Plans 02 and 03 to teach the existing API gate to dispatch and validate V2-029 while verifying/reusing Plan 02's canonical namespace persistence/runtime entries. Do not mark Plan 07 complete yet.
 - [ ] Execute `V2-029-04-signed-upload-create-finalize-apis.md` after Plans 02, 03, and Plan 07 Phase A.
 - [ ] Execute `V2-029-05-scan-image-processing-workers.md` after Plan 04 defines and verifies the upload storage interface; it may proceed independently from contract-gate work once that interface and lifecycle transitions are stable.
 - [ ] Execute `V2-029-06-safe-readiness-consumer-contracts.md` after Plans 04 and 05.
@@ -134,9 +134,10 @@ The execution is deliberately serial where files overlap. `postgres_store.go`, r
 - [x] Plan 01 completed on 2026-07-11 with evidence in `docs/release/production-readiness/v2-029/plan-01-verification.md`.
 - [x] Plan 02 completed on 2026-07-11 with slice-scope approval and evidence in `docs/release/production-readiness/v2-029/plan-02-verification.md`.
 - [x] Plan 03 completed on 2026-07-12 with slice-scope approval and evidence in `docs/release/production-readiness/v2-029/plan-03-verification.md`.
+- [x] Plan 07 Phase A completed on 2026-07-12 with clean remediation review and partial-slice evidence in `docs/release/production-readiness/v2-029/plan-07-verification.md`; Plan 07 remains in progress.
 - [x] Single delivery draft PR opened: [#3 feat: implement V2-029 uploads](https://github.com/Lovuwer/Zapna-v4/pull/3).
 - [x] Plan-set repair checkpoint completed on 2026-07-11: signed-transfer replay, provider/runtime wiring, route/capability registration, policy constants, evidence ownership, and final-verdict ordering gaps are closed in plan scope. Evidence: `docs/release/production-readiness/v2-029/plan-set-repair-verification.md`.
-- [ ] Plans 04 through 09 remain pending; Plan 07 Phase A is next.
+- [ ] Plans 04 through 09 remain pending; Plan 04 is next and Plan 07 Phase B remains gated by Plans 04 and 06.
 - [ ] Plan 09 independent review procedure completed and recorded, whether its verdict approves or blocks production readiness.
 - [ ] V2-029 production ready for the declared scope: Plan 09 records `APPROVE_PRODUCTION_READY` and the post-recording final validation gate exits zero. A blocking verdict or failed validation leaves this unchecked and PR #3 draft.
 - Production-readiness validation artifact: `Pending`; an approving S3 replaces this only with the immutable exact-S2 artifact/check pointer verified again by the exact-S3 required check.
@@ -150,10 +151,10 @@ Each slice owns `docs/release/production-readiness/v2-029/plan-XX-verification.m
 | 01 | Complete | `ab3304b909c6a6aef173125594749cccb957c421` plus status commit `3bb758a` | `docs/release/production-readiness/v2-029/plan-01-verification.md` | `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | None in slice scope |
 | 02 | Complete | `cae44ad231a47942ebdf2fed7e54fdab548cf118` through `25bb1b972b6ef905e764b9437c58740d60b2d199`; evidence/status `ff4a1a9450543278833ba8ae921e0479ebfd4aa1` | `docs/release/production-readiness/v2-029/plan-02-verification.md` | `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | None in slice scope |
 | 03 | Complete | `cd949d59b2bae4f127cfe0de13cc02527047d8da`; evidence/status `063ed777a7b5c5ebd227ba9cfd51b12819748e0d` | `docs/release/production-readiness/v2-029/plan-03-verification.md` | `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | None in slice scope |
-| 04 | Pending | — | `docs/release/production-readiness/v2-029/plan-04-verification.md` | Pending | Plan 07 Phase A |
+| 04 | Pending | — | `docs/release/production-readiness/v2-029/plan-04-verification.md` | Pending | None; next slice |
 | 05 | Pending | — | `docs/release/production-readiness/v2-029/plan-05-verification.md` | Pending | Plan 04 |
 | 06 | Pending | — | `docs/release/production-readiness/v2-029/plan-06-verification.md` | Pending | Plans 04, 05 |
-| 07 | Pending | — | `docs/release/production-readiness/v2-029/plan-07-verification.md` | Pending | Phase A then Plans 04, 06 |
+| 07 | In progress; Phase A complete | `0f6132a8c8a6a8266bf34162f6ef544eee834f71`; Phase A evidence `6b2002c489b25311c0b1836039df99fc57cba663` | `docs/release/production-readiness/v2-029/plan-07-verification.md` | Phase A review clean; full slice verdict pending | Plans 04, 06, then Phase B |
 | 08 | Pending | — | `docs/release/production-readiness/v2-029/plan-08-verification.md` | Pending | Plans 02–07 |
 | 09 | Pending | — | `docs/release/production-readiness/v2-029/plan-09-verification.md` | Pending | Plans 01–08 and deployment evidence |
 
