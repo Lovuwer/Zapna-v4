@@ -47,7 +47,7 @@ func PublicProblemCodes() []ProblemCode {
 	return slices.Clone(publicProblemCodes)
 }
 
-var indexedHeaderPathPattern = regexp.MustCompile(`^headers\[[0-9]+\]$`)
+var indexedFieldPathPattern = regexp.MustCompile(`^(?:headers|raw_values)\[[0-9]+\]$`)
 
 type ErrorReason string
 
@@ -61,6 +61,13 @@ const (
 	ErrorReasonInvalidMoney              ErrorReason = "invalid_money"
 	ErrorReasonInvalidQuantity           ErrorReason = "invalid_quantity"
 	ErrorReasonUnsupportedCandidate      ErrorReason = "unsupported_candidate"
+	ErrorReasonCSVEncodingUnsupported    ErrorReason = "csv_encoding_unsupported"
+	ErrorReasonCSVMalformed              ErrorReason = "csv_malformed"
+	ErrorReasonCSVParserContract         ErrorReason = "csv_parser_contract_invalid"
+	ErrorReasonMissingHeader             ErrorReason = "missing_header"
+	ErrorReasonNoDataRows                ErrorReason = "no_data_rows"
+	ErrorReasonFileTooLarge              ErrorReason = "file_too_large"
+	ErrorReasonTooManyRows               ErrorReason = "too_many_rows"
 )
 
 type FieldError struct {
@@ -135,6 +142,77 @@ func ErrorReasonOf(err error) (ErrorReason, bool) {
 	return reason, true
 }
 
+type CSVErrorCode string
+
+const (
+	CSVErrorEncodingUnsupported CSVErrorCode = "import_parser.encoding_unsupported"
+	CSVErrorMalformed           CSVErrorCode = "import_parser.csv_malformed"
+	CSVErrorParserContract      CSVErrorCode = "import_parser.parser_contract_invalid"
+)
+
+type csvError struct {
+	code          CSVErrorCode
+	reason        ErrorReason
+	logicalRecord uint64
+	line          int
+	column        int
+}
+
+func newCSVError(code CSVErrorCode, reason ErrorReason, logicalRecord uint64, line, column int) csvError {
+	if !validCSVErrorCode(code) {
+		code = CSVErrorParserContract
+	}
+	if !validErrorReason(reason) {
+		reason = ErrorReasonInvalidMetadata
+	}
+	return csvError{code: code, reason: reason, logicalRecord: logicalRecord, line: line, column: column}
+}
+
+func (err csvError) Error() string {
+	return fmt.Sprintf("%s reason=%s record=%d line=%d column=%d", err.code, err.reason, err.logicalRecord, err.line, err.column)
+}
+
+func (err csvError) CSVErrorCode() CSVErrorCode { return err.code }
+
+func (err csvError) SafeReason() ErrorReason { return err.reason }
+
+func CSVErrorCodeOf(err error) (CSVErrorCode, bool) {
+	var coded interface{ CSVErrorCode() CSVErrorCode }
+	if !errors.As(err, &coded) {
+		return "", false
+	}
+	code := coded.CSVErrorCode()
+	if !validCSVErrorCode(code) {
+		return "", false
+	}
+	return code, true
+}
+
+type parserProblem struct {
+	code   ProblemCode
+	reason ErrorReason
+}
+
+func newParserProblem(code ProblemCode, reason ErrorReason) parserProblem {
+	if !validProblemCode(code) {
+		code = problemUnknown
+	}
+	if !validErrorReason(reason) {
+		reason = ErrorReasonInvalidMetadata
+	}
+	return parserProblem{code: code, reason: reason}
+}
+
+func (err parserProblem) Error() string {
+	return fmt.Sprintf("%s reason=%s", err.code.Error(), err.reason)
+}
+
+func (err parserProblem) Unwrap() error { return err.code }
+
+func (err parserProblem) ProblemCode() ProblemCode { return err.code }
+
+func (err parserProblem) SafeReason() ErrorReason { return err.reason }
+
 type normalizationError struct {
 	candidate CandidateKey
 	reason    ErrorReason
@@ -169,7 +247,7 @@ func validFieldPath(fieldPath string) bool {
 	case "field", "source_sheet", "source_row", "raw_values":
 		return true
 	default:
-		return indexedHeaderPathPattern.MatchString(fieldPath)
+		return indexedFieldPathPattern.MatchString(fieldPath)
 	}
 }
 
@@ -183,7 +261,14 @@ func validErrorReason(reason ErrorReason) bool {
 		ErrorReasonHeaderValueAlignment,
 		ErrorReasonInvalidMoney,
 		ErrorReasonInvalidQuantity,
-		ErrorReasonUnsupportedCandidate:
+		ErrorReasonUnsupportedCandidate,
+		ErrorReasonCSVEncodingUnsupported,
+		ErrorReasonCSVMalformed,
+		ErrorReasonCSVParserContract,
+		ErrorReasonMissingHeader,
+		ErrorReasonNoDataRows,
+		ErrorReasonFileTooLarge,
+		ErrorReasonTooManyRows:
 		return true
 	default:
 		return false
@@ -192,4 +277,8 @@ func validErrorReason(reason ErrorReason) bool {
 
 func validNormalizationErrorReason(reason ErrorReason) bool {
 	return reason == ErrorReasonInvalidMoney || reason == ErrorReasonInvalidQuantity || reason == ErrorReasonUnsupportedCandidate
+}
+
+func validCSVErrorCode(code CSVErrorCode) bool {
+	return code == CSVErrorEncodingUnsupported || code == CSVErrorMalformed || code == CSVErrorParserContract
 }
