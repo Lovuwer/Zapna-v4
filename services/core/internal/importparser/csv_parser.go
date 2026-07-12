@@ -135,7 +135,7 @@ func ParseCSV(ctx context.Context, input CSVInput, options CSVParseOptions) (res
 			return CSVParseResult{}, err
 		}
 		if err := options.Consumer.Consume(parseContext, row); err != nil {
-			return CSVParseResult{}, newCSVError(CSVErrorParserContract, ErrorReasonCSVParserContract, logicalRecord, physicalLine, 1)
+			return CSVParseResult{}, classifyCSVConsumerError(parseContext, err, logicalRecord, physicalLine, 1)
 		}
 		if row.RowState == RowStateParserError {
 			result.RowCountError++
@@ -147,9 +147,17 @@ func ParseCSV(ctx context.Context, input CSVInput, options CSVParseOptions) (res
 		return CSVParseResult{}, newParserProblem(ProblemNoDataRows, ErrorReasonNoDataRows)
 	}
 	if err := options.Consumer.Commit(parseContext); err != nil {
-		return CSVParseResult{}, newCSVError(CSVErrorParserContract, ErrorReasonCSVParserContract, logicalRecord, 0, 0)
+		return CSVParseResult{}, classifyCSVConsumerError(parseContext, err, logicalRecord, 0, 0)
 	}
 	return result, nil
+}
+
+func classifyCSVConsumerError(parseContext context.Context, err error, logicalRecord uint64, line, column int) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(parseContext.Err(), context.Canceled) || errors.Is(parseContext.Err(), context.DeadlineExceeded) {
+		return newCSVError(CSVErrorTimeout, ErrorReasonCSVTimeout, logicalRecord, line, column)
+	}
+	return newCSVError(CSVErrorParserContract, ErrorReasonCSVParserContract, logicalRecord, line, column)
 }
 
 func recordIsBlank(record []string) bool {

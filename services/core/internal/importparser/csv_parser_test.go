@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -284,6 +285,40 @@ func TestCSVTransactionalConsumerCommitsOrAbortsProvisionalRows(t *testing.T) {
 	}
 }
 
+func TestCSVConsumerErrorsClassifyCancellationAndAbort(t *testing.T) {
+	content := []byte("ItemDesc,Rate\nTea,1.00\n")
+	ordinaryError := errors.New("consumer unavailable")
+	tests := []struct {
+		name           string
+		consumeError   error
+		commitError    error
+		expectedCode   CSVErrorCode
+		commitAttempts int
+	}{
+		{name: "consume direct canceled", consumeError: context.Canceled, expectedCode: CSVErrorTimeout},
+		{name: "consume wrapped canceled", consumeError: fmt.Errorf("wrapped: %w", context.Canceled), expectedCode: CSVErrorTimeout},
+		{name: "consume direct deadline", consumeError: context.DeadlineExceeded, expectedCode: CSVErrorTimeout},
+		{name: "consume wrapped deadline", consumeError: fmt.Errorf("wrapped: %w", context.DeadlineExceeded), expectedCode: CSVErrorTimeout},
+		{name: "consume ordinary", consumeError: ordinaryError, expectedCode: CSVErrorParserContract},
+		{name: "commit direct canceled", commitError: context.Canceled, expectedCode: CSVErrorTimeout, commitAttempts: 1},
+		{name: "commit wrapped canceled", commitError: fmt.Errorf("wrapped: %w", context.Canceled), expectedCode: CSVErrorTimeout, commitAttempts: 1},
+		{name: "commit direct deadline", commitError: context.DeadlineExceeded, expectedCode: CSVErrorTimeout, commitAttempts: 1},
+		{name: "commit wrapped deadline", commitError: fmt.Errorf("wrapped: %w", context.DeadlineExceeded), expectedCode: CSVErrorTimeout, commitAttempts: 1},
+		{name: "commit ordinary", commitError: ordinaryError, expectedCode: CSVErrorParserContract, commitAttempts: 1},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			consumer := &recordingParsedRowConsumer{consumeErr: test.consumeError, commitErr: test.commitError}
+			_, err := ParseCSV(context.Background(), CSVInput{Reader: bytes.NewReader(content), SizeBytes: int64(len(content))}, CSVParseOptions{Identity: csvTestIdentity(t), Consumer: consumer})
+			code, ok := CSVErrorCodeOf(err)
+			if !ok || code != test.expectedCode || !consumer.aborted || consumer.committed || consumer.commitAttempts != test.commitAttempts {
+				t.Fatalf("error code=%q/%t consumer=%#v err=%v", code, ok, consumer, err)
+			}
+		})
+	}
+}
+
 func TestCSVDeterminismAndStreamingSource(t *testing.T) {
 	content := readCSVFixture(t, "clean.csv")
 	first, err := parseCSVBytes(content, int64(len(content)))
@@ -431,15 +466,21 @@ func parseCSVBytesWithRetention(content []byte, declaredSize int64, retain bool)
 }
 
 type recordingParsedRowConsumer struct {
-	retain    bool
-	rows      []ParsedRow
-	consumed  int
-	committed bool
-	aborted   bool
+	retain         bool
+	rows           []ParsedRow
+	consumed       int
+	consumeErr     error
+	commitAttempts int
+	commitErr      error
+	committed      bool
+	aborted        bool
 }
 
 func (consumer *recordingParsedRowConsumer) Consume(_ context.Context, row ParsedRow) error {
 	consumer.consumed++
+	if consumer.consumeErr != nil {
+		return consumer.consumeErr
+	}
 	if consumer.retain {
 		consumer.rows = append(consumer.rows, row)
 	}
@@ -447,6 +488,10 @@ func (consumer *recordingParsedRowConsumer) Consume(_ context.Context, row Parse
 }
 
 func (consumer *recordingParsedRowConsumer) Commit(context.Context) error {
+	consumer.commitAttempts++
+	if consumer.commitErr != nil {
+		return consumer.commitErr
+	}
 	consumer.committed = true
 	return nil
 }
