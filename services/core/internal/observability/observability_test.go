@@ -83,6 +83,49 @@ func TestMetricDescriptorsUseExactNamesAndLowCardinalityLabels(t *testing.T) {
 	}
 }
 
+func TestV2029UploadMetricDescriptorsAreCompleteAndBounded(t *testing.T) {
+	descriptors := RequiredMetricDescriptors()
+	byName := map[string]MetricDescriptor{}
+	for _, descriptor := range descriptors {
+		byName[descriptor.Name] = descriptor
+	}
+	required := map[string][]string{
+		"upload_requests_total":                {"kind", "result", "problem_code", "env"},
+		"upload_finalize_rejections_total":     {"kind", "problem_code", "env"},
+		"upload_scan_transitions_total":        {"kind", "state", "result", "env"},
+		"upload_processing_failures_total":     {"kind", "state", "problem_code", "env"},
+		"upload_ready_checks_total":            {"kind", "result", "problem_code", "env"},
+		"upload_emergency_pause_active":        {"env"},
+		"upload_storage_operations_total":      {"kind", "result", "problem_code", "env"},
+		"upload_scan_queue_oldest_age_seconds": {"kind", "env"},
+		"upload_scanner_up":                    {"env"},
+		"upload_scanner_signature_age_seconds": {"env"},
+		"upload_scanner_signatures_fresh":      {"env"},
+		"upload_worker_lease_reclaims_total":   {"kind", "result", "env"},
+	}
+	for name, labels := range required {
+		descriptor, ok := byName[name]
+		if !ok {
+			t.Fatalf("missing V2-029 upload metric descriptor %s", name)
+		}
+		if !sameStringSet(descriptor.Labels, labels) {
+			t.Fatalf("%s labels = %v, want %v", name, descriptor.Labels, labels)
+		}
+	}
+	for _, descriptor := range descriptors {
+		if !strings.HasPrefix(descriptor.Name, "upload_") {
+			continue
+		}
+		for _, label := range descriptor.Labels {
+			for _, forbidden := range []string{"upload_id", "store_id", "outlet_id", "actor_id", "filename", "checksum", "variant_ref", "key", "url"} {
+				if label == forbidden {
+					t.Fatalf("%s uses forbidden upload label %s", descriptor.Name, label)
+				}
+			}
+		}
+	}
+}
+
 func TestStorefrontMetricDescriptorsCoverOperationalAlertSupportSignals(t *testing.T) {
 	descriptors := RequiredStorefrontMetricDescriptors()
 	byName := map[string]MetricDescriptor{}
