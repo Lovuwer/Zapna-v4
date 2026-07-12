@@ -39,6 +39,14 @@ at the same time.
   vague "handle edge cases" instructions in production-facing work.
 - Do not claim completion until verification has actually run.
 
+## Long-Term Maintainability
+
+Long term maintainability is a core priority. If you add new functionality,
+first check if there is shared logic that can be extracted to a separate
+module. Duplicate logic across multiple files is a code smell and should be
+avoided. Don't be afraid to change existing code. Don't take shortcuts by just
+adding local logic to solve a problem.
+
 ## Verification Before Completion
 
 Every implementation agent must use the `verification-before-completion`
@@ -56,30 +64,25 @@ For every completed task, record:
 If a required verification command cannot run, the task is blocked, not done.
 Agent confidence is not evidence. Previous output is not fresh evidence.
 
-## Code Review Model Policy
+## MODEL-ORCHESTRATION: Agent And Model Workflow
 
-After a GPT-5.6 implementation agent finishes and verifies work, independent
-`gpt-5.6 Luna` reviewers must review the implementation against the relevant
-plan and spec before the work is treated as review-clean.
+Before selecting models, dispatching implementation or review agents,
+adjudicating findings, or deciding production readiness, read
+[`docs/agent-guides/model-orchestration.md`](docs/agent-guides/model-orchestration.md).
 
-Use `gpt-5.6 Luna` with reasoning effort `high` by default. Use `xhigh` for
-high-risk changes involving RLS, auth, payments, privacy, migrations,
-production-readiness gates, or repeated review loops.
-
-GPT Luna and GPT-5.6 Terra reviewers may also be used for code review,
-including as lower-cost supplementary passes. When a task, PR, or higher-level
-policy explicitly mandates a reviewer model or reasoning effort, that required
-review remains mandatory and Luna or Terra must not replace it.
-
-When a change has separable review surfaces, spawn multiple independent
-`gpt-5.6 Luna` reviewers in parallel and give each reviewer a bounded focus.
-Fix valid findings, rerun the required verification, rerun the
-`gpt-5.6 Luna` review, and repeat until there are no valid blocking or
-material bug findings. Do not chase stylistic nits or low-value perfection.
-
-`gpt-5.6 Luna` code review is required review input, not automatic production
-approval. Implementation agents still cannot self-approve production readiness.
-Do not use `gpt-5.4-mini` for required code-review loops.
+- GPT-5.6 is the default implementation owner.
+- Terra owns architecture, source authority, material-finding adjudication, and
+  independent production-readiness decisions.
+- Luna owns forensic code, security, concurrency, failure-path, test, and
+  evidence review.
+- Never use GPT-5.4 or GPT-5.5 for any repository task.
+- Use deterministic checks without agent review for trivial non-behavioral
+  changes.
+- Reviewer findings must be reproduced or proven before repair.
+- Reviewers cannot approve their own implementation.
+- Parallelize independent work, but serialize overlapping edits and
+  resource-contended verification.
+- Only material P0-P2 findings restart a repair and fresh-review loop.
 
 ## Independent Production Readiness Review
 
