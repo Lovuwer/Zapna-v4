@@ -33,8 +33,8 @@ type HeaderDictionary struct {
 
 func DefaultHeaderDictionary() HeaderDictionary {
 	dictionary := HeaderDictionary{version: HeaderDictionaryVersionV1, aliases: make(map[string][]CandidateKey)}
-	dictionary.add(CandidateItemCode, "item code", "itemcode", "stock item", "product code", "item no", "sku", "plu", "name")
-	dictionary.add(CandidateBarcode, "barcode", "ean", "gtin", "upc")
+	dictionary.add(CandidateItemCode, "item code", "itemcode", "stock item", "product code", "item no", "sku", "name")
+	dictionary.add(CandidateBarcode, "barcode", "plu", "ean", "gtin", "upc")
 	dictionary.add(CandidateDisplayName, "itemdesc", "item desc", "item name", "stock item name", "product name", "description", "name")
 	dictionary.add(CandidateBrand, "brand", "manufacturer", "company")
 	dictionary.add(CandidateCategory, "category", "group", "item group", "stock group", "department")

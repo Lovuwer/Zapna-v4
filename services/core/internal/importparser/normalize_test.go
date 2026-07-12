@@ -22,6 +22,8 @@ func TestHeaderDictionaryResolvesVersionedUnicodeAliasesWithoutMappingAuthority(
 		{header: " \ufeffItemDesc ", want: []CandidateKey{CandidateDisplayName}},
 		{header: "RATE", want: []CandidateKey{CandidateSellingPricePaise}},
 		{header: "Bal", want: []CandidateKey{CandidateStockQuantity}},
+		{header: "SKU", want: []CandidateKey{CandidateItemCode}},
+		{header: "PLU", want: []CandidateKey{CandidateBarcode}},
 		{header: "selling-price", want: []CandidateKey{CandidateSellingPricePaise}},
 		{header: "HSN/SAC", want: []CandidateKey{CandidateTaxHints}},
 		{header: "Name", want: []CandidateKey{CandidateItemCode, CandidateDisplayName}},

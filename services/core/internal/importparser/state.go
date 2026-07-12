@@ -84,7 +84,7 @@ type SupersessionDecision struct {
 }
 
 func EvaluateSupersession(prior, newer RunSnapshot) SupersessionDecision {
-	allowed := prior.ParseRunID != "" && newer.ParseRunID != "" && prior.ParseRunID != newer.ParseRunID &&
+	allowed := prior.State == RunStateStaged && prior.ParseRunID != "" && newer.ParseRunID != "" && prior.ParseRunID != newer.ParseRunID &&
 		prior.Scope.valid() && prior.Scope == newer.Scope && newer.Sequence > prior.Sequence && newer.State == RunStateStaged
 	if !allowed {
 		return SupersessionDecision{NewState: prior.State, PriorRowsRemainImmutable: true, PriorHandoffEligible: HandoffEligible(prior.State)}

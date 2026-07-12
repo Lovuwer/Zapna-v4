@@ -36,12 +36,12 @@ func NormalizeMoneyPaise(raw string) (*string, error) {
 		return nil, nil
 	}
 	if !moneyPattern.MatchString(value) {
-		return nil, NormalizationError{Candidate: CandidateSellingPricePaise, Reason: "invalid_money"}
+		return nil, newNormalizationError(CandidateSellingPricePaise, ErrorReasonInvalidMoney)
 	}
 	parts := strings.SplitN(value, ".", 2)
 	rupees, ok := new(big.Int).SetString(parts[0], 10)
 	if !ok {
-		return nil, NormalizationError{Candidate: CandidateSellingPricePaise, Reason: "invalid_money"}
+		return nil, newNormalizationError(CandidateSellingPricePaise, ErrorReasonInvalidMoney)
 	}
 	paise := new(big.Int).Mul(rupees, big.NewInt(100))
 	if len(parts) == 2 {
@@ -51,7 +51,7 @@ func NormalizeMoneyPaise(raw string) (*string, error) {
 		}
 		fractionPaise, ok := new(big.Int).SetString(fraction, 10)
 		if !ok {
-			return nil, NormalizationError{Candidate: CandidateSellingPricePaise, Reason: "invalid_money"}
+			return nil, newNormalizationError(CandidateSellingPricePaise, ErrorReasonInvalidMoney)
 		}
 		paise.Add(paise, fractionPaise)
 	}
@@ -65,7 +65,7 @@ func NormalizeQuantity(raw string) (*string, error) {
 		return nil, nil
 	}
 	if !quantityPattern.MatchString(value) {
-		return nil, NormalizationError{Candidate: CandidateStockQuantity, Reason: "invalid_quantity"}
+		return nil, newNormalizationError(CandidateStockQuantity, ErrorReasonInvalidQuantity)
 	}
 	negative := strings.HasPrefix(value, "-")
 	unsigned := strings.TrimPrefix(value, "-")
@@ -91,7 +91,7 @@ func NormalizeQuantity(raw string) (*string, error) {
 
 func NormalizeCandidate(candidate CandidateKey, sourceHeader, raw string) (AdvisoryCandidate, error) {
 	if !validCandidateKey(candidate) {
-		return AdvisoryCandidate{}, NormalizationError{Candidate: candidate, Reason: "unsupported_candidate"}
+		return AdvisoryCandidate{}, newNormalizationError(candidate, ErrorReasonUnsupportedCandidate)
 	}
 	result := AdvisoryCandidate{Candidate: candidate, SourceHeader: sourceHeader}
 	var err error
@@ -110,7 +110,7 @@ func NormalizeCandidate(candidate CandidateKey, sourceHeader, raw string) (Advis
 		result.ReasonCode = ReasonTextV1
 	}
 	if err != nil {
-		return AdvisoryCandidate{}, NormalizationError{Candidate: candidate, Reason: normalizationFailureReason(candidate)}
+		return AdvisoryCandidate{}, newNormalizationError(candidate, normalizationFailureReason(candidate))
 	}
 	if result.NormalizedValue == nil {
 		result.ReasonCode = ReasonAbsentV1
@@ -118,9 +118,9 @@ func NormalizeCandidate(candidate CandidateKey, sourceHeader, raw string) (Advis
 	return result, nil
 }
 
-func normalizationFailureReason(candidate CandidateKey) string {
+func normalizationFailureReason(candidate CandidateKey) ErrorReason {
 	if candidate == CandidateStockQuantity {
-		return "invalid_quantity"
+		return ErrorReasonInvalidQuantity
 	}
-	return "invalid_money"
+	return ErrorReasonInvalidMoney
 }
