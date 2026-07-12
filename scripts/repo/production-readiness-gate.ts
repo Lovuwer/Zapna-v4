@@ -380,7 +380,7 @@ export async function evaluateV2029PreReview({ root = process.cwd(), packet, led
   }
 }
 
-export async function evaluateV2029Final({ root = process.cwd(), packet, ledger, preReview, verdict, evaluationHeadSha } = {}) {
+export async function evaluateV2029Final({ root = process.cwd(), packet, ledger, preReview, verdict, evaluationHeadSha, trustedReviewAttestation, trustedReviewMetadata } = {}) {
   const pack = await import("./production-readiness-pack.ts");
   const expectedPreReview = await evaluateV2029PreReview({ root, packet, ledger });
   if (pack.sha256CanonicalJson(preReview) !== pack.sha256CanonicalJson(expectedPreReview)) {
@@ -417,7 +417,6 @@ export async function evaluateV2029Final({ root = process.cwd(), packet, ledger,
     "docs/release/production-readiness/v2-029/independent-review.md",
     "docs/release/production-readiness/v2-029/production-readiness-verdict.json",
     "docs/release/production-readiness/v2-029/plan-09-verification.md",
-    "docs/release/production-readiness/v2-029/trusted-review-attestation.json",
   ];
   const missing = requiredReviewPaths.filter((path) => !reviewDelta.includes(path));
   if (disallowed.length > 0 || missing.length > 0) {
@@ -436,13 +435,8 @@ export async function evaluateV2029Final({ root = process.cwd(), packet, ledger,
   }
   const independentReviewPath = requiredReviewPaths[3];
   const independentReview = await v2029Git(root, ["show", `${head}:${independentReviewPath}`]);
-  const attestationPath = requiredReviewPaths[6];
-  let attestation;
-  try {
-    attestation = JSON.parse(await v2029Git(root, ["show", `${head}:${attestationPath}`]));
-  } catch (error) {
-    throw new Error(`V2-029 trusted external review attestation is missing or malformed: ${error.message}`);
-  }
+  const attestation = trustedReviewAttestation;
+  const attestationMetadata = trustedReviewMetadata;
   const reviewBindings = new Map(independentReview.split(/\r?\n/).slice(1).map((line) => {
     const separator = line.indexOf(":");
     return separator > 0 ? [line.slice(0, separator).trim(), line.slice(separator + 1).trim()] : [line, ""];
@@ -491,10 +485,58 @@ export async function evaluateV2029Final({ root = process.cwd(), packet, ledger,
     || pack.sha256CanonicalJson(attestation) !== pack.sha256CanonicalJson(expectedAttestation)) {
     throw new Error("V2-029 trusted external review attestation is invalid or self-approved.");
   }
+  const expectedAttestationMetadata = {
+    schema_version: "v2-029-trusted-review-metadata.v1",
+    verification_source: "github-api-and-attestation-verify",
+    repository: "Lovuwer/Zapna-v4",
+    workflow_path: ".github/workflows/repo-baseline.yml",
+    review_run_id: attestation.review_run_id,
+    review_artifact_id: attestation.review_artifact_id,
+    artifact_name: `v2-029-independent-review-${ledger.reviewed_implementation_sha}`,
+    run_head_sha: ledger.reviewed_implementation_sha,
+    reviewer_subject: attestation.reviewer_subject,
+    implementation_owner_subject: attestation.implementation_owner_subject,
+    api_verified: true,
+    signature_verified: true,
+    provenance_verified: true,
+    attestation_sha256: pack.sha256CanonicalJson(attestation),
+  };
+  if (pack.sha256CanonicalJson(attestationMetadata) !== pack.sha256CanonicalJson(expectedAttestationMetadata)) {
+    throw new Error("V2-029 external review metadata/API/signature/provenance verification is missing or invalid.");
+  }
   if (verdict.reviewer !== reviewer || verdict.independence_attestation !== expectedIndependenceAttestation
     || verdict.independent_review_sha256 !== pack.sha256CanonicalJson(independentReview)
-    || verdict.trusted_review_attestation_sha256 !== pack.sha256CanonicalJson(attestation)) {
+    || verdict.trusted_review_attestation_sha256 !== pack.sha256CanonicalJson(attestation)
+    || verdict.trusted_review_metadata_sha256 !== pack.sha256CanonicalJson(attestationMetadata)
+    || verdict.review_run_id !== attestation.review_run_id || verdict.review_artifact_id !== attestation.review_artifact_id) {
     throw new Error("V2-029 verdict is not bound to the exact substantive independent review artifact.");
+  }
+  const s1Plan09Evidence = await v2029Git(root, ["show", `${head}:docs/release/production-readiness/v2-029/plan-09-verification.md`]);
+  const s1EvidenceFields = v2029ColonFields(s1Plan09Evidence);
+  const expectedS1Fields = new Map([
+    ["schema_version", "v2-029-plan-09-verification.v1"],
+    ["target_sha", ledger.target_sha], ["base_sha", ledger.base_sha],
+    ["reviewed_implementation_sha", ledger.reviewed_implementation_sha],
+    ["packet_sha256", requiredBindings.packet_sha256], ["ledger_sha256", requiredBindings.ledger_sha256],
+    ["pre_review_output_sha256", requiredBindings.pre_review_output_sha256],
+    ["reviewer", verdict.reviewer], ["verdict", verdict.verdict],
+    ["independent_review_sha256", pack.sha256CanonicalJson(independentReview)],
+    ["trusted_review_attestation_sha256", pack.sha256CanonicalJson(attestation)],
+    ["trusted_review_metadata_sha256", pack.sha256CanonicalJson(attestationMetadata)],
+    ["review_run_id", attestation.review_run_id], ["review_artifact_id", attestation.review_artifact_id],
+    ["pre_review_command", "repo:production-ready --spec V2-029 --phase pre-review"],
+    ["pre_review_exit_code", "0"],
+  ]);
+  if (!s1Plan09Evidence.split(/\r?\n/).includes("## Independent Review Evidence")
+    || s1Plan09Evidence.includes("## Final Evaluation Evidence")) {
+    throw new Error("V2-029 S1 Plan09 evidence must contain only the substantive independent-review section.");
+  }
+  for (const [key, expected] of expectedS1Fields) {
+    if (s1EvidenceFields.get(key) !== expected) throw new Error(`V2-029 S1 Plan09 evidence field mismatch for ${key}.`);
+  }
+  const blockers = s1EvidenceFields.get("blockers");
+  if (!blockers || (verdict.verdict === "APPROVE_PRODUCTION_READY" ? blockers !== "none" : blockers === "none")) {
+    throw new Error("V2-029 S1 Plan09 evidence blockers do not match the exact verdict.");
   }
   return {
     schema_version: "v2-029-final-evaluation.v1",
@@ -514,11 +556,11 @@ export async function evaluateV2029Final({ root = process.cwd(), packet, ledger,
   };
 }
 
-export async function validateV2029Final({ root = process.cwd(), packet, ledger, preReview, verdict, evaluation, pairSha, resultSha, eventBaseSha, configuredTargetTipSha } = {}) {
+export async function validateV2029Final({ root = process.cwd(), packet, ledger, preReview, verdict, evaluation, pairSha, resultSha, eventBaseSha, configuredTargetTipSha, trustedReviewAttestation, trustedReviewMetadata } = {}) {
   const pack = await import("./production-readiness-pack.ts");
   if (!eventBaseSha || eventBaseSha !== ledger.target_sha) throw new Error("V2-029 PR event base SHA drifted from frozen T0.");
   if (!configuredTargetTipSha || configuredTargetTipSha !== ledger.target_sha) throw new Error("V2-029 configured target branch current tip drifted from frozen T0.");
-  const expectedEvaluation = await evaluateV2029Final({ root, packet, ledger, preReview, verdict, evaluationHeadSha: pairSha });
+  const expectedEvaluation = await evaluateV2029Final({ root, packet, ledger, preReview, verdict, evaluationHeadSha: pairSha, trustedReviewAttestation, trustedReviewMetadata });
   if (pack.sha256CanonicalJson(evaluation) !== pack.sha256CanonicalJson(expectedEvaluation)) {
     throw new Error("V2-029 final evaluation artifact binding is stale or changed.");
   }
@@ -545,13 +587,15 @@ export async function validateV2029Final({ root = process.cwd(), packet, ledger,
   const plan09EvidencePath = "docs/release/production-readiness/v2-029/plan-09-verification.md";
   if (!resultDelta.includes(plan09EvidencePath)) throw new Error("V2-029 exact S2 must commit substantive plan-09 verification evidence.");
   const plan09Evidence = await v2029Git(root, ["show", `${head}:${plan09EvidencePath}`]);
+  const s1Plan09Evidence = await v2029Git(root, ["show", `${pairSha}:${plan09EvidencePath}`]);
+  const expectedAppendPrefix = `${s1Plan09Evidence.replace(/\s+$/, "")}\n\n## Final Evaluation Evidence\n`;
+  if (!plan09Evidence.replace(/\r\n/g, "\n").startsWith(expectedAppendPrefix.replace(/\r\n/g, "\n"))) {
+    throw new Error("V2-029 S2 Plan09 evidence must append final evaluation fields without deleting or replacing S1 review evidence.");
+  }
   if (!plan09Evidence.split(/\r?\n/).includes("## Final Evaluation Evidence")) {
     throw new Error("V2-029 S2 plan-09 evidence is missing the required final evaluation section.");
   }
-  const evidenceFields = new Map(plan09Evidence.split(/\r?\n/).map((line) => {
-    const separator = line.indexOf(":");
-    return separator > 0 ? [line.slice(0, separator).trim(), line.slice(separator + 1).trim()] : [line, ""];
-  }));
+  const evidenceFields = v2029ColonFields(plan09Evidence);
   const expectedEvidenceFields = new Map([
     ["schema_version", "v2-029-plan-09-verification.v1"],
     ["target_sha", ledger.target_sha],
@@ -603,12 +647,12 @@ export async function validateV2029Final({ root = process.cwd(), packet, ledger,
   };
 }
 
-export async function validateV2029StatusConfirmation({ root = process.cwd(), packet, ledger, preReview, verdict, evaluation, pairSha, resultSha, s2Validation, s2CommandMetadata, statusSha, eventBaseSha, configuredTargetTipSha } = {}) {
+export async function validateV2029StatusConfirmation({ root = process.cwd(), packet, ledger, preReview, verdict, evaluation, pairSha, resultSha, s2Validation, s2CommandMetadata, statusSha, eventBaseSha, configuredTargetTipSha, trustedReviewAttestation, trustedReviewMetadata } = {}) {
   const pack = await import("./production-readiness-pack.ts");
   if (verdict?.verdict !== "APPROVE_PRODUCTION_READY" || evaluation?.status !== "pass") {
     throw new Error("V2-029 S3 status confirmation requires an approving verdict and zero S2 evaluation.");
   }
-  const expectedS2 = await validateV2029Final({ root, packet, ledger, preReview, verdict, evaluation, pairSha, resultSha, eventBaseSha, configuredTargetTipSha });
+  const expectedS2 = await validateV2029Final({ root, packet, ledger, preReview, verdict, evaluation, pairSha, resultSha, eventBaseSha, configuredTargetTipSha, trustedReviewAttestation, trustedReviewMetadata });
   if (pack.sha256CanonicalJson(s2Validation) !== pack.sha256CanonicalJson(expectedS2)) {
     throw new Error("V2-029 immutable exact-S2 validation artifact is missing, stale, or changed.");
   }
@@ -696,6 +740,13 @@ function v2029FinalDeltaAllowed(path) {
     || path === "docs/plans/V2-029/V2-029-09-independent-production-readiness-review.md";
 }
 
+function v2029ColonFields(content) {
+  return new Map(String(content).split(/\r?\n/).map((line) => {
+    const separator = line.indexOf(":");
+    return separator > 0 ? [line.slice(0, separator).trim(), line.slice(separator + 1).trim()] : [line, ""];
+  }));
+}
+
 async function v2029RequireCheckboxOnlyDelta(root, beforeSha, afterSha, path) {
   const before = (await v2029Git(root, ["show", `${beforeSha}:${path}`])).replace(/\r\n/g, "\n").split("\n");
   const after = (await v2029Git(root, ["show", `${afterSha}:${path}`])).replace(/\r\n/g, "\n").split("\n");
@@ -716,7 +767,6 @@ function v2029ReviewDeltaAllowed(path) {
     "docs/release/production-readiness/v2-029/independent-review.md",
     "docs/release/production-readiness/v2-029/production-readiness-verdict.json",
     "docs/release/production-readiness/v2-029/plan-09-verification.md",
-    "docs/release/production-readiness/v2-029/trusted-review-attestation.json",
   ]).has(path);
 }
 
@@ -3204,17 +3254,21 @@ async function main() {
     } else if (phase === "final" && mode === "evaluate") {
       const preReview = await v2029ReadJson(root, valueAfter("--pre-review") ?? "docs/release/production-readiness/v2-029/pre-review-output.json");
       const verdict = await v2029ReadJson(root, valueAfter("--verdict") ?? "docs/release/production-readiness/v2-029/production-readiness-verdict.json");
-      result = await evaluateV2029Final({ root, packet, ledger, preReview, verdict, evaluationHeadSha: valueAfter("--pair-sha") });
+      const trustedReviewAttestation = await v2029ReadJson(root, valueAfter("--trusted-review-attestation"));
+      const trustedReviewMetadata = await v2029ReadJson(root, valueAfter("--trusted-review-metadata"));
+      result = await evaluateV2029Final({ root, packet, ledger, preReview, verdict, evaluationHeadSha: valueAfter("--pair-sha"), trustedReviewAttestation, trustedReviewMetadata });
     } else if (phase === "final" && mode === "validate") {
       const preReview = await v2029ReadJson(root, valueAfter("--pre-review") ?? "docs/release/production-readiness/v2-029/pre-review-output.json");
       const verdict = await v2029ReadJson(root, valueAfter("--verdict") ?? "docs/release/production-readiness/v2-029/production-readiness-verdict.json");
       const evaluation = await v2029ReadJson(root, valueAfter("--evaluation"));
+      const trustedReviewAttestation = await v2029ReadJson(root, valueAfter("--trusted-review-attestation"));
+      const trustedReviewMetadata = await v2029ReadJson(root, valueAfter("--trusted-review-metadata"));
       const s2ValidationPath = valueAfter("--s2-validation");
       if (s2ValidationPath) {
         const s2Validation = await v2029ReadJson(root, s2ValidationPath);
         const s2CommandMetadata = await v2029ReadJson(root, valueAfter("--s2-command-metadata"));
         result = await validateV2029StatusConfirmation({
-          root, packet, ledger, preReview, verdict, evaluation, s2Validation, s2CommandMetadata,
+          root, packet, ledger, preReview, verdict, evaluation, s2Validation, s2CommandMetadata, trustedReviewAttestation, trustedReviewMetadata,
           pairSha: evaluation.evaluation_head_sha,
           resultSha: s2Validation.result_sha,
           statusSha: valueAfter("--result-sha"),
@@ -3223,7 +3277,7 @@ async function main() {
         });
       } else {
         result = await validateV2029Final({
-          root, packet, ledger, preReview, verdict, evaluation,
+          root, packet, ledger, preReview, verdict, evaluation, trustedReviewAttestation, trustedReviewMetadata,
           pairSha: valueAfter("--pair-sha") ?? evaluation.evaluation_head_sha,
           resultSha: valueAfter("--result-sha"),
           eventBaseSha: valueAfter("--target-sha"),

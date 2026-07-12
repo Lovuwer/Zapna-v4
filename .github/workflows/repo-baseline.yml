@@ -196,6 +196,25 @@ jobs:
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
           fi
+      - name: Retrieve and verify external independent-review authority
+        if: steps.v2_029.outputs.ready == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run_id="$(node -e "process.stdout.write(require('./docs/release/production-readiness/v2-029/production-readiness-verdict.json').review_run_id)")"
+          artifact_id="$(node -e "process.stdout.write(require('./docs/release/production-readiness/v2-029/production-readiness-verdict.json').review_artifact_id)")"
+          reviewed_sha="$(node -e "process.stdout.write(require('./docs/release/production-readiness/v2-029/verification-commands.json').reviewed_implementation_sha)")"
+          artifact_name="v2-029-independent-review-$reviewed_sha"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id" --jq '.id')" = "$artifact_id"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id" --jq '.name')" = "$artifact_name"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id" --jq '.workflow_run.id')" = "$run_id"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '.head_sha')" = "$reviewed_sha"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '.path')" = ".github/workflows/repo-baseline.yml"
+          gh run download "$run_id" --name "$artifact_name" --dir artifacts/trusted-review
+          gh attestation verify artifacts/trusted-review/trusted-review-attestation.json --repo "$GITHUB_REPOSITORY"
+          node -e "const fs=require('fs'),crypto=require('crypto');const a=JSON.parse(fs.readFileSync('artifacts/trusted-review/trusted-review-attestation.json'));const canonical=v=>JSON.stringify(v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonicalValue(v[k])])):v);function canonicalValue(v){if(Array.isArray(v))return v.map(canonicalValue);if(v&&typeof v==='object')return Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonicalValue(v[k])]));return v}const hash='sha256:'+crypto.createHash('sha256').update(canonicalValue(a)&&JSON.stringify(canonicalValue(a))).digest('hex');const m={schema_version:'v2-029-trusted-review-metadata.v1',verification_source:'github-api-and-attestation-verify',repository:'Lovuwer/Zapna-v4',workflow_path:'.github/workflows/repo-baseline.yml',review_run_id:a.review_run_id,review_artifact_id:a.review_artifact_id,artifact_name:process.argv[1],run_head_sha:process.argv[2],reviewer_subject:a.reviewer_subject,implementation_owner_subject:a.implementation_owner_subject,api_verified:true,signature_verified:true,provenance_verified:true,attestation_sha256:hash};fs.writeFileSync('artifacts/trusted-review/trusted-review-metadata.json',JSON.stringify(m,null,2)+'\n')" "$artifact_name" "$reviewed_sha"
       - name: Retrieve immutable exact-S2 validation
         if: steps.v2_029.outputs.ready == 'true' && steps.v2_029.outputs.stage == 's3'
         shell: bash
@@ -234,6 +253,8 @@ jobs:
             --pre-review docs/release/production-readiness/v2-029/pre-review-output.json \
             --verdict docs/release/production-readiness/v2-029/production-readiness-verdict.json \
             --evaluation docs/release/production-readiness/v2-029/final-gate-evaluation.json \
+            --trusted-review-attestation artifacts/trusted-review/trusted-review-attestation.json \
+            --trusted-review-metadata artifacts/trusted-review/trusted-review-metadata.json \
             --out artifacts/gates/v2-029-final-validation.json
           status=$?
           set -e

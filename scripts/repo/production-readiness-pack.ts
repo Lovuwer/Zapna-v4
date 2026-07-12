@@ -1006,6 +1006,10 @@ export async function createV2029ImmutableArtifacts(options) {
   const manifest = await v2029Manifest(context.root, context.targetSha, context.reviewedSha);
   const governingInputs = await v2029GoverningInputs(context.root, context.reviewedSha, options);
   const verificationCommands = await v2029VerificationCommands(context, options);
+  const generationId = sha256CanonicalJson({
+    target_sha: context.targetSha, base_sha: context.baseSha, reviewed_implementation_sha: context.reviewedSha,
+    manifest, governing_inputs: governingInputs, verification_evidence_source: verificationCommands.source,
+  });
   const ledger = {
     schema_version: "v2-029-immutable-ledger.v1",
     spec_id: "V2-029",
@@ -1016,6 +1020,7 @@ export async function createV2029ImmutableArtifacts(options) {
     governing_inputs: governingInputs,
     verification_commands: verificationCommands,
     verification_evidence_source: verificationCommands.source,
+    generation_id: generationId,
   };
   const packet = {
     schema_version: "v2-029-production-readiness-packet.v1",
@@ -1023,6 +1028,7 @@ export async function createV2029ImmutableArtifacts(options) {
     target_sha: context.targetSha,
     base_sha: context.baseSha,
     reviewed_implementation_sha: context.reviewedSha,
+    generation_id: generationId,
     ledger_sha256: sha256CanonicalJson(ledger),
     manifest_entry_count: manifest.length,
     governing_inputs: governingInputs,
@@ -1108,13 +1114,10 @@ export async function writeV2029ImmutablePack(options) {
   const out = v2029OutputPath(context.root, options.out, "--out");
   const ledgerOut = v2029OutputPath(context.root, options.ledgerOut, "--ledger-out");
   if (out.absolute === ledgerOut.absolute) throw new Error("--out and --ledger-out must be different paths.");
-  for (const output of [out, ledgerOut]) {
-    try {
-      await access(output.absolute);
-      throw new Error(`V2-029 immutable pack refuses to overwrite pre-existing output: ${output.relative}`);
-    } catch (error) {
-      if (error?.code !== "ENOENT") throw error;
-    }
+  const artifacts = await createV2029ImmutableArtifacts(options);
+  await v2029RecoverIncompletePair({ out, ledgerOut, artifacts });
+  for (const output of [out, ledgerOut]) if (await v2029PathExists(output.absolute)) {
+    throw new Error(`V2-029 immutable pack refuses to overwrite pre-existing output: ${output.relative}`);
   }
   const head = v2029GitText(context.root, ["rev-parse", "HEAD"]).trim();
   if (head !== context.reviewedSha) throw new Error("reviewed SHA must be the exact current HEAD.");
@@ -1123,7 +1126,6 @@ export async function writeV2029ImmutablePack(options) {
     throw new Error(`V2-029 immutable pack requires a clean pre-existing worktree; found: ${dirtyBefore.join(", ")}`);
   }
 
-  const artifacts = await createV2029ImmutableArtifacts(options);
   const verified = await verifyV2029ImmutableArtifacts(options, artifacts);
   if (!verified.ok) throw new Error(`Independent manifest verification failed: ${verified.errors.join("; ")}`);
 
@@ -1142,6 +1144,11 @@ export async function writeV2029ImmutablePack(options) {
     if (!stagedVerification.ok) throw new Error(`Staged immutable pair failed verification: ${stagedVerification.errors.join("; ")}`);
     await link(stagedLedger, ledgerOut.absolute);
     published.push(ledgerOut.absolute);
+    if (options.simulateCrashAfterFirstPublish === true) {
+      const error = new Error("simulated process crash after first V2-029 output publication");
+      error.code = "V2_029_SIMULATED_CRASH";
+      throw error;
+    }
     await link(stagedPacket, out.absolute);
     published.push(out.absolute);
     await rm(stagedLedger, { force: true });
@@ -1153,6 +1160,10 @@ export async function writeV2029ImmutablePack(options) {
     }
     return { ...artifacts, out: out.relative, ledgerOut: ledgerOut.relative };
   } catch (error) {
+    if (error?.code === "V2_029_SIMULATED_CRASH") {
+      await Promise.allSettled([rm(stagedPacket, { force: true }), rm(stagedLedger, { force: true })]);
+      throw error;
+    }
     await Promise.allSettled([
       rm(stagedPacket, { force: true }),
       rm(stagedLedger, { force: true }),
@@ -1160,6 +1171,46 @@ export async function writeV2029ImmutablePack(options) {
     ]);
     throw error;
   }
+}
+
+async function v2029RecoverIncompletePair({ out, ledgerOut, artifacts }) {
+  const packetExists = await v2029PathExists(out.absolute);
+  const ledgerExists = await v2029PathExists(ledgerOut.absolute);
+  if (packetExists === ledgerExists) return;
+  const orphan = packetExists ? out : ledgerOut;
+  const expected = packetExists ? artifacts.packet : artifacts.ledger;
+  let observed;
+  try {
+    observed = JSON.parse(await readFile(orphan.absolute, "utf8"));
+  } catch {
+    throw new Error(`V2-029 incomplete output pair contains an arbitrary pre-existing file and cannot be recovered: ${orphan.relative}`);
+  }
+  if (observed?.generation_id !== artifacts.packet.generation_id || canonicalJson(observed) !== canonicalJson(expected)) {
+    throw new Error(`V2-029 incomplete output pair is not the exact recoverable generated artifact: ${orphan.relative}`);
+  }
+  await rm(orphan.absolute);
+}
+
+async function v2029PathExists(path) {
+  try {
+    await access(path);
+    return true;
+  } catch (error) {
+    if (error?.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+export async function loadV2029ImmutablePair({ root = process.cwd(), out, ledgerOut }) {
+  const packetPath = v2029OutputPath(root, out, "--out");
+  const ledgerPath = v2029OutputPath(root, ledgerOut, "--ledger-out");
+  if (!(await v2029PathExists(packetPath.absolute)) || !(await v2029PathExists(ledgerPath.absolute))) {
+    throw new Error("V2-029 immutable packet/ledger pair is incomplete.");
+  }
+  return {
+    packet: JSON.parse(await readFile(packetPath.absolute, "utf8")),
+    ledger: JSON.parse(await readFile(ledgerPath.absolute, "utf8")),
+  };
 }
 
 async function v2029GitContext({ root = process.cwd(), targetSha, baseSha, reviewedSha } = {}) {
