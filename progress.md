@@ -6,7 +6,7 @@
 
 This direction is a required design and review gate for all remaining work. In particular, the SQL-contract verifier must be implemented as a deep reusable module under `tools/gate-runner`, not as more V2-033-local regex or slicing logic in `scripts/repo/db-gate.ts` or `scripts/repo/db-gate.test.mjs`.
 
-## Current Resume Point: Plan 01D Independent Review
+## Current Resume Point: Plan 02 Umbrella Review
 
 Plan 01E implementation is committed, but Plan 01F is now historical `BLOCK_SLICE_SCOPE`. Six findings require a mandatory Plan 01G/01H repair pair before Plan 01C or any later implementation:
 
@@ -28,6 +28,8 @@ The completely fresh Plan 01H R2 review is now complete. Independent Terra and b
 Plan 01C implementation is committed at `93baf0a`. It extends the existing Plan 01A runtime boundary with the V2-004-owned raw-executor and maintenance role preconditions, column-scoped staged-row ACLs, fixed raw-reader and cleanup functions, marker-aware immutability, isolated SQLC output, shared four-identity test helpers, hostile live tests, and manifest-owned drift checks. Fresh Plan 01C commands pass, and the full SQLC diagnostic remains inherited-only. Production remains `external_evidence` blocked on V2-004 deployment role provisioning. Plan 01D independent review is the next gate; this progress entry is not slice approval.
 
 Plan 01D's first review returned `BLOCK_SLICE_SCOPE` for bounded request/action NULL and helper-function ACL gaps. Repair commit `4d87ae8` now rejects missing/NULL raw-read request IDs, rejects NULL cleanup actions without deleting evidence, binds all 13 V2-033 functions into the live ACL inventory, preserves the three named CHECK constraints with only their necessary runtime EXECUTE grants, and adds expired/case-bound plus 2+1 UUID pagination evidence. Query source and generated Go remain byte-identical to `18db749`. Fresh Plan 01D re-review remains required; this progress entry is not slice approval.
+
+Plan 01D R2 is now unanimously review-clean for slice scope at `5d7ceab`. Read-only Terra and both Luna reviewers reported no P0-P2 findings and returned `APPROVE_SLICE_SCOPE` with `BLOCK_NOT_PRODUCTION_READY`. The exact R1 resolution, command ledger, and live 13-function ACL matrix are recorded under `reviews/01d-raw-privileges/`. Plan 02 umbrella schema/RLS/immutability review is the next gate; production remains externally blocked on V2-004 role-provisioning proof.
 
 ## Branch And Scope
 

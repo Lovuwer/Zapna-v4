@@ -1,0 +1,77 @@
+{
+  "schema_version": "finding-resolution.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-01D",
+  "review_round": "R2",
+  "r1_reviewed_head": "18db749d125707366e2ebc1a0208553bf8acf150",
+  "r2_reviewed_head": "5d7ceaba682b4d6e13cc2aa75834a1ca1e982692",
+  "repair_commits": [
+    "4d87ae8e0bebf48e5b1948a467e735aa9086b1b0",
+    "5d7ceaba682b4d6e13cc2aa75834a1ca1e982692"
+  ],
+  "r1_verdict": {
+    "slice_scope_verdict": "BLOCK_SLICE_SCOPE",
+    "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+  },
+  "findings": [
+    {
+      "id": "01d-r1-request-null-equivalence",
+      "severity": "P1",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "failure_class": "authorization_null_equivalence",
+      "proof": "Unset app.request_id plus NULL p_request_id returned one raw row at R1.",
+      "required_invariant": "Missing, empty, NULL, or mismatched request identity fails with SQLSTATE 42501 before raw selection.",
+      "resolution": "Raw reader now validates both request values before comparison; direct-function and mismatch regressions pass."
+    },
+    {
+      "id": "01d-r1-null-cleanup-action",
+      "severity": "P1",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "failure_class": "sql_three_valued_action_bypass",
+      "proof": "NULL p_action bypassed NOT IN and deleted a terminal row at R1.",
+      "required_invariant": "NULL cleanup action returns SQLSTATE 22023 and cannot delete evidence.",
+      "resolution": "Cleanup explicitly rejects NULL; live row-survival assertion passes."
+    },
+    {
+      "id": "01d-r1-function-acl-inventory",
+      "severity": "P1",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "failure_class": "default_public_function_execute",
+      "proof": "Eight of 13 V2-033 functions retained default PUBLIC execute at R1.",
+      "required_invariant": "Every exact V2-033 function signature is catalog-owned with no PUBLIC execute and least-privilege application grants.",
+      "resolution": "All 13 signatures are asserted live. Runtime receives only three CHECK helpers plus transition/claim/finalize; raw and maintenance retain one fixed API each."
+    },
+    {
+      "id": "01d-r1-hostile-evidence",
+      "severity": "P2",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "failure_class": "missing_boundary_evidence",
+      "proof": "Expired/case-bound capability and restored same-position pagination evidence were absent at R1.",
+      "required_invariant": "Evidence proves both capability denials and matching safe/raw 2+1 UUID pages without duplication, omission, or reorder.",
+      "resolution": "Shared fixtures now exercise expired and case-bound grants and three same-position rows across safe/raw pages."
+    }
+  ],
+  "adjudication": {
+    "initial_repair_rejected": "Moving pure validation calls from named CHECK constraints into the parent-lock trigger weakened the explicit constraint surface.",
+    "postgres_behavior": "Runtime requires EXECUTE on the three pure immutable helpers during CHECK evaluation.",
+    "accepted_minimal_repair": "Preserve all three CHECK constraints; revoke every helper from PUBLIC/raw/maintenance; grant runtime only the three immutable validation signatures."
+  },
+  "reviewers": [
+    {"role": "Terra ownership/data-flow", "reasoning_effort": "xhigh", "read_only": true, "repository_edits": false, "p0_p2_findings": 0, "slice_scope_verdict": "APPROVE_SLICE_SCOPE", "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"},
+    {"role": "Luna ACL/security-definer", "reasoning_effort": "xhigh", "read_only": true, "repository_edits": false, "p0_p2_findings": 0, "slice_scope_verdict": "APPROVE_SLICE_SCOPE", "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"},
+    {"role": "Luna live four-identity", "reasoning_effort": "xhigh", "read_only": true, "repository_edits": false, "p0_p2_findings": 0, "slice_scope_verdict": "APPROVE_SLICE_SCOPE", "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"}
+  ],
+  "residual_gates": [
+    {"classification": "external_evidence", "owner": "V2-004", "blocker": "Production deployment role provisioning proof remains absent."},
+    {"classification": "future_full_spec_gate", "owner": "V2-033 Plan 02", "blocker": "Combined schema/RLS/immutability umbrella review remains pending."},
+    {"classification": "future_full_spec_gate", "owner": "V2-033 Plan 21", "blocker": "Independent production-readiness review remains pending."}
+  ],
+  "aggregate_verdict": {
+    "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+    "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+  }
+}
