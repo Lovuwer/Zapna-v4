@@ -1303,7 +1303,7 @@ func registerV2029UploadDocumentationRoutes(app huma.API) {
 	huma.Register(app, operationWithProblem(uploadCancelRouteRecord(), "cancelUpload"), func(context.Context, *cancelUploadInput) (*uploadMetadataOutput, error) {
 		return sampleUploadMetadataOutput("stock_sheet", "cancelled", "not_required"), nil
 	})
-	huma.Register(app, operationWithProblem(uploadReadinessRouteRecord(KindStockSheetRoute), "readyForParseUpload"), func(context.Context, *uploadReadinessInput) (*stockSheetReadinessOutput, error) {
+	huma.Register(app, operationWithProblem(uploadReadinessRouteRecord(KindStockSheetRoute), "getUploadReadyForParse"), func(context.Context, *uploadReadinessInput) (*stockSheetReadinessOutput, error) {
 		return &stockSheetReadinessOutput{CacheControl: "no-store", Body: StockSheetReadinessEnvelope{
 			Data: uploadcontract.StockSheetReadiness{
 				UploadID: "018f0f52-8c17-7a2e-8c2f-67a18d63d001", TenantID: "00000000-0000-4000-8000-000000000029",
@@ -1313,7 +1313,7 @@ func registerV2029UploadDocumentationRoutes(app huma.API) {
 			}, Meta: sampleResponseMeta(),
 		}}, nil
 	})
-	huma.Register(app, operationWithProblem(uploadReadinessRouteRecord(KindProductImageRoute), "readyImageUpload"), func(context.Context, *uploadReadinessInput) (*productImageReadinessOutput, error) {
+	huma.Register(app, operationWithProblem(uploadReadinessRouteRecord(KindProductImageRoute), "getUploadReadyImage"), func(context.Context, *uploadReadinessInput) (*productImageReadinessOutput, error) {
 		return &productImageReadinessOutput{CacheControl: "no-store", Body: ProductImageReadinessEnvelope{
 			Data: uploadcontract.ProductImageReadiness{
 				UploadID: "018f0f52-8c17-7a2e-8c2f-67a18d63d001", TenantID: "00000000-0000-4000-8000-000000000029",
@@ -1631,12 +1631,22 @@ func BuildOpenAPIDocument(info buildinfo.Info) (map[string]any, error) {
 	normalizeMetricsOpenAPIContent(doc)
 	applyV2032SourceTruthEnumModes(doc)
 	applyV2024CatalogPublishEnumModes(doc)
+	applyV2029UploadEnumModes(doc)
 	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/catalog/listings/{listing_id}/snapshot", "post", "header", apiversioning.InternalAPIVersionHeader)
 	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/uploads/{upload_id}/ready-for-parse", "get", "header", apiversioning.InternalAPIVersionHeader)
 	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/uploads/{upload_id}/ready-image", "get", "header", apiversioning.InternalAPIVersionHeader)
 	applyOpenAPIExamples(doc, info)
 	applyV2024CatalogFixedScaleExamples(doc)
+	doc["x-zapna-problem-contracts"] = openAPIProblemContracts()
 	return doc, nil
+}
+
+func openAPIProblemContracts() map[string]any {
+	contracts := make(map[string]any, len(ProblemCodeSpecs()))
+	for _, spec := range ProblemCodeSpecs() {
+		contracts[spec.Code] = map[string]any{"status": spec.Status, "retryable": spec.Retryable}
+	}
+	return contracts
 }
 
 func normalizeMetricsOpenAPIContent(doc map[string]any) {
@@ -1733,6 +1743,35 @@ func applyV2024CatalogPublishEnumModes(doc map[string]any) {
 				continue
 			}
 			property["x-zapna-enum-mode"] = "closed"
+		}
+	}
+}
+
+func applyV2029UploadEnumModes(doc map[string]any) {
+	schemas, ok := openAPISchemas(doc)
+	if !ok {
+		return
+	}
+	for _, item := range []struct {
+		schemaName string
+		fields     []string
+	}{
+		{schemaName: "SafeMetadata", fields: []string{"kind", "state"}},
+		{schemaName: "StockSheetReadiness", fields: []string{"kind", "state"}},
+		{schemaName: "ImageVariantReadiness", fields: []string{"name"}},
+	} {
+		schema, ok := schemas[item.schemaName].(map[string]any)
+		if !ok {
+			continue
+		}
+		properties, ok := schema["properties"].(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, field := range item.fields {
+			if property, ok := properties[field].(map[string]any); ok {
+				property["x-zapna-enum-mode"] = "closed"
+			}
 		}
 	}
 }

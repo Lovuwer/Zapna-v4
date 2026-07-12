@@ -402,6 +402,8 @@ test("V2-050 API lint allows canonical meta roots and rejects forbidden aliases"
   assert.equal(apiGate.isAllowedAPIPath("/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}", "V2-032"), true);
   assert.equal(apiGate.isAllowedAPIPath("/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}", "V2-050"), true);
   assert.equal(apiGate.isAllowedAPIPath("/v1/catalog/categories", "V2-024"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/uploads/stock-sheets", "V2-024"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/catalog/categories", "V2-050"), true);
   assert.equal(apiGate.isAllowedAPIPath("/v1/catalog/listings", "V2-024"), true);
   assert.equal(apiGate.isAllowedAPIPath("/v1/catalog/listings/{listing_id}", "V2-024"), true);
   assert.equal(apiGate.isAllowedAPIPath("/v1/internal/catalog/publish", "V2-024"), true);
@@ -468,9 +470,123 @@ test("V2-029 API gate dispatches to its canonical upload and shared internal roo
   }
 });
 
+test("V2-029 storefront filter fails contradictory visibility and prunes internal reachability", () => {
+  const service = {
+    openapi: "3.1.0",
+    info: { title: "test", version: "1" },
+    paths: {
+      "/v1/uploads/{upload_id}": {
+        get: {
+          operationId: "getUploadMetadata",
+          "x-zapna-auth-class": "bearer",
+          "x-zapna-auth-audience": "tenant_or_support",
+          "x-zapna-internal": false,
+          "x-zapna-hidden": false,
+          security: [{ BearerAuth: [] }],
+          responses: { 200: { content: { "application/json": { schema: { $ref: "#/components/schemas/PublicUpload" } } } } },
+        },
+      },
+      "/v1/internal/uploads/{upload_id}/ready-image": {
+        get: {
+          operationId: "getUploadReadyImage",
+          "x-zapna-auth-class": "service_token",
+          "x-zapna-auth-audience": "internal",
+          "x-zapna-internal": true,
+          "x-zapna-hidden": true,
+          security: [{ ServiceTokenAuth: [] }],
+          responses: { 200: { content: { "application/json": { schema: { $ref: "#/components/schemas/InternalUpload" } } } } },
+        },
+      },
+      "/v1/internal/contradiction": {
+        get: {
+          operationId: "badVisibility",
+          "x-zapna-auth-class": "service_token",
+          "x-zapna-auth-audience": "internal",
+          "x-zapna-internal": false,
+          "x-zapna-hidden": true,
+          responses: {},
+        },
+      },
+    },
+    components: {
+      schemas: { PublicUpload: { type: "object" }, InternalUpload: { type: "object" }, Unused: { type: "object" } },
+      securitySchemes: { BearerAuth: { type: "http", scheme: "bearer" }, ServiceTokenAuth: { type: "http", scheme: "bearer" } },
+    },
+  };
+
+  assert.throws(() => apiGate.filterStorefrontOpenAPI(service), /visibility matrix is inconsistent/);
+  delete service.paths["/v1/internal/contradiction"];
+  const storefront = apiGate.filterStorefrontOpenAPI(service);
+
+  assert.deepEqual(Object.keys(storefront.paths), ["/v1/uploads/{upload_id}"]);
+  assert.deepEqual(Object.keys(storefront.components.schemas), ["PublicUpload"]);
+  assert.deepEqual(Object.keys(storefront.components.securitySchemes), ["BearerAuth"]);
+});
+
+test("V2-029 final upload contract gate reconciles service storefront and generated boundaries", async () => {
+  const repoRoot = process.cwd();
+  const storefront = JSON.parse(await readFile(join(repoRoot, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
+  const checks = await apiGate.collectV2029UploadContractChecks(repoRoot, storefront);
+
+  assert.deepEqual(checks.map((check) => check.code), [
+    "API-LINT-V2-029-ROUTES",
+    "API-LINT-V2-029-PROBLEMS",
+    "API-LINT-V2-029-SAFE-SCHEMAS",
+    "API-LINT-V2-029-SUPPORT-BOUNDARY",
+    "API-LINT-V2-029-CLIENT-BOUNDARY",
+  ]);
+  assert.deepEqual(checks.filter((check) => check.status !== "pass"), []);
+});
+
+test("V2-029 boundary correction requires baseline signals service retention and zero client usage", () => {
+  const internalOperation = {
+    openapi: "3.1.0",
+    info: { title: "test", version: "1" },
+    paths: {
+      "/v1/internal/uploads/{upload_id}/ready-image": {
+        get: {
+          operationId: "getUploadReadyImage",
+          "x-zapna-auth-class": "service_token",
+          "x-zapna-auth-audience": "internal",
+          "x-zapna-internal": true,
+          "x-zapna-hidden": true,
+          responses: { 200: { content: { "application/json": { schema: { type: "object" } } } } },
+        },
+      },
+    },
+  };
+  const empty = { openapi: "3.1.0", info: { title: "test", version: "1" }, paths: {} };
+  const approved = apiGate.classifyOpenAPIChange(internalOperation, empty, "V2-029", {
+    serviceCurrent: internalOperation,
+    usedOperationIDs: new Set(),
+  });
+  assert.equal(approved.changes[0].compatibility_exempt, true);
+
+  const publicBaseline = structuredClone(internalOperation);
+  const operation = publicBaseline.paths["/v1/internal/uploads/{upload_id}/ready-image"].get;
+  operation["x-zapna-auth-class"] = "bearer";
+  operation["x-zapna-auth-audience"] = "tenant_member";
+  operation["x-zapna-internal"] = false;
+  operation["x-zapna-hidden"] = false;
+  publicBaseline.paths["/v1/uploads/{upload_id}"] = publicBaseline.paths["/v1/internal/uploads/{upload_id}/ready-image"];
+  delete publicBaseline.paths["/v1/internal/uploads/{upload_id}/ready-image"];
+  assert.equal(apiGate.classifyOpenAPIChange(publicBaseline, empty, "V2-029", {
+    serviceCurrent: publicBaseline,
+    usedOperationIDs: new Set(),
+  }).changes[0].compatibility_exempt, false);
+  assert.equal(apiGate.classifyOpenAPIChange(internalOperation, empty, "V2-029", {
+    serviceCurrent: empty,
+    usedOperationIDs: new Set(),
+  }).changes[0].compatibility_exempt, false);
+  assert.equal(apiGate.classifyOpenAPIChange(internalOperation, empty, "V2-029", {
+    serviceCurrent: internalOperation,
+    usedOperationIDs: new Set(["getUploadReadyImage"]),
+  }).changes[0].compatibility_exempt, false);
+});
+
 test("V2-024 contract gate enforces exact catalog routes, stable problems, idempotency, paise, quantity, and guards", async () => {
   const root = process.cwd();
-  const openapi = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
+  const openapi = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/core-service.v1.openapi.json"), "utf8"));
 
   const contractChecks = await apiGate.collectV2024CatalogContractChecks(root, openapi);
   const guardChecks = await apiGate.collectV2024CatalogGuardChecks(root);

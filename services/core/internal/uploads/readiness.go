@@ -56,7 +56,7 @@ func (service *UploadReadinessService) ReadyForParse(ctx context.Context, reques
 			ContentSHA256: readiness.ContentSHA256, DetectedContentType: readiness.DetectedContentType,
 			FinalSizeBytes: readiness.FinalSizeBytes, ReadyAt: readiness.ReadyAt, State: readiness.State,
 		}
-		return tx.WriteAudit(ctx, readinessAudit(request, record, "upload.ready_for_parse.read", "readyForParseUpload", service.now().UTC(), nil))
+		return tx.WriteAudit(ctx, readinessAudit(request, record, "upload.ready_for_parse.read", "getUploadReadyForParse", service.now().UTC(), nil))
 	})
 	if err != nil {
 		return StockSheetReadiness{}, mapReadinessError(err)
@@ -97,7 +97,7 @@ func (service *UploadReadinessService) ReadyImage(ctx context.Context, request U
 			Scope: readiness.Scope, UploadID: readiness.UploadID, ContentSHA256: readiness.ContentSHA256,
 			ReadyAt: readiness.ReadyAt, Variants: variants,
 		}
-		return tx.WriteAudit(ctx, readinessAudit(request, record, "upload.ready_image.read", "readyImageUpload", service.now().UTC(), map[string]any{"variant_count": len(variants)}))
+		return tx.WriteAudit(ctx, readinessAudit(request, record, "upload.ready_image.read", "getUploadReadyImage", service.now().UTC(), map[string]any{"variant_count": len(variants)}))
 	})
 	if err != nil {
 		return ProductImageReadiness{}, mapReadinessError(err)

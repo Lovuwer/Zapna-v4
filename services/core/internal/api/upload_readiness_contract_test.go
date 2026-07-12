@@ -16,8 +16,8 @@ func TestUploadReadinessRouteRecordsAreDistinctHiddenServiceContracts(t *testing
 	tests := []struct {
 		path, operationID, capability, response string
 	}{
-		{"/v1/internal/uploads/{upload_id}/ready-for-parse", "readyForParseUpload", "upload.ready_for_parse.read", "StockSheetReadinessEnvelope"},
-		{"/v1/internal/uploads/{upload_id}/ready-image", "readyImageUpload", "upload.ready_image.read", "ProductImageReadinessEnvelope"},
+		{"/v1/internal/uploads/{upload_id}/ready-for-parse", "getUploadReadyForParse", "upload.ready_for_parse.read", "StockSheetReadinessEnvelope"},
+		{"/v1/internal/uploads/{upload_id}/ready-image", "getUploadReadyImage", "upload.ready_image.read", "ProductImageReadinessEnvelope"},
 	}
 	for _, test := range tests {
 		record := byPath[test.path]
@@ -54,7 +54,8 @@ func TestUploadReadinessOpenAPIIsVersionedNarrowAndCapabilitySeparated(t *testin
 			t.Fatalf("missing readiness operation %s", test.path)
 		}
 		if operation["x-zapna-capability"] != test.capability || operation["x-zapna-auth-class"] != AuthClassServiceToken ||
-			operation["x-zapna-auth-audience"] != "internal" || operation["x-zapna-object-auth"] != PredicateServiceTenantScopeRoute {
+			operation["x-zapna-auth-audience"] != "internal" || operation["x-zapna-object-auth"] != PredicateServiceTenantScopeRoute ||
+			operation["x-zapna-internal"] != true || operation["x-zapna-hidden"] != true {
 			t.Fatalf("readiness security metadata %s = %#v", test.path, operation)
 		}
 		parameters := operation["parameters"].([]any)
@@ -90,6 +91,45 @@ func TestUploadReadinessOpenAPIIsVersionedNarrowAndCapabilitySeparated(t *testin
 			if strings.Contains(strings.ToLower(string(encoded)), forbidden) {
 				t.Fatalf("schema %s leaked %q: %s", schemaName, forbidden, encoded)
 			}
+		}
+	}
+}
+
+func TestOpenAPIRouteVisibilityBooleansMatchRuntimeRecords(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument: %v", err)
+	}
+	paths := doc["paths"].(map[string]any)
+	for _, record := range RuntimeRouteRecords(testBuildInfo()) {
+		item, ok := paths[record.Path].(map[string]any)
+		if !ok {
+			t.Fatalf("OpenAPI missing runtime path %s", record.Path)
+		}
+		operation, ok := item[strings.ToLower(record.Method)].(map[string]any)
+		if !ok {
+			t.Fatalf("OpenAPI missing runtime operation %s %s", record.Method, record.Path)
+		}
+		if operation["x-zapna-auth-class"] != record.AuthClass || operation["x-zapna-auth-audience"] != record.AuthAudience ||
+			operation["x-zapna-internal"] != record.Internal || operation["x-zapna-hidden"] != record.Hidden {
+			t.Fatalf("visibility mismatch %s %s: operation=%#v record=%#v", record.Method, record.Path, operation, record)
+		}
+	}
+}
+
+func TestOpenAPIUploadProblemContractsMatchCentralRegistry(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument: %v", err)
+	}
+	contracts, ok := doc["x-zapna-problem-contracts"].(map[string]any)
+	if !ok {
+		t.Fatal("OpenAPI missing x-zapna-problem-contracts")
+	}
+	for _, spec := range uploadProblemCodeSpecs() {
+		contract, ok := contracts[spec.Code].(map[string]any)
+		if !ok || contract["status"] != spec.Status || contract["retryable"] != spec.Retryable {
+			t.Fatalf("problem contract %s = %#v, want status=%d retryable=%t", spec.Code, contract, spec.Status, spec.Retryable)
 		}
 	}
 }

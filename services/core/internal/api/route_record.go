@@ -193,6 +193,8 @@ func OperationFromRouteRecord(record RouteRecord) (huma.Operation, error) {
 		"x-zapna-mobile-impact-required":  record.MobileImpactRequired,
 		"x-zapna-replacement-route":       record.ReplacementRoute,
 		"x-zapna-migration-doc-url":       record.MigrationDocURL,
+		"x-zapna-internal":                record.Internal,
+		"x-zapna-hidden":                  record.Hidden,
 	}
 	if !record.DeprecatedAt.IsZero() {
 		extensions["x-zapna-deprecated-at"] = record.DeprecatedAt.UTC().Format(time.RFC3339)
@@ -622,13 +624,13 @@ func uploadCancelRouteRecord() RouteRecord {
 
 func uploadReadinessRouteRecord(kind string) RouteRecord {
 	path := "/v1/internal/uploads/{upload_id}/ready-for-parse"
-	operationID := "readyForParseUpload"
+	operationID := "getUploadReadyForParse"
 	capability := "upload.ready_for_parse.read"
 	responseSchema := "StockSheetReadinessEnvelope"
 	auditEvent := "upload.ready_for_parse.read"
 	if kind == KindProductImageRoute {
 		path = "/v1/internal/uploads/{upload_id}/ready-image"
-		operationID = "readyImageUpload"
+		operationID = "getUploadReadyImage"
 		capability = "upload.ready_image.read"
 		responseSchema = "ProductImageReadinessEnvelope"
 		auditEvent = "upload.ready_image.read"
@@ -677,7 +679,7 @@ func uploadMutationProblemCodes() []string {
 	return []string{
 		"idempotency.key_missing", "idempotency.key_invalid", "idempotency.in_progress", "idempotency.key_reuse",
 		"request.validation_failed", "auth.capability_denied", "tenant.required", "tenant.context_ambiguous",
-		"rate.limit.exceeded", "audit.write_unavailable", "upload.kind_not_allowed", "upload.content_type_not_allowed",
+		"rate.limit_exceeded", "audit.write_unavailable", "upload.kind_not_allowed", "upload.content_type_not_allowed",
 		"upload.size_limit_exceeded", "upload.checksum_mismatch", "upload.not_finalized", "upload.scan_pending",
 		"upload.quarantined", "upload.deleted", "upload.wrong_store_or_outlet", "upload.feature_disabled",
 		"system.dependency_unready", "system.internal",
@@ -687,7 +689,7 @@ func uploadMutationProblemCodes() []string {
 func uploadReadProblemCodes() []string {
 	return []string{
 		"request.validation_failed", "auth.capability_denied", "tenant.required", "tenant.context_ambiguous",
-		"object.not_found", "rate.limit.exceeded", "audit.write_unavailable", "upload.not_finalized",
+		"object.not_found", "rate.limit_exceeded", "audit.write_unavailable", "upload.not_finalized",
 		"upload.scan_pending", "upload.quarantined", "upload.deleted", "upload.wrong_store_or_outlet",
 		"system.dependency_unready", "system.internal",
 	}
