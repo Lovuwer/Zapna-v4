@@ -480,6 +480,35 @@ const V2_024_ALLOWED_REASON_CODES = new Set([
 ]);
 const V2_024_ALLOWED_ACTIONS = new Set(["hide", "unhide", "pause", "unknown"]);
 const V2_024_ALLOWED_OUTCOMES = new Set(["attempted", "success", "denied", "error", "audit_failed"]);
+const V2_029_RUNTIME_DESCRIPTOR_PATH = "services/core/internal/observability/metrics.go";
+const V2_029_RUNTIME_SOURCE_ROOT = "services/core";
+const V2_029_DASHBOARD_ROOT = "infra/observability";
+const V2_029_ALERT_ROOT = "infra/observability/alerts";
+const V2_029_REQUIRED_METRICS = new Map([
+  ["upload_requests_total", ["kind", "result", "problem_code", "env"]],
+  ["upload_finalize_rejections_total", ["kind", "problem_code", "env"]],
+  ["upload_scan_transitions_total", ["kind", "state", "result", "env"]],
+  ["upload_processing_failures_total", ["kind", "state", "problem_code", "env"]],
+  ["upload_ready_checks_total", ["kind", "result", "problem_code", "env"]],
+  ["upload_emergency_pause_active", ["env"]],
+  ["upload_storage_operations_total", ["kind", "result", "problem_code", "env"]],
+  ["upload_scan_queue_oldest_age_seconds", ["kind", "env"]],
+  ["upload_scanner_up", ["env"]],
+  ["upload_scanner_signature_age_seconds", ["env"]],
+  ["upload_scanner_signatures_fresh", ["env"]],
+  ["upload_worker_lease_reclaims_total", ["kind", "result", "env"]],
+]);
+const V2_029_ALLOWED_METRIC_LABELS = new Set(["kind", "state", "result", "problem_code", "env"]);
+const V2_029_SIGNATURE_METRICS = new Set([
+  "upload_scanner_signature_age_seconds",
+  "upload_scanner_signatures_fresh",
+]);
+const V2_029_GAUGE_METRICS = new Set([
+  "upload_emergency_pause_active",
+  "upload_scan_queue_oldest_age_seconds",
+  "upload_scanner_up",
+  ...V2_029_SIGNATURE_METRICS,
+]);
 
 export async function collectObservabilityChecks(root = process.cwd(), spec = "V2-001") {
   const normalizedSpec = spec.toUpperCase();
@@ -488,6 +517,9 @@ export async function collectObservabilityChecks(root = process.cwd(), spec = "V
   }
   if (normalizedSpec === "V2-024") {
     return collectV2024ObservabilityChecks(root);
+  }
+  if (normalizedSpec === "V2-029") {
+    return collectV2029ObservabilityChecks(root);
   }
   if (normalizedSpec === "V2-026") {
     return collectV2026ObservabilityChecks(root);
@@ -592,8 +624,13 @@ export async function collectV2024ObservabilityChecks(root = process.cwd()) {
 }
 
 function v2024MetricDescriptorDeclared(source, name, labels) {
+  return metricDescriptorDeclared(source, name, labels);
+}
+
+function metricDescriptorDeclared(source, name, labels, type) {
   const labelsPattern = labels.map((label) => `\\s*["']${escapeRegExp(label)}["']\\s*`).join(",");
-  return new RegExp(`Name:\\s*["']${escapeRegExp(name)}["'][\\s\\S]{0,280}?Labels:\\s*\\[\\]string\\s*\\{${labelsPattern}\\}`).test(source);
+  const typePattern = type ? `[\\s\\S]{0,280}?Type:\\s*["']${escapeRegExp(type)}["']` : "";
+  return new RegExp(`Name:\\s*["']${escapeRegExp(name)}["']${typePattern}[\\s\\S]{0,280}?Labels:\\s*\\[\\]string\\s*\\{${labelsPattern}\\}`).test(source);
 }
 
 async function v2024ProductionRuntimeSource(root) {
@@ -612,6 +649,129 @@ function v2024MetricLabelIsSafe(key, value) {
   if (key === "action") return V2_024_ALLOWED_ACTIONS.has(value);
   if (key === "outcome") return V2_024_ALLOWED_OUTCOMES.has(value);
   return false;
+}
+
+export async function collectV2029ObservabilityChecks(root = process.cwd()) {
+  const descriptorSource = await readTextIfExists(root, V2_029_RUNTIME_DESCRIPTOR_PATH);
+  const productionSource = await v2029ProductionRuntimeSource(root);
+  const dashboards = await v2029DashboardSources(root);
+  const alertSources = await v2029AlertSources(root);
+  const dashboardMetricExpressions = dashboards
+    .flatMap(({ parsed }) => dashboardTargetExpressions(parsed))
+    .filter(v2029ExpressionReferencesUploadMetric);
+  const dashboardExpressionsText = dashboardMetricExpressions.join("\n");
+  const alertRules = alertSources.flatMap(({ text }) => alertRuleSections(text));
+  const uploadAlertRules = alertRules.filter(v2029ExpressionReferencesUploadMetric);
+  const checks = [];
+
+  for (const [metric, labels] of V2_029_REQUIRED_METRICS) {
+    const metricType = V2_029_GAUGE_METRICS.has(metric) ? "gauge" : "counter";
+    const recorder = metricType === "gauge" ? "RecordUploadGauge" : "RecordUploadMetric";
+    checks.push(check(
+      metricDescriptorDeclared(descriptorSource, metric, labels, metricType),
+      "OBS-V2-029-DESCRIPTOR",
+      `${metric} has its exact bounded central ${metricType} descriptor.`,
+      `${V2_029_RUNTIME_DESCRIPTOR_PATH} must declare ${metric} as a ${metricType} with labels ${labels.join(", ")}.`,
+      [V2_029_RUNTIME_DESCRIPTOR_PATH],
+    ));
+    checks.push(check(
+      new RegExp(`\\b${recorder}\\s*\\(\\s*["']${escapeRegExp(metric)}["']`).test(productionSource),
+      "OBS-V2-029-RUNTIME-CALLSITE",
+      `${metric} has a non-test production recording callsite.`,
+      `${metric} must be recorded from non-test production code outside internal/observability; descriptor-only telemetry is insufficient.`,
+      [V2_029_RUNTIME_SOURCE_ROOT, V2_029_RUNTIME_DESCRIPTOR_PATH],
+    ));
+    checks.push(check(
+      prometheusMetricReferenced(dashboardExpressionsText, metric),
+      "OBS-V2-029-DASHBOARD-METRIC",
+      `${metric} is queried by an upload dashboard panel.`,
+      `A Grafana dashboard under ${V2_029_DASHBOARD_ROOT} must query ${metric}.`,
+      dashboards.map(({ path }) => path),
+    ));
+    checks.push(check(
+      uploadAlertRules.some((rule) => prometheusMetricReferenced(rule, metric)),
+      "OBS-V2-029-ALERT-METRIC",
+      `${metric} is queried by an upload alert rule.`,
+      `An alert rule under ${V2_029_ALERT_ROOT} must query ${metric}.`,
+      alertSources.map(({ path }) => path),
+    ));
+  }
+
+  const uploadExpressions = [...dashboardMetricExpressions, ...uploadAlertRules];
+  const unsafeLabels = [...new Set(uploadExpressions
+    .flatMap(prometheusExpressionLabels)
+    .filter((label) => !V2_029_ALLOWED_METRIC_LABELS.has(label)))].sort();
+  checks.push(check(
+    unsafeLabels.length === 0,
+    "OBS-V2-029-BOUNDED-LABELS",
+    "V2-029 upload dashboards and alerts use only bounded kind/state/result/problem_code/env labels.",
+    `V2-029 upload metric expressions must reject upload/store/outlet/actor IDs, filenames, checksums, variant/storage/object references, URLs, customer data, and other unbounded labels; found: ${unsafeLabels.join(", ")}.`,
+    [...dashboards.map(({ path }) => path), ...alertSources.map(({ path }) => path)],
+  ));
+
+  const signatureExpressions = uploadExpressions.filter((expression) =>
+    [...V2_029_SIGNATURE_METRICS].some((metric) => prometheusMetricReferenced(expression, metric)));
+  const unsafeSignatureLabels = [...new Set(signatureExpressions
+    .flatMap(prometheusExpressionLabels)
+    .filter((label) => label !== "env"))].sort();
+  checks.push(check(
+    unsafeSignatureLabels.length === 0,
+    "OBS-V2-029-SIGNATURE-PRIVACY",
+    "V2-029 scanner signature telemetry exposes only age/freshness with an optional env dimension.",
+    `V2-029 scanner signature telemetry must never expose raw engine or version strings; found labels: ${unsafeSignatureLabels.join(", ")}.`,
+    [...dashboards.map(({ path }) => path), ...alertSources.map(({ path }) => path), V2_029_RUNTIME_DESCRIPTOR_PATH],
+  ));
+
+  return checks;
+}
+
+function v2029ExpressionReferencesUploadMetric(expression) {
+  return [...V2_029_REQUIRED_METRICS.keys()].some((metric) => prometheusMetricReferenced(expression, metric));
+}
+
+async function v2029ProductionRuntimeSource(root) {
+  const files = await listFiles(root, V2_029_RUNTIME_SOURCE_ROOT);
+  const productionFiles = files.filter((path) =>
+    path.endsWith(".go")
+    && !path.endsWith("_test.go")
+    && !path.includes("/internal/observability/"));
+  return (await Promise.all(productionFiles.map((path) => readTextIfExists(root, path)))).join("\n");
+}
+
+async function v2029DashboardSources(root) {
+  const files = (await listFiles(root, V2_029_DASHBOARD_ROOT)).filter((path) => path.endsWith(".grafana.json"));
+  const sources = [];
+  for (const path of files) {
+    const parsed = await readJsonIfExists(root, path);
+    if (parsed) sources.push({ path, parsed });
+  }
+  return sources;
+}
+
+async function v2029AlertSources(root) {
+  const files = (await listFiles(root, V2_029_ALERT_ROOT)).filter((path) => /\.ya?ml$/.test(path));
+  return Promise.all(files.map(async (path) => ({ path, text: await readTextIfExists(root, path) })));
+}
+
+function alertRuleSections(text) {
+  return text.split(/\n(?=\s*-\s*alert:\s*)/).filter((section) => /^\s*-\s*alert:\s*/.test(section));
+}
+
+function prometheusExpressionLabels(expression) {
+  const labels = [];
+  for (const selector of expression.matchAll(/\{([^}]*)\}/g)) {
+    for (const matcher of selector[1].matchAll(/(?:^|,)\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:=~|!~|!=|=)/g)) {
+      labels.push(matcher[1]);
+    }
+  }
+  for (const modifier of expression.matchAll(/\b(?:by|without|on|ignoring|group_left|group_right)\s*\(([^)]*)\)/g)) {
+    labels.push(...modifier[1].split(",").map((label) => label.trim()).filter(Boolean));
+  }
+  return labels;
+}
+
+function prometheusMetricReferenced(expression, metric) {
+  return new RegExp(`(?:^|[^a-zA-Z0-9_:])${escapeRegExp(metric)}(?:$|[^a-zA-Z0-9_:])`).test(expression);
 }
 
 export async function collectV2004ObservabilityChecks(root = process.cwd()) {
@@ -1704,10 +1864,13 @@ async function checkV2050GoFiles(root) {
 }
 
 function dashboardExpressions(dashboard) {
+  return dashboardTargetExpressions(dashboard).join("\n");
+}
+
+function dashboardTargetExpressions(dashboard) {
   return (dashboard.panels ?? [])
     .flatMap((panel) => panel.targets ?? [])
-    .map((target) => target.expr ?? "")
-    .join("\n");
+    .map((target) => target.expr ?? "");
 }
 
 async function readJsonIfExists(root, path) {
@@ -1839,7 +2002,7 @@ async function main() {
   const normalizedSpec = spec.toUpperCase();
   const artifacts = normalizedSpec === "V2-024"
     ? [{ path: V2_024_OBSERVABILITY_FIXTURE_PATH, privacy_classification: "internal_operational" }]
-    : ["V2-004", "V2-026", "V2-050"].includes(normalizedSpec)
+    : ["V2-004", "V2-026", "V2-029", "V2-050"].includes(normalizedSpec)
       ? [{ path: "infra/observability", privacy_classification: "internal_operational" }]
       : [];
   const output = await addSpecEvidenceMetadata(formatGateOutput("repo:observability", checks, {
