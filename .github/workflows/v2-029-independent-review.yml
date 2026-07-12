@@ -1,0 +1,82 @@
+name: V2-029 independent production-readiness review
+
+on:
+  workflow_dispatch:
+    inputs:
+      pull_request_number:
+        description: Exact V2-029 pull request number
+        required: true
+        type: number
+      review_id:
+        description: Exact GitHub pull-request review ID bound to S0
+        required: true
+        type: number
+
+permissions:
+  actions: read
+  attestations: write
+  contents: read
+  id-token: write
+  pull-requests: read
+
+jobs:
+  protected-independent-review:
+    runs-on: ubuntu-latest
+    environment: v2-029-independent-review
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Fetch trusted GitHub review provenance
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pull_request_number }}
+          REVIEW_ID: ${{ inputs.review_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/github-api artifacts/trusted-review
+          gh api "repos/$GITHUB_REPOSITORY" > artifacts/github-api/repository.json
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" > artifacts/github-api/pull-request.json
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews/$REVIEW_ID" > artifacts/github-api/review.json
+          gh api "users/$GITHUB_ACTOR" > artifacts/github-api/actor.json
+          gh api "repos/$GITHUB_REPOSITORY/environments/v2-029-independent-review" > artifacts/github-api/environment.json
+          target_sha="$(jq -r '.base.sha' artifacts/github-api/pull-request.json)"
+          reviewed_sha="$(jq -r '.head.sha' artifacts/github-api/pull-request.json)"
+          git fetch --no-tags --force origin "$target_sha" "$reviewed_sha"
+          merge_base_sha="$(git merge-base "$target_sha" "$reviewed_sha")"
+          test "$merge_base_sha" = "$target_sha"
+          echo "merge_base_sha=$merge_base_sha" >> "$GITHUB_ENV"
+      - name: Produce API-derived independent-review authority
+        id: authority
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --experimental-strip-types scripts/repo/v2-029-independent-review.ts produce \
+            --repository-json artifacts/github-api/repository.json \
+            --pull-request-json artifacts/github-api/pull-request.json \
+            --review-json artifacts/github-api/review.json \
+            --actor-json artifacts/github-api/actor.json \
+            --environment-json artifacts/github-api/environment.json \
+            --merge-base-sha "$merge_base_sha" \
+            --out-dir artifacts/trusted-review >> "$GITHUB_OUTPUT"
+      - name: Attest exact review authority
+        uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45
+        with:
+          subject-path: artifacts/trusted-review/trusted-review-attestation.json
+      - name: Attest exact GitHub API metadata
+        uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45
+        with:
+          subject-path: artifacts/trusted-review/trusted-review-api-metadata.json
+      - name: Upload immutable independent-review authority
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: v2-029-independent-review-${{ steps.authority.outputs.reviewed_sha }}
+          path: |
+            artifacts/trusted-review/trusted-review-attestation.json
+            artifacts/trusted-review/trusted-review-api-metadata.json
+            artifacts/trusted-review/independent-review.md
+          if-no-files-found: error
+          retention-days: 90

@@ -441,6 +441,9 @@ export async function evaluateV2029Final({ root = process.cwd(), packet, ledger,
     const separator = line.indexOf(":");
     return separator > 0 ? [line.slice(0, separator).trim(), line.slice(separator + 1).trim()] : [line, ""];
   }));
+  const producerApiMetadata = attestationMetadata?.producer_api_metadata;
+  const reviewerSubject = v2029GithubSubject(producerApiMetadata?.review?.author);
+  const implementationOwnerSubject = v2029GithubSubject(producerApiMetadata?.pull_request?.author);
   const expectedIndependenceAttestation = "independent reviewer separate from implementation owner";
   const expectedReviewBindings = new Map([
     ["Target SHA", ledger.target_sha],
@@ -451,11 +454,12 @@ export async function evaluateV2029Final({ root = process.cwd(), packet, ledger,
     ["Pre-Review Output SHA-256", requiredBindings.pre_review_output_sha256],
     ["Independence Attestation", expectedIndependenceAttestation],
     ["Scope", "security privacy tenant isolation idempotency ownership failure behavior operations rollback forbidden scope"],
-    ["Trusted Review Source", "github-required-review-artifact"],
-    ["Reviewer Subject", attestation.reviewer_subject],
-    ["Implementation Owner Subject", attestation.implementation_owner_subject],
+    ["Trusted Review Source", "github-protected-independent-review"],
+    ["Reviewer Subject", reviewerSubject],
+    ["Implementation Owner Subject", implementationOwnerSubject],
     ["Review Run ID", attestation.review_run_id],
-    ["Review Artifact ID", attestation.review_artifact_id],
+    ["Pull Request Number", String(attestation.pull_request_number)],
+    ["GitHub Review ID", String(attestation.review_id)],
   ]);
   const firstLine = independentReview.split(/\r?\n/, 1)[0]?.trim();
   const reviewer = reviewBindings.get("Reviewer");
@@ -466,49 +470,111 @@ export async function evaluateV2029Final({ root = process.cwd(), packet, ledger,
     if (reviewBindings.get(key) !== expected) throw new Error(`V2-029 S1 independent review binding mismatch for ${key}.`);
   }
   const expectedAttestation = {
-    schema_version: "v2-029-trusted-review-attestation.v1",
-    source: "github-required-review-artifact",
+    schema_version: "v2-029-trusted-review-attestation.v2",
+    source: "github-protected-independent-review",
     repository: "Lovuwer/Zapna-v4",
-    review_run_id: attestation.review_run_id,
-    review_artifact_id: attestation.review_artifact_id,
-    reviewer_subject: attestation.reviewer_subject,
-    implementation_owner_subject: attestation.implementation_owner_subject,
+    repository_id: producerApiMetadata?.repository?.id,
+    pull_request_number: producerApiMetadata?.pull_request?.number,
     target_sha: ledger.target_sha,
     base_sha: ledger.base_sha,
     reviewed_implementation_sha: ledger.reviewed_implementation_sha,
+    packet_sha256: requiredBindings.packet_sha256,
+    ledger_sha256: requiredBindings.ledger_sha256,
+    pre_review_output_sha256: requiredBindings.pre_review_output_sha256,
+    verdict: verdict.verdict,
+    review_id: producerApiMetadata?.review?.id,
+    github_review_body_sha256: producerApiMetadata?.review?.body_sha256,
     independent_review_sha256: pack.sha256CanonicalJson(independentReview),
+    reviewer_subject: reviewerSubject,
+    implementation_owner_subject: implementationOwnerSubject,
+    protected_environment: "v2-029-independent-review",
+    workflow_path: ".github/workflows/v2-029-independent-review.yml",
+    workflow_ref: producerApiMetadata?.workflow?.ref,
+    workflow_sha: producerApiMetadata?.workflow?.sha,
+    review_run_id: attestation.review_run_id,
+    review_run_attempt: producerApiMetadata?.workflow?.run_attempt,
+    artifact_name: `v2-029-independent-review-${ledger.reviewed_implementation_sha}`,
+    api_metadata_sha256: pack.sha256CanonicalJson(producerApiMetadata),
   };
-  if (!/^\d+$/.test(attestation.review_run_id ?? "") || !/^\d+$/.test(attestation.review_artifact_id ?? "")
-    || !attestation.reviewer_subject || !attestation.implementation_owner_subject
-    || reviewer !== attestation.reviewer_subject
-    || attestation.reviewer_subject === attestation.implementation_owner_subject
+  if (!/^\d+$/.test(attestation.review_run_id ?? "")
+    || !reviewerSubject || !implementationOwnerSubject
+    || reviewer !== reviewerSubject
+    || reviewerSubject === implementationOwnerSubject
     || pack.sha256CanonicalJson(attestation) !== pack.sha256CanonicalJson(expectedAttestation)) {
     throw new Error("V2-029 trusted external review attestation is invalid or self-approved.");
   }
+  const expectedProducerApiMetadata = {
+    schema_version: "v2-029-independent-review-api-metadata.v1",
+    source: "github-api-protected-independent-review",
+    repository: { id: attestation.repository_id, full_name: "Lovuwer/Zapna-v4" },
+    pull_request: {
+      number: attestation.pull_request_number,
+      url: `https://github.com/Lovuwer/Zapna-v4/pull/${attestation.pull_request_number}`,
+      author: producerApiMetadata?.pull_request?.author,
+      head_sha: ledger.reviewed_implementation_sha,
+      head_repository: "Lovuwer/Zapna-v4",
+      base_sha: ledger.target_sha,
+      base_ref: "main",
+      base_repository: "Lovuwer/Zapna-v4",
+      merge_base_sha: ledger.base_sha,
+    },
+    review: {
+      id: attestation.review_id,
+      url: `https://github.com/Lovuwer/Zapna-v4/pull/${attestation.pull_request_number}#pullrequestreview-${attestation.review_id}`,
+      author: producerApiMetadata?.review?.author,
+      commit_id: ledger.reviewed_implementation_sha,
+      state: verdict.verdict === "APPROVE_PRODUCTION_READY" ? "APPROVED" : "CHANGES_REQUESTED",
+      submitted_at: producerApiMetadata?.review?.submitted_at,
+      verdict: verdict.verdict,
+      body_sha256: attestation.github_review_body_sha256,
+    },
+    actor: producerApiMetadata?.review?.author,
+    protected_environment: {
+      name: "v2-029-independent-review",
+      required_reviewer_rule_count: producerApiMetadata?.protected_environment?.required_reviewer_rule_count,
+    },
+    workflow: {
+      path: ".github/workflows/v2-029-independent-review.yml",
+      ref: attestation.workflow_ref,
+      sha: attestation.workflow_sha,
+      run_id: attestation.review_run_id,
+      run_attempt: attestation.review_run_attempt,
+      event_name: "workflow_dispatch",
+      artifact_name: attestation.artifact_name,
+    },
+  };
+  if (!validISOTimestamp(producerApiMetadata?.review?.submitted_at)
+    || Number(producerApiMetadata?.protected_environment?.required_reviewer_rule_count) < 1
+    || !/^[a-f0-9]{40}$/.test(attestation.workflow_sha ?? "")
+    || pack.sha256CanonicalJson(producerApiMetadata) !== pack.sha256CanonicalJson(expectedProducerApiMetadata)) {
+    throw new Error("V2-029 downloaded GitHub API review/owner/protected-workflow metadata is invalid.");
+  }
   const expectedAttestationMetadata = {
-    schema_version: "v2-029-trusted-review-metadata.v1",
-    verification_source: "github-api-and-attestation-verify",
+    schema_version: "v2-029-trusted-review-metadata.v2",
+    verification_source: "github-api-attestation-protected-workflow",
     repository: "Lovuwer/Zapna-v4",
-    workflow_path: ".github/workflows/repo-baseline.yml",
+    workflow_path: ".github/workflows/v2-029-independent-review.yml",
     review_run_id: attestation.review_run_id,
-    review_artifact_id: attestation.review_artifact_id,
-    artifact_name: `v2-029-independent-review-${ledger.reviewed_implementation_sha}`,
-    run_head_sha: ledger.reviewed_implementation_sha,
-    reviewer_subject: attestation.reviewer_subject,
-    implementation_owner_subject: attestation.implementation_owner_subject,
-    api_verified: true,
-    signature_verified: true,
-    provenance_verified: true,
+    review_run_attempt: attestation.review_run_attempt,
+    review_artifact_id: attestationMetadata?.review_artifact_id,
+    artifact_name: attestation.artifact_name,
+    run_head_sha: attestation.workflow_sha,
+    pull_request_number: attestation.pull_request_number,
+    review_id: attestation.review_id,
+    verdict: attestation.verdict,
+    producer_api_metadata: producerApiMetadata,
+    producer_api_metadata_sha256: pack.sha256CanonicalJson(producerApiMetadata),
     attestation_sha256: pack.sha256CanonicalJson(attestation),
   };
-  if (pack.sha256CanonicalJson(attestationMetadata) !== pack.sha256CanonicalJson(expectedAttestationMetadata)) {
+  if (!/^\d+$/.test(attestationMetadata?.review_artifact_id ?? "")
+    || pack.sha256CanonicalJson(attestationMetadata) !== pack.sha256CanonicalJson(expectedAttestationMetadata)) {
     throw new Error("V2-029 external review metadata/API/signature/provenance verification is missing or invalid.");
   }
   if (verdict.reviewer !== reviewer || verdict.independence_attestation !== expectedIndependenceAttestation
     || verdict.independent_review_sha256 !== pack.sha256CanonicalJson(independentReview)
     || verdict.trusted_review_attestation_sha256 !== pack.sha256CanonicalJson(attestation)
     || verdict.trusted_review_metadata_sha256 !== pack.sha256CanonicalJson(attestationMetadata)
-    || verdict.review_run_id !== attestation.review_run_id || verdict.review_artifact_id !== attestation.review_artifact_id) {
+    || verdict.review_run_id !== attestation.review_run_id || verdict.review_artifact_id !== attestationMetadata.review_artifact_id) {
     throw new Error("V2-029 verdict is not bound to the exact substantive independent review artifact.");
   }
   const s1Plan09Evidence = await v2029Git(root, ["show", `${head}:docs/release/production-readiness/v2-029/plan-09-verification.md`]);
@@ -523,7 +589,7 @@ export async function evaluateV2029Final({ root = process.cwd(), packet, ledger,
     ["independent_review_sha256", pack.sha256CanonicalJson(independentReview)],
     ["trusted_review_attestation_sha256", pack.sha256CanonicalJson(attestation)],
     ["trusted_review_metadata_sha256", pack.sha256CanonicalJson(attestationMetadata)],
-    ["review_run_id", attestation.review_run_id], ["review_artifact_id", attestation.review_artifact_id],
+    ["review_run_id", attestation.review_run_id], ["review_artifact_id", attestationMetadata.review_artifact_id],
     ["pre_review_command", "repo:production-ready --spec V2-029 --phase pre-review"],
     ["pre_review_exit_code", "0"],
   ]);
@@ -745,6 +811,15 @@ function v2029ColonFields(content) {
     const separator = line.indexOf(":");
     return separator > 0 ? [line.slice(0, separator).trim(), line.slice(separator + 1).trim()] : [line, ""];
   }));
+}
+
+function v2029GithubSubject(user) {
+  const login = String(user?.login ?? "").toLowerCase();
+  const id = Number(user?.id);
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/.test(login) || !Number.isSafeInteger(id) || id <= 0) {
+    return undefined;
+  }
+  return `github-user:${id}:${login}`;
 }
 
 async function v2029RequireCheckboxOnlyDelta(root, beforeSha, afterSha, path) {
@@ -3254,15 +3329,15 @@ async function main() {
     } else if (phase === "final" && mode === "evaluate") {
       const preReview = await v2029ReadJson(root, valueAfter("--pre-review") ?? "docs/release/production-readiness/v2-029/pre-review-output.json");
       const verdict = await v2029ReadJson(root, valueAfter("--verdict") ?? "docs/release/production-readiness/v2-029/production-readiness-verdict.json");
-      const trustedReviewAttestation = await v2029ReadJson(root, valueAfter("--trusted-review-attestation"));
-      const trustedReviewMetadata = await v2029ReadJson(root, valueAfter("--trusted-review-metadata"));
+      const trustedReviewAttestation = await v2029ReadJson(root, valueAfter("--trusted-attestation"));
+      const trustedReviewMetadata = await v2029ReadJson(root, valueAfter("--trusted-attestation-metadata"));
       result = await evaluateV2029Final({ root, packet, ledger, preReview, verdict, evaluationHeadSha: valueAfter("--pair-sha"), trustedReviewAttestation, trustedReviewMetadata });
     } else if (phase === "final" && mode === "validate") {
       const preReview = await v2029ReadJson(root, valueAfter("--pre-review") ?? "docs/release/production-readiness/v2-029/pre-review-output.json");
       const verdict = await v2029ReadJson(root, valueAfter("--verdict") ?? "docs/release/production-readiness/v2-029/production-readiness-verdict.json");
       const evaluation = await v2029ReadJson(root, valueAfter("--evaluation"));
-      const trustedReviewAttestation = await v2029ReadJson(root, valueAfter("--trusted-review-attestation"));
-      const trustedReviewMetadata = await v2029ReadJson(root, valueAfter("--trusted-review-metadata"));
+      const trustedReviewAttestation = await v2029ReadJson(root, valueAfter("--trusted-attestation"));
+      const trustedReviewMetadata = await v2029ReadJson(root, valueAfter("--trusted-attestation-metadata"));
       const s2ValidationPath = valueAfter("--s2-validation");
       if (s2ValidationPath) {
         const s2Validation = await v2029ReadJson(root, s2ValidationPath);

@@ -200,11 +200,15 @@ Invoke-CheckedNative { corepack pnpm repo:production-ready -- --spec V2-029 --ph
 
 Run only after independent review artifacts are recorded against the frozen implementation SHA. Plan 09 first evaluates the review-artifact commit and writes a bound evaluation artifact. It then records that result and Plan 09 procedure status in an allowlisted `S2` commit while leaving production readiness unchecked, and runs exact-S2 validation. After an approving S2 validation only, a final `S3` commit may change the distinct production-ready checkbox and its validation-artifact pointer; exact-S3 validation must prove that is the only delta and verify the immutable S2 artifact. Each validation output is retained as an immutable PR/CI artifact, so recording results never mutates the commit being validated.
 
+The external GitHub environment `v2-029-independent-review` must exist with at least one required reviewer before dispatching `.github/workflows/v2-029-independent-review.yml`. Missing or unprotected environment configuration is a production-readiness blocker; local JSON cannot substitute for the workflow's signed attestation and API-derived metadata.
+
 ```powershell
 function Invoke-CheckedNative { param([scriptblock]$Command) & $Command; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
-Invoke-CheckedNative { corepack pnpm repo:production-ready -- --spec V2-029 --phase final --mode evaluate --packet docs/release/production-readiness/v2-029/reviewer-packet.md --out docs/release/production-readiness/v2-029/final-gate-evaluation.json --report json }
+$trustedAttestation = "$env:TEMP/v2-029-trusted-review/trusted-review-attestation.json"
+$trustedAttestationMetadata = "$env:TEMP/v2-029-trusted-review/trusted-review-metadata.json"
+Invoke-CheckedNative { corepack pnpm repo:production-ready -- --spec V2-029 --phase final --mode evaluate --trusted-attestation $trustedAttestation --trusted-attestation-metadata $trustedAttestationMetadata --packet docs/release/production-readiness/v2-029/reviewer-packet.md --out docs/release/production-readiness/v2-029/final-gate-evaluation.json --report json }
 # After committing only the evaluation artifact, Plan 09 evidence, and review-procedure status as S2:
-Invoke-CheckedNative { corepack pnpm repo:production-ready -- --spec V2-029 --phase final --mode validate --packet docs/release/production-readiness/v2-029/reviewer-packet.md --evaluation docs/release/production-readiness/v2-029/final-gate-evaluation.json --out "$env:TEMP/v2-029-final-gate-validation.json" --report json }
+Invoke-CheckedNative { corepack pnpm repo:production-ready -- --spec V2-029 --phase final --mode validate --trusted-attestation $trustedAttestation --trusted-attestation-metadata $trustedAttestationMetadata --packet docs/release/production-readiness/v2-029/reviewer-packet.md --evaluation docs/release/production-readiness/v2-029/final-gate-evaluation.json --out "$env:TEMP/v2-029-final-gate-validation.json" --report json }
 # After an approving exact-S2 retained check and a status-only S3 commit, rerun validate for exact S3 before making the PR ready.
 ```
 

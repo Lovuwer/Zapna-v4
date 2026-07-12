@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 const readiness = await import("./production-readiness-gate.ts");
 const evidence = await import("./production-readiness-evidence.ts");
 const pack = await import("./production-readiness-pack.ts");
+const reviewAuthority = await import("./v2-029-independent-review.ts");
 
 const EMPTY_DIRTY_PATHS_HASH = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const EMPTY_DIRTY_TREE_HASH = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -191,8 +192,8 @@ test("V2-029 final evaluation rejects a self-approved review template even when 
   const fixture = await v2029GitFixture();
   const artifacts = await pack.createV2029ImmutableArtifacts(v2029PackOptions(fixture));
   const preReview = await readiness.evaluateV2029PreReview({ root: fixture.root, ...artifacts });
-  const weakReview = v2029IndependentReview(artifacts, preReview, { reviewerSubject: "implementation-owner:fixture", implementationOwnerSubject: "implementation-owner:fixture" });
-  const trustedAttestation = v2029TrustedReviewAttestation(artifacts, weakReview, { reviewerSubject: "implementation-owner:fixture", implementationOwnerSubject: "implementation-owner:fixture" });
+  const weakReview = v2029IndependentReview(artifacts, preReview, { reviewerSubject: "github-user:101:implementation-owner", implementationOwnerSubject: "github-user:101:implementation-owner" });
+  const trustedAttestation = v2029TrustedReviewAttestation(artifacts, weakReview, { reviewerSubject: "github-user:101:implementation-owner", implementationOwnerSubject: "github-user:101:implementation-owner" });
   const trustedMetadata = v2029TrustedReviewMetadata(artifacts, trustedAttestation);
   const verdict = v2029Verdict(artifacts, preReview, weakReview, trustedAttestation, trustedMetadata);
   await writeJson(fixture.root, "docs/release/production-readiness/v2-029/reviewer-packet.md", artifacts.packet);
@@ -326,6 +327,111 @@ test("V2-029 workflow retains exact-head final validation artifact", async () =>
   assert.match(workflow, /refs\/remotes\/v2-029-target\/current/);
   assert.match(workflow, /--configured-target-tip-sha/);
   assert.match(workflow, /retention-days:\s*30/);
+});
+
+test("V2-029 independent-review producer derives distinct subjects from protected GitHub API provenance", () => {
+  const fixture = v2029GithubAuthorityFixture();
+  const produced = reviewAuthority.createV2029IndependentReviewAuthority(fixture);
+
+  assert.equal(produced.attestation.reviewer_subject, "github-user:202:independent-reviewer");
+  assert.equal(produced.attestation.implementation_owner_subject, "github-user:101:implementation-owner");
+  assert.equal(produced.attestation.pull_request_number, 3);
+  assert.equal(produced.attestation.review_id, 8080);
+  assert.equal(produced.attestation.protected_environment, "v2-029-independent-review");
+  assert.equal(produced.apiMetadata.review.author.id, 202);
+  assert.equal(produced.apiMetadata.pull_request.author.id, 101);
+  assert.equal(produced.apiMetadata.workflow.path, ".github/workflows/v2-029-independent-review.yml");
+  assert.match(produced.independentReview, /^APPROVE_PRODUCTION_READY\r?\n/);
+});
+
+test("V2-029 independent-review producer rejects self-authored, actor-mismatched, and unprotected provenance", () => {
+  const selfAuthored = v2029GithubAuthorityFixture();
+  selfAuthored.pullRequest.user = structuredClone(selfAuthored.review.user);
+  assert.throws(() => reviewAuthority.createV2029IndependentReviewAuthority(selfAuthored), /independent|implementation owner|distinct/i);
+
+  const actorMismatch = v2029GithubAuthorityFixture();
+  actorMismatch.actor = { login: "different-actor", id: 303 };
+  assert.throws(() => reviewAuthority.createV2029IndependentReviewAuthority(actorMismatch), /actor|reviewer/i);
+
+  const unprotected = v2029GithubAuthorityFixture();
+  unprotected.environment.protection_rules = [];
+  assert.throws(() => reviewAuthority.createV2029IndependentReviewAuthority(unprotected), /protected environment|required reviewer/i);
+});
+
+test("V2-029 independent-review consumer re-verifies exact API run and artifact identity", () => {
+  const fixture = v2029GithubAuthorityFixture();
+  const produced = reviewAuthority.createV2029IndependentReviewAuthority(fixture);
+  const verified = reviewAuthority.verifyV2029IndependentReviewAuthority({
+    ...fixture,
+    ...produced,
+    workflowRun: {
+      id: 9001,
+      head_sha: fixture.workflow.sha,
+      path: ".github/workflows/v2-029-independent-review.yml",
+      event: "workflow_dispatch",
+      run_attempt: 2,
+      conclusion: "success",
+    },
+    artifact: {
+      id: 7001,
+      name: `v2-029-independent-review-${fixture.pullRequest.head.sha}`,
+      expired: false,
+      workflow_run: { id: 9001 },
+    },
+  });
+
+  assert.equal(verified.review_artifact_id, "7001");
+  assert.equal(verified.producer_api_metadata.review.author.id, 202);
+  assert.equal(verified.producer_api_metadata.pull_request.author.id, 101);
+  assert.equal(verified.attestation_sha256, pack.sha256CanonicalJson(produced.attestation));
+
+  const forged = structuredClone(fixture);
+  forged.review.user = { login: "forged-reviewer", id: 404 };
+  assert.throws(() => reviewAuthority.verifyV2029IndependentReviewAuthority({
+    ...forged,
+    ...produced,
+    workflowRun: { id: 9001, head_sha: fixture.workflow.sha, path: ".github/workflows/v2-029-independent-review.yml", event: "workflow_dispatch", run_attempt: 2, conclusion: "success" },
+    artifact: { id: 7001, name: `v2-029-independent-review-${fixture.pullRequest.head.sha}`, expired: false, workflow_run: { id: 9001 } },
+  }), /API metadata|reviewer|identity|actor|mismatch/i);
+});
+
+test("V2-029 protected producer and documented final commands require external authority artifacts", async () => {
+  const producer = await readFile(join(process.cwd(), ".github/workflows/v2-029-independent-review.yml"), "utf8");
+  const baseline = await readFile(join(process.cwd(), ".github/workflows/repo-baseline.yml"), "utf8");
+  const plan00 = await readFile(join(process.cwd(), "docs/plans/V2-029/V2-029-00-plan-index.md"), "utf8");
+  const plan09 = await readFile(join(process.cwd(), "docs/plans/V2-029/V2-029-09-independent-production-readiness-review.md"), "utf8");
+
+  assert.match(producer, /environment:\s*v2-029-independent-review/);
+  assert.match(producer, /scripts\/repo\/v2-029-independent-review\.ts produce/);
+  assert.match(producer, /actions\/attest-build-provenance@[0-9a-f]{40}/);
+  assert.match(producer, /name:\s*v2-029-independent-review-\$\{\{ steps\.authority\.outputs\.reviewed_sha \}\}/);
+  assert.match(baseline, /scripts\/repo\/v2-029-independent-review\.ts verify/);
+  assert.doesNotMatch(baseline, /reviewer_subject:a\.reviewer_subject/);
+  for (const plan of [plan00, plan09]) {
+    assert.match(plan, /--phase final --mode evaluate[^\n]*--trusted-attestation\s+[^\n]+--trusted-attestation-metadata\s+/);
+    assert.match(plan, /--phase final --mode validate[^\n]*--trusted-attestation\s+[^\n]+--trusted-attestation-metadata\s+/);
+  }
+});
+
+test("V2-029 documented final evaluate arguments execute with external authority artifacts", async () => {
+  const fixture = await v2029FinalFixture();
+  v2029Git(fixture.root, ["checkout", "--detach", fixture.pairSha]);
+  await writeJson(fixture.root, ".external/trusted-review-attestation.json", fixture.trustedReviewAttestation);
+  await writeJson(fixture.root, ".external/trusted-review-metadata.json", fixture.trustedReviewMetadata);
+  const cli = spawnSync(process.execPath, [
+    "--experimental-strip-types",
+    join(process.cwd(), "scripts/repo/production-readiness-gate.ts"),
+    "--spec", "V2-029", "--phase", "final", "--mode", "evaluate",
+    "--trusted-attestation", ".external/trusted-review-attestation.json",
+    "--trusted-attestation-metadata", ".external/trusted-review-metadata.json",
+    "--packet", "docs/release/production-readiness/v2-029/reviewer-packet.md",
+    "--out", ".external/final-gate-evaluation.json", "--report", "json",
+  ], { cwd: fixture.root, encoding: "utf8" });
+
+  assert.equal(cli.status, 0, `${cli.stdout}\n${cli.stderr}`);
+  const evaluation = JSON.parse(await readFile(join(fixture.root, ".external/final-gate-evaluation.json"), "utf8"));
+  assert.equal(evaluation.mode, "evaluate");
+  assert.equal(evaluation.evaluation_head_sha, fixture.pairSha);
 });
 
 test("V2-029 S3 validation verifies immutable S2 proof and status-only delta", async () => {
@@ -3385,27 +3491,28 @@ function v2029Verdict(artifacts, preReview, independentReview, trustedAttestatio
     packet_sha256: pack.sha256CanonicalJson(artifacts.packet),
     ledger_sha256: pack.sha256CanonicalJson(artifacts.ledger),
     pre_review_output_sha256: pack.sha256CanonicalJson(preReview),
-    reviewer: "reviewer:v2-029-independent",
+    reviewer: "github-user:202:independent-reviewer",
     independence_attestation: "independent reviewer separate from implementation owner",
     independent_review_sha256: independentReview ? pack.sha256CanonicalJson(independentReview) : undefined,
     trusted_review_attestation_sha256: trustedAttestation ? pack.sha256CanonicalJson(trustedAttestation) : undefined,
     trusted_review_metadata_sha256: trustedMetadata ? pack.sha256CanonicalJson(trustedMetadata) : undefined,
     review_run_id: trustedAttestation?.review_run_id,
-    review_artifact_id: trustedAttestation?.review_artifact_id,
+    review_artifact_id: trustedMetadata?.review_artifact_id,
   };
 }
 
 function v2029IndependentReview(artifacts, preReview, options = {}) {
-  const reviewerSubject = options.reviewerSubject ?? "reviewer:v2-029-independent";
-  const implementationOwnerSubject = options.implementationOwnerSubject ?? "implementation-owner:fixture";
+  const reviewerSubject = options.reviewerSubject ?? "github-user:202:independent-reviewer";
+  const implementationOwnerSubject = options.implementationOwnerSubject ?? "github-user:101:implementation-owner";
   return `APPROVE_PRODUCTION_READY
-Reviewer: reviewer:v2-029-independent
+Reviewer: ${reviewerSubject}
 Independence Attestation: independent reviewer separate from implementation owner
-Trusted Review Source: github-required-review-artifact
+Trusted Review Source: github-protected-independent-review
 Reviewer Subject: ${reviewerSubject}
 Implementation Owner Subject: ${implementationOwnerSubject}
 Review Run ID: 9001
-Review Artifact ID: 7001
+Pull Request Number: 3
+GitHub Review ID: 8080
 Target SHA: ${artifacts.ledger.target_sha}
 Base SHA: ${artifacts.ledger.base_sha}
 Reviewed Implementation SHA: ${artifacts.ledger.reviewed_implementation_sha}
@@ -3417,37 +3524,143 @@ Scope: security privacy tenant isolation idempotency ownership failure behavior 
 }
 
 function v2029TrustedReviewAttestation(artifacts, independentReview, options = {}) {
+  const reviewerSubject = options.reviewerSubject ?? "github-user:202:independent-reviewer";
+  const implementationOwnerSubject = options.implementationOwnerSubject ?? "github-user:101:implementation-owner";
+  const reviewer = v2029TestGithubUser(reviewerSubject);
+  const implementationOwner = v2029TestGithubUser(implementationOwnerSubject);
+  const reviewFields = new Map(independentReview.split(/\r?\n/).slice(1).map((line) => {
+    const separator = line.indexOf(":");
+    return separator > 0 ? [line.slice(0, separator).trim(), line.slice(separator + 1).trim()] : [line, ""];
+  }));
+  const apiMetadata = {
+    schema_version: "v2-029-independent-review-api-metadata.v1",
+    source: "github-api-protected-independent-review",
+    repository: { id: 4242, full_name: "Lovuwer/Zapna-v4" },
+    pull_request: {
+      number: 3, url: "https://github.com/Lovuwer/Zapna-v4/pull/3", author: implementationOwner,
+      head_sha: artifacts.ledger.reviewed_implementation_sha, head_repository: "Lovuwer/Zapna-v4",
+      base_sha: artifacts.ledger.target_sha, base_ref: "main", base_repository: "Lovuwer/Zapna-v4",
+      merge_base_sha: artifacts.ledger.base_sha,
+    },
+    review: {
+      id: 8080, url: "https://github.com/Lovuwer/Zapna-v4/pull/3#pullrequestreview-8080", author: reviewer,
+      commit_id: artifacts.ledger.reviewed_implementation_sha, state: "APPROVED",
+      submitted_at: "2026-07-13T12:00:00Z", verdict: "APPROVE_PRODUCTION_READY",
+      body_sha256: `sha256:${"4".repeat(64)}`,
+    },
+    actor: reviewer,
+    protected_environment: { name: "v2-029-independent-review", required_reviewer_rule_count: 1 },
+    workflow: {
+      path: ".github/workflows/v2-029-independent-review.yml",
+      ref: "Lovuwer/Zapna-v4/.github/workflows/v2-029-independent-review.yml@refs/heads/main",
+      sha: "c".repeat(40), run_id: "9001", run_attempt: 2, event_name: "workflow_dispatch",
+      artifact_name: `v2-029-independent-review-${artifacts.ledger.reviewed_implementation_sha}`,
+    },
+  };
   return {
-    schema_version: "v2-029-trusted-review-attestation.v1",
-    source: "github-required-review-artifact",
+    schema_version: "v2-029-trusted-review-attestation.v2",
+    source: "github-protected-independent-review",
     repository: "Lovuwer/Zapna-v4",
-    review_run_id: "9001",
-    review_artifact_id: "7001",
-    reviewer_subject: options.reviewerSubject ?? "reviewer:v2-029-independent",
-    implementation_owner_subject: options.implementationOwnerSubject ?? "implementation-owner:fixture",
+    repository_id: 4242,
+    pull_request_number: 3,
     target_sha: artifacts.ledger.target_sha,
     base_sha: artifacts.ledger.base_sha,
     reviewed_implementation_sha: artifacts.ledger.reviewed_implementation_sha,
+    packet_sha256: pack.sha256CanonicalJson(artifacts.packet),
+    ledger_sha256: pack.sha256CanonicalJson(artifacts.ledger),
+    pre_review_output_sha256: reviewFields.get("Pre-Review Output SHA-256"),
+    verdict: "APPROVE_PRODUCTION_READY",
+    review_id: 8080,
+    github_review_body_sha256: apiMetadata.review.body_sha256,
     independent_review_sha256: pack.sha256CanonicalJson(independentReview),
+    reviewer_subject: reviewerSubject,
+    implementation_owner_subject: implementationOwnerSubject,
+    protected_environment: "v2-029-independent-review",
+    workflow_path: ".github/workflows/v2-029-independent-review.yml",
+    workflow_ref: apiMetadata.workflow.ref,
+    workflow_sha: apiMetadata.workflow.sha,
+    review_run_id: "9001",
+    review_run_attempt: 2,
+    artifact_name: apiMetadata.workflow.artifact_name,
+    api_metadata_sha256: pack.sha256CanonicalJson(apiMetadata),
+    _apiMetadata: apiMetadata,
   };
 }
 
 function v2029TrustedReviewMetadata(artifacts, attestation) {
+  const apiMetadata = attestation._apiMetadata;
+  delete attestation._apiMetadata;
   return {
-    schema_version: "v2-029-trusted-review-metadata.v1",
-    verification_source: "github-api-and-attestation-verify",
+    schema_version: "v2-029-trusted-review-metadata.v2",
+    verification_source: "github-api-attestation-protected-workflow",
     repository: "Lovuwer/Zapna-v4",
-    workflow_path: ".github/workflows/repo-baseline.yml",
+    workflow_path: ".github/workflows/v2-029-independent-review.yml",
     review_run_id: attestation.review_run_id,
-    review_artifact_id: attestation.review_artifact_id,
-    artifact_name: `v2-029-independent-review-${artifacts.ledger.reviewed_implementation_sha}`,
-    run_head_sha: artifacts.ledger.reviewed_implementation_sha,
-    reviewer_subject: attestation.reviewer_subject,
-    implementation_owner_subject: attestation.implementation_owner_subject,
-    api_verified: true,
-    signature_verified: true,
-    provenance_verified: true,
+    review_run_attempt: attestation.review_run_attempt,
+    review_artifact_id: "7001",
+    artifact_name: attestation.artifact_name,
+    run_head_sha: attestation.workflow_sha,
+    pull_request_number: attestation.pull_request_number,
+    review_id: attestation.review_id,
+    verdict: attestation.verdict,
+    producer_api_metadata: apiMetadata,
+    producer_api_metadata_sha256: pack.sha256CanonicalJson(apiMetadata),
     attestation_sha256: pack.sha256CanonicalJson(attestation),
+  };
+}
+
+function v2029TestGithubUser(subject) {
+  const match = /^github-user:(\d+):([a-z0-9-]+)$/.exec(subject);
+  return match ? { login: match[2], id: Number(match[1]) } : { login: "invalid-subject", id: 999 };
+}
+
+function v2029GithubAuthorityFixture() {
+  const targetSha = "a".repeat(40);
+  const reviewedSha = "b".repeat(40);
+  const reviewer = { login: "independent-reviewer", id: 202 };
+  return {
+    repository: { full_name: "Lovuwer/Zapna-v4", id: 4242 },
+    pullRequest: {
+      number: 3,
+      html_url: "https://github.com/Lovuwer/Zapna-v4/pull/3",
+      user: { login: "implementation-owner", id: 101 },
+      head: { sha: reviewedSha, repo: { full_name: "Lovuwer/Zapna-v4", id: 4242 } },
+      base: { sha: targetSha, ref: "main", repo: { full_name: "Lovuwer/Zapna-v4", id: 4242 } },
+    },
+    review: {
+      id: 8080,
+      html_url: "https://github.com/Lovuwer/Zapna-v4/pull/3#pullrequestreview-8080",
+      user: reviewer,
+      commit_id: reviewedSha,
+      state: "APPROVED",
+      submitted_at: "2026-07-13T12:00:00Z",
+      body: `APPROVE_PRODUCTION_READY
+Target SHA: ${targetSha}
+Base SHA: ${targetSha}
+Reviewed Implementation SHA: ${reviewedSha}
+Packet SHA-256: sha256:${"1".repeat(64)}
+Ledger SHA-256: sha256:${"2".repeat(64)}
+Pre-Review Output SHA-256: sha256:${"3".repeat(64)}
+Scope: security privacy tenant isolation idempotency ownership failure behavior operations rollback forbidden scope
+`,
+    },
+    actor: reviewer,
+    environment: {
+      name: "v2-029-independent-review",
+      protection_rules: [{
+        type: "required_reviewers",
+        reviewers: [{ type: "User", reviewer: { login: "release-approver", id: 303 } }],
+      }],
+    },
+    mergeBaseSha: targetSha,
+    workflow: {
+      path: ".github/workflows/v2-029-independent-review.yml",
+      ref: "Lovuwer/Zapna-v4/.github/workflows/v2-029-independent-review.yml@refs/heads/main",
+      sha: "c".repeat(40),
+      runId: "9001",
+      runAttempt: "2",
+      eventName: "workflow_dispatch",
+    },
   };
 }
 
@@ -3469,7 +3682,7 @@ independent_review_sha256: ${pack.sha256CanonicalJson(independentReview)}
 trusted_review_attestation_sha256: ${pack.sha256CanonicalJson(trustedAttestation)}
 trusted_review_metadata_sha256: ${pack.sha256CanonicalJson(trustedMetadata)}
 review_run_id: ${trustedAttestation.review_run_id}
-review_artifact_id: ${trustedAttestation.review_artifact_id}
+review_artifact_id: ${trustedMetadata.review_artifact_id}
 pre_review_command: repo:production-ready --spec V2-029 --phase pre-review
 pre_review_exit_code: 0
 blockers: none

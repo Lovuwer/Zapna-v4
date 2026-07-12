@@ -77,18 +77,22 @@ Invoke-CheckedNative { corepack pnpm production-readiness:pack -- --spec V2-029 
 Invoke-CheckedNative { corepack pnpm repo:production-ready -- --spec V2-029 --phase pre-review --target-sha $targetSha --base-sha $baseSha --reviewed-sha $reviewedSha --packet docs/release/production-readiness/v2-029/reviewer-packet.md --out docs/release/production-readiness/v2-029/pre-review-output.json --report json }
 ```
 
-After independent review records `reviewed_implementation_sha`, commit review artifacts as `S1`, then evaluate:
+After independent review records `reviewed_implementation_sha`, dispatch `.github/workflows/v2-029-independent-review.yml` with the exact PR and GitHub review IDs. The external `v2-029-independent-review` environment must have at least one required reviewer; missing or unprotected environment configuration blocks readiness. Download and verify its signed attestation and API-derived metadata, commit review artifacts as `S1`, then evaluate:
 
 ```powershell
 function Invoke-CheckedNative { param([scriptblock]$Command) & $Command; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
-Invoke-CheckedNative { corepack pnpm repo:production-ready -- --spec V2-029 --phase final --mode evaluate --packet docs/release/production-readiness/v2-029/reviewer-packet.md --out docs/release/production-readiness/v2-029/final-gate-evaluation.json --report json }
+$trustedAttestation = "$env:TEMP/v2-029-trusted-review/trusted-review-attestation.json"
+$trustedAttestationMetadata = "$env:TEMP/v2-029-trusted-review/trusted-review-metadata.json"
+Invoke-CheckedNative { corepack pnpm repo:production-ready -- --spec V2-029 --phase final --mode evaluate --trusted-attestation $trustedAttestation --trusted-attestation-metadata $trustedAttestationMetadata --packet docs/release/production-readiness/v2-029/reviewer-packet.md --out docs/release/production-readiness/v2-029/final-gate-evaluation.json --report json }
 ```
 
 For a blocking verdict, invoke the same evaluation without the fail-fast wrapper so its required nonzero exit and emitted artifact can be recorded. After committing only the evaluation/evidence/review-procedure status delta as `S2`, run the required PR workflow validation (the local command is a diagnostic mirror, not a substitute for the retained exact-SHA check):
 
 ```powershell
 function Invoke-CheckedNative { param([scriptblock]$Command) & $Command; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
-Invoke-CheckedNative { corepack pnpm repo:production-ready -- --spec V2-029 --phase final --mode validate --packet docs/release/production-readiness/v2-029/reviewer-packet.md --evaluation docs/release/production-readiness/v2-029/final-gate-evaluation.json --out "$env:TEMP/v2-029-final-gate-validation.json" --report json }
+$trustedAttestation = "$env:TEMP/v2-029-trusted-review/trusted-review-attestation.json"
+$trustedAttestationMetadata = "$env:TEMP/v2-029-trusted-review/trusted-review-metadata.json"
+Invoke-CheckedNative { corepack pnpm repo:production-ready -- --spec V2-029 --phase final --mode validate --trusted-attestation $trustedAttestation --trusted-attestation-metadata $trustedAttestationMetadata --packet docs/release/production-readiness/v2-029/reviewer-packet.md --evaluation docs/release/production-readiness/v2-029/final-gate-evaluation.json --out "$env:TEMP/v2-029-final-gate-validation.json" --report json }
 ```
 
 For an approved exact-S2 result, create only the status-confirmation `S3` and run the same validation command through the required PR workflow against exact S3. The workflow must retrieve and verify `v2-029-final-gate-validation-<S2>`; a fresh local file is not sufficient.
