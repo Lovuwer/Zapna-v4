@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
 
 func TestCanonicalRecorderBindingResolution(t *testing.T) {
 	tests := []struct {
@@ -61,5 +66,165 @@ import obs "github.com/zapna/core/internal/observability"
 		if len(recordings) != 1 || recordings[0].Canonical {
 			t.Fatalf("recordings = %#v", recordings)
 		}
+	}
+}
+
+func TestLabelMapEscapeToFunctionMakesRecordingUnresolved(t *testing.T) {
+	source := `package fixture
+import obs "github.com/zapna/core/internal/observability"
+func poison(labels map[string]string) { labels["env"] = "customer-controlled" }
+func record() {
+	labels := map[string]string{"env": "staging"}
+	poison(labels)
+	obs.RecordUploadMetric("upload_requests_total", labels)
+}`
+	recordings, err := analyzeSource("fixture.go", []byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recordings) != 1 || recordings[0].Resolved {
+		t.Fatalf("recordings = %#v", recordings)
+	}
+}
+
+func TestLabelMapEscapeMatrixMakesRecordingsUnresolved(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+	}{
+		{"short alias", `alias := labels; poison(alias)`},
+		{"var alias", `var alias = labels; poison(alias)`},
+		{"method call", `sink{}.poison(labels)`},
+		{"interface call", `var target interface{ poison(map[string]string) }; target.poison(labels)`},
+		{"goroutine call", `go poison(labels)`},
+		{"deferred call", `defer poison(labels)`},
+		{"channel send", `ch := make(chan map[string]string, 1); ch <- labels`},
+		{"interface assignment", `var escaped any = labels; _ = escaped`},
+		{"aggregate assignment", `escaped := []any{labels}; _ = escaped`},
+		{"closure capture", `escaped := func() { poison(labels) }; _ = escaped`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			source := `package fixture
+import obs "github.com/zapna/core/internal/observability"
+func poison(labels map[string]string) { labels["env"] = "customer-controlled" }
+type sink struct{}
+func (sink) poison(labels map[string]string) { labels["env"] = "customer-controlled" }
+func record() {
+	labels := map[string]string{"env": "staging"}
+	` + tt.body + `
+	obs.RecordUploadMetric("upload_requests_total", labels)
+}`
+			recordings, err := analyzeSource("fixture.go", []byte(source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(recordings) != 1 || recordings[0].Resolved {
+				t.Fatalf("recordings = %#v", recordings)
+			}
+		})
+	}
+}
+
+func TestReadOnlyLenDoesNotInvalidateLabelMap(t *testing.T) {
+	source := `package fixture
+import obs "github.com/zapna/core/internal/observability"
+func record() {
+	labels := map[string]string{"env": "staging"}
+	count := len(labels)
+	_ = count
+	obs.RecordUploadMetric("upload_requests_total", labels)
+}`
+	recordings, err := analyzeSource("fixture.go", []byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recordings) != 1 || !recordings[0].Resolved {
+		t.Fatalf("recordings = %#v", recordings)
+	}
+}
+
+func TestRecorderResultAssignmentDoesNotCountAsEscape(t *testing.T) {
+	source := `package fixture
+import obs "github.com/zapna/core/internal/observability"
+func record() {
+	labels := map[string]string{"env": "staging"}
+	_ = obs.RecordUploadMetric("upload_requests_total", labels)
+}`
+	recordings, err := analyzeSource("fixture.go", []byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recordings) != 1 || !recordings[0].Resolved {
+		t.Fatalf("recordings = %#v", recordings)
+	}
+}
+
+func TestCanonicalRecorderCallIsTheOnlyReusableRecorderSink(t *testing.T) {
+	source := `package fixture
+import obs "github.com/zapna/core/internal/observability"
+func record() {
+	labels := map[string]string{"env": "staging"}
+	_ = obs.RecordUploadMetric("upload_requests_total", labels)
+	_ = obs.RecordUploadMetric("upload_ready_checks_total", labels)
+}`
+	recordings, err := analyzeSource("fixture.go", []byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recordings) != 2 || !recordings[0].Resolved || !recordings[1].Resolved {
+		t.Fatalf("recordings = %#v", recordings)
+	}
+}
+
+func TestReturningLabelMapBeforeRecordingMakesRecordingUnresolved(t *testing.T) {
+	source := `package fixture
+import obs "github.com/zapna/core/internal/observability"
+func record(stop bool) map[string]string {
+	labels := map[string]string{"env": "staging"}
+	if stop { return labels }
+	obs.RecordUploadMetric("upload_requests_total", labels)
+	return nil
+}`
+	recordings, err := analyzeSource("fixture.go", []byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recordings) != 1 || recordings[0].Resolved {
+		t.Fatalf("recordings = %#v", recordings)
+	}
+}
+
+func TestAnalyzeRootExcludesFilesOutsideActiveBuildContext(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "services", "core", "internal", "uploads")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, constraint, metric string) {
+		t.Helper()
+		source := constraint + `package uploads
+import obs "github.com/zapna/core/internal/observability"
+func record` + metric + `() { obs.RecordUploadMetric("` + metric + `", map[string]string{"env": "staging"}) }
+`
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("active.go", "", "upload_requests_total")
+	write("ignored.go", "//go:build ignore\n\n", "upload_ready_checks_total")
+	write("custom.go", "//go:build v2029custom\n\n", "upload_scan_transitions_total")
+	incompatibleOS := "windows"
+	if runtime.GOOS == "windows" {
+		incompatibleOS = "linux"
+	}
+	write("incompatible_"+incompatibleOS+".go", "", "upload_finalize_rejections_total")
+
+	recordings, err := analyzeRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recordings) != 1 || recordings[0].Metric != "upload_requests_total" {
+		t.Fatalf("recordings = %#v", recordings)
 	}
 }

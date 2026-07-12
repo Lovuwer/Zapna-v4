@@ -1,5 +1,7 @@
-import { access, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { rmSync } from "node:fs";
+import { access, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import process from "node:process";
 import { promisify } from "node:util";
@@ -9,6 +11,12 @@ import { currentV2004ReviewedCheckout } from "./production-readiness-gate.ts";
 
 const execFileAsync = promisify(execFile);
 const GO_OBSERVABILITY_ANALYZER_PATH = join(dirname(fileURLToPath(import.meta.url)), "go-observability-analyzer", "main.go");
+let goObservabilityAnalyzerBinaryPromise;
+let goObservabilityAnalyzerTempDir;
+
+process.once("exit", () => {
+  if (goObservabilityAnalyzerTempDir) rmSync(goObservabilityAnalyzerTempDir, { recursive: true, force: true });
+});
 
 const V2_001_REQUIRED = [
   "infra/observability/repo-release-telemetry.schema.json",
@@ -887,7 +895,8 @@ function analyzeV2029Recording(recording, centralRuntimeProof) {
 
 async function v2029AstRecordings(root) {
   try {
-    const { stdout } = await execFileAsync("go", ["run", GO_OBSERVABILITY_ANALYZER_PATH, "--root", root], {
+    const analyzerBinary = await goObservabilityAnalyzerBinary();
+    const { stdout } = await execFileAsync(analyzerBinary, ["--root", root], {
       cwd: dirname(GO_OBSERVABILITY_ANALYZER_PATH),
       env: { ...process.env, GO111MODULE: "off" },
       maxBuffer: 4 * 1024 * 1024,
@@ -897,6 +906,20 @@ async function v2029AstRecordings(root) {
   } catch (error) {
     return { recordings: [], error: error instanceof Error ? error.message : String(error) };
   }
+}
+
+async function goObservabilityAnalyzerBinary() {
+  goObservabilityAnalyzerBinaryPromise ??= (async () => {
+    goObservabilityAnalyzerTempDir = await mkdtemp(join(tmpdir(), "zapna-go-observability-analyzer-"));
+    const binary = join(goObservabilityAnalyzerTempDir, `analyzer${process.platform === "win32" ? ".exe" : ""}`);
+    await execFileAsync("go", ["build", "-o", binary, GO_OBSERVABILITY_ANALYZER_PATH], {
+      cwd: dirname(GO_OBSERVABILITY_ANALYZER_PATH),
+      env: { ...process.env, GO111MODULE: "off" },
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    return binary;
+  })();
+  return goObservabilityAnalyzerBinaryPromise;
 }
 
 function v2029CentralRuntimeStrong(recorderSource, testSource) {

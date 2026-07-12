@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"flag"
 	"go/ast"
+	"go/build"
 	"go/parser"
 	"go/token"
 	"os"
@@ -54,6 +55,13 @@ func analyzeRoot(root string) ([]Recording, error) {
 		}
 		normalized := filepath.ToSlash(path)
 		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || strings.Contains(normalized, "/internal/observability/") {
+			return nil
+		}
+		matches, err := build.Default.MatchFile(filepath.Dir(path), filepath.Base(path))
+		if err != nil {
+			return err
+		}
+		if !matches {
 			return nil
 		}
 		source, err := os.ReadFile(path)
@@ -107,7 +115,7 @@ func analyzeSource(filename string, source []byte) ([]Recording, error) {
 		if !ok || !strings.HasPrefix(metric, "upload_") {
 			return true
 		}
-		entries, resolved := resolveLabelMap(file, call, call.Args[1])
+		entries, resolved := resolveLabelMap(file, call, call.Args[1], canonicalAliases)
 		position := fset.Position(call.Pos())
 		recordings = append(recordings, Recording{
 			Recorder: recorder, Metric: metric, Canonical: canonical && qualifier != "",
@@ -137,7 +145,7 @@ func recorderBinding(expression ast.Expr, canonicalAliases map[string]bool) (str
 	return "", "", false
 }
 
-func resolveLabelMap(file *ast.File, call *ast.CallExpr, expression ast.Expr) ([]LabelEntry, bool) {
+func resolveLabelMap(file *ast.File, call *ast.CallExpr, expression ast.Expr, canonicalAliases map[string]bool) ([]LabelEntry, bool) {
 	if literal, ok := expression.(*ast.CompositeLit); ok {
 		return mapEntries(literal)
 	}
@@ -146,7 +154,7 @@ func resolveLabelMap(file *ast.File, call *ast.CallExpr, expression ast.Expr) ([
 		return nil, false
 	}
 	literal := declaredMapLiteral(identifier.Obj)
-	if literal == nil || mapMutatedBeforeCall(file, call, identifier.Obj, literal.Pos()) {
+	if literal == nil || mapUnsafeBeforeCall(file, call, identifier.Obj, literal.Pos(), canonicalAliases) {
 		return nil, false
 	}
 	return mapEntries(literal)
@@ -199,48 +207,114 @@ func stringLiteral(expression ast.Expr) (string, bool) {
 	return value, err == nil
 }
 
-func mapMutatedBeforeCall(file *ast.File, call *ast.CallExpr, object *ast.Object, declaration token.Pos) bool {
-	mutated := false
+func mapUnsafeBeforeCall(file *ast.File, call *ast.CallExpr, object *ast.Object, declaration token.Pos, canonicalAliases map[string]bool) bool {
+	unsafe := false
 	ast.Inspect(file, func(node ast.Node) bool {
-		if node == nil || mutated || node.Pos() <= declaration || node.Pos() >= call.Pos() {
-			return !mutated
+		if node == nil || unsafe || node.Pos() <= declaration || node.Pos() >= call.Pos() {
+			return !unsafe
 		}
 		switch current := node.(type) {
 		case *ast.AssignStmt:
 			for _, left := range current.Lhs {
 				if referencesObject(left, object) {
-					mutated = true
+					unsafe = true
 					return false
 				}
 			}
 			for _, right := range current.Rhs {
-				if identifier, ok := right.(*ast.Ident); ok && identifier.Obj == object {
-					mutated = true
+				if mapValueEscapes(right, object, call, canonicalAliases) {
+					unsafe = true
+					return false
+				}
+			}
+		case *ast.ValueSpec:
+			for _, value := range current.Values {
+				if mapValueEscapes(value, object, call, canonicalAliases) {
+					unsafe = true
+					return false
+				}
+			}
+		case *ast.SendStmt:
+			if mapValueEscapes(current.Value, object, call, canonicalAliases) {
+				unsafe = true
+				return false
+			}
+		case *ast.ReturnStmt:
+			for _, result := range current.Results {
+				if mapValueEscapes(result, object, call, canonicalAliases) {
+					unsafe = true
 					return false
 				}
 			}
 		case *ast.CallExpr:
-			name := ""
-			if identifier, ok := current.Fun.(*ast.Ident); ok {
-				name = identifier.Name
+			if isProvenReadOnlyCall(current, canonicalAliases) {
+				break
 			}
-			if name == "delete" || name == "clear" {
-				for _, argument := range current.Args {
-					if referencesObject(argument, object) {
-						mutated = true
-						return false
-					}
+			for _, argument := range current.Args {
+				if mapValueEscapes(argument, object, call, canonicalAliases) {
+					unsafe = true
+					return false
 				}
 			}
 		case *ast.UnaryExpr:
 			if current.Op == token.AND && referencesObject(current.X, object) {
-				mutated = true
+				unsafe = true
 				return false
 			}
 		}
 		return true
 	})
-	return mutated
+	return unsafe
+}
+
+func isReadOnlyBuiltinCall(call *ast.CallExpr) bool {
+	identifier, ok := call.Fun.(*ast.Ident)
+	return ok && identifier.Name == "len" && identifier.Obj == nil
+}
+
+func isProvenReadOnlyCall(call *ast.CallExpr, canonicalAliases map[string]bool) bool {
+	if isReadOnlyBuiltinCall(call) {
+		return true
+	}
+	recorder, qualifier, canonical := recorderBinding(call.Fun, canonicalAliases)
+	return recorder != "" && qualifier != "" && canonical
+}
+
+func mapValueEscapes(expression ast.Expr, object *ast.Object, targetCall *ast.CallExpr, canonicalAliases map[string]bool) bool {
+	switch value := expression.(type) {
+	case *ast.Ident:
+		return value.Obj == object
+	case *ast.ParenExpr:
+		return mapValueEscapes(value.X, object, targetCall, canonicalAliases)
+	case *ast.UnaryExpr:
+		return mapValueEscapes(value.X, object, targetCall, canonicalAliases)
+	case *ast.CompositeLit:
+		for _, element := range value.Elts {
+			switch element := element.(type) {
+			case *ast.KeyValueExpr:
+				if mapValueEscapes(element.Value, object, targetCall, canonicalAliases) {
+					return true
+				}
+			case ast.Expr:
+				if mapValueEscapes(element, object, targetCall, canonicalAliases) {
+					return true
+				}
+			}
+		}
+	case *ast.CallExpr:
+		if value == targetCall {
+			return false
+		}
+		if isProvenReadOnlyCall(value, canonicalAliases) {
+			return false
+		}
+		for _, argument := range value.Args {
+			if mapValueEscapes(argument, object, targetCall, canonicalAliases) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func referencesObject(expression ast.Expr, object *ast.Object) bool {

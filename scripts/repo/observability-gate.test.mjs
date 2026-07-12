@@ -183,6 +183,31 @@ test("V2-029 observability gate resolves immutable local label maps and rejects 
   assert.equal(opaqueChecks.some((check) => check.code === "OBS-V2-029-RUNTIME-CALLSITE" && check.status === "fail" && check.message.includes("upload_requests_total")), true);
 });
 
+test("V2-029 observability gate rejects label maps that escape before recording", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-observability-v2-029-escaped-local-map-"));
+  await writeV2029ObservabilityFixture(root, { runtimeLabelMode: "escaped_local" });
+
+  const checks = await observabilityGate.collectObservabilityChecks(root, "V2-029");
+
+  assert.equal(checks.some((check) => check.code === "OBS-V2-029-RUNTIME-LABEL-VALUES" && check.status === "fail"), true);
+  assert.equal(checks.some((check) =>
+    check.code === "OBS-V2-029-RUNTIME-CALLSITE"
+    && check.status === "fail"
+    && check.message.includes("upload_requests_total")), true);
+});
+
+test("V2-029 observability gate ignores callsites excluded by the active Go build context", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-observability-v2-029-build-context-"));
+  await writeV2029ObservabilityFixture(root, { omitCallsite: "upload_requests_total", excludedBuildCallsite: "upload_requests_total" });
+
+  const checks = await observabilityGate.collectObservabilityChecks(root, "V2-029");
+
+  assert.equal(checks.some((check) =>
+    check.code === "OBS-V2-029-RUNTIME-CALLSITE"
+    && check.status === "fail"
+    && check.message.includes("upload_requests_total")), true);
+});
+
 test("V2-029 observability gate rejects arbitrary nonliteral values for all runtime metrics", async () => {
   const root = await mkdtemp(join(tmpdir(), "zapna-observability-v2-029-nonliteral-values-"));
   await writeV2029ObservabilityFixture(root, { runtimeLabelMode: "unsafe_nonliteral" });
@@ -516,7 +541,7 @@ func RecordUploadGauge(name string, labels map[string]string, value float64) err
   const recorderReference = options.runtimeRecorderMode === "unqualified_local"
     ? ""
     : options.runtimeRecorderMode === "canonical_alias" ? "uploadobs." : "observability.";
-  const localMapMetrics = new Set(["safe_local", "unsafe_local"].includes(options.runtimeLabelMode)
+  const localMapMetrics = new Set(["safe_local", "unsafe_local", "escaped_local"].includes(options.runtimeLabelMode)
     ? ["upload_requests_total", "upload_ready_checks_total", "upload_scanner_signature_age_seconds"]
     : options.runtimeLabelMode === "opaque_parameter" ? ["upload_requests_total"]
       : options.runtimeLabelMode === "unsafe_nonliteral" ? [...V2_029_UPLOAD_METRICS.keys()] : []);
@@ -526,11 +551,18 @@ func RecordUploadGauge(name string, labels map[string]string, value float64) err
       : name === "upload_requests_total" && options.unsafeValues
         ? `  _ = ${recorderReference}RecordUploadMetric("${name}", map[string]string{"kind": "stock_sheet", "result": "accepted", "problem_code": "customer@example.com", "env": "test"})`
         : `  _ = ${recorderReference}RecordUploadMetric("${name}", map[string]string{${v2029SafeRuntimeLabels(V2_029_UPLOAD_METRICS.get(name))}})`).join("\n");
-  const localMapCallsites = options.runtimeLabelMode === "safe_local" || options.runtimeLabelMode === "unsafe_local" ? `
+  const localMapCallsites = ["safe_local", "unsafe_local"].includes(options.runtimeLabelMode) ? `
   labels := map[string]string{"kind": "stock_sheet", "result": "accepted", "problem_code": "${options.runtimeLabelMode === "unsafe_local" ? "customer@example.com" : "none"}", "env": "staging"}
   _ = ${recorderReference}RecordUploadMetric("upload_requests_total", labels)
   _ = ${recorderReference}RecordUploadMetric("upload_ready_checks_total", labels)
   signatureLabels := map[string]string{"env": "${options.runtimeLabelMode === "unsafe_local" ? "ClamAV-1.2.3" : "staging"}"}
+  _ = ${recorderReference}RecordUploadGauge("upload_scanner_signature_age_seconds", signatureLabels, 1)
+` : options.runtimeLabelMode === "escaped_local" ? `
+  labels := map[string]string{"kind": "stock_sheet", "result": "accepted", "problem_code": "none", "env": "staging"}
+  poisonUploadLabels(labels)
+  _ = ${recorderReference}RecordUploadMetric("upload_requests_total", labels)
+  _ = ${recorderReference}RecordUploadMetric("upload_ready_checks_total", labels)
+  signatureLabels := map[string]string{"env": "staging"}
   _ = ${recorderReference}RecordUploadGauge("upload_scanner_signature_age_seconds", signatureLabels, 1)
 ` : options.runtimeLabelMode === "opaque_parameter" ? `
   _ = ${recorderReference}RecordUploadMetric("upload_requests_total", labels)
@@ -568,6 +600,8 @@ func RecordUploadGauge(name string, labels map[string]string, value float64) err
 ${runtimeImport}
 ${packageShadow}
 
+${options.runtimeLabelMode === "escaped_local" ? `func poisonUploadLabels(labels map[string]string) { labels["env"] = "customer-controlled" }` : ""}
+
 func ${receiver}recordUploadTelemetry(${functionParameters}) {
 ${functionBody}
 }
@@ -576,6 +610,17 @@ ${options.inertCallsites ? `
 var inertUploadGaugeExample = "observability.RecordUploadGauge(\"upload_scanner_up\", map[string]string{}, 1)"
 ` : ""}
 `);
+
+  if (options.excludedBuildCallsite) {
+    const excludedCallsite = (constraint = "") => `${constraint}package uploads
+import "github.com/zapna/core/internal/observability"
+func excludedBuildRecording() { _ = observability.RecordUploadMetric("${options.excludedBuildCallsite}", map[string]string{${v2029SafeRuntimeLabels(V2_029_UPLOAD_METRICS.get(options.excludedBuildCallsite))}}) }
+`;
+    await writeFileAt(root, "services/core/internal/uploads/telemetry_ignore.go", excludedCallsite("//go:build ignore\n\n"));
+    await writeFileAt(root, "services/core/internal/uploads/telemetry_custom.go", excludedCallsite("//go:build v2029custom\n\n"));
+    const incompatibleOS = process.platform === "win32" ? "linux" : "windows";
+    await writeFileAt(root, `services/core/internal/uploads/telemetry_${incompatibleOS}.go`, excludedCallsite());
+  }
 
   await writeJson(root, "infra/observability/upload-service-dashboard.grafana.json", {
     title: "Upload Service",
