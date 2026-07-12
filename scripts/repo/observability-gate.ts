@@ -1,9 +1,14 @@
 import { access, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
 import { dirname, join } from "node:path";
 import process from "node:process";
+import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { formatGateOutput } from "../../tools/gate-runner/src/lib.mjs";
 import { currentV2004ReviewedCheckout } from "./production-readiness-gate.ts";
+
+const execFileAsync = promisify(execFile);
+const GO_OBSERVABILITY_ANALYZER_PATH = join(dirname(fileURLToPath(import.meta.url)), "go-observability-analyzer", "main.go");
 
 const V2_001_REQUIRED = [
   "infra/observability/repo-release-telemetry.schema.json",
@@ -483,7 +488,6 @@ const V2_024_ALLOWED_OUTCOMES = new Set(["attempted", "success", "denied", "erro
 const V2_029_RUNTIME_DESCRIPTOR_PATH = "services/core/internal/observability/metrics.go";
 const V2_029_RUNTIME_RECORDER_PATH = "services/core/internal/observability/storefront_runtime.go";
 const V2_029_RUNTIME_TEST_PATH = "services/core/internal/observability/observability_test.go";
-const V2_029_CENTRAL_OBSERVABILITY_IMPORT = "github.com/zapna/core/internal/observability";
 const V2_029_RUNTIME_SOURCE_ROOT = "services/core";
 const V2_029_DASHBOARD_ROOT = "infra/observability";
 const V2_029_ALERT_ROOT = "infra/observability/alerts";
@@ -683,13 +687,10 @@ export async function collectV2029ObservabilityChecks(root = process.cwd()) {
   const recorderSource = await readTextIfExists(root, V2_029_RUNTIME_RECORDER_PATH);
   const recorderTestSource = await readTextIfExists(root, V2_029_RUNTIME_TEST_PATH);
   const centralRuntimeProof = v2029CentralRuntimeStrong(recorderSource, recorderTestSource);
-  const productionSource = await v2029ProductionRuntimeSource(root);
-  const productionFunctions = findGoFunctionBodies(productionSource);
-  const productionRecordings = findGoFunctionCalls(productionSource, new Set(["RecordUploadMetric", "RecordUploadGauge"]))
-    .map(parseGoUploadRecordingCall)
-    .filter(Boolean);
+  const astAnalysis = await v2029AstRecordings(root);
+  const productionRecordings = astAnalysis.recordings;
   const recordingAnalyses = productionRecordings.map((recording) =>
-    analyzeV2029Recording(recording, productionSource, productionFunctions, centralRuntimeProof));
+    analyzeV2029Recording(recording, centralRuntimeProof));
   const dashboards = await v2029DashboardSources(root);
   const alertSources = await v2029AlertSources(root);
   const dashboardMetricExpressions = dashboards
@@ -700,7 +701,13 @@ export async function collectV2029ObservabilityChecks(root = process.cwd()) {
     .flatMap(({ text }) => alertRuleSections(text).map(alertRuleExpression))
     .filter(Boolean);
   const uploadAlertExpressions = alertExpressions.filter(v2029ExpressionReferencesUploadMetric);
-  const checks = [];
+  const checks = [check(
+    !astAnalysis.error,
+    "OBS-V2-029-GO-AST-ANALYZER",
+    "Structured Go AST analysis completed for V2-029 runtime callsites.",
+    `Structured Go AST analysis failed: ${astAnalysis.error ?? "unknown error"}.`,
+    ["scripts/repo/go-observability-analyzer", V2_029_RUNTIME_SOURCE_ROOT],
+  )];
 
   for (const [metric, labels] of V2_029_REQUIRED_METRICS) {
     const metricType = V2_029_GAUGE_METRICS.has(metric) ? "gauge" : "counter";
@@ -792,15 +799,6 @@ function v2029ExpressionReferencesUploadMetric(expression) {
   return [...V2_029_REQUIRED_METRICS.keys()].some((metric) => prometheusMetricReferenced(expression, metric));
 }
 
-async function v2029ProductionRuntimeSource(root) {
-  const files = await listFiles(root, V2_029_RUNTIME_SOURCE_ROOT);
-  const productionFiles = files.filter((path) =>
-    path.endsWith(".go")
-    && !path.endsWith("_test.go")
-    && !path.includes("/internal/observability/"));
-  return (await Promise.all(productionFiles.map((path) => readTextIfExists(root, path)))).join("\n");
-}
-
 async function v2029DashboardSources(root) {
   const files = (await listFiles(root, V2_029_DASHBOARD_ROOT)).filter((path) => path.endsWith(".grafana.json"));
   const sources = [];
@@ -860,32 +858,45 @@ function prometheusExpressionLabelMatchers(expression) {
   return matchers;
 }
 
-function analyzeV2029Recording(recording, source, functions, centralRuntimeProof) {
+function analyzeV2029Recording(recording, centralRuntimeProof) {
   const expectedLabels = V2_029_REQUIRED_METRICS.get(recording.metric);
   if (!expectedLabels) return { recording, safe: false, reason: "unknown metric" };
-  if (!v2029RecordingResolvesCentralFacade(recording, source, functions)) {
+  if (!recording.canonical) {
     return { recording, safe: false, reason: "noncanonical recorder" };
   }
-  const resolved = resolveGoStringMapArgument(recording, source, functions);
-  if (!resolved) return { recording, safe: false, reason: "unresolved or mutable label map" };
-  const observedLabels = resolved.entries.map(({ label }) => label);
+  if (!recording.resolved) return { recording, safe: false, reason: "unresolved or mutable label map" };
+  const observedLabels = recording.entries.map(({ label }) => label);
   const sortedObservedLabels = [...observedLabels].sort();
   const sortedExpectedLabels = [...expectedLabels].sort();
   if (sortedObservedLabels.length !== sortedExpectedLabels.length
     || sortedObservedLabels.some((label, index) => label !== sortedExpectedLabels[index])) {
     return { recording, safe: false, reason: `labels ${observedLabels.join(",") || "<none>"}` };
   }
-  const unsafeLiteral = resolved.entries.find((entry) =>
+  const unsafeLiteral = recording.entries.find((entry) =>
     entry.literal && !v2029MetricLabelValueAllowed(entry.label, "=", entry.value));
   if (unsafeLiteral) {
     return { recording, safe: false, reason: `${unsafeLiteral.label}=${JSON.stringify(unsafeLiteral.value)}` };
   }
-  const nonliteral = resolved.entries.find((entry) => !entry.literal);
+  const nonliteral = recording.entries.find((entry) => !entry.literal);
   if (nonliteral && !centralRuntimeProof.strong) {
     const missing = Object.entries(centralRuntimeProof.components).filter(([, present]) => !present).map(([name]) => name).join("+");
     return { recording, safe: false, reason: `${nonliteral.label}=<unproven nonliteral${missing ? `; missing ${missing}` : ""}>` };
   }
   return { recording, safe: true, reason: "" };
+}
+
+async function v2029AstRecordings(root) {
+  try {
+    const { stdout } = await execFileAsync("go", ["run", GO_OBSERVABILITY_ANALYZER_PATH, "--root", root], {
+      cwd: dirname(GO_OBSERVABILITY_ANALYZER_PATH),
+      env: { ...process.env, GO111MODULE: "off" },
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    const recordings = JSON.parse(stdout);
+    return { recordings: Array.isArray(recordings) ? recordings : [], error: Array.isArray(recordings) ? undefined : "analyzer output was not an array" };
+  } catch (error) {
+    return { recordings: [], error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 function v2029CentralRuntimeStrong(recorderSource, testSource) {
@@ -968,143 +979,6 @@ function goSetOfStringValues(source, variable) {
   return values.every((value) => value !== undefined) ? new Set(values) : new Set();
 }
 
-function v2029RecordingResolvesCentralFacade(recording, source, functions) {
-  const fileSource = goFileSourceAt(source, recording.start);
-  const canonicalAlias = goImportAliasForPath(fileSource, V2_029_CENTRAL_OBSERVABILITY_IMPORT);
-  if (!canonicalAlias || recording.qualifier !== canonicalAlias) return false;
-  const enclosingFunction = functions.find((candidate) =>
-    candidate.bodyStart < recording.start && recording.end <= candidate.bodyEnd);
-  if (!enclosingFunction) return false;
-  const header = source.slice(enclosingFunction.start, enclosingFunction.bodyStart);
-  const bodyPrefix = source.slice(enclosingFunction.bodyStart + 1, recording.start);
-  return !goPackageDeclaresIdentifier(fileSource, canonicalAlias)
-    && !goFunctionHeaderDeclaresIdentifier(header, canonicalAlias)
-    && !goActiveLocalBinding(bodyPrefix, canonicalAlias);
-}
-
-function goPackageDeclaresIdentifier(source, identifier) {
-  const masked = [...maskGoNonCode(source)];
-  for (const declaration of findGoFunctionBodies(source)) {
-    for (let index = declaration.bodyStart; index < declaration.bodyEnd; index += 1) {
-      if (masked[index] !== "\n" && masked[index] !== "\r") masked[index] = " ";
-    }
-  }
-  const packageCode = masked.join("");
-  const escaped = escapeRegExp(identifier);
-  return new RegExp(`\\b(?:var|const|type)\\s+${escaped}\\b`).test(packageCode)
-    || new RegExp(`\\b(?:var|const|type)\\s*\\([\\s\\S]*?(?:^|\\n)\\s*${escaped}\\b[\\s\\S]*?\\)`, "m").test(packageCode);
-}
-
-function goFunctionHeaderDeclaresIdentifier(header, identifier) {
-  const escaped = escapeRegExp(identifier);
-  return new RegExp(`\\([^)]*\\b${escaped}\\s+(?:\\*?[a-zA-Z_]|\\[)`).test(maskGoNonCode(header));
-}
-
-function goActiveLocalBinding(source, identifier) {
-  const masked = maskGoNonCode(source);
-  const scopes = [new Set()];
-  for (let index = 0; index < masked.length;) {
-    if (masked[index] === "{") {
-      scopes.push(new Set());
-      index += 1;
-      continue;
-    }
-    if (masked[index] === "}") {
-      if (scopes.length > 1) scopes.pop();
-      index += 1;
-      continue;
-    }
-    if (!/[a-zA-Z_]/.test(masked[index])) {
-      index += 1;
-      continue;
-    }
-    const start = index;
-    while (/[a-zA-Z0-9_]/.test(masked[index] ?? "")) index += 1;
-    const word = masked.slice(start, index);
-    if (word === "var" || word === "const") {
-      const declaration = /^\s+([a-zA-Z_][a-zA-Z0-9_]*)/.exec(masked.slice(index));
-      if (declaration?.[1] === identifier) scopes.at(-1).add(identifier);
-      continue;
-    }
-    const shortDeclaration = /^([a-zA-Z_][a-zA-Z0-9_]*(?:\s*,\s*[a-zA-Z_][a-zA-Z0-9_]*)*)\s*:=/.exec(masked.slice(start));
-    if (shortDeclaration) {
-      const names = shortDeclaration[1].split(",").map((name) => name.trim());
-      if (names.includes(identifier)) scopes.at(-1).add(identifier);
-    }
-  }
-  return scopes.some((scope) => scope.has(identifier));
-}
-
-function goFileSourceAt(source, position) {
-  const marker = "\npackage ";
-  const previous = source.lastIndexOf(marker, position);
-  const start = previous === -1 ? 0 : previous + 1;
-  const next = source.indexOf(marker, position);
-  return source.slice(start, next === -1 ? source.length : next + 1);
-}
-
-function goImportAliasForPath(source, importPath) {
-  const withoutComments = maskGoComments(source);
-  const escapedPath = escapeRegExp(importPath);
-  const single = new RegExp(`\\bimport\\s+(?:([a-zA-Z_][a-zA-Z0-9_]*)\\s+)?"${escapedPath}"`).exec(withoutComments);
-  if (single) return single[1] ?? importPath.split("/").at(-1);
-  for (const block of withoutComments.matchAll(/\bimport\s*\(([\s\S]*?)\)/g)) {
-    const entry = new RegExp(`(?:^|\\n)\\s*(?:([a-zA-Z_][a-zA-Z0-9_]*)\\s+)?"${escapedPath}"`, "m").exec(block[1]);
-    if (entry) return entry[1] ?? importPath.split("/").at(-1);
-  }
-  return undefined;
-}
-
-function resolveGoStringMapArgument(recording, source, functions) {
-  const inline = parseGoStringMapLiteral(recording.labelExpression);
-  if (inline) return inline;
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(recording.labelExpression)) return undefined;
-  const enclosingFunction = functions.find((candidate) =>
-    candidate.bodyStart < recording.start && recording.end <= candidate.bodyEnd);
-  if (!enclosingFunction) return undefined;
-  const variable = recording.labelExpression;
-  const prefixStart = enclosingFunction.bodyStart + 1;
-  const prefix = source.slice(prefixStart, recording.start);
-  const maskedPrefix = maskGoNonCode(prefix);
-  const declarationPattern = new RegExp(`\\b${escapeRegExp(variable)}\\s*:=\\s*map\\[string\\]string\\s*\\{`, "g");
-  const declarations = [...maskedPrefix.matchAll(declarationPattern)];
-  if (declarations.length !== 1) return undefined;
-  const declaration = declarations[0];
-  const relativeOpen = declaration.index + declaration[0].lastIndexOf("{");
-  const absoluteOpen = prefixStart + relativeOpen;
-  const absoluteEnd = findGoDelimitedEnd(source, absoluteOpen, "{", "}");
-  if (absoluteEnd === -1 || absoluteEnd > recording.start) return undefined;
-  const afterDeclaration = maskGoNonCode(source.slice(absoluteEnd, recording.start));
-  const mutationPatterns = [
-    new RegExp(`\\b${escapeRegExp(variable)}\\s*(?:=|\\[)`),
-    new RegExp(`\\b(?:delete|clear)\\s*\\(\\s*${escapeRegExp(variable)}\\b`),
-    new RegExp(`:=\\s*${escapeRegExp(variable)}\\b`),
-    new RegExp(`&\\s*${escapeRegExp(variable)}\\b`),
-  ];
-  if (mutationPatterns.some((pattern) => pattern.test(afterDeclaration))) return undefined;
-  return parseGoStringMapLiteral(`map[string]string${source.slice(absoluteOpen, absoluteEnd)}`);
-}
-
-function parseGoStringMapLiteral(expression) {
-  const match = /^map\[string\]string\s*\{/.exec(expression.trim());
-  if (!match) return undefined;
-  const trimmed = expression.trim();
-  const open = trimmed.indexOf("{", match.index);
-  const end = findGoDelimitedEnd(trimmed, open, "{", "}");
-  if (end === -1 || trimmed.slice(end).trim() !== "") return undefined;
-  const entries = [];
-  for (const entry of splitGoTopLevel(trimmed.slice(open + 1, end - 1), ",")) {
-    if (entry.trim() === "") continue;
-    const fields = splitGoTopLevel(entry, ":");
-    if (fields.length !== 2) return undefined;
-    const label = parseGoStringLiteral(fields[0].trim());
-    if (label === undefined) return undefined;
-    const literalValue = parseGoStringLiteral(fields[1].trim());
-    entries.push({ label, literal: literalValue !== undefined, value: literalValue });
-  }
-  return { entries };
-}
-
 function parseGoStringLiteral(expression) {
   if (expression.startsWith("`") && expression.endsWith("`")) return expression.slice(1, -1);
   if (!expression.startsWith('"') || !expression.endsWith('"')) return undefined;
@@ -1135,47 +1009,6 @@ function splitGoTopLevel(source, separator) {
   }
   parts.push(source.slice(start));
   return parts;
-}
-
-function findGoFunctionCalls(source, functionNames) {
-  const calls = [];
-  let index = 0;
-  while (index < source.length) {
-    const next = skipGoNonCodeToken(source, index);
-    if (next !== index) {
-      index = next;
-      continue;
-    }
-    if (!/[a-zA-Z_]/.test(source[index])) {
-      index += 1;
-      continue;
-    }
-    const identifierStart = index;
-    while (index < source.length && /[a-zA-Z0-9_]/.test(source[index])) index += 1;
-    const identifier = source.slice(identifierStart, index);
-    if (!functionNames.has(identifier)) continue;
-    let open = index;
-    while (/\s/.test(source[open] ?? "")) open += 1;
-    if (source[open] !== "(") continue;
-    const end = findGoCallEnd(source, open);
-    if (end !== -1) {
-      let qualifierEnd = identifierStart;
-      while (/\s/.test(source[qualifierEnd - 1] ?? "")) qualifierEnd -= 1;
-      let qualifier;
-      if (source[qualifierEnd - 1] === ".") {
-        let qualifierStart = qualifierEnd - 1;
-        while (/[a-zA-Z0-9_]/.test(source[qualifierStart - 1] ?? "")) qualifierStart -= 1;
-        qualifier = source.slice(qualifierStart, qualifierEnd - 1);
-      }
-      calls.push({ source: source.slice(identifierStart, end), start: identifierStart, end, qualifier });
-      index = end;
-    }
-  }
-  return calls;
-}
-
-function findGoCallEnd(source, open) {
-  return findGoDelimitedEnd(source, open, "(", ")");
 }
 
 function findGoFunctionBodies(source) {
@@ -1314,51 +1147,6 @@ function maskGoNonCode(source) {
     index = next;
   }
   return characters.join("");
-}
-
-function maskGoComments(source) {
-  const characters = [...source];
-  for (let index = 0; index < source.length;) {
-    let next = index;
-    if (source.startsWith("//", index)) {
-      const newline = source.indexOf("\n", index + 2);
-      next = newline === -1 ? source.length : newline;
-    } else if (source.startsWith("/*", index)) {
-      const end = source.indexOf("*/", index + 2);
-      next = end === -1 ? source.length : end + 2;
-    } else if (["\"", "'", "`"].includes(source[index])) {
-      index = skipGoNonCodeToken(source, index);
-      continue;
-    }
-    if (next === index) {
-      index += 1;
-      continue;
-    }
-    for (let cursor = index; cursor < next; cursor += 1) {
-      if (characters[cursor] !== "\n" && characters[cursor] !== "\r") characters[cursor] = " ";
-    }
-    index = next;
-  }
-  return characters.join("");
-}
-
-function parseGoUploadRecordingCall(call) {
-  const functionMatch = /^(RecordUploadMetric|RecordUploadGauge)\s*\(/.exec(call.source);
-  if (!functionMatch) return undefined;
-  const open = call.source.indexOf("(", functionMatch.index);
-  const argumentsList = splitGoTopLevel(call.source.slice(open + 1, -1), ",");
-  if (argumentsList.length < 2) return undefined;
-  const metric = parseGoStringLiteral(argumentsList[0].trim());
-  if (!metric?.startsWith("upload_")) return undefined;
-  return {
-    recorder: functionMatch[1],
-    metric,
-    labelExpression: argumentsList[1].trim(),
-    qualifier: call.qualifier,
-    source: call.source,
-    start: call.start,
-    end: call.end,
-  };
 }
 
 function v2029MetricLabelValueAllowed(label, operator, value) {
