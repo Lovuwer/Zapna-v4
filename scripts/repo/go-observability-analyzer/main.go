@@ -13,7 +13,14 @@ import (
 	"strings"
 )
 
-const canonicalImport = "github.com/zapna/core/internal/observability"
+const (
+	canonicalImport      = "github.com/zapna/core/internal/observability"
+	productionGOOS       = "linux"
+	productionGOARCH     = "amd64"
+	productionGoMinor    = 26
+	productionCompiler   = "gc"
+	productionCgoEnabled = true
+)
 
 type LabelEntry struct {
 	Label   string `json:"label"`
@@ -45,6 +52,7 @@ func main() {
 
 func analyzeRoot(root string) ([]Recording, error) {
 	base := filepath.Join(root, "services", "core")
+	buildContext := productionBuildContext()
 	var recordings []Recording
 	err := filepath.WalkDir(base, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
@@ -57,7 +65,7 @@ func analyzeRoot(root string) ([]Recording, error) {
 		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || strings.Contains(normalized, "/internal/observability/") {
 			return nil
 		}
-		matches, err := build.Default.MatchFile(filepath.Dir(path), filepath.Base(path))
+		matches, err := buildContext.MatchFile(filepath.Dir(path), filepath.Base(path))
 		if err != nil {
 			return err
 		}
@@ -79,6 +87,21 @@ func analyzeRoot(root string) ([]Recording, error) {
 		return []Recording{}, nil
 	}
 	return recordings, err
+}
+
+func productionBuildContext() build.Context {
+	context := build.Default
+	context.GOOS = productionGOOS
+	context.GOARCH = productionGOARCH
+	context.Compiler = productionCompiler
+	context.CgoEnabled = productionCgoEnabled
+	context.BuildTags = []string{}
+	context.ToolTags = []string{}
+	context.ReleaseTags = make([]string, 0, productionGoMinor)
+	for minor := 1; minor <= productionGoMinor; minor++ {
+		context.ReleaseTags = append(context.ReleaseTags, "go1."+strconv.Itoa(minor))
+	}
+	return context
 }
 
 func analyzeSource(filename string, source []byte) ([]Recording, error) {

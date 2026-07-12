@@ -196,13 +196,18 @@ test("V2-029 observability gate rejects label maps that escape before recording"
     && check.message.includes("upload_requests_total")), true);
 });
 
-test("V2-029 observability gate ignores callsites excluded by the active Go build context", async () => {
-  const root = await mkdtemp(join(tmpdir(), "zapna-observability-v2-029-build-context-"));
-  await writeV2029ObservabilityFixture(root, { omitCallsite: "upload_requests_total", excludedBuildCallsite: "upload_requests_total" });
+test("V2-029 observability gate uses the declared Linux amd64 production build context", async () => {
+  const productionRoot = await mkdtemp(join(tmpdir(), "zapna-observability-v2-029-production-build-context-"));
+  await writeV2029ObservabilityFixture(productionRoot, { omitCallsite: "upload_requests_total", productionBuildCallsite: "upload_requests_total" });
+  const productionChecks = await observabilityGate.collectObservabilityChecks(productionRoot, "V2-029");
+  assert.equal(productionChecks.every((check) => check.status !== "fail"), true, JSON.stringify(productionChecks.filter((check) => check.status === "fail"), null, 2));
 
-  const checks = await observabilityGate.collectObservabilityChecks(root, "V2-029");
+  const excludedRoot = await mkdtemp(join(tmpdir(), "zapna-observability-v2-029-excluded-build-context-"));
+  await writeV2029ObservabilityFixture(excludedRoot, { omitCallsite: "upload_requests_total", excludedBuildCallsite: "upload_requests_total" });
 
-  assert.equal(checks.some((check) =>
+  const excludedChecks = await observabilityGate.collectObservabilityChecks(excludedRoot, "V2-029");
+
+  assert.equal(excludedChecks.some((check) =>
     check.code === "OBS-V2-029-RUNTIME-CALLSITE"
     && check.status === "fail"
     && check.message.includes("upload_requests_total")), true);
@@ -618,8 +623,16 @@ func excludedBuildRecording() { _ = observability.RecordUploadMetric("${options.
 `;
     await writeFileAt(root, "services/core/internal/uploads/telemetry_ignore.go", excludedCallsite("//go:build ignore\n\n"));
     await writeFileAt(root, "services/core/internal/uploads/telemetry_custom.go", excludedCallsite("//go:build v2029custom\n\n"));
-    const incompatibleOS = process.platform === "win32" ? "linux" : "windows";
-    await writeFileAt(root, `services/core/internal/uploads/telemetry_${incompatibleOS}.go`, excludedCallsite());
+    await writeFileAt(root, "services/core/internal/uploads/telemetry_integration.go", excludedCallsite("//go:build integration\n\n"));
+    await writeFileAt(root, "services/core/internal/uploads/telemetry_windows.go", excludedCallsite());
+  }
+  if (options.productionBuildCallsite) {
+    await writeFileAt(root, "services/core/internal/uploads/telemetry_linux_amd64.go", `//go:build linux && amd64
+
+package uploads
+import "github.com/zapna/core/internal/observability"
+func productionBuildRecording() { _ = observability.RecordUploadMetric("${options.productionBuildCallsite}", map[string]string{${v2029SafeRuntimeLabels(V2_029_UPLOAD_METRICS.get(options.productionBuildCallsite))}}) }
+`);
   }
 
   await writeJson(root, "infra/observability/upload-service-dashboard.grafana.json", {

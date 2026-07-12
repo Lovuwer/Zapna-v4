@@ -3,7 +3,6 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
 
@@ -195,7 +194,7 @@ func record(stop bool) map[string]string {
 	}
 }
 
-func TestAnalyzeRootExcludesFilesOutsideActiveBuildContext(t *testing.T) {
+func TestAnalyzeRootUsesDeclaredLinuxAmd64ProductionBuildContext(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "services", "core", "internal", "uploads")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -214,17 +213,21 @@ func record` + metric + `() { obs.RecordUploadMetric("` + metric + `", map[strin
 	write("active.go", "", "upload_requests_total")
 	write("ignored.go", "//go:build ignore\n\n", "upload_ready_checks_total")
 	write("custom.go", "//go:build v2029custom\n\n", "upload_scan_transitions_total")
-	incompatibleOS := "windows"
-	if runtime.GOOS == "windows" {
-		incompatibleOS = "linux"
-	}
-	write("incompatible_"+incompatibleOS+".go", "", "upload_finalize_rejections_total")
+	write("integration.go", "//go:build integration\n\n", "upload_emergency_pause_active")
+	write("production_linux.go", "", "upload_scan_transitions_total")
+	write("production_linux_amd64.go", "", "upload_ready_checks_total")
+	write("excluded_windows.go", "", "upload_finalize_rejections_total")
+	write("excluded_linux_arm64.go", "", "upload_scanner_up")
 
 	recordings, err := analyzeRoot(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(recordings) != 1 || recordings[0].Metric != "upload_requests_total" {
+	metrics := map[string]bool{}
+	for _, recording := range recordings {
+		metrics[recording.Metric] = true
+	}
+	if len(recordings) != 3 || !metrics["upload_requests_total"] || !metrics["upload_scan_transitions_total"] || !metrics["upload_ready_checks_total"] {
 		t.Fatalf("recordings = %#v", recordings)
 	}
 }
