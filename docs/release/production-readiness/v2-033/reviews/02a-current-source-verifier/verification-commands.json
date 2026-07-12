@@ -5,6 +5,7 @@
   "branch": "codex/v2-033-parser-staging",
   "planning_base": "82f1778af583d7f24551f9c2dca297b18fec8aa2",
   "implementation_commit": "24253aa3d7f2ee4ef2363c7fe4daffa53491c022",
+  "plan_02b_repair_commit": "fb7378306bb1bdddc3388bde9238cd7434d69b13",
   "tdd_evidence": [
     {
       "phase": "RED",
@@ -78,6 +79,54 @@
       "exit_code": 0,
       "duration_seconds": 0.9,
       "summary": "Both private ESM modules passed syntax checking."
+    }
+  ],
+  "plan_02b_repair_tdd_evidence": [
+    {
+      "phase": "RED",
+      "command": "node --test --test-name-pattern=\"locked current inventory rejects Goose block drift\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 1,
+      "duration_seconds": 0.4,
+      "summary": "Expected missing named export validateLockedCurrentInventory before the literal Goose-block lock was implemented; TAP 0/1 and total 112.2037 ms."
+    },
+    {
+      "phase": "GREEN",
+      "command": "node --test --test-name-pattern=\"locked current inventory rejects Goose block drift\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 0,
+      "duration_seconds": 0.5,
+      "summary": "1/1 passed; current inventory asserted 11, current validation passed, and cloned value 12 failed with SQL_CONTRACT_EXHAUSTIVE_INVENTORY; TAP total 223.08 ms."
+    }
+  ],
+  "plan_02b_repair_verification": [
+    {
+      "command": "node --test --test-name-pattern=\"current V2-033 manifest inventory and exhaustive reparsing\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 0,
+      "duration_seconds": 107.4,
+      "summary": "1/1 passed; runner 107,037.142 ms; exact 89/6,939/11/24/28,254 inventory; shards 7,064/7,064/7,063/7,063; 28,254 real parses and owning-code failures; zero synthetic; cleanup 4/4/0."
+    },
+    {
+      "command": "node --test --test-concurrency=1 tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 0,
+      "duration_seconds": 108.2,
+      "summary": "24 tests passed, 0 failed; exhaustive runner 104,266.49 ms and TAP total 107,873.1594 ms."
+    },
+    {
+      "command": "node --experimental-strip-types --test --test-name-pattern=\"V2-033\" scripts/repo/db-gate.test.mjs",
+      "exit_code": 0,
+      "duration_seconds": 48.9,
+      "summary": "Unchanged adapter suite passed 4/4, 0 failed; TAP total 48,680.8743 ms. The private exhaustive runner was not invoked."
+    },
+    {
+      "command": "git diff --exit-code 82f1778af583d7f24551f9c2dca297b18fec8aa2 -- services/core/migrations/202607110033_v2_033_import_parser.sql services/core/internal/db/queries/v2_033_import_parser.sql services/core/internal/db/queries_v2_033.go scripts/repo/contracts/v2-033-db-contract.v2.json scripts/repo/db-gate.ts scripts/repo/db-gate.test.mjs tools/gate-runner/src/sql-contract/lexer.mjs tools/gate-runner/src/sql-contract/document.mjs tools/gate-runner/src/sql-contract/contracts.mjs tools/gate-runner/src/sql-contract/mutations.mjs",
+      "exit_code": 0,
+      "duration_seconds": 0.2,
+      "summary": "Every forbidden source remains unchanged from the planning base after the repair."
+    },
+    {
+      "command": "git diff --check; node --check tools/gate-runner/src/sql-contract/exhaustive-runner.mjs",
+      "exit_code": 0,
+      "duration_seconds": 0.4,
+      "summary": "No whitespace errors and repaired runner syntax is valid."
     }
   ],
   "artifacts": [

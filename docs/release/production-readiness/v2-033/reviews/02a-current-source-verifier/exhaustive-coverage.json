@@ -3,6 +3,7 @@
   "spec_id": "V2-033",
   "plan_id": "V2-033-02A",
   "implementation_commit": "24253aa3d7f2ee4ef2363c7fe4daffa53491c022",
+  "plan_02b_repair_commit": "fb7378306bb1bdddc3388bde9238cd7434d69b13",
   "inventory": {
     "manifest_units": 89,
     "executable_tokens": 6939,
@@ -21,10 +22,10 @@
     "real_parse_attempts": 28254,
     "owning_code_failures": 28254,
     "synthetic_document_attempts": 0,
-    "elapsed_ms": 145130.544,
-    "test_duration_ms": 145134.3933,
-    "tap_total_duration_ms": 145288.0581,
-    "command_wall_seconds": 145.7,
+    "elapsed_ms": 107037.142,
+    "test_duration_ms": 107040.7616,
+    "tap_total_duration_ms": 107160.2969,
+    "command_wall_seconds": 107.4,
     "workers_started": 4,
     "workers_joined": 4,
     "active_workers_after_cleanup": 0,
@@ -97,8 +98,31 @@
       "tap_total_duration_ms": 142831.3321,
       "command_wall_seconds": 143.5,
       "summary": "23 tests passed, including deadline cleanup, shard-result fail-closed validation, and the complete exhaustive run."
+    },
+    {
+      "phase": "plan_02b_goose_inventory_repair_focused_green",
+      "exit_code": 0,
+      "runner_elapsed_ms": 107037.142,
+      "tap_total_duration_ms": 107160.2969,
+      "command_wall_seconds": 107.4,
+      "summary": "The literal 11-block inventory lock passed alongside the separate manifest-derived consistency assertion; all 28,254 mutations remained exhaustive."
+    },
+    {
+      "phase": "plan_02b_goose_inventory_repair_full_module_green",
+      "exit_code": 0,
+      "runner_elapsed_ms": 104266.49,
+      "tap_total_duration_ms": 107873.1594,
+      "command_wall_seconds": 108.2,
+      "summary": "24 tests passed, including the new 11-current/12-drift inventory test and complete exhaustive run."
     }
   ],
+  "literal_goose_inventory_proof": {
+    "locked_current_value": 11,
+    "current_inventory_passes": true,
+    "mutated_value": 12,
+    "mutated_inventory_error_code": "SQL_CONTRACT_EXHAUSTIVE_INVENTORY",
+    "manifest_derived_consistency_assertion_retained": true
+  },
   "cleanup_probe": {
     "watchdog_ms": 1,
     "stable_error_code": "SQL_CONTRACT_EXHAUSTIVE_TIMEOUT",
