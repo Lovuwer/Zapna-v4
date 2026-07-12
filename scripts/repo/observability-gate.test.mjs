@@ -204,6 +204,23 @@ test("V2-029 observability gate rejects arbitrary nonliteral values for all runt
   assert.equal(strongChecks.every((check) => check.status !== "fail"), true, JSON.stringify(strongChecks.filter((check) => check.status === "fail"), null, 2));
 });
 
+test("V2-029 observability gate requires canonical central qualification for literal recording calls", async () => {
+  for (const runtimeRecorderMode of ["fake_module", "unqualified_local"]) {
+    const root = await mkdtemp(join(tmpdir(), `zapna-observability-v2-029-${runtimeRecorderMode}-`));
+    await writeV2029ObservabilityFixture(root, { runtimeRecorderMode });
+    const checks = await observabilityGate.collectObservabilityChecks(root, "V2-029");
+    assert.equal(checks.some((check) =>
+      check.code === "OBS-V2-029-RUNTIME-CALLSITE"
+      && check.status === "fail"
+      && check.message.includes("upload_requests_total")), true, runtimeRecorderMode);
+  }
+
+  const aliasRoot = await mkdtemp(join(tmpdir(), "zapna-observability-v2-029-canonical-alias-"));
+  await writeV2029ObservabilityFixture(aliasRoot, { runtimeRecorderMode: "canonical_alias" });
+  const aliasChecks = await observabilityGate.collectObservabilityChecks(aliasRoot, "V2-029");
+  assert.equal(aliasChecks.every((check) => check.status !== "fail"), true, JSON.stringify(aliasChecks.filter((check) => check.status === "fail"), null, 2));
+});
+
 test("V2-004 observability gate rejects descriptor-only runtime telemetry", async () => {
   const root = join(tmpdir(), "zapna-observability-v2-004-runtime-gap");
   await writeV2004ObservabilityFixture(root, { descriptorOnlyRuntime: true });
@@ -479,36 +496,46 @@ func RecordUploadGauge(name string, labels map[string]string, value float64) err
   }
 
   const inertMetrics = new Set(options.inertCallsites ? ["upload_finalize_rejections_total", "upload_scanner_up"] : []);
+  const recorderReference = options.runtimeRecorderMode === "unqualified_local"
+    ? ""
+    : options.runtimeRecorderMode === "canonical_alias" ? "uploadobs." : "observability.";
   const localMapMetrics = new Set(["safe_local", "unsafe_local"].includes(options.runtimeLabelMode)
     ? ["upload_requests_total", "upload_ready_checks_total", "upload_scanner_signature_age_seconds"]
     : options.runtimeLabelMode === "opaque_parameter" ? ["upload_requests_total"]
       : options.runtimeLabelMode === "unsafe_nonliteral" ? [...V2_029_UPLOAD_METRICS.keys()] : []);
   const callsites = [...V2_029_UPLOAD_METRICS.keys()].filter((name) => name !== options.omitCallsite && !inertMetrics.has(name) && !localMapMetrics.has(name)).map((name) =>
     V2_029_UPLOAD_GAUGES.has(name)
-      ? `  _ = observability.RecordUploadGauge("${name}", map[string]string{${v2029SafeRuntimeLabels(V2_029_UPLOAD_METRICS.get(name))}}, 1)`
+      ? `  _ = ${recorderReference}RecordUploadGauge("${name}", map[string]string{${v2029SafeRuntimeLabels(V2_029_UPLOAD_METRICS.get(name))}}, 1)`
       : name === "upload_requests_total" && options.unsafeValues
-        ? `  _ = observability.RecordUploadMetric("${name}", map[string]string{"kind": "stock_sheet", "result": "accepted", "problem_code": "customer@example.com", "env": "test"})`
-        : `  _ = observability.RecordUploadMetric("${name}", map[string]string{${v2029SafeRuntimeLabels(V2_029_UPLOAD_METRICS.get(name))}})`).join("\n");
+        ? `  _ = ${recorderReference}RecordUploadMetric("${name}", map[string]string{"kind": "stock_sheet", "result": "accepted", "problem_code": "customer@example.com", "env": "test"})`
+        : `  _ = ${recorderReference}RecordUploadMetric("${name}", map[string]string{${v2029SafeRuntimeLabels(V2_029_UPLOAD_METRICS.get(name))}})`).join("\n");
   const localMapCallsites = options.runtimeLabelMode === "safe_local" || options.runtimeLabelMode === "unsafe_local" ? `
   labels := map[string]string{"kind": "stock_sheet", "result": "accepted", "problem_code": "${options.runtimeLabelMode === "unsafe_local" ? "customer@example.com" : "none"}", "env": "staging"}
-  _ = observability.RecordUploadMetric("upload_requests_total", labels)
-  _ = observability.RecordUploadMetric("upload_ready_checks_total", labels)
+  _ = ${recorderReference}RecordUploadMetric("upload_requests_total", labels)
+  _ = ${recorderReference}RecordUploadMetric("upload_ready_checks_total", labels)
   signatureLabels := map[string]string{"env": "${options.runtimeLabelMode === "unsafe_local" ? "ClamAV-1.2.3" : "staging"}"}
-  _ = observability.RecordUploadGauge("upload_scanner_signature_age_seconds", signatureLabels, 1)
+  _ = ${recorderReference}RecordUploadGauge("upload_scanner_signature_age_seconds", signatureLabels, 1)
 ` : options.runtimeLabelMode === "opaque_parameter" ? `
-  _ = observability.RecordUploadMetric("upload_requests_total", labels)
+  _ = ${recorderReference}RecordUploadMetric("upload_requests_total", labels)
 ` : options.runtimeLabelMode === "unsafe_nonliteral" ? [...V2_029_UPLOAD_METRICS].map(([name, labels]) => {
     const map = labels.map((label) => `"${label}": ${v2029UnsafeRuntimeExpression(label)}`).join(", ");
     return V2_029_UPLOAD_GAUGES.has(name)
-      ? `  _ = observability.RecordUploadGauge("${name}", map[string]string{${map}}, 1)`
-      : `  _ = observability.RecordUploadMetric("${name}", map[string]string{${map}})`;
+      ? `  _ = ${recorderReference}RecordUploadGauge("${name}", map[string]string{${map}}, 1)`
+      : `  _ = ${recorderReference}RecordUploadMetric("${name}", map[string]string{${map}})`;
   }).join("\n") : "";
   const functionParameters = options.runtimeLabelMode === "opaque_parameter"
     ? "labels map[string]string"
     : options.runtimeLabelMode === "unsafe_nonliteral" ? "uploadID, customerEmail, rawScannerVersion string" : "";
+  const runtimeImport = options.runtimeRecorderMode === "unqualified_local"
+    ? ""
+    : options.runtimeRecorderMode === "canonical_alias"
+      ? 'import uploadobs "github.com/zapna/core/internal/observability"'
+      : options.runtimeRecorderMode === "fake_module"
+        ? 'import "example.com/fake/observability"'
+        : 'import "github.com/zapna/core/internal/observability"';
   await writeFileAt(root, "services/core/internal/uploads/telemetry.go", `package uploads
 
-import "github.com/zapna/core/internal/observability"
+${runtimeImport}
 
 func recordUploadTelemetry(${functionParameters}) {
 ${callsites}

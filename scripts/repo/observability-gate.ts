@@ -863,6 +863,9 @@ function prometheusExpressionLabelMatchers(expression) {
 function analyzeV2029Recording(recording, source, functions, centralRuntimeProof) {
   const expectedLabels = V2_029_REQUIRED_METRICS.get(recording.metric);
   if (!expectedLabels) return { recording, safe: false, reason: "unknown metric" };
+  if (!v2029RecordingResolvesCentralFacade(recording, source, functions)) {
+    return { recording, safe: false, reason: "noncanonical recorder" };
+  }
   const resolved = resolveGoStringMapArgument(recording, source, functions);
   if (!resolved) return { recording, safe: false, reason: "unresolved or mutable label map" };
   const observedLabels = resolved.entries.map(({ label }) => label);
@@ -878,7 +881,7 @@ function analyzeV2029Recording(recording, source, functions, centralRuntimeProof
     return { recording, safe: false, reason: `${unsafeLiteral.label}=${JSON.stringify(unsafeLiteral.value)}` };
   }
   const nonliteral = resolved.entries.find((entry) => !entry.literal);
-  if (nonliteral && (!centralRuntimeProof.strong || !v2029RecordingResolvesCentralFacade(recording, source, functions))) {
+  if (nonliteral && !centralRuntimeProof.strong) {
     const missing = Object.entries(centralRuntimeProof.components).filter(([, present]) => !present).map(([name]) => name).join("+");
     return { recording, safe: false, reason: `${nonliteral.label}=<unproven nonliteral${missing ? `; missing ${missing}` : ""}>` };
   }
@@ -966,15 +969,16 @@ function goSetOfStringValues(source, variable) {
 }
 
 function v2029RecordingResolvesCentralFacade(recording, source, functions) {
-  if (recording.qualifier !== "observability") return false;
   const fileSource = goFileSourceAt(source, recording.start);
-  if (!goImportResolvesAlias(fileSource, "observability", V2_029_CENTRAL_OBSERVABILITY_IMPORT)) return false;
+  const canonicalAlias = goImportAliasForPath(fileSource, V2_029_CENTRAL_OBSERVABILITY_IMPORT);
+  if (!canonicalAlias || recording.qualifier !== canonicalAlias) return false;
   const enclosingFunction = functions.find((candidate) =>
     candidate.bodyStart < recording.start && recording.end <= candidate.bodyEnd);
   if (!enclosingFunction) return false;
   const functionPrefix = maskGoNonCode(source.slice(enclosingFunction.start, recording.start));
-  return !/\b(?:var\s+)?observability\s*:=/.test(functionPrefix)
-    && !/\([^)]*\bobservability\s+(?:\*?[a-zA-Z_]|\[)/.test(functionPrefix);
+  const escapedAlias = escapeRegExp(canonicalAlias);
+  return !new RegExp(`\\b(?:var\\s+)?${escapedAlias}\\s*:=`).test(functionPrefix)
+    && !new RegExp(`\\([^)]*\\b${escapedAlias}\\s+(?:\\*?[a-zA-Z_]|\\[)`).test(functionPrefix);
 }
 
 function goFileSourceAt(source, position) {
@@ -985,16 +989,16 @@ function goFileSourceAt(source, position) {
   return source.slice(start, next === -1 ? source.length : next + 1);
 }
 
-function goImportResolvesAlias(source, alias, importPath) {
+function goImportAliasForPath(source, importPath) {
   const withoutComments = maskGoComments(source);
   const escapedPath = escapeRegExp(importPath);
   const single = new RegExp(`\\bimport\\s+(?:([a-zA-Z_][a-zA-Z0-9_]*)\\s+)?"${escapedPath}"`).exec(withoutComments);
-  if (single) return (single[1] ?? importPath.split("/").at(-1)) === alias;
+  if (single) return single[1] ?? importPath.split("/").at(-1);
   for (const block of withoutComments.matchAll(/\bimport\s*\(([\s\S]*?)\)/g)) {
     const entry = new RegExp(`(?:^|\\n)\\s*(?:([a-zA-Z_][a-zA-Z0-9_]*)\\s+)?"${escapedPath}"`, "m").exec(block[1]);
-    if (entry && (entry[1] ?? importPath.split("/").at(-1)) === alias) return true;
+    if (entry) return entry[1] ?? importPath.split("/").at(-1);
   }
-  return false;
+  return undefined;
 }
 
 function resolveGoStringMapArgument(recording, source, functions) {
