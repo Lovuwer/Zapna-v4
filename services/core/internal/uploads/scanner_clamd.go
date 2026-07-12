@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/zapna/core/internal/safecast"
 )
 
 const (
@@ -209,8 +211,12 @@ func (scanner *ClamdScanner) writeStream(destination io.Writer, source io.Reader
 			if written > scanner.config.MaximumStreamBytes {
 				return ScannerLimitExceeded, nil
 			}
+			chunkSize, err := safecast.FromInt[uint32](count)
+			if err != nil {
+				return "", scannerUnavailable(err)
+			}
 			var header [4]byte
-			binary.BigEndian.PutUint32(header[:], uint32(count))
+			binary.BigEndian.PutUint32(header[:], chunkSize)
 			if err := writeAll(destination, header[:]); err != nil {
 				return "", scannerUnavailable(err)
 			}

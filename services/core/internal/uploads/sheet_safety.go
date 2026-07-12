@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/xuri/excelize/v2"
+	"github.com/zapna/core/internal/safecast"
 )
 
 const spreadsheetMainNamespace = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -146,7 +147,12 @@ func countActualZIPEntry(file *zip.File, maximum uint64) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	count, readErr := io.Copy(io.Discard, io.LimitReader(reader, int64(maximum)+1))
+	limit, err := safecast.FromUint64[int64](maximum)
+	if err != nil || limit == math.MaxInt64 {
+		_ = reader.Close()
+		return 0, safecast.ErrOutOfRange
+	}
+	count, readErr := io.Copy(io.Discard, io.LimitReader(reader, limit+1))
 	closeErr := reader.Close()
 	if readErr != nil {
 		return 0, readErr
@@ -154,7 +160,7 @@ func countActualZIPEntry(file *zip.File, maximum uint64) (uint64, error) {
 	if closeErr != nil {
 		return 0, closeErr
 	}
-	return uint64(count), nil
+	return safecast.FromInt64[uint64](count)
 }
 
 func xlsxRelationshipIsExternal(file *zip.File) (bool, error) {

@@ -15,6 +15,8 @@ import (
 	"path"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/zapna/core/internal/safecast"
 )
 
 const (
@@ -226,7 +228,11 @@ func validatePNGContainer(body []byte) bool {
 			}
 		}
 		dataStart := position + 8
-		dataEnd := dataStart + int(length)
+		dataLength, err := safecast.FromUint64[int](length)
+		if err != nil {
+			return false
+		}
+		dataEnd := dataStart + dataLength
 		wantCRC := binary.BigEndian.Uint32(body[dataEnd : dataEnd+4])
 		actualCRC := crc32.ChecksumIEEE(body[position+4 : dataEnd])
 		if wantCRC != actualCRC {
@@ -270,7 +276,11 @@ func validateWebPContainer(body []byte) bool {
 		if length > uint64(len(body)) || uint64(dataStart)+length > uint64(len(body)) {
 			return false
 		}
-		dataEnd := dataStart + int(length)
+		dataLength, err := safecast.FromUint64[int](length)
+		if err != nil {
+			return false
+		}
+		dataEnd := dataStart + dataLength
 		if chunkIndex == 0 {
 			switch chunkType {
 			case "VP8 ", "VP8L":
@@ -411,8 +421,9 @@ func exactZIPCentralDirectory(body []byte) (int, int, error) {
 		}
 		centralSize := binary.LittleEndian.Uint32(body[offset+12 : offset+16])
 		centralOffset := binary.LittleEndian.Uint32(body[offset+16 : offset+20])
-		if centralSize == math.MaxUint32 || centralOffset == math.MaxUint32 ||
-			uint64(centralOffset)+uint64(centralSize) != uint64(offset) {
+		offsetValue, err := safecast.FromInt[uint64](offset)
+		if err != nil || centralSize == math.MaxUint32 || centralOffset == math.MaxUint32 ||
+			uint64(centralOffset)+uint64(centralSize) != offsetValue {
 			return 0, 0, errors.New("noncanonical ZIP central directory")
 		}
 		return int(centralOffset), int(entriesTotal), nil
@@ -495,10 +506,15 @@ func validateZIPLocalRecords(body []byte, centralOffset int, files map[string]*z
 		if usesDescriptor && (localCRC != 0 || localCompressed != 0 || localUncompressed != 0) {
 			return errors.New("noncanonical ZIP data descriptor header")
 		}
-		if file.CompressedSize64 > uint64(centralOffset-dataOffset) {
+		available, err := safecast.FromInt[uint64](centralOffset - dataOffset)
+		if err != nil || file.CompressedSize64 > available {
 			return errors.New("ZIP compressed data exceeds central boundary")
 		}
-		position = dataOffset + int(file.CompressedSize64)
+		compressedSize, err := safecast.FromUint64[int](file.CompressedSize64)
+		if err != nil {
+			return errors.New("ZIP compressed data exceeds central boundary")
+		}
+		position = dataOffset + compressedSize
 		if usesDescriptor {
 			if position+12 > centralOffset {
 				return errors.New("truncated ZIP data descriptor")

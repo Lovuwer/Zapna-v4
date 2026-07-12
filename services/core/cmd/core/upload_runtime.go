@@ -21,6 +21,7 @@ import (
 	"github.com/zapna/core/internal/httpserver"
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/jobs"
+	"github.com/zapna/core/internal/safecast"
 	"github.com/zapna/core/internal/uploads"
 )
 
@@ -102,6 +103,11 @@ func buildProductionUploadRuntime(config runtimeConfig, sessionService authstepu
 		pool.Close()
 		return productionUploadRuntime{}, errors.New("V2-029 upload processor configuration unavailable")
 	}
+	workerBatchSize, err := safecast.FromInt[int32](config.UploadWorkerBatchSize)
+	if err != nil {
+		pool.Close()
+		return productionUploadRuntime{}, errors.New("V2-029 upload worker configuration unavailable")
+	}
 	worker, err := jobs.NewUploadProcessScheduler(jobs.UploadProcessSchedulerConfig{
 		Store: store, Processor: jobs.TenantUploadProcessUnit{Processor: processor},
 		Runner: jobs.DBTenantRunner{Beginner: pool},
@@ -111,7 +117,7 @@ func buildProductionUploadRuntime(config runtimeConfig, sessionService authstepu
 			IdempotencyTTL:   5 * time.Second,
 		},
 		PollInterval: config.UploadWorkerPollInterval,
-		BatchSize:    int32(config.UploadWorkerBatchSize),
+		BatchSize:    workerBatchSize,
 		Concurrency:  config.UploadWorkerConcurrency,
 		Telemetry:    uploadObservability,
 		OnIterationError: func(error) {

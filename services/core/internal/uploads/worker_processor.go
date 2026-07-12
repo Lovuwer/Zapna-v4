@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/zapna/core/internal/audit"
 	coredb "github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/safecast"
 )
 
 const (
@@ -419,11 +420,16 @@ func (processor *UploadWorkerProcessor) persistImageVariants(ctx context.Context
 		if err != nil || len(digest) != 32 {
 			return errors.Join(ErrUploadConfiguration, processor.auditRetainedVariants(ctx, record, requestID, len(writes)))
 		}
+		width, widthErr := safecast.FromInt[int32](variant.WidthPixels)
+		height, heightErr := safecast.FromInt[int32](variant.HeightPixels)
+		if widthErr != nil || heightErr != nil {
+			return errors.Join(ErrUploadConfiguration, processor.auditRetainedVariants(ctx, record, requestID, len(writes)))
+		}
 		variantIDs = append(variantIDs, uuid.NewSHA1(parentID, []byte(variant.Name)).String())
 		variantNames = append(variantNames, string(variant.Name))
 		hashes = append(hashes, digest)
-		widths = append(widths, int32(variant.WidthPixels))
-		heights = append(heights, int32(variant.HeightPixels))
+		widths = append(widths, width)
+		heights = append(heights, height)
 		references = append(references, write.PublicReference)
 	}
 	now := processor.now().UTC()

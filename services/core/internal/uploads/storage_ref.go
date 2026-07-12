@@ -12,6 +12,8 @@ import (
 	"io"
 	"regexp"
 	"strings"
+
+	"github.com/zapna/core/internal/safecast"
 )
 
 const (
@@ -389,10 +391,11 @@ func parseStorageReferenceEnvelope(encoded []byte) (storageReferenceEnvelope, er
 }
 
 func writeUint16Bytes(writer io.Writer, value []byte) error {
-	if len(value) > int(^uint16(0)) {
+	length, err := safecast.FromInt[uint16](len(value))
+	if err != nil {
 		return errStorageReferenceEncoding
 	}
-	if err := binary.Write(writer, binary.BigEndian, uint16(len(value))); err != nil {
+	if err := binary.Write(writer, binary.BigEndian, length); err != nil {
 		return errStorageReferenceEncoding
 	}
 	if _, err := writer.Write(value); err != nil {
@@ -402,10 +405,11 @@ func writeUint16Bytes(writer io.Writer, value []byte) error {
 }
 
 func writeUint32Bytes(writer io.Writer, value []byte) error {
-	if uint64(len(value)) > uint64(^uint32(0)) {
+	length, err := safecast.FromInt[uint32](len(value))
+	if err != nil {
 		return errStorageReferenceEncoding
 	}
-	if err := binary.Write(writer, binary.BigEndian, uint32(len(value))); err != nil {
+	if err := binary.Write(writer, binary.BigEndian, length); err != nil {
 		return errStorageReferenceEncoding
 	}
 	if _, err := writer.Write(value); err != nil {
@@ -419,7 +423,11 @@ func readUint16Bytes(reader *bytes.Reader, maximum int) ([]byte, error) {
 	if err := binary.Read(reader, binary.BigEndian, &size); err != nil {
 		return nil, errStorageReferenceEncoding
 	}
-	return readExactBytes(reader, int(size), maximum)
+	sizeValue, err := safecast.FromUint64[int](uint64(size))
+	if err != nil {
+		return nil, errStorageReferenceEncoding
+	}
+	return readExactBytes(reader, sizeValue, maximum)
 }
 
 func readUint32Bytes(reader *bytes.Reader, maximum int) ([]byte, error) {
@@ -427,10 +435,11 @@ func readUint32Bytes(reader *bytes.Reader, maximum int) ([]byte, error) {
 	if err := binary.Read(reader, binary.BigEndian, &size); err != nil {
 		return nil, errStorageReferenceEncoding
 	}
-	if uint64(size) > uint64(maximum) {
+	sizeValue, err := safecast.FromUint64[int](uint64(size))
+	if err != nil || sizeValue > maximum {
 		return nil, errStorageReferenceEncoding
 	}
-	return readExactBytes(reader, int(size), maximum)
+	return readExactBytes(reader, sizeValue, maximum)
 }
 
 func readExactBytes(reader *bytes.Reader, size int, maximum int) ([]byte, error) {

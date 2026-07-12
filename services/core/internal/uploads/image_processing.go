@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"io"
 
+	"github.com/zapna/core/internal/safecast"
 	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/webp"
 )
@@ -257,7 +258,8 @@ func tiffOrientation(tiff []byte) (uint16, error) {
 		return 0, errImageProcessingInvalid
 	}
 	ifdOffset := uint64(order.Uint32(tiff[4:8]))
-	if ifdOffset > uint64(len(tiff)-2) {
+	maximumOffset, err := safecast.FromInt[uint64](len(tiff) - 2)
+	if err != nil || ifdOffset > maximumOffset {
 		return 0, errImageProcessingInvalid
 	}
 	count := uint64(order.Uint16(tiff[ifdOffset : ifdOffset+2]))
