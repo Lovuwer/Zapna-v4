@@ -56,6 +56,34 @@ test("V2-033 database gate fails closed for malformed shared-module input", asyn
   );
 });
 
+test("V2-033 database gate owns raw authority and cleanup marker drift", async () => {
+  const { migrationSource, querySource } = await readV2033Contract();
+  for (const mutation of [
+    {
+      source: migrationSource.replace(
+        "capability.capability = 'import.parser.raw_values.read'",
+        "capability.capability = 'import.parser.raw_values.choose'",
+      ),
+      code: "DRIFT-DB-V2-033-RAW-PROJECTION",
+    },
+    {
+      source: migrationSource.replaceAll(
+        "v2_033_cleanup_v1",
+        "v2_033_cleanup_unbound",
+      ),
+      code: "DRIFT-DB-V2-033-STAGED-ROW-IMMUTABLE",
+    },
+  ]) {
+    assert.notEqual(mutation.source, migrationSource, "mutation must change source");
+    const { checks } = await collectV2033Sources(mutation.source, querySource);
+    assert.equal(
+      checks.find((check) => check.code === mutation.code)?.status,
+      "fail",
+      mutation.code,
+    );
+  }
+});
+
 test("database gate accepts standard tenant tables and controlled V2-004 tables", async () => {
   const root = await fixtureRoot("zapna-db-gate-pass");
   await writeMigration(root, v2004MigrationFixture());

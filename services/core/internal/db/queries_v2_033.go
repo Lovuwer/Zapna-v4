@@ -424,19 +424,18 @@ const insertImportStagedRow = `-- name: InsertImportStagedRow :one
 INSERT INTO stock_import_staged_row AS inserted (
   tenant_id, store_id, outlet_id, parse_run_id, staged_row_id,
   source_sheet_name, source_row_number, source_columns_json, raw_values_json,
-  normalized_values_json, parser_errors_json, row_hash, row_state, created_at
+  normalized_values_json, parser_errors_json, row_hash, row_state
 )
 VALUES (
   $1, $2, $3, $4, $5,
   $6, $7, $8, $9,
-  $10, $11, $12, $13, now()
+  $10, $11, $12, $13
 )
 RETURNING inserted.tenant_id, inserted.store_id, inserted.outlet_id,
   inserted.parse_run_id, inserted.staged_row_id AS result_staged_row_id, inserted.source_sheet_name,
   inserted.source_row_number, inserted.source_columns_json,
-  inserted.raw_values_json, inserted.normalized_values_json,
-  inserted.parser_errors_json, inserted.row_hash, inserted.row_state,
-  inserted.created_at
+  inserted.normalized_values_json, inserted.parser_errors_json,
+  inserted.row_hash, inserted.row_state, inserted.created_at
 `
 
 type InsertImportStagedRowParams struct {
@@ -464,7 +463,6 @@ type InsertImportStagedRowRow struct {
 	SourceSheetName      string
 	SourceRowNumber      int32
 	SourceColumnsJson    []byte
-	RawValuesJson        []byte
 	NormalizedValuesJson []byte
 	ParserErrorsJson     []byte
 	RowHash              string
@@ -498,7 +496,6 @@ func (q *Queries) InsertImportStagedRow(ctx context.Context, db DBTX, arg Insert
 		&i.SourceSheetName,
 		&i.SourceRowNumber,
 		&i.SourceColumnsJson,
-		&i.RawValuesJson,
 		&i.NormalizedValuesJson,
 		&i.ParserErrorsJson,
 		&i.RowHash,
@@ -653,46 +650,30 @@ func (q *Queries) ListImportParserScrubbedSampleInput(ctx context.Context, db DB
 }
 
 const listImportStagedRowsElevatedRaw = `-- name: ListImportStagedRowsElevatedRaw :many
-SELECT row.tenant_id, row.store_id, row.outlet_id, row.parse_run_id,
-  row.staged_row_id AS result_staged_row_id,
-  row.source_sheet_name, row.source_row_number, row.source_columns_json,
-  row.raw_values_json, row.normalized_values_json, row.parser_errors_json,
-  row.row_hash, row.row_state, row.created_at
-FROM stock_import_staged_row AS row
-WHERE row.tenant_id = $1
-  AND row.store_id = $2
-  AND row.outlet_id = $3
-  AND row.parse_run_id = $4
-  AND NULLIF(current_setting('app.actor_id', true), '') = CAST($5 AS uuid)::text
-  AND EXISTS (
-    SELECT 1
-    FROM auth_actor_capability AS capability
-    WHERE capability.actor_id = $5
-      AND capability.tenant_id = $1
-      AND capability.case_id IS NULL
-      AND capability.capability = $6
-      AND capability.status = 'active'
-      AND (capability.expires_at IS NULL OR capability.expires_at > now())
-  )
-  AND EXISTS (
-    SELECT 1
-    FROM import_parser_guard_policy AS guard
-    WHERE guard.tenant_id = row.tenant_id
-      AND guard.store_id = row.store_id
-      AND guard.outlet_id = row.outlet_id
-      AND guard.guard_key = 'import.parser.safe_raw_values.enabled'
-      AND guard.enabled = true
-  )
-  AND (
-    $7::text = ''
-    OR (row.source_sheet_name, row.source_row_number, row.staged_row_id) > (
-      $7::text,
-      $8::integer,
-      $9::uuid
-    )
-  )
-ORDER BY row.source_sheet_name, row.source_row_number, row.staged_row_id
-LIMIT $10
+SELECT raw.tenant_id::uuid AS tenant_id,
+  raw.store_id::uuid AS store_id,
+  raw.outlet_id::uuid AS outlet_id,
+  raw.result_parse_run_id::uuid AS result_parse_run_id,
+  raw.result_staged_row_id::uuid AS result_staged_row_id,
+  raw.source_sheet_name::text AS source_sheet_name,
+  raw.source_row_number::integer AS source_row_number,
+  raw.source_columns_json::jsonb AS source_columns_json,
+  raw.raw_values_json::jsonb AS raw_values_json,
+  raw.normalized_values_json::jsonb AS normalized_values_json,
+  raw.parser_errors_json::jsonb AS parser_errors_json,
+  raw.row_hash::text AS row_hash,
+  raw.row_state::text AS row_state,
+  raw.created_at::timestamptz AS created_at
+FROM public.list_import_parser_raw_values_v1(
+  $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+  $5::uuid, $6::text, $7::text,
+  $8::integer, $9::uuid,
+  $10::integer
+) AS raw(
+  tenant_id, store_id, outlet_id, result_parse_run_id, result_staged_row_id,
+  source_sheet_name, source_row_number, source_columns_json, raw_values_json,
+  normalized_values_json, parser_errors_json, row_hash, row_state, created_at
+)
 `
 
 type ListImportStagedRowsElevatedRawParams struct {
@@ -700,8 +681,8 @@ type ListImportStagedRowsElevatedRawParams struct {
 	StoreID              pgtype.UUID
 	OutletID             pgtype.UUID
 	ParseRunID           pgtype.UUID
-	AuthorizedActorID    pgtype.UUID
-	RequiredCapability   string
+	ActorID              pgtype.UUID
+	RequestID            string
 	AfterSourceSheetName string
 	AfterSourceRowNumber int32
 	AfterStagedRowID     pgtype.UUID
@@ -712,7 +693,7 @@ type ListImportStagedRowsElevatedRawRow struct {
 	TenantID             pgtype.UUID
 	StoreID              pgtype.UUID
 	OutletID             pgtype.UUID
-	ParseRunID           pgtype.UUID
+	ResultParseRunID     pgtype.UUID
 	ResultStagedRowID    pgtype.UUID
 	SourceSheetName      string
 	SourceRowNumber      int32
@@ -731,8 +712,8 @@ func (q *Queries) ListImportStagedRowsElevatedRaw(ctx context.Context, db DBTX, 
 		arg.StoreID,
 		arg.OutletID,
 		arg.ParseRunID,
-		arg.AuthorizedActorID,
-		arg.RequiredCapability,
+		arg.ActorID,
+		arg.RequestID,
 		arg.AfterSourceSheetName,
 		arg.AfterSourceRowNumber,
 		arg.AfterStagedRowID,
@@ -749,7 +730,7 @@ func (q *Queries) ListImportStagedRowsElevatedRaw(ctx context.Context, db DBTX, 
 			&i.TenantID,
 			&i.StoreID,
 			&i.OutletID,
-			&i.ParseRunID,
+			&i.ResultParseRunID,
 			&i.ResultStagedRowID,
 			&i.SourceSheetName,
 			&i.SourceRowNumber,

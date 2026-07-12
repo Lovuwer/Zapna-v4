@@ -1181,18 +1181,24 @@ func TestV2024CatalogRLS(t *testing.T) {
 
 func TestV2033ImportParserRLS(t *testing.T) {
 	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
+	migratorDSN := os.Getenv("ZAPNA_TEST_MIGRATOR_DATABASE_URL")
+	if dsn == "" || migratorDSN == "" {
 		requireRLSIntegrationDatabaseOrSkip(t)
 	}
 
 	ctx := context.Background()
-	runMigrations(t, dsn)
+	runMigrations(t, migratorDSN)
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		t.Fatalf("connect test database: %v", err)
 	}
 	t.Cleanup(pool.Close)
 	assertRLSRoleCannotBypass(t, ctx, pool)
+	migratorPool, err := pgxpool.New(ctx, migratorDSN)
+	if err != nil {
+		t.Fatalf("connect V2-033 migrator database: %v", err)
+	}
+	t.Cleanup(migratorPool.Close)
 
 	suffix := fmt.Sprintf("%012x", time.Now().UnixNano()&0xffffffffffff)
 	storeA := testTenantA
@@ -1205,13 +1211,12 @@ func TestV2033ImportParserRLS(t *testing.T) {
 	uploadID := "ffffffff-ffff-4fff-8fff-" + suffix
 	stagedRowID := "99999999-9999-4999-8999-" + suffix
 	authorizedActorID := "44444444-4444-4444-8444-" + suffix
-	requiredCapability := "import.parser.raw_values.read"
 
-	insertV2033ScopeFixture(t, ctx, pool, testTenantA, storeA, outletA)
-	insertV2033ScopeFixture(t, ctx, pool, testTenantA, storeOther, outletOther)
-	insertV2033ScopeFixture(t, ctx, pool, testTenantB, storeB, outletB)
+	insertV2033ScopeFixture(t, ctx, migratorPool, testTenantA, storeA, outletA)
+	insertV2033ScopeFixture(t, ctx, migratorPool, testTenantA, storeOther, outletOther)
+	insertV2033ScopeFixture(t, ctx, migratorPool, testTenantB, storeB, outletB)
 
-	if _, err := pool.Exec(ctx, `
+	if _, err := migratorPool.Exec(ctx, `
 		INSERT INTO auth_actor_identity (
 			actor_id, kratos_identity_id_hash, actor_type, status, created_at, updated_at
 		)
@@ -1379,51 +1384,6 @@ func TestV2033ImportParserRLS(t *testing.T) {
 			return fmt.Errorf("default-enabled parser guards = %d, want zero", enabledCount)
 		}
 
-		rawParams := ListImportStagedRowsElevatedRawParams{
-			TenantID: tenantUUID, StoreID: storeUUID, OutletID: outletUUID,
-			ParseRunID: parseRunUUID, AuthorizedActorID: mustV2033UUID(t, authorizedActorID),
-			RequiredCapability: requiredCapability, LimitCount: 10,
-		}
-		rows, err := queries.ListImportStagedRowsElevatedRaw(ctx, tx, rawParams)
-		if err != nil {
-			return fmt.Errorf("elevated raw read without capability: %w", err)
-		}
-		if len(rows) != 0 {
-			return fmt.Errorf("elevated raw read without capability returned %d rows", len(rows))
-		}
-
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO auth_actor_capability (
-				actor_id, tenant_id, capability, source, status, granted_at
-			)
-			VALUES ($1::uuid, $2::uuid, $3, 'tenant_membership', 'active', now())
-		`, authorizedActorID, testTenantA, requiredCapability); err != nil {
-			return fmt.Errorf("grant raw-read capability: %w", err)
-		}
-		rows, err = queries.ListImportStagedRowsElevatedRaw(ctx, tx, rawParams)
-		if err != nil {
-			return fmt.Errorf("elevated raw read with guard disabled: %w", err)
-		}
-		if len(rows) != 0 {
-			return fmt.Errorf("elevated raw read with guard disabled returned %d rows", len(rows))
-		}
-
-		if _, err := tx.Exec(ctx, `
-			UPDATE import_parser_guard_policy
-			SET enabled = true, updated_by_actor_id = $3, version = version + 1, updated_at = now()
-			WHERE store_id = $1 AND outlet_id = $2
-			  AND guard_key = 'import.parser.safe_raw_values.enabled'
-		`, storeA, outletA, authorizedActorID); err != nil {
-			return fmt.Errorf("enable safe raw values guard: %w", err)
-		}
-		rows, err = queries.ListImportStagedRowsElevatedRaw(ctx, tx, rawParams)
-		if err != nil {
-			return fmt.Errorf("authorized elevated raw read: %w", err)
-		}
-		if len(rows) != 3 || string(rows[0].RawValuesJson) == "" {
-			return fmt.Errorf("authorized elevated raw row count=%d raw_present=%t, want three present raw projections", len(rows), len(rows) > 0 && len(rows[0].RawValuesJson) > 0)
-		}
-
 		safeRows, err := queries.ListImportStagedRowsSafe(ctx, tx, ListImportStagedRowsSafeParams{
 			TenantID: tenantUUID, StoreID: storeUUID, OutletID: outletUUID,
 			ParseRunID: parseRunUUID, LimitCount: 10,
@@ -1455,26 +1415,6 @@ func TestV2033ImportParserRLS(t *testing.T) {
 			safeFirst[1].StagedRowID != safeRows[1].StagedRowID ||
 			safeSecond[0].StagedRowID != safeRows[2].StagedRowID {
 			return fmt.Errorf("safe UUID-keyset pages duplicated, omitted, or reordered rows")
-		}
-		rawFirstParams := rawParams
-		rawFirstParams.LimitCount = 2
-		rawFirst, err := queries.ListImportStagedRowsElevatedRaw(ctx, tx, rawFirstParams)
-		if err != nil || len(rawFirst) != 2 {
-			return fmt.Errorf("raw first UUID-keyset page len=%d err=%v", len(rawFirst), err)
-		}
-		rawSecondParams := rawParams
-		rawSecondParams.AfterSourceSheetName = rawFirst[1].SourceSheetName
-		rawSecondParams.AfterSourceRowNumber = rawFirst[1].SourceRowNumber
-		rawSecondParams.AfterStagedRowID = rawFirst[1].ResultStagedRowID
-		rawSecondParams.LimitCount = 2
-		rawSecond, err := queries.ListImportStagedRowsElevatedRaw(ctx, tx, rawSecondParams)
-		if err != nil || len(rawSecond) != 1 {
-			return fmt.Errorf("raw second UUID-keyset page len=%d err=%v", len(rawSecond), err)
-		}
-		if safeFirst[0].StagedRowID != rawFirst[0].ResultStagedRowID ||
-			safeFirst[1].StagedRowID != rawFirst[1].ResultStagedRowID ||
-			safeSecond[0].StagedRowID != rawSecond[0].ResultStagedRowID {
-			return fmt.Errorf("safe/raw UUID-keyset page order differs")
 		}
 		return nil
 	}); err != nil {

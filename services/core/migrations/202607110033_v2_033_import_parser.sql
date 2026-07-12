@@ -2,28 +2,38 @@
 -- +goose StatementBegin
 DO $$
 DECLARE
-  runtime_role record;
-  runtime_role_oid oid;
+  required_role record;
+  required_role_name text;
+  required_role_oid oid;
 BEGIN
-  BEGIN
-    runtime_role_oid := to_regrole('zapna_core_runtime');
-  EXCEPTION WHEN undefined_object THEN
-    RAISE EXCEPTION 'V2-033 requires V2-004-provisioned role zapna_core_runtime before migration';
-  END;
+  FOREACH required_role_name IN ARRAY ARRAY[
+    'zapna_core_runtime',
+    'zapna_import_parser_raw_executor',
+    'zapna_import_parser_maintenance'
+  ] LOOP
+    BEGIN
+      required_role_oid := to_regrole(required_role_name);
+    EXCEPTION WHEN undefined_object THEN
+      RAISE EXCEPTION 'V2-033 requires V2-004-provisioned role % before migration', required_role_name;
+    END;
+    IF required_role_oid IS NULL THEN
+      RAISE EXCEPTION 'V2-033 requires V2-004-provisioned role % before migration', required_role_name;
+    END IF;
 
-  SELECT rolcanlogin, rolsuper, rolbypassrls, rolcreaterole, rolreplication
-  INTO runtime_role
-  FROM pg_catalog.pg_roles
-  WHERE oid = runtime_role_oid;
-  IF NOT FOUND OR NOT (
-    NOT runtime_role.rolcanlogin
-    AND NOT runtime_role.rolsuper
-    AND NOT runtime_role.rolbypassrls
-    AND NOT runtime_role.rolcreaterole
-    AND NOT runtime_role.rolreplication
-  ) THEN
-    RAISE EXCEPTION 'zapna_core_runtime must be NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOREPLICATION';
-  END IF;
+    SELECT rolcanlogin, rolsuper, rolbypassrls, rolcreaterole, rolreplication
+    INTO required_role
+    FROM pg_catalog.pg_roles
+    WHERE oid = required_role_oid;
+    IF NOT FOUND OR NOT (
+      NOT required_role.rolcanlogin
+      AND NOT required_role.rolsuper
+      AND NOT required_role.rolbypassrls
+      AND NOT required_role.rolcreaterole
+      AND NOT required_role.rolreplication
+    ) THEN
+      RAISE EXCEPTION '% must be NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOREPLICATION', required_role_name;
+    END IF;
+  END LOOP;
 END;
 $$;
 -- +goose StatementEnd
@@ -598,11 +608,118 @@ $function$;
 -- +goose StatementEnd
 
 -- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.list_import_parser_raw_values_v1(
+  p_tenant_id uuid,
+  p_store_id uuid,
+  p_outlet_id uuid,
+  p_parse_run_id uuid,
+  p_actor_id uuid,
+  p_request_id text,
+  p_after_source_sheet_name text,
+  p_after_source_row_number integer,
+  p_after_staged_row_id uuid,
+  p_limit integer
+) RETURNS TABLE (
+  tenant_id uuid,
+  store_id uuid,
+  outlet_id uuid,
+  result_parse_run_id uuid,
+  result_staged_row_id uuid,
+  source_sheet_name text,
+  source_row_number integer,
+  source_columns_json jsonb,
+  raw_values_json jsonb,
+  normalized_values_json jsonb,
+  parser_errors_json jsonb,
+  row_hash text,
+  row_state text,
+  created_at timestamptz
+)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $function$
+DECLARE
+  v_context_tenant uuid;
+  v_context_actor uuid;
+  v_context_request text;
+BEGIN
+  BEGIN
+    v_context_tenant := NULLIF(current_setting('app.tenant_id', true), '')::uuid;
+    v_context_actor := NULLIF(current_setting('app.actor_id', true), '')::uuid;
+    v_context_request := NULLIF(current_setting('app.request_id', true), '');
+  EXCEPTION WHEN invalid_text_representation THEN
+    RAISE EXCEPTION 'invalid import parser raw-read context' USING ERRCODE = '42501';
+  END;
+
+  IF v_context_tenant IS DISTINCT FROM p_tenant_id
+    OR v_context_actor IS DISTINCT FROM p_actor_id
+    OR v_context_request IS DISTINCT FROM p_request_id
+  THEN
+    RAISE EXCEPTION 'import parser raw-read context mismatch' USING ERRCODE = '42501';
+  END IF;
+  IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 100 THEN
+    RAISE EXCEPTION 'import parser raw-read limit must be between 1 and 100' USING ERRCODE = '22023';
+  END IF;
+
+  RETURN QUERY
+  SELECT row.tenant_id, row.store_id, row.outlet_id, row.parse_run_id,
+    row.staged_row_id, row.source_sheet_name, row.source_row_number,
+    row.source_columns_json, row.raw_values_json, row.normalized_values_json,
+    row.parser_errors_json, row.row_hash, row.row_state, row.created_at
+  FROM public.stock_import_staged_row AS row
+  JOIN public.stock_import_parse_run AS parent
+    ON parent.tenant_id = row.tenant_id
+    AND parent.store_id = row.store_id
+    AND parent.outlet_id = row.outlet_id
+    AND parent.parse_run_id = row.parse_run_id
+    AND parent.state = 'staged'
+  WHERE row.tenant_id = p_tenant_id
+    AND row.store_id = p_store_id
+    AND row.outlet_id = p_outlet_id
+    AND row.parse_run_id = p_parse_run_id
+    AND EXISTS (
+      SELECT 1
+      FROM public.auth_actor_capability AS capability
+      WHERE capability.actor_id = p_actor_id
+        AND capability.tenant_id = p_tenant_id
+        AND capability.capability = 'import.parser.raw_values.read'
+        AND capability.case_id IS NULL
+        AND capability.status = 'active'
+        AND (capability.expires_at IS NULL OR capability.expires_at > pg_catalog.now())
+    )
+    AND EXISTS (
+      SELECT 1
+      FROM public.import_parser_guard_policy AS guard
+      WHERE guard.tenant_id = row.tenant_id
+        AND guard.store_id = row.store_id
+        AND guard.outlet_id = row.outlet_id
+        AND guard.guard_key = 'import.parser.safe_raw_values.enabled'
+        AND guard.enabled = true
+    )
+    AND (
+      p_after_source_sheet_name = ''
+      OR (row.source_sheet_name, row.source_row_number, row.staged_row_id) > (
+        p_after_source_sheet_name, p_after_source_row_number, p_after_staged_row_id
+      )
+    )
+  ORDER BY row.source_sheet_name, row.source_row_number, row.staged_row_id
+  LIMIT p_limit;
+END
+$function$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
 CREATE OR REPLACE FUNCTION reject_stock_import_staged_row_mutation()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
 BEGIN
+  IF TG_OP = 'DELETE'
+    AND current_setting('app.import_parser_maintenance_marker', true) = 'v2_033_cleanup_v1'
+    AND pg_has_role(session_user, 'zapna_import_parser_maintenance', 'MEMBER')
+  THEN
+    RETURN OLD;
+  END IF;
   RAISE EXCEPTION 'stock_import_staged_row is immutable'
     USING ERRCODE = '55000';
 END;
@@ -613,6 +730,61 @@ DROP TRIGGER IF EXISTS stock_import_staged_row_immutable ON stock_import_staged_
 CREATE TRIGGER stock_import_staged_row_immutable
 BEFORE UPDATE OR DELETE ON stock_import_staged_row
 FOR EACH ROW EXECUTE FUNCTION reject_stock_import_staged_row_mutation();
+
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.cleanup_import_parser_staged_rows_v1(
+  p_tenant_id uuid,
+  p_store_id uuid,
+  p_outlet_id uuid,
+  p_parse_run_id uuid,
+  p_action text
+) RETURNS TABLE (
+  result_parse_run_id uuid,
+  deleted_row_count integer
+)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $function$
+DECLARE
+  v_locked_parse_run_id uuid;
+  v_deleted_row_count integer;
+BEGIN
+  IF NOT pg_has_role(session_user, 'zapna_import_parser_maintenance', 'MEMBER') THEN
+    RAISE EXCEPTION 'import parser maintenance role required' USING ERRCODE = '42501';
+  END IF;
+  IF p_action NOT IN ('retention_cleanup', 'test_fixture_cleanup') THEN
+    RAISE EXCEPTION 'unsupported import parser cleanup action' USING ERRCODE = '22023';
+  END IF;
+
+  PERFORM set_config('app.tenant_id', p_tenant_id::text, true);
+  SELECT run.parse_run_id
+  INTO v_locked_parse_run_id
+  FROM public.stock_import_parse_run AS run
+  WHERE run.tenant_id = p_tenant_id
+    AND run.store_id = p_store_id
+    AND run.outlet_id = p_outlet_id
+    AND run.parse_run_id = p_parse_run_id
+    AND run.state IN (
+      'failed_upload_not_ready', 'failed_unsafe_file', 'failed_parser_error',
+      'cancelled', 'superseded'
+    )
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'terminal import parser run not found for cleanup' USING ERRCODE = '55000';
+  END IF;
+
+  PERFORM set_config('app.import_parser_maintenance_marker', 'v2_033_cleanup_v1', true);
+  DELETE FROM public.stock_import_staged_row AS row
+  WHERE row.tenant_id = p_tenant_id
+    AND row.store_id = p_store_id
+    AND row.outlet_id = p_outlet_id
+    AND row.parse_run_id = v_locked_parse_run_id;
+  GET DIAGNOSTICS v_deleted_row_count = ROW_COUNT;
+
+  RETURN QUERY SELECT v_locked_parse_run_id, v_deleted_row_count;
+END
+$function$;
+-- +goose StatementEnd
 
 REVOKE UPDATE, DELETE ON stock_import_staged_row FROM PUBLIC;
 COMMENT ON TABLE stock_import_staged_row IS
@@ -657,20 +829,33 @@ CREATE POLICY import_parser_guard_policy_tenant_isolation ON import_parser_guard
   USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
   WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 
-REVOKE ALL ON public.stock_import_parse_run FROM PUBLIC, zapna_core_runtime;
-REVOKE ALL ON public.stock_import_staged_row FROM PUBLIC, zapna_core_runtime;
-REVOKE ALL ON public.import_parser_guard_policy FROM PUBLIC, zapna_core_runtime;
+REVOKE ALL ON public.stock_import_parse_run FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor, zapna_import_parser_maintenance;
+REVOKE ALL ON public.stock_import_staged_row FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor, zapna_import_parser_maintenance;
+REVOKE ALL ON public.import_parser_guard_policy FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor, zapna_import_parser_maintenance;
 GRANT SELECT, INSERT ON public.stock_import_parse_run TO zapna_core_runtime;
-GRANT SELECT, INSERT ON public.stock_import_staged_row TO zapna_core_runtime;
+GRANT SELECT (
+  tenant_id, store_id, outlet_id, parse_run_id, staged_row_id,
+  source_sheet_name, source_row_number, source_columns_json,
+  normalized_values_json, parser_errors_json, row_hash, row_state, created_at
+) ON public.stock_import_staged_row TO zapna_core_runtime;
+GRANT INSERT (
+  tenant_id, store_id, outlet_id, parse_run_id, staged_row_id,
+  source_sheet_name, source_row_number, source_columns_json, raw_values_json,
+  normalized_values_json, parser_errors_json, row_hash, row_state
+) ON public.stock_import_staged_row TO zapna_core_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.import_parser_guard_policy TO zapna_core_runtime;
 REVOKE UPDATE ON public.stock_import_parse_run FROM PUBLIC, zapna_core_runtime;
 
-REVOKE ALL ON FUNCTION public.transition_import_parse_run_v1(uuid, uuid, uuid, uuid, text, text, bigint) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.claim_import_parse_run_for_parsing_v1(uuid, uuid, uuid) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.finalize_import_parse_run_v1(uuid, uuid, uuid, uuid, bigint, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.transition_import_parse_run_v1(uuid, uuid, uuid, uuid, text, text, bigint) FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor, zapna_import_parser_maintenance;
+REVOKE ALL ON FUNCTION public.claim_import_parse_run_for_parsing_v1(uuid, uuid, uuid) FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor, zapna_import_parser_maintenance;
+REVOKE ALL ON FUNCTION public.finalize_import_parse_run_v1(uuid, uuid, uuid, uuid, bigint, integer) FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor, zapna_import_parser_maintenance;
+REVOKE ALL ON FUNCTION public.list_import_parser_raw_values_v1(uuid, uuid, uuid, uuid, uuid, text, text, integer, uuid, integer) FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor, zapna_import_parser_maintenance;
+REVOKE ALL ON FUNCTION public.cleanup_import_parser_staged_rows_v1(uuid, uuid, uuid, uuid, text) FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor, zapna_import_parser_maintenance;
 GRANT EXECUTE ON FUNCTION public.transition_import_parse_run_v1(uuid, uuid, uuid, uuid, text, text, bigint) TO zapna_core_runtime;
 GRANT EXECUTE ON FUNCTION public.claim_import_parse_run_for_parsing_v1(uuid, uuid, uuid) TO zapna_core_runtime;
 GRANT EXECUTE ON FUNCTION public.finalize_import_parse_run_v1(uuid, uuid, uuid, uuid, bigint, integer) TO zapna_core_runtime;
+GRANT EXECUTE ON FUNCTION public.list_import_parser_raw_values_v1(uuid, uuid, uuid, uuid, uuid, text, text, integer, uuid, integer) TO zapna_import_parser_raw_executor;
+GRANT EXECUTE ON FUNCTION public.cleanup_import_parser_staged_rows_v1(uuid, uuid, uuid, uuid, text) TO zapna_import_parser_maintenance;
 
 -- +goose Down
 -- Expand-only parser staging migration. Parse lineage and immutable staged evidence are preserved.

@@ -116,19 +116,18 @@ FROM public.finalize_import_parse_run_v1(
 INSERT INTO stock_import_staged_row AS inserted (
   tenant_id, store_id, outlet_id, parse_run_id, staged_row_id,
   source_sheet_name, source_row_number, source_columns_json, raw_values_json,
-  normalized_values_json, parser_errors_json, row_hash, row_state, created_at
+  normalized_values_json, parser_errors_json, row_hash, row_state
 )
 VALUES (
   @tenant_id, @store_id, @outlet_id, @parse_run_id, @staged_row_id,
   @source_sheet_name, @source_row_number, @source_columns_json, @raw_values_json,
-  @normalized_values_json, @parser_errors_json, @row_hash, @row_state, now()
+  @normalized_values_json, @parser_errors_json, @row_hash, @row_state
 )
 RETURNING inserted.tenant_id, inserted.store_id, inserted.outlet_id,
   inserted.parse_run_id, inserted.staged_row_id AS result_staged_row_id, inserted.source_sheet_name,
   inserted.source_row_number, inserted.source_columns_json,
-  inserted.raw_values_json, inserted.normalized_values_json,
-  inserted.parser_errors_json, inserted.row_hash, inserted.row_state,
-  inserted.created_at;
+  inserted.normalized_values_json, inserted.parser_errors_json,
+  inserted.row_hash, inserted.row_state, inserted.created_at;
 
 -- name: ListImportStagedRowsSafe :many
 SELECT tenant_id, store_id, outlet_id, parse_run_id, staged_row_id,
@@ -151,46 +150,30 @@ ORDER BY source_sheet_name, source_row_number, staged_row_id
 LIMIT @limit_count;
 
 -- name: ListImportStagedRowsElevatedRaw :many
-SELECT row.tenant_id, row.store_id, row.outlet_id, row.parse_run_id,
-  row.staged_row_id AS result_staged_row_id,
-  row.source_sheet_name, row.source_row_number, row.source_columns_json,
-  row.raw_values_json, row.normalized_values_json, row.parser_errors_json,
-  row.row_hash, row.row_state, row.created_at
-FROM stock_import_staged_row AS row
-WHERE row.tenant_id = @tenant_id
-  AND row.store_id = @store_id
-  AND row.outlet_id = @outlet_id
-  AND row.parse_run_id = @parse_run_id
-  AND NULLIF(current_setting('app.actor_id', true), '') = CAST(@authorized_actor_id AS uuid)::text
-  AND EXISTS (
-    SELECT 1
-    FROM auth_actor_capability AS capability
-    WHERE capability.actor_id = @authorized_actor_id
-      AND capability.tenant_id = @tenant_id
-      AND capability.case_id IS NULL
-      AND capability.capability = @required_capability
-      AND capability.status = 'active'
-      AND (capability.expires_at IS NULL OR capability.expires_at > now())
-  )
-  AND EXISTS (
-    SELECT 1
-    FROM import_parser_guard_policy AS guard
-    WHERE guard.tenant_id = row.tenant_id
-      AND guard.store_id = row.store_id
-      AND guard.outlet_id = row.outlet_id
-      AND guard.guard_key = 'import.parser.safe_raw_values.enabled'
-      AND guard.enabled = true
-  )
-  AND (
-    @after_source_sheet_name::text = ''
-    OR (row.source_sheet_name, row.source_row_number, row.staged_row_id) > (
-      @after_source_sheet_name::text,
-      @after_source_row_number::integer,
-      @after_staged_row_id::uuid
-    )
-  )
-ORDER BY row.source_sheet_name, row.source_row_number, row.staged_row_id
-LIMIT @limit_count;
+SELECT raw.tenant_id::uuid AS tenant_id,
+  raw.store_id::uuid AS store_id,
+  raw.outlet_id::uuid AS outlet_id,
+  raw.result_parse_run_id::uuid AS result_parse_run_id,
+  raw.result_staged_row_id::uuid AS result_staged_row_id,
+  raw.source_sheet_name::text AS source_sheet_name,
+  raw.source_row_number::integer AS source_row_number,
+  raw.source_columns_json::jsonb AS source_columns_json,
+  raw.raw_values_json::jsonb AS raw_values_json,
+  raw.normalized_values_json::jsonb AS normalized_values_json,
+  raw.parser_errors_json::jsonb AS parser_errors_json,
+  raw.row_hash::text AS row_hash,
+  raw.row_state::text AS row_state,
+  raw.created_at::timestamptz AS created_at
+FROM public.list_import_parser_raw_values_v1(
+  @tenant_id::uuid, @store_id::uuid, @outlet_id::uuid, @parse_run_id::uuid,
+  @actor_id::uuid, @request_id::text, @after_source_sheet_name::text,
+  @after_source_row_number::integer, @after_staged_row_id::uuid,
+  @limit_count::integer
+) AS raw(
+  tenant_id, store_id, outlet_id, result_parse_run_id, result_staged_row_id,
+  source_sheet_name, source_row_number, source_columns_json, raw_values_json,
+  normalized_values_json, parser_errors_json, row_hash, row_state, created_at
+);
 
 -- name: ListImportParserScrubbedSampleInput :many
 SELECT staged.staged_row_id, staged.source_sheet_name, staged.source_row_number,
