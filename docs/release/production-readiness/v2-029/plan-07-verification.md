@@ -16,6 +16,8 @@
 
 **Phase B implementation commits:** `23f4cfbb8770e6350506a924b4c3399ed4f99fe6`, `8a3652f726d4d26d0324734fca13ed8d4212e02b`, `2006bfcec1960c9c335b9490e54e0df82c1db6bb`, and `377204d10a3ca8d4d21909499b736f7367953c6f`
 
+**Phase B evidence/status commit:** `b2b7f30ab56a1a7ec984eba254008cf6e2b2dac2`
+
 ## Foundation And Scope Evidence
 
 - Owning work: Plan 07 Phase A API-gate dispatch, canonical route-root recognition, and namespace surface parity only.
