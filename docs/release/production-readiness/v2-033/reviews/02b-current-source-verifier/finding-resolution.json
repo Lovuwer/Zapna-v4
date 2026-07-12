@@ -1,0 +1,76 @@
+{
+  "schema_version": "finding-resolution.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-02B",
+  "review_round": "R2",
+  "planning_base": "82f1778af583d7f24551f9c2dca297b18fec8aa2",
+  "r1_reviewed_head": "09b979459cc646a6f6d76559bf21f6292a86a01d",
+  "reviewed_head": "f08bee16ac5bab7935213d6dc5e38d611c76f38b",
+  "reviewer_edits": false,
+  "r2_findings": [],
+  "p0_p2_finding_count": 0,
+  "prior_findings_resolution": [
+    {
+      "id": "V2-033-02B-R1-WORKER-LIFECYCLE",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "resolution": "The real parent-runner seam now deterministically exercises worker error, malformed message, duplicate result, success followed by nonzero exit, and first-failure cancellation while preserving stable context and complete cleanup.",
+      "implementation_commit": "a520a6caa98e16868a86362aa18c11312956a026",
+      "evidence_commit": "f08bee16ac5bab7935213d6dc5e38d611c76f38b"
+    }
+  ],
+  "reviewers": [
+    {
+      "role": "Luna exhaustive coverage",
+      "reasoning_effort": "xhigh",
+      "independent": true,
+      "read_only": true,
+      "repository_edits": false,
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    {
+      "role": "Luna maintainability and worker lifecycle",
+      "reasoning_effort": "xhigh",
+      "independent": true,
+      "read_only": true,
+      "repository_edits": false,
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    {
+      "role": "Terra source authority and evidence fidelity",
+      "reasoning_effort": "xhigh",
+      "independent": true,
+      "read_only": true,
+      "repository_edits": false,
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    }
+  ],
+  "residual_gates": [
+    {
+      "classification": "external_evidence",
+      "owner": "V2-004",
+      "condition": "Deployment evidence proves externally provisioned database roles exist before the V2-033 migration runs."
+    },
+    {
+      "classification": "future_full_spec_gate",
+      "owner": "V2-033 Plan 02",
+      "condition": "The combined schema, RLS, immutability, privilege, and verifier boundary receives umbrella approval."
+    },
+    {
+      "classification": "future_full_spec_gate",
+      "owner": "V2-033 Plans 03-21",
+      "condition": "Later parser, API, worker, operations, fixture, and production-readiness evidence and reviews complete."
+    }
+  ],
+  "aggregate_verdict": {
+    "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+    "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+    "next_plan": "V2-033-02"
+  }
+}
