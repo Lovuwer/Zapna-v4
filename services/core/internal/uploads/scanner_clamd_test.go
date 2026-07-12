@@ -11,7 +11,42 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/zapna/core/internal/observability"
 )
+
+func TestUploadScanClamdRecordsOnlyHealthAndSignatureFreshness(t *testing.T) {
+	observability.ResetStorefrontRuntimeTelemetryForTest()
+	t.Cleanup(observability.ResetStorefrontRuntimeTelemetryForTest)
+	telemetry, err := NewUploadObservability("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 7, 12, 10, 30, 0, 0, time.UTC)
+	scanner := newTestClamdScanner(t, now, 1<<20,
+		newScriptedClamdConn("PONG\x00"),
+		newScriptedClamdConn("ClamAV 1.4.3/27650/Sat Jul 12 10:00:00 2026\x00"),
+		newScriptedClamdConn("stream: OK\x00"),
+	)
+	scanner.config.Telemetry = telemetry
+	if _, err := scanner.Scan(context.Background(), strings.NewReader("safe fixture")); err != nil {
+		t.Fatal(err)
+	}
+	metricNames := map[string]bool{}
+	for _, sample := range observability.StorefrontMetricSamples() {
+		metricNames[sample.Name] = true
+		for key, value := range sample.Labels {
+			if strings.Contains(key, "version") || strings.Contains(value, "1.4.3") || strings.Contains(value, "27650") {
+				t.Fatalf("scanner metric leaked version material: %#v", sample)
+			}
+		}
+	}
+	for _, name := range []string{"upload_scanner_up", "upload_scanner_signature_age_seconds", "upload_scanner_signatures_fresh"} {
+		if !metricNames[name] {
+			t.Fatalf("missing scanner metric %s: %#v", name, metricNames)
+		}
+	}
+}
 
 func TestUploadScanClamdFramingAndSafeOutcomes(t *testing.T) {
 	now := time.Date(2026, 7, 12, 10, 30, 0, 0, time.UTC)

@@ -1551,6 +1551,40 @@ func (q *Queries) ListV2029LiveStorageReferenceInventory(ctx context.Context, ar
 	return items, nil
 }
 
+const listV2029OldestScanQueueTimes = `-- name: ListV2029OldestScanQueueTimes :many
+SELECT kind, MIN(finalized_at)::timestamptz AS oldest_finalized_at
+FROM upload_object
+WHERE state = 'scan_queued'
+  AND scan_state = 'queued'
+GROUP BY kind
+ORDER BY kind
+`
+
+type ListV2029OldestScanQueueTimesRow struct {
+	Kind              string
+	OldestFinalizedAt time.Time
+}
+
+func (q *Queries) ListV2029OldestScanQueueTimes(ctx context.Context) ([]ListV2029OldestScanQueueTimesRow, error) {
+	rows, err := q.db.Query(ctx, listV2029OldestScanQueueTimes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListV2029OldestScanQueueTimesRow{}
+	for rows.Next() {
+		var i ListV2029OldestScanQueueTimesRow
+		if err := rows.Scan(&i.Kind, &i.OldestFinalizedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listV2029ProductImageVariants = `-- name: ListV2029ProductImageVariants :many
 SELECT tenant_id, store_id, outlet_id, variant_id, parent_upload_id, parent_kind, variant_name, content_sha256, width_pixels, height_pixels, public_reference, created_at
 FROM product_image_variant

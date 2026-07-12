@@ -85,6 +85,43 @@ func (store *PostgresUploadStore) DiscoverUploadWork(
 	return candidates, nil
 }
 
+func (store *PostgresUploadStore) OldestScanQueueAges(
+	ctx context.Context,
+	platform WorkerPlatformContext,
+	now time.Time,
+) (map[UploadKind]time.Duration, error) {
+	ages := map[UploadKind]time.Duration{KindStockSheet: 0, KindProductImage: 0}
+	if store == nil || store.beginner == nil || platform.RequestID == "" || platform.ActorID == "" || now.IsZero() {
+		return nil, ErrUploadConfiguration
+	}
+	var rows []coredb.V2029OldestScanQueueTime
+	err := coredb.WithPlatformGlobal(ctx, store.beginner, coredb.PlatformContext{
+		TenantID:  coredb.PlatformTenantID,
+		Action:    "v2_029_upload_worker_observe",
+		RequestID: platform.RequestID,
+		ActorID:   platform.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		var err error
+		rows, err = coredb.NewV2029Queries(tx).ListV2029OldestScanQueueTimes(ctx)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		kind := UploadKind(row.Kind)
+		if kind != KindStockSheet && kind != KindProductImage {
+			return nil, ErrUploadConfiguration
+		}
+		age := now.UTC().Sub(row.OldestFinalizedAt.UTC())
+		if age < 0 {
+			age = 0
+		}
+		ages[kind] = age
+	}
+	return ages, nil
+}
+
 func workCandidateFromDB(row coredb.V2029UploadObject) WorkCandidate {
 	candidate := WorkCandidate{
 		Scope:    Scope{TenantID: row.TenantID, StoreID: row.StoreID, OutletID: row.OutletID},

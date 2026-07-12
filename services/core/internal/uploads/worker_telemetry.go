@@ -1,5 +1,7 @@
 package uploads
 
+import "context"
+
 type UploadWorkerStage string
 type UploadWorkerOutcome string
 
@@ -28,14 +30,14 @@ type UploadWorkerSignal struct {
 }
 
 type UploadWorkerTelemetry interface {
-	RecordUploadWorkerSignal(UploadWorkerSignal)
+	RecordUploadWorkerSignal(context.Context, UploadWorkerSignal)
 }
 
-type UploadWorkerTelemetryFunc func(UploadWorkerSignal)
+type UploadWorkerTelemetryFunc func(context.Context, UploadWorkerSignal)
 
-func (record UploadWorkerTelemetryFunc) RecordUploadWorkerSignal(signal UploadWorkerSignal) {
+func (record UploadWorkerTelemetryFunc) RecordUploadWorkerSignal(ctx context.Context, signal UploadWorkerSignal) {
 	if record != nil {
-		record(signal)
+		record(ctx, signal)
 	}
 }
 

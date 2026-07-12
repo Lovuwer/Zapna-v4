@@ -74,6 +74,7 @@ type Options struct {
 	UploadCreator                               *uploads.UploadService
 	UploadFinalizer                             *uploads.UploadFinalizer
 	UploadAccess                                *uploads.UploadAccessService
+	UploadObservability                         uploads.UploadHTTPEventRecorder
 	UploadRouteSecurityResolver                 RouteSecurityResolver
 	UploadReadiness                             *uploads.UploadReadinessService
 	UploadReadyForParseRouteSecurityResolver    RouteSecurityResolver
@@ -420,6 +421,7 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 		Finalizer:      options.UploadFinalizer,
 		Access:         options.UploadAccess,
 		ResolveRequest: uploadRequestContextFromRouteSecurity,
+		Observability:  options.UploadObservability,
 	})
 	uploadRoutes := []struct {
 		method  string
@@ -474,7 +476,7 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 	}
 
 	readinessHandlers := uploads.NewReadinessHTTPHandlers(uploads.ReadinessHTTPHandlerConfig{
-		Readiness: options.UploadReadiness, ResolveRequest: uploadRequestContextFromRouteSecurity,
+		Readiness: options.UploadReadiness, ResolveRequest: uploadRequestContextFromRouteSecurity, Observability: options.UploadObservability,
 	})
 	readinessRoutes := []struct {
 		path     string

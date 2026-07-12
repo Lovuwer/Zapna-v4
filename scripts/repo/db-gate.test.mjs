@@ -439,6 +439,14 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
         "AND current_setting('app.actor_id', true) = 'service:v2-029-upload-worker'",
     },
     {
+      table: "upload_object",
+      name: "upload_object_platform_worker_observe_select",
+      command: "SELECT",
+      action: "v2_029_upload_worker_observe",
+      actorClause:
+        "AND current_setting('app.actor_id', true) = 'service:v2-029-upload-worker'",
+    },
+    {
       table: "api_audit_log",
       name: "api_audit_log_v2029_upload_support_resolve_select",
       command: "SELECT",

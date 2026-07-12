@@ -26,15 +26,20 @@ type uploadReadinessTransaction interface {
 }
 
 type UploadReadinessService struct {
-	store UploadReadinessStore
-	now   func() time.Time
+	store          UploadReadinessStore
+	now            func() time.Time
+	guardTelemetry UploadGuardTelemetry
 }
 
-func NewUploadReadinessService(store UploadReadinessStore, now func() time.Time) *UploadReadinessService {
+func NewUploadReadinessService(store UploadReadinessStore, now func() time.Time, guardTelemetry ...UploadGuardTelemetry) *UploadReadinessService {
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
-	return &UploadReadinessService{store: store, now: now}
+	service := &UploadReadinessService{store: store, now: now}
+	if len(guardTelemetry) == 1 {
+		service.guardTelemetry = guardTelemetry[0]
+	}
+	return service
 }
 
 func (service *UploadReadinessService) ReadyForParse(ctx context.Context, request UploadRequestContext, uploadID string) (StockSheetReadiness, error) {
@@ -79,6 +84,9 @@ func (service *UploadReadinessService) ReadyImage(ctx context.Context, request U
 			return err
 		}
 		guard := tx.GuardSnapshot(ctx, request.Scope)
+		if service.guardTelemetry != nil {
+			service.guardTelemetry.RecordUploadGuardSnapshot(guard)
+		}
 		if !guard.Healthy() {
 			return ErrUploadDependency
 		}

@@ -2,8 +2,8 @@ package uploads
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -24,6 +24,7 @@ type HTTPHandlerConfig struct {
 	Finalizer      *UploadFinalizer
 	Access         *UploadAccessService
 	ResolveRequest UploadRequestResolver
+	Observability  UploadHTTPEventRecorder
 }
 
 type HTTPHandlers struct {
@@ -55,20 +56,24 @@ func (handlers *HTTPHandlers) create(w http.ResponseWriter, r *http.Request, kin
 		return
 	}
 	if handlers.config.Creator == nil {
+		handlers.recordHTTPEvent(r, requestContext, UploadOperationCreate, kind, UploadResultRejected, "system.dependency_unready")
 		writeUploadProblem(w, requestContext.RequestID, "system.dependency_unready", nil)
 		return
 	}
 	idempotencyKey := strings.TrimSpace(r.Header.Get(idempotency.Header))
 	if idempotencyKey == "" {
+		handlers.recordHTTPEvent(r, requestContext, UploadOperationCreate, kind, UploadResultRejected, "idempotency.key_missing")
 		writeUploadProblem(w, requestContext.RequestID, "idempotency.key_missing", nil)
 		return
 	}
 	body, decoded, ok := decodeCreateUploadRequest(w, requestContext.RequestID, r)
 	if !ok {
+		handlers.recordHTTPEvent(r, requestContext, UploadOperationCreate, kind, UploadResultRejected, "request.validation_failed")
 		return
 	}
 	createScope, err := createIdempotencyScope(kind)
 	if err != nil {
+		handlers.recordHTTPEvent(r, requestContext, UploadOperationCreate, kind, UploadResultRejected, "system.internal")
 		writeUploadProblem(w, requestContext.RequestID, "system.internal", nil)
 		return
 	}
@@ -84,6 +89,7 @@ func (handlers *HTTPHandlers) create(w http.ResponseWriter, r *http.Request, kin
 		Scope:       createScope,
 	})
 	if err != nil {
+		handlers.recordHTTPEvent(r, requestContext, UploadOperationCreate, kind, UploadResultRejected, "request.validation_failed")
 		writeUploadProblem(w, requestContext.RequestID, "request.validation_failed", nil)
 		return
 	}
@@ -104,9 +110,11 @@ func (handlers *HTTPHandlers) create(w http.ResponseWriter, r *http.Request, kin
 		RequestHash:    requestHash,
 	})
 	if err != nil {
+		handlers.recordHTTPEvent(r, requestContext, UploadOperationCreate, kind, UploadResultRejected, uploadProblemCode(err))
 		writeUploadError(w, r, requestContext.RequestID, err)
 		return
 	}
+	handlers.recordHTTPEvent(r, requestContext, UploadOperationCreate, kind, UploadResultAccepted, "none")
 	w.Header().Set("Cache-Control", "no-store")
 	if result.Replayed {
 		w.Header().Set("Idempotency-Replayed", "true")
@@ -136,9 +144,13 @@ func (handlers *HTTPHandlers) Finalize(w http.ResponseWriter, r *http.Request) {
 		Request: requestContext, UploadID: strings.TrimSpace(chi.URLParam(r, "upload_id")),
 	})
 	if err != nil {
+		if result.Metadata.Kind == KindStockSheet || result.Metadata.Kind == KindProductImage {
+			handlers.recordHTTPEvent(r, requestContext, UploadOperationFinalize, result.Metadata.Kind, UploadResultRejected, uploadProblemCode(err))
+		}
 		writeUploadError(w, r, requestContext.RequestID, err)
 		return
 	}
+	handlers.recordHTTPEvent(r, requestContext, UploadOperationFinalize, result.Metadata.Kind, UploadResultSuccess, "none")
 	w.Header().Set("Cache-Control", "no-store")
 	writeUploadMutationJSON(w, r, http.StatusOK, uploadEnvelope[uploadcontract.SafeMetadata]{Data: safeMetadataWire(result.Metadata), Meta: uploadResponseMeta(requestContext.RequestID)})
 }
@@ -182,6 +194,7 @@ func (handlers *HTTPHandlers) Cancel(w http.ResponseWriter, r *http.Request) {
 		writeUploadError(w, r, requestContext.RequestID, err)
 		return
 	}
+	handlers.recordHTTPEvent(r, requestContext, UploadOperationCancel, metadata.Kind, UploadResultSuccess, "none")
 	w.Header().Set("Cache-Control", "no-store")
 	writeUploadMutationJSON(w, r, http.StatusOK, uploadEnvelope[uploadcontract.SafeMetadata]{Data: safeMetadataWire(metadata), Meta: uploadResponseMeta(requestContext.RequestID)})
 }
@@ -243,44 +256,20 @@ func writeUploadError(w http.ResponseWriter, r *http.Request, requestID string, 
 	if writeCommittedUploadResponse(w, r, api.ProblemContentType) {
 		return
 	}
-	code := "system.internal"
-	switch {
-	case errors.Is(err, ProblemKindNotAllowed):
-		code = string(ProblemKindNotAllowed)
-	case errors.Is(err, ProblemContentTypeNotAllowed), errors.Is(err, ErrUploadValidationFailed):
-		code = string(ProblemContentTypeNotAllowed)
-	case errors.Is(err, ProblemSizeLimitExceeded):
-		code = string(ProblemSizeLimitExceeded)
-	case errors.Is(err, ProblemChecksumMismatch):
-		code = string(ProblemChecksumMismatch)
-	case errors.Is(err, ErrUploadGuardDisabled):
-		code = string(ProblemFeatureDisabled)
-	case errors.Is(err, ProblemFeatureDisabled):
-		code = string(ProblemFeatureDisabled)
-	case errors.Is(err, ProblemScanPending):
-		code = string(ProblemScanPending)
-	case errors.Is(err, ProblemNotFinalized):
-		code = string(ProblemNotFinalized)
-	case errors.Is(err, ProblemQuarantined):
-		code = string(ProblemQuarantined)
-	case errors.Is(err, ProblemDeleted), errors.Is(err, ProblemWrongStoreOrOutlet):
-		code = "object.not_found"
-	case errors.Is(err, ErrUploadNotFound), errors.Is(err, ErrUploadCancellationDenied):
-		code = "object.not_found"
-	case errors.Is(err, ErrUploadTransferIneligible), errors.Is(err, ErrUploadStateConflict):
-		code = string(ProblemNotFinalized)
-	case errors.Is(err, ErrUploadIdempotencyKeyReuse):
-		code = "idempotency.key_reuse"
-	case errors.Is(err, ErrUploadIdempotencyInProgress):
-		code = "idempotency.in_progress"
-	case errors.Is(err, idempotency.ErrKeyMissing):
-		code = "idempotency.key_missing"
-	case errors.Is(err, idempotency.ErrKeyInvalid):
-		code = "request.validation_failed"
-	case errors.Is(err, ErrUploadTransferUnavailable), errors.Is(err, ErrUploadDependency):
-		code = "system.dependency_unready"
+	writeUploadProblem(w, requestID, uploadProblemCode(err), nil)
+}
+
+func (handlers *HTTPHandlers) recordHTTPEvent(r *http.Request, request UploadRequestContext, operation UploadOperation, kind UploadKind, result UploadResult, problemCode string) {
+	if handlers == nil || handlers.config.Observability == nil {
+		return
 	}
-	writeUploadProblem(w, requestID, code, nil)
+	ctx := context.Background()
+	if r != nil {
+		ctx = r.Context()
+	}
+	handlers.config.Observability.RecordUploadHTTPEvent(ctx, UploadHTTPEvent{
+		Operation: operation, Kind: kind, Result: result, ProblemCode: problemCode, RequestID: request.RequestID,
+	})
 }
 
 func writeUploadMutationJSON(w http.ResponseWriter, r *http.Request, status int, body any) {

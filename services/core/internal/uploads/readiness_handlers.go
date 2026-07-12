@@ -11,6 +11,7 @@ import (
 type ReadinessHTTPHandlerConfig struct {
 	Readiness      *UploadReadinessService
 	ResolveRequest UploadRequestResolver
+	Observability  UploadHTTPEventRecorder
 }
 
 type ReadinessHTTPHandlers struct {
@@ -27,14 +28,17 @@ func (handlers *ReadinessHTTPHandlers) ReadyForParse(w http.ResponseWriter, r *h
 		return
 	}
 	if handlers.config.Readiness == nil {
+		handlers.recordReadinessEvent(r, request, KindStockSheet, UploadResultNotReady, "system.dependency_unready")
 		writeUploadProblem(w, request.RequestID, "system.dependency_unready", nil)
 		return
 	}
 	result, err := handlers.config.Readiness.ReadyForParse(r.Context(), request, strings.TrimSpace(chi.URLParam(r, "upload_id")))
 	if err != nil {
+		handlers.recordReadinessEvent(r, request, KindStockSheet, UploadResultNotReady, uploadProblemCode(err))
 		writeUploadError(w, r, request.RequestID, err)
 		return
 	}
+	handlers.recordReadinessEvent(r, request, KindStockSheet, UploadResultReady, "none")
 	w.Header().Set("Cache-Control", "no-store")
 	writeUploadJSON(w, http.StatusOK, uploadEnvelope[uploadcontract.StockSheetReadiness]{
 		Data: stockSheetReadinessWire(result), Meta: uploadResponseMeta(request.RequestID),
@@ -47,17 +51,29 @@ func (handlers *ReadinessHTTPHandlers) ReadyImage(w http.ResponseWriter, r *http
 		return
 	}
 	if handlers.config.Readiness == nil {
+		handlers.recordReadinessEvent(r, request, KindProductImage, UploadResultNotReady, "system.dependency_unready")
 		writeUploadProblem(w, request.RequestID, "system.dependency_unready", nil)
 		return
 	}
 	result, err := handlers.config.Readiness.ReadyImage(r.Context(), request, strings.TrimSpace(chi.URLParam(r, "upload_id")))
 	if err != nil {
+		handlers.recordReadinessEvent(r, request, KindProductImage, UploadResultNotReady, uploadProblemCode(err))
 		writeUploadError(w, r, request.RequestID, err)
 		return
 	}
+	handlers.recordReadinessEvent(r, request, KindProductImage, UploadResultReady, "none")
 	w.Header().Set("Cache-Control", "no-store")
 	writeUploadJSON(w, http.StatusOK, uploadEnvelope[uploadcontract.ProductImageReadiness]{
 		Data: productImageReadinessWire(result), Meta: uploadResponseMeta(request.RequestID),
+	})
+}
+
+func (handlers *ReadinessHTTPHandlers) recordReadinessEvent(r *http.Request, request UploadRequestContext, kind UploadKind, result UploadResult, problemCode string) {
+	if handlers == nil || handlers.config.Observability == nil {
+		return
+	}
+	handlers.config.Observability.RecordUploadHTTPEvent(r.Context(), UploadHTTPEvent{
+		Operation: UploadOperationReadiness, Kind: kind, Result: result, ProblemCode: problemCode, RequestID: request.RequestID,
 	})
 }
 

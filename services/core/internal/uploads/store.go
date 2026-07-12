@@ -105,17 +105,19 @@ type uploadTransaction interface {
 }
 
 type UploadServiceConfig struct {
-	Transactions UploadTransactions
-	Storage      UploadStorage
-	Now          func() time.Time
-	NewUploadID  func() string
+	Transactions   UploadTransactions
+	Storage        UploadStorage
+	GuardTelemetry UploadGuardTelemetry
+	Now            func() time.Time
+	NewUploadID    func() string
 }
 
 type UploadService struct {
-	transactions UploadTransactions
-	storage      UploadStorage
-	now          func() time.Time
-	newUploadID  func() string
+	transactions   UploadTransactions
+	storage        UploadStorage
+	guardTelemetry UploadGuardTelemetry
+	now            func() time.Time
+	newUploadID    func() string
 }
 
 func NewUploadService(config UploadServiceConfig) *UploadService {
@@ -132,10 +134,11 @@ func NewUploadService(config UploadServiceConfig) *UploadService {
 		}
 	}
 	return &UploadService{
-		transactions: config.Transactions,
-		storage:      config.Storage,
-		now:          config.Now,
-		newUploadID:  config.NewUploadID,
+		transactions:   config.Transactions,
+		storage:        config.Storage,
+		guardTelemetry: config.GuardTelemetry,
+		now:            config.Now,
+		newUploadID:    config.NewUploadID,
 	}
 }
 
@@ -165,7 +168,11 @@ func (service *UploadService) Create(ctx context.Context, command CreateUploadCo
 	var record uploadRecord
 	var replayed bool
 	err = service.transactions.WithTenant(ctx, requestContext, func(ctx context.Context, tx uploadTransaction) error {
-		guard := EvaluateGuard(PolicyCreate, command.Creation.Kind, tx.GuardSnapshot(ctx, command.Creation.Scope))
+		snapshot := tx.GuardSnapshot(ctx, command.Creation.Scope)
+		if service.guardTelemetry != nil {
+			service.guardTelemetry.RecordUploadGuardSnapshot(snapshot)
+		}
+		guard := EvaluateGuard(PolicyCreate, command.Creation.Kind, snapshot)
 		if !guard.Allowed {
 			return fmt.Errorf("%w: %s", ErrUploadGuardDisabled, guard.ReasonCode)
 		}

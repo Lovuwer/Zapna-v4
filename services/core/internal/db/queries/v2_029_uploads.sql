@@ -296,6 +296,14 @@ WHERE v2029_upload_work_discoverable(
 ORDER BY COALESCE(next_attempt_at, lease_expires_at, created_at), upload_id
 LIMIT @limit_count;
 
+-- name: ListV2029OldestScanQueueTimes :many
+SELECT kind, MIN(finalized_at)::timestamptz AS oldest_finalized_at
+FROM upload_object
+WHERE state = 'scan_queued'
+  AND scan_state = 'queued'
+GROUP BY kind
+ORDER BY kind;
+
 -- name: ResolveV2029UploadWorkerScope :one
 SELECT tenant_id::text, store_id::text, outlet_id::text, upload_id::text,
   kind, state, scan_state, processing_state, work_version

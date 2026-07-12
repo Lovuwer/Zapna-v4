@@ -595,6 +595,7 @@ const v2029ExpectedPolicyNames = new Map([
     [
       "upload_object_tenant_isolation",
       "upload_object_platform_worker_discover_select",
+      "upload_object_platform_worker_observe_select",
       "upload_object_platform_worker_resolve_select",
     ],
   ],
@@ -663,6 +664,7 @@ const v2029TenantScopedQueryNames = [
 const v2029WorkerQueryNames = [
   "SetV2029UploadWorkerContext",
   "DiscoverV2029UploadWorkCandidates",
+  "ListV2029OldestScanQueueTimes",
   "ResolveV2029UploadWorkerScope",
   "ClaimV2029ScanWork",
   "ClaimV2029ProcessingWork",
@@ -4762,6 +4764,13 @@ function v2029PlatformPoliciesAreExact(sql) {
     "current_setting('app.platform_action', true) = 'v2_029_upload_worker_resolve'",
     "current_setting('app.upload_worker_upload_id', true) = upload_id::text",
   ].join(" AND ");
+  const workerObserve = [
+    platformSentinel,
+    workerActor,
+    "current_setting('app.platform_action', true) = 'v2_029_upload_worker_observe'",
+    "state = 'scan_queued'",
+    "scan_state = 'queued'",
+  ].join(" AND ");
   const supportBindContext =
     "v2029_upload_support_case_context_visible('v2_029_upload_support_case_bind', case_id, upload_id, binder_actor_id)";
   const supportResolveContext =
@@ -4871,6 +4880,13 @@ function v2029PlatformPoliciesAreExact(sql) {
       table: "upload_object",
       command: "SELECT",
       using: workerResolve,
+      withCheck: "",
+    },
+    {
+      name: "upload_object_platform_worker_observe_select",
+      table: "upload_object",
+      command: "SELECT",
+      using: workerObserve,
       withCheck: "",
     },
     {

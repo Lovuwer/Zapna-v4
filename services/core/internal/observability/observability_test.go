@@ -126,6 +126,93 @@ func TestV2029UploadMetricDescriptorsAreCompleteAndBounded(t *testing.T) {
 	}
 }
 
+func TestV2029UploadMetricRecorderRejectsUnsafeOrUnboundedLabels(t *testing.T) {
+	ResetStorefrontRuntimeTelemetryForTest()
+	t.Cleanup(ResetStorefrontRuntimeTelemetryForTest)
+	if err := RecordUploadMetric("upload_requests_total", map[string]string{
+		"kind": "stock_sheet", "result": "accepted", "problem_code": "none", "env": "test",
+	}); err != nil {
+		t.Fatalf("RecordUploadMetric valid labels: %v", err)
+	}
+	if err := RecordUploadMetric("upload_requests_total", map[string]string{
+		"kind": "stock_sheet", "result": "accepted", "problem_code": "none", "env": "test",
+		"upload_id": "11111111-1111-4111-8111-111111111111",
+	}); err == nil {
+		t.Fatal("upload_id label accepted")
+	}
+	if err := RecordUploadMetric("upload_requests_total", map[string]string{
+		"kind": "stock_sheet", "result": "accepted", "problem_code": "none", "env": "tenant-11111111-1111-4111-8111-111111111111",
+	}); err == nil {
+		t.Fatal("unbounded environment accepted")
+	}
+	if err := RecordUploadMetric("upload_scan_transitions_total", map[string]string{
+		"kind": "stock_sheet", "state": "customer-controlled-state", "result": "clean", "env": "test",
+	}); err == nil {
+		t.Fatal("unbounded state accepted")
+	}
+	if err := RecordUploadMetric("upload_finalize_rejections_total", map[string]string{
+		"kind": "stock_sheet", "problem_code": "upload.customer_supplied_code", "env": "test",
+	}); err == nil {
+		t.Fatal("unbounded problem code accepted")
+	}
+	samples := StorefrontMetricSamples()
+	if len(samples) != 1 || samples[0].Name != "upload_requests_total" {
+		t.Fatalf("upload metric samples = %#v", samples)
+	}
+}
+
+func TestV2029UploadGaugeRecorderRejectsInvalidValues(t *testing.T) {
+	ResetStorefrontRuntimeTelemetryForTest()
+	t.Cleanup(ResetStorefrontRuntimeTelemetryForTest)
+	if err := RecordUploadGauge("upload_emergency_pause_active", map[string]string{"env": "test"}, 1); err != nil {
+		t.Fatalf("RecordUploadGauge valid value: %v", err)
+	}
+	if err := RecordUploadGauge("upload_emergency_pause_active", map[string]string{"env": "test"}, 2); err == nil {
+		t.Fatal("binary upload gauge accepted value above one")
+	}
+	if err := RecordUploadGauge("upload_scan_queue_oldest_age_seconds", map[string]string{"kind": "stock_sheet", "env": "test"}, -1); err == nil {
+		t.Fatal("upload age gauge accepted negative value")
+	}
+	if err := RecordUploadGauge("upload_requests_total", map[string]string{
+		"kind": "stock_sheet", "result": "accepted", "problem_code": "none", "env": "test",
+	}, 1); err == nil {
+		t.Fatal("counter accepted through upload gauge recorder")
+	}
+}
+
+func TestV2029UploadTelemetryScrubberRejectsPrivateProviderAndContentData(t *testing.T) {
+	valid := map[string]string{
+		"event_name": "upload.scan", "kind": "stock_sheet", "state": "scanning",
+		"result": "clean", "problem_code": "none", "env": "test",
+		"request_id":  "11111111-1111-4111-8111-111111111111",
+		"traceparent": "00-11111111111111111111111111111111-1111111111111111-01",
+	}
+	if err := ValidateUploadTelemetryFields(valid); err != nil {
+		t.Fatalf("valid upload telemetry rejected: %v", err)
+	}
+	for name, fields := range map[string]map[string]string{
+		"signed URL":       {"event_name": "upload.scan", "url": "https://bucket.example.test/object?X-Amz-Signature=secret"},
+		"AWS credential":   {"event_name": "upload.scan", "provider_output": "AKIA1111111111111111"},
+		"content checksum": {"event_name": "upload.scan", "sha256": strings.Repeat("a", 64)},
+		"sheet row":        {"event_name": "upload.scan", "sheet_row": "customer@example.com,9999999999,42"},
+		"scanner reply":    {"event_name": "upload.scan", "scanner_output": "ClamAV 1.4.3/27650 Eicar-Test-Signature FOUND"},
+		"image metadata":   {"event_name": "upload.scan", "exif": "GPSLatitude=19.07"},
+		"actor identifier": {"event_name": "upload.scan", "actor_id": "11111111-1111-4111-8111-111111111111"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := ValidateUploadTelemetryFields(fields); err == nil {
+				t.Fatalf("unsafe upload telemetry accepted: %#v", fields)
+			}
+			scrubbed := ScrubUploadLogFields(fields)
+			for key, value := range scrubbed {
+				if key != "event_name" && value != "[redacted_upload_data]" {
+					t.Fatalf("unsafe field was not redacted: %#v", scrubbed)
+				}
+			}
+		})
+	}
+}
+
 func TestStorefrontMetricDescriptorsCoverOperationalAlertSupportSignals(t *testing.T) {
 	descriptors := RequiredStorefrontMetricDescriptors()
 	byName := map[string]MetricDescriptor{}

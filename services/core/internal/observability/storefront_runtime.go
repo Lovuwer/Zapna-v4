@@ -91,6 +91,114 @@ var catalogMetricReasonCodes = setOf(
 
 var catalogVisibilityActions = setOf("hide", "unhide", "pause", "unknown")
 var catalogVisibilityOutcomes = setOf("attempted", "success", "denied", "error", "audit_failed")
+var uploadMetricEnvironments = setOf("test", "local", "ci", "staging", "production", "development")
+var uploadMetricKinds = setOf("stock_sheet", "product_image")
+var uploadMetricResults = setOf("accepted", "rejected", "success", "failure", "retry", "ready", "not_ready", "clean", "infected", "limit_exceeded", "reclaimed", "blocked")
+var uploadMetricStates = setOf(
+	"requested", "uploaded", "finalize_pending", "scan_queued", "scanning", "processing",
+	"ready", "cancelled", "failed_validation", "failed_processing", "quarantined", "deleted",
+	"not_required", "queued", "clean", "infected", "failed", "not_started", "in_progress",
+	"blocked_by_policy", "complete", "scan", "sheet_safety", "image_processing", "variant_policy",
+)
+var uploadMetricProblemCodes = setOf(
+	"none", "upload.kind_not_allowed", "upload.content_type_not_allowed", "upload.size_limit_exceeded",
+	"upload.checksum_mismatch", "upload.not_finalized", "upload.scan_pending", "upload.quarantined",
+	"upload.deleted", "upload.wrong_store_or_outlet", "upload.feature_disabled", "request.validation_failed",
+	"state.invalid_transition", "permission.denied", "object.not_found", "idempotency.key_missing",
+	"idempotency.key_reuse", "idempotency.in_progress", "audit.write_unavailable", "system.internal",
+	"system.dependency_unready",
+)
+var uploadBinaryGaugeNames = setOf(
+	"upload_emergency_pause_active", "upload_scanner_up", "upload_scanner_signatures_fresh",
+)
+
+func RecordUploadMetric(name string, labels map[string]string) error {
+	descriptor, ok := requiredMetricDescriptor(name)
+	if !ok || !strings.HasPrefix(name, "upload_") {
+		return fmt.Errorf("unknown V2-029 upload metric %s", name)
+	}
+	if descriptor.Type != "counter" {
+		return fmt.Errorf("upload metric %s is not a counter", name)
+	}
+	safeLabels, values, err := safeUploadMetricLabels(name, descriptor, labels)
+	if err != nil {
+		return err
+	}
+	counter := storefrontMetricCounterFor(name, descriptor.Type, descriptor.Labels, values, nil)
+	counter.mu.Lock()
+	counter.count++
+	counter.mu.Unlock()
+	return recordStorefrontOTelCounter(name, descriptor, safeLabels)
+}
+
+func RecordUploadGauge(name string, labels map[string]string, value float64) error {
+	descriptor, ok := requiredMetricDescriptor(name)
+	if !ok || !strings.HasPrefix(name, "upload_") {
+		return fmt.Errorf("unknown V2-029 upload metric %s", name)
+	}
+	if descriptor.Type != "gauge" {
+		return fmt.Errorf("upload metric %s is not a gauge", name)
+	}
+	if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
+		return fmt.Errorf("upload metric %s gauge value is invalid", name)
+	}
+	if _, binary := uploadBinaryGaugeNames[name]; binary && value != 0 && value != 1 {
+		return fmt.Errorf("upload metric %s gauge value must be zero or one", name)
+	}
+	safeLabels, values, err := safeUploadMetricLabels(name, descriptor, labels)
+	if err != nil {
+		return err
+	}
+	counter := storefrontMetricCounterFor(name, descriptor.Type, descriptor.Labels, values, nil)
+	counter.mu.Lock()
+	counter.sum = value
+	counter.mu.Unlock()
+	return recordStorefrontOTelGauge(name, descriptor, safeLabels, value)
+}
+
+func safeUploadMetricLabels(name string, descriptor MetricDescriptor, labels map[string]string) (map[string]string, []string, error) {
+	for key, value := range labels {
+		if _, forbidden := forbiddenMetricLabels[key]; forbidden {
+			return nil, nil, fmt.Errorf("metric %s uses high-cardinality or unsafe label %s", name, key)
+		}
+		if !slices.Contains(descriptor.Labels, key) || strings.TrimSpace(value) == "" || ContainsUnsafeTelemetryValue(value) {
+			return nil, nil, fmt.Errorf("metric %s label %s is undeclared or unsafe", name, key)
+		}
+	}
+	safe := make(map[string]string, len(descriptor.Labels))
+	values := make([]string, 0, len(descriptor.Labels))
+	for _, label := range descriptor.Labels {
+		value := strings.TrimSpace(labels[label])
+		if value == "" || !uploadMetricLabelValueAllowed(label, value) {
+			return nil, nil, fmt.Errorf("metric %s label %s is missing or unbounded", name, label)
+		}
+		safe[label] = value
+		values = append(values, value)
+	}
+	return safe, values, nil
+}
+
+func uploadMetricLabelValueAllowed(label string, value string) bool {
+	switch label {
+	case "env":
+		_, ok := uploadMetricEnvironments[value]
+		return ok
+	case "kind":
+		_, ok := uploadMetricKinds[value]
+		return ok
+	case "result":
+		_, ok := uploadMetricResults[value]
+		return ok
+	case "problem_code":
+		_, ok := uploadMetricProblemCodes[value]
+		return ok
+	case "state":
+		_, ok := uploadMetricStates[value]
+		return ok
+	default:
+		return false
+	}
+}
 
 func RecordStorefrontMetric(name string, labels map[string]string) error {
 	descriptor, ok := requiredMetricDescriptor(name)

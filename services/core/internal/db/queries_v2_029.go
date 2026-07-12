@@ -14,6 +14,7 @@ type V2029ProductImageVariant = v2029sqlc.ProductImageVariant
 type V2029UploadGuardPolicy = v2029sqlc.UploadGuardPolicy
 type V2029StorageReferenceCandidate = v2029sqlc.ListV2029LiveStorageReferenceInventoryRow
 type V2029UploadWorkerCandidate = v2029sqlc.DiscoverV2029UploadWorkCandidatesRow
+type V2029OldestScanQueueTime = v2029sqlc.ListV2029OldestScanQueueTimesRow
 type V2029UploadWorkerScope = v2029sqlc.ResolveV2029UploadWorkerScopeRow
 type V2029UploadSupportCaseScope = v2029sqlc.UploadSupportCaseScope
 type V2029UploadSupportResolution = v2029sqlc.ResolveV2029UploadSupportCaseRow

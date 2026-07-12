@@ -9,8 +9,44 @@ import (
 
 	"github.com/zapna/core/internal/audit"
 	"github.com/zapna/core/internal/idempotency"
+	"github.com/zapna/core/internal/observability"
 	"github.com/zapna/core/internal/uploads"
 )
+
+func TestUploadProcessRecordsQueueAgeAndLeaseReclaimMetrics(t *testing.T) {
+	observability.ResetStorefrontRuntimeTelemetryForTest()
+	t.Cleanup(observability.ResetStorefrontRuntimeTelemetryForTest)
+	telemetry, err := uploads.NewUploadObservability("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 7, 12, 12, 0, 0, 0, time.UTC)
+	candidate := uploadWorkCandidate("11111111-1111-4111-8111-111111111107", 7)
+	candidate.State = uploads.StateScanning
+	candidate.LeaseExpiresAt = now.Add(-time.Minute)
+	store := &recordingUploadWorkStore{
+		candidates: []uploads.WorkCandidate{candidate},
+		queueAges:  map[uploads.UploadKind]time.Duration{uploads.KindStockSheet: 5 * time.Minute, uploads.KindProductImage: 0},
+	}
+	scheduler, err := NewUploadProcessScheduler(UploadProcessSchedulerConfig{
+		Store: store, Processor: &recordingUploadProcessUnit{}, Runner: directUploadTenantRunner{}, Telemetry: telemetry,
+		WorkerOptions: WorkerRunOptions{IdempotencyStore: idempotency.NewMemoryStore(), AuditWriter: &audit.MemoryWriter{}},
+		Now:           func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := scheduler.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	metricNames := map[string]int{}
+	for _, sample := range observability.StorefrontMetricSamples() {
+		metricNames[sample.Name]++
+	}
+	if metricNames["upload_scan_queue_oldest_age_seconds"] != 2 || metricNames["upload_worker_lease_reclaims_total"] != 1 {
+		t.Fatalf("upload scheduler metrics = %#v", metricNames)
+	}
+}
 
 func TestUploadProcessUsesAuthoritativeTenantFencedVersionAndBoundedConcurrency(t *testing.T) {
 	candidates := []uploads.WorkCandidate{
@@ -106,10 +142,15 @@ type recordingUploadWorkStore struct {
 	candidates     []uploads.WorkCandidate
 	resolvedTenant string
 	resolveCalls   int
+	queueAges      map[uploads.UploadKind]time.Duration
 }
 
 func (store *recordingUploadWorkStore) DiscoverUploadWork(context.Context, uploads.WorkerPlatformContext, time.Time, int32) ([]uploads.WorkCandidate, error) {
 	return append([]uploads.WorkCandidate(nil), store.candidates...), nil
+}
+
+func (store *recordingUploadWorkStore) OldestScanQueueAges(context.Context, uploads.WorkerPlatformContext, time.Time) (map[uploads.UploadKind]time.Duration, error) {
+	return store.queueAges, nil
 }
 
 func (store *recordingUploadWorkStore) ResolveUploadWorkerScope(_ context.Context, _ uploads.WorkerPlatformContext, uploadID string) (uploads.WorkerScope, error) {

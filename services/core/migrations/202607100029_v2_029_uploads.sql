@@ -343,6 +343,16 @@ CREATE POLICY upload_object_platform_worker_discover_select ON upload_object
     )
   );
 
+CREATE POLICY upload_object_platform_worker_observe_select ON upload_object
+  FOR SELECT
+  USING (
+    NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
+    AND current_setting('app.actor_id', true) = 'service:v2-029-upload-worker'
+    AND current_setting('app.platform_action', true) = 'v2_029_upload_worker_observe'
+    AND state = 'scan_queued'
+    AND scan_state = 'queued'
+  );
+
 CREATE POLICY upload_object_platform_worker_resolve_select ON upload_object
   FOR SELECT
   USING (

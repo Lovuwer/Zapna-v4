@@ -49,6 +49,7 @@ type UploadFinalizerConfig struct {
 	Storage         UploadStorage
 	ExecutorActorID string
 	Now             func() time.Time
+	GuardTelemetry  UploadGuardTelemetry
 }
 
 type UploadFinalizer struct {
@@ -56,6 +57,7 @@ type UploadFinalizer struct {
 	storage         UploadStorage
 	executorActorID string
 	now             func() time.Time
+	guardTelemetry  UploadGuardTelemetry
 }
 
 func NewUploadFinalizer(config UploadFinalizerConfig) *UploadFinalizer {
@@ -67,6 +69,7 @@ func NewUploadFinalizer(config UploadFinalizerConfig) *UploadFinalizer {
 		storage:         config.Storage,
 		executorActorID: strings.TrimSpace(config.ExecutorActorID),
 		now:             config.Now,
+		guardTelemetry:  config.GuardTelemetry,
 	}
 }
 
@@ -174,7 +177,11 @@ func (finalizer *UploadFinalizer) validate(command FinalizeUploadCommand) error 
 func (finalizer *UploadFinalizer) load(ctx context.Context, command FinalizeUploadCommand) (uploadRecord, error) {
 	var record uploadRecord
 	err := finalizer.store.WithFinalizeTenant(ctx, command.Request, func(ctx context.Context, tx uploadFinalizationTransaction) error {
-		guard := EvaluateGuard(PolicyFinalize, "", tx.GuardSnapshot(ctx, command.Request.Scope))
+		snapshot := tx.GuardSnapshot(ctx, command.Request.Scope)
+		if finalizer.guardTelemetry != nil {
+			finalizer.guardTelemetry.RecordUploadGuardSnapshot(snapshot)
+		}
+		guard := EvaluateGuard(PolicyFinalize, "", snapshot)
 		if !guard.Allowed {
 			return fmt.Errorf("%w: %s", ErrUploadGuardDisabled, guard.ReasonCode)
 		}

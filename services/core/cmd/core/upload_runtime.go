@@ -32,6 +32,7 @@ type productionUploadRuntime struct {
 	readiness                     *uploads.UploadReadinessService
 	readyForParseSecurityResolver httpserver.RouteSecurityResolver
 	readyImageSecurityResolver    httpserver.RouteSecurityResolver
+	observability                 *uploads.UploadObservability
 	pool                          *pgxpool.Pool
 	worker                        *jobs.UploadProcessScheduler
 }
@@ -70,11 +71,21 @@ func buildProductionUploadRuntime(config runtimeConfig, sessionService authstepu
 		pool.Close()
 		return productionUploadRuntime{}, errors.New("V2-029 upload provider configuration unavailable")
 	}
+	uploadObservability, err := uploads.NewUploadObservability(config.Environment)
+	if err != nil {
+		pool.Close()
+		return productionUploadRuntime{}, errors.New("V2-029 upload observability configuration unavailable")
+	}
+	storage, err = uploads.NewObservedUploadStorage(storage, uploadObservability)
+	if err != nil {
+		pool.Close()
+		return productionUploadRuntime{}, errors.New("V2-029 upload storage observability unavailable")
+	}
 	store := uploads.NewPostgresUploadStore(pool)
 	scanner, err := uploads.NewClamdScanner(uploads.ClamdScannerConfig{
 		Network: config.UploadClamdNetwork, Address: config.UploadClamdAddress,
 		DialTimeout: config.UploadClamdDialTimeout, ScanTimeout: config.UploadClamdScanTimeout,
-		MaximumStreamBytes: config.UploadClamdMaximumStreamBytes,
+		MaximumStreamBytes: config.UploadClamdMaximumStreamBytes, Telemetry: uploadObservability,
 	})
 	if err != nil {
 		pool.Close()
@@ -83,12 +94,9 @@ func buildProductionUploadRuntime(config runtimeConfig, sessionService authstepu
 	auditWriter := audit.NewPostgresWriter(pool)
 	processor, err := uploads.NewUploadWorkerProcessor(uploads.UploadWorkerProcessorConfig{
 		Storage: storage, Scanner: scanner,
-		AuditWriter: auditWriter,
-		Telemetry: uploads.UploadWorkerTelemetryFunc(func(signal uploads.UploadWorkerSignal) {
-			if signal.Alert {
-				log.Printf("V2-029 upload worker alert: kind=%s stage=%s outcome=%s", signal.Kind, signal.Stage, signal.Outcome)
-			}
-		}),
+		AuditWriter:    auditWriter,
+		Telemetry:      uploadObservability,
+		GuardTelemetry: uploadObservability,
 	})
 	if err != nil {
 		pool.Close()
@@ -105,6 +113,7 @@ func buildProductionUploadRuntime(config runtimeConfig, sessionService authstepu
 		PollInterval: config.UploadWorkerPollInterval,
 		BatchSize:    int32(config.UploadWorkerBatchSize),
 		Concurrency:  config.UploadWorkerConcurrency,
+		Telemetry:    uploadObservability,
 		OnIterationError: func(error) {
 			log.Printf("V2-029 upload worker iteration failed")
 		},
@@ -117,18 +126,21 @@ func buildProductionUploadRuntime(config runtimeConfig, sessionService authstepu
 	supportResolver := uploads.NewExactUploadSupportResolver(pool)
 	runtime := productionUploadRuntime{
 		creator: uploads.NewUploadService(uploads.UploadServiceConfig{
-			Transactions: store,
-			Storage:      storage,
+			Transactions:   store,
+			Storage:        storage,
+			GuardTelemetry: uploadObservability,
 		}),
 		finalizer: uploads.NewUploadFinalizer(uploads.UploadFinalizerConfig{
 			Store:           store,
 			Storage:         storage,
 			ExecutorActorID: config.UploadFinalizerActorID,
+			GuardTelemetry:  uploadObservability,
 		}),
-		access:    access,
-		readiness: uploads.NewUploadReadinessService(store, time.Now),
-		pool:      pool,
-		worker:    worker,
+		access:        access,
+		observability: uploadObservability,
+		readiness:     uploads.NewUploadReadinessService(store, time.Now, uploadObservability),
+		pool:          pool,
+		worker:        worker,
 	}
 	runtime.securityResolver = productionUploadRouteSecurityResolver(sessionService, access, supportResolver)
 	runtime.readyForParseSecurityResolver = productionUploadReadinessRouteSecurityResolver(config, false)

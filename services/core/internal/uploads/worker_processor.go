@@ -21,14 +21,15 @@ const (
 )
 
 type UploadWorkerProcessorConfig struct {
-	Storage       UploadStorage
-	Scanner       UploadScanner
-	Now           func() time.Time
-	LeaseDuration time.Duration
-	RetryDelay    time.Duration
-	PolicyRecheck time.Duration
-	Telemetry     UploadWorkerTelemetry
-	AuditWriter   uploadWorkerAuditWriter
+	Storage        UploadStorage
+	Scanner        UploadScanner
+	Now            func() time.Time
+	LeaseDuration  time.Duration
+	RetryDelay     time.Duration
+	PolicyRecheck  time.Duration
+	Telemetry      UploadWorkerTelemetry
+	GuardTelemetry UploadGuardTelemetry
+	AuditWriter    uploadWorkerAuditWriter
 }
 
 type uploadWorkerAuditWriter interface {
@@ -40,14 +41,15 @@ type uploadWorkerAuditWriter interface {
 // Scheduling and tenant derivation remain in jobs; this processor only accepts
 // the transaction that jobs.RunWorkerUnit opened for the authoritative tenant.
 type UploadWorkerProcessor struct {
-	storage       UploadStorage
-	scanner       UploadScanner
-	now           func() time.Time
-	leaseDuration time.Duration
-	retryDelay    time.Duration
-	policyRecheck time.Duration
-	telemetry     UploadWorkerTelemetry
-	auditWriter   uploadWorkerAuditWriter
+	storage        UploadStorage
+	scanner        UploadScanner
+	now            func() time.Time
+	leaseDuration  time.Duration
+	retryDelay     time.Duration
+	policyRecheck  time.Duration
+	telemetry      UploadWorkerTelemetry
+	guardTelemetry UploadGuardTelemetry
+	auditWriter    uploadWorkerAuditWriter
 }
 
 func NewUploadWorkerProcessor(config UploadWorkerProcessorConfig) (*UploadWorkerProcessor, error) {
@@ -74,9 +76,10 @@ func NewUploadWorkerProcessor(config UploadWorkerProcessorConfig) (*UploadWorker
 	return &UploadWorkerProcessor{
 		storage: config.Storage, scanner: config.Scanner, now: config.Now,
 		leaseDuration: config.LeaseDuration, retryDelay: config.RetryDelay,
-		policyRecheck: config.PolicyRecheck,
-		telemetry:     config.Telemetry,
-		auditWriter:   config.AuditWriter,
+		policyRecheck:  config.PolicyRecheck,
+		telemetry:      config.Telemetry,
+		guardTelemetry: config.GuardTelemetry,
+		auditWriter:    config.AuditWriter,
 	}, nil
 }
 
@@ -126,6 +129,7 @@ func (processor *UploadWorkerProcessor) ProcessClaimedUploadWork(
 		!claimed.Scope.Complete() || !exactNonEmpty(claimed.UploadID) || !exactNonEmpty(leaseOwner) || !exactNonEmpty(requestID) {
 		return ErrUploadConfiguration
 	}
+	ctx = contextWithUploadTelemetryRequestID(ctx, requestID)
 	now := processor.now().UTC()
 	queries := coredb.NewV2029Queries(tx)
 	row, err := queries.GetV2029ClaimedUploadWork(ctx, coredb.GetV2029ClaimedUploadWorkParams{
@@ -220,20 +224,20 @@ func (processor *UploadWorkerProcessor) processScan(
 	params := workerFence(record, leaseOwner)
 	switch result.Outcome {
 	case ScannerClean:
-		processor.recordSignal(record.Kind, UploadWorkerStageScan, UploadWorkerOutcomeClean, false)
+		processor.recordSignal(ctx, record.Kind, UploadWorkerStageScan, UploadWorkerOutcomeClean, false)
 		_, err = queries.MarkV2029UploadScanClean(ctx, coredb.MarkV2029UploadScanCleanParams{
 			UpdatedAt: now, TenantID: params.tenantID, StoreID: params.storeID, OutletID: params.outletID,
 			UploadID: params.uploadID, ExpectedWorkVersion: params.version, LeaseOwner: params.owner,
 		})
 	case ScannerInfected:
-		processor.recordSignal(record.Kind, UploadWorkerStageScan, UploadWorkerOutcomeInfected, true)
+		processor.recordSignal(ctx, record.Kind, UploadWorkerStageScan, UploadWorkerOutcomeInfected, true)
 		_, err = queries.MarkV2029UploadQuarantined(ctx, coredb.MarkV2029UploadQuarantinedParams{
 			ScanState: string(ScanInfected), FailureCode: "scanner_infected", UpdatedAt: now,
 			TenantID: params.tenantID, StoreID: params.storeID, OutletID: params.outletID,
 			UploadID: params.uploadID, ExpectedWorkVersion: params.version, LeaseOwner: params.owner,
 		})
 	case ScannerLimitExceeded:
-		processor.recordSignal(record.Kind, UploadWorkerStageScan, UploadWorkerOutcomeLimit, true)
+		processor.recordSignal(ctx, record.Kind, UploadWorkerStageScan, UploadWorkerOutcomeLimit, true)
 		_, err = queries.FailV2029UploadScanValidation(ctx, coredb.FailV2029UploadScanValidationParams{
 			FailureCode: "scanner_limit_exceeded", UpdatedAt: now,
 			TenantID: params.tenantID, StoreID: params.storeID, OutletID: params.outletID,
@@ -246,7 +250,7 @@ func (processor *UploadWorkerProcessor) processScan(
 }
 
 func (processor *UploadWorkerProcessor) requeueScan(ctx context.Context, queries coredb.V2029QueryModule, record uploadRecord, leaseOwner string, code string) error {
-	processor.recordSignal(record.Kind, UploadWorkerStageScan, UploadWorkerOutcomeRetry, true)
+	processor.recordSignal(ctx, record.Kind, UploadWorkerStageScan, UploadWorkerOutcomeRetry, true)
 	now := processor.now().UTC()
 	fence := workerFence(record, leaseOwner)
 	_, err := queries.RequeueV2029ScannerTimeout(ctx, coredb.RequeueV2029ScannerTimeoutParams{
@@ -271,8 +275,11 @@ func scannerFailureCode(err error) string {
 func (processor *UploadWorkerProcessor) processContent(ctx context.Context, tx coredb.Tx, queries coredb.V2029QueryModule, record uploadRecord, leaseOwner string, requestID string) error {
 	if record.Kind == KindProductImage {
 		guard := postgresUploadTransaction{queries: queries}.GuardSnapshot(ctx, record.Scope)
+		if processor.guardTelemetry != nil {
+			processor.guardTelemetry.RecordUploadGuardSnapshot(guard)
+		}
 		if !guard.PublicVariantsEnabled() {
-			processor.recordSignal(record.Kind, UploadWorkerStagePolicy, UploadWorkerOutcomeBlocked, false)
+			processor.recordSignal(ctx, record.Kind, UploadWorkerStagePolicy, UploadWorkerOutcomeBlocked, false)
 			return processor.blockImage(ctx, queries, record, leaseOwner)
 		}
 		if record.ProcessingState == ProcessingBlockedByPolicy {
@@ -302,16 +309,16 @@ func (processor *UploadWorkerProcessor) processContent(ctx context.Context, tx c
 		}
 		now := processor.now().UTC()
 		if !result.Safe {
-			processor.recordSignal(record.Kind, UploadWorkerStageSheet, UploadWorkerOutcomeFailed, false)
+			processor.recordSignal(ctx, record.Kind, UploadWorkerStageSheet, UploadWorkerOutcomeFailed, false)
 			return failUploadProcessing(ctx, queries, record, leaseOwner, now, string(result.Reason))
 		}
-		processor.recordSignal(record.Kind, UploadWorkerStageSheet, UploadWorkerOutcomeReady, false)
+		processor.recordSignal(ctx, record.Kind, UploadWorkerStageSheet, UploadWorkerOutcomeReady, false)
 		return completeUploadProcessing(ctx, queries, record, leaseOwner, now)
 	case KindProductImage:
 		result, normalizeErr := NormalizeProductImage(reader, record.DetectedContentType)
 		closeErr := reader.Close()
 		if normalizeErr != nil {
-			processor.recordSignal(record.Kind, UploadWorkerStageImage, UploadWorkerOutcomeFailed, false)
+			processor.recordSignal(ctx, record.Kind, UploadWorkerStageImage, UploadWorkerOutcomeFailed, false)
 			return failUploadProcessing(ctx, queries, record, leaseOwner, processor.now().UTC(), "image_validation_failed")
 		}
 		if closeErr != nil {
@@ -348,7 +355,7 @@ func (processor *UploadWorkerProcessor) requeueProcessing(ctx context.Context, q
 	if record.Kind == KindProductImage {
 		stage = UploadWorkerStageImage
 	}
-	processor.recordSignal(record.Kind, stage, UploadWorkerOutcomeRetry, true)
+	processor.recordSignal(ctx, record.Kind, stage, UploadWorkerOutcomeRetry, true)
 	now := processor.now().UTC()
 	fence := workerFence(record, leaseOwner)
 	_, err := queries.RequeueV2029ProcessingFailure(ctx, coredb.RequeueV2029ProcessingFailureParams{
@@ -438,7 +445,7 @@ func (processor *UploadWorkerProcessor) persistImageVariants(ctx context.Context
 			return err
 		}
 	}
-	processor.recordSignal(record.Kind, UploadWorkerStageImage, UploadWorkerOutcomeReady, false)
+	processor.recordSignal(ctx, record.Kind, UploadWorkerStageImage, UploadWorkerOutcomeReady, false)
 	if err := completeUploadProcessing(ctx, queries, record, leaseOwner, now); err != nil {
 		return errors.Join(err, processor.auditRetainedVariants(ctx, record, requestID, len(writes)))
 	}
@@ -488,13 +495,13 @@ func (processor *UploadWorkerProcessor) auditReconciledVariants(ctx context.Cont
 	})
 }
 
-func (processor *UploadWorkerProcessor) recordSignal(kind UploadKind, stage UploadWorkerStage, outcome UploadWorkerOutcome, alert bool) {
+func (processor *UploadWorkerProcessor) recordSignal(ctx context.Context, kind UploadKind, stage UploadWorkerStage, outcome UploadWorkerOutcome, alert bool) {
 	if processor == nil || processor.telemetry == nil {
 		return
 	}
 	signal := UploadWorkerSignal{Kind: kind, Stage: stage, Outcome: outcome, Alert: alert}
 	if validUploadWorkerSignal(signal) {
-		processor.telemetry.RecordUploadWorkerSignal(signal)
+		processor.telemetry.RecordUploadWorkerSignal(ctx, signal)
 	}
 }
 

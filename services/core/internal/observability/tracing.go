@@ -62,6 +62,13 @@ var requiredTraceSpans = []TraceDescriptor{
 	{Name: "auth.step_up.token.issue", Attributes: []string{"request_id", "action_key", "outcome", "assurance_level"}, PropagatesTraceparent: true, Owner: "Security/SRE"},
 	{Name: "auth.step_up.token.consume", Attributes: []string{"request_id", "action_key", "outcome", "reason_code", "tenant_id", "actor_id", "session_id", "device_binding_id", "target_hash"}, PropagatesTraceparent: true, Owner: "Security/SRE"},
 	{Name: "auth.audit.write", Attributes: []string{"request_id", "operation", "outcome", "reason_code"}, PropagatesTraceparent: true, Owner: "Security/SRE"},
+	{Name: "upload.create", Attributes: []string{"request_id", "kind", "result", "problem_code"}, PropagatesTraceparent: true, Owner: "Backend/SRE"},
+	{Name: "upload.finalize", Attributes: []string{"request_id", "kind", "result", "problem_code"}, PropagatesTraceparent: true, Owner: "Backend/SRE"},
+	{Name: "upload.readiness", Attributes: []string{"request_id", "kind", "result", "problem_code"}, PropagatesTraceparent: true, Owner: "Backend/SRE"},
+	{Name: "upload.cancel", Attributes: []string{"request_id", "kind", "result", "problem_code"}, PropagatesTraceparent: true, Owner: "Backend/SRE"},
+	{Name: "upload.scan", Attributes: []string{"request_id", "kind", "state", "result", "problem_code"}, PropagatesTraceparent: true, Owner: "Backend/SRE"},
+	{Name: "upload.process", Attributes: []string{"request_id", "kind", "state", "result", "problem_code"}, PropagatesTraceparent: true, Owner: "Backend/SRE"},
+	{Name: "upload.quarantine", Attributes: []string{"request_id", "kind", "state", "result", "problem_code"}, PropagatesTraceparent: true, Owner: "Security/SRE"},
 }
 
 func RequiredTraceDescriptors() []TraceDescriptor {
@@ -173,6 +180,18 @@ func traceAttributeValueSafe(key string, value string) bool {
 		return IsAllowedAuthPurpose(value)
 	case "provider", "actor_type":
 		return safeSymbolPattern.MatchString(value)
+	case "kind":
+		_, ok := uploadMetricKinds[value]
+		return ok
+	case "state":
+		_, ok := uploadMetricStates[value]
+		return ok
+	case "result":
+		_, ok := uploadMetricResults[value]
+		return ok
+	case "problem_code":
+		_, ok := uploadMetricProblemCodes[value]
+		return ok
 	default:
 		return true
 	}

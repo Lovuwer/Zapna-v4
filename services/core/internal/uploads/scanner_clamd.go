@@ -31,6 +31,7 @@ type ClamdScannerConfig struct {
 	ScanTimeout        time.Duration
 	MaximumStreamBytes int64
 	Now                func() time.Time
+	Telemetry          *UploadObservability
 }
 
 type clamdVersion struct {
@@ -70,15 +71,22 @@ func NewClamdScanner(config ClamdScannerConfig) (*ClamdScanner, error) {
 	return &ClamdScanner{config: config, dialContext: dialer.DialContext}, nil
 }
 
-func (scanner *ClamdScanner) Scan(ctx context.Context, source io.Reader) (ScanResult, error) {
+func (scanner *ClamdScanner) Scan(ctx context.Context, source io.Reader) (result ScanResult, err error) {
 	if scanner == nil || source == nil || scanner.dialContext == nil {
 		return ScanResult{}, ErrScannerUnavailable
 	}
+	defer func() {
+		if err == nil {
+			scanner.config.Telemetry.recordScannerAvailability(true)
+		} else if errors.Is(err, ErrScannerUnavailable) {
+			scanner.config.Telemetry.recordScannerAvailability(false)
+		}
+	}()
 	version, err := scanner.freshVersion(ctx)
 	if err != nil {
 		return ScanResult{}, err
 	}
-	result := ScanResult{
+	result = ScanResult{
 		EngineVersion: version.engine, DatabaseVersion: version.database, SignatureAt: version.signatureAt,
 	}
 	connection, err := scanner.dial(ctx)
@@ -128,6 +136,8 @@ func (scanner *ClamdScanner) freshVersion(ctx context.Context) (clamdVersion, er
 	now := scanner.config.Now().UTC()
 	if scanner.version != nil && !now.Before(scanner.version.observedAt) && !now.After(scanner.version.expiresAt) {
 		if err := validateClamdSignatureTime(now, scanner.version.signatureAt); err == nil {
+			scanner.config.Telemetry.recordScannerAvailability(true)
+			scanner.config.Telemetry.recordScannerSignature(now, scanner.version.signatureAt, true)
 			return *scanner.version, nil
 		}
 	}
@@ -142,19 +152,24 @@ func (scanner *ClamdScanner) freshVersion(ctx context.Context) (clamdVersion, er
 func (scanner *ClamdScanner) fetchVersion(ctx context.Context, observedAt time.Time) (clamdVersion, error) {
 	pong, err := scanner.runCommand(ctx, observedAt, "zPING\x00")
 	if err != nil || pong != "PONG" {
+		scanner.config.Telemetry.recordScannerAvailability(false)
 		return clamdVersion{}, scannerUnavailable(err)
 	}
 	reply, err := scanner.runCommand(ctx, observedAt, "zVERSION\x00")
 	if err != nil {
+		scanner.config.Telemetry.recordScannerAvailability(false)
 		return clamdVersion{}, err
 	}
+	scanner.config.Telemetry.recordScannerAvailability(true)
 	version, err := parseClamdVersion(reply)
 	if err != nil {
 		return clamdVersion{}, err
 	}
 	if err := validateClamdSignatureTime(observedAt, version.signatureAt); err != nil {
+		scanner.config.Telemetry.recordScannerSignature(observedAt, version.signatureAt, false)
 		return clamdVersion{}, err
 	}
+	scanner.config.Telemetry.recordScannerSignature(observedAt, version.signatureAt, true)
 	version.observedAt = observedAt
 	version.expiresAt = observedAt.Add(clamdVersionCacheTTL)
 	hardBoundary := version.signatureAt.Add(clamdSignatureMaximumAge)

@@ -24,6 +24,10 @@ type UploadWorkStore interface {
 	ResolveUploadWorkerScope(context.Context, uploads.WorkerPlatformContext, string) (uploads.WorkerScope, error)
 }
 
+type uploadQueueAgeStore interface {
+	OldestScanQueueAges(context.Context, uploads.WorkerPlatformContext, time.Time) (map[uploads.UploadKind]time.Duration, error)
+}
+
 type UploadProcessUnit interface {
 	ClaimUploadWork(context.Context, uploads.WorkCandidate, string, string) (uploads.WorkCandidate, error)
 	ProcessClaimedUploadWork(context.Context, uploads.WorkCandidate, string, string) error
@@ -68,6 +72,7 @@ type UploadProcessSchedulerConfig struct {
 	BatchSize        int32
 	Concurrency      int
 	OnIterationError func(error)
+	Telemetry        *uploads.UploadObservability
 }
 
 type UploadProcessScheduler struct {
@@ -81,6 +86,7 @@ type UploadProcessScheduler struct {
 	batchSize        int32
 	concurrency      int
 	onIterationError func(error)
+	telemetry        *uploads.UploadObservability
 }
 
 func NewUploadProcessScheduler(config UploadProcessSchedulerConfig) (*UploadProcessScheduler, error) {
@@ -112,6 +118,7 @@ func NewUploadProcessScheduler(config UploadProcessSchedulerConfig) (*UploadProc
 		workerOptions: config.WorkerOptions, now: config.Now, newID: config.NewID,
 		pollInterval: config.PollInterval, batchSize: config.BatchSize, concurrency: config.Concurrency,
 		onIterationError: config.OnIterationError,
+		telemetry:        config.Telemetry,
 	}, nil
 }
 
@@ -142,6 +149,15 @@ func (scheduler *UploadProcessScheduler) RunOnce(ctx context.Context) error {
 	now := scheduler.now().UTC()
 	requestID, _ := api.ResolveRequestID(scheduler.newID())
 	platform := uploads.WorkerPlatformContext{RequestID: requestID, ActorID: uploads.UploadWorkerActorID}
+	if queueStore, ok := scheduler.store.(uploadQueueAgeStore); ok {
+		ages, err := queueStore.OldestScanQueueAges(ctx, platform, now)
+		if err != nil {
+			return err
+		}
+		for _, kind := range uploads.UploadKinds() {
+			scheduler.telemetry.RecordScanQueueOldestAge(kind, ages[kind])
+		}
+	}
 	candidates, err := scheduler.store.DiscoverUploadWork(ctx, platform, now, scheduler.batchSize)
 	if err != nil {
 		return err
@@ -169,7 +185,11 @@ func (scheduler *UploadProcessScheduler) RunOnce(ctx context.Context) error {
 	return errors.Join(errorsByIndex...)
 }
 
-func (scheduler *UploadProcessScheduler) runCandidate(ctx context.Context, candidate uploads.WorkCandidate) error {
+func (scheduler *UploadProcessScheduler) runCandidate(ctx context.Context, candidate uploads.WorkCandidate) (err error) {
+	reclaim := !candidate.LeaseExpiresAt.IsZero() && !candidate.LeaseExpiresAt.After(scheduler.now().UTC())
+	if reclaim {
+		defer func() { scheduler.telemetry.RecordLeaseReclaim(candidate.Kind, err == nil) }()
+	}
 	requestID, _ := api.ResolveRequestID(scheduler.newID())
 	platform := uploads.WorkerPlatformContext{RequestID: requestID, ActorID: uploads.UploadWorkerActorID}
 	leaseOwner := uploads.UploadWorkerActorID + ":" + scheduler.newID()

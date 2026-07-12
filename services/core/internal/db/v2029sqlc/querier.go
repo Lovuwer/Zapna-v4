@@ -30,6 +30,7 @@ type Querier interface {
 	GetV2029UploadSafeMetadata(ctx context.Context, arg GetV2029UploadSafeMetadataParams) (V2029UploadSafeMetadatum, error)
 	InsertV2029ProductImageVariantSet(ctx context.Context, arg InsertV2029ProductImageVariantSetParams) ([]ProductImageVariant, error)
 	ListV2029LiveStorageReferenceInventory(ctx context.Context, arg ListV2029LiveStorageReferenceInventoryParams) ([]ListV2029LiveStorageReferenceInventoryRow, error)
+	ListV2029OldestScanQueueTimes(ctx context.Context) ([]ListV2029OldestScanQueueTimesRow, error)
 	ListV2029ProductImageVariants(ctx context.Context, arg ListV2029ProductImageVariantsParams) ([]ProductImageVariant, error)
 	ListV2029UploadGuardSnapshot(ctx context.Context, arg ListV2029UploadGuardSnapshotParams) ([]UploadGuardPolicy, error)
 	MarkV2029UploadFinalizePending(ctx context.Context, arg MarkV2029UploadFinalizePendingParams) (UploadObject, error)

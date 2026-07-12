@@ -508,6 +508,7 @@ func productionHTTPOptionsWithUploadRuntime(config runtimeConfig, _ buildinfo.In
 		UploadCreator:                               uploadRuntime.creator,
 		UploadFinalizer:                             uploadRuntime.finalizer,
 		UploadAccess:                                uploadRuntime.access,
+		UploadObservability:                         uploadRuntime.observability,
 		UploadRouteSecurityResolver:                 uploadRuntime.securityResolver,
 		UploadReadiness:                             uploadRuntime.readiness,
 		UploadReadyForParseRouteSecurityResolver:    uploadRuntime.readyForParseSecurityResolver,
@@ -1192,43 +1193,9 @@ func newProductionAuditWriter(config runtimeConfig) audit.Writer {
 	return audit.NewPostgresWriter(pool)
 }
 
-type productionAuthPepperProvider struct {
-	peppers map[string]authstepup.Pepper
-}
-
-func newProductionAuthPepperProvider(secret string) productionAuthPepperProvider {
-	return productionAuthPepperProvider{peppers: map[string]authstepup.Pepper{
-		authstepup.TargetHashPepperPurpose:   productionAuthPepper(secret, authstepup.TargetHashPepperPurpose),
-		authstepup.NoncePepperPurpose:        productionAuthPepper(secret, authstepup.NoncePepperPurpose),
-		authstepup.RateLimitKeyPepperPurpose: productionAuthPepper(secret, authstepup.RateLimitKeyPepperPurpose),
-	}}
-}
-
-func productionAuthPepper(secret string, purpose string) authstepup.Pepper {
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte("zapna-v2-026-production-auth-pepper"))
-	mac.Write([]byte{0})
-	mac.Write([]byte(purpose))
-	return authstepup.Pepper{
-		ID:     "v2-026",
-		Secret: mac.Sum(nil),
-	}
-}
-
-func (p productionAuthPepperProvider) ActivePepper(_ context.Context, purpose string) (authstepup.Pepper, error) {
-	pepper, ok := p.peppers[purpose]
-	if !ok || strings.TrimSpace(pepper.ID) == "" || len(pepper.Secret) == 0 {
-		return authstepup.Pepper{}, fmt.Errorf("%w: purpose %s unavailable", authstepup.ErrPepperUnavailable, purpose)
-	}
-	return pepper, nil
-}
-
-func (p productionAuthPepperProvider) PepperByID(_ context.Context, purpose string, pepperID string) (authstepup.Pepper, error) {
-	pepper, ok := p.peppers[purpose]
-	if !ok || strings.TrimSpace(pepperID) == "" || pepper.ID != pepperID {
-		return authstepup.Pepper{}, fmt.Errorf("%w: pepper %s unavailable", authstepup.ErrPepperUnavailable, pepperID)
-	}
-	return pepper, nil
+func newProductionAuthPepperProvider(secret string) authstepup.DerivedPepperProvider {
+	provider, _ := authstepup.NewDerivedPepperProvider(secret)
+	return provider
 }
 
 type productionStepUpChallengeRiskChecker struct {
