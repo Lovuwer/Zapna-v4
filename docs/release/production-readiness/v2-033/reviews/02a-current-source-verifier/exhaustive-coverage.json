@@ -4,6 +4,7 @@
   "plan_id": "V2-033-02A",
   "implementation_commit": "24253aa3d7f2ee4ef2363c7fe4daffa53491c022",
   "plan_02b_repair_commit": "fb7378306bb1bdddc3388bde9238cd7434d69b13",
+  "plan_02b_worker_lifecycle_repair_commit": "a520a6caa98e16868a86362aa18c11312956a026",
   "inventory": {
     "manifest_units": 89,
     "executable_tokens": 6939,
@@ -22,10 +23,10 @@
     "real_parse_attempts": 28254,
     "owning_code_failures": 28254,
     "synthetic_document_attempts": 0,
-    "elapsed_ms": 107037.142,
-    "test_duration_ms": 107040.7616,
-    "tap_total_duration_ms": 107160.2969,
-    "command_wall_seconds": 107.4,
+    "elapsed_ms": 120546.225,
+    "test_duration_ms": 120553.6498,
+    "tap_total_duration_ms": 120813.7682,
+    "command_wall_seconds": 121.2,
     "workers_started": 4,
     "workers_joined": 4,
     "active_workers_after_cleanup": 0,
@@ -114,6 +115,22 @@
       "tap_total_duration_ms": 107873.1594,
       "command_wall_seconds": 108.2,
       "summary": "24 tests passed, including the new 11-current/12-drift inventory test and complete exhaustive run."
+    },
+    {
+      "phase": "plan_02b_worker_lifecycle_repair_authoritative_green",
+      "exit_code": 0,
+      "runner_elapsed_ms": 120546.225,
+      "tap_total_duration_ms": 120813.7682,
+      "command_wall_seconds": 121.2,
+      "summary": "The unchanged production four-worker path retained exact current-source coverage after the private injected failure harness was added."
+    },
+    {
+      "phase": "plan_02b_worker_lifecycle_repair_full_module_green",
+      "exit_code": 0,
+      "runner_elapsed_ms": 98601.609,
+      "tap_total_duration_ms": 102963.9258,
+      "command_wall_seconds": 103.2,
+      "summary": "29 tests passed, including five deterministic worker-failure paths, deadline cleanup, and complete exhaustive reparsing."
     }
   ],
   "literal_goose_inventory_proof": {
@@ -129,6 +146,49 @@
     "workers_started": 4,
     "workers_joined": 4,
     "active_workers_after_cleanup": 0
+  },
+  "worker_failure_path_proof": {
+    "test_seam": "private workerFactory option on runCurrentSourceExhaustiveVerification",
+    "production_worker_count": 4,
+    "generalized_pool_added": false,
+    "scenarios": [
+      {
+        "scenario": "worker_error_event",
+        "error_code": "SQL_CONTRACT_EXHAUSTIVE_WORKER",
+        "shard_index": 0
+      },
+      {
+        "scenario": "malformed_message",
+        "error_code": "SQL_CONTRACT_EXHAUSTIVE_WORKER_RESULT",
+        "shard_index": 0
+      },
+      {
+        "scenario": "duplicate_result",
+        "error_code": "SQL_CONTRACT_EXHAUSTIVE_WORKER_RESULT",
+        "shard_index": 0
+      },
+      {
+        "scenario": "success_then_nonzero_exit",
+        "error_code": "SQL_CONTRACT_EXHAUSTIVE_WORKER_EXIT",
+        "exit_code": 7,
+        "shard_index": 0
+      },
+      {
+        "scenario": "first_failure_with_unfinished_peers",
+        "error_code": "SQL_CONTRACT_EXHAUSTIVE_WORKER",
+        "stable_code": "DRIFT-DB-V2-033-QUERY-SURFACE",
+        "mutation_context_preserved": true,
+        "shard_index": 0
+      }
+    ],
+    "per_scenario_assertions": {
+      "workers_started": 4,
+      "workers_joined": 4,
+      "active_workers_after_cleanup": 0,
+      "unfinished_peer_shards_terminated": [1, 2, 3],
+      "watchdog_cleared": true,
+      "cancellation_below_ms": 2000
+    }
   },
   "synthetic_document_attempts": 0,
   "sampling_or_cache_shortcut": false

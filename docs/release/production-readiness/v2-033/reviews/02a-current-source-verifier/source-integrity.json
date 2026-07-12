@@ -5,8 +5,12 @@
   "hash_basis": "SHA-256 of committed Git blob bytes",
   "planning_base_sha": "82f1778af583d7f24551f9c2dca297b18fec8aa2",
   "initial_implementation_sha": "24253aa3d7f2ee4ef2363c7fe4daffa53491c022",
-  "implementation_head_sha": "fb7378306bb1bdddc3388bde9238cd7434d69b13",
+  "implementation_head_sha": "a520a6caa98e16868a86362aa18c11312956a026",
   "plan_02b_repair_scope": [
+    "tools/gate-runner/src/sql-contract/exhaustive-runner.mjs",
+    "tools/gate-runner/src/sql-contract/sql-contract.test.mjs"
+  ],
+  "plan_02b_worker_lifecycle_repair_scope": [
     "tools/gate-runner/src/sql-contract/exhaustive-runner.mjs",
     "tools/gate-runner/src/sql-contract/sql-contract.test.mjs"
   ],
