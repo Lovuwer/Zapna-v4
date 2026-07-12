@@ -1,0 +1,29 @@
+{
+  "schema_version": "finding-resolution.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-02",
+  "review_round": "R2",
+  "reviewed_head": "d6e8589eacfff27506bfdddb632decbde9769ad3",
+  "reviewer_edits": false,
+  "findings": [],
+  "p0_p2_finding_count": 0,
+  "prerequisite_verdicts": [
+    {"plans": ["V2-033-01B", "V2-033-01F", "V2-033-02-R1"], "slice_scope_verdict": "BLOCK_SLICE_SCOPE", "status": "historical"},
+    {"plans": ["V2-033-01H", "V2-033-01D", "V2-033-02B"], "slice_scope_verdict": "APPROVE_SLICE_SCOPE", "status": "satisfied"}
+  ],
+  "reviewers": [
+    {"role": "Terra schema, source authority, and architecture", "reasoning_effort": "xhigh", "independent": true, "read_only": true, "repository_edits": false, "p0_p2_findings": 0, "slice_scope_verdict": "APPROVE_SLICE_SCOPE", "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"},
+    {"role": "Luna RLS, ACL, and security", "reasoning_effort": "xhigh", "independent": true, "read_only": true, "repository_edits": false, "p0_p2_findings": 0, "slice_scope_verdict": "APPROVE_SLICE_SCOPE", "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"},
+    {"role": "Luna migration, concurrency, and verifier", "reasoning_effort": "xhigh", "independent": true, "read_only": true, "repository_edits": false, "p0_p2_findings": 0, "slice_scope_verdict": "APPROVE_SLICE_SCOPE", "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"}
+  ],
+  "residual_gates": [
+    {"classification": "external_evidence", "owner": "V2-004", "condition": "Deployment evidence proves the three required application database roles exist before the V2-033 migration runs."},
+    {"classification": "external_evidence", "owner": "Pilot operator", "condition": "A scrubbed representative pilot CSV/XLSX, expected header inventory, and checksum are supplied and verified."},
+    {"classification": "future_full_spec_gate", "owner": "V2-033 Plans 03-21", "condition": "Parser, API, worker, operations, rollback, and production-readiness slices complete; Plan 09 and later consume the accepted V2-029 boundary."}
+  ],
+  "aggregate_verdict": {
+    "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+    "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+    "next_plan": "V2-033-03"
+  }
+}

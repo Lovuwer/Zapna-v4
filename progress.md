@@ -6,7 +6,7 @@
 
 This direction is a required design and review gate for all remaining work. In particular, the SQL-contract verifier must be implemented as a deep reusable module under `tools/gate-runner`, not as more V2-033-local regex or slicing logic in `scripts/repo/db-gate.ts` or `scripts/repo/db-gate.test.mjs`.
 
-## Current Resume Point: Plan 02 Umbrella Review
+## Current Resume Point: Plan 03 Domain Model
 
 `MODEL-ORCHESTRATION` is active for this worktree at commit `cbf1b54`. The root `AGENTS.md` links `docs/agent-guides/model-orchestration.md`; GPT-5.6 owns implementation, Terra owns architecture/adjudication/readiness, Luna owns forensic review, and GPT-5.4/GPT-5.5 are prohibited.
 
@@ -14,7 +14,7 @@ Plan 02A implementation is committed at `24253aa`, with the adjudicated literal 
 
 Plan 02B is now unanimously review-clean for slice scope at `f08bee1`. Read-only Terra and both Luna reviewers reported no P0-P2 findings and returned `APPROVE_SLICE_SCOPE` with `BLOCK_NOT_PRODUCTION_READY`. The R1 worker-lifecycle finding was repaired at `a520a6c`, and the exact resolution, command ledger, source-integrity matrix, exhaustive totals, and fresh R2 attestations are recorded under `reviews/02b-current-source-verifier/`. Production SQL, SQLC source, generated Go, manifest, DB-gate files, lexer/parser/canonicalizer/mutator, historical Plan 01G/01H evidence, and the seven-function shared verifier interface remain unchanged from the Plan 02A planning base.
 
-The Plan 02 umbrella schema/RLS/immutability review is now the next gate. Plan 03 remains blocked until Plan 02 records `APPROVE_SLICE_SCOPE`. Historical Plan 01G/01H evidence remains unchanged.
+Plan 02 is now unanimously review-clean for slice scope at reviewed head `d6e8589`. Read-only Terra and two independently scoped Luna reviewers reported no P0-P2 findings and returned `APPROVE_SLICE_SCOPE` with `BLOCK_NOT_PRODUCTION_READY`. The combined schema, forced-RLS, immutable staging, role/ACL, raw-access, finalization, concurrency, SQLC, and current-source verifier boundary is recorded under `reviews/02-schema-umbrella/`. Production remains externally blocked on V2-004 database-role provisioning proof and the representative pilot fixture; later plans remain future gates. Plan 03 is the next authorized implementation plan. Historical evidence remains unchanged.
 
 Plan 01G implementation is now committed at `797c090` plus benign-family evidence repair `0bf67d4`. The final exhaustive run reparsed all 23,636 source-changing mutations with zero synthetic attempts in 168.052 seconds, and five benign families were reparsed through the same shared mutation/parser seam. Manifest v2 owns 71 units, 12 SQLC directives, all 10 SQLC v1.29 cardinalities, and nine balanced nonnested Goose blocks. The three forbidden production files remain byte-identical to `7fadb71`. Plan 01H review remains the next gate; this progress statement is not slice approval.
 

@@ -1,0 +1,50 @@
+{
+  "schema_version": "v2-033-live-acl-review.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-02",
+  "review_round": "R2",
+  "reviewed_head": "d6e8589eacfff27506bfdddb632decbde9769ad3",
+  "postgres_version": "16.8",
+  "container": {"name": "zapna-v2033-plan02-verify-d6e8589", "port": 56133, "removed": true, "port_closed_after_cleanup": true},
+  "roles": {
+    "application_groups": ["zapna_core_runtime", "zapna_import_parser_raw_executor", "zapna_import_parser_maintenance"],
+    "all_groups_nologin_non_superuser_non_bypassrls": true,
+    "logins": ["zapna_test_migrator", "zapna_test_runtime", "zapna_test_raw_executor", "zapna_test_maintenance"],
+    "all_logins_distinct_non_superuser_non_bypassrls": true,
+    "exact_group_memberships": true,
+    "migrator_has_no_application_group": true
+  },
+  "database": {
+    "migration_login": "zapna_test_migrator",
+    "migration_through": "202607110033",
+    "pre_v2_033_tables_with_test_only_dml_grants": 42,
+    "v2_033_tables_excluded_from_test_only_dml_grants": true,
+    "v2_033_table_count": 3,
+    "all_v2_033_tables_migrator_owned": true,
+    "all_v2_033_tables_forced_rls": true
+  },
+  "function_acl": {
+    "inventory_count": 13,
+    "inventory_exact": true,
+    "security_definer_count": 6,
+    "all_security_definers_search_path": "pg_catalog, pg_temp",
+    "public_execute_count": 0,
+    "runtime_execute": ["import_parser_jsonb_string_array(jsonb)", "import_parser_jsonb_string_object(jsonb)", "import_parser_errors_are_safe(jsonb)", "transition_import_parse_run_v1(uuid,uuid,uuid,uuid,text,text,bigint)", "claim_import_parse_run_for_parsing_v1(uuid,uuid,uuid)", "finalize_import_parse_run_v1(uuid,uuid,uuid,uuid,bigint,integer)"],
+    "raw_executor_execute": ["list_import_parser_raw_values_v1(uuid,uuid,uuid,uuid,uuid,text,text,integer,uuid,integer)"],
+    "maintenance_execute": ["cleanup_import_parser_staged_rows_v1(uuid,uuid,uuid,uuid,text)"]
+  },
+  "source_sha256": {
+    "migration": "76031ad7db07b472da12d930baf8b3cd64490be781549f3023c533748dec4c12",
+    "sqlc_query": "0695633db0ccd57ec63237f9228077a1942d31cc6421eb90b4688cda999aefaa",
+    "generated_go": "03582f002623c36f93aa6037f20e9c52ac91f0c57e9ea033c62406b63b88ffa2",
+    "contract_manifest": "22bd4d1fca1db499961c9e8d533044341ff87b930772756076edcca968f1aa05"
+  },
+  "tagged_integration": {"exit_code": 0, "selection": "TestV2033ImportParser(RLS|Privileges|RawExecutor|Maintenance)", "role_specific_dsns": 4},
+  "residual_gates": [
+    {"classification": "external_evidence", "blocker": "V2-004 production role-provisioning proof remains absent."},
+    {"classification": "external_evidence", "blocker": "The scrubbed representative pilot CSV/XLSX evidence remains absent."},
+    {"classification": "future_full_spec_gate", "blocker": "Plans 03-21 remain pending; Plan 09 and later require the accepted V2-029 boundary."}
+  ],
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+}
