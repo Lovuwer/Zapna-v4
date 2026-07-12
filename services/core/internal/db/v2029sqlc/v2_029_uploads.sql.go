@@ -779,6 +779,81 @@ func (q *Queries) FailV2029UploadProcessing(ctx context.Context, arg FailV2029Up
 	return i, err
 }
 
+const failV2029UploadScanValidation = `-- name: FailV2029UploadScanValidation :one
+UPDATE upload_object
+SET state = 'failed_validation', scan_state = 'failed',
+    processing_state = 'failed', lease_owner = NULL, lease_expires_at = NULL,
+    next_attempt_at = NULL, failure_code = $1::text,
+    work_version = work_version + 1, updated_at = $2::timestamptz
+WHERE tenant_id = $3::uuid
+  AND store_id = $4::uuid
+  AND outlet_id = $5::uuid
+  AND upload_id = $6::uuid
+  AND state = 'scanning'
+  AND scan_state = 'queued'
+  AND work_version = $7
+  AND lease_owner = $8::text
+  AND lease_expires_at > $2::timestamptz
+  AND v2029_upload_observed_at_is_current($2::timestamptz)
+RETURNING tenant_id, store_id, outlet_id, upload_id, kind, state, original_filename, declared_content_type, detected_content_type, final_size_bytes, content_sha256, storage_reference_envelope, scan_state, processing_state, uploaded_by_actor_id, work_version, attempt_count, lease_owner, lease_expires_at, next_attempt_at, failure_code, uploaded_at, finalized_at, ready_at, cancelled_at, deleted_at, created_at, updated_at
+`
+
+type FailV2029UploadScanValidationParams struct {
+	FailureCode         string
+	UpdatedAt           time.Time
+	TenantID            string
+	StoreID             string
+	OutletID            string
+	UploadID            string
+	ExpectedWorkVersion int64
+	LeaseOwner          string
+}
+
+func (q *Queries) FailV2029UploadScanValidation(ctx context.Context, arg FailV2029UploadScanValidationParams) (UploadObject, error) {
+	row := q.db.QueryRow(ctx, failV2029UploadScanValidation,
+		arg.FailureCode,
+		arg.UpdatedAt,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.UploadID,
+		arg.ExpectedWorkVersion,
+		arg.LeaseOwner,
+	)
+	var i UploadObject
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.OutletID,
+		&i.UploadID,
+		&i.Kind,
+		&i.State,
+		&i.OriginalFilename,
+		&i.DeclaredContentType,
+		&i.DetectedContentType,
+		&i.FinalSizeBytes,
+		&i.ContentSHA256,
+		&i.StorageReferenceEnvelope,
+		&i.ScanState,
+		&i.ProcessingState,
+		&i.UploadedByActorID,
+		&i.WorkVersion,
+		&i.AttemptCount,
+		&i.LeaseOwner,
+		&i.LeaseExpiresAt,
+		&i.NextAttemptAt,
+		&i.FailureCode,
+		&i.UploadedAt,
+		&i.FinalizedAt,
+		&i.ReadyAt,
+		&i.CancelledAt,
+		&i.DeletedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const failV2029UploadValidation = `-- name: FailV2029UploadValidation :one
 UPDATE upload_object
 SET state = 'failed_validation',
@@ -818,6 +893,81 @@ func (q *Queries) FailV2029UploadValidation(ctx context.Context, arg FailV2029Up
 		arg.OutletID,
 		arg.UploadID,
 		arg.ExpectedWorkVersion,
+	)
+	var i UploadObject
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.OutletID,
+		&i.UploadID,
+		&i.Kind,
+		&i.State,
+		&i.OriginalFilename,
+		&i.DeclaredContentType,
+		&i.DetectedContentType,
+		&i.FinalSizeBytes,
+		&i.ContentSHA256,
+		&i.StorageReferenceEnvelope,
+		&i.ScanState,
+		&i.ProcessingState,
+		&i.UploadedByActorID,
+		&i.WorkVersion,
+		&i.AttemptCount,
+		&i.LeaseOwner,
+		&i.LeaseExpiresAt,
+		&i.NextAttemptAt,
+		&i.FailureCode,
+		&i.UploadedAt,
+		&i.FinalizedAt,
+		&i.ReadyAt,
+		&i.CancelledAt,
+		&i.DeletedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getV2029ClaimedUploadWork = `-- name: GetV2029ClaimedUploadWork :one
+SELECT tenant_id, store_id, outlet_id, upload_id, kind, state, original_filename, declared_content_type, detected_content_type, final_size_bytes, content_sha256, storage_reference_envelope, scan_state, processing_state, uploaded_by_actor_id, work_version, attempt_count, lease_owner, lease_expires_at, next_attempt_at, failure_code, uploaded_at, finalized_at, ready_at, cancelled_at, deleted_at, created_at, updated_at
+FROM upload_object
+WHERE tenant_id = $1::uuid
+  AND store_id = $2::uuid
+  AND outlet_id = $3::uuid
+  AND upload_id = $4::uuid
+  AND work_version = $5
+  AND lease_owner = $6::text
+  AND lease_expires_at > $7::timestamptz
+  AND v2029_upload_observed_at_is_current($7::timestamptz)
+  AND (
+    (state = 'scanning' AND scan_state = 'queued')
+    OR (
+      state = 'processing'
+      AND scan_state = 'clean'
+      AND processing_state IN ('in_progress', 'blocked_by_policy')
+    )
+  )
+`
+
+type GetV2029ClaimedUploadWorkParams struct {
+	TenantID            string
+	StoreID             string
+	OutletID            string
+	UploadID            string
+	ExpectedWorkVersion int64
+	LeaseOwner          string
+	NowAt               time.Time
+}
+
+func (q *Queries) GetV2029ClaimedUploadWork(ctx context.Context, arg GetV2029ClaimedUploadWorkParams) (UploadObject, error) {
+	row := q.db.QueryRow(ctx, getV2029ClaimedUploadWork,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.UploadID,
+		arg.ExpectedWorkVersion,
+		arg.LeaseOwner,
+		arg.NowAt,
 	)
 	var i UploadObject
 	err := row.Scan(
@@ -1252,6 +1402,13 @@ WHERE upload.tenant_id = $2::uuid
   AND upload.work_version = $6
   AND upload.lease_owner = $7::text
   AND upload.lease_expires_at > $1::timestamptz
+ON CONFLICT (tenant_id, store_id, outlet_id, parent_upload_id, variant_name)
+DO UPDATE SET public_reference = EXCLUDED.public_reference
+WHERE product_image_variant.variant_id = EXCLUDED.variant_id
+  AND product_image_variant.content_sha256 = EXCLUDED.content_sha256
+  AND product_image_variant.width_pixels = EXCLUDED.width_pixels
+  AND product_image_variant.height_pixels = EXCLUDED.height_pixels
+  AND product_image_variant.public_reference = EXCLUDED.public_reference
 RETURNING tenant_id, store_id, outlet_id, variant_id, parent_upload_id, parent_kind, variant_name, content_sha256, width_pixels, height_pixels, public_reference, created_at
 `
 

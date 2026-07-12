@@ -305,8 +305,8 @@ func (*recordingUploadStorage) OpenFinalized(context.Context, storageReferenceCo
 	return nil, nil
 }
 
-func (*recordingUploadStorage) PutProcessedVariant(context.Context, storageReferenceContext, processedVariantWrite) (string, error) {
-	return "", nil
+func (*recordingUploadStorage) PutProcessedVariant(context.Context, storageReferenceContext, processedVariantWrite) (processedVariantWriteResult, error) {
+	return processedVariantWriteResult{}, nil
 }
 
 func (*recordingUploadStorage) AbandonPending(context.Context, storageReferenceContext, []byte, string) error {

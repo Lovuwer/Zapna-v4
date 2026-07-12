@@ -82,6 +82,7 @@ type uploadRecord struct {
 	FailureCode              string
 	UploadedByActorID        string
 	WorkVersion              int64
+	AttemptCount             int32
 	CreatedAt                time.Time
 	UpdatedAt                time.Time
 }

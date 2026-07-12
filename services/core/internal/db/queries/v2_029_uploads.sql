@@ -226,6 +226,13 @@ WHERE upload.tenant_id = @tenant_id::uuid
   AND upload.work_version = @expected_work_version
   AND upload.lease_owner = @lease_owner::text
   AND upload.lease_expires_at > @created_at::timestamptz
+ON CONFLICT (tenant_id, store_id, outlet_id, parent_upload_id, variant_name)
+DO UPDATE SET public_reference = EXCLUDED.public_reference
+WHERE product_image_variant.variant_id = EXCLUDED.variant_id
+  AND product_image_variant.content_sha256 = EXCLUDED.content_sha256
+  AND product_image_variant.width_pixels = EXCLUDED.width_pixels
+  AND product_image_variant.height_pixels = EXCLUDED.height_pixels
+  AND product_image_variant.public_reference = EXCLUDED.public_reference
 RETURNING *;
 
 -- name: ListV2029ProductImageVariants :many
@@ -499,6 +506,26 @@ WHERE tenant_id = @tenant_id::uuid
   )
 RETURNING *;
 
+-- name: GetV2029ClaimedUploadWork :one
+SELECT *
+FROM upload_object
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND upload_id = @upload_id::uuid
+  AND work_version = @expected_work_version
+  AND lease_owner = @lease_owner::text
+  AND lease_expires_at > @now_at::timestamptz
+  AND v2029_upload_observed_at_is_current(@now_at::timestamptz)
+  AND (
+    (state = 'scanning' AND scan_state = 'queued')
+    OR (
+      state = 'processing'
+      AND scan_state = 'clean'
+      AND processing_state IN ('in_progress', 'blocked_by_policy')
+    )
+  );
+
 -- name: RequeueV2029ProcessingFailure :one
 UPDATE upload_object
 SET state = 'processing', processing_state = 'queued', lease_owner = NULL,
@@ -548,6 +575,24 @@ WHERE tenant_id = @tenant_id::uuid
   AND upload_id = @upload_id::uuid
   AND state = 'scanning'
   AND @scan_state IN ('infected', 'failed')
+  AND work_version = @expected_work_version
+  AND lease_owner = @lease_owner::text
+  AND lease_expires_at > @updated_at::timestamptz
+  AND v2029_upload_observed_at_is_current(@updated_at::timestamptz)
+RETURNING *;
+
+-- name: FailV2029UploadScanValidation :one
+UPDATE upload_object
+SET state = 'failed_validation', scan_state = 'failed',
+    processing_state = 'failed', lease_owner = NULL, lease_expires_at = NULL,
+    next_attempt_at = NULL, failure_code = @failure_code::text,
+    work_version = work_version + 1, updated_at = @updated_at::timestamptz
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND upload_id = @upload_id::uuid
+  AND state = 'scanning'
+  AND scan_state = 'queued'
   AND work_version = @expected_work_version
   AND lease_owner = @lease_owner::text
   AND lease_expires_at > @updated_at::timestamptz

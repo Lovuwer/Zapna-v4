@@ -36,6 +36,14 @@ type processedVariantWrite struct {
 	Body        io.Reader
 }
 
+// processedVariantWriteResult keeps provider cleanup authority inside the
+// upload storage boundary. Public references alone must never be parsed back
+// into bucket keys or versions by worker code.
+type processedVariantWriteResult struct {
+	PublicReference string
+	Created         bool
+}
+
 // UploadStorage is the only upload-domain boundary that may turn a sealed
 // storage reference into provider authority. Signed material is returned only
 // by SignTransferTarget and is never represented by safe metadata.
@@ -45,7 +53,7 @@ type UploadStorage interface {
 	InspectPending(ctx context.Context, referenceContext storageReferenceContext, sealedReference []byte) (uploadObjectInspection, error)
 	SealFinalizedReference(pendingContext storageReferenceContext, finalizedContext storageReferenceContext, sealedPending []byte, versionID string) ([]byte, error)
 	OpenFinalized(ctx context.Context, referenceContext storageReferenceContext, sealedReference []byte, maximumBytes int64) (io.ReadCloser, error)
-	PutProcessedVariant(ctx context.Context, referenceContext storageReferenceContext, variant processedVariantWrite) (string, error)
+	PutProcessedVariant(ctx context.Context, referenceContext storageReferenceContext, variant processedVariantWrite) (processedVariantWriteResult, error)
 	AbandonPending(ctx context.Context, referenceContext storageReferenceContext, sealedReference []byte, versionID string) error
 	DeleteFinalized(ctx context.Context, referenceContext storageReferenceContext, sealedReference []byte) error
 }

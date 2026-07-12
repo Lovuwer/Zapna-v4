@@ -42,6 +42,24 @@ services:
     networks:
       - upload-evidence
 
+  clamd:
+    image: clamav/clamav:1.4.5
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - freshclam --stdout; exec clamd --foreground --config-file=/etc/clamav/clamd.conf
+    volumes:
+      - ./clamd/clamd.conf:/etc/clamav/clamd.conf:ro
+    healthcheck:
+      test: ["CMD", "clamdscan", "--ping=1"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+    networks:
+      - upload-evidence
+      - signature-update
+
   core-test:
     build:
       context: ../..
@@ -51,6 +69,8 @@ services:
         condition: service_healthy
       minio-setup:
         condition: service_completed_successfully
+      clamd:
+        condition: service_healthy
     environment:
       AWS_ACCESS_KEY_ID: zapna_v2029_local
       AWS_SECRET_ACCESS_KEY: zapna_v2029_local_secret
@@ -59,9 +79,11 @@ services:
       ZAPNA_TEST_S3_BUCKET: zapna-private-uploads
       ZAPNA_TEST_S3_KMS_KEY_ID: zapna-v2029-key
       ZAPNA_TEST_DATABASE_URL: postgres://zapna_v2029_test@postgres:5432/zapna_v2029_test?sslmode=disable
+      ZAPNA_TEST_CLAMD_ADDRESS: clamd:3310
     networks:
       - upload-evidence
 
 networks:
   upload-evidence:
     internal: true
+  signature-update:

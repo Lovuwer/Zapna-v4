@@ -203,6 +203,55 @@ func TestUploadStorageReferenceRuntimeConfigurationAcceptsPrimaryAndDecryptOnlyK
 	}
 }
 
+func TestUploadRuntimeClamdAndWorkerConfigurationFailsClosed(t *testing.T) {
+	valid := runtimeConfig{
+		Environment:         api.EnvironmentStaging,
+		RegistryDatabaseURL: "postgres://database",
+		UploadS3Region:      "ap-south-1", UploadS3Bucket: "private", UploadS3KMSKeyID: "kms-key",
+		UploadS3RawPrefix: "raw", UploadS3VariantPrefix: "variants",
+		UploadStorageRefPrimaryID:        "primary",
+		UploadStorageRefPrimaryKeyBase64: base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x61}, 32)),
+		UploadFinalizerActorID:           uploadRuntimeActorID,
+		UploadClamdNetwork:               "tcp", UploadClamdAddress: "clamd:3310",
+		UploadClamdDialTimeout: 3 * time.Second, UploadClamdScanTimeout: 60 * time.Second,
+		UploadClamdMaximumStreamBytes: uploads.RequiredClamdMaxFileSizeBytes,
+		UploadClamdMaxScanSizeBytes:   uploads.RequiredClamdMaxScanSizeBytes,
+		UploadClamdMaxFileSizeBytes:   uploads.RequiredClamdMaxFileSizeBytes,
+		UploadClamdMaxRecursion:       uploads.RequiredClamdMaxRecursion,
+		UploadClamdMaxFiles:           uploads.RequiredClamdMaxFiles,
+		UploadClamdAlertExceedsMax:    true,
+		UploadWorkerPollInterval:      2 * time.Second, UploadWorkerBatchSize: 16, UploadWorkerConcurrency: 2,
+	}
+	if err := validateRuntimeUploadConfig(valid); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name   string
+		mutate func(*runtimeConfig)
+	}{
+		{"missing clamd", func(value *runtimeConfig) { value.UploadClamdAddress = "" }},
+		{"undersized scan", func(value *runtimeConfig) { value.UploadClamdMaxScanSizeBytes-- }},
+		{"undersized file", func(value *runtimeConfig) { value.UploadClamdMaxFileSizeBytes-- }},
+		{"alerts disabled", func(value *runtimeConfig) { value.UploadClamdAlertExceedsMax = false }},
+		{"invalid batch", func(value *runtimeConfig) { value.UploadWorkerBatchSize = 0 }},
+		{"invalid concurrency", func(value *runtimeConfig) { value.UploadWorkerConcurrency = 17 }},
+		{"noncanonical dial timeout", func(value *runtimeConfig) { value.UploadClamdDialTimeout = 2 * time.Second }},
+		{"noncanonical scan timeout", func(value *runtimeConfig) { value.UploadClamdScanTimeout = 30 * time.Second }},
+		{"invalid storage key", func(value *runtimeConfig) { value.UploadStorageRefPrimaryKeyBase64 = "not-base64" }},
+		{"invalid public base URL", func(value *runtimeConfig) { value.UploadPublicBaseURL = "http://images.example.test" }},
+		{"undersized stream", func(value *runtimeConfig) { value.UploadClamdMaximumStreamBytes = uploads.MaxStockSheetBytes - 1 }},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			candidate := valid
+			test.mutate(&candidate)
+			if err := validateRuntimeUploadConfig(candidate); err == nil {
+				t.Fatal("invalid upload runtime configuration accepted")
+			}
+		})
+	}
+}
+
 type uploadMetadataReaderStub struct {
 	metadata uploads.SafeMetadata
 	err      error

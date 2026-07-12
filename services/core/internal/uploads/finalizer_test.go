@@ -384,8 +384,8 @@ func (storage *finalizerUploadStorage) OpenFinalized(context.Context, storageRef
 	return &recordingReadCloser{Reader: bytes.NewReader(storage.body), closed: &storage.closeCalls}, nil
 }
 
-func (*finalizerUploadStorage) PutProcessedVariant(context.Context, storageReferenceContext, processedVariantWrite) (string, error) {
-	return "", errors.New("unexpected PutProcessedVariant")
+func (*finalizerUploadStorage) PutProcessedVariant(context.Context, storageReferenceContext, processedVariantWrite) (processedVariantWriteResult, error) {
+	return processedVariantWriteResult{}, errors.New("unexpected PutProcessedVariant")
 }
 
 func (*finalizerUploadStorage) AbandonPending(context.Context, storageReferenceContext, []byte, string) error {

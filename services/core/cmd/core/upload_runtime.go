@@ -15,9 +15,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zapna/core/internal/api"
+	"github.com/zapna/core/internal/audit"
 	"github.com/zapna/core/internal/authstepup"
 	"github.com/zapna/core/internal/authz"
 	"github.com/zapna/core/internal/httpserver"
+	"github.com/zapna/core/internal/idempotency"
+	"github.com/zapna/core/internal/jobs"
 	"github.com/zapna/core/internal/uploads"
 )
 
@@ -26,6 +29,8 @@ type productionUploadRuntime struct {
 	finalizer        *uploads.UploadFinalizer
 	access           *uploads.UploadAccessService
 	securityResolver httpserver.RouteSecurityResolver
+	pool             *pgxpool.Pool
+	worker           *jobs.UploadProcessScheduler
 }
 
 type uploadDecryptKeyJSON struct {
@@ -33,20 +38,18 @@ type uploadDecryptKeyJSON struct {
 	KeyBase64 string `json:"key_base64"`
 }
 
-func newProductionUploadRuntime(config runtimeConfig, sessionService authstepup.SessionAPI) productionUploadRuntime {
+func buildProductionUploadRuntime(config runtimeConfig, sessionService authstepup.SessionAPI) (productionUploadRuntime, error) {
 	if !uploadRuntimeConfigured(config) || strings.TrimSpace(config.RegistryDatabaseURL) == "" {
-		return productionUploadRuntime{}
+		return productionUploadRuntime{}, nil
 	}
 	pool, err := pgxpool.New(context.Background(), config.RegistryDatabaseURL)
 	if err != nil {
-		log.Printf("V2-029 upload database unavailable")
-		return productionUploadRuntime{}
+		return productionUploadRuntime{}, errors.New("V2-029 upload database configuration unavailable")
 	}
 	keyring, err := uploadStorageReferenceKeyring(config)
 	if err != nil {
-		log.Printf("V2-029 upload storage reference configuration unavailable")
 		pool.Close()
-		return productionUploadRuntime{}
+		return productionUploadRuntime{}, errors.New("V2-029 upload storage reference configuration unavailable")
 	}
 	storage, err := uploads.NewS3Storage(context.Background(), uploads.S3StorageConfig{
 		Region:        config.UploadS3Region,
@@ -61,11 +64,52 @@ func newProductionUploadRuntime(config runtimeConfig, sessionService authstepup.
 		PublicBaseURL: config.UploadPublicBaseURL,
 	}, keyring)
 	if err != nil {
-		log.Printf("V2-029 upload provider configuration unavailable")
 		pool.Close()
-		return productionUploadRuntime{}
+		return productionUploadRuntime{}, errors.New("V2-029 upload provider configuration unavailable")
 	}
 	store := uploads.NewPostgresUploadStore(pool)
+	scanner, err := uploads.NewClamdScanner(uploads.ClamdScannerConfig{
+		Network: config.UploadClamdNetwork, Address: config.UploadClamdAddress,
+		DialTimeout: config.UploadClamdDialTimeout, ScanTimeout: config.UploadClamdScanTimeout,
+		MaximumStreamBytes: config.UploadClamdMaximumStreamBytes,
+	})
+	if err != nil {
+		pool.Close()
+		return productionUploadRuntime{}, errors.New("V2-029 upload scanner configuration unavailable")
+	}
+	auditWriter := audit.NewPostgresWriter(pool)
+	processor, err := uploads.NewUploadWorkerProcessor(uploads.UploadWorkerProcessorConfig{
+		Storage: storage, Scanner: scanner,
+		AuditWriter: auditWriter,
+		Telemetry: uploads.UploadWorkerTelemetryFunc(func(signal uploads.UploadWorkerSignal) {
+			if signal.Alert {
+				log.Printf("V2-029 upload worker alert: kind=%s stage=%s outcome=%s", signal.Kind, signal.Stage, signal.Outcome)
+			}
+		}),
+	})
+	if err != nil {
+		pool.Close()
+		return productionUploadRuntime{}, errors.New("V2-029 upload processor configuration unavailable")
+	}
+	worker, err := jobs.NewUploadProcessScheduler(jobs.UploadProcessSchedulerConfig{
+		Store: store, Processor: jobs.TenantUploadProcessUnit{Processor: processor},
+		Runner: jobs.DBTenantRunner{Beginner: pool},
+		WorkerOptions: jobs.WorkerRunOptions{
+			IdempotencyStore: idempotency.NewPostgresStore(pool),
+			AuditWriter:      auditWriter,
+			IdempotencyTTL:   5 * time.Second,
+		},
+		PollInterval: config.UploadWorkerPollInterval,
+		BatchSize:    int32(config.UploadWorkerBatchSize),
+		Concurrency:  config.UploadWorkerConcurrency,
+		OnIterationError: func(error) {
+			log.Printf("V2-029 upload worker iteration failed")
+		},
+	})
+	if err != nil {
+		pool.Close()
+		return productionUploadRuntime{}, errors.New("V2-029 upload worker configuration unavailable")
+	}
 	access := uploads.NewUploadAccessService(store, time.Now)
 	supportResolver := uploads.NewExactUploadSupportResolver(pool)
 	runtime := productionUploadRuntime{
@@ -79,13 +123,49 @@ func newProductionUploadRuntime(config runtimeConfig, sessionService authstepup.
 			ExecutorActorID: config.UploadFinalizerActorID,
 		}),
 		access: access,
+		pool:   pool,
+		worker: worker,
 	}
 	runtime.securityResolver = productionUploadRouteSecurityResolver(sessionService, access, supportResolver)
+	return runtime, nil
+}
+
+func newProductionUploadRuntime(config runtimeConfig, sessionService authstepup.SessionAPI) productionUploadRuntime {
+	runtime, err := buildProductionUploadRuntime(config, sessionService)
+	if err != nil {
+		log.Printf("V2-029 upload runtime unavailable")
+		return productionUploadRuntime{}
+	}
 	return runtime
+}
+
+func (runtime productionUploadRuntime) StartWorker(ctx context.Context) func() {
+	if runtime.worker == nil {
+		return func() {}
+	}
+	workerCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := runtime.worker.Run(workerCtx); err != nil && !errors.Is(err, context.Canceled) {
+			log.Printf("V2-029 upload worker stopped unexpectedly")
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
+func (runtime productionUploadRuntime) Close() {
+	if runtime.pool != nil {
+		runtime.pool.Close()
+	}
 }
 
 func uploadRuntimeConfigured(config runtimeConfig) bool {
 	for _, value := range []string{
+		config.RegistryDatabaseURL,
 		config.UploadS3Region,
 		config.UploadS3Bucket,
 		config.UploadS3KMSKeyID,
@@ -94,13 +174,64 @@ func uploadRuntimeConfigured(config runtimeConfig) bool {
 		config.UploadStorageRefPrimaryID,
 		config.UploadStorageRefPrimaryKeyBase64,
 		config.UploadFinalizerActorID,
+		config.UploadClamdAddress,
 	} {
 		if strings.TrimSpace(value) == "" {
 			return false
 		}
 	}
 	_, err := uuid.Parse(config.UploadFinalizerActorID)
-	return err == nil
+	return err == nil && (config.UploadClamdNetwork == "tcp" || config.UploadClamdNetwork == "unix") &&
+		config.UploadClamdDialTimeout == 3*time.Second && config.UploadClamdScanTimeout == 60*time.Second &&
+		uploads.ValidateClamdProductionLimits(uploads.ClamdProductionLimits{
+			MaxScanSizeBytes: config.UploadClamdMaxScanSizeBytes,
+			MaxFileSizeBytes: config.UploadClamdMaxFileSizeBytes,
+			MaxRecursion:     config.UploadClamdMaxRecursion, MaxFiles: config.UploadClamdMaxFiles,
+			AlertExceedsMax: config.UploadClamdAlertExceedsMax,
+		}) == nil && config.UploadClamdMaximumStreamBytes >= uploads.MaxStockSheetBytes &&
+		config.UploadClamdMaximumStreamBytes <= config.UploadClamdMaxFileSizeBytes
+}
+
+func validateRuntimeUploadConfig(config runtimeConfig) error {
+	requested := false
+	for _, value := range []string{
+		config.UploadS3Region, config.UploadS3Bucket, config.UploadS3KMSKeyID,
+		config.UploadStorageRefPrimaryID, config.UploadStorageRefPrimaryKeyBase64,
+		config.UploadFinalizerActorID, config.UploadClamdAddress,
+	} {
+		requested = requested || strings.TrimSpace(value) != ""
+	}
+	if !requested {
+		return nil
+	}
+	if !uploadRuntimeConfigured(config) {
+		return errors.New("V2-029 upload runtime configuration is invalid")
+	}
+	if _, err := uploadStorageReferenceKeyring(config); err != nil {
+		return errors.New("V2-029 upload storage reference configuration is invalid")
+	}
+	if err := uploads.ValidateS3StorageConfig(uploads.S3StorageConfig{
+		Region: config.UploadS3Region, Bucket: config.UploadS3Bucket, KMSKeyID: config.UploadS3KMSKeyID,
+		RawPrefix: config.UploadS3RawPrefix, VariantPrefix: config.UploadS3VariantPrefix,
+		TransferTTL: 10 * time.Minute, Environment: config.Environment,
+		Endpoint: config.UploadS3Endpoint, UsePathStyle: config.UploadS3UsePathStyle,
+		PublicBaseURL: config.UploadPublicBaseURL,
+	}); err != nil {
+		return errors.New("V2-029 upload provider configuration is invalid")
+	}
+	if _, err := uploads.NewClamdScanner(uploads.ClamdScannerConfig{
+		Network: config.UploadClamdNetwork, Address: config.UploadClamdAddress,
+		DialTimeout: config.UploadClamdDialTimeout, ScanTimeout: config.UploadClamdScanTimeout,
+		MaximumStreamBytes: config.UploadClamdMaximumStreamBytes,
+	}); err != nil {
+		return errors.New("V2-029 upload scanner configuration is invalid")
+	}
+	if config.UploadWorkerPollInterval <= 0 || config.UploadWorkerPollInterval > time.Minute ||
+		config.UploadWorkerBatchSize < 1 || config.UploadWorkerBatchSize > 100 ||
+		config.UploadWorkerConcurrency < 1 || config.UploadWorkerConcurrency > 16 {
+		return errors.New("V2-029 upload worker configuration is invalid")
+	}
+	return nil
 }
 
 func uploadStorageReferenceKeyring(config runtimeConfig) (*uploads.StorageReferenceKeyring, error) {

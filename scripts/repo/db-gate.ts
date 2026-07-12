@@ -671,9 +671,11 @@ const v2029WorkerQueryNames = [
   "TakeOverV2029ExpiredProcessingWork",
   "TakeOverV2029ExpiredBlockedImageWork",
   "RequeueV2029ScannerTimeout",
+  "GetV2029ClaimedUploadWork",
   "RequeueV2029ProcessingFailure",
   "MarkV2029UploadScanClean",
   "MarkV2029UploadQuarantined",
+  "FailV2029UploadScanValidation",
   "MarkV2029UploadProcessingBlocked",
   "ResumeV2029BlockedImageProcessing",
   "ReleaseV2029BlockedImageWork",
@@ -5342,7 +5344,9 @@ function v2029WorkerTimingQueriesAreStrict(sql) {
   ];
   const observedQueries = new Map([
     ["MarkV2029UploadScanClean", "updated_at"],
+    ["GetV2029ClaimedUploadWork", "now_at"],
     ["MarkV2029UploadQuarantined", "updated_at"],
+    ["FailV2029UploadScanValidation", "updated_at"],
     ["ResumeV2029BlockedImageProcessing", "updated_at"],
     ["CompleteV2029UploadProcessing", "ready_at"],
     ["FailV2029UploadProcessing", "updated_at"],

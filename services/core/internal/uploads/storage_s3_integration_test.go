@@ -210,16 +210,22 @@ func TestS3StorageIntegration(t *testing.T) {
 		t.Fatal("deleted finalized version remained readable")
 	}
 	imageContext := finalContext
-	imageContext.UploadID = "44444444-4444-7444-8444-444444444446"
+	imageContext.UploadID = uuid.NewString()
 	imageContext.Kind = KindProductImage
 	variantBody := []byte("processed-png")
 	variantReference, err := storage.PutProcessedVariant(context.Background(), imageContext, processedVariantWrite{
 		Name: VariantThumbnail, ContentType: MIMEImagePNG, SizeBytes: int64(len(variantBody)), SHA256: sha256HexBytes(variantBody), Body: bytes.NewReader(variantBody),
 	})
-	if err != nil || !strings.HasPrefix(variantReference, "/variants/") {
-		t.Fatalf("PutProcessedVariant reference=%q error=%v", variantReference, err)
+	if err != nil || !strings.HasPrefix(variantReference.PublicReference, "/variants/") {
+		t.Fatalf("PutProcessedVariant reference=%v error=%v", variantReference, err)
 	}
-	variantKey := strings.TrimPrefix(variantReference, "/")
+	reusedReference, err := storage.PutProcessedVariant(context.Background(), imageContext, processedVariantWrite{
+		Name: VariantThumbnail, ContentType: MIMEImagePNG, SizeBytes: int64(len(variantBody)), SHA256: sha256HexBytes(variantBody), Body: bytes.NewReader(variantBody),
+	})
+	if err != nil || reusedReference.Created || reusedReference.PublicReference != variantReference.PublicReference {
+		t.Fatalf("retry reference=%v initial=%v error=%v", reusedReference, variantReference, err)
+	}
+	variantKey := strings.TrimPrefix(variantReference.PublicReference, "/")
 	variantHead, err := storage.client.HeadObject(context.Background(), &s3.HeadObjectInput{
 		Bucket: aws.String(bucket), Key: aws.String(variantKey), ChecksumMode: types.ChecksumModeEnabled,
 	})
@@ -227,9 +233,8 @@ func TestS3StorageIntegration(t *testing.T) {
 		aws.ToString(variantHead.ContentType) != MIMEImagePNG ||
 		aws.ToString(variantHead.ChecksumSHA256) != base64.StdEncoding.EncodeToString(mustDecodeHex(t, sha256HexBytes(variantBody))) ||
 		variantHead.ServerSideEncryption != types.ServerSideEncryptionAwsKms || !kmsKeyAuthorityMatches(storage.config, aws.ToString(variantHead.SSEKMSKeyId)) ||
-		len(variantHead.Metadata) != 6 || variantHead.Metadata["tenant-id"] != imageContext.Scope.TenantID ||
-		variantHead.Metadata["store-id"] != imageContext.Scope.StoreID || variantHead.Metadata["outlet-id"] != imageContext.Scope.OutletID ||
-		variantHead.Metadata["upload-id"] != imageContext.UploadID || variantHead.Metadata["kind"] != string(KindProductImage) ||
+		len(variantHead.Metadata) != 3 || variantHead.Metadata["content-sha256"] != sha256HexBytes(variantBody) ||
+		variantHead.Metadata["kind"] != string(KindProductImage) ||
 		variantHead.Metadata["variant"] != string(VariantThumbnail) {
 		t.Fatalf("processed variant HEAD = %#v, error=%v", variantHead, err)
 	}

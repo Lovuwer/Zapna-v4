@@ -3,6 +3,7 @@ package uploads
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 )
 
 const uploadTransferTTL = 10 * time.Minute
@@ -294,28 +296,48 @@ func (storage *s3Storage) PutProcessedVariant(
 	ctx context.Context,
 	referenceContext storageReferenceContext,
 	variant processedVariantWrite,
-) (string, error) {
-	if storage == nil || storage.client == nil || storage.random == nil ||
+) (processedVariantWriteResult, error) {
+	if storage == nil || storage.client == nil ||
 		validateStorageReferenceContext(referenceContext) != nil ||
 		referenceContext.Phase != storageReferenceFinalized || referenceContext.Kind != KindProductImage ||
 		variant.Body == nil || variant.SizeBytes <= 0 || variant.SizeBytes > MaxProductImageBytes ||
 		(variant.ContentType != MIMEImageJPEG && variant.ContentType != MIMEImagePNG) ||
 		!validLowercaseSHA256(variant.SHA256) {
-		return "", errStorageReferenceInvalid
+		return processedVariantWriteResult{}, errStorageReferenceInvalid
 	}
 	if _, ok := imageVariantSpec(variant.Name); !ok {
-		return "", errStorageReferenceInvalid
-	}
-	randomID := make([]byte, 32)
-	if _, err := io.ReadFull(storage.random, randomID); err != nil {
-		return "", fmt.Errorf("%w: variant identity", errS3StorageOperation)
+		return processedVariantWriteResult{}, errStorageReferenceInvalid
 	}
 	digest, err := hex.DecodeString(variant.SHA256)
 	if err != nil {
-		return "", errStorageReferenceInvalid
+		return processedVariantWriteResult{}, errStorageReferenceInvalid
 	}
-	objectKey := storage.config.VariantPrefix + "/" + hex.EncodeToString(randomID)
-	_, err = storage.client.PutObject(ctx, &s3.PutObjectInput{
+	objectKey, err := processedVariantObjectKey(storage.config.VariantPrefix, referenceContext, variant)
+	if err != nil {
+		return processedVariantWriteResult{}, err
+	}
+	publicReference := "/" + objectKey
+	if storage.config.PublicBaseURL != "" {
+		publicReference = strings.TrimRight(storage.config.PublicBaseURL, "/") + "/" + objectKey
+	}
+	existing, err := storage.client.HeadObject(ctx, &s3.HeadObjectInput{
+		Bucket: aws.String(storage.config.Bucket), Key: aws.String(objectKey),
+	})
+	if err == nil {
+		if existing.ContentLength == nil || *existing.ContentLength != variant.SizeBytes ||
+			existing.ContentType == nil || *existing.ContentType != variant.ContentType ||
+			existing.Metadata["content-sha256"] != variant.SHA256 ||
+			existing.Metadata["kind"] != string(referenceContext.Kind) ||
+			existing.Metadata["variant"] != string(variant.Name) ||
+			existing.VersionId == nil || strings.TrimSpace(*existing.VersionId) == "" {
+			return processedVariantWriteResult{}, fmt.Errorf("%w: processed variant identity mismatch", errS3StorageOperation)
+		}
+		return processedVariantWriteResult{PublicReference: publicReference, Created: false}, nil
+	}
+	if !isS3NotFound(err) {
+		return processedVariantWriteResult{}, fmt.Errorf("%w: inspect processed variant", errS3StorageOperation)
+	}
+	output, err := storage.client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket:               aws.String(storage.config.Bucket),
 		Key:                  aws.String(objectKey),
 		Body:                 variant.Body,
@@ -325,21 +347,52 @@ func (storage *s3Storage) PutProcessedVariant(
 		ServerSideEncryption: types.ServerSideEncryptionAwsKms,
 		SSEKMSKeyId:          aws.String(storage.config.KMSKeyID),
 		Metadata: map[string]string{
-			"tenant-id": referenceContext.Scope.TenantID,
-			"store-id":  referenceContext.Scope.StoreID,
-			"outlet-id": referenceContext.Scope.OutletID,
-			"upload-id": referenceContext.UploadID,
-			"kind":      string(referenceContext.Kind),
-			"variant":   string(variant.Name),
+			"kind":           string(referenceContext.Kind),
+			"variant":        string(variant.Name),
+			"content-sha256": variant.SHA256,
 		},
 	})
 	if err != nil {
-		return "", fmt.Errorf("%w: put processed variant", errS3StorageOperation)
+		return processedVariantWriteResult{}, fmt.Errorf("%w: put processed variant", errS3StorageOperation)
 	}
-	if storage.config.PublicBaseURL == "" {
-		return "/" + objectKey, nil
+	if output.VersionId == nil || strings.TrimSpace(*output.VersionId) == "" {
+		_, _ = storage.client.DeleteObject(ctx, &s3.DeleteObjectInput{
+			Bucket: aws.String(storage.config.Bucket), Key: aws.String(objectKey),
+		})
+		return processedVariantWriteResult{}, fmt.Errorf("%w: processed variant version unavailable", errS3StorageOperation)
 	}
-	return strings.TrimRight(storage.config.PublicBaseURL, "/") + "/" + objectKey, nil
+	return processedVariantWriteResult{PublicReference: publicReference, Created: true}, nil
+}
+
+func isS3NotFound(err error) bool {
+	var apiError smithy.APIError
+	if !errors.As(err, &apiError) {
+		return false
+	}
+	switch apiError.ErrorCode() {
+	case "NotFound", "NoSuchKey", "NoSuchObject":
+		return true
+	default:
+		return false
+	}
+}
+
+func processedVariantObjectKey(prefix string, referenceContext storageReferenceContext, variant processedVariantWrite) (string, error) {
+	hash := sha256.New()
+	for _, field := range []string{
+		"zapna.upload.processed-variant.v1",
+		referenceContext.Scope.TenantID,
+		referenceContext.Scope.StoreID,
+		referenceContext.Scope.OutletID,
+		referenceContext.UploadID,
+		string(variant.Name),
+		variant.SHA256,
+	} {
+		if err := writeUint32Bytes(hash, []byte(field)); err != nil {
+			return "", errStorageReferenceInvalid
+		}
+	}
+	return prefix + "/staging/" + hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 type boundedReadCloser struct {
@@ -393,6 +446,14 @@ func validateS3StorageConfig(config S3StorageConfig) error {
 		return errS3StorageConfiguration
 	}
 	return nil
+}
+
+// ValidateS3StorageConfig validates only static provider configuration and
+// performs no credential lookup or network I/O. Runtime startup uses it before
+// constructing the AWS client so malformed configuration cannot silently
+// disable the upload subsystem.
+func ValidateS3StorageConfig(config S3StorageConfig) error {
+	return validateS3StorageConfig(config)
 }
 
 func canonicalObjectPrefix(prefix string) bool {

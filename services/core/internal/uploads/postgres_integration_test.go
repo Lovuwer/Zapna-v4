@@ -544,8 +544,8 @@ func (*postgresIntegrationStorage) OpenFinalized(context.Context, storageReferen
 	return nil, errors.New("not used")
 }
 
-func (*postgresIntegrationStorage) PutProcessedVariant(context.Context, storageReferenceContext, processedVariantWrite) (string, error) {
-	return "", errors.New("not used")
+func (*postgresIntegrationStorage) PutProcessedVariant(context.Context, storageReferenceContext, processedVariantWrite) (processedVariantWriteResult, error) {
+	return processedVariantWriteResult{}, errors.New("not used")
 }
 
 func (*postgresIntegrationStorage) AbandonPending(context.Context, storageReferenceContext, []byte, string) error {

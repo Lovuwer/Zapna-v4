@@ -10,8 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 )
 
 func TestS3StorageCreatesOpaquePendingReferenceAndPolicyBoundPostTarget(t *testing.T) {
@@ -333,7 +335,10 @@ func newS3InspectionTestStorage(t *testing.T, refContext storageReferenceContext
 
 func TestS3StorageWritesProcessedVariantThroughPrivateServerBoundary(t *testing.T) {
 	keyring := mustStorageReferenceKeyring(t, storageReferenceKey{ID: "primary", Material: bytes.Repeat([]byte{0x31}, 32)})
-	client := &recordingS3ObjectClient{putOutput: &s3.PutObjectOutput{}}
+	client := &recordingS3ObjectClient{
+		headErr:   &smithy.GenericAPIError{Code: "NotFound", Message: "missing"},
+		putOutput: &s3.PutObjectOutput{VersionId: aws.String("variant-version")},
+	}
 	storage, err := newS3Storage(S3StorageConfig{
 		Region: "ap-south-1", Bucket: "private", KMSKeyID: "kms-key", RawPrefix: "raw", VariantPrefix: "variants",
 		TransferTTL: 10 * time.Minute, Environment: "test", PublicBaseURL: "https://images.example.test/base",
@@ -351,8 +356,9 @@ func TestS3StorageWritesProcessedVariantThroughPrivateServerBoundary(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(reference, "https://images.example.test/base/variants/") || client.putInput == nil {
-		t.Fatalf("reference=%q input=%#v", reference, client.putInput)
+	if !strings.HasPrefix(reference.PublicReference, "https://images.example.test/base/variants/") ||
+		!reference.Created || client.putInput == nil {
+		t.Fatalf("reference=%v input=%#v", reference, client.putInput)
 	}
 	if client.putInput.ContentLength == nil || *client.putInput.ContentLength != 3 || client.putInput.ChecksumSHA256 == nil ||
 		client.putInput.ServerSideEncryption != types.ServerSideEncryptionAwsKms || client.putInput.Metadata["variant"] != string(VariantThumbnail) {
@@ -360,9 +366,68 @@ func TestS3StorageWritesProcessedVariantThroughPrivateServerBoundary(t *testing.
 	}
 }
 
+func TestS3StorageReusesExactDeterministicProcessedVariantAcrossRetry(t *testing.T) {
+	keyring := mustStorageReferenceKeyring(t, storageReferenceKey{ID: "primary", Material: bytes.Repeat([]byte{0x31}, 32)})
+	const digest = "abababababababababababababababababababababababababababababababab"
+	client := &recordingS3ObjectClient{
+		headOutput: &s3.HeadObjectOutput{
+			ContentLength: aws.Int64(3), ContentType: aws.String(MIMEImagePNG), VersionId: aws.String("existing-version"),
+			Metadata: map[string]string{
+				"content-sha256": digest,
+				"kind":           string(KindProductImage),
+				"variant":        string(VariantThumbnail),
+			},
+		},
+		deleteOutput: &s3.DeleteObjectOutput{},
+	}
+	storage, err := newS3Storage(S3StorageConfig{
+		Region: "ap-south-1", Bucket: "private", KMSKeyID: "kms-key", RawPrefix: "raw", VariantPrefix: "variants",
+		TransferTTL: 10 * time.Minute, Environment: "test",
+	}, client, &recordingPostPresigner{}, keyring, bytes.NewReader(bytes.Repeat([]byte{0x32}, 32)), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refContext := storageReferenceContext{
+		Scope:    Scope{TenantID: "11111111-1111-4111-8111-111111111111", StoreID: "22222222-2222-4222-8222-222222222222", OutletID: "33333333-3333-4333-8333-333333333333"},
+		UploadID: "44444444-4444-4444-8444-444444444444", Kind: KindProductImage, Phase: storageReferenceFinalized,
+	}
+	result, err := storage.PutProcessedVariant(context.Background(), refContext, processedVariantWrite{
+		Name: VariantThumbnail, ContentType: MIMEImagePNG, SizeBytes: 3, SHA256: digest, Body: strings.NewReader("png"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Created || client.putInput != nil {
+		t.Fatalf("reuse result=%+v put=%#v", result, client.putInput)
+	}
+}
+
+func TestProcessedVariantIdentityIsStableAcrossWorkerTakeover(t *testing.T) {
+	refContext := storageReferenceContext{
+		Scope:    Scope{TenantID: "11111111-1111-4111-8111-111111111111", StoreID: "22222222-2222-4222-8222-222222222222", OutletID: "33333333-3333-4333-8333-333333333333"},
+		UploadID: "44444444-4444-4444-8444-444444444444", Kind: KindProductImage, Phase: storageReferenceFinalized,
+	}
+	first := processedVariantWrite{Name: VariantThumbnail, SHA256: strings.Repeat("ab", 32)}
+	second := first
+	firstKey, err := processedVariantObjectKey("variants", refContext, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondKey, err := processedVariantObjectKey("variants", refContext, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if firstKey != secondKey {
+		t.Fatalf("worker takeover changed deterministic retry identity: %q/%q", firstKey, secondKey)
+	}
+}
+
 func TestS3StorageRejectsProcessedVariantWithoutExactFinalizedContext(t *testing.T) {
 	keyring := mustStorageReferenceKeyring(t, storageReferenceKey{ID: "primary", Material: bytes.Repeat([]byte{0x31}, 32)})
-	client := &recordingS3ObjectClient{putOutput: &s3.PutObjectOutput{}}
+	client := &recordingS3ObjectClient{
+		headErr:   &smithy.GenericAPIError{Code: "NotFound", Message: "missing"},
+		putOutput: &s3.PutObjectOutput{VersionId: aws.String("variant-version")},
+	}
 	storage, err := newS3Storage(S3StorageConfig{
 		Region: "ap-south-1", Bucket: "private", KMSKeyID: "kms-key", RawPrefix: "raw", VariantPrefix: "variants",
 		TransferTTL: 10 * time.Minute, Environment: "test",

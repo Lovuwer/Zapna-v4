@@ -378,6 +378,7 @@ func uploadRecordFromDB(row coredb.V2029UploadObject) uploadRecord {
 		ProcessingState:          ProcessingState(row.ProcessingState),
 		UploadedByActorID:        row.UploadedByActorID,
 		WorkVersion:              row.WorkVersion,
+		AttemptCount:             row.AttemptCount,
 		CreatedAt:                row.CreatedAt,
 		UpdatedAt:                row.UpdatedAt,
 	}

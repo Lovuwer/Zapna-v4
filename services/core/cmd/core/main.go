@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -40,6 +41,7 @@ import (
 	"github.com/zapna/core/internal/jobs"
 	"github.com/zapna/core/internal/ratelimit"
 	"github.com/zapna/core/internal/sourcetruth"
+	"github.com/zapna/core/internal/uploads"
 )
 
 var (
@@ -121,6 +123,19 @@ type runtimeConfig struct {
 	UploadStorageRefPrimaryKeyBase64  string
 	UploadStorageRefDecryptKeysJSON   string
 	UploadFinalizerActorID            string
+	UploadClamdNetwork                string
+	UploadClamdAddress                string
+	UploadClamdDialTimeout            time.Duration
+	UploadClamdScanTimeout            time.Duration
+	UploadClamdMaximumStreamBytes     int64
+	UploadClamdMaxScanSizeBytes       int64
+	UploadClamdMaxFileSizeBytes       int64
+	UploadClamdMaxRecursion           int
+	UploadClamdMaxFiles               int
+	UploadClamdAlertExceedsMax        bool
+	UploadWorkerPollInterval          time.Duration
+	UploadWorkerBatchSize             int
+	UploadWorkerConcurrency           int
 }
 
 type mobileKillSwitchConfig struct {
@@ -195,7 +210,14 @@ func run(ctx context.Context, args []string, lookup envLookup) error {
 	}
 	stopJobs := startV2050BackgroundJobs(ctx, config, info)
 	defer stopJobs()
-	return serve(ctx, newConfiguredHTTPServer(config, newProductionHandler(config, info)), config.ShutdownTimeout)
+	uploadRuntime, err := buildProductionUploadRuntime(config, newProductionSessionService(config))
+	if err != nil {
+		return err
+	}
+	defer uploadRuntime.Close()
+	stopUploadWorker := uploadRuntime.StartWorker(ctx)
+	defer stopUploadWorker()
+	return serve(ctx, newConfiguredHTTPServer(config, newProductionHandlerWithUploadRuntime(config, info, uploadRuntime)), config.ShutdownTimeout)
 }
 
 func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
@@ -252,6 +274,19 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		UploadStorageRefPrimaryKeyBase64:  strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_KEY_BASE64", "")), // #nosec G101 -- secret value comes from runtime environment.
 		UploadStorageRefDecryptKeysJSON:   strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_DECRYPT_KEYS_JSON", "")),  // #nosec G101 -- secret value comes from runtime environment.
 		UploadFinalizerActorID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_FINALIZER_ACTOR_ID", "")),
+		UploadClamdNetwork:                strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_NETWORK", "tcp"))),
+		UploadClamdAddress:                strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_ADDRESS", "")),
+		UploadClamdDialTimeout:            durationFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_DIAL_TIMEOUT", 3*time.Second),
+		UploadClamdScanTimeout:            durationFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_SCAN_TIMEOUT", 60*time.Second),
+		UploadClamdMaximumStreamBytes:     int64FromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_MAXIMUM_STREAM_BYTES", uploads.RequiredClamdMaxFileSizeBytes),
+		UploadClamdMaxScanSizeBytes:       int64FromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_MAX_SCAN_SIZE_BYTES", uploads.RequiredClamdMaxScanSizeBytes),
+		UploadClamdMaxFileSizeBytes:       int64FromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_MAX_FILE_SIZE_BYTES", uploads.RequiredClamdMaxFileSizeBytes),
+		UploadClamdMaxRecursion:           intFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_MAX_RECURSION", uploads.RequiredClamdMaxRecursion),
+		UploadClamdMaxFiles:               intFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_MAX_FILES", uploads.RequiredClamdMaxFiles),
+		UploadClamdAlertExceedsMax:        readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_ALERT_EXCEEDS_MAX", "true")),
+		UploadWorkerPollInterval:          durationFromEnv(lookup, "ZAPNA_CORE_UPLOAD_WORKER_POLL_INTERVAL", 2*time.Second),
+		UploadWorkerBatchSize:             intFromEnv(lookup, "ZAPNA_CORE_UPLOAD_WORKER_BATCH_SIZE", 16),
+		UploadWorkerConcurrency:           intFromEnv(lookup, "ZAPNA_CORE_UPLOAD_WORKER_CONCURRENCY", 2),
 		CatalogEmergencyPauseNewOrders:    readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_EMERGENCY_PAUSE_NEW_ORDERS", "")),
 		CatalogSnapshotTokenHash:          strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
 		CatalogSnapshotActorID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_ACTOR_ID", "")),
@@ -313,6 +348,9 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		return runtimeConfig{}, err
 	}
 	if err := validateRuntimeCatalogVisibilityConfig(config); err != nil {
+		return runtimeConfig{}, err
+	}
+	if err := validateRuntimeUploadConfig(config); err != nil {
 		return runtimeConfig{}, err
 	}
 	config.Readiness = readinessCheckerFromEnv(config.Environment, lookup)
@@ -408,13 +446,26 @@ func newProductionHandler(config runtimeConfig, info buildinfo.Info) http.Handle
 	return httpserver.NewWithOptions(info, productionHTTPOptions(config, info))
 }
 
+func newProductionHandlerWithUploadRuntime(config runtimeConfig, info buildinfo.Info, uploadRuntime productionUploadRuntime) http.Handler {
+	return httpserver.NewWithOptions(info, productionHTTPOptionsWithUploadRuntime(config, info, &uploadRuntime))
+}
+
 func productionHTTPOptions(config runtimeConfig, _ buildinfo.Info) httpserver.Options {
+	return productionHTTPOptionsWithUploadRuntime(config, buildinfo.Info{}, nil)
+}
+
+func productionHTTPOptionsWithUploadRuntime(config runtimeConfig, _ buildinfo.Info, providedUploadRuntime *productionUploadRuntime) httpserver.Options {
 	sourceTruthGuardrailEventStore := newProductionSourceTruthGuardrailEventStore(config)
 	sessionService := newProductionSessionService(config)
 	catalogPublishDataSource := newProductionCatalogPublishDataSource(config)
 	catalogSnapshotDataSource := newProductionCatalogSnapshotDataSource(config)
 	catalogVisibilityDataSource := newProductionCatalogVisibilityDataSource(config)
-	uploadRuntime := newProductionUploadRuntime(config, sessionService)
+	uploadRuntime := productionUploadRuntime{}
+	if providedUploadRuntime == nil {
+		uploadRuntime = newProductionUploadRuntime(config, sessionService)
+	} else {
+		uploadRuntime = *providedUploadRuntime
+	}
 	return httpserver.Options{
 		Environment:                config.Environment,
 		Listener:                   config.Listener,
@@ -3480,4 +3531,25 @@ func durationFromEnv(lookup envLookup, key string, fallback time.Duration) time.
 		return fallback
 	}
 	return duration
+}
+
+func int64FromEnv(lookup envLookup, key string, fallback int64) int64 {
+	value, ok := lookup(key)
+	if !ok || strings.TrimSpace(value) == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+	if err != nil {
+		return -1
+	}
+	return parsed
+}
+
+func intFromEnv(lookup envLookup, key string, fallback int) int {
+	parsed := int64FromEnv(lookup, key, int64(fallback))
+	converted := int(parsed)
+	if int64(converted) != parsed {
+		return -1
+	}
+	return converted
 }
