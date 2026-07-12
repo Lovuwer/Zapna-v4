@@ -24,6 +24,14 @@ const (
 	CapabilityAPIVersioningEmergencySunset   = "api.versioning.emergency_sunset"
 	CapabilityAPIVersioningMobilePolicyWrite = "api.versioning.mobile_policy.write"
 	CapabilityAPIVersioningEASRolloutWrite   = "api.versioning.eas_rollout.write"
+	CapabilityImportParserParseStart         = "import.parser.parse.start"
+	CapabilityImportParserParseRead          = "import.parser.parse.read"
+	CapabilityImportParserParseRetry         = "import.parser.parse.retry"
+	CapabilityImportParserWorkerParse        = "import.parser.worker.parse"
+	CapabilityImportParserMappingSampleRead  = "import.parser.mapping.sample.read"
+	CapabilityImportParserPublishHandoffRead = "import.parser.publish.handoff.read"
+	CapabilityImportParserSupportSummaryRead = "import.parser.support.summary.read"
+	CapabilityImportParserRawValuesRead      = "import.parser.raw_values.read"
 )
 
 func APIVersioningCapabilities() []string {
@@ -34,6 +42,19 @@ func APIVersioningCapabilities() []string {
 		CapabilityAPIVersioningEmergencySunset,
 		CapabilityAPIVersioningMobilePolicyWrite,
 		CapabilityAPIVersioningEASRolloutWrite,
+	}
+}
+
+func ImportParserCapabilities() []string {
+	return []string{
+		CapabilityImportParserParseStart,
+		CapabilityImportParserParseRead,
+		CapabilityImportParserParseRetry,
+		CapabilityImportParserWorkerParse,
+		CapabilityImportParserMappingSampleRead,
+		CapabilityImportParserPublishHandoffRead,
+		CapabilityImportParserSupportSummaryRead,
+		CapabilityImportParserRawValuesRead,
 	}
 }
 
