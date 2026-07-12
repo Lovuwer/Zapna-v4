@@ -6,7 +6,7 @@ import process from "node:process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { formatGateOutput } from "../../tools/gate-runner/src/lib.mjs";
-import { REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_024_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_032_VERIFICATION_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, formatEvidenceMarkdown, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
+import { REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_024_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_029_VERIFICATION_COMMANDS, REQUIRED_V2_032_VERIFICATION_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, formatEvidenceMarkdown, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -333,6 +333,19 @@ export function buildProductionReadinessChecks(result, { spec = "V2-001", packet
 
 export async function evaluateV2029PreReview({ root = process.cwd(), packet, ledger }) {
   const pack = await import("./production-readiness-pack.ts");
+  const commandValidation = validateVerificationEvidence(ledger?.verification_commands ?? [], REQUIRED_V2_029_VERIFICATION_COMMANDS);
+  if (!commandValidation.ok) {
+    const problems = [
+      ...commandValidation.missing_commands.map((command) => `missing command: ${command}`),
+      ...commandValidation.invalid_entries.flatMap((entry) => entry.problems.map((problem) => `${entry.command}: ${problem}`)),
+    ];
+    throw new Error(`V2-029 pre-review command evidence failed: ${problems.join("; ")}`);
+  }
+  for (const entry of ledger.verification_commands) {
+    if (entry.reviewed_implementation_sha !== ledger.reviewed_implementation_sha) {
+      throw new Error(`V2-029 pre-review command evidence is stale for reviewed implementation: ${entry.command}`);
+    }
+  }
   const verified = await pack.verifyV2029ImmutableArtifacts(v2029PackOptions(ledger), { packet, ledger });
   if (!verified.ok) throw new Error(`V2-029 pre-review immutable binding failed: ${verified.errors.join("; ")}`);
   return {
@@ -349,6 +362,7 @@ export async function evaluateV2029PreReview({ root = process.cwd(), packet, led
       { code: "V2-029-EXACT-GIT-TREE-PACKET", status: "pass" },
       { code: "V2-029-COMPLETE-MANIFEST", status: "pass", count: ledger.manifest.length },
       { code: "V2-029-GOVERNING-INPUTS", status: "pass", count: ledger.governing_inputs.length },
+      { code: "V2-029-REGISTERED-COMMAND-EVIDENCE", status: "pass", count: ledger.verification_commands.length },
     ],
   };
 
@@ -358,6 +372,7 @@ export async function evaluateV2029PreReview({ root = process.cwd(), packet, led
       targetSha: value.target_sha,
       baseSha: value.base_sha,
       reviewedSha: value.reviewed_implementation_sha,
+      verificationEvidence: value.verification_commands,
     };
   }
 }
@@ -386,6 +401,35 @@ export async function evaluateV2029Final({ root = process.cwd(), packet, ledger,
   }
   const head = evaluationHeadSha ?? (await v2029Git(root, ["rev-parse", "HEAD"])).trim();
   await v2029RequireLineage(root, ledger.target_sha, ledger.reviewed_implementation_sha, head);
+  if (head === ledger.reviewed_implementation_sha) {
+    throw new Error("V2-029 final evaluation cannot bypass the S1 review-artifact commit.");
+  }
+  await v2029RequireDirectParent(root, head, ledger.reviewed_implementation_sha, "S0 -> S1 review-artifact");
+  const reviewDelta = await v2029ChangedPaths(root, ledger.reviewed_implementation_sha, head);
+  const disallowed = reviewDelta.filter((path) => !v2029ReviewDeltaAllowed(path));
+  const requiredReviewPaths = [
+    "docs/release/production-readiness/v2-029/reviewer-packet.md",
+    "docs/release/production-readiness/v2-029/verification-commands.json",
+    "docs/release/production-readiness/v2-029/pre-review-output.json",
+    "docs/release/production-readiness/v2-029/independent-review.md",
+    "docs/release/production-readiness/v2-029/production-readiness-verdict.json",
+    "docs/release/production-readiness/v2-029/plan-09-verification.md",
+  ];
+  const missing = requiredReviewPaths.filter((path) => !reviewDelta.includes(path));
+  if (disallowed.length > 0 || missing.length > 0) {
+    throw new Error(`V2-029 S1 review-artifact allowlist failed; disallowed=${disallowed.join(",")} missing=${missing.join(",")}`);
+  }
+  for (const [path, value] of [
+    [requiredReviewPaths[0], packet],
+    [requiredReviewPaths[1], ledger],
+    [requiredReviewPaths[2], preReview],
+    [requiredReviewPaths[4], verdict],
+  ]) {
+    const committed = JSON.parse(await v2029Git(root, ["show", `${head}:${path}`]));
+    if (pack.sha256CanonicalJson(committed) !== pack.sha256CanonicalJson(value)) {
+      throw new Error(`V2-029 S1 committed review artifact is stale or changed: ${path}`);
+    }
+  }
   return {
     schema_version: "v2-029-final-evaluation.v1",
     spec_id: "V2-029",
@@ -444,6 +488,57 @@ export async function validateV2029Final({ root = process.cwd(), packet, ledger,
     pre_review_output_sha256: pack.sha256CanonicalJson(preReview),
     verdict_sha256: pack.sha256CanonicalJson(verdict),
     evaluation_sha256: pack.sha256CanonicalJson(evaluation),
+  };
+}
+
+export async function validateV2029StatusConfirmation({ root = process.cwd(), packet, ledger, preReview, verdict, evaluation, pairSha, resultSha, s2Validation, statusSha, configuredTargetSha } = {}) {
+  const pack = await import("./production-readiness-pack.ts");
+  if (verdict?.verdict !== "APPROVE_PRODUCTION_READY" || evaluation?.status !== "pass") {
+    throw new Error("V2-029 S3 status confirmation requires an approving verdict and zero S2 evaluation.");
+  }
+  const expectedS2 = await validateV2029Final({ root, packet, ledger, preReview, verdict, evaluation, pairSha, resultSha, configuredTargetSha });
+  if (pack.sha256CanonicalJson(s2Validation) !== pack.sha256CanonicalJson(expectedS2)) {
+    throw new Error("V2-029 immutable exact-S2 validation artifact is missing, stale, or changed.");
+  }
+  const head = statusSha ?? (await v2029Git(root, ["rev-parse", "HEAD"])).trim();
+  await v2029RequireDirectParent(root, head, resultSha, "S2 -> S3 status confirmation");
+  const delta = await v2029ChangedPaths(root, resultSha, head);
+  const indexPath = "docs/plans/V2-029/V2-029-00-plan-index.md";
+  if (JSON.stringify(delta) !== JSON.stringify([indexPath])) {
+    throw new Error(`V2-029 S2 -> S3 status delta may change only the plan index; found: ${delta.join(", ")}`);
+  }
+  const before = await v2029Git(root, ["show", `${resultSha}:${indexPath}`]);
+  const after = await v2029Git(root, ["show", `${head}:${indexPath}`]);
+  const unchecked = /^- \[ \] V2-029 production ready for the declared scope:/m;
+  const checked = /^- \[x\] V2-029 production ready for the declared scope:/m;
+  const pointer = `- S2 validation artifact: v2-029-final-gate-validation-${resultSha}`;
+  if (!unchecked.test(before) || !checked.test(after) || !after.split(/\r?\n/).includes(pointer)) {
+    throw new Error("V2-029 S3 must check only the production-ready row and record the exact immutable S2 artifact pointer.");
+  }
+  const normalizedAfter = after
+    .replace(checked, (line) => line.replace("[x]", "[ ]"))
+    .split(/\r?\n/)
+    .filter((line) => line !== pointer)
+    .join("\n")
+    .replace(/\n+$/, "\n");
+  const normalizedBefore = before.replace(/\r\n/g, "\n").replace(/\n+$/, "\n");
+  if (normalizedAfter !== normalizedBefore) {
+    throw new Error("V2-029 S2 -> S3 plan-index content exceeds the status checkbox and artifact-pointer allowlist.");
+  }
+  return {
+    schema_version: "v2-029-status-confirmation-validation.v1",
+    spec_id: "V2-029",
+    phase: "final",
+    mode: "validate",
+    status: "pass",
+    verdict: verdict.verdict,
+    target_sha: ledger.target_sha,
+    base_sha: ledger.base_sha,
+    reviewed_implementation_sha: ledger.reviewed_implementation_sha,
+    review_artifact_sha: pairSha,
+    result_sha: resultSha,
+    status_sha: head,
+    s2_validation_sha256: pack.sha256CanonicalJson(s2Validation),
   };
 }
 
@@ -2976,12 +3071,24 @@ async function main() {
       const preReview = await v2029ReadJson(root, valueAfter("--pre-review") ?? "docs/release/production-readiness/v2-029/pre-review-output.json");
       const verdict = await v2029ReadJson(root, valueAfter("--verdict") ?? "docs/release/production-readiness/v2-029/production-readiness-verdict.json");
       const evaluation = await v2029ReadJson(root, valueAfter("--evaluation"));
-      result = await validateV2029Final({
-        root, packet, ledger, preReview, verdict, evaluation,
-        pairSha: valueAfter("--pair-sha"),
-        resultSha: valueAfter("--result-sha"),
-        configuredTargetSha: valueAfter("--target-sha"),
-      });
+      const s2ValidationPath = valueAfter("--s2-validation");
+      if (s2ValidationPath) {
+        const s2Validation = await v2029ReadJson(root, s2ValidationPath);
+        result = await validateV2029StatusConfirmation({
+          root, packet, ledger, preReview, verdict, evaluation, s2Validation,
+          pairSha: evaluation.evaluation_head_sha,
+          resultSha: s2Validation.result_sha,
+          statusSha: valueAfter("--result-sha"),
+          configuredTargetSha: valueAfter("--target-sha"),
+        });
+      } else {
+        result = await validateV2029Final({
+          root, packet, ledger, preReview, verdict, evaluation,
+          pairSha: valueAfter("--pair-sha") ?? evaluation.evaluation_head_sha,
+          resultSha: valueAfter("--result-sha"),
+          configuredTargetSha: valueAfter("--target-sha"),
+        });
+      }
     } else {
       throw new Error("V2-029 requires --phase pre-review or --phase final --mode evaluate|validate.");
     }

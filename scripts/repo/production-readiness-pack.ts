@@ -5,7 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { formatGateOutput } from "../../tools/gate-runner/src/lib.mjs";
-import { REQUIRED_V2_001_VERIFICATION_COMMANDS, REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_024_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_032_VERIFICATION_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, formatEvidenceMarkdown, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
+import { REQUIRED_V2_001_VERIFICATION_COMMANDS, REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_024_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_029_VERIFICATION_COMMANDS, REQUIRED_V2_032_VERIFICATION_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, formatEvidenceMarkdown, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
 import { buildV2024EvidenceChecks, buildV2026EvidenceChecks, buildV2032EvidenceChecks } from "./production-readiness-gate.ts";
 
 const DEFAULT_OUT = "docs/release/production-readiness/v2-001/reviewer-packet.md";
@@ -13,6 +13,7 @@ const DEFAULT_EVIDENCE = "docs/release/production-readiness/v2-001/evidence/veri
 const V2_029_SPEC_PATH = "docs/specs/V2-029-upload-service.md";
 const V2_029_PLAN_PREFIX = "docs/plans/V2-029/";
 const V2_029_EVIDENCE_PREFIX = "docs/release/production-readiness/v2-029/";
+const V2_029_COMMAND_EVIDENCE_SOURCE = "docs/release/production-readiness/v2-029/evidence/verification-commands.json";
 
 const V2_004_OWNED_PATHS = [
   "docs/plans/V2-004",
@@ -1004,6 +1005,7 @@ export async function createV2029ImmutableArtifacts(options) {
   const context = await v2029GitContext(options);
   const manifest = await v2029Manifest(context.root, context.targetSha, context.reviewedSha);
   const governingInputs = await v2029GoverningInputs(context.root, context.reviewedSha, options);
+  const verificationCommands = await v2029VerificationCommands(context, options);
   const ledger = {
     schema_version: "v2-029-immutable-ledger.v1",
     spec_id: "V2-029",
@@ -1012,6 +1014,7 @@ export async function createV2029ImmutableArtifacts(options) {
     reviewed_implementation_sha: context.reviewedSha,
     manifest,
     governing_inputs: governingInputs,
+    verification_commands: verificationCommands,
   };
   const packet = {
     schema_version: "v2-029-production-readiness-packet.v1",
@@ -1024,6 +1027,35 @@ export async function createV2029ImmutableArtifacts(options) {
     governing_inputs: governingInputs,
   };
   return { packet, ledger };
+}
+
+async function v2029VerificationCommands(context, options) {
+  let entries = options.verificationEvidence;
+  if (!Array.isArray(entries)) {
+    const sourcePath = options.evidencePath ?? V2_029_COMMAND_EVIDENCE_SOURCE;
+    try {
+      const source = JSON.parse(v2029GitText(context.root, ["show", `${context.reviewedSha}:${sourcePath}`]));
+      entries = Array.isArray(source) ? source : source.commands;
+    } catch (error) {
+      throw new Error(`V2-029 verification command evidence is missing from exact S0: ${error.message}`);
+    }
+  }
+  const scoped = entriesForRequiredCommands(entries ?? [], REQUIRED_V2_029_VERIFICATION_COMMANDS);
+  const validation = validateVerificationEvidence(scoped, REQUIRED_V2_029_VERIFICATION_COMMANDS);
+  if (!validation.ok) {
+    const problems = [
+      ...validation.missing_commands.map((command) => `missing command: ${command}`),
+      ...validation.invalid_entries.flatMap((entry) => entry.problems.map((problem) => `${entry.command}: ${problem}`)),
+    ];
+    throw new Error(`V2-029 verification command evidence is invalid: ${problems.join("; ")}`);
+  }
+  for (const entry of scoped) {
+    if (entry.reviewed_implementation_sha !== context.reviewedSha) {
+      throw new Error(`V2-029 verification command evidence is stale for reviewed implementation: ${entry.command}`);
+    }
+  }
+  const byCommand = new Map(scoped.map((entry) => [entry.command, entry]));
+  return REQUIRED_V2_029_VERIFICATION_COMMANDS.map((command) => byCommand.get(command));
 }
 
 export async function verifyV2029ImmutableArtifacts(options, artifacts) {

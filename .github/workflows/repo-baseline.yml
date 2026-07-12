@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   gate:
@@ -167,21 +168,45 @@ jobs:
         run: |
           if test -f docs/release/production-readiness/v2-029/final-gate-evaluation.json; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
+            if grep -q '^- \[x\] V2-029 production ready for the declared scope:' docs/plans/V2-029/V2-029-00-plan-index.md; then
+              echo "stage=s3" >> "$GITHUB_OUTPUT"
+              echo "s2_sha=$(git rev-parse HEAD^)" >> "$GITHUB_OUTPUT"
+            else
+              echo "stage=s2" >> "$GITHUB_OUTPUT"
+              echo "s2_sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            fi
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
           fi
+      - name: Retrieve immutable exact-S2 validation
+        if: steps.v2_029.outputs.ready == 'true' && steps.v2_029.outputs.stage == 's3'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          S2_SHA: ${{ steps.v2_029.outputs.s2_sha }}
+        run: |
+          set -euo pipefail
+          run_id="$(gh run list --workflow repo-baseline.yml --commit "$S2_SHA" --status completed --limit 20 --json databaseId,conclusion --jq '[.[] | select(.conclusion == "success")][0].databaseId')"
+          test -n "$run_id"
+          gh run download "$run_id" --name "v2-029-final-gate-validation-$S2_SHA" --dir artifacts/s2-validation
+          test -f artifacts/s2-validation/v2-029-final-validation.json
       - name: Validate exact V2-029 final lineage
         if: steps.v2_029.outputs.ready == 'true'
         shell: bash
         env:
           TARGET_SHA: ${{ github.event.pull_request.base.sha }}
           RESULT_SHA: ${{ github.sha }}
+          VALIDATION_STAGE: ${{ steps.v2_029.outputs.stage }}
         run: |
           set -euo pipefail
           pair_sha="$(node -e "process.stdout.write(require('./docs/release/production-readiness/v2-029/final-gate-evaluation.json').evaluation_head_sha)")"
+          extra_args=(--pair-sha "$pair_sha")
+          if test "$VALIDATION_STAGE" = "s3"; then
+            extra_args=(--s2-validation artifacts/s2-validation/v2-029-final-validation.json)
+          fi
           set +e
           corepack pnpm repo:production-ready -- --spec V2-029 --phase final --mode validate \
-            --target-sha "$TARGET_SHA" --pair-sha "$pair_sha" --result-sha "$RESULT_SHA" \
+            --target-sha "$TARGET_SHA" --result-sha "$RESULT_SHA" "${extra_args[@]}" \
             --packet docs/release/production-readiness/v2-029/reviewer-packet.md \
             --ledger docs/release/production-readiness/v2-029/verification-commands.json \
             --pre-review docs/release/production-readiness/v2-029/pre-review-output.json \
