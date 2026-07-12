@@ -7,8 +7,9 @@ Owner: SRE with Backend and Security escalation. Scope: V2-029 stock-sheet and p
 - Never inspect or paste an upload body, sheet row, filename, checksum, signed transfer, storage reference, object key, scanner reply, threat name, image metadata, credential, or key material into logs, tickets, chat, dashboards, or evidence.
 - Use only `kind`, `state`, `result`, `problem_code`, and `env` metric labels. Correlate an individual request through the existing request ID and traceparent controls.
 - Scanner, storage, guard, or telemetry uncertainty is fail closed. Work stays non-ready.
-- Emergency pause blocks new create and finalize work. It does not delete metadata, audit, idempotency, quarantine, ready uploads, or processed variants.
-- Published catalog, checkout, and orders remain under their owning specs. V2-029 rollback does not mutate them.
+- Emergency pause blocks new create and finalize work. Public-variant recovery is controlled separately by `uploads.product_image.public_variants.enabled`. The pause does not delete metadata, audit, idempotency, quarantine, ready uploads, or processed variants.
+- Already-finalized, clean uploads may continue through recovery and become ready. Unsafe or uncertain work remains non-ready under the scanner, validation, quarantine, and readiness gates.
+- Published catalog, checkout, and orders remain unchanged under their owning specs. V2-029 rollback does not mutate them.
 
 ## Triage
 
@@ -29,7 +30,7 @@ Use the approved guard-provisioning workflow to atomically set these exact effec
 | `uploads.product_image.public_variants.enabled` | `false` unless Security explicitly preserves already-validated image recovery |
 | `uploads.emergency_pause` | `true` |
 
-Verify create and finalize return the canonical feature-disabled problem, readiness never becomes newly true, and `upload_emergency_pause_active{env=...}` clears stale zeroes by reporting `1`. Do not use V2-048 controls.
+Verify create and finalize return the canonical feature-disabled problem and `upload_emergency_pause_active{env=...}` clears stale zeroes by reporting `1`. Emergency pause is not a worker/readiness freeze: already-finalized, clean uploads may continue through recovery and become ready, while unsafe or uncertain work remains non-ready. If the incident requires a worker/readiness freeze, treat it as active only when a separate deployment or worker control, its owner, and its recovery procedure are explicitly recorded for the incident. Do not infer that control from `uploads.emergency_pause`, and do not use V2-048 controls.
 
 ## Scanner outage or stale signatures
 
@@ -39,7 +40,7 @@ Verify create and finalize return the canonical feature-disabled problem, readin
 4. Require a fresh signature timestamp no more than 24 hours old, no more than five minutes in the future, and a cache expiry of the earlier of observation plus five minutes or signature time plus 24 hours.
 5. Compare sanitized effective `clamconf` values and deployment CPU/memory settings to `docs/release/production-readiness/v2-029/clamd-provisioning.md`.
 6. Run clean synthetic and EICAR probes through the private staging path. Record only clean/infected/limit/failure outcomes.
-7. Resume idempotent workers. Confirm queue age decreases, lease reclaim rate settles, and no failed-validation or quarantined row becomes ready.
+7. If a separately documented worker/readiness freeze was applied, resume idempotent workers through that control; otherwise workers continue recovery. Confirm queue age decreases, lease reclaim rate settles, and no failed-validation or quarantined row becomes ready.
 
 ## Storage failure
 

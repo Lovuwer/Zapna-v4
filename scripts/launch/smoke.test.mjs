@@ -51,6 +51,19 @@ test("V2-029 smoke rejects synthetic provenance and raw scanner or storage mater
   assert.equal(output.checks.find((check) => check.code === "V2-029-SMOKE-PRIVACY")?.status, "fail");
 });
 
+test("V2-029 rollback docs preserve clean recovery without promising a readiness freeze", async () => {
+  const incident = await readFile(join(repoRoot, "ops/runbooks/v2-029-upload-incident.md"), "utf8");
+  const rollback = await readFile(join(repoRoot, "docs/release/production-readiness/v2-029/rollback-drill.md"), "utf8");
+  const docs = `${incident}\n${rollback}`;
+
+  assert.doesNotMatch(docs, /readiness never becomes newly true/i);
+  assert.doesNotMatch(docs, /no non-ready upload becomes ready/i);
+  assert.match(incident, /already-finalized, clean uploads may continue through recovery and become ready/i);
+  assert.match(rollback, /already-finalized, clean uploads may continue through recovery and become ready/i);
+  assert.match(docs, /unsafe or uncertain work remains non-ready/i);
+  assert.match(docs, /published catalog, checkout, and orders remain unchanged/i);
+});
+
 test("V2-026 rate-limit capacity smoke reports missing staging fixture", async () => {
   const root = await fixtureRoot("zapna-v2026-rate-limit-missing-");
 
