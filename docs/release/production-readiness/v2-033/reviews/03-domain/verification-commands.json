@@ -1,0 +1,17 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-04",
+  "reviewed_head": "42289b2fe8ba831a0e4b57680b49ddd9917b96cd",
+  "tdd": {
+    "initial_red_exit_code": 1,
+    "repair_red_exit_code": 1,
+    "summary": "Missing Plan 03 symbols failed first; later hostile error, non-staged supersession, and PLU alias tests reproduced all three adjudicated findings."
+  },
+  "commands": [
+    {"command": "go test ./internal/importparser ./internal/authz -run \"Test.*(Domain|Normalize|Header|Hash|Capability)\" -count=1", "working_directory": "services/core", "exit_code": 0, "summary": "Both affected packages passed; 28 importparser and 4 authz passing test events including subtests."},
+    {"command": "go test ./internal/importparser ./internal/authz -count=1", "working_directory": "services/core", "exit_code": 0, "summary": "Both affected packages passed; 28 importparser and 15 authz passing test events including subtests."},
+    {"command": "git diff --check a59fad18e99e4705c5bdf682b280d3e7a10ced66..42289b2fe8ba831a0e4b57680b49ddd9917b96cd", "exit_code": 0, "summary": "No whitespace errors."}
+  ],
+  "aggregate_verdict": {"slice_scope_verdict": "APPROVE_SLICE_SCOPE", "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"}
+}
