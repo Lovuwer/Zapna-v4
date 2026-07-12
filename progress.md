@@ -6,7 +6,7 @@
 
 This direction is a required design and review gate for all remaining work. In particular, the SQL-contract verifier must be implemented as a deep reusable module under `tools/gate-runner`, not as more V2-033-local regex or slicing logic in `scripts/repo/db-gate.ts` or `scripts/repo/db-gate.test.mjs`.
 
-## Current Resume Point: Mandatory Plans 01G And 01H
+## Current Resume Point: Plan 01D Independent Review
 
 Plan 01E implementation is committed, but Plan 01F is now historical `BLOCK_SLICE_SCOPE`. Six findings require a mandatory Plan 01G/01H repair pair before Plan 01C or any later implementation:
 
@@ -24,6 +24,8 @@ Plan 01G implementation is now committed at `797c090` plus benign-family evidenc
 Plan 01H then recorded a narrow `BLOCK_SLICE_SCOPE` grammar finding. The plan repair is committed at `25d9024` and implementation at `c7293d0`: SQLC directives now require exact canonical ASCII spelling, every SQLC/Goose-like candidate fails closed unless canonical, and manifest v2 owns all 20 ordered Goose annotations in the accepted migration. The required uncontended serial run passed 20/20 tests with 23,636 real parses, zero synthetic attempts, 198.023 seconds exhaustive and 200.731 seconds total. Adapter and production SQL files remain unchanged.
 
 The completely fresh Plan 01H R2 review is now complete. Independent Terra and both Luna reviewers made no repository edits, reported no P0-P2 findings, and each returned `APPROVE_SLICE_SCOPE` with `BLOCK_NOT_PRODUCTION_READY`. Plan 01C is the next implementation plan. V2-004 deployment role evidence remains an `external_evidence` gate, and Plans 01C-01D, Plan 02, and later plan pairs remain `future_full_spec_gate` work.
+
+Plan 01C implementation is committed at `93baf0a`. It extends the existing Plan 01A runtime boundary with the V2-004-owned raw-executor and maintenance role preconditions, column-scoped staged-row ACLs, fixed raw-reader and cleanup functions, marker-aware immutability, isolated SQLC output, shared four-identity test helpers, hostile live tests, and manifest-owned drift checks. Fresh Plan 01C commands pass, and the full SQLC diagnostic remains inherited-only. Production remains `external_evidence` blocked on V2-004 deployment role provisioning. Plan 01D independent review is the next gate; this progress entry is not slice approval.
 
 ## Branch And Scope
 
@@ -112,9 +114,9 @@ Plan 01C must not start until Plan 01F records `APPROVE_SLICE_SCOPE`. Plan 01B i
 
 ## Remaining Independent Delivery Sequence
 
-After Plan 01F approval:
+After Plan 01H approval:
 
-1. Execute and review Plans 01C-01D for raw-evidence/maintenance privilege separation.
+1. Execute Plan 01D review for the committed Plan 01C raw-evidence/maintenance privilege separation.
 2. Run the Plan 02 umbrella schema/RLS/immutability review.
 3. Push `codex/v2-033-parser-staging` and open the single draft PR only after the repaired schema boundary is review-clean.
 4. Execute implementation/review pairs `03->04`, `05->06`, and `07->08` sequentially.

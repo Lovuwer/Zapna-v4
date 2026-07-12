@@ -1,0 +1,61 @@
+{
+  "schema_version": "v2-033-live-raw-acl-report.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-01C",
+  "implementation_commit": "93baf0accfd8e0e95f3f1572233631a48c1fd6aa",
+  "postgres_version": "16.8",
+  "environment": "disposable local PostgreSQL container",
+  "migration_identity": "zapna_test_migrator",
+  "migration_precondition": {
+    "missing_raw_executor_exit_code": 1,
+    "v2_033_object_count_after_failure": 0,
+    "all_roles_present_migration_exit_code": 0
+  },
+  "groups": [
+    {"role": "zapna_core_runtime", "can_login": false, "superuser": false, "bypass_rls": false, "create_role": false, "replication": false},
+    {"role": "zapna_import_parser_raw_executor", "can_login": false, "superuser": false, "bypass_rls": false, "create_role": false, "replication": false},
+    {"role": "zapna_import_parser_maintenance", "can_login": false, "superuser": false, "bypass_rls": false, "create_role": false, "replication": false}
+  ],
+  "logins": [
+    {"role": "zapna_test_migrator", "sole_application_group": null, "superuser": false, "bypass_rls": false, "create_role": false, "replication": false},
+    {"role": "zapna_test_runtime", "sole_application_group": "zapna_core_runtime", "superuser": false, "bypass_rls": false, "create_role": false, "replication": false},
+    {"role": "zapna_test_raw_executor", "sole_application_group": "zapna_import_parser_raw_executor", "superuser": false, "bypass_rls": false, "create_role": false, "replication": false},
+    {"role": "zapna_test_maintenance", "sole_application_group": "zapna_import_parser_maintenance", "superuser": false, "bypass_rls": false, "create_role": false, "replication": false}
+  ],
+  "tables": [
+    {"table": "public.stock_import_parse_run", "owner": "zapna_test_migrator", "rls_enabled": true, "rls_forced": true},
+    {"table": "public.stock_import_staged_row", "owner": "zapna_test_migrator", "rls_enabled": true, "rls_forced": true},
+    {"table": "public.import_parser_guard_policy", "owner": "zapna_test_migrator", "rls_enabled": true, "rls_forced": true}
+  ],
+  "staged_row_matrix": [
+    {"role": "zapna_core_runtime", "privilege": "SELECT raw_values_json", "allowed": false},
+    {"role": "zapna_core_runtime", "privilege": "SELECT safe columns", "allowed": true},
+    {"role": "zapna_core_runtime", "privilege": "INSERT raw_values_json", "allowed": true},
+    {"role": "zapna_core_runtime", "privilege": "DELETE", "allowed": false},
+    {"role": "zapna_import_parser_raw_executor", "privilege": "SELECT table", "allowed": false},
+    {"role": "zapna_import_parser_maintenance", "privilege": "DELETE table", "allowed": false}
+  ],
+  "functions": [
+    {"signature": "public.list_import_parser_raw_values_v1(uuid,uuid,uuid,uuid,uuid,text,text,integer,uuid,integer)", "owner": "zapna_test_migrator", "security_definer": true, "volatility": "volatile", "proconfig": ["search_path=pg_catalog, pg_temp"], "public_execute": false, "runtime_execute": false, "raw_executor_execute": true, "maintenance_execute": false},
+    {"signature": "public.cleanup_import_parser_staged_rows_v1(uuid,uuid,uuid,uuid,text)", "owner": "zapna_test_migrator", "security_definer": true, "volatility": "volatile", "proconfig": ["search_path=pg_catalog, pg_temp"], "public_execute": false, "runtime_execute": false, "raw_executor_execute": false, "maintenance_execute": true},
+    {"signature": "public.transition_import_parse_run_v1(uuid,uuid,uuid,uuid,text,text,bigint)", "owner": "zapna_test_migrator", "security_definer": true, "proconfig": ["search_path=pg_catalog, pg_temp"], "runtime_execute": true, "raw_executor_execute": false, "maintenance_execute": false},
+    {"signature": "public.claim_import_parse_run_for_parsing_v1(uuid,uuid,uuid)", "owner": "zapna_test_migrator", "security_definer": true, "proconfig": ["search_path=pg_catalog, pg_temp"], "runtime_execute": true, "raw_executor_execute": false, "maintenance_execute": false},
+    {"signature": "public.finalize_import_parse_run_v1(uuid,uuid,uuid,uuid,bigint,integer)", "owner": "zapna_test_migrator", "security_definer": true, "proconfig": ["search_path=pg_catalog, pg_temp"], "runtime_execute": true, "raw_executor_execute": false, "maintenance_execute": false}
+  ],
+  "hostile_results": {
+    "runtime_raw_select_select_star_copy_raw_returning_delete_and_role_escalation_denied": true,
+    "raw_executor_direct_table_access_denied": true,
+    "maintenance_direct_raw_read_and_delete_denied": true,
+    "raw_context_capability_guard_staged_scope_and_limit_checks": "pass",
+    "cleanup_action_terminal_scope_role_and_marker_checks": "pass",
+    "safe_raw_page": "pass",
+    "terminal_cleanup_safe_result": "pass"
+  },
+  "test_bootstrap": {
+    "production_provisioning_evidence": false,
+    "preexisting_runtime_object_grants_for_inherited_tests": 42,
+    "excluded_v2_033_tables": ["stock_import_parse_run", "stock_import_staged_row", "import_parser_guard_policy"]
+  },
+  "result": "pass",
+  "production_blocker": "V2-004 deployment evidence for externally provisioned roles remains required."
+}
