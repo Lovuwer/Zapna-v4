@@ -125,6 +125,45 @@ test("V2-029 observability gate rejects identifying labels and raw scanner signa
   assert.equal(checks.some((check) => check.code === "OBS-V2-029-SIGNATURE-PRIVACY" && check.status === "fail"), true);
 });
 
+test("V2-029 observability gate rejects unsafe label values in queries and static runtime callsites", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-observability-v2-029-unsafe-values-"));
+  await writeV2029ObservabilityFixture(root, { unsafeValues: true });
+
+  const checks = await observabilityGate.collectObservabilityChecks(root, "V2-029");
+
+  assert.equal(checks.some((check) => check.code === "OBS-V2-029-BOUNDED-LABEL-VALUES" && check.status === "fail"), true);
+  assert.equal(checks.some((check) => check.code === "OBS-V2-029-RUNTIME-LABEL-VALUES" && check.status === "fail"), true);
+  assert.equal(checks.some((check) => check.code === "OBS-V2-029-SIGNATURE-PRIVACY" && check.status === "fail"), true);
+});
+
+test("V2-029 observability gate rejects comment-only and inert-string runtime callsites", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-observability-v2-029-inert-calls-"));
+  await writeV2029ObservabilityFixture(root, { inertCallsites: true });
+
+  const checks = await observabilityGate.collectObservabilityChecks(root, "V2-029");
+
+  assert.equal(checks.some((check) => check.code === "OBS-V2-029-RUNTIME-CALLSITE" && check.status === "fail" && check.message.includes("upload_finalize_rejections_total")), true);
+  assert.equal(checks.some((check) => check.code === "OBS-V2-029-RUNTIME-CALLSITE" && check.status === "fail" && check.message.includes("upload_scanner_up")), true);
+});
+
+test("V2-029 observability gate requires metrics in executable alert expressions", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-observability-v2-029-annotation-alert-"));
+  await writeV2029ObservabilityFixture(root, { annotationOnlyAlert: "upload_requests_total" });
+
+  const checks = await observabilityGate.collectObservabilityChecks(root, "V2-029");
+
+  assert.equal(checks.some((check) => check.code === "OBS-V2-029-ALERT-METRIC" && check.status === "fail" && check.message.includes("upload_requests_total")), true);
+});
+
+test("V2-029 observability gate does not borrow labels from adjacent descriptors", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-observability-v2-029-borrowed-descriptor-"));
+  await writeV2029ObservabilityFixture(root, { borrowedDescriptor: "upload_requests_total" });
+
+  const checks = await observabilityGate.collectObservabilityChecks(root, "V2-029");
+
+  assert.equal(checks.some((check) => check.code === "OBS-V2-029-DESCRIPTOR" && check.status === "fail" && check.message.includes("upload_requests_total")), true);
+});
+
 test("V2-004 observability gate rejects descriptor-only runtime telemetry", async () => {
   const root = join(tmpdir(), "zapna-observability-v2-004-runtime-gap");
   await writeV2004ObservabilityFixture(root, { descriptorOnlyRuntime: true });
@@ -383,7 +422,9 @@ async function writeV2029ObservabilityFixture(root, options = {}) {
   const descriptors = [...V2_029_UPLOAD_METRICS]
     .filter(([name]) => name !== options.omitDescriptor)
     .map(([name, labels]) =>
-      `{Name: "${name}", Type: "${V2_029_UPLOAD_GAUGES.has(name) ? "gauge" : "counter"}", Labels: []string{${labels.map((label) => `"${label}"`).join(", ")}}}`);
+      name === options.borrowedDescriptor
+        ? `{Name: "${name}", Type: "counter"},\n  {Name: "${name}_decoy", Type: "counter", Labels: []string{${labels.map((label) => `"${label}"`).join(", ")}}}`
+        : `{Name: "${name}", Type: "${V2_029_UPLOAD_GAUGES.has(name) ? "gauge" : "counter"}", Labels: []string{${labels.map((label) => `"${label}"`).join(", ")}}}`);
   await writeFileAt(root, "services/core/internal/observability/metrics.go", `package observability
 
 var requiredMetrics = []MetricDescriptor{
@@ -394,10 +435,13 @@ func RecordUploadMetric(name string, labels map[string]string) error { return ni
 func RecordUploadGauge(name string, labels map[string]string, value float64) error { return nil }
 `);
 
-  const callsites = [...V2_029_UPLOAD_METRICS.keys()].filter((name) => name !== options.omitCallsite).map((name) =>
+  const inertMetrics = new Set(options.inertCallsites ? ["upload_finalize_rejections_total", "upload_scanner_up"] : []);
+  const callsites = [...V2_029_UPLOAD_METRICS.keys()].filter((name) => name !== options.omitCallsite && !inertMetrics.has(name)).map((name) =>
     V2_029_UPLOAD_GAUGES.has(name)
       ? `  _ = observability.RecordUploadGauge("${name}", map[string]string{}, 1)`
-      : `  _ = observability.RecordUploadMetric("${name}", map[string]string{})`).join("\n");
+      : name === "upload_requests_total" && options.unsafeValues
+        ? `  _ = observability.RecordUploadMetric("${name}", map[string]string{"kind": "stock_sheet", "result": "accepted", "problem_code": "customer@example.com", "env": "test"})`
+        : `  _ = observability.RecordUploadMetric("${name}", map[string]string{})`).join("\n");
   await writeFileAt(root, "services/core/internal/uploads/telemetry.go", `package uploads
 
 import "services/core/internal/observability"
@@ -405,6 +449,10 @@ import "services/core/internal/observability"
 func recordUploadTelemetry() {
 ${callsites}
 }
+${options.inertCallsites ? `
+// observability.RecordUploadMetric("upload_finalize_rejections_total", map[string]string{})
+var inertUploadGaugeExample = "observability.RecordUploadGauge(\"upload_scanner_up\", map[string]string{}, 1)"
+` : ""}
 `);
 
   await writeJson(root, "infra/observability/upload-service-dashboard.grafana.json", {
@@ -412,14 +460,16 @@ ${callsites}
     panels: [...V2_029_UPLOAD_METRICS].filter(([name]) => name !== options.omitDashboard).map(([name, labels]) =>
       panel(name, name === "upload_requests_total" && options.unsafeLabels
         ? `sum(${name}) by (upload_id, store_id, outlet_id, actor_id, filename, checksum, variant_ref, storage_ref, storage_key, object_key, url, customer_id, customer_email)`
+        : name === "upload_requests_total" && options.unsafeValues
+          ? `sum(${name}{problem_code="customer@example.com"}) by (kind, result, problem_code, env)`
         : `sum(${name})${labels.length > 0 ? ` by (${labels.join(", ")})` : ""}`)),
   });
 
   const alertRules = [...V2_029_UPLOAD_METRICS.keys()].filter((name) => name !== options.omitAlert).map((name, index) => `
       - alert: V2029UploadMetric${index}
-        expr: ${name}${name === "upload_scanner_signature_age_seconds" && options.rawSignatureDimensions ? '{engine="ClamAV",engine_version="1.2.3",signature_version="daily-123"}' : ""} > 0
+        expr: ${name === options.annotationOnlyAlert ? "vector(1)" : `${name}${name === "upload_scanner_signature_age_seconds" && options.rawSignatureDimensions ? '{engine="ClamAV",engine_version="1.2.3",signature_version="daily-123"}' : name === "upload_scanner_signature_age_seconds" && options.unsafeValues ? '{env="ClamAV-1.2.3"}' : ""}`} > 0
         labels: { severity: P1, spec: V2-029 }
-        annotations: { dashboard: infra/observability/upload-service-dashboard.grafana.json }`).join("");
+        annotations: { summary: "${name} signal", dashboard: infra/observability/upload-service-dashboard.grafana.json }`).join("");
   await writeFileAt(root, "infra/observability/alerts/upload-service-alerts.yml", `groups:
   - name: upload-service.v2-029
     rules:${alertRules}
