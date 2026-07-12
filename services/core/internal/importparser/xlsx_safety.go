@@ -7,6 +7,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"net/url"
 	"path"
 	"strings"
 	"unicode"
@@ -15,164 +16,485 @@ import (
 const (
 	maxXLSXEntries       = 10_000
 	maxXLSXExpansionRate = 4
+	maxXLSXXMLBytes      = int64(16 * 1024 * 1024)
+	maxXLSXXMLDepth      = 256
 	minXLSXXMLTokenLimit = 100_000
 )
 
+const (
+	xlsxContentWorkbook  = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
+	xlsxContentWorksheet = "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
+	xlsxContentTable     = "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"
+)
+
+type xlsxRelationshipKind string
+
+const (
+	xlsxRelationshipOfficeDocument xlsxRelationshipKind = "officeDocument"
+	xlsxRelationshipWorksheet      xlsxRelationshipKind = "worksheet"
+	xlsxRelationshipTable          xlsxRelationshipKind = "table"
+	xlsxRelationshipStyles         xlsxRelationshipKind = "styles"
+	xlsxRelationshipSharedStrings  xlsxRelationshipKind = "sharedStrings"
+	xlsxRelationshipTheme          xlsxRelationshipKind = "theme"
+	xlsxRelationshipCoreProperties xlsxRelationshipKind = "core-properties"
+	xlsxRelationshipExtendedProps  xlsxRelationshipKind = "extended-properties"
+)
+
+type xlsxRelationship struct {
+	id             string
+	typeValue      string
+	target         string
+	targetModeSeen bool
+	kind           xlsxRelationshipKind
+	resolvedTarget string
+}
+
+type xlsxSheetReference struct {
+	relationshipID string
+	hidden         bool
+}
+
+type xlsxPartFacts struct {
+	cells           int
+	formula         bool
+	definedName     bool
+	dde             bool
+	tableFormula    bool
+	sheetReferences []xlsxSheetReference
+}
+
+type xlsxPackageModel struct {
+	parts         map[string]*zip.File
+	contentTypes  map[string]string
+	relationships map[string][]xlsxRelationship
+	facts         map[string]*xlsxPartFacts
+	worksheets    map[string]struct{}
+	tables        map[string]struct{}
+}
+
+type xlsxXMLBudget struct {
+	tokens int
+	limit  int
+}
+
 func preflightXLSX(ctx context.Context, source []byte, limits ParserLimits) error {
-	archive, err := zip.NewReader(bytes.NewReader(source), int64(len(source)))
+	model, err := buildXLSXPackageModel(ctx, source, limits)
 	if err != nil {
-		return unsafeXLSXProblem()
+		return err
 	}
-	if len(archive.File) == 0 || len(archive.File) > maxXLSXEntries {
-		return unsafeXLSXProblem()
+	return model.validateActiveContent(limits)
+}
+
+func buildXLSXPackageModel(ctx context.Context, source []byte, limits ParserLimits) (xlsxPackageModel, error) {
+	archive, err := zip.NewReader(bytes.NewReader(source), int64(len(source)))
+	if err != nil || len(archive.File) == 0 || len(archive.File) > maxXLSXEntries || limits.MaxFileBytes <= 0 || limits.MaxCells <= 0 {
+		return xlsxPackageModel{}, unsafeXLSXProblem()
 	}
-	seen := make(map[string]struct{}, len(archive.File))
+	model := xlsxPackageModel{
+		parts:         make(map[string]*zip.File, len(archive.File)),
+		contentTypes:  make(map[string]string),
+		relationships: make(map[string][]xlsxRelationship),
+		facts:         make(map[string]*xlsxPartFacts),
+		worksheets:    make(map[string]struct{}),
+		tables:        make(map[string]struct{}),
+	}
+	maxCompressed := uint64(limits.MaxFileBytes)                          // #nosec G115 -- positive bounded parser limit
+	maxUncompressed := uint64(limits.MaxFileBytes * maxXLSXExpansionRate) // #nosec G115 -- positive 50 MiB parser limit multiplied by four
 	var compressedTotal, uncompressedTotal uint64
-	contentTypesFound := false
-	workbookFound := false
-	cells := 0
-	tokens := 0
-	tokenLimit := limits.MaxCells*8 + minXLSXXMLTokenLimit
-	maxUncompressed := uint64(limits.MaxFileBytes * maxXLSXExpansionRate) // #nosec G115 -- positive 50 MiB parser limit multiplied by four cannot overflow uint64
-	maxCompressed := uint64(limits.MaxFileBytes)                          // #nosec G115 -- limits.MaxFileBytes is a positive bounded parser limit
 	for _, entry := range archive.File {
 		if err := ctx.Err(); err != nil {
-			return err
+			return xlsxPackageModel{}, err
 		}
 		name := entry.Name
 		clean := path.Clean(name)
 		key := strings.ToLower(clean)
-		if name == "" || strings.ContainsAny(name, "\\:%") || strings.HasPrefix(name, "/") || clean != name || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || containsControlRune(name) {
-			return unsafeXLSXProblem()
+		if invalidXLSXPartName(name, clean) {
+			return xlsxPackageModel{}, unsafeXLSXProblem()
 		}
-		if _, duplicate := seen[key]; duplicate {
-			return unsafeXLSXProblem()
+		if _, duplicate := model.parts[key]; duplicate {
+			return xlsxPackageModel{}, unsafeXLSXProblem()
 		}
-		seen[key] = struct{}{}
 		if entry.CompressedSize64 > maxCompressed-compressedTotal || entry.UncompressedSize64 > maxUncompressed-uncompressedTotal {
-			return unsafeXLSXProblem()
+			return xlsxPackageModel{}, unsafeXLSXProblem()
 		}
 		compressedTotal += entry.CompressedSize64
 		uncompressedTotal += entry.UncompressedSize64
 		if unsafeXLSXPartName(key) {
-			return unsafeXLSXProblem()
+			return xlsxPackageModel{}, unsafeXLSXProblem()
 		}
-		if key == "[content_types].xml" {
-			contentTypesFound = true
-		}
-		if key == "xl/workbook.xml" {
-			workbookFound = true
-		}
-		if !strings.HasSuffix(key, ".xml") && !strings.HasSuffix(key, ".rels") {
+		model.parts[key] = entry
+	}
+	if _, ok := model.parts["[content_types].xml"]; !ok {
+		return xlsxPackageModel{}, unsafeXLSXProblem()
+	}
+
+	budget := &xlsxXMLBudget{limit: limits.MaxCells*8 + minXLSXXMLTokenLimit}
+	for name, entry := range model.parts {
+		if !strings.HasSuffix(name, ".xml") && !strings.HasSuffix(name, ".rels") {
 			continue
 		}
-		reader, err := entry.Open()
-		if err != nil {
+		facts := &xlsxPartFacts{}
+		model.facts[name] = facts
+		if err := scanXLSXXMLPart(ctx, entry, budget, func(start xml.StartElement) error {
+			return model.inspectStartElement(name, start, facts)
+		}); err != nil {
+			return xlsxPackageModel{}, err
+		}
+	}
+	if model.contentTypes["xl/workbook.xml"] != xlsxContentWorkbook {
+		return xlsxPackageModel{}, unsafeXLSXProblem()
+	}
+	if err := model.resolveRelationshipGraph(); err != nil {
+		return xlsxPackageModel{}, err
+	}
+	return model, nil
+}
+
+func invalidXLSXPartName(name, clean string) bool {
+	return name == "" || strings.ContainsAny(name, "\\:%") || strings.HasPrefix(name, "/") || clean != name || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || containsControlRune(name)
+}
+
+func (model *xlsxPackageModel) inspectStartElement(part string, start xml.StartElement, facts *xlsxPartFacts) error {
+	local := strings.ToLower(start.Name.Local)
+	switch {
+	case part == "[content_types].xml" && (local == "override" || local == "default"):
+		return model.recordContentType(local, start.Attr)
+	case strings.HasSuffix(part, ".rels") && local == "relationship":
+		owner, ok := relationshipOwner(part)
+		if !ok {
 			return unsafeXLSXProblem()
 		}
-		decoder := xml.NewDecoder(io.LimitReader(reader, int64(entry.UncompressedSize64)+1)) // #nosec G115 -- aggregate entry size was bounded below MaxInt64 above
-		for {
-			token, decodeErr := decoder.Token()
-			if errors.Is(decodeErr, io.EOF) {
-				break
+		relationship, err := parseXLSXRelationship(start.Attr)
+		if err != nil {
+			return err
+		}
+		model.relationships[owner] = append(model.relationships[owner], relationship)
+	}
+	if local == "c" {
+		facts.cells++
+	}
+	if local == "f" {
+		facts.formula = true
+	}
+	if local == "definedname" {
+		facts.definedName = true
+	}
+	if strings.Contains(local, "dde") {
+		facts.dde = true
+	}
+	if local == "calculatedcolumnformula" || local == "totalsrowformula" {
+		facts.tableFormula = true
+	}
+	if part == "xl/workbook.xml" && local == "sheet" {
+		reference, err := parseXLSXSheetReference(start.Attr)
+		if err != nil {
+			return err
+		}
+		facts.sheetReferences = append(facts.sheetReferences, reference)
+	}
+	return nil
+}
+
+func (model *xlsxPackageModel) recordContentType(local string, attributes []xml.Attr) error {
+	values, err := exactXMLAttributes(attributes, map[string]bool{"partname": true, "contenttype": true, "extension": true})
+	if err != nil || values["contenttype"] == "" || values["contenttype"] != strings.TrimSpace(values["contenttype"]) || unsafeXLSXContentType(values["contenttype"]) {
+		return unsafeXLSXProblem()
+	}
+	if local == "default" {
+		if values["extension"] == "" || values["extension"] != strings.TrimSpace(values["extension"]) {
+			return unsafeXLSXProblem()
+		}
+		return nil
+	}
+	partName := values["partname"]
+	if partName != strings.TrimSpace(partName) || !strings.HasPrefix(partName, "/") || invalidXLSXPartName(strings.TrimPrefix(partName, "/"), path.Clean(strings.TrimPrefix(partName, "/"))) {
+		return unsafeXLSXProblem()
+	}
+	key := strings.ToLower(strings.TrimPrefix(partName, "/"))
+	entry, exists := model.parts[key]
+	if !exists || entry.Name != strings.TrimPrefix(partName, "/") {
+		return unsafeXLSXProblem()
+	}
+	if _, duplicate := model.contentTypes[key]; duplicate {
+		return unsafeXLSXProblem()
+	}
+	model.contentTypes[key] = values["contenttype"]
+	return nil
+}
+
+func parseXLSXRelationship(attributes []xml.Attr) (xlsxRelationship, error) {
+	values, err := exactXMLAttributes(attributes, map[string]bool{"id": true, "type": true, "target": true, "targetmode": true})
+	if err != nil || values["id"] == "" || values["type"] == "" || values["target"] == "" || values["id"] != strings.TrimSpace(values["id"]) || values["type"] != strings.TrimSpace(values["type"]) || values["target"] != strings.TrimSpace(values["target"]) {
+		return xlsxRelationship{}, unsafeXLSXProblem()
+	}
+	_, targetModeSeen := values["targetmode"]
+	return xlsxRelationship{id: values["id"], typeValue: values["type"], target: values["target"], targetModeSeen: targetModeSeen}, nil
+}
+
+func parseXLSXSheetReference(attributes []xml.Attr) (xlsxSheetReference, error) {
+	values, err := exactXMLAttributes(attributes, map[string]bool{"name": true, "sheetid": true, "id": true, "state": true})
+	if err != nil || values["name"] == "" || values["sheetid"] == "" || values["id"] == "" || values["sheetid"] != strings.TrimSpace(values["sheetid"]) || values["id"] != strings.TrimSpace(values["id"]) || values["state"] != strings.TrimSpace(values["state"]) {
+		return xlsxSheetReference{}, unsafeXLSXProblem()
+	}
+	state := strings.ToLower(strings.TrimSpace(values["state"]))
+	if state != "" && state != "visible" && state != "hidden" && state != "veryhidden" {
+		return xlsxSheetReference{}, unsafeXLSXProblem()
+	}
+	return xlsxSheetReference{relationshipID: values["id"], hidden: state == "hidden" || state == "veryhidden"}, nil
+}
+
+func exactXMLAttributes(attributes []xml.Attr, allowed map[string]bool) (map[string]string, error) {
+	values := make(map[string]string, len(attributes))
+	for _, attribute := range attributes {
+		name := strings.ToLower(attribute.Name.Local)
+		if !allowed[name] {
+			return nil, unsafeXLSXProblem()
+		}
+		if _, duplicate := values[name]; duplicate {
+			return nil, unsafeXLSXProblem()
+		}
+		values[name] = attribute.Value
+	}
+	return values, nil
+}
+
+func (model *xlsxPackageModel) resolveRelationshipGraph() error {
+	for owner, relationships := range model.relationships {
+		seenIDs := make(map[string]struct{}, len(relationships))
+		for index := range relationships {
+			relationship := &relationships[index]
+			if _, duplicate := seenIDs[relationship.id]; duplicate || relationship.targetModeSeen {
+				return unsafeXLSXProblem()
 			}
-			if decodeErr != nil {
-				return closeXLSXEntry(reader, unsafeXLSXProblem())
-			}
-			tokens++
-			if tokens > tokenLimit {
-				return closeXLSXEntry(reader, unsafeXLSXProblem())
-			}
-			if tokens&4095 == 0 {
-				if err := ctx.Err(); err != nil {
-					return closeXLSXEntry(reader, err)
-				}
-			}
-			start, ok := token.(xml.StartElement)
+			seenIDs[relationship.id] = struct{}{}
+			kind, ok := allowedXLSXRelationshipType(relationship.typeValue)
 			if !ok {
-				continue
+				return unsafeXLSXProblem()
 			}
-			local := strings.ToLower(start.Name.Local)
-			if strings.HasPrefix(key, "xl/worksheets/") {
-				if local == "f" {
-					return closeXLSXEntry(reader, unsafeXLSXProblem())
-				}
-				if local == "c" {
-					cells++
-					if cells > limits.MaxCells {
-						return closeXLSXEntry(reader, newCSVError(CSVErrorCellLimitExceeded, ErrorReasonCellLimitExceeded, 0, 0, 0))
-					}
-				}
+			resolved, err := resolveXLSXRelationshipTarget(owner, relationship.target, model.parts)
+			if err != nil {
+				return err
 			}
-			if key == "xl/workbook.xml" && local == "sheet" && attributeIsUnsafeSheetState(start.Attr) {
-				return closeXLSXEntry(reader, unsafeXLSXProblem())
+			relationship.kind = kind
+			relationship.resolvedTarget = resolved
+		}
+		model.relationships[owner] = relationships
+	}
+
+	rootRelationships := model.relationships[""]
+	workbookPart := ""
+	for _, relationship := range rootRelationships {
+		if relationship.kind == xlsxRelationshipOfficeDocument {
+			if workbookPart != "" {
+				return unsafeXLSXProblem()
 			}
-			if key == "[content_types].xml" && contentTypeIsUnsafe(start.Attr) {
-				return closeXLSXEntry(reader, unsafeXLSXProblem())
-			}
-			if strings.HasSuffix(key, ".rels") && relationshipIsUnsafe(start.Attr) {
-				return closeXLSXEntry(reader, unsafeXLSXProblem())
+			workbookPart = relationship.resolvedTarget
+		}
+	}
+	if workbookPart != "xl/workbook.xml" || model.contentTypes[workbookPart] != xlsxContentWorkbook {
+		return unsafeXLSXProblem()
+	}
+	workbookFacts := model.facts[workbookPart]
+	if workbookFacts == nil || workbookFacts.definedName || workbookFacts.dde || len(workbookFacts.sheetReferences) == 0 {
+		return unsafeXLSXProblem()
+	}
+	workbookRelationships := make(map[string]xlsxRelationship)
+	for _, relationship := range model.relationships[workbookPart] {
+		workbookRelationships[relationship.id] = relationship
+	}
+	referenced := make(map[string]struct{}, len(workbookFacts.sheetReferences))
+	for _, sheet := range workbookFacts.sheetReferences {
+		if sheet.hidden {
+			return unsafeXLSXProblem()
+		}
+		relationship, ok := workbookRelationships[sheet.relationshipID]
+		if !ok || relationship.kind != xlsxRelationshipWorksheet || model.contentTypes[relationship.resolvedTarget] != xlsxContentWorksheet {
+			return unsafeXLSXProblem()
+		}
+		if _, duplicate := referenced[sheet.relationshipID]; duplicate {
+			return unsafeXLSXProblem()
+		}
+		referenced[sheet.relationshipID] = struct{}{}
+		model.worksheets[relationship.resolvedTarget] = struct{}{}
+	}
+	for _, relationship := range model.relationships[workbookPart] {
+		if relationship.kind == xlsxRelationshipWorksheet {
+			if _, ok := referenced[relationship.id]; !ok {
+				return unsafeXLSXProblem()
 			}
 		}
-		if err := reader.Close(); err != nil {
+	}
+	for worksheet := range model.worksheets {
+		for _, relationship := range model.relationships[worksheet] {
+			if relationship.kind == xlsxRelationshipTable {
+				if model.contentTypes[relationship.resolvedTarget] != xlsxContentTable {
+					return unsafeXLSXProblem()
+				}
+				model.tables[relationship.resolvedTarget] = struct{}{}
+			}
+		}
+	}
+	return nil
+}
+
+func (model xlsxPackageModel) validateActiveContent(limits ParserLimits) error {
+	cells := 0
+	for worksheet := range model.worksheets {
+		facts := model.facts[worksheet]
+		if facts == nil || facts.formula || facts.dde {
+			return unsafeXLSXProblem()
+		}
+		cells += facts.cells
+		if cells > limits.MaxCells {
+			return newCSVError(CSVErrorCellLimitExceeded, ErrorReasonCellLimitExceeded, 0, 0, 0)
+		}
+	}
+	for table := range model.tables {
+		facts := model.facts[table]
+		if facts == nil || facts.formula || facts.tableFormula || facts.dde {
 			return unsafeXLSXProblem()
 		}
 	}
-	if !contentTypesFound || !workbookFound {
+	return nil
+}
+
+func resolveXLSXRelationshipTarget(owner, target string, parts map[string]*zip.File) (string, error) {
+	if target == "" || strings.ContainsAny(target, "\\%") || strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") || containsControlRune(target) {
+		return "", unsafeXLSXProblem()
+	}
+	parsed, err := url.Parse(target)
+	if err != nil || parsed.IsAbs() || parsed.Scheme != "" || parsed.Host != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", unsafeXLSXProblem()
+	}
+	segments := strings.Split(target, "/")
+	for _, segment := range segments {
+		if segment == "" || segment == "." || segment == ".." {
+			return "", unsafeXLSXProblem()
+		}
+	}
+	base := ""
+	if owner != "" {
+		base = path.Dir(owner)
+	}
+	resolved := path.Join(base, target)
+	if resolved == "." || strings.HasPrefix(resolved, "../") {
+		return "", unsafeXLSXProblem()
+	}
+	key := strings.ToLower(resolved)
+	entry, ok := parts[key]
+	if !ok || entry.Name != resolved {
+		return "", unsafeXLSXProblem()
+	}
+	return key, nil
+}
+
+func relationshipOwner(relationshipPart string) (string, bool) {
+	if relationshipPart == "_rels/.rels" {
+		return "", true
+	}
+	directory := path.Dir(relationshipPart)
+	if path.Base(directory) != "_rels" || !strings.HasSuffix(relationshipPart, ".rels") {
+		return "", false
+	}
+	ownerBase := strings.TrimSuffix(path.Base(relationshipPart), ".rels")
+	if ownerBase == "" {
+		return "", false
+	}
+	return strings.ToLower(path.Join(path.Dir(directory), ownerBase)), true
+}
+
+func allowedXLSXRelationshipType(typeValue string) (xlsxRelationshipKind, bool) {
+	allowed := map[string]xlsxRelationshipKind{
+		"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument":      xlsxRelationshipOfficeDocument,
+		"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet":           xlsxRelationshipWorksheet,
+		"http://schemas.openxmlformats.org/officeDocument/2006/relationships/table":               xlsxRelationshipTable,
+		"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles":              xlsxRelationshipStyles,
+		"http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings":       xlsxRelationshipSharedStrings,
+		"http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme":               xlsxRelationshipTheme,
+		"http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties":   xlsxRelationshipCoreProperties,
+		"http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties": xlsxRelationshipExtendedProps,
+	}
+	kind, ok := allowed[typeValue]
+	return kind, ok
+}
+
+func scanXLSXXMLPart(ctx context.Context, entry *zip.File, budget *xlsxXMLBudget, inspect func(xml.StartElement) error) (returnErr error) {
+	if entry.UncompressedSize64 > uint64(maxXLSXXMLBytes) { // #nosec G115 -- fixed positive 16 MiB limit
+		return unsafeXLSXProblem()
+	}
+	reader, err := entry.Open()
+	if err != nil {
+		return unsafeXLSXProblem()
+	}
+	defer func() {
+		if err := reader.Close(); returnErr == nil && err != nil {
+			returnErr = unsafeXLSXProblem()
+		}
+	}()
+	decoder := xml.NewDecoder(io.LimitReader(reader, maxXLSXXMLBytes+1))
+	depth := 0
+	for {
+		token, decodeErr := decoder.Token()
+		if errors.Is(decodeErr, io.EOF) {
+			break
+		}
+		if decodeErr != nil {
+			return unsafeXLSXProblem()
+		}
+		budget.tokens++
+		if budget.tokens > budget.limit {
+			return unsafeXLSXProblem()
+		}
+		if budget.tokens&4095 == 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+		switch typed := token.(type) {
+		case xml.StartElement:
+			depth++
+			if depth > maxXLSXXMLDepth {
+				return unsafeXLSXProblem()
+			}
+			if err := inspect(typed); err != nil {
+				return err
+			}
+		case xml.EndElement:
+			depth--
+			if depth < 0 {
+				return unsafeXLSXProblem()
+			}
+		}
+	}
+	if depth != 0 {
 		return unsafeXLSXProblem()
 	}
 	return nil
 }
 
-func closeXLSXEntry(reader io.Closer, result error) error {
-	if err := reader.Close(); err != nil && result == nil {
-		return unsafeXLSXProblem()
+func unsafeXLSXPartName(name string) bool {
+	unsafeMarkers := []string{"vbaproject", "externallinks", "connections", "querytables", "embeddings", "oleobjects", "activex", "controls", "ddelinks", "macrosheets", "dialogsheet", "chartsheet"}
+	for _, marker := range unsafeMarkers {
+		if strings.Contains(name, marker) {
+			return true
+		}
 	}
-	return result
+	return false
+}
+
+func unsafeXLSXContentType(contentType string) bool {
+	value := strings.ToLower(contentType)
+	for _, marker := range []string{"macro", "vba", "activex", "control", "external", "ole", "embedded", "query", "connection", "dde", "dialogsheet", "chartsheet", "macrosheet"} {
+		if strings.Contains(value, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func containsControlRune(value string) bool {
 	for _, current := range value {
 		if unicode.IsControl(current) {
-			return true
-		}
-	}
-	return false
-}
-
-func unsafeXLSXPartName(name string) bool {
-	return strings.Contains(name, "vbaproject") || strings.Contains(name, "/externallinks/") ||
-		strings.Contains(name, "/connections") || strings.Contains(name, "/querytables/") ||
-		strings.Contains(name, "/embeddings/") || strings.Contains(name, "/oleobjects/")
-}
-
-func attributeIsUnsafeSheetState(attributes []xml.Attr) bool {
-	for _, attribute := range attributes {
-		if strings.EqualFold(attribute.Name.Local, "state") {
-			state := strings.ToLower(strings.TrimSpace(attribute.Value))
-			return state == "hidden" || state == "veryhidden"
-		}
-	}
-	return false
-}
-
-func contentTypeIsUnsafe(attributes []xml.Attr) bool {
-	for _, attribute := range attributes {
-		value := strings.ToLower(attribute.Value)
-		if strings.Contains(value, "macroenabled") || strings.Contains(value, "vba") || strings.Contains(value, "oleobject") {
-			return true
-		}
-	}
-	return false
-}
-
-func relationshipIsUnsafe(attributes []xml.Attr) bool {
-	for _, attribute := range attributes {
-		value := strings.ToLower(strings.TrimSpace(attribute.Value))
-		if strings.EqualFold(attribute.Name.Local, "TargetMode") && value == "external" {
-			return true
-		}
-		if strings.EqualFold(attribute.Name.Local, "Type") && (strings.Contains(value, "externallink") || strings.Contains(value, "connections") || strings.Contains(value, "oleobject") || strings.Contains(value, "package")) {
 			return true
 		}
 	}

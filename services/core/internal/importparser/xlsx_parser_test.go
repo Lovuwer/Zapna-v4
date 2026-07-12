@@ -66,6 +66,73 @@ func TestXLSXFormulaMacroExternalAndObjectPartsFailClosed(t *testing.T) {
 	}
 }
 
+func TestXLSXFormulaAndActiveContentCannotRelocateAroundPreflight(t *testing.T) {
+	worksheetRelationships := func(body string) string {
+		return `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` + body + `</Relationships>`
+	}
+	tests := map[string]xlsxFixtureSpec{
+		"relocated worksheet formula": {sheets: []xlsxFixtureSheet{{name: "Stock", partName: "xl/sheets/stock.xml", relationshipTarget: "sheets/stock.xml", rows: [][]string{{"ItemDesc", "Rate"}, {"Tea", "=1+1"}}}}},
+		"xlm macro sheet":             {sheets: []xlsxFixtureSheet{{name: "Stock", relationshipType: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/macrosheet", rows: [][]string{{"ItemDesc"}, {"Tea"}}}}},
+		"activex":                     {sheets: []xlsxFixtureSheet{{name: "Stock"}}, extraWorkbookRels: `<Relationship Id="rId99" Type="http://schemas.microsoft.com/office/2006/relationships/activeXControlBinary" Target="activeX/activeX1.bin"/>`, extraEntries: map[string]string{"xl/activeX/activeX1.bin": "synthetic"}},
+		"control":                     {sheets: []xlsxFixtureSheet{{name: "Stock"}}, extraWorkbookRels: `<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/control" Target="controls/control1.xml"/>`, extraEntries: map[string]string{"xl/controls/control1.xml": `<control/>`}},
+		"table calculated formula": {
+			sheets: []xlsxFixtureSheet{{name: "Stock", rows: [][]string{{"ItemDesc"}, {"Tea"}}}},
+			extraEntries: map[string]string{
+				"xl/worksheets/_rels/sheet1.xml.rels": worksheetRelationships(`<Relationship Id="rIdTable" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="tables/table1.xml"/>`),
+				"xl/worksheets/tables/table1.xml":     `<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><tableColumns><tableColumn id="1" name="Price"><calculatedColumnFormula>SyntheticSecret+1</calculatedColumnFormula></tableColumn></tableColumns></table>`,
+			},
+			extraContentTypes: `<Override PartName="/xl/worksheets/tables/table1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>`,
+		},
+		"defined name": {sheets: []xlsxFixtureSheet{{name: "Stock"}}, workbookExtra: `<definedNames><definedName name="SyntheticSecret">Stock!$A$1</definedName></definedNames>`},
+		"dde link":     {sheets: []xlsxFixtureSheet{{name: "Stock"}}, extraWorkbookRels: `<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/ddeLink" Target="ddeLinks/ddeLink1.xml"/>`, extraEntries: map[string]string{"xl/ddeLinks/ddeLink1.xml": `<ddeLink/>`}},
+	}
+	for name, spec := range tests {
+		t.Run(name, func(t *testing.T) { assertUnsafeXLSX(t, generatedXLSXFixture(t, spec)) })
+	}
+}
+
+func TestXLSXXMLLimitAndNestingDepthFailClosed(t *testing.T) {
+	hugeXML := `<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row><c t="inlineStr"><is><t>` + strings.Repeat("x", 16*1024*1024+1) + `</t></is></c></row></sheetData></worksheet>`
+	assertUnsafeXLSX(t, generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock", xml: hugeXML}}}))
+	deepXML := `<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` + strings.Repeat(`<x>`, 300) + strings.Repeat(`</x>`, 300) + `</worksheet>`
+	assertUnsafeXLSX(t, generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock", xml: deepXML}}}))
+}
+
+func TestXLSXRelationshipTargetsResolveFailClosed(t *testing.T) {
+	invalid := map[string]xlsxFixtureSheet{
+		"external":          {name: "Stock", relationshipTarget: "https://example.invalid/sheet.xml"},
+		"absolute":          {name: "Stock", relationshipTarget: "/xl/worksheets/sheet1.xml"},
+		"scheme":            {name: "Stock", relationshipTarget: "file:worksheets/sheet1.xml"},
+		"host":              {name: "Stock", relationshipTarget: "//example.invalid/sheet.xml"},
+		"unc":               {name: "Stock", relationshipTarget: `\\server\share\sheet.xml`},
+		"backslash":         {name: "Stock", relationshipTarget: `worksheets\sheet1.xml`},
+		"control":           {name: "Stock", relationshipTarget: "worksheets/\x01sheet.xml"},
+		"query":             {name: "Stock", relationshipTarget: "worksheets/sheet1.xml?x=1"},
+		"fragment":          {name: "Stock", relationshipTarget: "worksheets/sheet1.xml#x"},
+		"traversal":         {name: "Stock", relationshipTarget: "../sheet1.xml"},
+		"missing":           {name: "Stock", relationshipTarget: "worksheets/missing.xml"},
+		"target mode":       {name: "Stock", relationshipTargetMode: "Internal"},
+		"target case":       {name: "Stock", relationshipTarget: "WORKSHEETS/sheet1.xml"},
+		"target whitespace": {name: "Stock", relationshipTarget: " worksheets/sheet1.xml"},
+		"type case":         {name: "Stock", relationshipType: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/Worksheet"},
+	}
+	for name, sheet := range invalid {
+		t.Run(name, func(t *testing.T) {
+			assertPreflightUnsafeXLSX(t, generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{sheet}}))
+		})
+	}
+	t.Run("duplicate id", func(t *testing.T) {
+		assertPreflightUnsafeXLSX(t, generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock"}}, extraWorkbookRels: `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>`}))
+	})
+	t.Run("valid relative relocated", func(t *testing.T) {
+		fixture := generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock", partName: "xl/sheets/stock.xml", relationshipTarget: "sheets/stock.xml", rows: [][]string{{"ItemDesc"}, {"Tea"}}}}})
+		result, _, err := parseXLSXFixture(t, fixture, DefaultParserLimits())
+		if err != nil || result.RowCountStaged != 1 {
+			t.Fatalf("valid relative result=%#v err=%v", result, err)
+		}
+	})
+}
+
 func TestXLSXMalformedTraversalDuplicateAndExpansionFailClosed(t *testing.T) {
 	assertUnsafeXLSX(t, []byte("not-an-ooxml-package"))
 	assertUnsafeXLSX(t, generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock"}}, extraEntries: map[string]string{"../escape.xml": `<escape/>`}}))
@@ -100,11 +167,32 @@ func TestXLSXNoDataAndDuplicateHeadersFailBeforeCommit(t *testing.T) {
 	}
 }
 
-func TestXLSXRowWidthMustMatchHeaders(t *testing.T) {
-	fixture := generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock", rows: [][]string{{"ItemDesc", "Rate"}, {"Tea"}}}}})
-	_, consumer, err := parseXLSXFixture(t, fixture, DefaultParserLimits())
-	if code, ok := CSVErrorCodeOf(err); !ok || code != CSVErrorParserContract || !consumer.aborted || consumer.committed {
-		t.Fatalf("row-width code=%q/%t consumer=%#v err=%v", code, ok, consumer, err)
+func TestXLSXRowsAlignToHeadersBeforeHashAndNormalization(t *testing.T) {
+	parseRows := func(t *testing.T, rows [][]string) (*recordingParsedRowConsumer, error) {
+		t.Helper()
+		fixture := generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock", rows: rows}}})
+		_, consumer, err := parseXLSXFixture(t, fixture, DefaultParserLimits())
+		return consumer, err
+	}
+	short, err := parseRows(t, [][]string{{"ItemDesc", "Rate"}, {"Tea"}})
+	if err != nil || !reflect.DeepEqual(short.rows[0].RawValues, []string{"Tea", ""}) {
+		t.Fatalf("short row=%#v err=%v", short, err)
+	}
+	explicit, err := parseRows(t, [][]string{{"ItemDesc", "Rate"}, {"Tea", ""}})
+	if err != nil || short.rows[0].RowHash != explicit.rows[0].RowHash {
+		t.Fatalf("stable padded hash short=%#v explicit=%#v err=%v", short.rows, explicit.rows, err)
+	}
+	middle, err := parseRows(t, [][]string{{"ItemDesc", "Brand", "Bal"}, {"Tea", "", "2"}})
+	if err != nil || !reflect.DeepEqual(middle.rows[0].RawValues, []string{"Tea", "", "2"}) {
+		t.Fatalf("middle blank=%#v err=%v", middle, err)
+	}
+	blankExcess, err := parseRows(t, [][]string{{"ItemDesc", "Rate"}, {"Tea", "10", ""}})
+	if err != nil || !reflect.DeepEqual(blankExcess.rows[0].RawValues, []string{"Tea", "10"}) {
+		t.Fatalf("blank excess=%#v err=%v", blankExcess, err)
+	}
+	nonblankExcess, err := parseRows(t, [][]string{{"ItemDesc", "Rate"}, {"Tea", "10", "unexpected"}})
+	if code, ok := CSVErrorCodeOf(err); !ok || code != CSVErrorParserContract || !nonblankExcess.aborted || nonblankExcess.committed {
+		t.Fatalf("nonblank excess code=%q/%t consumer=%#v err=%v", code, ok, nonblankExcess, err)
 	}
 }
 
@@ -220,6 +308,13 @@ func assertUnsafeXLSX(t *testing.T, fixture []byte) {
 	_, consumer, err := parseXLSXFixture(t, fixture, DefaultParserLimits())
 	if !IsProblem(err, ProblemUnsafeXLSXFeatures) || !consumer.aborted || consumer.committed || !reflect.DeepEqual(consumer.rows, []ParsedRow(nil)) {
 		t.Fatalf("unsafe consumer=%#v err=%v", consumer, err)
+	}
+}
+
+func assertPreflightUnsafeXLSX(t *testing.T, fixture []byte) {
+	t.Helper()
+	if err := preflightXLSX(context.Background(), fixture, DefaultParserLimits()); !IsProblem(err, ProblemUnsafeXLSXFeatures) {
+		t.Fatalf("preflight error=%v", err)
 	}
 }
 

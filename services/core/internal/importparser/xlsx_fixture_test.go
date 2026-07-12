@@ -15,10 +15,14 @@ import (
 )
 
 type xlsxFixtureSheet struct {
-	name  string
-	state string
-	rows  [][]string
-	xml   string
+	name                   string
+	state                  string
+	rows                   [][]string
+	xml                    string
+	partName               string
+	relationshipTarget     string
+	relationshipType       string
+	relationshipTargetMode string
 }
 
 type xlsxFixtureSpec struct {
@@ -26,6 +30,7 @@ type xlsxFixtureSpec struct {
 	extraEntries      map[string]string
 	extraContentTypes string
 	extraWorkbookRels string
+	workbookExtra     string
 	duplicateEntries  []string
 }
 
@@ -42,21 +47,37 @@ func generatedXLSXFixture(t *testing.T, spec xlsxFixtureSpec) []byte {
 	}
 	for index, sheet := range spec.sheets {
 		id := index + 1
+		partName := sheet.partName
+		if partName == "" {
+			partName = fmt.Sprintf("xl/worksheets/sheet%d.xml", id)
+		}
+		target := sheet.relationshipTarget
+		if target == "" {
+			target = strings.TrimPrefix(partName, "xl/")
+		}
+		relationshipType := sheet.relationshipType
+		if relationshipType == "" {
+			relationshipType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"
+		}
+		targetMode := ""
+		if sheet.relationshipTargetMode != "" {
+			targetMode = ` TargetMode="` + fixtureXMLEscape(sheet.relationshipTargetMode) + `"`
+		}
 		state := ""
 		if sheet.state != "" {
 			state = ` state="` + fixtureXMLEscape(sheet.state) + `"`
 		}
 		workbook += fmt.Sprintf(`<sheet name="%s" sheetId="%d"%s r:id="rId%d"/>`, fixtureXMLEscape(sheet.name), id, state, id)
-		rels += fmt.Sprintf(`<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet%d.xml"/>`, id, id)
-		contentTypes += fmt.Sprintf(`<Override PartName="/xl/worksheets/sheet%d.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`, id)
+		rels += fmt.Sprintf(`<Relationship Id="rId%d" Type="%s" Target="%s"%s/>`, id, fixtureXMLEscape(relationshipType), fixtureXMLEscape(target), targetMode)
+		contentTypes += fmt.Sprintf(`<Override PartName="/%s" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`, fixtureXMLEscape(partName))
 		xml := sheet.xml
 		if xml == "" {
 			xml = fixtureWorksheetXML(sheet.rows)
 		}
-		entries[fmt.Sprintf("xl/worksheets/sheet%d.xml", id)] = xml
+		entries[partName] = xml
 	}
 	entries["[Content_Types].xml"] = contentTypes + spec.extraContentTypes + `</Types>`
-	entries["xl/workbook.xml"] = workbook + `</sheets></workbook>`
+	entries["xl/workbook.xml"] = workbook + `</sheets>` + spec.workbookExtra + `</workbook>`
 	entries["xl/_rels/workbook.xml.rels"] = rels + spec.extraWorkbookRels + `</Relationships>`
 	for name, content := range spec.extraEntries {
 		entries[name] = content

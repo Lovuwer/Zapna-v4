@@ -74,7 +74,7 @@ func ParseXLSX(ctx context.Context, input XLSXInput, options XLSXParseOptions) (
 	}
 	defer os.RemoveAll(tempDir)
 	unzipLimit := limits.MaxFileBytes * maxXLSXExpansionRate
-	xmlLimit := min(unzipLimit, int64(16*1024*1024))
+	xmlLimit := min(unzipLimit, maxXLSXXMLBytes)
 	workbook, err := excelize.OpenReader(bytes.NewReader(source), excelize.Options{RawCellValue: true, UnzipSizeLimit: unzipLimit, UnzipXMLSizeLimit: xmlLimit, TmpDir: tempDir})
 	if err != nil {
 		return XLSXParseResult{}, unsafeXLSXProblem()
@@ -194,7 +194,11 @@ func parseXLSXSheet(ctx context.Context, workbook *excelize.File, sheet string, 
 			result.RowCountIgnoredBlank++
 			continue
 		}
-		row, err := assembler.assemble(sheet, uint64(physicalRow), values) // #nosec G115 -- XLSX physical row is positive and bounded by the file format
+		alignedValues, err := alignXLSXRow(values, len(assembler.headers))
+		if err != nil {
+			return err
+		}
+		row, err := assembler.assemble(sheet, uint64(physicalRow), alignedValues) // #nosec G115 -- XLSX physical row is positive and bounded by the file format
 		if err != nil {
 			return err
 		}
@@ -211,4 +215,21 @@ func parseXLSXSheet(ctx context.Context, workbook *excelize.File, sheet string, 
 		return unsafeXLSXProblem()
 	}
 	return nil
+}
+
+func alignXLSXRow(values []string, headerWidth int) ([]string, error) {
+	if headerWidth <= 0 {
+		return nil, newCSVError(CSVErrorParserContract, ErrorReasonHeaderValueAlignment, 0, 0, 0)
+	}
+	if len(values) <= headerWidth {
+		aligned := make([]string, headerWidth)
+		copy(aligned, values)
+		return aligned, nil
+	}
+	for _, excess := range values[headerWidth:] {
+		if !stringsTrimmedEmpty(excess) {
+			return nil, newCSVError(CSVErrorParserContract, ErrorReasonHeaderValueAlignment, 0, 0, headerWidth+1)
+		}
+	}
+	return slices.Clone(values[:headerWidth]), nil
 }
