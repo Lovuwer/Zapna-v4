@@ -77,7 +77,39 @@ Invoke-CheckedNative { corepack pnpm production-readiness:pack -- --spec V2-029 
 Invoke-CheckedNative { corepack pnpm repo:production-ready -- --spec V2-029 --phase pre-review --target-sha $targetSha --base-sha $baseSha --reviewed-sha $reviewedSha --packet docs/release/production-readiness/v2-029/reviewer-packet.md --out docs/release/production-readiness/v2-029/pre-review-output.json --report json }
 ```
 
-After independent review records `reviewed_implementation_sha`, dispatch `.github/workflows/v2-029-independent-review.yml` with the exact PR and GitHub review IDs. The external `v2-029-independent-review` environment must have at least one required reviewer; missing or unprotected environment configuration blocks readiness. Download and verify its signed attestation and API-derived metadata, commit review artifacts as `S1`, then evaluate:
+The protected producer workflow must first land unchanged on the trusted `main` default branch and the external `v2-029-independent-review` environment must have at least one required reviewer. Until that bootstrap is merged and configured, Plan 09 is blocked and the current V2-029 PR remains draft. After independent review records `reviewed_implementation_sha`, dispatch the trusted-main `.github/workflows/v2-029-independent-review.yml` with the exact PR and GitHub review IDs. Missing or unprotected environment configuration, a non-main workflow ref, a changed workflow blob, or a signer mismatch blocks readiness.
+
+Before creating `S1`, download and verify the exact producer artifact and create the external `trusted-review-metadata.json`. Set `$reviewRunId` to the completed protected workflow run and `$reviewId` to the exact GitHub PR review; no local JSON substitute is permitted:
+
+```powershell
+function Invoke-CheckedNative { param([scriptblock]$Command) & $Command; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+$repository = "Lovuwer/Zapna-v4"; $prNumber = 3; $workflowPath = ".github/workflows/v2-029-independent-review.yml"
+$authorityRoot = Join-Path $env:TEMP "v2-029-trusted-review"; $apiRoot = Join-Path $authorityRoot "github-api"
+New-Item -ItemType Directory -Force $authorityRoot, $apiRoot | Out-Null
+$reviewedSha = (git rev-parse HEAD).Trim(); $artifactName = "v2-029-independent-review-$reviewedSha"
+Invoke-CheckedNative { gh api "repos/$repository/actions/runs/$reviewRunId" > (Join-Path $apiRoot "workflow-run.json") }
+$artifactId = (gh api "repos/$repository/actions/runs/$reviewRunId/artifacts" --jq ".artifacts[] | select(.name == `"$artifactName`") | .id").Trim(); if ($LASTEXITCODE -ne 0 -or !$artifactId) { throw 'exact producer artifact not found' }
+Invoke-CheckedNative { gh api "repos/$repository/actions/artifacts/$artifactId" > (Join-Path $apiRoot "artifact.json") }
+Invoke-CheckedNative { gh run download $reviewRunId --name $artifactName --dir $authorityRoot }
+Invoke-CheckedNative { gh api "repos/$repository" > (Join-Path $apiRoot "repository.json") }
+Invoke-CheckedNative { gh api "repos/$repository/pulls/$prNumber" > (Join-Path $apiRoot "pull-request.json") }
+Invoke-CheckedNative { gh api "repos/$repository/pulls/$prNumber/reviews/$reviewId" > (Join-Path $apiRoot "review.json") }
+$reviewerLogin = (Get-Content (Join-Path $apiRoot "review.json") -Raw | ConvertFrom-Json).user.login
+Invoke-CheckedNative { gh api "users/$reviewerLogin" > (Join-Path $apiRoot "actor.json") }
+Invoke-CheckedNative { gh api "repos/$repository/environments/v2-029-independent-review" > (Join-Path $apiRoot "environment.json") }
+Invoke-CheckedNative { git fetch --no-tags --force origin "+refs/heads/main:refs/remotes/v2-029-trust/main" }
+$trustedWorkflowSha = (git rev-parse refs/remotes/v2-029-trust/main).Trim(); if ($trustedWorkflowSha -ne $targetSha) { throw 'trusted producer commit must equal frozen T0' }
+$trustedWorkflowBlobOid = (git rev-parse "$trustedWorkflowSha`:$workflowPath").Trim()
+$trustedWorkflowContentSha256 = (node -e "const{execFileSync}=require('child_process'),c=require('crypto');process.stdout.write('sha256:'+c.createHash('sha256').update(execFileSync('git',['cat-file','blob',process.argv[1]])).digest('hex'))" "$trustedWorkflowSha`:$workflowPath").Trim()
+$signer = "$repository/$workflowPath"
+Invoke-CheckedNative { gh attestation verify (Join-Path $authorityRoot "trusted-review-attestation.json") --repo $repository --signer-workflow $signer --source-ref refs/heads/main --signer-digest $trustedWorkflowSha --source-digest $trustedWorkflowSha --deny-self-hosted-runners }
+Invoke-CheckedNative { gh attestation verify (Join-Path $authorityRoot "trusted-review-api-metadata.json") --repo $repository --signer-workflow $signer --source-ref refs/heads/main --signer-digest $trustedWorkflowSha --source-digest $trustedWorkflowSha --deny-self-hosted-runners }
+$mergeBaseSha = (git merge-base $targetSha $reviewedSha).Trim()
+Invoke-CheckedNative { node --experimental-strip-types scripts/repo/v2-029-independent-review.ts verify --repository-json (Join-Path $apiRoot "repository.json") --pull-request-json (Join-Path $apiRoot "pull-request.json") --review-json (Join-Path $apiRoot "review.json") --actor-json (Join-Path $apiRoot "actor.json") --environment-json (Join-Path $apiRoot "environment.json") --workflow-run-json (Join-Path $apiRoot "workflow-run.json") --artifact-json (Join-Path $apiRoot "artifact.json") --merge-base-sha $mergeBaseSha --attestation (Join-Path $authorityRoot "trusted-review-attestation.json") --api-metadata (Join-Path $authorityRoot "trusted-review-api-metadata.json") --trusted-default-branch main --trusted-workflow-ref refs/heads/main --trusted-workflow-sha $trustedWorkflowSha --trusted-workflow-blob-oid $trustedWorkflowBlobOid --trusted-workflow-content-sha256 $trustedWorkflowContentSha256 --out-dir $authorityRoot }
+Copy-Item -LiteralPath (Join-Path $authorityRoot "independent-review.md") -Destination docs/release/production-readiness/v2-029/independent-review.md
+```
+
+Commit the exact review artifacts as `S1`, then evaluate:
 
 ```powershell
 function Invoke-CheckedNative { param([scriptblock]$Command) & $Command; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }

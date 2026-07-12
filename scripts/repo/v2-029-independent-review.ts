@@ -7,6 +7,8 @@ import { sha256CanonicalJson } from "./production-readiness-pack.ts";
 const REPOSITORY = "Lovuwer/Zapna-v4";
 const PRODUCER_WORKFLOW = ".github/workflows/v2-029-independent-review.yml";
 const PROTECTED_ENVIRONMENT = "v2-029-independent-review";
+const DEFAULT_BRANCH = "main";
+const PRODUCER_WORKFLOW_REF = `${REPOSITORY}/${PRODUCER_WORKFLOW}@refs/heads/${DEFAULT_BRANCH}`;
 const VERDICTS = new Set(["APPROVE_PRODUCTION_READY", "BLOCK_NOT_PRODUCTION_READY"]);
 const SHA1 = /^[a-f0-9]{40}$/;
 const SHA256 = /^sha256:[a-f0-9]{64}$/;
@@ -61,6 +63,8 @@ export function createV2029IndependentReviewAuthority(input) {
       path: PRODUCER_WORKFLOW,
       ref: input.workflow.ref,
       sha: input.workflow.sha,
+      blob_oid: input.workflow.blobOid,
+      content_sha256: input.workflow.contentSha256,
       run_id: facts.runId,
       run_attempt: facts.runAttempt,
       event_name: "workflow_dispatch",
@@ -91,6 +95,8 @@ export function createV2029IndependentReviewAuthority(input) {
     workflow_path: PRODUCER_WORKFLOW,
     workflow_ref: input.workflow.ref,
     workflow_sha: input.workflow.sha,
+    workflow_blob_oid: input.workflow.blobOid,
+    workflow_content_sha256: input.workflow.contentSha256,
     review_run_id: facts.runId,
     review_run_attempt: facts.runAttempt,
     artifact_name: facts.artifactName,
@@ -121,6 +127,15 @@ export function verifyV2029IndependentReviewAuthority(input) {
     || artifact?.expired !== false || String(artifact?.workflow_run?.id) !== reproduced.attestation.review_run_id) {
     throw new Error("Independent-review artifact API provenance mismatch.");
   }
+  const trustedWorkflow = input.trustedWorkflow;
+  if (trustedWorkflow?.default_branch !== DEFAULT_BRANCH
+    || trustedWorkflow?.ref !== `refs/heads/${DEFAULT_BRANCH}`
+    || trustedWorkflow?.commit_sha !== reproduced.attestation.workflow_sha
+    || trustedWorkflow?.path !== PRODUCER_WORKFLOW
+    || trustedWorkflow?.blob_oid !== reproduced.attestation.workflow_blob_oid
+    || trustedWorkflow?.content_sha256 !== reproduced.attestation.workflow_content_sha256) {
+    throw new Error("Fetched trusted workflow commit/blob does not match the attested producer definition.");
+  }
   return {
     schema_version: "v2-029-trusted-review-metadata.v2",
     verification_source: "github-api-attestation-protected-workflow",
@@ -131,6 +146,10 @@ export function verifyV2029IndependentReviewAuthority(input) {
     review_artifact_id: String(artifact.id),
     artifact_name: artifact.name,
     run_head_sha: run.head_sha,
+    trusted_default_branch: trustedWorkflow.default_branch,
+    trusted_workflow_sha: trustedWorkflow.commit_sha,
+    trusted_workflow_blob_oid: trustedWorkflow.blob_oid,
+    trusted_workflow_content_sha256: trustedWorkflow.content_sha256,
     pull_request_number: reproduced.attestation.pull_request_number,
     review_id: reproduced.attestation.review_id,
     verdict: reproduced.attestation.verdict,
@@ -141,7 +160,7 @@ export function verifyV2029IndependentReviewAuthority(input) {
 }
 
 function authorityFacts(input) {
-  if (input?.repository?.full_name !== REPOSITORY || !positiveInteger(input.repository.id)) {
+  if (input?.repository?.full_name !== REPOSITORY || input.repository.default_branch !== DEFAULT_BRANCH || !positiveInteger(input.repository.id)) {
     throw new Error(`Independent review must run for exact repository ${REPOSITORY}.`);
   }
   const repositoryId = Number(input.repository.id);
@@ -176,7 +195,8 @@ function authorityFacts(input) {
     throw new Error("Independent review requires the protected environment and a required reviewer rule.");
   }
   if (input.workflow?.path !== PRODUCER_WORKFLOW || input.workflow?.eventName !== "workflow_dispatch"
-    || !nonEmpty(input.workflow.ref) || !SHA1.test(input.workflow.sha ?? "")
+    || input.workflow.ref !== PRODUCER_WORKFLOW_REF || !SHA1.test(input.workflow.sha ?? "")
+    || !SHA1.test(input.workflow.blobOid ?? "") || !SHA256.test(input.workflow.contentSha256 ?? "")
     || !positiveInteger(input.workflow.runId) || !positiveInteger(input.workflow.runAttempt)) {
     throw new Error("Independent review workflow provenance is missing or untrusted.");
   }
@@ -252,6 +272,8 @@ function workflowContext() {
     path: PRODUCER_WORKFLOW,
     ref: process.env.GITHUB_WORKFLOW_REF,
     sha: process.env.GITHUB_WORKFLOW_SHA,
+    blobOid: process.env.V2_029_WORKFLOW_BLOB_OID,
+    contentSha256: process.env.V2_029_WORKFLOW_CONTENT_SHA256,
     runId: process.env.GITHUB_RUN_ID,
     runAttempt: process.env.GITHUB_RUN_ATTEMPT,
     eventName: process.env.GITHUB_EVENT_NAME,
@@ -292,6 +314,8 @@ async function main() {
         path: apiMetadata.workflow?.path,
         ref: apiMetadata.workflow?.ref,
         sha: apiMetadata.workflow?.sha,
+        blobOid: apiMetadata.workflow?.blob_oid,
+        contentSha256: apiMetadata.workflow?.content_sha256,
         runId: apiMetadata.workflow?.run_id,
         runAttempt: apiMetadata.workflow?.run_attempt,
         eventName: apiMetadata.workflow?.event_name,
@@ -300,6 +324,14 @@ async function main() {
       apiMetadata,
       workflowRun: await readJson(valueAfter("--workflow-run-json")),
       artifact: await readJson(valueAfter("--artifact-json")),
+      trustedWorkflow: {
+        default_branch: valueAfter("--trusted-default-branch"),
+        ref: valueAfter("--trusted-workflow-ref"),
+        commit_sha: valueAfter("--trusted-workflow-sha"),
+        path: PRODUCER_WORKFLOW,
+        blob_oid: valueAfter("--trusted-workflow-blob-oid"),
+        content_sha256: valueAfter("--trusted-workflow-content-sha256"),
+      },
     });
     await writeFile(join(outDir, "trusted-review-metadata.json"), `${JSON.stringify(result, null, 2)}\n`);
     return;

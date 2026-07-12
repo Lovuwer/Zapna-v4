@@ -132,6 +132,27 @@ test("V2-029 atomic pack rejects incomplete reads and safely recovers an exact c
   assert.equal(loaded.packet.generation_id, loaded.ledger.generation_id);
 });
 
+test("V2-029 atomic pack preserves and rejects arbitrary malformed or wrong-generation one-sided files", async () => {
+  for (const kind of ["arbitrary", "malformed", "wrong-generation"]) {
+    const fixture = await v2029GitFixture();
+    const out = `artifacts/v2-029/${kind}-packet.json`;
+    const ledgerOut = `artifacts/v2-029/${kind}-ledger.json`;
+    let bytes = kind === "arbitrary" ? "operator-owned bytes\n" : "{ malformed json\n";
+    if (kind === "wrong-generation") {
+      const artifacts = await pack.createV2029ImmutableArtifacts(v2029PackOptions(fixture));
+      bytes = `${JSON.stringify({ ...artifacts.packet, generation_id: `sha256:${"f".repeat(64)}` }, null, 2)}\n`;
+    }
+    await writeFixture(fixture.root, out, bytes);
+
+    await assert.rejects(
+      pack.writeV2029ImmutablePack(v2029PackOptions(fixture, { out, ledgerOut })),
+      /arbitrary pre-existing|not the exact recoverable generated artifact/i,
+    );
+    assert.equal(await readFile(join(fixture.root, out), "utf8"), bytes);
+    await assert.rejects(readFile(join(fixture.root, ledgerOut), "utf8"), /ENOENT/);
+  }
+});
+
 test("V2-029 pre-review binds the independently verified immutable pair", async () => {
   const fixture = await v2029GitFixture();
   const artifacts = await pack.createV2029ImmutableArtifacts(v2029PackOptions(fixture));
@@ -378,6 +399,7 @@ test("V2-029 independent-review consumer re-verifies exact API run and artifact 
       expired: false,
       workflow_run: { id: 9001 },
     },
+    trustedWorkflow: fixture.trustedWorkflow,
   });
 
   assert.equal(verified.review_artifact_id, "7001");
@@ -392,7 +414,26 @@ test("V2-029 independent-review consumer re-verifies exact API run and artifact 
     ...produced,
     workflowRun: { id: 9001, head_sha: fixture.workflow.sha, path: ".github/workflows/v2-029-independent-review.yml", event: "workflow_dispatch", run_attempt: 2, conclusion: "success" },
     artifact: { id: 7001, name: `v2-029-independent-review-${fixture.pullRequest.head.sha}`, expired: false, workflow_run: { id: 9001 } },
+    trustedWorkflow: fixture.trustedWorkflow,
   }), /API metadata|reviewer|identity|actor|mismatch/i);
+});
+
+test("V2-029 independent-review authority rejects branch-selected and modified producer definitions", () => {
+  const branchSelected = v2029GithubAuthorityFixture();
+  branchSelected.workflow.ref = "Lovuwer/Zapna-v4/.github/workflows/v2-029-independent-review.yml@refs/heads/feature-branch";
+  assert.throws(() => reviewAuthority.createV2029IndependentReviewAuthority(branchSelected), /default branch|workflow ref|refs\/heads\/main|provenance/i);
+
+  const fixture = v2029GithubAuthorityFixture();
+  const produced = reviewAuthority.createV2029IndependentReviewAuthority(fixture);
+  const modifiedBlob = structuredClone(fixture.trustedWorkflow);
+  modifiedBlob.blob_oid = "e".repeat(40);
+  assert.throws(() => reviewAuthority.verifyV2029IndependentReviewAuthority({
+    ...fixture,
+    ...produced,
+    trustedWorkflow: modifiedBlob,
+    workflowRun: { id: 9001, head_sha: fixture.workflow.sha, path: ".github/workflows/v2-029-independent-review.yml", event: "workflow_dispatch", run_attempt: 2, conclusion: "success" },
+    artifact: { id: 7001, name: `v2-029-independent-review-${fixture.pullRequest.head.sha}`, expired: false, workflow_run: { id: 9001 } },
+  }), /blob|producer definition|trusted workflow/i);
 });
 
 test("V2-029 protected producer and documented final commands require external authority artifacts", async () => {
@@ -406,11 +447,22 @@ test("V2-029 protected producer and documented final commands require external a
   assert.match(producer, /actions\/attest-build-provenance@[0-9a-f]{40}/);
   assert.match(producer, /name:\s*v2-029-independent-review-\$\{\{ steps\.authority\.outputs\.reviewed_sha \}\}/);
   assert.match(baseline, /scripts\/repo\/v2-029-independent-review\.ts verify/);
+  assert.match(baseline, /--signer-workflow\s+"Lovuwer\/Zapna-v4\/\.github\/workflows\/v2-029-independent-review\.yml"/);
+  assert.match(baseline, /--source-ref\s+"refs\/heads\/main"/);
+  assert.match(baseline, /--signer-digest\s+"\$trusted_workflow_sha"/);
+  assert.match(baseline, /--source-digest\s+"\$trusted_workflow_sha"/);
+  assert.match(baseline, /--deny-self-hosted-runners/);
+  assert.match(baseline, /git rev-parse "\$trusted_workflow_sha:\.github\/workflows\/v2-029-independent-review\.yml"/);
   assert.doesNotMatch(baseline, /reviewer_subject:a\.reviewer_subject/);
   for (const plan of [plan00, plan09]) {
     assert.match(plan, /--phase final --mode evaluate[^\n]*--trusted-attestation\s+[^\n]+--trusted-attestation-metadata\s+/);
     assert.match(plan, /--phase final --mode validate[^\n]*--trusted-attestation\s+[^\n]+--trusted-attestation-metadata\s+/);
   }
+  assert.match(plan09, /must first land unchanged on the trusted `main` default branch/i);
+  assert.match(plan09, /current V2-029 PR remains draft/i);
+  assert.match(plan09, /gh run download \$reviewRunId --name \$artifactName/);
+  assert.match(plan09, /gh api "repos\/\$repository\/pulls\/\$prNumber\/reviews\/\$reviewId"/);
+  assert.match(plan09, /v2-029-independent-review\.ts verify[^\n]*--trusted-workflow-blob-oid/);
 });
 
 test("V2-029 documented final evaluate arguments execute with external authority artifacts", async () => {
@@ -3553,7 +3605,8 @@ function v2029TrustedReviewAttestation(artifacts, independentReview, options = {
     workflow: {
       path: ".github/workflows/v2-029-independent-review.yml",
       ref: "Lovuwer/Zapna-v4/.github/workflows/v2-029-independent-review.yml@refs/heads/main",
-      sha: "c".repeat(40), run_id: "9001", run_attempt: 2, event_name: "workflow_dispatch",
+      sha: "c".repeat(40), blob_oid: "d".repeat(40), content_sha256: `sha256:${"5".repeat(64)}`,
+      run_id: "9001", run_attempt: 2, event_name: "workflow_dispatch",
       artifact_name: `v2-029-independent-review-${artifacts.ledger.reviewed_implementation_sha}`,
     },
   };
@@ -3579,6 +3632,8 @@ function v2029TrustedReviewAttestation(artifacts, independentReview, options = {
     workflow_path: ".github/workflows/v2-029-independent-review.yml",
     workflow_ref: apiMetadata.workflow.ref,
     workflow_sha: apiMetadata.workflow.sha,
+    workflow_blob_oid: apiMetadata.workflow.blob_oid,
+    workflow_content_sha256: apiMetadata.workflow.content_sha256,
     review_run_id: "9001",
     review_run_attempt: 2,
     artifact_name: apiMetadata.workflow.artifact_name,
@@ -3600,6 +3655,10 @@ function v2029TrustedReviewMetadata(artifacts, attestation) {
     review_artifact_id: "7001",
     artifact_name: attestation.artifact_name,
     run_head_sha: attestation.workflow_sha,
+    trusted_default_branch: "main",
+    trusted_workflow_sha: attestation.workflow_sha,
+    trusted_workflow_blob_oid: attestation.workflow_blob_oid,
+    trusted_workflow_content_sha256: attestation.workflow_content_sha256,
     pull_request_number: attestation.pull_request_number,
     review_id: attestation.review_id,
     verdict: attestation.verdict,
@@ -3619,7 +3678,7 @@ function v2029GithubAuthorityFixture() {
   const reviewedSha = "b".repeat(40);
   const reviewer = { login: "independent-reviewer", id: 202 };
   return {
-    repository: { full_name: "Lovuwer/Zapna-v4", id: 4242 },
+    repository: { full_name: "Lovuwer/Zapna-v4", id: 4242, default_branch: "main" },
     pullRequest: {
       number: 3,
       html_url: "https://github.com/Lovuwer/Zapna-v4/pull/3",
@@ -3657,9 +3716,19 @@ Scope: security privacy tenant isolation idempotency ownership failure behavior 
       path: ".github/workflows/v2-029-independent-review.yml",
       ref: "Lovuwer/Zapna-v4/.github/workflows/v2-029-independent-review.yml@refs/heads/main",
       sha: "c".repeat(40),
+      blobOid: "d".repeat(40),
+      contentSha256: `sha256:${"5".repeat(64)}`,
       runId: "9001",
       runAttempt: "2",
       eventName: "workflow_dispatch",
+    },
+    trustedWorkflow: {
+      default_branch: "main",
+      ref: "refs/heads/main",
+      commit_sha: "c".repeat(40),
+      path: ".github/workflows/v2-029-independent-review.yml",
+      blob_oid: "d".repeat(40),
+      content_sha256: `sha256:${"5".repeat(64)}`,
     },
   };
 }

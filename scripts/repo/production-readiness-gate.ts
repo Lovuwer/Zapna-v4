@@ -491,6 +491,8 @@ export async function evaluateV2029Final({ root = process.cwd(), packet, ledger,
     workflow_path: ".github/workflows/v2-029-independent-review.yml",
     workflow_ref: producerApiMetadata?.workflow?.ref,
     workflow_sha: producerApiMetadata?.workflow?.sha,
+    workflow_blob_oid: producerApiMetadata?.workflow?.blob_oid,
+    workflow_content_sha256: producerApiMetadata?.workflow?.content_sha256,
     review_run_id: attestation.review_run_id,
     review_run_attempt: producerApiMetadata?.workflow?.run_attempt,
     artifact_name: `v2-029-independent-review-${ledger.reviewed_implementation_sha}`,
@@ -537,6 +539,8 @@ export async function evaluateV2029Final({ root = process.cwd(), packet, ledger,
       path: ".github/workflows/v2-029-independent-review.yml",
       ref: attestation.workflow_ref,
       sha: attestation.workflow_sha,
+      blob_oid: attestation.workflow_blob_oid,
+      content_sha256: attestation.workflow_content_sha256,
       run_id: attestation.review_run_id,
       run_attempt: attestation.review_run_attempt,
       event_name: "workflow_dispatch",
@@ -545,7 +549,10 @@ export async function evaluateV2029Final({ root = process.cwd(), packet, ledger,
   };
   if (!validISOTimestamp(producerApiMetadata?.review?.submitted_at)
     || Number(producerApiMetadata?.protected_environment?.required_reviewer_rule_count) < 1
+    || attestation.workflow_ref !== "Lovuwer/Zapna-v4/.github/workflows/v2-029-independent-review.yml@refs/heads/main"
     || !/^[a-f0-9]{40}$/.test(attestation.workflow_sha ?? "")
+    || !/^[a-f0-9]{40}$/.test(attestation.workflow_blob_oid ?? "")
+    || !/^sha256:[a-f0-9]{64}$/.test(attestation.workflow_content_sha256 ?? "")
     || pack.sha256CanonicalJson(producerApiMetadata) !== pack.sha256CanonicalJson(expectedProducerApiMetadata)) {
     throw new Error("V2-029 downloaded GitHub API review/owner/protected-workflow metadata is invalid.");
   }
@@ -559,6 +566,10 @@ export async function evaluateV2029Final({ root = process.cwd(), packet, ledger,
     review_artifact_id: attestationMetadata?.review_artifact_id,
     artifact_name: attestation.artifact_name,
     run_head_sha: attestation.workflow_sha,
+    trusted_default_branch: "main",
+    trusted_workflow_sha: attestation.workflow_sha,
+    trusted_workflow_blob_oid: attestation.workflow_blob_oid,
+    trusted_workflow_content_sha256: attestation.workflow_content_sha256,
     pull_request_number: attestation.pull_request_number,
     review_id: attestation.review_id,
     verdict: attestation.verdict,

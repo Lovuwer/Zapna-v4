@@ -47,7 +47,13 @@ jobs:
           git fetch --no-tags --force origin "$target_sha" "$reviewed_sha"
           merge_base_sha="$(git merge-base "$target_sha" "$reviewed_sha")"
           test "$merge_base_sha" = "$target_sha"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$GITHUB_WORKFLOW_REF" = "Lovuwer/Zapna-v4/.github/workflows/v2-029-independent-review.yml@refs/heads/main"
+          workflow_blob_oid="$(git rev-parse "$GITHUB_WORKFLOW_SHA:.github/workflows/v2-029-independent-review.yml")"
+          workflow_content_sha256="sha256:$(git show "$GITHUB_WORKFLOW_SHA:.github/workflows/v2-029-independent-review.yml" | sha256sum | cut -d' ' -f1)"
           echo "merge_base_sha=$merge_base_sha" >> "$GITHUB_ENV"
+          echo "V2_029_WORKFLOW_BLOB_OID=$workflow_blob_oid" >> "$GITHUB_ENV"
+          echo "V2_029_WORKFLOW_CONTENT_SHA256=$workflow_content_sha256" >> "$GITHUB_ENV"
       - name: Produce API-derived independent-review authority
         id: authority
         shell: bash

@@ -207,25 +207,38 @@ jobs:
           run_id="$(node -e "process.stdout.write(require('./docs/release/production-readiness/v2-029/production-readiness-verdict.json').review_run_id)")"
           artifact_id="$(node -e "process.stdout.write(require('./docs/release/production-readiness/v2-029/production-readiness-verdict.json').review_artifact_id)")"
           reviewed_sha="$(node -e "process.stdout.write(require('./docs/release/production-readiness/v2-029/verification-commands.json').reviewed_implementation_sha)")"
+          target_sha="$(node -e "process.stdout.write(require('./docs/release/production-readiness/v2-029/verification-commands.json').target_sha)")"
           artifact_name="v2-029-independent-review-$reviewed_sha"
+          gh api "repos/$GITHUB_REPOSITORY" > artifacts/trusted-review-api/repository.json
+          test "$(jq -r '.default_branch' artifacts/trusted-review-api/repository.json)" = "main"
+          git fetch --no-tags --force origin "+refs/heads/main:refs/remotes/v2-029-trust/main"
+          trusted_workflow_sha="$(git rev-parse refs/remotes/v2-029-trust/main)"
+          test "$trusted_workflow_sha" = "$target_sha"
+          trusted_workflow_blob_oid="$(git rev-parse "$trusted_workflow_sha:.github/workflows/v2-029-independent-review.yml")"
+          trusted_workflow_content_sha256="sha256:$(git show "$trusted_workflow_sha:.github/workflows/v2-029-independent-review.yml" | sha256sum | cut -d' ' -f1)"
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id" > artifacts/trusted-review-api/artifact.json
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" > artifacts/trusted-review-api/workflow-run.json
           test "$(jq -r '.id' artifacts/trusted-review-api/artifact.json)" = "$artifact_id"
           test "$(jq -r '.name' artifacts/trusted-review-api/artifact.json)" = "$artifact_name"
           test "$(jq -r '.workflow_run.id' artifacts/trusted-review-api/artifact.json)" = "$run_id"
           gh run download "$run_id" --name "$artifact_name" --dir artifacts/trusted-review
-          gh attestation verify artifacts/trusted-review/trusted-review-attestation.json --repo "$GITHUB_REPOSITORY"
-          gh attestation verify artifacts/trusted-review/trusted-review-api-metadata.json --repo "$GITHUB_REPOSITORY"
+          gh attestation verify artifacts/trusted-review/trusted-review-attestation.json --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "Lovuwer/Zapna-v4/.github/workflows/v2-029-independent-review.yml" \
+            --source-ref "refs/heads/main" --signer-digest "$trusted_workflow_sha" --source-digest "$trusted_workflow_sha" \
+            --deny-self-hosted-runners --format json > artifacts/trusted-review-api/attestation-verification.json
+          gh attestation verify artifacts/trusted-review/trusted-review-api-metadata.json --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "Lovuwer/Zapna-v4/.github/workflows/v2-029-independent-review.yml" \
+            --source-ref "refs/heads/main" --signer-digest "$trusted_workflow_sha" --source-digest "$trusted_workflow_sha" \
+            --deny-self-hosted-runners --format json > artifacts/trusted-review-api/api-metadata-verification.json
           cmp artifacts/trusted-review/independent-review.md docs/release/production-readiness/v2-029/independent-review.md
           pr_number="$(jq -r '.pull_request.number' artifacts/trusted-review/trusted-review-api-metadata.json)"
           review_id="$(jq -r '.review.id' artifacts/trusted-review/trusted-review-api-metadata.json)"
           reviewer_login="$(jq -r '.review.author.login' artifacts/trusted-review/trusted-review-api-metadata.json)"
-          gh api "repos/$GITHUB_REPOSITORY" > artifacts/trusted-review-api/repository.json
           gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_number" > artifacts/trusted-review-api/pull-request.json
           gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_number/reviews/$review_id" > artifacts/trusted-review-api/review.json
           gh api "users/$reviewer_login" > artifacts/trusted-review-api/actor.json
           gh api "repos/$GITHUB_REPOSITORY/environments/v2-029-independent-review" > artifacts/trusted-review-api/environment.json
-          target_sha="$(jq -r '.pull_request.base_sha' artifacts/trusted-review/trusted-review-api-metadata.json)"
+          test "$(jq -r '.pull_request.base_sha' artifacts/trusted-review/trusted-review-api-metadata.json)" = "$target_sha"
           merge_base_sha="$(git merge-base "$target_sha" "$reviewed_sha")"
           node --experimental-strip-types scripts/repo/v2-029-independent-review.ts verify \
             --repository-json artifacts/trusted-review-api/repository.json \
@@ -238,6 +251,9 @@ jobs:
             --merge-base-sha "$merge_base_sha" \
             --attestation artifacts/trusted-review/trusted-review-attestation.json \
             --api-metadata artifacts/trusted-review/trusted-review-api-metadata.json \
+            --trusted-default-branch main --trusted-workflow-ref refs/heads/main \
+            --trusted-workflow-sha "$trusted_workflow_sha" --trusted-workflow-blob-oid "$trusted_workflow_blob_oid" \
+            --trusted-workflow-content-sha256 "$trusted_workflow_content_sha256" \
             --out-dir artifacts/trusted-review
       - name: Retrieve immutable exact-S2 validation
         if: steps.v2_029.outputs.ready == 'true' && steps.v2_029.outputs.stage == 's3'
