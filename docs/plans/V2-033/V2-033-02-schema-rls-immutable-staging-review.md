@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `subagent-driven-development` (recommended) or `executing-plans` to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Independently determine whether Plan 01 plus mandatory repairs 01A-01F safely establish the complete V2-033 persistence boundary.
+**Goal:** Independently determine whether Plan 01 plus mandatory repairs 01A-01H safely establish the complete V2-033 persistence boundary.
 
-**Architecture:** After Plans 01F and 01D approve their bounded repair surfaces, read-only Terra and Luna reviewers inspect every Plan 01/01A/01E/01C commit and fresh separate-role database evidence as one umbrella schema/RLS/immutability boundary. Historical Plan 01B remains blocked evidence of the superseded local verifier. Reviewers do not patch; validated findings become a separate Terra repair brief for the responsible implementation owner.
+**Architecture:** After Plans 01H and 01D approve their bounded repair surfaces, read-only Terra and Luna reviewers inspect every Plan 01/01A/01E/01G/01C commit and fresh separate-role database evidence as one umbrella schema/RLS/immutability boundary. Historical Plans 01B and 01F remain blocked evidence of superseded verifier implementations. Reviewers do not patch; validated findings become a separate Terra repair brief for the responsible implementation owner.
 
 **Tech Stack:** GPT-5.6 Terra/Luna (`xhigh`), Postgres/RLS evidence, `zapna-slice-review-verdict`.
 
@@ -18,7 +18,7 @@ The active V2-033 spec and Plan 00 control. Any discrepancy blocks slice approva
 
 ## Review Inputs And Artifacts
 
-- Input: the accepted planning merge base; every Plan 01, 01A, 01E, and 01C implementation/repair commit including `1395997` and `b67ec68`; historical Plan 01B block plus Plans 01F and 01D verdict artifacts; migration; SQLC source/generated output and provenance hash; SQL-contract manifest/coverage; DB-gate reports; RLS/concurrency logs; separate migrator/runtime/raw-executor/maintainer logs; live ACL/owner/function-security reports; and the complete verification ledger.
+- Input: the accepted planning merge base; every Plan 01, 01A, 01E, 01G, and 01C implementation/repair commit including `1395997` and `b67ec68`; historical Plan 01B and 01F blocks plus Plans 01H and 01D verdict artifacts; migration; SQLC source/generated output and provenance hash; SQL-contract manifest/coverage; DB-gate reports; RLS/concurrency logs; separate migrator/runtime/raw-executor/maintainer logs; live ACL/owner/function-security reports; and the complete verification ledger.
 - Create: `docs/release/production-readiness/v2-033/reviews/02-schema-umbrella/review.md`
 - Create: `docs/release/production-readiness/v2-033/reviews/02-schema-umbrella/finding-resolution.json`
 - Create: `docs/release/production-readiness/v2-033/reviews/02-schema-umbrella/verification-commands.json`
@@ -27,8 +27,8 @@ The active V2-033 spec and Plan 00 control. Any discrepancy blocks slice approva
 ## Tasks
 
 - [ ] Dispatch a read-only Terra `xhigh` review focused on schema fidelity, append-only semantics, same-scope foreign keys, safe/raw projection separation, rollback compatibility, and migration risk.
-- [ ] Confirm historical Plan 01B records `BLOCK_SLICE_SCOPE` and Plans 01F and 01D each record `slice_scope_verdict: APPROVE_SLICE_SCOPE`; otherwise stop without reviewing or starting Plan 03.
-- [ ] Dispatch independent Luna `xhigh` reviews split between RLS/authorization/ACLs and migration/query/concurrency/verifier coverage. Supply the active spec, Plans 00/01/01A-01F, the complete commit range, and fresh evidence.
+- [ ] Confirm historical Plans 01B and 01F record `BLOCK_SLICE_SCOPE` and Plans 01H and 01D each record `slice_scope_verdict: APPROVE_SLICE_SCOPE`; otherwise stop without reviewing or starting Plan 03.
+- [ ] Dispatch independent Luna `xhigh` reviews split between RLS/authorization/ACLs and migration/query/concurrency/verifier coverage. Supply the active spec, Plans 00/01/01A-01H, the complete commit range, and fresh evidence.
 - [ ] Require findings first with severity, file/line, failure class, proof, and required invariant. Ignore formatting and speculative refactors.
 - [ ] Confirm a disposable admin bootstrap creates the three application groups as `NOLOGIN`, four distinct non-superuser/non-bypass login identities, and only the three matching group memberships. Require all four named DSNs, migration only through the migrator DSN, and runtime/raw/maintenance assertions only through their matching DSNs.
 - [ ] Confirm real-role tests deny no-context/cross-scope access, `SELECT raw_values_json`, `SELECT *`, `COPY`, raw `RETURNING`, direct delete, cross-group role escalation, and cleanup bypass; and prove only the fixed raw-reader and maintenance functions perform their bounded operations.
@@ -54,6 +54,6 @@ Push-Location services/core; go test -tags=integration ./internal/db -run "TestV
 ## Acceptance Criteria
 
 - [ ] No unresolved slice-owned RLS, immutability, migration, raw-access, or verifier finding remains.
-- [ ] Plan 02 reviewed all Plan 01, 01A, 01E, and 01C commits and the separate-role live-database evidence, not only the original Plan 01 commit.
+- [ ] Plan 02 reviewed all Plan 01, 01A, 01E, 01G, and 01C commits and the separate-role live-database evidence, not only the original Plan 01 commit.
 - [ ] Reviewers made no code changes; repairs and evidence are committed by the implementation owner to the same draft PR.
 - [ ] `slice_scope_verdict: APPROVE_SLICE_SCOPE` and `production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY` are recorded before Plan 03 starts; conditional approval is `BLOCK_SLICE_SCOPE`.
