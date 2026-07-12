@@ -4,6 +4,7 @@
   "plan_id": "V2-033-01C",
   "implementation_base": "86df7e725a98a96f2c74ab94f59198effa85dae9",
   "implementation_commit": "93baf0accfd8e0e95f3f1572233631a48c1fd6aa",
+  "plan_01d_repair_commit": "4d87ae8e0bebf48e5b1948a467e735aa9086b1b0",
   "branch": "codex/v2-033-parser-staging",
   "scope": "raw-evidence executor and maintenance database privileges only",
   "maintainability": {
@@ -46,6 +47,41 @@
       "working_directory": "services/core",
       "exit_code": 1,
       "summary": "The raw reader accepted a NULL limit because SQL three-valued logic bypassed NOT BETWEEN."
+    },
+    {
+      "phase": "RED",
+      "command": "go test ./internal/db -run \"TestV2033(MigrationDeclaresRawEvidenceAndMaintenancePrivileges|MigrationRevokesEveryFunctionFromUntrustedRoles)\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "Plan 01D repair RED: missing request/action NULL guards and all eight helper-function revokes."
+    },
+    {
+      "phase": "RED",
+      "command": "go test -tags=integration ./internal/db -run \"TestV2033ImportParser(RawExecutor|Maintenance)\" -count=1 -timeout=60s -v",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "Unset app.request_id plus NULL request argument returned raw evidence, and NULL cleanup action deleted a terminal row instead of returning SQLSTATE 22023."
+    },
+    {
+      "phase": "RED",
+      "command": "go test -tags=integration ./internal/db -run TestV2033ImportParserFunctionACLInventory -count=1 -timeout=60s -v",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "The eight helper functions remained executable by PUBLIC and all three application groups."
+    },
+    {
+      "phase": "RED",
+      "command": "go test ./internal/db -run TestV2033PrivateValidationHelpersRetainChecksAndRuntimeOnlyExecute -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "The first ACL repair experiment removed three named CHECK constraints and omitted the runtime-only EXECUTE grants required by PostgreSQL CHECK evaluation."
+    },
+    {
+      "phase": "GREEN",
+      "command": "go test ./internal/db -run \"TestV2033(MigrationDeclaresRawEvidenceAndMaintenancePrivileges|MigrationRevokesEveryFunctionFromUntrustedRoles|PrivateValidationHelpersRetainChecksAndRuntimeOnlyExecute)\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "NULL guards, exact revokes, preserved CHECK constraints, and the three minimal runtime-only validation grants passed focused source tests."
     }
   ],
   "verification": [
@@ -53,7 +89,7 @@
       "command": "node --experimental-strip-types --test scripts/repo/db-gate.test.mjs --test-name-pattern \"V2-033\"",
       "working_directory": ".",
       "exit_code": 0,
-      "summary": "123 tests passed, 0 failed in 143.6 seconds; the four V2-033 tests include raw-authority and cleanup-marker stable-code mutations."
+      "summary": "123 tests passed, 0 failed in 170.9 seconds; the V2-033 mutation case includes raw authority, cleanup marker, and representative removed-revoke drift."
     },
     {
       "command": "corepack pnpm db:migration:check --report json --spec V2-033",
@@ -65,16 +101,16 @@
       "command": "go test ./internal/db -run \"TestV2033|TestRLS\" -count=1 -timeout=120s",
       "working_directory": "services/core",
       "exit_code": 0,
-      "summary": "Package passed in 6.400 seconds after disposable V2-004 test bootstrap grants on 42 pre-existing tables; all three V2-033 tables were explicitly excluded from those grants."
+      "summary": "Package passed in 5.857 seconds after disposable V2-004 test bootstrap grants on 42 pre-existing tables; all three V2-033 tables were explicitly excluded from those grants."
     },
     {
       "command": "go test -tags=integration ./internal/db -run \"TestV2033ImportParser(RLS|Privileges|RawExecutor|Maintenance)\" -count=1 -timeout=90s -v",
       "working_directory": "services/core",
       "exit_code": 0,
-      "summary": "Four tests passed in 4.237 seconds against four distinct login pools on freshly migrated PostgreSQL 16.8."
+      "summary": "Five tests passed in 6.402 seconds against four distinct login pools on freshly migrated PostgreSQL 16.8, including the exact 13-function inventory, expired/case-bound denial, request mismatch/NULL denial, 2+1 pagination, and NULL-action row survival."
     },
     {
-      "command": "go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.29.0 generate --file C:\\Users\\Joel\\AppData\\Local\\Temp\\zapna-v2033-sqlc-review\\sqlc.yaml",
+      "command": "go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.29.0 generate --file C:\\Users\\Joel\\AppData\\Local\\Temp\\zapna-v2033-plan01d-repair\\sqlc.yaml",
       "working_directory": "services/core",
       "exit_code": 0,
       "summary": "Isolated native SQLC generation succeeded; native and tracked query-file hashes both equal 03582f002623c36f93aa6037f20e9c52ac91f0c57e9ea033c62406b63b88ffa2."
@@ -89,14 +125,14 @@
       "command": "git diff --check",
       "working_directory": ".",
       "exit_code": 0,
-      "summary": "Implementation diff contained no whitespace errors before commit 93baf0accfd8e0e95f3f1572233631a48c1fd6aa."
+      "summary": "Repair diff contained no whitespace errors before commit 4d87ae8e0bebf48e5b1948a467e735aa9086b1b0."
     }
   ],
   "hashes": {
-    "migration_sha256": "27536c376978a20b95b7c8c7f0a1088a598cb3806fd1b4c6aec07f305a381b92",
+    "migration_sha256": "76031ad7db07b472da12d930baf8b3cd64490be781549f3023c533748dec4c12",
     "query_sha256": "0695633db0ccd57ec63237f9228077a1942d31cc6421eb90b4688cda999aefaa",
     "generated_go_sha256": "03582f002623c36f93aa6037f20e9c52ac91f0c57e9ea033c62406b63b88ffa2",
-    "manifest_v2_sha256": "fcc993f334cdc40187e0c651c4f2981e077c543708f23eb514269f561f0e51a3"
+    "manifest_v2_sha256": "22bd4d1fca1db499961c9e8d533044341ff87b930772756076edcca968f1aa05"
   },
   "production_readiness": {
     "status": "blocked",
