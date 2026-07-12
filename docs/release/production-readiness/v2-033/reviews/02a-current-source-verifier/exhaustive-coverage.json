@@ -1,0 +1,111 @@
+{
+  "schema_version": "v2-033-current-source-exhaustive-coverage.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-02A",
+  "implementation_commit": "24253aa3d7f2ee4ef2363c7fe4daffa53491c022",
+  "inventory": {
+    "manifest_units": 89,
+    "executable_tokens": 6939,
+    "goose_statement_blocks": 11,
+    "goose_statement_blocks_source": "scripts/repo/contracts/v2-033-db-contract.v2.json structure.goose.statement_blocks",
+    "goose_annotations": 24,
+    "source_changing_mutations": 28254
+  },
+  "sharding": {
+    "algorithm": "zero_based_mutation_index_modulo_4",
+    "worker_count": 4,
+    "shard_totals": [7064, 7064, 7063, 7063],
+    "exact_once_focused_test": "fixed exhaustive modulo sharding assigns every entry exactly once"
+  },
+  "aggregate": {
+    "real_parse_attempts": 28254,
+    "owning_code_failures": 28254,
+    "synthetic_document_attempts": 0,
+    "elapsed_ms": 145130.544,
+    "test_duration_ms": 145134.3933,
+    "tap_total_duration_ms": 145288.0581,
+    "command_wall_seconds": 145.7,
+    "workers_started": 4,
+    "workers_joined": 4,
+    "active_workers_after_cleanup": 0,
+    "watchdog_ms": 235000,
+    "test_timeout_ms": 240000
+  },
+  "mutation_family_totals": {
+    "adjacent-swap": 6930,
+    "delete": 6939,
+    "goose-boundary-add": 11,
+    "goose-boundary-duplicate": 22,
+    "goose-boundary-move": 22,
+    "goose-boundary-remove": 22,
+    "goose-boundary-remove-all": 1,
+    "goose-boundary-wrap-table-ddl": 1,
+    "insert": 6939,
+    "replace": 6939,
+    "sqlc-directive-cardinality": 12,
+    "sqlc-directive-duplicate": 12,
+    "sqlc-directive-malformed": 12,
+    "sqlc-directive-move": 12,
+    "sqlc-directive-name": 12,
+    "sqlc-directive-remove": 12,
+    "unit-add": 89,
+    "unit-duplicate": 89,
+    "unit-omit": 89,
+    "unit-reorder": 89
+  },
+  "stable_code_totals": {
+    "DRIFT-DB-V2-033-DOWNSTREAM": 1470,
+    "DRIFT-DB-V2-033-FINALIZER": 2985,
+    "DRIFT-DB-V2-033-GUARD-POLICY": 2372,
+    "DRIFT-DB-V2-033-INSERT-INITIAL": 490,
+    "DRIFT-DB-V2-033-INSERT-PARENT": 1048,
+    "DRIFT-DB-V2-033-MUTATION-ACL": 372,
+    "DRIFT-DB-V2-033-MUTATION-FUNCTIONS": 2501,
+    "DRIFT-DB-V2-033-PAGINATION": 346,
+    "DRIFT-DB-V2-033-PARSER-INDEXES": 584,
+    "DRIFT-DB-V2-033-PARSER-RLS": 584,
+    "DRIFT-DB-V2-033-PARSER-TABLES": 1180,
+    "DRIFT-DB-V2-033-QUERY-SURFACE": 756,
+    "DRIFT-DB-V2-033-RAW-PROJECTION": 3276,
+    "DRIFT-DB-V2-033-ROW-INVARIANTS": 2075,
+    "DRIFT-DB-V2-033-RUN-INVARIANTS": 2766,
+    "DRIFT-DB-V2-033-RUNTIME-ROLE": 519,
+    "DRIFT-DB-V2-033-STAGED-ROW-IMMUTABLE": 1645,
+    "DRIFT-DB-V2-033-STATE-TRANSITIONS": 3285
+  },
+  "green_checkpoints": [
+    {
+      "phase": "pre_refactor_green",
+      "exit_code": 0,
+      "runner_elapsed_ms": 189258.128,
+      "tap_total_duration_ms": 189436.2555,
+      "command_wall_seconds": 189.8,
+      "summary": "All 28,254 current mutations reparsed and failed their owning stable code; zero synthetic attempts; cleanup 4/4/0."
+    },
+    {
+      "phase": "post_refactor_authoritative_green",
+      "exit_code": 0,
+      "runner_elapsed_ms": 145130.544,
+      "tap_total_duration_ms": 145288.0581,
+      "command_wall_seconds": 145.7,
+      "summary": "Shared current-source loader and fixed modulo selector retained the complete inventory and coverage below 240 seconds."
+    },
+    {
+      "phase": "full_module_serial_green",
+      "exit_code": 0,
+      "runner_elapsed_ms": 137532.186,
+      "tap_total_duration_ms": 142831.3321,
+      "command_wall_seconds": 143.5,
+      "summary": "23 tests passed, including deadline cleanup, shard-result fail-closed validation, and the complete exhaustive run."
+    }
+  ],
+  "cleanup_probe": {
+    "watchdog_ms": 1,
+    "stable_error_code": "SQL_CONTRACT_EXHAUSTIVE_TIMEOUT",
+    "workers_started": 4,
+    "workers_joined": 4,
+    "active_workers_after_cleanup": 0
+  },
+  "synthetic_document_attempts": 0,
+  "sampling_or_cache_shortcut": false
+}

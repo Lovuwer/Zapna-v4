@@ -1,0 +1,78 @@
+{
+  "schema_version": "v2-033-source-integrity.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-02A",
+  "hash_basis": "SHA-256 of committed Git blob bytes",
+  "planning_base_sha": "82f1778af583d7f24551f9c2dca297b18fec8aa2",
+  "implementation_head_sha": "24253aa3d7f2ee4ef2363c7fe4daffa53491c022",
+  "all_forbidden_sources_unchanged": true,
+  "forbidden_sources": [
+    {
+      "path": "services/core/migrations/202607110033_v2_033_import_parser.sql",
+      "before_sha256": "76031ad7db07b472da12d930baf8b3cd64490be781549f3023c533748dec4c12",
+      "after_sha256": "76031ad7db07b472da12d930baf8b3cd64490be781549f3023c533748dec4c12",
+      "unchanged": true
+    },
+    {
+      "path": "services/core/internal/db/queries/v2_033_import_parser.sql",
+      "before_sha256": "0695633db0ccd57ec63237f9228077a1942d31cc6421eb90b4688cda999aefaa",
+      "after_sha256": "0695633db0ccd57ec63237f9228077a1942d31cc6421eb90b4688cda999aefaa",
+      "unchanged": true
+    },
+    {
+      "path": "services/core/internal/db/queries_v2_033.go",
+      "before_sha256": "03582f002623c36f93aa6037f20e9c52ac91f0c57e9ea033c62406b63b88ffa2",
+      "after_sha256": "03582f002623c36f93aa6037f20e9c52ac91f0c57e9ea033c62406b63b88ffa2",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/repo/contracts/v2-033-db-contract.v2.json",
+      "before_sha256": "22bd4d1fca1db499961c9e8d533044341ff87b930772756076edcca968f1aa05",
+      "after_sha256": "22bd4d1fca1db499961c9e8d533044341ff87b930772756076edcca968f1aa05",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/repo/db-gate.ts",
+      "before_sha256": "0403617b50f7c4fbce312815216553b990559d38b2e5eb531e2a0031bdefed58",
+      "after_sha256": "0403617b50f7c4fbce312815216553b990559d38b2e5eb531e2a0031bdefed58",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/repo/db-gate.test.mjs",
+      "before_sha256": "f6b2a6daea3ce873600d2382e33db87f41ad1b06784fe11acb1459d668cfda77",
+      "after_sha256": "f6b2a6daea3ce873600d2382e33db87f41ad1b06784fe11acb1459d668cfda77",
+      "unchanged": true
+    },
+    {
+      "path": "tools/gate-runner/src/sql-contract/lexer.mjs",
+      "before_sha256": "68240d6ecbf22cd65fda97d1888caf50e6c04554a4bef4c05ba3751eafd5af1e",
+      "after_sha256": "68240d6ecbf22cd65fda97d1888caf50e6c04554a4bef4c05ba3751eafd5af1e",
+      "unchanged": true
+    },
+    {
+      "path": "tools/gate-runner/src/sql-contract/document.mjs",
+      "before_sha256": "c7e416cefd91b64463750362a6ca77023cefe8f1d022dcc350ed06c84940319f",
+      "after_sha256": "c7e416cefd91b64463750362a6ca77023cefe8f1d022dcc350ed06c84940319f",
+      "unchanged": true
+    },
+    {
+      "path": "tools/gate-runner/src/sql-contract/contracts.mjs",
+      "before_sha256": "eff1820d477a461ed2a83a682e43c5a3f4698e29a40a5da13b23efb54dccbcc8",
+      "after_sha256": "eff1820d477a461ed2a83a682e43c5a3f4698e29a40a5da13b23efb54dccbcc8",
+      "unchanged": true
+    },
+    {
+      "path": "tools/gate-runner/src/sql-contract/mutations.mjs",
+      "before_sha256": "14a8f8b2937ce778c19fe92a453e4dc02fcfa1e13f711efdf93d39888694971c",
+      "after_sha256": "14a8f8b2937ce778c19fe92a453e4dc02fcfa1e13f711efdf93d39888694971c",
+      "unchanged": true
+    }
+  ],
+  "allowed_implementation_files": [
+    "tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+    "tools/gate-runner/src/sql-contract/exhaustive-runner.mjs",
+    "tools/gate-runner/src/sql-contract/exhaustive-worker.mjs"
+  ],
+  "historical_plan_01g_01h_evidence_changed": false,
+  "seven_function_sql_contract_interface_changed": false
+}

@@ -1,0 +1,93 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-02A",
+  "branch": "codex/v2-033-parser-staging",
+  "planning_base": "82f1778af583d7f24551f9c2dca297b18fec8aa2",
+  "implementation_commit": "24253aa3d7f2ee4ef2363c7fe4daffa53491c022",
+  "tdd_evidence": [
+    {
+      "phase": "RED",
+      "command": "node --test --test-name-pattern=\"current V2-033 manifest inventory and exhaustive reparsing\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 1,
+      "duration_seconds": 0.6,
+      "summary": "Expected ERR_MODULE_NOT_FOUND for exhaustive-runner.mjs before either private module existed; TAP 0 passed and 1 failed."
+    },
+    {
+      "phase": "GREEN",
+      "command": "node --test --test-name-pattern=\"fixed exhaustive modulo|tiny exhaustive deadline\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 0,
+      "duration_seconds": 0.7,
+      "summary": "2 tests passed. Modulo assignment was exact once; a 1 ms timeout joined all four workers and left zero active workers."
+    },
+    {
+      "phase": "GREEN",
+      "command": "node --test --test-name-pattern=\"current V2-033 manifest inventory and exhaustive reparsing\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 0,
+      "duration_seconds": 189.8,
+      "summary": "First complete GREEN: 1 test passed; runner 189,258.128 ms; 28,254 real parses and owning-code failures; zero synthetic; cleanup 4/4/0."
+    },
+    {
+      "phase": "RED",
+      "command": "node --test --test-name-pattern=\"structured exhaustive shard results fail closed\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 1,
+      "duration_seconds": 0.6,
+      "summary": "Expected missing named export validateCurrentShardResult before per-shard structured-result validation was implemented; TAP total 198.5077 ms."
+    },
+    {
+      "phase": "GREEN",
+      "command": "node --test --test-name-pattern=\"structured exhaustive shard results fail closed|fixed exhaustive modulo|tiny exhaustive deadline|Goose boundary mutations\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 0,
+      "duration_seconds": 0.9,
+      "summary": "4 tests passed, including manifest-derived per-block Goose family ownership and fail-closed incomplete shard coverage."
+    }
+  ],
+  "verification": [
+    {
+      "command": "node --test --test-name-pattern=\"current V2-033 manifest inventory and exhaustive reparsing\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 0,
+      "duration_seconds": 145.7,
+      "summary": "Post-refactor authoritative focused run: 1/1 passed; 89 units, 6,939 tokens, 11 manifest-derived Goose blocks, 24 annotations, shards 7,064/7,064/7,063/7,063, 28,254 real parses and owning-code failures, zero synthetic, runner 145,130.544 ms, cleanup 4/4/0."
+    },
+    {
+      "command": "node --test --test-concurrency=1 tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 0,
+      "duration_seconds": 143.5,
+      "summary": "23 tests passed, 0 failed; exhaustive runner 137,532.186 ms and TAP total 142,831.3321 ms."
+    },
+    {
+      "command": "node --experimental-strip-types --test --test-name-pattern=\"V2-033\" scripts/repo/db-gate.test.mjs",
+      "exit_code": 0,
+      "duration_seconds": 67.0,
+      "summary": "Unchanged adapter suite passed 4/4, 0 failed; TAP total 66,668.5584 ms."
+    },
+    {
+      "command": "git diff --exit-code 82f1778af583d7f24551f9c2dca297b18fec8aa2 -- services/core/migrations/202607110033_v2_033_import_parser.sql services/core/internal/db/queries/v2_033_import_parser.sql services/core/internal/db/queries_v2_033.go scripts/repo/contracts/v2-033-db-contract.v2.json scripts/repo/db-gate.ts scripts/repo/db-gate.test.mjs tools/gate-runner/src/sql-contract/lexer.mjs tools/gate-runner/src/sql-contract/document.mjs tools/gate-runner/src/sql-contract/contracts.mjs tools/gate-runner/src/sql-contract/mutations.mjs",
+      "exit_code": 0,
+      "duration_seconds": 0.3,
+      "summary": "Every forbidden source is unchanged from the planning base."
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0,
+      "duration_seconds": 0.6,
+      "summary": "No whitespace errors."
+    },
+    {
+      "command": "node --check tools/gate-runner/src/sql-contract/exhaustive-runner.mjs; node --check tools/gate-runner/src/sql-contract/exhaustive-worker.mjs",
+      "exit_code": 0,
+      "duration_seconds": 0.9,
+      "summary": "Both private ESM modules passed syntax checking."
+    }
+  ],
+  "artifacts": [
+    "docs/release/production-readiness/v2-033/reviews/02a-current-source-verifier/exhaustive-coverage.json",
+    "docs/release/production-readiness/v2-033/reviews/02a-current-source-verifier/source-integrity.json",
+    "docs/release/production-readiness/v2-033/reviews/02a-current-source-verifier/verification-commands.json"
+  ],
+  "review_gate": {
+    "required_next_gate": "V2-033 Plan 02B independent Terra plus two-Luna review",
+    "slice_scope_status": "blocked_pending_plan_02b_review",
+    "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+  }
+}
