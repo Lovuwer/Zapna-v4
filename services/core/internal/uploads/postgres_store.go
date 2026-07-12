@@ -1,0 +1,169 @@
+package uploads
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/zapna/core/internal/audit"
+	coredb "github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/idempotency"
+)
+
+// PostgresUploadStore composes the generated V2-029 queries with the existing
+// tenant transaction, audit, and idempotency foundations. It owns no SQL.
+type PostgresUploadStore struct {
+	beginner    coredb.Beginner
+	idempotency *idempotency.PostgresStore
+	audit       audit.TxWriter
+}
+
+func NewPostgresUploadStore(beginner coredb.Beginner) *PostgresUploadStore {
+	return &PostgresUploadStore{
+		beginner:    beginner,
+		idempotency: idempotency.NewPostgresStore(beginner),
+		audit:       audit.NewPostgresWriter(beginner),
+	}
+}
+
+func (store *PostgresUploadStore) WithTenant(
+	ctx context.Context,
+	request UploadRequestContext,
+	fn func(context.Context, uploadTransaction) error,
+) error {
+	if store == nil || store.beginner == nil || store.idempotency == nil || store.audit == nil || fn == nil {
+		return ErrUploadConfiguration
+	}
+	return coredb.WithTenant(ctx, store.beginner, coredb.TenantContext{
+		TenantID:  request.Scope.TenantID,
+		RequestID: request.RequestID,
+		ActorID:   request.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		return fn(ctx, postgresUploadTransaction{
+			tx:          tx,
+			queries:     coredb.NewV2029Queries(tx),
+			idempotency: store.idempotency,
+			audit:       store.audit,
+		})
+	})
+}
+
+type postgresUploadTransaction struct {
+	tx          coredb.Tx
+	queries     coredb.V2029QueryModule
+	idempotency *idempotency.PostgresStore
+	audit       audit.TxWriter
+}
+
+func (transaction postgresUploadTransaction) GuardSnapshot(ctx context.Context, scope Scope) GuardSnapshot {
+	rows, err := transaction.queries.ListV2029UploadGuardSnapshot(ctx, coredb.ListV2029UploadGuardSnapshotParams{
+		TenantID: scope.TenantID,
+		StoreID:  scope.StoreID,
+		OutletID: scope.OutletID,
+	})
+	if err != nil {
+		return ResolveGuardSnapshot(nil, err)
+	}
+	policies := make([]GuardPolicyRow, len(rows))
+	for index, row := range rows {
+		policies[index] = GuardPolicyRow{Key: GuardKey(row.GuardKey), Enabled: row.Enabled}
+	}
+	return ResolveGuardSnapshot(policies, nil)
+}
+
+func (transaction postgresUploadTransaction) BeginCreate(ctx context.Context, record idempotency.Record) (idempotency.BeginResult, error) {
+	if transaction.idempotency == nil || transaction.tx == nil {
+		return idempotency.BeginResult{}, ErrUploadConfiguration
+	}
+	return transaction.idempotency.BeginTx(ctx, transaction.tx, record)
+}
+
+func (transaction postgresUploadTransaction) CreateUpload(ctx context.Context, record uploadRecord) (uploadRecord, error) {
+	row, err := transaction.queries.CreateV2029UploadObject(ctx, coredb.CreateV2029UploadObjectParams{
+		TenantID:                 record.Scope.TenantID,
+		StoreID:                  record.Scope.StoreID,
+		OutletID:                 record.Scope.OutletID,
+		UploadID:                 record.UploadID,
+		Kind:                     string(record.Kind),
+		OriginalFilename:         record.OriginalFilename,
+		DeclaredContentType:      record.DeclaredContentType,
+		StorageReferenceEnvelope: append([]byte(nil), record.StorageReferenceEnvelope...),
+		UploadedByActorID:        record.UploadedByActorID,
+		CreatedAt:                record.CreatedAt,
+	})
+	if err != nil {
+		return uploadRecord{}, err
+	}
+	return uploadRecordFromDB(row), nil
+}
+
+func (transaction postgresUploadTransaction) GetUploadForTransfer(ctx context.Context, scope Scope, uploadID string) (uploadRecord, error) {
+	row, err := transaction.queries.GetV2029UploadForFinalize(ctx, coredb.GetV2029UploadForFinalizeParams{
+		TenantID: scope.TenantID,
+		StoreID:  scope.StoreID,
+		OutletID: scope.OutletID,
+		UploadID: uploadID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uploadRecord{}, ErrUploadNotFound
+	}
+	if err != nil {
+		return uploadRecord{}, err
+	}
+	return uploadRecordFromDB(row), nil
+}
+
+func (transaction postgresUploadTransaction) WriteAudit(ctx context.Context, entry audit.Entry) error {
+	return audit.RequiredWriteTx(ctx, transaction.audit, transaction.tx, entry)
+}
+
+func (transaction postgresUploadTransaction) CompleteCreate(ctx context.Context, completion idempotency.ResourceCompletion) error {
+	if transaction.idempotency == nil || transaction.tx == nil {
+		return ErrUploadConfiguration
+	}
+	return transaction.idempotency.CompleteResourceTx(ctx, transaction.tx, completion)
+}
+
+func uploadRecordFromDB(row coredb.V2029UploadObject) uploadRecord {
+	record := uploadRecord{
+		Scope: Scope{
+			TenantID: row.TenantID,
+			StoreID:  row.StoreID,
+			OutletID: row.OutletID,
+		},
+		UploadID:                 row.UploadID,
+		Kind:                     UploadKind(row.Kind),
+		State:                    LifecycleState(row.State),
+		OriginalFilename:         row.OriginalFilename,
+		DeclaredContentType:      row.DeclaredContentType,
+		StorageReferenceEnvelope: append([]byte(nil), row.StorageReferenceEnvelope...),
+		ScanState:                ScanState(row.ScanState),
+		ProcessingState:          ProcessingState(row.ProcessingState),
+		UploadedByActorID:        row.UploadedByActorID,
+		WorkVersion:              row.WorkVersion,
+		CreatedAt:                row.CreatedAt,
+		UpdatedAt:                row.UpdatedAt,
+	}
+	if row.DetectedContentType.Valid {
+		record.DetectedContentType = row.DetectedContentType.String
+	}
+	if row.FinalSizeBytes.Valid {
+		record.FinalSizeBytes = row.FinalSizeBytes.Int64
+	}
+	if len(row.ContentSHA256) > 0 {
+		record.ContentSHA256 = hex.EncodeToString(row.ContentSHA256)
+	}
+	return record
+}
+
+var _ UploadTransactions = (*PostgresUploadStore)(nil)
+var _ uploadTransaction = postgresUploadTransaction{}
+
+func requirePostgresUploadTransaction(transaction postgresUploadTransaction) error {
+	if transaction.tx == nil || transaction.queries == nil || transaction.idempotency == nil || transaction.audit == nil {
+		return fmt.Errorf("%w: postgres upload transaction", ErrUploadConfiguration)
+	}
+	return nil
+}

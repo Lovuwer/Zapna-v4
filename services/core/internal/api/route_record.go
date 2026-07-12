@@ -42,6 +42,9 @@ const (
 	MiddlewareStepUpGuard                   = "step_up_guard"
 	MiddlewareHandler                       = "handler"
 	MiddlewareAuditResponse                 = "audit_response"
+
+	IdempotencyStrategyStoredResponse  = "stored_response"
+	IdempotencyStrategyResourceRefresh = "resource_refresh"
 )
 
 type PaginationMetadata struct {
@@ -69,6 +72,7 @@ type RouteRecord struct {
 	StepUpAction          string
 	StepUpActions         []string
 	IdempotencyScope      string
+	IdempotencyStrategy   string
 	CatalogGuard          string
 	CatalogEmergencyGuard string
 	RateLimitPolicyKey    string
@@ -113,6 +117,12 @@ func ValidateRouteRecord(record RouteRecord) error {
 	}
 	if routeRequiresIdempotency(record) && record.IdempotencyScope == "" {
 		return errors.New("mutating route requires idempotency scope")
+	}
+	if record.IdempotencyScope != "" && record.IdempotencyStrategy != IdempotencyStrategyStoredResponse && record.IdempotencyStrategy != IdempotencyStrategyResourceRefresh {
+		return errors.New("route idempotency strategy is not supported")
+	}
+	if record.IdempotencyScope == "" && record.IdempotencyStrategy != "" {
+		return errors.New("route idempotency strategy requires a scope")
 	}
 	if strings.HasPrefix(record.Path, "/v1/webhooks/") && record.AuthClass != AuthClassProviderSignature {
 		return errors.New("provider webhook route requires provider_signature auth")
@@ -165,6 +175,7 @@ func OperationFromRouteRecord(record RouteRecord) (huma.Operation, error) {
 		"x-zapna-capabilities":            append([]string(nil), record.Capabilities...),
 		"x-zapna-object-auth":             record.ObjectPredicate,
 		"x-zapna-idempotency-scope":       record.IdempotencyScope,
+		"x-zapna-idempotency-strategy":    record.IdempotencyStrategy,
 		"x-zapna-catalog-guard":           record.CatalogGuard,
 		"x-zapna-catalog-emergency-guard": record.CatalogEmergencyGuard,
 		"x-zapna-rate-limit":              record.RateLimitPolicyKey,
@@ -344,6 +355,9 @@ func normalizeRouteRecord(record RouteRecord) RouteRecord {
 	}
 	if len(record.Capabilities) == 0 && record.Capability != "" {
 		record.Capabilities = []string{record.Capability}
+	}
+	if record.IdempotencyScope != "" && record.IdempotencyStrategy == "" {
+		record.IdempotencyStrategy = IdempotencyStrategyStoredResponse
 	}
 	return record
 }
