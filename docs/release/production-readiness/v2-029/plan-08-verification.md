@@ -80,4 +80,4 @@ residual_blocker: Real staging/deployment evidence, protected-main review produc
 
 Plan 08 task and acceptance boxes intentionally remain unchecked because its plan explicitly requires all missing staging evidence to leave the slice blocked. Local implementation is review-clean; this is not production approval.
 
-**Evidence/status commit:** Pending this record's status commit.
+**Evidence/status commit:** `b77fbabef0dac5ebdc0c6b0a256de95fa4633a7a`.

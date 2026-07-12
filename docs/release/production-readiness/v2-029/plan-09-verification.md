@@ -30,3 +30,5 @@ residual_blocker: Plan 08 staging/deployment evidence and trusted-main review-pr
 ```
 
 PR #3 must remain draft. Plan 09 review-procedure and production-ready boxes remain unchecked.
+
+**Prerequisite-block/status commit:** `b77fbabef0dac5ebdc0c6b0a256de95fa4633a7a`.
