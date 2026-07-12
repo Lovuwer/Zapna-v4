@@ -1,0 +1,83 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-01G",
+  "branch": "codex/v2-033-parser-staging",
+  "plan_commit": "815d054",
+  "implementation_commits": [
+    "797c090",
+    "0bf67d4"
+  ],
+  "tdd_evidence": [
+    {
+      "phase": "RED",
+      "command": "node --test --test-name-pattern \"source-changing|manifest v2|SQLC directive|Goose sections|Goose boundary|dollar strings|lexer preserves|lexer marks|canonicalization has exactly\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 1,
+      "summary": "10 tests ran, 0 passed, and 10 failed for the six Plan 01F classes: schema v2/source reparse, SQLC, Goose, contextual dollar data, prefixed/concatenated lexical behavior, and case families."
+    },
+    {
+      "phase": "RED",
+      "command": "node --test --test-name-pattern \"manifest v2 owns exact SQLC\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 1,
+      "summary": "The exact SQLC v1.29 annotation inventory failed on execresult/batch cardinalities before the shared internal grammar was added."
+    },
+    {
+      "phase": "RED",
+      "command": "node --test --test-name-pattern \"reparses five benign\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 1,
+      "summary": "The real-source benign-family test failed because benign-whitespace was not yet implemented at the shared mutation seam."
+    },
+    {
+      "phase": "GREEN",
+      "command": "node --test --test-name-pattern \"reparses five benign\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 0,
+      "summary": "1 test passed. Real reparses: whitespace 71, comments 71, keyword case 71, dollar delimiter 12, and unquoted identifier case 71."
+    }
+  ],
+  "verification": [
+    {
+      "command": "node --test tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 0,
+      "summary": "17 tests passed, 0 failed. 23,636/23,636 source-changing mutations were reparsed, synthetic attempts were zero, exhaustive time was 168.052 seconds, and total time was 170.601 seconds."
+    },
+    {
+      "command": "node --experimental-strip-types --test scripts/repo/db-gate.test.mjs --test-name-pattern \"V2-033\"",
+      "exit_code": 0,
+      "summary": "122 tests passed, 0 failed in 81.8 seconds; all three V2-033 adapter tests passed. The plan-order trailing Node option runs the full file."
+    },
+    {
+      "command": "corepack pnpm db:migration:check --report json --spec V2-033",
+      "exit_code": 0,
+      "summary": "74 checks passed, 0 failed, 0 warnings in 38.9 seconds."
+    },
+    {
+      "command": "git diff --check 7fadb71da7b72d5f360a3962c68e75edebedacdb..0bf67d4",
+      "exit_code": 0,
+      "summary": "No whitespace errors in the complete Plan 01G range."
+    },
+    {
+      "command": "git diff --exit-code 7fadb71da7b72d5f360a3962c68e75edebedacdb..0bf67d4 -- services/core/migrations/202607110033_v2_033_import_parser.sql services/core/internal/db/queries/v2_033_import_parser.sql services/core/internal/db/queries_v2_033.go",
+      "exit_code": 0,
+      "summary": "The production migration, SQLC query source, and generated Go are byte-identical to the Plan 01G base."
+    },
+    {
+      "command": "Get-FileHash -Algorithm SHA256 services/core/migrations/202607110033_v2_033_import_parser.sql, services/core/internal/db/queries/v2_033_import_parser.sql, services/core/internal/db/queries_v2_033.go, scripts/repo/contracts/v2-033-db-contract.v2.json",
+      "exit_code": 0,
+      "summary": "SHA-256 values match coverage-report.json. Git blob identities for all three forbidden production files also match 7fadb71."
+    }
+  ],
+  "sqlc_regeneration": {
+    "status": "not_run_not_required",
+    "reason": "Plan 01G changed no migration, SQLC query, or generated Go bytes; the explicit base diff and blob/hash equality passed."
+  },
+  "artifacts": [
+    "docs/release/production-readiness/v2-033/reviews/01f-sql-contract/finding-resolution.json",
+    "docs/release/production-readiness/v2-033/reviews/01g-sql-contract/coverage-report.json",
+    "docs/release/production-readiness/v2-033/reviews/01g-sql-contract/verification-commands.json"
+  ],
+  "review_gate": {
+    "required_next_gate": "V2-033 Plan 01H independent Terra and two-Luna xhigh review",
+    "slice_scope_status": "awaiting_review",
+    "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+  }
+}

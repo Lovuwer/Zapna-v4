@@ -37,7 +37,7 @@
       "command": "node --test tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
       "working_directory": ".",
       "exit_code": 0,
-      "summary": "8 tests passed, 0 failed in 40.33 seconds. The 60-second-bounded exhaustive subtest verified 23,499 token/unit mutations and every-unit benign transforms."
+      "summary": "8 tests passed, 0 failed in 40.33 seconds. The 60-second-bounded exhaustive subtest verified 23,499 token/unit mutations and every-unit benign transforms. Historical classification: synthetic-document-only mutation verification; real_parse_attempts=0 and synthetic_document_attempts=23499. Plan 01G supersedes this evidence without changing the recorded command, exit, timing, or mutation count."
     },
     {
       "phase": "RED",
@@ -127,8 +127,17 @@
     "docs/release/production-readiness/v2-033/reviews/01e-sql-contract/verification-commands.json"
   ],
   "production_readiness": {
-    "status": "not_evaluated",
-    "required_next_gate": "V2-033 Plan 01F independent Terra and two-Luna xhigh review",
+    "status": "blocked",
+    "required_next_gate": "V2-033 Plan 01H independent Terra and two-Luna xhigh review of Plan 01G",
     "external_blocker": "V2-004 production evidence for externally provisioned database roles remains required."
+  },
+  "historical_review": {
+    "slice_scope_verdict": "BLOCK_SLICE_SCOPE",
+    "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+    "superseded_by": [
+      "V2-033-01G",
+      "V2-033-01H"
+    ],
+    "reason": "Plan 01F proved the historical exhaustive loop verified synthetic changed.document values instead of reparsing every changed source and found incomplete SQLC, Goose, dollar-body, lexer, benign-family, and performance evidence."
   }
 }

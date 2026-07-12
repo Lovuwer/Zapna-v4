@@ -19,6 +19,8 @@ Plan 01E implementation is committed, but Plan 01F is now historical `BLOCK_SLIC
 
 Plans 01G/01H are decision-complete in `docs/plans/V2-033/`. Plan 01C and Plans 03+ remain blocked until Plan 01H records `APPROVE_SLICE_SCOPE`. The production migration, SQLC query source, and generated Go are forbidden Plan 01G edit targets.
 
+Plan 01G implementation is now committed at `797c090` plus benign-family evidence repair `0bf67d4`. The final exhaustive run reparsed all 23,636 source-changing mutations with zero synthetic attempts in 168.052 seconds, and five benign families were reparsed through the same shared mutation/parser seam. Manifest v2 owns 71 units, 12 SQLC directives, all 10 SQLC v1.29 cardinalities, and nine balanced nonnested Goose blocks. The three forbidden production files remain byte-identical to `7fadb71`. Plan 01H review remains the next gate; this progress statement is not slice approval.
+
 ## Branch And Scope
 
 - Worktree: `C:\Users\Joel\.config\superpowers\worktrees\Zapna-v3-master\codex-v2-033-parser-staging`

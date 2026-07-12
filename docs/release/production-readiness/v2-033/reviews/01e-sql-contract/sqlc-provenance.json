@@ -42,5 +42,11 @@
   "cleanup": {
     "temporary_config_removed": true,
     "temporary_output_removed": true
+  },
+  "historical_manifest": {
+    "contract_id": "v2-033-db-contract.v1",
+    "status": "superseded",
+    "superseded_by": "scripts/repo/contracts/v2-033-db-contract.v2.json",
+    "note": "Historical hashes and SQLC generation results above are unchanged. Plan 01G replaces only the verifier manifest and evidence semantics; production SQL stayed byte-identical."
   }
 }
