@@ -25,6 +25,11 @@ const (
 	xlsxContentWorkbook  = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
 	xlsxContentWorksheet = "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
 	xlsxContentTable     = "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"
+	xlsxContentStyles    = "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"
+	xlsxContentStrings   = "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"
+	xlsxContentTheme     = "application/vnd.openxmlformats-officedocument.theme+xml"
+	xlsxContentCoreProps = "application/vnd.openxmlformats-package.core-properties+xml"
+	xlsxContentExtProps  = "application/vnd.openxmlformats-officedocument.extended-properties+xml"
 )
 
 type xlsxRelationshipKind string
@@ -59,7 +64,6 @@ type xlsxPartFacts struct {
 	formula         bool
 	definedName     bool
 	dde             bool
-	tableFormula    bool
 	sheetReferences []xlsxSheetReference
 }
 
@@ -173,7 +177,7 @@ func (model *xlsxPackageModel) inspectStartElement(part string, start xml.StartE
 	if local == "c" {
 		facts.cells++
 	}
-	if local == "f" {
+	if isXLSXFormulaElement(local) {
 		facts.formula = true
 	}
 	if local == "definedname" {
@@ -181,9 +185,6 @@ func (model *xlsxPackageModel) inspectStartElement(part string, start xml.StartE
 	}
 	if strings.Contains(local, "dde") {
 		facts.dde = true
-	}
-	if local == "calculatedcolumnformula" || local == "totalsrowformula" {
-		facts.tableFormula = true
 	}
 	if part == "xl/workbook.xml" && local == "sheet" {
 		reference, err := parseXLSXSheetReference(start.Attr)
@@ -277,6 +278,9 @@ func (model *xlsxPackageModel) resolveRelationshipGraph() error {
 			}
 			relationship.kind = kind
 			relationship.resolvedTarget = resolved
+			if !model.validRelationshipDestination(owner, *relationship) {
+				return unsafeXLSXProblem()
+			}
 		}
 		model.relationships[owner] = relationships
 	}
@@ -351,7 +355,7 @@ func (model xlsxPackageModel) validateActiveContent(limits ParserLimits) error {
 	}
 	for table := range model.tables {
 		facts := model.facts[table]
-		if facts == nil || facts.formula || facts.tableFormula || facts.dde {
+		if facts == nil || facts.formula || facts.dde {
 			return unsafeXLSXProblem()
 		}
 	}
@@ -359,25 +363,26 @@ func (model xlsxPackageModel) validateActiveContent(limits ParserLimits) error {
 }
 
 func resolveXLSXRelationshipTarget(owner, target string, parts map[string]*zip.File) (string, error) {
-	if target == "" || strings.ContainsAny(target, "\\%") || strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") || containsControlRune(target) {
+	if target == "" || strings.ContainsAny(target, "\\%") || strings.HasPrefix(target, "//") || containsControlRune(target) {
 		return "", unsafeXLSXProblem()
 	}
 	parsed, err := url.Parse(target)
 	if err != nil || parsed.IsAbs() || parsed.Scheme != "" || parsed.Host != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return "", unsafeXLSXProblem()
 	}
-	segments := strings.Split(target, "/")
-	for _, segment := range segments {
-		if segment == "" || segment == "." || segment == ".." {
+	packageAbsolute := strings.HasPrefix(target, "/")
+	cleanTarget := target
+	base := ""
+	if packageAbsolute {
+		cleanTarget = strings.TrimPrefix(target, "/")
+		if cleanTarget == "" || strings.HasPrefix(cleanTarget, "/") {
 			return "", unsafeXLSXProblem()
 		}
-	}
-	base := ""
-	if owner != "" {
+	} else if owner != "" {
 		base = path.Dir(owner)
 	}
-	resolved := path.Join(base, target)
-	if resolved == "." || strings.HasPrefix(resolved, "../") {
+	resolved := path.Clean(path.Join(base, cleanTarget))
+	if resolved == "." || resolved == ".." || path.IsAbs(resolved) || strings.HasPrefix(resolved, "../") {
 		return "", unsafeXLSXProblem()
 	}
 	key := strings.ToLower(resolved)
@@ -386,6 +391,41 @@ func resolveXLSXRelationshipTarget(owner, target string, parts map[string]*zip.F
 		return "", unsafeXLSXProblem()
 	}
 	return key, nil
+}
+
+func (model xlsxPackageModel) validRelationshipDestination(owner string, relationship xlsxRelationship) bool {
+	expectedContentType := map[xlsxRelationshipKind]string{
+		xlsxRelationshipOfficeDocument: xlsxContentWorkbook,
+		xlsxRelationshipWorksheet:      xlsxContentWorksheet,
+		xlsxRelationshipTable:          xlsxContentTable,
+		xlsxRelationshipStyles:         xlsxContentStyles,
+		xlsxRelationshipSharedStrings:  xlsxContentStrings,
+		xlsxRelationshipTheme:          xlsxContentTheme,
+		xlsxRelationshipCoreProperties: xlsxContentCoreProps,
+		xlsxRelationshipExtendedProps:  xlsxContentExtProps,
+	}[relationship.kind]
+	if expectedContentType == "" || model.contentTypes[relationship.resolvedTarget] != expectedContentType {
+		return false
+	}
+	switch relationship.kind {
+	case xlsxRelationshipOfficeDocument, xlsxRelationshipCoreProperties, xlsxRelationshipExtendedProps:
+		return owner == ""
+	case xlsxRelationshipWorksheet, xlsxRelationshipStyles, xlsxRelationshipSharedStrings, xlsxRelationshipTheme:
+		return owner == "xl/workbook.xml"
+	case xlsxRelationshipTable:
+		return model.contentTypes[owner] == xlsxContentWorksheet
+	default:
+		return false
+	}
+}
+
+func isXLSXFormulaElement(localName string) bool {
+	switch localName {
+	case "f", "formula", "formula1", "formula2", "calculatedcolumnformula", "totalsrowformula":
+		return true
+	default:
+		return false
+	}
 }
 
 func relationshipOwner(relationshipPart string) (string, bool) {

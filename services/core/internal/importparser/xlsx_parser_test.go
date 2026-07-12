@@ -78,16 +78,43 @@ func TestXLSXFormulaAndActiveContentCannotRelocateAroundPreflight(t *testing.T) 
 		"table calculated formula": {
 			sheets: []xlsxFixtureSheet{{name: "Stock", rows: [][]string{{"ItemDesc"}, {"Tea"}}}},
 			extraEntries: map[string]string{
-				"xl/worksheets/_rels/sheet1.xml.rels": worksheetRelationships(`<Relationship Id="rIdTable" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="tables/table1.xml"/>`),
-				"xl/worksheets/tables/table1.xml":     `<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><tableColumns><tableColumn id="1" name="Price"><calculatedColumnFormula>SyntheticSecret+1</calculatedColumnFormula></tableColumn></tableColumns></table>`,
+				"xl/worksheets/_rels/sheet1.xml.rels": worksheetRelationships(`<Relationship Id="rIdTable" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/>`),
+				"xl/tables/table1.xml":                `<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><tableColumns><tableColumn id="1" name="Price"><calculatedColumnFormula>SyntheticSecret+1</calculatedColumnFormula></tableColumn></tableColumns></table>`,
 			},
-			extraContentTypes: `<Override PartName="/xl/worksheets/tables/table1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>`,
+			extraContentTypes: `<Override PartName="/xl/tables/table1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>`,
 		},
 		"defined name": {sheets: []xlsxFixtureSheet{{name: "Stock"}}, workbookExtra: `<definedNames><definedName name="SyntheticSecret">Stock!$A$1</definedName></definedNames>`},
 		"dde link":     {sheets: []xlsxFixtureSheet{{name: "Stock"}}, extraWorkbookRels: `<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/ddeLink" Target="ddeLinks/ddeLink1.xml"/>`, extraEntries: map[string]string{"xl/ddeLinks/ddeLink1.xml": `<ddeLink/>`}},
 	}
 	for name, spec := range tests {
 		t.Run(name, func(t *testing.T) { assertUnsafeXLSX(t, generatedXLSXFixture(t, spec)) })
+	}
+}
+
+func TestXLSXExactFormulaElementsFailInResolvedWorksheet(t *testing.T) {
+	for _, element := range []string{"f", "formula", "formula1", "formula2", "calculatedColumnFormula", "totalsRowFormula"} {
+		t.Run(element, func(t *testing.T) {
+			xml := fixtureWorksheetXML([][]string{{"ItemDesc"}, {"Tea"}})
+			xml = strings.Replace(xml, `</worksheet>`, `<conditionalFormatting><cfRule><`+element+`>SyntheticSecret</`+element+`></cfRule></conditionalFormatting></worksheet>`, 1)
+			assertPreflightUnsafeXLSX(t, generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock", xml: xml}}}))
+		})
+	}
+	t.Run("non formula control", func(t *testing.T) {
+		xml := fixtureWorksheetXML([][]string{{"ItemDesc"}, {"Tea"}})
+		xml = strings.Replace(xml, `</worksheet>`, `<formulaValue>SyntheticSecret</formulaValue></worksheet>`, 1)
+		fixture := generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock", xml: xml}}})
+		result, _, err := parseXLSXFixture(t, fixture, DefaultParserLimits())
+		if err != nil || result.RowCountStaged != 1 {
+			t.Fatalf("non-formula control result=%#v err=%v", result, err)
+		}
+	})
+}
+
+func TestXLSXExcelizeGeneratedSafeTableUsesStandardRelativeRelationship(t *testing.T) {
+	fixture := generatedExcelizeTableFixture(t)
+	result, consumer, err := parseXLSXFixture(t, fixture, DefaultParserLimits())
+	if err != nil || result.RowCountStaged != 1 || len(consumer.rows) != 1 || !consumer.committed || consumer.aborted {
+		t.Fatalf("generated safe table result=%#v consumer=%#v err=%v", result, consumer, err)
 	}
 }
 
@@ -101,17 +128,19 @@ func TestXLSXXMLLimitAndNestingDepthFailClosed(t *testing.T) {
 func TestXLSXRelationshipTargetsResolveFailClosed(t *testing.T) {
 	invalid := map[string]xlsxFixtureSheet{
 		"external":          {name: "Stock", relationshipTarget: "https://example.invalid/sheet.xml"},
-		"absolute":          {name: "Stock", relationshipTarget: "/xl/worksheets/sheet1.xml"},
+		"absolute escape":   {name: "Stock", relationshipTarget: "/../../outside.xml"},
 		"scheme":            {name: "Stock", relationshipTarget: "file:worksheets/sheet1.xml"},
+		"drive":             {name: "Stock", relationshipTarget: "C:/worksheets/sheet1.xml"},
 		"host":              {name: "Stock", relationshipTarget: "//example.invalid/sheet.xml"},
 		"unc":               {name: "Stock", relationshipTarget: `\\server\share\sheet.xml`},
 		"backslash":         {name: "Stock", relationshipTarget: `worksheets\sheet1.xml`},
 		"control":           {name: "Stock", relationshipTarget: "worksheets/\x01sheet.xml"},
 		"query":             {name: "Stock", relationshipTarget: "worksheets/sheet1.xml?x=1"},
 		"fragment":          {name: "Stock", relationshipTarget: "worksheets/sheet1.xml#x"},
-		"traversal":         {name: "Stock", relationshipTarget: "../sheet1.xml"},
+		"root escape":       {name: "Stock", relationshipTarget: "../../outside.xml"},
 		"missing":           {name: "Stock", relationshipTarget: "worksheets/missing.xml"},
 		"target mode":       {name: "Stock", relationshipTargetMode: "Internal"},
+		"external mode":     {name: "Stock", relationshipTargetMode: "External"},
 		"target case":       {name: "Stock", relationshipTarget: "WORKSHEETS/sheet1.xml"},
 		"target whitespace": {name: "Stock", relationshipTarget: " worksheets/sheet1.xml"},
 		"type case":         {name: "Stock", relationshipType: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/Worksheet"},
@@ -123,6 +152,14 @@ func TestXLSXRelationshipTargetsResolveFailClosed(t *testing.T) {
 	}
 	t.Run("duplicate id", func(t *testing.T) {
 		assertPreflightUnsafeXLSX(t, generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock"}}, extraWorkbookRels: `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>`}))
+	})
+	t.Run("wrong destination content type", func(t *testing.T) {
+		fixture := generatedXLSXFixture(t, xlsxFixtureSpec{
+			sheets:            []xlsxFixtureSheet{{name: "Stock", relationshipTarget: "styles.xml"}},
+			extraEntries:      map[string]string{"xl/styles.xml": `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>`},
+			extraContentTypes: `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>`,
+		})
+		assertPreflightUnsafeXLSX(t, fixture)
 	})
 	t.Run("valid relative relocated", func(t *testing.T) {
 		fixture := generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock", partName: "xl/sheets/stock.xml", relationshipTarget: "sheets/stock.xml", rows: [][]string{{"ItemDesc"}, {"Tea"}}}}})

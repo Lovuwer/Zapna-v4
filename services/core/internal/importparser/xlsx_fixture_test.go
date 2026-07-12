@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/xuri/excelize/v2"
 )
 
 type xlsxFixtureSheet struct {
@@ -112,6 +114,28 @@ func generatedXLSXFixture(t *testing.T, spec xlsxFixtureSpec) []byte {
 		t.Fatalf("close XLSX fixture: %v", err)
 	}
 	return output.Bytes()
+}
+
+func generatedExcelizeTableFixture(t *testing.T) []byte {
+	t.Helper()
+	workbook := excelize.NewFile()
+	defer workbook.Close()
+	if err := workbook.SetSheetName("Sheet1", "Stock"); err != nil {
+		t.Fatalf("rename generated table sheet: %v", err)
+	}
+	for cell, value := range map[string]string{"A1": "ItemDesc", "B1": "Rate", "A2": "Tea", "B2": "10.50"} {
+		if err := workbook.SetCellStr("Stock", cell, value); err != nil {
+			t.Fatalf("set generated table cell %s: %v", cell, err)
+		}
+	}
+	if err := workbook.AddTable("Stock", &excelize.Table{Range: "A1:B2", Name: "StockTable"}); err != nil {
+		t.Fatalf("add generated table: %v", err)
+	}
+	buffer, err := workbook.WriteToBuffer()
+	if err != nil {
+		t.Fatalf("write generated table workbook: %v", err)
+	}
+	return buffer.Bytes()
 }
 
 func fixtureWorksheetWithCells(cells int) string {
