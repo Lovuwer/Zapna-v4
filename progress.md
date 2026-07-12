@@ -6,18 +6,13 @@
 
 This direction is a required design and review gate for all remaining work. In particular, the SQL-contract verifier must be implemented as a deep reusable module under `tools/gate-runner`, not as more V2-033-local regex or slicing logic in `scripts/repo/db-gate.ts` or `scripts/repo/db-gate.test.mjs`.
 
-## Current Resume Point: Plan 02 Umbrella Review
+## Current Resume Point: Mandatory Plans 02A And 02B
 
-Plan 01E implementation is committed, but Plan 01F is now historical `BLOCK_SLICE_SCOPE`. Six findings require a mandatory Plan 01G/01H repair pair before Plan 01C or any later implementation:
+Plan 02 R1 is now historical `BLOCK_SLICE_SCOPE`. Legitimate Plan 01C migration growth left the historical Plan 01G/01H exhaustive run stale: the current checked-in contract contains 89 units, 6,939 executable tokens, 11 Goose blocks, 24 annotations, and 28,254 source-changing mutations. The current manifest passes the existing adapter, but the branch does not yet have reliable current-source exhaustive proof for that inventory.
 
-- Every mutation must return changed source plus context and reparse it through `parseSqlContractDocument`; synthetic `changed.document` verification is forbidden.
-- Manifest v2 must own exact SQLC names/cardinalities and Goose Up/Down plus nine balanced nonnested StatementBegin/End blocks.
-- Dollar bodies must be contextual; ordinary dollar data stays atomic.
-- The lexer must model all locked PostgreSQL string/identifier prefixes, escape parity, and adjacent-newline concatenation.
-- Exactly five transforms are benign, including unquoted-identifier case folding; quoted/string/dollar-data case drift is not benign.
-- Exhaustive evidence must show every source-changing mutation was really reparsed, zero synthetic attempts, and wall time under 240 seconds without sampling.
+Plans 02A and 02B are therefore mandatory before the Plan 02 umbrella review can approve or Plan 03 can start. Plan 02A is limited to the existing SQL-contract test plus two private runner/worker modules. It must use four fixed shards (`7,064/7,064/7,063/7,063`), 28,254 real parses, 28,254 owning-code failures, zero synthetic parses, a 235-second parent watchdog, complete worker cleanup, and total time below 240 seconds. Production SQL, SQLC source, generated Go, manifest, DB-gate files, and the seven-function shared verifier interface remain unchanged.
 
-Plans 01G/01H are decision-complete in `docs/plans/V2-033/`. Plan 01C and Plans 03+ remain blocked until Plan 01H records `APPROVE_SLICE_SCOPE`. The production migration, SQLC query source, and generated Go are forbidden Plan 01G edit targets.
+The decision-complete repair/review plans are `docs/plans/V2-033/V2-033-02A-current-source-sql-contract-verifier-repair.md` and `docs/plans/V2-033/V2-033-02B-current-source-sql-contract-verifier-review.md`. Plan 02B requires independent Terra plus two Luna read-only reviews. Historical Plan 01G/01H evidence remains unchanged.
 
 Plan 01G implementation is now committed at `797c090` plus benign-family evidence repair `0bf67d4`. The final exhaustive run reparsed all 23,636 source-changing mutations with zero synthetic attempts in 168.052 seconds, and five benign families were reparsed through the same shared mutation/parser seam. Manifest v2 owns 71 units, 12 SQLC directives, all 10 SQLC v1.29 cardinalities, and nine balanced nonnested Goose blocks. The three forbidden production files remain byte-identical to `7fadb71`. Plan 01H review remains the next gate; this progress statement is not slice approval.
 
@@ -35,7 +30,7 @@ Plan 01D R2 is now unanimously review-clean for slice scope at `5d7ceab`. Read-o
 
 - Worktree: `C:\Users\Joel\.config\superpowers\worktrees\Zapna-v3-master\codex-v2-033-parser-staging`
 - Branch: `codex/v2-033-parser-staging`
-- Current HEAD before this progress commit: `d5d4b7cd7a0e23a9774883bf549577129389101b`
+- Planning base before this progress commit: `82f1778af583d7f24551f9c2dca297b18fec8aa2`
 - Branch position: 10 commits ahead of `origin/main` when this file was created.
 - Remote branch has not been pushed and no PR has been opened.
 - Authorized implementation scope remains V2-033 independent work only. Do not integrate V2-029 and do not begin Plan 09 or later.
@@ -78,7 +73,7 @@ The Plan 01A evidence ledger records:
 
 Do not repeat these claims without running fresh verification for the new head.
 
-## Current Blocker
+## Historical Verifier Blocker
 
 Plan 01B has failed two independent review rounds with `BLOCK_SLICE_SCOPE`. Reviewers found the current migration/query behavior correct, but the verifier still accepts executable drift. Examples reproduced outside the worktree include:
 
@@ -118,13 +113,11 @@ Plan 01C must not start until Plan 01F records `APPROVE_SLICE_SCOPE`. Plan 01B i
 
 ## Remaining Independent Delivery Sequence
 
-After Plan 01H approval:
-
-1. Execute Plan 01D review for the committed Plan 01C raw-evidence/maintenance privilege separation.
-2. Run the Plan 02 umbrella schema/RLS/immutability review.
-3. Push `codex/v2-033-parser-staging` and open the single draft PR only after the repaired schema boundary is review-clean.
-4. Execute implementation/review pairs `03->04`, `05->06`, and `07->08` sequentially.
-5. Stop. Do not integrate V2-029 or start Plan 09 in this independent tranche.
+1. Execute Plan 02A with strict TDD and fresh current-source evidence.
+2. Run Plan 02B's three independent read-only review scopes; repair and repeat only for material findings.
+3. Rerun the Plan 02 umbrella schema/RLS/immutability review after Plan 02B records `APPROVE_SLICE_SCOPE`.
+4. Push `codex/v2-033-parser-staging` and open the single draft PR only after the repaired schema boundary is review-clean.
+5. Execute implementation/review pairs `03->04`, `05->06`, and `07->08` sequentially, then stop without integrating V2-029 or starting Plan 09.
 
 The missing representative pilot CSV/XLSX remains `external_evidence`: Plans 05-08 may receive slice approval with that classification, but full production readiness remains blocked.
 
