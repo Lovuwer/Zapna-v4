@@ -975,10 +975,64 @@ function v2029RecordingResolvesCentralFacade(recording, source, functions) {
   const enclosingFunction = functions.find((candidate) =>
     candidate.bodyStart < recording.start && recording.end <= candidate.bodyEnd);
   if (!enclosingFunction) return false;
-  const functionPrefix = maskGoNonCode(source.slice(enclosingFunction.start, recording.start));
-  const escapedAlias = escapeRegExp(canonicalAlias);
-  return !new RegExp(`\\b(?:var\\s+)?${escapedAlias}\\s*:=`).test(functionPrefix)
-    && !new RegExp(`\\([^)]*\\b${escapedAlias}\\s+(?:\\*?[a-zA-Z_]|\\[)`).test(functionPrefix);
+  const header = source.slice(enclosingFunction.start, enclosingFunction.bodyStart);
+  const bodyPrefix = source.slice(enclosingFunction.bodyStart + 1, recording.start);
+  return !goPackageDeclaresIdentifier(fileSource, canonicalAlias)
+    && !goFunctionHeaderDeclaresIdentifier(header, canonicalAlias)
+    && !goActiveLocalBinding(bodyPrefix, canonicalAlias);
+}
+
+function goPackageDeclaresIdentifier(source, identifier) {
+  const masked = [...maskGoNonCode(source)];
+  for (const declaration of findGoFunctionBodies(source)) {
+    for (let index = declaration.bodyStart; index < declaration.bodyEnd; index += 1) {
+      if (masked[index] !== "\n" && masked[index] !== "\r") masked[index] = " ";
+    }
+  }
+  const packageCode = masked.join("");
+  const escaped = escapeRegExp(identifier);
+  return new RegExp(`\\b(?:var|const|type)\\s+${escaped}\\b`).test(packageCode)
+    || new RegExp(`\\b(?:var|const|type)\\s*\\([\\s\\S]*?(?:^|\\n)\\s*${escaped}\\b[\\s\\S]*?\\)`, "m").test(packageCode);
+}
+
+function goFunctionHeaderDeclaresIdentifier(header, identifier) {
+  const escaped = escapeRegExp(identifier);
+  return new RegExp(`\\([^)]*\\b${escaped}\\s+(?:\\*?[a-zA-Z_]|\\[)`).test(maskGoNonCode(header));
+}
+
+function goActiveLocalBinding(source, identifier) {
+  const masked = maskGoNonCode(source);
+  const scopes = [new Set()];
+  for (let index = 0; index < masked.length;) {
+    if (masked[index] === "{") {
+      scopes.push(new Set());
+      index += 1;
+      continue;
+    }
+    if (masked[index] === "}") {
+      if (scopes.length > 1) scopes.pop();
+      index += 1;
+      continue;
+    }
+    if (!/[a-zA-Z_]/.test(masked[index])) {
+      index += 1;
+      continue;
+    }
+    const start = index;
+    while (/[a-zA-Z0-9_]/.test(masked[index] ?? "")) index += 1;
+    const word = masked.slice(start, index);
+    if (word === "var" || word === "const") {
+      const declaration = /^\s+([a-zA-Z_][a-zA-Z0-9_]*)/.exec(masked.slice(index));
+      if (declaration?.[1] === identifier) scopes.at(-1).add(identifier);
+      continue;
+    }
+    const shortDeclaration = /^([a-zA-Z_][a-zA-Z0-9_]*(?:\s*,\s*[a-zA-Z_][a-zA-Z0-9_]*)*)\s*:=/.exec(masked.slice(start));
+    if (shortDeclaration) {
+      const names = shortDeclaration[1].split(",").map((name) => name.trim());
+      if (names.includes(identifier)) scopes.at(-1).add(identifier);
+    }
+  }
+  return scopes.some((scope) => scope.has(identifier));
 }
 
 function goFileSourceAt(source, position) {

@@ -221,6 +221,23 @@ test("V2-029 observability gate requires canonical central qualification for lit
   assert.equal(aliasChecks.every((check) => check.status !== "fail"), true, JSON.stringify(aliasChecks.filter((check) => check.status === "fail"), null, 2));
 });
 
+test("V2-029 observability gate rejects active bindings that shadow the canonical import alias", async () => {
+  for (const runtimeShadowMode of ["typed_var", "initialized_var", "short_decl", "parameter", "receiver", "package_var", "nested_active"]) {
+    const root = await mkdtemp(join(tmpdir(), `zapna-observability-v2-029-shadow-${runtimeShadowMode}-`));
+    await writeV2029ObservabilityFixture(root, { runtimeShadowMode });
+    const checks = await observabilityGate.collectObservabilityChecks(root, "V2-029");
+    assert.equal(checks.some((check) =>
+      check.code === "OBS-V2-029-RUNTIME-CALLSITE"
+      && check.status === "fail"
+      && check.message.includes("upload_requests_total")), true, runtimeShadowMode);
+  }
+
+  const closedRoot = await mkdtemp(join(tmpdir(), "zapna-observability-v2-029-shadow-closed-"));
+  await writeV2029ObservabilityFixture(closedRoot, { runtimeShadowMode: "nested_closed" });
+  const closedChecks = await observabilityGate.collectObservabilityChecks(closedRoot, "V2-029");
+  assert.equal(closedChecks.every((check) => check.status !== "fail"), true, JSON.stringify(closedChecks.filter((check) => check.status === "fail"), null, 2));
+});
+
 test("V2-004 observability gate rejects descriptor-only runtime telemetry", async () => {
   const root = join(tmpdir(), "zapna-observability-v2-004-runtime-gap");
   await writeV2004ObservabilityFixture(root, { descriptorOnlyRuntime: true });
@@ -523,9 +540,15 @@ func RecordUploadGauge(name string, labels map[string]string, value float64) err
       ? `  _ = ${recorderReference}RecordUploadGauge("${name}", map[string]string{${map}}, 1)`
       : `  _ = ${recorderReference}RecordUploadMetric("${name}", map[string]string{${map}})`;
   }).join("\n") : "";
-  const functionParameters = options.runtimeLabelMode === "opaque_parameter"
+  let functionParameters = options.runtimeLabelMode === "opaque_parameter"
     ? "labels map[string]string"
     : options.runtimeLabelMode === "unsafe_nonliteral" ? "uploadID, customerEmail, rawScannerVersion string" : "";
+  if (options.runtimeShadowMode === "parameter") functionParameters = "observability fakeObservability";
+  const receiver = options.runtimeShadowMode === "receiver" ? "(observability fakeObservability) " : "";
+  const shadowDeclaration = options.runtimeShadowMode === "typed_var"
+    ? "var observability fakeObservability"
+    : options.runtimeShadowMode === "initialized_var" ? "var observability = fakeObservability{}"
+      : options.runtimeShadowMode === "short_decl" ? "observability := fakeObservability{}" : "";
   const runtimeImport = options.runtimeRecorderMode === "unqualified_local"
     ? ""
     : options.runtimeRecorderMode === "canonical_alias"
@@ -533,13 +556,20 @@ func RecordUploadGauge(name string, labels map[string]string, value float64) err
       : options.runtimeRecorderMode === "fake_module"
         ? 'import "example.com/fake/observability"'
         : 'import "github.com/zapna/core/internal/observability"';
+  const packageShadow = options.runtimeShadowMode === "package_var" ? "var observability fakeObservability" : "";
+  const bodyCallsites = `${callsites}\n${localMapCallsites}`;
+  const functionBody = options.runtimeShadowMode === "nested_active"
+    ? `{\nvar observability fakeObservability\n${bodyCallsites}\n}`
+    : options.runtimeShadowMode === "nested_closed"
+      ? `{ var observability fakeObservability; _ = observability }\n${bodyCallsites}`
+      : `${shadowDeclaration}\n${bodyCallsites}`;
   await writeFileAt(root, "services/core/internal/uploads/telemetry.go", `package uploads
 
 ${runtimeImport}
+${packageShadow}
 
-func recordUploadTelemetry(${functionParameters}) {
-${callsites}
-${localMapCallsites}
+func ${receiver}recordUploadTelemetry(${functionParameters}) {
+${functionBody}
 }
 ${options.inertCallsites ? `
 // observability.RecordUploadMetric("upload_finalize_rejections_total", map[string]string{})
