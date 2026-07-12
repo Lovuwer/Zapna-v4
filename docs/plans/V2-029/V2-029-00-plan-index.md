@@ -141,7 +141,8 @@ The execution is deliberately serial where files overlap. `postgres_store.go`, r
 - [x] Plan 05 completed on 2026-07-12 with clean tenant/fencing/idempotency and content/provider/privacy Luna reviews, Terra slice-scope approval, and evidence in `docs/release/production-readiness/v2-029/plan-05-verification.md`.
 - [x] Plan 06 completed on 2026-07-12 with clean auth/runtime and data/privacy Luna rereviews, Terra slice-scope approval, real PostgreSQL upgrade evidence, and evidence in `docs/release/production-readiness/v2-029/plan-06-verification.md`.
 - [x] Plan 07 completed on 2026-07-12 with the full-service/storefront split, exact DB/runtime/client reconciliation, clean Luna/Terra review loops, and evidence in `docs/release/production-readiness/v2-029/plan-07-verification.md`.
-- [ ] Plans 08 and 09 remain pending; Plan 08 is next.
+- [ ] Plan 08 is blocked after review-clean local implementation: real AWS/ClamAV/deployment-identity staging evidence, protected-main review-producer bootstrap, environment reviewer protection, and inherited Gitleaks cleanup remain external prerequisites. Evidence: `docs/release/production-readiness/v2-029/plan-08-verification.md`.
+- [ ] Plan 09 is blocked before candidate freeze because Plan 08's evidence contract is incomplete. Evidence: `docs/release/production-readiness/v2-029/plan-09-verification.md`.
 - [ ] Plan 09 independent review procedure completed and recorded, whether its verdict approves or blocks production readiness.
 - [ ] V2-029 production ready for the declared scope: Plan 09 records `APPROVE_PRODUCTION_READY` and the post-recording final validation gate exits zero. A blocking verdict or failed validation leaves this unchecked and PR #3 draft.
 - Production-readiness validation artifact: `Pending`; an approving S3 replaces this only with the immutable exact-S2 artifact/check pointer verified again by the exact-S3 required check.
@@ -159,8 +160,8 @@ Each slice owns `docs/release/production-readiness/v2-029/plan-XX-verification.m
 | 05 | Complete | `6725d68a76f84e7f8eebf1ce73bdc54ed935d07b`; evidence/status `4cad404f64e07d37bac6170fe1208f74ad20514a` | `docs/release/production-readiness/v2-029/plan-05-verification.md` | `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | None in slice scope |
 | 06 | Complete | `76d13c824de6d134f81771d62e2c4be3ab2603ab` through `208161bda3c2e07351f449e77bb5d8968b19b47c`; evidence/status `b7da21ce1761f7ac8da696d2d47a1b8ad3820f9b` | `docs/release/production-readiness/v2-029/plan-06-verification.md` | `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | None in slice scope |
 | 07 | Complete | Phase A `0f6132a8c8a6a8266bf34162f6ef544eee834f71`; Phase B `23f4cfbb8770e6350506a924b4c3399ed4f99fe6` through `377204d10a3ca8d4d21909499b736f7367953c6f`; evidence/status `b2b7f30ab56a1a7ec984eba254008cf6e2b2dac2` | `docs/release/production-readiness/v2-029/plan-07-verification.md` | `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | None in slice scope |
-| 08 | Pending | — | `docs/release/production-readiness/v2-029/plan-08-verification.md` | Pending | Plans 02–07 |
-| 09 | Pending | — | `docs/release/production-readiness/v2-029/plan-09-verification.md` | Pending | Plans 01–08 and deployment evidence |
+| 08 | Blocked | `f321fe8` through `86d0e4e` | `docs/release/production-readiness/v2-029/plan-08-verification.md` | `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | Real AWS/ClamAV/deployment-identity staging evidence; protected producer on `main` with required environment reviewer; inherited Gitleaks cleanup |
+| 09 | Blocked before freeze | — | `docs/release/production-readiness/v2-029/plan-09-verification.md` | `BLOCK_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | Plan 08 evidence contract incomplete; no real packet/pre-review/S0-S2 flow may run |
 
 ## Pre-Review Verification For The Plan Set
 

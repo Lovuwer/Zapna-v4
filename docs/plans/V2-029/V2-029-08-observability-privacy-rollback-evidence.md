@@ -87,6 +87,8 @@
 
 ## Slice Completion Record
 
+**Execution status (2026-07-12):** Local implementation and independent slice reviews are complete and clean, but the slice is blocked by the plan's explicit real-staging rule. See `docs/release/production-readiness/v2-029/plan-08-verification.md`. The boxes below remain unchecked intentionally; synthetic/local MinIO/ClamAV proof is not production evidence.
+
 - [ ] Record every fresh command, exit code, summary, artifact, staging environment identifier, and scrub result in `docs/release/production-readiness/v2-029/plan-08-verification.md`.
 - [ ] Obtain independent GPT-5.6 Luna `xhigh` reviews for security/privacy evidence and operational rollback. Fix valid blocking or material findings and rerun verification/review.
 - [ ] Missing AWS/ClamAV/deployment identities or any required staging command leaves this slice blocked and its boxes unchecked; record the exact external input, never invent evidence.
