@@ -1,0 +1,119 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-01H",
+  "review_round": "R2",
+  "review_base": "f0eec626c11cd2979c7f3fae85125c062243a88a",
+  "reviewed_head": "75a1ba99c2dc0154ff54301fcc60521f88284a59",
+  "reviewers_made_repository_edits": false,
+  "reviewer_runs": [
+    {
+      "reviewer_role": "Terra contract coverage and evidence fidelity",
+      "reasoning_effort": "xhigh",
+      "read_only": true,
+      "commands": [
+        {
+          "command": "node --test --test-name-pattern \"manifest v2 owns exact SQLC|SQLC directives require exact|Goose sections and StatementBegin|Goose owns every|valid optional Goose\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+          "exit_code": 0,
+          "summary": "5 tests passed, 0 failed."
+        },
+        {
+          "command": "node --experimental-strip-types --test --test-name-pattern \"V2-033\" scripts/repo/db-gate.test.mjs",
+          "exit_code": 0,
+          "summary": "3 V2-033 adapter tests passed, 0 failed."
+        }
+      ],
+      "recomputed_evidence": {
+        "manifest_units": 71,
+        "sqlc_directives": 12,
+        "goose_annotations": 20,
+        "goose_statement_blocks": 9,
+        "mutation_inventory": 23636,
+        "source_integrity_match": true
+      },
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    {
+      "reviewer_role": "Luna deep-module and grammar design",
+      "reasoning_effort": "xhigh",
+      "read_only": true,
+      "commands": [
+        {
+          "command": "node --test --test-name-pattern \"SQLC directives require exact|Goose sections and StatementBegin|Goose owns every|valid optional Goose\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+          "exit_code": 0,
+          "summary": "4 tests passed, 0 failed."
+        }
+      ],
+      "reviewed_invariants": {
+        "sqlc_v1_29_cardinalities": 10,
+        "sqlc_malformed_cases": 12,
+        "goose_malformed_cases": 7,
+        "external_interface_exports": 7,
+        "deep_module_deletion_test": "pass",
+        "thin_adapter": true,
+        "duplicate_parser_or_mutation_logic": false
+      },
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    {
+      "reviewer_role": "Luna mutations inventory and integration",
+      "reasoning_effort": "xhigh",
+      "read_only": true,
+      "commands": [
+        {
+          "command": "node --test --test-name-pattern \"SQLC|Goose\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+          "exit_code": 0,
+          "summary": "8 tests passed, 0 failed."
+        },
+        {
+          "command": "node --experimental-strip-types --test scripts/repo/db-gate.test.mjs --test-name-pattern \"V2-033\"",
+          "exit_code": 0,
+          "summary": "122 tests passed, 0 failed."
+        },
+        {
+          "command": "corepack pnpm db:migration:check --report json --spec V2-033",
+          "exit_code": 0,
+          "summary": "74 checks passed, 0 failed, 0 warnings."
+        }
+      ],
+      "reviewed_invariants": {
+        "sampled_all_sqlc_directive_mutation_families": true,
+        "sampled_all_goose_boundary_and_annotation_families": true,
+        "all_source_changing_mutations": 23636,
+        "real_parse_attempts": 23636,
+        "synthetic_document_attempts": 0,
+        "exhaustive_subtest_ms": 198022.8578,
+        "full_module_ms": 200730.5252,
+        "under_240_second_budget": true
+      },
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    }
+  ],
+  "hashes": {
+    "manifest_v2_sha256": "b19e179ede219229ab1f3c29f59f038fcf6468bf97aae6ba43ab4265cd450545",
+    "migration_sha256": "3d84270b31cb7b2a847f47afc598212a7ab68abbbd5ad9fde76e8206290b014c",
+    "query_sha256": "de9150348d0d5dae61dbf20ff8d020f73a4ed697af44961e340a6f3cb0658714",
+    "generated_go_sha256": "db396f206d5ce277d59531e5fb380bea45f7b5b0565d7c00919a2ea01aac74f6"
+  },
+  "source_integrity": {
+    "command": "git diff --exit-code f0eec626c11cd2979c7f3fae85125c062243a88a..75a1ba99c2dc0154ff54301fcc60521f88284a59 -- scripts/repo/db-gate.ts scripts/repo/db-gate.test.mjs services/core/migrations/202607110033_v2_033_import_parser.sql services/core/internal/db/queries/v2_033_import_parser.sql services/core/internal/db/queries_v2_033.go",
+    "exit_code": 0,
+    "adapter_unchanged": true,
+    "production_sources_unchanged": true
+  },
+  "artifact_paths": [
+    "docs/release/production-readiness/v2-033/reviews/01h-sql-contract/review.md",
+    "docs/release/production-readiness/v2-033/reviews/01h-sql-contract/finding-resolution.json",
+    "docs/release/production-readiness/v2-033/reviews/01h-sql-contract/verification-commands.json"
+  ],
+  "aggregate_verdict": {
+    "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+    "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+  }
+}

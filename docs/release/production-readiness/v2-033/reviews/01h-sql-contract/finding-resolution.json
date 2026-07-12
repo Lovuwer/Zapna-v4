@@ -1,0 +1,86 @@
+{
+  "schema_version": "finding-resolution.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-01H",
+  "review_round": "R2",
+  "review_base": "f0eec626c11cd2979c7f3fae85125c062243a88a",
+  "reviewed_head": "75a1ba99c2dc0154ff54301fcc60521f88284a59",
+  "reviewer_edits": false,
+  "r2_findings": [],
+  "p0_p2_finding_count": 0,
+  "prior_findings_resolution": [
+    {
+      "id": "V2-033-01H-R1-SQLC-CANONICAL",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "resolution": "SQLC directives require exact canonical ASCII query names, lowercase allowlisted cardinalities, and exactly one ASCII separator space; directive-like malformed comments fail closed even beside valid directives.",
+      "implementation_commit": "c7293d0"
+    },
+    {
+      "id": "V2-033-01H-R1-GOOSE-OWNERSHIP",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "resolution": "Every Goose-like line comment is centrally owned; only seven exact annotations are accepted, malformed or unknown candidates fail closed, and manifest v2 owns the complete ordered annotation inventory.",
+      "implementation_commit": "c7293d0"
+    }
+  ],
+  "reviewers": [
+    {
+      "role": "Terra contract coverage and evidence fidelity",
+      "reasoning_effort": "xhigh",
+      "independent": true,
+      "read_only": true,
+      "repository_edits": false,
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    {
+      "role": "Luna deep-module and grammar design",
+      "reasoning_effort": "xhigh",
+      "independent": true,
+      "read_only": true,
+      "repository_edits": false,
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    {
+      "role": "Luna mutations inventory and integration",
+      "reasoning_effort": "xhigh",
+      "independent": true,
+      "read_only": true,
+      "repository_edits": false,
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    }
+  ],
+  "residual_gates": [
+    {
+      "classification": "external_evidence",
+      "owner": "V2-004",
+      "condition": "Deployment evidence proves externally provisioned database roles exist before the V2-033 migration runs."
+    },
+    {
+      "classification": "future_full_spec_gate",
+      "owner": "V2-033 Plans 01C-01D",
+      "condition": "Raw-evidence executor and maintenance privilege separation is implemented and independently approved."
+    },
+    {
+      "classification": "future_full_spec_gate",
+      "owner": "V2-033 Plan 02",
+      "condition": "The combined schema, RLS, immutability, privilege, and verifier boundary receives umbrella approval."
+    },
+    {
+      "classification": "future_full_spec_gate",
+      "owner": "V2-033 Plans 03-21",
+      "condition": "Later parser, API, worker, operations, fixture, and production-readiness evidence and reviews complete."
+    }
+  ],
+  "aggregate_verdict": {
+    "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+    "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+    "next_plan": "V2-033-01C"
+  }
+}
