@@ -34,9 +34,6 @@ type CSVParseResult struct {
 }
 
 func ParseCSV(ctx context.Context, input CSVInput, options CSVParseOptions) (result CSVParseResult, returnErr error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	limits := options.Limits
 	if limits == (ParserLimits{}) {
 		limits = DefaultParserLimits()
@@ -47,13 +44,9 @@ func ParseCSV(ctx context.Context, input CSVInput, options CSVParseOptions) (res
 	if limits.Timeout <= 0 {
 		limits.Timeout = DefaultParserLimits().Timeout
 	}
-	parseContext, cancel := context.WithTimeout(ctx, limits.Timeout)
-	defer cancel()
-	defer func() {
-		if returnErr != nil {
-			options.Consumer.Abort(context.WithoutCancel(parseContext), returnErr)
-		}
-	}()
+	transaction := beginParsedRowTransaction(ctx, limits.Timeout, options.Consumer)
+	parseContext := transaction.context
+	defer func() { transaction.finish(returnErr) }()
 	if err := parseContext.Err(); err != nil {
 		return CSVParseResult{}, newCSVError(CSVErrorTimeout, ErrorReasonCSVTimeout, 0, 0, 0)
 	}
@@ -130,12 +123,12 @@ func ParseCSV(ctx context.Context, input CSVInput, options CSVParseOptions) (res
 			result.RowCountIgnoredBlank++
 			continue
 		}
-		row, err := assembler.assemble(csvSourceSheet, uint64(physicalLine), record)
+		row, err := assembler.assemble(csvSourceSheet, uint64(physicalLine), record) // #nosec G115 -- encoding/csv reports a positive physical line bounded by the 50,000-row parser limit
 		if err != nil {
 			return CSVParseResult{}, err
 		}
-		if err := options.Consumer.Consume(parseContext, row); err != nil {
-			return CSVParseResult{}, classifyCSVConsumerError(parseContext, err, logicalRecord, physicalLine, 1)
+		if err := transaction.consume(row); err != nil {
+			return CSVParseResult{}, classifyConsumerError(parseContext, err, logicalRecord, physicalLine, 1)
 		}
 		if row.RowState == RowStateParserError {
 			result.RowCountError++
@@ -146,13 +139,13 @@ func ParseCSV(ctx context.Context, input CSVInput, options CSVParseOptions) (res
 	if !headerFound || result.RowCountStaged+result.RowCountError == 0 {
 		return CSVParseResult{}, newParserProblem(ProblemNoDataRows, ErrorReasonNoDataRows)
 	}
-	if err := options.Consumer.Commit(parseContext); err != nil {
-		return CSVParseResult{}, classifyCSVConsumerError(parseContext, err, logicalRecord, 0, 0)
+	if err := transaction.commit(); err != nil {
+		return CSVParseResult{}, classifyConsumerError(parseContext, err, logicalRecord, 0, 0)
 	}
 	return result, nil
 }
 
-func classifyCSVConsumerError(parseContext context.Context, err error, logicalRecord uint64, line, column int) error {
+func classifyConsumerError(parseContext context.Context, err error, logicalRecord uint64, line, column int) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
 		errors.Is(parseContext.Err(), context.Canceled) || errors.Is(parseContext.Err(), context.DeadlineExceeded) {
 		return newCSVError(CSVErrorTimeout, ErrorReasonCSVTimeout, logicalRecord, line, column)

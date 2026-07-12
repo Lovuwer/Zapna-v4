@@ -70,6 +70,7 @@ const (
 	ErrorReasonTooManyRows               ErrorReason = "too_many_rows"
 	ErrorReasonCellLimitExceeded         ErrorReason = "cell_limit_exceeded"
 	ErrorReasonCSVTimeout                ErrorReason = "csv_timeout"
+	ErrorReasonXLSXUnsafe                ErrorReason = "xlsx_unsafe"
 )
 
 type FieldError struct {
@@ -274,7 +275,8 @@ func validErrorReason(reason ErrorReason) bool {
 		ErrorReasonFileTooLarge,
 		ErrorReasonTooManyRows,
 		ErrorReasonCellLimitExceeded,
-		ErrorReasonCSVTimeout:
+		ErrorReasonCSVTimeout,
+		ErrorReasonXLSXUnsafe:
 		return true
 	default:
 		return false

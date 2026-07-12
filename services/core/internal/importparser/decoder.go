@@ -8,6 +8,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -21,6 +22,35 @@ type ParsedRowConsumer interface {
 	Consume(context.Context, ParsedRow) error
 	Commit(context.Context) error
 	Abort(context.Context, error)
+}
+
+type parsedRowTransaction struct {
+	context  context.Context
+	cancel   context.CancelFunc
+	consumer ParsedRowConsumer
+}
+
+func beginParsedRowTransaction(ctx context.Context, timeout time.Duration, consumer ParsedRowConsumer) parsedRowTransaction {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	parseContext, cancel := context.WithTimeout(ctx, timeout)
+	return parsedRowTransaction{context: parseContext, cancel: cancel, consumer: consumer}
+}
+
+func (transaction parsedRowTransaction) finish(err error) {
+	if err != nil {
+		transaction.consumer.Abort(context.WithoutCancel(transaction.context), err)
+	}
+	transaction.cancel()
+}
+
+func (transaction parsedRowTransaction) consume(row ParsedRow) error {
+	return transaction.consumer.Consume(transaction.context, row)
+}
+
+func (transaction parsedRowTransaction) commit() error {
+	return transaction.consumer.Commit(transaction.context)
 }
 
 type ParsedRow struct {
@@ -278,6 +308,9 @@ func newRecordAssembler(headers []string, identity ParserIdentity) (recordAssemb
 }
 
 func (assembler recordAssembler) assemble(sheet string, sourceRow uint64, rawValues []string) (ParsedRow, error) {
+	if len(rawValues) != len(assembler.headers) {
+		return ParsedRow{}, newCSVError(CSVErrorParserContract, ErrorReasonHeaderValueAlignment, sourceRow, 0, 1)
+	}
 	row := ParsedRow{
 		SourceSheet:   sheet,
 		SourceRow:     sourceRow,
