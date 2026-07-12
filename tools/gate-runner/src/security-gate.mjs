@@ -16,16 +16,22 @@ const V2_029_FINAL_STATES = new Set([
   "requested", "uploaded", "finalize_pending", "scan_queued", "scanning", "processing", "ready",
   "cancelled", "failed_validation", "failed_processing", "quarantined", "deleted",
 ]);
-const V2_029_FORBIDDEN_EVIDENCE_KEY_PATTERN = /^(?:(?:raw_)?(?:storage_ref(?:erence)?|object_key|object_ref(?:erence)?|variant_ref|safe_public_ref|bucket_name|signed_url|presigned_url|url|policy|policy_fields|form|form_fields|aws_access_key_id|aws_secret_access_key|credential|credentials|sheet|sheet_data|sheet_row|sheet_rows|row|rows|cell|cells|scanner_reply|scanner_output|provider_output|provider_payload|engine_version|version_reply|threat_name|exif|xmp|iptc|actor_id|session_id|object_id|upload_id|request_body|response_body|raw_body)|(?:[a-z]+_)?(?:token|secret)|(?:actor|session|object|upload|customer)_hash|customer(?:_|$).*)$/i;
+const V2_029_FORBIDDEN_EVIDENCE_KEY_PATTERN = /(?:^|_)(?:original_filename|filename|s3|storage|bucket_name|signed_url|presigned_url|url|uri|policy|form|aws|credential|token|secret|sheet|row|rows|cell|scanner|threat|exif|xmp|iptc|customer|phone|email|address|request_body|response_body|raw_body|provider_output|provider_payload|engine_version|version_reply)(?:_|$)/i;
+const V2_029_IDENTIFYING_EVIDENCE_KEY_PATTERN = /(?:^|_)(?:actor|session|identity|customer|request|upload|object)(?:_id|_hash|_ref|_token|$)/i;
 const V2_029_FORBIDDEN_EVIDENCE_VALUE_PATTERNS = [
-  { label: "URL or signed transfer data", pattern: /https?:\/\/|\bx-amz-[a-z0-9-]+\b/i },
+  { label: "URL or signed transfer data", pattern: /(?:https?|s3):\/\/|\bx-amz-[a-z0-9-]+\b/i },
   { label: "AWS access credential", pattern: /\bAKIA[0-9A-Z]{16}\b/ },
+  { label: "AWS secret or policy material", pattern: /\b(?:AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|x-amz-credential|policy|form_fields?)\s*[:=]/i },
+  { label: "JWT token", pattern: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/ },
   { label: "bearer token", pattern: /\bbearer\s+[A-Za-z0-9._~+/=-]{8,}/i },
+  { label: "raw OTP", pattern: /\botp\s*[:=_-]\s*[0-9]{4,8}\b/i },
   { label: "private key", pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
   { label: "raw scanner reply or threat", pattern: /\b(?:ClamAV\s+\d|Eicar-Test-Signature|FOUND\b|stream:\s*)/i },
   { label: "image metadata", pattern: /\b(?:GPSLatitude|GPSLongitude|ExifVersion|XMP|IPTC)\b/i },
   { label: "personal email", pattern: /\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b/i },
   { label: "Indian phone number", pattern: /(?:\+?91[- ]?)?[6-9][0-9]{9}\b/ },
+  { label: "UUID identifier", pattern: /\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/i },
+  { label: "raw upload filename", pattern: /\b[^/\\\s]+\.(?:csv|xlsx|png|jpe?g|webp)\b/i },
 ];
 const V2_029_OPERATIONAL_DOC_CONTRACTS = Object.freeze([
   ["docs/release/production-readiness/v2-029/s3-provisioning.md", ["private", "versioned", "Block Public Access", "bucket-owner-enforced", "SSE-KMS", "workload identity", "Origin Access Control", "rotation", "fail closed"]],
@@ -207,26 +213,22 @@ export async function collectV2029SecurityChecks({ root = process.cwd() } = {}) 
     cli: "services/core/cmd/upload-access-provision/main.go",
     compose: "infra/v2-029-upload-evidence/compose.yaml",
     dockerfile: "infra/v2-029-upload-evidence/core.Dockerfile",
-    evidence: V2_029_SYNTHETIC_EVIDENCE_PATH,
+    evidenceDir: "docs/release/production-readiness/v2-029/evidence",
   };
   const [scrubber, runtime, cli, compose, dockerfile] = await Promise.all(
     [paths.scrubber, paths.runtime, paths.cli, paths.compose, paths.dockerfile].map((path) => readTextOrEmpty(join(root, path))),
   );
   const checks = [];
 
-  const scrubberMissing = requiredTextFragments(scrubber, [
-    "ValidateUploadTelemetryFields", "ScrubUploadLogFields", "uploadSensitiveKeyPattern", "uploadSensitiveValuePattern",
-  ]);
+  const scrubberSafe = v2029ScrubberBehaviorPresent(scrubber);
   checks.push(v2029Check(
     "V2-029-SECURITY-CENTRAL-SCRUBBER",
-    scrubberMissing.length === 0,
-    scrubberMissing.length === 0 ? "The shared upload telemetry scrubber rejects private and unbounded upload data." : `The shared upload telemetry scrubber is missing: ${scrubberMissing.join(", ")}.`,
+    scrubberSafe,
+    scrubberSafe ? "The shared upload telemetry scrubber rejects private and unbounded upload data." : "The shared upload telemetry validator and scrubber must contain real allowlist, rejection, and redaction behavior.",
     [paths.scrubber],
   ));
 
-  const runtimeSafe = functionCalls(runtime, "RecordUploadMetric", "safeUploadMetricLabels")
-    && functionCalls(runtime, "RecordUploadGauge", "safeUploadMetricLabels")
-    && requiredTextFragments(runtime, ["uploadMetricKinds", "uploadMetricStates", "uploadMetricResults", "uploadMetricProblemCodes", "uploadMetricEnvironments"]).length === 0;
+  const runtimeSafe = v2029MetricRuntimeBehaviorPresent(runtime);
   checks.push(v2029Check(
     "V2-029-SECURITY-METRIC-RUNTIME",
     runtimeSafe,
@@ -234,11 +236,7 @@ export async function collectV2029SecurityChecks({ root = process.cwd() } = {}) 
     [paths.runtime],
   ));
 
-  const cliSafe = requiredTextFragments(cli, [
-    'bindOperationIdentity = "CLI upload-access-provision bind"',
-    "ZAPNA_UPLOAD_ACCESS_OPERATOR_ACTOR_ID",
-    "store.ValidateBind", "store.Bind", "store.Revoke",
-  ]).length === 0 && !/\bnet\/http\b|http\.Handle|ListenAndServe/.test(cli);
+  const cliSafe = v2029ProvisioningCLIBehaviorPresent(cli);
   checks.push(v2029Check(
     "V2-029-SECURITY-PROVISIONING-CLI",
     cliSafe,
@@ -272,17 +270,22 @@ export async function collectV2029SecurityChecks({ root = process.cwd() } = {}) 
   ));
 
   let evidenceProblems = [];
+  let evidencePaths = [];
   try {
-    const evidence = JSON.parse(await readText(join(root, paths.evidence)));
-    evidenceProblems = validateV2029EvidenceArtifact(evidence, paths.evidence);
+    evidencePaths = await listJsonFiles(join(root, paths.evidenceDir), root);
+    if (evidencePaths.length === 0) evidenceProblems.push(`${paths.evidenceDir} contains no JSON evidence`);
+    for (const evidencePath of evidencePaths) {
+      const evidence = JSON.parse(await readText(join(root, evidencePath)));
+      evidenceProblems.push(...validateV2029EvidenceArtifact(evidence, evidencePath));
+    }
   } catch (error) {
-    evidenceProblems = [`evidence cannot be parsed: ${error.message}`];
+    evidenceProblems.push(`evidence cannot be enumerated or parsed: ${error.message}`);
   }
   checks.push(v2029Check(
     "V2-029-SECURITY-EVIDENCE-PRIVACY",
     evidenceProblems.length === 0,
-    evidenceProblems.length === 0 ? "The synthetic upload verification record is bounded and scrubbed." : `Synthetic upload evidence is unsafe: ${evidenceProblems.join("; ")}.`,
-    [paths.evidence],
+    evidenceProblems.length === 0 ? "Every V2-029 JSON evidence record is bounded and scrubbed." : `V2-029 evidence is unsafe: ${evidenceProblems.join("; ")}.`,
+    evidencePaths.length > 0 ? evidencePaths : [paths.evidenceDir],
   ));
 
   return checks;
@@ -479,6 +482,8 @@ function collectV2029EvidenceProblems(value, path, problems, { isSyntheticVerifi
   if (value === null || value === undefined) return;
   if (typeof value === "string") {
     for (const { label, pattern } of V2_029_FORBIDDEN_EVIDENCE_VALUE_PATTERNS) {
+      const allowedSyntheticFilename = path === `${V2_029_SYNTHETIC_EVIDENCE_PATH}.verification_record.sample_filename`;
+      if (label === "raw upload filename" && allowedSyntheticFilename) continue;
       if (pattern.test(value)) problems.push(`${path} contains ${label}`);
     }
     for (const match of value.matchAll(/\b[0-9A-Fa-f]{64}\b/g)) {
@@ -491,20 +496,25 @@ function collectV2029EvidenceProblems(value, path, problems, { isSyntheticVerifi
   }
   if (typeof value !== "object") return;
   if (Array.isArray(value)) {
+    if (value.some(Array.isArray)) problems.push(`${path} contains raw tabular row data`);
     value.forEach((child, index) => collectV2029EvidenceProblems(child, `${path}[${index}]`, problems, { isSyntheticVerification }));
     return;
   }
   for (const [key, child] of Object.entries(value)) {
     const childPath = `${path}.${key}`;
-    const isAllowedSyntheticField = isSyntheticVerification
-      && (childPath.endsWith(".verification_record.sample_filename") || childPath.endsWith(".verification_record.content_sha256"));
-    if ((key === "sample_filename" || key === "content_sha256") && !isAllowedSyntheticField) {
-      problems.push(`${childPath} is only allowed in the synthetic verification_record`);
+    const allowedSyntheticPaths = new Set([
+      `${V2_029_SYNTHETIC_EVIDENCE_PATH}.verification_record.sample_filename`,
+      `${V2_029_SYNTHETIC_EVIDENCE_PATH}.verification_record.content_sha256`,
+      `${V2_029_SYNTHETIC_EVIDENCE_PATH}.verification_record.final_state`,
+    ]);
+    const isAllowedSyntheticField = isSyntheticVerification && allowedSyntheticPaths.has(childPath);
+    if ((key === "sample_filename" || key === "content_sha256" || key === "final_state") && !isAllowedSyntheticField) {
+      problems.push(`${childPath} is only allowed in the canonical synthetic verification_record`);
     }
-    if (V2_029_FORBIDDEN_EVIDENCE_KEY_PATTERN.test(key)) {
+    if ((V2_029_FORBIDDEN_EVIDENCE_KEY_PATTERN.test(key) || V2_029_IDENTIFYING_EVIDENCE_KEY_PATTERN.test(key)) && !isAllowedSyntheticField) {
       problems.push(`${childPath} uses a forbidden raw or identifying field`);
     }
-    if (key === "final_state" && !V2_029_FINAL_STATES.has(child)) {
+    if (key === "final_state" && isAllowedSyntheticField && !V2_029_FINAL_STATES.has(child)) {
       problems.push(`${childPath} must be a bounded upload state`);
     }
     collectV2029EvidenceProblems(child, childPath, problems, { isSyntheticVerification });
@@ -527,13 +537,140 @@ function requiredTextFragments(content, fragments) {
   return fragments.filter((fragment) => !normalizedContent.includes(fragment.toLowerCase().replaceAll("-", " ")));
 }
 
-function functionCalls(content, functionName, requiredCall) {
-  const start = content.indexOf(`func ${functionName}`);
-  if (start < 0) return false;
-  const nextFunction = content.indexOf("\nfunc ", start + 1);
-  const body = content.slice(start, nextFunction < 0 ? content.length : nextFunction);
-  const uncommentedBody = body.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
-  return uncommentedBody.includes(`${requiredCall}(`);
+function v2029ScrubberBehaviorPresent(source) {
+  const validate = goFunctionBody(source, "ValidateUploadTelemetryFields");
+  const scrub = goFunctionBody(source, "ScrubUploadLogFields");
+  const boundedValues = goFunctionBody(source, "uploadTelemetryFieldValueAllowed");
+  return sourcePatternsPresent(validate, [
+    /len\s*\(\s*fields\s*\)\s*==\s*0/,
+    /for\s+key\s*,\s*value\s*:=\s*range\s+fields/,
+    /uploadTelemetryFields\s*\[\s*key\s*\]/,
+    /uploadSensitiveKeyPattern\.MatchString\s*\(\s*key\s*\)/,
+    /ContainsUnsafeTelemetryValue\s*\(\s*value\s*\)/,
+    /uploadSensitiveValuePattern\.MatchString\s*\(\s*value\s*\)/,
+    /uploadTelemetryFieldValueAllowed\s*\(\s*key\s*,\s*value\s*\)/,
+    /fields\s*\[\s*"event_name"\s*\]/,
+    /return\s+(?:fmt\.Errorf|errors\.New)\s*\(/,
+  ]) && sourcePatternsPresent(scrub, [
+    /make\s*\(\s*map\[string\]string/,
+    /for\s+key\s*,\s*value\s*:=\s*range\s+fields/,
+    /uploadTelemetryFields\s*\[\s*key\s*\]/,
+    /uploadSensitiveKeyPattern\.MatchString\s*\(\s*key\s*\)/,
+    /ContainsUnsafeTelemetryValue\s*\(\s*value\s*\)/,
+    /uploadSensitiveValuePattern\.MatchString\s*\(\s*value\s*\)/,
+    /uploadTelemetryFieldValueAllowed\s*\(\s*key\s*,/,
+    /\[redacted_upload_data\]/,
+    /strings\.TrimSpace\s*\(\s*value\s*\)/,
+    /return\s+scrubbed/,
+  ]) && sourcePatternsPresent(boundedValues, [
+    /switch\s+key/,
+    /case\s+"event_name"/,
+    /case\s+"kind"/,
+    /case\s+"state"/,
+    /case\s+"result"/,
+    /case\s+"problem_code"/,
+    /case\s+"env"/,
+    /default\s*:\s*return\s+false/,
+  ]);
+}
+
+function v2029MetricRuntimeBehaviorPresent(source) {
+  const counter = goFunctionBody(source, "RecordUploadMetric");
+  const gauge = goFunctionBody(source, "RecordUploadGauge");
+  const safeLabels = goFunctionBody(source, "safeUploadMetricLabels");
+  const boundedValues = goFunctionBody(source, "uploadMetricLabelValueAllowed");
+  const finiteSets = [
+    "uploadMetricEnvironments", "uploadMetricKinds", "uploadMetricResults", "uploadMetricStates", "uploadMetricProblemCodes",
+  ].every((name) => finiteStringSetDeclared(source, name));
+  return finiteSets && sourcePatternsPresent(counter, [
+    /requiredMetricDescriptor\s*\(/,
+    /descriptor\.Type\s*!=\s*"counter"/,
+    /safeUploadMetricLabels\s*\(/,
+    /storefrontMetricCounterFor\s*\(/,
+    /counter\.count\+\+/,
+    /recordStorefrontOTelCounter\s*\([^)]*safeLabels/,
+  ]) && sourcePatternsPresent(gauge, [
+    /requiredMetricDescriptor\s*\(/,
+    /descriptor\.Type\s*!=\s*"gauge"/,
+    /(?:math\.IsNaN\s*\(|value\s*<\s*0)/,
+    /safeUploadMetricLabels\s*\(/,
+    /storefrontMetricCounterFor\s*\(/,
+    /counter\.sum\s*=\s*value/,
+    /recordStorefrontOTelGauge\s*\([^)]*safeLabels\s*,\s*value/,
+  ]) && sourcePatternsPresent(safeLabels, [
+    /for\s+key\s*,\s*value\s*:=\s*range\s+labels/,
+    /forbiddenMetricLabels\s*\[\s*key\s*\]/,
+    /slices\.Contains\s*\(\s*descriptor\.Labels\s*,\s*key\s*\)/,
+    /ContainsUnsafeTelemetryValue\s*\(\s*value\s*\)/,
+    /for\s+_\s*,\s*label\s*:=\s*range\s+descriptor\.Labels/,
+    /uploadMetricLabelValueAllowed\s*\(\s*label\s*,/,
+    /return\s+nil\s*,\s*nil\s*,\s*fmt\.Errorf\s*\(/,
+  ]) && sourcePatternsPresent(boundedValues, [
+    /switch\s+label/,
+    /uploadMetricEnvironments\s*\[\s*value\s*\]/,
+    /uploadMetricKinds\s*\[\s*value\s*\]/,
+    /uploadMetricResults\s*\[\s*value\s*\]/,
+    /uploadMetricProblemCodes\s*\[\s*value\s*\]/,
+    /uploadMetricStates\s*\[\s*value\s*\]/,
+    /default\s*:\s*return\s+false/,
+  ]);
+}
+
+function v2029ProvisioningCLIBehaviorPresent(source) {
+  const uncommented = stripSourceComments(source);
+  const runCLI = goFunctionBody(source, "runCLI");
+  const requiredBehavior = sourcePatternsPresent(uncommented, [
+    /bindOperationIdentity\s*=\s*"CLI upload-access-provision bind"/,
+    /ZAPNA_UPLOAD_ACCESS_OPERATOR_ACTOR_ID/,
+  ]) && sourcePatternsPresent(runCLI, [
+    /correlationID\s*:=\s*uuid\.NewString\s*\(\s*\)/,
+    /flags\.SetOutput\s*\(\s*io\.Discard\s*\)/,
+    /store\.ValidateBind\s*\(/,
+    /store\.Bind\s*\(/,
+    /store\.Revoke\s*\(/,
+  ]);
+  const allowedWrites = [
+    /fmt\.Fprintf\s*\(\s*stderr\s*,\s*"failure correlation_id=%s\\n"\s*,\s*correlationID\s*\)/g,
+    /fmt\.Fprintf\s*\(\s*stdout\s*,\s*"success correlation_id=%s\\n"\s*,\s*correlationID\s*\)/g,
+  ];
+  let residual = uncommented;
+  for (const pattern of allowedWrites) {
+    const matches = residual.match(pattern) ?? [];
+    if (matches.length !== 1) return false;
+    residual = residual.replace(pattern, "");
+  }
+  const forbiddenOutputSink = /fmt\.(?:Fprint|Fprintf|Fprintln|Print|Printf|Println)\s*\(|io\.WriteString\s*\(\s*(?:stdout|stderr)|(?:stdout|stderr|os\.Stdout|os\.Stderr)\.Write\s*\(|\b(?:log|slog)\.[A-Za-z]+\s*\(|\b(?:print|println)\s*\(/;
+  return requiredBehavior
+    && !/\bnet\/http\b|http\.Handle|ListenAndServe/.test(uncommented)
+    && !forbiddenOutputSink.test(residual);
+}
+
+function goFunctionBody(source, functionName) {
+  const uncommented = stripSourceComments(source);
+  const start = uncommented.search(new RegExp(`\\bfunc\\s+${functionName}\\s*\\(`));
+  if (start < 0) return "";
+  const openingBrace = uncommented.indexOf("{", start);
+  if (openingBrace < 0) return "";
+  let depth = 0;
+  for (let index = openingBrace; index < uncommented.length; index += 1) {
+    if (uncommented[index] === "{") depth += 1;
+    if (uncommented[index] === "}") depth -= 1;
+    if (depth === 0) return uncommented.slice(openingBrace + 1, index);
+  }
+  return "";
+}
+
+function stripSourceComments(source) {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+}
+
+function sourcePatternsPresent(source, patterns) {
+  return source.length > 0 && patterns.every((pattern) => pattern.test(source));
+}
+
+function finiteStringSetDeclared(source, name) {
+  const match = stripSourceComments(source).match(new RegExp(`\\bvar\\s+${name}\\s*=\\s*setOf\\s*\\(([\\s\\S]*?)\\)`));
+  return Boolean(match && (match[1].match(/"[^"]+"/g) ?? []).length > 0);
 }
 
 function isDigestPinnedImage(image) {
@@ -550,6 +687,20 @@ async function readTextOrEmpty(path) {
   } catch {
     return "";
   }
+}
+
+async function listJsonFiles(directory, root) {
+  const files = [];
+  async function walk(current) {
+    const entries = await readdir(current, { withFileTypes: true });
+    for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
+      const path = join(current, entry.name);
+      if (entry.isDirectory()) await walk(path);
+      if (entry.isFile() && entry.name.toLowerCase().endsWith(".json")) files.push(toRepoPath(root, path));
+    }
+  }
+  await walk(directory);
+  return files;
 }
 
 function resolveCommand(command) {

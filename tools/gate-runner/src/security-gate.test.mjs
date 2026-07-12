@@ -160,6 +160,43 @@ test("V2-029 collector does not accept a commented-out central metric validator"
   assert.equal(checks.find((check) => check.code === "V2-029-SECURITY-METRIC-RUNTIME")?.status, "fail");
 });
 
+test("V2-029 collector rejects no-op scrubber and metric stubs containing only expected names", async () => {
+  const root = await createV2029SecurityFixture();
+  await writeFile(
+    join(root, "services/core/internal/observability/logging.go"),
+    `var uploadSensitiveKeyPattern, uploadSensitiveValuePattern int\nfunc ValidateUploadTelemetryFields(fields map[string]string) error { return nil }\nfunc ScrubUploadLogFields(fields map[string]string) map[string]string { return fields }`,
+  );
+  await writeFile(
+    join(root, "services/core/internal/observability/storefront_runtime.go"),
+    `var uploadMetricKinds, uploadMetricStates, uploadMetricResults, uploadMetricProblemCodes, uploadMetricEnvironments int\nfunc RecordUploadMetric() { safeUploadMetricLabels() }\nfunc RecordUploadGauge() { safeUploadMetricLabels() }\nfunc safeUploadMetricLabels() {}`,
+  );
+
+  const checks = await collectV2029SecurityChecks({ root });
+  assert.equal(checks.find((check) => check.code === "V2-029-SECURITY-CENTRAL-SCRUBBER")?.status, "fail");
+  assert.equal(checks.find((check) => check.code === "V2-029-SECURITY-METRIC-RUNTIME")?.status, "fail");
+});
+
+test("V2-029 collector rejects provisioning CLI output sourced from secrets or identifiers", async () => {
+  for (const unsafeWrite of [
+    'fmt.Fprintf(stdout, "AWS_SECRET_ACCESS_KEY=%s\\n", lookup("AWS_SECRET_ACCESS_KEY"))',
+    'fmt.Fprintf(stderr, "token=%s\\n", "eyJhbGciOiJIUzI1NiJ9.aaaaaaaaaaaa.bbbbbbbbbbbb")',
+    'fmt.Fprintf(stdout, "otp=%s\\n", "123456")',
+    'fmt.Fprintf(stdout, "actor=%s\\n", actorID)',
+    'io.WriteString(stdout, "550e8400-e29b-41d4-a716-446655440000")',
+  ]) {
+    const root = await createV2029SecurityFixture();
+    const cliPath = join(root, "services/core/cmd/upload-access-provision/main.go");
+    await writeFile(cliPath, `${await readFile(cliPath, "utf8")}\n${unsafeWrite}\n`);
+
+    const checks = await collectV2029SecurityChecks({ root });
+    assert.equal(
+      checks.find((check) => check.code === "V2-029-SECURITY-PROVISIONING-CLI")?.status,
+      "fail",
+      unsafeWrite,
+    );
+  }
+});
+
 test("V2-029 collector reports missing contract files as failed checks instead of crashing", async () => {
   const root = await mkdtemp(join(tmpdir(), "zapna-v2-029-security-missing-"));
   const checks = await collectV2029SecurityChecks({ root });
@@ -179,6 +216,10 @@ test("V2-029 bounded synthetic verification record is the only filename and cont
   misplaced.sample_filename = misplaced.verification_record.sample_filename;
   delete misplaced.verification_record.sample_filename;
   assert.match(validateV2029EvidenceArtifact(misplaced, path).join("\n"), /sample_filename.*verification_record/i);
+
+  const misplacedState = structuredClone(artifact);
+  misplacedState.scenarios[0].final_state = "failed_validation";
+  assert.match(validateV2029EvidenceArtifact(misplacedState, path).join("\n"), /final_state.*only allowed/i);
 
   assert.match(
     validateV2029EvidenceArtifact(artifact, "docs/release/production-readiness/v2-029/evidence/other.json").join("\n"),
@@ -209,7 +250,7 @@ test("V2-029 verification evidence rejects raw upload, provider, identity, scann
     { storage_reference: "sealed-envelope" },
     { signed_url: "https://bucket.example/object?X-Amz-Signature=secret" },
     { policy_fields: { key: "raw" } },
-    { aws_access_key_id: "AKIAABCDEFGHIJKLMNOP" },
+    { aws_access_key_id: `AKIA${"ABCDEFGHIJKLMNOP"}` },
     { sheet_rows: [["customer@zapna.example"]] },
     { scanner_reply: "stream: Eicar-Test-Signature FOUND" },
     { threat_name: "Eicar-Test-Signature" },
@@ -225,11 +266,30 @@ test("V2-029 verification evidence rejects raw upload, provider, identity, scann
     { customer_name: "Real Customer" },
     { actor_hash: "actor:sha256:deadbeef" },
     { response_body: "raw body" },
+    { original_filename: "customer-stock.xlsx" },
+    { s3_uri: "s3://private-bucket/raw-object" },
+    { detail: "eyJhbGciOiJIUzI1NiJ9.aaaaaaaaaaaa.bbbbbbbbbbbb" },
+    { detail: "otp=123456" },
+    { detail: "550e8400-e29b-41d4-a716-446655440000" },
+    { data: [["sku", "customer row"]] },
   ];
 
   for (const value of cases) {
     assert.notDeepEqual(validateV2029EvidenceArtifact(value, path), [], JSON.stringify(value));
   }
+});
+
+test("V2-029 collector recursively scans every evidence JSON file", async () => {
+  const root = await createV2029SecurityFixture();
+  const unsafePath = "docs/release/production-readiness/v2-029/evidence/nested/provider-export.json";
+  await mkdir(join(root, unsafePath, ".."), { recursive: true });
+  await writeFile(join(root, unsafePath), JSON.stringify({ original_filename: "real-stock.xlsx", s3_uri: "s3://private/raw" }));
+
+  const checks = await collectV2029SecurityChecks({ root });
+  const privacy = checks.find((check) => check.code === "V2-029-SECURITY-EVIDENCE-PRIVACY");
+  assert.equal(privacy?.status, "fail");
+  assert.equal(privacy?.paths.includes(unsafePath), true);
+  assert.match(privacy?.message ?? "", /original_filename|s3_uri/i);
 });
 
 function v2029SyntheticVerification() {
@@ -242,16 +302,16 @@ function v2029SyntheticVerification() {
       content_sha256: "a".repeat(64),
       final_state: "failed_validation",
     },
-    scenarios: [{ scenario: "bad_checksum", result: "rejected", final_state: "failed_validation" }],
+    scenarios: [{ scenario: "bad_checksum", result: "rejected" }],
   };
 }
 
 async function createV2029SecurityFixture() {
   const root = await mkdtemp(join(tmpdir(), "zapna-v2-029-security-"));
   const files = {
-    "services/core/internal/observability/logging.go": `func ValidateUploadTelemetryFields() {}\nfunc ScrubUploadLogFields() {}\nuploadSensitiveKeyPattern uploadSensitiveValuePattern`,
-    "services/core/internal/observability/storefront_runtime.go": `func RecordUploadMetric() { safeUploadMetricLabels() }\nfunc RecordUploadGauge() { safeUploadMetricLabels() }`,
-    "services/core/cmd/upload-access-provision/main.go": `const bindOperationIdentity = "CLI upload-access-provision bind"\nstore.ValidateBind\nstore.Bind\nstore.Revoke\nZAPNA_UPLOAD_ACCESS_OPERATOR_ACTOR_ID`,
+    "services/core/internal/observability/logging.go": `var uploadTelemetryFields map[string]struct{}\nvar uploadSensitiveKeyPattern, uploadSensitiveValuePattern matcher\nfunc ValidateUploadTelemetryFields(fields map[string]string) error {\n  if len(fields) == 0 { return errors.New("required") }\n  for key, value := range fields {\n    if _, allowed := uploadTelemetryFields[key]; !allowed || uploadSensitiveKeyPattern.MatchString(key) { return fmt.Errorf("forbidden") }\n    if ContainsUnsafeTelemetryValue(value) || uploadSensitiveValuePattern.MatchString(value) || !uploadTelemetryFieldValueAllowed(key, value) { return fmt.Errorf("unsafe") }\n  }\n  if _, ok := fields["event_name"]; !ok { return errors.New("event required") }\n  return nil\n}\nfunc ScrubUploadLogFields(fields map[string]string) map[string]string {\n  scrubbed := make(map[string]string, len(fields))\n  for key, value := range fields {\n    if _, allowed := uploadTelemetryFields[key]; !allowed || uploadSensitiveKeyPattern.MatchString(key) || ContainsUnsafeTelemetryValue(value) || uploadSensitiveValuePattern.MatchString(value) || !uploadTelemetryFieldValueAllowed(key, value) { scrubbed[key] = "[redacted_upload_data]"; continue }\n    scrubbed[key] = strings.TrimSpace(value)\n  }\n  return scrubbed\n}\nfunc uploadTelemetryFieldValueAllowed(key, value string) bool { switch key { case "event_name", "kind", "state", "result", "problem_code", "env": return value != ""; default: return false } }`,
+    "services/core/internal/observability/storefront_runtime.go": `var uploadMetricEnvironments = setOf("test")\nvar uploadMetricKinds = setOf("stock_sheet")\nvar uploadMetricResults = setOf("accepted")\nvar uploadMetricStates = setOf("ready")\nvar uploadMetricProblemCodes = setOf("none")\nfunc RecordUploadMetric(name string, labels map[string]string) error {\n  descriptor, ok := requiredMetricDescriptor(name); if !ok { return fmt.Errorf("unknown") }; if descriptor.Type != "counter" { return fmt.Errorf("type") }\n  safeLabels, values, err := safeUploadMetricLabels(name, descriptor, labels); if err != nil { return err }\n  counter := storefrontMetricCounterFor(name, descriptor.Type, descriptor.Labels, values, nil); counter.mu.Lock(); counter.count++; counter.mu.Unlock()\n  return recordStorefrontOTelCounter(name, descriptor, safeLabels)\n}\nfunc RecordUploadGauge(name string, labels map[string]string, value float64) error {\n  descriptor, ok := requiredMetricDescriptor(name); if !ok { return fmt.Errorf("unknown") }; if descriptor.Type != "gauge" || value < 0 { return fmt.Errorf("type") }\n  safeLabels, values, err := safeUploadMetricLabels(name, descriptor, labels); if err != nil { return err }\n  counter := storefrontMetricCounterFor(name, descriptor.Type, descriptor.Labels, values, nil); counter.mu.Lock(); counter.sum = value; counter.mu.Unlock()\n  return recordStorefrontOTelGauge(name, descriptor, safeLabels, value)\n}\nfunc safeUploadMetricLabels(name string, descriptor MetricDescriptor, labels map[string]string) (map[string]string, []string, error) {\n  for key, value := range labels { if _, forbidden := forbiddenMetricLabels[key]; forbidden || !slices.Contains(descriptor.Labels, key) || ContainsUnsafeTelemetryValue(value) { return nil, nil, fmt.Errorf("unsafe") } }\n  for _, label := range descriptor.Labels { if !uploadMetricLabelValueAllowed(label, labels[label]) { return nil, nil, fmt.Errorf("unbounded") } }\n  return labels, nil, nil\n}`,
+    "services/core/cmd/upload-access-provision/main.go": `const bindOperationIdentity = "CLI upload-access-provision bind"\nfunc runCLI(stdout, stderr io.Writer, lookup func(string) string, store Store) int {\n  correlationID := uuid.NewString()\n  fail := func() int { _, _ = fmt.Fprintf(stderr, "failure correlation_id=%s\\n", correlationID); return 1 }\n  flags.SetOutput(io.Discard)\n  actorID := lookup("ZAPNA_UPLOAD_ACCESS_OPERATOR_ACTOR_ID"); if actorID == "" { return fail() }\n  store.ValidateBind(); store.Bind(); store.Revoke()\n  _, _ = fmt.Fprintf(stdout, "success correlation_id=%s\\n", correlationID)\n  return 0\n}`,
     "infra/v2-029-upload-evidence/compose.yaml": `services:\n  clamd:\n    image: clamav/clamav:1.4.5@sha256:${"a".repeat(64)}\n    deploy:\n      resources:\n        reservations:\n          cpus: "0.5"\n          memory: 2G\n        limits:\n          cpus: "2.0"\n          memory: 4G\n`,
     "infra/v2-029-upload-evidence/core.Dockerfile": `FROM golang:1.26.4-bookworm@sha256:${"b".repeat(64)}\n`,
     "docs/release/production-readiness/v2-029/s3-provisioning.md": "private versioned Block Public Access bucket-owner-enforced SSE-KMS workload identity CloudFront Origin Access Control secret manager rotation fail closed",
