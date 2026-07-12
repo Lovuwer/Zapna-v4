@@ -6,7 +6,7 @@
 
 This direction is a required design and review gate for all remaining work. In particular, the SQL-contract verifier must be implemented as a deep reusable module under `tools/gate-runner`, not as more V2-033-local regex or slicing logic in `scripts/repo/db-gate.ts` or `scripts/repo/db-gate.test.mjs`.
 
-## Current Resume Point: Plan 05 CSV Streaming Parser
+## Current Resume Point: Plan 07 XLSX Safety And Streaming
 
 `MODEL-ORCHESTRATION` is active for this worktree at commit `cbf1b54`. The root `AGENTS.md` links `docs/agent-guides/model-orchestration.md`; GPT-5.6 owns implementation, Terra owns architecture/adjudication/readiness, Luna owns forensic review, and GPT-5.4/GPT-5.5 are prohibited.
 
@@ -25,6 +25,15 @@ R2 reviewers reported no remaining P0-P2 findings. Both returned
 `reviews/03-domain/`. PR #4's first CI run is classified in
 `ci-baseline-pr-4.json`; every failure is inherited from unchanged V2-004,
 V2-050, V2-032, OpenAPI, or application surfaces. Plan 05 is now authorized.
+
+Plan 05 is implemented at `9f2b136`, with source-authority correction
+`187b4c4`, boundary repair `ea4c9b9`, and cancellation-classification repair
+`64c0eee`. Terra adjudication confirmed the review findings; fresh Terra/Luna
+R3 reviewers reported no remaining P0-P2 findings and returned
+`APPROVE_SLICE_SCOPE` with `BLOCK_NOT_PRODUCTION_READY`. The parser now shares
+transactional row streaming, strict decoded-text policy, physical-row evidence,
+and file/row/cell/timeout limits. Evidence is under `reviews/05-csv/`. The pilot
+CSV remains `external_evidence`. Plan 07 is now authorized.
 
 Plan 01G implementation is now committed at `797c090` plus benign-family evidence repair `0bf67d4`. The final exhaustive run reparsed all 23,636 source-changing mutations with zero synthetic attempts in 168.052 seconds, and five benign families were reparsed through the same shared mutation/parser seam. Manifest v2 owns 71 units, 12 SQLC directives, all 10 SQLC v1.29 cardinalities, and nine balanced nonnested Goose blocks. The three forbidden production files remain byte-identical to `7fadb71`. Plan 01H review remains the next gate; this progress statement is not slice approval.
 
