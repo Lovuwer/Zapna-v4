@@ -15,9 +15,11 @@ import {
 } from "./mutations.mjs";
 import {
   FIXED_EXHAUSTIVE_SHARD_COUNT,
+  loadCurrentSqlContract,
   runCurrentSourceExhaustiveVerification,
   selectFixedModuloShard,
   validateCurrentShardResult,
+  validateLockedCurrentInventory,
 } from "./exhaustive-runner.mjs";
 
 const fixtureMigration = `-- +goose Up
@@ -610,6 +612,19 @@ test("structured exhaustive shard results fail closed on incomplete coverage", (
   );
 });
 
+test("locked current inventory rejects Goose block drift", async () => {
+  const { inventory } = await loadCurrentSqlContract();
+  assert.equal(inventory.goose_statement_blocks, 11);
+  assert.doesNotThrow(() => validateLockedCurrentInventory(inventory));
+  assert.throws(
+    () => validateLockedCurrentInventory({
+      ...inventory,
+      goose_statement_blocks: 12,
+    }),
+    (error) => error.code === "SQL_CONTRACT_EXHAUSTIVE_INVENTORY",
+  );
+});
+
 test("current V2-033 manifest inventory and exhaustive reparsing", { timeout: 240_000 }, async (context) => {
   const result = await runCurrentSourceExhaustiveVerification();
   context.diagnostic(JSON.stringify(result));
@@ -617,7 +632,7 @@ test("current V2-033 manifest inventory and exhaustive reparsing", { timeout: 24
   assert.deepEqual(result.inventory, {
     manifest_units: 89,
     executable_tokens: 6939,
-    goose_statement_blocks: result.manifest_inventory.goose_statement_blocks,
+    goose_statement_blocks: 11,
     goose_annotations: 24,
     source_changing_mutations: 28254,
   });

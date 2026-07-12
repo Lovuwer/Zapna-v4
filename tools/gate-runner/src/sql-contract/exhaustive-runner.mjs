@@ -20,6 +20,7 @@ const CURRENT_SOURCE_PATHS = Object.freeze({
 const LOCKED_CURRENT_INVENTORY = Object.freeze({
   manifest_units: 89,
   executable_tokens: 6939,
+  goose_statement_blocks: 11,
   goose_annotations: 24,
   source_changing_mutations: 28254,
 });
@@ -53,7 +54,7 @@ function inventoryFrom(document, manifest, mutations) {
   };
 }
 
-function assertLockedInventory(inventory) {
+export function validateLockedCurrentInventory(inventory) {
   for (const [field, expected] of Object.entries(LOCKED_CURRENT_INVENTORY)) {
     if (inventory[field] !== expected) {
       throw exhaustiveError(
@@ -216,7 +217,7 @@ export async function runCurrentSourceExhaustiveVerification(options = {}) {
 
   const startedAt = performance.now();
   const { document, inventory, mutations } = await loadCurrentSqlContract();
-  assertLockedInventory(inventory);
+  validateLockedCurrentInventory(inventory);
   if (document.structure.goose.statement_blocks.length !== inventory.goose_statement_blocks) {
     throw exhaustiveError(
       "SQL_CONTRACT_EXHAUSTIVE_INVENTORY",
