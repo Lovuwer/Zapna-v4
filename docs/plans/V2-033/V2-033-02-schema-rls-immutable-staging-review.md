@@ -24,6 +24,10 @@ The active V2-033 spec and Plan 00 control. Any discrepancy blocks slice approva
 - Create: `docs/release/production-readiness/v2-033/reviews/02-schema-umbrella/verification-commands.json`
 - Create: `docs/release/production-readiness/v2-033/reviews/02-schema-umbrella/live-acl-review.json`
 
+## MODEL-ORCHESTRATION Command Ownership
+
+`MODEL-ORCHESTRATION` applies. Record one authoritative combined verification run before review. Terra consumes it for schema/spec/ownership and evidence review; one Luna reviewer owns RLS/ACL/security probes; one Luna reviewer owns migration/query/concurrency/verifier probes. Reviewers may run focused independent checks, but must not launch simultaneous exhaustive verification or overlapping disposable PostgreSQL environments.
+
 ## Tasks
 
 - [ ] Confirm Plan 02 R1 records `BLOCK_SLICE_SCOPE` and Plan 02B records `APPROVE_SLICE_SCOPE` for the fixed current inventory of 89 units, 6,939 executable tokens, 11 manifest-derived Goose blocks, 24 annotations, and 28,254 real mutation parses. Otherwise stop.
@@ -35,11 +39,13 @@ The active V2-033 spec and Plan 00 control. Any discrepancy blocks slice approva
 - [ ] Confirm real-role tests deny no-context/cross-scope access, `SELECT raw_values_json`, `SELECT *`, `COPY`, raw `RETURNING`, direct delete, cross-group role escalation, and cleanup bypass; and prove only the fixed raw-reader and maintenance functions perform their bounded operations.
 - [ ] Confirm finalization uses the exact migrator-owned `VOLATILE SECURITY DEFINER` PL/pgSQL signature, safe fixed search path, runtime-only execute grant, and return contract, a standalone parent lock followed by a separately snapshotted child count and CAS update, zero-child failure/cancel transitions, trigger-owned timestamp/count/version invariants, exact index definitions, semantic query mutation coverage, UUID keysets, and staged-only downstream visibility.
 - [ ] Confirm object ownership, raw/maintenance `SECURITY DEFINER` settings, `search_path=pg_catalog,pg_temp`, schema qualification of every `public` object, revoked `PUBLIC` execute, and exact grants against live Postgres catalogs.
-- [ ] If findings exist, use a separate Terra adjudicator to validate them and produce a minimal TDD repair brief. The Plan 01 owner applies accepted repairs one at a time and records the test that fails before each fix.
+- [ ] Treat findings as inputs and reproduce or prove material behavior before repair. Use a separate Terra adjudicator only for disputed, repeated, or materially ambiguous findings. The Plan 01 owner applies confirmed repairs one at a time and records the test that fails before each fix.
 - [ ] Run fresh Terra/Luna review after repairs. Promote any repeated failure class into a DB constraint, exact query surface, test, or gate before approval.
 - [ ] Record both verdicts using `zapna-slice-review-verdict`; full production readiness remains blocked.
 
-## Verification
+## Authoritative Combined Verification
+
+Run this block once, serially, before dispatching reviewers. Reviewers consume its machine-readable evidence and add only focused probes for their assigned surfaces.
 
 ```powershell
 node --test --test-name-pattern="current V2-033 manifest inventory and exhaustive reparsing" tools/gate-runner/src/sql-contract/sql-contract.test.mjs

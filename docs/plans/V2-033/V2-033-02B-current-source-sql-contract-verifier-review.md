@@ -19,6 +19,14 @@
 
 Stop with `BLOCK_SLICE_SCOPE` if evidence is missing, the working tree is dirty, a forbidden file changed, or a required command cannot run.
 
+## MODEL-ORCHESTRATION Command Ownership
+
+`MODEL-ORCHESTRATION` applies. Run the CPU-heavy current-source exhaustive command once, uncontended, under the Luna exhaustive-coverage scope. Terra and the Luna maintainability reviewer consume that machine-readable result and run only their assigned focused checks unless a specific freshness or disputed-evidence reason requires another full run. Never run simultaneous exhaustive processes.
+
+- Luna coverage owns the focused exhaustive command, the full serial module, inventory arithmetic, exact-once shards, parse/code totals, and the sub-240-second result.
+- Luna maintainability owns focused modulo, malformed-result, worker-error, watchdog, termination, join, and cleanup probes.
+- Terra owns forbidden-source hashes, source authority, historical-evidence preservation, and ledger reconciliation.
+
 ## Review Artifacts
 
 - Create `docs/release/production-readiness/v2-033/reviews/02b-current-source-verifier/review.md` with all three independent findings and verdicts.
@@ -47,19 +55,24 @@ Stop with `BLOCK_SLICE_SCOPE` if evidence is missing, the working tree is dirty,
 
 ## Required Fresh Verification
 
-Each reviewer records command, exit code, duration, summary, and artifact path:
+The Luna coverage reviewer records command, exit code, duration, summary, and artifact path for the authoritative heavy commands:
 
 ```powershell
 node --test --test-name-pattern="current V2-033 manifest inventory and exhaustive reparsing" tools/gate-runner/src/sql-contract/sql-contract.test.mjs
 node --test --test-concurrency=1 tools/gate-runner/src/sql-contract/sql-contract.test.mjs
 node --experimental-strip-types --test --test-name-pattern="V2-033" scripts/repo/db-gate.test.mjs
+```
+
+The Luna maintainability reviewer records focused failure-path commands. Terra records the source-integrity commands:
+
+```powershell
 git diff --exit-code 82f1778af583d7f24551f9c2dca297b18fec8aa2 -- services/core/migrations/202607110033_v2_033_import_parser.sql services/core/internal/db/queries/v2_033_import_parser.sql services/core/internal/db/queries_v2_033.go scripts/repo/contracts/v2-033-db-contract.v2.json scripts/repo/db-gate.ts scripts/repo/db-gate.test.mjs tools/gate-runner/src/sql-contract/lexer.mjs tools/gate-runner/src/sql-contract/document.mjs tools/gate-runner/src/sql-contract/contracts.mjs tools/gate-runner/src/sql-contract/mutations.mjs
 git diff --check
 ```
 
 ## Finding Resolution And Verdicts
 
-- [ ] A separate Terra adjudicator validates any P0-P2 or evidence-fidelity finding. The implementation owner uses strict TDD to repair accepted findings and reruns every Plan 02A command.
+- [ ] Treat reviewer findings as inputs. Reproduce or prove each material finding before repair. Use a separate Terra adjudicator only when a material finding is disputed, repeated, or lacks a clear minimal invariant. The implementation owner uses strict TDD to repair confirmed findings and reruns every Plan 02A command.
 - [ ] After a material repair, discard prior approvals and repeat all three read-only reviews against the new head.
 - [ ] Record both verdicts. Approval requires `slice_scope_verdict: APPROVE_SLICE_SCOPE` and remains `production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY`. Conditional approval is `BLOCK_SLICE_SCOPE`.
 
