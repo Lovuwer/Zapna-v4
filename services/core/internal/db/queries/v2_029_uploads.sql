@@ -56,6 +56,7 @@ SET state = 'finalize_pending',
     content_sha256 = @content_sha256::bytea,
     storage_reference_envelope = @storage_reference_envelope::bytea,
     finalized_at = @finalized_at::timestamptz,
+    failure_code = NULLIF(@validation_failure_code::text, ''),
     work_version = work_version + 1,
     updated_at = @finalized_at::timestamptz
 WHERE tenant_id = @tenant_id::uuid
@@ -82,6 +83,7 @@ WHERE tenant_id = @tenant_id::uuid
   AND outlet_id = @outlet_id::uuid
   AND upload_id = @upload_id::uuid
   AND state = 'finalize_pending'
+  AND failure_code IS NULL
   AND work_version = @expected_work_version
 RETURNING *;
 
@@ -135,6 +137,15 @@ WHERE tenant_id = $1
   AND store_id = $2
   AND outlet_id = $3
   AND upload_id = $4;
+
+-- name: GetV2029UploadAuthorizationProjection :one
+SELECT uploaded_by_actor_id, state
+FROM upload_object
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND upload_id = @upload_id::uuid
+  AND state <> 'deleted';
 
 -- name: GetV2029CleanStockSheetReadiness :one
 SELECT safe.*

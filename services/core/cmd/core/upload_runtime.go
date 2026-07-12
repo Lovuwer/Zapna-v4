@@ -187,7 +187,7 @@ func productionUploadRouteSecurityResolver(
 }
 
 type uploadMetadataReader interface {
-	Metadata(context.Context, uploads.UploadRequestContext, string) (uploads.SafeMetadata, error)
+	AuthorizationProjection(context.Context, uploads.UploadRequestContext, string) (uploads.UploadAuthorizationProjection, error)
 }
 
 func resolveTenantUploadSecurity(
@@ -216,13 +216,13 @@ func resolveTenantUploadSecurity(
 		object.Exists = true
 		return uploadSecurityContext(actor, object), nil
 	}
-	metadata, err := access.Metadata(r.Context(), uploads.UploadRequestContext{
+	projection, err := access.AuthorizationProjection(r.Context(), uploads.UploadRequestContext{
 		Scope: scope, ActorType: actor.Type, ActorID: actor.ID, RequestID: requestID,
 	}, uploadID)
 	if err == nil {
 		object.Exists = true
-		object.OwnerActorID = metadata.UploadedByActorID
-		object.SoftDeleted = metadata.State == uploads.StateDeleted
+		object.OwnerActorID = projection.UploadedByActorID
+		object.SoftDeleted = projection.State == uploads.StateDeleted
 	}
 	return uploadSecurityContext(actor, object), nil
 }
@@ -248,7 +248,7 @@ func resolveSupportUploadSecurity(
 		return httpserver.RouteSecurityContext{}, errors.New("object.not_found")
 	}
 	scope := cachedResolver.scope
-	metadata, err := access.Metadata(r.Context(), uploads.UploadRequestContext{
+	projection, err := access.AuthorizationProjection(r.Context(), uploads.UploadRequestContext{
 		Scope: scope, ActorType: actor.Type, ActorID: actor.ID, RequestID: requestID,
 	}, uploadID)
 	if err != nil {
@@ -257,7 +257,7 @@ func resolveSupportUploadSecurity(
 	object.TenantID = scope.TenantID
 	object.StoreID = scope.StoreID
 	object.OutletID = scope.OutletID
-	object.OwnerActorID = metadata.UploadedByActorID
+	object.OwnerActorID = projection.UploadedByActorID
 	object.Exists = true
 	object.ExactUploadSupportGrant = grant
 	return uploadSecurityContext(actor, object), nil

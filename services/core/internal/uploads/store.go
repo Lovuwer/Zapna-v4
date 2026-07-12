@@ -79,6 +79,7 @@ type uploadRecord struct {
 	StorageReferenceEnvelope []byte
 	ScanState                ScanState
 	ProcessingState          ProcessingState
+	FailureCode              string
 	UploadedByActorID        string
 	WorkVersion              int64
 	CreatedAt                time.Time

@@ -1005,6 +1005,40 @@ func (q *Queries) GetV2029ExactUploadSupportCaseBinding(ctx context.Context, arg
 	return i, err
 }
 
+const getV2029UploadAuthorizationProjection = `-- name: GetV2029UploadAuthorizationProjection :one
+SELECT uploaded_by_actor_id, state
+FROM upload_object
+WHERE tenant_id = $1::uuid
+  AND store_id = $2::uuid
+  AND outlet_id = $3::uuid
+  AND upload_id = $4::uuid
+  AND state <> 'deleted'
+`
+
+type GetV2029UploadAuthorizationProjectionParams struct {
+	TenantID string
+	StoreID  string
+	OutletID string
+	UploadID string
+}
+
+type GetV2029UploadAuthorizationProjectionRow struct {
+	UploadedByActorID string
+	State             string
+}
+
+func (q *Queries) GetV2029UploadAuthorizationProjection(ctx context.Context, arg GetV2029UploadAuthorizationProjectionParams) (GetV2029UploadAuthorizationProjectionRow, error) {
+	row := q.db.QueryRow(ctx, getV2029UploadAuthorizationProjection,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.UploadID,
+	)
+	var i GetV2029UploadAuthorizationProjectionRow
+	err := row.Scan(&i.UploadedByActorID, &i.State)
+	return i, err
+}
+
 const getV2029UploadForCancel = `-- name: GetV2029UploadForCancel :one
 SELECT tenant_id, store_id, outlet_id, upload_id, kind, state, original_filename, declared_content_type, detected_content_type, final_size_bytes, content_sha256, storage_reference_envelope, scan_state, processing_state, uploaded_by_actor_id, work_version, attempt_count, lease_owner, lease_expires_at, next_attempt_at, failure_code, uploaded_at, finalized_at, ready_at, cancelled_at, deleted_at, created_at, updated_at
 FROM upload_object
@@ -1464,14 +1498,15 @@ SET state = 'finalize_pending',
     content_sha256 = $3::bytea,
     storage_reference_envelope = $4::bytea,
     finalized_at = $5::timestamptz,
+    failure_code = NULLIF($6::text, ''),
     work_version = work_version + 1,
     updated_at = $5::timestamptz
-WHERE tenant_id = $6::uuid
-  AND store_id = $7::uuid
-  AND outlet_id = $8::uuid
-  AND upload_id = $9::uuid
+WHERE tenant_id = $7::uuid
+  AND store_id = $8::uuid
+  AND outlet_id = $9::uuid
+  AND upload_id = $10::uuid
   AND state = 'uploaded'
-  AND work_version = $10
+  AND work_version = $11
 RETURNING tenant_id, store_id, outlet_id, upload_id, kind, state, original_filename, declared_content_type, detected_content_type, final_size_bytes, content_sha256, storage_reference_envelope, scan_state, processing_state, uploaded_by_actor_id, work_version, attempt_count, lease_owner, lease_expires_at, next_attempt_at, failure_code, uploaded_at, finalized_at, ready_at, cancelled_at, deleted_at, created_at, updated_at
 `
 
@@ -1481,6 +1516,7 @@ type MarkV2029UploadFinalizePendingParams struct {
 	ContentSHA256            []byte
 	StorageReferenceEnvelope []byte
 	FinalizedAt              time.Time
+	ValidationFailureCode    string
 	TenantID                 string
 	StoreID                  string
 	OutletID                 string
@@ -1495,6 +1531,7 @@ func (q *Queries) MarkV2029UploadFinalizePending(ctx context.Context, arg MarkV2
 		arg.ContentSHA256,
 		arg.StorageReferenceEnvelope,
 		arg.FinalizedAt,
+		arg.ValidationFailureCode,
 		arg.TenantID,
 		arg.StoreID,
 		arg.OutletID,
@@ -1850,6 +1887,7 @@ WHERE tenant_id = $2::uuid
   AND outlet_id = $4::uuid
   AND upload_id = $5::uuid
   AND state = 'finalize_pending'
+  AND failure_code IS NULL
   AND work_version = $6
 RETURNING tenant_id, store_id, outlet_id, upload_id, kind, state, original_filename, declared_content_type, detected_content_type, final_size_bytes, content_sha256, storage_reference_envelope, scan_state, processing_state, uploaded_by_actor_id, work_version, attempt_count, lease_owner, lease_expires_at, next_attempt_at, failure_code, uploaded_at, finalized_at, ready_at, cancelled_at, deleted_at, created_at, updated_at
 `

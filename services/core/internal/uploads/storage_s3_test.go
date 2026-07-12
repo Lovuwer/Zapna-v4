@@ -282,12 +282,24 @@ func TestS3StorageInspectionRejectsEncryptionAndMetadataAuthorityMismatch(t *tes
 		mutate func(*s3.HeadObjectOutput)
 	}{
 		{name: "missing version", mutate: func(output *s3.HeadObjectOutput) { output.VersionId = nil }},
+		{name: "missing content length", mutate: func(output *s3.HeadObjectOutput) { output.ContentLength = nil }},
 		{name: "missing checksum", mutate: func(output *s3.HeadObjectOutput) { output.ChecksumSHA256 = nil }},
+		{name: "malformed checksum", mutate: func(output *s3.HeadObjectOutput) { output.ChecksumSHA256 = stringPointer("not-base64") }},
 		{name: "wrong encryption", mutate: func(output *s3.HeadObjectOutput) { output.ServerSideEncryption = types.ServerSideEncryptionAes256 }},
 		{name: "wrong KMS authority", mutate: func(output *s3.HeadObjectOutput) { output.SSEKMSKeyId = stringPointer("other-key") }},
 		{name: "wrong tenant metadata", mutate: func(output *s3.HeadObjectOutput) {
 			output.Metadata["tenant-id"] = "99999999-9999-4999-8999-999999999999"
 		}},
+		{name: "wrong store metadata", mutate: func(output *s3.HeadObjectOutput) {
+			output.Metadata["store-id"] = "99999999-9999-4999-8999-999999999999"
+		}},
+		{name: "wrong outlet metadata", mutate: func(output *s3.HeadObjectOutput) {
+			output.Metadata["outlet-id"] = "99999999-9999-4999-8999-999999999999"
+		}},
+		{name: "wrong upload metadata", mutate: func(output *s3.HeadObjectOutput) {
+			output.Metadata["upload-id"] = "99999999-9999-4999-8999-999999999999"
+		}},
+		{name: "wrong kind metadata", mutate: func(output *s3.HeadObjectOutput) { output.Metadata["kind"] = string(KindProductImage) }},
 		{name: "missing kind metadata", mutate: func(output *s3.HeadObjectOutput) { delete(output.Metadata, "kind") }},
 		{name: "extra metadata", mutate: func(output *s3.HeadObjectOutput) { output.Metadata["filename"] = "unsafe.csv" }},
 	} {

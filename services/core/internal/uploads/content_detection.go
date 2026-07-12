@@ -11,6 +11,7 @@ import (
 	"hash/crc32"
 	"io"
 	"math"
+	"mime"
 	"path"
 	"strings"
 	"unicode/utf8"
@@ -105,7 +106,22 @@ func hasConflictingBinarySignature(body []byte) bool {
 		bytes.Contains(body, []byte{'P', 'K', 0x07, 0x08}) ||
 		bytes.Contains(body, []byte{0xff, 0xd8}) ||
 		bytes.Contains(body, []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}) ||
-		bytes.Contains(body, []byte("RIFF")) && bytes.Contains(body, []byte("WEBP"))
+		containsWebPSignature(body)
+}
+
+func containsWebPSignature(body []byte) bool {
+	for offset := 0; offset+12 <= len(body); {
+		relative := bytes.Index(body[offset:], []byte("RIFF"))
+		if relative < 0 {
+			return false
+		}
+		candidate := offset + relative
+		if candidate+12 <= len(body) && bytes.Equal(body[candidate+8:candidate+12], []byte("WEBP")) {
+			return true
+		}
+		offset = candidate + 4
+	}
+	return false
 }
 
 func looksLikeZIP(body []byte) bool {
@@ -257,13 +273,8 @@ func validateWebPContainer(body []byte) bool {
 		dataEnd := dataStart + int(length)
 		if chunkIndex == 0 {
 			switch chunkType {
-			case "VP8 ":
-				if length < 10 || !bytes.Equal(body[dataStart+3:dataStart+6], []byte{0x9d, 0x01, 0x2a}) {
-					return false
-				}
-				sawImage = true
-			case "VP8L":
-				if length < 5 || body[dataStart] != 0x2f {
+			case "VP8 ", "VP8L":
+				if !validWebPImageChunk(chunkType, body[dataStart:dataEnd]) {
 					return false
 				}
 				sawImage = true
@@ -275,8 +286,22 @@ func validateWebPContainer(body []byte) bool {
 			default:
 				return false
 			}
-		} else if extended && (chunkType == "VP8 " || chunkType == "VP8L") {
-			sawImage = true
+		} else {
+			if !extended {
+				// A simple WebP is exactly one VP8 or VP8L image chunk. Extra
+				// chunks require the extended VP8X container form.
+				return false
+			}
+			switch chunkType {
+			case "VP8 ", "VP8L":
+				if sawImage || !validWebPImageChunk(chunkType, body[dataStart:dataEnd]) {
+					return false
+				}
+				sawImage = true
+			case "VP8X":
+				// VP8X is the unique first chunk in an extended container.
+				return false
+			}
 		}
 		position = dataEnd
 		if length%2 == 1 {
@@ -288,6 +313,17 @@ func validateWebPContainer(body []byte) bool {
 		chunkIndex++
 	}
 	return position == len(body) && sawImage
+}
+
+func validWebPImageChunk(chunkType string, payload []byte) bool {
+	switch chunkType {
+	case "VP8 ":
+		return len(payload) >= 10 && bytes.Equal(payload[3:6], []byte{0x9d, 0x01, 0x2a})
+	case "VP8L":
+		return len(payload) >= 5 && payload[0] == 0x2f
+	default:
+		return false
+	}
 }
 
 func validateXLSXContainer(body []byte) error {
@@ -446,7 +482,7 @@ func validateZIPLocalRecords(body []byte, centralOffset int, files map[string]*z
 		}
 		seen[name] = struct{}{}
 		actualDataOffset, err := file.DataOffset()
-		if err != nil || actualDataOffset != int64(dataOffset) || flags&0x1 != 0 || method != file.Method ||
+		if err != nil || actualDataOffset != int64(dataOffset) || flags != file.Flags || flags&0x1 != 0 || method != file.Method ||
 			hasZIP64Extra(body[position+30+nameLength:dataOffset]) {
 			return errors.New("local and central ZIP metadata mismatch")
 		}
@@ -511,10 +547,21 @@ func validateXLSXContentTypes(file *zip.File) error {
 	}
 	count := 0
 	err = walkStrictXML(body, xml.Name{Space: xlsxContentTypesNamespace, Local: "Types"}, func(element xml.StartElement) error {
-		if element.Name.Space == xlsxContentTypesNamespace && element.Name.Local == "Override" {
+		if element.Name.Space != xlsxContentTypesNamespace ||
+			(element.Name.Local != "Default" && element.Name.Local != "Override") {
+			return nil
+		}
+		contentType := xmlAttribute(element, "ContentType")
+		mediaType, _, parseErr := mime.ParseMediaType(contentType)
+		if parseErr != nil {
+			return errors.New("invalid Office package content type")
+		}
+		if element.Name.Local == "Default" && officeMainMediaType(mediaType) {
+			return errors.New("default-mapped Office main part forbidden")
+		}
+		if element.Name.Local == "Override" {
 			partName := xmlAttribute(element, "PartName")
-			contentType := xmlAttribute(element, "ContentType")
-			if officeMainContentType(contentType) && (partName != "/xl/workbook.xml" || contentType != xlsxWorkbookContentType) {
+			if officeMainMediaType(mediaType) && (partName != "/xl/workbook.xml" || contentType != xlsxWorkbookContentType) {
 				return errors.New("alternate Office main part forbidden")
 			}
 			if partName == "/xl/workbook.xml" {
@@ -526,7 +573,10 @@ func validateXLSXContentTypes(file *zip.File) error {
 		}
 		return nil
 	})
-	if err != nil || count != 1 {
+	if err != nil {
+		return err
+	}
+	if count != 1 {
 		return errors.New("XLSX workbook content type declaration invalid")
 	}
 	return nil
@@ -552,16 +602,22 @@ func validateXLSXRootRelationships(file *zip.File) error {
 		}
 		return nil
 	})
-	if err != nil || count != 1 {
+	if err != nil {
+		return err
+	}
+	if count != 1 {
 		return errors.New("XLSX root office-document relationship invalid")
 	}
 	return nil
 }
 
-func officeMainContentType(contentType string) bool {
-	return strings.HasSuffix(contentType, ".main+xml") &&
-		(strings.HasPrefix(contentType, "application/vnd.openxmlformats-officedocument.") ||
-			strings.HasPrefix(contentType, "application/vnd.ms-"))
+func officeMainMediaType(mediaType string) bool {
+	mediaType = strings.ToLower(mediaType)
+	if strings.HasPrefix(mediaType, "application/vnd.openxmlformats-officedocument.") {
+		return strings.HasSuffix(mediaType, ".main+xml")
+	}
+	return strings.HasPrefix(mediaType, "application/vnd.ms-") &&
+		(strings.HasSuffix(mediaType, ".main+xml") || strings.HasSuffix(mediaType, ".main"))
 }
 
 func walkStrictXML(body []byte, expectedRoot xml.Name, onStart func(xml.StartElement) error) error {

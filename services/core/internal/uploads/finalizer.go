@@ -37,7 +37,7 @@ type uploadFinalizationTransaction interface {
 	GuardSnapshot(context.Context, Scope) GuardSnapshot
 	GetForFinalize(context.Context, Scope, string) (uploadRecord, error)
 	MarkUploaded(context.Context, uploadRecord, time.Time) (uploadRecord, error)
-	MarkFinalizePending(context.Context, uploadRecord, DetectedUploadContent, []byte, time.Time) (uploadRecord, error)
+	MarkFinalizePending(context.Context, uploadRecord, DetectedUploadContent, []byte, string, time.Time) (uploadRecord, error)
 	QueueForScan(context.Context, uploadRecord, time.Time) (uploadRecord, error)
 	FailValidation(context.Context, uploadRecord, DetectedUploadContent, []byte, string, time.Time) (uploadRecord, error)
 	WriteAudit(context.Context, audit.Entry) error
@@ -80,6 +80,13 @@ func (finalizer *UploadFinalizer) Finalize(ctx context.Context, command Finalize
 		return FinalizeUploadResult{}, err
 	}
 	if record.State == StateFinalizePending {
+		if record.FailureCode != "" {
+			detected, err := detectedContentFromRecord(record)
+			if err != nil {
+				return FinalizeUploadResult{}, err
+			}
+			return finalizer.failValidation(ctx, command, record, detected, record.StorageReferenceEnvelope, record.FailureCode)
+		}
 		return finalizer.queue(ctx, command, record)
 	}
 	if record.State != StateRequested && record.State != StateUploaded {
@@ -128,7 +135,7 @@ func (finalizer *UploadFinalizer) Finalize(ctx context.Context, command Finalize
 	if err != nil {
 		return FinalizeUploadResult{}, err
 	}
-	record, err = finalizer.markFinalizePending(ctx, command, record, detected, sealedFinalized)
+	record, err = finalizer.markFinalizePending(ctx, command, record, detected, sealedFinalized, validationReasonCode)
 	if err != nil {
 		return FinalizeUploadResult{}, err
 	}
@@ -213,7 +220,7 @@ func (finalizer *UploadFinalizer) markUploaded(ctx context.Context, command Fina
 	return updated, nil
 }
 
-func (finalizer *UploadFinalizer) markFinalizePending(ctx context.Context, command FinalizeUploadCommand, expected uploadRecord, detected DetectedUploadContent, sealed []byte) (uploadRecord, error) {
+func (finalizer *UploadFinalizer) markFinalizePending(ctx context.Context, command FinalizeUploadCommand, expected uploadRecord, detected DetectedUploadContent, sealed []byte, validationFailureCode string) (uploadRecord, error) {
 	if expected.State == StateFinalizePending {
 		return expected, nil
 	}
@@ -230,7 +237,7 @@ func (finalizer *UploadFinalizer) markFinalizePending(ctx context.Context, comma
 		if current.State != StateUploaded || current.WorkVersion != expected.WorkVersion {
 			return ErrUploadStateConflict
 		}
-		updated, err = tx.MarkFinalizePending(ctx, current, detected, sealed, finalizer.now().UTC())
+		updated, err = tx.MarkFinalizePending(ctx, current, detected, sealed, validationFailureCode, finalizer.now().UTC())
 		if err != nil {
 			return err
 		}
@@ -240,6 +247,17 @@ func (finalizer *UploadFinalizer) markFinalizePending(ctx context.Context, comma
 		return uploadRecord{}, mapFinalizeStoreError(err)
 	}
 	return updated, nil
+}
+
+func detectedContentFromRecord(record uploadRecord) (DetectedUploadContent, error) {
+	if record.DetectedContentType == "" || record.FinalSizeBytes < 0 || !validLowercaseSHA256(record.ContentSHA256) {
+		return DetectedUploadContent{}, ErrUploadDependency
+	}
+	return DetectedUploadContent{
+		ContentType: record.DetectedContentType,
+		SizeBytes:   record.FinalSizeBytes,
+		SHA256:      record.ContentSHA256,
+	}, nil
 }
 
 func (finalizer *UploadFinalizer) queue(ctx context.Context, command FinalizeUploadCommand, expected uploadRecord) (FinalizeUploadResult, error) {

@@ -39,6 +39,22 @@ func TestUploadMetadataFailsClosedWhenRequiredAuditFails(t *testing.T) {
 	}
 }
 
+func TestUploadAuthorizationProjectionIsNarrowAndAuditFree(t *testing.T) {
+	store := &memoryAccessStore{record: finalizeRequestedRecord()}
+	service := NewUploadAccessService(store, time.Now)
+
+	projection, err := service.AuthorizationProjection(context.Background(), validFinalizeCommand().Request, store.record.UploadID)
+	if err != nil {
+		t.Fatalf("AuthorizationProjection: %v", err)
+	}
+	if projection.UploadedByActorID != store.record.UploadedByActorID || projection.State != store.record.State {
+		t.Fatalf("projection = %#v", projection)
+	}
+	if len(store.audits) != 0 {
+		t.Fatalf("authorization projection emitted audits = %#v", store.audits)
+	}
+}
+
 func TestUploadCancelRequiresSameUploaderPendingStateAndAtomicAudit(t *testing.T) {
 	for _, test := range []struct {
 		name      string
@@ -95,11 +111,19 @@ func TestUploadCancelRollsBackTerminalStateWhenAtomicIdempotencyCompletionFails(
 }
 
 type memoryAccessStore struct {
-	record         uploadRecord
-	audits         []audit.Entry
-	auditFail      bool
-	completions    []idempotency.StoredResponseCompletion
-	completionFail bool
+	record           uploadRecord
+	audits           []audit.Entry
+	auditFail        bool
+	completions      []idempotency.StoredResponseCompletion
+	completionFail   bool
+	idempotencyStore idempotency.Store
+}
+
+func (store *memoryAccessStore) GetAuthorizationProjection(_ context.Context, scope Scope, uploadID string) (UploadAuthorizationProjection, error) {
+	if uploadID != store.record.UploadID || !scope.Matches(store.record.Scope) || store.record.State == StateDeleted {
+		return UploadAuthorizationProjection{}, ErrUploadNotFound
+	}
+	return UploadAuthorizationProjection{UploadedByActorID: store.record.UploadedByActorID, State: store.record.State}, nil
 }
 
 func (store *memoryAccessStore) WithAccessTenant(ctx context.Context, _ UploadRequestContext, fn func(context.Context, uploadAccessTransaction) error) error {
@@ -111,13 +135,19 @@ func (store *memoryAccessStore) WithAccessTenant(ctx context.Context, _ UploadRe
 		store.record = beforeRecord
 		store.audits = beforeAudits
 		store.completions = beforeCompletions
+		return err
 	}
-	return err
+	return idempotency.CommitStoredResponseCompletion(ctx)
 }
 
 func (store *memoryAccessStore) CompleteStoredResponse(_ context.Context, completion idempotency.StoredResponseCompletion) error {
 	if store.completionFail {
 		return errors.New("idempotency completion unavailable")
+	}
+	if store.idempotencyStore != nil {
+		if err := store.idempotencyStore.Complete(context.Background(), completion.TenantID, completion.Scope, completion.Key, completion.ResponseStatus, completion.ResponseBody); err != nil {
+			return err
+		}
 	}
 	store.completions = append(store.completions, completion)
 	return nil

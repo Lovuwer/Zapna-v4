@@ -211,11 +211,14 @@ type uploadMetadataReaderStub struct {
 	uploadID string
 }
 
-func (reader *uploadMetadataReaderStub) Metadata(_ context.Context, request uploads.UploadRequestContext, uploadID string) (uploads.SafeMetadata, error) {
+func (reader *uploadMetadataReaderStub) AuthorizationProjection(_ context.Context, request uploads.UploadRequestContext, uploadID string) (uploads.UploadAuthorizationProjection, error) {
 	reader.calls++
 	reader.request = request
 	reader.uploadID = uploadID
-	return reader.metadata, reader.err
+	return uploads.UploadAuthorizationProjection{
+		UploadedByActorID: reader.metadata.UploadedByActorID,
+		State:             reader.metadata.State,
+	}, reader.err
 }
 
 func (reader *uploadMetadataReaderStub) reset() {

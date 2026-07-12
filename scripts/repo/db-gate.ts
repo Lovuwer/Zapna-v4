@@ -651,6 +651,7 @@ const v2029TenantScopedQueryNames = [
   "QueueV2029UploadForScan",
   "CancelV2029PendingUpload",
   "GetV2029UploadSafeMetadata",
+  "GetV2029UploadAuthorizationProjection",
   "GetV2029CleanStockSheetReadiness",
   "GetV2029CleanProductImageReadiness",
   "InsertV2029ProductImageVariantSet",

@@ -125,6 +125,36 @@ func TestUploadFinalizeRollsBackTerminalQueueWhenAtomicIdempotencyCompletionFail
 	}
 }
 
+func TestUploadFinalizeRetryNeverQueuesPersistedRejectedValidation(t *testing.T) {
+	body := []byte("PK\x03\x04not-an-xlsx")
+	store := newMemoryFinalizationStore(finalizeRequestedRecord(), healthyCreateGuards())
+	store.completionFail = true
+	command := validFinalizeCommand()
+	ctx := idempotency.ContextWithStoredResponseExecution(context.Background(), command.Request.Scope.TenantID, "upload.finalize.v1", "invalid-finalize-key")
+	finalizer := newUploadFinalizerForTest(store, newFinalizerStorage(body))
+
+	if _, err := finalizer.Finalize(ctx, command); !errors.Is(err, ErrUploadDependency) {
+		t.Fatalf("first Finalize error = %v", err)
+	}
+	if store.record.State != StateFinalizePending {
+		t.Fatalf("interrupted rejection state = %s, want %s", store.record.State, StateFinalizePending)
+	}
+
+	store.completionFail = false
+	result, err := finalizer.Finalize(ctx, command)
+	if !errors.Is(err, ErrUploadValidationFailed) {
+		t.Fatalf("retry Finalize error = %v", err)
+	}
+	if result.Metadata.State != StateFailedValidation || store.record.State != StateFailedValidation {
+		t.Fatalf("retry result=%#v record=%#v", result, store.record)
+	}
+	for _, stage := range store.stages {
+		if stage == StateScanQueued {
+			t.Fatalf("persisted rejection was enqueued: %#v", store.stages)
+		}
+	}
+}
+
 func TestUploadFinalizeFailsClosedOnGuardOrProviderTruthMismatch(t *testing.T) {
 	for _, test := range []struct {
 		name    string
@@ -196,12 +226,13 @@ func finalizeRequestedRecord() uploadRecord {
 }
 
 type memoryFinalizationStore struct {
-	record         uploadRecord
-	guards         GuardSnapshot
-	stages         []LifecycleState
-	audits         []audit.Entry
-	completions    []idempotency.StoredResponseCompletion
-	completionFail bool
+	record           uploadRecord
+	guards           GuardSnapshot
+	stages           []LifecycleState
+	audits           []audit.Entry
+	completions      []idempotency.StoredResponseCompletion
+	completionFail   bool
+	idempotencyStore idempotency.Store
 }
 
 func newMemoryFinalizationStore(record uploadRecord, guards GuardSnapshot) *memoryFinalizationStore {
@@ -219,13 +250,19 @@ func (store *memoryFinalizationStore) WithFinalizeTenant(ctx context.Context, _ 
 		store.stages = beforeStages
 		store.audits = beforeAudits
 		store.completions = beforeCompletions
+		return err
 	}
-	return err
+	return idempotency.CommitStoredResponseCompletion(ctx)
 }
 
 func (store *memoryFinalizationStore) CompleteStoredResponse(_ context.Context, completion idempotency.StoredResponseCompletion) error {
 	if store.completionFail {
 		return errors.New("idempotency completion unavailable")
+	}
+	if store.idempotencyStore != nil {
+		if err := store.idempotencyStore.Complete(context.Background(), completion.TenantID, completion.Scope, completion.Key, completion.ResponseStatus, completion.ResponseBody); err != nil {
+			return err
+		}
 	}
 	store.completions = append(store.completions, completion)
 	return nil
@@ -253,7 +290,7 @@ func (store *memoryFinalizationStore) MarkUploaded(_ context.Context, expected u
 	return store.record, nil
 }
 
-func (store *memoryFinalizationStore) MarkFinalizePending(_ context.Context, expected uploadRecord, detected DetectedUploadContent, sealed []byte, at time.Time) (uploadRecord, error) {
+func (store *memoryFinalizationStore) MarkFinalizePending(_ context.Context, expected uploadRecord, detected DetectedUploadContent, sealed []byte, validationFailureCode string, at time.Time) (uploadRecord, error) {
 	if store.record.State != StateUploaded || store.record.WorkVersion != expected.WorkVersion {
 		return uploadRecord{}, ErrUploadStateConflict
 	}
@@ -263,6 +300,7 @@ func (store *memoryFinalizationStore) MarkFinalizePending(_ context.Context, exp
 	store.record.FinalSizeBytes = detected.SizeBytes
 	store.record.ContentSHA256 = detected.SHA256
 	store.record.StorageReferenceEnvelope = append([]byte(nil), sealed...)
+	store.record.FailureCode = optionalCanonicalFailureCode(validationFailureCode)
 	store.record.UpdatedAt = at
 	store.stages = append(store.stages, StateFinalizePending)
 	return store.record, nil
@@ -283,6 +321,7 @@ func (store *memoryFinalizationStore) QueueForScan(_ context.Context, expected u
 func (store *memoryFinalizationStore) FailValidation(_ context.Context, expected uploadRecord, detected DetectedUploadContent, sealed []byte, _ string, at time.Time) (uploadRecord, error) {
 	store.record = expected
 	store.record.State = StateFailedValidation
+	store.record.FailureCode = optionalCanonicalFailureCode(store.record.FailureCode)
 	store.record.ScanState = ScanFailed
 	store.record.ProcessingState = ProcessingFailed
 	store.record.WorkVersion++

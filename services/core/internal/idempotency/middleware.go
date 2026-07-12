@@ -31,6 +31,7 @@ type MiddlewareConfig struct {
 	TTL                time.Duration
 	AuditWriter        audit.Writer
 	ReplayEvidenceHash func(*http.Request, []byte) string
+	ReplayHeaders      func(Record) http.Header
 	CanonicalizeBody   func([]byte) ([]byte, error)
 	MaxBodyBytes       int64
 }
@@ -111,6 +112,7 @@ func Middleware(config MiddlewareConfig, next http.Handler) http.Handler {
 			}
 			w.Header().Set("X-Zapna-Idempotency-Replayed", "true")
 			w.Header().Set("Idempotency-Replayed", "true")
+			applyReplayHeaders(w.Header(), config.ReplayHeaders, result.Record)
 			w.WriteHeader(result.Record.ResponseStatus)
 			_, _ = w.Write(result.Record.ResponseBody)
 			return
@@ -135,12 +137,43 @@ func Middleware(config MiddlewareConfig, next http.Handler) http.Handler {
 		recorder := newResponseRecorder()
 		r = r.WithContext(ContextWithStoredResponseExecution(r.Context(), identity.TenantID, config.Scope, key))
 		next.ServeHTTP(recorder, r)
-		if err := config.Store.Complete(r.Context(), identity.TenantID, config.Scope, key, recorder.status, recorder.body.Bytes()); err != nil {
+		if completion, ok := CommittedStoredResponseFromContext(r.Context()); ok {
+			if completion.ResponseStatus != recorder.status || !bytes.Equal(completion.ResponseBody, recorder.body.Bytes()) {
+				writeProblem(w, api.NewProblem("system.internal", r.Header.Get(api.RequestIDHeader), nil, nil))
+				return
+			}
+			recorder.flushTo(w)
+			return
+		}
+		if _, ok := PreparedStoredResponseFromContext(r.Context()); ok {
+			writeProblem(w, api.NewProblem("system.internal", r.Header.Get(api.RequestIDHeader), nil, nil))
+			return
+		}
+		if err := completeInProgress(r.Context(), config.Store, identity.TenantID, config.Scope, key, recorder.status, recorder.body.Bytes()); err != nil {
 			writeProblem(w, api.NewProblem("system.internal", r.Header.Get(api.RequestIDHeader), nil, nil))
 			return
 		}
 		recorder.flushTo(w)
 	})
+}
+
+func applyReplayHeaders(destination http.Header, resolve func(Record) http.Header, record Record) {
+	if resolve == nil {
+		return
+	}
+	for key, values := range resolve(record) {
+		destination.Del(key)
+		for _, value := range values {
+			destination.Add(key, value)
+		}
+	}
+}
+
+func completeInProgress(ctx context.Context, store Store, tenantID string, scope string, key string, status int, body []byte) error {
+	if completer, ok := store.(inProgressCompleter); ok {
+		return completer.CompleteInProgress(ctx, tenantID, scope, key, status, body)
+	}
+	return store.Complete(ctx, tenantID, scope, key, status, body)
 }
 
 func recordStorefrontIdempotencyReplay(scope string, outcome string) {

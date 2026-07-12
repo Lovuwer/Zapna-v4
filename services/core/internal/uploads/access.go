@@ -19,6 +19,7 @@ type UploadAccessStore interface {
 }
 
 type uploadAccessTransaction interface {
+	GetAuthorizationProjection(context.Context, Scope, string) (UploadAuthorizationProjection, error)
 	GetSafeMetadata(context.Context, Scope, string) (uploadRecord, error)
 	GetForCancel(context.Context, Scope, string) (uploadRecord, error)
 	Cancel(context.Context, uploadRecord, string, time.Time) (uploadRecord, error)
@@ -31,6 +32,11 @@ type UploadAccessService struct {
 	now   func() time.Time
 }
 
+type UploadAuthorizationProjection struct {
+	UploadedByActorID string
+	State             LifecycleState
+}
+
 func NewUploadAccessService(store UploadAccessStore, now func() time.Time) *UploadAccessService {
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
@@ -39,8 +45,39 @@ func NewUploadAccessService(store UploadAccessStore, now func() time.Time) *Uplo
 }
 
 func (service *UploadAccessService) Metadata(ctx context.Context, request UploadRequestContext, uploadID string) (SafeMetadata, error) {
-	if err := service.validate(request, uploadID); err != nil {
+	record, err := service.readMetadata(ctx, request, uploadID)
+	if err != nil {
 		return SafeMetadata{}, err
+	}
+	metadata, result := safeMetadataFromRecord(record)
+	if !result.OK() {
+		return SafeMetadata{}, ErrUploadDependency
+	}
+	return metadata, nil
+}
+
+func (service *UploadAccessService) AuthorizationProjection(ctx context.Context, request UploadRequestContext, uploadID string) (UploadAuthorizationProjection, error) {
+	if err := service.validate(request, uploadID); err != nil {
+		return UploadAuthorizationProjection{}, err
+	}
+	var projection UploadAuthorizationProjection
+	err := service.store.WithAccessTenant(ctx, request, func(ctx context.Context, tx uploadAccessTransaction) error {
+		var err error
+		projection, err = tx.GetAuthorizationProjection(ctx, request.Scope, uploadID)
+		return err
+	})
+	if err != nil {
+		if errors.Is(err, ErrUploadNotFound) {
+			return UploadAuthorizationProjection{}, ErrUploadNotFound
+		}
+		return UploadAuthorizationProjection{}, fmt.Errorf("%w: read authorization projection", ErrUploadDependency)
+	}
+	return projection, nil
+}
+
+func (service *UploadAccessService) readMetadata(ctx context.Context, request UploadRequestContext, uploadID string) (uploadRecord, error) {
+	if err := service.validate(request, uploadID); err != nil {
+		return uploadRecord{}, err
 	}
 	var record uploadRecord
 	err := service.store.WithAccessTenant(ctx, request, func(ctx context.Context, tx uploadAccessTransaction) error {
@@ -53,15 +90,11 @@ func (service *UploadAccessService) Metadata(ctx context.Context, request Upload
 	})
 	if err != nil {
 		if errors.Is(err, ErrUploadNotFound) {
-			return SafeMetadata{}, ErrUploadNotFound
+			return uploadRecord{}, ErrUploadNotFound
 		}
-		return SafeMetadata{}, fmt.Errorf("%w: read metadata", ErrUploadDependency)
+		return uploadRecord{}, fmt.Errorf("%w: read metadata", ErrUploadDependency)
 	}
-	metadata, result := safeMetadataFromRecord(record)
-	if !result.OK() {
-		return SafeMetadata{}, ErrUploadDependency
-	}
-	return metadata, nil
+	return record, nil
 }
 
 func metadataReadAudit(request UploadRequestContext, record uploadRecord, now time.Time) audit.Entry {

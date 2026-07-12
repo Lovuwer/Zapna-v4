@@ -175,6 +175,33 @@ func TestV2029UploadRLSLifecycleAndLineage(t *testing.T) {
 		}
 	})
 
+	t.Run("authorization projection is minimal and RLS scoped", func(t *testing.T) {
+		if got := reflect.TypeOf(V2029UploadAuthorizationProjection{}).NumField(); got != 2 {
+			t.Fatalf("authorization projection exposes %d fields, want exactly uploader and state", got)
+		}
+		var projection V2029UploadAuthorizationProjection
+		if err := WithTenant(ctx, pool, v2029TenantContext(scopeA), func(ctx context.Context, tx Tx) error {
+			var err error
+			projection, err = NewV2029Queries(tx).GetV2029UploadAuthorizationProjection(ctx, GetV2029UploadAuthorizationProjectionParams{
+				TenantID: scopeA.tenantID, StoreID: scopeA.storeID, OutletID: scopeA.outletID, UploadID: uploadA,
+			})
+			return err
+		}); err != nil {
+			t.Fatalf("read same-scope authorization projection: %v", err)
+		}
+		if projection.UploadedByActorID != scopeA.actorID || projection.State != "requested" {
+			t.Fatalf("authorization projection = %#v", projection)
+		}
+		if err := WithTenant(ctx, pool, v2029TenantContext(scopeB), func(ctx context.Context, tx Tx) error {
+			_, err := NewV2029Queries(tx).GetV2029UploadAuthorizationProjection(ctx, GetV2029UploadAuthorizationProjectionParams{
+				TenantID: scopeA.tenantID, StoreID: scopeA.storeID, OutletID: scopeA.outletID, UploadID: uploadA,
+			})
+			return err
+		}); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("cross-tenant authorization projection error = %v, want pgx.ErrNoRows", err)
+		}
+	})
+
 	t.Run("lifecycle transitions use exact compare and swap", func(t *testing.T) {
 		var uploaded, finalized, queued V2029UploadObject
 		if err := WithTenant(ctx, pool, v2029TenantContext(scopeA), func(ctx context.Context, tx Tx) error {
@@ -308,6 +335,48 @@ func TestV2029UploadRLSLifecycleAndLineage(t *testing.T) {
 			return nil
 		}); err != nil {
 			t.Fatalf("uploader cancellation: %v", err)
+		}
+	})
+
+	t.Run("persisted rejected verdict cannot enter scan queue", func(t *testing.T) {
+		uploadID := v2029TestUUID(t)
+		var requested, uploaded, rejected V2029UploadObject
+		if err := WithTenant(ctx, pool, v2029TenantContext(scopeA), func(ctx context.Context, tx Tx) error {
+			queries := NewV2029Queries(tx)
+			var err error
+			requested, err = createV2029RequestedUpload(ctx, tx, scopeA, scopeA.outletID, uploadID, "stock_sheet", now)
+			if err != nil {
+				return err
+			}
+			uploaded, err = queries.MarkV2029UploadUploaded(ctx, MarkV2029UploadUploadedParams{
+				TenantID: scopeA.tenantID, StoreID: scopeA.storeID, OutletID: scopeA.outletID, UploadID: uploadID,
+				UploadedByActorID: scopeA.actorID, ExpectedWorkVersion: requested.WorkVersion, UploadedAt: now,
+			})
+			if err != nil {
+				return err
+			}
+			digest := sha256.Sum256([]byte("rejected:" + uploadID))
+			rejected, err = queries.MarkV2029UploadFinalizePending(ctx, MarkV2029UploadFinalizePendingParams{
+				TenantID: scopeA.tenantID, StoreID: scopeA.storeID, OutletID: scopeA.outletID, UploadID: uploadID,
+				ExpectedWorkVersion: uploaded.WorkVersion, DetectedContentType: "application/octet-stream", FinalSizeBytes: 64,
+				ContentSHA256: digest[:], StorageReferenceEnvelope: []byte("sealed:rejected:" + uploadID), FinalizedAt: now,
+				ValidationFailureCode: "content_validation_failed",
+			})
+			return err
+		}); err != nil {
+			t.Fatalf("persist rejected finalize verdict: %v", err)
+		}
+		if rejected.FailureCode.String != "content_validation_failed" || !rejected.FailureCode.Valid {
+			t.Fatalf("rejected verdict = %#v", rejected.FailureCode)
+		}
+		if err := WithTenant(ctx, pool, v2029TenantContext(scopeA), func(ctx context.Context, tx Tx) error {
+			_, err := NewV2029Queries(tx).QueueV2029UploadForScan(ctx, QueueV2029UploadForScanParams{
+				TenantID: scopeA.tenantID, StoreID: scopeA.storeID, OutletID: scopeA.outletID, UploadID: uploadID,
+				ExpectedWorkVersion: rejected.WorkVersion, UpdatedAt: now.Add(time.Second),
+			})
+			return err
+		}); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("queue rejected finalize verdict error = %v, want pgx.ErrNoRows", err)
 		}
 	})
 

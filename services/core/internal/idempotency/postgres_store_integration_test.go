@@ -3,6 +3,7 @@ package idempotency
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -70,16 +71,18 @@ func TestPostgresIdempotencyStoreAndAuditIntegration(t *testing.T) {
 	var idempotencyRows int
 	var replayAudits int
 	var keyReuseAudits int
+	var storedJSON string
+	var storedBytes []byte
 	err = db.WithTenant(ctx, pool, db.TenantContext{
 		TenantID:  postgresTestTenantID,
 		RequestID: "33333333-3333-4333-8333-333333333334",
 		ActorID:   postgresTestActorID,
 	}, func(ctx context.Context, tx db.Tx) error {
 		if err := tx.QueryRow(ctx, `
-			SELECT count(*)
+			SELECT count(*), max(response_body::text), max(encode(response_body_bytes, 'hex'))
 			FROM idempotency_record
 			WHERE scope = $1 AND key = $2 AND state = 'completed' AND response_status = 201
-		`, scope, key).Scan(&idempotencyRows); err != nil {
+		`, scope, key).Scan(&idempotencyRows, &storedJSON, &storedBytes); err != nil {
 			return err
 		}
 		if err := tx.QueryRow(ctx, `
@@ -102,6 +105,12 @@ func TestPostgresIdempotencyStoreAndAuditIntegration(t *testing.T) {
 	}
 	if idempotencyRows != 1 || replayAudits != 1 || keyReuseAudits != 1 {
 		t.Fatalf("durable evidence rows idempotency=%d replay_audit=%d key_reuse_audit=%d, want 1/1/1", idempotencyRows, replayAudits, keyReuseAudits)
+	}
+	if err := store.CompleteInProgress(ctx, postgresTestTenantID, scope, key, 202, []byte(`{"overwritten":true}`)); !errors.Is(err, ErrRecordNotFound) {
+		t.Fatalf("outer compare-and-set completion error = %v, want ErrRecordNotFound", err)
+	}
+	if storedJSON != `{"created": true}` || string(storedBytes) != "7b2263726561746564223a747275657d" {
+		t.Fatalf("dual-written response json=%q bytes_hex=%q", storedJSON, storedBytes)
 	}
 }
 
@@ -161,6 +170,14 @@ func TestPostgresBeginPreservesExpiredRecordsOnRetentionHold(t *testing.T) {
 	}
 	if result.Outcome != BeginKeyReuse || result.Record.RequestHash != oldHash {
 		t.Fatalf("held expired record begin = %#v, want key reuse against preserved old record", result)
+	}
+	historicalReplay, err := NewPostgresStore(pool).Begin(ctx, Record{
+		TenantID: postgresTestTenantID, Scope: scope, Key: key, RequestHash: oldHash,
+		ActorType: "customer", ActorID: postgresTestActorID,
+		RequestID: "33333333-3333-4333-8333-333333333345", ExpiresAt: now.Add(time.Hour),
+	})
+	if err != nil || historicalReplay.Outcome != BeginReplay || !strings.Contains(string(historicalReplay.Record.ResponseBody), `"held"`) {
+		t.Fatalf("historical JSONB fallback = %#v, err=%v", historicalReplay, err)
 	}
 
 	var oldRows, newRows int

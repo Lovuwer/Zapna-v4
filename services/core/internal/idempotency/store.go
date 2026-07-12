@@ -1,6 +1,7 @@
 package idempotency
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"sync"
@@ -20,6 +21,7 @@ const (
 )
 
 var ErrRecordNotFound = errors.New("idempotency record not found")
+var ErrStoredResponseCompletionMismatch = errors.New("stored response completion mismatch")
 
 type Record struct {
 	TenantID       string
@@ -55,6 +57,13 @@ type StoredResponseCompletion struct {
 
 type storedResponseExecutionContextKey struct{}
 
+type storedResponseExecution struct {
+	mu        sync.RWMutex
+	identity  StoredResponseCompletion
+	prepared  *StoredResponseCompletion
+	committed *StoredResponseCompletion
+}
+
 // ContextWithStoredResponseExecution carries the already-started durable
 // record identity into a domain transaction so its terminal state and stored
 // response can commit atomically.
@@ -62,10 +71,8 @@ func ContextWithStoredResponseExecution(ctx context.Context, tenantID string, sc
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return context.WithValue(ctx, storedResponseExecutionContextKey{}, StoredResponseCompletion{
-		TenantID: tenantID,
-		Scope:    scope,
-		Key:      key,
+	return context.WithValue(ctx, storedResponseExecutionContextKey{}, &storedResponseExecution{
+		identity: StoredResponseCompletion{TenantID: tenantID, Scope: scope, Key: key},
 	})
 }
 
@@ -73,13 +80,97 @@ func StoredResponseCompletionFromContext(ctx context.Context, status int, body [
 	if ctx == nil {
 		return StoredResponseCompletion{}, false
 	}
-	completion, ok := ctx.Value(storedResponseExecutionContextKey{}).(StoredResponseCompletion)
-	if !ok || completion.TenantID == "" || completion.Scope == "" || completion.Key == "" {
+	execution, ok := ctx.Value(storedResponseExecutionContextKey{}).(*storedResponseExecution)
+	if !ok || execution == nil {
+		return StoredResponseCompletion{}, false
+	}
+	execution.mu.RLock()
+	completion := execution.identity
+	execution.mu.RUnlock()
+	if completion.TenantID == "" || completion.Scope == "" || completion.Key == "" {
 		return StoredResponseCompletion{}, false
 	}
 	completion.ResponseStatus = status
 	completion.ResponseBody = append([]byte(nil), body...)
 	return completion, true
+}
+
+func PrepareStoredResponseCompletion(ctx context.Context, completion StoredResponseCompletion) error {
+	execution, ok := storedResponseExecutionFromContext(ctx)
+	if !ok || !sameStoredResponseIdentity(execution.identity, completion) ||
+		completion.ResponseStatus < 100 || completion.ResponseStatus > 599 || len(completion.ResponseBody) == 0 {
+		return ErrStoredResponseCompletionMismatch
+	}
+	copy := cloneStoredResponseCompletion(completion)
+	execution.mu.Lock()
+	defer execution.mu.Unlock()
+	if execution.prepared != nil && !equalStoredResponseCompletion(*execution.prepared, copy) {
+		return ErrStoredResponseCompletionMismatch
+	}
+	execution.prepared = &copy
+	return nil
+}
+
+func CommitStoredResponseCompletion(ctx context.Context) error {
+	execution, ok := storedResponseExecutionFromContext(ctx)
+	if !ok {
+		return nil
+	}
+	execution.mu.Lock()
+	defer execution.mu.Unlock()
+	if execution.prepared == nil {
+		return nil
+	}
+	copy := cloneStoredResponseCompletion(*execution.prepared)
+	execution.committed = &copy
+	return nil
+}
+
+func CommittedStoredResponseFromContext(ctx context.Context) (StoredResponseCompletion, bool) {
+	execution, ok := storedResponseExecutionFromContext(ctx)
+	if !ok {
+		return StoredResponseCompletion{}, false
+	}
+	execution.mu.RLock()
+	defer execution.mu.RUnlock()
+	if execution.committed == nil {
+		return StoredResponseCompletion{}, false
+	}
+	return cloneStoredResponseCompletion(*execution.committed), true
+}
+
+func PreparedStoredResponseFromContext(ctx context.Context) (StoredResponseCompletion, bool) {
+	execution, ok := storedResponseExecutionFromContext(ctx)
+	if !ok {
+		return StoredResponseCompletion{}, false
+	}
+	execution.mu.RLock()
+	defer execution.mu.RUnlock()
+	if execution.prepared == nil {
+		return StoredResponseCompletion{}, false
+	}
+	return cloneStoredResponseCompletion(*execution.prepared), true
+}
+
+func storedResponseExecutionFromContext(ctx context.Context) (*storedResponseExecution, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	execution, ok := ctx.Value(storedResponseExecutionContextKey{}).(*storedResponseExecution)
+	return execution, ok && execution != nil
+}
+
+func sameStoredResponseIdentity(left StoredResponseCompletion, right StoredResponseCompletion) bool {
+	return left.TenantID == right.TenantID && left.Scope == right.Scope && left.Key == right.Key
+}
+
+func equalStoredResponseCompletion(left StoredResponseCompletion, right StoredResponseCompletion) bool {
+	return sameStoredResponseIdentity(left, right) && left.ResponseStatus == right.ResponseStatus && bytes.Equal(left.ResponseBody, right.ResponseBody)
+}
+
+func cloneStoredResponseCompletion(completion StoredResponseCompletion) StoredResponseCompletion {
+	completion.ResponseBody = append([]byte(nil), completion.ResponseBody...)
+	return completion
 }
 
 type BeginResult struct {
@@ -90,6 +181,10 @@ type BeginResult struct {
 type Store interface {
 	Begin(ctx context.Context, record Record) (BeginResult, error)
 	Complete(ctx context.Context, tenantID string, scope string, key string, status int, body []byte) error
+}
+
+type inProgressCompleter interface {
+	CompleteInProgress(context.Context, string, string, string, int, []byte) error
 }
 
 type MemoryStore struct {
@@ -148,6 +243,21 @@ func (s *MemoryStore) Complete(_ context.Context, tenantID string, scope string,
 	id := recordID(tenantID, scope, key)
 	record, ok := s.records[id]
 	if !ok {
+		return ErrRecordNotFound
+	}
+	record.State = StateCompleted
+	record.ResponseStatus = status
+	record.ResponseBody = append([]byte(nil), body...)
+	s.records[id] = record
+	return nil
+}
+
+func (s *MemoryStore) CompleteInProgress(ctx context.Context, tenantID string, scope string, key string, status int, body []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := recordID(tenantID, scope, key)
+	record, ok := s.records[id]
+	if !ok || record.State != StateInProgress {
 		return ErrRecordNotFound
 	}
 	record.State = StateCompleted

@@ -43,7 +43,10 @@ func completeStoredResponseIfPresent(ctx context.Context, completer storedRespon
 	if completer == nil {
 		return ErrUploadConfiguration
 	}
-	return completer.CompleteStoredResponse(ctx, completion)
+	if err := completer.CompleteStoredResponse(ctx, completion); err != nil {
+		return err
+	}
+	return idempotency.PrepareStoredResponseCompletion(ctx, completion)
 }
 
 func encodeJSONLine(value any) ([]byte, error) {

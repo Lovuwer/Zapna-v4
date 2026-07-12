@@ -736,6 +736,25 @@ func TestRLSV2004QueryMethods(t *testing.T) {
 			return fmt.Errorf("completed idempotency record = %#v", completed)
 		}
 
+		emptyKey := key + "-empty"
+		if _, err := queries.InsertIdempotencyRecord(ctx, InsertIdempotencyRecordParams{
+			TenantID: testTenantA, Scope: scope, Key: emptyKey, RequestHash: requestHash,
+			State: "in_progress", ActorType: "operator", ActorID: testActor, RequestID: testRequest,
+			ExpiresAt: time.Now().UTC().Add(24 * time.Hour), CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+		}); err != nil {
+			return fmt.Errorf("insert empty-response idempotency record: %w", err)
+		}
+		emptyCompleted, err := queries.CompleteIdempotencyRecord(ctx, CompleteIdempotencyRecordParams{
+			TenantID: testTenantA, Scope: scope, Key: emptyKey, RequestHash: requestHash,
+			ResponseStatus: 204, ResponseBody: []byte{}, UpdatedAt: time.Now().UTC(),
+		})
+		if err != nil {
+			return fmt.Errorf("complete empty-response idempotency record: %w", err)
+		}
+		if emptyCompleted.State != "completed" || !emptyCompleted.ResponseStatus.Valid || emptyCompleted.ResponseStatus.Int32 != 204 {
+			return fmt.Errorf("completed empty-response idempotency record = %#v", emptyCompleted)
+		}
+
 		if err := queries.AppendAPIAuditLog(ctx, AppendAPIAuditLogParams{
 			ID:               "dddddddd-dddd-4ddd-8ddd-" + suffix,
 			TenantID:         testTenantA,

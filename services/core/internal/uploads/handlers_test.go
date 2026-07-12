@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/zapna/core/internal/api"
+	"github.com/zapna/core/internal/audit"
+	"github.com/zapna/core/internal/idempotency"
 )
 
 func TestUploadCreateHandlerReturnsOnlyImmediateEphemeralTargetAndRefreshesReplay(t *testing.T) {
@@ -119,6 +122,77 @@ func TestUploadFinalizeMetadataAndCancelHandlersReturnOnlySafeBoundedContracts(t
 				t.Fatalf("%s response leaked %q: %s", name, forbidden, response.Body)
 			}
 		}
+	}
+}
+
+func TestUploadMutationFirstResponseAndReplayAreByteIdentical(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		scope      string
+		pathSuffix string
+		build      func(idempotency.Store) http.Handler
+		wantStatus int
+	}{
+		{
+			name: "cancel success", scope: "upload.cancel.v1", pathSuffix: "/cancel", wantStatus: http.StatusOK,
+			build: func(idempotencyStore idempotency.Store) http.Handler {
+				store := &memoryAccessStore{record: finalizeRequestedRecord(), idempotencyStore: idempotencyStore}
+				handlers := NewHTTPHandlers(HTTPHandlerConfig{Access: NewUploadAccessService(store, time.Now), ResolveRequest: fixedUploadRequestResolver})
+				router := chi.NewRouter()
+				router.Post("/v1/uploads/{upload_id}/cancel", handlers.Cancel)
+				return router
+			},
+		},
+		{
+			name: "failed validation problem", scope: "upload.finalize.v1", pathSuffix: "/finalize", wantStatus: http.StatusUnsupportedMediaType,
+			build: func(idempotencyStore idempotency.Store) http.Handler {
+				store := newMemoryFinalizationStore(finalizeRequestedRecord(), healthyCreateGuards())
+				store.idempotencyStore = idempotencyStore
+				handlers := NewHTTPHandlers(HTTPHandlerConfig{
+					Finalizer: newUploadFinalizerForTest(store, newFinalizerStorage([]byte("PK\x03\x04not-an-xlsx"))), ResolveRequest: fixedUploadRequestResolver,
+				})
+				router := chi.NewRouter()
+				router.Post("/v1/uploads/{upload_id}/finalize", handlers.Finalize)
+				return router
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := idempotency.NewMemoryStore()
+			handler := idempotency.Middleware(idempotency.MiddlewareConfig{
+				Store: store, Scope: test.scope, OperationID: "uploadMutation",
+				TenantID: validFinalizeCommand().Request.Scope.TenantID, ActorID: validFinalizeCommand().Request.ActorID,
+				ActorType: validFinalizeCommand().Request.ActorType, TTL: time.Hour, AuditWriter: &audit.MemoryWriter{},
+				ReplayHeaders: func(record idempotency.Record) http.Header {
+					contentType := "application/json"
+					if record.ResponseStatus >= http.StatusBadRequest {
+						contentType = api.ProblemContentType
+					}
+					return http.Header{"Cache-Control": []string{"no-store"}, "Content-Type": []string{contentType}}
+				},
+			}, test.build(store))
+			path := "/v1/uploads/" + finalizeRequestedRecord().UploadID + test.pathSuffix
+			perform := func(requestID string) *httptest.ResponseRecorder {
+				request := httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString(`{}`))
+				request.Header.Set("Content-Type", "application/json")
+				request.Header.Set(idempotency.Header, "upload-mutation-byte-key")
+				request.Header.Set(api.RequestIDHeader, requestID)
+				response := httptest.NewRecorder()
+				handler.ServeHTTP(response, request)
+				return response
+			}
+			first := perform(validFinalizeCommand().Request.RequestID)
+			replay := perform("00000000-0000-4000-8000-000000000071")
+			if first.Code != test.wantStatus || replay.Code != test.wantStatus || !bytes.Equal(first.Body.Bytes(), replay.Body.Bytes()) {
+				t.Fatalf("first/replay = %d/%q and %d/%q", first.Code, first.Body.Bytes(), replay.Code, replay.Body.Bytes())
+			}
+			if replay.Header().Get("Idempotency-Replayed") != "true" || (test.wantStatus == http.StatusOK && !bytes.Contains(first.Body.Bytes(), []byte(`"served_at"`))) {
+				t.Fatalf("replay headers/body = %v/%s", replay.Header(), replay.Body.String())
+			}
+			if replay.Header().Get("Cache-Control") != "no-store" || replay.Header().Get("Content-Type") != first.Header().Get("Content-Type") {
+				t.Fatalf("replay cache/content type = %q/%q, want no-store/%q", replay.Header().Get("Cache-Control"), replay.Header().Get("Content-Type"), first.Header().Get("Content-Type"))
+			}
+		})
 	}
 }
 

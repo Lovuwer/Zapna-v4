@@ -89,7 +89,7 @@ func (store *PostgresUploadStore) withTenant(
 	if store == nil || store.beginner == nil || store.idempotency == nil || store.audit == nil || fn == nil {
 		return ErrUploadConfiguration
 	}
-	return coredb.WithTenant(ctx, store.beginner, coredb.TenantContext{
+	err := coredb.WithTenant(ctx, store.beginner, coredb.TenantContext{
 		TenantID:  request.Scope.TenantID,
 		RequestID: request.RequestID,
 		ActorID:   request.ActorID,
@@ -101,6 +101,10 @@ func (store *PostgresUploadStore) withTenant(
 			audit:       store.audit,
 		})
 	})
+	if err != nil {
+		return err
+	}
+	return idempotency.CommitStoredResponseCompletion(ctx)
 }
 
 type postgresUploadTransaction struct {
@@ -204,6 +208,22 @@ func (transaction postgresUploadTransaction) GetSafeMetadata(ctx context.Context
 	return uploadRecordFromSafeMetadata(row), nil
 }
 
+func (transaction postgresUploadTransaction) GetAuthorizationProjection(ctx context.Context, scope Scope, uploadID string) (UploadAuthorizationProjection, error) {
+	row, err := transaction.queries.GetV2029UploadAuthorizationProjection(ctx, coredb.GetV2029UploadAuthorizationProjectionParams{
+		TenantID: scope.TenantID,
+		StoreID:  scope.StoreID,
+		OutletID: scope.OutletID,
+		UploadID: uploadID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return UploadAuthorizationProjection{}, ErrUploadNotFound
+	}
+	if err != nil {
+		return UploadAuthorizationProjection{}, err
+	}
+	return UploadAuthorizationProjection{UploadedByActorID: row.UploadedByActorID, State: LifecycleState(row.State)}, nil
+}
+
 func (transaction postgresUploadTransaction) MarkUploaded(ctx context.Context, expected uploadRecord, at time.Time) (uploadRecord, error) {
 	row, err := transaction.queries.MarkV2029UploadUploaded(ctx, coredb.MarkV2029UploadUploadedParams{
 		UploadedAt:          at,
@@ -220,7 +240,7 @@ func (transaction postgresUploadTransaction) MarkUploaded(ctx context.Context, e
 	return uploadRecordFromDB(row), nil
 }
 
-func (transaction postgresUploadTransaction) MarkFinalizePending(ctx context.Context, expected uploadRecord, detected DetectedUploadContent, sealed []byte, at time.Time) (uploadRecord, error) {
+func (transaction postgresUploadTransaction) MarkFinalizePending(ctx context.Context, expected uploadRecord, detected DetectedUploadContent, sealed []byte, validationFailureCode string, at time.Time) (uploadRecord, error) {
 	digest, err := hex.DecodeString(detected.SHA256)
 	if err != nil || len(digest) != 32 {
 		return uploadRecord{}, ErrUploadConfiguration
@@ -231,6 +251,7 @@ func (transaction postgresUploadTransaction) MarkFinalizePending(ctx context.Con
 		ContentSHA256:            digest,
 		StorageReferenceEnvelope: append([]byte(nil), sealed...),
 		FinalizedAt:              at,
+		ValidationFailureCode:    optionalCanonicalFailureCode(validationFailureCode),
 		TenantID:                 expected.Scope.TenantID,
 		StoreID:                  expected.Scope.StoreID,
 		OutletID:                 expected.Scope.OutletID,
@@ -369,7 +390,17 @@ func uploadRecordFromDB(row coredb.V2029UploadObject) uploadRecord {
 	if len(row.ContentSHA256) > 0 {
 		record.ContentSHA256 = hex.EncodeToString(row.ContentSHA256)
 	}
+	if row.FailureCode.Valid {
+		record.FailureCode = row.FailureCode.String
+	}
 	return record
+}
+
+func optionalCanonicalFailureCode(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return ""
+	}
+	return canonicalFailureCode(value)
 }
 
 func uploadRecordFromSafeMetadata(row coredb.V2029UploadSafeMetadata) uploadRecord {

@@ -44,6 +44,8 @@ func TestUploadContentDetectionRejectsSpoofingPolyglotsAndTrailingData(t *testin
 	pngBadCRC[len(pngBadCRC)-5] ^= 0x01
 	webpBadLength := buildWebPFixture()
 	binary.LittleEndian.PutUint32(webpBadLength[4:8], uint32(len(webpBadLength)))
+	webpEmptyExtendedImage := buildExtendedWebPFixture("VP8 ", nil)
+	webpDuplicateSimpleImage := appendWebPImageChunk(buildWebPFixture(), "VP8L", []byte{0x2f, 0x00, 0x00, 0x00, 0x00})
 	xlsxTrailing := append(buildXLSXFixture(t, nil), 0)
 	xlsxDuplicate := buildXLSXFixtureWithDuplicate(t, "[Content_Types].xml", []byte(validContentTypesXML))
 	xlsxBomb := buildXLSXFixture(t, map[string][]byte{
@@ -58,9 +60,12 @@ func TestUploadContentDetectionRejectsSpoofingPolyglotsAndTrailingData(t *testin
 		{name: "csv image signature", kind: KindStockSheet, body: buildPNGFixture()},
 		{name: "csv embedded zip local header", kind: KindStockSheet, body: []byte("sku,qty\nopaque,1\nPK\x03\x04archive")},
 		{name: "csv suffixed zip directory", kind: KindStockSheet, body: []byte("sku,qty\nopaque,1\nPK\x05\x06")},
+		{name: "csv embedded webp header", kind: KindStockSheet, body: []byte("sku,qty\nRIFF1234WEBP,1\n")},
 		{name: "jpeg trailing", kind: KindProductImage, body: append(buildJPEGFixture(), 0)},
 		{name: "png bad crc", kind: KindProductImage, body: pngBadCRC},
 		{name: "webp conflicting length", kind: KindProductImage, body: webpBadLength},
+		{name: "webp empty extended image chunk", kind: KindProductImage, body: webpEmptyExtendedImage},
+		{name: "webp duplicate simple image chunk", kind: KindProductImage, body: webpDuplicateSimpleImage},
 		{name: "xlsx trailing", kind: KindStockSheet, body: xlsxTrailing},
 		{name: "xlsx duplicate normalized entry", kind: KindStockSheet, body: xlsxDuplicate},
 		{name: "xlsx expansion ratio", kind: KindStockSheet, body: xlsxBomb},
@@ -75,6 +80,14 @@ func TestUploadContentDetectionRejectsSpoofingPolyglotsAndTrailingData(t *testin
 				t.Fatalf("problem = %#v", result.Issues)
 			}
 		})
+	}
+}
+
+func TestUploadContentDetectionAcceptsCSVWithUnrelatedRIFFAndWEBPText(t *testing.T) {
+	body := []byte("sku,description\n1,RIFF inventory text then unrelated WEBP label\n")
+	detected, result := DetectUploadContent(bytes.NewReader(body), KindStockSheet)
+	if !result.OK() || detected.ContentType != MIMETextCSV {
+		t.Fatalf("detected=%#v issues=%#v", detected, result.Issues)
 	}
 }
 
@@ -164,6 +177,31 @@ func buildXLSXEntries(t *testing.T, entries []struct {
 	return buffer.Bytes()
 }
 
+func buildXLSXFixtureWithStoredContentTypes(t *testing.T, contentTypes []byte) []byte {
+	t.Helper()
+	entries := buildXLSXFixtureEntries()
+	entries[0].body = contentTypes
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	for _, entry := range entries {
+		header := &zip.FileHeader{Name: entry.name, Method: zip.Deflate}
+		if entry.name == "[Content_Types].xml" {
+			header.Method = zip.Store
+		}
+		file, err := writer.CreateHeader(header)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := file.Write(entry.body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
+
 func buildJPEGFixture() []byte {
 	return []byte{
 		0xff, 0xd8,
@@ -209,6 +247,40 @@ func buildWebPFixture() []byte {
 	return buffer.Bytes()
 }
 
+func appendWebPImageChunk(container []byte, chunkType string, payload []byte) []byte {
+	result := append([]byte(nil), container...)
+	var chunk bytes.Buffer
+	chunk.WriteString(chunkType)
+	_ = binary.Write(&chunk, binary.LittleEndian, uint32(len(payload)))
+	chunk.Write(payload)
+	if len(payload)%2 == 1 {
+		chunk.WriteByte(0)
+	}
+	result = append(result, chunk.Bytes()...)
+	binary.LittleEndian.PutUint32(result[4:8], uint32(len(result)-8))
+	return result
+}
+
+func buildExtendedWebPFixture(imageChunk string, imagePayload []byte) []byte {
+	var chunks bytes.Buffer
+	chunks.WriteString("VP8X")
+	_ = binary.Write(&chunks, binary.LittleEndian, uint32(10))
+	chunks.Write(make([]byte, 10))
+	chunks.WriteString(imageChunk)
+	_ = binary.Write(&chunks, binary.LittleEndian, uint32(len(imagePayload)))
+	chunks.Write(imagePayload)
+	if len(imagePayload)%2 == 1 {
+		chunks.WriteByte(0)
+	}
+
+	var container bytes.Buffer
+	container.WriteString("RIFF")
+	_ = binary.Write(&container, binary.LittleEndian, uint32(4+chunks.Len()))
+	container.WriteString("WEBP")
+	container.Write(chunks.Bytes())
+	return container.Bytes()
+}
+
 func TestStrictXLSXMetadataXMLRejectsDirectiveAndWrongWorkbookTarget(t *testing.T) {
 	for name, additions := range map[string]map[string][]byte{
 		"directive": {
@@ -250,6 +322,44 @@ func TestStrictXLSXMetadataRejectsWrapperRootsAndAlternateOfficeMainParts(t *tes
 	}
 }
 
+func TestStrictXLSXMetadataRejectsInjectedXLSBMainPart(t *testing.T) {
+	body := buildXLSXFixture(t, map[string][]byte{
+		"[Content_Types].xml": []byte(`<Types xmlns="` + xlsxContentTypesNamespace + `"><Override PartName="/xl/workbook.xml" ContentType="` + xlsxWorkbookContentType + `"/><Override PartName="/xl/workbook.bin" ContentType="application/vnd.ms-excel.sheet.binary.macroEnabled.main"/></Types>`),
+		"xl/workbook.bin":     []byte("opaque-xlsb-main-part"),
+	})
+	if _, result := DetectUploadContent(bytes.NewReader(body), KindStockSheet); result.OK() {
+		t.Fatal("XLSX with injected XLSB main part was accepted")
+	}
+}
+
+func TestStrictXLSXMetadataRejectsDefaultMappedXLSBMainPart(t *testing.T) {
+	for name, contentType := range map[string]string{
+		"canonical lowercase": "application/vnd.ms-excel.sheet.binary.macroEnabled.main",
+		"uppercase tokens":    "APPLICATION/VND.MS-EXCEL.SHEET.BINARY.MACROENABLED.MAIN",
+		"media parameter":     "application/vnd.ms-excel.sheet.binary.macroEnabled.main; profile=alternate",
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := buildXLSXFixture(t, map[string][]byte{
+				"[Content_Types].xml": []byte(`<Types xmlns="` + xlsxContentTypesNamespace + `"><Default Extension="bin" ContentType="` + contentType + `"/><Override PartName="/xl/workbook.xml" ContentType="` + xlsxWorkbookContentType + `"/></Types>`),
+				"xl/workbook.bin":     []byte("opaque-xlsb-main-part"),
+			})
+			if _, result := DetectUploadContent(bytes.NewReader(body), KindStockSheet); result.OK() {
+				t.Fatal("XLSX with default-mapped XLSB main part was accepted")
+			}
+		})
+	}
+}
+
+func TestStrictXLSXContainerRejectsLocalCentralFlagMismatch(t *testing.T) {
+	body := buildXLSXFixture(t, nil)
+	mutated := append([]byte(nil), body...)
+	flags := binary.LittleEndian.Uint16(mutated[6:8])
+	binary.LittleEndian.PutUint16(mutated[6:8], flags^0x0800)
+	if _, result := DetectUploadContent(bytes.NewReader(mutated), KindStockSheet); result.OK() {
+		t.Fatal("XLSX with inconsistent local and central flags was accepted")
+	}
+}
+
 func TestStrictXLSXContainerRejectsEntryAndXMLResourceExhaustion(t *testing.T) {
 	t.Run("more than 4096 entries", func(t *testing.T) {
 		additions := make(map[string][]byte, xlsxMaximumEntries)
@@ -269,20 +379,30 @@ func TestStrictXLSXContainerRejectsEntryAndXMLResourceExhaustion(t *testing.T) {
 	largeValue := strings.Repeat("x", xlsxMetadataXMLMaximumValueBytes+1)
 	manyTokens := strings.Repeat(`<Default Extension="x" ContentType="x"/>`, xlsxMetadataXMLMaximumTokens/2+1)
 	for _, test := range []struct {
-		name string
-		xml  string
+		name                 string
+		xml                  string
+		storeContentTypes    bool
+		wantContainerFailure string
 	}{
-		{name: "decompression bytes", xml: `<Types xmlns="` + xlsxContentTypesNamespace + `">` + strings.Repeat(" ", int(xlsxMetadataXMLLimit)+1) + `</Types>`},
+		{name: "decompression bytes", xml: `<Types xmlns="` + xlsxContentTypesNamespace + `">` + strings.Repeat(" ", int(xlsxMetadataXMLLimit)+1) + `</Types>`, storeContentTypes: true, wantContainerFailure: "XLSX metadata XML byte limit"},
 		{name: "depth", xml: `<Types xmlns="` + xlsxContentTypesNamespace + `">` + deep + `</Types>`},
 		{name: "attributes", xml: `<Types xmlns="` + xlsxContentTypesNamespace + `"` + attributes + `></Types>`},
 		{name: "attribute value", xml: `<Types xmlns="` + xlsxContentTypesNamespace + `"><Override PartName="/xl/workbook.xml" ContentType="` + largeValue + `"/></Types>`},
-		{name: "tokens", xml: `<Types xmlns="` + xlsxContentTypesNamespace + `">` + manyTokens + `</Types>`},
+		{name: "tokens", xml: `<Types xmlns="` + xlsxContentTypesNamespace + `">` + manyTokens + `</Types>`, storeContentTypes: true, wantContainerFailure: "XLSX metadata XML token limit"},
 		{name: "trailing XML", xml: validContentTypesXML + `<Types xmlns="` + xlsxContentTypesNamespace + `"/>`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			_, result := DetectUploadContent(bytes.NewReader(buildXLSXFixture(t, map[string][]byte{
-				"[Content_Types].xml": []byte(test.xml),
-			})), KindStockSheet)
+			body := buildXLSXFixture(t, map[string][]byte{"[Content_Types].xml": []byte(test.xml)})
+			if test.storeContentTypes {
+				body = buildXLSXFixtureWithStoredContentTypes(t, []byte(test.xml))
+			}
+			if test.wantContainerFailure != "" {
+				err := validateXLSXContainer(body)
+				if err == nil || err.Error() != test.wantContainerFailure {
+					t.Fatalf("container failure = %v, want %q", err, test.wantContainerFailure)
+				}
+			}
+			_, result := DetectUploadContent(bytes.NewReader(body), KindStockSheet)
 			if result.OK() {
 				t.Fatal("unsafe XLSX metadata resource profile was accepted")
 			}

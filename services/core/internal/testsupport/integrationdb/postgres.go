@@ -66,6 +66,11 @@ func OpenMigrated(ctx context.Context, dsn string, migrationDir string, schemaPr
 	if err := setGooseDialect(); err != nil {
 		return nil, nil, err
 	}
+	// A unique version table prevents search_path fallback from finding a
+	// migrated public.goose_db_version and incorrectly treating this fresh
+	// schema as migrated. The table is dropped with the schema during cleanup.
+	goose.SetTableName(schemaGooseTableName(schema))
+	defer goose.SetTableName("goose_db_version")
 	if err := goose.Up(migrationDB, migrationDir); err != nil {
 		return nil, nil, fmt.Errorf("integrationdb: run migrations: %w", err)
 	}
@@ -95,6 +100,11 @@ func OpenMigrated(ctx context.Context, dsn string, migrationDir string, schemaPr
 		return nil
 	}
 	return pool, cleanup, nil
+}
+
+func schemaGooseTableName(schema string) string {
+	digest := strings.ReplaceAll(uuid.NewSHA1(uuid.NameSpaceOID, []byte(schema)).String(), "-", "")
+	return "goose_v_" + digest
 }
 
 func setGooseDialect() error {

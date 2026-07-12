@@ -2047,10 +2047,28 @@ func withRouteIdempotency(record api.RouteRecord, options Options, next http.Han
 		TTL:                10 * time.Minute,
 		AuditWriter:        options.IdempotencyAuditWriter,
 		ReplayEvidenceHash: routeReplayEvidenceHash(record),
+		ReplayHeaders:      routeIdempotencyReplayHeaders(record),
 		CanonicalizeBody:   routeIdempotencyBodyCanonicalizer(record),
 		MaxBodyBytes:       routeIdempotencyMaxBodyBytes(record),
 	}, http.HandlerFunc(next))
 	return handler.ServeHTTP
+}
+
+func routeIdempotencyReplayHeaders(record api.RouteRecord) func(idempotency.Record) http.Header {
+	if record.IdempotencyStrategy != api.IdempotencyStrategyStoredResponse ||
+		!strings.HasPrefix(record.Path, "/v1/uploads/") {
+		return nil
+	}
+	return func(stored idempotency.Record) http.Header {
+		contentType := "application/json"
+		if stored.ResponseStatus >= http.StatusBadRequest {
+			contentType = api.ProblemContentType
+		}
+		return http.Header{
+			"Cache-Control": []string{"no-store"},
+			"Content-Type":  []string{contentType},
+		}
+	}
 }
 
 func withDurableRouteIdempotency(record api.RouteRecord, options Options, next http.HandlerFunc) http.HandlerFunc {

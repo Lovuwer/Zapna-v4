@@ -28,6 +28,7 @@ import (
 	"github.com/zapna/core/internal/observability"
 	"github.com/zapna/core/internal/ratelimit"
 	"github.com/zapna/core/internal/sourcetruth"
+	"github.com/zapna/core/internal/tenantscope"
 )
 
 func testBuildInfo() buildinfo.Info {
@@ -865,6 +866,97 @@ func TestCatalogReadRateLimitUsesResolvedSecurityBeforeTenantBucket(t *testing.T
 	if handlerCalls != 1 {
 		t.Fatalf("handler calls = %d, want request allowed after resolved actor/tenant bucket", handlerCalls)
 	}
+}
+
+func TestExactUploadSupportRateLimitDoesNotRecordMetadataReadOn429(t *testing.T) {
+	record := routeRecordsByKey(api.RuntimeRouteRecords(testBuildInfo()))[routeKey(http.MethodGet, "/v1/uploads/{upload_id}")]
+	policy, ok := committedRuntimeRateLimitPolicy(record.RateLimitPolicyKey)
+	if !ok {
+		t.Fatalf("missing rate-limit policy %q", record.RateLimitPolicyKey)
+	}
+	scope := tenantscope.Scope{
+		TenantID: "11111111-1111-4111-8111-111111111111",
+		StoreID:  "22222222-2222-4222-8222-222222222222",
+		OutletID: "33333333-3333-4333-8333-333333333333",
+	}
+	actorID := "44444444-4444-4444-8444-444444444444"
+	caseID := "55555555-5555-4555-8555-555555555555"
+	uploadID := "66666666-6666-4666-8666-666666666666"
+	grant, err := authz.ResolveExactUploadSupportGrant(context.Background(), staticExactUploadSupportAuthority{scope: scope}, actorID, caseID, uploadID)
+	if err != nil {
+		t.Fatalf("create exact support grant: %v", err)
+	}
+	writer := &audit.MemoryWriter{}
+	resolutionCalls := 0
+	metadataCalls := 0
+	resolver := func(_ *http.Request, _ api.RouteRecord) (RouteSecurityContext, error) {
+		resolutionCalls++
+		if err := writer.WriteAudit(context.Background(), audit.Entry{
+			TenantID: scope.TenantID, RequestID: "77777777-7777-4777-8777-777777777777",
+			ActorType: "platform_member", ActorID: actorID, Capability: authz.CapabilityUploadMetadataRead,
+			Action: "authorization.exact_upload_support_case.resolved", TargetType: "upload", TargetID: uploadID,
+			Decision: "allow", Reason: "exact_case_upload_authority", RetentionClass: audit.RetentionClassOperationalAudit,
+			CreatedAt: fixedHTTPTestNow(), OperationID: record.OperationID, HighRiskAbortable: true,
+		}); err != nil {
+			return RouteSecurityContext{}, err
+		}
+		return RouteSecurityContext{
+			Actor:       authz.Actor{ID: actorID, Type: "platform_member"},
+			TenantInput: authz.TenantResolutionInput{ObjectTenantID: scope.TenantID, PlatformCaseTenantID: scope.TenantID},
+			Object: authz.Object{ID: uploadID, Type: "upload", TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID,
+				SupportCaseID: caseID, Exists: true, ExactUploadSupportGrant: grant},
+		}, nil
+	}
+	options := Options{
+		Environment: api.EnvironmentProduction, Now: fixedHTTPTestNow,
+		IdempotencyAuditWriter: writer, RouteSecurityResolver: resolver,
+	}
+	limiter := ratelimit.NewLimiter()
+	limiter.Now = fixedHTTPTestNow
+	handler := withRouteSecurityControls(record, options, limiter, func(w http.ResponseWriter, _ *http.Request) {
+		metadataCalls++
+		_ = writer.WriteAudit(context.Background(), audit.Entry{
+			TenantID: scope.TenantID, RequestID: "77777777-7777-4777-8777-777777777777",
+			ActorType: "platform_member", ActorID: actorID, Capability: authz.CapabilityUploadMetadataRead,
+			Action: "upload.metadata.read", TargetType: "upload", TargetID: uploadID, Decision: "allow",
+			Reason: "requested", RetentionClass: audit.RetentionClassOperationalAudit, CreatedAt: fixedHTTPTestNow(),
+			OperationID: record.OperationID, HighRiskAbortable: true,
+		})
+		w.WriteHeader(http.StatusOK)
+	})
+
+	var limited *httptest.ResponseRecorder
+	for index := 0; index <= policy.Limit; index++ {
+		request := httptest.NewRequest(http.MethodGet, "/v1/uploads/"+uploadID, nil)
+		request.Header.Set(api.RequestIDHeader, "77777777-7777-4777-8777-777777777777")
+		response := httptest.NewRecorder()
+		correlationMiddleware(http.HandlerFunc(handler)).ServeHTTP(response, request)
+		if index < policy.Limit && response.Code != http.StatusOK {
+			t.Fatalf("support metadata request %d status=%d body=%s", index+1, response.Code, response.Body.String())
+		}
+		if index == policy.Limit {
+			limited = response
+		}
+	}
+	assertProblem(t, limited, http.StatusTooManyRequests, "rate.limit_exceeded")
+	if resolutionCalls != policy.Limit+1 || metadataCalls != policy.Limit {
+		t.Fatalf("resolution/metadata calls=%d/%d, want %d/%d", resolutionCalls, metadataCalls, policy.Limit+1, policy.Limit)
+	}
+	counts := map[string]int{}
+	for _, entry := range writer.Entries {
+		counts[entry.Action]++
+	}
+	if counts["authorization.exact_upload_support_case.resolved"] != policy.Limit+1 || counts["upload.metadata.read"] != policy.Limit || counts["rate_limit.exceeded"] != 1 {
+		t.Fatalf("support 429 audit counts = %#v", counts)
+	}
+}
+
+type staticExactUploadSupportAuthority struct {
+	scope tenantscope.Scope
+}
+
+func (resolver staticExactUploadSupportAuthority) ResolveExactUploadSupportAuthority(context.Context, string, string, string) (tenantscope.Scope, error) {
+	return resolver.scope, nil
 }
 
 func TestSourceTruthRoutesEmitRuntimeMetrics(t *testing.T) {

@@ -104,7 +104,7 @@ func (handlers *HTTPHandlers) create(w http.ResponseWriter, r *http.Request, kin
 		RequestHash:    requestHash,
 	})
 	if err != nil {
-		writeUploadError(w, requestContext.RequestID, err)
+		writeUploadError(w, r, requestContext.RequestID, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -136,11 +136,11 @@ func (handlers *HTTPHandlers) Finalize(w http.ResponseWriter, r *http.Request) {
 		Request: requestContext, UploadID: strings.TrimSpace(chi.URLParam(r, "upload_id")),
 	})
 	if err != nil {
-		writeUploadError(w, requestContext.RequestID, err)
+		writeUploadError(w, r, requestContext.RequestID, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeUploadJSON(w, http.StatusOK, uploadEnvelope[uploadcontract.SafeMetadata]{Data: safeMetadataWire(result.Metadata), Meta: uploadResponseMeta(requestContext.RequestID)})
+	writeUploadMutationJSON(w, r, http.StatusOK, uploadEnvelope[uploadcontract.SafeMetadata]{Data: safeMetadataWire(result.Metadata), Meta: uploadResponseMeta(requestContext.RequestID)})
 }
 
 func (handlers *HTTPHandlers) Metadata(w http.ResponseWriter, r *http.Request) {
@@ -154,7 +154,7 @@ func (handlers *HTTPHandlers) Metadata(w http.ResponseWriter, r *http.Request) {
 	}
 	metadata, err := handlers.config.Access.Metadata(r.Context(), requestContext, strings.TrimSpace(chi.URLParam(r, "upload_id")))
 	if err != nil {
-		writeUploadError(w, requestContext.RequestID, err)
+		writeUploadError(w, r, requestContext.RequestID, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -179,11 +179,11 @@ func (handlers *HTTPHandlers) Cancel(w http.ResponseWriter, r *http.Request) {
 	}
 	metadata, err := handlers.config.Access.Cancel(r.Context(), requestContext, strings.TrimSpace(chi.URLParam(r, "upload_id")))
 	if err != nil {
-		writeUploadError(w, requestContext.RequestID, err)
+		writeUploadError(w, r, requestContext.RequestID, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeUploadJSON(w, http.StatusOK, uploadEnvelope[uploadcontract.SafeMetadata]{Data: safeMetadataWire(metadata), Meta: uploadResponseMeta(requestContext.RequestID)})
+	writeUploadMutationJSON(w, r, http.StatusOK, uploadEnvelope[uploadcontract.SafeMetadata]{Data: safeMetadataWire(metadata), Meta: uploadResponseMeta(requestContext.RequestID)})
 }
 
 func (handlers *HTTPHandlers) resolveRequest(w http.ResponseWriter, r *http.Request) (UploadRequestContext, bool) {
@@ -239,7 +239,10 @@ func readBoundedUploadBody(w http.ResponseWriter, requestID string, r *http.Requ
 	return body, true
 }
 
-func writeUploadError(w http.ResponseWriter, requestID string, err error) {
+func writeUploadError(w http.ResponseWriter, r *http.Request, requestID string, err error) {
+	if writeCommittedUploadResponse(w, r, api.ProblemContentType) {
+		return
+	}
 	code := "system.internal"
 	switch {
 	case errors.Is(err, ProblemKindNotAllowed):
@@ -268,6 +271,28 @@ func writeUploadError(w http.ResponseWriter, requestID string, err error) {
 		code = "system.dependency_unready"
 	}
 	writeUploadProblem(w, requestID, code, nil)
+}
+
+func writeUploadMutationJSON(w http.ResponseWriter, r *http.Request, status int, body any) {
+	if writeCommittedUploadResponse(w, r, "application/json") {
+		return
+	}
+	writeUploadJSON(w, status, body)
+}
+
+func writeCommittedUploadResponse(w http.ResponseWriter, r *http.Request, contentType string) bool {
+	if r == nil {
+		return false
+	}
+	completion, ok := idempotency.CommittedStoredResponseFromContext(r.Context())
+	if !ok {
+		return false
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(completion.ResponseStatus)
+	_, _ = w.Write(completion.ResponseBody)
+	return true
 }
 
 func writeUploadProblem(w http.ResponseWriter, requestID string, code string, meta map[string]any) {

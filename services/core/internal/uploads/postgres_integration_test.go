@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zapna/core/internal/audit"
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/observability"
@@ -235,24 +236,144 @@ func TestUploadCancelCommitsTerminalStateWithStoredResponseAtomicallyPostgres(t 
 	if err != nil || metadata.State != StateCancelled {
 		t.Fatalf("atomic cancel metadata=%#v error=%v", metadata, err)
 	}
+	committed, ok := idempotency.CommittedStoredResponseFromContext(completionContext)
+	if !ok {
+		t.Fatal("committed cancellation response artifact is missing after transaction commit")
+	}
+	replay, err := idempotency.NewPostgresStore(pool).Begin(ctx, idempotency.Record{
+		TenantID: fixture.scope.TenantID, Scope: "upload.cancel.v1", Key: key,
+		RequestHash: "sha256:" + strings.Repeat("7", 64), ActorType: request.ActorType,
+		ActorID: request.ActorID, RequestID: uuid.NewString(), ExpiresAt: time.Now().UTC().Add(time.Hour),
+	})
+	if err != nil || replay.Outcome != idempotency.BeginReplay || replay.Record.ResponseStatus != committed.ResponseStatus || !bytes.Equal(replay.Record.ResponseBody, committed.ResponseBody) {
+		t.Fatalf("commit-before-flush replay = %#v error=%v committed=%#v", replay, err, committed)
+	}
 
 	var state string
 	var status int
 	var body string
+	var exactBody []byte
 	err = coredb.WithTenant(ctx, pool, coredb.TenantContext{
 		TenantID: fixture.scope.TenantID, RequestID: uuid.NewString(), ActorID: fixture.actorID,
 	}, func(ctx context.Context, tx coredb.Tx) error {
 		return tx.QueryRow(ctx, `
-			SELECT state, response_status, response_body::text
+			SELECT state, response_status, response_body::text, response_body_bytes
 			FROM idempotency_record
 			WHERE tenant_id = $1::uuid AND scope = 'upload.cancel.v1' AND key = $2
-		`, fixture.scope.TenantID, key).Scan(&state, &status, &body)
+		`, fixture.scope.TenantID, key).Scan(&state, &status, &body, &exactBody)
 	})
 	if err != nil {
 		t.Fatalf("read atomic cancel completion: %v", err)
 	}
-	if state != idempotency.StateCompleted || status != 200 || !strings.Contains(body, `"state": "cancelled"`) {
+	if state != idempotency.StateCompleted || status != 200 || !strings.Contains(body, `"state": "cancelled"`) || !bytes.Equal(exactBody, committed.ResponseBody) {
 		t.Fatalf("stored cancel response state/status/body = %q/%d/%s", state, status, body)
+	}
+}
+
+func TestUploadFinalizeRejectedVerdictResumesWithoutProviderReplayPostgres(t *testing.T) {
+	for _, test := range []struct {
+		name               string
+		body               []byte
+		providerMismatch   bool
+		interruptWithAudit bool
+		wantFailureCode    string
+	}{
+		{name: "content rejection after idempotency completion failure", body: []byte("PK\x03\x04not-an-xlsx"), wantFailureCode: "invalid_or_ambiguous_container"},
+		{name: "content rejection after audit failure", body: []byte("PK\x03\x04not-an-xlsx"), interruptWithAudit: true, wantFailureCode: "invalid_or_ambiguous_container"},
+		{name: "provider truth rejection after idempotency completion failure", body: []byte("sku,qty\nopaque,1\n"), providerMismatch: true, wantFailureCode: "provider_truth_mismatch"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, pool := openUploadIntegrationPool(t)
+			fixture := seedUploadIntegrationScope(t, ctx, pool)
+			uploadID := uuid.NewString()
+			creator := NewUploadService(UploadServiceConfig{
+				Transactions: NewPostgresUploadStore(pool),
+				Storage:      &postgresIntegrationStorage{keyring: mustUploadIntegrationKeyring(t, "primary", 0x62)},
+				NewUploadID:  func() string { return uploadID },
+			})
+			if _, err := creator.Create(ctx, uploadIntegrationCreateCommand(fixture, "create-"+uuid.NewString(), uuid.NewString())); err != nil {
+				t.Fatalf("create finalize fixture: %v", err)
+			}
+
+			store := NewPostgresUploadStore(pool)
+			storage := newFinalizerStorage(test.body)
+			if test.providerMismatch {
+				storage.inspection.DeclaredContentType = MIMEImagePNG
+			}
+			key := "finalize-" + uuid.NewString()
+			request := UploadRequestContext{Scope: fixture.scope, ActorType: "tenant_member", ActorID: fixture.actorID, RequestID: uuid.NewString()}
+			command := FinalizeUploadCommand{Request: request, UploadID: uploadID}
+			completionContext := idempotency.ContextWithStoredResponseExecution(ctx, fixture.scope.TenantID, "upload.finalize.v1", key)
+			idempotencyStore := idempotency.NewPostgresStore(pool)
+			if test.interruptWithAudit {
+				beginUploadFinalizeIdempotency(t, ctx, idempotencyStore, request, key)
+				store.audit = selectiveFailingAuditWriter{inner: audit.NewPostgresWriter(pool), action: "upload.finalize.rejected"}
+			}
+			finalizer := NewUploadFinalizer(UploadFinalizerConfig{
+				Store: store, Storage: storage, ExecutorActorID: "00000000-0000-4000-8000-000000000029", Now: time.Now,
+			})
+			if _, err := finalizer.Finalize(completionContext, command); !errors.Is(err, ErrUploadDependency) {
+				t.Fatalf("interrupted Finalize error = %v", err)
+			}
+			assertUploadFinalizeVerdict(t, ctx, pool, fixture, uploadID, StateFinalizePending, test.wantFailureCode)
+			if storage.inspectCalls != 1 || storage.openCalls != 1 {
+				t.Fatalf("initial provider calls inspect=%d open=%d", storage.inspectCalls, storage.openCalls)
+			}
+
+			if test.interruptWithAudit {
+				store.audit = audit.NewPostgresWriter(pool)
+			} else {
+				beginUploadFinalizeIdempotency(t, ctx, idempotencyStore, request, key)
+			}
+			result, err := finalizer.Finalize(completionContext, command)
+			if !errors.Is(err, ErrUploadValidationFailed) || result.Metadata.State != StateFailedValidation {
+				t.Fatalf("resumed Finalize result=%#v error=%v", result, err)
+			}
+			assertUploadFinalizeVerdict(t, ctx, pool, fixture, uploadID, StateFailedValidation, test.wantFailureCode)
+			if storage.inspectCalls != 1 || storage.openCalls != 1 {
+				t.Fatalf("retry repeated provider work inspect=%d open=%d", storage.inspectCalls, storage.openCalls)
+			}
+		})
+	}
+}
+
+type selectiveFailingAuditWriter struct {
+	inner  audit.TxWriter
+	action string
+}
+
+func (writer selectiveFailingAuditWriter) WriteAuditTx(ctx context.Context, tx coredb.Tx, entry audit.Entry) error {
+	if entry.Action == writer.action {
+		return errors.New("injected audit failure")
+	}
+	return writer.inner.WriteAuditTx(ctx, tx, entry)
+}
+
+func beginUploadFinalizeIdempotency(t *testing.T, ctx context.Context, store *idempotency.PostgresStore, request UploadRequestContext, key string) {
+	t.Helper()
+	result, err := store.Begin(ctx, idempotency.Record{
+		TenantID: request.Scope.TenantID, Scope: "upload.finalize.v1", Key: key,
+		RequestHash: "sha256:" + strings.Repeat("8", 64), ActorType: request.ActorType,
+		ActorID: request.ActorID, RequestID: request.RequestID, ExpiresAt: time.Now().UTC().Add(time.Hour),
+	})
+	if err != nil || result.Outcome != idempotency.BeginStarted {
+		t.Fatalf("begin finalize idempotency = %#v, %v", result, err)
+	}
+}
+
+func assertUploadFinalizeVerdict(t *testing.T, ctx context.Context, pool *pgxpool.Pool, fixture uploadIntegrationFixture, uploadID string, wantState LifecycleState, wantFailureCode string) {
+	t.Helper()
+	var state, failureCode string
+	err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: fixture.scope.TenantID, RequestID: uuid.NewString(), ActorID: fixture.actorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		return tx.QueryRow(ctx, `SELECT state, COALESCE(failure_code, '') FROM upload_object WHERE upload_id = $1::uuid`, uploadID).Scan(&state, &failureCode)
+	})
+	if err != nil {
+		t.Fatalf("read finalize verdict: %v", err)
+	}
+	if LifecycleState(state) != wantState || failureCode != wantFailureCode {
+		t.Fatalf("finalize verdict state/code = %s/%s, want %s/%s", state, failureCode, wantState, wantFailureCode)
 	}
 }
 

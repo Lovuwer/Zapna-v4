@@ -83,7 +83,8 @@ func (s *PostgresStore) beginTxAt(ctx context.Context, tx db.Tx, record Record, 
 	existing := Record{TenantID: record.TenantID, Scope: record.Scope, Key: record.Key}
 	var existingAgeSeconds float64
 	err = tx.QueryRow(ctx, `
-			SELECT request_hash, COALESCE(response_status, 0), COALESCE(response_body::text, ''), state,
+			SELECT request_hash, COALESCE(response_status, 0),
+			       COALESCE(response_body_bytes, convert_to(response_body::text, 'UTF8'), ''::bytea), state,
 			       COALESCE(resource_type, ''), COALESCE(resource_id, ''),
 			       actor_type, actor_id, request_id::text, expires_at,
 			       EXTRACT(EPOCH FROM ($4::timestamptz - created_at))::float8
@@ -147,9 +148,10 @@ func (s *PostgresStore) CompleteTx(ctx context.Context, tx db.Tx, tenantID strin
 			SET state = 'completed',
 			    response_status = $4,
 			    response_body = $5::jsonb,
+			    response_body_bytes = $6::bytea,
 			    updated_at = now()
 			WHERE tenant_id = $1 AND scope = $2 AND key = $3
-		`, tenantID, scope, key, status, bodyJSON)
+		`, tenantID, scope, key, status, bodyJSON, body)
 	if err != nil {
 		return err
 	}
@@ -157,6 +159,33 @@ func (s *PostgresStore) CompleteTx(ctx context.Context, tx db.Tx, tenantID strin
 		return ErrRecordNotFound
 	}
 	return nil
+}
+
+func (s *PostgresStore) CompleteInProgress(ctx context.Context, tenantID string, scope string, key string, status int, body []byte) error {
+	if s == nil || s.DB == nil {
+		return ErrStoreUnavailable
+	}
+	bodyJSON := strings.TrimSpace(string(body))
+	if bodyJSON == "" {
+		bodyJSON = "null"
+	}
+	return db.WithTenant(ctx, s.DB, db.TenantContext{
+		TenantID: tenantID, RequestID: "00000000-0000-4000-8000-000000000000", ActorID: "idempotency-complete",
+	}, func(ctx context.Context, tx db.Tx) error {
+		updated, err := tx.Exec(ctx, `
+			UPDATE idempotency_record
+			SET state = 'completed', response_status = $4, response_body = $5::jsonb,
+			    response_body_bytes = $6::bytea, updated_at = now()
+			WHERE tenant_id = $1 AND scope = $2 AND key = $3 AND state = 'in_progress'
+		`, tenantID, scope, key, status, bodyJSON, body)
+		if err != nil {
+			return err
+		}
+		if updated.RowsAffected() == 0 {
+			return ErrRecordNotFound
+		}
+		return nil
+	})
 }
 
 func (s *PostgresStore) CompleteStoredResponseTx(ctx context.Context, tx db.Tx, completion StoredResponseCompletion) error {
@@ -172,12 +201,13 @@ func (s *PostgresStore) CompleteStoredResponseTx(ctx context.Context, tx db.Tx, 
 		SET state = 'completed',
 		    response_status = $4,
 		    response_body = $5::jsonb,
+		    response_body_bytes = $6::bytea,
 		    updated_at = now()
 		WHERE tenant_id = $1 AND scope = $2 AND key = $3
 		  AND state = 'in_progress'
 		  AND resource_type IS NULL
 		  AND resource_id IS NULL
-	`, completion.TenantID, completion.Scope, completion.Key, completion.ResponseStatus, bodyJSON)
+	`, completion.TenantID, completion.Scope, completion.Key, completion.ResponseStatus, bodyJSON, completion.ResponseBody)
 	if err != nil {
 		return err
 	}
@@ -210,6 +240,7 @@ func (s *PostgresStore) CompleteResourceTx(ctx context.Context, tx db.Tx, comple
 		    resource_id = $5,
 		    response_status = NULL,
 		    response_body = NULL,
+		    response_body_bytes = NULL,
 		    updated_at = now()
 		WHERE tenant_id = $1 AND scope = $2 AND key = $3
 		  AND state = 'in_progress'
