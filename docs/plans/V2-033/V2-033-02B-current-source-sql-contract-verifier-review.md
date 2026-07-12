@@ -53,7 +53,7 @@ Each reviewer records command, exit code, duration, summary, and artifact path:
 node --test --test-name-pattern="current V2-033 manifest inventory and exhaustive reparsing" tools/gate-runner/src/sql-contract/sql-contract.test.mjs
 node --test --test-concurrency=1 tools/gate-runner/src/sql-contract/sql-contract.test.mjs
 node --experimental-strip-types --test --test-name-pattern="V2-033" scripts/repo/db-gate.test.mjs
-git diff --exit-code 82f1778af583d7f24551f9c2dca297b18fec8aa2 -- services/core/migrations/202607110033_v2_033_import_parser.sql services/core/internal/db/queries/v2_033_import_parser.sql services/core/internal/db/v2_033_import_parser.sql.go scripts/repo/contracts/v2-033-db-contract.v2.json scripts/repo/db-gate.ts scripts/repo/db-gate.test.mjs tools/gate-runner/src/sql-contract/lexer.mjs tools/gate-runner/src/sql-contract/document.mjs tools/gate-runner/src/sql-contract/contracts.mjs tools/gate-runner/src/sql-contract/mutations.mjs
+git diff --exit-code 82f1778af583d7f24551f9c2dca297b18fec8aa2 -- services/core/migrations/202607110033_v2_033_import_parser.sql services/core/internal/db/queries/v2_033_import_parser.sql services/core/internal/db/queries_v2_033.go scripts/repo/contracts/v2-033-db-contract.v2.json scripts/repo/db-gate.ts scripts/repo/db-gate.test.mjs tools/gate-runner/src/sql-contract/lexer.mjs tools/gate-runner/src/sql-contract/document.mjs tools/gate-runner/src/sql-contract/contracts.mjs tools/gate-runner/src/sql-contract/mutations.mjs
 git diff --check
 ```
 
