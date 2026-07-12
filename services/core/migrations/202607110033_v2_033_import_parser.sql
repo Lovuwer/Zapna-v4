@@ -651,7 +651,8 @@ BEGIN
     RAISE EXCEPTION 'invalid import parser raw-read context' USING ERRCODE = '42501';
   END;
 
-  IF v_context_tenant IS DISTINCT FROM p_tenant_id
+  IF v_context_request IS NULL OR p_request_id IS NULL OR p_request_id = ''
+    OR v_context_tenant IS DISTINCT FROM p_tenant_id
     OR v_context_actor IS DISTINCT FROM p_actor_id
     OR v_context_request IS DISTINCT FROM p_request_id
   THEN
@@ -752,7 +753,7 @@ BEGIN
   IF NOT pg_has_role(session_user, 'zapna_import_parser_maintenance', 'MEMBER') THEN
     RAISE EXCEPTION 'import parser maintenance role required' USING ERRCODE = '42501';
   END IF;
-  IF p_action NOT IN ('retention_cleanup', 'test_fixture_cleanup') THEN
+  IF p_action IS NULL OR p_action NOT IN ('retention_cleanup', 'test_fixture_cleanup') THEN
     RAISE EXCEPTION 'unsupported import parser cleanup action' USING ERRCODE = '22023';
   END IF;
 
@@ -846,11 +847,22 @@ GRANT INSERT (
 GRANT SELECT, INSERT, UPDATE ON public.import_parser_guard_policy TO zapna_core_runtime;
 REVOKE UPDATE ON public.stock_import_parse_run FROM PUBLIC, zapna_core_runtime;
 
+REVOKE ALL ON FUNCTION public.import_parser_jsonb_string_array(jsonb) FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor, zapna_import_parser_maintenance;
+REVOKE ALL ON FUNCTION public.import_parser_jsonb_string_object(jsonb) FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor, zapna_import_parser_maintenance;
+REVOKE ALL ON FUNCTION public.import_parser_errors_are_safe(jsonb) FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor, zapna_import_parser_maintenance;
+REVOKE ALL ON FUNCTION public.seed_import_parser_guards_for_outlet() FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor, zapna_import_parser_maintenance;
+REVOKE ALL ON FUNCTION public.enforce_stock_import_parse_run_initial_state() FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor, zapna_import_parser_maintenance;
+REVOKE ALL ON FUNCTION public.protect_stock_import_parse_run_immutable_fields() FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor, zapna_import_parser_maintenance;
+REVOKE ALL ON FUNCTION public.lock_stock_import_staged_row_parent() FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor, zapna_import_parser_maintenance;
+REVOKE ALL ON FUNCTION public.reject_stock_import_staged_row_mutation() FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor, zapna_import_parser_maintenance;
 REVOKE ALL ON FUNCTION public.transition_import_parse_run_v1(uuid, uuid, uuid, uuid, text, text, bigint) FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor, zapna_import_parser_maintenance;
 REVOKE ALL ON FUNCTION public.claim_import_parse_run_for_parsing_v1(uuid, uuid, uuid) FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor, zapna_import_parser_maintenance;
 REVOKE ALL ON FUNCTION public.finalize_import_parse_run_v1(uuid, uuid, uuid, uuid, bigint, integer) FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor, zapna_import_parser_maintenance;
 REVOKE ALL ON FUNCTION public.list_import_parser_raw_values_v1(uuid, uuid, uuid, uuid, uuid, text, text, integer, uuid, integer) FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor, zapna_import_parser_maintenance;
 REVOKE ALL ON FUNCTION public.cleanup_import_parser_staged_rows_v1(uuid, uuid, uuid, uuid, text) FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor, zapna_import_parser_maintenance;
+GRANT EXECUTE ON FUNCTION public.import_parser_jsonb_string_array(jsonb) TO zapna_core_runtime;
+GRANT EXECUTE ON FUNCTION public.import_parser_jsonb_string_object(jsonb) TO zapna_core_runtime;
+GRANT EXECUTE ON FUNCTION public.import_parser_errors_are_safe(jsonb) TO zapna_core_runtime;
 GRANT EXECUTE ON FUNCTION public.transition_import_parse_run_v1(uuid, uuid, uuid, uuid, text, text, bigint) TO zapna_core_runtime;
 GRANT EXECUTE ON FUNCTION public.claim_import_parse_run_for_parsing_v1(uuid, uuid, uuid) TO zapna_core_runtime;
 GRANT EXECUTE ON FUNCTION public.finalize_import_parse_run_v1(uuid, uuid, uuid, uuid, bigint, integer) TO zapna_core_runtime;

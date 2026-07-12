@@ -73,6 +73,13 @@ test("V2-033 database gate owns raw authority and cleanup marker drift", async (
       ),
       code: "DRIFT-DB-V2-033-STAGED-ROW-IMMUTABLE",
     },
+    {
+      source: migrationSource.replace(
+        "REVOKE ALL ON FUNCTION public.seed_import_parser_guards_for_outlet() FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor, zapna_import_parser_maintenance;",
+        "",
+      ),
+      code: "DRIFT-DB-V2-033-GUARD-POLICY",
+    },
   ]) {
     assert.notEqual(mutation.source, migrationSource, "mutation must change source");
     const { checks } = await collectV2033Sources(mutation.source, querySource);
