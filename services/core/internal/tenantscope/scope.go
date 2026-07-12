@@ -33,7 +33,7 @@ func (scope Scope) CanonicalUUIDs() bool {
 	}
 	for _, value := range []string{scope.TenantID, scope.StoreID, scope.OutletID} {
 		parsed, err := uuid.Parse(value)
-		if err != nil || parsed.String() != value {
+		if err != nil || parsed == uuid.Nil || parsed.String() != value {
 			return false
 		}
 	}

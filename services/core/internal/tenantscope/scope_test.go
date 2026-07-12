@@ -60,4 +60,8 @@ func TestScopeCanonicalUUIDs(t *testing.T) {
 	if valid.CanonicalUUIDs() {
 		t.Fatal("non-canonical uppercase tenant scope accepted")
 	}
+	valid.TenantID = "00000000-0000-0000-0000-000000000000"
+	if valid.CanonicalUUIDs() {
+		t.Fatal("reserved platform tenant scope accepted")
+	}
 }

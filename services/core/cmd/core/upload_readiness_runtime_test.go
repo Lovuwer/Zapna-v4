@@ -73,6 +73,10 @@ func TestUploadReadinessInternalRuntimeConfigurationRequiresBothConsumers(t *tes
 			value.UploadReadyForParseTenantID = "tenant-not-a-uuid"
 			value.UploadReadyImageTenantID = "tenant-not-a-uuid"
 		},
+		func(value *runtimeConfig) {
+			value.UploadReadyForParseTenantID = "00000000-0000-0000-0000-000000000000"
+			value.UploadReadyImageTenantID = "00000000-0000-0000-0000-000000000000"
+		},
 		func(value *runtimeConfig) { value.CatalogPublishTokenHash = value.UploadReadyForParseTokenHash },
 		func(value *runtimeConfig) { value.CatalogPublishActorID = value.UploadReadyForParseActorID },
 		func(value *runtimeConfig) { value.CatalogSnapshotTokenHash = value.UploadReadyImageTokenHash },
