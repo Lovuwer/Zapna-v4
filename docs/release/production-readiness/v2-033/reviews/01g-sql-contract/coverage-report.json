@@ -4,7 +4,8 @@
   "plan_id": "V2-033-01G",
   "implementation_commits": [
     "797c090",
-    "0bf67d4"
+    "0bf67d4",
+    "c7293d0"
   ],
   "contract_id": "v2-033-db-contract.v2",
   "summary": {
@@ -14,7 +15,7 @@
     "real_parse_attempts": 23636,
     "synthetic_document_attempts": 0,
     "mutation_failures": 0,
-    "full_module_tests_passed": 17,
+    "full_module_tests_passed": 20,
     "full_module_tests_failed": 0
   },
   "mutation_counts": {
@@ -51,7 +52,8 @@
     "boundaries": 18,
     "boundary_mutations": 65,
     "balanced": true,
-    "nonnested": true
+    "nonnested": true,
+    "annotations": 20
   },
   "benign_real_parse_attempts": {
     "whitespace": 71,
@@ -62,8 +64,8 @@
   },
   "performance": {
     "budget_ms": 240000,
-    "exhaustive_subtest_ms": 168052.1009,
-    "full_module_ms": 170600.8011,
+    "exhaustive_subtest_ms": 198022.8578,
+    "full_module_ms": 200730.5252,
     "within_budget": true,
     "shard_count": 1,
     "worker_count": 1,
@@ -74,9 +76,22 @@
     "manifest_loads": 1
   },
   "hashes": {
-    "manifest_v2_sha256": "68f7cdfe0c3cbc28ce4b57b74dbeed90903324d7e70f01797c2797d9042d0509",
+    "manifest_v2_sha256": "b19e179ede219229ab1f3c29f59f038fcf6468bf97aae6ba43ab4265cd450545",
     "migration_sha256": "3d84270b31cb7b2a847f47afc598212a7ab68abbbd5ad9fde76e8206290b014c",
     "query_sha256": "de9150348d0d5dae61dbf20ff8d020f73a4ed697af44961e340a6f3cb0658714",
     "generated_go_sha256": "db396f206d5ce277d59531e5fb380bea45f7b5b0565d7c00919a2ea01aac74f6"
+  },
+  "plan_01h_narrow_repair": {
+    "plan_commit": "25d9024",
+    "implementation_commit": "c7293d0",
+    "sqlc_canonical_valid_forms": 12,
+    "sqlc_malformed_candidate_cases": 9,
+    "goose_manifested_annotations": 20,
+    "goose_unknown_or_malformed_cases": 5,
+    "goose_optional_manifest_drift_cases": 3,
+    "external_interface_exports": 7,
+    "adapter_changed": false,
+    "production_sql_changed": false,
+    "slice_scope_status": "blocked_pending_fresh_plan_01h_review"
   }
 }

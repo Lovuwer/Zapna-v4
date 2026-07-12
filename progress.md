@@ -21,6 +21,8 @@ Plans 01G/01H are decision-complete in `docs/plans/V2-033/`. Plan 01C and Plans 
 
 Plan 01G implementation is now committed at `797c090` plus benign-family evidence repair `0bf67d4`. The final exhaustive run reparsed all 23,636 source-changing mutations with zero synthetic attempts in 168.052 seconds, and five benign families were reparsed through the same shared mutation/parser seam. Manifest v2 owns 71 units, 12 SQLC directives, all 10 SQLC v1.29 cardinalities, and nine balanced nonnested Goose blocks. The three forbidden production files remain byte-identical to `7fadb71`. Plan 01H review remains the next gate; this progress statement is not slice approval.
 
+Plan 01H then recorded a narrow `BLOCK_SLICE_SCOPE` grammar finding. The plan repair is committed at `25d9024` and implementation at `c7293d0`: SQLC directives now require exact canonical ASCII spelling, every SQLC/Goose-like candidate fails closed unless canonical, and manifest v2 owns all 20 ordered Goose annotations in the accepted migration. The required uncontended serial run passed 20/20 tests with 23,636 real parses, zero synthetic attempts, 198.023 seconds exhaustive and 200.731 seconds total. Adapter and production SQL files remain unchanged. A completely fresh Plan 01H review is still required; Plan 01C and later work remain blocked.
+
 ## Branch And Scope
 
 - Worktree: `C:\Users\Joel\.config\superpowers\worktrees\Zapna-v3-master\codex-v2-033-parser-staging`

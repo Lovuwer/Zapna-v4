@@ -6,7 +6,8 @@
   "plan_commit": "815d054",
   "implementation_commits": [
     "797c090",
-    "0bf67d4"
+    "0bf67d4",
+    "c7293d0"
   ],
   "tdd_evidence": [
     {
@@ -76,8 +77,56 @@
     "docs/release/production-readiness/v2-033/reviews/01g-sql-contract/verification-commands.json"
   ],
   "review_gate": {
-    "required_next_gate": "V2-033 Plan 01H independent Terra and two-Luna xhigh review",
-    "slice_scope_status": "awaiting_review",
+    "required_next_gate": "Completely fresh V2-033 Plan 01H Terra and two-Luna xhigh review",
+    "slice_scope_status": "blocked_pending_fresh_plan_01h_review",
     "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
-  }
+  },
+  "plan_01h_repair_commit": "25d9024",
+  "plan_01h_repair_tdd": [
+    {
+      "phase": "RED",
+      "command": "node --test --test-name-pattern \"SQLC directives require exact|Goose owns every|valid optional Goose|Goose sections and StatementBegin\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 1,
+      "summary": "4 tests ran, 0 passed, and 4 failed: permissive SQLC spacing/case, absent Goose annotation inventory, ignored ContractMutant, and optional Goose annotations not producing manifest drift."
+    },
+    {
+      "phase": "GREEN",
+      "command": "node --test --test-name-pattern \"SQLC directives require exact|Goose owns every|valid optional Goose|Goose sections and StatementBegin\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 0,
+      "summary": "4 tests passed, 0 failed in 190.882 milliseconds."
+    },
+    {
+      "phase": "GREEN",
+      "command": "node --test --test-name-pattern \"SQLC|Goose\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 0,
+      "summary": "8 SQLC/Goose tests passed, 0 failed in 205.514 milliseconds."
+    }
+  ],
+  "plan_01h_repair_verification": [
+    {
+      "command": "node --test tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 0,
+      "summary": "Single uncontended serial run: 20 tests passed, 0 failed; 23,636 real parses, zero synthetic attempts; exhaustive 198.023 seconds and total 200.731 seconds, both below 240 seconds."
+    },
+    {
+      "command": "node --experimental-strip-types --test scripts/repo/db-gate.test.mjs --test-name-pattern \"V2-033\"",
+      "exit_code": 0,
+      "summary": "122 tests passed, 0 failed in 100.077 seconds."
+    },
+    {
+      "command": "corepack pnpm db:migration:check --report json --spec V2-033",
+      "exit_code": 0,
+      "summary": "74 checks passed, 0 failed, 0 warnings in 58.2 seconds."
+    },
+    {
+      "command": "git diff --exit-code f0eec626c11cd2979c7f3fae85125c062243a88a -- scripts/repo/db-gate.ts scripts/repo/db-gate.test.mjs services/core/migrations/202607110033_v2_033_import_parser.sql services/core/internal/db/queries/v2_033_import_parser.sql services/core/internal/db/queries_v2_033.go",
+      "exit_code": 0,
+      "summary": "Thin adapter, adapter tests, production migration, SQLC query, and generated Go are unchanged."
+    },
+    {
+      "command": "Get-FileHash -Algorithm SHA256 services/core/migrations/202607110033_v2_033_import_parser.sql, services/core/internal/db/queries/v2_033_import_parser.sql, services/core/internal/db/queries_v2_033.go, scripts/repo/contracts/v2-033-db-contract.v2.json",
+      "exit_code": 0,
+      "summary": "Production hashes remain 3d84270b..., de915034..., and db396f20...; refreshed manifest v2 is b19e179e...."
+    }
+  ]
 }
