@@ -177,10 +177,39 @@ func resolveLabelMap(file *ast.File, call *ast.CallExpr, expression ast.Expr, ca
 		return nil, false
 	}
 	literal := declaredMapLiteral(identifier.Obj)
-	if literal == nil || mapUnsafeBeforeCall(file, call, identifier.Obj, literal.Pos(), canonicalAliases) {
+	if literal == nil {
+		return nil, false
+	}
+	callBody := enclosingFunctionBody(file, call.Pos())
+	declarationBody := enclosingFunctionBody(file, literal.Pos())
+	if callBody == nil || declarationBody != callBody || mapUnsafeBeforeCall(file, call, identifier.Obj, literal.Pos(), canonicalAliases) {
 		return nil, false
 	}
 	return mapEntries(literal)
+}
+
+func enclosingFunctionBody(file *ast.File, position token.Pos) *ast.BlockStmt {
+	if position == token.NoPos {
+		return nil
+	}
+	var enclosing *ast.BlockStmt
+	ast.Inspect(file, func(node ast.Node) bool {
+		var body *ast.BlockStmt
+		switch function := node.(type) {
+		case *ast.FuncDecl:
+			body = function.Body
+		case *ast.FuncLit:
+			body = function.Body
+		default:
+			return true
+		}
+		if body == nil || position < body.Pos() || position > body.End() {
+			return false
+		}
+		enclosing = body
+		return true
+	})
+	return enclosing
 }
 
 func declaredMapLiteral(object *ast.Object) *ast.CompositeLit {

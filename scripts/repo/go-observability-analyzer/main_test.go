@@ -86,6 +86,104 @@ func record() {
 	}
 }
 
+func TestPackageLabelMapMakesRecordingUnresolved(t *testing.T) {
+	source := `package fixture
+import obs "github.com/zapna/core/internal/observability"
+var labels = map[string]string{"env": "staging"}
+func record() { obs.RecordUploadMetric("upload_requests_total", labels) }
+`
+	recordings, err := analyzeSource("fixture.go", []byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recordings) != 1 || recordings[0].Resolved {
+		t.Fatalf("recordings = %#v", recordings)
+	}
+}
+
+func TestLabelMapDeclarationMustShareExactEnclosingFunction(t *testing.T) {
+	tests := []struct {
+		name         string
+		declarations string
+		wantResolved bool
+	}{
+		{
+			name: "same function local",
+			declarations: `func record() {
+	labels := map[string]string{"env": "staging"}
+	obs.RecordUploadMetric("upload_requests_total", labels)
+}`,
+			wantResolved: true,
+		},
+		{
+			name: "same closure local",
+			declarations: `func record() { func() {
+	labels := map[string]string{"env": "staging"}
+	obs.RecordUploadMetric("upload_requests_total", labels)
+}() }`,
+			wantResolved: true,
+		},
+		{
+			name: "captured outer local",
+			declarations: `func record() {
+	labels := map[string]string{"env": "staging"}
+	func() { obs.RecordUploadMetric("upload_requests_total", labels) }()
+}`,
+			wantResolved: false,
+		},
+		{
+			name: "package initializer call",
+			declarations: `var labels = map[string]string{"env": "staging"}
+var recorded = obs.RecordUploadMetric("upload_requests_total", labels)`,
+			wantResolved: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			source := `package fixture
+import obs "github.com/zapna/core/internal/observability"
+` + tt.declarations
+			recordings, err := analyzeSource("fixture.go", []byte(source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(recordings) != 1 || recordings[0].Resolved != tt.wantResolved {
+				t.Fatalf("recordings = %#v, want resolved=%v", recordings, tt.wantResolved)
+			}
+		})
+	}
+}
+
+func TestCrossFileMutationCannotMakePackageLabelMapLookImmutable(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "services", "core", "internal", "uploads")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"telemetry.go": `package uploads
+import obs "github.com/zapna/core/internal/observability"
+var labels = map[string]string{"env": "staging"}
+func record() { obs.RecordUploadMetric("upload_requests_total", labels) }
+`,
+		"mutation.go": `package uploads
+func mutate() { labels["env"] = "customer-controlled" }
+`,
+	}
+	for name, source := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recordings, err := analyzeRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recordings) != 1 || recordings[0].Resolved {
+		t.Fatalf("recordings = %#v", recordings)
+	}
+}
+
 func TestLabelMapEscapeMatrixMakesRecordingsUnresolved(t *testing.T) {
 	tests := []struct {
 		name string
