@@ -1,6 +1,7 @@
 package apiversioning
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,6 +37,53 @@ func TestV2029NamespaceMigrationContract(t *testing.T) {
 	}
 	if strings.Contains(sql, "generated_service_client") {
 		t.Fatal("V2-029 must not invent a generated internal-service client identity")
+	}
+}
+
+func TestV2029NamespaceRuntimeSurfaceParity(t *testing.T) {
+	routes := []RuntimeRoute{
+		{
+			Method:              http.MethodPost,
+			Path:                "/v1/uploads/stock-sheets",
+			NamespacePathPrefix: "/v1/uploads",
+			APIMajor:            1,
+			SchemaVersion:       "1.0.0",
+			Status:              RouteStatusActive,
+			AuthClass:           "bearer",
+		},
+		{
+			Method:              http.MethodGet,
+			Path:                "/v1/internal/uploads/{upload_id}/ready-for-parse",
+			NamespacePathPrefix: "/v1/internal",
+			APIMajor:            1,
+			SchemaVersion:       "1.0.0",
+			Status:              RouteStatusActive,
+			AuthClass:           "internal_network",
+			Internal:            true,
+			Hidden:              true,
+		},
+	}
+
+	inventory, err := BuildRouteInventory(routes, RuntimeInventoryOptions{IncludeInternal: true})
+	if err != nil {
+		t.Fatalf("BuildRouteInventory returned error: %v", err)
+	}
+	wantSurfaces := map[string]string{
+		"/v1/uploads":  "uploads",
+		"/v1/internal": "internal",
+	}
+	if len(inventory.Namespaces) != len(wantSurfaces) {
+		t.Fatalf("namespaces = %#v, want %d canonical V2-029 namespaces", inventory.Namespaces, len(wantSurfaces))
+	}
+	for _, namespace := range inventory.Namespaces {
+		if want := wantSurfaces[namespace.PathPrefix]; namespace.Surface != want {
+			t.Fatalf("namespace %q surface = %q, want %q", namespace.PathPrefix, namespace.Surface, want)
+		}
+	}
+	for _, route := range inventory.Routes {
+		if _, ok := wantSurfaces[route.NamespacePathPrefix]; !ok {
+			t.Fatalf("route metadata has unexpected namespace: %#v", route)
+		}
 	}
 }
 

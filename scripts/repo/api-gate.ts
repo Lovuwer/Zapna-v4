@@ -57,6 +57,7 @@ const REQUIRED_V2_050_META_ROUTES = [
   "/v1/openapi.json",
   "/v1/_meta/support/blocked-client",
 ];
+const CURRENT_API_ROUTE_ROOT_SPEC_IDS = new Set(["V2-026", "V2-029", "V2-050"]);
 const V2_024_CATALOG_ROUTES = [
   { path: "/v1/catalog/categories", method: "get", operationId: "listCatalogCategories", guard: "catalog.published_reads.enabled", idempotencyScope: "" },
   { path: "/v1/catalog/listings", method: "get", operationId: "listCatalogListings", guard: "catalog.published_reads.enabled", idempotencyScope: "" },
@@ -449,8 +450,7 @@ export async function lintOpenAPI(root) {
   }
 
   for (const [path, item] of Object.entries(openapi.paths ?? {})) {
-    const routeRootCode = usesCurrentAPIRouteRoots(spec) ? "API-LINT-V2-050-ROUTE-ROOT" : "API-LINT-V2-004-ROUTE-ROOT";
-    const routeRootLabel = usesCurrentAPIRouteRoots(spec) ? "V2-050" : "V2-004";
+    const { code: routeRootCode, label: routeRootLabel } = apiRouteRootGateMetadata(spec);
     const routeRootAllowed = isAllowedAPIPath(path, spec) || isRetiredV2050CompatibilityAliasPath(path, item, spec);
     checks.push(check(routeRootAllowed, routeRootCode, `${path} uses an allowed ${routeRootLabel} route root.`, `${path} is not an allowed ${routeRootLabel} route root.`, [OPENAPI_PATH]));
     for (const [method, operation] of Object.entries(item)) {
@@ -1277,13 +1277,16 @@ function isAllowedV2032Path(path) {
 }
 
 function isAllowedV2024Path(path) {
+  return isAllowedV2024OwnedPath(path) || isAllowedV2004Path(path);
+}
+
+function isAllowedV2024OwnedPath(path) {
   return /^\/v1\/catalog\/(?:categories|listings(?:\/\{listing_id\})?)$/.test(path) ||
     path === "/v1/internal/catalog/publish" ||
     path === "/v1/internal/catalog/listings/{listing_id}/snapshot" ||
     path === "/v1/operator/catalog/listings/{listing_id}/visibility" ||
     path === "/v1/internal/source-truth/guardrails/check" ||
-    path === "/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}" ||
-    isAllowedV2004Path(path);
+    path === "/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}";
 }
 
 function isRetiredV2050CompatibilityAlias(operation) {
@@ -1300,8 +1303,17 @@ function isRetiredV2050CompatibilityAliasPath(path, item, spec) {
 
 export function isAllowedAPIPath(path, spec) {
   if (spec === "V2-024") return isAllowedV2024Path(path);
+  if (spec === "V2-029") return isAllowedV2029Path(path);
   if (spec === "V2-032") return isAllowedV2032Path(path);
   if (!usesCurrentAPIRouteRoots(spec)) return isAllowedV2004Path(path);
+  return isAllowedCurrentAPIPath(path);
+}
+
+function isAllowedV2029Path(path) {
+  return isAllowedV2024OwnedPath(path) || isAllowedCurrentAPIPath(path);
+}
+
+function isAllowedCurrentAPIPath(path) {
   if (["/health", "/readiness", "/metrics", "/v1/openapi.json"].includes(path)) return true;
   if (isStaticAssetPath(path)) return true;
   if (!isCanonicalVersionedAPIPathTemplate(path)) return false;
@@ -1336,6 +1348,7 @@ export function isAllowedAPIPath(path, spec) {
     /^\/v1\/operator\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))?$/,
     /^\/v1\/owner\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))?$/,
     /^\/v1\/admin\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))?$/,
+    /^\/v1\/uploads\/(?:[^/{}]+|\{[^/{}]+\})(?:\/(?:[^/{}]+|\{[^/{}]+\}))*$/,
     /^\/v1\/internal\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))*$/,
     /^\/v1\/support\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))*$/,
     /^\/v1\/mobile\/(?:customer|picker|rider)\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))?$/,
@@ -1344,7 +1357,17 @@ export function isAllowedAPIPath(path, spec) {
 }
 
 function usesCurrentAPIRouteRoots(spec) {
-  return spec === "V2-050" || spec === "V2-026";
+  return CURRENT_API_ROUTE_ROOT_SPEC_IDS.has(spec);
+}
+
+function apiRouteRootGateMetadata(spec) {
+  if (spec === "V2-029") {
+    return { code: "API-LINT-V2-029-ROUTE-ROOT", label: "V2-029" };
+  }
+  if (usesCurrentAPIRouteRoots(spec)) {
+    return { code: "API-LINT-V2-050-ROUTE-ROOT", label: "V2-050" };
+  }
+  return { code: "API-LINT-V2-004-ROUTE-ROOT", label: "V2-004" };
 }
 
 function isStaticAssetPath(path) {

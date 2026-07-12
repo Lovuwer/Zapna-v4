@@ -423,6 +423,51 @@ test("V2-050 API lint allows canonical meta roots and rejects forbidden aliases"
   assert.equal(apiGate.isAllowedAPIPath("/v1/auth/step-up/challenges/{challenge_id}/verify/complete", "V2-026"), false);
 });
 
+test("V2-029 API gate dispatches to its canonical upload and shared internal roots", async () => {
+  assert.equal(apiGate.isAllowedAPIPath("/v1/uploads/stock-sheets", "V2-029"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/uploads/product-images", "V2-029"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/uploads/{upload_id}/finalize", "V2-029"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/internal/uploads/{upload_id}/ready-for-parse", "V2-029"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/internal/uploads/{upload_id}/ready-image", "V2-029"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/catalog/categories", "V2-029"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/operator/catalog/listings/{listing_id}/visibility", "V2-029"), true);
+
+  assert.equal(apiGate.isAllowedAPIPath("/v1/uploads/stock-sheets", "V2-004"), false);
+  for (const path of [
+    "/v1/upload/stock-sheets",
+    "/v1/uploadsx/stock-sheets",
+    "/v1/internality/uploads/{upload_id}/ready-for-parse",
+    "/v1/inventory/uploads",
+    "/v1/public/catalog",
+    "/v1/system/jobs",
+    "/v1/version",
+  ]) {
+    assert.equal(apiGate.isAllowedAPIPath(path, "V2-029"), false, path);
+  }
+
+  const originalArgv = [...process.argv];
+  try {
+    process.argv.push("--spec", "V2-029");
+    const root = join(tmpdir(), `zapna-api-lint-v2-029-route-root-${process.pid}-${Date.now()}`);
+    await writeLintFixture(root, {
+      method: "post",
+      path: "/v1/uploads/stock-sheets",
+      operation: {
+        ...validLintOperation(),
+        operationId: "createStockSheetUpload",
+        "x-zapna-package-export": "createStockSheetUpload",
+      },
+    });
+
+    const checks = await apiGate.lintOpenAPI(root);
+    const routeRoot = checks.find((check) => check.code === "API-LINT-V2-029-ROUTE-ROOT");
+    assert.equal(routeRoot?.status, "pass");
+    assert.equal(checks.some((check) => check.code === "API-LINT-V2-004-ROUTE-ROOT"), false);
+  } finally {
+    process.argv.splice(0, process.argv.length, ...originalArgv);
+  }
+});
+
 test("V2-024 contract gate enforces exact catalog routes, stable problems, idempotency, paise, quantity, and guards", async () => {
   const root = process.cwd();
   const openapi = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
