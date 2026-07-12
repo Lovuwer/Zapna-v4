@@ -1,0 +1,20 @@
+{
+  "schema_version": "v2-029.synthetic-verification.v1",
+  "spec_id": "V2-029",
+  "synthetic": true,
+  "verification_record": {
+    "sample_filename": "synthetic-stock.csv",
+    "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "final_state": "failed_validation"
+  },
+  "scenarios": [
+    {"scenario": "bad_checksum", "result": "rejected", "problem_code": "upload.checksum_mismatch", "final_state": "failed_validation"},
+    {"scenario": "oversized_type", "result": "rejected", "problem_code": "upload.size_limit_exceeded", "final_state": "failed_validation"},
+    {"scenario": "unsupported_type", "result": "rejected", "problem_code": "upload.content_type_not_allowed", "final_state": "failed_validation"},
+    {"scenario": "scan_pending", "result": "not_ready", "problem_code": "upload.scan_pending", "final_state": "scan_queued"},
+    {"scenario": "quarantine", "result": "not_ready", "problem_code": "upload.quarantined", "final_state": "quarantined"},
+    {"scenario": "wrong_scope", "result": "hidden", "problem_code": "object.not_found", "final_state": "requested"},
+    {"scenario": "metadata_stripping", "result": "passed", "problem_code": "none", "final_state": "ready"},
+    {"scenario": "no_storage_leak", "result": "passed", "problem_code": "none", "final_state": "ready"}
+  ]
+}

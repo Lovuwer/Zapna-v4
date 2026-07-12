@@ -1,0 +1,14 @@
+{
+  "schema_version": "v2-029.upload-smoke.v1",
+  "spec_id": "V2-029",
+  "mode": "upload-provider-contract",
+  "window": "local-synthetic-v2-029",
+  "environment": "local",
+  "actor_role": "role:test_harness",
+  "evidence_source": "local_synthetic_fixture",
+  "execution_id": "synthetic-provider-contract",
+  "captured_at": "2026-07-12T00:00:00.000Z",
+  "synthetic": true,
+  "scrubbed": true,
+  "scenarios": []
+}

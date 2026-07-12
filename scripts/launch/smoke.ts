@@ -30,6 +30,10 @@ if (spec.toUpperCase() === "V2-050") {
   const result = await runV2026RollbackSmoke();
   console.log(JSON.stringify(result, null, 2));
   process.exitCode = result.result === "passed" ? 0 : 1;
+} else if (spec.toUpperCase() === "V2-029") {
+  const result = await runV2029UploadSmoke();
+  console.log(JSON.stringify(result, null, 2));
+  process.exitCode = result.result === "passed" ? 0 : 1;
 } else {
   const result = {
     schema_version: "production-smoke-result.v1",
@@ -43,6 +47,123 @@ if (spec.toUpperCase() === "V2-050") {
     checked_at: new Date().toISOString(),
   };
   console.log(JSON.stringify(result, null, 2));
+}
+
+async function runV2029UploadSmoke() {
+  const root = process.cwd();
+  const window = valueAfter("--window") ?? "v2-029-staging-candidate-001";
+  const environment = valueAfter("--env") ?? "staging";
+  const actorRole = valueAfter("--actor-role") ?? "role:sre_oncall";
+  const requestId = valueAfter("--request-id") ?? `fixture-v2-029-${mode}`;
+  const supportedModes = new Set(["upload-provider-contract", "upload-scanner-outage", "upload-rollback"]);
+  const fixturePath = `docs/release/production-readiness/v2-029/evidence/${safePathSegment(mode)}.fixture.json`;
+  const artifactPath = `docs/release/production-readiness/v2-029/evidence/${safePathSegment(mode)}.${safePathSegment(window)}.json`;
+  const fixture = supportedModes.has(mode) ? await readJsonIfExists(root, fixturePath) : undefined;
+  const checks = [];
+
+  checks.push(smokeCheck(
+    supportedModes.has(mode),
+    "V2-029-SMOKE-MODE",
+    `${mode} is a supported V2-029 staging smoke mode.`,
+    "V2-029 mode must be upload-provider-contract, upload-scanner-outage, or upload-rollback.",
+    ["scripts/launch/smoke.ts"],
+  ));
+  checks.push(smokeCheck(
+    Boolean(fixture),
+    "V2-029-SMOKE-FIXTURE",
+    `${fixturePath} parsed.`,
+    "A captured V2-029 staging fixture is required.",
+    [fixturePath],
+  ));
+  checks.push(smokeCheck(
+    v2029UploadSmokeProvenanceTrusted(fixture, mode, window, environment, actorRole),
+    "V2-029-SMOKE-STAGING-PROVENANCE",
+    "The upload smoke fixture is bound to a real sanitized staging execution.",
+    "Local, synthetic, stale, mismatched, or unscrubbed upload evidence cannot satisfy staging proof.",
+    [fixturePath],
+  ));
+  checks.push(smokeCheck(
+    v2029UploadSmokePrivacySafe(fixture),
+    "V2-029-SMOKE-PRIVACY",
+    "The upload smoke fixture contains only bounded sanitized evidence.",
+    "Remove upload content, identifiers, filenames, checksums, transfer/storage/provider details, credentials, and raw scanner data.",
+    [fixturePath],
+  ));
+
+  const scenarios = new Map((fixture?.scenarios ?? []).map((item) => [item.scenario, item]));
+  for (const scenarioName of v2029RequiredSmokeScenarios(mode)) {
+    const scenario = scenarios.get(scenarioName);
+    const artifact = isNonEmptyString(scenario?.artifact) ? scenario.artifact : "";
+    const trusted = scenario?.result === "passed"
+      && artifact.startsWith("docs/release/production-readiness/v2-029/evidence/staging/")
+      && await pathExists(join(root, artifact));
+    checks.push(smokeCheck(
+      trusted,
+      "V2-029-SMOKE-SCENARIO",
+      `${scenarioName} staging proof passed.`,
+      `${scenarioName} requires a passing retained staging artifact.`,
+      [fixturePath, ...(artifact ? [artifact] : [])],
+    ));
+  }
+
+  const failed = checks.filter((check) => check.status === "fail");
+  const output = {
+    schema_version: "production-smoke-result.v1",
+    spec_id: "V2-029",
+    window,
+    environment,
+    mode,
+    actor_role: actorRole,
+    request_id: requestId,
+    result: failed.length === 0 ? "passed" : "failed",
+    checked_at: new Date().toISOString(),
+    artifact_path: artifactPath,
+    artifacts: [...new Set([artifactPath, fixturePath, ...[...scenarios.values()].map((item) => item.artifact).filter(isNonEmptyString)])],
+    checks,
+  };
+  await mkdir(dirname(join(root, artifactPath)), { recursive: true });
+  await writeFile(join(root, artifactPath), `${JSON.stringify(output, null, 2)}\n`);
+  return output;
+}
+
+function v2029UploadSmokeProvenanceTrusted(fixture, expectedMode, window, environment, actorRole) {
+  return fixture?.schema_version === "v2-029.upload-smoke.v1"
+    && fixture.spec_id === "V2-029"
+    && fixture.mode === expectedMode
+    && fixture.window === window
+    && fixture.environment === environment
+    && fixture.actor_role === actorRole
+    && fixture.evidence_source === "staging_execution_export"
+    && fixture.synthetic === false
+    && fixture.scrubbed === true
+    && isNonEmptyString(fixture.execution_id)
+    && isValidISODate(fixture.captured_at);
+}
+
+function v2029UploadSmokePrivacySafe(fixture) {
+  if (!fixture) return false;
+  const serialized = JSON.stringify(fixture);
+  return !/(?:signed_url|storage_reference|object_key|original_filename|content_sha256|aws_access|x-amz-|authorization|bearer\s|clamav\s+\d|threat_name|scanner_reply|exif|xmp|iptc|customer@|\+?91[6-9]\d{9})/i.test(serialized)
+    && !/\b[0-9a-f]{64}\b/i.test(serialized);
+}
+
+function v2029RequiredSmokeScenarios(smokeMode) {
+  const scenarios = {
+    "upload-provider-contract": [
+      "presigned_post_finalize", "wrong_type_rejected", "wrong_size_rejected", "wrong_checksum_rejected",
+      "policy_field_injection_rejected", "adversarial_container_rejected", "aead_context_binding",
+      "key_rotation_inventory", "clamd_clean_eicar", "clamd_limit_fail_closed", "metadata_stripping", "no_storage_leak",
+    ],
+    "upload-scanner-outage": [
+      "scanner_down_fail_closed", "stale_signature", "malformed_version", "future_signature",
+      "cache_boundary", "deployment_clock_jump", "worker_recovery",
+    ],
+    "upload-rollback": [
+      "create_blocked", "finalize_blocked", "readiness_preserved", "quarantine_preserved",
+      "audit_idempotency_preserved", "worker_recovery", "published_domains_untouched",
+    ],
+  };
+  return scenarios[smokeMode] ?? [];
 }
 
 async function runV2050Smoke() {

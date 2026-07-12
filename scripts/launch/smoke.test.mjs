@@ -9,6 +9,48 @@ import { fileURLToPath } from "node:url";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const smokeScript = join(repoRoot, "scripts/launch/smoke.ts");
 
+test("V2-029 smoke rejects unknown modes instead of generic success", async () => {
+  const root = await fixtureRoot("zapna-v2029-unknown-mode-");
+  const result = runSmoke(root, ["--spec", "V2-029", "--mode", "dashboard", "--env", "staging"]);
+  assert.equal(result.status, 1, result.stderr);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.spec_id, "V2-029");
+  assert.equal(output.result, "failed");
+  assert.equal(output.checks.find((check) => check.code === "V2-029-SMOKE-MODE")?.status, "fail");
+});
+
+test("V2-029 smoke validates every retained staging scenario for all three modes", async () => {
+  for (const mode of ["upload-provider-contract", "upload-scanner-outage", "upload-rollback"]) {
+    const root = await fixtureRoot(`zapna-v2029-${mode}-`);
+    await writeV2029SmokeFixture(root, mode);
+    const result = runSmoke(root, [
+      "--spec", "V2-029", "--window", "v2-029-staging-candidate-001", "--env", "staging",
+      "--mode", mode, "--actor-role", "role:sre_oncall", "--request-id", `req_${mode}`,
+    ]);
+    assert.equal(result.status, 0, `${mode}: ${result.stderr}\n${result.stdout}`);
+    const output = JSON.parse(result.stdout);
+    assert.equal(output.result, "passed");
+    assert.deepEqual(new Set(output.checks.map((check) => check.status)), new Set(["pass"]));
+  }
+});
+
+test("V2-029 smoke rejects synthetic provenance and raw scanner or storage material", async () => {
+  const root = await fixtureRoot("zapna-v2029-unsafe-");
+  const fixture = await writeV2029SmokeFixture(root, "upload-scanner-outage");
+  fixture.synthetic = true;
+  fixture.scenarios[0].scanner_reply = "ClamAV 1.4.3/27650 Eicar-Test-Signature FOUND";
+  const fixturePath = join(root, "docs/release/production-readiness/v2-029/evidence/upload-scanner-outage.fixture.json");
+  await writeFile(fixturePath, `${JSON.stringify(fixture, null, 2)}\n`);
+  const result = runSmoke(root, [
+    "--spec", "V2-029", "--window", fixture.window, "--env", fixture.environment,
+    "--mode", fixture.mode, "--actor-role", fixture.actor_role,
+  ]);
+  assert.equal(result.status, 1, result.stderr);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.checks.find((check) => check.code === "V2-029-SMOKE-STAGING-PROVENANCE")?.status, "fail");
+  assert.equal(output.checks.find((check) => check.code === "V2-029-SMOKE-PRIVACY")?.status, "fail");
+});
+
 test("V2-026 rate-limit capacity smoke reports missing staging fixture", async () => {
   const root = await fixtureRoot("zapna-v2026-rate-limit-missing-");
 
@@ -343,6 +385,49 @@ function runSmoke(root, args) {
 
 async function fixtureRoot(prefix) {
   return await mkdtemp(join(tmpdir(), prefix));
+}
+
+async function writeV2029SmokeFixture(root, mode) {
+  const scenarioNames = {
+    "upload-provider-contract": [
+      "presigned_post_finalize", "wrong_type_rejected", "wrong_size_rejected", "wrong_checksum_rejected",
+      "policy_field_injection_rejected", "adversarial_container_rejected", "aead_context_binding",
+      "key_rotation_inventory", "clamd_clean_eicar", "clamd_limit_fail_closed", "metadata_stripping", "no_storage_leak",
+    ],
+    "upload-scanner-outage": [
+      "scanner_down_fail_closed", "stale_signature", "malformed_version", "future_signature",
+      "cache_boundary", "deployment_clock_jump", "worker_recovery",
+    ],
+    "upload-rollback": [
+      "create_blocked", "finalize_blocked", "readiness_preserved", "quarantine_preserved",
+      "audit_idempotency_preserved", "worker_recovery", "published_domains_untouched",
+    ],
+  }[mode];
+  const scenarios = [];
+  for (const [index, scenario] of scenarioNames.entries()) {
+    const artifact = `docs/release/production-readiness/v2-029/evidence/staging/${mode}-${index + 1}.json`;
+    await mkdir(dirname(join(root, artifact)), { recursive: true });
+    await writeFile(join(root, artifact), '{"result":"passed","scrubbed":true}\n');
+    scenarios.push({ scenario, result: "passed", artifact });
+  }
+  const fixture = {
+    schema_version: "v2-029.upload-smoke.v1",
+    spec_id: "V2-029",
+    mode,
+    window: "v2-029-staging-candidate-001",
+    environment: "staging",
+    actor_role: "role:sre_oncall",
+    evidence_source: "staging_execution_export",
+    execution_id: `staging-${mode}-001`,
+    captured_at: "2026-07-12T12:00:00.000Z",
+    synthetic: false,
+    scrubbed: true,
+    scenarios,
+  };
+  const fixturePath = join(root, `docs/release/production-readiness/v2-029/evidence/${mode}.fixture.json`);
+  await mkdir(dirname(fixturePath), { recursive: true });
+  await writeFile(fixturePath, `${JSON.stringify(fixture, null, 2)}\n`);
+  return fixture;
 }
 
 async function writeV2004SmokeFixtures(root, options = {}) {

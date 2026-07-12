@@ -2,7 +2,7 @@ name: zapna-v2-029-upload-evidence
 
 services:
   postgres:
-    image: postgres:16.8-alpine
+    image: postgres:16.8-alpine@sha256:3b057e1c2c6dfee60a30950096f3fab33be141dbb0fdd7af3d477083de94166c
     environment:
       POSTGRES_USER: postgres
       POSTGRES_DB: postgres
@@ -18,7 +18,7 @@ services:
       - upload-evidence
 
   minio:
-    image: minio/minio:RELEASE.2025-07-23T15-54-02Z
+    image: minio/minio:RELEASE.2025-07-23T15-54-02Z@sha256:d249d1fb6966de4d8ad26c04754b545205ff15a62e4fd19ebd0f26fa5baacbc0
     command: server /data --address :9000
     environment:
       MINIO_ROOT_USER: zapna_v2029_local
@@ -28,7 +28,7 @@ services:
       - upload-evidence
 
   minio-setup:
-    image: minio/mc:RELEASE.2025-07-21T05-28-08Z
+    image: minio/mc:RELEASE.2025-07-21T05-28-08Z@sha256:fb8f773eac8ef9d6da0486d5dec2f42f219358bcb8de579d1623d518c9ebd4cc
     depends_on:
       - minio
     entrypoint:
@@ -43,7 +43,7 @@ services:
       - upload-evidence
 
   clamd:
-    image: clamav/clamav:1.4.5
+    image: clamav/clamav:1.4.5@sha256:86c2a50372da8522186cc8f68e23ebebe9782c7eac21439a6fece9e1a867d038
     entrypoint:
       - /bin/sh
       - -ec
@@ -56,6 +56,14 @@ services:
       timeout: 5s
       retries: 60
       start_period: 30s
+    deploy:
+      resources:
+        reservations:
+          cpus: "0.5"
+          memory: 2G
+        limits:
+          cpus: "2.0"
+          memory: 4G
     networks:
       - upload-evidence
       - signature-update

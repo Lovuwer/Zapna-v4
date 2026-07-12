@@ -85,6 +85,18 @@ type V2029UploadSupportRevokeRequest struct {
 }
 
 func (s *PostgresV2029UploadSupportCaseStore) Bind(ctx context.Context, request V2029UploadSupportBindRequest) (V2029UploadSupportCaseBinding, AuthorizationDecision, error) {
+	return s.bind(ctx, request, true)
+}
+
+// ValidateBind performs the same authoritative registry, approval, lineage,
+// capability, and target-hash checks as Bind without consuming the approval or
+// writing binding/audit rows. It is the only dry-run authority used by the CLI.
+func (s *PostgresV2029UploadSupportCaseStore) ValidateBind(ctx context.Context, request V2029UploadSupportBindRequest) (AuthorizationDecision, error) {
+	_, decision, err := s.bind(ctx, request, false)
+	return decision, err
+}
+
+func (s *PostgresV2029UploadSupportCaseStore) bind(ctx context.Context, request V2029UploadSupportBindRequest, execute bool) (V2029UploadSupportCaseBinding, AuthorizationDecision, error) {
 	request = normalizeV2029UploadSupportBindRequest(request)
 	if err := validateV2029UploadSupportBindRequest(request); err != nil {
 		return V2029UploadSupportCaseBinding{}, v2029UploadSupportDenied("request_invalid"), err
@@ -170,6 +182,10 @@ func (s *PostgresV2029UploadSupportCaseStore) Bind(ctx context.Context, request 
 			}
 			binding.Retried = true
 			decision = allowAuthorization(string(EventAuthTwoPersonApproved), map[string]any{"v2_029_upload_support_bind": "exact_retry"})
+			return nil
+		}
+		if !execute {
+			decision = allowAuthorization(string(EventAuthTwoPersonApproved), map[string]any{"v2_029_upload_support_bind": "dry_run_validated"})
 			return nil
 		}
 		twoPerson := NewPostgresTwoPersonApprovalStore(s.DB, v2029UploadSupportSecurityEventWriter{
