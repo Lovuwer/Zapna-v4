@@ -10,5 +10,13 @@
   "captured_at": "2026-07-12T00:00:00.000Z",
   "synthetic": true,
   "scrubbed": true,
-  "scenarios": []
+  "scenarios": [
+    {"scenario": "create_blocked", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "finalize_blocked", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "readiness_preserved", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "quarantine_preserved", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "audit_idempotency_preserved", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "worker_recovery", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "published_domains_untouched", "result": "not_run", "artifact": "unavailable"}
+  ]
 }

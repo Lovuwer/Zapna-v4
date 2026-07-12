@@ -3,9 +3,30 @@ package safecast
 import (
 	"errors"
 	"math"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 )
+
+func TestNamedDestinationTypesAreRejectedAtCompileTime(t *testing.T) {
+	t.Helper()
+	_, sourceFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("locate safecast package")
+	}
+	command := exec.Command("go", "test", "./testdata/namedtarget")
+	command.Dir = filepath.Dir(sourceFile)
+	output, err := command.CombinedOutput()
+	if err == nil {
+		t.Fatalf("named destination unexpectedly compiled:\n%s", output)
+	}
+	if !strings.Contains(string(output), "Port does not satisfy") {
+		t.Fatalf("unexpected compiler failure:\n%s", output)
+	}
+}
 
 func TestFromIntChecksEverySupportedTargetBoundary(t *testing.T) {
 	assertIntConversion[int32](t, math.MinInt32, math.MinInt32)

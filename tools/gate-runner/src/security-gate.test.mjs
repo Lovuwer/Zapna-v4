@@ -11,6 +11,7 @@ import {
   runSecurityScannerChecks,
   validateSuppressionLedger,
   validateV2029EvidenceArtifact,
+  V2_029_SMOKE_SCENARIOS,
 } from "./security-gate.mjs";
 
 test("approved scanner policy matches the Security-approved V2-001 scanner set", () => {
@@ -357,6 +358,61 @@ test("V2-029 closed schemas accept the synthetic record and all three smoke mode
   }
 });
 
+test("V2-029 closed schemas reject missing required fields and off-path synthetic records", () => {
+  const evidenceRoot = "docs/release/production-readiness/v2-029/evidence";
+  const missingUploadFields = validateV2029EvidenceArtifact(
+    { schema_version: "v2-029.upload-smoke.v1", mode: "upload-rollback" },
+    `${evidenceRoot}/upload-rollback.fixture.json`,
+  ).join("\n");
+  assert.match(missingUploadFields, /missing required key spec_id/i);
+  assert.match(missingUploadFields, /missing required key scenarios/i);
+
+  const missingProductionFields = validateV2029EvidenceArtifact(
+    { schema_version: "production-smoke-result.v1", mode: "upload-rollback" },
+    `${evidenceRoot}/upload-rollback.v2-029-staging-candidate-001.json`,
+  ).join("\n");
+  assert.match(missingProductionFields, /missing required key request_id/i);
+  assert.match(missingProductionFields, /missing required key checks/i);
+
+  assert.match(
+    validateV2029EvidenceArtifact({}, `${evidenceRoot}/staging/upload-rollback-1.json`).join("\n"),
+    /missing required key result/i,
+  );
+  assert.match(
+    validateV2029EvidenceArtifact({}, `${evidenceRoot}/synthetic-upload-verification.fixture.json`).join("\n"),
+    /missing required key schema_version/i,
+  );
+  assert.match(
+    validateV2029EvidenceArtifact(
+      { schema_version: "v2-029.synthetic-verification.v1", synthetic: true },
+      `${evidenceRoot}/off-path.json`,
+    ).join("\n"),
+    /unknown V2-029 evidence JSON shape/i,
+  );
+});
+
+test("V2-029 scenario arrays require exact contract membership, cardinality, and order", () => {
+  const mode = "upload-rollback";
+  const path = `docs/release/production-readiness/v2-029/evidence/${mode}.fixture.json`;
+  const missing = v2029UploadSmokeEvidence(mode);
+  missing.scenarios.pop();
+  assert.match(validateV2029EvidenceArtifact(missing, path).join("\n"), /scenarios must exactly match/i);
+
+  const reordered = v2029UploadSmokeEvidence(mode);
+  [reordered.scenarios[0], reordered.scenarios[1]] = [reordered.scenarios[1], reordered.scenarios[0]];
+  assert.match(validateV2029EvidenceArtifact(reordered, path).join("\n"), /scenarios must exactly match/i);
+
+  const duplicate = v2029SyntheticVerification();
+  duplicate.scenarios[1] = { ...duplicate.scenarios[0] };
+  assert.match(
+    validateV2029EvidenceArtifact(
+      duplicate,
+      "docs/release/production-readiness/v2-029/evidence/synthetic-upload-verification.fixture.json",
+    ).join("\n"),
+    /scenarios must exactly match/i,
+  );
+});
+
 test("V2-029 closed schemas reject unknown aliases at every object depth", () => {
   const syntheticPath = "docs/release/production-readiness/v2-029/evidence/synthetic-upload-verification.fixture.json";
   for (const alias of ["beneficiary_name", "tax_reference", "antivirus_response", "source_location"]) {
@@ -401,7 +457,7 @@ test("V2-029 production smoke result and operational proof use closed recursive 
     checked_at: "2026-07-13T00:00:00.000Z",
     artifact_path: outputPath,
     artifacts: [outputPath],
-    checks: [{ code: "V2-029-SMOKE-MODE", status: "pass", message: "passed", owner: "Platform/SRE", action: "none", paths: ["scripts/launch/smoke.ts"] }],
+    checks: v2029ProductionSmokeChecks("upload-rollback"),
   };
   assert.deepEqual(validateV2029EvidenceArtifact(output, outputPath), []);
 
@@ -423,7 +479,16 @@ function v2029SyntheticVerification() {
       content_sha256: "a".repeat(64),
       final_state: "failed_validation",
     },
-    scenarios: [{ scenario: "bad_checksum", result: "rejected" }],
+    scenarios: [
+      { scenario: "bad_checksum", result: "rejected", problem_code: "upload.checksum_mismatch" },
+      { scenario: "oversized_type", result: "rejected", problem_code: "upload.size_limit_exceeded" },
+      { scenario: "unsupported_type", result: "rejected", problem_code: "upload.content_type_not_allowed" },
+      { scenario: "scan_pending", result: "not_ready", problem_code: "upload.scan_pending" },
+      { scenario: "quarantine", result: "not_ready", problem_code: "upload.quarantined" },
+      { scenario: "wrong_scope", result: "hidden", problem_code: "object.not_found" },
+      { scenario: "metadata_stripping", result: "passed", problem_code: "none" },
+      { scenario: "no_storage_leak", result: "passed", problem_code: "none" },
+    ],
   };
 }
 
@@ -440,8 +505,30 @@ function v2029UploadSmokeEvidence(mode) {
     captured_at: "2026-07-13T00:00:00.000Z",
     synthetic: true,
     scrubbed: true,
-    scenarios: [],
+    scenarios: V2_029_SMOKE_SCENARIOS[mode].map((scenario) => ({
+      scenario,
+      result: "not_run",
+      artifact: "unavailable",
+    })),
   };
+}
+
+function v2029ProductionSmokeChecks(mode) {
+  const check = (code) => ({
+    code,
+    status: "pass",
+    message: "passed",
+    owner: "Platform/SRE",
+    action: "none",
+    paths: ["scripts/launch/smoke.ts"],
+  });
+  return [
+    check("V2-029-SMOKE-MODE"),
+    check("V2-029-SMOKE-FIXTURE"),
+    check("V2-029-SMOKE-STAGING-PROVENANCE"),
+    check("V2-029-SMOKE-PRIVACY"),
+    ...V2_029_SMOKE_SCENARIOS[mode].map(() => check("V2-029-SMOKE-SCENARIO")),
+  ];
 }
 
 async function createV2029SecurityFixture() {

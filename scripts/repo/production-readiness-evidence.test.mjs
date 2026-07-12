@@ -22,14 +22,15 @@ test("V2-029 verification command registry matches the Plan 08 gate surface", ()
   ]);
 });
 
-test("V2-029 verification entries use upload-sensitive evidence validation", () => {
+test("V2-029 verification entries fail closed before accepting raw scanner evidence", () => {
   const command = evidence.REQUIRED_V2_029_VERIFICATION_COMMANDS[0];
   const result = evidence.validateVerificationEvidence([{
     command,
     exit_code: 0,
     result: "passed",
     status: "pass",
-    summary: "scanner_reply=stream FOUND",
+    summary: "verification completed",
+    scanner_reply: "stream FOUND",
     started_at: "2026-07-12T00:00:00.000Z",
     ended_at: "2026-07-12T00:01:00.000Z",
     actor: "role:test_harness",
@@ -37,18 +38,30 @@ test("V2-029 verification entries use upload-sensitive evidence validation", () 
     artifacts: [],
   }], evidence.REQUIRED_V2_029_VERIFICATION_COMMANDS);
 
-  assert.equal(result.invalid_entries[0].problems.some((problem) => /sensitive evidence/i.test(problem)), true);
+  assert.equal(result.invalid_entries[0].problems.some((problem) => /unknown.*scanner_reply/i.test(problem)), true);
 });
 
 test("V2-029 evidence registry reuses the path-aware upload validator", () => {
   const path = "docs/release/production-readiness/v2-029/evidence/synthetic-upload-verification.fixture.json";
   const safe = {
+    schema_version: "v2-029.synthetic-verification.v1",
+    spec_id: "V2-029",
     synthetic: true,
     verification_record: {
       sample_filename: "synthetic-stock.csv",
       content_sha256: "a".repeat(64),
       final_state: "failed_validation",
     },
+    scenarios: [
+      ["bad_checksum", "rejected", "upload.checksum_mismatch"],
+      ["oversized_type", "rejected", "upload.size_limit_exceeded"],
+      ["unsupported_type", "rejected", "upload.content_type_not_allowed"],
+      ["scan_pending", "not_ready", "upload.scan_pending"],
+      ["quarantine", "not_ready", "upload.quarantined"],
+      ["wrong_scope", "hidden", "object.not_found"],
+      ["metadata_stripping", "passed", "none"],
+      ["no_storage_leak", "passed", "none"],
+    ].map(([scenario, result, problem_code]) => ({ scenario, result, problem_code })),
   };
 
   assert.deepEqual(evidence.validateV2029VerificationArtifact(safe, path), []);

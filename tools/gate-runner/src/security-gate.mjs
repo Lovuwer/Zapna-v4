@@ -46,7 +46,7 @@ const V2_029_OPERATIONAL_DOC_CONTRACTS = Object.freeze([
   ["docs/release/production-readiness/v2-029/rollback-drill.md", ["rollback", "create", "finalize", "readiness", "quarantine", "audit", "idempotency", "recovery", "scrub"]],
   ["ops/runbooks/v2-029-upload-incident.md", ["emergency pause", "scanner outage", "stale signatures", "storage failure", "worker", "fail closed"]],
 ]);
-const V2_029_SMOKE_SCENARIOS = Object.freeze({
+export const V2_029_SMOKE_SCENARIOS = Object.freeze({
   "upload-provider-contract": [
     "presigned_post_finalize", "wrong_type_rejected", "wrong_size_rejected", "wrong_checksum_rejected",
     "policy_field_injection_rejected", "adversarial_container_rejected", "aead_context_binding",
@@ -367,28 +367,29 @@ function validateV2029ClosedSchema(value, repoPath) {
   const problems = [];
   const schema = v2029SchemaFor(value, repoPath);
   if (!schema) return [`${repoPath} has unknown V2-029 evidence JSON shape`];
-  validateClosedSchemaValue(value, { object: schema }, repoPath, problems);
+  validateClosedSchemaValue(value, schema, repoPath, problems);
   return problems;
 }
 
 function v2029SchemaFor(value, repoPath) {
-  if (repoPath === V2_029_SYNTHETIC_EVIDENCE_PATH || value?.schema_version === "v2-029.synthetic-verification.v1") {
-    return {
+  const evidenceRoot = "docs/release/production-readiness/v2-029/evidence";
+  if (repoPath === V2_029_SYNTHETIC_EVIDENCE_PATH) {
+    return objectField({
       schema_version: fixedField("v2-029.synthetic-verification.v1"),
       spec_id: fixedField("V2-029"),
       synthetic: booleanField(),
       verification_record: objectField({
         sample_filename: stringField(), content_sha256: stringField(), final_state: oneOfField([...V2_029_FINAL_STATES]),
       }),
-      scenarios: arrayField(objectField({
+      scenarios: exactSequenceArrayField(objectField({
         scenario: oneOfField(V2_029_SYNTHETIC_SCENARIOS), result: stringField(), problem_code: stringField(),
-      })),
-    };
+      }), "scenario", V2_029_SYNTHETIC_SCENARIOS),
+    });
   }
   if (value?.schema_version === "v2-029.upload-smoke.v1") {
     const scenarios = V2_029_SMOKE_SCENARIOS[value?.mode];
-    if (!scenarios) return undefined;
-    return {
+    if (!scenarios || repoPath !== `${evidenceRoot}/${value.mode}.fixture.json`) return undefined;
+    return objectField({
       schema_version: fixedField("v2-029.upload-smoke.v1"),
       spec_id: fixedField("V2-029"),
       mode: fixedField(value.mode),
@@ -400,14 +401,22 @@ function v2029SchemaFor(value, repoPath) {
       captured_at: stringField(),
       synthetic: booleanField(),
       scrubbed: booleanField(),
-      scenarios: arrayField(objectField({
+      scenarios: exactSequenceArrayField(objectField({
         scenario: oneOfField(scenarios), result: stringField(), artifact: stringField(),
-      })),
-    };
+      }), "scenario", scenarios),
+    });
   }
   if (value?.schema_version === "production-smoke-result.v1") {
-    if (!V2_029_SMOKE_SCENARIOS[value?.mode]) return undefined;
-    return {
+    const scenarios = V2_029_SMOKE_SCENARIOS[value?.mode];
+    if (!scenarios || !repoPath.startsWith(`${evidenceRoot}/${value.mode}.`) || !repoPath.endsWith(".json")) return undefined;
+    const expectedChecks = [
+      "V2-029-SMOKE-MODE",
+      "V2-029-SMOKE-FIXTURE",
+      "V2-029-SMOKE-STAGING-PROVENANCE",
+      "V2-029-SMOKE-PRIVACY",
+      ...scenarios.map(() => "V2-029-SMOKE-SCENARIO"),
+    ];
+    return objectField({
       schema_version: fixedField("production-smoke-result.v1"),
       spec_id: fixedField("V2-029"),
       window: stringField(),
@@ -419,14 +428,14 @@ function v2029SchemaFor(value, repoPath) {
       checked_at: stringField(),
       artifact_path: stringField(),
       artifacts: arrayField(stringField()),
-      checks: arrayField(objectField({
+      checks: exactSequenceArrayField(objectField({
         code: stringField(), status: oneOfField(["pass", "fail"]), message: stringField(),
         owner: stringField(), action: stringField(), paths: arrayField(stringField()),
-      })),
-    };
+      }), "code", expectedChecks),
+    });
   }
   if (repoPath.startsWith("docs/release/production-readiness/v2-029/evidence/staging/")) {
-    return { result: oneOfField(["passed", "failed"]), scrubbed: booleanField() };
+    return objectField({ result: oneOfField(["passed", "failed"]), scrubbed: booleanField() });
   }
   return undefined;
 }
@@ -436,6 +445,9 @@ function validateClosedSchemaValue(value, descriptor, path, problems) {
     if (!value || typeof value !== "object" || Array.isArray(value)) {
       problems.push(`${path} must be an object`);
       return;
+    }
+    for (const key of descriptor.required) {
+      if (!Object.hasOwn(value, key)) problems.push(`${path} is missing required key ${key}`);
     }
     for (const [key, child] of Object.entries(value)) {
       const childDescriptor = descriptor.object[key];
@@ -453,6 +465,13 @@ function validateClosedSchemaValue(value, descriptor, path, problems) {
       problems.push(`${path} must be an array`);
       return;
     }
+    if (descriptor.exactSequence) {
+      const { key, values } = descriptor.exactSequence;
+      const actual = value.map((child) => child?.[key]);
+      if (actual.length !== values.length || actual.some((entry, index) => entry !== values[index])) {
+        problems.push(`${path} must exactly match the ordered ${key} contract: ${values.join(", ")}`);
+      }
+    }
     value.forEach((child, index) => validateClosedSchemaValue(child, descriptor.array, `${path}[${index}]`, problems));
     return;
   }
@@ -467,8 +486,9 @@ function stringField() { return { type: "string" }; }
 function booleanField() { return { type: "boolean" }; }
 function fixedField(value) { return { type: typeof value, values: new Set([value]) }; }
 function oneOfField(values) { return { type: "string", values: new Set(values) }; }
-function objectField(object) { return { object }; }
+function objectField(object) { return { object, required: new Set(Object.keys(object)) }; }
 function arrayField(array) { return { array }; }
+function exactSequenceArrayField(array, key, values) { return { array, exactSequence: { key, values } }; }
 
 export function parseV2029EvidenceJson(text, repoPath = "evidence") {
   const tokenizer = new DuplicateAwareJsonTokenizer(text, repoPath);

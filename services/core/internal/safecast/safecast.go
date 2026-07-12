@@ -9,15 +9,15 @@ import (
 var ErrOutOfRange = errors.New("integer conversion out of range")
 
 type fromIntTarget interface {
-	~int32 | ~uint16 | ~uint32 | ~uint64
+	int32 | uint16 | uint32 | uint64
 }
 
 type fromUint64Target interface {
-	~int | ~int64
+	int | int64
 }
 
 type fromInt64Target interface {
-	~uint64
+	uint64
 }
 
 func FromInt[T fromIntTarget](value int) (T, error) {
