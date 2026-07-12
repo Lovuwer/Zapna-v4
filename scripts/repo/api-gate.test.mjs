@@ -555,6 +555,27 @@ test("V2-029 contract gate rejects reachable private fields and misplaced suppor
     required: false,
     schema: { type: "string", format: "uri" },
   });
+  service.paths["/v1/uploads/{upload_id}/finalize"].post["x-zapna-example"] = {
+    signed_url: "https://signed.invalid/secret",
+    support_case_id: "11111111-1111-4111-8111-111111111111",
+  };
+  await writeFile(servicePath, JSON.stringify(service));
+  const storefront = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
+
+  const checks = await apiGate.collectV2029UploadContractChecks(root, storefront);
+
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-SAFE-SCHEMAS")?.status, "fail");
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-SUPPORT-BOUNDARY")?.status, "fail");
+});
+
+test("V2-029 contract gate rejects support or transfer material in operation examples", async () => {
+  const root = await createV2029ContractFixtureRoot("zapna-v2-029-operation-example");
+  const servicePath = join(root, "packages/api-contracts/openapi/core-service.v1.openapi.json");
+  const service = JSON.parse(await readFile(servicePath, "utf8"));
+  service.paths["/v1/uploads/{upload_id}/finalize"].post["x-zapna-example"] = {
+    signed_url: "https://signed.invalid/secret",
+    support_case_id: "11111111-1111-4111-8111-111111111111",
+  };
   await writeFile(servicePath, JSON.stringify(service));
   const storefront = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
 
@@ -585,6 +606,22 @@ test("V2-029 contract gate rejects route problem substitution and DB route metad
   const checks = await apiGate.collectV2029UploadContractChecks(root, storefront);
 
   assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-PROBLEMS")?.status, "fail");
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-CLIENT-BOUNDARY")?.status, "fail");
+});
+
+test("V2-029 contract gate rejects unexpected eighth DB route rows", async () => {
+  const root = await createV2029ContractFixtureRoot("zapna-v2-029-extra-route-row");
+  const migrationRoot = join(root, "services/core/migrations");
+  const routeMigration = (await readdir(migrationRoot)).find((name) => name.includes("v2_029_public_route_registry"));
+  assert.ok(routeMigration);
+  const migrationPath = join(migrationRoot, routeMigration);
+  const migration = await readFile(migrationPath, "utf8");
+  const extraRow = ",\n  ('00000000-0000-0000-0000-000000029299', '00000000-0000-0000-0000-000000029101', '/v1/uploads/unexpected', 'GET', 1, '1.0.0', 'active', 'bearer', false, false, false, '{}'::jsonb, '{}'::jsonb)";
+  await writeFile(migrationPath, migration.replace("\nON CONFLICT (route_pattern, method, api_major)", `${extraRow}\nON CONFLICT (route_pattern, method, api_major)`));
+  const storefront = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
+
+  const checks = await apiGate.collectV2029UploadContractChecks(root, storefront);
+
   assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-CLIENT-BOUNDARY")?.status, "fail");
 });
 

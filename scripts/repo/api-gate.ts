@@ -1988,6 +1988,7 @@ export async function collectV2029UploadContractChecks(root, storefront) {
       supportHeaderFindings.push(`${route.operationId} exposes a support-case parameter outside metadata read`);
     }
     const bodyOrResponseSupportFields = [
+      ...collectNamedContractFields(operationContractAnnotations(operation), service, /support.*case|case.*id/i, `${route.operationId}.annotations`),
       ...collectNamedContractFields(operation?.requestBody, service, /support.*case|case.*id/i, `${route.operationId}.request`),
       ...collectNamedContractFields(operation?.responses, service, /support.*case|case.*id/i, `${route.operationId}.responses`),
     ];
@@ -2038,6 +2039,9 @@ export async function collectV2029UploadContractChecks(root, storefront) {
     const operation = service.paths?.[route.path]?.[route.method];
     schemaFindings.push(...collectNamedContractFields(operation, service, forbiddenPrivateFieldPattern, route.operationId)
       .map((finding) => `${finding} exposes forbidden private upload material`));
+    const annotationPattern = route.operationId.startsWith("create") ? persistenceOnlyFieldPattern : transferFieldPattern;
+    schemaFindings.push(...collectNamedContractFields(operationContractAnnotations(operation), service, annotationPattern, `${route.operationId}.annotations`)
+      .map((finding) => `${finding} exposes ${route.operationId.startsWith("create") ? "persistence-only" : "transfer"} material`));
     for (const [surface, value] of [["parameters", operation?.parameters], ["request", operation?.requestBody]]) {
       schemaFindings.push(...collectNamedContractFields(value, service, transferFieldPattern, `${route.operationId}.${surface}`)
         .map((finding) => `${finding} exposes transfer material outside an immediate create response`));
@@ -2062,6 +2066,14 @@ export async function collectV2029UploadContractChecks(root, storefront) {
     boundaryFindings.push("generated-client manifest does not bind the filtered storefront snapshot");
   }
   const migrationRows = parseV2029RouteMigrationRows(migrationSQL);
+  const expectedMigrationPaths = new Set(V2_029_UPLOAD_OPERATIONS.map((route) => route.path));
+  if (migrationRows.length !== V2_029_UPLOAD_OPERATIONS.length) {
+    boundaryFindings.push(`V2-029 has ${migrationRows.length} parsed DB route rows, want ${V2_029_UPLOAD_OPERATIONS.length}`);
+  }
+  const unexpectedMigrationPaths = migrationRows.map((row) => row.path).filter((path) => !expectedMigrationPaths.has(path));
+  if (unexpectedMigrationPaths.length > 0) {
+    boundaryFindings.push(`unexpected V2-029 DB route paths: ${[...new Set(unexpectedMigrationPaths)].join(",")}`);
+  }
   for (const route of V2_029_UPLOAD_OPERATIONS) {
     const rows = migrationRows.filter((row) => row.path === route.path);
     if (rows.length !== 1) {
@@ -2115,6 +2127,18 @@ function collectNamedContractFields(value, openapi, pattern, location, seenRefs 
     collectNamedContractFields(child, openapi, pattern, `${location}.${key}`, seenRefs, findings);
   }
   return [...new Set(findings)];
+}
+
+function operationContractAnnotations(operation) {
+  if (!operation || typeof operation !== "object") return {};
+  const {
+    parameters: _parameters,
+    requestBody: _requestBody,
+    responses: _responses,
+    "x-zapna-migration-doc-url": _migrationDocURL,
+    ...annotations
+  } = operation;
+  return annotations;
 }
 
 function resolveLocalOpenAPIRef(openapi, reference) {
