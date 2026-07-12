@@ -866,6 +866,10 @@ function analyzeV2029Recording(recording, source, functions) {
     || sortedObservedLabels.some((label, index) => label !== sortedExpectedLabels[index])) {
     return { recording, safe: false, reason: `labels ${observedLabels.join(",") || "<none>"}` };
   }
+  const nonliteral = resolved.entries.find((entry) => !entry.literal);
+  if (nonliteral) {
+    return { recording, safe: false, reason: `${nonliteral.label}=<nonliteral>` };
+  }
   const unsafeLiteral = resolved.entries.find((entry) =>
     entry.literal && !v2029MetricLabelValueAllowed(entry.label, "=", entry.value));
   if (unsafeLiteral) {

@@ -183,6 +183,22 @@ test("V2-029 observability gate resolves immutable local label maps and rejects 
   assert.equal(opaqueChecks.some((check) => check.code === "OBS-V2-029-RUNTIME-CALLSITE" && check.status === "fail" && check.message.includes("upload_requests_total")), true);
 });
 
+test("V2-029 observability gate rejects arbitrary nonliteral values for all runtime metrics", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-observability-v2-029-nonliteral-values-"));
+  await writeV2029ObservabilityFixture(root, { runtimeLabelMode: "unsafe_nonliteral" });
+
+  const checks = await observabilityGate.collectObservabilityChecks(root, "V2-029");
+
+  for (const metric of V2_029_UPLOAD_METRICS.keys()) {
+    assert.equal(checks.some((check) =>
+      check.code === "OBS-V2-029-RUNTIME-CALLSITE"
+      && check.status === "fail"
+      && check.message.includes(metric)), true, metric);
+  }
+  assert.equal(checks.some((check) => check.code === "OBS-V2-029-RUNTIME-LABEL-VALUES" && check.status === "fail"), true);
+  assert.equal(checks.some((check) => check.code === "OBS-V2-029-SIGNATURE-PRIVACY" && check.status === "fail"), true);
+});
+
 test("V2-004 observability gate rejects descriptor-only runtime telemetry", async () => {
   const root = join(tmpdir(), "zapna-observability-v2-004-runtime-gap");
   await writeV2004ObservabilityFixture(root, { descriptorOnlyRuntime: true });
@@ -457,7 +473,8 @@ func RecordUploadGauge(name string, labels map[string]string, value float64) err
   const inertMetrics = new Set(options.inertCallsites ? ["upload_finalize_rejections_total", "upload_scanner_up"] : []);
   const localMapMetrics = new Set(["safe_local", "unsafe_local"].includes(options.runtimeLabelMode)
     ? ["upload_requests_total", "upload_ready_checks_total", "upload_scanner_signature_age_seconds"]
-    : options.runtimeLabelMode === "opaque_parameter" ? ["upload_requests_total"] : []);
+    : options.runtimeLabelMode === "opaque_parameter" ? ["upload_requests_total"]
+      : options.runtimeLabelMode === "unsafe_nonliteral" ? [...V2_029_UPLOAD_METRICS.keys()] : []);
   const callsites = [...V2_029_UPLOAD_METRICS.keys()].filter((name) => name !== options.omitCallsite && !inertMetrics.has(name) && !localMapMetrics.has(name)).map((name) =>
     V2_029_UPLOAD_GAUGES.has(name)
       ? `  _ = observability.RecordUploadGauge("${name}", map[string]string{${v2029SafeRuntimeLabels(V2_029_UPLOAD_METRICS.get(name))}}, 1)`
@@ -472,8 +489,15 @@ func RecordUploadGauge(name string, labels map[string]string, value float64) err
   _ = observability.RecordUploadGauge("upload_scanner_signature_age_seconds", signatureLabels, 1)
 ` : options.runtimeLabelMode === "opaque_parameter" ? `
   _ = observability.RecordUploadMetric("upload_requests_total", labels)
-` : "";
-  const functionParameters = options.runtimeLabelMode === "opaque_parameter" ? "labels map[string]string" : "";
+` : options.runtimeLabelMode === "unsafe_nonliteral" ? [...V2_029_UPLOAD_METRICS].map(([name, labels]) => {
+    const map = labels.map((label) => `"${label}": ${v2029UnsafeRuntimeExpression(label)}`).join(", ");
+    return V2_029_UPLOAD_GAUGES.has(name)
+      ? `  _ = observability.RecordUploadGauge("${name}", map[string]string{${map}}, 1)`
+      : `  _ = observability.RecordUploadMetric("${name}", map[string]string{${map}})`;
+  }).join("\n") : "";
+  const functionParameters = options.runtimeLabelMode === "opaque_parameter"
+    ? "labels map[string]string"
+    : options.runtimeLabelMode === "unsafe_nonliteral" ? "uploadID, customerEmail, rawScannerVersion string" : "";
   await writeFileAt(root, "services/core/internal/uploads/telemetry.go", `package uploads
 
 import "services/core/internal/observability"
@@ -512,6 +536,12 @@ var inertUploadGaugeExample = "observability.RecordUploadGauge(\"upload_scanner_
 function v2029SafeRuntimeLabels(labels) {
   const values = { kind: "stock_sheet", state: "requested", result: "accepted", problem_code: "none", env: "staging" };
   return labels.map((label) => `"${label}": "${values[label]}"`).join(", ");
+}
+
+function v2029UnsafeRuntimeExpression(label) {
+  if (label === "kind") return "uploadID";
+  if (label === "state" || label === "env") return "rawScannerVersion";
+  return "customerEmail";
 }
 
 async function writeV2004ObservabilityFixture(root, options = {}) {
