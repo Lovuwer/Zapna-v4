@@ -97,7 +97,7 @@ These values close underspecified implementation gaps without broadening the nor
 - [x] Execute `V2-029-04-signed-upload-create-finalize-apis.md` after Plans 02, 03, and Plan 07 Phase A.
 - [x] Execute `V2-029-05-scan-image-processing-workers.md` after Plan 04 defines and verifies the upload storage interface; it may proceed independently from contract-gate work once that interface and lifecycle transitions are stable.
 - [x] Execute `V2-029-06-safe-readiness-consumer-contracts.md` after Plans 04 and 05.
-- [ ] Finish Plan 07 Phase B after Plans 04 and 06 expose final route records and response models.
+- [x] Finish Plan 07 Phase B after Plans 04 and 06 expose final route records and response models.
 - [ ] Execute `V2-029-08-observability-privacy-rollback-evidence.md` after Plans 04 through 07 establish concrete metrics, safe payloads, and guard behavior.
 - [ ] Execute `V2-029-09-independent-production-readiness-review.md` only after every preceding plan has fresh evidence and no material review finding remains.
 
@@ -109,7 +109,7 @@ These values close underspecified implementation gaps without broadening the nor
 - [x] Plan 04 owns public upload transfer handlers and their route wiring.
 - [x] Plan 05 owns scanner, sheet-safety, image-processing, and worker files.
 - [x] Plan 06 owns internal readiness handlers and the V2-033/V2-025/V2-024-safe DTO boundary.
-- [ ] Plan 07 owns V2-029 API-gate dispatch/route-root recognition, route/namespace parity checks, contract snapshots, and generated client output; it reuses rather than recreates Plan 02 namespace truth.
+- [x] Plan 07 owns V2-029 API-gate dispatch/route-root recognition, route/namespace parity checks, contract snapshots, and generated client output; it reuses rather than recreates Plan 02 namespace truth.
 - [ ] Plan 08 owns upload observability, runbooks, rollback evidence, and observability-gate tests.
 - [ ] Plan 09 is an independent review/evidence slice, not an implementation slice.
 
@@ -140,7 +140,8 @@ The execution is deliberately serial where files overlap. `postgres_store.go`, r
 - [x] Plan-set repair checkpoint completed on 2026-07-11: signed-transfer replay, provider/runtime wiring, route/capability registration, policy constants, evidence ownership, and final-verdict ordering gaps are closed in plan scope. Evidence: `docs/release/production-readiness/v2-029/plan-set-repair-verification.md`.
 - [x] Plan 05 completed on 2026-07-12 with clean tenant/fencing/idempotency and content/provider/privacy Luna reviews, Terra slice-scope approval, and evidence in `docs/release/production-readiness/v2-029/plan-05-verification.md`.
 - [x] Plan 06 completed on 2026-07-12 with clean auth/runtime and data/privacy Luna rereviews, Terra slice-scope approval, real PostgreSQL upgrade evidence, and evidence in `docs/release/production-readiness/v2-029/plan-06-verification.md`.
-- [ ] Plans 07 Phase B, 08, and 09 remain pending; Plan 07 Phase B is next.
+- [x] Plan 07 completed on 2026-07-12 with the full-service/storefront split, exact DB/runtime/client reconciliation, clean Luna/Terra review loops, and evidence in `docs/release/production-readiness/v2-029/plan-07-verification.md`.
+- [ ] Plans 08 and 09 remain pending; Plan 08 is next.
 - [ ] Plan 09 independent review procedure completed and recorded, whether its verdict approves or blocks production readiness.
 - [ ] V2-029 production ready for the declared scope: Plan 09 records `APPROVE_PRODUCTION_READY` and the post-recording final validation gate exits zero. A blocking verdict or failed validation leaves this unchecked and PR #3 draft.
 - Production-readiness validation artifact: `Pending`; an approving S3 replaces this only with the immutable exact-S2 artifact/check pointer verified again by the exact-S3 required check.
@@ -157,7 +158,7 @@ Each slice owns `docs/release/production-readiness/v2-029/plan-XX-verification.m
 | 04 | Complete | `51385dada452a517ef3849a5227d2d197e1454e6`; evidence/status `4624a64721d27e9a767a786cf73c5f2485120bee` | `docs/release/production-readiness/v2-029/plan-04-verification.md` | `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | None in slice scope |
 | 05 | Complete | `6725d68a76f84e7f8eebf1ce73bdc54ed935d07b`; evidence/status `4cad404f64e07d37bac6170fe1208f74ad20514a` | `docs/release/production-readiness/v2-029/plan-05-verification.md` | `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | None in slice scope |
 | 06 | Complete | `76d13c824de6d134f81771d62e2c4be3ab2603ab` through `208161bda3c2e07351f449e77bb5d8968b19b47c`; evidence/status `b7da21ce1761f7ac8da696d2d47a1b8ad3820f9b` | `docs/release/production-readiness/v2-029/plan-06-verification.md` | `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | None in slice scope |
-| 07 | In progress; Phase A complete | `0f6132a8c8a6a8266bf34162f6ef544eee834f71`; Phase A evidence `6b2002c489b25311c0b1836039df99fc57cba663` | `docs/release/production-readiness/v2-029/plan-07-verification.md` | Phase A review clean; full slice verdict pending | Phase B |
+| 07 | Complete | Phase A `0f6132a8c8a6a8266bf34162f6ef544eee834f71`; Phase B `23f4cfbb8770e6350506a924b4c3399ed4f99fe6` through `377204d10a3ca8d4d21909499b736f7367953c6f`; evidence/status commit pending | `docs/release/production-readiness/v2-029/plan-07-verification.md` | `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | None in slice scope |
 | 08 | Pending | — | `docs/release/production-readiness/v2-029/plan-08-verification.md` | Pending | Plans 02–07 |
 | 09 | Pending | — | `docs/release/production-readiness/v2-029/plan-09-verification.md` | Pending | Plans 01–08 and deployment evidence |
 
