@@ -20,6 +20,7 @@ const COMPAT_BASELINE_PATH = "packages/api-contracts/openapi/storefront-api.v1.c
 const SERVICE_OPENAPI_PATH = "packages/api-contracts/openapi/core-service.v1.openapi.json";
 const SERVICE_COMPAT_BASELINE_PATH = "packages/api-contracts/openapi/core-service.v1.compat-baseline.json";
 const FROZEN_STOREFRONT_COMPAT_BASELINE_SHA256 = "sha256:4a66041a7fee4abda0ccedf15eb0817eab4adca6df423b888e3ebf31b447d2fa";
+const FROZEN_SERVICE_COMPAT_BASELINE_SHA256 = "sha256:dbcca1bb702e52a216249d6968957c8cc0a05f7e465ea52272549c5031f51632";
 const LEGACY_OPENAPI_ALIAS_PATH = "packages/api-contracts/openapi/core.v1.json";
 const LEGACY_COMPAT_ALIAS_PATH = "packages/api-contracts/openapi/core.v1.compat-baseline.json";
 const OLD_CLIENT_COMPAT_FIXTURE_PATH = "packages/api-contracts/fixtures/old-client-compatibility.v1.json";
@@ -62,6 +63,25 @@ const V2_029_UPLOAD_PROBLEM_CONTRACTS = new Map([
   ["upload.wrong_store_or_outlet", { status: 404, retryable: false }],
   ["upload.feature_disabled", { status: 503, retryable: true }],
 ]);
+const V2_029_ALL_UPLOAD_PROBLEM_CODES = [...V2_029_UPLOAD_PROBLEM_CONTRACTS.keys()];
+const V2_029_READ_UPLOAD_PROBLEM_CODES = [
+  "upload.not_finalized",
+  "upload.scan_pending",
+  "upload.quarantined",
+  "upload.deleted",
+  "upload.wrong_store_or_outlet",
+];
+const V2_029_UPLOAD_ROUTE_PROBLEMS = new Map([
+  ["createStockSheetUpload", V2_029_ALL_UPLOAD_PROBLEM_CODES],
+  ["createProductImageUpload", V2_029_ALL_UPLOAD_PROBLEM_CODES],
+  ["finalizeUpload", V2_029_ALL_UPLOAD_PROBLEM_CODES],
+  ["getUploadMetadata", V2_029_READ_UPLOAD_PROBLEM_CODES],
+  ["cancelUpload", V2_029_ALL_UPLOAD_PROBLEM_CODES],
+  ["getUploadReadyForParse", [...V2_029_READ_UPLOAD_PROBLEM_CODES, "upload.feature_disabled"]],
+  ["getUploadReadyImage", [...V2_029_READ_UPLOAD_PROBLEM_CODES, "upload.feature_disabled"]],
+]);
+const V2_029_PUBLIC_NAMESPACE_ID = "00000000-0000-0000-0000-000000029101";
+const V2_029_INTERNAL_NAMESPACE_ID = "00000000-0000-0000-0000-000000029102";
 const STABLE_ZAPNA_LITERAL_PATTERN = /^[a-z][a-z0-9]*(?:[._][a-z0-9]+)*$/;
 const IDEMPOTENCY_SCOPE_PATTERN = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*(?:\.[a-z][a-z0-9]*(?:_[a-z0-9]+)*)+\.v[1-9][0-9]*$/;
 const STABLE_GENERATED_CLIENT_TAG_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
@@ -602,6 +622,24 @@ export async function lintOpenAPI(root) {
 
 export async function checkDrift(root) {
   const checks = [];
+  const serviceBaselinePresent = await fileExists(join(root, SERVICE_COMPAT_BASELINE_PATH));
+  checks.push(check(
+    serviceBaselinePresent,
+    "DRIFT-API-SERVICE-COMPAT-BASELINE",
+    "The released full-service compatibility baseline is present.",
+    "Restore the released full-service compatibility baseline; ordinary generation cannot initialize or refresh it.",
+    [SERVICE_COMPAT_BASELINE_PATH],
+  ));
+  if (serviceBaselinePresent) {
+    const serviceBaselineText = await readFile(join(root, SERVICE_COMPAT_BASELINE_PATH), "utf8");
+    checks.push(check(
+      sha256(serviceBaselineText) === FROZEN_SERVICE_COMPAT_BASELINE_SHA256,
+      "DRIFT-API-FROZEN-SERVICE-BASELINE",
+      "The released full-service compatibility baseline has not been refreshed.",
+      "Restore the released full-service baseline; changes require an explicit API release lifecycle.",
+      [SERVICE_COMPAT_BASELINE_PATH],
+    ));
+  }
   const emitted = await emitOpenAPIToTemp(root);
   const emittedDocument = JSON.parse(emitted);
   const filtered = `${JSON.stringify(filterStorefrontOpenAPI(emittedDocument), null, 2)}\n`;
@@ -650,6 +688,19 @@ export async function checkCompatibility(root, spec = requestedSpec()) {
   const baseline = JSON.parse(baselineText);
   const current = await readJson(join(root, OPENAPI_PATH));
   const serviceArtifactPresent = await fileExists(join(root, SERVICE_OPENAPI_PATH));
+  const serviceBaselinePresent = await fileExists(join(root, SERVICE_COMPAT_BASELINE_PATH));
+  if (serviceArtifactPresent && !serviceBaselinePresent) {
+    return [
+      {
+        code: "DRIFT-API-SERVICE-COMPAT-BASELINE",
+        status: "fail",
+        message: "Full-service OpenAPI compatibility baseline is missing.",
+        owner: "Backend",
+        action: "Restore the released full-service baseline. Ordinary generation must not initialize or refresh compatibility authority.",
+        paths: [SERVICE_COMPAT_BASELINE_PATH, SERVICE_OPENAPI_PATH],
+      },
+    ];
+  }
   const serviceCurrent = serviceArtifactPresent
     ? await readJson(join(root, SERVICE_OPENAPI_PATH))
     : current;
@@ -659,7 +710,7 @@ export async function checkCompatibility(root, spec = requestedSpec()) {
     .filter(Boolean);
   const usedOperationIDs = await findSourceOperationIDUsage(root, removedOperationIDs);
   const classification = classifyOpenAPIChange(baseline, current, spec, { serviceCurrent, usedOperationIDs });
-  const serviceClassification = await fileExists(join(root, SERVICE_COMPAT_BASELINE_PATH))
+  const serviceClassification = serviceBaselinePresent
     ? classifyOpenAPIChange(await readJson(join(root, SERVICE_COMPAT_BASELINE_PATH)), serviceCurrent, spec)
     : { change_class: "none", changes: [] };
   const emergencyAllowed = await emergencyExceptionAllowed(root);
@@ -670,6 +721,12 @@ export async function checkCompatibility(root, spec = requestedSpec()) {
   const failures = [];
   if (serviceArtifactPresent && sha256(baselineText) !== FROZEN_STOREFRONT_COMPAT_BASELINE_SHA256) {
     failures.push("the frozen V2-050 storefront compatibility baseline was refreshed");
+  }
+  if (serviceBaselinePresent) {
+    const serviceBaselineText = await readFile(join(root, SERVICE_COMPAT_BASELINE_PATH), "utf8");
+    if (sha256(serviceBaselineText) !== FROZEN_SERVICE_COMPAT_BASELINE_SHA256) {
+      failures.push("the frozen full-service compatibility baseline was refreshed");
+    }
   }
   if (enumViolations.length > 0) {
     failures.push(`missing enum mode: ${enumViolations.map((item) => item.location).join(", ")}`);
@@ -779,7 +836,11 @@ export function classifyOpenAPIChange(baseline, current, spec = "", options = {}
     if (currentOperation.operationId !== operation.operationId) {
       changes.push(change("breaking", `${operation.method.toUpperCase()} ${operation.path} operationId changed from ${operation.operationId} to ${currentOperation.operationId}`, operation.path));
     }
-    for (const field of ["authClass", "tenantSource", "idempotencyScope"]) {
+    for (const field of ["authClass", "authAudience", "internal", "hidden", "tenantSource", "idempotencyScope"]) {
+      const baselineDidNotDeclareVisibility =
+        (field === "authAudience" && operation[field] === "") ||
+        ((field === "internal" || field === "hidden") && operation[field] === undefined);
+      if (baselineDidNotDeclareVisibility) continue;
       if ((currentOperation[field] ?? "") !== (operation[field] ?? "")) {
         changes.push(change("breaking", `${operation.method.toUpperCase()} ${operation.path} ${field} changed from ${operation[field] ?? ""} to ${currentOperation[field] ?? ""}`, operation.path));
       }
@@ -1834,7 +1895,7 @@ async function readTextIfExists(root, path) {
 }
 
 export async function collectV2029UploadContractChecks(root, storefront) {
-  const requiredArtifacts = [SERVICE_OPENAPI_PATH, GENERATED_PATH, MANIFEST_PATH, LEGACY_OPENAPI_ALIAS_PATH, OPENAPI_PATH]
+  const requiredArtifacts = [SERVICE_OPENAPI_PATH, SERVICE_COMPAT_BASELINE_PATH, GENERATED_PATH, MANIFEST_PATH, LEGACY_OPENAPI_ALIAS_PATH, OPENAPI_PATH]
     .filter((path) => !existsSync(join(root, path)));
   if (requiredArtifacts.length > 0) {
     return [check(
@@ -1910,9 +1971,28 @@ export async function collectV2029UploadContractChecks(root, storefront) {
   const supportHeaderFindings = [];
   for (const route of V2_029_UPLOAD_OPERATIONS) {
     const operation = service.paths?.[route.path]?.[route.method];
-    const hasSupportHeader = operationHasParameter(operation, service, "header", "X-Zapna-Support-Case-ID");
-    if (hasSupportHeader !== (route.operationId === "getUploadMetadata")) {
-      supportHeaderFindings.push(`${route.operationId} support-case header presence is ${hasSupportHeader}`);
+    const supportParameters = (operation?.parameters ?? [])
+      .map((parameter) => resolveParameterRef(parameter, service))
+      .filter((parameter) => /support.*case|case.*id/i.test(String(parameter?.name ?? "")));
+    if (route.operationId === "getUploadMetadata") {
+      if (supportParameters.length !== 1) {
+        supportHeaderFindings.push(`${route.operationId} must expose exactly one support-case parameter`);
+      } else {
+        const parameter = supportParameters[0];
+        if (parameter.name !== "X-Zapna-Support-Case-ID" || parameter.in !== "header" || parameter.required === true ||
+          parameter.schema?.type !== "string" || parameter.schema?.format !== "uuid") {
+          supportHeaderFindings.push(`${route.operationId} support-case parameter must be the optional canonical UUID header`);
+        }
+      }
+    } else if (supportParameters.length > 0) {
+      supportHeaderFindings.push(`${route.operationId} exposes a support-case parameter outside metadata read`);
+    }
+    const bodyOrResponseSupportFields = [
+      ...collectNamedContractFields(operation?.requestBody, service, /support.*case|case.*id/i, `${route.operationId}.request`),
+      ...collectNamedContractFields(operation?.responses, service, /support.*case|case.*id/i, `${route.operationId}.responses`),
+    ];
+    if (bodyOrResponseSupportFields.length > 0) {
+      supportHeaderFindings.push(...bodyOrResponseSupportFields.map((finding) => `${route.operationId} exposes support-case material at ${finding}`));
     }
   }
   const metadataOperation = service.paths?.["/v1/uploads/{upload_id}"]?.get;
@@ -1939,22 +2019,38 @@ export async function collectV2029UploadContractChecks(root, storefront) {
   if (publishedUploadCodes.length !== V2_029_UPLOAD_PROBLEM_CONTRACTS.size) {
     problemFindings.push(`published ${publishedUploadCodes.length} upload problem contracts, want ${V2_029_UPLOAD_PROBLEM_CONTRACTS.size}`);
   }
+  for (const route of V2_029_UPLOAD_OPERATIONS) {
+    const operation = service.paths?.[route.path]?.[route.method];
+    const actualCodes = new Set((operation?.["x-zapna-error-codes"] ?? []).filter((code) => code.startsWith("upload.")));
+    const expectedCodes = new Set(V2_029_UPLOAD_ROUTE_PROBLEMS.get(route.operationId) ?? []);
+    const missing = [...expectedCodes].filter((code) => !actualCodes.has(code));
+    const extra = [...actualCodes].filter((code) => !expectedCodes.has(code));
+    if (missing.length > 0 || extra.length > 0) {
+      problemFindings.push(`${route.operationId} upload problems drifted: missing=${missing.join(",") || "none"}; extra=${extra.join(",") || "none"}`);
+    }
+  }
 
   const schemaFindings = [];
-  const schemaEntries = Object.entries(service.components?.schemas ?? {})
-    .filter(([name]) => /Upload|ImageVariant/i.test(name));
-  const forbiddenSchemaPattern = /storage[_-]?(?:reference|ref|key)|signed[_-]?(?:url|transfer)|raw[_-]?(?:scan|scanner|exif|sheet|row)|scan[_-]?payload|scanner[_-]?payload|\bexif\b|\bxmp\b|\biptc\b|source[_-]?sheet[_-]?data/i;
-  for (const [name, schema] of schemaEntries) {
-    if (forbiddenSchemaPattern.test(JSON.stringify(schema))) schemaFindings.push(`${name} exposes forbidden upload material`);
-  }
-  for (const route of V2_029_UPLOAD_OPERATIONS.filter((item) => !item.operationId.startsWith("create"))) {
+  const forbiddenPrivateFieldPattern = /storage[_-]?(?:reference|ref|key)|raw[_-]?(?:scan|scanner|exif|sheet|row)|scan[_-]?payload|scanner[_-]?payload|(?:^|[_-])(?:exif|xmp|iptc)(?:$|[_-])|source[_-]?sheet[_-]?data/i;
+  const transferFieldPattern = /(?:^|[_-])(?:signed[_-]?url|transfer|policy|form[_-]?fields|url|object[_-]?key|storage[_-]?key)(?:$|[_-])/i;
+  const persistenceOnlyFieldPattern = /resource[_-]?refresh|idempotency[_-]?descriptor/i;
+  for (const route of V2_029_UPLOAD_OPERATIONS) {
     const operation = service.paths?.[route.path]?.[route.method];
-    const encoded = JSON.stringify(operation?.responses ?? {});
-    if (/transfer|signed[_-]?url|resource_refresh|policy|form_fields/i.test(encoded)) schemaFindings.push(`${route.operationId} response exposes transfer or persistence-only material`);
-  }
-  for (const route of V2_029_UPLOAD_OPERATIONS.filter((item) => item.operationId.startsWith("create"))) {
-    const operation = service.paths?.[route.path]?.[route.method];
-    if (!operationResponseHasHeader(operation, "201", "Cache-Control")) schemaFindings.push(`${route.operationId} must return Cache-Control: no-store`);
+    schemaFindings.push(...collectNamedContractFields(operation, service, forbiddenPrivateFieldPattern, route.operationId)
+      .map((finding) => `${finding} exposes forbidden private upload material`));
+    for (const [surface, value] of [["parameters", operation?.parameters], ["request", operation?.requestBody]]) {
+      schemaFindings.push(...collectNamedContractFields(value, service, transferFieldPattern, `${route.operationId}.${surface}`)
+        .map((finding) => `${finding} exposes transfer material outside an immediate create response`));
+    }
+    for (const [status, response] of Object.entries(operation?.responses ?? {})) {
+      const immediateCreateResponse = route.operationId.startsWith("create") && status === "201";
+      const pattern = immediateCreateResponse ? persistenceOnlyFieldPattern : transferFieldPattern;
+      schemaFindings.push(...collectNamedContractFields(response, service, pattern, `${route.operationId}.responses.${status}`)
+        .map((finding) => `${finding} exposes ${immediateCreateResponse ? "persistence-only" : "transfer"} material`));
+    }
+    if (route.operationId.startsWith("create") && !operationResponseHasHeader(operation, "201", "Cache-Control")) {
+      schemaFindings.push(`${route.operationId} must return Cache-Control: no-store`);
+    }
   }
 
   const boundaryFindings = [];
@@ -1965,9 +2061,30 @@ export async function collectV2029UploadContractChecks(root, storefront) {
   if (manifest.source !== OPENAPI_PATH || manifest.operation_count !== collectOperations(storefront).length) {
     boundaryFindings.push("generated-client manifest does not bind the filtered storefront snapshot");
   }
+  const migrationRows = parseV2029RouteMigrationRows(migrationSQL);
   for (const route of V2_029_UPLOAD_OPERATIONS) {
-    const count = migrationSQL.split(`'${route.path}'`).length - 1;
-    if (count !== 1) boundaryFindings.push(`${route.path} appears ${count} times in V2-029 route migrations, want once`);
+    const rows = migrationRows.filter((row) => row.path === route.path);
+    if (rows.length !== 1) {
+      boundaryFindings.push(`${route.path} has ${rows.length} V2-029 DB route rows, want one`);
+      continue;
+    }
+    const row = rows[0];
+    const expected = {
+      namespaceID: route.internal ? V2_029_INTERNAL_NAMESPACE_ID : V2_029_PUBLIC_NAMESPACE_ID,
+      method: route.method.toUpperCase(),
+      apiMajor: 1,
+      schemaVersion: "1.0.0",
+      status: "active",
+      authClass: route.authClass === "service_token" ? "service" : route.authClass,
+      idempotencyRequired: route.idempotency !== "",
+      forceUpgradeAllowed: false,
+      killSwitchAllowed: false,
+    };
+    for (const field of Object.keys(expected)) {
+      if (row[field] !== expected[field]) {
+        boundaryFindings.push(`${route.path} DB ${field}=${row[field]}, want ${expected[field]}`);
+      }
+    }
   }
 
   return [
@@ -1979,11 +2096,54 @@ export async function collectV2029UploadContractChecks(root, storefront) {
   ];
 }
 
-function operationHasParameter(operation, openapi, location, name) {
-  return (operation?.parameters ?? []).some((parameter) => {
-    const resolved = resolveParameterRef(parameter, openapi);
-    return resolved?.in === location && resolved?.name === name;
-  });
+function collectNamedContractFields(value, openapi, pattern, location, seenRefs = new Set(), findings = []) {
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => collectNamedContractFields(item, openapi, pattern, `${location}[${index}]`, seenRefs, findings));
+    return findings;
+  }
+  if (!value || typeof value !== "object") return findings;
+  if (typeof value.$ref === "string" && value.$ref.startsWith("#/")) {
+    if (!seenRefs.has(value.$ref)) {
+      seenRefs.add(value.$ref);
+      const resolved = resolveLocalOpenAPIRef(openapi, value.$ref);
+      if (resolved !== undefined) collectNamedContractFields(resolved, openapi, pattern, value.$ref, seenRefs, findings);
+    }
+  }
+  for (const [key, child] of Object.entries(value)) {
+    if (key !== "$ref" && pattern.test(key)) findings.push(`${location}.${key}`);
+    if (key === "name" && typeof child === "string" && pattern.test(child)) findings.push(`${location}.name(${child})`);
+    collectNamedContractFields(child, openapi, pattern, `${location}.${key}`, seenRefs, findings);
+  }
+  return [...new Set(findings)];
+}
+
+function resolveLocalOpenAPIRef(openapi, reference) {
+  if (!reference.startsWith("#/")) return undefined;
+  return reference.slice(2).split("/").map((part) => part.replaceAll("~1", "/").replaceAll("~0", "~"))
+    .reduce((value, part) => value?.[part], openapi);
+}
+
+function parseV2029RouteMigrationRows(sql) {
+  const rows = [];
+  const rowPattern = /\(\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*(\d+)\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*(true|false)\s*,\s*(true|false)\s*,\s*(true|false)\s*,/gi;
+  for (const match of sql.matchAll(rowPattern)) {
+    const [, routeVersionID, namespaceID, path, method, apiMajor, schemaVersion, status, authClass, idempotencyRequired, forceUpgradeAllowed, killSwitchAllowed] = match;
+    if (!path.startsWith("/v1/uploads") && !path.startsWith("/v1/internal/uploads")) continue;
+    rows.push({
+      routeVersionID,
+      namespaceID,
+      path,
+      method,
+      apiMajor: Number(apiMajor),
+      schemaVersion,
+      status,
+      authClass,
+      idempotencyRequired: idempotencyRequired.toLowerCase() === "true",
+      forceUpgradeAllowed: forceUpgradeAllowed.toLowerCase() === "true",
+      killSwitchAllowed: killSwitchAllowed.toLowerCase() === "true",
+    });
+  }
+  return rows;
 }
 
 function operationHasRequiredHeader(operation, openapi, name) {
@@ -3456,25 +3616,33 @@ async function main() {
   let checks = [];
 
   if (action === "generate") {
-    const result = spawnSync("go", ["run", "./cmd/core", "--emit-openapi", relative(join(root, "services/core"), join(root, SERVICE_OPENAPI_PATH))], {
-      cwd: join(root, "services/core"),
-      encoding: "utf8"
-    });
-    if (result.status !== 0) {
-      checks.push({ code: "DRIFT-OPENAPI-EMIT", status: "fail", message: result.stderr || result.stdout, owner: "Backend", action: "Fix Go OpenAPI emission.", paths: ["services/core"] });
+    if (!(await fileExists(join(root, SERVICE_COMPAT_BASELINE_PATH)))) {
+      checks.push({
+        code: "DRIFT-API-SERVICE-COMPAT-BASELINE",
+        status: "fail",
+        message: "Full-service OpenAPI compatibility baseline is missing.",
+        owner: "Backend",
+        action: "Restore the released full-service baseline before generation; ordinary generation cannot initialize or refresh it.",
+        paths: [SERVICE_COMPAT_BASELINE_PATH],
+      });
     } else {
-      const serviceDocument = await readJson(join(root, SERVICE_OPENAPI_PATH));
-      const storefrontDocument = filterStorefrontOpenAPI(serviceDocument);
-      await writeText(join(root, OPENAPI_PATH), `${JSON.stringify(storefrontDocument, null, 2)}\n`);
-      await copyText(join(root, OPENAPI_PATH), join(root, LEGACY_OPENAPI_ALIAS_PATH));
-      if (await fileExists(join(root, COMPAT_BASELINE_PATH))) {
-        await copyText(join(root, COMPAT_BASELINE_PATH), join(root, LEGACY_COMPAT_ALIAS_PATH));
+      const result = spawnSync("go", ["run", "./cmd/core", "--emit-openapi", relative(join(root, "services/core"), join(root, SERVICE_OPENAPI_PATH))], {
+        cwd: join(root, "services/core"),
+        encoding: "utf8"
+      });
+      if (result.status !== 0) {
+        checks.push({ code: "DRIFT-OPENAPI-EMIT", status: "fail", message: result.stderr || result.stdout, owner: "Backend", action: "Fix Go OpenAPI emission.", paths: ["services/core"] });
+      } else {
+        const serviceDocument = await readJson(join(root, SERVICE_OPENAPI_PATH));
+        const storefrontDocument = filterStorefrontOpenAPI(serviceDocument);
+        await writeText(join(root, OPENAPI_PATH), `${JSON.stringify(storefrontDocument, null, 2)}\n`);
+        await copyText(join(root, OPENAPI_PATH), join(root, LEGACY_OPENAPI_ALIAS_PATH));
+        if (await fileExists(join(root, COMPAT_BASELINE_PATH))) {
+          await copyText(join(root, COMPAT_BASELINE_PATH), join(root, LEGACY_COMPAT_ALIAS_PATH));
+        }
+        await writeGeneratedClient(root);
+        checks.push({ code: "DRIFT-API-GENERATE", status: "pass", message: "Full service OpenAPI, visibility-filtered storefront aliases, TypeScript client, and manifest generated.", owner: "Backend", action: "No action required.", paths: [SERVICE_OPENAPI_PATH, OPENAPI_PATH, LEGACY_OPENAPI_ALIAS_PATH, GENERATED_PATH, MANIFEST_PATH] });
       }
-      if (!(await fileExists(join(root, SERVICE_COMPAT_BASELINE_PATH)))) {
-        await copyText(join(root, SERVICE_OPENAPI_PATH), join(root, SERVICE_COMPAT_BASELINE_PATH));
-      }
-      await writeGeneratedClient(root);
-      checks.push({ code: "DRIFT-API-GENERATE", status: "pass", message: "Full service OpenAPI, visibility-filtered storefront aliases, TypeScript client, and manifest generated.", owner: "Backend", action: "No action required.", paths: [SERVICE_OPENAPI_PATH, OPENAPI_PATH, LEGACY_OPENAPI_ALIAS_PATH, GENERATED_PATH, MANIFEST_PATH] });
     }
   } else if (action === "check-drift") {
     checks = await checkDrift(root);

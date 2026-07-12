@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -538,6 +538,77 @@ test("V2-029 final upload contract gate reconciles service storefront and genera
   assert.deepEqual(checks.filter((check) => check.status !== "pass"), []);
 });
 
+test("V2-029 contract gate rejects reachable private fields and misplaced support or transfer inputs", async () => {
+  const root = await createV2029ContractFixtureRoot("zapna-v2-029-private-surface");
+  const servicePath = join(root, "packages/api-contracts/openapi/core-service.v1.openapi.json");
+  const service = JSON.parse(await readFile(servicePath, "utf8"));
+  service.components.schemas.SafeMetadata.properties.storage_reference = { type: "string" };
+  service.paths["/v1/uploads/stock-sheets"].post.parameters.push({
+    name: "X-Zapna-Support-Case-ID",
+    in: "query",
+    required: false,
+    schema: { type: "string", format: "uuid" },
+  });
+  service.paths["/v1/uploads/{upload_id}/finalize"].post.parameters.push({
+    name: "signed_url",
+    in: "query",
+    required: false,
+    schema: { type: "string", format: "uri" },
+  });
+  await writeFile(servicePath, JSON.stringify(service));
+  const storefront = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
+
+  const checks = await apiGate.collectV2029UploadContractChecks(root, storefront);
+
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-SAFE-SCHEMAS")?.status, "fail");
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-SUPPORT-BOUNDARY")?.status, "fail");
+});
+
+test("V2-029 contract gate rejects route problem substitution and DB route metadata drift", async () => {
+  const root = await createV2029ContractFixtureRoot("zapna-v2-029-route-reconcile");
+  const servicePath = join(root, "packages/api-contracts/openapi/core-service.v1.openapi.json");
+  const service = JSON.parse(await readFile(servicePath, "utf8"));
+  const create = service.paths["/v1/uploads/stock-sheets"].post;
+  create["x-zapna-error-codes"] = create["x-zapna-error-codes"].filter((code) => code !== "upload.checksum_mismatch");
+  await writeFile(servicePath, JSON.stringify(service));
+  const migrationRoot = join(root, "services/core/migrations");
+  const routeMigration = (await readdir(migrationRoot)).find((name) => name.includes("v2_029_public_route_registry"));
+  assert.ok(routeMigration);
+  const migrationPath = join(migrationRoot, routeMigration);
+  const migration = await readFile(migrationPath, "utf8");
+  await writeFile(migrationPath, migration.replace(
+    "'/v1/uploads/stock-sheets', 'POST', 1, '1.0.0', 'active', 'bearer', true",
+    "'/v1/uploads/stock-sheets', 'GET', 1, '1.0.0', 'active', 'none', false",
+  ));
+  const storefront = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
+
+  const checks = await apiGate.collectV2029UploadContractChecks(root, storefront);
+
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-PROBLEMS")?.status, "fail");
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-CLIENT-BOUNDARY")?.status, "fail");
+});
+
+test("V2-029 compatibility requires the full-service baseline", async () => {
+  const root = await createV2029ContractFixtureRoot("zapna-v2-029-service-baseline");
+  await rm(join(root, "packages/api-contracts/openapi/core-service.v1.compat-baseline.json"));
+  const checks = await apiGate.checkCompatibility(root, "V2-029");
+
+  assert.equal(checks.some((check) => check.code === "DRIFT-API-SERVICE-COMPAT-BASELINE" && check.status === "fail"), true);
+});
+
+test("V2-029 compatibility rejects a silent full-service baseline refresh", async () => {
+  const root = await createV2029ContractFixtureRoot("zapna-v2-029-service-rebaseline");
+  const baselinePath = join(root, "packages/api-contracts/openapi/core-service.v1.compat-baseline.json");
+  const baseline = JSON.parse(await readFile(baselinePath, "utf8"));
+  baseline.info.description = "silently refreshed";
+  await writeFile(baselinePath, JSON.stringify(baseline));
+
+  const checks = await apiGate.checkCompatibility(root, "V2-029");
+
+  assert.equal(checks[0].status, "fail");
+  assert.match(checks[0].message, /full-service compatibility baseline was refreshed/);
+});
+
 test("V2-029 boundary correction requires baseline signals service retention and zero client usage", () => {
   const internalOperation = {
     openapi: "3.1.0",
@@ -582,6 +653,15 @@ test("V2-029 boundary correction requires baseline signals service retention and
     serviceCurrent: internalOperation,
     usedOperationIDs: new Set(["getUploadReadyImage"]),
   }).changes[0].compatibility_exempt, false);
+
+  const publicized = structuredClone(internalOperation);
+  const publicizedOperation = publicized.paths["/v1/internal/uploads/{upload_id}/ready-image"].get;
+  publicizedOperation["x-zapna-auth-audience"] = "tenant_member";
+  publicizedOperation["x-zapna-internal"] = false;
+  publicizedOperation["x-zapna-hidden"] = false;
+  const visibilityChange = apiGate.classifyOpenAPIChange(internalOperation, publicized, "V2-029");
+  assert.equal(visibilityChange.change_class, "breaking");
+  assert.equal(visibilityChange.changes.filter((change) => change.change_class === "breaking").length, 3);
 });
 
 test("V2-024 contract gate enforces exact catalog routes, stable problems, idempotency, paise, quantity, and guards", async () => {
@@ -2428,6 +2508,26 @@ async function createGitFixture(prefix) {
   await writeFile(join(root, "README.md"), "base\n");
   git(root, ["add", "README.md"]);
   git(root, ["commit", "-m", "base"]);
+  return root;
+}
+
+async function createV2029ContractFixtureRoot(prefix) {
+  const sourceRoot = process.cwd();
+  const root = join(tmpdir(), `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  const files = [
+    "packages/api-contracts/openapi/core-service.v1.openapi.json",
+    "packages/api-contracts/openapi/core-service.v1.compat-baseline.json",
+    "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+    "packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json",
+    "packages/api-contracts/openapi/core.v1.json",
+    "packages/api-client-ts/src/generated/core.ts",
+    "packages/api-client-ts/openapi-client-manifest.json",
+  ];
+  for (const path of files) {
+    await mkdir(join(root, path, ".."), { recursive: true });
+    await cp(join(sourceRoot, path), join(root, path));
+  }
+  await cp(join(sourceRoot, "services/core/migrations"), join(root, "services/core/migrations"), { recursive: true });
   return root;
 }
 

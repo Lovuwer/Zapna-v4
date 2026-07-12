@@ -47,6 +47,13 @@ Any ambiguous signal, public operation removal, missing full-service operation, 
 consumer reference remains a breaking change governed by V2-050's existing
 major-version or emergency-exception process.
 
+The new full-service baseline is also frozen by content hash after its initial
+release in this slice. Ordinary `api:generate` requires it to exist and never creates
+or refreshes it. Lint, drift, and compatibility fail when it is missing, and drift or
+compatibility fail when its frozen content changes. A future baseline change must use
+an explicitly accepted API release lifecycle together with a reviewed hash update;
+deleting and regenerating the file cannot establish compatibility authority.
+
 ## Regression Guarantees
 
 - All V2-024 and V2-029 server operations remain in the full service contract.
