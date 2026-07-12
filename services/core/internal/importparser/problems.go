@@ -68,6 +68,8 @@ const (
 	ErrorReasonNoDataRows                ErrorReason = "no_data_rows"
 	ErrorReasonFileTooLarge              ErrorReason = "file_too_large"
 	ErrorReasonTooManyRows               ErrorReason = "too_many_rows"
+	ErrorReasonCellLimitExceeded         ErrorReason = "cell_limit_exceeded"
+	ErrorReasonCSVTimeout                ErrorReason = "csv_timeout"
 )
 
 type FieldError struct {
@@ -148,6 +150,8 @@ const (
 	CSVErrorEncodingUnsupported CSVErrorCode = "import_parser.encoding_unsupported"
 	CSVErrorMalformed           CSVErrorCode = "import_parser.csv_malformed"
 	CSVErrorParserContract      CSVErrorCode = "import_parser.parser_contract_invalid"
+	CSVErrorCellLimitExceeded   CSVErrorCode = "import_parser.cell_limit_exceeded"
+	CSVErrorTimeout             CSVErrorCode = "import_parser.timeout"
 )
 
 type csvError struct {
@@ -268,7 +272,9 @@ func validErrorReason(reason ErrorReason) bool {
 		ErrorReasonMissingHeader,
 		ErrorReasonNoDataRows,
 		ErrorReasonFileTooLarge,
-		ErrorReasonTooManyRows:
+		ErrorReasonTooManyRows,
+		ErrorReasonCellLimitExceeded,
+		ErrorReasonCSVTimeout:
 		return true
 	default:
 		return false
@@ -280,5 +286,5 @@ func validNormalizationErrorReason(reason ErrorReason) bool {
 }
 
 func validCSVErrorCode(code CSVErrorCode) bool {
-	return code == CSVErrorEncodingUnsupported || code == CSVErrorMalformed || code == CSVErrorParserContract
+	return code == CSVErrorEncodingUnsupported || code == CSVErrorMalformed || code == CSVErrorParserContract || code == CSVErrorCellLimitExceeded || code == CSVErrorTimeout
 }

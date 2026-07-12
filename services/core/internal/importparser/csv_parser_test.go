@@ -2,17 +2,19 @@ package importparser
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/text/encoding/unicode"
 	"golang.org/x/text/transform"
@@ -63,11 +65,40 @@ func TestCSVQuotedRecordsCRLFAndBlankRows(t *testing.T) {
 	if result.RowCountTotal != 3 || result.RowCountStaged != 2 || result.RowCountIgnoredBlank != 1 || len(result.Rows) != 2 {
 		t.Fatalf("CRLF counts = %#v", result)
 	}
-	if result.Rows[0].SourceRow != 2 || result.Rows[1].SourceRow != 4 {
+	if result.Rows[0].SourceRow != 3 || result.Rows[1].SourceRow != 5 {
 		t.Fatalf("CRLF logical source rows = %d, %d", result.Rows[0].SourceRow, result.Rows[1].SourceRow)
 	}
 	if result.Rows[1].RawValues[0] != "line one\nline two" {
 		t.Fatalf("CRLF quoted newline = %q", result.Rows[1].RawValues[0])
+	}
+}
+
+func TestCSVPhysicalSourceLinesDriveEvidence(t *testing.T) {
+	content := "\n\nItemDesc,Rate\r\nTea,1.00\r\n\"multi\r\nline\",2.00\r\nAfter,3.00\r\n"
+	result, err := parseCSVString(content)
+	if err != nil {
+		t.Fatalf("ParseCSV physical lines error = %v", err)
+	}
+	want := []uint64{4, 5, 7}
+	for index, row := range result.Rows {
+		if row.SourceRow != want[index] {
+			t.Errorf("row %d source line = %d, want %d", index, row.SourceRow, want[index])
+		}
+	}
+}
+
+func TestCSVHeaderBlankPositionsRemainUnknownEvidence(t *testing.T) {
+	headers := []string{"ItemDesc", "", "Rate", " "}
+	analysis, err := DefaultHeaderDictionary().Analyze(headers)
+	if err != nil {
+		t.Fatalf("Analyze blank positions error = %v", err)
+	}
+	if !reflect.DeepEqual(analysis.OriginalHeaders, headers) || !reflect.DeepEqual(analysis.UnknownHeaderIndexes, []int{1, 3}) {
+		t.Fatalf("blank header analysis = %#v", analysis)
+	}
+	result, err := parseCSVString("ItemDesc,,Rate, \nTea,evidence,1.00,more\n")
+	if err != nil || len(result.Rows) != 1 || !reflect.DeepEqual(result.SourceColumns, headers) {
+		t.Fatalf("blank-position parse = %#v / %v", result, err)
 	}
 }
 
@@ -145,24 +176,111 @@ func TestCSVEncodingBOMAndStrictWindows1252(t *testing.T) {
 	}
 }
 
-func TestCSVLimitExactBytesAndRows(t *testing.T) {
-	content := []byte("ItemDesc,Rate\nTea,1.00\n")
-	limits := DefaultParserLimits()
-	if _, err := parseCSVBytes(content, limits.MaxFileBytes); err != nil {
-		t.Fatalf("exact 50 MiB declared boundary rejected: %v", err)
+func TestCSVEncodingRejectsBinaryControlsAndKeepsPrintableCP1252(t *testing.T) {
+	for _, control := range []byte{0x00, 0x01, 0x7f} {
+		content := append([]byte("ItemDesc,Rate\nBad"), control)
+		content = append(content, []byte("Value,1.00\n")...)
+		if _, err := parseCSVBytes(content, int64(len(content))); err == nil {
+			t.Errorf("control byte 0x%02x was accepted", control)
+		}
 	}
-	if result, err := parseCSVBytes(content, limits.MaxFileBytes+1); !IsProblem(err, ProblemFileTooLarge) || len(result.Rows) != 0 {
+	printable := append([]byte("ItemDesc,Rate\n"), []byte{'E', 'u', 'r', 'o', 0x80, ' ', 0x91, 'T', 'e', 'a', 0x92, ',', '1', '.', '0', '0', '\n'}...)
+	result, err := parseCSVBytes(printable, int64(len(printable)))
+	if err != nil || len(result.Rows) != 1 || result.Rows[0].RawValues[0] != "Euro€ ‘Tea’" {
+		t.Fatalf("printable CP1252 = %#v / %v", result, err)
+	}
+}
+
+func TestCSVLimitMaxCellsCountsHeaderAndDataBeforeAssembly(t *testing.T) {
+	content := []byte("ItemDesc,Rate\nTea,1.00\nCoffee,2.00\n")
+	limits := DefaultParserLimits()
+	limits.MaxCells = 5
+	consumer := &recordingParsedRowConsumer{retain: true}
+	result, err := ParseCSV(context.Background(), CSVInput{Reader: bytes.NewReader(content), SizeBytes: int64(len(content))}, CSVParseOptions{Identity: csvTestIdentity(t), Limits: limits, Consumer: consumer})
+	if err == nil || len(consumer.rows) != 0 {
+		t.Fatalf("cell limit result/error = %#v / %v", result, err)
+	}
+}
+
+func TestCSVLimitExactBytesAndRows(t *testing.T) {
+	spec := loadCSVGeneratorSpec(t)
+	limits := DefaultParserLimits()
+	exact := generateSizedCSV(t, spec, limits.MaxFileBytes)
+	if int64(len(exact)) != limits.MaxFileBytes {
+		t.Fatalf("exact byte fixture size = %d", len(exact))
+	}
+	if _, err := parseCSVBytes(exact, int64(len(exact))); err != nil {
+		t.Fatalf("actual exact 50 MiB boundary rejected: %v", err)
+	}
+	over := generateSizedCSV(t, spec, limits.MaxFileBytes+1)
+	if result, err := parseCSVBytes(over, int64(len(over))); !IsProblem(err, ProblemFileTooLarge) || len(result.Rows) != 0 {
 		t.Fatalf("oversize result/error = %#v / %v", result, err)
 	}
 
-	var generated strings.Builder
-	generated.WriteString("ItemDesc,Rate,Bal\n")
-	for row := 1; row <= limits.MaxRows+1; row++ {
-		fmt.Fprintf(&generated, "Item %d,1.00,1\n", row)
+	exactRows := generateRowCSV(spec, limits.MaxRows)
+	if result, err := parseCSVBytesWithRetention(exactRows, int64(len(exactRows)), false); err != nil || result.RowCountStaged != limits.MaxRows {
+		t.Fatalf("50,000-row result/error = %#v / %v", result.CSVParseResult, err)
 	}
-	result, err := parseCSVString(generated.String())
+	overRows := generateRowCSV(spec, limits.MaxRows+1)
+	result, err := parseCSVBytesWithRetention(overRows, int64(len(overRows)), false)
 	if !IsProblem(err, ProblemTooManyRows) || len(result.Rows) != 0 {
 		t.Fatalf("50,001-row result/error = rows:%d / %v", len(result.Rows), err)
+	}
+}
+
+func TestCSVTimeoutUsesCallerAndConfiguredDeadline(t *testing.T) {
+	content := []byte("ItemDesc,Rate\nTea,1.00\n")
+	for name, setup := range map[string]func() (context.Context, ParserLimits, io.ReadSeeker){
+		"caller": func() (context.Context, ParserLimits, io.ReadSeeker) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			return ctx, DefaultParserLimits(), bytes.NewReader(content)
+		},
+		"configured": func() (context.Context, ParserLimits, io.ReadSeeker) {
+			limits := DefaultParserLimits()
+			limits.Timeout = time.Millisecond
+			return context.Background(), limits, &delayedReadSeeker{Reader: bytes.NewReader(content), Delay: 5 * time.Millisecond}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			consumer := &recordingParsedRowConsumer{}
+			ctx, limits, reader := setup()
+			_, err := ParseCSV(ctx, CSVInput{Reader: reader, SizeBytes: int64(len(content))}, CSVParseOptions{Identity: csvTestIdentity(t), Limits: limits, Consumer: consumer})
+			if code, ok := CSVErrorCodeOf(err); !ok || code != CSVErrorTimeout || !consumer.aborted || consumer.committed {
+				t.Fatalf("timeout code/consumer = %q/%t %#v err=%v", code, ok, consumer, err)
+			}
+		})
+	}
+}
+
+type delayedReadSeeker struct {
+	Reader *bytes.Reader
+	Delay  time.Duration
+}
+
+func (reader *delayedReadSeeker) Read(buffer []byte) (int, error) {
+	time.Sleep(reader.Delay)
+	return reader.Reader.Read(buffer)
+}
+
+func (reader *delayedReadSeeker) Seek(offset int64, whence int) (int64, error) {
+	return reader.Reader.Seek(offset, whence)
+}
+
+func TestCSVTransactionalConsumerCommitsOrAbortsProvisionalRows(t *testing.T) {
+	content := []byte("ItemDesc,Rate\nTea,1.00\nCoffee,2.00\n")
+	success := &recordingParsedRowConsumer{retain: true}
+	result, err := ParseCSV(context.Background(), CSVInput{Reader: bytes.NewReader(content), SizeBytes: int64(len(content))}, CSVParseOptions{Identity: csvTestIdentity(t), Consumer: success})
+	if err != nil || !success.committed || success.aborted || len(success.rows) != 2 || result.RowCountStaged != 2 {
+		t.Fatalf("successful transaction = %#v result=%#v err=%v", success, result, err)
+	}
+
+	failing := &recordingParsedRowConsumer{retain: true}
+	limits := DefaultParserLimits()
+	limits.MaxCells = 5
+	_, err = ParseCSV(context.Background(), CSVInput{Reader: bytes.NewReader(content), SizeBytes: int64(len(content))}, CSVParseOptions{Identity: csvTestIdentity(t), Limits: limits, Consumer: failing})
+	if code, ok := CSVErrorCodeOf(err); !ok || code != CSVErrorCellLimitExceeded || !failing.aborted || failing.committed || failing.consumed != 1 || len(failing.rows) != 0 {
+		t.Fatalf("aborted transaction code=%q/%t consumer=%#v err=%v", code, ok, failing, err)
 	}
 }
 
@@ -185,8 +303,8 @@ func TestCSVDeterminismAndStreamingSource(t *testing.T) {
 		t.Fatalf("read csv_parser.go: %v", err)
 	}
 	text := string(source)
-	if strings.Contains(text, "ReadAll") || !strings.Contains(text, ".InputOffset()") || !strings.Contains(text, ".Read()") {
-		t.Fatalf("CSV parser source does not prove streaming Read/InputOffset contract")
+	if strings.Contains(text, "ReadAll") || !strings.Contains(text, ".InputOffset()") || !strings.Contains(text, ".FieldPos(0)") || !strings.Contains(text, ".Read()") {
+		t.Fatalf("CSV parser source does not prove streaming Read/FieldPos/InputOffset contract")
 	}
 }
 
@@ -209,6 +327,10 @@ func TestCSVManifestChecksumsAndOracles(t *testing.T) {
 			t.Errorf("%s checksum = %s, want %s", fixture.File, got, fixture.SHA256)
 		}
 		if fixture.Kind == "generator" {
+			spec := loadCSVGeneratorSpec(t)
+			if fixture.Total != spec.DataRows || fixture.ExpectedCode != spec.ExpectedCode {
+				t.Errorf("generator manifest/spec drift = %#v / %#v", fixture, spec)
+			}
 			continue
 		}
 		if fixture.ExpectedCode == "" {
@@ -270,7 +392,7 @@ func rowOracle(rows []ParsedRow) []csvRowOracle {
 	return result
 }
 
-func parseCSVFixture(t *testing.T, name string) CSVParseResult {
+func parseCSVFixture(t *testing.T, name string) csvTestResult {
 	t.Helper()
 	content := readCSVFixture(t, name)
 	result, err := parseCSVBytes(content, int64(len(content)))
@@ -289,12 +411,120 @@ func readCSVFixture(t *testing.T, name string) []byte {
 	return content
 }
 
-func parseCSVString(content string) (CSVParseResult, error) {
+func parseCSVString(content string) (csvTestResult, error) {
 	return parseCSVBytes([]byte(content), int64(len(content)))
 }
 
-func parseCSVBytes(content []byte, declaredSize int64) (CSVParseResult, error) {
-	return ParseCSV(CSVInput{Reader: bytes.NewReader(content), SizeBytes: declaredSize}, CSVParseOptions{Identity: csvTestIdentity(nil)})
+func parseCSVBytes(content []byte, declaredSize int64) (csvTestResult, error) {
+	return parseCSVBytesWithRetention(content, declaredSize, true)
+}
+
+type csvTestResult struct {
+	CSVParseResult
+	Rows []ParsedRow
+}
+
+func parseCSVBytesWithRetention(content []byte, declaredSize int64, retain bool) (csvTestResult, error) {
+	consumer := &recordingParsedRowConsumer{retain: retain}
+	summary, err := ParseCSV(context.Background(), CSVInput{Reader: bytes.NewReader(content), SizeBytes: declaredSize}, CSVParseOptions{Identity: csvTestIdentity(nil), Consumer: consumer})
+	return csvTestResult{CSVParseResult: summary, Rows: consumer.rows}, err
+}
+
+type recordingParsedRowConsumer struct {
+	retain    bool
+	rows      []ParsedRow
+	consumed  int
+	committed bool
+	aborted   bool
+}
+
+func (consumer *recordingParsedRowConsumer) Consume(_ context.Context, row ParsedRow) error {
+	consumer.consumed++
+	if consumer.retain {
+		consumer.rows = append(consumer.rows, row)
+	}
+	return nil
+}
+
+func (consumer *recordingParsedRowConsumer) Commit(context.Context) error {
+	consumer.committed = true
+	return nil
+}
+
+func (consumer *recordingParsedRowConsumer) Abort(context.Context, error) {
+	consumer.aborted = true
+	consumer.rows = nil
+}
+
+type csvGeneratorSpec struct {
+	Version      int      `json:"version"`
+	Header       []string `json:"header"`
+	DataRows     int      `json:"data_rows"`
+	RowTemplate  []string `json:"row_template"`
+	LineEnding   string   `json:"line_ending"`
+	ExpectedCode string   `json:"expected_code"`
+	ByteHeader   string   `json:"byte_header"`
+	ByteFill     string   `json:"byte_fill"`
+}
+
+func loadCSVGeneratorSpec(t *testing.T) csvGeneratorSpec {
+	t.Helper()
+	content := readCSVFixture(t, "row_limit.csv.fixture.json")
+	var spec csvGeneratorSpec
+	if err := json.Unmarshal(content, &spec); err != nil {
+		t.Fatalf("parse generator spec: %v", err)
+	}
+	if spec.Version != 1 || len(spec.Header) == 0 || len(spec.Header) != len(spec.RowTemplate) || spec.LineEnding != "LF" || spec.DataRows != 50001 || spec.ExpectedCode != string(ProblemTooManyRows) || len(spec.ByteFill) != 1 {
+		t.Fatalf("invalid generator spec: %#v", spec)
+	}
+	manifestContent := readCSVFixture(t, "manifest.json")
+	var manifest csvFixtureManifest
+	if err := json.Unmarshal(manifestContent, &manifest); err != nil {
+		t.Fatalf("parse manifest for generator: %v", err)
+	}
+	sum := sha256.Sum256(content)
+	wantChecksum := hex.EncodeToString(sum[:])
+	bound := false
+	for _, fixture := range manifest.Fixtures {
+		if fixture.File == "row_limit.csv.fixture.json" {
+			bound = fixture.Kind == "generator" && fixture.SHA256 == wantChecksum && fixture.Total == spec.DataRows && fixture.ExpectedCode == spec.ExpectedCode
+			break
+		}
+	}
+	if !bound {
+		t.Fatal("generator spec is not checksum/count/code bound by manifest")
+	}
+	return spec
+}
+
+func generateRowCSV(spec csvGeneratorSpec, count int) []byte {
+	var output strings.Builder
+	output.WriteString(strings.Join(spec.Header, ","))
+	output.WriteByte('\n')
+	for row := 1; row <= count; row++ {
+		values := make([]string, len(spec.RowTemplate))
+		for index, template := range spec.RowTemplate {
+			values[index] = strings.ReplaceAll(template, "{row}", strconv.Itoa(row))
+		}
+		output.WriteString(strings.Join(values, ","))
+		output.WriteByte('\n')
+	}
+	return []byte(output.String())
+}
+
+func generateSizedCSV(t *testing.T, spec csvGeneratorSpec, size int64) []byte {
+	t.Helper()
+	prefix := []byte(spec.ByteHeader + "\n")
+	if size <= int64(len(prefix))+1 {
+		t.Fatalf("size %d too small for generated CSV", size)
+	}
+	content := make([]byte, int(size))
+	copy(content, prefix)
+	for index := len(prefix); index < len(content)-1; index++ {
+		content[index] = spec.ByteFill[0]
+	}
+	content[len(content)-1] = '\n'
+	return content
 }
 
 func csvTestIdentity(t *testing.T) ParserIdentity {

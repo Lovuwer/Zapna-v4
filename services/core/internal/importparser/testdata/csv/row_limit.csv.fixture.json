@@ -4,5 +4,7 @@
   "data_rows": 50001,
   "row_template": ["Item {row}", "1.00", "1"],
   "line_ending": "LF",
-  "expected_code": "import_parser.too_many_rows"
+  "expected_code": "import_parser.too_many_rows",
+  "byte_header": "Evidence",
+  "byte_fill": "A"
 }

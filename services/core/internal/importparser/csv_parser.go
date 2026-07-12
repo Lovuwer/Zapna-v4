@@ -1,9 +1,9 @@
 package importparser
 
 import (
+	"context"
 	"encoding/csv"
 	"errors"
-	"fmt"
 	"io"
 	"slices"
 )
@@ -20,12 +20,12 @@ type CSVInput struct {
 type CSVParseOptions struct {
 	Identity ParserIdentity
 	Limits   ParserLimits
+	Consumer ParsedRowConsumer
 }
 
 type CSVParseResult struct {
 	Encoding             string
 	SourceColumns        []string
-	Rows                 []ParsedRow
 	RowCountTotal        int
 	RowCountStaged       int
 	RowCountError        int
@@ -33,48 +33,38 @@ type CSVParseResult struct {
 	LastInputOffset      int64
 }
 
-type ParsedRow struct {
-	SourceSheet        string
-	SourceRow          uint64
-	SourceColumns      []string
-	RawValues          []string
-	AdvisoryCandidates []AdvisoryCandidate
-	FieldErrors        []ParsedFieldError
-	RowState           RowState
-	RowHash            EvidenceDigest
-	CandidateDigest    CandidateEvidenceDigest
-}
-
-type ParsedFieldError struct {
-	fieldPath string
-	reason    ErrorReason
-}
-
-func newParsedFieldError(index int, reason ErrorReason) ParsedFieldError {
-	if !validErrorReason(reason) {
-		reason = ErrorReasonInvalidMetadata
+func ParseCSV(ctx context.Context, input CSVInput, options CSVParseOptions) (result CSVParseResult, returnErr error) {
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	return ParsedFieldError{fieldPath: indexedField("raw_values", index), reason: reason}
-}
-
-func (err ParsedFieldError) Error() string {
-	return fmt.Sprintf("import_parser.row_field_invalid field=%s reason=%s", err.fieldPath, err.reason)
-}
-
-func (err ParsedFieldError) SafeFieldPath() string { return err.fieldPath }
-
-func (err ParsedFieldError) SafeReason() ErrorReason { return err.reason }
-
-func ParseCSV(input CSVInput, options CSVParseOptions) (CSVParseResult, error) {
 	limits := options.Limits
 	if limits == (ParserLimits{}) {
 		limits = DefaultParserLimits()
 	}
+	if options.Consumer == nil {
+		return CSVParseResult{}, newCSVError(CSVErrorParserContract, ErrorReasonCSVParserContract, 0, 0, 0)
+	}
+	if limits.Timeout <= 0 {
+		limits.Timeout = DefaultParserLimits().Timeout
+	}
+	parseContext, cancel := context.WithTimeout(ctx, limits.Timeout)
+	defer cancel()
+	defer func() {
+		if returnErr != nil {
+			options.Consumer.Abort(context.WithoutCancel(parseContext), returnErr)
+		}
+	}()
+	if err := parseContext.Err(); err != nil {
+		return CSVParseResult{}, newCSVError(CSVErrorTimeout, ErrorReasonCSVTimeout, 0, 0, 0)
+	}
 	if input.SizeBytes < 0 || input.SizeBytes > limits.MaxFileBytes {
 		return CSVParseResult{}, newParserProblem(ProblemFileTooLarge, ErrorReasonFileTooLarge)
 	}
-	decoded, err := decodeTextInput(input.Reader, limits.MaxFileBytes)
+	decoded, err := decodeTextInput(parseContext, input.Reader, limits.MaxFileBytes)
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return CSVParseResult{}, newCSVError(CSVErrorTimeout, ErrorReasonCSVTimeout, 0, 0, 0)
+		}
 		if errors.Is(err, errInputTooLarge) {
 			return CSVParseResult{}, newParserProblem(ProblemFileTooLarge, ErrorReasonFileTooLarge)
 		}
@@ -87,13 +77,20 @@ func ParseCSV(input CSVInput, options CSVParseOptions) (CSVParseResult, error) {
 	reader.TrimLeadingSpace = false
 	reader.ReuseRecord = false
 
-	result := CSVParseResult{Encoding: string(decoded.Encoding)}
+	result = CSVParseResult{Encoding: string(decoded.Encoding)}
 	var assembler recordAssembler
 	headerFound := false
 	logicalRecord := uint64(0)
+	cellsInspected := 0
 	for {
+		if err := parseContext.Err(); err != nil {
+			return CSVParseResult{}, newCSVError(CSVErrorTimeout, ErrorReasonCSVTimeout, logicalRecord, 0, 0)
+		}
 		record, readErr := reader.Read()
 		result.LastInputOffset = reader.InputOffset()
+		if err := parseContext.Err(); err != nil {
+			return CSVParseResult{}, newCSVError(CSVErrorTimeout, ErrorReasonCSVTimeout, logicalRecord, 0, 0)
+		}
 		if errors.Is(readErr, io.EOF) {
 			break
 		}
@@ -102,6 +99,7 @@ func ParseCSV(input CSVInput, options CSVParseOptions) (CSVParseResult, error) {
 			line, column := csvErrorPosition(readErr)
 			return CSVParseResult{}, newCSVError(CSVErrorMalformed, ErrorReasonCSVMalformed, logicalRecord, line, column)
 		}
+		physicalLine, _ := reader.FieldPos(0)
 		if !headerFound {
 			if recordIsBlank(record) {
 				continue
@@ -111,6 +109,10 @@ func ParseCSV(input CSVInput, options CSVParseOptions) (CSVParseResult, error) {
 				return CSVParseResult{}, err
 			}
 			result.SourceColumns = slices.Clone(record)
+			cellsInspected += len(record)
+			if cellsInspected > limits.MaxCells {
+				return CSVParseResult{}, newCSVError(CSVErrorCellLimitExceeded, ErrorReasonCellLimitExceeded, logicalRecord, physicalLine, 1)
+			}
 			reader.FieldsPerRecord = len(record)
 			headerFound = true
 			continue
@@ -120,15 +122,21 @@ func ParseCSV(input CSVInput, options CSVParseOptions) (CSVParseResult, error) {
 		if result.RowCountTotal > limits.MaxRows {
 			return CSVParseResult{}, newParserProblem(ProblemTooManyRows, ErrorReasonTooManyRows)
 		}
+		cellsInspected += len(record)
+		if cellsInspected > limits.MaxCells {
+			return CSVParseResult{}, newCSVError(CSVErrorCellLimitExceeded, ErrorReasonCellLimitExceeded, logicalRecord, physicalLine, 1)
+		}
 		if recordIsBlank(record) {
 			result.RowCountIgnoredBlank++
 			continue
 		}
-		row, err := assembler.assemble(csvSourceSheet, logicalRecord, record)
+		row, err := assembler.assemble(csvSourceSheet, uint64(physicalLine), record)
 		if err != nil {
 			return CSVParseResult{}, err
 		}
-		result.Rows = append(result.Rows, row)
+		if err := options.Consumer.Consume(parseContext, row); err != nil {
+			return CSVParseResult{}, newCSVError(CSVErrorParserContract, ErrorReasonCSVParserContract, logicalRecord, physicalLine, 1)
+		}
 		if row.RowState == RowStateParserError {
 			result.RowCountError++
 		} else {
@@ -137,6 +145,9 @@ func ParseCSV(input CSVInput, options CSVParseOptions) (CSVParseResult, error) {
 	}
 	if !headerFound || result.RowCountStaged+result.RowCountError == 0 {
 		return CSVParseResult{}, newParserProblem(ProblemNoDataRows, ErrorReasonNoDataRows)
+	}
+	if err := options.Consumer.Commit(parseContext); err != nil {
+		return CSVParseResult{}, newCSVError(CSVErrorParserContract, ErrorReasonCSVParserContract, logicalRecord, 0, 0)
 	}
 	return result, nil
 }

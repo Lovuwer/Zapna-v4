@@ -77,10 +77,12 @@ func (dictionary HeaderDictionary) Analyze(headers []string) (HeaderAnalysis, er
 	seen := make(map[string]int, len(headers))
 	for index, header := range headers {
 		identity := NormalizeHeaderIdentity(header)
-		if _, exists := seen[identity]; exists {
-			return HeaderAnalysis{}, NewFieldError(ProblemDuplicateHeaders, indexedField("headers", index), "normalized_header_collision")
+		if identity != "" {
+			if _, exists := seen[identity]; exists {
+				return HeaderAnalysis{}, NewFieldError(ProblemDuplicateHeaders, indexedField("headers", index), "normalized_header_collision")
+			}
+			seen[identity] = index
 		}
-		seen[identity] = index
 		candidate := dictionary.Resolve(header)
 		analysis.Candidates = append(analysis.Candidates, candidate)
 		if len(candidate.Candidates) == 0 {
