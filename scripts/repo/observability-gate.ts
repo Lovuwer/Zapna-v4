@@ -481,6 +481,9 @@ const V2_024_ALLOWED_REASON_CODES = new Set([
 const V2_024_ALLOWED_ACTIONS = new Set(["hide", "unhide", "pause", "unknown"]);
 const V2_024_ALLOWED_OUTCOMES = new Set(["attempted", "success", "denied", "error", "audit_failed"]);
 const V2_029_RUNTIME_DESCRIPTOR_PATH = "services/core/internal/observability/metrics.go";
+const V2_029_RUNTIME_RECORDER_PATH = "services/core/internal/observability/storefront_runtime.go";
+const V2_029_RUNTIME_TEST_PATH = "services/core/internal/observability/observability_test.go";
+const V2_029_CENTRAL_OBSERVABILITY_IMPORT = "github.com/zapna/core/internal/observability";
 const V2_029_RUNTIME_SOURCE_ROOT = "services/core";
 const V2_029_DASHBOARD_ROOT = "infra/observability";
 const V2_029_ALERT_ROOT = "infra/observability/alerts";
@@ -677,13 +680,16 @@ function v2024MetricLabelIsSafe(key, value) {
 
 export async function collectV2029ObservabilityChecks(root = process.cwd()) {
   const descriptorSource = await readTextIfExists(root, V2_029_RUNTIME_DESCRIPTOR_PATH);
+  const recorderSource = await readTextIfExists(root, V2_029_RUNTIME_RECORDER_PATH);
+  const recorderTestSource = await readTextIfExists(root, V2_029_RUNTIME_TEST_PATH);
+  const centralRuntimeProof = v2029CentralRuntimeStrong(recorderSource, recorderTestSource);
   const productionSource = await v2029ProductionRuntimeSource(root);
   const productionFunctions = findGoFunctionBodies(productionSource);
   const productionRecordings = findGoFunctionCalls(productionSource, new Set(["RecordUploadMetric", "RecordUploadGauge"]))
     .map(parseGoUploadRecordingCall)
     .filter(Boolean);
   const recordingAnalyses = productionRecordings.map((recording) =>
-    analyzeV2029Recording(recording, productionSource, productionFunctions));
+    analyzeV2029Recording(recording, productionSource, productionFunctions, centralRuntimeProof));
   const dashboards = await v2029DashboardSources(root);
   const alertSources = await v2029AlertSources(root);
   const dashboardMetricExpressions = dashboards
@@ -854,7 +860,7 @@ function prometheusExpressionLabelMatchers(expression) {
   return matchers;
 }
 
-function analyzeV2029Recording(recording, source, functions) {
+function analyzeV2029Recording(recording, source, functions, centralRuntimeProof) {
   const expectedLabels = V2_029_REQUIRED_METRICS.get(recording.metric);
   if (!expectedLabels) return { recording, safe: false, reason: "unknown metric" };
   const resolved = resolveGoStringMapArgument(recording, source, functions);
@@ -866,16 +872,129 @@ function analyzeV2029Recording(recording, source, functions) {
     || sortedObservedLabels.some((label, index) => label !== sortedExpectedLabels[index])) {
     return { recording, safe: false, reason: `labels ${observedLabels.join(",") || "<none>"}` };
   }
-  const nonliteral = resolved.entries.find((entry) => !entry.literal);
-  if (nonliteral) {
-    return { recording, safe: false, reason: `${nonliteral.label}=<nonliteral>` };
-  }
   const unsafeLiteral = resolved.entries.find((entry) =>
     entry.literal && !v2029MetricLabelValueAllowed(entry.label, "=", entry.value));
   if (unsafeLiteral) {
     return { recording, safe: false, reason: `${unsafeLiteral.label}=${JSON.stringify(unsafeLiteral.value)}` };
   }
+  const nonliteral = resolved.entries.find((entry) => !entry.literal);
+  if (nonliteral && (!centralRuntimeProof.strong || !v2029RecordingResolvesCentralFacade(recording, source, functions))) {
+    const missing = Object.entries(centralRuntimeProof.components).filter(([, present]) => !present).map(([name]) => name).join("+");
+    return { recording, safe: false, reason: `${nonliteral.label}=<unproven nonliteral${missing ? `; missing ${missing}` : ""}>` };
+  }
   return { recording, safe: true, reason: "" };
+}
+
+function v2029CentralRuntimeStrong(recorderSource, testSource) {
+  const runtimeFunctions = findGoFunctionBodies(recorderSource);
+  const testFunctions = findGoFunctionBodies(testSource);
+  const metricRecorder = goFunctionSource(recorderSource, runtimeFunctions, "RecordUploadMetric");
+  const gaugeRecorder = goFunctionSource(recorderSource, runtimeFunctions, "RecordUploadGauge");
+  const validator = goFunctionSource(recorderSource, runtimeFunctions, "safeUploadMetricLabels");
+  const valueDispatch = goFunctionSource(recorderSource, runtimeFunctions, "uploadMetricLabelValueAllowed");
+  const dispatchSets = new Map([
+    ["env", "uploadMetricEnvironments"],
+    ["kind", "uploadMetricKinds"],
+    ["result", "uploadMetricResults"],
+    ["problem_code", "uploadMetricProblemCodes"],
+    ["state", "uploadMetricStates"],
+  ]);
+  const recordersStrong = [metricRecorder, gaugeRecorder].every((body) => {
+    const validation = body.indexOf("safeUploadMetricLabels(");
+    const storage = body.indexOf("storefrontMetricCounterFor(");
+    const emission = body.indexOf("recordStorefrontOTel");
+    return validation !== -1
+      && storage > validation
+      && emission > validation
+      && /if\s+err\s*!=\s*nil\s*\{\s*return\s+err\s*\}/.test(body);
+  });
+  const validatorStrong = /for\s+key\s*,\s*value\s*:=\s*range\s+labels/.test(validator)
+    && /forbiddenMetricLabels\s*\[\s*key\s*\]/.test(validator)
+    && /!slices\.Contains\s*\(\s*descriptor\.Labels\s*,\s*key\s*\)/.test(validator)
+    && /ContainsUnsafeTelemetryValue\s*\(\s*value\s*\)/.test(validator)
+    && /for\s+_\s*,\s*label\s*:=\s*range\s+descriptor\.Labels/.test(validator)
+    && /value\s*==\s*""/.test(validator)
+    && /!uploadMetricLabelValueAllowed\s*\(\s*label\s*,\s*value\s*\)/.test(validator);
+  const dispatchStrong = [...dispatchSets].every(([label, setName]) =>
+    new RegExp(`case\\s+"${escapeRegExp(label)}"\\s*:[\\s\\S]{0,180}?\\b${escapeRegExp(setName)}\\s*\\[\\s*value\\s*\\]`).test(valueDispatch));
+  const finiteSetsStrong = [...dispatchSets].every(([label, setName]) => {
+    const observed = goSetOfStringValues(recorderSource, setName);
+    const expected = V2_029_ALLOWED_LABEL_VALUES.get(label) ?? new Set();
+    return observed.size === expected.size && [...observed].every((value) => expected.has(value));
+  });
+  const testsStrong = v2029CentralRuntimeTestsStrong(testSource, testFunctions);
+  const components = { recorders: recordersStrong, validator: validatorStrong, dispatch: dispatchStrong, finite_sets: finiteSetsStrong, tests: testsStrong };
+  return { strong: Object.values(components).every(Boolean), components };
+}
+
+function v2029CentralRuntimeTestsStrong(source, functions) {
+  const metricTest = goFunctionSource(source, functions, "TestV2029UploadMetricRecorderRejectsUnsafeOrUnboundedLabels");
+  const gaugeTest = goFunctionSource(source, functions, "TestV2029UploadGaugeRecorderRejectsInvalidValues");
+  const scrubberTest = goFunctionSource(source, functions, "TestV2029UploadTelemetryScrubberRejectsPrivateProviderAndContentData");
+  return metricTest.includes("RecordUploadMetric(")
+    && metricTest.includes('"upload_id"')
+    && metricTest.includes("upload_id label accepted")
+    && metricTest.includes("unbounded environment accepted")
+    && metricTest.includes("unbounded state accepted")
+    && metricTest.includes("unbounded problem code accepted")
+    && (metricTest.match(/err\s*==\s*nil/g) ?? []).length >= 4
+    && gaugeTest.includes("RecordUploadGauge(")
+    && gaugeTest.includes("binary upload gauge accepted value above one")
+    && /err\s*==\s*nil/.test(gaugeTest)
+    && scrubberTest.includes("scanner reply")
+    && /ClamAV\s+\d/.test(scrubberTest)
+    && /err\s*==\s*nil/.test(scrubberTest);
+}
+
+function goFunctionSource(source, functions, name) {
+  const declaration = functions.find((candidate) => candidate.name === name);
+  return declaration ? source.slice(declaration.start, declaration.bodyEnd) : "";
+}
+
+function goSetOfStringValues(source, variable) {
+  const masked = maskGoNonCode(source);
+  const match = new RegExp(`\\bvar\\s+${escapeRegExp(variable)}\\s*=\\s*setOf\\s*\\(`).exec(masked);
+  if (!match) return new Set();
+  const open = match.index + match[0].lastIndexOf("(");
+  const end = findGoDelimitedEnd(source, open, "(", ")");
+  if (end === -1) return new Set();
+  const values = splitGoTopLevel(source.slice(open + 1, end - 1), ",")
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map(parseGoStringLiteral);
+  return values.every((value) => value !== undefined) ? new Set(values) : new Set();
+}
+
+function v2029RecordingResolvesCentralFacade(recording, source, functions) {
+  if (recording.qualifier !== "observability") return false;
+  const fileSource = goFileSourceAt(source, recording.start);
+  if (!goImportResolvesAlias(fileSource, "observability", V2_029_CENTRAL_OBSERVABILITY_IMPORT)) return false;
+  const enclosingFunction = functions.find((candidate) =>
+    candidate.bodyStart < recording.start && recording.end <= candidate.bodyEnd);
+  if (!enclosingFunction) return false;
+  const functionPrefix = maskGoNonCode(source.slice(enclosingFunction.start, recording.start));
+  return !/\b(?:var\s+)?observability\s*:=/.test(functionPrefix)
+    && !/\([^)]*\bobservability\s+(?:\*?[a-zA-Z_]|\[)/.test(functionPrefix);
+}
+
+function goFileSourceAt(source, position) {
+  const marker = "\npackage ";
+  const previous = source.lastIndexOf(marker, position);
+  const start = previous === -1 ? 0 : previous + 1;
+  const next = source.indexOf(marker, position);
+  return source.slice(start, next === -1 ? source.length : next + 1);
+}
+
+function goImportResolvesAlias(source, alias, importPath) {
+  const withoutComments = maskGoComments(source);
+  const escapedPath = escapeRegExp(importPath);
+  const single = new RegExp(`\\bimport\\s+(?:([a-zA-Z_][a-zA-Z0-9_]*)\\s+)?"${escapedPath}"`).exec(withoutComments);
+  if (single) return (single[1] ?? importPath.split("/").at(-1)) === alias;
+  for (const block of withoutComments.matchAll(/\bimport\s*\(([\s\S]*?)\)/g)) {
+    const entry = new RegExp(`(?:^|\\n)\\s*(?:([a-zA-Z_][a-zA-Z0-9_]*)\\s+)?"${escapedPath}"`, "m").exec(block[1]);
+    if (entry && (entry[1] ?? importPath.split("/").at(-1)) === alias) return true;
+  }
+  return false;
 }
 
 function resolveGoStringMapArgument(recording, source, functions) {
@@ -982,7 +1101,15 @@ function findGoFunctionCalls(source, functionNames) {
     if (source[open] !== "(") continue;
     const end = findGoCallEnd(source, open);
     if (end !== -1) {
-      calls.push({ source: source.slice(identifierStart, end), start: identifierStart, end });
+      let qualifierEnd = identifierStart;
+      while (/\s/.test(source[qualifierEnd - 1] ?? "")) qualifierEnd -= 1;
+      let qualifier;
+      if (source[qualifierEnd - 1] === ".") {
+        let qualifierStart = qualifierEnd - 1;
+        while (/[a-zA-Z0-9_]/.test(source[qualifierStart - 1] ?? "")) qualifierStart -= 1;
+        qualifier = source.slice(qualifierStart, qualifierEnd - 1);
+      }
+      calls.push({ source: source.slice(identifierStart, end), start: identifierStart, end, qualifier });
       index = end;
     }
   }
@@ -1015,7 +1142,9 @@ function findGoFunctionBodies(source) {
     }
     const bodyEnd = findGoDelimitedEnd(source, bodyStart, "{", "}");
     if (bodyEnd === -1) break;
-    functions.push({ start: index, bodyStart, bodyEnd });
+    const header = source.slice(index, bodyStart);
+    const name = /^func\s+(?:\([^)]*\)\s*)?([a-zA-Z_][a-zA-Z0-9_]*)\s*\(/.exec(header)?.[1];
+    functions.push({ start: index, bodyStart, bodyEnd, name });
     index = bodyEnd;
   }
   return functions;
@@ -1129,6 +1258,32 @@ function maskGoNonCode(source) {
   return characters.join("");
 }
 
+function maskGoComments(source) {
+  const characters = [...source];
+  for (let index = 0; index < source.length;) {
+    let next = index;
+    if (source.startsWith("//", index)) {
+      const newline = source.indexOf("\n", index + 2);
+      next = newline === -1 ? source.length : newline;
+    } else if (source.startsWith("/*", index)) {
+      const end = source.indexOf("*/", index + 2);
+      next = end === -1 ? source.length : end + 2;
+    } else if (["\"", "'", "`"].includes(source[index])) {
+      index = skipGoNonCodeToken(source, index);
+      continue;
+    }
+    if (next === index) {
+      index += 1;
+      continue;
+    }
+    for (let cursor = index; cursor < next; cursor += 1) {
+      if (characters[cursor] !== "\n" && characters[cursor] !== "\r") characters[cursor] = " ";
+    }
+    index = next;
+  }
+  return characters.join("");
+}
+
 function parseGoUploadRecordingCall(call) {
   const functionMatch = /^(RecordUploadMetric|RecordUploadGauge)\s*\(/.exec(call.source);
   if (!functionMatch) return undefined;
@@ -1141,6 +1296,7 @@ function parseGoUploadRecordingCall(call) {
     recorder: functionMatch[1],
     metric,
     labelExpression: argumentsList[1].trim(),
+    qualifier: call.qualifier,
     source: call.source,
     start: call.start,
     end: call.end,

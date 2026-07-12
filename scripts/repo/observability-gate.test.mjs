@@ -197,6 +197,11 @@ test("V2-029 observability gate rejects arbitrary nonliteral values for all runt
   }
   assert.equal(checks.some((check) => check.code === "OBS-V2-029-RUNTIME-LABEL-VALUES" && check.status === "fail"), true);
   assert.equal(checks.some((check) => check.code === "OBS-V2-029-SIGNATURE-PRIVACY" && check.status === "fail"), true);
+
+  const strongRoot = await mkdtemp(join(tmpdir(), "zapna-observability-v2-029-strong-central-runtime-"));
+  await writeV2029ObservabilityFixture(strongRoot, { runtimeLabelMode: "unsafe_nonliteral", strongCentralRuntime: true });
+  const strongChecks = await observabilityGate.collectObservabilityChecks(strongRoot, "V2-029");
+  assert.equal(strongChecks.every((check) => check.status !== "fail"), true, JSON.stringify(strongChecks.filter((check) => check.status === "fail"), null, 2));
 });
 
 test("V2-004 observability gate rejects descriptor-only runtime telemetry", async () => {
@@ -466,9 +471,12 @@ var requiredMetrics = []MetricDescriptor{
   ${descriptors.join(",\n  ")},
 }
 
-func RecordUploadMetric(name string, labels map[string]string) error { return nil }
-func RecordUploadGauge(name string, labels map[string]string, value float64) error { return nil }
+${options.strongCentralRuntime ? "" : `func RecordUploadMetric(name string, labels map[string]string) error { return nil }
+func RecordUploadGauge(name string, labels map[string]string, value float64) error { return nil }`}
 `);
+  if (options.strongCentralRuntime) {
+    await writeV2029StrongCentralRuntime(root);
+  }
 
   const inertMetrics = new Set(options.inertCallsites ? ["upload_finalize_rejections_total", "upload_scanner_up"] : []);
   const localMapMetrics = new Set(["safe_local", "unsafe_local"].includes(options.runtimeLabelMode)
@@ -500,7 +508,7 @@ func RecordUploadGauge(name string, labels map[string]string, value float64) err
     : options.runtimeLabelMode === "unsafe_nonliteral" ? "uploadID, customerEmail, rawScannerVersion string" : "";
   await writeFileAt(root, "services/core/internal/uploads/telemetry.go", `package uploads
 
-import "services/core/internal/observability"
+import "github.com/zapna/core/internal/observability"
 
 func recordUploadTelemetry(${functionParameters}) {
 ${callsites}
@@ -542,6 +550,68 @@ function v2029UnsafeRuntimeExpression(label) {
   if (label === "kind") return "uploadID";
   if (label === "state" || label === "env") return "rawScannerVersion";
   return "customerEmail";
+}
+
+async function writeV2029StrongCentralRuntime(root) {
+  await writeFileAt(root, "services/core/internal/observability/storefront_runtime.go", `package observability
+
+var uploadMetricEnvironments = setOf("test", "local", "ci", "staging", "production", "development")
+var uploadMetricKinds = setOf("stock_sheet", "product_image")
+var uploadMetricResults = setOf("accepted", "rejected", "success", "failure", "retry", "ready", "not_ready", "clean", "infected", "limit_exceeded", "reclaimed", "blocked")
+var uploadMetricStates = setOf("requested", "uploaded", "finalize_pending", "scan_queued", "scanning", "processing", "ready", "cancelled", "failed_validation", "failed_processing", "quarantined", "deleted", "not_required", "queued", "clean", "infected", "failed", "not_started", "in_progress", "blocked_by_policy", "complete", "scan", "sheet_safety", "image_processing", "variant_policy")
+var uploadMetricProblemCodes = setOf("none", "upload.kind_not_allowed", "upload.content_type_not_allowed", "upload.size_limit_exceeded", "upload.checksum_mismatch", "upload.not_finalized", "upload.scan_pending", "upload.quarantined", "upload.deleted", "upload.wrong_store_or_outlet", "upload.feature_disabled", "request.validation_failed", "state.invalid_transition", "permission.denied", "object.not_found", "idempotency.key_missing", "idempotency.key_reuse", "idempotency.in_progress", "audit.write_unavailable", "system.internal", "system.dependency_unready")
+var forbiddenMetricLabels = map[string]struct{}{"upload_id": {}}
+
+func RecordUploadMetric(name string, labels map[string]string) error {
+  descriptor, _ := requiredMetricDescriptor(name)
+  safeLabels, values, err := safeUploadMetricLabels(name, descriptor, labels)
+  if err != nil { return err }
+  counter := storefrontMetricCounterFor(name, descriptor.Type, descriptor.Labels, values, nil)
+  return recordStorefrontOTelCounter(name, descriptor, safeLabels)
+}
+
+func RecordUploadGauge(name string, labels map[string]string, value float64) error {
+  descriptor, _ := requiredMetricDescriptor(name)
+  safeLabels, values, err := safeUploadMetricLabels(name, descriptor, labels)
+  if err != nil { return err }
+  counter := storefrontMetricCounterFor(name, descriptor.Type, descriptor.Labels, values, nil)
+  return recordStorefrontOTelGauge(name, descriptor, safeLabels, value)
+}
+
+func safeUploadMetricLabels(name string, descriptor MetricDescriptor, labels map[string]string) (map[string]string, []string, error) {
+  for key, value := range labels {
+    if _, forbidden := forbiddenMetricLabels[key]; forbidden { return nil, nil, errUnsafe }
+    if !slices.Contains(descriptor.Labels, key) || ContainsUnsafeTelemetryValue(value) { return nil, nil, errUnsafe }
+  }
+  for _, label := range descriptor.Labels {
+    value := labels[label]
+    if value == "" || !uploadMetricLabelValueAllowed(label, value) { return nil, nil, errUnsafe }
+  }
+  return labels, nil, nil
+}
+
+func uploadMetricLabelValueAllowed(label string, value string) bool {
+  switch label {
+  case "env": _, ok := uploadMetricEnvironments[value]; return ok
+  case "kind": _, ok := uploadMetricKinds[value]; return ok
+  case "result": _, ok := uploadMetricResults[value]; return ok
+  case "problem_code": _, ok := uploadMetricProblemCodes[value]; return ok
+  case "state": _, ok := uploadMetricStates[value]; return ok
+  default: return false
+  }
+}
+`);
+  await writeFileAt(root, "services/core/internal/observability/observability_test.go", `package observability
+
+func TestV2029UploadMetricRecorderRejectsUnsafeOrUnboundedLabels(t *testing.T) {
+  if err := RecordUploadMetric("upload_requests_total", map[string]string{"upload_id": "11111111-1111-4111-8111-111111111111"}); err == nil { t.Fatal("upload_id label accepted") }
+  if err := RecordUploadMetric("upload_requests_total", map[string]string{"env": "ClamAV-1.4.3"}); err == nil { t.Fatal("unbounded environment accepted") }
+  if err := RecordUploadMetric("upload_scan_transitions_total", map[string]string{"state": "customer-controlled-state"}); err == nil { t.Fatal("unbounded state accepted") }
+  if err := RecordUploadMetric("upload_finalize_rejections_total", map[string]string{"problem_code": "customer@example.com"}); err == nil { t.Fatal("unbounded problem code accepted") }
+}
+func TestV2029UploadGaugeRecorderRejectsInvalidValues(t *testing.T) { if err := RecordUploadGauge("upload_emergency_pause_active", map[string]string{"env": "test"}, 2); err == nil { t.Fatal("binary upload gauge accepted value above one") } }
+func TestV2029UploadTelemetryScrubberRejectsPrivateProviderAndContentData(t *testing.T) { if err := ValidateUploadTelemetryFields(map[string]string{"scanner reply": "ClamAV 1.4.3"}); err == nil { t.Fatal("scanner reply ClamAV 1.4.3 accepted") } }
+`);
 }
 
 async function writeV2004ObservabilityFixture(root, options = {}) {
