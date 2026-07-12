@@ -448,11 +448,10 @@ export async function evaluateV2029Final({ root = process.cwd(), packet, ledger,
   };
 }
 
-export async function validateV2029Final({ root = process.cwd(), packet, ledger, preReview, verdict, evaluation, pairSha, resultSha, configuredTargetSha } = {}) {
+export async function validateV2029Final({ root = process.cwd(), packet, ledger, preReview, verdict, evaluation, pairSha, resultSha, eventBaseSha, configuredTargetTipSha } = {}) {
   const pack = await import("./production-readiness-pack.ts");
-  if (configuredTargetSha !== undefined && configuredTargetSha !== ledger.target_sha) {
-    throw new Error("V2-029 configured PR target tip drifted from frozen T0.");
-  }
+  if (!eventBaseSha || eventBaseSha !== ledger.target_sha) throw new Error("V2-029 PR event base SHA drifted from frozen T0.");
+  if (!configuredTargetTipSha || configuredTargetTipSha !== ledger.target_sha) throw new Error("V2-029 configured target branch current tip drifted from frozen T0.");
   const expectedEvaluation = await evaluateV2029Final({ root, packet, ledger, preReview, verdict, evaluationHeadSha: pairSha });
   if (pack.sha256CanonicalJson(evaluation) !== pack.sha256CanonicalJson(expectedEvaluation)) {
     throw new Error("V2-029 final evaluation artifact binding is stale or changed.");
@@ -479,6 +478,8 @@ export async function validateV2029Final({ root = process.cwd(), packet, ledger,
     status: evaluation.status,
     verdict: evaluation.verdict,
     target_sha: ledger.target_sha,
+    event_base_sha: eventBaseSha,
+    configured_target_tip_sha: configuredTargetTipSha,
     base_sha: ledger.base_sha,
     reviewed_implementation_sha: ledger.reviewed_implementation_sha,
     pair_sha: pairSha,
@@ -491,12 +492,12 @@ export async function validateV2029Final({ root = process.cwd(), packet, ledger,
   };
 }
 
-export async function validateV2029StatusConfirmation({ root = process.cwd(), packet, ledger, preReview, verdict, evaluation, pairSha, resultSha, s2Validation, s2CommandMetadata, statusSha, configuredTargetSha } = {}) {
+export async function validateV2029StatusConfirmation({ root = process.cwd(), packet, ledger, preReview, verdict, evaluation, pairSha, resultSha, s2Validation, s2CommandMetadata, statusSha, eventBaseSha, configuredTargetTipSha } = {}) {
   const pack = await import("./production-readiness-pack.ts");
   if (verdict?.verdict !== "APPROVE_PRODUCTION_READY" || evaluation?.status !== "pass") {
     throw new Error("V2-029 S3 status confirmation requires an approving verdict and zero S2 evaluation.");
   }
-  const expectedS2 = await validateV2029Final({ root, packet, ledger, preReview, verdict, evaluation, pairSha, resultSha, configuredTargetSha });
+  const expectedS2 = await validateV2029Final({ root, packet, ledger, preReview, verdict, evaluation, pairSha, resultSha, eventBaseSha, configuredTargetTipSha });
   if (pack.sha256CanonicalJson(s2Validation) !== pack.sha256CanonicalJson(expectedS2)) {
     throw new Error("V2-029 immutable exact-S2 validation artifact is missing, stale, or changed.");
   }
@@ -505,6 +506,8 @@ export async function validateV2029StatusConfirmation({ root = process.cwd(), pa
     command: "repo:production-ready --spec V2-029 --phase final --mode validate",
     exit_code: 0,
     target_sha: ledger.target_sha,
+    event_base_sha: eventBaseSha,
+    configured_target_tip_sha: configuredTargetTipSha,
     result_sha: resultSha,
   };
   if (pack.sha256CanonicalJson(s2CommandMetadata) !== pack.sha256CanonicalJson(expectedCommandMetadata)) {
@@ -3091,14 +3094,16 @@ async function main() {
           pairSha: evaluation.evaluation_head_sha,
           resultSha: s2Validation.result_sha,
           statusSha: valueAfter("--result-sha"),
-          configuredTargetSha: valueAfter("--target-sha"),
+          eventBaseSha: valueAfter("--target-sha"),
+          configuredTargetTipSha: valueAfter("--configured-target-tip-sha"),
         });
       } else {
         result = await validateV2029Final({
           root, packet, ledger, preReview, verdict, evaluation,
           pairSha: valueAfter("--pair-sha") ?? evaluation.evaluation_head_sha,
           resultSha: valueAfter("--result-sha"),
-          configuredTargetSha: valueAfter("--target-sha"),
+          eventBaseSha: valueAfter("--target-sha"),
+          configuredTargetTipSha: valueAfter("--configured-target-tip-sha"),
         });
       }
     } else {

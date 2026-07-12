@@ -162,6 +162,24 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
+      - name: Fetch exact configured PR target tip
+        id: v2_029_target
+        shell: bash
+        env:
+          TARGET_BRANCH: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -euo pipefail
+          target_ref="refs/heads/$TARGET_BRANCH"
+          remote_ref="refs/remotes/v2-029-target/current"
+          git check-ref-format "$target_ref"
+          git fetch --no-tags --force origin "+$target_ref:$remote_ref"
+          test "$(git show-ref --hash --verify "$remote_ref" | wc -l)" -eq 1
+          target_tip="$(git rev-parse --verify "$remote_ref^{commit}")"
+          case "$target_tip" in
+            [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+            *) echo "configured target did not resolve to one full SHA-1 commit" >&2; exit 1 ;;
+          esac
+          echo "tip=$target_tip" >> "$GITHUB_OUTPUT"
       - name: Detect committed V2-029 final evaluation
         id: v2_029
         shell: bash
@@ -195,6 +213,7 @@ jobs:
         shell: bash
         env:
           TARGET_SHA: ${{ github.event.pull_request.base.sha }}
+          CONFIGURED_TARGET_TIP_SHA: ${{ steps.v2_029_target.outputs.tip }}
           RESULT_SHA: ${{ github.sha }}
           VALIDATION_STAGE: ${{ steps.v2_029.outputs.stage }}
         run: |
@@ -209,7 +228,7 @@ jobs:
           fi
           set +e
           corepack pnpm repo:production-ready -- --spec V2-029 --phase final --mode validate \
-            --target-sha "$TARGET_SHA" --result-sha "$RESULT_SHA" "${extra_args[@]}" \
+            --target-sha "$TARGET_SHA" --configured-target-tip-sha "$CONFIGURED_TARGET_TIP_SHA" --result-sha "$RESULT_SHA" "${extra_args[@]}" \
             --packet docs/release/production-readiness/v2-029/reviewer-packet.md \
             --ledger docs/release/production-readiness/v2-029/verification-commands.json \
             --pre-review docs/release/production-readiness/v2-029/pre-review-output.json \
@@ -218,7 +237,7 @@ jobs:
             --out artifacts/gates/v2-029-final-validation.json
           status=$?
           set -e
-          node -e "const fs=require('fs');const p='artifacts/gates/v2-029-final-validation-command.json';fs.mkdirSync('artifacts/gates',{recursive:true});fs.writeFileSync(p,JSON.stringify({schema_version:'v2-029-final-validation-command.v1',command:'repo:production-ready --spec V2-029 --phase final --mode validate',exit_code:Number(process.argv[1]),target_sha:process.env.TARGET_SHA,result_sha:process.env.RESULT_SHA},null,2)+'\\n')" "$status"
+          node -e "const fs=require('fs');const p='artifacts/gates/v2-029-final-validation-command.json';fs.mkdirSync('artifacts/gates',{recursive:true});fs.writeFileSync(p,JSON.stringify({schema_version:'v2-029-final-validation-command.v1',command:'repo:production-ready --spec V2-029 --phase final --mode validate',exit_code:Number(process.argv[1]),target_sha:process.env.TARGET_SHA,event_base_sha:process.env.TARGET_SHA,configured_target_tip_sha:process.env.CONFIGURED_TARGET_TIP_SHA,result_sha:process.env.RESULT_SHA},null,2)+'\\n')" "$status"
           exit "$status"
       - name: Upload exact-head V2-029 validation
         if: always() && steps.v2_029.outputs.ready == 'true'

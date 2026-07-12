@@ -175,6 +175,8 @@ test("V2-029 final validation proves T0-S0-S1-S2 and rejects non-allowlisted del
   const validation = await readiness.validateV2029Final({
     root: fixture.root, ...artifacts, preReview, verdict, evaluation,
     pairSha: reviewSha, resultSha,
+    eventBaseSha: fixture.targetSha,
+    configuredTargetTipSha: fixture.targetSha,
   });
   assert.equal(validation.status, "pass");
   assert.equal(validation.result_sha, resultSha);
@@ -186,8 +188,26 @@ test("V2-029 final validation proves T0-S0-S1-S2 and rejects non-allowlisted del
   v2029Git(fixture.root, ["commit", "-m", "unauthorized result delta"]);
   const badResultSha = v2029Git(fixture.root, ["rev-parse", "HEAD"]).stdout.trim();
   await assert.rejects(
-    readiness.validateV2029Final({ root: fixture.root, ...artifacts, preReview, verdict, evaluation, pairSha: reviewSha, resultSha: badResultSha }),
+    readiness.validateV2029Final({ root: fixture.root, ...artifacts, preReview, verdict, evaluation, pairSha: reviewSha, resultSha: badResultSha, eventBaseSha: fixture.targetSha, configuredTargetTipSha: fixture.targetSha }),
     /allowlist|delta/i,
+  );
+});
+
+test("V2-029 final validation rejects a configured target that advanced beyond frozen T0", async () => {
+  const fixture = await v2029FinalFixture();
+  v2029Git(fixture.root, ["checkout", "-b", "advanced-target", fixture.validationOptions.ledger.target_sha]);
+  await writeFixture(fixture.root, "target-advanced.txt", "new target tip\n");
+  v2029Git(fixture.root, ["add", "target-advanced.txt"]);
+  v2029Git(fixture.root, ["commit", "-m", "advance target"]);
+  const advancedTargetSha = v2029Git(fixture.root, ["rev-parse", "HEAD"]).stdout.trim();
+
+  await assert.rejects(
+    readiness.validateV2029Final({
+      ...fixture.validationOptions,
+      eventBaseSha: fixture.validationOptions.ledger.target_sha,
+      configuredTargetTipSha: advancedTargetSha,
+    }),
+    /configured.*target.*tip|target.*drift/i,
   );
 });
 
@@ -198,6 +218,9 @@ test("V2-029 workflow retains exact-head final validation artifact", async () =>
   assert.match(workflow, /v2-029-final-gate-validation-\$\{\{ github\.sha \}\}/);
   assert.match(workflow, /gh run download/);
   assert.match(workflow, /--s2-validation/);
+  assert.match(workflow, /git fetch --no-tags --force origin/);
+  assert.match(workflow, /refs\/remotes\/v2-029-target\/current/);
+  assert.match(workflow, /--configured-target-tip-sha/);
   assert.match(workflow, /retention-days:\s*30/);
 });
 
@@ -3178,7 +3201,11 @@ async function v2029FinalFixture() {
     artifacts,
     preReview,
     verdict,
-    validationOptions: { root: fixture.root, ...artifacts, preReview, verdict, evaluation, pairSha, resultSha },
+    validationOptions: {
+      root: fixture.root, ...artifacts, preReview, verdict, evaluation, pairSha, resultSha,
+      eventBaseSha: artifacts.ledger.target_sha,
+      configuredTargetTipSha: artifacts.ledger.target_sha,
+    },
   };
 }
 
@@ -3247,6 +3274,8 @@ function v2029S2CommandMetadata(resultSha, targetSha) {
     command: "repo:production-ready --spec V2-029 --phase final --mode validate",
     exit_code: 0,
     target_sha: targetSha,
+    event_base_sha: targetSha,
+    configured_target_tip_sha: targetSha,
     result_sha: resultSha,
   };
 }
