@@ -7,6 +7,8 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -88,6 +90,64 @@ func TestV2029UploadReadinessPostgresUsesScopedSafeProjectionsAndAudit(t *testin
 		  )
 	`).Scan(&registered); err != nil || registered != 2 {
 		t.Fatalf("readiness route registry count = %d, %v", registered, err)
+	}
+}
+
+func TestV2029UploadReadinessUpgradeAddsReadyAtToExistingSafeView(t *testing.T) {
+	ctx, pool := openUploadIntegrationPool(t)
+	fixture := seedUploadIntegrationScope(t, ctx, pool)
+	readyAt := time.Now().UTC().Truncate(time.Microsecond)
+	if err := enableReadinessIntegrationGuards(ctx, pool, fixture); err != nil {
+		t.Fatalf("enable readiness guards: %v", err)
+	}
+	stockID := seedReadyUpload(t, ctx, pool, fixture, KindStockSheet, readyAt)
+	imageID := seedReadyUpload(t, ctx, pool, fixture, KindProductImage, readyAt.Add(time.Second))
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin upgrade simulation: %v", err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(ctx) })
+	if _, err := tx.Exec(ctx, `
+		DROP VIEW v2029_upload_safe_metadata;
+		CREATE VIEW v2029_upload_safe_metadata
+		WITH (security_barrier = true, security_invoker = true)
+		AS
+		SELECT upload_id, tenant_id, store_id, outlet_id, kind, state,
+		  original_filename, declared_content_type, detected_content_type,
+		  final_size_bytes, content_sha256, scan_state, processing_state,
+		  uploaded_by_actor_id, created_at, updated_at
+		FROM upload_object
+		WHERE state <> 'deleted'
+		  AND deleted_at IS NULL;
+	`); err != nil {
+		t.Fatalf("install pre-Plan06 safe view: %v", err)
+	}
+	migration, err := os.ReadFile(filepath.Join("..", "..", "migrations", "202607100032_v2_029_internal_route_registry.sql"))
+	if err != nil {
+		t.Fatalf("read readiness upgrade migration: %v", err)
+	}
+	upgradeSQL, _, found := strings.Cut(string(migration), "INSERT INTO api_route_version")
+	if !found {
+		t.Fatal("readiness upgrade migration is missing its route registry boundary")
+	}
+	upgradeSQL = strings.Replace(upgradeSQL, "-- +goose Up", "", 1)
+	if _, err := tx.Exec(ctx, upgradeSQL); err != nil {
+		t.Fatalf("apply readiness safe-view upgrade: %v", err)
+	}
+
+	service := NewUploadReadinessService(NewPostgresUploadStore(tx), time.Now)
+	request := UploadRequestContext{
+		Scope: fixture.scope, ActorType: "service", ActorID: "service:v2-033-parser",
+		RequestID: uuid.NewString(), TraceID: "trace-upgrade",
+	}
+	if _, err := service.ReadyForParse(ctx, request, stockID); err != nil {
+		t.Fatalf("ready-for-parse after upgrade: %v", err)
+	}
+	request.ActorID = "service:v2-025-image"
+	request.RequestID = uuid.NewString()
+	if _, err := service.ReadyImage(ctx, request, imageID); err != nil {
+		t.Fatalf("ready-image after upgrade: %v", err)
 	}
 }
 

@@ -42,3 +42,22 @@ func TestScopeMatchesEveryOperationalDimensionExactly(t *testing.T) {
 		}
 	}
 }
+
+func TestScopeCanonicalUUIDs(t *testing.T) {
+	valid := Scope{
+		TenantID: "11111111-1111-4111-8111-111111111111",
+		StoreID:  "22222222-2222-4222-8222-222222222222",
+		OutletID: "33333333-3333-4333-8333-333333333333",
+	}
+	if !valid.CanonicalUUIDs() {
+		t.Fatal("canonical UUID scope rejected")
+	}
+	valid.TenantID = "tenant-not-a-uuid"
+	if valid.CanonicalUUIDs() {
+		t.Fatal("malformed tenant scope accepted")
+	}
+	valid.TenantID = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
+	if valid.CanonicalUUIDs() {
+		t.Fatal("non-canonical uppercase tenant scope accepted")
+	}
+}

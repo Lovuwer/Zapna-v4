@@ -3,7 +3,11 @@
 // dependencies, so callers cannot substitute client scope for loaded scope.
 package tenantscope
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/google/uuid"
+)
 
 // Scope is the minimum complete operational lineage for Phase 1 records.
 type Scope struct {
@@ -17,6 +21,23 @@ func (scope Scope) Complete() bool {
 	return componentComplete(scope.TenantID) &&
 		componentComplete(scope.StoreID) &&
 		componentComplete(scope.OutletID)
+}
+
+// CanonicalUUIDs reports whether the complete operational lineage uses the
+// canonical UUID identity shape required by PostgreSQL-backed tenant data.
+// Callers at configuration boundaries should use this stricter predicate so a
+// syntactically complete but unusable scope cannot enter runtime authority.
+func (scope Scope) CanonicalUUIDs() bool {
+	if !scope.Complete() {
+		return false
+	}
+	for _, value := range []string{scope.TenantID, scope.StoreID, scope.OutletID} {
+		parsed, err := uuid.Parse(value)
+		if err != nil || parsed.String() != value {
+			return false
+		}
+	}
+	return true
 }
 
 // Matches requires two complete, byte-for-byte identical scopes. Callers must

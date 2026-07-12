@@ -1,4 +1,15 @@
 -- +goose Up
+CREATE OR REPLACE VIEW v2029_upload_safe_metadata
+WITH (security_barrier = true, security_invoker = true)
+AS
+SELECT upload_id, tenant_id, store_id, outlet_id, kind, state,
+  original_filename, declared_content_type, detected_content_type,
+  final_size_bytes, content_sha256, scan_state, processing_state,
+  uploaded_by_actor_id, created_at, updated_at, ready_at
+FROM upload_object
+WHERE state <> 'deleted'
+  AND deleted_at IS NULL;
+
 INSERT INTO api_route_version (
   route_version_id, namespace_id, route_pattern, method, api_major, schema_version,
   status, auth_class, idempotency_required, force_upgrade_allowed, kill_switch_allowed,

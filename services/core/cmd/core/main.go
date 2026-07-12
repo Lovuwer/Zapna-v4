@@ -19,7 +19,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -28,6 +27,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zapna/core/internal/actorref"
 	"github.com/zapna/core/internal/api"
 	"github.com/zapna/core/internal/apiversioning"
 	"github.com/zapna/core/internal/audit"
@@ -43,11 +43,6 @@ import (
 	"github.com/zapna/core/internal/sourcetruth"
 	"github.com/zapna/core/internal/tenantscope"
 	"github.com/zapna/core/internal/uploads"
-)
-
-var (
-	runtimeCatalogPublishSafeActorRefPattern = regexp.MustCompile(`^[a-z_]+:[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
-	runtimeCatalogPublishSafeHashPattern     = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
 type envLookup func(string) (string, bool)
@@ -3428,20 +3423,7 @@ func catalogSnapshotServiceTokenAuthConfigured(config runtimeConfig) bool {
 }
 
 func safeRuntimeCatalogPublishActorRef(value string) bool {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return false
-	}
-	if api.IsUUID(value) || runtimeCatalogPublishSafeHashPattern.MatchString(value) {
-		return true
-	}
-	if !runtimeCatalogPublishSafeActorRefPattern.MatchString(value) {
-		return false
-	}
-	if strings.ContainsAny(value, "@/\\ \t\r\n") {
-		return false
-	}
-	return true
+	return actorref.Valid(value)
 }
 
 func validateRuntimeStepUpTokenConfig(config runtimeConfig) error {

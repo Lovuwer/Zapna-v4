@@ -691,7 +691,7 @@ const v2029SupportQueryNames = [
   "RevokeV2029UploadSupportCase",
   "ResolveV2029UploadSupportCase",
 ];
-const v2029SafeUploadProjectionColumns = [
+const v2029BaseSafeUploadProjectionColumns = [
   "upload_id",
   "tenant_id",
   "store_id",
@@ -708,6 +708,9 @@ const v2029SafeUploadProjectionColumns = [
   "uploaded_by_actor_id",
   "created_at",
   "updated_at",
+];
+const v2029SafeUploadProjectionColumns = [
+  ...v2029BaseSafeUploadProjectionColumns,
   "ready_at",
 ];
 const v2032GuardrailEventMigrationPath = `${migrationDir}/202607050032_v2_032_source_truth_guardrail_event.sql`;
@@ -4058,8 +4061,12 @@ function v2029RepositoryFinalStateIsStrict(
   const relatedFunctionInventory = v2029FunctionInventory(relatedStatements);
   const ownedTriggerInventory = v2029TriggerInventory(statements);
   const relatedTriggerInventory = v2029TriggerInventory(relatedStatements);
-  const ownedViewInventory = v2029ViewInventory(statements);
-  const relatedViewInventory = v2029ViewInventory(relatedStatements);
+  const ownedViewInventory = v2029ViewInventory(
+    v2029EffectiveViewStatements(statements),
+  );
+  const relatedViewInventory = v2029ViewInventory(
+    v2029EffectiveViewStatements(relatedStatements),
+  );
   const ownedRLSInventory = v2029RLSInventory(statements);
   const relatedRLSInventory = v2029RLSInventory(relatedStatements);
   const expectedRLSInventory = v2029UploadTables.flatMap((table) => [
@@ -4097,8 +4104,8 @@ function v2029RepositoryFinalStateIsStrict(
     exactStringSet(relatedTriggerInventory, [v2029ApprovalTransitionTrigger]) &&
     exactStringSet(ownedViewInventory, v2029ExpectedViewNames) &&
     exactStringSet(relatedViewInventory, v2029ExpectedViewNames) &&
-    v2029ViewsAreExact(sql) &&
-    v2029ViewsAreExact(relatedSQL) &&
+    v2029EffectiveViewsAreExact(sql) &&
+    v2029EffectiveViewsAreExact(relatedSQL) &&
     v2029AuthorityFunctionsAreExact(sql) &&
     v2029AuthorityFunctionsAreExact(relatedSQL) &&
     v2029WorkerTimingFunctionsAreExact(sql) &&
@@ -4169,7 +4176,7 @@ function v2029TriggerInventory(statements) {
 function v2029ViewInventory(statements) {
   return statements
     .map((statement) => {
-      const match = /^CREATE\s+VIEW\s+(v2029_[A-Za-z0-9_]+)\b/i.exec(
+      const match = /^CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+(v2029_[A-Za-z0-9_]+)\b/i.exec(
         oneLine(statement),
       );
       return (match?.[1] ?? "").toLowerCase();
@@ -4177,23 +4184,27 @@ function v2029ViewInventory(statements) {
     .filter((name) => name !== "");
 }
 
-function v2029ViewsAreExact(sql) {
+function v2029ViewsAreExact(
+  sql,
+  safeProjectionColumns = v2029BaseSafeUploadProjectionColumns,
+) {
   const statements = topLevelSQLStatements(sql);
   const viewStatements = statements.filter((statement) =>
-    /^CREATE\s+VIEW\s+v2029_/i.test(oneLine(statement)),
+    /^CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+v2029_/i.test(oneLine(statement)),
   );
   return (
     exactStringSet(v2029ViewInventory(viewStatements), v2029ExpectedViewNames) &&
     v2029SafeMetadataViewIsExact(
       viewStatements.find((statement) =>
-        /^CREATE\s+VIEW\s+v2029_upload_safe_metadata\b/i.test(
+        /^CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+v2029_upload_safe_metadata\b/i.test(
           oneLine(statement),
         ),
       ) ?? "",
+      safeProjectionColumns,
     ) &&
     v2029SupportAuthorityViewIsExact(
       viewStatements.find((statement) =>
-        /^CREATE\s+VIEW\s+v2029_upload_support_authority\b/i.test(
+        /^CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+v2029_upload_support_authority\b/i.test(
           oneLine(statement),
         ),
       ) ?? "",
@@ -4201,10 +4212,32 @@ function v2029ViewsAreExact(sql) {
   );
 }
 
+function v2029EffectiveViewStatements(statements) {
+  const effective = new Map();
+  for (const statement of statements) {
+    const name = v2029ViewInventory([statement])[0] ?? "";
+    if (name !== "") {
+      effective.set(name, statement);
+    }
+  }
+  return Array.from(effective.values());
+}
+
+function v2029EffectiveViewsAreExact(sql) {
+  const statements = v2029EffectiveViewStatements(topLevelSQLStatements(sql));
+  return v2029ViewsAreExact(
+    statements.map((statement) => `${statement};`).join("\n"),
+    v2029SafeUploadProjectionColumns,
+  );
+}
+
 function v2029ViewStatementIsCanonical(statement) {
   const viewName = v2029ViewInventory([statement])[0] ?? "";
   if (viewName === "v2029_upload_safe_metadata") {
-    return v2029SafeMetadataViewIsExact(statement);
+    return v2029SafeMetadataViewIsExact(
+      statement,
+      v2029BaseSafeUploadProjectionColumns,
+    ) || v2029SafeMetadataViewIsExact(statement, v2029SafeUploadProjectionColumns);
   }
   if (viewName === "v2029_upload_support_authority") {
     return v2029SupportAuthorityViewIsExact(statement);
@@ -4212,9 +4245,12 @@ function v2029ViewStatementIsCanonical(statement) {
   return false;
 }
 
-function v2029SafeMetadataViewIsExact(statement) {
+function v2029SafeMetadataViewIsExact(
+  statement,
+  expectedColumns = v2029BaseSafeUploadProjectionColumns,
+) {
   const parsed =
-    /^CREATE\s+VIEW\s+v2029_upload_safe_metadata\s+WITH\s*\(([^)]*)\)\s+AS\s+SELECT\s+([\s\S]*?)\s+FROM\s+upload_object\s+WHERE\s+([\s\S]*)$/i.exec(
+    /^CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+v2029_upload_safe_metadata\s+WITH\s*\(([^)]*)\)\s+AS\s+SELECT\s+([\s\S]*?)\s+FROM\s+upload_object\s+WHERE\s+([\s\S]*)$/i.exec(
       stripSQLComments(statement).trim(),
     );
   if (!parsed || !v2029ViewOptionsAreExact(parsed[1] ?? "")) {
@@ -4226,7 +4262,7 @@ function v2029SafeMetadataViewIsExact(statement) {
     .filter(Boolean);
   const predicates = splitTopLevelAnd(oneLine(parsed[3] ?? ""));
   return (
-    exactStringSet(columns, v2029SafeUploadProjectionColumns) &&
+    exactStringSet(columns, expectedColumns) &&
     predicates.length === 2 &&
     v2029SQLExpressionIsExact(predicates[0] ?? "", "state <> 'deleted'") &&
     v2029SQLExpressionIsExact(predicates[1] ?? "", "deleted_at IS NULL")
@@ -4383,7 +4419,7 @@ function v2029RepositoryStatementIsCanonical(
       v2029ApprovalTransitionTrigger,
     ]);
   }
-  if (/^CREATE\s+VIEW\s+v2029_/i.test(normalized)) {
+  if (/^CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+v2029_/i.test(normalized)) {
     return v2029ViewStatementIsCanonical(statement);
   }
   const functionName = v2029CreatedFunctionName(statement);

@@ -267,11 +267,34 @@ func validateRuntimeUploadConfig(config runtimeConfig) error {
 
 func uploadReadinessConsumerAuthConfigured(config runtimeConfig) bool {
 	return uploadReadinessServiceTokenConfigured(config, false) && uploadReadinessServiceTokenConfigured(config, true) &&
-		config.UploadReadyForParseTokenHash != config.UploadReadyImageTokenHash &&
-		config.UploadReadyForParseActorID != config.UploadReadyImageActorID &&
+		nonEmptyValuesAreDistinct(
+			config.UploadReadyForParseTokenHash, config.UploadReadyImageTokenHash,
+			config.AdminBearerTokenSHA256, config.SourceTruthGuardrailTokenHash, config.SourceTruthDiagnosticsTokenHash,
+			config.CatalogReadTokenHash, config.CatalogPublishTokenHash, config.CatalogSnapshotTokenHash,
+		) &&
+		nonEmptyValuesAreDistinct(
+			config.UploadReadyForParseActorID, config.UploadReadyImageActorID,
+			config.SourceTruthDiagnosticsActorID, config.CatalogReadActorID, config.CatalogPublishActorID,
+			config.CatalogSnapshotActorID, config.UploadFinalizerActorID,
+		) &&
 		config.UploadReadyForParseTenantID == config.UploadReadyImageTenantID &&
 		config.UploadReadyForParseStoreID == config.UploadReadyImageStoreID &&
 		config.UploadReadyForParseOutletID == config.UploadReadyImageOutletID
+}
+
+func nonEmptyValuesAreDistinct(values ...string) bool {
+	seen := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		if _, duplicate := seen[value]; duplicate {
+			return false
+		}
+		seen[value] = struct{}{}
+	}
+	return true
 }
 
 func uploadReadinessServiceTokenConfigured(config runtimeConfig, image bool) bool {
@@ -281,7 +304,7 @@ func uploadReadinessServiceTokenConfigured(config runtimeConfig, image bool) boo
 		tokenHash, actorID = config.UploadReadyImageTokenHash, config.UploadReadyImageActorID
 		scope = uploads.Scope{TenantID: config.UploadReadyImageTenantID, StoreID: config.UploadReadyImageStoreID, OutletID: config.UploadReadyImageOutletID}
 	}
-	return validServiceTokenSHA256(tokenHash) && safeRuntimeCatalogPublishActorRef(actorID) && scope.Complete()
+	return validServiceTokenSHA256(tokenHash) && safeRuntimeCatalogPublishActorRef(actorID) && scope.CanonicalUUIDs()
 }
 
 func uploadStorageReferenceKeyring(config runtimeConfig) (*uploads.StorageReferenceKeyring, error) {

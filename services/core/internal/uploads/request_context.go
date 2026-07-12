@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/zapna/core/internal/actorref"
 )
 
 // validateUploadRequestContext is the single identity-and-scope validation
@@ -18,10 +19,17 @@ func validateUploadRequestContext(request UploadRequestContext, uploadID string)
 			return ErrUploadConfiguration
 		}
 	}
-	for _, value := range []string{request.ActorID, request.RequestID, uploadID} {
+	for _, value := range []string{request.RequestID, uploadID} {
 		if _, err := uuid.Parse(value); err != nil {
 			return ErrUploadConfiguration
 		}
+	}
+	if request.ActorType == "service" || request.ActorType == "worker" {
+		if !actorref.Valid(request.ActorID) {
+			return ErrUploadConfiguration
+		}
+	} else if _, err := uuid.Parse(request.ActorID); err != nil {
+		return ErrUploadConfiguration
 	}
 	return nil
 }

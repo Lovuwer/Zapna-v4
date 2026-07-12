@@ -58,6 +58,19 @@ func TestUploadReadinessReturnsNarrowAuditedConsumerProjections(t *testing.T) {
 	assertReadinessAudit(t, imageStore.audits, "upload.ready_image.read", "upload.ready_image.read")
 }
 
+func TestUploadReadinessAcceptsCanonicalServiceActorIdentity(t *testing.T) {
+	store := &memoryReadinessStore{record: readyUploadRecord(KindStockSheet, time.Now().UTC()), guards: healthyCreateGuards()}
+	request := validFinalizeCommand().Request
+	request.ActorType = "service"
+	request.ActorID = "service:v2-033-parser"
+
+	if _, err := NewUploadReadinessService(store, time.Now).ReadyForParse(
+		context.Background(), request, store.record.UploadID,
+	); err != nil {
+		t.Fatalf("ReadyForParse with canonical service actor: %v", err)
+	}
+}
+
 func TestUploadReadinessFailsClosedForUnsafeKindStateScopeGuardAndAudit(t *testing.T) {
 	readyAt := time.Date(2026, 7, 12, 12, 0, 0, 0, time.UTC)
 	tests := []struct {

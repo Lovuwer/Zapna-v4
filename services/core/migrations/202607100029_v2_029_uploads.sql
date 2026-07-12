@@ -209,7 +209,7 @@ AS
 SELECT upload_id, tenant_id, store_id, outlet_id, kind, state,
   original_filename, declared_content_type, detected_content_type,
   final_size_bytes, content_sha256, scan_state, processing_state,
-  uploaded_by_actor_id, created_at, updated_at, ready_at
+  uploaded_by_actor_id, created_at, updated_at
 FROM upload_object
 WHERE state <> 'deleted'
   AND deleted_at IS NULL;

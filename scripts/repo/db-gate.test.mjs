@@ -351,6 +351,34 @@ test("V2-029 database gate rejects later migration weakening", async () => {
   }
 });
 
+test("V2-029 database gate accepts an exact additive safe-view upgrade", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2029-safe-view-upgrade");
+  const migration = validV2029UploadMigrationFixture();
+  await writeV2029Migration(root, migration);
+  await writeV2029Queries(root, validV2029UploadQueriesFixture());
+  const safeView = migration.match(
+    /CREATE VIEW v2029_upload_safe_metadata[\s\S]*?deleted_at IS NULL;/i,
+  )?.[0];
+  assert.ok(safeView, "fixture must contain the canonical safe metadata view");
+  await writeSourceFile(
+    root,
+    "services/core/migrations/202607100032_v2_029_safe_view_upgrade.sql",
+    `-- +goose Up\n${safeView
+      .replace(/^CREATE VIEW/i, "CREATE OR REPLACE VIEW")
+      .replace("uploaded_by_actor_id, created_at, updated_at", "uploaded_by_actor_id, created_at, updated_at, ready_at")}`,
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  for (const code of v2029UploadGateCodes) {
+    assert.equal(
+      checks.find((check) => check.code === code)?.status,
+      "pass",
+      `${code} must accept an exact forward-only replacement of the owned safe view`,
+    );
+  }
+});
+
 test("V2-029 database gate ignores unrelated later migration work", async () => {
   const root = await fixtureRoot("zapna-db-gate-v2029-unrelated-later-work");
   await writeV2029Migration(root, validV2029UploadMigrationFixture());
@@ -4988,6 +5016,17 @@ async function writeV2029Migration(root, sql) {
     join(root, "services/core/migrations/202607100029_v2_029_uploads.sql"),
     sql,
   );
+  const safeView = sql.match(
+    /CREATE VIEW v2029_upload_safe_metadata[\s\S]*?deleted_at IS NULL;/i,
+  )?.[0];
+  if (safeView) {
+    await writeFile(
+      join(root, "services/core/migrations/202607100032_v2_029_safe_view_upgrade.sql"),
+      `-- +goose Up\n${safeView
+        .replace(/^CREATE VIEW/i, "CREATE OR REPLACE VIEW")
+        .replace("uploaded_by_actor_id, created_at, updated_at", "uploaded_by_actor_id, created_at, updated_at, ready_at")}\n`,
+    );
+  }
 }
 
 async function writeV2029Queries(root, sql) {
