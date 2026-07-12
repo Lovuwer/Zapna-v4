@@ -6,7 +6,7 @@
 
 This direction is a required design and review gate for all remaining work. In particular, the SQL-contract verifier must be implemented as a deep reusable module under `tools/gate-runner`, not as more V2-033-local regex or slicing logic in `scripts/repo/db-gate.ts` or `scripts/repo/db-gate.test.mjs`.
 
-## Current Resume Point: Plan 07 XLSX Safety And Streaming
+## Current Resume Point: Plan 09 Blocked On V2-029 Plan 06
 
 `MODEL-ORCHESTRATION` is active for this worktree at commit `cbf1b54`. The root `AGENTS.md` links `docs/agent-guides/model-orchestration.md`; GPT-5.6 owns implementation, Terra owns architecture/adjudication/readiness, Luna owns forensic review, and GPT-5.4/GPT-5.5 are prohibited.
 
@@ -35,6 +35,17 @@ transactional row streaming, strict decoded-text policy, physical-row evidence,
 and file/row/cell/timeout limits. Evidence is under `reviews/05-csv/`. The pilot
 CSV remains `external_evidence`. Plan 07 is now authorized.
 
+Plan 07 is implemented at `be7a36b`, with relationship/package hardening at
+`ed901f3` and final formula/OPC-target repair at `12771f6`. Terra adjudicated
+all material findings before repair. Final Terra architecture, Luna OOXML
+security, and Luna resource/cleanup R3 reviews found no remaining P0-P2 issues
+and returned `APPROVE_SLICE_SCOPE` with `BLOCK_NOT_PRODUCTION_READY`. Evidence
+is under `reviews/07-xlsx/`. The representative pilot XLSX remains
+`external_evidence`; the only security-gate failure is inherited Gitleaks.
+Plans 01-08 are complete for independent scope. Plan 09 is blocked because the
+remote V2-029 branch still lists Plans 05 and 06 pending and has not published
+the verified readiness DTO/opaque byte-handle contract.
+
 Plan 01G implementation is now committed at `797c090` plus benign-family evidence repair `0bf67d4`. The final exhaustive run reparsed all 23,636 source-changing mutations with zero synthetic attempts in 168.052 seconds, and five benign families were reparsed through the same shared mutation/parser seam. Manifest v2 owns 71 units, 12 SQLC directives, all 10 SQLC v1.29 cardinalities, and nine balanced nonnested Goose blocks. The three forbidden production files remain byte-identical to `7fadb71`. Plan 01H review remains the next gate; this progress statement is not slice approval.
 
 Plan 01H then recorded a narrow `BLOCK_SLICE_SCOPE` grammar finding. The plan repair is committed at `25d9024` and implementation at `c7293d0`: SQLC directives now require exact canonical ASCII spelling, every SQLC/Goose-like candidate fails closed unless canonical, and manifest v2 owns all 20 ordered Goose annotations in the accepted migration. The required uncontended serial run passed 20/20 tests with 23,636 real parses, zero synthetic attempts, 198.023 seconds exhaustive and 200.731 seconds total. Adapter and production SQL files remain unchanged.
@@ -53,9 +64,9 @@ Plan 01D R2 is now unanimously review-clean for slice scope at `5d7ceab`. Read-o
 - Branch: `codex/v2-033-parser-staging`
 - Planning base before this progress commit: `82f1778af583d7f24551f9c2dca297b18fec8aa2`
 - Branch position: 10 commits ahead of `origin/main` when this file was created.
-- Remote branch has not been pushed and no PR has been opened.
-- Authorized implementation scope remains V2-033 independent work only. Do not integrate V2-029 and do not begin Plan 09 or later.
-- Plans 03-08 have not started because the repaired schema/verifier review gate is still blocked.
+- Draft PR: `https://github.com/Lovuwer/Zapna-v4/pull/4`.
+- The remote branch is pushed through the Plan 06 evidence commit; the Plan 08 evidence commit is the next push.
+- Authorized independent implementation scope through Plan 08 is complete. Do not integrate V2-029 or begin Plan 09 until V2-029 Plan 06 is review-clean and pushed.
 
 ## Completed Work
 
@@ -132,13 +143,13 @@ Plan 01F must be read-only and use:
 
 Plan 01C must not start until Plan 01F records `APPROVE_SLICE_SCOPE`. Plan 01B is historical blocked evidence and must not receive a third local regex-patch loop.
 
-## Remaining Independent Delivery Sequence
+## Independent Delivery Sequence Status
 
-1. Execute Plan 02A with strict TDD and fresh current-source evidence.
-2. Run Plan 02B's three independent read-only review scopes; repair and repeat only for material findings.
-3. Rerun the Plan 02 umbrella schema/RLS/immutability review after Plan 02B records `APPROVE_SLICE_SCOPE`.
-4. Push `codex/v2-033-parser-staging` and open the single draft PR only after the repaired schema boundary is review-clean.
-5. Execute implementation/review pairs `03->04`, `05->06`, and `07->08` sequentially, then stop without integrating V2-029 or starting Plan 09.
+1. Plans 01-02 persistence, RLS, privileges, and current-source verifier: complete and review-clean.
+2. Plans 03-04 domain normalization and guards: complete and review-clean.
+3. Plans 05-06 streaming CSV parser: complete and review-clean.
+4. Plans 07-08 XLSX safety and streaming parser: complete and review-clean.
+5. Plan 09+: blocked on the verified V2-029 Plan 06 consumer boundary; no mock or parallel upload contract is permitted.
 
 The missing representative pilot CSV/XLSX remains `external_evidence`: Plans 05-08 may receive slice approval with that classification, but full production readiness remains blocked.
 

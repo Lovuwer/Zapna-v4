@@ -1,0 +1,24 @@
+{
+  "schema_version": "finding-resolution.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-08",
+  "initial_implementation": "be7a36bbe32c3c2c335403cc50901a8441b323da",
+  "r1_repair": "ed901f3ee074f6ca2c04605f139cc3692745b844",
+  "r2_repair": "12771f6a43b19e5f024459ba571d6f1f10807188",
+  "resolved_findings": [
+    {"id": "XLSX-RELATIONSHIP-WORKSHEET", "status": "resolved", "adjudication": "CONFIRMED_MATERIAL"},
+    {"id": "XLSX-ACTIVE-CONTENT", "status": "resolved", "adjudication": "CONFIRMED_MATERIAL"},
+    {"id": "XLSX-XML-RESOURCE-BOUNDS", "status": "resolved", "adjudication": "CONFIRMED_MATERIAL"},
+    {"id": "XLSX-RELATIONSHIP-TARGETS", "status": "resolved", "adjudication": "CONFIRMED_MATERIAL"},
+    {"id": "XLSX-ROW-ALIGNMENT", "status": "resolved", "adjudication": "CONFIRMED_MATERIAL"},
+    {"id": "XLSX-FORMULA-ELEMENTS", "status": "resolved", "adjudication": "CONFIRMED_MATERIAL"},
+    {"id": "XLSX-STANDARD-OPC-TARGETS", "status": "resolved", "adjudication": "CONFIRMED_MATERIAL"}
+  ],
+  "final_findings": [],
+  "reviewers": [
+    {"role": "Terra XLSX safety architecture", "reasoning_effort": "xhigh", "round": "R3", "read_only": true, "p0_p2_findings": 0, "slice_scope_verdict": "APPROVE_SLICE_SCOPE", "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"},
+    {"role": "Luna OOXML security", "reasoning_effort": "xhigh", "round": "R3", "read_only": true, "p0_p2_findings": 0, "slice_scope_verdict": "APPROVE_SLICE_SCOPE", "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"},
+    {"role": "Luna resource and cleanup", "reasoning_effort": "xhigh", "round": "R3", "read_only": true, "p0_p2_findings": 0, "slice_scope_verdict": "APPROVE_SLICE_SCOPE", "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"}
+  ],
+  "aggregate_verdict": {"slice_scope_verdict": "APPROVE_SLICE_SCOPE", "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY", "next_plan": "BLOCKED_ON_V2-029-06"}
+}
