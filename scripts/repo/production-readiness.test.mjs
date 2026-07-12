@@ -23,6 +23,158 @@ const V2_004_TEST_ROLLBACK_CONTROLS = [
   "api.webhook_dispatch_enabled.razorpay",
 ];
 
+test("V2-029 immutable pack is deterministic and records complete rename/delete/add identities", async () => {
+  const fixture = await v2029GitFixture();
+  const first = await pack.createV2029ImmutableArtifacts(v2029PackOptions(fixture));
+  const second = await pack.createV2029ImmutableArtifacts(v2029PackOptions(fixture));
+
+  assert.deepEqual(first, second);
+  assert.equal(first.ledger.target_sha, fixture.targetSha);
+  assert.equal(first.ledger.base_sha, fixture.targetSha);
+  assert.equal(first.ledger.reviewed_implementation_sha, fixture.reviewedSha);
+  assert.deepEqual(first.ledger.manifest.map((entry) => entry.status), ["A", "D", "R100"]);
+  const rename = first.ledger.manifest.find((entry) => entry.status === "R100");
+  assert.equal(rename.old_path, "old-name.txt");
+  assert.equal(rename.new_path, "new-name.txt");
+  assert.match(rename.old.sha256, /^sha256:[a-f0-9]{64}$/);
+  assert.equal(rename.old.sha256, rename.new.sha256);
+  assert.match(first.packet.ledger_sha256, /^sha256:[a-f0-9]{64}$/);
+  assert.equal((await pack.verifyV2029ImmutableArtifacts(v2029PackOptions(fixture), first)).ok, true);
+});
+
+test("V2-029 immutable pack rejects divergent target and dishonest base", async () => {
+  const fixture = await v2029GitFixture();
+  const divergent = v2029Git(fixture.root, ["checkout", "--orphan", "other"]);
+  assert.equal(divergent.status, 0);
+  await writeFixture(fixture.root, "other.txt", "other\n");
+  v2029Git(fixture.root, ["add", "other.txt"]);
+  v2029Git(fixture.root, ["commit", "-m", "other"]);
+  const otherSha = v2029Git(fixture.root, ["rev-parse", "HEAD"]).stdout.trim();
+  v2029Git(fixture.root, ["checkout", fixture.reviewedSha]);
+
+  await assert.rejects(
+    pack.createV2029ImmutableArtifacts(v2029PackOptions(fixture, { targetSha: otherSha, baseSha: otherSha })),
+    /ancestor|merge base/i,
+  );
+  await assert.rejects(
+    pack.createV2029ImmutableArtifacts(v2029PackOptions(fixture, { baseSha: fixture.reviewedSha })),
+    /base.*target|merge base/i,
+  );
+});
+
+test("V2-029 immutable pack verifier rejects omitted and stale manifest entries", async () => {
+  const fixture = await v2029GitFixture();
+  const artifacts = await pack.createV2029ImmutableArtifacts(v2029PackOptions(fixture));
+  const omitted = structuredClone(artifacts);
+  omitted.ledger.manifest.pop();
+  const stale = structuredClone(artifacts);
+  stale.ledger.reviewed_implementation_sha = fixture.targetSha;
+
+  assert.equal((await pack.verifyV2029ImmutableArtifacts(v2029PackOptions(fixture), omitted)).ok, false);
+  assert.equal((await pack.verifyV2029ImmutableArtifacts(v2029PackOptions(fixture), stale)).ok, false);
+});
+
+test("V2-029 atomic pack publishes only the packet and ledger and leaves neither on staging failure", async () => {
+  const fixture = await v2029GitFixture();
+  const out = "artifacts/v2-029/packet.json";
+  const ledgerOut = "artifacts/v2-029/ledger.json";
+  await pack.writeV2029ImmutablePack(v2029PackOptions(fixture, { out, ledgerOut }));
+  assert.deepEqual(v2029StatusPaths(fixture.root), [out, ledgerOut].sort());
+
+  const blockedFixture = await v2029GitFixture();
+  await writeFixture(blockedFixture.root, "blocked-parent", "not a directory\n");
+  v2029Git(blockedFixture.root, ["add", "blocked-parent"]);
+  v2029Git(blockedFixture.root, ["commit", "-m", "block parent"]);
+  const blockedReviewedSha = v2029Git(blockedFixture.root, ["rev-parse", "HEAD"]).stdout.trim();
+  await assert.rejects(pack.writeV2029ImmutablePack(v2029PackOptions(blockedFixture, {
+    reviewedSha: blockedReviewedSha,
+    out,
+    ledgerOut: "blocked-parent/ledger.json",
+  })));
+  assert.equal(v2029StatusPaths(blockedFixture.root).includes(out), false);
+});
+
+test("V2-029 pre-review binds the independently verified immutable pair", async () => {
+  const fixture = await v2029GitFixture();
+  const artifacts = await pack.createV2029ImmutableArtifacts(v2029PackOptions(fixture));
+  const preReview = await readiness.evaluateV2029PreReview({
+    root: fixture.root,
+    packet: artifacts.packet,
+    ledger: artifacts.ledger,
+  });
+
+  assert.equal(preReview.status, "pass");
+  assert.equal(preReview.target_sha, fixture.targetSha);
+  assert.equal(preReview.reviewed_implementation_sha, fixture.reviewedSha);
+  assert.equal(preReview.packet_sha256, pack.sha256CanonicalJson(artifacts.packet));
+  assert.equal(preReview.ledger_sha256, pack.sha256CanonicalJson(artifacts.ledger));
+});
+
+test("V2-029 final evaluation requires an exact verdict binding", async () => {
+  const fixture = await v2029GitFixture();
+  const artifacts = await pack.createV2029ImmutableArtifacts(v2029PackOptions(fixture));
+  const preReview = await readiness.evaluateV2029PreReview({ root: fixture.root, ...artifacts });
+  const verdict = v2029Verdict(artifacts, preReview);
+  const evaluation = await readiness.evaluateV2029Final({ root: fixture.root, ...artifacts, preReview, verdict });
+  assert.equal(evaluation.status, "pass");
+  assert.equal(evaluation.verdict, "APPROVE_PRODUCTION_READY");
+
+  const staleVerdict = { ...verdict, packet_sha256: `sha256:${"0".repeat(64)}` };
+  await assert.rejects(
+    readiness.evaluateV2029Final({ root: fixture.root, ...artifacts, preReview, verdict: staleVerdict }),
+    /verdict.*packet|binding/i,
+  );
+});
+
+test("V2-029 final validation proves T0-S0-S1-S2 and rejects non-allowlisted deltas", async () => {
+  const fixture = await v2029GitFixture();
+  const artifacts = await pack.createV2029ImmutableArtifacts(v2029PackOptions(fixture));
+  await writeJson(fixture.root, "docs/release/production-readiness/v2-029/reviewer-packet.md", artifacts.packet);
+  await writeJson(fixture.root, "docs/release/production-readiness/v2-029/verification-commands.json", artifacts.ledger);
+  const preReview = await readiness.evaluateV2029PreReview({ root: fixture.root, ...artifacts });
+  const verdict = v2029Verdict(artifacts, preReview);
+  await writeJson(fixture.root, "docs/release/production-readiness/v2-029/pre-review-output.json", preReview);
+  await writeJson(fixture.root, "docs/release/production-readiness/v2-029/production-readiness-verdict.json", verdict);
+  await writeFixture(fixture.root, "docs/release/production-readiness/v2-029/independent-review.md", "# Independent review\n");
+  await writeFixture(fixture.root, "docs/release/production-readiness/v2-029/plan-09-verification.md", "# Plan 09\n");
+  v2029Git(fixture.root, ["add", "docs/release/production-readiness/v2-029"]);
+  v2029Git(fixture.root, ["commit", "-m", "review artifacts"]);
+  const reviewSha = v2029Git(fixture.root, ["rev-parse", "HEAD"]).stdout.trim();
+
+  const evaluation = await readiness.evaluateV2029Final({ root: fixture.root, ...artifacts, preReview, verdict, evaluationHeadSha: reviewSha });
+  await writeJson(fixture.root, "docs/release/production-readiness/v2-029/final-gate-evaluation.json", evaluation);
+  await writeFixture(fixture.root, "docs/release/production-readiness/v2-029/plan-09-verification.md", "# Plan 09\n\nEvaluation recorded.\n");
+  v2029Git(fixture.root, ["add", "docs/release/production-readiness/v2-029"]);
+  v2029Git(fixture.root, ["commit", "-m", "evaluation"]);
+  const resultSha = v2029Git(fixture.root, ["rev-parse", "HEAD"]).stdout.trim();
+
+  const validation = await readiness.validateV2029Final({
+    root: fixture.root, ...artifacts, preReview, verdict, evaluation,
+    pairSha: reviewSha, resultSha,
+  });
+  assert.equal(validation.status, "pass");
+  assert.equal(validation.result_sha, resultSha);
+
+  v2029Git(fixture.root, ["checkout", "-b", "bad-result", reviewSha]);
+  await writeJson(fixture.root, "docs/release/production-readiness/v2-029/final-gate-evaluation.json", evaluation);
+  await writeFixture(fixture.root, "services/core/unauthorized.go", "package core\n");
+  v2029Git(fixture.root, ["add", "."]);
+  v2029Git(fixture.root, ["commit", "-m", "unauthorized result delta"]);
+  const badResultSha = v2029Git(fixture.root, ["rev-parse", "HEAD"]).stdout.trim();
+  await assert.rejects(
+    readiness.validateV2029Final({ root: fixture.root, ...artifacts, preReview, verdict, evaluation, pairSha: reviewSha, resultSha: badResultSha }),
+    /allowlist|delta/i,
+  );
+});
+
+test("V2-029 workflow retains exact-head final validation artifact", async () => {
+  const workflow = await readFile(join(process.cwd(), ".github/workflows/repo-baseline.yml"), "utf8");
+  assert.match(workflow, /v2-029-final-validation/);
+  assert.match(workflow, /--phase final --mode validate/);
+  assert.match(workflow, /v2-029-final-gate-validation-\$\{\{ github\.sha \}\}/);
+  assert.match(workflow, /retention-days:\s*30/);
+});
+
 test("production readiness blocks unresolved reviewer findings", () => {
   const result = readiness.evaluateProductionReadiness({
     reviews: [
@@ -2906,5 +3058,69 @@ function v2050RollbackPointer({ commitSha = "test-current", generatedClientArtif
       "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
       "packages/api-client-ts/src/generated/core.ts",
     ],
+  };
+}
+
+async function v2029GitFixture() {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-029-readiness-"));
+  v2029Git(root, ["init", "--initial-branch=main"]);
+  v2029Git(root, ["config", "user.email", "fixture@example.invalid"]);
+  v2029Git(root, ["config", "user.name", "V2-029 Fixture"]);
+  await writeFixture(root, "docs/specs/V2-029-upload-service.md", "# V2-029\n");
+  await writeFixture(root, "docs/plans/V2-029/V2-029-00-plan-index.md", "# Index\n\n- [ ] V2-029 production ready for the declared scope: requires approval.\n");
+  await writeFixture(root, "docs/plans/V2-029/V2-029-08-observability-privacy-rollback-evidence.md", "# Plan 08\n");
+  await writeFixture(root, "docs/release/production-readiness/v2-029/rollback-drill.md", "# Rollback\n");
+  await writeFixture(root, "old-name.txt", "rename-content\n");
+  await writeFixture(root, "delete-me.txt", "delete-content\n");
+  v2029Git(root, ["add", "."]);
+  v2029Git(root, ["commit", "-m", "target"]);
+  const targetSha = v2029Git(root, ["rev-parse", "HEAD"]).stdout.trim();
+  v2029Git(root, ["mv", "old-name.txt", "new-name.txt"]);
+  await writeFixture(root, "added.txt", "added-content\n");
+  v2029Git(root, ["rm", "delete-me.txt"]);
+  v2029Git(root, ["add", "."]);
+  v2029Git(root, ["commit", "-m", "reviewed implementation"]);
+  const reviewedSha = v2029Git(root, ["rev-parse", "HEAD"]).stdout.trim();
+  return { root, targetSha, reviewedSha };
+}
+
+function v2029PackOptions(fixture, overrides = {}) {
+  return {
+    root: fixture.root,
+    targetSha: overrides.targetSha ?? fixture.targetSha,
+    baseSha: overrides.baseSha ?? fixture.targetSha,
+    reviewedSha: overrides.reviewedSha ?? fixture.reviewedSha,
+    out: overrides.out ?? "docs/release/production-readiness/v2-029/reviewer-packet.md",
+    ledgerOut: overrides.ledgerOut ?? "docs/release/production-readiness/v2-029/verification-commands.json",
+  };
+}
+
+function v2029Git(root, args) {
+  const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  if (result.status !== 0 && !args.includes("checkout")) {
+    assert.fail(`git ${args.join(" ")} failed: ${result.stderr}`);
+  }
+  return result;
+}
+
+function v2029StatusPaths(root) {
+  return v2029Git(root, ["status", "--porcelain", "-z", "--untracked-files=all"]).stdout
+    .split("\0")
+    .filter(Boolean)
+    .map((entry) => entry.slice(3).replaceAll("\\", "/"))
+    .sort();
+}
+
+function v2029Verdict(artifacts, preReview) {
+  return {
+    schema_version: "v2-029-production-readiness-verdict.v1",
+    spec_id: "V2-029",
+    verdict: "APPROVE_PRODUCTION_READY",
+    target_sha: artifacts.ledger.target_sha,
+    base_sha: artifacts.ledger.base_sha,
+    reviewed_implementation_sha: artifacts.ledger.reviewed_implementation_sha,
+    packet_sha256: pack.sha256CanonicalJson(artifacts.packet),
+    ledger_sha256: pack.sha256CanonicalJson(artifacts.ledger),
+    pre_review_output_sha256: pack.sha256CanonicalJson(preReview),
   };
 }

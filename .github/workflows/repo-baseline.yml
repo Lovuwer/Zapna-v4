@@ -147,3 +147,58 @@ jobs:
             docs/release/production-readiness/v2-050/evidence/**
           if-no-files-found: warn
           retention-days: 30
+
+  v2-029-final-validation:
+    name: v2-029-final-validation
+    if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'codex/v2-029')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Detect committed V2-029 final evaluation
+        id: v2_029
+        shell: bash
+        run: |
+          if test -f docs/release/production-readiness/v2-029/final-gate-evaluation.json; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Validate exact V2-029 final lineage
+        if: steps.v2_029.outputs.ready == 'true'
+        shell: bash
+        env:
+          TARGET_SHA: ${{ github.event.pull_request.base.sha }}
+          RESULT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          pair_sha="$(node -e "process.stdout.write(require('./docs/release/production-readiness/v2-029/final-gate-evaluation.json').evaluation_head_sha)")"
+          set +e
+          corepack pnpm repo:production-ready -- --spec V2-029 --phase final --mode validate \
+            --target-sha "$TARGET_SHA" --pair-sha "$pair_sha" --result-sha "$RESULT_SHA" \
+            --packet docs/release/production-readiness/v2-029/reviewer-packet.md \
+            --ledger docs/release/production-readiness/v2-029/verification-commands.json \
+            --pre-review docs/release/production-readiness/v2-029/pre-review-output.json \
+            --verdict docs/release/production-readiness/v2-029/production-readiness-verdict.json \
+            --evaluation docs/release/production-readiness/v2-029/final-gate-evaluation.json \
+            --out artifacts/gates/v2-029-final-validation.json
+          status=$?
+          set -e
+          node -e "const fs=require('fs');const p='artifacts/gates/v2-029-final-validation-command.json';fs.mkdirSync('artifacts/gates',{recursive:true});fs.writeFileSync(p,JSON.stringify({schema_version:'v2-029-final-validation-command.v1',command:'repo:production-ready --spec V2-029 --phase final --mode validate',exit_code:Number(process.argv[1]),target_sha:process.env.TARGET_SHA,result_sha:process.env.RESULT_SHA},null,2)+'\\n')" "$status"
+          exit "$status"
+      - name: Upload exact-head V2-029 validation
+        if: always() && steps.v2_029.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: v2-029-final-gate-validation-${{ github.sha }}
+          path: |
+            artifacts/gates/v2-029-final-validation.json
+            artifacts/gates/v2-029-final-validation-command.json
+          if-no-files-found: error
+          retention-days: 30

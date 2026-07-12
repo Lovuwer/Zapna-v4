@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { access, lstat, readdir, readFile, stat } from "node:fs/promises";
-import { isAbsolute, join, relative } from "node:path";
+import { access, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -329,6 +329,171 @@ export function buildProductionReadinessChecks(result, { spec = "V2-001", packet
     action: "Resolve reviewer blocker and rerun affected review.",
     paths,
   }));
+}
+
+export async function evaluateV2029PreReview({ root = process.cwd(), packet, ledger }) {
+  const pack = await import("./production-readiness-pack.ts");
+  const verified = await pack.verifyV2029ImmutableArtifacts(v2029PackOptions(ledger), { packet, ledger });
+  if (!verified.ok) throw new Error(`V2-029 pre-review immutable binding failed: ${verified.errors.join("; ")}`);
+  return {
+    schema_version: "v2-029-pre-review-output.v1",
+    spec_id: "V2-029",
+    phase: "pre-review",
+    status: "pass",
+    target_sha: ledger.target_sha,
+    base_sha: ledger.base_sha,
+    reviewed_implementation_sha: ledger.reviewed_implementation_sha,
+    packet_sha256: pack.sha256CanonicalJson(packet),
+    ledger_sha256: pack.sha256CanonicalJson(ledger),
+    checks: [
+      { code: "V2-029-EXACT-GIT-TREE-PACKET", status: "pass" },
+      { code: "V2-029-COMPLETE-MANIFEST", status: "pass", count: ledger.manifest.length },
+      { code: "V2-029-GOVERNING-INPUTS", status: "pass", count: ledger.governing_inputs.length },
+    ],
+  };
+
+  function v2029PackOptions(value) {
+    return {
+      root,
+      targetSha: value.target_sha,
+      baseSha: value.base_sha,
+      reviewedSha: value.reviewed_implementation_sha,
+    };
+  }
+}
+
+export async function evaluateV2029Final({ root = process.cwd(), packet, ledger, preReview, verdict, evaluationHeadSha } = {}) {
+  const pack = await import("./production-readiness-pack.ts");
+  const expectedPreReview = await evaluateV2029PreReview({ root, packet, ledger });
+  if (pack.sha256CanonicalJson(preReview) !== pack.sha256CanonicalJson(expectedPreReview)) {
+    throw new Error("V2-029 final evaluation pre-review binding is stale or changed.");
+  }
+  const requiredBindings = {
+    schema_version: "v2-029-production-readiness-verdict.v1",
+    spec_id: "V2-029",
+    target_sha: ledger.target_sha,
+    base_sha: ledger.base_sha,
+    reviewed_implementation_sha: ledger.reviewed_implementation_sha,
+    packet_sha256: pack.sha256CanonicalJson(packet),
+    ledger_sha256: pack.sha256CanonicalJson(ledger),
+    pre_review_output_sha256: pack.sha256CanonicalJson(preReview),
+  };
+  for (const [key, expected] of Object.entries(requiredBindings)) {
+    if (verdict?.[key] !== expected) throw new Error(`V2-029 verdict binding mismatch for ${key}.`);
+  }
+  if (!new Set(["APPROVE_PRODUCTION_READY", "BLOCK_NOT_PRODUCTION_READY"]).has(verdict?.verdict)) {
+    throw new Error("V2-029 verdict must use an allowed exact production-readiness verdict.");
+  }
+  const head = evaluationHeadSha ?? (await v2029Git(root, ["rev-parse", "HEAD"])).trim();
+  await v2029RequireLineage(root, ledger.target_sha, ledger.reviewed_implementation_sha, head);
+  return {
+    schema_version: "v2-029-final-evaluation.v1",
+    spec_id: "V2-029",
+    phase: "final",
+    mode: "evaluate",
+    status: verdict.verdict === "APPROVE_PRODUCTION_READY" ? "pass" : "fail",
+    verdict: verdict.verdict,
+    target_sha: ledger.target_sha,
+    base_sha: ledger.base_sha,
+    reviewed_implementation_sha: ledger.reviewed_implementation_sha,
+    evaluation_head_sha: head,
+    packet_sha256: requiredBindings.packet_sha256,
+    ledger_sha256: requiredBindings.ledger_sha256,
+    pre_review_output_sha256: requiredBindings.pre_review_output_sha256,
+    verdict_sha256: pack.sha256CanonicalJson(verdict),
+  };
+}
+
+export async function validateV2029Final({ root = process.cwd(), packet, ledger, preReview, verdict, evaluation, pairSha, resultSha, configuredTargetSha } = {}) {
+  const pack = await import("./production-readiness-pack.ts");
+  if (configuredTargetSha !== undefined && configuredTargetSha !== ledger.target_sha) {
+    throw new Error("V2-029 configured PR target tip drifted from frozen T0.");
+  }
+  const expectedEvaluation = await evaluateV2029Final({ root, packet, ledger, preReview, verdict, evaluationHeadSha: pairSha });
+  if (pack.sha256CanonicalJson(evaluation) !== pack.sha256CanonicalJson(expectedEvaluation)) {
+    throw new Error("V2-029 final evaluation artifact binding is stale or changed.");
+  }
+  const head = resultSha ?? (await v2029Git(root, ["rev-parse", "HEAD"])).trim();
+  await v2029RequireDirectParent(root, pairSha, ledger.reviewed_implementation_sha, "S0 -> S1 packet-pair");
+  await v2029RequireDirectParent(root, head, pairSha, "S1 -> S2 result");
+  const reviewDelta = await v2029ChangedPaths(root, ledger.reviewed_implementation_sha, pairSha);
+  const disallowedReview = reviewDelta.filter((path) => !v2029ReviewDeltaAllowed(path));
+  if (disallowedReview.length > 0) throw new Error(`V2-029 S0 -> S1 review delta violates the allowlist: ${disallowedReview.join(", ")}`);
+  const resultDelta = await v2029ChangedPaths(root, pairSha, head);
+  const disallowed = resultDelta.filter((path) => !v2029FinalDeltaAllowed(path));
+  if (disallowed.length > 0) throw new Error(`V2-029 final result delta violates the allowlist: ${disallowed.join(", ")}`);
+  if (evaluation.evaluation_head_sha !== pairSha) throw new Error("V2-029 evaluation does not bind the exact S1 pair SHA.");
+  const planIndex = await v2029Git(root, ["show", `${head}:docs/plans/V2-029/V2-029-00-plan-index.md`]);
+  if (!/^- \[ \] V2-029 production ready for the declared scope:/m.test(planIndex)) {
+    throw new Error("V2-029 production-ready status must remain unchecked at exact S2 validation.");
+  }
+  return {
+    schema_version: "v2-029-final-validation.v1",
+    spec_id: "V2-029",
+    phase: "final",
+    mode: "validate",
+    status: evaluation.status,
+    verdict: evaluation.verdict,
+    target_sha: ledger.target_sha,
+    base_sha: ledger.base_sha,
+    reviewed_implementation_sha: ledger.reviewed_implementation_sha,
+    pair_sha: pairSha,
+    result_sha: head,
+    packet_sha256: pack.sha256CanonicalJson(packet),
+    ledger_sha256: pack.sha256CanonicalJson(ledger),
+    pre_review_output_sha256: pack.sha256CanonicalJson(preReview),
+    verdict_sha256: pack.sha256CanonicalJson(verdict),
+    evaluation_sha256: pack.sha256CanonicalJson(evaluation),
+  };
+}
+
+async function v2029RequireLineage(root, targetSha, reviewedSha, headSha) {
+  const mergeBase = (await v2029Git(root, ["merge-base", targetSha, reviewedSha])).trim();
+  if (mergeBase !== targetSha) throw new Error("V2-029 target/base lineage drifted before final evaluation.");
+  for (const [ancestor, descendant, label] of [[targetSha, reviewedSha, "T0 -> S0"], [reviewedSha, headSha, "S0 -> current head"]]) {
+    try {
+      await v2029Git(root, ["merge-base", "--is-ancestor", ancestor, descendant]);
+    } catch {
+      throw new Error(`V2-029 ${label} lineage is not ancestral.`);
+    }
+  }
+}
+
+async function v2029RequireDirectParent(root, commit, expectedParent, label) {
+  const parents = (await v2029Git(root, ["rev-list", "--parents", "-n", "1", commit])).trim().split(/\s+/).slice(1);
+  if (parents.length !== 1 || parents[0] !== expectedParent) throw new Error(`V2-029 ${label} must be a direct single-parent lineage.`);
+}
+
+async function v2029ChangedPaths(root, fromSha, toSha) {
+  const { stdout } = await execFileAsync("git", ["diff", "--name-only", "-z", fromSha, toSha], { cwd: root, encoding: "utf8" });
+  return stdout.split("\0").filter(Boolean).map((path) => path.replace(/\\/g, "/")).sort();
+}
+
+function v2029FinalDeltaAllowed(path) {
+  return path === "docs/release/production-readiness/v2-029/final-gate-evaluation.json"
+    || path === "docs/release/production-readiness/v2-029/plan-09-verification.md"
+    || path === "docs/plans/V2-029/V2-029-00-plan-index.md"
+    || path === "docs/plans/V2-029/V2-029-09-independent-production-readiness-review.md";
+}
+
+function v2029ReviewDeltaAllowed(path) {
+  return new Set([
+    "docs/release/production-readiness/v2-029/reviewer-packet.md",
+    "docs/release/production-readiness/v2-029/verification-commands.json",
+    "docs/release/production-readiness/v2-029/pre-review-output.json",
+    "docs/release/production-readiness/v2-029/independent-review.md",
+    "docs/release/production-readiness/v2-029/production-readiness-verdict.json",
+    "docs/release/production-readiness/v2-029/plan-09-verification.md",
+  ]).has(path);
+}
+
+async function v2029Git(root, args) {
+  try {
+    const { stdout } = await execFileAsync("git", args, { cwd: root, encoding: "utf8" });
+    return stdout;
+  } catch (error) {
+    throw new Error(`git ${args.join(" ")} failed: ${String(error.stderr ?? error.message).trim()}`);
+  }
 }
 
 export function selectLatestReviews(reviews) {
@@ -2776,6 +2941,63 @@ function check(condition, code, passMessage, failMessage, paths) {
 async function main() {
   const root = process.cwd();
   const spec = (valueAfter("--spec") ?? "V2-001").toUpperCase();
+  if (spec === "V2-029") {
+    const phase = valueAfter("--phase");
+    const mode = valueAfter("--mode");
+    const packetPath = valueAfter("--packet") ?? "docs/release/production-readiness/v2-029/reviewer-packet.md";
+    const ledgerPath = valueAfter("--ledger") ?? "docs/release/production-readiness/v2-029/verification-commands.json";
+    const outPath = valueAfter("--out");
+    if (!outPath) throw new Error("V2-029 phased readiness requires --out.");
+    const packet = await v2029ReadJson(root, packetPath);
+    const ledger = await v2029ReadJson(root, ledgerPath);
+    let result;
+    if (phase === "pre-review" && mode === undefined) {
+      const supplied = {
+        target_sha: valueAfter("--target-sha"),
+        base_sha: valueAfter("--base-sha"),
+        reviewed_implementation_sha: valueAfter("--reviewed-sha"),
+      };
+      for (const [key, value] of Object.entries(supplied)) {
+        if (!value || value !== ledger[key]) throw new Error(`V2-029 pre-review ${key} must exactly match the immutable ledger.`);
+      }
+      const head = (await v2029Git(root, ["rev-parse", "HEAD"])).trim();
+      if (head !== ledger.reviewed_implementation_sha) throw new Error("V2-029 pre-review must run at exact S0.");
+      const dirty = await v2029WorkingTreePaths(root);
+      const allowed = [packetPath, ledgerPath].map(v2029NormalizePath).sort();
+      if (JSON.stringify(dirty) !== JSON.stringify(allowed)) {
+        throw new Error(`V2-029 pre-review permits only the packet and ledger delta; found: ${dirty.join(", ")}`);
+      }
+      result = await evaluateV2029PreReview({ root, packet, ledger });
+    } else if (phase === "final" && mode === "evaluate") {
+      const preReview = await v2029ReadJson(root, valueAfter("--pre-review") ?? "docs/release/production-readiness/v2-029/pre-review-output.json");
+      const verdict = await v2029ReadJson(root, valueAfter("--verdict") ?? "docs/release/production-readiness/v2-029/production-readiness-verdict.json");
+      result = await evaluateV2029Final({ root, packet, ledger, preReview, verdict, evaluationHeadSha: valueAfter("--pair-sha") });
+    } else if (phase === "final" && mode === "validate") {
+      const preReview = await v2029ReadJson(root, valueAfter("--pre-review") ?? "docs/release/production-readiness/v2-029/pre-review-output.json");
+      const verdict = await v2029ReadJson(root, valueAfter("--verdict") ?? "docs/release/production-readiness/v2-029/production-readiness-verdict.json");
+      const evaluation = await v2029ReadJson(root, valueAfter("--evaluation"));
+      result = await validateV2029Final({
+        root, packet, ledger, preReview, verdict, evaluation,
+        pairSha: valueAfter("--pair-sha"),
+        resultSha: valueAfter("--result-sha"),
+        configuredTargetSha: valueAfter("--target-sha"),
+      });
+    } else {
+      throw new Error("V2-029 requires --phase pre-review or --phase final --mode evaluate|validate.");
+    }
+    await v2029WriteJsonAtomic(root, outPath, result);
+    const output = formatGateOutput("repo:production-ready", [{
+      code: `V2-029-${phase === "pre-review" ? "PRE-REVIEW" : `FINAL-${mode.toUpperCase()}`}`,
+      status: result.status,
+      message: `V2-029 ${phase}${mode ? ` ${mode}` : ""} artifact is bound to the immutable review lineage.`,
+      owner: "Release",
+      action: result.status === "pass" ? "No action required." : "Keep the PR draft and resolve the independent review blockers.",
+      paths: [outPath, packetPath, ledgerPath],
+    }], { owner: "Release", artifacts: [{ path: outPath, privacy_classification: "internal_operational" }] });
+    console.log(JSON.stringify(output, null, 2));
+    process.exitCode = result.status === "pass" ? 0 : 1;
+    return;
+  }
   const packetPath = valueAfter("--packet") ?? `docs/release/production-readiness/${spec.toLowerCase()}/reviewer-packet.md`;
   const reviews = await loadReviews(root, spec);
   const result = evaluateProductionReadiness({ reviews, requiredReviewers: requiredReviewersForSpec(spec) });
@@ -2806,6 +3028,38 @@ async function main() {
   const output = formatGateOutput("repo:production-ready", checks, { owner: "Release", failure_exit_code: 30 });
   console.log(JSON.stringify(output, null, 2));
   process.exitCode = output.status === "fail" ? 1 : 0;
+}
+
+async function v2029ReadJson(root, path) {
+  if (!path) throw new Error("V2-029 phased readiness is missing a required artifact path.");
+  return JSON.parse(await readFile(v2029AbsolutePath(root, path), "utf8"));
+}
+
+async function v2029WriteJsonAtomic(root, path, value) {
+  const absolute = v2029AbsolutePath(root, path);
+  const staged = `${absolute}.v2-029-stage-${process.pid}-${Date.now()}`;
+  try {
+    await mkdir(dirname(absolute), { recursive: true });
+    await writeFile(staged, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" });
+    JSON.parse(await readFile(staged, "utf8"));
+    await rename(staged, absolute);
+  } catch (error) {
+    await rm(staged, { force: true });
+    throw error;
+  }
+}
+
+function v2029AbsolutePath(root, path) {
+  return isAbsolute(path) ? path : resolve(root, path);
+}
+
+async function v2029WorkingTreePaths(root) {
+  const { stdout } = await execFileAsync("git", ["status", "--porcelain", "-z", "--untracked-files=all"], { cwd: root, encoding: "utf8" });
+  return stdout.split("\0").filter(Boolean).map((entry) => v2029NormalizePath(entry.slice(3))).sort();
+}
+
+function v2029NormalizePath(path) {
+  return String(path).replace(/\\/g, "/").replace(/^\.\//, "");
 }
 
 function valueAfter(name) {
