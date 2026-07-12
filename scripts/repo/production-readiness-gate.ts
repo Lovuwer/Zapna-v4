@@ -417,6 +417,7 @@ export async function evaluateV2029Final({ root = process.cwd(), packet, ledger,
     "docs/release/production-readiness/v2-029/independent-review.md",
     "docs/release/production-readiness/v2-029/production-readiness-verdict.json",
     "docs/release/production-readiness/v2-029/plan-09-verification.md",
+    "docs/release/production-readiness/v2-029/trusted-review-attestation.json",
   ];
   const missing = requiredReviewPaths.filter((path) => !reviewDelta.includes(path));
   if (disallowed.length > 0 || missing.length > 0) {
@@ -435,11 +436,18 @@ export async function evaluateV2029Final({ root = process.cwd(), packet, ledger,
   }
   const independentReviewPath = requiredReviewPaths[3];
   const independentReview = await v2029Git(root, ["show", `${head}:${independentReviewPath}`]);
+  const attestationPath = requiredReviewPaths[6];
+  let attestation;
+  try {
+    attestation = JSON.parse(await v2029Git(root, ["show", `${head}:${attestationPath}`]));
+  } catch (error) {
+    throw new Error(`V2-029 trusted external review attestation is missing or malformed: ${error.message}`);
+  }
   const reviewBindings = new Map(independentReview.split(/\r?\n/).slice(1).map((line) => {
     const separator = line.indexOf(":");
     return separator > 0 ? [line.slice(0, separator).trim(), line.slice(separator + 1).trim()] : [line, ""];
   }));
-  const expectedAttestation = "independent reviewer separate from implementation owner";
+  const expectedIndependenceAttestation = "independent reviewer separate from implementation owner";
   const expectedReviewBindings = new Map([
     ["Target SHA", ledger.target_sha],
     ["Base SHA", ledger.base_sha],
@@ -447,8 +455,13 @@ export async function evaluateV2029Final({ root = process.cwd(), packet, ledger,
     ["Packet SHA-256", requiredBindings.packet_sha256],
     ["Ledger SHA-256", requiredBindings.ledger_sha256],
     ["Pre-Review Output SHA-256", requiredBindings.pre_review_output_sha256],
-    ["Independence Attestation", expectedAttestation],
+    ["Independence Attestation", expectedIndependenceAttestation],
     ["Scope", "security privacy tenant isolation idempotency ownership failure behavior operations rollback forbidden scope"],
+    ["Trusted Review Source", "github-required-review-artifact"],
+    ["Reviewer Subject", attestation.reviewer_subject],
+    ["Implementation Owner Subject", attestation.implementation_owner_subject],
+    ["Review Run ID", attestation.review_run_id],
+    ["Review Artifact ID", attestation.review_artifact_id],
   ]);
   const firstLine = independentReview.split(/\r?\n/, 1)[0]?.trim();
   const reviewer = reviewBindings.get("Reviewer");
@@ -458,8 +471,29 @@ export async function evaluateV2029Final({ root = process.cwd(), packet, ledger,
   for (const [key, expected] of expectedReviewBindings) {
     if (reviewBindings.get(key) !== expected) throw new Error(`V2-029 S1 independent review binding mismatch for ${key}.`);
   }
-  if (verdict.reviewer !== reviewer || verdict.independence_attestation !== expectedAttestation
-    || verdict.independent_review_sha256 !== pack.sha256CanonicalJson(independentReview)) {
+  const expectedAttestation = {
+    schema_version: "v2-029-trusted-review-attestation.v1",
+    source: "github-required-review-artifact",
+    repository: "Lovuwer/Zapna-v4",
+    review_run_id: attestation.review_run_id,
+    review_artifact_id: attestation.review_artifact_id,
+    reviewer_subject: attestation.reviewer_subject,
+    implementation_owner_subject: attestation.implementation_owner_subject,
+    target_sha: ledger.target_sha,
+    base_sha: ledger.base_sha,
+    reviewed_implementation_sha: ledger.reviewed_implementation_sha,
+    independent_review_sha256: pack.sha256CanonicalJson(independentReview),
+  };
+  if (!/^\d+$/.test(attestation.review_run_id ?? "") || !/^\d+$/.test(attestation.review_artifact_id ?? "")
+    || !attestation.reviewer_subject || !attestation.implementation_owner_subject
+    || reviewer !== attestation.reviewer_subject
+    || attestation.reviewer_subject === attestation.implementation_owner_subject
+    || pack.sha256CanonicalJson(attestation) !== pack.sha256CanonicalJson(expectedAttestation)) {
+    throw new Error("V2-029 trusted external review attestation is invalid or self-approved.");
+  }
+  if (verdict.reviewer !== reviewer || verdict.independence_attestation !== expectedIndependenceAttestation
+    || verdict.independent_review_sha256 !== pack.sha256CanonicalJson(independentReview)
+    || verdict.trusted_review_attestation_sha256 !== pack.sha256CanonicalJson(attestation)) {
     throw new Error("V2-029 verdict is not bound to the exact substantive independent review artifact.");
   }
   return {
@@ -507,6 +541,34 @@ export async function validateV2029Final({ root = process.cwd(), packet, ledger,
   }
   if (pack.sha256CanonicalJson(committedEvaluation) !== pack.sha256CanonicalJson(evaluation)) {
     throw new Error("V2-029 exact S2 final-gate evaluation content/hash does not match the evaluated artifact.");
+  }
+  const plan09EvidencePath = "docs/release/production-readiness/v2-029/plan-09-verification.md";
+  if (!resultDelta.includes(plan09EvidencePath)) throw new Error("V2-029 exact S2 must commit substantive plan-09 verification evidence.");
+  const plan09Evidence = await v2029Git(root, ["show", `${head}:${plan09EvidencePath}`]);
+  if (!plan09Evidence.split(/\r?\n/).includes("## Final Evaluation Evidence")) {
+    throw new Error("V2-029 S2 plan-09 evidence is missing the required final evaluation section.");
+  }
+  const evidenceFields = new Map(plan09Evidence.split(/\r?\n/).map((line) => {
+    const separator = line.indexOf(":");
+    return separator > 0 ? [line.slice(0, separator).trim(), line.slice(separator + 1).trim()] : [line, ""];
+  }));
+  const expectedEvidenceFields = new Map([
+    ["schema_version", "v2-029-plan-09-verification.v1"],
+    ["target_sha", ledger.target_sha],
+    ["base_sha", ledger.base_sha],
+    ["reviewed_implementation_sha", ledger.reviewed_implementation_sha],
+    ["review_artifact_sha", pairSha],
+    ["packet_sha256", pack.sha256CanonicalJson(packet)],
+    ["ledger_sha256", pack.sha256CanonicalJson(ledger)],
+    ["pre_review_output_sha256", pack.sha256CanonicalJson(preReview)],
+    ["evaluation_sha256", pack.sha256CanonicalJson(evaluation)],
+    ["reviewer", verdict.reviewer],
+    ["verdict", verdict.verdict],
+    ["command", "repo:production-ready --spec V2-029 --phase final --mode evaluate"],
+    ["exit_code", evaluation.status === "pass" ? "0" : "1"],
+  ]);
+  for (const [key, expected] of expectedEvidenceFields) {
+    if (evidenceFields.get(key) !== expected) throw new Error(`V2-029 S2 plan-09 evidence field mismatch for ${key}.`);
   }
   for (const statusPath of [
     "docs/plans/V2-029/V2-029-00-plan-index.md",
@@ -654,6 +716,7 @@ function v2029ReviewDeltaAllowed(path) {
     "docs/release/production-readiness/v2-029/independent-review.md",
     "docs/release/production-readiness/v2-029/production-readiness-verdict.json",
     "docs/release/production-readiness/v2-029/plan-09-verification.md",
+    "docs/release/production-readiness/v2-029/trusted-review-attestation.json",
   ]).has(path);
 }
 

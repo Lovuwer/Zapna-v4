@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -1108,6 +1108,14 @@ export async function writeV2029ImmutablePack(options) {
   const out = v2029OutputPath(context.root, options.out, "--out");
   const ledgerOut = v2029OutputPath(context.root, options.ledgerOut, "--ledger-out");
   if (out.absolute === ledgerOut.absolute) throw new Error("--out and --ledger-out must be different paths.");
+  for (const output of [out, ledgerOut]) {
+    try {
+      await access(output.absolute);
+      throw new Error(`V2-029 immutable pack refuses to overwrite pre-existing output: ${output.relative}`);
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+    }
+  }
   const head = v2029GitText(context.root, ["rev-parse", "HEAD"]).trim();
   if (head !== context.reviewedSha) throw new Error("reviewed SHA must be the exact current HEAD.");
   const dirtyBefore = v2029StatusPaths(context.root);
@@ -1132,10 +1140,12 @@ export async function writeV2029ImmutablePack(options) {
     const stagedPacketValue = JSON.parse(await readFile(stagedPacket, "utf8"));
     const stagedVerification = await verifyV2029ImmutableArtifacts(options, { packet: stagedPacketValue, ledger: stagedLedgerValue });
     if (!stagedVerification.ok) throw new Error(`Staged immutable pair failed verification: ${stagedVerification.errors.join("; ")}`);
-    await rename(stagedLedger, ledgerOut.absolute);
+    await link(stagedLedger, ledgerOut.absolute);
     published.push(ledgerOut.absolute);
-    await rename(stagedPacket, out.absolute);
+    await link(stagedPacket, out.absolute);
     published.push(out.absolute);
+    await rm(stagedLedger, { force: true });
+    await rm(stagedPacket, { force: true });
     const delta = v2029StatusPaths(context.root);
     const expectedDelta = [out.relative, ledgerOut.relative].sort();
     if (canonicalJson(delta) !== canonicalJson(expectedDelta)) {

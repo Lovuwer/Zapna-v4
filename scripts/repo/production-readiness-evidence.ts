@@ -141,6 +141,11 @@ export const REQUIRED_V2_029_VERIFICATION_COMMANDS = [
   "corepack pnpm launch:smoke -- --spec V2-029 --window v2-029-staging-candidate-001 --env staging --mode upload-rollback --actor-role role:sre_oncall --request-id req_v2_029_rollback_001",
 ];
 
+const V2_029_COMMAND_EVIDENCE_KEYS = new Set([
+  "command", "exit_code", "result", "status", "summary", "started_at", "ended_at",
+  "actor", "tool", "artifacts", "artifact_sha256", "reviewed_implementation_sha",
+]);
+
 const V2_026_SENSITIVE_KEY_PATTERN = /(?:^|_)(?:raw_)?(?:otp|phone|token|refresh_token|bearer_token|cookie|cookies|kratos_session_id|raw_kratos_session|webauthn_payload|totp_secret|provider_secret|private_key|payment_identifier|payment_id|razorpay_payment_id|upi_id|vpa|full_address|address_line1|address_line2|provider_payload|request_body|response_body)(?:$|_)/i;
 const V2_026_SENSITIVE_VALUE_PATTERNS = [
   { label: "raw phone", pattern: /\+91[- ]?[6-9][0-9]{9}\b/i },
@@ -210,6 +215,11 @@ function invalidEvidenceProblems(entry, { validateSensitiveEvidence = false, val
   if (!entry || typeof entry !== "object") {
     return ["entry must be an object"];
   }
+  if (validateV2029Evidence) {
+    for (const key of Object.keys(entry)) {
+      if (!V2_029_COMMAND_EVIDENCE_KEYS.has(key)) problems.push(`unknown V2-029 command-evidence key: ${key}`);
+    }
+  }
   if (typeof entry.command !== "string" || entry.command.length === 0) {
     problems.push("command must be a non-empty string");
   }
@@ -241,12 +251,6 @@ function invalidEvidenceProblems(entry, { validateSensitiveEvidence = false, val
     if (summaryProblems.length > 0) {
       problems.push(`summary contains sensitive evidence: ${summaryProblems.join("; ")}`);
     }
-    if (validateV2029Evidence) {
-      const uploadProblems = validateV2029EvidenceArtifact(entry.summary, "summary");
-      if (uploadProblems.length > 0) {
-        problems.push(`summary contains sensitive evidence: ${uploadProblems.join("; ")}`);
-      }
-    }
   }
   if (validateSensitiveEvidence) {
     if (typeof entry.actor !== "string" || entry.actor.trim().length === 0) {
@@ -264,12 +268,6 @@ function invalidEvidenceProblems(entry, { validateSensitiveEvidence = false, val
     const artifactProblems = validateNoV2026SensitiveEvidence(entry.artifacts, "artifacts", { rejectSensitiveKeys: false });
     if (artifactProblems.length > 0) {
       problems.push(`artifacts contain sensitive evidence: ${artifactProblems.join("; ")}`);
-    }
-    if (validateV2029Evidence) {
-      const uploadProblems = validateV2029EvidenceArtifact(entry.artifacts, "artifacts");
-      if (uploadProblems.length > 0) {
-        problems.push(`artifacts contain sensitive evidence: ${uploadProblems.join("; ")}`);
-      }
     }
   }
   return problems;
