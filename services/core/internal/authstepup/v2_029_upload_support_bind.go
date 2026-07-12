@@ -10,12 +10,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/zapna/core/internal/audit"
+	"github.com/zapna/core/internal/authz"
 	"github.com/zapna/core/internal/db"
 )
 
 const (
 	V2029UploadSupportBindAction         = StepUpActionV2029UploadSupportCaseBind
-	V2029UploadSupportBindCapability     = "upload.metadata_read"
+	V2029UploadSupportBindCapability     = authz.CapabilityUploadMetadataRead
 	V2029UploadSupportBindAuditAction    = "upload.support_case_bind_authorized"
 	V2029UploadSupportResolveAction      = "v2_029_upload_support_case_resolve"
 	V2029UploadSupportResolveAuditAction = "upload.support_case_metadata_resolved"

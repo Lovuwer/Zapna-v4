@@ -24,7 +24,120 @@ const (
 	CapabilityAPIVersioningEmergencySunset   = "api.versioning.emergency_sunset"
 	CapabilityAPIVersioningMobilePolicyWrite = "api.versioning.mobile_policy.write"
 	CapabilityAPIVersioningEASRolloutWrite   = "api.versioning.eas_rollout.write"
+
+	CapabilityUploadRequest           = "upload.request"
+	CapabilityUploadFinalizeRequest   = "upload.finalize.request"
+	CapabilityUploadFinalize          = "upload.finalize"
+	CapabilityUploadMetadataRead      = "upload.metadata_read"
+	CapabilityUploadCancel            = "upload.cancel"
+	CapabilityUploadReadyForParseRead = "upload.ready_for_parse.read"
+	CapabilityUploadReadyImageRead    = "upload.ready_image.read"
+	CapabilityUploadWorkerProcess     = "upload.worker.process"
+	CapabilityUploadQuarantineResolve = "upload.quarantine_resolve"
 )
+
+type UploadCapabilitySubject string
+
+const (
+	UploadSubjectOwnerTenantAssignment    UploadCapabilitySubject = "owner_tenant_assignment"
+	UploadSubjectOperatorTenantAssignment UploadCapabilitySubject = "operator_tenant_assignment"
+	UploadSubjectServerFinalizerIdentity  UploadCapabilitySubject = "server_finalizer_identity"
+	UploadSubjectV2033Service             UploadCapabilitySubject = "v2_033_service"
+	UploadSubjectV2025V2024Service        UploadCapabilitySubject = "v2_025_v2_024_service"
+	UploadSubjectWorkerIdentity           UploadCapabilitySubject = "upload_worker_identity"
+	UploadSubjectSupportExactCase         UploadCapabilitySubject = "support_exact_case"
+	UploadSubjectSecurityAdminBreakGlass  UploadCapabilitySubject = "security_admin_break_glass"
+)
+
+type UploadCapabilitySubjectKind string
+
+const (
+	UploadSubjectKindAssignment UploadCapabilitySubjectKind = "assignment"
+	UploadSubjectKindService    UploadCapabilitySubjectKind = "service"
+	UploadSubjectKindExactCase  UploadCapabilitySubjectKind = "exact_case"
+	UploadSubjectKindBreakGlass UploadCapabilitySubjectKind = "break_glass"
+)
+
+// UploadCapabilityProvision is one provisioning-time capability set. Subjects
+// describe an existing assignment, service identity, exact-case grant, or
+// audited break-glass path; they are not runtime roles or authorization inputs.
+type UploadCapabilityProvision struct {
+	Subject           UploadCapabilitySubject
+	Kind              UploadCapabilitySubjectKind
+	ExactCaseOnly     bool
+	AuditedBreakGlass bool
+	Capabilities      []string
+}
+
+var uploadCapabilities = [...]string{
+	CapabilityUploadRequest,
+	CapabilityUploadFinalizeRequest,
+	CapabilityUploadFinalize,
+	CapabilityUploadMetadataRead,
+	CapabilityUploadCancel,
+	CapabilityUploadReadyForParseRead,
+	CapabilityUploadReadyImageRead,
+	CapabilityUploadWorkerProcess,
+	CapabilityUploadQuarantineResolve,
+}
+
+var uploadCapabilityProvisioningMatrix = [...]UploadCapabilityProvision{
+	{
+		Subject: UploadSubjectOwnerTenantAssignment,
+		Kind:    UploadSubjectKindAssignment,
+		Capabilities: []string{
+			CapabilityUploadRequest,
+			CapabilityUploadFinalizeRequest,
+			CapabilityUploadMetadataRead,
+			CapabilityUploadCancel,
+		},
+	},
+	{
+		Subject: UploadSubjectOperatorTenantAssignment,
+		Kind:    UploadSubjectKindAssignment,
+		Capabilities: []string{
+			CapabilityUploadRequest,
+			CapabilityUploadFinalizeRequest,
+			CapabilityUploadMetadataRead,
+		},
+	},
+	{
+		Subject:      UploadSubjectServerFinalizerIdentity,
+		Kind:         UploadSubjectKindService,
+		Capabilities: []string{CapabilityUploadFinalize},
+	},
+	{
+		Subject:      UploadSubjectV2033Service,
+		Kind:         UploadSubjectKindService,
+		Capabilities: []string{CapabilityUploadReadyForParseRead},
+	},
+	{
+		Subject:      UploadSubjectV2025V2024Service,
+		Kind:         UploadSubjectKindService,
+		Capabilities: []string{CapabilityUploadReadyImageRead},
+	},
+	{
+		Subject:      UploadSubjectWorkerIdentity,
+		Kind:         UploadSubjectKindService,
+		Capabilities: []string{CapabilityUploadWorkerProcess},
+	},
+	{
+		Subject:       UploadSubjectSupportExactCase,
+		Kind:          UploadSubjectKindExactCase,
+		ExactCaseOnly: true,
+		Capabilities:  []string{CapabilityUploadMetadataRead},
+	},
+	{
+		Subject:           UploadSubjectSecurityAdminBreakGlass,
+		Kind:              UploadSubjectKindBreakGlass,
+		ExactCaseOnly:     true,
+		AuditedBreakGlass: true,
+		Capabilities: []string{
+			CapabilityUploadMetadataRead,
+			CapabilityUploadQuarantineResolve,
+		},
+	},
+}
 
 func APIVersioningCapabilities() []string {
 	return []string{
@@ -35,6 +148,24 @@ func APIVersioningCapabilities() []string {
 		CapabilityAPIVersioningMobilePolicyWrite,
 		CapabilityAPIVersioningEASRolloutWrite,
 	}
+}
+
+// UploadCapabilities returns the exact V2-029 capability vocabulary in stable
+// contract order. The returned slice never aliases the package registry.
+func UploadCapabilities() []string {
+	return append([]string(nil), uploadCapabilities[:]...)
+}
+
+// UploadCapabilityProvisioningMatrix returns a deep copy of the immutable
+// least-privilege provisioning contract. Runtime authorization still requires
+// the canonical capability and object predicate; this matrix grants neither.
+func UploadCapabilityProvisioningMatrix() []UploadCapabilityProvision {
+	matrix := make([]UploadCapabilityProvision, len(uploadCapabilityProvisioningMatrix))
+	for index, provision := range uploadCapabilityProvisioningMatrix {
+		matrix[index] = provision
+		matrix[index].Capabilities = append([]string(nil), provision.Capabilities...)
+	}
+	return matrix
 }
 
 type Actor struct {

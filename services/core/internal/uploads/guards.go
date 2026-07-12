@@ -67,6 +67,15 @@ type GuardSnapshot struct {
 	values [guardCount]bool
 }
 
+// GuardDecision is the single action-level interpretation of a guard snapshot.
+// Foundation invariants are evaluated separately by EvaluatePolicy and cannot
+// be manufactured by this result.
+type GuardDecision struct {
+	Allowed    bool
+	GuardKey   GuardKey
+	ReasonCode string
+}
+
 // GuardKeys returns the exact V2-029 guard keys in stable contract order.
 // Every call returns a new slice so callers cannot mutate the registry.
 func GuardKeys() []GuardKey {
@@ -169,6 +178,57 @@ func (s GuardSnapshot) EmergencyPaused() bool {
 		return true
 	}
 	return s.values[guardEmergencyPause]
+}
+
+// EvaluateGuard centralizes the guard-to-action mapping used by handlers and
+// workers. Emergency pause intentionally does not block metadata, recovery, or
+// public-variant recovery.
+func EvaluateGuard(action PolicyAction, kind UploadKind, snapshot GuardSnapshot) GuardDecision {
+	switch action {
+	case PolicyCreate:
+		switch kind {
+		case KindStockSheet:
+			if snapshot.StockSheetCreateEnabled() {
+				return GuardDecision{Allowed: true}
+			}
+			return GuardDecision{GuardKey: GuardStockSheetEnabled, ReasonCode: createGuardReason(snapshot)}
+		case KindProductImage:
+			if snapshot.ProductImageCreateEnabled() {
+				return GuardDecision{Allowed: true}
+			}
+			return GuardDecision{GuardKey: GuardProductImageEnabled, ReasonCode: createGuardReason(snapshot)}
+		default:
+			return GuardDecision{ReasonCode: "unsupported_kind"}
+		}
+	case PolicyFinalize:
+		if snapshot.FinalizeEnabled() {
+			return GuardDecision{Allowed: true}
+		}
+		return GuardDecision{GuardKey: GuardEmergencyPause, ReasonCode: createGuardReason(snapshot)}
+	case PolicyPublicVariant:
+		if snapshot.PublicVariantsEnabled() {
+			return GuardDecision{Allowed: true}
+		}
+		return GuardDecision{GuardKey: GuardPublicVariantsEnabled, ReasonCode: guardSnapshotReason(snapshot, "public_variants_disabled")}
+	case PolicyMetadataRead, PolicyRecovery, PolicyCancel:
+		return GuardDecision{Allowed: true}
+	default:
+		return GuardDecision{ReasonCode: "unknown_guard_action"}
+	}
+}
+
+func createGuardReason(snapshot GuardSnapshot) string {
+	if snapshot.EmergencyPaused() {
+		return guardSnapshotReason(snapshot, "emergency_pause")
+	}
+	return guardSnapshotReason(snapshot, "kind_disabled")
+}
+
+func guardSnapshotReason(snapshot GuardSnapshot, healthyReason string) string {
+	if snapshot.Healthy() {
+		return healthyReason
+	}
+	return "guard_snapshot_" + string(snapshot.Status())
 }
 
 func guardIndexForKey(key GuardKey) (guardIndex, bool) {

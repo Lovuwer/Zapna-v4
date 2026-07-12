@@ -3,27 +3,32 @@ package authz
 import "slices"
 
 const (
-	PredicateNone                     = "none"
-	PredicateCustomerOwnership        = "customer_ownership"
-	PredicateOperatorTenantMembership = "operator_tenant_membership"
-	PredicatePickerAssignment         = "picker_assignment"
-	PredicateRiderAssignment          = "rider_assignment"
-	PredicateOwnerCapability          = "owner_capability"
-	PredicateSupportCaseAccess        = "support_case_access"
-	PredicatePlatformAdminCase        = "platform_admin_case"
-	PredicateSystemWorkerSource       = "system_worker_source"
-	PredicateProviderServerMapping    = "provider_server_owned_mapping"
+	PredicateNone                                = "none"
+	PredicateCustomerOwnership                   = "customer_ownership"
+	PredicateOperatorTenantMembership            = "operator_tenant_membership"
+	PredicatePickerAssignment                    = "picker_assignment"
+	PredicateRiderAssignment                     = "rider_assignment"
+	PredicateOwnerCapability                     = "owner_capability"
+	PredicateSupportCaseAccess                   = "support_case_access"
+	PredicatePlatformAdminCase                   = "platform_admin_case"
+	PredicateSystemWorkerSource                  = "system_worker_source"
+	PredicateProviderServerMapping               = "provider_server_owned_mapping"
+	PredicateTenantUploadScopeOrExactSupportCase = "tenant_upload_scope_or_exact_support_case"
 )
 
 type Object struct {
-	ID                 string
-	Type               string
-	TenantID           string
-	OwnerActorID       string
-	AssignedActorID    string
-	ProviderAccountRef string
-	Exists             bool
-	SoftDeleted        bool
+	ID                      string
+	Type                    string
+	TenantID                string
+	StoreID                 string
+	OutletID                string
+	SupportCaseID           string
+	ExactUploadSupportGrant *ExactUploadSupportGrant
+	OwnerActorID            string
+	AssignedActorID         string
+	ProviderAccountRef      string
+	Exists                  bool
+	SoftDeleted             bool
 }
 
 type Decision struct {
@@ -34,6 +39,9 @@ type Decision struct {
 }
 
 func EvaluateObjectPredicate(actor Actor, object Object, capability string, predicate string) Decision {
+	if predicate == PredicateTenantUploadScopeOrExactSupportCase {
+		return evaluateTenantUploadScopeOrExactSupportCase(actor, object, capability)
+	}
 	if err := RequireCapability(actor, capability); err != nil {
 		return deny(err.Error(), "authorization.capability.denied", nil)
 	}

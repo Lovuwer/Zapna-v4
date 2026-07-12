@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -119,6 +120,37 @@ func TestOpenAPISnapshotIncludesV2004RouteMetadataAndProblemRefs(t *testing.T) {
 	}
 	if _, ok := schemas["ErrorEnvelope"]; ok {
 		t.Fatalf("legacy ErrorEnvelope schema must not be emitted")
+	}
+}
+
+func TestOpenAPIProblemEnvelopeIncludesV2029UploadTaxonomyAndExamples(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	components := doc["components"].(map[string]any)
+	schemas := components["schemas"].(map[string]any)
+	problemSchema := schemas["ProblemEnvelope"].(map[string]any)
+	properties := problemSchema["properties"].(map[string]any)
+	codeSchema := properties["code"].(map[string]any)
+	codeValues, ok := codeSchema["enum"].([]any)
+	if !ok {
+		t.Fatalf("ProblemEnvelope.code enum = %#v, want array", codeSchema["enum"])
+	}
+
+	for _, want := range v2029UploadProblemExpectations() {
+		if !containsAnyString(codeValues, want.code) {
+			t.Errorf("ProblemEnvelope.code enum is missing %q", want.code)
+		}
+
+		record := RouteRecord{ErrorCodes: []string{want.code}}
+		if !containsInt(problemStatusesForRoute(record), want.status) {
+			t.Errorf("route status discovery omitted %d for %s", want.status, want.code)
+		}
+		example := openAPIProblemExample(strconv.Itoa(want.status), record, true)
+		if example["code"] != want.code || example["status"] != want.status || example["retryable"] != want.retryable || example["detail"] != want.detail {
+			t.Errorf("OpenAPI example for %s = %#v", want.code, example)
+		}
 	}
 }
 
@@ -1088,6 +1120,15 @@ func stringSliceExtension(t *testing.T, operation map[string]any, key string) []
 }
 
 func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+func containsInt(values []int, want int) bool {
 	for _, value := range values {
 		if value == want {
 			return true
