@@ -58,12 +58,28 @@ Plan 01F is `BLOCK_SLICE_SCOPE` with `production_readiness_verdict: BLOCK_NOT_PR
 - Generate and verify directive mutations for remove, duplicate, move, name change, cardinality change, and malformed forms. All source-changing directive mutations must be reparsed and fail the owning stable code.
 - Exact unit order and directive ownership must remain deterministic across snapshots and verification.
 
+### Plan 01H Narrow SQLC Repair
+
+Plan 01H found that the shared SQLC parser still accepted noncanonical spacing and could ignore some directive-like malformed comments. The adjudicated repair is intentionally narrow and remains inside Plan 01G; no new plan split is permitted.
+
+- The only valid directive spelling is exactly `-- name: <ASCII query name> :<lowercase allowlisted cardinality>` with no leading or trailing characters and exactly one ASCII space after `name:` and between the query name and cardinality.
+- `<ASCII query name>` is exactly `[A-Za-z_][A-Za-z0-9_]*`.
+- The cardinality is one of the existing SQLC v1.29 allowlist entries and must already be lowercase.
+- Every line comment that is SQLC-directive-like must be owned by the shared SQLC grammar. A malformed candidate fails closed even when valid directives coexist in the same document; it may never be downgraded to a benign comment.
+
 ## Goose Structure Contract
 
 - Parse `-- +goose Up`, `-- +goose Down`, `-- +goose StatementBegin`, and `-- +goose StatementEnd` as first-class ordered structural tokens before SQL comment elision.
 - The current V2-033 migration owns exactly nine balanced, nonnested `StatementBegin`/`StatementEnd` blocks in `Up`; `Down` is excluded from executable contract units but must be structurally present and ordered.
 - Preserve exact boundary-to-unit ownership and source order.
 - Mutations cover removing, adding, moving, and duplicating each boundary; removing every pair; and wrapping table DDL in a new pair. Missing, extra, nested, crossed, or ambiguously owned boundaries fail closed under the owning stable code.
+
+### Plan 01H Narrow Goose Repair
+
+- The only recognized canonical annotations are exactly `-- +goose Up`, `-- +goose Down`, `-- +goose StatementBegin`, `-- +goose StatementEnd`, `-- +goose NO TRANSACTION`, `-- +goose ENVSUB ON`, and `-- +goose ENVSUB OFF`.
+- Every line comment that is `+goose`-like is owned by one centralized annotation parser. Unknown or malformed candidates, including `ContractMutant`, `StatementBegun`, and `+gooseStatementBegin`, fail closed rather than becoming benign comments.
+- The document and manifest v2 own the complete ordered canonical Goose annotation inventory. `NO TRANSACTION`, `ENVSUB ON`, and `ENVSUB OFF` are valid grammar but are absent from the accepted V2-033 source; injecting any of them must parse and then fail manifest verification as structural drift.
+- This repair does not introduce a general Goose grammar or change LANGUAGE C handling, the PostgreSQL lexer, production SQL, or unrelated verifier behavior.
 
 ## Contextual Dollar-Quote Contract
 

@@ -8,6 +8,8 @@
 
 **Tech Stack:** GPT-5.6 Terra/Luna (`xhigh`), Node.js ESM, `node:test`, PostgreSQL/PLpgSQL/Goose/SQLC grammar contracts, SHA-256, `zapna-slice-review-verdict`.
 
+> **Current adjudicated verdict:** `slice_scope_verdict: BLOCK_SLICE_SCOPE`; `production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY`. Plan 01G must receive the narrow canonical SQLC and owned-Goose-annotation repair below, followed by a completely fresh Plan 01H review. This does not create a new plan pair.
+
 ---
 
 ## Inputs And Artifacts
@@ -22,6 +24,11 @@
 
 ## Tasks
 
+- [ ] Before implementation, confirm Plan 01G records the exact narrow repair: canonical SQLC directives use exactly `-- name: <ASCII query name> :<lowercase allowlisted cardinality>` with one ASCII space at both separators; every directive-like malformed comment fails closed even beside valid directives.
+- [ ] Confirm the centralized Goose annotation grammar recognizes only exact `Up`, `Down`, `StatementBegin`, `StatementEnd`, `NO TRANSACTION`, `ENVSUB ON`, and `ENVSUB OFF`; every `+goose`-like candidate is owned and unknown/malformed candidates fail closed.
+- [ ] Confirm manifest v2 owns the ordered full Goose annotation inventory. Adding valid `NO TRANSACTION`, `ENVSUB ON`, or `ENVSUB OFF` must parse but fail manifest verification; `ContractMutant`, `StatementBegun`, and `+gooseStatementBegin` must fail parsing.
+- [ ] Confirm the repair preserves the seven-function external interface and thin adapter and does not add a general grammar, LANGUAGE C behavior, lexer changes, production SQL changes, or unrelated cleanup.
+
 - [ ] Confirm Plan 01F remains `BLOCK_SLICE_SCOPE`, all six findings are present in finding-resolution evidence, and Plan 01G explicitly supersedes its mechanism without rewriting historical commands/exits/timings/hashes.
 - [ ] Terra maps each 01F finding to Plan 01G RED evidence, implementation invariant, passing command, coverage count, and stable owning code.
 - [ ] Luna maintainability applies the deletion test and confirms the same seven-function interface remains. Reject any parser, canonicalizer, SQLC/Goose structure, mutation, or synthesized-failure duplicate in adapters/tests.
@@ -35,6 +42,7 @@
 - [ ] Findings first: severity, file/line, failure class, proof, required invariant, and classification (`slice_owned`, `inherited_global`, `external_evidence`, `future_full_spec_gate`).
 - [ ] Any material finding requires separate Terra adjudication, TDD repair by the Plan 01G owner, fresh verification, and a fresh full Terra/two-Luna review.
 - [ ] Record `slice_scope_verdict` exactly `APPROVE_SLICE_SCOPE` or `BLOCK_SLICE_SCOPE`, plus `production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY`. Conditional approval blocks.
+- [ ] The current `BLOCK_SLICE_SCOPE` may change only after the narrow repair has fresh RED/GREEN evidence, a fresh uncontended full module run below 240 seconds, refreshed manifest/evidence hashes, unchanged production-source proof, and a full fresh Terra/two-Luna Plan 01H review.
 
 ## Verification
 
