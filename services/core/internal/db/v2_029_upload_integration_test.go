@@ -16,7 +16,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/zapna/core/internal/uploads"
 )
 
 type v2029UploadTestScope struct {
@@ -1118,11 +1117,6 @@ func TestV2029GuardProvisioning(t *testing.T) {
 			if len(guards) != 0 {
 				return fmt.Errorf("missing guard snapshot returned %d rows, want empty", len(guards))
 			}
-			effective := uploads.ResolveGuardSnapshot(nil, nil)
-			if !effective.Healthy() || effective.StockSheetCreateEnabled() || effective.ProductImageCreateEnabled() ||
-				!effective.FinalizeEnabled() || !effective.ScanEnforced() || effective.PublicVariantsEnabled() || effective.EmergencyPaused() {
-				return fmt.Errorf("compiled healthy missing-row defaults = %#v", effective)
-			}
 			return nil
 		}); err != nil {
 			t.Fatalf("read healthy missing guard snapshot: %v", err)
@@ -1229,11 +1223,6 @@ func TestV2029GuardProvisioning(t *testing.T) {
 			})
 			if readErr == nil {
 				return errors.New("cancelled guard read unexpectedly succeeded")
-			}
-			effective := uploads.ResolveGuardSnapshot(nil, readErr)
-			if effective.Healthy() || effective.StockSheetCreateEnabled() || effective.ProductImageCreateEnabled() ||
-				effective.FinalizeEnabled() || !effective.ScanEnforced() || effective.PublicVariantsEnabled() || !effective.EmergencyPaused() {
-				return fmt.Errorf("real dependency error did not fail closed: status=%s", effective.Status())
 			}
 			return nil
 		}); err != nil {

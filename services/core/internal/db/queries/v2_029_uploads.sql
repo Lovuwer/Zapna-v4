@@ -23,6 +23,16 @@ WHERE tenant_id = @tenant_id::uuid
   AND state IN ('requested', 'uploaded', 'finalize_pending')
 FOR UPDATE;
 
+-- name: GetV2029UploadForCancel :one
+SELECT *
+FROM upload_object
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND upload_id = @upload_id::uuid
+  AND state IN ('requested', 'uploaded', 'finalize_pending', 'scan_queued')
+FOR UPDATE;
+
 -- name: MarkV2029UploadUploaded :one
 UPDATE upload_object
 SET state = 'uploaded',
@@ -65,6 +75,25 @@ SET state = 'scan_queued',
     lease_owner = NULL,
     lease_expires_at = NULL,
     failure_code = NULL,
+    work_version = work_version + 1,
+    updated_at = @updated_at::timestamptz
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND upload_id = @upload_id::uuid
+  AND state = 'finalize_pending'
+  AND work_version = @expected_work_version
+RETURNING *;
+
+-- name: FailV2029UploadValidation :one
+UPDATE upload_object
+SET state = 'failed_validation',
+    scan_state = 'failed',
+    processing_state = 'failed',
+    failure_code = @failure_code::text,
+    lease_owner = NULL,
+    lease_expires_at = NULL,
+    next_attempt_at = NULL,
     work_version = work_version + 1,
     updated_at = @updated_at::timestamptz
 WHERE tenant_id = @tenant_id::uuid

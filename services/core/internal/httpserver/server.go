@@ -32,6 +32,7 @@ import (
 	"github.com/zapna/core/internal/pagination"
 	"github.com/zapna/core/internal/ratelimit"
 	"github.com/zapna/core/internal/sourcetruth"
+	"github.com/zapna/core/internal/uploads"
 )
 
 type Options struct {
@@ -70,6 +71,10 @@ type Options struct {
 	CatalogVisibilityDataSource                 catalog.VisibilityDataSource
 	CatalogVisibilityRouteSecurityResolver      RouteSecurityResolver
 	CatalogGuardSnapshot                        catalog.CatalogGuardSnapshot
+	UploadCreator                               *uploads.UploadService
+	UploadFinalizer                             *uploads.UploadFinalizer
+	UploadAccess                                *uploads.UploadAccessService
+	UploadRouteSecurityResolver                 RouteSecurityResolver
 	AdminService                                *apiversioning.AdminService
 	AdminContextResolver                        AdminContextResolver
 	InternalContractBearerTokenSHA256           string
@@ -406,6 +411,64 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 		}
 		catalogVisibilityRuntimeHandler(w, r)
 	}))
+
+	uploadHandlers := uploads.NewHTTPHandlers(uploads.HTTPHandlerConfig{
+		Creator:        options.UploadCreator,
+		Finalizer:      options.UploadFinalizer,
+		Access:         options.UploadAccess,
+		ResolveRequest: uploadRequestContextFromRouteSecurity,
+	})
+	uploadRoutes := []struct {
+		method  string
+		path    string
+		handler http.HandlerFunc
+	}{
+		{method: http.MethodPost, path: "/v1/uploads/stock-sheets", handler: uploadHandlers.CreateStockSheet},
+		{method: http.MethodPost, path: "/v1/uploads/product-images", handler: uploadHandlers.CreateProductImage},
+		{method: http.MethodPost, path: "/v1/uploads/{upload_id}/finalize", handler: uploadHandlers.Finalize},
+		{method: http.MethodGet, path: "/v1/uploads/{upload_id}", handler: uploadHandlers.Metadata},
+		{method: http.MethodPost, path: "/v1/uploads/{upload_id}/cancel", handler: uploadHandlers.Cancel},
+	}
+	for _, uploadRoute := range uploadRoutes {
+		record := routeRecords[routeKey(uploadRoute.method, uploadRoute.path)]
+		idempotencyEvidence := "http_idempotency_middleware"
+		if record.IdempotencyStrategy == api.IdempotencyStrategyResourceRefresh {
+			idempotencyEvidence = "upload_handler_resource_refresh"
+		}
+		evidence := []runtimeRouteControlEvidence{
+			runtimeControlEvidence(runtimeControlTenant, "upload_authenticated_tenant_or_exact_support_scope"),
+			runtimeControlEvidence(runtimeControlObject, record.ObjectPredicate),
+			runtimeControlEvidence(runtimeControlRateLimit, "upload_route_rate_limit_policy"),
+			runtimeControlEvidence(runtimeControlAudit, "upload_transactional_audit"),
+		}
+		if runtimeRouteRequiresIdempotency(record) {
+			evidence = append(evidence, runtimeControlEvidence(runtimeControlIdempotency, idempotencyEvidence))
+		}
+		registerRuntimeRouteControls(controlPlan, record, evidence...)
+		uploadRouteOptions := options
+		if options.UploadRouteSecurityResolver != nil {
+			uploadRouteOptions.RouteSecurityResolver = options.UploadRouteSecurityResolver
+		} else if options.Environment == api.EnvironmentProduction {
+			uploadRouteOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+		}
+		runtimeHandler := withRouteSecurityControls(record, uploadRouteOptions, routeLimiter, func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+			uploadRoute.handler(w, r)
+		})
+		registered := withRouteLifecycle(record, options, func(w http.ResponseWriter, r *http.Request) {
+			if options.Listener != api.ListenerPublic {
+				writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+				return
+			}
+			runtimeHandler(w, r)
+		})
+		switch uploadRoute.method {
+		case http.MethodGet:
+			router.Get(uploadRoute.path, registered)
+		case http.MethodPost:
+			router.Post(uploadRoute.path, registered)
+		}
+	}
 
 	sourceTruthGuardrailRecord := routeRecords[routeKey(http.MethodPost, "/v1/internal/source-truth/guardrails/check")]
 	registerRuntimeRouteControls(controlPlan, sourceTruthGuardrailRecord,
@@ -877,6 +940,26 @@ func catalogReadScopeFromRouteSecurity(r *http.Request) (catalog.PublishedReadSc
 			security.Actor.TenantID,
 			security.Object.TenantID,
 		},
+	}, nil
+}
+
+func uploadRequestContextFromRouteSecurity(r *http.Request) (uploads.UploadRequestContext, error) {
+	security, ok := storefrontRouteSecurityContext(r)
+	if !ok || strings.TrimSpace(security.Actor.ID) == "" || strings.TrimSpace(security.Actor.Type) == "" ||
+		strings.TrimSpace(security.Object.TenantID) == "" || strings.TrimSpace(security.Object.StoreID) == "" ||
+		strings.TrimSpace(security.Object.OutletID) == "" {
+		return uploads.UploadRequestContext{}, errors.New("tenant.required")
+	}
+	return uploads.UploadRequestContext{
+		Scope: uploads.Scope{
+			TenantID: security.Object.TenantID,
+			StoreID:  security.Object.StoreID,
+			OutletID: security.Object.OutletID,
+		},
+		ActorType: security.Actor.Type,
+		ActorID:   security.Actor.ID,
+		RequestID: strings.TrimSpace(r.Header.Get(api.RequestIDHeader)),
+		TraceID:   strings.TrimSpace(r.Header.Get(api.TraceparentHeader)),
 	}, nil
 }
 

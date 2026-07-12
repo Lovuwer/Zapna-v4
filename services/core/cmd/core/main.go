@@ -109,6 +109,17 @@ type runtimeConfig struct {
 	KratosPublicURL                   string
 	KratosAdminURL                    string
 	KratosAdminBearerToken            string
+	UploadS3Region                    string
+	UploadS3Bucket                    string
+	UploadS3KMSKeyID                  string
+	UploadS3RawPrefix                 string
+	UploadS3VariantPrefix             string
+	UploadS3Endpoint                  string
+	UploadS3UsePathStyle              bool
+	UploadStorageRefPrimaryID         string
+	UploadStorageRefPrimaryKeyBase64  string
+	UploadStorageRefDecryptKeysJSON   string
+	UploadFinalizerActorID            string
 }
 
 type mobileKillSwitchConfig struct {
@@ -228,6 +239,17 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		CatalogPublishOutletID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_PUBLISH_OUTLET_ID", "")),
 		CatalogOperatorVisibilityEnabled:  readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_OPERATOR_VISIBILITY_ENABLED", "")),
 		CatalogOrderingEnabled:            readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_ORDERING_ENABLED", "")),
+		UploadS3Region:                    strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_S3_REGION", "")),
+		UploadS3Bucket:                    strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_S3_BUCKET", "")),
+		UploadS3KMSKeyID:                  strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_S3_KMS_KEY_ID", "")),
+		UploadS3RawPrefix:                 strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_S3_RAW_PREFIX", "raw")),
+		UploadS3VariantPrefix:             strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_S3_VARIANT_PREFIX", "variants")),
+		UploadS3Endpoint:                  strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_S3_ENDPOINT", "")),
+		UploadS3UsePathStyle:              readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_S3_USE_PATH_STYLE", "")),
+		UploadStorageRefPrimaryID:         strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_ID", "")),
+		UploadStorageRefPrimaryKeyBase64:  strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_KEY_BASE64", "")), // #nosec G101 -- secret value comes from runtime environment.
+		UploadStorageRefDecryptKeysJSON:   strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_DECRYPT_KEYS_JSON", "")),  // #nosec G101 -- secret value comes from runtime environment.
+		UploadFinalizerActorID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_FINALIZER_ACTOR_ID", "")),
 		CatalogEmergencyPauseNewOrders:    readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_EMERGENCY_PAUSE_NEW_ORDERS", "")),
 		CatalogSnapshotTokenHash:          strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
 		CatalogSnapshotActorID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_ACTOR_ID", "")),
@@ -390,6 +412,7 @@ func productionHTTPOptions(config runtimeConfig, _ buildinfo.Info) httpserver.Op
 	catalogPublishDataSource := newProductionCatalogPublishDataSource(config)
 	catalogSnapshotDataSource := newProductionCatalogSnapshotDataSource(config)
 	catalogVisibilityDataSource := newProductionCatalogVisibilityDataSource(config)
+	uploadRuntime := newProductionUploadRuntime(config, sessionService)
 	return httpserver.Options{
 		Environment:                config.Environment,
 		Listener:                   config.Listener,
@@ -413,6 +436,10 @@ func productionHTTPOptions(config runtimeConfig, _ buildinfo.Info) httpserver.Op
 		CatalogVisibilityDataSource:                 catalogVisibilityDataSource,
 		CatalogVisibilityRouteSecurityResolver:      productionCatalogVisibilityRouteSecurityResolver(config, sessionService),
 		CatalogGuardSnapshot:                        catalogGuardSnapshotFromConfig(config),
+		UploadCreator:                               uploadRuntime.creator,
+		UploadFinalizer:                             uploadRuntime.finalizer,
+		UploadAccess:                                uploadRuntime.access,
+		UploadRouteSecurityResolver:                 uploadRuntime.securityResolver,
 		InternalContractBearerTokenSHA256:           config.AdminBearerTokenSHA256,
 		PaginationCursorSecret:                      config.AdminContextHMACSecret,
 		CatalogReadPaginationCursorSecret:           config.CatalogReadCursorSecret,

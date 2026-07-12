@@ -3,6 +3,7 @@ package uploads
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"io"
 	"strings"
 	"testing"
@@ -144,15 +145,31 @@ func TestS3StorageInspectsResealsOpensAndDeletesOnePinnedVersion(t *testing.T) {
 	keyring := mustStorageReferenceKeyring(t,
 		storageReferenceKey{ID: "primary", Material: bytes.Repeat([]byte{0x71}, 32)},
 	)
+	pendingContext := storageReferenceContext{
+		Scope: Scope{
+			TenantID: "11111111-1111-4111-8111-111111111111",
+			StoreID:  "22222222-2222-4222-8222-222222222222",
+			OutletID: "33333333-3333-4333-8333-333333333333",
+		},
+		UploadID: "44444444-4444-4444-8444-444444444444",
+		Kind:     KindProductImage,
+		Phase:    storageReferencePending,
+	}
 	client := &recordingS3ObjectClient{
 		headOutput: &s3.HeadObjectOutput{
 			ContentLength:        int64Pointer(6),
 			ContentType:          stringPointer("image/png"),
-			ChecksumSHA256:       stringPointer("opaque-base64-checksum"),
+			ChecksumSHA256:       stringPointer(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x42}, 32))),
 			ServerSideEncryption: types.ServerSideEncryptionAwsKms,
 			SSEKMSKeyId:          stringPointer("kms-key"),
 			VersionId:            stringPointer("version-1"),
-			Metadata:             map[string]string{"upload-id": "client-controlled"},
+			Metadata: map[string]string{
+				"tenant-id": pendingContext.Scope.TenantID,
+				"store-id":  pendingContext.Scope.StoreID,
+				"outlet-id": pendingContext.Scope.OutletID,
+				"upload-id": pendingContext.UploadID,
+				"kind":      string(pendingContext.Kind),
+			},
 		},
 		getOutput:    &s3.GetObjectOutput{Body: io.NopCloser(strings.NewReader("abcdef"))},
 		deleteOutput: &s3.DeleteObjectOutput{},
@@ -172,16 +189,6 @@ func TestS3StorageInspectsResealsOpensAndDeletesOnePinnedVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pendingContext := storageReferenceContext{
-		Scope: Scope{
-			TenantID: "11111111-1111-4111-8111-111111111111",
-			StoreID:  "22222222-2222-4222-8222-222222222222",
-			OutletID: "33333333-3333-4333-8333-333333333333",
-		},
-		UploadID: "44444444-4444-4444-8444-444444444444",
-		Kind:     KindProductImage,
-		Phase:    storageReferencePending,
-	}
 	pending, err := storage.CreatePendingReference(context.Background(), pendingContext)
 	if err != nil {
 		t.Fatal(err)
@@ -193,7 +200,7 @@ func TestS3StorageInspectsResealsOpensAndDeletesOnePinnedVersion(t *testing.T) {
 	if inspection.VersionID != "version-1" || inspection.ContentLength != 6 || inspection.DeclaredContentType != "image/png" {
 		t.Fatalf("inspection = %#v", inspection)
 	}
-	if inspection.DeclaredMetadata["upload-id"] != "client-controlled" {
+	if inspection.DeclaredMetadata["upload-id"] != pendingContext.UploadID {
 		t.Fatalf("inspection metadata = %#v", inspection.DeclaredMetadata)
 	}
 	if client.headInput == nil || client.headInput.ChecksumMode != types.ChecksumModeEnabled || client.headInput.VersionId != nil {

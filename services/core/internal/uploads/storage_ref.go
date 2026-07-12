@@ -54,6 +54,11 @@ type storageReferenceKeyring struct {
 	keys      map[string][]byte
 }
 
+// StorageReferenceKeyring is an opaque configured keyring. Its cryptographic
+// operations remain package-private; runtime composition can only pass it to
+// upload storage constructors.
+type StorageReferenceKeyring = storageReferenceKeyring
+
 type storageReferenceContext struct {
 	Scope    Scope
 	UploadID string
@@ -98,7 +103,7 @@ func newStorageReferenceKeyring(primary storageReferenceKey, decryptOnly ...stor
 	return &storageReferenceKeyring{primaryID: primary.ID, keys: keys}, nil
 }
 
-func NewStorageReferenceKeyring(primary StorageReferenceKeyConfig, decryptOnly ...StorageReferenceKeyConfig) (*storageReferenceKeyring, error) {
+func NewStorageReferenceKeyring(primary StorageReferenceKeyConfig, decryptOnly ...StorageReferenceKeyConfig) (*StorageReferenceKeyring, error) {
 	secondary := make([]storageReferenceKey, len(decryptOnly))
 	for index, key := range decryptOnly {
 		secondary[index] = storageReferenceKey{ID: key.ID, Material: key.Material}

@@ -4,7 +4,8 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
-	"fmt"
+	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/zapna/core/internal/audit"
@@ -32,6 +33,45 @@ func (store *PostgresUploadStore) WithTenant(
 	ctx context.Context,
 	request UploadRequestContext,
 	fn func(context.Context, uploadTransaction) error,
+) error {
+	if fn == nil {
+		return ErrUploadConfiguration
+	}
+	return store.withTenant(ctx, request, func(ctx context.Context, transaction postgresUploadTransaction) error {
+		return fn(ctx, transaction)
+	})
+}
+
+func (store *PostgresUploadStore) WithFinalizeTenant(
+	ctx context.Context,
+	request UploadRequestContext,
+	fn func(context.Context, uploadFinalizationTransaction) error,
+) error {
+	if fn == nil {
+		return ErrUploadConfiguration
+	}
+	return store.withTenant(ctx, request, func(ctx context.Context, transaction postgresUploadTransaction) error {
+		return fn(ctx, transaction)
+	})
+}
+
+func (store *PostgresUploadStore) WithAccessTenant(
+	ctx context.Context,
+	request UploadRequestContext,
+	fn func(context.Context, uploadAccessTransaction) error,
+) error {
+	if fn == nil {
+		return ErrUploadConfiguration
+	}
+	return store.withTenant(ctx, request, func(ctx context.Context, transaction postgresUploadTransaction) error {
+		return fn(ctx, transaction)
+	})
+}
+
+func (store *PostgresUploadStore) withTenant(
+	ctx context.Context,
+	request UploadRequestContext,
+	fn func(context.Context, postgresUploadTransaction) error,
 ) error {
 	if store == nil || store.beginner == nil || store.idempotency == nil || store.audit == nil || fn == nil {
 		return ErrUploadConfiguration
@@ -100,6 +140,10 @@ func (transaction postgresUploadTransaction) CreateUpload(ctx context.Context, r
 }
 
 func (transaction postgresUploadTransaction) GetUploadForTransfer(ctx context.Context, scope Scope, uploadID string) (uploadRecord, error) {
+	return transaction.GetForFinalize(ctx, scope, uploadID)
+}
+
+func (transaction postgresUploadTransaction) GetForFinalize(ctx context.Context, scope Scope, uploadID string) (uploadRecord, error) {
 	row, err := transaction.queries.GetV2029UploadForFinalize(ctx, coredb.GetV2029UploadForFinalizeParams{
 		TenantID: scope.TenantID,
 		StoreID:  scope.StoreID,
@@ -113,6 +157,124 @@ func (transaction postgresUploadTransaction) GetUploadForTransfer(ctx context.Co
 		return uploadRecord{}, err
 	}
 	return uploadRecordFromDB(row), nil
+}
+
+func (transaction postgresUploadTransaction) GetForCancel(ctx context.Context, scope Scope, uploadID string) (uploadRecord, error) {
+	row, err := transaction.queries.GetV2029UploadForCancel(ctx, coredb.GetV2029UploadForCancelParams{
+		TenantID: scope.TenantID,
+		StoreID:  scope.StoreID,
+		OutletID: scope.OutletID,
+		UploadID: uploadID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uploadRecord{}, ErrUploadNotFound
+	}
+	if err != nil {
+		return uploadRecord{}, err
+	}
+	return uploadRecordFromDB(row), nil
+}
+
+func (transaction postgresUploadTransaction) GetSafeMetadata(ctx context.Context, scope Scope, uploadID string) (uploadRecord, error) {
+	row, err := transaction.queries.GetV2029UploadSafeMetadata(ctx, coredb.GetV2029UploadSafeMetadataParams{
+		TenantID: scope.TenantID,
+		StoreID:  scope.StoreID,
+		OutletID: scope.OutletID,
+		UploadID: uploadID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uploadRecord{}, ErrUploadNotFound
+	}
+	if err != nil {
+		return uploadRecord{}, err
+	}
+	return uploadRecordFromSafeMetadata(row), nil
+}
+
+func (transaction postgresUploadTransaction) MarkUploaded(ctx context.Context, expected uploadRecord, at time.Time) (uploadRecord, error) {
+	row, err := transaction.queries.MarkV2029UploadUploaded(ctx, coredb.MarkV2029UploadUploadedParams{
+		UploadedAt:          at,
+		TenantID:            expected.Scope.TenantID,
+		StoreID:             expected.Scope.StoreID,
+		OutletID:            expected.Scope.OutletID,
+		UploadID:            expected.UploadID,
+		UploadedByActorID:   expected.UploadedByActorID,
+		ExpectedWorkVersion: expected.WorkVersion,
+	})
+	if err != nil {
+		return uploadRecord{}, uploadStateError(err)
+	}
+	return uploadRecordFromDB(row), nil
+}
+
+func (transaction postgresUploadTransaction) MarkFinalizePending(ctx context.Context, expected uploadRecord, detected DetectedUploadContent, sealed []byte, at time.Time) (uploadRecord, error) {
+	digest, err := hex.DecodeString(detected.SHA256)
+	if err != nil || len(digest) != 32 {
+		return uploadRecord{}, ErrUploadConfiguration
+	}
+	row, err := transaction.queries.MarkV2029UploadFinalizePending(ctx, coredb.MarkV2029UploadFinalizePendingParams{
+		DetectedContentType:      detected.ContentType,
+		FinalSizeBytes:           detected.SizeBytes,
+		ContentSHA256:            digest,
+		StorageReferenceEnvelope: append([]byte(nil), sealed...),
+		FinalizedAt:              at,
+		TenantID:                 expected.Scope.TenantID,
+		StoreID:                  expected.Scope.StoreID,
+		OutletID:                 expected.Scope.OutletID,
+		UploadID:                 expected.UploadID,
+		ExpectedWorkVersion:      expected.WorkVersion,
+	})
+	if err != nil {
+		return uploadRecord{}, uploadStateError(err)
+	}
+	return uploadRecordFromDB(row), nil
+}
+
+func (transaction postgresUploadTransaction) QueueForScan(ctx context.Context, expected uploadRecord, at time.Time) (uploadRecord, error) {
+	row, err := transaction.queries.QueueV2029UploadForScan(ctx, coredb.QueueV2029UploadForScanParams{
+		UpdatedAt:           at,
+		TenantID:            expected.Scope.TenantID,
+		StoreID:             expected.Scope.StoreID,
+		OutletID:            expected.Scope.OutletID,
+		UploadID:            expected.UploadID,
+		ExpectedWorkVersion: expected.WorkVersion,
+	})
+	if err != nil {
+		return uploadRecord{}, uploadStateError(err)
+	}
+	return uploadRecordFromDB(row), nil
+}
+
+func (transaction postgresUploadTransaction) FailValidation(ctx context.Context, expected uploadRecord, _ DetectedUploadContent, _ []byte, reason string, at time.Time) (uploadRecord, error) {
+	row, err := transaction.queries.FailV2029UploadValidation(ctx, coredb.FailV2029UploadValidationParams{
+		FailureCode:         canonicalFailureCode(reason),
+		UpdatedAt:           at,
+		TenantID:            expected.Scope.TenantID,
+		StoreID:             expected.Scope.StoreID,
+		OutletID:            expected.Scope.OutletID,
+		UploadID:            expected.UploadID,
+		ExpectedWorkVersion: expected.WorkVersion,
+	})
+	if err != nil {
+		return uploadRecord{}, uploadStateError(err)
+	}
+	return uploadRecordFromDB(row), nil
+}
+
+func (transaction postgresUploadTransaction) Cancel(ctx context.Context, expected uploadRecord, actorID string, at time.Time) (uploadRecord, error) {
+	row, err := transaction.queries.CancelV2029PendingUpload(ctx, coredb.CancelV2029PendingUploadParams{
+		CancelledAt:         at,
+		TenantID:            expected.Scope.TenantID,
+		StoreID:             expected.Scope.StoreID,
+		OutletID:            expected.Scope.OutletID,
+		UploadID:            expected.UploadID,
+		UploadedByActorID:   actorID,
+		ExpectedWorkVersion: expected.WorkVersion,
+	})
+	if err != nil {
+		return uploadRecord{}, uploadStateError(err)
+	}
+	return uploadRecordFromCancelled(row), nil
 }
 
 func (transaction postgresUploadTransaction) WriteAudit(ctx context.Context, entry audit.Entry) error {
@@ -158,12 +320,86 @@ func uploadRecordFromDB(row coredb.V2029UploadObject) uploadRecord {
 	return record
 }
 
-var _ UploadTransactions = (*PostgresUploadStore)(nil)
-var _ uploadTransaction = postgresUploadTransaction{}
-
-func requirePostgresUploadTransaction(transaction postgresUploadTransaction) error {
-	if transaction.tx == nil || transaction.queries == nil || transaction.idempotency == nil || transaction.audit == nil {
-		return fmt.Errorf("%w: postgres upload transaction", ErrUploadConfiguration)
+func uploadRecordFromSafeMetadata(row coredb.V2029UploadSafeMetadata) uploadRecord {
+	record := uploadRecord{
+		Scope:               Scope{TenantID: row.TenantID, StoreID: row.StoreID, OutletID: row.OutletID},
+		UploadID:            row.UploadID,
+		Kind:                UploadKind(row.Kind),
+		State:               LifecycleState(row.State),
+		OriginalFilename:    row.OriginalFilename,
+		DeclaredContentType: row.DeclaredContentType,
+		ScanState:           ScanState(row.ScanState),
+		ProcessingState:     ProcessingState(row.ProcessingState),
+		UploadedByActorID:   row.UploadedByActorID,
+		CreatedAt:           row.CreatedAt,
+		UpdatedAt:           row.UpdatedAt,
 	}
-	return nil
+	if row.DetectedContentType.Valid {
+		record.DetectedContentType = row.DetectedContentType.String
+	}
+	if row.FinalSizeBytes.Valid {
+		record.FinalSizeBytes = row.FinalSizeBytes.Int64
+	}
+	if len(row.ContentSHA256) > 0 {
+		record.ContentSHA256 = hex.EncodeToString(row.ContentSHA256)
+	}
+	return record
+}
+
+func uploadRecordFromCancelled(row coredb.V2029CancelledUploadMetadata) uploadRecord {
+	return uploadRecordFromSafeMetadata(coredb.V2029UploadSafeMetadata{
+		UploadID:            row.UploadID,
+		TenantID:            row.TenantID,
+		StoreID:             row.StoreID,
+		OutletID:            row.OutletID,
+		Kind:                row.Kind,
+		State:               row.State,
+		OriginalFilename:    row.OriginalFilename,
+		DeclaredContentType: row.DeclaredContentType,
+		DetectedContentType: row.DetectedContentType,
+		FinalSizeBytes:      row.FinalSizeBytes,
+		ContentSHA256:       append([]byte(nil), row.ContentSHA256...),
+		ScanState:           row.ScanState,
+		ProcessingState:     row.ProcessingState,
+		UploadedByActorID:   row.UploadedByActorID,
+		CreatedAt:           row.CreatedAt,
+		UpdatedAt:           row.UpdatedAt,
+	})
+}
+
+var _ UploadTransactions = (*PostgresUploadStore)(nil)
+var _ UploadFinalizationStore = (*PostgresUploadStore)(nil)
+var _ UploadAccessStore = (*PostgresUploadStore)(nil)
+var _ uploadTransaction = postgresUploadTransaction{}
+var _ uploadFinalizationTransaction = postgresUploadTransaction{}
+var _ uploadAccessTransaction = postgresUploadTransaction{}
+
+func uploadStateError(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrUploadStateConflict
+	}
+	return err
+}
+
+func canonicalFailureCode(value string) string {
+	value = strings.TrimSpace(strings.ToLower(value))
+	var builder strings.Builder
+	lastUnderscore := false
+	for _, character := range value {
+		if (character >= 'a' && character <= 'z') || (character >= '0' && character <= '9') || character == '_' {
+			builder.WriteRune(character)
+			lastUnderscore = character == '_'
+		} else if builder.Len() > 0 && !lastUnderscore {
+			builder.WriteByte('_')
+			lastUnderscore = true
+		}
+		if builder.Len() == 64 {
+			break
+		}
+	}
+	result := strings.Trim(builder.String(), "_")
+	if result == "" {
+		return "content_validation_failed"
+	}
+	return result
 }

@@ -14,6 +14,7 @@ const (
 	PredicateSystemWorkerSource                  = "system_worker_source"
 	PredicateProviderServerMapping               = "provider_server_owned_mapping"
 	PredicateTenantUploadScopeOrExactSupportCase = "tenant_upload_scope_or_exact_support_case"
+	PredicateUploadOwnerUploaderPending          = "upload_owner_uploader_pending"
 )
 
 type Object struct {
@@ -70,6 +71,10 @@ func EvaluateObjectPredicate(actor Actor, object Object, capability string, pred
 	case PredicateOwnerCapability:
 		if actor.HasTenantMembership(object.TenantID) {
 			return allow("authorization.owner.allowed")
+		}
+	case PredicateUploadOwnerUploaderPending:
+		if object.Type == "upload" && object.OwnerActorID == actor.ID && actor.HasTenantMembership(object.TenantID) {
+			return allow("authorization.upload_owner_uploader.allowed")
 		}
 	case PredicateSupportCaseAccess:
 		if actorHasSupportCaseAccess(actor, object) {

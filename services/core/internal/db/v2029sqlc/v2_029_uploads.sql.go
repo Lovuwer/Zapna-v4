@@ -779,6 +779,80 @@ func (q *Queries) FailV2029UploadProcessing(ctx context.Context, arg FailV2029Up
 	return i, err
 }
 
+const failV2029UploadValidation = `-- name: FailV2029UploadValidation :one
+UPDATE upload_object
+SET state = 'failed_validation',
+    scan_state = 'failed',
+    processing_state = 'failed',
+    failure_code = $1::text,
+    lease_owner = NULL,
+    lease_expires_at = NULL,
+    next_attempt_at = NULL,
+    work_version = work_version + 1,
+    updated_at = $2::timestamptz
+WHERE tenant_id = $3::uuid
+  AND store_id = $4::uuid
+  AND outlet_id = $5::uuid
+  AND upload_id = $6::uuid
+  AND state = 'finalize_pending'
+  AND work_version = $7
+RETURNING tenant_id, store_id, outlet_id, upload_id, kind, state, original_filename, declared_content_type, detected_content_type, final_size_bytes, content_sha256, storage_reference_envelope, scan_state, processing_state, uploaded_by_actor_id, work_version, attempt_count, lease_owner, lease_expires_at, next_attempt_at, failure_code, uploaded_at, finalized_at, ready_at, cancelled_at, deleted_at, created_at, updated_at
+`
+
+type FailV2029UploadValidationParams struct {
+	FailureCode         string
+	UpdatedAt           time.Time
+	TenantID            string
+	StoreID             string
+	OutletID            string
+	UploadID            string
+	ExpectedWorkVersion int64
+}
+
+func (q *Queries) FailV2029UploadValidation(ctx context.Context, arg FailV2029UploadValidationParams) (UploadObject, error) {
+	row := q.db.QueryRow(ctx, failV2029UploadValidation,
+		arg.FailureCode,
+		arg.UpdatedAt,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.UploadID,
+		arg.ExpectedWorkVersion,
+	)
+	var i UploadObject
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.OutletID,
+		&i.UploadID,
+		&i.Kind,
+		&i.State,
+		&i.OriginalFilename,
+		&i.DeclaredContentType,
+		&i.DetectedContentType,
+		&i.FinalSizeBytes,
+		&i.ContentSHA256,
+		&i.StorageReferenceEnvelope,
+		&i.ScanState,
+		&i.ProcessingState,
+		&i.UploadedByActorID,
+		&i.WorkVersion,
+		&i.AttemptCount,
+		&i.LeaseOwner,
+		&i.LeaseExpiresAt,
+		&i.NextAttemptAt,
+		&i.FailureCode,
+		&i.UploadedAt,
+		&i.FinalizedAt,
+		&i.ReadyAt,
+		&i.CancelledAt,
+		&i.DeletedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getV2029CleanProductImageReadiness = `-- name: GetV2029CleanProductImageReadiness :one
 SELECT safe.upload_id, safe.tenant_id, safe.store_id, safe.outlet_id, safe.kind, safe.state, safe.original_filename, safe.declared_content_type, safe.detected_content_type, safe.final_size_bytes, safe.content_sha256, safe.scan_state, safe.processing_state, safe.uploaded_by_actor_id, safe.created_at, safe.updated_at
 FROM v2029_upload_safe_metadata safe
@@ -927,6 +1001,65 @@ func (q *Queries) GetV2029ExactUploadSupportCaseBinding(ctx context.Context, arg
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.RevokedAt,
+	)
+	return i, err
+}
+
+const getV2029UploadForCancel = `-- name: GetV2029UploadForCancel :one
+SELECT tenant_id, store_id, outlet_id, upload_id, kind, state, original_filename, declared_content_type, detected_content_type, final_size_bytes, content_sha256, storage_reference_envelope, scan_state, processing_state, uploaded_by_actor_id, work_version, attempt_count, lease_owner, lease_expires_at, next_attempt_at, failure_code, uploaded_at, finalized_at, ready_at, cancelled_at, deleted_at, created_at, updated_at
+FROM upload_object
+WHERE tenant_id = $1::uuid
+  AND store_id = $2::uuid
+  AND outlet_id = $3::uuid
+  AND upload_id = $4::uuid
+  AND state IN ('requested', 'uploaded', 'finalize_pending', 'scan_queued')
+FOR UPDATE
+`
+
+type GetV2029UploadForCancelParams struct {
+	TenantID string
+	StoreID  string
+	OutletID string
+	UploadID string
+}
+
+func (q *Queries) GetV2029UploadForCancel(ctx context.Context, arg GetV2029UploadForCancelParams) (UploadObject, error) {
+	row := q.db.QueryRow(ctx, getV2029UploadForCancel,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.UploadID,
+	)
+	var i UploadObject
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.OutletID,
+		&i.UploadID,
+		&i.Kind,
+		&i.State,
+		&i.OriginalFilename,
+		&i.DeclaredContentType,
+		&i.DetectedContentType,
+		&i.FinalSizeBytes,
+		&i.ContentSHA256,
+		&i.StorageReferenceEnvelope,
+		&i.ScanState,
+		&i.ProcessingState,
+		&i.UploadedByActorID,
+		&i.WorkVersion,
+		&i.AttemptCount,
+		&i.LeaseOwner,
+		&i.LeaseExpiresAt,
+		&i.NextAttemptAt,
+		&i.FailureCode,
+		&i.UploadedAt,
+		&i.FinalizedAt,
+		&i.ReadyAt,
+		&i.CancelledAt,
+		&i.DeletedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }

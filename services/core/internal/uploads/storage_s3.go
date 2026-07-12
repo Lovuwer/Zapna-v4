@@ -54,7 +54,7 @@ type s3Storage struct {
 	now       func() time.Time
 }
 
-func NewS3Storage(ctx context.Context, storageConfig S3StorageConfig, keyring *storageReferenceKeyring) (UploadStorage, error) {
+func NewS3Storage(ctx context.Context, storageConfig S3StorageConfig, keyring *StorageReferenceKeyring) (UploadStorage, error) {
 	if err := validateS3StorageConfig(storageConfig); err != nil {
 		return nil, err
 	}
@@ -124,7 +124,11 @@ func (storage *s3Storage) InspectPending(
 	})
 	if err != nil || output == nil ||
 		output.VersionId == nil || !exactNonEmpty(*output.VersionId) ||
-		output.ContentLength == nil || *output.ContentLength < 0 {
+		output.ContentLength == nil || *output.ContentLength < 0 ||
+		output.ServerSideEncryption != types.ServerSideEncryptionAwsKms ||
+		aws.ToString(output.SSEKMSKeyId) != storage.config.KMSKeyID ||
+		!validProviderChecksum(aws.ToString(output.ChecksumSHA256)) ||
+		!inspectionMetadataMatches(output.Metadata, referenceContext) {
 		return uploadObjectInspection{}, fmt.Errorf("%w: inspect object", errS3StorageOperation)
 	}
 	metadata := make(map[string]string, len(output.Metadata))
@@ -140,6 +144,30 @@ func (storage *s3Storage) InspectPending(
 		KMSKeyID:             aws.ToString(output.SSEKMSKeyId),
 		DeclaredMetadata:     metadata,
 	}, nil
+}
+
+func validProviderChecksum(value string) bool {
+	digest, err := base64.StdEncoding.DecodeString(value)
+	return err == nil && len(digest) == 32 && base64.StdEncoding.EncodeToString(digest) == value
+}
+
+func inspectionMetadataMatches(metadata map[string]string, referenceContext storageReferenceContext) bool {
+	if len(metadata) != 5 {
+		return false
+	}
+	expected := map[string]string{
+		"tenant-id": referenceContext.Scope.TenantID,
+		"store-id":  referenceContext.Scope.StoreID,
+		"outlet-id": referenceContext.Scope.OutletID,
+		"upload-id": referenceContext.UploadID,
+		"kind":      string(referenceContext.Kind),
+	}
+	for key, value := range expected {
+		if metadata[key] != value {
+			return false
+		}
+	}
+	return true
 }
 
 func (storage *s3Storage) SealFinalizedReference(

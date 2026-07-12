@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/zapna/core/internal/apiversioning"
 	"github.com/zapna/core/internal/buildinfo"
+	"github.com/zapna/core/internal/uploadcontract"
 )
 
 func BuildAPI(info buildinfo.Info) huma.API {
@@ -24,6 +25,7 @@ func BuildAPI(info buildinfo.Info) huma.API {
 	RegisterHealthRoutes(app, info)
 	registerV2050MetaDocumentationRoutes(app)
 	registerV2024CatalogDocumentationRoutes(app)
+	registerV2029UploadDocumentationRoutes(app)
 	registerV2050AdminDocumentationRoutes(app)
 	registerV2026AuthDocumentationRoutes(app)
 	registerV2032SourceTruthDocumentationRoutes(app)
@@ -459,6 +461,63 @@ type catalogVisibilityOutput struct {
 	ZapnaIdempotencyReplayed string                    `header:"X-Zapna-Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
 	IdempotencyReplayed      string                    `header:"Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
 	Body                     CatalogVisibilityEnvelope `nameHint:"CatalogVisibilityEnvelope"`
+}
+
+type uploadScopeHeaders struct {
+	StoreID  string `header:"X-Zapna-Store-ID" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Authoritative store scope within the authenticated tenant membership."`
+	OutletID string `header:"X-Zapna-Outlet-ID" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Authoritative outlet scope within the authenticated tenant membership."`
+}
+
+type createUploadInput struct {
+	uploadScopeHeaders
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key whose exact replay reuses the upload identity and refreshes only the short-lived transfer target."`
+	Body           uploadcontract.CreateUploadRequest
+}
+
+type emptyUploadMutationRequest struct{}
+
+type finalizeUploadInput struct {
+	uploadScopeHeaders
+	UploadID       string `path:"upload_id" required:"true" format:"uuid"`
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128"`
+	Body           emptyUploadMutationRequest
+}
+
+type cancelUploadInput struct {
+	uploadScopeHeaders
+	UploadID       string `path:"upload_id" required:"true" format:"uuid"`
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128"`
+	Body           emptyUploadMutationRequest
+}
+
+type getUploadMetadataInput struct {
+	UploadID      string `path:"upload_id" required:"true" format:"uuid"`
+	StoreID       string `header:"X-Zapna-Store-ID" required:"false" format:"uuid" doc:"Tenant-member store scope. Exact support-case access derives scope server-side and omits this header."`
+	OutletID      string `header:"X-Zapna-Outlet-ID" required:"false" format:"uuid" doc:"Tenant-member outlet scope. Exact support-case access derives scope server-side and omits this header."`
+	SupportCaseID string `header:"X-Zapna-Support-Case-ID" required:"false" format:"uuid" doc:"Untrusted exact-case lookup key accepted only for server-classified support or security actors."`
+}
+
+type CreateUploadEnvelope struct {
+	Data uploadcontract.CreateUploadResponse `json:"data"`
+	Meta ResponseMeta                        `json:"meta"`
+}
+
+type UploadMetadataEnvelope struct {
+	Data uploadcontract.SafeMetadata `json:"data"`
+	Meta ResponseMeta                `json:"meta"`
+}
+
+type createUploadOutput struct {
+	Status                   int                  `status:"201"`
+	CacheControl             string               `header:"Cache-Control"`
+	ZapnaIdempotencyReplayed string               `header:"X-Zapna-Idempotency-Replayed"`
+	IdempotencyReplayed      string               `header:"Idempotency-Replayed"`
+	Body                     CreateUploadEnvelope `nameHint:"CreateUploadEnvelope"`
+}
+
+type uploadMetadataOutput struct {
+	CacheControl string                 `header:"Cache-Control"`
+	Body         UploadMetadataEnvelope `nameHint:"UploadMetadataEnvelope"`
 }
 
 type SourceTruthGuardrailCheckRequest struct {
@@ -1194,6 +1253,79 @@ func registerV2024CatalogDocumentationRoutes(app huma.API) {
 			Meta: sampleResponseMeta(),
 		}}, nil
 	})
+}
+
+func registerV2029UploadDocumentationRoutes(app huma.API) {
+	stockCreate := operationWithProblem(uploadCreateRouteRecord(KindStockSheetRoute), "createStockSheetUpload")
+	stockCreate.DefaultStatus = http.StatusCreated
+	huma.Register(app, stockCreate, func(context.Context, *createUploadInput) (*createUploadOutput, error) {
+		return sampleCreateUploadOutput("stock_sheet"), nil
+	})
+	imageCreate := operationWithProblem(uploadCreateRouteRecord(KindProductImageRoute), "createProductImageUpload")
+	imageCreate.DefaultStatus = http.StatusCreated
+	huma.Register(app, imageCreate, func(context.Context, *createUploadInput) (*createUploadOutput, error) {
+		return sampleCreateUploadOutput("product_image"), nil
+	})
+	huma.Register(app, operationWithProblem(uploadFinalizeRouteRecord(), "finalizeUpload"), func(context.Context, *finalizeUploadInput) (*uploadMetadataOutput, error) {
+		return sampleUploadMetadataOutput("stock_sheet", "scan_queued", "queued"), nil
+	})
+	huma.Register(app, operationWithProblem(uploadMetadataRouteRecord(), "getUploadMetadata"), func(context.Context, *getUploadMetadataInput) (*uploadMetadataOutput, error) {
+		return sampleUploadMetadataOutput("stock_sheet", "scan_queued", "queued"), nil
+	})
+	huma.Register(app, operationWithProblem(uploadCancelRouteRecord(), "cancelUpload"), func(context.Context, *cancelUploadInput) (*uploadMetadataOutput, error) {
+		return sampleUploadMetadataOutput("stock_sheet", "cancelled", "not_required"), nil
+	})
+}
+
+func sampleCreateUploadOutput(kind string) *createUploadOutput {
+	contentType := "text/csv"
+	if kind == "product_image" {
+		contentType = "image/png"
+	}
+	return &createUploadOutput{
+		Status:       http.StatusCreated,
+		CacheControl: "no-store",
+		Body: CreateUploadEnvelope{
+			Data: uploadcontract.CreateUploadResponse{
+				UploadID: "018f0f52-8c17-7a2e-8c2f-67a18d63d001",
+				Transfer: uploadcontract.TransferTarget{
+					URL:       "https://uploads.example.invalid/",
+					Fields:    map[string]string{"policy": "ephemeral-policy-value", "Content-Type": contentType},
+					ExpiresAt: time.Date(2026, 7, 12, 10, 10, 0, 0, time.UTC),
+				},
+			},
+			Meta: sampleResponseMeta(),
+		},
+	}
+}
+
+func sampleUploadMetadataOutput(kind string, state string, scanState string) *uploadMetadataOutput {
+	return &uploadMetadataOutput{
+		CacheControl: "no-store",
+		Body: UploadMetadataEnvelope{
+			Data: uploadcontract.SafeMetadata{
+				Scope: uploadcontract.Scope{
+					TenantID: "00000000-0000-4000-8000-000000000029",
+					StoreID:  "00000000-0000-4000-8000-000000000039",
+					OutletID: "00000000-0000-4000-8000-000000000049",
+				},
+				UploadID:            "018f0f52-8c17-7a2e-8c2f-67a18d63d001",
+				Kind:                kind,
+				State:               state,
+				OriginalFilename:    "stock.csv",
+				DeclaredContentType: "text/csv",
+				DetectedContentType: "text/csv",
+				FinalSizeBytes:      128,
+				SHA256:              "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+				ScanState:           scanState,
+				ProcessingState:     "not_started",
+				UploadedByActorID:   "00000000-0000-4000-8000-000000000059",
+				CreatedAt:           time.Date(2026, 7, 12, 10, 0, 0, 0, time.UTC),
+				UpdatedAt:           time.Date(2026, 7, 12, 10, 1, 0, 0, time.UTC),
+			},
+			Meta: sampleResponseMeta(),
+		},
+	}
 }
 
 func registerV2026AuthDocumentationRoutes(app huma.API) {

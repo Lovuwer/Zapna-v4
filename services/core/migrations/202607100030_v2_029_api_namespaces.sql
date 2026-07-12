@@ -25,7 +25,7 @@ VALUES
     'V2-029',
     'Upload Operations',
     'uploads',
-    ARRAY['tenant_owner', 'tenant_operator', 'generated_ui_client']::TEXT[],
+    ARRAY['tenant_owner', 'tenant_operator', 'generated_ui_client', 'platform_operator_with_case']::TEXT[],
     '{}'::jsonb,
     'active',
     '00000000-0000-0000-0000-000000029000'
