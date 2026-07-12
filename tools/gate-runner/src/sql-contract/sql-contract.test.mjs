@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
@@ -578,6 +579,124 @@ test("tiny exhaustive deadline terminates and joins every worker", { timeout: 30
       return true;
     },
   );
+});
+
+function injectedWorkerFailureHarness(mode) {
+  const metrics = {
+    workers_started: 0,
+    workers_joined: 0,
+    terminated_shards: [],
+  };
+  class InjectedWorker extends EventEmitter {
+    constructor(shardIndex) {
+      super();
+      this.shardIndex = shardIndex;
+      this.threadId = shardIndex + 1;
+      this.exited = false;
+      metrics.workers_started += 1;
+      if (shardIndex === 0) queueMicrotask(() => this.#induceFailure());
+    }
+
+    #exit(exitCode) {
+      if (this.exited) return;
+      this.exited = true;
+      this.threadId = -1;
+      metrics.workers_joined += 1;
+      this.emit("exit", exitCode);
+    }
+
+    #induceFailure() {
+      if (mode === "error-event") {
+        this.emit("error", new Error("injected worker error"));
+        this.#exit(1);
+      } else if (mode === "malformed-message") {
+        this.emit("message", { type: "not-a-result" });
+        this.#exit(0);
+      } else if (mode === "duplicate-message") {
+        this.emit("message", { type: "success" });
+        this.emit("message", { type: "success" });
+        this.#exit(0);
+      } else if (mode === "success-nonzero-exit") {
+        this.emit("message", { type: "success" });
+        this.#exit(7);
+      } else if (mode === "first-failure") {
+        this.emit("message", {
+          type: "failure",
+          shard_index: 0,
+          message: "injected first worker failure",
+          mutation_context: { unitId: "query.Injected", kind: "replace" },
+          stable_code: "DRIFT-DB-V2-033-QUERY-SURFACE",
+        });
+        this.#exit(1);
+      } else {
+        throw new Error(`unsupported injected worker mode ${mode}`);
+      }
+    }
+
+    terminate() {
+      metrics.terminated_shards.push(this.shardIndex);
+      this.#exit(1);
+      return Promise.resolve(1);
+    }
+  }
+  return {
+    metrics,
+    workerFactory: ({ workerData }) => new InjectedWorker(workerData.shardIndex),
+  };
+}
+
+async function assertInjectedWorkerFailure(mode, expectedCode, inspect = () => {}) {
+  const { metrics, workerFactory } = injectedWorkerFailureHarness(mode);
+  const startedAt = performance.now();
+  await assert.rejects(
+    runCurrentSourceExhaustiveVerification({ workerFactory }),
+    (error) => {
+      assert.equal(error.code, expectedCode);
+      assert.equal(error.details.shard_index, 0);
+      assert.equal(error.watchdog_cleared, true);
+      assert.deepEqual(error.cleanup, {
+        workers_started: 4,
+        workers_joined: 4,
+        active_workers_after_cleanup: 0,
+      });
+      inspect(error);
+      return true;
+    },
+  );
+  assert.ok(performance.now() - startedAt < 2_000, `${mode} cancellation must be prompt`);
+  assert.equal(metrics.workers_started, 4);
+  assert.equal(metrics.workers_joined, 4);
+  assert.deepEqual(metrics.terminated_shards.sort((left, right) => left - right), [1, 2, 3]);
+}
+
+test("injected exhaustive worker error event cancels and joins unfinished workers", async () => {
+  await assertInjectedWorkerFailure("error-event", "SQL_CONTRACT_EXHAUSTIVE_WORKER", (error) => {
+    assert.match(error.message, /injected worker error/);
+  });
+});
+
+test("injected exhaustive worker malformed message fails closed and cleans up", async () => {
+  await assertInjectedWorkerFailure("malformed-message", "SQL_CONTRACT_EXHAUSTIVE_WORKER_RESULT");
+});
+
+test("injected exhaustive worker duplicate result fails closed and cleans up", async () => {
+  await assertInjectedWorkerFailure("duplicate-message", "SQL_CONTRACT_EXHAUSTIVE_WORKER_RESULT");
+});
+
+test("injected exhaustive worker success followed by nonzero exit fails closed", async () => {
+  await assertInjectedWorkerFailure("success-nonzero-exit", "SQL_CONTRACT_EXHAUSTIVE_WORKER_EXIT", (error) => {
+    assert.equal(error.details.exit_code, 7);
+  });
+});
+
+test("injected exhaustive worker first failure preserves context and cancels peers", async () => {
+  await assertInjectedWorkerFailure("first-failure", "SQL_CONTRACT_EXHAUSTIVE_WORKER", (error) => {
+    assert.deepEqual(error.details.mutation_context, {
+      unitId: "query.Injected",
+      kind: "replace",
+    });
+    assert.equal(error.details.stable_code, "DRIFT-DB-V2-033-QUERY-SURFACE");
+  });
 });
 
 test("structured exhaustive shard results fail closed on incomplete coverage", () => {

@@ -206,7 +206,7 @@ export function validateCurrentShardResult(result, { shardIndex, inventory, expe
 }
 
 export async function runCurrentSourceExhaustiveVerification(options = {}) {
-  const allowedOptions = new Set(["watchdogMs"]);
+  const allowedOptions = new Set(["watchdogMs", "workerFactory"]);
   if (Object.keys(options).some((key) => !allowedOptions.has(key))) {
     throw new TypeError("unsupported exhaustive runner option");
   }
@@ -214,6 +214,10 @@ export async function runCurrentSourceExhaustiveVerification(options = {}) {
   if (!Number.isInteger(watchdogMs) || watchdogMs < 1 || watchdogMs > DEFAULT_WATCHDOG_MS) {
     throw new RangeError(`watchdogMs must be an integer from 1 to ${DEFAULT_WATCHDOG_MS}`);
   }
+  const workerFactory = options.workerFactory ?? (({ workerUrl, workerData }) => new Worker(workerUrl, {
+    workerData,
+  }));
+  if (typeof workerFactory !== "function") throw new TypeError("workerFactory must be a function");
 
   const startedAt = performance.now();
   const { document, inventory, mutations } = await loadCurrentSqlContract();
@@ -240,15 +244,18 @@ export async function runCurrentSourceExhaustiveVerification(options = {}) {
   const records = [];
   const joined = new Set();
   let watchdog;
+  let caughtError;
   try {
     for (let shardIndex = 0; shardIndex < FIXED_EXHAUSTIVE_SHARD_COUNT; shardIndex += 1) {
-      const worker = new Worker(new URL("./exhaustive-worker.mjs", import.meta.url), {
-        workerData: {
-          repositoryRoot: REPOSITORY_ROOT,
-          shardIndex,
-          shardCount: FIXED_EXHAUSTIVE_SHARD_COUNT,
-          expectedInventory: inventory,
-        },
+      const workerData = {
+        repositoryRoot: REPOSITORY_ROOT,
+        shardIndex,
+        shardCount: FIXED_EXHAUSTIVE_SHARD_COUNT,
+        expectedInventory: inventory,
+      };
+      const worker = workerFactory({
+        workerUrl: new URL("./exhaustive-worker.mjs", import.meta.url),
+        workerData,
       });
       records.push({
         shardIndex,
@@ -322,6 +329,7 @@ export async function runCurrentSourceExhaustiveVerification(options = {}) {
       cleanup: currentCleanup(records, joined),
     };
   } catch (error) {
+    caughtError = error;
     await Promise.all(records
       .filter((record) => !joined.has(record.shardIndex))
       .map((record) => record.worker.terminate()));
@@ -330,5 +338,6 @@ export async function runCurrentSourceExhaustiveVerification(options = {}) {
     throw error;
   } finally {
     if (watchdog !== undefined) clearTimeout(watchdog);
+    if (caughtError) caughtError.watchdog_cleared = true;
   }
 }
