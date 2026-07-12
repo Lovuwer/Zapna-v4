@@ -1,3 +1,5 @@
+import { validateV2029EvidenceArtifact } from "../../tools/gate-runner/src/security-gate.mjs";
+
 export const REQUIRED_V2_001_VERIFICATION_COMMANDS = [
   "corepack enable",
   "corepack pnpm install --frozen-lockfile",
@@ -122,6 +124,23 @@ export const REQUIRED_V2_032_VERIFICATION_COMMANDS = [
   "corepack pnpm repo:production-ready -- --spec V2-032 --packet docs/release/production-readiness/v2-032/reviewer-packet.md --report json",
 ];
 
+export const REQUIRED_V2_029_VERIFICATION_COMMANDS = [
+  'node --experimental-strip-types --test --test-name-pattern "V2-029" scripts/repo/observability-gate.test.mjs',
+  'node --experimental-strip-types --test --test-name-pattern "V2-029" scripts/launch/smoke.test.mjs',
+  'node --experimental-strip-types --test --test-name-pattern "V2-029" scripts/repo/production-readiness.test.mjs',
+  'node --test --test-name-pattern "V2-029" tools/gate-runner/src/security-gate.test.mjs',
+  'Push-Location services/core; go test ./internal/uploads ./internal/jobs ./internal/observability ./cmd/core ./cmd/upload-access-provision -run "Test.*Upload|Test.*Observability|Test.*Scrub|Test.*Metric|Test.*Trace|Test.*Provision" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }',
+  'Push-Location services/core; go test ./... -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }',
+  "corepack pnpm repo:observability -- --spec V2-029 --report json",
+  "corepack pnpm repo:security -- --spec V2-029 --report json",
+  "docker compose -f infra/v2-029-upload-evidence/compose.yaml config --quiet",
+  "docker compose -f infra/v2-029-upload-evidence/compose.yaml build",
+  "docker compose -f infra/v2-029-upload-evidence/compose.yaml run --rm core-test go test -tags=integration ./internal/uploads ./internal/jobs -count=1",
+  "corepack pnpm launch:smoke -- --spec V2-029 --window v2-029-staging-candidate-001 --env staging --mode upload-provider-contract --actor-role role:sre_oncall --request-id req_v2_029_provider_001",
+  "corepack pnpm launch:smoke -- --spec V2-029 --window v2-029-staging-candidate-001 --env staging --mode upload-scanner-outage --actor-role role:sre_oncall --request-id req_v2_029_scanner_outage_001",
+  "corepack pnpm launch:smoke -- --spec V2-029 --window v2-029-staging-candidate-001 --env staging --mode upload-rollback --actor-role role:sre_oncall --request-id req_v2_029_rollback_001",
+];
+
 const V2_026_SENSITIVE_KEY_PATTERN = /(?:^|_)(?:raw_)?(?:otp|phone|token|refresh_token|bearer_token|cookie|cookies|kratos_session_id|raw_kratos_session|webauthn_payload|totp_secret|provider_secret|private_key|payment_identifier|payment_id|razorpay_payment_id|upi_id|vpa|full_address|address_line1|address_line2|provider_payload|request_body|response_body)(?:$|_)/i;
 const V2_026_SENSITIVE_VALUE_PATTERNS = [
   { label: "raw phone", pattern: /\+91[- ]?[6-9][0-9]{9}\b/i },
@@ -137,11 +156,13 @@ const V2_026_SENSITIVE_VALUE_PATTERNS = [
 export function validateVerificationEvidence(entries, requiredCommands = REQUIRED_V2_001_VERIFICATION_COMMANDS) {
   const validateSensitiveEvidence = requiredCommands === REQUIRED_V2_024_VERIFICATION_COMMANDS
     || requiredCommands === REQUIRED_V2_026_VERIFICATION_COMMANDS
-    || requiredCommands === REQUIRED_V2_032_VERIFICATION_COMMANDS;
+    || requiredCommands === REQUIRED_V2_032_VERIFICATION_COMMANDS
+    || requiredCommands === REQUIRED_V2_029_VERIFICATION_COMMANDS;
+  const validateV2029Evidence = requiredCommands === REQUIRED_V2_029_VERIFICATION_COMMANDS;
   const evidenceByCommand = new Map(entries.map((entry) => [entry.command, entry]));
   const missing_commands = requiredCommands.filter((command) => !evidenceByCommand.has(command));
   const invalid_entries = entries
-    .map((entry, index) => ({ entry, index, problems: invalidEvidenceProblems(entry, { validateSensitiveEvidence }) }))
+    .map((entry, index) => ({ entry, index, problems: invalidEvidenceProblems(entry, { validateSensitiveEvidence, validateV2029Evidence }) }))
     .filter((item) => item.problems.length > 0)
     .map((item) => ({
       index: item.index,
@@ -180,7 +201,11 @@ export function validateNoV2026SensitiveEvidence(value, path = "evidence", optio
   return problems;
 }
 
-function invalidEvidenceProblems(entry, { validateSensitiveEvidence = false } = {}) {
+export function validateV2029VerificationArtifact(value, path = "evidence") {
+  return validateV2029EvidenceArtifact(value, path);
+}
+
+function invalidEvidenceProblems(entry, { validateSensitiveEvidence = false, validateV2029Evidence = false } = {}) {
   const problems = [];
   if (!entry || typeof entry !== "object") {
     return ["entry must be an object"];
@@ -216,6 +241,12 @@ function invalidEvidenceProblems(entry, { validateSensitiveEvidence = false } = 
     if (summaryProblems.length > 0) {
       problems.push(`summary contains sensitive evidence: ${summaryProblems.join("; ")}`);
     }
+    if (validateV2029Evidence) {
+      const uploadProblems = validateV2029EvidenceArtifact(entry.summary, "summary");
+      if (uploadProblems.length > 0) {
+        problems.push(`summary contains sensitive evidence: ${uploadProblems.join("; ")}`);
+      }
+    }
   }
   if (validateSensitiveEvidence) {
     if (typeof entry.actor !== "string" || entry.actor.trim().length === 0) {
@@ -233,6 +264,12 @@ function invalidEvidenceProblems(entry, { validateSensitiveEvidence = false } = 
     const artifactProblems = validateNoV2026SensitiveEvidence(entry.artifacts, "artifacts", { rejectSensitiveKeys: false });
     if (artifactProblems.length > 0) {
       problems.push(`artifacts contain sensitive evidence: ${artifactProblems.join("; ")}`);
+    }
+    if (validateV2029Evidence) {
+      const uploadProblems = validateV2029EvidenceArtifact(entry.artifacts, "artifacts");
+      if (uploadProblems.length > 0) {
+        problems.push(`artifacts contain sensitive evidence: ${uploadProblems.join("; ")}`);
+      }
     }
   }
   return problems;

@@ -4,7 +4,14 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 
-import { APPROVED_SECURITY_SCANNERS, runSecurityScannerChecks, validateSuppressionLedger } from "./security-gate.mjs";
+import {
+  APPROVED_SECURITY_SCANNERS,
+  collectSpecSecurityChecks,
+  collectV2029SecurityChecks,
+  runSecurityScannerChecks,
+  validateSuppressionLedger,
+  validateV2029EvidenceArtifact,
+} from "./security-gate.mjs";
 
 test("approved scanner policy matches the Security-approved V2-001 scanner set", () => {
   assert.deepEqual(
@@ -103,3 +110,161 @@ test("successful scanner execution records evidence artifacts", async () => {
   assert.equal(checks.every((check) => check.status === "pass"), true);
   assert.equal(checks.every((check) => check.paths?.some((path) => path.startsWith("artifacts/security/"))), true);
 });
+
+test("V2-029 collector verifies the shared privacy/runtime, provisioning CLI, pinned stack, runbooks, and evidence", async () => {
+  const checks = await collectV2029SecurityChecks({ root: process.cwd() });
+  const byCode = new Map(checks.map((check) => [check.code, check]));
+
+  for (const code of [
+    "V2-029-SECURITY-CENTRAL-SCRUBBER",
+    "V2-029-SECURITY-METRIC-RUNTIME",
+    "V2-029-SECURITY-PROVISIONING-CLI",
+    "V2-029-SECURITY-PINNED-IMAGES",
+    "V2-029-SECURITY-OPERATIONS-DOCS",
+    "V2-029-SECURITY-EVIDENCE-PRIVACY",
+  ]) {
+    assert.equal(byCode.get(code)?.status, "pass", `${code}: ${byCode.get(code)?.message}`);
+  }
+});
+
+test("V2-029 spec dispatch is explicit and other specs do not inherit upload checks", async () => {
+  const uploadChecks = await collectSpecSecurityChecks({ root: process.cwd(), spec: "v2-029" });
+  const otherChecks = await collectSpecSecurityChecks({ root: process.cwd(), spec: "V2-026" });
+
+  assert.equal(uploadChecks.some((check) => check.code === "V2-029-SECURITY-CENTRAL-SCRUBBER"), true);
+  assert.deepEqual(otherChecks, []);
+
+  const cli = await readFile("tools/gate-runner/src/security-cli.mjs", "utf8");
+  assert.match(cli, /valueAfter\("--spec"\)/);
+  assert.match(cli, /collectSpecSecurityChecks\(\{\s*root,\s*spec\s*\}\)/);
+});
+
+test("V2-029 collector blocks unpinned evidence images", async () => {
+  const root = await createV2029SecurityFixture();
+  await writeFile(join(root, "infra/v2-029-upload-evidence/compose.yaml"), "services:\n  clamd:\n    image: clamav/clamav:latest\n");
+
+  const checks = await collectV2029SecurityChecks({ root });
+  const digestCheck = checks.find((check) => check.code === "V2-029-SECURITY-PINNED-IMAGES");
+  assert.equal(digestCheck?.status, "fail");
+  assert.match(digestCheck?.message ?? "", /digest/i);
+});
+
+test("V2-029 collector does not accept a commented-out central metric validator", async () => {
+  const root = await createV2029SecurityFixture();
+  await writeFile(
+    join(root, "services/core/internal/observability/storefront_runtime.go"),
+    `var uploadMetricKinds, uploadMetricStates, uploadMetricResults, uploadMetricProblemCodes, uploadMetricEnvironments int\nfunc RecordUploadMetric() { // safeUploadMetricLabels()\n}\nfunc RecordUploadGauge() { /* safeUploadMetricLabels() */ }`,
+  );
+
+  const checks = await collectV2029SecurityChecks({ root });
+  assert.equal(checks.find((check) => check.code === "V2-029-SECURITY-METRIC-RUNTIME")?.status, "fail");
+});
+
+test("V2-029 collector reports missing contract files as failed checks instead of crashing", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-029-security-missing-"));
+  const checks = await collectV2029SecurityChecks({ root });
+
+  assert.equal(checks.some((check) => check.status === "fail"), true);
+  assert.equal(checks.find((check) => check.code === "V2-029-SECURITY-CENTRAL-SCRUBBER")?.status, "fail");
+  assert.equal(checks.find((check) => check.code === "V2-029-SECURITY-OPERATIONS-DOCS")?.status, "fail");
+});
+
+test("V2-029 bounded synthetic verification record is the only filename and content hash exception", () => {
+  const path = "docs/release/production-readiness/v2-029/evidence/synthetic-upload-verification.fixture.json";
+  const artifact = v2029SyntheticVerification();
+
+  assert.deepEqual(validateV2029EvidenceArtifact(artifact, path), []);
+
+  const misplaced = structuredClone(artifact);
+  misplaced.sample_filename = misplaced.verification_record.sample_filename;
+  delete misplaced.verification_record.sample_filename;
+  assert.match(validateV2029EvidenceArtifact(misplaced, path).join("\n"), /sample_filename.*verification_record/i);
+
+  assert.match(
+    validateV2029EvidenceArtifact(artifact, "docs/release/production-readiness/v2-029/evidence/other.json").join("\n"),
+    /only allowed in/i,
+  );
+});
+
+test("V2-029 verification evidence rejects malformed, real-looking, and high-cardinality hashes", () => {
+  const path = "docs/release/production-readiness/v2-029/evidence/synthetic-upload-verification.fixture.json";
+
+  for (const [label, mutate] of [
+    ["path filename", (value) => { value.verification_record.sample_filename = "../synthetic-stock.csv"; }],
+    ["real-looking filename", (value) => { value.verification_record.sample_filename = "joel-stock.csv"; }],
+    ["uppercase hash", (value) => { value.verification_record.content_sha256 = "A".repeat(64); }],
+    ["malformed hash", (value) => { value.verification_record.content_sha256 = "a".repeat(63); }],
+    ["real-looking hash", (value) => { value.verification_record.content_sha256 = "0123456789abcdef".repeat(4); }],
+    ["high-cardinality hash", (value) => { value.trace_hash = "b".repeat(64); }],
+  ]) {
+    const artifact = v2029SyntheticVerification();
+    mutate(artifact);
+    assert.notDeepEqual(validateV2029EvidenceArtifact(artifact, path), [], label);
+  }
+});
+
+test("V2-029 verification evidence rejects raw upload, provider, identity, scanner, and customer data", () => {
+  const path = "docs/release/production-readiness/v2-029/evidence/upload-provider-contract.fixture.json";
+  const cases = [
+    { storage_reference: "sealed-envelope" },
+    { signed_url: "https://bucket.example/object?X-Amz-Signature=secret" },
+    { policy_fields: { key: "raw" } },
+    { aws_access_key_id: "AKIAABCDEFGHIJKLMNOP" },
+    { sheet_rows: [["customer@zapna.example"]] },
+    { scanner_reply: "stream: Eicar-Test-Signature FOUND" },
+    { threat_name: "Eicar-Test-Signature" },
+    { exif: { GPSLatitude: "12.34" } },
+    { actor_id: "actor-real" },
+    { session_id: "session-real" },
+    { upload_id: "upload-real" },
+    { customer_phone: "+919876543210" },
+    { rows: [["ordinary product row"]] },
+    { provider_payload: "opaque provider response" },
+    { engine_version: "1.4.5/12345" },
+    { access_token: "secret-value" },
+    { customer_name: "Real Customer" },
+    { actor_hash: "actor:sha256:deadbeef" },
+    { response_body: "raw body" },
+  ];
+
+  for (const value of cases) {
+    assert.notDeepEqual(validateV2029EvidenceArtifact(value, path), [], JSON.stringify(value));
+  }
+});
+
+function v2029SyntheticVerification() {
+  return {
+    schema_version: "v2-029.synthetic-verification.v1",
+    spec_id: "V2-029",
+    synthetic: true,
+    verification_record: {
+      sample_filename: "synthetic-stock.csv",
+      content_sha256: "a".repeat(64),
+      final_state: "failed_validation",
+    },
+    scenarios: [{ scenario: "bad_checksum", result: "rejected", final_state: "failed_validation" }],
+  };
+}
+
+async function createV2029SecurityFixture() {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-029-security-"));
+  const files = {
+    "services/core/internal/observability/logging.go": `func ValidateUploadTelemetryFields() {}\nfunc ScrubUploadLogFields() {}\nuploadSensitiveKeyPattern uploadSensitiveValuePattern`,
+    "services/core/internal/observability/storefront_runtime.go": `func RecordUploadMetric() { safeUploadMetricLabels() }\nfunc RecordUploadGauge() { safeUploadMetricLabels() }`,
+    "services/core/cmd/upload-access-provision/main.go": `const bindOperationIdentity = "CLI upload-access-provision bind"\nstore.ValidateBind\nstore.Bind\nstore.Revoke\nZAPNA_UPLOAD_ACCESS_OPERATOR_ACTOR_ID`,
+    "infra/v2-029-upload-evidence/compose.yaml": `services:\n  clamd:\n    image: clamav/clamav:1.4.5@sha256:${"a".repeat(64)}\n    deploy:\n      resources:\n        reservations:\n          cpus: "0.5"\n          memory: 2G\n        limits:\n          cpus: "2.0"\n          memory: 4G\n`,
+    "infra/v2-029-upload-evidence/core.Dockerfile": `FROM golang:1.26.4-bookworm@sha256:${"b".repeat(64)}\n`,
+    "docs/release/production-readiness/v2-029/s3-provisioning.md": "private versioned Block Public Access bucket-owner-enforced SSE-KMS workload identity CloudFront Origin Access Control secret manager rotation fail closed",
+    "docs/release/production-readiness/v2-029/clamd-provisioning.md": "digest-pinned network-isolated StreamMaxLength MaxScanSize MaxFileSize MaxRecursion MaxFiles AlertExceedsMax 24 hours fail closed",
+    "docs/release/production-readiness/v2-029/capability-provisioning.md": "least privilege v2_029_upload_support_case_bind CLI upload-access-provision bind dry run revoke",
+    "docs/release/production-readiness/v2-029/guard-provisioning.md": "uploads.stock_sheet.enabled uploads.product_image.enabled uploads.scan.enforce uploads.product_image.public_variants.enabled uploads.emergency_pause",
+    "docs/release/production-readiness/v2-029/rollback-drill.md": "rollback create finalize readiness quarantine audit idempotency recovery scrub",
+    "ops/runbooks/v2-029-upload-incident.md": "emergency pause scanner outage stale signatures storage failure worker recovery fail closed",
+    "docs/release/production-readiness/v2-029/evidence/synthetic-upload-verification.fixture.json": JSON.stringify(v2029SyntheticVerification()),
+  };
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(join(root, path, ".."), { recursive: true });
+    await writeFile(join(root, path), content);
+  }
+  return root;
+}

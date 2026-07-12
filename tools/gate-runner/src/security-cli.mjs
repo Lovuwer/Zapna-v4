@@ -2,9 +2,10 @@
 import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { formatGateOutput, readJson } from "./lib.mjs";
-import { APPROVED_SECURITY_SCANNERS, runSecurityScannerChecks, validateSuppressionLedger } from "./security-gate.mjs";
+import { APPROVED_SECURITY_SCANNERS, collectSpecSecurityChecks, runSecurityScannerChecks, validateSuppressionLedger } from "./security-gate.mjs";
 
 const root = process.cwd();
+const spec = (valueAfter("--spec") ?? "V2-001").toUpperCase();
 const requiredFiles = [
   "security/scanner-policy.json",
   "security/osv-scanner.toml",
@@ -71,6 +72,8 @@ checks.push({
   paths: ["security/fixtures/pii-scrubbing/redacted-report.txt"],
 });
 
+checks.push(...(await collectSpecSecurityChecks({ root, spec })));
+
 checks.push(...(await runSecurityScannerChecks({ root })));
 
 const scannerArtifacts = APPROVED_SECURITY_SCANNERS.map((scanner) => ({
@@ -93,4 +96,9 @@ async function pathExists(path) {
   } catch {
     return false;
   }
+}
+
+function valueAfter(flag) {
+  const index = process.argv.indexOf(flag);
+  return index >= 0 ? process.argv[index + 1] : undefined;
 }
