@@ -32,7 +32,7 @@ test("V2-029 immutable pack is deterministic and records complete rename/delete/
   assert.equal(first.ledger.target_sha, fixture.targetSha);
   assert.equal(first.ledger.base_sha, fixture.targetSha);
   assert.equal(first.ledger.reviewed_implementation_sha, fixture.reviewedSha);
-  assert.deepEqual(first.ledger.manifest.map((entry) => entry.status), ["A", "D", "R100"]);
+  assert.deepEqual(first.ledger.manifest.map((entry) => entry.status), ["A", "D", "A", "R100"]);
   const rename = first.ledger.manifest.find((entry) => entry.status === "R100");
   assert.equal(rename.old_path, "old-name.txt");
   assert.equal(rename.new_path, "new-name.txt");
@@ -40,6 +40,14 @@ test("V2-029 immutable pack is deterministic and records complete rename/delete/
   assert.equal(rename.old.sha256, rename.new.sha256);
   assert.match(first.packet.ledger_sha256, /^sha256:[a-f0-9]{64}$/);
   assert.equal((await pack.verifyV2029ImmutableArtifacts(v2029PackOptions(fixture), first)).ok, true);
+});
+
+test("V2-029 immutable pack rejects injected command evidence without an exact committed S0 source", async () => {
+  const fixture = await v2029GitFixture({ commitEvidenceSource: false });
+  await assert.rejects(
+    pack.createV2029ImmutableArtifacts(v2029PackOptions(fixture)),
+    /committed.*verification|evidence source|exact S0/i,
+  );
 });
 
 test("V2-029 immutable pack rejects divergent target and dishonest base", async () => {
@@ -150,16 +158,39 @@ test("V2-029 final evaluation cannot bypass the S1 review-artifact commit", asyn
   );
 });
 
+test("V2-029 final evaluation rejects a placeholder independent review even when verdict JSON points at it", async () => {
+  const fixture = await v2029GitFixture();
+  const artifacts = await pack.createV2029ImmutableArtifacts(v2029PackOptions(fixture));
+  const preReview = await readiness.evaluateV2029PreReview({ root: fixture.root, ...artifacts });
+  const weakReview = "# not an independent review\n";
+  const verdict = v2029Verdict(artifacts, preReview, weakReview);
+  await writeJson(fixture.root, "docs/release/production-readiness/v2-029/reviewer-packet.md", artifacts.packet);
+  await writeJson(fixture.root, "docs/release/production-readiness/v2-029/verification-commands.json", artifacts.ledger);
+  await writeJson(fixture.root, "docs/release/production-readiness/v2-029/pre-review-output.json", preReview);
+  await writeJson(fixture.root, "docs/release/production-readiness/v2-029/production-readiness-verdict.json", verdict);
+  await writeFixture(fixture.root, "docs/release/production-readiness/v2-029/independent-review.md", weakReview);
+  await writeFixture(fixture.root, "docs/release/production-readiness/v2-029/plan-09-verification.md", "# Plan 09\n");
+  v2029Git(fixture.root, ["add", "docs/release/production-readiness/v2-029"]);
+  v2029Git(fixture.root, ["commit", "-m", "weak review artifacts"]);
+  const reviewSha = v2029Git(fixture.root, ["rev-parse", "HEAD"]).stdout.trim();
+
+  await assert.rejects(
+    readiness.evaluateV2029Final({ root: fixture.root, ...artifacts, preReview, verdict, evaluationHeadSha: reviewSha }),
+    /independent review|substantive|binding/i,
+  );
+});
+
 test("V2-029 final validation proves T0-S0-S1-S2 and rejects non-allowlisted deltas", async () => {
   const fixture = await v2029GitFixture();
   const artifacts = await pack.createV2029ImmutableArtifacts(v2029PackOptions(fixture));
   await writeJson(fixture.root, "docs/release/production-readiness/v2-029/reviewer-packet.md", artifacts.packet);
   await writeJson(fixture.root, "docs/release/production-readiness/v2-029/verification-commands.json", artifacts.ledger);
   const preReview = await readiness.evaluateV2029PreReview({ root: fixture.root, ...artifacts });
-  const verdict = v2029Verdict(artifacts, preReview);
+  const independentReview = v2029IndependentReview(artifacts, preReview);
+  const verdict = v2029Verdict(artifacts, preReview, independentReview);
   await writeJson(fixture.root, "docs/release/production-readiness/v2-029/pre-review-output.json", preReview);
   await writeJson(fixture.root, "docs/release/production-readiness/v2-029/production-readiness-verdict.json", verdict);
-  await writeFixture(fixture.root, "docs/release/production-readiness/v2-029/independent-review.md", "# Independent review\n");
+  await writeFixture(fixture.root, "docs/release/production-readiness/v2-029/independent-review.md", independentReview);
   await writeFixture(fixture.root, "docs/release/production-readiness/v2-029/plan-09-verification.md", "# Plan 09\n");
   v2029Git(fixture.root, ["add", "docs/release/production-readiness/v2-029"]);
   v2029Git(fixture.root, ["commit", "-m", "review artifacts"]);
@@ -208,6 +239,31 @@ test("V2-029 final validation rejects a configured target that advanced beyond f
       configuredTargetTipSha: advancedTargetSha,
     }),
     /configured.*target.*tip|target.*drift/i,
+  );
+});
+
+test("V2-029 final validation rejects missing committed evaluation and wholesale Plan09 rewrites", async () => {
+  const fixture = await v2029FinalFixture();
+  const { root, pairSha, evaluation } = fixture.validationOptions;
+  v2029Git(root, ["checkout", "-b", "missing-evaluation", pairSha]);
+  await writeFixture(root, "docs/release/production-readiness/v2-029/plan-09-verification.md", "# Plan 09\n\nClaimed without evaluation.\n");
+  v2029Git(root, ["add", "docs/release/production-readiness/v2-029/plan-09-verification.md"]);
+  v2029Git(root, ["commit", "-m", "missing evaluation"]);
+  const missingEvaluationSha = v2029Git(root, ["rev-parse", "HEAD"]).stdout.trim();
+  await assert.rejects(
+    readiness.validateV2029Final({ ...fixture.validationOptions, resultSha: missingEvaluationSha }),
+    /commit final-gate-evaluation|missing.*evaluation/i,
+  );
+
+  v2029Git(root, ["checkout", "-b", "wholesale-plan09", pairSha]);
+  await writeJson(root, "docs/release/production-readiness/v2-029/final-gate-evaluation.json", evaluation);
+  await writeFixture(root, "docs/plans/V2-029/V2-029-09-independent-production-readiness-review.md", "# wholesale replacement\n- [x] everything\n");
+  v2029Git(root, ["add", "docs/release/production-readiness/v2-029/final-gate-evaluation.json", "docs/plans/V2-029/V2-029-09-independent-production-readiness-review.md"]);
+  v2029Git(root, ["commit", "-m", "wholesale Plan09 rewrite"]);
+  const wholesaleSha = v2029Git(root, ["rev-parse", "HEAD"]).stdout.trim();
+  await assert.rejects(
+    readiness.validateV2029Final({ ...fixture.validationOptions, resultSha: wholesaleSha }),
+    /checkbox-only|semantic transition/i,
   );
 });
 
@@ -3151,7 +3207,7 @@ function v2050RollbackPointer({ commitSha = "test-current", generatedClientArtif
   };
 }
 
-async function v2029GitFixture() {
+async function v2029GitFixture({ commitEvidenceSource = true } = {}) {
   const root = await mkdtemp(join(tmpdir(), "zapna-v2-029-readiness-"));
   v2029Git(root, ["init", "--initial-branch=main"]);
   v2029Git(root, ["config", "user.email", "fixture@example.invalid"]);
@@ -3159,6 +3215,7 @@ async function v2029GitFixture() {
   await writeFixture(root, "docs/specs/V2-029-upload-service.md", "# V2-029\n");
   await writeFixture(root, "docs/plans/V2-029/V2-029-00-plan-index.md", "# Index\n\n- [ ] V2-029 production ready for the declared scope: requires approval.\n");
   await writeFixture(root, "docs/plans/V2-029/V2-029-08-observability-privacy-rollback-evidence.md", "# Plan 08\n");
+  await writeFixture(root, "docs/plans/V2-029/V2-029-09-independent-production-readiness-review.md", "# Plan 09\n\n- [ ] Review procedure complete.\n");
   await writeFixture(root, "docs/release/production-readiness/v2-029/rollback-drill.md", "# Rollback\n");
   await writeFixture(root, "old-name.txt", "rename-content\n");
   await writeFixture(root, "delete-me.txt", "delete-content\n");
@@ -3170,6 +3227,16 @@ async function v2029GitFixture() {
   v2029Git(root, ["rm", "delete-me.txt"]);
   v2029Git(root, ["add", "."]);
   v2029Git(root, ["commit", "-m", "reviewed implementation"]);
+  const implementationSha = v2029Git(root, ["rev-parse", "HEAD"]).stdout.trim();
+  if (commitEvidenceSource) {
+    await writeJson(root, "docs/release/production-readiness/v2-029/evidence/verification-commands.json", {
+      schema_version: "verification-command-evidence.v1",
+      spec_id: "V2-029",
+      commands: v2029VerificationEvidence(implementationSha),
+    });
+    v2029Git(root, ["add", "docs/release/production-readiness/v2-029/evidence/verification-commands.json"]);
+    v2029Git(root, ["commit", "-m", "verification evidence"]);
+  }
   const reviewedSha = v2029Git(root, ["rev-parse", "HEAD"]).stdout.trim();
   return { root, targetSha, reviewedSha };
 }
@@ -3178,12 +3245,13 @@ async function v2029FinalFixture() {
   const fixture = await v2029GitFixture();
   const artifacts = await pack.createV2029ImmutableArtifacts(v2029PackOptions(fixture));
   const preReview = await readiness.evaluateV2029PreReview({ root: fixture.root, ...artifacts });
-  const verdict = v2029Verdict(artifacts, preReview);
+  const independentReview = v2029IndependentReview(artifacts, preReview);
+  const verdict = v2029Verdict(artifacts, preReview, independentReview);
   await writeJson(fixture.root, "docs/release/production-readiness/v2-029/reviewer-packet.md", artifacts.packet);
   await writeJson(fixture.root, "docs/release/production-readiness/v2-029/verification-commands.json", artifacts.ledger);
   await writeJson(fixture.root, "docs/release/production-readiness/v2-029/pre-review-output.json", preReview);
   await writeJson(fixture.root, "docs/release/production-readiness/v2-029/production-readiness-verdict.json", verdict);
-  await writeFixture(fixture.root, "docs/release/production-readiness/v2-029/independent-review.md", "# Independent review\n");
+  await writeFixture(fixture.root, "docs/release/production-readiness/v2-029/independent-review.md", independentReview);
   await writeFixture(fixture.root, "docs/release/production-readiness/v2-029/plan-09-verification.md", "# Plan 09\n");
   v2029Git(fixture.root, ["add", "docs/release/production-readiness/v2-029"]);
   v2029Git(fixture.root, ["commit", "-m", "review artifacts"]);
@@ -3218,7 +3286,6 @@ function v2029PackOptions(fixture, overrides = {}) {
     reviewedSha,
     out: overrides.out ?? "docs/release/production-readiness/v2-029/reviewer-packet.md",
     ledgerOut: overrides.ledgerOut ?? "docs/release/production-readiness/v2-029/verification-commands.json",
-    verificationEvidence: v2029VerificationEvidence(reviewedSha),
   };
 }
 
@@ -3254,7 +3321,7 @@ function v2029StatusPaths(root) {
     .sort();
 }
 
-function v2029Verdict(artifacts, preReview) {
+function v2029Verdict(artifacts, preReview, independentReview) {
   return {
     schema_version: "v2-029-production-readiness-verdict.v1",
     spec_id: "V2-029",
@@ -3265,7 +3332,24 @@ function v2029Verdict(artifacts, preReview) {
     packet_sha256: pack.sha256CanonicalJson(artifacts.packet),
     ledger_sha256: pack.sha256CanonicalJson(artifacts.ledger),
     pre_review_output_sha256: pack.sha256CanonicalJson(preReview),
+    reviewer: "reviewer:v2-029-independent",
+    independence_attestation: "independent reviewer separate from implementation owner",
+    independent_review_sha256: independentReview ? pack.sha256CanonicalJson(independentReview) : undefined,
   };
+}
+
+function v2029IndependentReview(artifacts, preReview) {
+  return `APPROVE_PRODUCTION_READY
+Reviewer: reviewer:v2-029-independent
+Independence Attestation: independent reviewer separate from implementation owner
+Target SHA: ${artifacts.ledger.target_sha}
+Base SHA: ${artifacts.ledger.base_sha}
+Reviewed Implementation SHA: ${artifacts.ledger.reviewed_implementation_sha}
+Packet SHA-256: ${pack.sha256CanonicalJson(artifacts.packet)}
+Ledger SHA-256: ${pack.sha256CanonicalJson(artifacts.ledger)}
+Pre-Review Output SHA-256: ${pack.sha256CanonicalJson(preReview)}
+Scope: security privacy tenant isolation idempotency ownership failure behavior operations rollback forbidden scope
+`;
 }
 
 function v2029S2CommandMetadata(resultSha, targetSha) {

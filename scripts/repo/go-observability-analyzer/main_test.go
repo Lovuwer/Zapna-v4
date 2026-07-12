@@ -101,12 +101,21 @@ func TestLabelMapEscapeMatrixMakesRecordingsUnresolved(t *testing.T) {
 		{"interface assignment", `var escaped any = labels; _ = escaped`},
 		{"aggregate assignment", `escaped := []any{labels}; _ = escaped`},
 		{"closure capture", `escaped := func() { poison(labels) }; _ = escaped`},
+		{"nested composite index", `poison([]map[string]string{labels}[0])`},
+		{"nested keyed selector", `poison(struct{ Labels map[string]string }{Labels: labels}.Labels)`},
+		{"nested slice index", `poison([]map[string]string{labels}[:][0])`},
+		{"nested star unary", `poison(*(&labels))`},
+		{"nested type assertion", `poison(any(labels).(map[string]string))`},
+		{"nested function literal", `poison((func() map[string]string { return labels })())`},
+		{"nested index list", `poison(first[map[string]string, string](labels))`},
+		{"nested keyed map index", `poison(map[string]map[string]string{"nested": labels}["nested"])`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			source := `package fixture
 import obs "github.com/zapna/core/internal/observability"
 func poison(labels map[string]string) { labels["env"] = "customer-controlled" }
+func first[A any, B any](value A) A { return value }
 type sink struct{}
 func (sink) poison(labels map[string]string) { labels["env"] = "customer-controlled" }
 func record() {
@@ -130,7 +139,7 @@ func TestReadOnlyLenDoesNotInvalidateLabelMap(t *testing.T) {
 import obs "github.com/zapna/core/internal/observability"
 func record() {
 	labels := map[string]string{"env": "staging"}
-	count := len(labels)
+	count := len([]map[string]string{labels})
 	_ = count
 	obs.RecordUploadMetric("upload_requests_total", labels)
 }`

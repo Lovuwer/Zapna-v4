@@ -273,14 +273,7 @@ func mapUnsafeBeforeCall(file *ast.File, call *ast.CallExpr, object *ast.Object,
 			if isProvenReadOnlyCall(current, canonicalAliases) {
 				break
 			}
-			for _, argument := range current.Args {
-				if mapValueEscapes(argument, object, call, canonicalAliases) {
-					unsafe = true
-					return false
-				}
-			}
-		case *ast.UnaryExpr:
-			if current.Op == token.AND && referencesObject(current.X, object) {
+			if mapValueEscapes(current, object, call, canonicalAliases) {
 				unsafe = true
 				return false
 			}
@@ -304,48 +297,34 @@ func isProvenReadOnlyCall(call *ast.CallExpr, canonicalAliases map[string]bool) 
 }
 
 func mapValueEscapes(expression ast.Expr, object *ast.Object, targetCall *ast.CallExpr, canonicalAliases map[string]bool) bool {
-	switch value := expression.(type) {
-	case *ast.Ident:
-		return value.Obj == object
-	case *ast.ParenExpr:
-		return mapValueEscapes(value.X, object, targetCall, canonicalAliases)
-	case *ast.UnaryExpr:
-		return mapValueEscapes(value.X, object, targetCall, canonicalAliases)
-	case *ast.CompositeLit:
-		for _, element := range value.Elts {
-			switch element := element.(type) {
-			case *ast.KeyValueExpr:
-				if mapValueEscapes(element.Value, object, targetCall, canonicalAliases) {
-					return true
-				}
-			case ast.Expr:
-				if mapValueEscapes(element, object, targetCall, canonicalAliases) {
-					return true
-				}
-			}
-		}
-	case *ast.CallExpr:
-		if value == targetCall {
+	found := false
+	ast.Inspect(expression, func(node ast.Node) bool {
+		if node == nil || found {
 			return false
 		}
-		if isProvenReadOnlyCall(value, canonicalAliases) {
+		if call, ok := node.(*ast.CallExpr); ok && (call == targetCall || isProvenReadOnlyCall(call, canonicalAliases)) {
 			return false
 		}
-		for _, argument := range value.Args {
-			if mapValueEscapes(argument, object, targetCall, canonicalAliases) {
-				return true
-			}
+		if identifier, ok := node.(*ast.Ident); ok && identifier.Obj == object {
+			found = true
+			return false
 		}
-	}
-	return false
+		return true
+	})
+	return found
 }
 
 func referencesObject(expression ast.Expr, object *ast.Object) bool {
-	switch value := expression.(type) {
-	case *ast.Ident:
-		return value.Obj == object
-	case *ast.IndexExpr:
-		return referencesObject(value.X, object)
-	}
-	return false
+	found := false
+	ast.Inspect(expression, func(node ast.Node) bool {
+		if node == nil || found {
+			return false
+		}
+		if identifier, ok := node.(*ast.Ident); ok && identifier.Obj == object {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
 }

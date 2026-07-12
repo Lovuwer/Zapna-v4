@@ -1015,6 +1015,7 @@ export async function createV2029ImmutableArtifacts(options) {
     manifest,
     governing_inputs: governingInputs,
     verification_commands: verificationCommands,
+    verification_evidence_source: verificationCommands.source,
   };
   const packet = {
     schema_version: "v2-029-production-readiness-packet.v1",
@@ -1030,15 +1031,31 @@ export async function createV2029ImmutableArtifacts(options) {
 }
 
 async function v2029VerificationCommands(context, options) {
-  let entries = options.verificationEvidence;
-  if (!Array.isArray(entries)) {
-    const sourcePath = options.evidencePath ?? V2_029_COMMAND_EVIDENCE_SOURCE;
-    try {
-      const source = JSON.parse(v2029GitText(context.root, ["show", `${context.reviewedSha}:${sourcePath}`]));
-      entries = Array.isArray(source) ? source : source.commands;
-    } catch (error) {
-      throw new Error(`V2-029 verification command evidence is missing from exact S0: ${error.message}`);
-    }
+  const sourcePath = options.evidencePath ?? V2_029_COMMAND_EVIDENCE_SOURCE;
+  let source;
+  try {
+    source = JSON.parse(v2029GitText(context.root, ["show", `${context.reviewedSha}:${sourcePath}`]));
+  } catch (error) {
+    throw new Error(`V2-029 committed verification evidence source is missing from exact S0: ${error.message}`);
+  }
+  if (source?.schema_version !== "verification-command-evidence.v1" || source?.spec_id !== "V2-029" || !Array.isArray(source?.commands)) {
+    throw new Error("V2-029 committed verification evidence source has an invalid schema/spec binding.");
+  }
+  const entries = source.commands;
+  const parents = v2029GitText(context.root, ["rev-list", "--parents", "-n", "1", context.reviewedSha]).trim().split(/\s+/).slice(1);
+  if (parents.length !== 1) throw new Error("V2-029 exact S0 must have one verified implementation parent for command evidence.");
+  const verifiedCommitSha = parents[0];
+  const evidenceDelta = v2029GitText(context.root, ["diff", "--name-only", "-z", verifiedCommitSha, context.reviewedSha])
+    .split("\0").filter(Boolean).sort();
+  const allowedEvidenceDelta = new Set([
+    sourcePath,
+    "docs/release/production-readiness/v2-029/plan-08-verification.md",
+    "docs/plans/V2-029/V2-029-00-plan-index.md",
+    "docs/plans/V2-029/V2-029-08-observability-privacy-rollback-evidence.md",
+  ]);
+  const disallowed = evidenceDelta.filter((path) => !allowedEvidenceDelta.has(path));
+  if (!evidenceDelta.includes(sourcePath) || disallowed.length > 0) {
+    throw new Error(`V2-029 S0 verification-evidence commit has an invalid delta: ${disallowed.join(", ") || "source missing"}`);
   }
   const scoped = entriesForRequiredCommands(entries ?? [], REQUIRED_V2_029_VERIFICATION_COMMANDS);
   const validation = validateVerificationEvidence(scoped, REQUIRED_V2_029_VERIFICATION_COMMANDS);
@@ -1050,12 +1067,21 @@ async function v2029VerificationCommands(context, options) {
     throw new Error(`V2-029 verification command evidence is invalid: ${problems.join("; ")}`);
   }
   for (const entry of scoped) {
-    if (entry.reviewed_implementation_sha !== context.reviewedSha) {
+    if (entry.reviewed_implementation_sha !== verifiedCommitSha) {
       throw new Error(`V2-029 verification command evidence is stale for reviewed implementation: ${entry.command}`);
     }
   }
   const byCommand = new Map(scoped.map((entry) => [entry.command, entry]));
-  return REQUIRED_V2_029_VERIFICATION_COMMANDS.map((command) => byCommand.get(command));
+  const sourceOid = v2029GitText(context.root, ["rev-parse", `${context.reviewedSha}:${sourcePath}`]).trim();
+  const sourceContent = v2029GitBuffer(context.root, ["show", `${context.reviewedSha}:${sourcePath}`]);
+  const commands = REQUIRED_V2_029_VERIFICATION_COMMANDS.map((command) => byCommand.get(command));
+  commands.source = {
+    path: sourcePath,
+    git_blob_oid: sourceOid,
+    sha256: `sha256:${createHash("sha256").update(sourceContent).digest("hex")}`,
+    verified_commit_sha: verifiedCommitSha,
+  };
+  return commands;
 }
 
 export async function verifyV2029ImmutableArtifacts(options, artifacts) {

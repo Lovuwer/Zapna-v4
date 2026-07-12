@@ -341,8 +341,11 @@ export async function evaluateV2029PreReview({ root = process.cwd(), packet, led
     ];
     throw new Error(`V2-029 pre-review command evidence failed: ${problems.join("; ")}`);
   }
+  if (!ledger?.verification_evidence_source?.path || !ledger?.verification_evidence_source?.sha256 || !ledger?.verification_evidence_source?.verified_commit_sha) {
+    throw new Error("V2-029 pre-review requires the exact committed S0 verification evidence source identity.");
+  }
   for (const entry of ledger.verification_commands) {
-    if (entry.reviewed_implementation_sha !== ledger.reviewed_implementation_sha) {
+    if (entry.reviewed_implementation_sha !== ledger.verification_evidence_source.verified_commit_sha) {
       throw new Error(`V2-029 pre-review command evidence is stale for reviewed implementation: ${entry.command}`);
     }
   }
@@ -372,7 +375,7 @@ export async function evaluateV2029PreReview({ root = process.cwd(), packet, led
       targetSha: value.target_sha,
       baseSha: value.base_sha,
       reviewedSha: value.reviewed_implementation_sha,
-      verificationEvidence: value.verification_commands,
+      evidencePath: value.verification_evidence_source?.path,
     };
   }
 }
@@ -430,6 +433,35 @@ export async function evaluateV2029Final({ root = process.cwd(), packet, ledger,
       throw new Error(`V2-029 S1 committed review artifact is stale or changed: ${path}`);
     }
   }
+  const independentReviewPath = requiredReviewPaths[3];
+  const independentReview = await v2029Git(root, ["show", `${head}:${independentReviewPath}`]);
+  const reviewBindings = new Map(independentReview.split(/\r?\n/).slice(1).map((line) => {
+    const separator = line.indexOf(":");
+    return separator > 0 ? [line.slice(0, separator).trim(), line.slice(separator + 1).trim()] : [line, ""];
+  }));
+  const expectedAttestation = "independent reviewer separate from implementation owner";
+  const expectedReviewBindings = new Map([
+    ["Target SHA", ledger.target_sha],
+    ["Base SHA", ledger.base_sha],
+    ["Reviewed Implementation SHA", ledger.reviewed_implementation_sha],
+    ["Packet SHA-256", requiredBindings.packet_sha256],
+    ["Ledger SHA-256", requiredBindings.ledger_sha256],
+    ["Pre-Review Output SHA-256", requiredBindings.pre_review_output_sha256],
+    ["Independence Attestation", expectedAttestation],
+    ["Scope", "security privacy tenant isolation idempotency ownership failure behavior operations rollback forbidden scope"],
+  ]);
+  const firstLine = independentReview.split(/\r?\n/, 1)[0]?.trim();
+  const reviewer = reviewBindings.get("Reviewer");
+  if (firstLine !== verdict.verdict || !reviewer || reviewer === "implementation-owner") {
+    throw new Error("V2-029 S1 independent review is not substantive or does not carry the exact verdict/reviewer identity.");
+  }
+  for (const [key, expected] of expectedReviewBindings) {
+    if (reviewBindings.get(key) !== expected) throw new Error(`V2-029 S1 independent review binding mismatch for ${key}.`);
+  }
+  if (verdict.reviewer !== reviewer || verdict.independence_attestation !== expectedAttestation
+    || verdict.independent_review_sha256 !== pack.sha256CanonicalJson(independentReview)) {
+    throw new Error("V2-029 verdict is not bound to the exact substantive independent review artifact.");
+  }
   return {
     schema_version: "v2-029-final-evaluation.v1",
     spec_id: "V2-029",
@@ -465,6 +497,23 @@ export async function validateV2029Final({ root = process.cwd(), packet, ledger,
   const resultDelta = await v2029ChangedPaths(root, pairSha, head);
   const disallowed = resultDelta.filter((path) => !v2029FinalDeltaAllowed(path));
   if (disallowed.length > 0) throw new Error(`V2-029 final result delta violates the allowlist: ${disallowed.join(", ")}`);
+  const evaluationPath = "docs/release/production-readiness/v2-029/final-gate-evaluation.json";
+  if (!resultDelta.includes(evaluationPath)) throw new Error("V2-029 exact S2 must commit final-gate-evaluation.json.");
+  let committedEvaluation;
+  try {
+    committedEvaluation = JSON.parse(await v2029Git(root, ["show", `${head}:${evaluationPath}`]));
+  } catch (error) {
+    throw new Error(`V2-029 exact S2 final-gate evaluation is missing or malformed: ${error.message}`);
+  }
+  if (pack.sha256CanonicalJson(committedEvaluation) !== pack.sha256CanonicalJson(evaluation)) {
+    throw new Error("V2-029 exact S2 final-gate evaluation content/hash does not match the evaluated artifact.");
+  }
+  for (const statusPath of [
+    "docs/plans/V2-029/V2-029-00-plan-index.md",
+    "docs/plans/V2-029/V2-029-09-independent-production-readiness-review.md",
+  ]) {
+    if (resultDelta.includes(statusPath)) await v2029RequireCheckboxOnlyDelta(root, pairSha, head, statusPath);
+  }
   if (evaluation.evaluation_head_sha !== pairSha) throw new Error("V2-029 evaluation does not bind the exact S1 pair SHA.");
   const planIndex = await v2029Git(root, ["show", `${head}:docs/plans/V2-029/V2-029-00-plan-index.md`]);
   if (!/^- \[ \] V2-029 production ready for the declared scope:/m.test(planIndex)) {
@@ -583,6 +632,18 @@ function v2029FinalDeltaAllowed(path) {
     || path === "docs/release/production-readiness/v2-029/plan-09-verification.md"
     || path === "docs/plans/V2-029/V2-029-00-plan-index.md"
     || path === "docs/plans/V2-029/V2-029-09-independent-production-readiness-review.md";
+}
+
+async function v2029RequireCheckboxOnlyDelta(root, beforeSha, afterSha, path) {
+  const before = (await v2029Git(root, ["show", `${beforeSha}:${path}`])).replace(/\r\n/g, "\n").split("\n");
+  const after = (await v2029Git(root, ["show", `${afterSha}:${path}`])).replace(/\r\n/g, "\n").split("\n");
+  if (before.length !== after.length) throw new Error(`V2-029 S2 ${path} status delta is not checkbox-only.`);
+  for (let index = 0; index < before.length; index += 1) {
+    if (before[index] === after[index]) continue;
+    if (!before[index].startsWith("- [ ] ") || after[index] !== before[index].replace("- [ ] ", "- [x] ")) {
+      throw new Error(`V2-029 S2 ${path} status delta is not an exact unchecked-to-checked semantic transition.`);
+    }
+  }
 }
 
 function v2029ReviewDeltaAllowed(path) {

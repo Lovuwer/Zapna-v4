@@ -564,7 +564,7 @@ func RecordUploadGauge(name string, labels map[string]string, value float64) err
   _ = ${recorderReference}RecordUploadGauge("upload_scanner_signature_age_seconds", signatureLabels, 1)
 ` : options.runtimeLabelMode === "escaped_local" ? `
   labels := map[string]string{"kind": "stock_sheet", "result": "accepted", "problem_code": "none", "env": "staging"}
-  poisonUploadLabels(labels)
+  poisonUploadLabels([]map[string]string{labels}[0])
   _ = ${recorderReference}RecordUploadMetric("upload_requests_total", labels)
   _ = ${recorderReference}RecordUploadMetric("upload_ready_checks_total", labels)
   signatureLabels := map[string]string{"env": "staging"}
