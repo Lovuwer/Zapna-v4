@@ -1,2 +1,4 @@
 7c302a844aa8b5dff4b1eb27a3b0bad642e1ce8d:docs/plans/V2-032/V2-032-05-emergency-pause-and-diagnostics.md:generic-api-key:7
 6321e3fb632a930509a5649527c14a3a0ef9147e:docs/plans/V2-032/V2-032-05-emergency-pause-and-diagnostics.md:generic-api-key:7
+# V2-029 synthetic hostile fixture history only; exact fingerprint avoids suppressing any current or future AWS finding.
+50e15a9cf753a40b24e64fa6fe63adbed573d49e:tools/gate-runner/src/security-gate.test.mjs:aws-access-token:212

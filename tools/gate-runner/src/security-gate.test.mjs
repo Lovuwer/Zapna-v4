@@ -292,6 +292,61 @@ test("V2-029 collector recursively scans every evidence JSON file", async () => 
   assert.match(privacy?.message ?? "", /original_filename|s3_uri/i);
 });
 
+test("V2-029 collector scans supported non-JSON evidence and rejects unsupported formats", async () => {
+  const root = await createV2029SecurityFixture();
+  const unsafeLog = "docs/release/production-readiness/v2-029/evidence/nested/provider-export.log";
+  const unsupported = "docs/release/production-readiness/v2-029/evidence/nested/provider-export.bin";
+  await mkdir(join(root, unsafeLog, ".."), { recursive: true });
+  await writeFile(join(root, unsafeLog), `provider_reply=${"ClamAV raw reply"}\nAWS_SECRET_ACCESS_KEY=${"synthetic-secret"}\n`);
+  await writeFile(join(root, unsupported), "bounded-looking content");
+
+  const checks = await collectV2029SecurityChecks({ root });
+  const privacy = checks.find((check) => check.code === "V2-029-SECURITY-EVIDENCE-PRIVACY");
+  assert.equal(privacy?.status, "fail");
+  assert.equal(privacy?.paths.includes(unsafeLog), true);
+  assert.equal(privacy?.paths.includes(unsupported), true);
+  assert.match(privacy?.message ?? "", /provider_reply|unsupported evidence format/i);
+});
+
+test("V2-029 collector rejects duplicate JSON keys before semantic parsing", async () => {
+  const root = await createV2029SecurityFixture();
+  const duplicatePath = "docs/release/production-readiness/v2-029/evidence/nested/duplicate.json";
+  await mkdir(join(root, duplicatePath, ".."), { recursive: true });
+  await writeFile(
+    join(root, duplicatePath),
+    `{"provider_reply":"${"raw scanner reply"}","provider_reply":"safe","nested":{"result":"pass","result":"pass"}}`,
+  );
+
+  const checks = await collectV2029SecurityChecks({ root });
+  const privacy = checks.find((check) => check.code === "V2-029-SECURITY-EVIDENCE-PRIVACY");
+  assert.equal(privacy?.status, "fail");
+  assert.equal(privacy?.paths.includes(duplicatePath), true);
+  assert.match(privacy?.message ?? "", /duplicate JSON key.*provider_reply|duplicate JSON key.*result/i);
+});
+
+test("V2-029 evidence rejects raw digests and additional provider or operator identity fields", () => {
+  const path = "docs/release/production-readiness/v2-029/evidence/provider.json";
+  for (const value of [
+    { digest: "YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXphYmNkZWZnaGk=" },
+    { md5: "d41d8cd98f00b204e9800998ecf8427e" },
+    { operator_name: "Real Operator" },
+    { aadhaar: "1234 5678 9012" },
+    { provider_reply: "opaque raw reply" },
+    { clamd_reply: "raw version reply" },
+  ]) {
+    assert.notDeepEqual(validateV2029EvidenceArtifact(value, path), [], JSON.stringify(value));
+  }
+});
+
+test("V2-029 Gitleaks exception is one exact historical synthetic fingerprint", async () => {
+  const ignore = await readFile(".gitleaksignore", "utf8");
+  const fingerprint = "50e15a9cf753a40b24e64fa6fe63adbed573d49e:tools/gate-runner/src/security-gate.test.mjs:aws-access-token:212";
+  const activeLines = ignore.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
+
+  assert.equal(activeLines.filter((line) => line === fingerprint).length, 1);
+  assert.match(ignore, /V2-029.*synthetic.*hostile.*fixture/i);
+});
+
 function v2029SyntheticVerification() {
   return {
     schema_version: "v2-029.synthetic-verification.v1",

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { access, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { extname, join, relative } from "node:path";
 
 const ARTIFACT_ROOT = "artifacts/security";
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
@@ -16,7 +16,9 @@ const V2_029_FINAL_STATES = new Set([
   "requested", "uploaded", "finalize_pending", "scan_queued", "scanning", "processing", "ready",
   "cancelled", "failed_validation", "failed_processing", "quarantined", "deleted",
 ]);
-const V2_029_FORBIDDEN_EVIDENCE_KEY_PATTERN = /(?:^|_)(?:original_filename|filename|s3|storage|bucket_name|signed_url|presigned_url|url|uri|policy|form|aws|credential|token|secret|sheet|row|rows|cell|scanner|threat|exif|xmp|iptc|customer|phone|email|address|request_body|response_body|raw_body|provider_output|provider_payload|engine_version|version_reply)(?:_|$)/i;
+const V2_029_EVIDENCE_FORMATS = new Map([[".json", "json"], [".log", "text"], [".md", "text"], [".txt", "text"]]);
+const V2_029_MAX_EVIDENCE_BYTES = 2 * 1024 * 1024;
+const V2_029_FORBIDDEN_EVIDENCE_KEY_PATTERN = /(?:^|_)(?:original_filename|filename|s3|storage|bucket_name|signed_url|presigned_url|url|uri|policy|form|aws|credential|token|secret|sheet|row|rows|cell|scanner|threat|exif|xmp|iptc|customer|phone|email|address|request_body|response_body|raw_body|provider_output|provider_payload|provider_reply|clamd_reply|reply|engine_version|version_reply|digest|md5|checksum|sha1|sha256|operator_name|aadhaar)(?:_|$)/i;
 const V2_029_IDENTIFYING_EVIDENCE_KEY_PATTERN = /(?:^|_)(?:actor|session|identity|customer|request|upload|object)(?:_id|_hash|_ref|_token|$)/i;
 const V2_029_FORBIDDEN_EVIDENCE_VALUE_PATTERNS = [
   { label: "URL or signed transfer data", pattern: /(?:https?|s3):\/\/|\bx-amz-[a-z0-9-]+\b/i },
@@ -32,6 +34,9 @@ const V2_029_FORBIDDEN_EVIDENCE_VALUE_PATTERNS = [
   { label: "Indian phone number", pattern: /(?:\+?91[- ]?)?[6-9][0-9]{9}\b/ },
   { label: "UUID identifier", pattern: /\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/i },
   { label: "raw upload filename", pattern: /\b[^/\\\s]+\.(?:csv|xlsx|png|jpe?g|webp)\b/i },
+  { label: "base64 digest", pattern: /\b(?:[A-Za-z0-9+/]{4}){8,}={0,2}\b/ },
+  { label: "MD5 digest", pattern: /\b[0-9a-f]{32}\b/i },
+  { label: "Aadhaar number", pattern: /\b[0-9]{4}[ -]?[0-9]{4}[ -]?[0-9]{4}\b/ },
 ];
 const V2_029_OPERATIONAL_DOC_CONTRACTS = Object.freeze([
   ["docs/release/production-readiness/v2-029/s3-provisioning.md", ["private", "versioned", "Block Public Access", "bucket-owner-enforced", "SSE-KMS", "workload identity", "Origin Access Control", "rotation", "fail closed"]],
@@ -272,11 +277,30 @@ export async function collectV2029SecurityChecks({ root = process.cwd() } = {}) 
   let evidenceProblems = [];
   let evidencePaths = [];
   try {
-    evidencePaths = await listJsonFiles(join(root, paths.evidenceDir), root);
-    if (evidencePaths.length === 0) evidenceProblems.push(`${paths.evidenceDir} contains no JSON evidence`);
+    evidencePaths = await listEvidenceFiles(join(root, paths.evidenceDir), root);
+    if (evidencePaths.length === 0) evidenceProblems.push(`${paths.evidenceDir} contains no evidence files`);
     for (const evidencePath of evidencePaths) {
-      const evidence = JSON.parse(await readText(join(root, evidencePath)));
-      evidenceProblems.push(...validateV2029EvidenceArtifact(evidence, evidencePath));
+      const format = V2_029_EVIDENCE_FORMATS.get(extname(evidencePath).toLowerCase());
+      if (!format) {
+        evidenceProblems.push(`${evidencePath} uses unsupported evidence format`);
+        continue;
+      }
+      const bytes = await readFile(join(root, evidencePath));
+      if (bytes.length > V2_029_MAX_EVIDENCE_BYTES) {
+        evidenceProblems.push(`${evidencePath} exceeds the bounded evidence size`);
+        continue;
+      }
+      const content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      if (content.includes("\0")) {
+        evidenceProblems.push(`${evidencePath} contains binary data`);
+        continue;
+      }
+      if (format === "json") {
+        const evidence = parseV2029EvidenceJson(content, evidencePath);
+        evidenceProblems.push(...validateV2029EvidenceArtifact(evidence, evidencePath));
+      } else {
+        evidenceProblems.push(...validateV2029EvidenceText(content, evidencePath));
+      }
     }
   } catch (error) {
     evidenceProblems.push(`evidence cannot be enumerated or parsed: ${error.message}`);
@@ -317,6 +341,24 @@ export function validateV2029EvidenceArtifact(value, repoPath = "evidence") {
   }
 
   collectV2029EvidenceProblems(value, normalizedPath, problems, { isSyntheticVerification });
+  return [...new Set(problems)];
+}
+
+export function parseV2029EvidenceJson(text, repoPath = "evidence") {
+  const tokenizer = new DuplicateAwareJsonTokenizer(text, repoPath);
+  tokenizer.parse();
+  return JSON.parse(text);
+}
+
+function validateV2029EvidenceText(text, repoPath) {
+  const problems = [];
+  collectV2029EvidenceProblems(text, repoPath, problems, { isSyntheticVerification: false });
+  for (const match of text.matchAll(/(?:^|[\s,{])([A-Za-z][A-Za-z0-9_-]{1,64})\s*[:=]/gm)) {
+    const key = match[1].replaceAll("-", "_");
+    if (V2_029_FORBIDDEN_EVIDENCE_KEY_PATTERN.test(key) || V2_029_IDENTIFYING_EVIDENCE_KEY_PATTERN.test(key)) {
+      problems.push(`${repoPath} uses forbidden raw or identifying field ${match[1]}`);
+    }
+  }
   return [...new Set(problems)];
 }
 
@@ -483,7 +525,9 @@ function collectV2029EvidenceProblems(value, path, problems, { isSyntheticVerifi
   if (typeof value === "string") {
     for (const { label, pattern } of V2_029_FORBIDDEN_EVIDENCE_VALUE_PATTERNS) {
       const allowedSyntheticFilename = path === `${V2_029_SYNTHETIC_EVIDENCE_PATH}.verification_record.sample_filename`;
+      const allowedSyntheticHash = path === `${V2_029_SYNTHETIC_EVIDENCE_PATH}.verification_record.content_sha256`;
       if (label === "raw upload filename" && allowedSyntheticFilename) continue;
+      if ((label === "base64 digest" || label === "MD5 digest") && allowedSyntheticHash) continue;
       if (pattern.test(value)) problems.push(`${path} contains ${label}`);
     }
     for (const match of value.matchAll(/\b[0-9A-Fa-f]{64}\b/g)) {
@@ -689,18 +733,139 @@ async function readTextOrEmpty(path) {
   }
 }
 
-async function listJsonFiles(directory, root) {
+async function listEvidenceFiles(directory, root) {
   const files = [];
   async function walk(current) {
     const entries = await readdir(current, { withFileTypes: true });
     for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
       const path = join(current, entry.name);
       if (entry.isDirectory()) await walk(path);
-      if (entry.isFile() && entry.name.toLowerCase().endsWith(".json")) files.push(toRepoPath(root, path));
+      if (entry.isFile()) files.push(toRepoPath(root, path));
     }
   }
   await walk(directory);
   return files;
+}
+
+class DuplicateAwareJsonTokenizer {
+  constructor(text, repoPath) {
+    this.text = text;
+    this.repoPath = repoPath;
+    this.index = 0;
+  }
+
+  parse() {
+    this.skipWhitespace();
+    this.parseValue("$");
+    this.skipWhitespace();
+    if (this.index !== this.text.length) this.fail("unexpected trailing content");
+  }
+
+  parseValue(path) {
+    this.skipWhitespace();
+    const token = this.text[this.index];
+    if (token === "{") return this.parseObject(path);
+    if (token === "[") return this.parseArray(path);
+    if (token === '"') return this.parseString();
+    if (token === "t") return this.consumeLiteral("true");
+    if (token === "f") return this.consumeLiteral("false");
+    if (token === "n") return this.consumeLiteral("null");
+    const number = this.text.slice(this.index).match(/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/);
+    if (number) {
+      this.index += number[0].length;
+      return;
+    }
+    this.fail("expected JSON value");
+  }
+
+  parseObject(path) {
+    this.index += 1;
+    this.skipWhitespace();
+    const keys = new Set();
+    if (this.text[this.index] === "}") {
+      this.index += 1;
+      return;
+    }
+    while (this.index < this.text.length) {
+      if (this.text[this.index] !== '"') this.fail("expected object key");
+      const key = this.parseString();
+      if (keys.has(key)) throw new Error(`${this.repoPath} contains duplicate JSON key ${key} at ${path}`);
+      keys.add(key);
+      this.skipWhitespace();
+      this.expect(":");
+      this.parseValue(`${path}.${key}`);
+      this.skipWhitespace();
+      if (this.text[this.index] === "}") {
+        this.index += 1;
+        return;
+      }
+      this.expect(",");
+      this.skipWhitespace();
+    }
+    this.fail("unterminated object");
+  }
+
+  parseArray(path) {
+    this.index += 1;
+    this.skipWhitespace();
+    if (this.text[this.index] === "]") {
+      this.index += 1;
+      return;
+    }
+    let item = 0;
+    while (this.index < this.text.length) {
+      this.parseValue(`${path}[${item}]`);
+      item += 1;
+      this.skipWhitespace();
+      if (this.text[this.index] === "]") {
+        this.index += 1;
+        return;
+      }
+      this.expect(",");
+    }
+    this.fail("unterminated array");
+  }
+
+  parseString() {
+    const start = this.index;
+    this.index += 1;
+    while (this.index < this.text.length) {
+      const token = this.text[this.index];
+      if (token === '"') {
+        this.index += 1;
+        try {
+          return JSON.parse(this.text.slice(start, this.index));
+        } catch {
+          this.fail("invalid JSON string");
+        }
+      }
+      if (token === "\\") {
+        this.index += 2;
+        continue;
+      }
+      if (this.text.charCodeAt(this.index) < 0x20) this.fail("control character in JSON string");
+      this.index += 1;
+    }
+    this.fail("unterminated JSON string");
+  }
+
+  consumeLiteral(literal) {
+    if (!this.text.startsWith(literal, this.index)) this.fail(`invalid ${literal} literal`);
+    this.index += literal.length;
+  }
+
+  expect(token) {
+    if (this.text[this.index] !== token) this.fail(`expected ${token}`);
+    this.index += 1;
+  }
+
+  skipWhitespace() {
+    while (/\s/.test(this.text[this.index] ?? "")) this.index += 1;
+  }
+
+  fail(message) {
+    throw new Error(`${this.repoPath} has invalid JSON at offset ${this.index}: ${message}`);
+  }
 }
 
 function resolveCommand(command) {
