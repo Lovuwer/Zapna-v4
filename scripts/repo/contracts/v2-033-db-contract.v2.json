@@ -9,6 +9,28 @@
     "goose": {
       "up_count": 1,
       "down_count": 1,
+      "annotations": [
+        "Up",
+        "StatementBegin",
+        "StatementEnd",
+        "StatementBegin",
+        "StatementEnd",
+        "StatementBegin",
+        "StatementEnd",
+        "StatementBegin",
+        "StatementEnd",
+        "StatementBegin",
+        "StatementEnd",
+        "StatementBegin",
+        "StatementEnd",
+        "StatementBegin",
+        "StatementEnd",
+        "StatementBegin",
+        "StatementEnd",
+        "StatementBegin",
+        "StatementEnd",
+        "Down"
+      ],
       "statement_blocks": [
         {
           "unit_ids": [

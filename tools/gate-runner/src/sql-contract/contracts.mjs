@@ -43,6 +43,7 @@ function structureSnapshot(document) {
     goose: {
       up_count: goose.up_count,
       down_count: goose.down_count,
+      annotations: goose.annotations.map((annotation) => annotation.kind),
       statement_blocks: goose.statement_blocks.map((block) => ({
         unit_ids: [...block.unit_ids],
       })),
@@ -75,7 +76,8 @@ function validateManifest(manifest) {
     throw new TypeError("SQL contract manifest structure is required");
   }
   const goose = manifest.structure.goose;
-  if (goose.up_count !== 1 || goose.down_count !== 1 || !Array.isArray(goose.statement_blocks)) {
+  if (goose.up_count !== 1 || goose.down_count !== 1
+    || !Array.isArray(goose.annotations) || !Array.isArray(goose.statement_blocks)) {
     throw new TypeError("invalid Goose structure in SQL contract manifest");
   }
   if (!Array.isArray(manifest.structure.sqlc.directives)) {

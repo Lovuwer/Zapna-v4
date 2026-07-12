@@ -13,12 +13,15 @@ export const SQLC_CARDINALITIES = Object.freeze([
 
 const CARDINALITY_PATTERN = SQLC_CARDINALITIES.join("|");
 const DIRECTIVE_PATTERN = new RegExp(
-  `^--\\s*name:\\s*([A-Za-z_][A-Za-z0-9_]*)\\s+:(${CARDINALITY_PATTERN})\\s*$`,
-  "i",
+  `^-- name: ([A-Za-z_][A-Za-z0-9_]*) :(${CARDINALITY_PATTERN})$`,
 );
 
+function isSqlcDirectiveLike(text) {
+  return /^--[ \t]*name(?=[ \t:]|$)/i.test(text);
+}
+
 export function parseSqlcDirective(text) {
-  if (!/^--\s*name\s*:/i.test(text)) return null;
+  if (!isSqlcDirectiveLike(text)) return null;
   const match = DIRECTIVE_PATTERN.exec(text);
   if (!match) throw new SyntaxError("malformed SQLC directive");
   return { name: match[1], cardinality: match[2].toLowerCase() };

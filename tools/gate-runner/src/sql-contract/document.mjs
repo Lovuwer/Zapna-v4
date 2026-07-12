@@ -1,6 +1,25 @@
 import { tokenizePostgres } from "./lexer.mjs";
 import { parseSqlcDirective } from "./sqlc.mjs";
 
+const GOOSE_ANNOTATIONS = new Map([
+  ["-- +goose Up", "Up"],
+  ["-- +goose Down", "Down"],
+  ["-- +goose StatementBegin", "StatementBegin"],
+  ["-- +goose StatementEnd", "StatementEnd"],
+  ["-- +goose NO TRANSACTION", "NO TRANSACTION"],
+  ["-- +goose ENVSUB ON", "ENVSUB ON"],
+  ["-- +goose ENVSUB OFF", "ENVSUB OFF"],
+]);
+
+function parseGooseAnnotation(text) {
+  const kind = GOOSE_ANNOTATIONS.get(text);
+  if (kind) return { kind };
+  if (/^--[ \t]*\+goose/i.test(text)) {
+    throw new SyntaxError("malformed or unknown Goose annotation");
+  }
+  return null;
+}
+
 function executable(tokens) {
   return tokens.filter((entry) => entry.executable);
 }
@@ -148,26 +167,29 @@ function splitStatements(source, sourceOffset, sourceKind, counts) {
 
 function gooseSections(migrationSource) {
   const comments = tokenizePostgres(migrationSource).filter((entry) => entry.type === "line_comment");
-  const directives = comments
-    .map((entry) => ({
-      entry,
-      directive: /^--\s*\+goose\s+(Up|Down|StatementBegin|StatementEnd)\s*$/i.exec(entry.value)?.[1],
-    }))
-    .filter(({ directive }) => directive);
-  const ups = directives.filter(({ directive }) => directive.toLowerCase() === "up");
-  const downs = directives.filter(({ directive }) => directive.toLowerCase() === "down");
+  const annotations = [];
+  for (const entry of comments) {
+    let parsed;
+    try {
+      parsed = parseGooseAnnotation(entry.value);
+    } catch (error) {
+      throw new SyntaxError(`${error.message} at offset ${entry.start}`);
+    }
+    if (parsed) annotations.push({ entry, ...parsed });
+  }
+  const ups = annotations.filter(({ kind }) => kind === "Up");
+  const downs = annotations.filter(({ kind }) => kind === "Down");
   if (ups.length !== 1 || downs.length !== 1 || ups[0].entry.end >= downs[0].entry.start) {
     throw new SyntaxError("migration must contain exactly one ordered Goose Up and Down section");
   }
   let openBlock = null;
   const blocks = [];
-  for (const { entry, directive } of directives) {
-    const normalized = directive.toLowerCase();
-    if (!["statementbegin", "statementend"].includes(normalized)) continue;
+  for (const { entry, kind } of annotations) {
+    if (!["StatementBegin", "StatementEnd"].includes(kind)) continue;
     if (entry.start <= ups[0].entry.end || entry.start >= downs[0].entry.start) {
-      throw new SyntaxError(`Goose ${directive} must be inside the Up section`);
+      throw new SyntaxError(`Goose ${kind} must be inside the Up section`);
     }
-    if (normalized === "statementbegin") {
+    if (kind === "StatementBegin") {
       if (openBlock) throw new SyntaxError("nested Goose StatementBegin is forbidden");
       openBlock = entry;
       continue;
@@ -194,6 +216,11 @@ function gooseSections(migrationSource) {
       down_count: downs.length,
       up: { start: ups[0].entry.start, end: ups[0].entry.end },
       down: { start: downs[0].entry.start, end: downs[0].entry.end },
+      annotations: annotations.map(({ entry, kind }) => ({
+        kind,
+        start: entry.start,
+        end: entry.end,
+      })),
       statement_blocks: blocks,
     },
   };

@@ -258,6 +258,36 @@ test("manifest v2 owns exact SQLC name and cardinality", () => {
   );
 });
 
+test("SQLC directives require exact canonical ASCII spelling and own malformed candidates", () => {
+  const canonical = parseSqlContractDocument({
+    migrationSource: fixtureMigration,
+    querySource: fixtureQueries,
+  });
+  assert.equal(canonical.units.at(-1).name, "ReadSampleContract");
+
+  const malformedCandidates = [
+    "--  name: ReadSampleContract :one",
+    "-- name:  ReadSampleContract :one",
+    "-- name: ReadSampleContract  :one",
+    "-- name: ReadSampleContract :ONE",
+    "-- name: Read-SampleContract :one",
+    "-- name: ReadSampleContract:one",
+    "-- name : ReadSampleContract :one",
+    "-- name: ReadSampleContract :one ",
+    "-- name: RëadSampleContract :one",
+  ];
+  for (const candidate of malformedCandidates) {
+    assert.throws(
+      () => parseSqlContractDocument({
+        migrationSource: fixtureMigration,
+        querySource: `${fixtureQueries}\n${candidate}`,
+      }),
+      /malformed SQLC directive/i,
+      candidate,
+    );
+  }
+});
+
 test("SQLC directive mutations are generated and reparse through the production parser", () => {
   const document = parseSqlContractDocument({ migrationSource: fixtureMigration, querySource: fixtureQueries });
   const manifest = snapshotSqlContractManifest(document, fixtureDefinition(document));
@@ -293,6 +323,12 @@ test("Goose sections and StatementBegin blocks are exact first-class structure",
   assert.equal(document.structure.goose.statement_blocks.length, 1);
   assert.equal(document.structure.goose.statement_blocks[0].depth, 1);
   assert.equal(document.units[0].goose_block, 0);
+  assert.deepEqual(document.structure.goose.annotations.map((entry) => entry.kind), [
+    "Up",
+    "StatementBegin",
+    "StatementEnd",
+    "Down",
+  ]);
 
   assert.throws(
     () => parseSqlContractDocument({
@@ -304,6 +340,40 @@ test("Goose sections and StatementBegin blocks are exact first-class structure",
     }),
     /nested.*StatementBegin/i,
   );
+});
+
+test("Goose owns every annotation-like comment and rejects unknown or malformed candidates", () => {
+  for (const candidate of [
+    "-- +goose ContractMutant",
+    "-- +goose StatementBegun",
+    "-- +gooseStatementBegin",
+    "-- +goose up",
+    "-- +goose  StatementBegin",
+  ]) {
+    assert.throws(
+      () => parseSqlContractDocument({
+        migrationSource: fixtureMigration.replace("-- +goose Up", `-- +goose Up\n${candidate}`),
+        querySource: fixtureQueries,
+      }),
+      /malformed|unknown.*Goose|Goose annotation/i,
+      candidate,
+    );
+  }
+});
+
+test("valid optional Goose annotations parse but drift the ordered manifest inventory", () => {
+  const document = parseSqlContractDocument({ migrationSource: fixtureMigration, querySource: fixtureQueries });
+  const manifest = snapshotSqlContractManifest(document, fixtureDefinition(document));
+  for (const annotation of ["NO TRANSACTION", "ENVSUB ON", "ENVSUB OFF"]) {
+    const changed = parseSqlContractDocument({
+      migrationSource: fixtureMigration.replace("-- +goose Up", `-- +goose Up\n-- +goose ${annotation}`),
+      querySource: fixtureQueries,
+    });
+    assert.ok(changed.structure.goose.annotations.some((entry) => entry.kind === annotation));
+    const result = verifySqlContractManifest(changed, manifest);
+    assert.equal(result.ok, false, annotation);
+    assert.ok(result.failures.some((failure) => failure.kind === "goose_structure"), annotation);
+  }
 });
 
 test("Goose boundary mutations cover add remove move duplicate all-pairs and table wrapping", async () => {
