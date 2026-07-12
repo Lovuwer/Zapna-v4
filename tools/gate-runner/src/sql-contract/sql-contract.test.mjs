@@ -13,6 +13,12 @@ import {
   generateExecutableTokenMutations,
   mutateContractUnit,
 } from "./mutations.mjs";
+import {
+  FIXED_EXHAUSTIVE_SHARD_COUNT,
+  runCurrentSourceExhaustiveVerification,
+  selectFixedModuloShard,
+  validateCurrentShardResult,
+} from "./exhaustive-runner.mjs";
 
 const fixtureMigration = `-- +goose Up
 -- +goose StatementBegin
@@ -384,9 +390,13 @@ test("Goose boundary mutations cover add remove move duplicate all-pairs and tab
   ]);
   const document = parseSqlContractDocument({ migrationSource, querySource });
   const manifest = JSON.parse(manifestText);
-  assert.equal(document.structure.goose.statement_blocks.length, 9);
+  assert.deepEqual(
+    document.structure.goose.statement_blocks.map((block) => ({ unit_ids: block.unit_ids })),
+    manifest.structure.goose.statement_blocks,
+  );
 
-  const kinds = new Set(generateExecutableTokenMutations(document, manifest).map((entry) => entry.mutation.kind));
+  const mutations = generateExecutableTokenMutations(document, manifest);
+  const kinds = new Set(mutations.map((entry) => entry.mutation.kind));
   for (const kind of [
     "goose-boundary-remove",
     "goose-boundary-add",
@@ -395,6 +405,22 @@ test("Goose boundary mutations cover add remove move duplicate all-pairs and tab
     "goose-boundary-remove-all",
     "goose-boundary-wrap-table-ddl",
   ]) assert.ok(kinds.has(kind), kind);
+  for (const [boundaryIndex] of manifest.structure.goose.statement_blocks.entries()) {
+    const blockMutations = mutations.filter((entry) => entry.mutation.boundaryIndex === boundaryIndex);
+    for (const side of ["begin", "end"]) {
+      for (const kind of ["goose-boundary-remove", "goose-boundary-duplicate", "goose-boundary-move"]) {
+        assert.ok(
+          blockMutations.some((entry) =>
+            entry.mutation.kind === kind && entry.mutation.boundarySide === side),
+          `Goose block ${boundaryIndex} ${side} ${kind}`,
+        );
+      }
+    }
+    assert.ok(
+      blockMutations.some((entry) => entry.mutation.kind === "goose-boundary-add"),
+      `Goose block ${boundaryIndex} goose-boundary-add`,
+    );
+  }
 });
 
 test("dollar strings recurse only for function procedure AS and DO code bodies", () => {
@@ -520,36 +546,92 @@ test("every applicable V2-033 unit reparses five benign transform families", asy
   context.diagnostic(JSON.stringify({ benign_real_parse_attempts: familyCounts }));
 });
 
-test("the V2-033 manifest reparses every generated source mutation", { timeout: 240_000 }, async (context) => {
-  const [migrationSource, querySource, manifestText] = await Promise.all([
-    readFile("services/core/migrations/202607110033_v2_033_import_parser.sql", "utf8"),
-    readFile("services/core/internal/db/queries/v2_033_import_parser.sql", "utf8"),
-    readFile("scripts/repo/contracts/v2-033-db-contract.v2.json", "utf8"),
-  ]);
-  const document = parseSqlContractDocument({ migrationSource, querySource });
-  const manifest = JSON.parse(manifestText);
-  assert.equal(verifySqlContractManifest(document, manifest).ok, true);
+test("fixed exhaustive modulo sharding assigns every entry exactly once", () => {
+  const entries = Array.from({ length: 17 }, (_, index) => ({ index }));
+  const shards = Array.from(
+    { length: FIXED_EXHAUSTIVE_SHARD_COUNT },
+    (_, shardIndex) => selectFixedModuloShard(entries, shardIndex),
+  );
 
-  const mutations = generateExecutableTokenMutations(document, manifest);
-  let realParseAttempts = 0;
-  let syntheticDocumentAttempts = 0;
-  for (const entry of mutations) {
-    const changed = mutateContractUnit(document, entry.unitId, entry.mutation);
-    syntheticDocumentAttempts += Number(Object.hasOwn(changed, "document"));
-    const reparsed = parseChangedSources(changed);
-    realParseAttempts += 1;
-    const result = verifySqlContractManifest(reparsed, manifest);
-    assert.equal(result.ok, false, `${entry.unitId} ${entry.mutation.kind}`);
-    assert.ok(
-      result.failures.some((failure) => failure.code === entry.expectedCode),
-      `${entry.unitId} ${entry.mutation.kind} must fail ${entry.expectedCode}`,
-    );
+  assert.deepEqual(shards.map((shard) => shard.length), [5, 4, 4, 4]);
+  assert.deepEqual(
+    shards.flat().map((entry) => entry.index).sort((left, right) => left - right),
+    entries.map((entry) => entry.index),
+  );
+  for (const [shardIndex, shard] of shards.entries()) {
+    assert.ok(shard.every((entry) => entry.index % FIXED_EXHAUSTIVE_SHARD_COUNT === shardIndex));
   }
-  context.diagnostic(JSON.stringify({
-    all_source_changing_mutations: mutations.length,
-    real_parse_attempts: realParseAttempts,
-    synthetic_document_attempts: syntheticDocumentAttempts,
-  }));
-  assert.equal(realParseAttempts, mutations.length);
-  assert.equal(syntheticDocumentAttempts, 0);
+});
+
+test("tiny exhaustive deadline terminates and joins every worker", { timeout: 30_000 }, async () => {
+  await assert.rejects(
+    runCurrentSourceExhaustiveVerification({ watchdogMs: 1 }),
+    (error) => {
+      assert.equal(error.code, "SQL_CONTRACT_EXHAUSTIVE_TIMEOUT");
+      assert.deepEqual(error.cleanup, {
+        workers_started: 4,
+        workers_joined: 4,
+        active_workers_after_cleanup: 0,
+      });
+      return true;
+    },
+  );
+});
+
+test("structured exhaustive shard results fail closed on incomplete coverage", () => {
+  const inventory = {
+    manifest_units: 1,
+    executable_tokens: 1,
+    goose_statement_blocks: 1,
+    goose_annotations: 4,
+    source_changing_mutations: 4,
+  };
+  const result = {
+    type: "success",
+    shard_index: 0,
+    shard_count: 4,
+    inventory,
+    shard_total: 1,
+    real_parse_attempts: 0,
+    owning_code_failures: 1,
+    synthetic_document_attempts: 0,
+    mutation_family_totals: { replace: 1 },
+    stable_code_totals: { "DRIFT-TEST": 1 },
+    goose_coverage: { statement_blocks: 1, annotations: 4 },
+  };
+
+  assert.throws(
+    () => validateCurrentShardResult(result, {
+      shardIndex: 0,
+      inventory,
+      expectedShardTotal: 1,
+    }),
+    (error) => error.code === "SQL_CONTRACT_EXHAUSTIVE_WORKER_RESULT",
+  );
+});
+
+test("current V2-033 manifest inventory and exhaustive reparsing", { timeout: 240_000 }, async (context) => {
+  const result = await runCurrentSourceExhaustiveVerification();
+  context.diagnostic(JSON.stringify(result));
+
+  assert.deepEqual(result.inventory, {
+    manifest_units: 89,
+    executable_tokens: 6939,
+    goose_statement_blocks: result.manifest_inventory.goose_statement_blocks,
+    goose_annotations: 24,
+    source_changing_mutations: 28254,
+  });
+  assert.equal(result.manifest_inventory.goose_statement_blocks, result.inventory.goose_statement_blocks);
+  assert.deepEqual(result.shard_totals, [7064, 7064, 7063, 7063]);
+  assert.equal(result.real_parse_attempts, 28254);
+  assert.equal(result.owning_code_failures, 28254);
+  assert.equal(result.synthetic_document_attempts, 0);
+  assert.equal(Object.values(result.mutation_family_totals).reduce((sum, count) => sum + count, 0), 28254);
+  assert.equal(Object.values(result.stable_code_totals).reduce((sum, count) => sum + count, 0), 28254);
+  assert.ok(result.elapsed_ms < 240_000);
+  assert.deepEqual(result.cleanup, {
+    workers_started: 4,
+    workers_joined: 4,
+    active_workers_after_cleanup: 0,
+  });
 });
