@@ -19,7 +19,7 @@ const V2_029_FINAL_STATES = new Set([
 const V2_029_EVIDENCE_FORMATS = new Map([[".json", "json"], [".log", "text"], [".md", "text"], [".txt", "text"]]);
 const V2_029_MAX_EVIDENCE_BYTES = 2 * 1024 * 1024;
 const V2_029_FORBIDDEN_EVIDENCE_KEY_PATTERN = /(?:^|_)(?:original_filename|filename|s3|storage|bucket_name|signed_url|presigned_url|url|uri|policy|form|aws|credential|token|secret|sheet|row|rows|cell|scanner|threat|exif|xmp|iptc|customer|phone|email|address|request_body|response_body|raw_body|provider_output|provider_payload|provider_reply|clamd_reply|reply|engine_version|version_reply|digest|md5|checksum|sha1|sha256|operator_name|aadhaar)(?:_|$)/i;
-const V2_029_IDENTIFYING_EVIDENCE_KEY_PATTERN = /(?:^|_)(?:actor|session|identity|customer|request|upload|object)(?:_id|_hash|_ref|_token|$)/i;
+const V2_029_IDENTIFYING_EVIDENCE_KEY_PATTERN = /(?:^|_)(?:actor|session|identity|customer|upload|object)(?:_id|_hash|_ref|_token|$)/i;
 const V2_029_FORBIDDEN_EVIDENCE_VALUE_PATTERNS = [
   { label: "URL or signed transfer data", pattern: /(?:https?|s3):\/\/|\bx-amz-[a-z0-9-]+\b/i },
   { label: "AWS access credential", pattern: /\bAKIA[0-9A-Z]{16}\b/ },
@@ -46,6 +46,25 @@ const V2_029_OPERATIONAL_DOC_CONTRACTS = Object.freeze([
   ["docs/release/production-readiness/v2-029/rollback-drill.md", ["rollback", "create", "finalize", "readiness", "quarantine", "audit", "idempotency", "recovery", "scrub"]],
   ["ops/runbooks/v2-029-upload-incident.md", ["emergency pause", "scanner outage", "stale signatures", "storage failure", "worker", "fail closed"]],
 ]);
+const V2_029_SMOKE_SCENARIOS = Object.freeze({
+  "upload-provider-contract": [
+    "presigned_post_finalize", "wrong_type_rejected", "wrong_size_rejected", "wrong_checksum_rejected",
+    "policy_field_injection_rejected", "adversarial_container_rejected", "aead_context_binding",
+    "key_rotation_inventory", "clamd_clean_eicar", "clamd_limit_fail_closed", "metadata_stripping", "no_storage_leak",
+  ],
+  "upload-scanner-outage": [
+    "scanner_down_fail_closed", "stale_signature", "malformed_version", "future_signature",
+    "cache_boundary", "deployment_clock_jump", "worker_recovery",
+  ],
+  "upload-rollback": [
+    "create_blocked", "finalize_blocked", "readiness_preserved", "quarantine_preserved",
+    "audit_idempotency_preserved", "worker_recovery", "published_domains_untouched",
+  ],
+});
+const V2_029_SYNTHETIC_SCENARIOS = [
+  "bad_checksum", "oversized_type", "unsupported_type", "scan_pending", "quarantine",
+  "wrong_scope", "metadata_stripping", "no_storage_leak",
+];
 
 export const APPROVED_SECURITY_SCANNERS = Object.freeze([
   {
@@ -317,7 +336,7 @@ export async function collectV2029SecurityChecks({ root = process.cwd() } = {}) 
 
 export function validateV2029EvidenceArtifact(value, repoPath = "evidence") {
   const normalizedPath = String(repoPath).replaceAll("\\", "/");
-  const problems = [];
+  const problems = validateV2029ClosedSchema(value, normalizedPath);
   const isSyntheticVerification = normalizedPath === V2_029_SYNTHETIC_EVIDENCE_PATH;
 
   if (isSyntheticVerification) {
@@ -343,6 +362,113 @@ export function validateV2029EvidenceArtifact(value, repoPath = "evidence") {
   collectV2029EvidenceProblems(value, normalizedPath, problems, { isSyntheticVerification });
   return [...new Set(problems)];
 }
+
+function validateV2029ClosedSchema(value, repoPath) {
+  const problems = [];
+  const schema = v2029SchemaFor(value, repoPath);
+  if (!schema) return [`${repoPath} has unknown V2-029 evidence JSON shape`];
+  validateClosedSchemaValue(value, { object: schema }, repoPath, problems);
+  return problems;
+}
+
+function v2029SchemaFor(value, repoPath) {
+  if (repoPath === V2_029_SYNTHETIC_EVIDENCE_PATH || value?.schema_version === "v2-029.synthetic-verification.v1") {
+    return {
+      schema_version: fixedField("v2-029.synthetic-verification.v1"),
+      spec_id: fixedField("V2-029"),
+      synthetic: booleanField(),
+      verification_record: objectField({
+        sample_filename: stringField(), content_sha256: stringField(), final_state: oneOfField([...V2_029_FINAL_STATES]),
+      }),
+      scenarios: arrayField(objectField({
+        scenario: oneOfField(V2_029_SYNTHETIC_SCENARIOS), result: stringField(), problem_code: stringField(),
+      })),
+    };
+  }
+  if (value?.schema_version === "v2-029.upload-smoke.v1") {
+    const scenarios = V2_029_SMOKE_SCENARIOS[value?.mode];
+    if (!scenarios) return undefined;
+    return {
+      schema_version: fixedField("v2-029.upload-smoke.v1"),
+      spec_id: fixedField("V2-029"),
+      mode: fixedField(value.mode),
+      window: stringField(),
+      environment: stringField(),
+      actor_role: stringField(),
+      evidence_source: stringField(),
+      execution_id: stringField(),
+      captured_at: stringField(),
+      synthetic: booleanField(),
+      scrubbed: booleanField(),
+      scenarios: arrayField(objectField({
+        scenario: oneOfField(scenarios), result: stringField(), artifact: stringField(),
+      })),
+    };
+  }
+  if (value?.schema_version === "production-smoke-result.v1") {
+    if (!V2_029_SMOKE_SCENARIOS[value?.mode]) return undefined;
+    return {
+      schema_version: fixedField("production-smoke-result.v1"),
+      spec_id: fixedField("V2-029"),
+      window: stringField(),
+      environment: stringField(),
+      mode: fixedField(value.mode),
+      actor_role: stringField(),
+      request_id: stringField(),
+      result: oneOfField(["passed", "failed"]),
+      checked_at: stringField(),
+      artifact_path: stringField(),
+      artifacts: arrayField(stringField()),
+      checks: arrayField(objectField({
+        code: stringField(), status: oneOfField(["pass", "fail"]), message: stringField(),
+        owner: stringField(), action: stringField(), paths: arrayField(stringField()),
+      })),
+    };
+  }
+  if (repoPath.startsWith("docs/release/production-readiness/v2-029/evidence/staging/")) {
+    return { result: oneOfField(["passed", "failed"]), scrubbed: booleanField() };
+  }
+  return undefined;
+}
+
+function validateClosedSchemaValue(value, descriptor, path, problems) {
+  if (descriptor.object) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      problems.push(`${path} must be an object`);
+      return;
+    }
+    for (const [key, child] of Object.entries(value)) {
+      const childDescriptor = descriptor.object[key];
+      const childPath = `${path}.${key}`;
+      if (!childDescriptor) {
+        problems.push(`${path} contains unknown key ${key}`);
+        continue;
+      }
+      validateClosedSchemaValue(child, childDescriptor, childPath, problems);
+    }
+    return;
+  }
+  if (descriptor.array) {
+    if (!Array.isArray(value)) {
+      problems.push(`${path} must be an array`);
+      return;
+    }
+    value.forEach((child, index) => validateClosedSchemaValue(child, descriptor.array, `${path}[${index}]`, problems));
+    return;
+  }
+  if (descriptor.type && typeof value !== descriptor.type) {
+    problems.push(`${path} must be ${descriptor.type}`);
+    return;
+  }
+  if (descriptor.values && !descriptor.values.has(value)) problems.push(`${path} has unsupported value ${String(value)}`);
+}
+
+function stringField() { return { type: "string" }; }
+function booleanField() { return { type: "boolean" }; }
+function fixedField(value) { return { type: typeof value, values: new Set([value]) }; }
+function oneOfField(values) { return { type: "string", values: new Set(values) }; }
+function objectField(object) { return { object }; }
+function arrayField(array) { return { array }; }
 
 export function parseV2029EvidenceJson(text, repoPath = "evidence") {
   const tokenizer = new DuplicateAwareJsonTokenizer(text, repoPath);

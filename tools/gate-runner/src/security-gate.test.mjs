@@ -347,6 +347,72 @@ test("V2-029 Gitleaks exception is one exact historical synthetic fingerprint", 
   assert.match(ignore, /V2-029.*synthetic.*hostile.*fixture/i);
 });
 
+test("V2-029 closed schemas accept the synthetic record and all three smoke modes", () => {
+  const syntheticPath = "docs/release/production-readiness/v2-029/evidence/synthetic-upload-verification.fixture.json";
+  assert.deepEqual(validateV2029EvidenceArtifact(v2029SyntheticVerification(), syntheticPath), []);
+
+  for (const mode of ["upload-provider-contract", "upload-scanner-outage", "upload-rollback"]) {
+    const path = `docs/release/production-readiness/v2-029/evidence/${mode}.fixture.json`;
+    assert.deepEqual(validateV2029EvidenceArtifact(v2029UploadSmokeEvidence(mode), path), [], mode);
+  }
+});
+
+test("V2-029 closed schemas reject unknown aliases at every object depth", () => {
+  const syntheticPath = "docs/release/production-readiness/v2-029/evidence/synthetic-upload-verification.fixture.json";
+  for (const alias of ["beneficiary_name", "tax_reference", "antivirus_response", "source_location"]) {
+    const rootAlias = v2029SyntheticVerification();
+    rootAlias[alias] = "opaque";
+    assert.match(validateV2029EvidenceArtifact(rootAlias, syntheticPath).join("\n"), new RegExp(`unknown key.*${alias}`, "i"));
+
+    const nestedAlias = v2029SyntheticVerification();
+    nestedAlias.verification_record[alias] = "opaque";
+    assert.match(validateV2029EvidenceArtifact(nestedAlias, syntheticPath).join("\n"), new RegExp(`unknown key.*${alias}`, "i"));
+  }
+});
+
+test("V2-029 smoke schemas reject unknown top-level and nested scenario keys", () => {
+  const mode = "upload-provider-contract";
+  const path = `docs/release/production-readiness/v2-029/evidence/${mode}.fixture.json`;
+  const fixture = v2029UploadSmokeEvidence(mode);
+  fixture.beneficiary_name = "opaque";
+  fixture.scenarios = [{
+    scenario: "presigned_post_finalize",
+    result: "passed",
+    artifact: "docs/release/production-readiness/v2-029/evidence/staging/upload-provider-contract-1.json",
+    details: { source_location: "opaque" },
+  }];
+
+  const problems = validateV2029EvidenceArtifact(fixture, path).join("\n");
+  assert.match(problems, /unknown key.*beneficiary_name/i);
+  assert.match(problems, /unknown key.*details/i);
+});
+
+test("V2-029 production smoke result and operational proof use closed recursive schemas", () => {
+  const outputPath = "docs/release/production-readiness/v2-029/evidence/upload-rollback.v2-029-staging-candidate-001.json";
+  const output = {
+    schema_version: "production-smoke-result.v1",
+    spec_id: "V2-029",
+    window: "v2-029-staging-candidate-001",
+    environment: "staging",
+    mode: "upload-rollback",
+    actor_role: "role:sre_oncall",
+    request_id: "req_v2_029_rollback_001",
+    result: "passed",
+    checked_at: "2026-07-13T00:00:00.000Z",
+    artifact_path: outputPath,
+    artifacts: [outputPath],
+    checks: [{ code: "V2-029-SMOKE-MODE", status: "pass", message: "passed", owner: "Platform/SRE", action: "none", paths: ["scripts/launch/smoke.ts"] }],
+  };
+  assert.deepEqual(validateV2029EvidenceArtifact(output, outputPath), []);
+
+  output.checks[0].antivirus_response = "opaque";
+  assert.match(validateV2029EvidenceArtifact(output, outputPath).join("\n"), /unknown key.*antivirus_response/i);
+
+  const proofPath = "docs/release/production-readiness/v2-029/evidence/staging/upload-rollback-1.json";
+  assert.deepEqual(validateV2029EvidenceArtifact({ result: "passed", scrubbed: true }, proofPath), []);
+  assert.match(validateV2029EvidenceArtifact({ result: "passed", scrubbed: true, source_location: "opaque" }, proofPath).join("\n"), /unknown key.*source_location/i);
+});
+
 function v2029SyntheticVerification() {
   return {
     schema_version: "v2-029.synthetic-verification.v1",
@@ -358,6 +424,23 @@ function v2029SyntheticVerification() {
       final_state: "failed_validation",
     },
     scenarios: [{ scenario: "bad_checksum", result: "rejected" }],
+  };
+}
+
+function v2029UploadSmokeEvidence(mode) {
+  return {
+    schema_version: "v2-029.upload-smoke.v1",
+    spec_id: "V2-029",
+    mode,
+    window: "local-synthetic-v2-029",
+    environment: "local",
+    actor_role: "role:test_harness",
+    evidence_source: "local_synthetic_fixture",
+    execution_id: `synthetic-${mode}`,
+    captured_at: "2026-07-13T00:00:00.000Z",
+    synthetic: true,
+    scrubbed: true,
+    scenarios: [],
   };
 }
 
