@@ -1286,6 +1286,7 @@ func (q *Queries) InsertV2029ProductImageVariantSet(ctx context.Context, arg Ins
 
 const listV2029LiveStorageReferenceInventory = `-- name: ListV2029LiveStorageReferenceInventory :many
 SELECT tenant_id::text, store_id::text, outlet_id::text, upload_id::text,
+  kind, state, (finalized_at IS NOT NULL)::boolean AS is_finalized,
   storage_reference_envelope, work_version, updated_at
 FROM upload_object
 WHERE tenant_id = $1::uuid
@@ -1311,6 +1312,9 @@ type ListV2029LiveStorageReferenceInventoryRow struct {
 	StoreID                  string
 	OutletID                 string
 	UploadID                 string
+	Kind                     string
+	State                    string
+	IsFinalized              bool
 	StorageReferenceEnvelope []byte
 	WorkVersion              int64
 	UpdatedAt                time.Time
@@ -1336,6 +1340,9 @@ func (q *Queries) ListV2029LiveStorageReferenceInventory(ctx context.Context, ar
 			&i.StoreID,
 			&i.OutletID,
 			&i.UploadID,
+			&i.Kind,
+			&i.State,
+			&i.IsFinalized,
 			&i.StorageReferenceEnvelope,
 			&i.WorkVersion,
 			&i.UpdatedAt,

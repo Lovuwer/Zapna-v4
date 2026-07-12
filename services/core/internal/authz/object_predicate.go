@@ -76,6 +76,7 @@ func EvaluateObjectPredicate(actor Actor, object Object, capability string, pred
 		if object.Type == "upload" && object.OwnerActorID == actor.ID && actor.HasTenantMembership(object.TenantID) {
 			return allow("authorization.upload_owner_uploader.allowed")
 		}
+		return hidden(object)
 	case PredicateSupportCaseAccess:
 		if actorHasSupportCaseAccess(actor, object) {
 			return allow("authorization.support_case.allowed")

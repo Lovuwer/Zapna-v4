@@ -3,6 +3,7 @@ package uploads
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -82,6 +83,183 @@ func TestUploadCancelHandlerRejectsSupportCaseTransport(t *testing.T) {
 	router.ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusNotFound || store.record.State != StateRequested {
 		t.Fatalf("status=%d body=%s state=%s", recorder.Code, recorder.Body, store.record.State)
+	}
+}
+
+func TestUploadFinalizeMetadataAndCancelHandlersReturnOnlySafeBoundedContracts(t *testing.T) {
+	requestID := validFinalizeCommand().Request.RequestID
+
+	finalizeStore := newMemoryFinalizationStore(finalizeRequestedRecord(), healthyCreateGuards())
+	finalizeHandlers := NewHTTPHandlers(HTTPHandlerConfig{
+		Finalizer:      newUploadFinalizerForTest(finalizeStore, newFinalizerStorage([]byte("sku,qty\nopaque,1\n"))),
+		ResolveRequest: fixedUploadRequestResolver,
+	})
+	finalizeRouter := chi.NewRouter()
+	finalizeRouter.Post("/v1/uploads/{upload_id}/finalize", finalizeHandlers.Finalize)
+	finalize := performUploadRequest(finalizeRouter, http.MethodPost, "/v1/uploads/"+finalizeStore.record.UploadID+"/finalize", `{}`, false)
+	assertUploadHandlerEnvelope(t, finalize, http.StatusOK, requestID, StateScanQueued)
+
+	metadataStore := &memoryAccessStore{record: finalizeRequestedRecord()}
+	metadataHandlers := NewHTTPHandlers(HTTPHandlerConfig{Access: NewUploadAccessService(metadataStore, time.Now), ResolveRequest: fixedUploadRequestResolver})
+	metadataRouter := chi.NewRouter()
+	metadataRouter.Get("/v1/uploads/{upload_id}", metadataHandlers.Metadata)
+	metadata := performUploadRequest(metadataRouter, http.MethodGet, "/v1/uploads/"+metadataStore.record.UploadID, "", false)
+	assertUploadHandlerEnvelope(t, metadata, http.StatusOK, requestID, StateRequested)
+
+	cancelStore := &memoryAccessStore{record: finalizeRequestedRecord()}
+	cancelHandlers := NewHTTPHandlers(HTTPHandlerConfig{Access: NewUploadAccessService(cancelStore, time.Now), ResolveRequest: fixedUploadRequestResolver})
+	cancelRouter := chi.NewRouter()
+	cancelRouter.Post("/v1/uploads/{upload_id}/cancel", cancelHandlers.Cancel)
+	cancel := performUploadRequest(cancelRouter, http.MethodPost, "/v1/uploads/"+cancelStore.record.UploadID+"/cancel", `{}`, false)
+	assertUploadHandlerEnvelope(t, cancel, http.StatusOK, requestID, StateCancelled)
+
+	for name, response := range map[string]*httptest.ResponseRecorder{"finalize": finalize, "metadata": metadata, "cancel": cancel} {
+		for _, forbidden := range []string{"sealed-pending", "sealed-finalized", "storage_reference", "object_key", "scanner", "signed"} {
+			if strings.Contains(response.Body.String(), forbidden) {
+				t.Fatalf("%s response leaked %q: %s", name, forbidden, response.Body)
+			}
+		}
+	}
+}
+
+func TestUploadAccessHandlersHideWrongScopeOwnershipAndNonCancellableStates(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		state      LifecycleState
+		actorID    string
+		wrongScope bool
+		auditFail  bool
+		wantCode   string
+		wantStatus int
+	}{
+		{name: "other uploader", state: StateRequested, actorID: "00000000-0000-4000-8000-000000000099", wantCode: "object.not_found", wantStatus: http.StatusNotFound},
+		{name: "ready", state: StateReady, wantCode: "object.not_found", wantStatus: http.StatusNotFound},
+		{name: "cancelled", state: StateCancelled, wantCode: "object.not_found", wantStatus: http.StatusNotFound},
+		{name: "quarantined", state: StateQuarantined, wantCode: "object.not_found", wantStatus: http.StatusNotFound},
+		{name: "deleted", state: StateDeleted, wantCode: "object.not_found", wantStatus: http.StatusNotFound},
+		{name: "wrong scope", state: StateRequested, wrongScope: true, wantCode: "object.not_found", wantStatus: http.StatusNotFound},
+		{name: "audit failure", state: StateRequested, auditFail: true, wantCode: "system.dependency_unready", wantStatus: http.StatusServiceUnavailable},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			record := finalizeRequestedRecord()
+			record.State = test.state
+			store := &memoryAccessStore{record: record, auditFail: test.auditFail}
+			resolver := func(*http.Request) (UploadRequestContext, error) {
+				request := validFinalizeCommand().Request
+				if test.actorID != "" {
+					request.ActorID = test.actorID
+				}
+				if test.wrongScope {
+					request.Scope.OutletID = "00000000-0000-4000-8000-000000000098"
+				}
+				return request, nil
+			}
+			handlers := NewHTTPHandlers(HTTPHandlerConfig{Access: NewUploadAccessService(store, time.Now), ResolveRequest: resolver})
+			router := chi.NewRouter()
+			router.Post("/v1/uploads/{upload_id}/cancel", handlers.Cancel)
+			response := performUploadRequest(router, http.MethodPost, "/v1/uploads/"+record.UploadID+"/cancel", `{}`, false)
+			assertUploadHandlerProblem(t, response, test.wantStatus, test.wantCode)
+			if store.record.State != test.state {
+				t.Fatalf("denied cancellation changed state to %s", store.record.State)
+			}
+		})
+	}
+}
+
+func TestUploadMutationHandlersRejectNonEmptyOrOversizedBodiesBeforeService(t *testing.T) {
+	finalizeStore := newMemoryFinalizationStore(finalizeRequestedRecord(), healthyCreateGuards())
+	handlers := NewHTTPHandlers(HTTPHandlerConfig{
+		Finalizer:      newUploadFinalizerForTest(finalizeStore, newFinalizerStorage([]byte("sku,qty\nopaque,1\n"))),
+		Access:         NewUploadAccessService(&memoryAccessStore{record: finalizeRequestedRecord()}, time.Now),
+		ResolveRequest: fixedUploadRequestResolver,
+	})
+	router := chi.NewRouter()
+	router.Post("/v1/uploads/{upload_id}/finalize", handlers.Finalize)
+	router.Post("/v1/uploads/{upload_id}/cancel", handlers.Cancel)
+	for _, path := range []string{
+		"/v1/uploads/" + finalizeStore.record.UploadID + "/finalize",
+		"/v1/uploads/" + finalizeStore.record.UploadID + "/cancel",
+	} {
+		for _, body := range []string{`{"client_state":"ready"}`, `{"raw":"` + strings.Repeat("x", int(uploadJSONBodyLimit)) + `"}`} {
+			response := performUploadRequest(router, http.MethodPost, path, body, false)
+			assertUploadHandlerProblem(t, response, http.StatusBadRequest, "request.validation_failed")
+		}
+	}
+	if finalizeStore.record.State != StateRequested {
+		t.Fatalf("invalid finalize body changed state to %s", finalizeStore.record.State)
+	}
+}
+
+func TestUploadCreateHandlersMapValidationGuardProviderAndKeyReuse(t *testing.T) {
+	validHash := strings.Repeat("a", 64)
+	for _, test := range []struct {
+		name     string
+		body     string
+		guards   GuardSnapshot
+		storage  *recordingUploadStorage
+		wantCode string
+		status   int
+	}{
+		{name: "content type", body: `{"original_filename":"stock.exe","content_type":"application/octet-stream","size_bytes":17,"sha256":"` + validHash + `"}`, guards: healthyCreateGuards(), storage: &recordingUploadStorage{}, wantCode: "upload.content_type_not_allowed", status: http.StatusUnsupportedMediaType},
+		{name: "size", body: `{"original_filename":"stock.csv","content_type":"text/csv","size_bytes":0,"sha256":"` + validHash + `"}`, guards: healthyCreateGuards(), storage: &recordingUploadStorage{}, wantCode: "upload.size_limit_exceeded", status: http.StatusRequestEntityTooLarge},
+		{name: "checksum", body: `{"original_filename":"stock.csv","content_type":"text/csv","size_bytes":17,"sha256":"bad"}`, guards: healthyCreateGuards(), storage: &recordingUploadStorage{}, wantCode: "upload.checksum_mismatch", status: http.StatusUnprocessableEntity},
+		{name: "guard", body: `{"original_filename":"stock.csv","content_type":"text/csv","size_bytes":17,"sha256":"` + validHash + `"}`, guards: GuardSnapshot{}, storage: &recordingUploadStorage{}, wantCode: "upload.feature_disabled", status: http.StatusServiceUnavailable},
+		{name: "provider", body: `{"original_filename":"stock.csv","content_type":"text/csv","size_bytes":17,"sha256":"` + validHash + `"}`, guards: healthyCreateGuards(), storage: &recordingUploadStorage{signErrors: []error{errors.New("provider unavailable")}}, wantCode: "system.dependency_unready", status: http.StatusServiceUnavailable},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			handlers := NewHTTPHandlers(HTTPHandlerConfig{
+				Creator: newUploadServiceForTest(t, newMemoryUploadTransactions(test.guards), test.storage), ResolveRequest: fixedUploadRequestResolver,
+			})
+			router := chi.NewRouter()
+			router.Post("/v1/uploads/stock-sheets", handlers.CreateStockSheet)
+			response := performUploadRequest(router, http.MethodPost, "/v1/uploads/stock-sheets", test.body, true)
+			assertUploadHandlerProblem(t, response, test.status, test.wantCode)
+		})
+	}
+
+	transactions := newMemoryUploadTransactions(healthyCreateGuards())
+	handlers := NewHTTPHandlers(HTTPHandlerConfig{Creator: newUploadServiceForTest(t, transactions, &recordingUploadStorage{}), ResolveRequest: fixedUploadRequestResolver})
+	router := chi.NewRouter()
+	router.Post("/v1/uploads/stock-sheets", handlers.CreateStockSheet)
+	firstBody := `{"original_filename":"stock.csv","content_type":"text/csv","size_bytes":17,"sha256":"` + validHash + `"}`
+	secondBody := `{"original_filename":"other.csv","content_type":"text/csv","size_bytes":17,"sha256":"` + validHash + `"}`
+	if response := performUploadRequest(router, http.MethodPost, "/v1/uploads/stock-sheets", firstBody, true); response.Code != http.StatusCreated {
+		t.Fatalf("first key use status=%d body=%s", response.Code, response.Body)
+	}
+	assertUploadHandlerProblem(t, performUploadRequest(router, http.MethodPost, "/v1/uploads/stock-sheets", secondBody, true), http.StatusConflict, "idempotency.key_reuse")
+}
+
+func assertUploadHandlerEnvelope(t *testing.T, response *httptest.ResponseRecorder, status int, requestID string, state LifecycleState) {
+	t.Helper()
+	if response.Code != status || response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("response status/cache = %d/%q body=%s", response.Code, response.Header().Get("Cache-Control"), response.Body)
+	}
+	var envelope struct {
+		Data struct {
+			State LifecycleState `json:"state"`
+		} `json:"data"`
+		Meta struct {
+			RequestID string `json:"request_id"`
+		} `json:"meta"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("decode upload envelope: %v", err)
+	}
+	if envelope.Data.State != state || envelope.Meta.RequestID != requestID {
+		t.Fatalf("upload envelope = %#v, want state=%s request=%s", envelope, state, requestID)
+	}
+}
+
+func assertUploadHandlerProblem(t *testing.T, response *httptest.ResponseRecorder, status int, code string) {
+	t.Helper()
+	if response.Code != status || response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("problem status/cache = %d/%q body=%s", response.Code, response.Header().Get("Cache-Control"), response.Body)
+	}
+	var problem struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &problem); err != nil || problem.Code != code {
+		t.Fatalf("problem = %#v err=%v, want %s", problem, err, code)
 	}
 }
 

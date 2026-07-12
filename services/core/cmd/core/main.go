@@ -116,6 +116,7 @@ type runtimeConfig struct {
 	UploadS3VariantPrefix             string
 	UploadS3Endpoint                  string
 	UploadS3UsePathStyle              bool
+	UploadPublicBaseURL               string
 	UploadStorageRefPrimaryID         string
 	UploadStorageRefPrimaryKeyBase64  string
 	UploadStorageRefDecryptKeysJSON   string
@@ -246,6 +247,7 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		UploadS3VariantPrefix:             strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_S3_VARIANT_PREFIX", "variants")),
 		UploadS3Endpoint:                  strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_S3_ENDPOINT", "")),
 		UploadS3UsePathStyle:              readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_S3_USE_PATH_STYLE", "")),
+		UploadPublicBaseURL:               strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL", "")),
 		UploadStorageRefPrimaryID:         strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_ID", "")),
 		UploadStorageRefPrimaryKeyBase64:  strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_KEY_BASE64", "")), // #nosec G101 -- secret value comes from runtime environment.
 		UploadStorageRefDecryptKeysJSON:   strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_DECRYPT_KEYS_JSON", "")),  // #nosec G101 -- secret value comes from runtime environment.

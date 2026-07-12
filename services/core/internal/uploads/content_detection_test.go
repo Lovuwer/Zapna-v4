@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"hash/crc32"
 	"strings"
 	"testing"
@@ -44,9 +45,7 @@ func TestUploadContentDetectionRejectsSpoofingPolyglotsAndTrailingData(t *testin
 	webpBadLength := buildWebPFixture()
 	binary.LittleEndian.PutUint32(webpBadLength[4:8], uint32(len(webpBadLength)))
 	xlsxTrailing := append(buildXLSXFixture(t, nil), 0)
-	xlsxDuplicate := buildXLSXFixture(t, map[string][]byte{
-		"[Content_Types].xml": []byte(validContentTypesXML),
-	})
+	xlsxDuplicate := buildXLSXFixtureWithDuplicate(t, "[Content_Types].xml", []byte(validContentTypesXML))
 	xlsxBomb := buildXLSXFixture(t, map[string][]byte{
 		"xl/padding.bin": bytes.Repeat([]byte{0}, 1<<20),
 	})
@@ -57,6 +56,8 @@ func TestUploadContentDetectionRejectsSpoofingPolyglotsAndTrailingData(t *testin
 	}{
 		{name: "csv nul", kind: KindStockSheet, body: []byte("sku\x00,qty\n")},
 		{name: "csv image signature", kind: KindStockSheet, body: buildPNGFixture()},
+		{name: "csv embedded zip local header", kind: KindStockSheet, body: []byte("sku,qty\nopaque,1\nPK\x03\x04archive")},
+		{name: "csv suffixed zip directory", kind: KindStockSheet, body: []byte("sku,qty\nopaque,1\nPK\x05\x06")},
 		{name: "jpeg trailing", kind: KindProductImage, body: append(buildJPEGFixture(), 0)},
 		{name: "png bad crc", kind: KindProductImage, body: pngBadCRC},
 		{name: "webp conflicting length", kind: KindProductImage, body: webpBadLength},
@@ -97,9 +98,41 @@ const validRootRelationshipsXML = `<?xml version="1.0" encoding="UTF-8"?>
 
 func buildXLSXFixture(t *testing.T, additions map[string][]byte) []byte {
 	t.Helper()
-	var buffer bytes.Buffer
-	writer := zip.NewWriter(&buffer)
-	entries := []struct {
+	entries := buildXLSXFixtureEntries()
+	replaced := make(map[string]bool, len(additions))
+	for index := range entries {
+		if body, ok := additions[entries[index].name]; ok {
+			entries[index].body = body
+			replaced[entries[index].name] = true
+		}
+	}
+	for name, body := range additions {
+		if replaced[name] {
+			continue
+		}
+		entries = append(entries, struct {
+			name string
+			body []byte
+		}{name: name, body: body})
+	}
+	return buildXLSXEntries(t, entries)
+}
+
+func buildXLSXFixtureWithDuplicate(t *testing.T, name string, body []byte) []byte {
+	t.Helper()
+	base := buildXLSXFixtureEntries()
+	base = append(base, struct {
+		name string
+		body []byte
+	}{name: name, body: body})
+	return buildXLSXEntries(t, base)
+}
+
+func buildXLSXFixtureEntries() []struct {
+	name string
+	body []byte
+} {
+	return []struct {
 		name string
 		body []byte
 	}{
@@ -107,12 +140,15 @@ func buildXLSXFixture(t *testing.T, additions map[string][]byte) []byte {
 		{name: "_rels/.rels", body: []byte(validRootRelationshipsXML)},
 		{name: "xl/workbook.xml", body: []byte(`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>`)},
 	}
-	for name, body := range additions {
-		entries = append(entries, struct {
-			name string
-			body []byte
-		}{name: name, body: body})
-	}
+}
+
+func buildXLSXEntries(t *testing.T, entries []struct {
+	name string
+	body []byte
+}) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
 	for _, entry := range entries {
 		file, err := writer.Create(entry.name)
 		if err != nil {
@@ -186,6 +222,69 @@ func TestStrictXLSXMetadataXMLRejectsDirectiveAndWrongWorkbookTarget(t *testing.
 			_, result := DetectUploadContent(bytes.NewReader(buildXLSXFixture(t, additions)), KindStockSheet)
 			if result.OK() {
 				t.Fatal("unsafe XLSX metadata XML was accepted")
+			}
+		})
+	}
+}
+
+func TestStrictXLSXMetadataRejectsWrapperRootsAndAlternateOfficeMainParts(t *testing.T) {
+	wordMain := "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
+	for name, additions := range map[string]map[string][]byte{
+		"wrapped content types root": {
+			"[Content_Types].xml": []byte(`<Wrapper xmlns="urn:attacker"><Types xmlns="` + xlsxContentTypesNamespace + `"><Override PartName="/xl/workbook.xml" ContentType="` + xlsxWorkbookContentType + `"/></Types></Wrapper>`),
+		},
+		"wrapped relationships root": {
+			"_rels/.rels": []byte(`<Wrapper xmlns="urn:attacker"><Relationships xmlns="` + xlsxRelationshipsNamespace + `"><Relationship Id="rId1" Type="` + xlsxOfficeDocumentRelationship + `" Target="xl/workbook.xml"/></Relationships></Wrapper>`),
+		},
+		"word main part injection": {
+			"[Content_Types].xml": []byte(`<Types xmlns="` + xlsxContentTypesNamespace + `"><Override PartName="/xl/workbook.xml" ContentType="` + xlsxWorkbookContentType + `"/><Override PartName="/word/document.xml" ContentType="` + wordMain + `"/></Types>`),
+			"word/document.xml":   []byte(`<document xmlns="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>`),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, result := DetectUploadContent(bytes.NewReader(buildXLSXFixture(t, additions)), KindStockSheet)
+			if result.OK() {
+				t.Fatal("hybrid or wrapped XLSX metadata was accepted")
+			}
+		})
+	}
+}
+
+func TestStrictXLSXContainerRejectsEntryAndXMLResourceExhaustion(t *testing.T) {
+	t.Run("more than 4096 entries", func(t *testing.T) {
+		additions := make(map[string][]byte, xlsxMaximumEntries)
+		for index := 0; index < xlsxMaximumEntries; index++ {
+			additions[fmt.Sprintf("xl/padding/%04d.bin", index)] = nil
+		}
+		_, result := DetectUploadContent(bytes.NewReader(buildXLSXFixture(t, additions)), KindStockSheet)
+		if result.OK() {
+			t.Fatal("XLSX entry-count overflow was accepted")
+		}
+	})
+
+	deep := strings.Repeat("<Level>", xlsxMetadataXMLMaximumDepth+1) +
+		`<Override PartName="/xl/workbook.xml" ContentType="` + xlsxWorkbookContentType + `"/>` +
+		strings.Repeat("</Level>", xlsxMetadataXMLMaximumDepth+1)
+	attributes := strings.Repeat(` a="x"`, xlsxMetadataXMLMaximumAttributes+1)
+	largeValue := strings.Repeat("x", xlsxMetadataXMLMaximumValueBytes+1)
+	manyTokens := strings.Repeat(`<Default Extension="x" ContentType="x"/>`, xlsxMetadataXMLMaximumTokens/2+1)
+	for _, test := range []struct {
+		name string
+		xml  string
+	}{
+		{name: "decompression bytes", xml: `<Types xmlns="` + xlsxContentTypesNamespace + `">` + strings.Repeat(" ", int(xlsxMetadataXMLLimit)+1) + `</Types>`},
+		{name: "depth", xml: `<Types xmlns="` + xlsxContentTypesNamespace + `">` + deep + `</Types>`},
+		{name: "attributes", xml: `<Types xmlns="` + xlsxContentTypesNamespace + `"` + attributes + `></Types>`},
+		{name: "attribute value", xml: `<Types xmlns="` + xlsxContentTypesNamespace + `"><Override PartName="/xl/workbook.xml" ContentType="` + largeValue + `"/></Types>`},
+		{name: "tokens", xml: `<Types xmlns="` + xlsxContentTypesNamespace + `">` + manyTokens + `</Types>`},
+		{name: "trailing XML", xml: validContentTypesXML + `<Types xmlns="` + xlsxContentTypesNamespace + `"/>`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, result := DetectUploadContent(bytes.NewReader(buildXLSXFixture(t, map[string][]byte{
+				"[Content_Types].xml": []byte(test.xml),
+			})), KindStockSheet)
+			if result.OK() {
+				t.Fatal("unsafe XLSX metadata resource profile was accepted")
 			}
 		})
 	}

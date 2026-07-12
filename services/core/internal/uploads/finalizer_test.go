@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zapna/core/internal/audit"
+	"github.com/zapna/core/internal/idempotency"
 )
 
 func TestUploadFinalizePersistsEveryStageBeforeDurableScanEnqueue(t *testing.T) {
@@ -109,6 +110,21 @@ func TestUploadFinalizeRetryResumesDurableUploadedAndFinalizePendingStages(t *te
 	}
 }
 
+func TestUploadFinalizeRollsBackTerminalQueueWhenAtomicIdempotencyCompletionFails(t *testing.T) {
+	body := []byte("sku,qty\nopaque,1\n")
+	store := newMemoryFinalizationStore(finalizeRequestedRecord(), healthyCreateGuards())
+	store.completionFail = true
+	command := validFinalizeCommand()
+	ctx := idempotency.ContextWithStoredResponseExecution(context.Background(), command.Request.Scope.TenantID, "upload.finalize.v1", "finalize-key")
+
+	if _, err := newUploadFinalizerForTest(store, newFinalizerStorage(body)).Finalize(ctx, command); !errors.Is(err, ErrUploadDependency) {
+		t.Fatalf("Finalize error = %v", err)
+	}
+	if store.record.State != StateFinalizePending || len(store.completions) != 0 {
+		t.Fatalf("failed completion state=%s completions=%d", store.record.State, len(store.completions))
+	}
+}
+
 func TestUploadFinalizeFailsClosedOnGuardOrProviderTruthMismatch(t *testing.T) {
 	for _, test := range []struct {
 		name    string
@@ -180,27 +196,39 @@ func finalizeRequestedRecord() uploadRecord {
 }
 
 type memoryFinalizationStore struct {
-	record uploadRecord
-	guards GuardSnapshot
-	stages []LifecycleState
-	audits []audit.Entry
+	record         uploadRecord
+	guards         GuardSnapshot
+	stages         []LifecycleState
+	audits         []audit.Entry
+	completions    []idempotency.StoredResponseCompletion
+	completionFail bool
 }
 
 func newMemoryFinalizationStore(record uploadRecord, guards GuardSnapshot) *memoryFinalizationStore {
 	return &memoryFinalizationStore{record: record, guards: guards}
 }
 
-func (store *memoryFinalizationStore) WithFinalizeTenant(_ context.Context, _ UploadRequestContext, fn func(context.Context, uploadFinalizationTransaction) error) error {
+func (store *memoryFinalizationStore) WithFinalizeTenant(ctx context.Context, _ UploadRequestContext, fn func(context.Context, uploadFinalizationTransaction) error) error {
 	before := store.record
 	beforeStages := append([]LifecycleState(nil), store.stages...)
 	beforeAudits := append([]audit.Entry(nil), store.audits...)
-	err := fn(context.Background(), store)
+	beforeCompletions := append([]idempotency.StoredResponseCompletion(nil), store.completions...)
+	err := fn(ctx, store)
 	if err != nil {
 		store.record = before
 		store.stages = beforeStages
 		store.audits = beforeAudits
+		store.completions = beforeCompletions
 	}
 	return err
+}
+
+func (store *memoryFinalizationStore) CompleteStoredResponse(_ context.Context, completion idempotency.StoredResponseCompletion) error {
+	if store.completionFail {
+		return errors.New("idempotency completion unavailable")
+	}
+	store.completions = append(store.completions, completion)
+	return nil
 }
 
 func (store *memoryFinalizationStore) GuardSnapshot(context.Context, Scope) GuardSnapshot {
@@ -315,6 +343,14 @@ func (*finalizerUploadStorage) SealFinalizedReference(storageReferenceContext, s
 func (storage *finalizerUploadStorage) OpenFinalized(context.Context, storageReferenceContext, []byte, int64) (io.ReadCloser, error) {
 	storage.openCalls++
 	return &recordingReadCloser{Reader: bytes.NewReader(storage.body), closed: &storage.closeCalls}, nil
+}
+
+func (*finalizerUploadStorage) PutProcessedVariant(context.Context, storageReferenceContext, processedVariantWrite) (string, error) {
+	return "", errors.New("unexpected PutProcessedVariant")
+}
+
+func (*finalizerUploadStorage) AbandonPending(context.Context, storageReferenceContext, []byte, string) error {
+	return errors.New("unexpected AbandonPending")
 }
 
 func (*finalizerUploadStorage) DeleteFinalized(context.Context, storageReferenceContext, []byte) error {

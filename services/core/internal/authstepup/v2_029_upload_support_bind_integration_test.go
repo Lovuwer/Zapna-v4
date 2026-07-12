@@ -12,8 +12,64 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zapna/core/internal/audit"
+	"github.com/zapna/core/internal/authz"
 	"github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/uploads"
 )
+
+func TestUploadSupportAccessProductionResolverPostgres(t *testing.T) {
+	ctx, pool := authStoreIntegrationPool(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	fixture := seedV2029UploadSupportFixture(t, ctx, pool, now.UnixNano(), 50, now)
+	store := newV2029UploadSupportTestStore(pool, now, audit.NewPostgresWriter(pool))
+	if binding, decision, err := store.Bind(ctx, fixture.bindRequest()); err != nil || !decision.Allowed || binding.Status != "active" {
+		t.Fatalf("bind exact support authority: binding=%#v decision=%#v err=%v", binding, decision, err)
+	}
+
+	resolver := uploads.NewExactUploadSupportResolver(pool)
+	resolveContext := uploads.WithSupportResolutionRequestID(ctx, fixture.resolveRequestID)
+	scope, err := resolver.ResolveExactUploadSupportAuthority(resolveContext, fixture.actorID, fixture.caseID, fixture.uploadID)
+	if err != nil {
+		t.Fatalf("resolve exact upload support authority: %v", err)
+	}
+	if scope.TenantID != fixture.tenantID || scope.StoreID != fixture.storeID || scope.OutletID != fixture.outletID {
+		t.Fatalf("resolved production scope = %#v", scope)
+	}
+	assertUploadSupportResolverAudit(t, ctx, pool, fixture.actorID, fixture.resolveRequestID, "allow", 1)
+
+	for index, test := range []struct {
+		name     string
+		actorID  string
+		caseID   string
+		uploadID string
+	}{
+		{name: "actor mismatch", actorID: fixture.approverID, caseID: fixture.caseID, uploadID: fixture.uploadID},
+		{name: "case mismatch", actorID: fixture.actorID, caseID: integrationUUID(now.UnixNano(), 251), uploadID: fixture.uploadID},
+		{name: "object mismatch", actorID: fixture.actorID, caseID: fixture.caseID, uploadID: integrationUUID(now.UnixNano(), 252)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			requestID := integrationUUID(now.UnixNano(), int64(260+index))
+			deniedContext := uploads.WithSupportResolutionRequestID(ctx, requestID)
+			if scope, err := resolver.ResolveExactUploadSupportAuthority(deniedContext, test.actorID, test.caseID, test.uploadID); !errors.Is(err, authz.ErrExactUploadSupportAuthorityDenied) || scope.Complete() {
+				t.Fatalf("denied resolution scope=%#v err=%v", scope, err)
+			}
+			assertUploadSupportResolverAudit(t, ctx, pool, test.actorID, requestID, "deny", 1)
+		})
+	}
+
+	if scope, err := resolver.ResolveExactUploadSupportAuthority(ctx, fixture.actorID, fixture.caseID, fixture.uploadID); !errors.Is(err, authz.ErrExactUploadSupportAuthorityDenied) || scope.Complete() {
+		t.Fatalf("missing server request context scope=%#v err=%v", scope, err)
+	}
+
+	updateV2029SupportCapabilityStatus(t, ctx, pool, fixture, "revoked")
+	revokedRequestID := integrationUUID(now.UnixNano(), 270)
+	revokedContext := uploads.WithSupportResolutionRequestID(ctx, revokedRequestID)
+	if scope, err := resolver.ResolveExactUploadSupportAuthority(revokedContext, fixture.actorID, fixture.caseID, fixture.uploadID); !errors.Is(err, authz.ErrExactUploadSupportAuthorityDenied) || scope.Complete() {
+		t.Fatalf("revoked capability scope=%#v err=%v", scope, err)
+	}
+	assertUploadSupportResolverAudit(t, ctx, pool, fixture.actorID, revokedRequestID, "deny", 1)
+	assertV2029SupportNoContextIsolation(t, ctx, pool, fixture)
+}
 
 func TestV2029UploadSupportBindIntegrationLifecycleAndExactRetry(t *testing.T) {
 	ctx, pool := authStoreIntegrationPool(t)
@@ -1190,6 +1246,31 @@ func assertV2029SupportDomainAuditCount(t *testing.T, ctx context.Context, pool 
 	})
 	if err != nil {
 		t.Fatalf("assert V2-029 support audit: %v", err)
+	}
+}
+
+func assertUploadSupportResolverAudit(t *testing.T, ctx context.Context, pool *pgxpool.Pool, actorID string, requestID string, decision string, want int) {
+	t.Helper()
+	err := db.WithPlatformGlobal(ctx, pool, db.PlatformContext{
+		TenantID: db.PlatformTenantID, Action: "v2_029_upload_support_case_resolve",
+		RequestID: requestID, ActorID: actorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		var count int
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*) FROM api_audit_log
+			WHERE request_id = $1::uuid
+			  AND action = 'authorization.exact_upload_support_case.resolved'
+			  AND decision = $2
+		`, requestID, decision).Scan(&count); err != nil {
+			return err
+		}
+		if count != want {
+			return fmt.Errorf("production support resolver %s audit count = %d, want %d", decision, count, want)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("assert production support resolver audit: %v", err)
 	}
 }
 

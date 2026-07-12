@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/zapna/core/internal/audit"
+	"github.com/zapna/core/internal/idempotency"
 )
 
 func TestUploadMetadataShapesOnlySafeProjection(t *testing.T) {
@@ -20,6 +21,21 @@ func TestUploadMetadataShapesOnlySafeProjection(t *testing.T) {
 	}
 	if metadata.UploadID != store.record.UploadID || metadata.Scope != store.record.Scope || metadata.OriginalFilename != "stock.csv" {
 		t.Fatalf("metadata = %#v", metadata)
+	}
+	if len(store.audits) != 1 || store.audits[0].Action != "upload.metadata.read" || store.audits[0].Capability != "upload.metadata_read" {
+		t.Fatalf("metadata audits = %#v", store.audits)
+	}
+}
+
+func TestUploadMetadataFailsClosedWhenRequiredAuditFails(t *testing.T) {
+	store := &memoryAccessStore{record: finalizeRequestedRecord(), auditFail: true}
+	service := NewUploadAccessService(store, time.Now)
+
+	if _, err := service.Metadata(context.Background(), validFinalizeCommand().Request, store.record.UploadID); !errors.Is(err, ErrUploadDependency) {
+		t.Fatalf("Metadata error = %v", err)
+	}
+	if len(store.audits) != 0 {
+		t.Fatalf("failed metadata read persisted audits = %#v", store.audits)
 	}
 }
 
@@ -64,21 +80,47 @@ func TestUploadCancelRequiresSameUploaderPendingStateAndAtomicAudit(t *testing.T
 	}
 }
 
-type memoryAccessStore struct {
-	record    uploadRecord
-	audits    []audit.Entry
-	auditFail bool
+func TestUploadCancelRollsBackTerminalStateWhenAtomicIdempotencyCompletionFails(t *testing.T) {
+	record := finalizeRequestedRecord()
+	store := &memoryAccessStore{record: record, completionFail: true}
+	service := NewUploadAccessService(store, time.Now)
+	ctx := idempotency.ContextWithStoredResponseExecution(context.Background(), record.Scope.TenantID, "upload.cancel.v1", "cancel-key")
+
+	if _, err := service.Cancel(ctx, validFinalizeCommand().Request, record.UploadID); !errors.Is(err, ErrUploadDependency) {
+		t.Fatalf("Cancel error = %v", err)
+	}
+	if store.record.State != StateRequested || len(store.audits) != 0 || len(store.completions) != 0 {
+		t.Fatalf("failed completion state=%s audits=%d completions=%d", store.record.State, len(store.audits), len(store.completions))
+	}
 }
 
-func (store *memoryAccessStore) WithAccessTenant(_ context.Context, _ UploadRequestContext, fn func(context.Context, uploadAccessTransaction) error) error {
+type memoryAccessStore struct {
+	record         uploadRecord
+	audits         []audit.Entry
+	auditFail      bool
+	completions    []idempotency.StoredResponseCompletion
+	completionFail bool
+}
+
+func (store *memoryAccessStore) WithAccessTenant(ctx context.Context, _ UploadRequestContext, fn func(context.Context, uploadAccessTransaction) error) error {
 	beforeRecord := store.record
 	beforeAudits := append([]audit.Entry(nil), store.audits...)
-	err := fn(context.Background(), store)
+	beforeCompletions := append([]idempotency.StoredResponseCompletion(nil), store.completions...)
+	err := fn(ctx, store)
 	if err != nil {
 		store.record = beforeRecord
 		store.audits = beforeAudits
+		store.completions = beforeCompletions
 	}
 	return err
+}
+
+func (store *memoryAccessStore) CompleteStoredResponse(_ context.Context, completion idempotency.StoredResponseCompletion) error {
+	if store.completionFail {
+		return errors.New("idempotency completion unavailable")
+	}
+	store.completions = append(store.completions, completion)
+	return nil
 }
 
 func (store *memoryAccessStore) GetSafeMetadata(_ context.Context, scope Scope, uploadID string) (uploadRecord, error) {

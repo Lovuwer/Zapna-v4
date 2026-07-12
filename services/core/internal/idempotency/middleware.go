@@ -133,6 +133,7 @@ func Middleware(config MiddlewareConfig, next http.Handler) http.Handler {
 			return
 		}
 		recorder := newResponseRecorder()
+		r = r.WithContext(ContextWithStoredResponseExecution(r.Context(), identity.TenantID, config.Scope, key))
 		next.ServeHTTP(recorder, r)
 		if err := config.Store.Complete(r.Context(), identity.TenantID, config.Scope, key, recorder.status, recorder.body.Bytes()); err != nil {
 			writeProblem(w, api.NewProblem("system.internal", r.Header.Get(api.RequestIDHeader), nil, nil))

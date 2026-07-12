@@ -426,6 +426,32 @@ func TestMiddlewareDoesNotExposeSuccessWhenDurableCompleteFails(t *testing.T) {
 	}
 }
 
+func TestMiddlewareCarriesStartedStoredResponseIdentityIntoHandlerContext(t *testing.T) {
+	var captured StoredResponseCompletion
+	handler := Middleware(MiddlewareConfig{
+		Store: NewMemoryStore(), Scope: "upload.cancel.v1", OperationID: "cancelUpload",
+		TenantID: "tenant-a", ActorID: "actor-a", ActorType: "tenant_member", TTL: time.Hour,
+	}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var ok bool
+		captured, ok = StoredResponseCompletionFromContext(r.Context(), http.StatusOK, []byte(`{"ok":true}`))
+		if !ok {
+			t.Fatal("started request was missing stored-response execution identity")
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+
+	request := httptest.NewRequest(http.MethodPost, "/v1/uploads/upload-id/cancel", nil)
+	request.Header.Set(Header, "cancel-key")
+	request.Header.Set(api.RequestIDHeader, "33333333-3333-4333-8333-333333333348")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK || captured.TenantID != "tenant-a" || captured.Scope != "upload.cancel.v1" || captured.Key != "cancel-key" {
+		t.Fatalf("response/completion = %d/%#v", response.Code, captured)
+	}
+}
+
 type completeFailingStore struct {
 	Store
 	err error

@@ -952,6 +952,51 @@ WHERE binding.status = 'active'
   AND approval.executed_at IS NOT NULL
   AND approval.expires_at > statement_timestamp();
 
+-- The metadata resolver runs before tenant scope is known. Permit only its
+-- bounded, request-local authorization audit in platform context; all other
+-- platform audit shapes remain denied by the V2-004 foundation policy.
+CREATE POLICY api_audit_log_v2029_upload_support_resolve_select ON api_audit_log
+  FOR SELECT
+  USING (
+    tenant_id = '00000000-0000-0000-0000-000000000000'::uuid
+    AND NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
+    AND current_setting('app.platform_action', true) = 'v2_029_upload_support_case_resolve'
+    AND current_setting('app.actor_id', true) = actor_id
+    AND NULLIF(current_setting('app.request_id', true), '')::uuid = request_id
+    AND actor_type = 'platform_member'
+    AND capability = 'upload.metadata_read'
+    AND action = 'authorization.exact_upload_support_case.resolved'
+    AND target_type = 'upload_support_authority'
+    AND decision IN ('allow', 'deny')
+    AND reason IN ('exact_binding_verified', 'hidden')
+    AND safe_diff = jsonb_build_object(
+      'authz_outcome', decision,
+      'response_shape_code', 'object.not_found'
+    )
+    AND retention_class = 'security'
+  );
+
+CREATE POLICY api_audit_log_v2029_upload_support_resolve_insert ON api_audit_log
+  FOR INSERT
+  WITH CHECK (
+    tenant_id = '00000000-0000-0000-0000-000000000000'::uuid
+    AND NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid
+    AND current_setting('app.platform_action', true) = 'v2_029_upload_support_case_resolve'
+    AND current_setting('app.actor_id', true) = actor_id
+    AND NULLIF(current_setting('app.request_id', true), '')::uuid = request_id
+    AND actor_type = 'platform_member'
+    AND capability = 'upload.metadata_read'
+    AND action = 'authorization.exact_upload_support_case.resolved'
+    AND target_type = 'upload_support_authority'
+    AND decision IN ('allow', 'deny')
+    AND reason IN ('exact_binding_verified', 'hidden')
+    AND safe_diff = jsonb_build_object(
+      'authz_outcome', decision,
+      'response_shape_code', 'object.not_found'
+    )
+    AND retention_class = 'security'
+  );
+
 INSERT INTO auth_step_up_action (
   action_key,
   owner_spec_id,

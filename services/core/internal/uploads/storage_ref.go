@@ -205,6 +205,17 @@ func (keyring *storageReferenceKeyring) open(context storageReferenceContext, se
 	return reference, nil
 }
 
+func (keyring *storageReferenceKeyring) authenticateKeyID(context storageReferenceContext, sealed []byte) (string, error) {
+	envelope, err := parseStorageReferenceEnvelope(sealed)
+	if err != nil {
+		return "", err
+	}
+	if _, err := keyring.open(context, sealed); err != nil {
+		return "", err
+	}
+	return envelope.KeyID, nil
+}
+
 func validateStorageReferenceContext(context storageReferenceContext) error {
 	if !context.Scope.Complete() ||
 		!exactNonEmpty(context.UploadID) ||

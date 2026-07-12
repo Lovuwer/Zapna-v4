@@ -883,15 +883,18 @@ func withAdminRouteControls(record api.RouteRecord, options Options, limiter *ra
 
 func withRouteSecurityControls(record api.RouteRecord, options Options, limiter *ratelimit.Limiter, next http.HandlerFunc) http.HandlerFunc {
 	handler := next
-	if runtimeRouteRequiresObjectAuthorization(record) {
-		handler = withRouteObjectAuthorization(record, options, handler)
-	}
 	if runtimeRouteRequiresIdempotency(record) {
 		if record.IdempotencyStrategy == api.IdempotencyStrategyResourceRefresh {
 			handler = requireRouteIdempotencyKey(record, handler)
 		} else {
 			handler = withDurableRouteIdempotency(record, options, handler)
 		}
+	}
+	// Object authorization must execute for every attempt, including stored
+	// response replays. Wrapping idempotency here prevents a completed record
+	// from bypassing current object existence, ownership, or exact-scope checks.
+	if runtimeRouteRequiresObjectAuthorization(record) {
+		handler = withRouteObjectAuthorization(record, options, handler)
 	}
 	if runtimeRouteRequiresRateLimit(record) {
 		handler = withRouteRateLimit(record, options, limiter, func(r *http.Request) string {
@@ -2492,12 +2495,38 @@ func routeReplayEvidenceHash(record api.RouteRecord) func(*http.Request, []byte)
 	}
 	return func(r *http.Request, _ []byte) string {
 		material := idempotencyEvidenceMaterial(r)
+		if objectMaterial := routeReplayObjectEvidenceMaterial(r, record); objectMaterial != "" {
+			material += "\x00route-object\x00" + objectMaterial
+		}
 		if material == "" {
 			return ""
 		}
 		sum := sha256.Sum256([]byte("route-idempotency-evidence-v1\x00" + record.OperationID + "\x00" + material))
 		return "sha256:" + hex.EncodeToString(sum[:])
 	}
+}
+
+func routeReplayObjectEvidenceMaterial(r *http.Request, record api.RouteRecord) string {
+	if !runtimeRouteRequiresObjectAuthorization(record) {
+		return ""
+	}
+	security, ok := storefrontRouteSecurityContext(r)
+	if !ok {
+		return ""
+	}
+	object := security.Object
+	return strings.Join([]string{
+		object.Type,
+		object.ID,
+		object.TenantID,
+		object.StoreID,
+		object.OutletID,
+		object.SupportCaseID,
+		object.OwnerActorID,
+		object.AssignedActorID,
+		strconv.FormatBool(object.Exists),
+		strconv.FormatBool(object.SoftDeleted),
+	}, "\x00")
 }
 
 func routeIdempotencyBodyCanonicalizer(record api.RouteRecord) func([]byte) ([]byte, error) {

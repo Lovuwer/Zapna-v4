@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/zapna/core/internal/audit"
+	"github.com/zapna/core/internal/idempotency"
 )
 
 var (
@@ -40,6 +41,7 @@ type uploadFinalizationTransaction interface {
 	QueueForScan(context.Context, uploadRecord, time.Time) (uploadRecord, error)
 	FailValidation(context.Context, uploadRecord, DetectedUploadContent, []byte, string, time.Time) (uploadRecord, error)
 	WriteAudit(context.Context, audit.Entry) error
+	CompleteStoredResponse(context.Context, idempotency.StoredResponseCompletion) error
 }
 
 type UploadFinalizerConfig struct {
@@ -251,7 +253,14 @@ func (finalizer *UploadFinalizer) queue(ctx context.Context, command FinalizeUpl
 			return ErrUploadStateConflict
 		}
 		queued, err = tx.QueueForScan(ctx, current, finalizer.now().UTC())
-		return err
+		if err != nil {
+			return err
+		}
+		metadata, result := safeMetadataFromRecord(queued)
+		if !result.OK() {
+			return ErrUploadConfiguration
+		}
+		return completeSafeMetadataResponse(ctx, tx, command.Request.RequestID, metadata)
 	})
 	if err != nil {
 		return FinalizeUploadResult{}, mapFinalizeStoreError(err)
@@ -274,7 +283,10 @@ func (finalizer *UploadFinalizer) failValidation(ctx context.Context, command Fi
 		if err != nil {
 			return err
 		}
-		return tx.WriteAudit(ctx, finalizeRejectedAudit(command, failed, finalizer.executorActorID, reason, finalizer.now().UTC()))
+		if err := tx.WriteAudit(ctx, finalizeRejectedAudit(command, failed, finalizer.executorActorID, reason, finalizer.now().UTC())); err != nil {
+			return err
+		}
+		return completeUploadProblemResponse(ctx, tx, command.Request.RequestID, string(ProblemContentTypeNotAllowed))
 	})
 	if err != nil {
 		return FinalizeUploadResult{}, mapFinalizeStoreError(err)

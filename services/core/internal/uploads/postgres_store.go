@@ -68,6 +68,19 @@ func (store *PostgresUploadStore) WithAccessTenant(
 	})
 }
 
+func (store *PostgresUploadStore) WithInventoryTenant(
+	ctx context.Context,
+	request UploadRequestContext,
+	fn func(context.Context, storageReferenceInventoryTransaction) error,
+) error {
+	if fn == nil {
+		return ErrUploadConfiguration
+	}
+	return store.withTenant(ctx, request, func(ctx context.Context, transaction postgresUploadTransaction) error {
+		return fn(ctx, transaction)
+	})
+}
+
 func (store *PostgresUploadStore) withTenant(
 	ctx context.Context,
 	request UploadRequestContext,
@@ -277,6 +290,38 @@ func (transaction postgresUploadTransaction) Cancel(ctx context.Context, expecte
 	return uploadRecordFromCancelled(row), nil
 }
 
+func (transaction postgresUploadTransaction) ListStorageReferenceCandidates(ctx context.Context, scope Scope, afterUploadID string, limit int32) ([]storageReferenceCandidate, error) {
+	rows, err := transaction.queries.ListV2029LiveStorageReferenceInventory(ctx, coredb.ListV2029LiveStorageReferenceInventoryParams{
+		TenantID:      scope.TenantID,
+		StoreID:       scope.StoreID,
+		OutletID:      scope.OutletID,
+		AfterUploadID: afterUploadID,
+		LimitCount:    limit,
+	})
+	if err != nil {
+		return nil, err
+	}
+	candidates := make([]storageReferenceCandidate, len(rows))
+	for index, row := range rows {
+		candidates[index] = storageReferenceCandidate{
+			Scope:          Scope{TenantID: row.TenantID, StoreID: row.StoreID, OutletID: row.OutletID},
+			UploadID:       row.UploadID,
+			Kind:           UploadKind(row.Kind),
+			State:          LifecycleState(row.State),
+			Phase:          storageReferencePhaseForFinalized(row.IsFinalized),
+			SealedEnvelope: append([]byte(nil), row.StorageReferenceEnvelope...),
+		}
+	}
+	return candidates, nil
+}
+
+func storageReferencePhaseForFinalized(finalized bool) storageReferencePhase {
+	if finalized {
+		return storageReferenceFinalized
+	}
+	return storageReferencePending
+}
+
 func (transaction postgresUploadTransaction) WriteAudit(ctx context.Context, entry audit.Entry) error {
 	return audit.RequiredWriteTx(ctx, transaction.audit, transaction.tx, entry)
 }
@@ -286,6 +331,13 @@ func (transaction postgresUploadTransaction) CompleteCreate(ctx context.Context,
 		return ErrUploadConfiguration
 	}
 	return transaction.idempotency.CompleteResourceTx(ctx, transaction.tx, completion)
+}
+
+func (transaction postgresUploadTransaction) CompleteStoredResponse(ctx context.Context, completion idempotency.StoredResponseCompletion) error {
+	if transaction.idempotency == nil || transaction.tx == nil {
+		return ErrUploadConfiguration
+	}
+	return transaction.idempotency.CompleteStoredResponseTx(ctx, transaction.tx, completion)
 }
 
 func uploadRecordFromDB(row coredb.V2029UploadObject) uploadRecord {
@@ -370,9 +422,11 @@ func uploadRecordFromCancelled(row coredb.V2029CancelledUploadMetadata) uploadRe
 var _ UploadTransactions = (*PostgresUploadStore)(nil)
 var _ UploadFinalizationStore = (*PostgresUploadStore)(nil)
 var _ UploadAccessStore = (*PostgresUploadStore)(nil)
+var _ StorageReferenceInventoryStore = (*PostgresUploadStore)(nil)
 var _ uploadTransaction = postgresUploadTransaction{}
 var _ uploadFinalizationTransaction = postgresUploadTransaction{}
 var _ uploadAccessTransaction = postgresUploadTransaction{}
+var _ storageReferenceInventoryTransaction = postgresUploadTransaction{}
 
 func uploadStateError(err error) error {
 	if errors.Is(err, pgx.ErrNoRows) {

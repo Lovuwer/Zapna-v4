@@ -45,6 +45,43 @@ type ResourceCompletion struct {
 	ResourceID   string
 }
 
+type StoredResponseCompletion struct {
+	TenantID       string
+	Scope          string
+	Key            string
+	ResponseStatus int
+	ResponseBody   []byte
+}
+
+type storedResponseExecutionContextKey struct{}
+
+// ContextWithStoredResponseExecution carries the already-started durable
+// record identity into a domain transaction so its terminal state and stored
+// response can commit atomically.
+func ContextWithStoredResponseExecution(ctx context.Context, tenantID string, scope string, key string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, storedResponseExecutionContextKey{}, StoredResponseCompletion{
+		TenantID: tenantID,
+		Scope:    scope,
+		Key:      key,
+	})
+}
+
+func StoredResponseCompletionFromContext(ctx context.Context, status int, body []byte) (StoredResponseCompletion, bool) {
+	if ctx == nil {
+		return StoredResponseCompletion{}, false
+	}
+	completion, ok := ctx.Value(storedResponseExecutionContextKey{}).(StoredResponseCompletion)
+	if !ok || completion.TenantID == "" || completion.Scope == "" || completion.Key == "" {
+		return StoredResponseCompletion{}, false
+	}
+	completion.ResponseStatus = status
+	completion.ResponseBody = append([]byte(nil), body...)
+	return completion, true
+}
+
 type BeginResult struct {
 	Outcome string
 	Record  Record

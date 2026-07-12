@@ -100,7 +100,12 @@ func validCSVContainer(body []byte) bool {
 }
 
 func hasConflictingBinarySignature(body []byte) bool {
-	return looksLikeZIP(body) || looksLikeJPEG(body) || looksLikePNG(body) || looksLikeWebP(body)
+	return bytes.Contains(body, []byte{'P', 'K', 0x03, 0x04}) ||
+		bytes.Contains(body, []byte{'P', 'K', 0x05, 0x06}) ||
+		bytes.Contains(body, []byte{'P', 'K', 0x07, 0x08}) ||
+		bytes.Contains(body, []byte{0xff, 0xd8}) ||
+		bytes.Contains(body, []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}) ||
+		bytes.Contains(body, []byte("RIFF")) && bytes.Contains(body, []byte("WEBP"))
 }
 
 func looksLikeZIP(body []byte) bool {
@@ -505,10 +510,13 @@ func validateXLSXContentTypes(file *zip.File) error {
 		return err
 	}
 	count := 0
-	err = walkStrictXML(body, func(element xml.StartElement) error {
+	err = walkStrictXML(body, xml.Name{Space: xlsxContentTypesNamespace, Local: "Types"}, func(element xml.StartElement) error {
 		if element.Name.Space == xlsxContentTypesNamespace && element.Name.Local == "Override" {
 			partName := xmlAttribute(element, "PartName")
 			contentType := xmlAttribute(element, "ContentType")
+			if officeMainContentType(contentType) && (partName != "/xl/workbook.xml" || contentType != xlsxWorkbookContentType) {
+				return errors.New("alternate Office main part forbidden")
+			}
 			if partName == "/xl/workbook.xml" {
 				if contentType != xlsxWorkbookContentType {
 					return errors.New("wrong XLSX workbook content type")
@@ -530,7 +538,7 @@ func validateXLSXRootRelationships(file *zip.File) error {
 		return err
 	}
 	count := 0
-	err = walkStrictXML(body, func(element xml.StartElement) error {
+	err = walkStrictXML(body, xml.Name{Space: xlsxRelationshipsNamespace, Local: "Relationships"}, func(element xml.StartElement) error {
 		if element.Name.Space == xlsxRelationshipsNamespace && element.Name.Local == "Relationship" &&
 			xmlAttribute(element, "Type") == xlsxOfficeDocumentRelationship {
 			if xmlAttribute(element, "Target") != "xl/workbook.xml" {
@@ -550,7 +558,13 @@ func validateXLSXRootRelationships(file *zip.File) error {
 	return nil
 }
 
-func walkStrictXML(body []byte, onStart func(xml.StartElement) error) error {
+func officeMainContentType(contentType string) bool {
+	return strings.HasSuffix(contentType, ".main+xml") &&
+		(strings.HasPrefix(contentType, "application/vnd.openxmlformats-officedocument.") ||
+			strings.HasPrefix(contentType, "application/vnd.ms-"))
+}
+
+func walkStrictXML(body []byte, expectedRoot xml.Name, onStart func(xml.StartElement) error) error {
 	decoder := xml.NewDecoder(bytes.NewReader(body))
 	decoder.Strict = true
 	depth := 0
@@ -575,6 +589,9 @@ func walkStrictXML(body []byte, onStart func(xml.StartElement) error) error {
 				return errors.New("invalid XLSX metadata XML structure")
 			}
 			depth++
+			if depth == 1 && value.Name != expectedRoot {
+				return errors.New("unexpected XLSX metadata XML root")
+			}
 			rootSeen = true
 			if depth > xlsxMetadataXMLMaximumDepth {
 				return errors.New("XLSX metadata XML depth limit")

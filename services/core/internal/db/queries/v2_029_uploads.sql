@@ -251,6 +251,7 @@ RETURNING *;
 
 -- name: ListV2029LiveStorageReferenceInventory :many
 SELECT tenant_id::text, store_id::text, outlet_id::text, upload_id::text,
+  kind, state, (finalized_at IS NOT NULL)::boolean AS is_finalized,
   storage_reference_envelope, work_version, updated_at
 FROM upload_object
 WHERE tenant_id = @tenant_id::uuid

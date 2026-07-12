@@ -633,12 +633,21 @@ const v2029ExpectedPolicyNames = new Map([
       "auth_two_person_approval_proof_use_v2029_upload_lifecycle_delete",
     ],
   ],
+  [
+    "api_audit_log",
+    [
+      "api_audit_log_v2029_upload_support_resolve_select",
+      "api_audit_log_v2029_upload_support_resolve_insert",
+    ],
+  ],
 ]);
 const v2029TenantScopedQueryNames = [
   "CreateV2029UploadObject",
   "GetV2029UploadForFinalize",
+  "GetV2029UploadForCancel",
   "MarkV2029UploadUploaded",
   "MarkV2029UploadFinalizePending",
+  "FailV2029UploadValidation",
   "QueueV2029UploadForScan",
   "CancelV2029PendingUpload",
   "GetV2029UploadSafeMetadata",
@@ -4794,6 +4803,21 @@ function v2029PlatformPoliciesAreExact(sql) {
     "request_id = v2029_current_uuid_setting('app.two_person_request_id')",
     "v2029_upload_two_person_lifecycle_proof_use_visible(request_id, tenant_id, case_id)",
   ].join(" AND ");
+  const supportResolveAuditAuthority = [
+    "tenant_id = '00000000-0000-0000-0000-000000000000'::uuid",
+    platformSentinel,
+    "current_setting('app.platform_action', true) = 'v2_029_upload_support_case_resolve'",
+    "current_setting('app.actor_id', true) = actor_id",
+    "NULLIF(current_setting('app.request_id', true), '')::uuid = request_id",
+    "actor_type = 'platform_member'",
+    "capability = 'upload.metadata_read'",
+    "action = 'authorization.exact_upload_support_case.resolved'",
+    "target_type = 'upload_support_authority'",
+    "decision IN ('allow', 'deny')",
+    "reason IN ('exact_binding_verified', 'hidden')",
+    "safe_diff = jsonb_build_object('authz_outcome', decision, 'response_shape_code', 'object.not_found')",
+    "retention_class = 'security'",
+  ].join(" AND ");
   const policies = [
     {
       name: "upload_object_platform_worker_discover_select",
@@ -4913,6 +4937,20 @@ function v2029PlatformPoliciesAreExact(sql) {
       command: "DELETE",
       using: proofUseAuthority,
       withCheck: "",
+    },
+    {
+      name: "api_audit_log_v2029_upload_support_resolve_select",
+      table: "api_audit_log",
+      command: "SELECT",
+      using: supportResolveAuditAuthority,
+      withCheck: "",
+    },
+    {
+      name: "api_audit_log_v2029_upload_support_resolve_insert",
+      table: "api_audit_log",
+      command: "INSERT",
+      using: "",
+      withCheck: supportResolveAuditAuthority,
     },
   ];
   return (

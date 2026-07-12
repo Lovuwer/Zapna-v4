@@ -1,0 +1,48 @@
+name: zapna-v2-029-upload-evidence
+
+services:
+  minio:
+    image: minio/minio:RELEASE.2025-07-23T15-54-02Z
+    command: server /data --address :9000
+    environment:
+      MINIO_ROOT_USER: zapna_v2029_local
+      MINIO_ROOT_PASSWORD: zapna_v2029_local_secret
+      MINIO_KMS_SECRET_KEY: zapna-v2029-key:QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=
+    networks:
+      - upload-evidence
+
+  minio-setup:
+    image: minio/mc:RELEASE.2025-07-21T05-28-08Z
+    depends_on:
+      - minio
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        until mc alias set local http://minio:9000 zapna_v2029_local zapna_v2029_local_secret; do sleep 1; done
+        mc mb --ignore-existing local/zapna-private-uploads
+        mc version enable local/zapna-private-uploads
+        mc anonymous set none local/zapna-private-uploads
+    networks:
+      - upload-evidence
+
+  core-test:
+    build:
+      context: ../..
+      dockerfile: infra/v2-029-upload-evidence/core.Dockerfile
+    depends_on:
+      minio-setup:
+        condition: service_completed_successfully
+    environment:
+      AWS_ACCESS_KEY_ID: zapna_v2029_local
+      AWS_SECRET_ACCESS_KEY: zapna_v2029_local_secret
+      AWS_EC2_METADATA_DISABLED: "true"
+      ZAPNA_TEST_S3_ENDPOINT: http://minio:9000
+      ZAPNA_TEST_S3_BUCKET: zapna-private-uploads
+      ZAPNA_TEST_S3_KMS_KEY_ID: zapna-v2029-key
+    networks:
+      - upload-evidence
+
+networks:
+  upload-evidence:
+    internal: true

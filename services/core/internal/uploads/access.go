@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/zapna/core/internal/audit"
+	"github.com/zapna/core/internal/idempotency"
 )
 
 var ErrUploadCancellationDenied = errors.New("upload cancellation denied")
@@ -22,6 +23,7 @@ type uploadAccessTransaction interface {
 	GetForCancel(context.Context, Scope, string) (uploadRecord, error)
 	Cancel(context.Context, uploadRecord, string, time.Time) (uploadRecord, error)
 	WriteAudit(context.Context, audit.Entry) error
+	CompleteStoredResponse(context.Context, idempotency.StoredResponseCompletion) error
 }
 
 type UploadAccessService struct {
@@ -44,7 +46,10 @@ func (service *UploadAccessService) Metadata(ctx context.Context, request Upload
 	err := service.store.WithAccessTenant(ctx, request, func(ctx context.Context, tx uploadAccessTransaction) error {
 		var err error
 		record, err = tx.GetSafeMetadata(ctx, request.Scope, uploadID)
-		return err
+		if err != nil {
+			return err
+		}
+		return tx.WriteAudit(ctx, metadataReadAudit(request, record, service.now().UTC()))
 	})
 	if err != nil {
 		if errors.Is(err, ErrUploadNotFound) {
@@ -57,6 +62,27 @@ func (service *UploadAccessService) Metadata(ctx context.Context, request Upload
 		return SafeMetadata{}, ErrUploadDependency
 	}
 	return metadata, nil
+}
+
+func metadataReadAudit(request UploadRequestContext, record uploadRecord, now time.Time) audit.Entry {
+	return audit.Entry{
+		TenantID:          record.Scope.TenantID,
+		RequestID:         request.RequestID,
+		TraceID:           request.TraceID,
+		ActorType:         request.ActorType,
+		ActorID:           request.ActorID,
+		Capability:        "upload.metadata_read",
+		Action:            "upload.metadata.read",
+		TargetType:        uploadResourceType,
+		TargetID:          record.UploadID,
+		Decision:          "allow",
+		Reason:            string(record.State),
+		SafeNew:           map[string]any{"kind": string(record.Kind), "state": string(record.State)},
+		RetentionClass:    audit.RetentionClassOperationalAudit,
+		CreatedAt:         now,
+		OperationID:       "getUploadMetadata",
+		HighRiskAbortable: true,
+	}
 }
 
 func (service *UploadAccessService) Cancel(ctx context.Context, request UploadRequestContext, uploadID string) (SafeMetadata, error) {
@@ -76,7 +102,14 @@ func (service *UploadAccessService) Cancel(ctx context.Context, request UploadRe
 		if err != nil {
 			return err
 		}
-		return tx.WriteAudit(ctx, cancelAudit(request, cancelled, service.now().UTC()))
+		if err := tx.WriteAudit(ctx, cancelAudit(request, cancelled, service.now().UTC())); err != nil {
+			return err
+		}
+		metadata, result := safeMetadataFromRecord(cancelled)
+		if !result.OK() {
+			return ErrUploadConfiguration
+		}
+		return completeSafeMetadataResponse(ctx, tx, request.RequestID, metadata)
 	})
 	if err != nil {
 		if errors.Is(err, ErrUploadNotFound) || errors.Is(err, ErrUploadCancellationDenied) || errors.Is(err, ErrUploadStateConflict) {

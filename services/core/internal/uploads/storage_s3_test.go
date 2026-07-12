@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -84,6 +85,17 @@ func TestS3StorageCreatesOpaquePendingReferenceAndPolicyBoundPostTarget(t *testi
 	if target.Fields["policy"] != "opaque-policy" || target.Fields["x-amz-signature"] != "opaque-signature" {
 		t.Fatalf("signed fields = %#v", target.Fields)
 	}
+	for key, expected := range map[string]string{
+		"Content-Type":                                "text/csv",
+		"x-amz-checksum-sha256":                       "q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s=",
+		"x-amz-server-side-encryption":                "aws:kms",
+		"x-amz-server-side-encryption-aws-kms-key-id": storage.config.KMSKeyID,
+		"x-amz-meta-upload-id":                        refContext.UploadID,
+	} {
+		if target.Fields[key] != expected {
+			t.Fatalf("signed field %s = %q, want %q", key, target.Fields[key], expected)
+		}
+	}
 	input := presigner.input
 	if input == nil || input.Bucket == nil || *input.Bucket != reference.Bucket || input.Key == nil || *input.Key != reference.ObjectKey {
 		t.Fatalf("presign input = %#v", input)
@@ -105,6 +117,10 @@ func TestS3StorageCreatesOpaquePendingReferenceAndPolicyBoundPostTarget(t *testi
 	}
 	if !containsPostCondition(presigner.options.Conditions, []any{"content-length-range", int64(1024), int64(1024)}) {
 		t.Fatalf("presign conditions = %#v", presigner.options.Conditions)
+	}
+	if !containsPostMapCondition(presigner.options.Conditions, "x-amz-server-side-encryption", "aws:kms") ||
+		!containsPostMapCondition(presigner.options.Conditions, "x-amz-meta-upload-id", refContext.UploadID) {
+		t.Fatalf("presign exact conditions = %#v", presigner.options.Conditions)
 	}
 
 	target.Fields["policy"] = "mutated"
@@ -206,6 +222,12 @@ func TestS3StorageInspectsResealsOpensAndDeletesOnePinnedVersion(t *testing.T) {
 	if client.headInput == nil || client.headInput.ChecksumMode != types.ChecksumModeEnabled || client.headInput.VersionId != nil {
 		t.Fatalf("head input = %#v", client.headInput)
 	}
+	if err := storage.AbandonPending(context.Background(), pendingContext, pending, inspection.VersionID); err != nil {
+		t.Fatalf("abandon pending version: %v", err)
+	}
+	if client.deleteInput == nil || client.deleteInput.VersionId == nil || *client.deleteInput.VersionId != "version-1" {
+		t.Fatalf("abandon input = %#v", client.deleteInput)
+	}
 
 	finalizedContext := pendingContext
 	finalizedContext.Phase = storageReferenceFinalized
@@ -239,6 +261,132 @@ func TestS3StorageInspectsResealsOpensAndDeletesOnePinnedVersion(t *testing.T) {
 	}
 }
 
+func TestS3StorageInspectionRejectsEncryptionAndMetadataAuthorityMismatch(t *testing.T) {
+	refContext := storageReferenceContext{
+		Scope:    Scope{TenantID: "11111111-1111-4111-8111-111111111111", StoreID: "22222222-2222-4222-8222-222222222222", OutletID: "33333333-3333-4333-8333-333333333333"},
+		UploadID: "44444444-4444-4444-8444-444444444444", Kind: KindStockSheet, Phase: storageReferencePending,
+	}
+	baseHead := func() *s3.HeadObjectOutput {
+		return &s3.HeadObjectOutput{
+			ContentLength: int64Pointer(12), ContentType: stringPointer(MIMETextCSV),
+			ChecksumSHA256:       stringPointer(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x42}, 32))),
+			ServerSideEncryption: types.ServerSideEncryptionAwsKms, SSEKMSKeyId: stringPointer("kms-key"), VersionId: stringPointer("version-1"),
+			Metadata: map[string]string{
+				"tenant-id": refContext.Scope.TenantID, "store-id": refContext.Scope.StoreID,
+				"outlet-id": refContext.Scope.OutletID, "upload-id": refContext.UploadID, "kind": string(refContext.Kind),
+			},
+		}
+	}
+	for _, test := range []struct {
+		name   string
+		mutate func(*s3.HeadObjectOutput)
+	}{
+		{name: "missing version", mutate: func(output *s3.HeadObjectOutput) { output.VersionId = nil }},
+		{name: "missing checksum", mutate: func(output *s3.HeadObjectOutput) { output.ChecksumSHA256 = nil }},
+		{name: "wrong encryption", mutate: func(output *s3.HeadObjectOutput) { output.ServerSideEncryption = types.ServerSideEncryptionAes256 }},
+		{name: "wrong KMS authority", mutate: func(output *s3.HeadObjectOutput) { output.SSEKMSKeyId = stringPointer("other-key") }},
+		{name: "wrong tenant metadata", mutate: func(output *s3.HeadObjectOutput) {
+			output.Metadata["tenant-id"] = "99999999-9999-4999-8999-999999999999"
+		}},
+		{name: "missing kind metadata", mutate: func(output *s3.HeadObjectOutput) { delete(output.Metadata, "kind") }},
+		{name: "extra metadata", mutate: func(output *s3.HeadObjectOutput) { output.Metadata["filename"] = "unsafe.csv" }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			head := baseHead()
+			test.mutate(head)
+			storage, sealed := newS3InspectionTestStorage(t, refContext, head)
+			if _, err := storage.InspectPending(context.Background(), refContext, sealed); err == nil {
+				t.Fatal("authority-mismatched HEAD was accepted")
+			}
+		})
+	}
+}
+
+func newS3InspectionTestStorage(t *testing.T, refContext storageReferenceContext, head *s3.HeadObjectOutput) (*s3Storage, []byte) {
+	t.Helper()
+	keyring := mustStorageReferenceKeyring(t, storageReferenceKey{ID: "primary", Material: bytes.Repeat([]byte{0x73}, 32)})
+	storage, err := newS3Storage(S3StorageConfig{
+		Region: "ap-south-1", Bucket: "private", KMSKeyID: "kms-key", RawPrefix: "raw", VariantPrefix: "variants",
+		TransferTTL: 10 * time.Minute, Environment: "test",
+	}, &recordingS3ObjectClient{headOutput: head}, &recordingPostPresigner{}, keyring, bytes.NewReader(bytes.Repeat([]byte{0x74}, 32)), time.Now)
+	if err != nil {
+		t.Fatalf("new inspection storage: %v", err)
+	}
+	sealed, err := storage.CreatePendingReference(context.Background(), refContext)
+	if err != nil {
+		t.Fatalf("create inspection reference: %v", err)
+	}
+	return storage, sealed
+}
+
+func TestS3StorageWritesProcessedVariantThroughPrivateServerBoundary(t *testing.T) {
+	keyring := mustStorageReferenceKeyring(t, storageReferenceKey{ID: "primary", Material: bytes.Repeat([]byte{0x31}, 32)})
+	client := &recordingS3ObjectClient{putOutput: &s3.PutObjectOutput{}}
+	storage, err := newS3Storage(S3StorageConfig{
+		Region: "ap-south-1", Bucket: "private", KMSKeyID: "kms-key", RawPrefix: "raw", VariantPrefix: "variants",
+		TransferTTL: 10 * time.Minute, Environment: "test", PublicBaseURL: "https://images.example.test/base",
+	}, client, &recordingPostPresigner{}, keyring, bytes.NewReader(bytes.Repeat([]byte{0x32}, 32)), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refContext := storageReferenceContext{
+		Scope:    Scope{TenantID: "11111111-1111-4111-8111-111111111111", StoreID: "22222222-2222-4222-8222-222222222222", OutletID: "33333333-3333-4333-8333-333333333333"},
+		UploadID: "44444444-4444-4444-8444-444444444444", Kind: KindProductImage, Phase: storageReferenceFinalized,
+	}
+	reference, err := storage.PutProcessedVariant(context.Background(), refContext, processedVariantWrite{
+		Name: VariantThumbnail, ContentType: MIMEImagePNG, SizeBytes: 3, SHA256: strings.Repeat("ab", 32), Body: strings.NewReader("png"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(reference, "https://images.example.test/base/variants/") || client.putInput == nil {
+		t.Fatalf("reference=%q input=%#v", reference, client.putInput)
+	}
+	if client.putInput.ContentLength == nil || *client.putInput.ContentLength != 3 || client.putInput.ChecksumSHA256 == nil ||
+		client.putInput.ServerSideEncryption != types.ServerSideEncryptionAwsKms || client.putInput.Metadata["variant"] != string(VariantThumbnail) {
+		t.Fatalf("put input = %#v", client.putInput)
+	}
+}
+
+func TestS3StorageRejectsProcessedVariantWithoutExactFinalizedContext(t *testing.T) {
+	keyring := mustStorageReferenceKeyring(t, storageReferenceKey{ID: "primary", Material: bytes.Repeat([]byte{0x31}, 32)})
+	client := &recordingS3ObjectClient{putOutput: &s3.PutObjectOutput{}}
+	storage, err := newS3Storage(S3StorageConfig{
+		Region: "ap-south-1", Bucket: "private", KMSKeyID: "kms-key", RawPrefix: "raw", VariantPrefix: "variants",
+		TransferTTL: 10 * time.Minute, Environment: "test",
+	}, client, &recordingPostPresigner{}, keyring, bytes.NewReader(bytes.Repeat([]byte{0x32}, 32)), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := storageReferenceContext{
+		Scope:    Scope{TenantID: "11111111-1111-4111-8111-111111111111", StoreID: "22222222-2222-4222-8222-222222222222", OutletID: "33333333-3333-4333-8333-333333333333"},
+		UploadID: "44444444-4444-4444-8444-444444444444", Kind: KindProductImage, Phase: storageReferenceFinalized,
+	}
+	variant := processedVariantWrite{Name: VariantThumbnail, ContentType: MIMEImagePNG, SizeBytes: 3, SHA256: strings.Repeat("ab", 32), Body: strings.NewReader("png")}
+	for _, test := range []struct {
+		name   string
+		mutate func(*storageReferenceContext)
+	}{
+		{name: "missing tenant", mutate: func(context *storageReferenceContext) { context.Scope.TenantID = "" }},
+		{name: "missing store", mutate: func(context *storageReferenceContext) { context.Scope.StoreID = "" }},
+		{name: "missing outlet", mutate: func(context *storageReferenceContext) { context.Scope.OutletID = "" }},
+		{name: "missing upload", mutate: func(context *storageReferenceContext) { context.UploadID = "" }},
+		{name: "non-canonical upload", mutate: func(context *storageReferenceContext) { context.UploadID = " upload " }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			candidate := valid
+			test.mutate(&candidate)
+			client.putInput = nil
+			if _, err := storage.PutProcessedVariant(context.Background(), candidate, variant); !errors.Is(err, errStorageReferenceInvalid) {
+				t.Fatalf("PutProcessedVariant error = %v", err)
+			}
+			if client.putInput != nil {
+				t.Fatal("invalid context reached object storage")
+			}
+		})
+	}
+}
+
 type recordingPostPresigner struct {
 	input   *s3.PutObjectInput
 	options s3.PresignPostOptions
@@ -256,6 +404,9 @@ type recordingS3ObjectClient struct {
 	deleteInput  *s3.DeleteObjectInput
 	deleteOutput *s3.DeleteObjectOutput
 	deleteErr    error
+	putInput     *s3.PutObjectInput
+	putOutput    *s3.PutObjectOutput
+	putErr       error
 }
 
 func (client *recordingS3ObjectClient) HeadObject(_ context.Context, input *s3.HeadObjectInput, _ ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
@@ -271,6 +422,11 @@ func (client *recordingS3ObjectClient) GetObject(_ context.Context, input *s3.Ge
 func (client *recordingS3ObjectClient) DeleteObject(_ context.Context, input *s3.DeleteObjectInput, _ ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
 	client.deleteInput = input
 	return client.deleteOutput, client.deleteErr
+}
+
+func (client *recordingS3ObjectClient) PutObject(_ context.Context, input *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
+	client.putInput = input
+	return client.putOutput, client.putErr
 }
 
 func (presigner *recordingPostPresigner) PresignPostObject(_ context.Context, input *s3.PutObjectInput, optionFunctions ...func(*s3.PresignPostOptions)) (*s3.PresignedPostRequest, error) {
@@ -295,6 +451,16 @@ func containsPostCondition(conditions []any, expected []any) bool {
 			}
 		}
 		if matches {
+			return true
+		}
+	}
+	return false
+}
+
+func containsPostMapCondition(conditions []any, key string, value string) bool {
+	for _, condition := range conditions {
+		candidate, ok := condition.(map[string]string)
+		if ok && candidate[key] == value {
 			return true
 		}
 	}

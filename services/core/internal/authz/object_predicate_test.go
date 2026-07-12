@@ -38,6 +38,28 @@ func TestEvaluateObjectPredicateAllowsPositiveCustomerOwner(t *testing.T) {
 	}
 }
 
+func TestUploadOwnerUploaderPredicateAllowsExactUploaderAndHidesGuessedUpload(t *testing.T) {
+	actor := Actor{
+		ID: "11111111-1111-4111-8111-111111111111", Type: "tenant_member",
+		TenantID:     "22222222-2222-4222-8222-222222222222",
+		Capabilities: []string{CapabilityUploadCancel}, MembershipTenantIDs: []string{"22222222-2222-4222-8222-222222222222"},
+	}
+	object := Object{
+		ID: "33333333-3333-4333-8333-333333333333", Type: "upload",
+		TenantID: actor.TenantID, OwnerActorID: actor.ID, Exists: true,
+	}
+	decision := EvaluateObjectPredicate(actor, object, CapabilityUploadCancel, PredicateUploadOwnerUploaderPending)
+	if !decision.Allowed {
+		t.Fatalf("exact uploader decision = %#v, want allow", decision)
+	}
+
+	object.OwnerActorID = "44444444-4444-4444-8444-444444444444"
+	decision = EvaluateObjectPredicate(actor, object, CapabilityUploadCancel, PredicateUploadOwnerUploaderPending)
+	if decision.Allowed || decision.Code != "object.not_found" || decision.AuditEvent != "authorization.object_hidden.denied" {
+		t.Fatalf("guessed upload decision = %#v, want hidden", decision)
+	}
+}
+
 func TestEvaluateObjectPredicateHidesCrossTenantObject(t *testing.T) {
 	decision := EvaluateObjectPredicate(
 		Actor{ID: "customer-1", TenantID: "tenant-a", Capabilities: []string{"customer.orders.read"}},

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"strings"
@@ -57,6 +58,7 @@ func newProductionUploadRuntime(config runtimeConfig, sessionService authstepup.
 		Environment:   config.Environment,
 		Endpoint:      config.UploadS3Endpoint,
 		UsePathStyle:  config.UploadS3UsePathStyle,
+		PublicBaseURL: config.UploadPublicBaseURL,
 	}, keyring)
 	if err != nil {
 		log.Printf("V2-029 upload provider configuration unavailable")
@@ -113,6 +115,9 @@ func uploadStorageReferenceKeyring(config runtimeConfig) (*uploads.StorageRefere
 		if err := decoder.Decode(&decryptJSON); err != nil {
 			return nil, err
 		}
+		if err := decoder.Decode(&struct{}{}); err != io.EOF {
+			return nil, errors.New("upload decrypt key configuration has trailing data")
+		}
 	}
 	decryptOnly := make([]uploads.StorageReferenceKeyConfig, len(decryptJSON))
 	for index, item := range decryptJSON {
@@ -138,8 +143,8 @@ func decodeUploadStorageKey(value string) ([]byte, error) {
 
 func productionUploadRouteSecurityResolver(
 	sessionService authstepup.SessionAPI,
-	access *uploads.UploadAccessService,
-	supportResolver *uploads.ExactUploadSupportResolver,
+	access uploadMetadataReader,
+	supportResolver authz.ExactUploadSupportAuthorityResolver,
 ) httpserver.RouteSecurityResolver {
 	authenticator, ok := sessionService.(routeAuthContextService)
 	if !ok || authenticator == nil || access == nil || supportResolver == nil {
@@ -181,6 +186,10 @@ func productionUploadRouteSecurityResolver(
 	}
 }
 
+type uploadMetadataReader interface {
+	Metadata(context.Context, uploads.UploadRequestContext, string) (uploads.SafeMetadata, error)
+}
+
 func resolveTenantUploadSecurity(
 	r *http.Request,
 	record api.RouteRecord,
@@ -188,7 +197,7 @@ func resolveTenantUploadSecurity(
 	uploadID string,
 	caseID string,
 	actor authz.Actor,
-	access *uploads.UploadAccessService,
+	access uploadMetadataReader,
 ) (httpserver.RouteSecurityContext, error) {
 	scope := uploads.Scope{
 		TenantID: actor.TenantID,
@@ -225,10 +234,13 @@ func resolveSupportUploadSecurity(
 	uploadID string,
 	caseID string,
 	actor authz.Actor,
-	access *uploads.UploadAccessService,
-	supportResolver *uploads.ExactUploadSupportResolver,
+	access uploadMetadataReader,
+	supportResolver authz.ExactUploadSupportAuthorityResolver,
 ) (httpserver.RouteSecurityContext, error) {
 	object := authz.Object{ID: uploadID, Type: "upload", SupportCaseID: caseID}
+	if !canonicalUploadAuthorityUUID(actor.ID) || !canonicalUploadAuthorityUUID(caseID) || !canonicalUploadAuthorityUUID(uploadID) {
+		return httpserver.RouteSecurityContext{}, errors.New("object.not_found")
+	}
 	ctx := uploads.WithSupportResolutionRequestID(r.Context(), requestID)
 	cachedResolver := &cachedUploadSupportResolver{delegate: supportResolver}
 	grant, err := authz.ResolveExactUploadSupportGrant(ctx, cachedResolver, actor.ID, caseID, uploadID)
@@ -249,6 +261,11 @@ func resolveSupportUploadSecurity(
 	object.Exists = true
 	object.ExactUploadSupportGrant = grant
 	return uploadSecurityContext(actor, object), nil
+}
+
+func canonicalUploadAuthorityUUID(value string) bool {
+	parsed, err := uuid.Parse(value)
+	return err == nil && parsed.String() == value
 }
 
 type cachedUploadSupportResolver struct {

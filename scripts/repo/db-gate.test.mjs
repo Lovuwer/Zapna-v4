@@ -411,6 +411,22 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
         "AND current_setting('app.actor_id', true) = 'service:v2-029-upload-worker'",
     },
     {
+      table: "api_audit_log",
+      name: "api_audit_log_v2029_upload_support_resolve_select",
+      command: "SELECT",
+      action: "v2_029_upload_support_case_resolve",
+      actorClause:
+        "AND current_setting('app.actor_id', true) = actor_id",
+    },
+    {
+      table: "api_audit_log",
+      name: "api_audit_log_v2029_upload_support_resolve_insert",
+      command: "INSERT",
+      action: "v2_029_upload_support_case_resolve",
+      actorClause:
+        "AND current_setting('app.actor_id', true) = actor_id",
+    },
+    {
       table: "upload_object",
       name: "upload_object_platform_worker_resolve_select",
       command: "SELECT",
@@ -429,8 +445,10 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
   ];
   const namedTenantScopeQueries = [
     ["GetV2029UploadForFinalize", ""],
+    ["GetV2029UploadForCancel", ""],
     ["MarkV2029UploadUploaded", ""],
     ["MarkV2029UploadFinalizePending", ""],
+    ["FailV2029UploadValidation", ""],
     ["QueueV2029UploadForScan", ""],
     ["CancelV2029PendingUpload", ""],
     ["GetV2029CleanStockSheetReadiness", ""],

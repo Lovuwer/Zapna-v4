@@ -33,6 +33,7 @@ type S3StorageConfig struct {
 	Environment   string
 	Endpoint      string
 	UsePathStyle  bool
+	PublicBaseURL string
 }
 
 type s3PostPresigner interface {
@@ -43,6 +44,7 @@ type s3ObjectClient interface {
 	HeadObject(ctx context.Context, input *s3.HeadObjectInput, optionFunctions ...func(*s3.Options)) (*s3.HeadObjectOutput, error)
 	GetObject(ctx context.Context, input *s3.GetObjectInput, optionFunctions ...func(*s3.Options)) (*s3.GetObjectOutput, error)
 	DeleteObject(ctx context.Context, input *s3.DeleteObjectInput, optionFunctions ...func(*s3.Options)) (*s3.DeleteObjectOutput, error)
+	PutObject(ctx context.Context, input *s3.PutObjectInput, optionFunctions ...func(*s3.Options)) (*s3.PutObjectOutput, error)
 }
 
 type s3Storage struct {
@@ -126,7 +128,7 @@ func (storage *s3Storage) InspectPending(
 		output.VersionId == nil || !exactNonEmpty(*output.VersionId) ||
 		output.ContentLength == nil || *output.ContentLength < 0 ||
 		output.ServerSideEncryption != types.ServerSideEncryptionAwsKms ||
-		aws.ToString(output.SSEKMSKeyId) != storage.config.KMSKeyID ||
+		!kmsKeyAuthorityMatches(storage.config, aws.ToString(output.SSEKMSKeyId)) ||
 		!validProviderChecksum(aws.ToString(output.ChecksumSHA256)) ||
 		!inspectionMetadataMatches(output.Metadata, referenceContext) {
 		return uploadObjectInspection{}, fmt.Errorf("%w: inspect object", errS3StorageOperation)
@@ -144,6 +146,14 @@ func (storage *s3Storage) InspectPending(
 		KMSKeyID:             aws.ToString(output.SSEKMSKeyId),
 		DeclaredMetadata:     metadata,
 	}, nil
+}
+
+func kmsKeyAuthorityMatches(config S3StorageConfig, observed string) bool {
+	if observed == config.KMSKeyID {
+		return true
+	}
+	return config.Endpoint != "" && !strings.EqualFold(config.Environment, "production") &&
+		observed == "arn:aws:kms:"+config.KMSKeyID
 }
 
 func validProviderChecksum(value string) bool {
@@ -239,15 +249,97 @@ func (storage *s3Storage) DeleteFinalized(
 	if err != nil {
 		return err
 	}
-	_, err = storage.client.DeleteObject(ctx, &s3.DeleteObjectInput{
+	return storage.deleteReferenceVersion(ctx, reference, reference.VersionID)
+}
+
+func (storage *s3Storage) AbandonPending(
+	ctx context.Context,
+	referenceContext storageReferenceContext,
+	sealedReference []byte,
+	versionID string,
+) error {
+	if storage == nil || storage.client == nil || storage.keyring == nil {
+		return errS3StorageConfiguration
+	}
+	if referenceContext.Phase != storageReferencePending || strings.TrimSpace(versionID) == "" || versionID != strings.TrimSpace(versionID) {
+		return errStorageReferenceInvalid
+	}
+	reference, err := storage.keyring.open(referenceContext, sealedReference)
+	if err != nil {
+		return err
+	}
+	if reference.VersionID != "" {
+		return errStorageReferenceInvalid
+	}
+	return storage.deleteReferenceVersion(ctx, reference, versionID)
+}
+
+func (storage *s3Storage) deleteReferenceVersion(ctx context.Context, reference storageReference, versionID string) error {
+	if strings.TrimSpace(reference.Bucket) == "" || strings.TrimSpace(reference.ObjectKey) == "" ||
+		strings.TrimSpace(versionID) == "" || versionID != strings.TrimSpace(versionID) {
+		return errStorageReferenceInvalid
+	}
+	_, err := storage.client.DeleteObject(ctx, &s3.DeleteObjectInput{
 		Bucket:    aws.String(reference.Bucket),
 		Key:       aws.String(reference.ObjectKey),
-		VersionId: aws.String(reference.VersionID),
+		VersionId: aws.String(versionID),
 	})
 	if err != nil {
 		return fmt.Errorf("%w: delete object version", errS3StorageOperation)
 	}
 	return nil
+}
+
+func (storage *s3Storage) PutProcessedVariant(
+	ctx context.Context,
+	referenceContext storageReferenceContext,
+	variant processedVariantWrite,
+) (string, error) {
+	if storage == nil || storage.client == nil || storage.random == nil ||
+		validateStorageReferenceContext(referenceContext) != nil ||
+		referenceContext.Phase != storageReferenceFinalized || referenceContext.Kind != KindProductImage ||
+		variant.Body == nil || variant.SizeBytes <= 0 || variant.SizeBytes > MaxProductImageBytes ||
+		(variant.ContentType != MIMEImageJPEG && variant.ContentType != MIMEImagePNG) ||
+		!validLowercaseSHA256(variant.SHA256) {
+		return "", errStorageReferenceInvalid
+	}
+	if _, ok := imageVariantSpec(variant.Name); !ok {
+		return "", errStorageReferenceInvalid
+	}
+	randomID := make([]byte, 32)
+	if _, err := io.ReadFull(storage.random, randomID); err != nil {
+		return "", fmt.Errorf("%w: variant identity", errS3StorageOperation)
+	}
+	digest, err := hex.DecodeString(variant.SHA256)
+	if err != nil {
+		return "", errStorageReferenceInvalid
+	}
+	objectKey := storage.config.VariantPrefix + "/" + hex.EncodeToString(randomID)
+	_, err = storage.client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:               aws.String(storage.config.Bucket),
+		Key:                  aws.String(objectKey),
+		Body:                 variant.Body,
+		ContentType:          aws.String(variant.ContentType),
+		ContentLength:        aws.Int64(variant.SizeBytes),
+		ChecksumSHA256:       aws.String(base64.StdEncoding.EncodeToString(digest)),
+		ServerSideEncryption: types.ServerSideEncryptionAwsKms,
+		SSEKMSKeyId:          aws.String(storage.config.KMSKeyID),
+		Metadata: map[string]string{
+			"tenant-id": referenceContext.Scope.TenantID,
+			"store-id":  referenceContext.Scope.StoreID,
+			"outlet-id": referenceContext.Scope.OutletID,
+			"upload-id": referenceContext.UploadID,
+			"kind":      string(referenceContext.Kind),
+			"variant":   string(variant.Name),
+		},
+	})
+	if err != nil {
+		return "", fmt.Errorf("%w: put processed variant", errS3StorageOperation)
+	}
+	if storage.config.PublicBaseURL == "" {
+		return "/" + objectKey, nil
+	}
+	return strings.TrimRight(storage.config.PublicBaseURL, "/") + "/" + objectKey, nil
 }
 
 type boundedReadCloser struct {
@@ -288,6 +380,12 @@ func validateS3StorageConfig(config S3StorageConfig) error {
 	if config.Endpoint != "" {
 		endpoint, err := url.Parse(config.Endpoint)
 		if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") || endpoint.Host == "" || endpoint.RawQuery != "" || endpoint.Fragment != "" {
+			return errS3StorageConfiguration
+		}
+	}
+	if config.PublicBaseURL != "" {
+		publicBase, err := url.Parse(config.PublicBaseURL)
+		if err != nil || publicBase.Scheme != "https" || publicBase.Host == "" || publicBase.RawQuery != "" || publicBase.Fragment != "" {
 			return errS3StorageConfiguration
 		}
 	}
@@ -368,6 +466,15 @@ func (storage *s3Storage) SignTransferTarget(
 		options.Expires = storage.config.TransferTTL
 		options.Conditions = append(options.Conditions,
 			[]any{"content-length-range", constraints.SizeBytes, constraints.SizeBytes},
+			map[string]string{"Content-Type": constraints.ContentType},
+			map[string]string{"x-amz-checksum-sha256": checksum},
+			map[string]string{"x-amz-server-side-encryption": string(types.ServerSideEncryptionAwsKms)},
+			map[string]string{"x-amz-server-side-encryption-aws-kms-key-id": storage.config.KMSKeyID},
+			map[string]string{"x-amz-meta-tenant-id": referenceContext.Scope.TenantID},
+			map[string]string{"x-amz-meta-store-id": referenceContext.Scope.StoreID},
+			map[string]string{"x-amz-meta-outlet-id": referenceContext.Scope.OutletID},
+			map[string]string{"x-amz-meta-upload-id": referenceContext.UploadID},
+			map[string]string{"x-amz-meta-kind": string(referenceContext.Kind)},
 		)
 	})
 	if err != nil || result == nil || result.URL == "" || len(result.Values) == 0 {
@@ -375,6 +482,19 @@ func (storage *s3Storage) SignTransferTarget(
 	}
 	fields := make(map[string]string, len(result.Values))
 	for key, value := range result.Values {
+		fields[key] = value
+	}
+	for key, value := range map[string]string{
+		"Content-Type":                                constraints.ContentType,
+		"x-amz-checksum-sha256":                       checksum,
+		"x-amz-server-side-encryption":                string(types.ServerSideEncryptionAwsKms),
+		"x-amz-server-side-encryption-aws-kms-key-id": storage.config.KMSKeyID,
+		"x-amz-meta-tenant-id":                        referenceContext.Scope.TenantID,
+		"x-amz-meta-store-id":                         referenceContext.Scope.StoreID,
+		"x-amz-meta-outlet-id":                        referenceContext.Scope.OutletID,
+		"x-amz-meta-upload-id":                        referenceContext.UploadID,
+		"x-amz-meta-kind":                             string(referenceContext.Kind),
+	} {
 		fields[key] = value
 	}
 	return signedTransferTarget{

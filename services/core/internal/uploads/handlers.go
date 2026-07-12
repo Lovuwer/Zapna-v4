@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/zapna/core/internal/api"
@@ -36,8 +37,8 @@ func NewHTTPHandlers(config HTTPHandlerConfig) *HTTPHandlers {
 type createUploadRequest = uploadcontract.CreateUploadRequest
 
 type uploadEnvelope[T any] struct {
-	Data      T      `json:"data"`
-	RequestID string `json:"request_id"`
+	Data T                `json:"data"`
+	Meta api.ResponseMeta `json:"meta"`
 }
 
 func (handlers *HTTPHandlers) CreateStockSheet(w http.ResponseWriter, r *http.Request) {
@@ -115,7 +116,7 @@ func (handlers *HTTPHandlers) create(w http.ResponseWriter, r *http.Request, kin
 		Data: uploadcontract.CreateUploadResponse{UploadID: result.UploadID, Transfer: uploadcontract.TransferTarget{
 			URL: result.Transfer.URL, Fields: cloneStringMap(result.Transfer.Fields), ExpiresAt: result.Transfer.ExpiresAt,
 		}},
-		RequestID: requestContext.RequestID,
+		Meta: uploadResponseMeta(requestContext.RequestID),
 	})
 }
 
@@ -139,7 +140,7 @@ func (handlers *HTTPHandlers) Finalize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeUploadJSON(w, http.StatusOK, uploadEnvelope[SafeMetadata]{Data: result.Metadata, RequestID: requestContext.RequestID})
+	writeUploadJSON(w, http.StatusOK, uploadEnvelope[uploadcontract.SafeMetadata]{Data: safeMetadataWire(result.Metadata), Meta: uploadResponseMeta(requestContext.RequestID)})
 }
 
 func (handlers *HTTPHandlers) Metadata(w http.ResponseWriter, r *http.Request) {
@@ -157,7 +158,7 @@ func (handlers *HTTPHandlers) Metadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeUploadJSON(w, http.StatusOK, uploadEnvelope[SafeMetadata]{Data: metadata, RequestID: requestContext.RequestID})
+	writeUploadJSON(w, http.StatusOK, uploadEnvelope[uploadcontract.SafeMetadata]{Data: safeMetadataWire(metadata), Meta: uploadResponseMeta(requestContext.RequestID)})
 }
 
 func (handlers *HTTPHandlers) Cancel(w http.ResponseWriter, r *http.Request) {
@@ -182,7 +183,7 @@ func (handlers *HTTPHandlers) Cancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeUploadJSON(w, http.StatusOK, uploadEnvelope[SafeMetadata]{Data: metadata, RequestID: requestContext.RequestID})
+	writeUploadJSON(w, http.StatusOK, uploadEnvelope[uploadcontract.SafeMetadata]{Data: safeMetadataWire(metadata), Meta: uploadResponseMeta(requestContext.RequestID)})
 }
 
 func (handlers *HTTPHandlers) resolveRequest(w http.ResponseWriter, r *http.Request) (UploadRequestContext, bool) {
@@ -288,4 +289,37 @@ func requestIDFromRequest(r *http.Request) string {
 		return ""
 	}
 	return strings.TrimSpace(r.Header.Get(api.RequestIDHeader))
+}
+
+func safeMetadataWire(metadata SafeMetadata) uploadcontract.SafeMetadata {
+	return uploadcontract.SafeMetadata{
+		Scope: uploadcontract.Scope{
+			TenantID: metadata.Scope.TenantID,
+			StoreID:  metadata.Scope.StoreID,
+			OutletID: metadata.Scope.OutletID,
+		},
+		UploadID:            metadata.UploadID,
+		Kind:                string(metadata.Kind),
+		State:               string(metadata.State),
+		OriginalFilename:    metadata.OriginalFilename,
+		DeclaredContentType: metadata.DeclaredContentType,
+		DetectedContentType: metadata.DetectedContentType,
+		FinalSizeBytes:      metadata.FinalSizeBytes,
+		SHA256:              metadata.ContentSHA256,
+		ScanState:           string(metadata.ScanState),
+		ProcessingState:     string(metadata.ProcessingState),
+		UploadedByActorID:   metadata.UploadedByActorID,
+		CreatedAt:           metadata.CreatedAt,
+		UpdatedAt:           metadata.UpdatedAt,
+		ReadyAt:             metadata.ReadyAt,
+	}
+}
+
+func uploadResponseMeta(requestID string) api.ResponseMeta {
+	return api.ResponseMeta{
+		RequestID:     requestID,
+		ServedAt:      time.Now().UTC().Format(time.RFC3339Nano),
+		APIVersion:    "v1",
+		SchemaVersion: "1.0.0",
+	}
 }

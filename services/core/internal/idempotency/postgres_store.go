@@ -159,6 +159,43 @@ func (s *PostgresStore) CompleteTx(ctx context.Context, tx db.Tx, tenantID strin
 	return nil
 }
 
+func (s *PostgresStore) CompleteStoredResponseTx(ctx context.Context, tx db.Tx, completion StoredResponseCompletion) error {
+	if s == nil || tx == nil || !validStoredResponseCompletion(completion) {
+		return ErrStoreUnavailable
+	}
+	bodyJSON := strings.TrimSpace(string(completion.ResponseBody))
+	if bodyJSON == "" {
+		bodyJSON = "null"
+	}
+	updated, err := tx.Exec(ctx, `
+		UPDATE idempotency_record
+		SET state = 'completed',
+		    response_status = $4,
+		    response_body = $5::jsonb,
+		    updated_at = now()
+		WHERE tenant_id = $1 AND scope = $2 AND key = $3
+		  AND state = 'in_progress'
+		  AND resource_type IS NULL
+		  AND resource_id IS NULL
+	`, completion.TenantID, completion.Scope, completion.Key, completion.ResponseStatus, bodyJSON)
+	if err != nil {
+		return err
+	}
+	if updated.RowsAffected() == 0 {
+		return ErrRecordNotFound
+	}
+	return nil
+}
+
+func validStoredResponseCompletion(completion StoredResponseCompletion) bool {
+	for _, value := range []string{completion.TenantID, completion.Scope, completion.Key} {
+		if value == "" || value != strings.TrimSpace(value) {
+			return false
+		}
+	}
+	return completion.ResponseStatus >= 100 && completion.ResponseStatus <= 599 && len(completion.ResponseBody) > 0
+}
+
 func (s *PostgresStore) CompleteResourceTx(ctx context.Context, tx db.Tx, completion ResourceCompletion) error {
 	if s == nil || tx == nil {
 		return ErrStoreUnavailable
