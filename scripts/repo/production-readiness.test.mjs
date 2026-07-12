@@ -204,6 +204,7 @@ test("V2-029 workflow retains exact-head final validation artifact", async () =>
 test("V2-029 S3 validation verifies immutable S2 proof and status-only delta", async () => {
   const fixture = await v2029FinalFixture();
   const s2Validation = await readiness.validateV2029Final(fixture.validationOptions);
+  const s2CommandMetadata = v2029S2CommandMetadata(fixture.resultSha, s2Validation.target_sha);
   const indexPath = "docs/plans/V2-029/V2-029-00-plan-index.md";
   const index = await readFile(join(fixture.root, indexPath), "utf8");
   await writeFixture(fixture.root, indexPath, index
@@ -216,17 +217,27 @@ test("V2-029 S3 validation verifies immutable S2 proof and status-only delta", a
   const statusValidation = await readiness.validateV2029StatusConfirmation({
     ...fixture.validationOptions,
     s2Validation,
+    s2CommandMetadata,
     statusSha,
   });
   assert.equal(statusValidation.status, "pass");
   assert.equal(statusValidation.s2_validation_sha256, pack.sha256CanonicalJson(s2Validation));
+  await assert.rejects(
+    readiness.validateV2029StatusConfirmation({
+      ...fixture.validationOptions,
+      s2Validation,
+      s2CommandMetadata: { ...s2CommandMetadata, exit_code: 1 },
+      statusSha,
+    }),
+    /command.*metadata|exit/i,
+  );
 
   await writeFixture(fixture.root, "unexpected.txt", "not status-only\n");
   v2029Git(fixture.root, ["add", "unexpected.txt"]);
   v2029Git(fixture.root, ["commit", "-m", "bad S3 delta"]);
   const badStatusSha = v2029Git(fixture.root, ["rev-parse", "HEAD"]).stdout.trim();
   await assert.rejects(
-    readiness.validateV2029StatusConfirmation({ ...fixture.validationOptions, s2Validation, statusSha: badStatusSha }),
+    readiness.validateV2029StatusConfirmation({ ...fixture.validationOptions, s2Validation, s2CommandMetadata, statusSha: badStatusSha }),
     /S2.*S3|status.*delta/i,
   );
 });
@@ -3227,5 +3238,15 @@ function v2029Verdict(artifacts, preReview) {
     packet_sha256: pack.sha256CanonicalJson(artifacts.packet),
     ledger_sha256: pack.sha256CanonicalJson(artifacts.ledger),
     pre_review_output_sha256: pack.sha256CanonicalJson(preReview),
+  };
+}
+
+function v2029S2CommandMetadata(resultSha, targetSha) {
+  return {
+    schema_version: "v2-029-final-validation-command.v1",
+    command: "repo:production-ready --spec V2-029 --phase final --mode validate",
+    exit_code: 0,
+    target_sha: targetSha,
+    result_sha: resultSha,
   };
 }

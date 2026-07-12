@@ -491,7 +491,7 @@ export async function validateV2029Final({ root = process.cwd(), packet, ledger,
   };
 }
 
-export async function validateV2029StatusConfirmation({ root = process.cwd(), packet, ledger, preReview, verdict, evaluation, pairSha, resultSha, s2Validation, statusSha, configuredTargetSha } = {}) {
+export async function validateV2029StatusConfirmation({ root = process.cwd(), packet, ledger, preReview, verdict, evaluation, pairSha, resultSha, s2Validation, s2CommandMetadata, statusSha, configuredTargetSha } = {}) {
   const pack = await import("./production-readiness-pack.ts");
   if (verdict?.verdict !== "APPROVE_PRODUCTION_READY" || evaluation?.status !== "pass") {
     throw new Error("V2-029 S3 status confirmation requires an approving verdict and zero S2 evaluation.");
@@ -499,6 +499,16 @@ export async function validateV2029StatusConfirmation({ root = process.cwd(), pa
   const expectedS2 = await validateV2029Final({ root, packet, ledger, preReview, verdict, evaluation, pairSha, resultSha, configuredTargetSha });
   if (pack.sha256CanonicalJson(s2Validation) !== pack.sha256CanonicalJson(expectedS2)) {
     throw new Error("V2-029 immutable exact-S2 validation artifact is missing, stale, or changed.");
+  }
+  const expectedCommandMetadata = {
+    schema_version: "v2-029-final-validation-command.v1",
+    command: "repo:production-ready --spec V2-029 --phase final --mode validate",
+    exit_code: 0,
+    target_sha: ledger.target_sha,
+    result_sha: resultSha,
+  };
+  if (pack.sha256CanonicalJson(s2CommandMetadata) !== pack.sha256CanonicalJson(expectedCommandMetadata)) {
+    throw new Error("V2-029 immutable exact-S2 command/exit metadata is missing, stale, or invalid.");
   }
   const head = statusSha ?? (await v2029Git(root, ["rev-parse", "HEAD"])).trim();
   await v2029RequireDirectParent(root, head, resultSha, "S2 -> S3 status confirmation");
@@ -539,6 +549,7 @@ export async function validateV2029StatusConfirmation({ root = process.cwd(), pa
     result_sha: resultSha,
     status_sha: head,
     s2_validation_sha256: pack.sha256CanonicalJson(s2Validation),
+    s2_command_metadata_sha256: pack.sha256CanonicalJson(s2CommandMetadata),
   };
 }
 
@@ -3074,8 +3085,9 @@ async function main() {
       const s2ValidationPath = valueAfter("--s2-validation");
       if (s2ValidationPath) {
         const s2Validation = await v2029ReadJson(root, s2ValidationPath);
+        const s2CommandMetadata = await v2029ReadJson(root, valueAfter("--s2-command-metadata"));
         result = await validateV2029StatusConfirmation({
-          root, packet, ledger, preReview, verdict, evaluation, s2Validation,
+          root, packet, ledger, preReview, verdict, evaluation, s2Validation, s2CommandMetadata,
           pairSha: evaluation.evaluation_head_sha,
           resultSha: s2Validation.result_sha,
           statusSha: valueAfter("--result-sha"),

@@ -202,7 +202,10 @@ jobs:
           pair_sha="$(node -e "process.stdout.write(require('./docs/release/production-readiness/v2-029/final-gate-evaluation.json').evaluation_head_sha)")"
           extra_args=(--pair-sha "$pair_sha")
           if test "$VALIDATION_STAGE" = "s3"; then
-            extra_args=(--s2-validation artifacts/s2-validation/v2-029-final-validation.json)
+            extra_args=(
+              --s2-validation artifacts/s2-validation/v2-029-final-validation.json
+              --s2-command-metadata artifacts/s2-validation/v2-029-final-validation-command.json
+            )
           fi
           set +e
           corepack pnpm repo:production-ready -- --spec V2-029 --phase final --mode validate \
