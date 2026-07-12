@@ -159,6 +159,32 @@ type SafeReadiness struct {
 	ReadyAt             time.Time      `json:"ready_at"`
 }
 
+type StockSheetReadiness struct {
+	Scope               Scope
+	UploadID            string
+	Kind                UploadKind
+	ContentSHA256       string
+	DetectedContentType string
+	FinalSizeBytes      int64
+	ReadyAt             time.Time
+	State               LifecycleState
+}
+
+type ImageReadinessVariant struct {
+	Name          VariantName
+	Width         int32
+	Height        int32
+	SafePublicRef string
+}
+
+type ProductImageReadiness struct {
+	Scope         Scope
+	UploadID      string
+	ContentSHA256 string
+	ReadyAt       time.Time
+	Variants      []ImageReadinessVariant
+}
+
 type ImageVariantSpec struct {
 	Name        VariantName
 	MaxLongEdge int

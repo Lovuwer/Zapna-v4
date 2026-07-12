@@ -43,3 +43,39 @@ type SafeMetadata struct {
 	UpdatedAt           time.Time `json:"updated_at"`
 	ReadyAt             time.Time `json:"ready_at,omitempty"`
 }
+
+// StockSheetReadiness is the versioned V2-033 consumer boundary. It omits the
+// display filename, raw storage authority, scanner data, and parsed rows.
+type StockSheetReadiness struct {
+	UploadID            string    `json:"upload_id" format:"uuid"`
+	TenantID            string    `json:"tenant_id" format:"uuid"`
+	StoreID             string    `json:"store_id" format:"uuid"`
+	OutletID            string    `json:"outlet_id" format:"uuid"`
+	Kind                string    `json:"kind" enum:"stock_sheet"`
+	SHA256              string    `json:"sha256" pattern:"^[0-9a-f]{64}$"`
+	DetectedContentType string    `json:"detected_content_type" enum:"text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"`
+	FinalSizeBytes      int64     `json:"final_size_bytes" minimum:"1" maximum:"15728640"`
+	ReadyAt             time.Time `json:"ready_at"`
+	State               string    `json:"state" enum:"ready"`
+}
+
+// ImageVariantReadiness exposes only processed customer-safe variants. The
+// reference is never a raw object key or signed transfer URL.
+type ImageVariantReadiness struct {
+	Name          string `json:"name" enum:"thumbnail,listing,detail"`
+	WidthPixels   int32  `json:"width_pixels" minimum:"1" maximum:"1600"`
+	HeightPixels  int32  `json:"height_pixels" minimum:"1" maximum:"1600"`
+	SafePublicRef string `json:"safe_public_ref" minLength:"1" maxLength:"2048"`
+}
+
+// ProductImageReadiness is the versioned V2-025/V2-024 consumer boundary. It
+// cannot expose the raw image, EXIF, scanner payload, or upload authority.
+type ProductImageReadiness struct {
+	UploadID string                  `json:"upload_id" format:"uuid"`
+	TenantID string                  `json:"tenant_id" format:"uuid"`
+	StoreID  string                  `json:"store_id" format:"uuid"`
+	OutletID string                  `json:"outlet_id" format:"uuid"`
+	SHA256   string                  `json:"sha256" pattern:"^[0-9a-f]{64}$"`
+	ReadyAt  time.Time               `json:"ready_at"`
+	Variants []ImageVariantReadiness `json:"variants" minItems:"3" maxItems:"3"`
+}

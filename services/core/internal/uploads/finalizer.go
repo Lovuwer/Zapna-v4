@@ -361,6 +361,7 @@ func safeMetadataFromRecord(record uploadRecord) (SafeMetadata, ValidationResult
 		UploadedByActorID:   record.UploadedByActorID,
 		CreatedAt:           record.CreatedAt,
 		UpdatedAt:           record.UpdatedAt,
+		ReadyAt:             record.ReadyAt,
 	})
 }
 

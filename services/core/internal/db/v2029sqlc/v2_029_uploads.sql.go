@@ -1004,7 +1004,7 @@ func (q *Queries) GetV2029ClaimedUploadWork(ctx context.Context, arg GetV2029Cla
 }
 
 const getV2029CleanProductImageReadiness = `-- name: GetV2029CleanProductImageReadiness :one
-SELECT safe.upload_id, safe.tenant_id, safe.store_id, safe.outlet_id, safe.kind, safe.state, safe.original_filename, safe.declared_content_type, safe.detected_content_type, safe.final_size_bytes, safe.content_sha256, safe.scan_state, safe.processing_state, safe.uploaded_by_actor_id, safe.created_at, safe.updated_at
+SELECT safe.upload_id, safe.tenant_id, safe.store_id, safe.outlet_id, safe.kind, safe.state, safe.original_filename, safe.declared_content_type, safe.detected_content_type, safe.final_size_bytes, safe.content_sha256, safe.scan_state, safe.processing_state, safe.uploaded_by_actor_id, safe.created_at, safe.updated_at, safe.ready_at
 FROM v2029_upload_safe_metadata safe
 WHERE safe.tenant_id = $1::uuid
   AND safe.store_id = $2::uuid
@@ -1053,12 +1053,13 @@ func (q *Queries) GetV2029CleanProductImageReadiness(ctx context.Context, arg Ge
 		&i.UploadedByActorID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReadyAt,
 	)
 	return i, err
 }
 
 const getV2029CleanStockSheetReadiness = `-- name: GetV2029CleanStockSheetReadiness :one
-SELECT safe.upload_id, safe.tenant_id, safe.store_id, safe.outlet_id, safe.kind, safe.state, safe.original_filename, safe.declared_content_type, safe.detected_content_type, safe.final_size_bytes, safe.content_sha256, safe.scan_state, safe.processing_state, safe.uploaded_by_actor_id, safe.created_at, safe.updated_at
+SELECT safe.upload_id, safe.tenant_id, safe.store_id, safe.outlet_id, safe.kind, safe.state, safe.original_filename, safe.declared_content_type, safe.detected_content_type, safe.final_size_bytes, safe.content_sha256, safe.scan_state, safe.processing_state, safe.uploaded_by_actor_id, safe.created_at, safe.updated_at, safe.ready_at
 FROM v2029_upload_safe_metadata safe
 WHERE tenant_id = $1::uuid
   AND store_id = $2::uuid
@@ -1102,6 +1103,7 @@ func (q *Queries) GetV2029CleanStockSheetReadiness(ctx context.Context, arg GetV
 		&i.UploadedByActorID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReadyAt,
 	)
 	return i, err
 }
@@ -1308,7 +1310,7 @@ func (q *Queries) GetV2029UploadForFinalize(ctx context.Context, arg GetV2029Upl
 }
 
 const getV2029UploadSafeMetadata = `-- name: GetV2029UploadSafeMetadata :one
-SELECT safe.upload_id, safe.tenant_id, safe.store_id, safe.outlet_id, safe.kind, safe.state, safe.original_filename, safe.declared_content_type, safe.detected_content_type, safe.final_size_bytes, safe.content_sha256, safe.scan_state, safe.processing_state, safe.uploaded_by_actor_id, safe.created_at, safe.updated_at
+SELECT safe.upload_id, safe.tenant_id, safe.store_id, safe.outlet_id, safe.kind, safe.state, safe.original_filename, safe.declared_content_type, safe.detected_content_type, safe.final_size_bytes, safe.content_sha256, safe.scan_state, safe.processing_state, safe.uploaded_by_actor_id, safe.created_at, safe.updated_at, safe.ready_at
 FROM v2029_upload_safe_metadata safe
 WHERE tenant_id = $1
   AND store_id = $2
@@ -1348,6 +1350,7 @@ func (q *Queries) GetV2029UploadSafeMetadata(ctx context.Context, arg GetV2029Up
 		&i.UploadedByActorID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReadyAt,
 	)
 	return i, err
 }

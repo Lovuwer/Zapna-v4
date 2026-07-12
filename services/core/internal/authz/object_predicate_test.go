@@ -60,6 +60,32 @@ func TestUploadOwnerUploaderPredicateAllowsExactUploaderAndHidesGuessedUpload(t 
 	}
 }
 
+func TestServiceTenantScopeRequiresExactServiceScopeAndCapability(t *testing.T) {
+	actor := Actor{
+		ID: "service:v2-033-parser", Type: "service", TenantID: uploadPredicateTenantID,
+		Capabilities: []string{CapabilityUploadReadyForParseRead}, MembershipTenantIDs: []string{uploadPredicateTenantID},
+	}
+	object := Object{
+		ID: uploadPredicateUploadID, Type: "upload_readiness", TenantID: uploadPredicateTenantID,
+		StoreID: uploadPredicateStoreID, OutletID: uploadPredicateOutletID, Exists: true,
+	}
+	if decision := EvaluateObjectPredicate(actor, object, CapabilityUploadReadyForParseRead, PredicateServiceTenantScope); !decision.Allowed {
+		t.Fatalf("exact service scope denied: %#v", decision)
+	}
+	for _, mutate := range []func(*Actor, *Object){
+		func(actor *Actor, _ *Object) { actor.Capabilities = []string{CapabilityUploadReadyImageRead} },
+		func(_ *Actor, object *Object) { object.StoreID = "" },
+		func(_ *Actor, object *Object) { object.OutletID = "" },
+		func(actor *Actor, _ *Object) { actor.Type = "tenant_member" },
+	} {
+		candidateActor, candidateObject := actor, object
+		mutate(&candidateActor, &candidateObject)
+		if decision := EvaluateObjectPredicate(candidateActor, candidateObject, CapabilityUploadReadyForParseRead, PredicateServiceTenantScope); decision.Allowed {
+			t.Fatalf("incomplete service scope allowed: actor=%#v object=%#v", candidateActor, candidateObject)
+		}
+	}
+}
+
 func TestEvaluateObjectPredicateHidesCrossTenantObject(t *testing.T) {
 	decision := EvaluateObjectPredicate(
 		Actor{ID: "customer-1", TenantID: "tenant-a", Capabilities: []string{"customer.orders.read"}},

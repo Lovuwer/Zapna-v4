@@ -12,6 +12,7 @@ const (
 	PredicateSupportCaseAccess                   = "support_case_access"
 	PredicatePlatformAdminCase                   = "platform_admin_case"
 	PredicateSystemWorkerSource                  = "system_worker_source"
+	PredicateServiceTenantScope                  = "service_tenant_scope"
 	PredicateProviderServerMapping               = "provider_server_owned_mapping"
 	PredicateTenantUploadScopeOrExactSupportCase = "tenant_upload_scope_or_exact_support_case"
 	PredicateUploadOwnerUploaderPending          = "upload_owner_uploader_pending"
@@ -88,6 +89,11 @@ func EvaluateObjectPredicate(actor Actor, object Object, capability string, pred
 	case PredicateSystemWorkerSource:
 		if actor.Type == "worker" && actor.HasTenantMembership(object.TenantID) {
 			return allow("authorization.worker_source.allowed")
+		}
+	case PredicateServiceTenantScope:
+		if (actor.Type == "service" || actor.Type == "worker") && actor.HasTenantMembership(object.TenantID) &&
+			object.StoreID != "" && object.OutletID != "" {
+			return allow("authorization.service_tenant_scope.allowed")
 		}
 	case PredicateProviderServerMapping:
 		if actor.Type == "provider" && object.ProviderAccountRef != "" {

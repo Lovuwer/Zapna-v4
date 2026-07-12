@@ -100,4 +100,5 @@ type V2029UploadSafeMetadatum struct {
 	UploadedByActorID   string
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
+	ReadyAt             sql.NullTime
 }

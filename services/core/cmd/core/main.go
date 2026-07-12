@@ -41,6 +41,7 @@ import (
 	"github.com/zapna/core/internal/jobs"
 	"github.com/zapna/core/internal/ratelimit"
 	"github.com/zapna/core/internal/sourcetruth"
+	"github.com/zapna/core/internal/tenantscope"
 	"github.com/zapna/core/internal/uploads"
 )
 
@@ -136,6 +137,16 @@ type runtimeConfig struct {
 	UploadWorkerPollInterval          time.Duration
 	UploadWorkerBatchSize             int
 	UploadWorkerConcurrency           int
+	UploadReadyForParseTokenHash      string
+	UploadReadyForParseActorID        string
+	UploadReadyForParseTenantID       string
+	UploadReadyForParseStoreID        string
+	UploadReadyForParseOutletID       string
+	UploadReadyImageTokenHash         string
+	UploadReadyImageActorID           string
+	UploadReadyImageTenantID          string
+	UploadReadyImageStoreID           string
+	UploadReadyImageOutletID          string
 }
 
 type mobileKillSwitchConfig struct {
@@ -287,6 +298,16 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		UploadWorkerPollInterval:          durationFromEnv(lookup, "ZAPNA_CORE_UPLOAD_WORKER_POLL_INTERVAL", 2*time.Second),
 		UploadWorkerBatchSize:             intFromEnv(lookup, "ZAPNA_CORE_UPLOAD_WORKER_BATCH_SIZE", 16),
 		UploadWorkerConcurrency:           intFromEnv(lookup, "ZAPNA_CORE_UPLOAD_WORKER_CONCURRENCY", 2),
+		UploadReadyForParseTokenHash:      strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_FOR_PARSE_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
+		UploadReadyForParseActorID:        strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_FOR_PARSE_ACTOR_ID", "")),
+		UploadReadyForParseTenantID:       strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_FOR_PARSE_TENANT_ID", "")),
+		UploadReadyForParseStoreID:        strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_FOR_PARSE_STORE_ID", "")),
+		UploadReadyForParseOutletID:       strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_FOR_PARSE_OUTLET_ID", "")),
+		UploadReadyImageTokenHash:         strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_IMAGE_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
+		UploadReadyImageActorID:           strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_IMAGE_ACTOR_ID", "")),
+		UploadReadyImageTenantID:          strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_IMAGE_TENANT_ID", "")),
+		UploadReadyImageStoreID:           strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_IMAGE_STORE_ID", "")),
+		UploadReadyImageOutletID:          strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_IMAGE_OUTLET_ID", "")),
 		CatalogEmergencyPauseNewOrders:    readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_EMERGENCY_PAUSE_NEW_ORDERS", "")),
 		CatalogSnapshotTokenHash:          strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
 		CatalogSnapshotActorID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_ACTOR_ID", "")),
@@ -493,6 +514,9 @@ func productionHTTPOptionsWithUploadRuntime(config runtimeConfig, _ buildinfo.In
 		UploadFinalizer:                             uploadRuntime.finalizer,
 		UploadAccess:                                uploadRuntime.access,
 		UploadRouteSecurityResolver:                 uploadRuntime.securityResolver,
+		UploadReadiness:                             uploadRuntime.readiness,
+		UploadReadyForParseRouteSecurityResolver:    uploadRuntime.readyForParseSecurityResolver,
+		UploadReadyImageRouteSecurityResolver:       uploadRuntime.readyImageSecurityResolver,
 		InternalContractBearerTokenSHA256:           config.AdminBearerTokenSHA256,
 		PaginationCursorSecret:                      config.AdminContextHMACSecret,
 		CatalogReadPaginationCursorSecret:           config.CatalogReadCursorSecret,
@@ -717,83 +741,21 @@ func catalogReadActorType(value string) string {
 }
 
 func productionCatalogPublishRouteSecurityResolver(config runtimeConfig) httpserver.RouteSecurityResolver {
-	expectedHash := strings.ToLower(strings.TrimSpace(config.CatalogPublishTokenHash))
-	actorID := strings.TrimSpace(config.CatalogPublishActorID)
-	tenantID := strings.TrimSpace(config.CatalogPublishTenantID)
-	storeID := strings.TrimSpace(config.CatalogPublishStoreID)
-	outletID := strings.TrimSpace(config.CatalogPublishOutletID)
-	if expectedHash == "" || actorID == "" || tenantID == "" || storeID == "" || outletID == "" {
-		return nil
-	}
-	return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
-		token, ok := bearerToken(r.Header.Get("Authorization"))
-		if !ok || sha256Hex(token) != expectedHash {
-			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
-		}
-		actor := authz.Actor{
-			ID:                  actorID,
-			Type:                "service",
-			TenantID:            tenantID,
-			Capabilities:        []string{record.Capability},
-			MembershipTenantIDs: []string{tenantID},
-		}
-		object := authz.Object{
-			ID:                 outletID,
-			Type:               "catalog_publish_scope",
-			TenantID:           tenantID,
-			ProviderAccountRef: storeID,
-			Exists:             true,
-		}
-		return httpserver.RouteSecurityContext{
-			Actor: actor,
-			TenantInput: authz.TenantResolutionInput{
-				AuthenticatedTenantID: tenantID,
-				ObjectTenantID:        tenantID,
-				WorkerSourceTenantID:  tenantID,
-			},
-			Object: object,
-		}, nil
-	}
+	return scopedServiceTokenRouteSecurityResolver(scopedServiceTokenRouteConfig{
+		TokenSHA256: config.CatalogPublishTokenHash, ActorID: config.CatalogPublishActorID,
+		Scope:      tenantscope.Scope{TenantID: config.CatalogPublishTenantID, StoreID: config.CatalogPublishStoreID, OutletID: config.CatalogPublishOutletID},
+		Capability: "catalog.publish.apply", ObjectType: "catalog_publish_scope", StaticObjectID: strings.TrimSpace(config.CatalogPublishOutletID),
+		StoreAsProviderReference: true,
+	})
 }
 
 func productionCatalogSnapshotRouteSecurityResolver(config runtimeConfig) httpserver.RouteSecurityResolver {
-	expectedHash := strings.ToLower(strings.TrimSpace(config.CatalogSnapshotTokenHash))
-	actorID := strings.TrimSpace(config.CatalogSnapshotActorID)
-	tenantID := strings.TrimSpace(config.CatalogSnapshotTenantID)
-	storeID := strings.TrimSpace(config.CatalogSnapshotStoreID)
-	outletID := strings.TrimSpace(config.CatalogSnapshotOutletID)
-	if expectedHash == "" || actorID == "" || tenantID == "" || storeID == "" || outletID == "" {
-		return nil
-	}
-	return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
-		token, ok := bearerToken(r.Header.Get("Authorization"))
-		if !ok || sha256Hex(token) != expectedHash {
-			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
-		}
-		actor := authz.Actor{
-			ID:                  actorID,
-			Type:                "service",
-			TenantID:            tenantID,
-			Capabilities:        []string{record.Capability},
-			MembershipTenantIDs: []string{tenantID},
-		}
-		object := authz.Object{
-			ID:                 outletID,
-			Type:               "catalog_snapshot_scope",
-			TenantID:           tenantID,
-			ProviderAccountRef: storeID,
-			Exists:             true,
-		}
-		return httpserver.RouteSecurityContext{
-			Actor: actor,
-			TenantInput: authz.TenantResolutionInput{
-				AuthenticatedTenantID: tenantID,
-				ObjectTenantID:        tenantID,
-				WorkerSourceTenantID:  tenantID,
-			},
-			Object: object,
-		}, nil
-	}
+	return scopedServiceTokenRouteSecurityResolver(scopedServiceTokenRouteConfig{
+		TokenSHA256: config.CatalogSnapshotTokenHash, ActorID: config.CatalogSnapshotActorID,
+		Scope:      tenantscope.Scope{TenantID: config.CatalogSnapshotTenantID, StoreID: config.CatalogSnapshotStoreID, OutletID: config.CatalogSnapshotOutletID},
+		Capability: "catalog.checkout.snapshot", ObjectType: "catalog_snapshot_scope", StaticObjectID: strings.TrimSpace(config.CatalogSnapshotOutletID),
+		StoreAsProviderReference: true,
+	})
 }
 
 func productionCatalogVisibilityRouteSecurityResolver(config runtimeConfig, sessionService authstepup.SessionAPI) httpserver.RouteSecurityResolver {

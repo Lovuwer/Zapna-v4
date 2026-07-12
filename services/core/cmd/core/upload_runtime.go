@@ -25,12 +25,15 @@ import (
 )
 
 type productionUploadRuntime struct {
-	creator          *uploads.UploadService
-	finalizer        *uploads.UploadFinalizer
-	access           *uploads.UploadAccessService
-	securityResolver httpserver.RouteSecurityResolver
-	pool             *pgxpool.Pool
-	worker           *jobs.UploadProcessScheduler
+	creator                       *uploads.UploadService
+	finalizer                     *uploads.UploadFinalizer
+	access                        *uploads.UploadAccessService
+	securityResolver              httpserver.RouteSecurityResolver
+	readiness                     *uploads.UploadReadinessService
+	readyForParseSecurityResolver httpserver.RouteSecurityResolver
+	readyImageSecurityResolver    httpserver.RouteSecurityResolver
+	pool                          *pgxpool.Pool
+	worker                        *jobs.UploadProcessScheduler
 }
 
 type uploadDecryptKeyJSON struct {
@@ -122,12 +125,32 @@ func buildProductionUploadRuntime(config runtimeConfig, sessionService authstepu
 			Storage:         storage,
 			ExecutorActorID: config.UploadFinalizerActorID,
 		}),
-		access: access,
-		pool:   pool,
-		worker: worker,
+		access:    access,
+		readiness: uploads.NewUploadReadinessService(store, time.Now),
+		pool:      pool,
+		worker:    worker,
 	}
 	runtime.securityResolver = productionUploadRouteSecurityResolver(sessionService, access, supportResolver)
+	runtime.readyForParseSecurityResolver = productionUploadReadinessRouteSecurityResolver(config, false)
+	runtime.readyImageSecurityResolver = productionUploadReadinessRouteSecurityResolver(config, true)
 	return runtime, nil
+}
+
+func productionUploadReadinessRouteSecurityResolver(config runtimeConfig, image bool) httpserver.RouteSecurityResolver {
+	resolver := scopedServiceTokenRouteConfig{
+		TokenSHA256: config.UploadReadyForParseTokenHash,
+		ActorID:     config.UploadReadyForParseActorID,
+		Scope:       uploads.Scope{TenantID: config.UploadReadyForParseTenantID, StoreID: config.UploadReadyForParseStoreID, OutletID: config.UploadReadyForParseOutletID},
+		Capability:  "upload.ready_for_parse.read", ObjectType: "upload_readiness", ObjectIDPathParameter: "upload_id",
+		ExposeScopeOnObject: true, RequireExactScopeHeaders: true,
+	}
+	if image {
+		resolver.TokenSHA256 = config.UploadReadyImageTokenHash
+		resolver.ActorID = config.UploadReadyImageActorID
+		resolver.Scope = uploads.Scope{TenantID: config.UploadReadyImageTenantID, StoreID: config.UploadReadyImageStoreID, OutletID: config.UploadReadyImageOutletID}
+		resolver.Capability = "upload.ready_image.read"
+	}
+	return scopedServiceTokenRouteSecurityResolver(resolver)
 }
 
 func newProductionUploadRuntime(config runtimeConfig, sessionService authstepup.SessionAPI) productionUploadRuntime {
@@ -198,6 +221,10 @@ func validateRuntimeUploadConfig(config runtimeConfig) error {
 		config.UploadS3Region, config.UploadS3Bucket, config.UploadS3KMSKeyID,
 		config.UploadStorageRefPrimaryID, config.UploadStorageRefPrimaryKeyBase64,
 		config.UploadFinalizerActorID, config.UploadClamdAddress,
+		config.UploadReadyForParseTokenHash, config.UploadReadyForParseActorID,
+		config.UploadReadyForParseTenantID, config.UploadReadyForParseStoreID, config.UploadReadyForParseOutletID,
+		config.UploadReadyImageTokenHash, config.UploadReadyImageActorID,
+		config.UploadReadyImageTenantID, config.UploadReadyImageStoreID, config.UploadReadyImageOutletID,
 	} {
 		requested = requested || strings.TrimSpace(value) != ""
 	}
@@ -231,7 +258,30 @@ func validateRuntimeUploadConfig(config runtimeConfig) error {
 		config.UploadWorkerConcurrency < 1 || config.UploadWorkerConcurrency > 16 {
 		return errors.New("V2-029 upload worker configuration is invalid")
 	}
+	if (config.Environment == api.EnvironmentStaging || config.Environment == api.EnvironmentProduction) &&
+		config.Listener == api.ListenerInternal && !uploadReadinessConsumerAuthConfigured(config) {
+		return errors.New("V2-029 internal upload readiness service-token configuration is invalid")
+	}
 	return nil
+}
+
+func uploadReadinessConsumerAuthConfigured(config runtimeConfig) bool {
+	return uploadReadinessServiceTokenConfigured(config, false) && uploadReadinessServiceTokenConfigured(config, true) &&
+		config.UploadReadyForParseTokenHash != config.UploadReadyImageTokenHash &&
+		config.UploadReadyForParseActorID != config.UploadReadyImageActorID &&
+		config.UploadReadyForParseTenantID == config.UploadReadyImageTenantID &&
+		config.UploadReadyForParseStoreID == config.UploadReadyImageStoreID &&
+		config.UploadReadyForParseOutletID == config.UploadReadyImageOutletID
+}
+
+func uploadReadinessServiceTokenConfigured(config runtimeConfig, image bool) bool {
+	tokenHash, actorID := config.UploadReadyForParseTokenHash, config.UploadReadyForParseActorID
+	scope := uploads.Scope{TenantID: config.UploadReadyForParseTenantID, StoreID: config.UploadReadyForParseStoreID, OutletID: config.UploadReadyForParseOutletID}
+	if image {
+		tokenHash, actorID = config.UploadReadyImageTokenHash, config.UploadReadyImageActorID
+		scope = uploads.Scope{TenantID: config.UploadReadyImageTenantID, StoreID: config.UploadReadyImageStoreID, OutletID: config.UploadReadyImageOutletID}
+	}
+	return validServiceTokenSHA256(tokenHash) && safeRuntimeCatalogPublishActorRef(actorID) && scope.Complete()
 }
 
 func uploadStorageReferenceKeyring(config runtimeConfig) (*uploads.StorageReferenceKeyring, error) {

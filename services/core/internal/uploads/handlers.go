@@ -255,6 +255,16 @@ func writeUploadError(w http.ResponseWriter, r *http.Request, requestID string, 
 		code = string(ProblemChecksumMismatch)
 	case errors.Is(err, ErrUploadGuardDisabled):
 		code = string(ProblemFeatureDisabled)
+	case errors.Is(err, ProblemFeatureDisabled):
+		code = string(ProblemFeatureDisabled)
+	case errors.Is(err, ProblemScanPending):
+		code = string(ProblemScanPending)
+	case errors.Is(err, ProblemNotFinalized):
+		code = string(ProblemNotFinalized)
+	case errors.Is(err, ProblemQuarantined):
+		code = string(ProblemQuarantined)
+	case errors.Is(err, ProblemDeleted), errors.Is(err, ProblemWrongStoreOrOutlet):
+		code = "object.not_found"
 	case errors.Is(err, ErrUploadNotFound), errors.Is(err, ErrUploadCancellationDenied):
 		code = "object.not_found"
 	case errors.Is(err, ErrUploadTransferIneligible), errors.Is(err, ErrUploadStateConflict):

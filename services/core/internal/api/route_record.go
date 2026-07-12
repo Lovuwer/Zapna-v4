@@ -493,6 +493,8 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		uploadFinalizeRouteRecord(),
 		uploadMetadataRouteRecord(),
 		uploadCancelRouteRecord(),
+		uploadReadinessRouteRecord(KindStockSheetRoute),
+		uploadReadinessRouteRecord(KindProductImageRoute),
 		sourceTruthGuardrailCheckRouteRecord(),
 		sourceTruthDiagnosticsRouteRecord(),
 		metaRouteRecord(http.MethodGet, "/v1/_meta/version-policy", "getVersionPolicy"),
@@ -566,6 +568,7 @@ func uploadCreateRouteRecord(kind string) RouteRecord {
 }
 
 const PredicateOperatorTenantMembershipRoute = "operator_tenant_membership"
+const PredicateServiceTenantScopeRoute = "service_tenant_scope"
 
 func uploadFinalizeRouteRecord() RouteRecord {
 	record := baseRouteRecord(http.MethodPost, "/v1/uploads/{upload_id}/finalize", "finalizeUpload", "upload.finalize.request", AuthClassBearer, "tenant_member", false)
@@ -615,6 +618,59 @@ func uploadCancelRouteRecord() RouteRecord {
 	record.GeneratedClientTag = "uploads"
 	record.PackageExportName = "cancelUpload"
 	return normalizeRouteRecord(record)
+}
+
+func uploadReadinessRouteRecord(kind string) RouteRecord {
+	path := "/v1/internal/uploads/{upload_id}/ready-for-parse"
+	operationID := "readyForParseUpload"
+	capability := "upload.ready_for_parse.read"
+	responseSchema := "StockSheetReadinessEnvelope"
+	auditEvent := "upload.ready_for_parse.read"
+	if kind == KindProductImageRoute {
+		path = "/v1/internal/uploads/{upload_id}/ready-image"
+		operationID = "readyImageUpload"
+		capability = "upload.ready_image.read"
+		responseSchema = "ProductImageReadinessEnvelope"
+		auditEvent = "upload.ready_image.read"
+	}
+	record := baseRouteRecord(http.MethodGet, path, operationID, capability, AuthClassServiceToken, "internal", true)
+	record.RequestSchema = "UploadReadinessRequest"
+	record.ResponseSchema = responseSchema
+	record.Example = safeUploadReadinessExample(kind)
+	record.AuthAdapter = "ZapnaServiceTokenAdapter"
+	record.TenantSource = TenantSourceWorkerSource
+	record.ObjectPredicate = PredicateServiceTenantScopeRoute
+	record.RateLimitPolicyKey = "catalog.read.default.v1"
+	record.AuditEvent = auditEvent
+	record.ErrorCodes = append(uploadReadProblemCodes(), "api.internal_version_unsupported", "upload.feature_disabled")
+	record.GeneratedClientTag = "internal-uploads"
+	record.PackageExportName = operationID
+	record.Hidden = true
+	return normalizeRouteRecord(record)
+}
+
+func safeUploadReadinessExample(kind string) map[string]any {
+	base := map[string]any{
+		"upload_id": "018f0f52-8c17-7a2e-8c2f-67a18d63d001",
+		"tenant_id": "00000000-0000-4000-8000-000000000029",
+		"store_id":  "00000000-0000-4000-8000-000000000039",
+		"outlet_id": "00000000-0000-4000-8000-000000000049",
+		"sha256":    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"ready_at":  "2026-07-12T12:00:00Z",
+	}
+	if kind == KindProductImageRoute {
+		base["variants"] = []any{
+			map[string]any{"name": "thumbnail", "width_pixels": 160, "height_pixels": 120, "safe_public_ref": "/variants/thumbnail"},
+			map[string]any{"name": "listing", "width_pixels": 800, "height_pixels": 600, "safe_public_ref": "/variants/listing"},
+			map[string]any{"name": "detail", "width_pixels": 1600, "height_pixels": 1200, "safe_public_ref": "/variants/detail"},
+		}
+		return base
+	}
+	base["kind"] = KindStockSheetRoute
+	base["detected_content_type"] = "text/csv"
+	base["final_size_bytes"] = 128
+	base["state"] = "ready"
+	return base
 }
 
 func uploadMutationProblemCodes() []string {

@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/zapna/core/internal/audit"
 	"github.com/zapna/core/internal/idempotency"
 )
@@ -158,20 +156,10 @@ func (service *UploadAccessService) Cancel(ctx context.Context, request UploadRe
 }
 
 func (service *UploadAccessService) validate(request UploadRequestContext, uploadID string) error {
-	if service == nil || service.store == nil || service.now == nil || !request.Scope.Complete() {
+	if service == nil || service.store == nil || service.now == nil {
 		return ErrUploadConfiguration
 	}
-	for _, value := range []string{request.ActorType, request.ActorID, request.RequestID, uploadID} {
-		if value == "" || value != strings.TrimSpace(value) {
-			return ErrUploadConfiguration
-		}
-	}
-	for _, value := range []string{request.ActorID, request.RequestID, uploadID} {
-		if _, err := uuid.Parse(value); err != nil {
-			return ErrUploadConfiguration
-		}
-	}
-	return nil
+	return validateUploadRequestContext(request, uploadID)
 }
 
 func cancelAudit(request UploadRequestContext, record uploadRecord, now time.Time) audit.Entry {

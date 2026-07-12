@@ -75,6 +75,9 @@ type Options struct {
 	UploadFinalizer                             *uploads.UploadFinalizer
 	UploadAccess                                *uploads.UploadAccessService
 	UploadRouteSecurityResolver                 RouteSecurityResolver
+	UploadReadiness                             *uploads.UploadReadinessService
+	UploadReadyForParseRouteSecurityResolver    RouteSecurityResolver
+	UploadReadyImageRouteSecurityResolver       RouteSecurityResolver
 	AdminService                                *apiversioning.AdminService
 	AdminContextResolver                        AdminContextResolver
 	InternalContractBearerTokenSHA256           string
@@ -468,6 +471,48 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 		case http.MethodPost:
 			router.Post(uploadRoute.path, registered)
 		}
+	}
+
+	readinessHandlers := uploads.NewReadinessHTTPHandlers(uploads.ReadinessHTTPHandlerConfig{
+		Readiness: options.UploadReadiness, ResolveRequest: uploadRequestContextFromRouteSecurity,
+	})
+	readinessRoutes := []struct {
+		path     string
+		handler  http.HandlerFunc
+		resolver RouteSecurityResolver
+	}{
+		{path: "/v1/internal/uploads/{upload_id}/ready-for-parse", handler: readinessHandlers.ReadyForParse, resolver: options.UploadReadyForParseRouteSecurityResolver},
+		{path: "/v1/internal/uploads/{upload_id}/ready-image", handler: readinessHandlers.ReadyImage, resolver: options.UploadReadyImageRouteSecurityResolver},
+	}
+	for _, readinessRoute := range readinessRoutes {
+		record := routeRecords[routeKey(http.MethodGet, readinessRoute.path)]
+		registerRuntimeRouteControls(controlPlan, record,
+			runtimeControlEvidence(runtimeControlTenant, "upload_readiness_service_tenant_scope"),
+			runtimeControlEvidence(runtimeControlObject, record.ObjectPredicate),
+			runtimeControlEvidence(runtimeControlRateLimit, "upload_readiness_rate_limit_policy"),
+			runtimeControlEvidence(runtimeControlAudit, "upload_readiness_transactional_audit"),
+		)
+		readinessOptions := options
+		if readinessRoute.resolver != nil {
+			readinessOptions.RouteSecurityResolver = readinessRoute.resolver
+		} else {
+			readinessOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+		}
+		runtimeHandler := withRouteSecurityControls(record, readinessOptions, routeLimiter, func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+			readinessRoute.handler(w, r)
+		})
+		router.Get(readinessRoute.path, withRouteLifecycle(record, options, func(w http.ResponseWriter, r *http.Request) {
+			if options.Listener != api.ListenerInternal {
+				writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+				return
+			}
+			if !internalAPIVersionAllowed(r, options) {
+				writeProblem(w, r, api.NewProblem("api.internal_version_unsupported", requestIDFromResponse(w), nil, map[string]any{"required_internal_api_version": apiversioning.InternalAPIVersion}), nil)
+				return
+			}
+			runtimeHandler(w, r)
+		}))
 	}
 
 	sourceTruthGuardrailRecord := routeRecords[routeKey(http.MethodPost, "/v1/internal/source-truth/guardrails/check")]

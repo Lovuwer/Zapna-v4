@@ -708,6 +708,7 @@ const v2029SafeUploadProjectionColumns = [
   "uploaded_by_actor_id",
   "created_at",
   "updated_at",
+  "ready_at",
 ];
 const v2032GuardrailEventMigrationPath = `${migrationDir}/202607050032_v2_032_source_truth_guardrail_event.sql`;
 const v2032SourceSpecs = ["V2-029", "V2-033", "V2-035", "V2-025", "V2-024"];

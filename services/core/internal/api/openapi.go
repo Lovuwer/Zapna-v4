@@ -507,6 +507,34 @@ type UploadMetadataEnvelope struct {
 	Meta ResponseMeta                `json:"meta"`
 }
 
+type StockSheetReadinessEnvelope struct {
+	Data uploadcontract.StockSheetReadiness `json:"data"`
+	Meta ResponseMeta                       `json:"meta"`
+}
+
+type ProductImageReadinessEnvelope struct {
+	Data uploadcontract.ProductImageReadiness `json:"data"`
+	Meta ResponseMeta                         `json:"meta"`
+}
+
+type uploadReadinessInput struct {
+	UploadID           string `path:"upload_id" required:"true" format:"uuid"`
+	InternalAPIVersion string `header:"X-Internal-API-Version" required:"true" enum:"1" doc:"Closed internal upload-readiness contract version."`
+	TenantID           string `header:"X-Zapna-Tenant-ID" required:"true" format:"uuid" doc:"Exact tenant scope bound to the service token."`
+	StoreID            string `header:"X-Zapna-Store-ID" required:"true" format:"uuid" doc:"Exact store scope bound to the service token."`
+	OutletID           string `header:"X-Zapna-Outlet-ID" required:"true" format:"uuid" doc:"Exact outlet scope bound to the service token."`
+}
+
+type stockSheetReadinessOutput struct {
+	CacheControl string                      `header:"Cache-Control"`
+	Body         StockSheetReadinessEnvelope `nameHint:"StockSheetReadinessEnvelope"`
+}
+
+type productImageReadinessOutput struct {
+	CacheControl string                        `header:"Cache-Control"`
+	Body         ProductImageReadinessEnvelope `nameHint:"ProductImageReadinessEnvelope"`
+}
+
 type createUploadOutput struct {
 	Status                   int                  `status:"201"`
 	CacheControl             string               `header:"Cache-Control"`
@@ -1275,6 +1303,30 @@ func registerV2029UploadDocumentationRoutes(app huma.API) {
 	huma.Register(app, operationWithProblem(uploadCancelRouteRecord(), "cancelUpload"), func(context.Context, *cancelUploadInput) (*uploadMetadataOutput, error) {
 		return sampleUploadMetadataOutput("stock_sheet", "cancelled", "not_required"), nil
 	})
+	huma.Register(app, operationWithProblem(uploadReadinessRouteRecord(KindStockSheetRoute), "readyForParseUpload"), func(context.Context, *uploadReadinessInput) (*stockSheetReadinessOutput, error) {
+		return &stockSheetReadinessOutput{CacheControl: "no-store", Body: StockSheetReadinessEnvelope{
+			Data: uploadcontract.StockSheetReadiness{
+				UploadID: "018f0f52-8c17-7a2e-8c2f-67a18d63d001", TenantID: "00000000-0000-4000-8000-000000000029",
+				StoreID: "00000000-0000-4000-8000-000000000039", OutletID: "00000000-0000-4000-8000-000000000049",
+				Kind: "stock_sheet", SHA256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+				DetectedContentType: "text/csv", FinalSizeBytes: 128, ReadyAt: time.Date(2026, 7, 12, 12, 0, 0, 0, time.UTC), State: "ready",
+			}, Meta: sampleResponseMeta(),
+		}}, nil
+	})
+	huma.Register(app, operationWithProblem(uploadReadinessRouteRecord(KindProductImageRoute), "readyImageUpload"), func(context.Context, *uploadReadinessInput) (*productImageReadinessOutput, error) {
+		return &productImageReadinessOutput{CacheControl: "no-store", Body: ProductImageReadinessEnvelope{
+			Data: uploadcontract.ProductImageReadiness{
+				UploadID: "018f0f52-8c17-7a2e-8c2f-67a18d63d001", TenantID: "00000000-0000-4000-8000-000000000029",
+				StoreID: "00000000-0000-4000-8000-000000000039", OutletID: "00000000-0000-4000-8000-000000000049",
+				SHA256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", ReadyAt: time.Date(2026, 7, 12, 12, 0, 0, 0, time.UTC),
+				Variants: []uploadcontract.ImageVariantReadiness{
+					{Name: "thumbnail", WidthPixels: 160, HeightPixels: 120, SafePublicRef: "/variants/thumbnail"},
+					{Name: "listing", WidthPixels: 800, HeightPixels: 600, SafePublicRef: "/variants/listing"},
+					{Name: "detail", WidthPixels: 1600, HeightPixels: 1200, SafePublicRef: "/variants/detail"},
+				},
+			}, Meta: sampleResponseMeta(),
+		}}, nil
+	})
 }
 
 func sampleCreateUploadOutput(kind string) *createUploadOutput {
@@ -1580,6 +1632,8 @@ func BuildOpenAPIDocument(info buildinfo.Info) (map[string]any, error) {
 	applyV2032SourceTruthEnumModes(doc)
 	applyV2024CatalogPublishEnumModes(doc)
 	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/catalog/listings/{listing_id}/snapshot", "post", "header", apiversioning.InternalAPIVersionHeader)
+	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/uploads/{upload_id}/ready-for-parse", "get", "header", apiversioning.InternalAPIVersionHeader)
+	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/uploads/{upload_id}/ready-image", "get", "header", apiversioning.InternalAPIVersionHeader)
 	applyOpenAPIExamples(doc, info)
 	applyV2024CatalogFixedScaleExamples(doc)
 	return doc, nil

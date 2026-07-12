@@ -68,6 +68,19 @@ func (store *PostgresUploadStore) WithAccessTenant(
 	})
 }
 
+func (store *PostgresUploadStore) WithReadinessTenant(
+	ctx context.Context,
+	request UploadRequestContext,
+	fn func(context.Context, uploadReadinessTransaction) error,
+) error {
+	if fn == nil {
+		return ErrUploadConfiguration
+	}
+	return store.withTenant(ctx, request, func(ctx context.Context, transaction postgresUploadTransaction) error {
+		return fn(ctx, transaction)
+	})
+}
+
 func (store *PostgresUploadStore) WithInventoryTenant(
 	ctx context.Context,
 	request UploadRequestContext,
@@ -222,6 +235,48 @@ func (transaction postgresUploadTransaction) GetAuthorizationProjection(ctx cont
 		return UploadAuthorizationProjection{}, err
 	}
 	return UploadAuthorizationProjection{UploadedByActorID: row.UploadedByActorID, State: LifecycleState(row.State)}, nil
+}
+
+func (transaction postgresUploadTransaction) GetStockSheetReadiness(ctx context.Context, scope Scope, uploadID string) (uploadRecord, error) {
+	row, err := transaction.queries.GetV2029CleanStockSheetReadiness(ctx, coredb.GetV2029CleanStockSheetReadinessParams{
+		TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID, UploadID: uploadID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uploadRecord{}, ErrUploadNotFound
+	}
+	if err != nil {
+		return uploadRecord{}, err
+	}
+	return uploadRecordFromSafeMetadata(row), nil
+}
+
+func (transaction postgresUploadTransaction) GetProductImageReadiness(ctx context.Context, scope Scope, uploadID string) (uploadRecord, error) {
+	row, err := transaction.queries.GetV2029CleanProductImageReadiness(ctx, coredb.GetV2029CleanProductImageReadinessParams{
+		TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID, UploadID: uploadID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uploadRecord{}, ErrUploadNotFound
+	}
+	if err != nil {
+		return uploadRecord{}, err
+	}
+	return uploadRecordFromSafeMetadata(row), nil
+}
+
+func (transaction postgresUploadTransaction) ListProductImageVariants(ctx context.Context, scope Scope, uploadID string) ([]ImageReadinessVariant, error) {
+	rows, err := transaction.queries.ListV2029ProductImageVariants(ctx, coredb.ListV2029ProductImageVariantsParams{
+		TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID, UploadID: uploadID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	variants := make([]ImageReadinessVariant, len(rows))
+	for index, row := range rows {
+		variants[index] = ImageReadinessVariant{
+			Name: VariantName(row.VariantName), Width: row.WidthPixels, Height: row.HeightPixels, SafePublicRef: row.PublicReference,
+		}
+	}
+	return variants, nil
 }
 
 func (transaction postgresUploadTransaction) MarkUploaded(ctx context.Context, expected uploadRecord, at time.Time) (uploadRecord, error) {
@@ -394,6 +449,9 @@ func uploadRecordFromDB(row coredb.V2029UploadObject) uploadRecord {
 	if row.FailureCode.Valid {
 		record.FailureCode = row.FailureCode.String
 	}
+	if row.ReadyAt.Valid {
+		record.ReadyAt = row.ReadyAt.Time.UTC()
+	}
 	return record
 }
 
@@ -427,6 +485,9 @@ func uploadRecordFromSafeMetadata(row coredb.V2029UploadSafeMetadata) uploadReco
 	if len(row.ContentSHA256) > 0 {
 		record.ContentSHA256 = hex.EncodeToString(row.ContentSHA256)
 	}
+	if row.ReadyAt.Valid {
+		record.ReadyAt = row.ReadyAt.Time.UTC()
+	}
 	return record
 }
 
@@ -454,10 +515,12 @@ func uploadRecordFromCancelled(row coredb.V2029CancelledUploadMetadata) uploadRe
 var _ UploadTransactions = (*PostgresUploadStore)(nil)
 var _ UploadFinalizationStore = (*PostgresUploadStore)(nil)
 var _ UploadAccessStore = (*PostgresUploadStore)(nil)
+var _ UploadReadinessStore = (*PostgresUploadStore)(nil)
 var _ StorageReferenceInventoryStore = (*PostgresUploadStore)(nil)
 var _ uploadTransaction = postgresUploadTransaction{}
 var _ uploadFinalizationTransaction = postgresUploadTransaction{}
 var _ uploadAccessTransaction = postgresUploadTransaction{}
+var _ uploadReadinessTransaction = postgresUploadTransaction{}
 var _ storageReferenceInventoryTransaction = postgresUploadTransaction{}
 
 func uploadStateError(err error) error {

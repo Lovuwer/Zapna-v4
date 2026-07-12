@@ -85,6 +85,7 @@ type uploadRecord struct {
 	AttemptCount             int32
 	CreatedAt                time.Time
 	UpdatedAt                time.Time
+	ReadyAt                  time.Time
 }
 
 // uploadTransactions is the shared atomic boundary for all public upload
