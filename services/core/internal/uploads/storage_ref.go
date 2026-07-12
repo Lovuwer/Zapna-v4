@@ -44,6 +44,11 @@ type storageReferenceKey struct {
 	Material []byte
 }
 
+type StorageReferenceKeyConfig struct {
+	ID       string
+	Material []byte
+}
+
 type storageReferenceKeyring struct {
 	primaryID string
 	keys      map[string][]byte
@@ -91,6 +96,17 @@ func newStorageReferenceKeyring(primary storageReferenceKey, decryptOnly ...stor
 		materialOwners[digest] = key.ID
 	}
 	return &storageReferenceKeyring{primaryID: primary.ID, keys: keys}, nil
+}
+
+func NewStorageReferenceKeyring(primary StorageReferenceKeyConfig, decryptOnly ...StorageReferenceKeyConfig) (*storageReferenceKeyring, error) {
+	secondary := make([]storageReferenceKey, len(decryptOnly))
+	for index, key := range decryptOnly {
+		secondary[index] = storageReferenceKey{ID: key.ID, Material: key.Material}
+	}
+	return newStorageReferenceKeyring(
+		storageReferenceKey{ID: primary.ID, Material: primary.Material},
+		secondary...,
+	)
 }
 
 func (keyring *storageReferenceKeyring) seal(context storageReferenceContext, reference storageReference) ([]byte, error) {

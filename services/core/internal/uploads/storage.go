@@ -1,0 +1,41 @@
+package uploads
+
+import (
+	"context"
+	"io"
+	"time"
+)
+
+type uploadTransferConstraints struct {
+	ContentType string
+	SizeBytes   int64
+	SHA256      string
+}
+
+type signedTransferTarget struct {
+	URL       string            `json:"url"`
+	Fields    map[string]string `json:"fields"`
+	ExpiresAt time.Time         `json:"expires_at"`
+}
+
+type uploadObjectInspection struct {
+	VersionID            string
+	ContentLength        int64
+	DeclaredContentType  string
+	DeclaredChecksum     string
+	ServerSideEncryption string
+	KMSKeyID             string
+	DeclaredMetadata     map[string]string
+}
+
+// UploadStorage is the only upload-domain boundary that may turn a sealed
+// storage reference into provider authority. Signed material is returned only
+// by SignTransferTarget and is never represented by safe metadata.
+type UploadStorage interface {
+	CreatePendingReference(ctx context.Context, referenceContext storageReferenceContext) ([]byte, error)
+	SignTransferTarget(ctx context.Context, referenceContext storageReferenceContext, sealedReference []byte, constraints uploadTransferConstraints) (signedTransferTarget, error)
+	InspectPending(ctx context.Context, referenceContext storageReferenceContext, sealedReference []byte) (uploadObjectInspection, error)
+	SealFinalizedReference(pendingContext storageReferenceContext, finalizedContext storageReferenceContext, sealedPending []byte, versionID string) ([]byte, error)
+	OpenFinalized(ctx context.Context, referenceContext storageReferenceContext, sealedReference []byte, maximumBytes int64) (io.ReadCloser, error)
+	DeleteFinalized(ctx context.Context, referenceContext storageReferenceContext, sealedReference []byte) error
+}
