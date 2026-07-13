@@ -153,7 +153,7 @@ found adjacent ownership, lifecycle, and evidence defects:
 - [x] Plan 07 owns V2-029 API-gate dispatch/route-root recognition, route/namespace parity checks, contract snapshots, and generated client output; it reuses rather than recreates Plan 02 namespace truth.
 - [ ] Plan 08 remains the umbrella owner for upload observability, runbooks, rollback evidence, and readiness-gate completion.
 - [ ] Plan 09 is an independent review/evidence slice, not an implementation slice.
-- [ ] Plan 10 owns provider-neutral S3 configuration, endpoint/addressing/KMS policy, the V2-033 safe stock-sheet byte handle, and V2-033/V2-025/V2-024 provider-transparency regression gates.
+- [x] Plan 10 owns provider-neutral S3 configuration, endpoint/addressing/KMS policy, the V2-033 safe stock-sheet byte handle, and V2-033/V2-025/V2-024 provider-transparency regression gates.
 - [ ] Plan 11 owns the pinned SeaweedFS/OpenBao Docker release-candidate topology, external-secret/TLS policy, and real S3/KMS capability evidence.
 - [ ] Plan 12 owns sealed variant version authority, the shared variant-origin module/private route, and Nginx authenticated caching.
 - [ ] Plan 13 owns independent-target backup, offline restore/re-seal, clean-room recovery, and the amended operational evidence that unblocks Plan 08.
@@ -191,7 +191,7 @@ The execution is deliberately serial where files overlap. `postgres_store.go`, r
 - [x] Plan 06 completed on 2026-07-12 with clean auth/runtime and data/privacy Luna rereviews, Terra slice-scope approval, real PostgreSQL upgrade evidence, and evidence in `docs/release/production-readiness/v2-029/plan-06-verification.md`.
 - [x] Plan 07 completed on 2026-07-12 with the full-service/storefront split, exact DB/runtime/client reconciliation, clean Luna/Terra review loops, and evidence in `docs/release/production-readiness/v2-029/plan-07-verification.md`.
 - [x] Provider-neutral self-hosted amendment design approved, committed as `35149df`, and expanded into Plans 10 through 13 on 2026-07-13.
-- [ ] Plan 10 is planned: provider-neutral S3 configuration and zero V2-033/V2-025/V2-024 contract drift.
+- [ ] Plan 10 implementation and deterministic verification completed on 2026-07-13 with zero V2-033/V2-025/V2-024 contract drift. Independent Task 6 review and live PostgreSQL/S3 execution remain pending; evidence: `docs/release/production-readiness/v2-029/plan-10-verification.md`.
 - [ ] Plan 11 is planned: pinned SeaweedFS/OpenBao single-node release-candidate stack.
 - [ ] Plan 12 is planned: exact-version variant origin and authenticated Nginx cache.
 - [ ] Plan 13 is planned: independent S3 backup target, restore/re-seal, operations, and amended evidence.
@@ -216,7 +216,7 @@ Each slice owns `docs/release/production-readiness/v2-029/plan-XX-verification.m
 | 07 | Complete | Phase A `0f6132a8c8a6a8266bf34162f6ef544eee834f71`; Phase B `23f4cfbb8770e6350506a924b4c3399ed4f99fe6` through `377204d10a3ca8d4d21909499b736f7367953c6f`; evidence/status `b2b7f30ab56a1a7ec984eba254008cf6e2b2dac2` | `docs/release/production-readiness/v2-029/plan-07-verification.md` | `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | None in slice scope |
 | 08 | Reopened by amendment | `f321fe8` through `86d0e4e`; prior evidence/status `b77fbab` | `docs/release/production-readiness/v2-029/plan-08-verification.md` | Prior `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY`; fresh review required | Plans 10–13 and amended Docker release-candidate evidence incomplete |
 | 09 | Blocked before freeze | — | `docs/release/production-readiness/v2-029/plan-09-verification.md` | `BLOCK_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | Plans 08 and 10–13 incomplete; no candidate freeze may run |
-| 10 | Planned | — | `docs/release/production-readiness/v2-029/plan-10-verification.md` | Pending | Provider-neutral S3 contract not implemented |
+| 10 | In review; live integration blocked | `11588ea` through `4fc57c5`; scoped Task 6 authority/evidence commit reported in the handoff | `docs/release/production-readiness/v2-029/plan-10-verification.md` | Tasks 1-5 clean/approved at their recorded ranges; Task 6 Terra/Luna review pending; `BLOCK_NOT_PRODUCTION_READY` | Task 6 review and live PostgreSQL/S3 execution; Plans 11-13, reopened Plan 08, and Plan 09 remain production-readiness blockers |
 | 11 | Planned | — | `docs/release/production-readiness/v2-029/plan-11-verification.md` | Pending | SeaweedFS/OpenBao release-candidate stack not implemented |
 | 12 | Planned | — | `docs/release/production-readiness/v2-029/plan-12-verification.md` | Pending | Authenticated variant cache not implemented |
 | 13 | Planned | — | `docs/release/production-readiness/v2-029/plan-13-verification.md` | Pending | Independent backup/restore and amended evidence not implemented |
