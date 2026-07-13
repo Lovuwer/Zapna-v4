@@ -236,6 +236,33 @@ test("V2-029 database gate accepts the exact upload persistence contract", async
   }
 });
 
+test("V2-029 database gate rejects drift in the sealed ready-source projection", async () => {
+  const canonical = validV2029UploadQueriesFixture();
+  const drifts = [
+    ["wildcard projection", "SELECT tenant_id, store_id, outlet_id, upload_id, kind, state, scan_state,\n       processing_state, detected_content_type, final_size_bytes,\n       content_sha256, ready_at, storage_reference_envelope", "SELECT *"],
+    ["missing sealed reference", ", storage_reference_envelope\nFROM upload_object", "\nFROM upload_object"],
+    ["extra persisted field", "storage_reference_envelope\nFROM upload_object", "storage_reference_envelope, original_filename\nFROM upload_object"],
+    ["kind filter changes denial semantics", "  AND upload_id = @upload_id::uuid;", "  AND upload_id = @upload_id::uuid\n  AND kind = 'stock_sheet';"],
+  ];
+
+  for (const [name, expected, replacement] of drifts) {
+    const root = await fixtureRoot(`zapna-db-gate-v2029-source-${name.replaceAll(" ", "-")}`);
+    await writeV2029Migration(root, validV2029UploadMigrationFixture());
+    await writeV2029Queries(root, mutateV2029QueryDefinition(
+      canonical,
+      "GetV2029ReadyStockSheetSourceCandidate",
+      (definition) => definition.replace(expected, replacement),
+    ));
+
+    const checks = await dbGate.collectDatabaseMigrationChecks(root);
+    assert.equal(
+      checks.find((check) => check.code === "DRIFT-DB-V2-029-SAFE-QUERY")?.status,
+      "fail",
+      `${name} must fail the recurring V2-029 read-projection gate`,
+    );
+  }
+});
+
 test("V2-029 database gate rejects multiple sqlc owners and raw facade SQL", async () => {
   const drifts = [
     {
@@ -487,6 +514,7 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
     ["FailV2029UploadValidation", ""],
     ["QueueV2029UploadForScan", ""],
     ["CancelV2029PendingUpload", ""],
+    ["GetV2029ReadyStockSheetSourceCandidate", ""],
     ["GetV2029CleanStockSheetReadiness", ""],
     ["GetV2029CleanProductImageReadiness", "safe."],
     ["InsertV2029ProductImageVariantSet", "upload."],

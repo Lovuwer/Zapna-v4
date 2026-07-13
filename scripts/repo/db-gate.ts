@@ -653,6 +653,7 @@ const v2029TenantScopedQueryNames = [
   "CancelV2029PendingUpload",
   "GetV2029UploadSafeMetadata",
   "GetV2029UploadAuthorizationProjection",
+  "GetV2029ReadyStockSheetSourceCandidate",
   "GetV2029CleanStockSheetReadiness",
   "GetV2029CleanProductImageReadiness",
   "InsertV2029ProductImageVariantSet",
@@ -3772,8 +3773,8 @@ function v2029UploadDatabaseChecks(
   const supportAuthorityIsStrict =
     v2029ViewsAreExact(activeSQL) &&
     v2029SupportAuthorityConsumersAreStrict(querySQL);
-  const safeReadQueriesAreStrict =
-    v2029ViewsAreExact(activeSQL) && v2029SafeReadQueriesAreStrict(querySQL);
+  const readProjectionQueriesAreStrict =
+    v2029ViewsAreExact(activeSQL) && v2029ReadProjectionQueriesAreStrict(querySQL);
   const workerRecoveryQueriesAreStrict =
     v2029WorkerRecoveryQueriesAreStrict(querySQL);
   const workerTimingContractIsStrict =
@@ -3858,10 +3859,10 @@ function v2029UploadDatabaseChecks(
       [v2029UploadMigrationPath, v2029UploadQueriesPath],
     ),
     check(
-      safeReadQueriesAreStrict,
+      readProjectionQueriesAreStrict,
       "DRIFT-DB-V2-029-SAFE-QUERY",
-      "V2-029 safe metadata and readiness reads use exact scoped projections without sealed transfer material or wildcards.",
-      "Restore exact allowlisted result columns and tenant/store/outlet/upload plus readiness predicates on all three V2-029 safe read queries.",
+      "V2-029 safe metadata/readiness reads and the internal sealed ready-source read use exact scoped projections without wildcard or extra authority.",
+      "Restore exact allowlisted result columns and tenant/store/outlet/upload predicates on every V2-029 read projection; keep sealed authority confined to the dedicated source query.",
       [v2029UploadQueriesPath],
     ),
     check(
@@ -5440,7 +5441,7 @@ function v2029QueryHasSingleCall(sql, queryName, callPattern) {
   );
 }
 
-function v2029SafeReadQueriesAreStrict(sql) {
+function v2029ReadProjectionQueriesAreStrict(sql) {
   return (
     v2029SafeViewConsumerIsStrict(sql, {
       name: "GetV2029UploadSafeMetadata",
@@ -5451,6 +5452,12 @@ function v2029SafeReadQueriesAreStrict(sql) {
         "upload_id = $4",
       ],
     }) &&
+    v2029NamedQueryBodyIsExact(
+      sql,
+      "GetV2029ReadyStockSheetSourceCandidate",
+      "one",
+      "SELECT tenant_id, store_id, outlet_id, upload_id, kind, state, scan_state, processing_state, detected_content_type, final_size_bytes, content_sha256, ready_at, storage_reference_envelope FROM upload_object WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid AND outlet_id = @outlet_id::uuid AND upload_id = @upload_id::uuid",
+    ) &&
     v2029SafeViewConsumerIsStrict(sql, {
       name: "GetV2029CleanStockSheetReadiness",
       predicates: [
