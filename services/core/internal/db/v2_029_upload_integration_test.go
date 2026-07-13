@@ -123,6 +123,48 @@ func TestV2029UploadRLSLifecycleAndLineage(t *testing.T) {
 		}
 	})
 
+	t.Run("ready stock sheet source projection requires exact tenant scope", func(t *testing.T) {
+		params := GetV2029ReadyStockSheetSourceCandidateParams{
+			TenantID: scopeA.tenantID,
+			StoreID:  scopeA.storeID,
+			OutletID: scopeA.outletID,
+			UploadID: uploadA,
+		}
+		if _, err := NewV2029Queries(pool).GetV2029ReadyStockSheetSourceCandidate(ctx, params); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("source projection without tenant context error = %v, want pgx.ErrNoRows", err)
+		}
+
+		var candidate V2029ReadyStockSheetSourceCandidate
+		if err := WithTenant(ctx, pool, v2029TenantContext(scopeA), func(ctx context.Context, tx Tx) error {
+			var err error
+			candidate, err = NewV2029Queries(tx).GetV2029ReadyStockSheetSourceCandidate(ctx, params)
+			return err
+		}); err != nil {
+			t.Fatalf("exact-scope source projection: %v", err)
+		}
+		if candidate.TenantID != scopeA.tenantID || candidate.StoreID != scopeA.storeID ||
+			candidate.OutletID != scopeA.outletID || candidate.UploadID != uploadA || len(candidate.StorageReferenceEnvelope) == 0 {
+			t.Fatalf("source candidate scope/id/envelope length = %s/%s/%s/%s/%d, want exact requested scope and non-empty envelope",
+				candidate.TenantID, candidate.StoreID, candidate.OutletID, candidate.UploadID, len(candidate.StorageReferenceEnvelope))
+		}
+
+		wrongOutlet := params
+		wrongOutlet.OutletID = scopeA.otherOutlet
+		if err := WithTenant(ctx, pool, v2029TenantContext(scopeA), func(ctx context.Context, tx Tx) error {
+			_, err := NewV2029Queries(tx).GetV2029ReadyStockSheetSourceCandidate(ctx, wrongOutlet)
+			return err
+		}); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("cross-outlet source projection error = %v, want pgx.ErrNoRows", err)
+		}
+
+		if err := WithTenant(ctx, pool, v2029TenantContext(scopeB), func(ctx context.Context, tx Tx) error {
+			_, err := NewV2029Queries(tx).GetV2029ReadyStockSheetSourceCandidate(ctx, params)
+			return err
+		}); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("cross-tenant source projection error = %v, want pgx.ErrNoRows", err)
+		}
+	})
+
 	t.Run("safe projection is outlet scoped and omits sealed internals", func(t *testing.T) {
 		var safe V2029UploadSafeMetadata
 		if err := WithTenant(ctx, pool, v2029TenantContext(scopeA), func(ctx context.Context, tx Tx) error {

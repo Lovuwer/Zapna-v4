@@ -81,6 +81,19 @@ func (store *PostgresUploadStore) WithReadinessTenant(
 	})
 }
 
+func (store *PostgresUploadStore) WithReadyStockSheetSourceTenant(
+	ctx context.Context,
+	request UploadRequestContext,
+	fn func(context.Context, readyStockSheetSourceTransaction) error,
+) error {
+	if fn == nil {
+		return ErrUploadConfiguration
+	}
+	return store.withTenant(ctx, request, func(ctx context.Context, transaction postgresUploadTransaction) error {
+		return fn(ctx, transaction)
+	})
+}
+
 func (store *PostgresUploadStore) WithInventoryTenant(
 	ctx context.Context,
 	request UploadRequestContext,
@@ -248,6 +261,39 @@ func (transaction postgresUploadTransaction) GetStockSheetReadiness(ctx context.
 		return uploadRecord{}, err
 	}
 	return uploadRecordFromSafeMetadata(row), nil
+}
+
+func (transaction postgresUploadTransaction) GetReadyStockSheetSourceCandidate(ctx context.Context, scope Scope, uploadID string) (readyStockSheetSourceCandidate, error) {
+	row, err := transaction.queries.GetV2029ReadyStockSheetSourceCandidate(ctx, coredb.GetV2029ReadyStockSheetSourceCandidateParams{
+		TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID, UploadID: uploadID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return readyStockSheetSourceCandidate{}, ErrUploadNotFound
+	}
+	if err != nil {
+		return readyStockSheetSourceCandidate{}, err
+	}
+	candidate := readyStockSheetSourceCandidate{
+		cleanStockSheetEligibility: cleanStockSheetEligibility{
+			Scope:    Scope{TenantID: row.TenantID, StoreID: row.StoreID, OutletID: row.OutletID},
+			UploadID: row.UploadID, Kind: UploadKind(row.Kind), State: LifecycleState(row.State),
+			ScanState: ScanState(row.ScanState), ProcessingState: ProcessingState(row.ProcessingState),
+		},
+		SealedStorageReference: append([]byte(nil), row.StorageReferenceEnvelope...),
+	}
+	if row.DetectedContentType.Valid {
+		candidate.DetectedContentType = row.DetectedContentType.String
+	}
+	if row.FinalSizeBytes.Valid {
+		candidate.FinalSizeBytes = row.FinalSizeBytes.Int64
+	}
+	if len(row.ContentSHA256) > 0 {
+		candidate.ContentSHA256 = hex.EncodeToString(row.ContentSHA256)
+	}
+	if row.ReadyAt.Valid {
+		candidate.ReadyAt = row.ReadyAt.Time.UTC()
+	}
+	return candidate, nil
 }
 
 func (transaction postgresUploadTransaction) GetProductImageReadiness(ctx context.Context, scope Scope, uploadID string) (uploadRecord, error) {

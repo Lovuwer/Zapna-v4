@@ -1157,6 +1157,66 @@ func (q *Queries) GetV2029ExactUploadSupportCaseBinding(ctx context.Context, arg
 	return i, err
 }
 
+const getV2029ReadyStockSheetSourceCandidate = `-- name: GetV2029ReadyStockSheetSourceCandidate :one
+SELECT tenant_id, store_id, outlet_id, upload_id, kind, state, scan_state,
+       processing_state, detected_content_type, final_size_bytes,
+       content_sha256, ready_at, storage_reference_envelope
+FROM upload_object
+WHERE tenant_id = $1::uuid
+  AND store_id = $2::uuid
+  AND outlet_id = $3::uuid
+  AND upload_id = $4::uuid
+`
+
+type GetV2029ReadyStockSheetSourceCandidateParams struct {
+	TenantID string
+	StoreID  string
+	OutletID string
+	UploadID string
+}
+
+type GetV2029ReadyStockSheetSourceCandidateRow struct {
+	TenantID                 string
+	StoreID                  string
+	OutletID                 string
+	UploadID                 string
+	Kind                     string
+	State                    string
+	ScanState                string
+	ProcessingState          string
+	DetectedContentType      sql.NullString
+	FinalSizeBytes           sql.NullInt64
+	ContentSHA256            []byte
+	ReadyAt                  sql.NullTime
+	StorageReferenceEnvelope []byte
+}
+
+func (q *Queries) GetV2029ReadyStockSheetSourceCandidate(ctx context.Context, arg GetV2029ReadyStockSheetSourceCandidateParams) (GetV2029ReadyStockSheetSourceCandidateRow, error) {
+	row := q.db.QueryRow(ctx, getV2029ReadyStockSheetSourceCandidate,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.UploadID,
+	)
+	var i GetV2029ReadyStockSheetSourceCandidateRow
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.OutletID,
+		&i.UploadID,
+		&i.Kind,
+		&i.State,
+		&i.ScanState,
+		&i.ProcessingState,
+		&i.DetectedContentType,
+		&i.FinalSizeBytes,
+		&i.ContentSHA256,
+		&i.ReadyAt,
+		&i.StorageReferenceEnvelope,
+	)
+	return i, err
+}
+
 const getV2029UploadAuthorizationProjection = `-- name: GetV2029UploadAuthorizationProjection :one
 SELECT uploaded_by_actor_id, state
 FROM upload_object

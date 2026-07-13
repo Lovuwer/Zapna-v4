@@ -31,6 +31,71 @@ type UploadReadinessService struct {
 	guardTelemetry UploadGuardTelemetry
 }
 
+type cleanStockSheetEligibility struct {
+	Scope               Scope
+	UploadID            string
+	Kind                UploadKind
+	State               LifecycleState
+	ScanState           ScanState
+	ProcessingState     ProcessingState
+	DetectedContentType string
+	FinalSizeBytes      int64
+	ContentSHA256       string
+	ReadyAt             time.Time
+}
+
+func cleanStockSheetEligibilityFromRecord(record uploadRecord) cleanStockSheetEligibility {
+	return cleanStockSheetEligibility{
+		Scope: record.Scope, UploadID: record.UploadID, Kind: record.Kind,
+		State: record.State, ScanState: record.ScanState, ProcessingState: record.ProcessingState,
+		DetectedContentType: record.DetectedContentType, FinalSizeBytes: record.FinalSizeBytes,
+		ContentSHA256: record.ContentSHA256, ReadyAt: record.ReadyAt,
+	}
+}
+
+func evaluateCleanStockSheetReadiness(candidate cleanStockSheetEligibility, scope Scope, uploadID string) (StockSheetReadiness, error) {
+	if candidate.UploadID != uploadID || !scope.Matches(candidate.Scope) || candidate.Kind != KindStockSheet {
+		return StockSheetReadiness{}, ErrUploadNotFound
+	}
+	if !candidate.Scope.Complete() || !knownLifecycleState(candidate.State) || !knownScanState(candidate.ScanState) ||
+		!knownProcessingState(candidate.ProcessingState) {
+		return StockSheetReadiness{}, ErrUploadDependency
+	}
+	readiness, ready := ShapeSafeReadiness(SafeMetadata{
+		Scope: candidate.Scope, UploadID: candidate.UploadID, Kind: candidate.Kind,
+		State: candidate.State, ScanState: candidate.ScanState, ProcessingState: candidate.ProcessingState,
+		DetectedContentType: candidate.DetectedContentType, FinalSizeBytes: candidate.FinalSizeBytes,
+		ContentSHA256: candidate.ContentSHA256, ReadyAt: candidate.ReadyAt,
+	})
+	if !ready.OK() {
+		return StockSheetReadiness{}, ready.Issues[0]
+	}
+	if readiness.ReadyAt.IsZero() || readiness.ReadyAt.Location() != time.UTC ||
+		!validLowercaseSHA256(readiness.ContentSHA256) || readiness.DetectedContentType == "" || readiness.FinalSizeBytes <= 0 {
+		return StockSheetReadiness{}, ErrUploadDependency
+	}
+	return StockSheetReadiness{
+		Scope: readiness.Scope, UploadID: readiness.UploadID, Kind: readiness.Kind,
+		ContentSHA256: readiness.ContentSHA256, DetectedContentType: readiness.DetectedContentType,
+		FinalSizeBytes: readiness.FinalSizeBytes, ReadyAt: readiness.ReadyAt, State: readiness.State,
+	}, nil
+}
+
+type readinessAuditSubject struct {
+	Scope    Scope
+	UploadID string
+	Kind     UploadKind
+	State    LifecycleState
+}
+
+func readinessSubjectFromRecord(record uploadRecord) readinessAuditSubject {
+	return readinessAuditSubject{Scope: record.Scope, UploadID: record.UploadID, Kind: record.Kind, State: record.State}
+}
+
+func readinessSubjectFromCleanStockSheet(candidate cleanStockSheetEligibility) readinessAuditSubject {
+	return readinessAuditSubject{Scope: candidate.Scope, UploadID: candidate.UploadID, Kind: candidate.Kind, State: candidate.State}
+}
+
 func NewUploadReadinessService(store UploadReadinessStore, now func() time.Time, guardTelemetry ...UploadGuardTelemetry) *UploadReadinessService {
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
@@ -52,16 +117,13 @@ func (service *UploadReadinessService) ReadyForParse(ctx context.Context, reques
 		if err != nil {
 			return classifyReadinessMiss(ctx, tx, request.Scope, uploadID, KindStockSheet, err)
 		}
-		readiness, err := safeReadinessFromRecord(record, KindStockSheet)
+		candidate := cleanStockSheetEligibilityFromRecord(record)
+		readiness, err := evaluateCleanStockSheetReadiness(candidate, request.Scope, uploadID)
 		if err != nil {
 			return err
 		}
-		result = StockSheetReadiness{
-			Scope: readiness.Scope, UploadID: readiness.UploadID, Kind: readiness.Kind,
-			ContentSHA256: readiness.ContentSHA256, DetectedContentType: readiness.DetectedContentType,
-			FinalSizeBytes: readiness.FinalSizeBytes, ReadyAt: readiness.ReadyAt, State: readiness.State,
-		}
-		return tx.WriteAudit(ctx, readinessAudit(request, record, "upload.ready_for_parse.read", "getUploadReadyForParse", service.now().UTC(), nil))
+		result = readiness
+		return tx.WriteAudit(ctx, readinessAudit(request, readinessSubjectFromCleanStockSheet(candidate), "upload.ready_for_parse.read", "getUploadReadyForParse", service.now().UTC(), nil))
 	})
 	if err != nil {
 		return StockSheetReadiness{}, mapReadinessError(err)
@@ -105,7 +167,7 @@ func (service *UploadReadinessService) ReadyImage(ctx context.Context, request U
 			Scope: readiness.Scope, UploadID: readiness.UploadID, ContentSHA256: readiness.ContentSHA256,
 			ReadyAt: readiness.ReadyAt, Variants: variants,
 		}
-		return tx.WriteAudit(ctx, readinessAudit(request, record, "upload.ready_image.read", "getUploadReadyImage", service.now().UTC(), map[string]any{"variant_count": len(variants)}))
+		return tx.WriteAudit(ctx, readinessAudit(request, readinessSubjectFromRecord(record), "upload.ready_image.read", "getUploadReadyImage", service.now().UTC(), map[string]any{"variant_count": len(variants)}))
 	})
 	if err != nil {
 		return ProductImageReadiness{}, mapReadinessError(err)
@@ -147,6 +209,13 @@ func classifyReadinessMiss(ctx context.Context, tx uploadReadinessTransaction, s
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, ErrUploadNotFound) {
 			return ErrUploadNotFound
+		}
+		return err
+	}
+	if expectedKind == KindStockSheet {
+		_, err = evaluateCleanStockSheetReadiness(cleanStockSheetEligibilityFromRecord(record), scope, uploadID)
+		if err == nil {
+			return ErrUploadDependency
 		}
 		return err
 	}
@@ -203,16 +272,16 @@ func safeProcessedVariantReference(value string) bool {
 	return parsed.Host == "" && strings.HasPrefix(parsed.Path, "/") && !strings.HasPrefix(parsed.Path, "//")
 }
 
-func readinessAudit(request UploadRequestContext, record uploadRecord, capability string, operationID string, now time.Time, safeNew map[string]any) audit.Entry {
+func readinessAudit(request UploadRequestContext, subject readinessAuditSubject, capability string, operationID string, now time.Time, safeNew map[string]any) audit.Entry {
 	if safeNew == nil {
 		safeNew = map[string]any{}
 	}
-	safeNew["kind"] = string(record.Kind)
-	safeNew["state"] = string(record.State)
+	safeNew["kind"] = string(subject.Kind)
+	safeNew["state"] = string(subject.State)
 	return audit.Entry{
-		TenantID: record.Scope.TenantID, RequestID: request.RequestID, TraceID: request.TraceID,
+		TenantID: subject.Scope.TenantID, RequestID: request.RequestID, TraceID: request.TraceID,
 		ActorType: request.ActorType, ActorID: request.ActorID, Capability: capability,
-		Action: capability, TargetType: uploadResourceType, TargetID: record.UploadID,
+		Action: capability, TargetType: uploadResourceType, TargetID: subject.UploadID,
 		Decision: "allow", Reason: "ready", SafeNew: safeNew,
 		RetentionClass: audit.RetentionClassOperationalAudit, CreatedAt: now,
 		OperationID: operationID, HighRiskAbortable: true,

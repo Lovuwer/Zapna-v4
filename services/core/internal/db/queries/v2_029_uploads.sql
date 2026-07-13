@@ -147,6 +147,16 @@ WHERE tenant_id = @tenant_id::uuid
   AND upload_id = @upload_id::uuid
   AND state <> 'deleted';
 
+-- name: GetV2029ReadyStockSheetSourceCandidate :one
+SELECT tenant_id, store_id, outlet_id, upload_id, kind, state, scan_state,
+       processing_state, detected_content_type, final_size_bytes,
+       content_sha256, ready_at, storage_reference_envelope
+FROM upload_object
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND upload_id = @upload_id::uuid;
+
 -- name: GetV2029CleanStockSheetReadiness :one
 SELECT safe.*
 FROM v2029_upload_safe_metadata safe

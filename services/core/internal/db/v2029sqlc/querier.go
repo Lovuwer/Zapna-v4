@@ -24,6 +24,7 @@ type Querier interface {
 	GetV2029CleanProductImageReadiness(ctx context.Context, arg GetV2029CleanProductImageReadinessParams) (V2029UploadSafeMetadatum, error)
 	GetV2029CleanStockSheetReadiness(ctx context.Context, arg GetV2029CleanStockSheetReadinessParams) (V2029UploadSafeMetadatum, error)
 	GetV2029ExactUploadSupportCaseBinding(ctx context.Context, arg GetV2029ExactUploadSupportCaseBindingParams) (UploadSupportCaseScope, error)
+	GetV2029ReadyStockSheetSourceCandidate(ctx context.Context, arg GetV2029ReadyStockSheetSourceCandidateParams) (GetV2029ReadyStockSheetSourceCandidateRow, error)
 	GetV2029UploadAuthorizationProjection(ctx context.Context, arg GetV2029UploadAuthorizationProjectionParams) (GetV2029UploadAuthorizationProjectionRow, error)
 	GetV2029UploadForCancel(ctx context.Context, arg GetV2029UploadForCancelParams) (UploadObject, error)
 	GetV2029UploadForFinalize(ctx context.Context, arg GetV2029UploadForFinalizeParams) (UploadObject, error)
