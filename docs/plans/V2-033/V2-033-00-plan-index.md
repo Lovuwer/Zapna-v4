@@ -27,7 +27,7 @@
 - Auth/capability/audit: V2-026; use existing capability metadata, protected-route guard, support case binding, and audit writers.
 - Route/OpenAPI/generated clients: V2-050; use `RouteRecord`, `/v1`, internal API versioning, OpenAPI snapshots, and the existing TypeScript client.
 - Release evidence/gates: V2-001/V2-004/V2-050 tooling under `scripts/repo`, `scripts/launch`, and `docs/release/production-readiness`.
-- Upload dependency: V2-029 clean `stock_sheet` readiness DTO and safe byte handle. Current `main` does not implement it; Plan 09 blocks rather than creating a substitute.
+- Upload dependency: V2-029 clean `stock_sheet` readiness DTO and safe byte handle. The ready DTO intentionally carries no internal `scan_state`; parse-start consumes metadata only, and the Plan 11 worker alone drains/checks the byte handle. Current `main` does not implement it; Plan 09 blocks rather than creating a substitute.
 - Downstream contract owners: V2-035 receives scrubbed samples only; V2-025 receives staged references and safe candidate values only; V2-024 remains canonical after approved apply.
 - Forbidden/deferred foundation: V2-048 is not a Phase 1 dependency. No new route, auth, flag, upload, event, retention, adapter, or catalog foundation is introduced.
 

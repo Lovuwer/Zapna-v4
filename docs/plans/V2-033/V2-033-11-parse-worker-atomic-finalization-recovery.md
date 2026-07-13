@@ -37,6 +37,7 @@ The active V2-033 state machine controls. Supplemental retry/checkpoint mechanic
 - [ ] Write failing tests for tenant reload, spoofed payload denial, checksum/type mismatch, parser selection, CSV/XLSX disabled state, checkpoints, cancellation, emergency stop, crash before/after row inserts, retry replay, idempotency completion failure, finalization rollback, superseded run, and handoff visibility.
 - [ ] Register a River job whose payload contains only parse-run ID and opaque request/idempotency references. Resolve tenant/store/outlet/upload/parser version/state from the run before entering `DBTenantRunner.WithTenant`.
 - [ ] Transition `created -> upload_verified -> parsing` only after revalidating V2-029 clean readiness, exact checksum, scope, source format, guards, and emergency stop.
+- [ ] Open the V2-029 safe byte handle only after that worker-side readiness check. Drain it through the terminal checksum/size verification result and check `Close`; never ignore a deferred close error. Early close, short read, checksum mismatch, or provider failure rolls the parsing transaction back and maps to the existing safe failure state.
 - [ ] Stream parser output into the caller transaction in bounded insert batches while keeping the run non-handoffable. Do not hold all rows in memory and do not commit visible rows in independent transactions.
 - [ ] Finalize staged/error/ignored counts and `staged` state in the same transaction as the last row writes. In that transaction, mark any prior eligible run for the same scoped upload `superseded` without modifying its staged rows. Any transaction abort leaves no final rows, completed counts, or supersede transition.
 - [ ] Use durable worker idempotency keyed by parse run/parser version/checksum. Exact retries clean or replace uncommitted work deterministically; a completed staged run becomes a no-op replay; conflicting parser/checksum identity fails closed.
@@ -56,4 +57,5 @@ $env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:5432/za
 - [ ] Worker authority is reloaded from the source record and scoped by V2-004 tenant transactions.
 - [ ] Final rows/counts/staged state become visible atomically or not at all.
 - [ ] Retries, cancellation, emergency stop, checksum drift, and crashes preserve idempotency and audit.
+- [ ] No parser success is committed unless the V2-029 byte stream reached terminal verification and `Close` succeeded.
 - [ ] Only fully `staged` runs can be consumed downstream.

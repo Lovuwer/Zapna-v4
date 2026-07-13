@@ -4,7 +4,7 @@
 
 **Goal:** Add an idempotent, capability-protected parse-start route that consumes only V2-029 clean stock-sheet readiness and enqueues one scoped parse run.
 
-**Architecture:** The handler resolves trusted actor/tenant context through V2-004/V2-026, requests the accepted V2-029 safe readiness DTO and byte handle, persists a `created` run, and enqueues an opaque run ID. It never accepts object keys, URLs, file paths, raw bytes, parser states, or scope authority from the client.
+**Architecture:** The handler resolves trusted actor/tenant context through V2-004/V2-026, requests only the accepted V2-029 safe readiness metadata, persists a `created` run, and enqueues an opaque run ID. The worker in Plan 11 exclusively opens and consumes the V2-029 safe byte handle. The handler never accepts object keys, URLs, file paths, raw bytes, parser states, or scope authority from the client.
 
 **Tech Stack:** Go 1.26.4, Huma v2, V2-004 route/idempotency/audit, V2-026 capabilities, V2-029 readiness interface, River jobs.
 
@@ -37,7 +37,7 @@ The active V2-033 spec controls. Before editing, prove the accepted V2-029 imple
 
 - [ ] Write failing handler tests for missing capability, wrong tenant/store/outlet, missing idempotency key, disabled parser, emergency stop, V2-029 pending/quarantined/deleted/wrong-kind upload, unsupported type, oversize upload, exact replay, conflicting replay, concurrent duplicate, audit failure, enqueue failure, and success.
 - [ ] Define `POST /v1/imports/parse-runs` with client input limited to opaque `upload_id`, `store_id`, and `outlet_id`; scope remains server-verified, and parser version/source format/checksum come from server dependencies.
-- [ ] Define a narrow `UploadReader` interface backed by the accepted V2-029 internal package/service contract. Validate `kind=stock_sheet`, `state=ready`, `scan_state=clean`, exact scope, checksum, content type, and 50 MiB before side effects.
+- [ ] Define a narrow `UploadReadinessReader` interface backed by the accepted V2-029 internal package/service contract. Validate `kind=stock_sheet`, `state=ready`, exact scope, checksum, content type, and 50 MiB before side effects. The V2-029 ready result is the authority that its internal scan/state/guard predicates passed; its DTO intentionally has no `scan_state`, so V2-033 must not invent or duplicate that field/policy. Parse-start must not open the byte handle, because an intentionally unconsumed/early-closed handle fails verification.
 - [ ] Apply `import.parser.enabled` and `import.parser.emergency_stop` after authorization and scope resolution but before run creation. Guard values cannot bypass readiness, RLS, capability, idempotency, or audit.
 - [ ] Register the route through V2-050 `RouteRecord` metadata with capability, tenant/object binding, idempotency scope `import_parser.parse_run.create`, audit event, stable errors, rate-limit policy, and generated-client tag.
 - [ ] Use the shared V2-004 idempotency record for canonical request hashing. Same key/same request returns the original run response; same key/different request returns `idempotency.key_reuse`; concurrent duplicates produce one run and one job.
@@ -56,6 +56,7 @@ Push-Location services/core; go test ./internal/importparser -run "TestParseRunC
 ## Acceptance Criteria
 
 - [ ] Parse creation consumes only accepted V2-029 clean readiness and trusted server scope.
+- [ ] Parse creation never opens upload bytes; the worker is the sole byte-handle consumer.
 - [ ] Idempotency, capability, audit, guard, and enqueue behavior fail closed and are concurrency tested.
 - [ ] Queue payloads cannot spoof tenant/store/outlet, object key, checksum, or file location.
 - [ ] No substitute V2-029 implementation or parallel route/auth/flag foundation is added.
