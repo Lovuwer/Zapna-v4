@@ -116,12 +116,37 @@ func TestS3StorageConfigPreservesCoreAndPublicBaseURLPolicy(t *testing.T) {
 		{name: "public base localhost", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://localhost/images" }},
 		{name: "public base IPv4 loopback", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://127.0.0.1/images" }},
 		{name: "public base IPv6 loopback", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://[::1]/images" }},
+		{name: "public base shortened IPv4 loopback", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://127.1/images" }},
+		{name: "public base hexadecimal IPv4 loopback", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://0x7f000001/images" }},
+		{name: "public base integer IPv4 loopback", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://2130706433/images" }},
+		{name: "public base octal multipart IPv4 loopback", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://0177.0.0.1/images" }},
+		{name: "public base hexadecimal multipart IPv4 loopback", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://0x7f.0.0.1/images" }},
+		{name: "public base shortened hexadecimal IPv4 loopback", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://0x7f.1/images" }},
+		{name: "public base octal multipart non-loopback IPv4", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://0300.0250.0001.0001/images" }},
+		{name: "public base hexadecimal multipart non-loopback IPv4", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://0xc0.0xa8.0x00.0x01/images" }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := validS3StorageConfigForTest()
 			test.mutate(&config)
 			if err := ValidateS3StorageConfig(config); err == nil {
 				t.Fatal("invalid S3 storage configuration was accepted")
+			}
+		})
+	}
+}
+
+func TestS3StorageConfigAcceptsUnambiguousPublicOriginHosts(t *testing.T) {
+	for _, publicBaseURL := range []string{
+		"https://images.example.test/assets",
+		"https://123.images.example.test/assets",
+		"https://192.0.2.10/assets",
+		"https://[2001:db8::1]/assets",
+	} {
+		t.Run(publicBaseURL, func(t *testing.T) {
+			config := validS3StorageConfigForTest()
+			config.PublicBaseURL = publicBaseURL
+			if err := ValidateS3StorageConfig(config); err != nil {
+				t.Fatalf("ValidateS3StorageConfig() error = %v", err)
 			}
 		})
 	}

@@ -133,7 +133,54 @@ func isLoopbackS3PublicBaseHost(hostname string) bool {
 		return true
 	}
 	address := net.ParseIP(canonicalHostname)
-	return address != nil && address.IsLoopback()
+	if address != nil {
+		return address.IsLoopback()
+	}
+	return looksLikeAmbiguousNumericIPv4Host(canonicalHostname)
+}
+
+// looksLikeAmbiguousNumericIPv4Host rejects the one-to-four-part legacy
+// numeric grammar browsers may canonicalize as IPv4. A host containing any
+// ordinary DNS label remains outside this deliberately narrow boundary.
+func looksLikeAmbiguousNumericIPv4Host(hostname string) bool {
+	parts := strings.Split(hostname, ".")
+	if len(parts) < 1 || len(parts) > 4 {
+		return false
+	}
+	for _, part := range parts {
+		if !isLegacyNumericIPv4Part(part) {
+			return false
+		}
+	}
+	return true
+}
+
+func isLegacyNumericIPv4Part(part string) bool {
+	if len(part) >= 2 && part[0] == '0' && (part[1] == 'x' || part[1] == 'X') {
+		return len(part) > 2 && containsOnlyASCIIHexDigits(part[2:])
+	}
+	return part != "" && containsOnlyASCIIDecimalDigits(part)
+}
+
+func containsOnlyASCIIDecimalDigits(value string) bool {
+	for index := 0; index < len(value); index++ {
+		if value[index] < '0' || value[index] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func containsOnlyASCIIHexDigits(value string) bool {
+	for index := 0; index < len(value); index++ {
+		character := value[index]
+		if (character < '0' || character > '9') &&
+			(character < 'a' || character > 'f') &&
+			(character < 'A' || character > 'F') {
+			return false
+		}
+	}
+	return true
 }
 
 // ValidateS3StorageConfig validates only static provider configuration and
