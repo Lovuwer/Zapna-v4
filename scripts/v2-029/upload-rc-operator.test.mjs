@@ -41,7 +41,7 @@ function successfulOpenBaoRunner({ calls = [], provisioner, runtime, unsealAfter
     if (["create-provisioner", "provision-runtime"].includes(action)) activeOperation = command.input?.split("\n")[1] ?? activeOperation;
     const overridden = onAction?.(action, command, listCount);
     if (overridden !== undefined) return overridden;
-    if (command.argv.includes("unseal")) return { exitCode: 0, stdout: JSON.stringify({ sealed: unsealAfter !== undefined && command.input !== unsealAfter }) };
+    if (command.phase_id === "openbao.unsealed") return { exitCode: 0, stdout: JSON.stringify({ data: { sealed: unsealAfter !== undefined && command.input !== unsealAfter } }) };
     if (action === "list-accessors") {
       listCount += 1;
       const values = listCount === 1 ? ["existing-root-accessor"] : listCount === 2 ? ["existing-root-accessor", provisionerCredential.accessor] : ["existing-root-accessor", provisionerCredential.accessor, runtimeCredential.accessor];
@@ -71,6 +71,21 @@ test("operator start-openbao plan starts and verifies only the KMS phase boundar
       executable: "docker",
       argv: ["compose", "--profile", "operator-bootstrap", "-f", composePath, "exec", "-T", "openbao", "/bin/sh", "-ec", 'test "$(cat /sys/fs/cgroup/memory.swap.current)" = 0 && test "$(cat /sys/fs/cgroup/memory.swap.max)" = 0'],
     },
+  ]);
+});
+
+test("operator plans share one Compose target builder for multiple files and an isolated project", async () => {
+  const { buildOperatorCommandPlan } = await import("./upload-rc-operator.ts");
+  const base = resolve("infra/v2-029-upload-evidence/compose.yaml");
+  const override = resolve("infra/v2-029-upload-evidence/compose.test.yaml");
+  const [start] = buildOperatorCommandPlan("start-openbao", {
+    composePath: base,
+    composePaths: [base, override],
+    projectName: "zapna-v2-029-synthetic-0123456789ab",
+  });
+  assert.deepEqual(start.argv.slice(0, 10), [
+    "compose", "--project-name", "zapna-v2-029-synthetic-0123456789ab",
+    "--profile", "operator-bootstrap", "-f", base, "-f", override, "up",
   ]);
 });
 
@@ -141,7 +156,7 @@ test("concurrent same-role OpenBao workflows ignore and never revoke other opera
     run(command) {
       calls.push(command);
       const action = command.argv.at(-1);
-      if (command.argv.includes("unseal")) return { exitCode: 0, stdout: JSON.stringify({ sealed: false }) };
+      if (command.phase_id === "openbao.unsealed") return { exitCode: 0, stdout: JSON.stringify({ sealed: false }) };
       if (action === "list-accessors") {
         listCount += 1;
         const values = listCount === 1
@@ -186,7 +201,7 @@ test("malformed same-operation OpenBao authority is revoked before root authorit
     run(command) {
       calls.push(command);
       const action = command.argv.at(-1);
-      if (command.argv.includes("unseal")) return { exitCode: 0, stdout: JSON.stringify({ sealed: false }) };
+      if (command.phase_id === "openbao.unsealed") return { exitCode: 0, stdout: JSON.stringify({ sealed: false }) };
       if (action === "list-accessors") return { exitCode: 0, stdout: accessorList(++listCount === 1 ? ["existing-root-accessor"] : ["existing-root-accessor", provisioner.accessor, malformedAccessor]) };
       if (action === "create-provisioner") return { exitCode: 0, stdout: JSON.stringify(provisioner) };
       if (action === "lookup-accessor") {
@@ -219,7 +234,7 @@ test("unrelated and unknown OpenBao accessors are never rollback targets and unk
     run(command) {
       calls.push(command);
       const action = command.argv.at(-1);
-      if (command.argv.includes("unseal")) return { exitCode: 0, stdout: JSON.stringify({ sealed: false }) };
+      if (command.phase_id === "openbao.unsealed") return { exitCode: 0, stdout: JSON.stringify({ sealed: false }) };
       if (action === "list-accessors") return { exitCode: 0, stdout: accessorList(++listCount === 1 ? ["existing-root-accessor"] : ["existing-root-accessor", provisioner.accessor, unrelatedAccessor, unknownAccessor]) };
       if (action === "create-provisioner") return { exitCode: 0, stdout: JSON.stringify(provisioner) };
       if (action === "lookup-accessor") {
@@ -253,7 +268,7 @@ test("provisioner create-response accessor remains rollback-owned when lookup cl
     run(command) {
       calls.push(command);
       const action = command.argv.at(-1);
-      if (command.argv.includes("unseal")) return { exitCode: 0, stdout: JSON.stringify({ sealed: false }) };
+      if (command.phase_id === "openbao.unsealed") return { exitCode: 0, stdout: JSON.stringify({ sealed: false }) };
       if (action === "list-accessors") {
         listCount += 1;
         return { exitCode: 0, stdout: accessorList(listCount === 1 ? ["existing-root-accessor"] : ["existing-root-accessor", concurrent, provisioner.accessor]) };
@@ -291,7 +306,7 @@ test("runtime response-owned cleanup failure revokes provisioner but retains roo
     run(command) {
       calls.push(command);
       const action = command.argv.at(-1);
-      if (command.argv.includes("unseal")) return { exitCode: 0, stdout: JSON.stringify({ sealed: false }) };
+      if (command.phase_id === "openbao.unsealed") return { exitCode: 0, stdout: JSON.stringify({ sealed: false }) };
       if (action === "list-accessors") {
         listCount += 1;
         const accessors = listCount === 1
@@ -363,7 +378,7 @@ test("lost OpenBao runtime response revokes the exact new orphan by accessor bef
     run(command) {
       calls.push(command);
       const action = command.argv.at(-1);
-      if (command.argv.includes("unseal")) return { exitCode: 0, stdout: JSON.stringify({ sealed: false }) };
+      if (command.phase_id === "openbao.unsealed") return { exitCode: 0, stdout: JSON.stringify({ sealed: false }) };
       if (action === "list-accessors") {
         listCount += 1;
         return { exitCode: 0, stdout: accessorList(listCount === 1 ? ["existing-root-accessor"] : listCount === 2 ? ["existing-root-accessor", provisioner.accessor] : ["existing-root-accessor", provisioner.accessor, runtimeAccessor]) };
@@ -398,7 +413,7 @@ test("OpenBao retains root when a lost runtime response cannot be completely rec
     run(command) {
       const action = command.argv.at(-1);
       actions.push(action);
-      if (command.argv.includes("unseal")) return { exitCode: 0, stdout: JSON.stringify({ sealed: false }) };
+      if (command.phase_id === "openbao.unsealed") return { exitCode: 0, stdout: JSON.stringify({ sealed: false }) };
       if (action === "list-accessors") {
         listCount += 1;
         if (listCount === 3) return { exitCode: 9, stdout: "" };
@@ -438,7 +453,12 @@ test("OpenBao provisioning keeps attended secrets off argv and persists only the
   });
 
   assert.equal(report.ok, true, JSON.stringify(report));
-  assert.equal(calls.filter((call) => call.argv.includes("operator") && call.argv.includes("unseal")).length, 2);
+  const unsealCalls = calls.filter((call) => call.phase_id === "openbao.unsealed");
+  assert.equal(unsealCalls.length, 2);
+  for (const call of unsealCalls) {
+    assert.deepEqual(call.argv.slice(-5), ["bao", "write", "-format=json", "sys/unseal", "key=-"]);
+    assert.ok([sentinels.shareOne, sentinels.shareTwo].includes(call.input));
+  }
   assert.deepEqual(writes, [{ path: resolve(tmpdir(), "v2-029-runtime-token"), value: `${sentinels.runtime}\n` }]);
   const publicShape = JSON.stringify({ calls: calls.map(({ executable, argv }) => ({ executable, argv })), report });
   for (const secret of Object.values(sentinels)) assert.doesNotMatch(publicShape, new RegExp(secret));

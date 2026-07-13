@@ -136,13 +136,105 @@ test("Task 2 Compose uses separate persistent secret authorities and real provis
   assert.ok(!compose.services["storage-ingress"].depends_on?.["seaweed-bootstrap"]);
 });
 
+test("OpenBao runs as the pinned image user with writable image-owned persistent mount targets", async () => {
+  const [compose, config] = await Promise.all([
+    readFile(activeComposePath, "utf8").then(parse),
+    readFile(join(repoRoot, "infra/v2-029-upload-evidence/openbao/openbao.hcl"), "utf8"),
+  ]);
+  const openbao = compose.services.openbao;
+  assert.equal(openbao.user, "100:1000");
+  assert.equal(openbao.environment.SKIP_CHOWN, "1");
+  assert.equal(openbao.environment.BAO_SKIP_DROP_ROOT, undefined);
+  assert.ok(openbao.volumes.includes("openbao-data:/openbao/file"));
+  assert.ok(openbao.volumes.includes("openbao-audit:/openbao/logs"));
+  assert.deepEqual(openbao.cap_drop, ["ALL"]);
+  assert.match(config, /file_path\s*=\s*"\/openbao\/logs\/audit\.log"/);
+  assert.match(config, /path\s*=\s*"\/openbao\/file"/);
+  assert.doesNotMatch(config, /\/openbao\/(?:data|audit)/);
+});
+
+test("Seaweed bootstrap and runtime use the pinned image data owner without startup capabilities", async () => {
+  const compose = parse(await readFile(activeComposePath, "utf8"));
+  for (const serviceName of ["seaweed-bootstrap", "seaweed"]) {
+    const service = compose.services[serviceName];
+    assert.equal(service.user, "1000:1000", serviceName);
+    assert.ok(service.volumes.includes("seaweed-data:/data"), serviceName);
+    assert.deepEqual(service.cap_drop, ["ALL"], serviceName);
+    assert.equal(service.cap_add, undefined, serviceName);
+    assert.ok(service.tmpfs.some((mount) => mount === "/tmp:size=64m,mode=1770,uid=1000,gid=1000"), serviceName);
+  }
+  assert.ok(compose.services.seaweed.tmpfs.includes("/run/seaweed-config:size=1m,mode=0700,uid=1000,gid=1000"));
+});
+
+test("Seaweed bootstrap and runtime share one clean-volume data preparation boundary", async () => {
+  const [compose, renderer, preparer] = await Promise.all([
+    readFile(activeComposePath, "utf8").then(parse),
+    readFile(join(repoRoot, "infra/v2-029-upload-evidence/seaweed/render-seaweed-config.sh"), "utf8"),
+    readFile(join(repoRoot, "infra/v2-029-upload-evidence/seaweed/prepare-data.sh"), "utf8"),
+  ]);
+  const mount = "./seaweed/prepare-data.sh:/opt/zapna/prepare-seaweed-data.sh:ro";
+  assert.ok(compose.services.seaweed.volumes.includes(mount));
+  assert.ok(compose.services["seaweed-bootstrap"].volumes.includes(mount));
+  assert.deepEqual(compose.services["seaweed-bootstrap"].entrypoint, ["/bin/sh", "/opt/zapna/prepare-seaweed-data.sh"]);
+  assert.match(renderer, /exec \/bin\/sh \/opt\/zapna\/prepare-seaweed-data\.sh "\$@"/);
+  assert.match(preparer, /mkdir -p \/data\/master/);
+  assert.match(preparer, /chmod 0700 \/data\/master/);
+  assert.match(preparer, /exec \/entrypoint\.sh "\$@"/);
+  assert.doesNotMatch(preparer, /sudo|su-exec|chown|chmod 777/);
+});
+
+test("production services pin image-native non-root identities without startup capabilities", async () => {
+  const compose = parse(await readFile(activeComposePath, "utf8"));
+  const expected = {
+    postgres: "70:70",
+    clamd: "100:101",
+    "storage-ingress": "1001:1001",
+  };
+  for (const [serviceName, user] of Object.entries(expected)) {
+    const service = compose.services[serviceName];
+    assert.equal(service.user, user, serviceName);
+    assert.deepEqual(service.cap_drop, ["ALL"], serviceName);
+    assert.equal(service.cap_add, undefined, serviceName);
+  }
+  for (const mount of ["/config:size=8m,mode=0700,uid=1001,gid=1001", "/data:size=8m,mode=0700,uid=1001,gid=1001", "/tmp:size=8m,mode=1770,uid=1001,gid=1001", "/run/caddy-bin:size=64m,mode=0700,uid=1001,gid=1001,exec"]) {
+    assert.ok(compose.services["storage-ingress"].tmpfs.includes(mount), mount);
+  }
+});
+
+test("Caddy strips its unnecessary file capability inside owned tmpfs before non-root exec", async () => {
+  const [compose, wrapper] = await Promise.all([
+    readFile(activeComposePath, "utf8").then(parse),
+    readFile(join(repoRoot, "infra/v2-029-upload-evidence/storage-ingress/run-unprivileged.sh"), "utf8"),
+  ]);
+  const ingress = compose.services["storage-ingress"];
+  assert.deepEqual(ingress.entrypoint, ["/bin/sh", "/opt/zapna/run-caddy-unprivileged.sh"]);
+  assert.deepEqual(ingress.command, ["run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]);
+  assert.ok(ingress.volumes.includes("./storage-ingress/run-unprivileged.sh:/opt/zapna/run-caddy-unprivileged.sh:ro"));
+  assert.match(wrapper, /cp \/usr\/bin\/caddy \/run\/caddy-bin\/caddy-unprivileged/);
+  assert.match(wrapper, /chmod 0500 \/run\/caddy-bin\/caddy-unprivileged/);
+  assert.match(wrapper, /exec \/run\/caddy-bin\/caddy-unprivileged "\$@"/);
+  assert.doesNotMatch(wrapper, /setcap|cap_add|sudo|su-exec/);
+});
+
+test("Postgres init mounts avoid nested bind targets under a read-only parent", async () => {
+  const compose = parse(await readFile(activeComposePath, "utf8"));
+  const mounts = compose.services.postgres.volumes;
+  assert.ok(mounts.includes("./postgres/init/01-create-test-role.sh:/docker-entrypoint-initdb.d/01-create-test-role.sh:ro"));
+  assert.ok(mounts.includes("./lib/file-secret.lib:/docker-entrypoint-initdb.d/file-secret.lib:ro"));
+  assert.equal(mounts.includes("./postgres/init:/docker-entrypoint-initdb.d:ro"), false);
+});
+
 test("Seaweed runtime renderer validates source secrets before tmpfs-only config rendering", async () => {
-  const source = await readFile(join(repoRoot, "infra/v2-029-upload-evidence/seaweed/render-seaweed-config.sh"), "utf8");
+  const [source, dataPreparation] = await Promise.all([
+    readFile(join(repoRoot, "infra/v2-029-upload-evidence/seaweed/render-seaweed-config.sh"), "utf8"),
+    readFile(join(repoRoot, "infra/v2-029-upload-evidence/seaweed/prepare-data.sh"), "utf8"),
+  ]);
   assert.match(source, /\/run\/secrets\/openbao_transit_token/);
   assert.match(source, /\/run\/secrets\/upload_s3_credentials/);
   assert.match(source, /\/run\/seaweed-config\/s3\.json/);
   assert.match(source, /umask 077/);
-  assert.match(source, /exec \/usr\/bin\/weed \"\$@\"/);
+  assert.match(source, /exec \/bin\/sh \/opt\/zapna\/prepare-seaweed-data\.sh \"\$@\"/);
+  assert.match(dataPreparation, /exec \/entrypoint\.sh \"\$@\"/);
   assert.doesNotMatch(source, /echo .*token|echo .*access|echo .*secret/i);
 });
 
@@ -154,7 +246,7 @@ test("Postgres app role and test launcher share one SCRAM password authority", a
     readFile(join(repoRoot, "infra/v2-029-upload-evidence/lib/file-secret.lib"), "utf8"),
     readFile(join(repoRoot, "infra/v2-029-upload-evidence/seaweed/render-seaweed-config.sh"), "utf8"),
   ]);
-  assert.match(composeSource, /POSTGRES_INITDB_ARGS:\s*--auth-host=scram-sha-256/);
+  assert.match(composeSource, /POSTGRES_INITDB_ARGS:\s*--auth-local=peer --auth-host=scram-sha-256/);
   assert.match(initSource, /\/run\/secrets\/postgres_app_password/);
   assert.match(initSource, /PASSWORD :'role_password'/);
   assert.match(launcherSource, /\/run\/secrets\/postgres_app_password/);
@@ -165,6 +257,17 @@ test("Postgres app role and test launcher share one SCRAM password authority", a
   assert.match(rendererSource, /read_bounded_file_secret \/run\/secrets\/openbao_transit_token 16 4096/);
   assert.doesNotMatch(initSource + launcherSource, /\*\[!A-Za-z0-9\._-\]\*/);
   assert.doesNotMatch(composeSource + initSource + launcherSource, /trust|core_database_url/i);
+});
+
+test("Postgres init explicitly requires peer local auth and SCRAM host auth", async () => {
+  const compose = parse(await readFile(activeComposePath, "utf8"));
+  assert.equal(compose.services.postgres.environment.POSTGRES_INITDB_ARGS, "--auth-local=peer --auth-host=scram-sha-256");
+});
+
+test("ClamAV retains bounded CPU and memory reservations below its hard limits", async () => {
+  const compose = parse(await readFile(activeComposePath, "utf8"));
+  assert.deepEqual(compose.services.clamd.deploy.resources.reservations, { cpus: "0.5", memory: "2G" });
+  assert.deepEqual(compose.services.clamd.deploy.resources.limits, { cpus: "2.0", memory: "4G" });
 });
 
 test("valid Plan 11 topology satisfies the reusable Compose policy", () => {
@@ -364,10 +467,10 @@ test("Task 2 source configuration pins TLS-only SeaweedFS, bounded Caddy ingress
   assert.match(caddyfile, new RegExp(`event ${uploadRCCaddyFailureMarker}`));
   assert.doesNotMatch(caddyfile, /credential|access[_-]?key|secret[_-]?key|log_append/i);
 
-  assert.match(openbaoConfig, /storage "raft"[\s\S]*path\s*=\s*"\/openbao\/data"[\s\S]*node_id\s*=\s*"zapna-v2-029-single-node"/);
+  assert.match(openbaoConfig, /storage "raft"[\s\S]*path\s*=\s*"\/openbao\/file"[\s\S]*node_id\s*=\s*"zapna-v2-029-single-node"/);
   assert.match(openbaoConfig, /listener "tcp"[\s\S]*tls_cert_file\s*=\s*"\/run\/secrets\/openbao_tls_cert"[\s\S]*tls_key_file\s*=\s*"\/run\/secrets\/openbao_tls_key"[\s\S]*tls_client_ca_file\s*=\s*"\/run\/secrets\/internal_ca_cert"/);
   assert.match(openbaoConfig, /ui\s*=\s*false/);
-  assert.match(openbaoConfig, /audit "file" "zapna-v2-029"[\s\S]*file_path\s*=\s*"\/openbao\/audit\/audit\.log"[\s\S]*log_raw\s*=\s*"false"/);
+  assert.match(openbaoConfig, /audit "file" "zapna-v2-029"[\s\S]*file_path\s*=\s*"\/openbao\/logs\/audit\.log"[\s\S]*log_raw\s*=\s*"false"/);
   assert.doesNotMatch(openbaoConfig, /disable_mlock|IPC_LOCK|tls_disable\s*=\s*true/i);
   assert.match(transitPolicy, /path "transit\/encrypt\/zapna-v2-029-upload"[\s\S]*capabilities\s*=\s*\["update"\]/);
   assert.match(transitPolicy, /path "transit\/decrypt\/zapna-v2-029-upload"[\s\S]*capabilities\s*=\s*\["update"\]/);

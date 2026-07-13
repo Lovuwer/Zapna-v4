@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -16,6 +15,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
+	"github.com/zapna/core/internal/safefile"
 	"github.com/zapna/core/internal/transporttls"
 )
 
@@ -29,6 +29,23 @@ type Config struct {
 	CAFile   string
 	Bucket   string
 	KMSKeyID string
+}
+
+type provisionFailure struct {
+	code  string
+	cause error
+}
+
+func (failure *provisionFailure) Error() string { return failure.code }
+func (failure *provisionFailure) Unwrap() error { return failure.cause }
+
+// FailureCode returns a bounded operator-facing classification without provider details.
+func FailureCode(err error) string {
+	var failure *provisionFailure
+	if errors.As(err, &failure) {
+		return failure.code
+	}
+	return "setup"
 }
 
 type S3API interface {
@@ -83,45 +100,49 @@ func LoadConfig(endpoint, caFile, providerEnvironmentFile string) (Config, error
 
 func Provision(ctx context.Context, client S3API, config Config) error {
 	if config.Bucket != releaseCandidateBucket {
-		return errors.New("storage bootstrap bucket is invalid")
+		return provisionError("bucket_contract", errors.New("storage bootstrap bucket is invalid"))
 	}
 	bucket := aws.String(config.Bucket)
 	if _, err := client.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: bucket}); err != nil {
 		if !apiErrorCodeIs(err, "NotFound", "NoSuchBucket", "404") {
-			return fmt.Errorf("head release-candidate bucket: %w", err)
+			return provisionError("head_bucket", err)
 		}
 		if _, err := client.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: bucket}); err != nil {
-			return fmt.Errorf("create release-candidate bucket: %w", err)
+			return provisionError("create_bucket", err)
 		}
 	}
 	if _, err := client.DeleteBucketPolicy(ctx, &s3.DeleteBucketPolicyInput{Bucket: bucket}); err != nil && !apiErrorCodeIs(err, "NoSuchBucketPolicy", "NoSuchPolicy") {
-		return fmt.Errorf("remove bucket policy: %w", err)
+		return provisionError("delete_bucket_policy", err)
 	}
-	if _, err := client.PutBucketAcl(ctx, &s3.PutBucketAclInput{Bucket: bucket, ACL: types.BucketCannedACLPrivate}); err != nil {
-		return fmt.Errorf("apply private bucket ACL: %w", err)
+	if _, err := client.PutBucketAcl(ctx, &s3.PutBucketAclInput{Bucket: bucket, ACL: types.BucketCannedACLPrivate}); err != nil && !apiErrorCodeIs(err, "InvalidRequest", "NotImplemented", "NotImplementedException", "MethodNotAllowed") {
+		return provisionError("put_bucket_acl", err)
 	}
 	if _, err := client.PutBucketVersioning(ctx, &s3.PutBucketVersioningInput{
 		Bucket:                  bucket,
 		VersioningConfiguration: &types.VersioningConfiguration{Status: types.BucketVersioningStatusEnabled},
 	}); err != nil {
-		return fmt.Errorf("enable bucket versioning: %w", err)
+		return provisionError("put_bucket_versioning", err)
 	}
 	desiredLifecycle := lifecycleConfiguration()
 	if _, err := client.PutBucketLifecycleConfiguration(ctx, &s3.PutBucketLifecycleConfigurationInput{Bucket: bucket, LifecycleConfiguration: desiredLifecycle}); err != nil {
-		return fmt.Errorf("apply bucket lifecycle: %w", err)
+		return provisionError("put_bucket_lifecycle", err)
 	}
 	if err := verifyPrivateACL(ctx, client, bucket); err != nil {
-		return err
+		return provisionError("verify_bucket_acl", err)
 	}
 	versioning, err := client.GetBucketVersioning(ctx, &s3.GetBucketVersioningInput{Bucket: bucket})
 	if err != nil || versioning.Status != types.BucketVersioningStatusEnabled {
-		return errors.New("bucket versioning verification failed")
+		return provisionError("verify_bucket_versioning", errors.New("bucket versioning verification failed"))
 	}
 	lifecycle, err := client.GetBucketLifecycleConfiguration(ctx, &s3.GetBucketLifecycleConfigurationInput{Bucket: bucket})
 	if err != nil || !lifecycleMatches(lifecycle.Rules, desiredLifecycle.Rules) {
-		return errors.New("bucket lifecycle verification failed")
+		return provisionError("verify_bucket_lifecycle", errors.New("bucket lifecycle verification failed"))
 	}
 	return nil
+}
+
+func provisionError(code string, cause error) error {
+	return &provisionFailure{code: code, cause: cause}
 }
 
 func lifecycleConfiguration() *types.BucketLifecycleConfiguration {
@@ -143,11 +164,19 @@ func verifyPrivateACL(ctx context.Context, client S3API, bucket *string) error {
 	if err != nil {
 		return fmt.Errorf("verify private bucket ACL: %w", err)
 	}
-	if acl.Owner == nil || acl.Owner.ID == nil || *acl.Owner.ID == "" || len(acl.Grants) == 0 {
+	if acl.Owner == nil || len(acl.Grants) != 1 {
 		return errors.New("bucket ACL owner verification failed")
 	}
+	ownerID := ""
+	if acl.Owner.ID != nil {
+		ownerID = *acl.Owner.ID
+	}
 	for _, grant := range acl.Grants {
-		if grant.Grantee == nil || grant.Grantee.Type != types.TypeCanonicalUser || grant.Grantee.ID == nil || *grant.Grantee.ID != *acl.Owner.ID || grant.Grantee.URI != nil || grant.Grantee.EmailAddress != nil || grant.Permission != types.PermissionFullControl {
+		granteeID := ""
+		if grant.Grantee != nil && grant.Grantee.ID != nil {
+			granteeID = *grant.Grantee.ID
+		}
+		if grant.Grantee == nil || grant.Grantee.Type != types.TypeCanonicalUser || granteeID != ownerID || grant.Grantee.URI != nil || grant.Grantee.EmailAddress != nil || grant.Permission != types.PermissionFullControl {
 			return errors.New("bucket ACL grants access outside the owner")
 		}
 	}
@@ -200,7 +229,7 @@ func apiErrorCodeIs(err error, codes ...string) bool {
 }
 
 func readProviderEnvironment(path string) (map[string]string, error) {
-	file, err := os.Open(path)
+	file, err := safefile.OpenWithinParent(path)
 	if err != nil {
 		return nil, errors.New("provider environment is unavailable")
 	}

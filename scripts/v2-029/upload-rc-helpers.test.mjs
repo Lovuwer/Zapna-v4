@@ -12,6 +12,7 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const libraryPath = join(repoRoot, "infra/v2-029-upload-evidence/lib/file-secret.lib");
 const providerLibraryPath = join(repoRoot, "infra/v2-029-upload-evidence/lib/provider-environment.lib");
 const rendererPath = join(repoRoot, "infra/v2-029-upload-evidence/seaweed/render-seaweed-config.sh");
+const seaweedDataPreparationPath = join(repoRoot, "infra/v2-029-upload-evidence/seaweed/prepare-data.sh");
 const coreLauncherPath = join(repoRoot, "infra/v2-029-upload-evidence/run-core-tests.sh");
 
 test("attended stdin reader stops after the 64 KiB limit plus one detection byte", async () => {
@@ -70,6 +71,7 @@ test("shared provider-environment parser rejects duplicate, unknown, and missing
       name: "seaweed renderer",
       mounts: [
         [rendererPath, "/opt/zapna/render-seaweed-config.sh"],
+        [seaweedDataPreparationPath, "/opt/zapna/prepare-seaweed-data.sh"],
         [libraryPath, "/opt/zapna/file-secret.lib"],
         [providerLibraryPath, "/opt/zapna/provider-environment.lib"],
         [tokenPath, "/run/secrets/openbao_transit_token"],

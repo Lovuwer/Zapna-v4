@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -110,6 +111,27 @@ func TestProvisionIsIdempotentAndFailsClosedOnPublicACL(t *testing.T) {
 	}
 }
 
+func TestProvisionAllowsUnsupportedACLMutationOnlyAfterPrivateACLVerification(t *testing.T) {
+	t.Parallel()
+	unsupported := &smithy.GenericAPIError{Code: "InvalidRequest", Message: "provider does not mutate canned ACLs"}
+	privateClient := &recordingClient{
+		policyError: &smithy.GenericAPIError{Code: "NoSuchBucketPolicy", Message: "private"},
+		aclError:    unsupported,
+	}
+	if err := Provision(context.Background(), privateClient, Config{Bucket: "zapna-private-uploads"}); err != nil {
+		t.Fatalf("Provision() rejected a verified-private provider ACL: %v", err)
+	}
+
+	publicClient := &recordingClient{
+		policyError: &smithy.GenericAPIError{Code: "NoSuchBucketPolicy", Message: "private"},
+		aclError:    unsupported,
+		acl:         &s3.GetBucketAclOutput{Grants: []types.Grant{{Grantee: &types.Grantee{URI: new("http://acs.amazonaws.com/groups/global/AllUsers")}}}},
+	}
+	if err := Provision(context.Background(), publicClient, Config{Bucket: "zapna-private-uploads"}); err == nil {
+		t.Fatal("Provision() accepted a public ACL when mutation was unsupported")
+	}
+}
+
 func TestProvisionAcceptsLifecycleVerificationInProviderOrder(t *testing.T) {
 	t.Parallel()
 	client := &recordingClient{
@@ -118,6 +140,24 @@ func TestProvisionAcceptsLifecycleVerificationInProviderOrder(t *testing.T) {
 	}
 	if err := Provision(context.Background(), client, Config{Bucket: "zapna-private-uploads"}); err != nil {
 		t.Fatalf("Provision() error = %v", err)
+	}
+}
+
+func TestProvisionFailureCodeIsBoundedAndStable(t *testing.T) {
+	t.Parallel()
+	client := &recordingClient{
+		policyError:  &smithy.GenericAPIError{Code: "NoSuchBucketPolicy", Message: "private"},
+		versionError: &smithy.GenericAPIError{Code: "provider-detail-must-not-escape", Message: "sensitive provider detail"},
+	}
+	err := Provision(context.Background(), client, Config{Bucket: "zapna-private-uploads"})
+	if err == nil {
+		t.Fatal("Provision() unexpectedly succeeded")
+	}
+	if code := FailureCode(err); code != "put_bucket_versioning" {
+		t.Fatalf("FailureCode() = %q", code)
+	}
+	if strings.Contains(FailureCode(err), "provider") || strings.Contains(FailureCode(err), "sensitive") {
+		t.Fatalf("FailureCode() exposed provider detail: %q", FailureCode(err))
 	}
 }
 
@@ -145,12 +185,34 @@ func TestProvisionRejectsThirdPartyCanonicalAndEmailACLGrants(t *testing.T) {
 	}
 }
 
+func TestProvisionAcceptsSeaweedOwnerOnlyACLWithoutCanonicalIDs(t *testing.T) {
+	t.Parallel()
+	client := &recordingClient{
+		policyError: &smithy.GenericAPIError{Code: "NoSuchBucketPolicy", Message: "private"},
+		aclError:    &smithy.GenericAPIError{Code: "InvalidRequest", Message: "ACL mutation unsupported"},
+		acl: &s3.GetBucketAclOutput{
+			Owner:  &types.Owner{ID: new("")},
+			Grants: []types.Grant{{Grantee: &types.Grantee{Type: types.TypeCanonicalUser}, Permission: types.PermissionFullControl}},
+		},
+	}
+	if err := Provision(context.Background(), client, Config{Bucket: "zapna-private-uploads"}); err != nil {
+		t.Fatalf("Provision() rejected Seaweed owner-only ACL: %v", err)
+	}
+
+	client.acl.Grants[0].Grantee.ID = new("unexpected-third-party")
+	if err := Provision(context.Background(), client, Config{Bucket: "zapna-private-uploads"}); err == nil {
+		t.Fatal("Provision() accepted a grantee ID that does not match the empty owner ID")
+	}
+}
+
 type recordingClient struct {
 	calls            []string
 	headError        error
 	policyError      error
+	aclError         error
 	putACL           *s3.PutBucketAclInput
 	putVersion       *s3.PutBucketVersioningInput
+	versionError     error
 	putLifecycle     *s3.PutBucketLifecycleConfigurationInput
 	acl              *s3.GetBucketAclOutput
 	reverseLifecycle bool
@@ -171,12 +233,12 @@ func (client *recordingClient) DeleteBucketPolicy(context.Context, *s3.DeleteBuc
 func (client *recordingClient) PutBucketAcl(_ context.Context, input *s3.PutBucketAclInput, _ ...func(*s3.Options)) (*s3.PutBucketAclOutput, error) {
 	client.calls = append(client.calls, "PutBucketAcl")
 	client.putACL = input
-	return &s3.PutBucketAclOutput{}, nil
+	return &s3.PutBucketAclOutput{}, client.aclError
 }
 func (client *recordingClient) PutBucketVersioning(_ context.Context, input *s3.PutBucketVersioningInput, _ ...func(*s3.Options)) (*s3.PutBucketVersioningOutput, error) {
 	client.calls = append(client.calls, "PutBucketVersioning")
 	client.putVersion = input
-	return &s3.PutBucketVersioningOutput{}, nil
+	return &s3.PutBucketVersioningOutput{}, client.versionError
 }
 func (client *recordingClient) PutBucketLifecycleConfiguration(_ context.Context, input *s3.PutBucketLifecycleConfigurationInput, _ ...func(*s3.Options)) (*s3.PutBucketLifecycleConfigurationOutput, error) {
 	client.calls = append(client.calls, "PutBucketLifecycleConfiguration")

@@ -160,6 +160,119 @@ Task 2 therefore owns the following implementation surfaces:
 `compose.test.yaml`, synthetic fixture generation, live KMS/S3 capability
 evidence, and public edge/origin behavior remain Tasks 3, 4, and 12 respectively.
 
+## Task 3 Synthetic-Authority Invariant Amendment
+
+Task 3's short command examples were ambiguous about authority ownership and
+omitted the report-file arguments already consumed by Plans 00 and 12. The
+following contract is authoritative and keeps the synthetic path mechanically
+separate from Task 2's production attended workflow:
+
+- `generate-test-secrets` creates only static synthetic fixtures: a temporary
+  CA and SAN-bound service certificates, explicitly SYNTHETIC-marked Postgres
+  and S3 credentials, provider environment, a complete synthetic
+  storage-reference keyring, and a non-secret OpenBao init-parameter manifest.
+  It does not pre-create an OpenBao root token, unseal share, provisioner token,
+  or runtime transit token.
+- `test-up` accepts either a fresh empty caller root (and invokes the same
+  generator) or a complete validated generated root. It initializes OpenBao
+  only after the isolated synthetic project starts, keeps init/unseal/root
+  authority in bounded process memory, reuses the Task 2 OpenBao provisioning
+  controller to create and persist only the runtime transit token, and never
+  writes attended authority to reports or argv.
+- The generated S3 credential is deliberately consumed by a synthetic-only
+  storage bootstrap path. The synthetic controller never calls Task 2's
+  production storage-credential generator/persistence controller, so the
+  production refuse-overwrite and persist-after-bootstrap invariants remain
+  unchanged.
+- `compose.test.yaml` may replace only top-level secret source files with exact
+  files below `ZAPNA_V2_029_TEST_SECRETS_ROOT`. It may not alter production
+  services, images, commands, privileges, ports, health checks, resource
+  limits, networks, volumes, restart behavior, or security options. Test
+  commands always use the `synthetic-test` profile and a path-derived synthetic
+  Compose project name, so they cannot address the production project.
+- `test-up` must run the shared structured base-plus-override renderer and the
+  exact additive-only/secret-root policy against the caller-supplied Compose
+  paths before its first lifecycle Docker command. Any render or policy failure
+  produces a bounded failed preflight report and calls no lifecycle Docker
+  runner. The policy implementation is shared with `verify-compose`; lifecycle
+  code may not duplicate or weaken it.
+- That shared lifecycle preflight includes the complete production Compose
+  security policy for both the rendered base and merged models, not only the
+  two override-difference rules. Unsafe base topology—including published admin
+  ports, unpinned images, host/shared network namespaces, privileged services,
+  added capabilities, literal secret environment, missing health checks or
+  limits, and forbidden network membership—must fail before snapshots are
+  written and before any lifecycle Docker runner call. The policy rules live in
+  one reusable module consumed by both `verify-compose` and synthetic
+  lifecycle code.
+- `test-up` additionally accepts the production base only from the canonical,
+  regular, non-symlink repository path
+  `infra/v2-029-upload-evidence/compose.yaml`. A caller-controlled copy cannot
+  become base authority even when it passes the broad policy: command,
+  entrypoint, bind-mount, or other non-secret structural drift in an alternate
+  base path fails the bounded preflight and invokes no lifecycle Docker runner.
+  The canonical base and merged render still run through the shared Task 2
+  policy before freeze; path authority is an additional boundary, not a
+  substitute for structured verification.
+- A successful render freezes the exact verified base and merged topology into
+  private, bounded, refuse-overwrite snapshots plus an exact-schema SHA-256
+  integrity manifest below the validated synthetic authority root. Rendered
+  secret paths make these files secret-adjacent: they never enter reports,
+  artifacts, logs, or argv except as the private Compose `-f` authority, and
+  they must be regular non-symlink files with strong permissions. Every
+  `test-up` lifecycle and rollback Docker command executes the frozen merged
+  snapshot, never a mutable caller Compose path. Source-file mutation after
+  verification therefore cannot change executed topology.
+- The shared renderer must apply the exact path-derived synthetic Compose
+  project identity while producing both frozen models, and the verifier must
+  prove that each model's top-level project plus every named network, volume,
+  and secret is bound exactly to that synthetic identity. Passing
+  `--project-name` only when executing an already rendered snapshot is not an
+  isolation boundary: any production-prefixed explicit resource name in a
+  frozen model is a failed preflight, invokes no lifecycle Docker command, and
+  must never be accepted for `test-up`, rollback, or `test-down`.
+- `test-down` never evaluates or passes a caller-supplied test override to
+  Docker. It tears down the path-derived isolated project through the
+  integrity-validated frozen base snapshot only, using the same synthetic
+  secret environment. When no snapshot exists, cleanup may use only a freshly
+  exact-validated safe base cleanup authority and may never pass the mutable
+  caller path directly. Snapshot and manifest authority is deleted only after
+  successful down as part of the validated root removal. This cleanup-only
+  boundary cannot execute drifted override or base behavior and does not strand
+  an already-started project merely because either caller file changed after
+  `test-up`.
+- Snapshot hashes prove accidental integrity, not caller authenticity. Every
+  authority reload must therefore parse both frozen models again, rerun the
+  same shared full base/merged policy and rendered-topology invariants, and
+  re-prove the exact path-derived project binding. Every named network, volume,
+  and secret must be non-external and exactly synthetic-owned. The base cleanup
+  model additionally forbids explicit container names, executable lifecycle
+  hooks, writable or checkout-external bind mounts, and malformed mount or
+  command shapes. A self-consistent forged snapshot plus recomputed manifest
+  that violates any of these rules invokes no Docker runner and retains the
+  root for investigation.
+- Every generated fixture marker carries a random, non-secret 128-bit synthetic
+  instance ID formatted exactly as `syn-` plus 32 lowercase hexadecimal
+  characters. The same ID is copied through the
+  shared report builder into the `test-up` and `test-down` reports. It does not
+  encode a path, credential, or other authority. Fixture validation rejects a
+  missing or malformed ID, report schemas allow no extra fields, and artifact
+  verification requires the two report IDs to be valid and equal so reports
+  from distinct fixture roots cannot be mixed.
+- The downstream command contract is `test-up ... --report-file <external
+  rc-stack-report.json>` and `test-down ... --remove-secrets --report-file
+  <external rc-stack-cleanup.json>`. Both report parents and the secrets root
+  must be canonical, outside the checkout, and distinct non-ancestor paths.
+  Reports use the existing bounded operator-report schema and refuse overwrite.
+- `verify-artifact-root --reject-secret-material` initially accepts exactly the
+  Task 3 stack and cleanup report schemas. It rejects missing cleanup success,
+  unknown files, directories, symlinks, secret-shaped fields or values, and
+  deployment paths. Later plans must extend the exact filename/schema allowlist
+  when they add new retained evidence; broad globs are forbidden.
+- Portable certificate creation is owned by the cross-platform Node command
+  through a pinned open-source library. No host shell or host OpenSSL executable
+  is part of the fixture contract.
+
 ## Mandatory Worker Skills
 
 - [ ] Use `using-git-worktrees`, `test-driven-development`, `zapna-pii-scrubber-india`, `systematic-debugging`, `verification-before-completion`, and `requesting-code-review`.
@@ -167,13 +280,16 @@ evidence, and public edge/origin behavior remain Tasks 3, 4, and 12 respectively
 
 ## Owned Files And Directories
 
+- Modify: .gitleaksignore (exact historical finding fingerprints only)
 - Modify: infra/v2-029-upload-evidence/compose.yaml
 - Create: infra/v2-029-upload-evidence/compose.test.yaml
 - Create: infra/v2-029-upload-evidence/openbao/openbao.hcl
 - Create: infra/v2-029-upload-evidence/openbao/transit-policy.hcl
 - Create: infra/v2-029-upload-evidence/openbao/provision-policy.hcl
 - Create: infra/v2-029-upload-evidence/seaweed/README.md
+- Create: infra/v2-029-upload-evidence/seaweed/prepare-data.sh
 - Create: infra/v2-029-upload-evidence/storage-ingress/Caddyfile
+- Create: infra/v2-029-upload-evidence/storage-ingress/run-unprivileged.sh
 - Create: infra/v2-029-upload-evidence/lib/file-secret.lib
 - Create: infra/v2-029-upload-evidence/lib/provider-environment.lib
 - Create: infra/v2-029-upload-evidence/run-core-tests.sh
@@ -182,20 +298,33 @@ evidence, and public edge/origin behavior remain Tasks 3, 4, and 12 respectively
 - Delete from active composition: MinIO and minio-setup services; historical evidence documents remain immutable
 - Create: scripts/v2-029/upload-rc-stack.ts
 - Create: scripts/v2-029/upload-rc-stack.test.mjs
+- Create: scripts/v2-029/upload-rc-artifacts.ts
+- Create: scripts/v2-029/upload-rc-compose-policy.ts
+- Create: scripts/v2-029/upload-rc-compose-render.ts
+- Create: scripts/v2-029/upload-rc-compose.ts
 - Create: scripts/v2-029/upload-rc-contract.ts
+- Create: scripts/v2-029/upload-rc-external-paths.ts
 - Create: scripts/v2-029/upload-rc-openbao.ts
 - Create: scripts/v2-029/upload-rc-operator.ts
 - Create: scripts/v2-029/upload-rc-preflight.ts
 - Create: scripts/v2-029/upload-rc-process.ts
 - Create: scripts/v2-029/upload-rc-report.ts
 - Create: scripts/v2-029/upload-rc-secrets.ts
+- Create: scripts/v2-029/upload-rc-synthetic-authority.ts
+- Create: scripts/v2-029/upload-rc-synthetic-compose.ts
+- Create: scripts/v2-029/upload-rc-synthetic-contract.ts
+- Create: scripts/v2-029/upload-rc-synthetic.ts
+- Create: scripts/v2-029/upload-rc-synthetic.test.mjs
 - Create: scripts/v2-029/upload-rc-helpers.test.mjs
 - Create: scripts/v2-029/upload-rc-operator.test.mjs
 - Create: scripts/v2-029/upload-rc-preflight.test.mjs
 - Modify: scripts/launch/smoke.ts
 - Modify: scripts/launch/smoke.test.mjs
 - Modify: package.json
+- Modify: pnpm-lock.yaml
 - Modify: services/core/internal/uploads/storage_s3_integration_test.go
+- Create: services/core/internal/safefile/open.go
+- Create: services/core/internal/safefile/open_test.go
 - Modify: services/core/cmd/core/upload_public_postgres_integration_test.go
 - Create: docs/release/production-readiness/v2-029/self-hosted-s3-provisioning.md
 - Create after completion: docs/release/production-readiness/v2-029/plan-11-verification.md
@@ -295,7 +424,7 @@ and a declarative `audit "file" "zapna-v2-029"` stanza writing redacted
 (`log_raw = "false"`) events to the persistent OpenBao audit volume:
 
     storage "raft" {
-      path    = "/openbao/data"
+      path    = "/openbao/file"
       node_id = "zapna-v2-029-single-node"
     }
 
@@ -312,6 +441,9 @@ and a declarative `audit "file" "zapna-v2-029"` stanza writing redacted
 OpenBao 2.5 has removed `mlock`; do not add the obsolete `disable_mlock`
 directive or `IPC_LOCK`. Compose and host preflight instead require zero swap
 for the OpenBao cgroup/container and verify it at runtime.
+
+The pinned image owns `/openbao/file` and `/openbao/logs`; the integrated raft
+volume and redacted audit volume use those writable non-root mount targets.
 
 Initialization is an attended OpenBao-native ceremony outside the operator CLI:
 Shamir shares and the initial root token must be PGP-encrypted to separate
@@ -385,17 +517,21 @@ with deployment-owned paths before startup.
 
 ### Task 3: Provide A Separate Synthetic Test Override
 
-- [ ] **Step 1: Add tests proving compose.test.yaml cannot weaken the base topology outside the test profile**
-- [ ] **Step 2: Implement a cross-platform fixture command**
+- [x] **Step 1: Add tests proving compose.test.yaml cannot weaken the base topology outside the test profile**
+- [x] **Step 2: Implement a cross-platform fixture command**
 
     node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts generate-test-secrets --out $env:TEMP/v2-029-upload-test-secrets
 
-It generates a temporary CA, service certificates, OpenBao bootstrap inputs, S3 credentials, and a complete storage-reference keyring with explicit SYNTHETIC markers. It refuses repository paths and deletes partial output on failure.
+It generates a temporary CA, service certificates, a non-secret OpenBao init
+parameter manifest, S3 credentials, Postgres credentials, and a complete
+storage-reference keyring with explicit SYNTHETIC markers. It does not generate
+OpenBao unseal/root/runtime authority. It refuses repository paths and deletes
+partial output on failure.
 
-- [ ] **Step 3: Configure compose.test.yaml to mount only the generated temporary directory and permit loopback/test HTTP only where Plan 10 explicitly allows it**
-- [ ] **Step 4: Run the synthetic stack through the explicit two-phase test bootstrap**
+- [x] **Step 3: Configure compose.test.yaml to replace only secret sources with exact files below the generated temporary directory**
+- [x] **Step 4: Run the synthetic stack through the explicit two-phase test bootstrap**
 
-    node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts test-up --compose infra/v2-029-upload-evidence/compose.yaml --test-compose infra/v2-029-upload-evidence/compose.test.yaml --secrets-root $env:TEMP/v2-029-upload-test-secrets --report json
+    node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts test-up --compose infra/v2-029-upload-evidence/compose.yaml --test-compose infra/v2-029-upload-evidence/compose.test.yaml --secrets-root $env:TEMP/v2-029-upload-test-secrets --report-file $env:TEMP/v2-029-upload-test-artifacts/rc-stack-report.json
 
 The command starts OpenBao alone, performs synthetic-only init/unseal and
 provisioning without logging shares/tokens, starts SeaweedFS and applies its
@@ -411,6 +547,8 @@ shares, tokens, deployment secret paths, unknown files, or nested secret
 directories. Tests prove the secrets root and evidence root must be distinct
 non-ancestor paths, cleanup failure is non-zero, and no artifact root is
 packable until cleanup and secret-material verification succeed.
+
+    node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts test-down --compose infra/v2-029-upload-evidence/compose.yaml --test-compose infra/v2-029-upload-evidence/compose.test.yaml --secrets-root $env:TEMP/v2-029-upload-test-secrets --remove-secrets --report-file $env:TEMP/v2-029-upload-test-artifacts/rc-stack-cleanup.json
 
 - [ ] **Step 5: Commit**
 

@@ -5,14 +5,14 @@ log_level    = "info"
 audit "file" "zapna-v2-029" {
   description = "V2-029 OpenBao audit output"
   options {
-    file_path = "/openbao/audit/audit.log"
+    file_path = "/openbao/logs/audit.log"
     log_raw   = "false"
     mode      = "0600"
   }
 }
 
 storage "raft" {
-  path    = "/openbao/data"
+  path    = "/openbao/file"
   node_id = "zapna-v2-029-single-node"
 }
 

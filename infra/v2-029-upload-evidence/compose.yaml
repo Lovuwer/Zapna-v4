@@ -4,17 +4,18 @@ services:
   postgres:
     image: postgres:16.8-alpine@sha256:b0193ab17e40d8292932955de12d15f065ac9520ac382f6e661a52068e4c27b1
     platform: linux/amd64
+    user: "70:70"
     environment:
       POSTGRES_USER: postgres
       POSTGRES_DB: postgres
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
-      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      POSTGRES_INITDB_ARGS: --auth-local=peer --auth-host=scram-sha-256
     secrets:
       - postgres_password
       - postgres_app_password
     volumes:
       - postgres-data:/var/lib/postgresql/data
-      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+      - ./postgres/init/01-create-test-role.sh:/docker-entrypoint-initdb.d/01-create-test-role.sh:ro
       - ./lib/file-secret.lib:/docker-entrypoint-initdb.d/file-secret.lib:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U zapna_v2029_test -d zapna_v2029_test"]
@@ -27,6 +28,8 @@ services:
         limits:
           cpus: "2.0"
           memory: 2G
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
     networks:
@@ -36,18 +39,20 @@ services:
   openbao:
     image: quay.io/openbao/openbao:2.5.5@sha256:e59b4c73cfce6875363d25548222819433c6ce0af9c6d3ec9ede220e905723f9
     platform: linux/amd64
+    user: "100:1000"
     command: ["bao", "server", "-config=/openbao/config/openbao.hcl"]
     environment:
       BAO_ADDR: https://openbao:8200
       BAO_CACERT: /run/secrets/internal_ca_cert
+      SKIP_CHOWN: "1"
     secrets:
       - internal_ca_cert
       - openbao_tls_cert
       - openbao_tls_key
     volumes:
       - ./openbao:/openbao/config:ro
-      - openbao-data:/openbao/data
-      - openbao-audit:/openbao/audit
+      - openbao-data:/openbao/file
+      - openbao-audit:/openbao/logs
     healthcheck:
       test: ["CMD-SHELL", "bao status >/dev/null 2>&1; code=$$?; [ $$code -eq 0 ] || [ $$code -eq 2 ]"]
       interval: 5s
@@ -76,6 +81,7 @@ services:
   seaweed:
     image: chrislusf/seaweedfs:4.29@sha256:f16591b02e7a1d79dca57801405eec2c784711436edf65c0aa6394ef52800a3e
     platform: linux/amd64
+    user: "1000:1000"
     entrypoint: ["/bin/sh", "/opt/zapna/render-seaweed-config.sh"]
     command:
       - server
@@ -116,6 +122,7 @@ services:
       - seaweed_tls_key
     volumes:
       - ./seaweed/render-seaweed-config.sh:/opt/zapna/render-seaweed-config.sh:ro
+      - ./seaweed/prepare-data.sh:/opt/zapna/prepare-seaweed-data.sh:ro
       - ./lib/file-secret.lib:/opt/zapna/file-secret.lib:ro
       - ./lib/provider-environment.lib:/opt/zapna/provider-environment.lib:ro
       - seaweed-data:/data
@@ -132,8 +139,8 @@ services:
           memory: 4G
     read_only: true
     tmpfs:
-      - /run/seaweed-config:size=1m,mode=0700
-      - /tmp:size=64m,mode=1770
+      - /run/seaweed-config:size=1m,mode=0700,uid=1000,gid=1000
+      - /tmp:size=64m,mode=1770,uid=1000,gid=1000
     cap_drop:
       - ALL
     security_opt:
@@ -147,8 +154,10 @@ services:
   seaweed-bootstrap:
     image: chrislusf/seaweedfs:4.29@sha256:f16591b02e7a1d79dca57801405eec2c784711436edf65c0aa6394ef52800a3e
     platform: linux/amd64
+    user: "1000:1000"
     profiles: ["operator-bootstrap"]
     hostname: seaweed
+    entrypoint: ["/bin/sh", "/opt/zapna/prepare-seaweed-data.sh"]
     command:
       - server
       - -ip=seaweed
@@ -174,6 +183,7 @@ services:
       - seaweed_tls_cert
       - seaweed_tls_key
     volumes:
+      - ./seaweed/prepare-data.sh:/opt/zapna/prepare-seaweed-data.sh:ro
       - seaweed-data:/data
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:9333/cluster/status"]
@@ -188,7 +198,7 @@ services:
           memory: 4G
     read_only: true
     tmpfs:
-      - /tmp:size=64m,mode=1770
+      - /tmp:size=64m,mode=1770,uid=1000,gid=1000
     cap_drop:
       - ALL
     security_opt:
@@ -202,7 +212,9 @@ services:
   storage-ingress:
     image: caddy:2.11.4-alpine@sha256:98eb57d882ccd5213d1688764db10c1ca2c58a1ca3a6717a3411ad798f7a423a
     platform: linux/amd64
-    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    user: "1001:1001"
+    entrypoint: ["/bin/sh", "/opt/zapna/run-caddy-unprivileged.sh"]
+    command: ["run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
     depends_on:
       seaweed:
         condition: service_healthy
@@ -212,6 +224,7 @@ services:
       - internal_ca_cert
     volumes:
       - ./storage-ingress/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./storage-ingress/run-unprivileged.sh:/opt/zapna/run-caddy-unprivileged.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "SSL_CERT_FILE=/run/secrets/internal_ca_cert exec wget -q --spider https://storage-ingress:8333/healthz"]
       interval: 5s
@@ -225,9 +238,10 @@ services:
           memory: 512M
     read_only: true
     tmpfs:
-      - /config:size=8m,mode=0700
-      - /data:size=8m,mode=0700
-      - /tmp:size=8m,mode=1770
+      - /config:size=8m,mode=0700,uid=1001,gid=1001
+      - /data:size=8m,mode=0700,uid=1001,gid=1001
+      - /tmp:size=8m,mode=1770,uid=1001,gid=1001
+      - /run/caddy-bin:size=64m,mode=0700,uid=1001,gid=1001,exec
     cap_drop:
       - ALL
     security_opt:
@@ -241,6 +255,7 @@ services:
   clamd:
     image: clamav/clamav:1.4.5@sha256:48eaad9644475c2d466ce6d4ba2da892dbd4dcd47713201d31b665364655cc3c
     platform: linux/amd64
+    user: "100:101"
     entrypoint: ["/bin/sh", "-ec"]
     command: ["freshclam --stdout; exec clamd --foreground --config-file=/etc/clamav/clamd.conf"]
     volumes:
@@ -254,9 +269,14 @@ services:
       start_period: 30s
     deploy:
       resources:
+        reservations:
+          cpus: "0.5"
+          memory: 2G
         limits:
           cpus: "2.0"
           memory: 4G
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
     networks:

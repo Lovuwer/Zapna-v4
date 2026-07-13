@@ -2,3 +2,6 @@
 6321e3fb632a930509a5649527c14a3a0ef9147e:docs/plans/V2-032/V2-032-05-emergency-pause-and-diagnostics.md:generic-api-key:7
 # V2-029 synthetic hostile fixture history only; exact fingerprint avoids suppressing any current or future AWS finding.
 50e15a9cf753a40b24e64fa6fe63adbed573d49e:tools/gate-runner/src/security-gate.test.mjs:aws-access-token:212
+# Historical GitHub ruleset test fixtures removed by 775d83d; exact fingerprints only.
+775d83d9b747034c22caa37bb769a4a3e9695c5f:tools/github-rulesets-verify/src/cli.test.mjs:generic-api-key:42
+775d83d9b747034c22caa37bb769a4a3e9695c5f:tools/github-rulesets-verify/src/cli.test.mjs:generic-api-key:43

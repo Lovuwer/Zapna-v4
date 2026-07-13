@@ -11,7 +11,7 @@ import (
 
 func main() {
 	if err := run(); err != nil {
-		_, _ = fmt.Fprintln(os.Stderr, "storage bootstrap failed")
+		_, _ = fmt.Fprintf(os.Stderr, "storage bootstrap failed: %s\n", storagebootstrap.FailureCode(err))
 		os.Exit(1)
 	}
 }

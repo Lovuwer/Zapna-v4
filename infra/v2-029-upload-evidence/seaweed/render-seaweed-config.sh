@@ -56,4 +56,4 @@ printf '%s' "$transit_token" >> "$config_path"
 printf '%s\n' '","transit_path":"transit","ca_cert":"/run/secrets/internal_ca_cert","tls_skip_verify":false,"request_timeout":15}}}}' >> "$config_path"
 
 unset transit_token access_key secret_key upload_provider_bucket upload_provider_kms_key_id
-exec /usr/bin/weed "$@"
+exec /bin/sh /opt/zapna/prepare-seaweed-data.sh "$@"

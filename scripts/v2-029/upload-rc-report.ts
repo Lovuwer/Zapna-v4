@@ -1,3 +1,8 @@
+import { chmodSync, writeFileSync } from "node:fs";
+import process from "node:process";
+
+import { requireSyntheticInstanceID } from "./upload-rc-synthetic-contract.ts";
+
 export type OperatorPhase = {
   phase_id: string;
   ok: boolean;
@@ -10,21 +15,37 @@ export type OperatorReport = {
   ok: boolean;
   failed_phase_ids: string[];
   phases: OperatorPhase[];
+  synthetic_instance_id?: string;
 };
 
-export function operatorReport(command: string, phases: OperatorPhase[]): OperatorReport {
+type OperatorReportMetadata = {
+  syntheticInstanceID?: string;
+};
+
+export function operatorReport(command: string, phases: OperatorPhase[], metadata: OperatorReportMetadata = {}): OperatorReport {
   const bounded = phases.slice(0, 16).map((phase) => ({
     phase_id: boundedIdentifier(phase.phase_id),
     ok: phase.ok === true,
     exit_code: Number.isSafeInteger(phase.exit_code) ? phase.exit_code : 1,
   }));
-  return {
+  const report: OperatorReport = {
     schema_version: "v2-029.operator.v1",
     command: boundedIdentifier(command),
     ok: bounded.length > 0 && bounded.every((phase) => phase.ok),
     failed_phase_ids: bounded.filter((phase) => !phase.ok).map((phase) => phase.phase_id),
     phases: bounded,
   };
+  if (metadata.syntheticInstanceID !== undefined) {
+    report.synthetic_instance_id = requireSyntheticInstanceID(metadata.syntheticInstanceID);
+  }
+  return report;
+}
+
+export function writeOperatorReportFile(path: string, report: OperatorReport): void {
+  const serialized = `${JSON.stringify(report)}\n`;
+  if (Buffer.byteLength(serialized, "utf8") > 16 * 1024) throw new Error("operator report is too large");
+  writeFileSync(path, serialized, { encoding: "utf8", flag: "wx", mode: 0o600 });
+  if (process.platform !== "win32") chmodSync(path, 0o600);
 }
 
 function boundedIdentifier(value: string): string {
