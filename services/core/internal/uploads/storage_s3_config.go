@@ -120,7 +120,8 @@ func parseS3ConfigurationURL(raw string) (*url.URL, error) {
 		return nil, errS3StorageConfiguration
 	}
 	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+	if err != nil || parsed.Hostname() == "" || parsed.User != nil || parsed.ForceQuery || parsed.RawQuery != "" ||
+		parsed.Fragment != "" || strings.Contains(raw, "#") {
 		return nil, errS3StorageConfiguration
 	}
 	return parsed, nil

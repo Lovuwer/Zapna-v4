@@ -67,7 +67,9 @@ func TestS3StorageConfigRejectsInvalidEnvironmentEndpointAddressingAndTLSCAPolic
 		{name: "test HTTP without exception", mutate: func(config *S3StorageConfig) { config.Environment = "test"; config.Endpoint = "http://127.0.0.1:9000" }},
 		{name: "endpoint userinfo", mutate: func(config *S3StorageConfig) { config.Endpoint = "https://user@objects.internal.example" }},
 		{name: "endpoint query", mutate: func(config *S3StorageConfig) { config.Endpoint = "https://objects.internal.example?region=test" }},
+		{name: "endpoint empty query delimiter", mutate: func(config *S3StorageConfig) { config.Endpoint = "https://objects.internal.example?" }},
 		{name: "endpoint fragment", mutate: func(config *S3StorageConfig) { config.Endpoint = "https://objects.internal.example#fragment" }},
+		{name: "endpoint empty fragment delimiter", mutate: func(config *S3StorageConfig) { config.Endpoint = "https://objects.internal.example#" }},
 		{name: "endpoint missing host", mutate: func(config *S3StorageConfig) { config.Endpoint = "https:///objects" }},
 		{name: "endpoint port without hostname", mutate: func(config *S3StorageConfig) { config.Endpoint = "https://:443" }},
 		{name: "endpoint unsupported scheme", mutate: func(config *S3StorageConfig) { config.Endpoint = "ftp://objects.internal.example" }},
@@ -108,7 +110,9 @@ func TestS3StorageConfigPreservesCoreAndPublicBaseURLPolicy(t *testing.T) {
 		{name: "public base HTTP", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "http://images.example.test" }},
 		{name: "public base missing host", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https:///images" }},
 		{name: "public base query", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://images.example.test?variant=thumbnail" }},
+		{name: "public base empty query delimiter", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://images.example.test?" }},
 		{name: "public base fragment", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://images.example.test#variant" }},
+		{name: "public base empty fragment delimiter", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://images.example.test#" }},
 		{name: "public base localhost", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://localhost/images" }},
 		{name: "public base IPv4 loopback", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://127.0.0.1/images" }},
 		{name: "public base IPv6 loopback", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://[::1]/images" }},
@@ -120,6 +124,15 @@ func TestS3StorageConfigPreservesCoreAndPublicBaseURLPolicy(t *testing.T) {
 				t.Fatal("invalid S3 storage configuration was accepted")
 			}
 		})
+	}
+}
+
+func TestS3StorageConfigPreservesPercentEncodedURLPathData(t *testing.T) {
+	config := validS3StorageConfigForTest()
+	config.Endpoint = "https://objects.internal.example/buckets/%23private"
+	config.PublicBaseURL = "https://images.example.test/assets/%23stable"
+	if err := ValidateS3StorageConfig(config); err != nil {
+		t.Fatalf("ValidateS3StorageConfig() error = %v", err)
 	}
 }
 
