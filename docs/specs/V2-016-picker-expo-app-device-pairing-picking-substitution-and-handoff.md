@@ -2,7 +2,7 @@ spec_id: V2-016
 title: Picker Expo App Device Pairing, Picking, Substitution, And Handoff
 contract_status: rewritten_for_single_supermarket_phase1
 production_enablement_status: BLOCKED_PENDING_IMPLEMENTATION_VERIFICATION_AND_INDEPENDENT_REVIEW
-last_rewritten_at: 2026-07-04
+last_rewritten_at: 2026-07-13
 
 # V2-016 Picker Expo App Device Pairing, Picking, Substitution, And Handoff
 
@@ -92,6 +92,22 @@ Phase 1 excludes:
   mTLS, production scanner certification, local edge services, full substitution
   automation, customer consent automation, refund automation, route batching,
   inventory adjustments, and POS writeback.
+
+## Rich-Commerce V2-059 Consumer Amendment
+
+When V2-059 is implemented and its domain guards are enabled, the manual-note
+fallback may be replaced for eligible ambient/unrestricted lines by a generated-
+client substitution flow. The picker can request the current server-authorized
+candidate set and propose exactly one returned candidate. The picker cannot
+enter a listing manually, calculate price, approve for the customer, or bypass
+stock/restriction/temperature checks.
+
+The line remains unresolved and pack/handoff stays blocked while a proposal is
+pending, accepted-but-uncommitted, removal-pending, expired-recovery, or operator
+review. Only V2-059 reports explicit online customer accept/reject, and only
+V2-003 commits the replacement/removal atomically. Silence, notification
+delivery, picker/operator/support choice, saved preference, or offline replay is
+not consent. Phase 1 manual-note behavior remains unchanged when V2-059 is off.
 
 ## UI-Design Handoff Gate
 
