@@ -37,6 +37,7 @@
     "foundation:reality-drill": "node --experimental-strip-types scripts/launch/foundation-reality-drill.ts",
     "launch:v2-026:docker-evidence": "node --experimental-strip-types scripts/launch/v2-026-docker-evidence.ts",
     "launch:v2-026:testcontainers-probe": "node scripts/launch/v2-026-testcontainers-probe.mjs",
+    "v2-029:upload-rc-stack": "node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts",
     "production-readiness:pack": "node --experimental-strip-types scripts/repo/production-readiness-pack.ts",
     "repo:production-ready": "node --experimental-strip-types scripts/repo/production-readiness-gate.ts",
     "repo:production-ready:test": "node --experimental-strip-types --test scripts/repo/production-readiness.test.mjs",
