@@ -53,6 +53,9 @@ field.
 - Create: services/core/internal/transporttls/client_test.go
 - Modify: services/core/internal/uploads/storage_s3.go
 - Modify: services/core/internal/uploads/storage_s3_test.go
+- Modify: services/core/cmd/core/upload_runtime.go in Task 2 only for the
+  mechanical existing-bool-to-addressing-enum bridge required to keep the
+  repository compiling; Task 4 still owns the environment contract
 - Modify: services/core/internal/uploads/storage_s3_integration_test.go
 - Modify: services/core/internal/uploads/observability.go
 - Modify: services/core/internal/uploads/observability_test.go
@@ -162,10 +165,17 @@ The configuration shape is:
 
 Keep URL parsing, environment rules, prefix normalization, and public-base URL validation private to this module. `storage_s3.go` maps S3AddressingPath to the SDK UsePathStyle option. Reuse a small `internal/transporttls` loader which starts from the system root pool and appends an optional secret-mounted PEM CA file; invalid/empty/non-file CA input fails startup and TLS verification is never disabled. Plan 12 deepens the same module for server-side mTLS rather than copying certificate parsing.
 
+In the same task, mechanically map the existing runtime
+`UploadS3UsePathStyle` boolean to `S3AddressingPath` or
+`S3AddressingVirtualHosted` when constructing `S3StorageConfig`. Do not add the
+new environment variable or change runtime validation yet; Task 4 owns that
+contract. This narrow bridge prevents a broken intermediate commit without
+retaining a duplicate compatibility field in the storage module.
+
 - [ ] **Step 4: Run GREEN and the complete uploads package**
 
     Push-Location services/core
-    go test ./internal/uploads -count=1
+    go test ./internal/uploads ./cmd/core -count=1
     $code=$LASTEXITCODE
     Pop-Location
     exit $code
@@ -174,7 +184,7 @@ Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
-    git add services/core/internal/uploads/storage_s3_config.go services/core/internal/uploads/storage_s3_config_test.go services/core/internal/uploads/storage_s3.go services/core/internal/uploads/storage_s3_test.go services/core/internal/transporttls
+    git add services/core/internal/uploads/storage_s3_config.go services/core/internal/uploads/storage_s3_config_test.go services/core/internal/uploads/storage_s3.go services/core/internal/uploads/storage_s3_test.go services/core/internal/transporttls services/core/cmd/core/upload_runtime.go
     git commit -m "refactor: generalize V2-029 S3 configuration"
 
 ### Task 3: Generalize KMS And Provider Authority Checks
