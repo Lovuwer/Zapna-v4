@@ -123,3 +123,22 @@ test("current active Compose is rejected without exposing its literal secret val
   }
   assert.doesNotMatch(result.stdout + result.stderr, new RegExp(secretMatch[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 });
+
+test("CLI never interpolates or reports caller environment secrets", async (t) => {
+  const temp = await mkdtemp(join(tmpdir(), "v2-029-compose-interpolation-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const composePath = join(temp, "compose.yaml");
+  const model = validComposeModel();
+  model.services.seaweed.image = `\${REVIEW_SENTINEL}:1.0@${digest}`;
+  await writeFile(composePath, stringify(model), "utf8");
+  const sentinel = "top-secret-review-sentinel";
+
+  const result = spawnSync(process.execPath, ["--experimental-strip-types", cliPath, "verify-compose", "--compose", composePath, "--report", "json"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    env: { ...process.env, REVIEW_SENTINEL: sentinel },
+  });
+  assert.equal(result.status, 1);
+  assert.deepEqual(JSON.parse(result.stdout).failed_rule_ids, ["compose.render"]);
+  assert.doesNotMatch(result.stdout + result.stderr, new RegExp(sentinel, "i"));
+});

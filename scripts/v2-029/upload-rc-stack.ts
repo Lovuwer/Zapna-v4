@@ -1,7 +1,9 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import process from "node:process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseDocument } from "yaml";
 
 const requiredServices = [
   "postgres",
@@ -175,9 +177,11 @@ export function verifyComposeModel(model: unknown): ComposePolicyReport {
 }
 
 export function renderCompose(composePath: string): unknown {
+  rejectInterpolatedImageReferences(composePath);
   const result = spawnSync("docker", ["compose", "-f", composePath, "config", "--format", "json"], {
     cwd: process.cwd(),
     encoding: "utf8",
+    env: composeRenderEnvironment(),
     shell: false,
   });
   if ((result.status ?? 1) !== 0) throw new Error("compose rendering failed");
@@ -186,6 +190,30 @@ export function renderCompose(composePath: string): unknown {
   } catch {
     throw new Error("compose rendering returned invalid JSON");
   }
+}
+
+function rejectInterpolatedImageReferences(composePath: string): void {
+  const document = parseDocument(readFileSync(composePath, "utf8"), { uniqueKeys: true });
+  if (document.errors.length > 0) throw new Error("compose source is invalid");
+  const model = document.toJS();
+  if (!isObject(model) || !isObject(model.services)) throw new Error("compose source is invalid");
+  for (const service of Object.values(model.services)) {
+    if (isObject(service) && typeof service.image === "string" && service.image.includes("$")) {
+      throw new Error("compose image interpolation is forbidden");
+    }
+  }
+}
+
+function composeRenderEnvironment(): NodeJS.ProcessEnv {
+  const allowed = new Set([
+    "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "HOME", "USERPROFILE",
+    "APPDATA", "LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMDATA", "XDG_CONFIG_HOME",
+  ]);
+  const environment: NodeJS.ProcessEnv = { COMPOSE_DISABLE_ENV_FILE: "1" };
+  for (const [name, value] of Object.entries(process.env)) {
+    if (value !== undefined && allowed.has(name.toUpperCase())) environment[name] = value;
+  }
+  return environment;
 }
 
 function entries(value: Record<string, ComposeService>): [string, ComposeService][] {
