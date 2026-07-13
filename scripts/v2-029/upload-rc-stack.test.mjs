@@ -143,3 +143,27 @@ test("CLI never interpolates or reports caller environment secrets", async (t) =
   assert.deepEqual(JSON.parse(result.stdout).failed_rule_ids, ["compose.render"]);
   assert.doesNotMatch(result.stdout + result.stderr, new RegExp(sentinel, "i"));
 });
+
+test("CLI rejects image interpolation hidden behind a YAML merge", async (t) => {
+  const temp = await mkdtemp(join(tmpdir(), "v2-029-compose-merge-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const composePath = join(temp, "compose.yaml");
+  await writeFile(composePath, [
+    "x-seaweed: &seaweed",
+    `  image: "\${REVIEW_SENTINEL:-merge-default-secret}:1.0@${digest}"`,
+    "  command: [\"true\"]",
+    "services:",
+    "  seaweed:",
+    "    <<: *seaweed",
+    "",
+  ].join("\n"), "utf8");
+
+  const result = spawnSync(process.execPath, ["--experimental-strip-types", cliPath, "verify-compose", "--compose", composePath, "--report", "json"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    env: { ...process.env, REVIEW_SENTINEL: "merged-secret" },
+  });
+  assert.equal(result.status, 1);
+  assert.deepEqual(JSON.parse(result.stdout).failed_rule_ids, ["compose.render"]);
+  assert.doesNotMatch(result.stdout + result.stderr, /merged-secret|merge-default-secret/i);
+});

@@ -1,9 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import process from "node:process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseDocument } from "yaml";
 
 const requiredServices = [
   "postgres",
@@ -177,8 +175,22 @@ export function verifyComposeModel(model: unknown): ComposePolicyReport {
 }
 
 export function renderCompose(composePath: string): unknown {
-  rejectInterpolatedImageReferences(composePath);
-  const result = spawnSync("docker", ["compose", "-f", composePath, "config", "--format", "json"], {
+  const uninterpolated = renderComposeJSON(composePath, true);
+  if (isObject(uninterpolated) && isObject(uninterpolated.services)) {
+    for (const service of Object.values(uninterpolated.services)) {
+      if (isObject(service) && typeof service.image === "string" && service.image.includes("$")) {
+        throw new Error("compose image interpolation is forbidden");
+      }
+    }
+  }
+  return renderComposeJSON(composePath, false);
+}
+
+function renderComposeJSON(composePath: string, noInterpolate: boolean): unknown {
+  const configArgs = ["compose", "-f", composePath, "config"];
+  if (noInterpolate) configArgs.push("--no-interpolate");
+  configArgs.push("--format", "json");
+  const result = spawnSync("docker", configArgs, {
     cwd: process.cwd(),
     encoding: "utf8",
     env: composeRenderEnvironment(),
@@ -189,18 +201,6 @@ export function renderCompose(composePath: string): unknown {
     return JSON.parse(result.stdout);
   } catch {
     throw new Error("compose rendering returned invalid JSON");
-  }
-}
-
-function rejectInterpolatedImageReferences(composePath: string): void {
-  const document = parseDocument(readFileSync(composePath, "utf8"), { uniqueKeys: true });
-  if (document.errors.length > 0) throw new Error("compose source is invalid");
-  const model = document.toJS();
-  if (!isObject(model) || !isObject(model.services)) throw new Error("compose source is invalid");
-  for (const service of Object.values(model.services)) {
-    if (isObject(service) && typeof service.image === "string" && service.image.includes("$")) {
-      throw new Error("compose image interpolation is forbidden");
-    }
   }
 }
 
