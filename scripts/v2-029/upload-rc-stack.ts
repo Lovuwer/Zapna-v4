@@ -114,10 +114,9 @@ const rules: Rule[] = [
     evaluate: ({ services }) => {
       const openbao = services.openbao;
       if (!openbao) return [];
-      const explicitZeroSwappiness = openbao.mem_swappiness === 0;
       const memoryOnlyCgroup = openbao.mem_limit !== undefined && openbao.memswap_limit !== undefined &&
         String(openbao.mem_limit) === String(openbao.memswap_limit);
-      return explicitZeroSwappiness || memoryOnlyCgroup ? [] : ["openbao"];
+      return memoryOnlyCgroup ? [] : ["openbao"];
     },
   },
   {
@@ -136,9 +135,9 @@ const rules: Rule[] = [
   },
   {
     id: "network.kms_membership",
-    evaluate: ({ services }) => {
+    evaluate: ({ services, serviceNames }) => {
       const failures: string[] = [];
-      for (const name of requiredServices) {
+      for (const name of serviceNames) {
         const networks = networkNames(services[name]?.networks);
         const shouldJoin = name === "seaweed" || name === "openbao";
         if (networks.includes("kms") !== shouldJoin) failures.push(name);

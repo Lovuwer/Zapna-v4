@@ -71,9 +71,11 @@ const mutations = [
   ["secret file outside the Compose secret mount", "secret.literal_environment_forbidden", (model) => { model.services["core-test"].environment.AWS_SHARED_CREDENTIALS_FILE = "C:/deployment/credentials"; }],
   ["missing resource limit", "service.resource_limits_required", (model) => { delete model.services.postgres.deploy.resources.limits.memory; }],
   ["OpenBao swap access", "openbao.swap_forbidden", (model) => { model.services.openbao.memswap_limit = "2G"; }],
+  ["OpenBao swap access hidden by zero swappiness", "openbao.swap_forbidden", (model) => { model.services.openbao.memswap_limit = "2G"; model.services.openbao.mem_swappiness = 0; }],
   ["non-internal network", "network.internal_required", (model) => { model.networks.kms.internal = false; }],
   ["wrong data membership", "network.data_membership", (model) => { model.services.postgres.networks = ["kms"]; }],
   ["wrong KMS membership", "network.kms_membership", (model) => { model.services["core-test"].networks = ["data", "kms"]; }],
+  ["unlisted service on KMS", "network.kms_membership", (model) => { model.services.intruder = service("example/intruder", ["kms"]); }],
   ["direct core OpenBao dependency", "core_test.openbao_forbidden", (model) => { model.services["core-test"].depends_on = ["openbao"]; }],
 ];
 
