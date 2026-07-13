@@ -19,8 +19,9 @@ Implementation may start behind upload-owned disabled guards after the V2-004 AP
 Give the operator a safe way to upload the supermarket stock sheet and optional
 product images. V2-029 also materializes registered provider sources and AI
 generated derivatives for V2-066. It stores upload metadata, proves file
-integrity, tracks scan and processing state, and hands safe references to
-V2-033 parsing, V2-025 publish review, and V2-066 image regeneration.
+integrity, tracks scan and processing state, and hands safe upload references to
+V2-033 parsing and V2-025 publish review. It separately hands clean image
+references to V2-066 image regeneration.
 
 V2-029 does not parse stock rows, map columns, approve catalog changes, or publish listings.
 
