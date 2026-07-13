@@ -57,16 +57,16 @@ func buildProductionUploadRuntime(config runtimeConfig, sessionService authstepu
 		return productionUploadRuntime{}, errors.New("V2-029 upload storage reference configuration unavailable")
 	}
 	storage, err := uploads.NewS3Storage(context.Background(), uploads.S3StorageConfig{
-		Region:        config.UploadS3Region,
-		Bucket:        config.UploadS3Bucket,
-		KMSKeyID:      config.UploadS3KMSKeyID,
-		RawPrefix:     config.UploadS3RawPrefix,
-		VariantPrefix: config.UploadS3VariantPrefix,
-		TransferTTL:   10 * time.Minute,
-		Environment:   config.Environment,
-		Endpoint:      config.UploadS3Endpoint,
-		UsePathStyle:  config.UploadS3UsePathStyle,
-		PublicBaseURL: config.UploadPublicBaseURL,
+		Region:          config.UploadS3Region,
+		Bucket:          config.UploadS3Bucket,
+		KMSKeyID:        config.UploadS3KMSKeyID,
+		RawPrefix:       config.UploadS3RawPrefix,
+		VariantPrefix:   config.UploadS3VariantPrefix,
+		TransferTTL:     10 * time.Minute,
+		Environment:     config.Environment,
+		Endpoint:        config.UploadS3Endpoint,
+		AddressingStyle: uploadS3AddressingStyle(config.UploadS3UsePathStyle),
+		PublicBaseURL:   config.UploadPublicBaseURL,
 	}, keyring)
 	if err != nil {
 		pool.Close()
@@ -259,7 +259,7 @@ func validateRuntimeUploadConfig(config runtimeConfig) error {
 		Region: config.UploadS3Region, Bucket: config.UploadS3Bucket, KMSKeyID: config.UploadS3KMSKeyID,
 		RawPrefix: config.UploadS3RawPrefix, VariantPrefix: config.UploadS3VariantPrefix,
 		TransferTTL: 10 * time.Minute, Environment: config.Environment,
-		Endpoint: config.UploadS3Endpoint, UsePathStyle: config.UploadS3UsePathStyle,
+		Endpoint: config.UploadS3Endpoint, AddressingStyle: uploadS3AddressingStyle(config.UploadS3UsePathStyle),
 		PublicBaseURL: config.UploadPublicBaseURL,
 	}); err != nil {
 		return errors.New("V2-029 upload provider configuration is invalid")
@@ -281,6 +281,13 @@ func validateRuntimeUploadConfig(config runtimeConfig) error {
 		return errors.New("V2-029 internal upload readiness service-token configuration is invalid")
 	}
 	return nil
+}
+
+func uploadS3AddressingStyle(usePathStyle bool) uploads.S3AddressingStyle {
+	if usePathStyle {
+		return uploads.S3AddressingPath
+	}
+	return uploads.S3AddressingVirtualHosted
 }
 
 func uploadReadinessConsumerAuthConfigured(config runtimeConfig) bool {

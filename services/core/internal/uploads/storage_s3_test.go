@@ -29,13 +29,14 @@ func TestS3StorageCreatesOpaquePendingReferenceAndPolicyBoundPostTarget(t *testi
 	now := time.Date(2026, 7, 12, 5, 0, 0, 0, time.UTC)
 	storage, err := newS3Storage(
 		S3StorageConfig{
-			Region:        "ap-south-1",
-			Bucket:        "zapna-private-uploads",
-			KMSKeyID:      "arn:aws:kms:ap-south-1:111122223333:key/example",
-			RawPrefix:     "raw",
-			VariantPrefix: "variants",
-			TransferTTL:   10 * time.Minute,
-			Environment:   "test",
+			Region:          "ap-south-1",
+			Bucket:          "zapna-private-uploads",
+			KMSKeyID:        "arn:aws:kms:ap-south-1:111122223333:key/example",
+			RawPrefix:       "raw",
+			VariantPrefix:   "variants",
+			TransferTTL:     10 * time.Minute,
+			Environment:     "test",
+			AddressingStyle: S3AddressingVirtualHosted,
 		},
 		nil,
 		presigner,
@@ -131,29 +132,25 @@ func TestS3StorageCreatesOpaquePendingReferenceAndPolicyBoundPostTarget(t *testi
 	}
 }
 
-func TestS3StorageRejectsUnsafeProductionEndpointConfiguration(t *testing.T) {
-	base := S3StorageConfig{
-		Region:        "ap-south-1",
-		Bucket:        "zapna-private-uploads",
-		KMSKeyID:      "kms-key",
-		RawPrefix:     "raw",
-		VariantPrefix: "variants",
-		TransferTTL:   10 * time.Minute,
-		Environment:   "production",
-	}
-	keyring := mustStorageReferenceKeyring(t,
-		storageReferenceKey{ID: "primary", Material: bytes.Repeat([]byte{0x61}, 32)},
-	)
-	for name, mutate := range map[string]func(*S3StorageConfig){
-		"custom endpoint": func(config *S3StorageConfig) { config.Endpoint = "https://s3-proxy.example.test" },
-		"path style":      func(config *S3StorageConfig) { config.UsePathStyle = true },
-		"wrong ttl":       func(config *S3StorageConfig) { config.TransferTTL = 11 * time.Minute },
+func TestS3StorageConfigMapsAddressingAndEndpointToSDKOptions(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		style         S3AddressingStyle
+		wantPathStyle bool
+	}{
+		{name: "path", style: S3AddressingPath, wantPathStyle: true},
+		{name: "virtual hosted", style: S3AddressingVirtualHosted},
 	} {
-		t.Run(name, func(t *testing.T) {
-			config := base
-			mutate(&config)
-			if _, err := newS3Storage(config, nil, &recordingPostPresigner{}, keyring, bytes.NewReader(make([]byte, 32)), time.Now); err == nil {
-				t.Fatal("unsafe S3 configuration was accepted")
+		t.Run(test.name, func(t *testing.T) {
+			options := s3.Options{}
+			applyS3StorageClientOptions(S3StorageConfig{
+				Endpoint: "https://objects.internal.example", AddressingStyle: test.style,
+			}, &options)
+			if options.UsePathStyle != test.wantPathStyle {
+				t.Fatalf("UsePathStyle = %t", options.UsePathStyle)
+			}
+			if options.BaseEndpoint == nil || *options.BaseEndpoint != "https://objects.internal.example" {
+				t.Fatalf("BaseEndpoint = %#v", options.BaseEndpoint)
 			}
 		})
 	}
@@ -196,7 +193,7 @@ func TestS3StorageInspectsResealsOpensAndDeletesOnePinnedVersion(t *testing.T) {
 		S3StorageConfig{
 			Region: "ap-south-1", Bucket: "private", KMSKeyID: "kms-key",
 			RawPrefix: "raw", VariantPrefix: "variants", TransferTTL: 10 * time.Minute,
-			Environment: "test",
+			Environment: "test", AddressingStyle: S3AddressingVirtualHosted,
 		},
 		client,
 		&recordingPostPresigner{result: &s3.PresignedPostRequest{URL: "https://example.test", Values: map[string]string{"policy": "opaque"}}},
@@ -321,7 +318,7 @@ func newS3InspectionTestStorage(t *testing.T, refContext storageReferenceContext
 	keyring := mustStorageReferenceKeyring(t, storageReferenceKey{ID: "primary", Material: bytes.Repeat([]byte{0x73}, 32)})
 	storage, err := newS3Storage(S3StorageConfig{
 		Region: "ap-south-1", Bucket: "private", KMSKeyID: "kms-key", RawPrefix: "raw", VariantPrefix: "variants",
-		TransferTTL: 10 * time.Minute, Environment: "test",
+		TransferTTL: 10 * time.Minute, Environment: "test", AddressingStyle: S3AddressingVirtualHosted,
 	}, &recordingS3ObjectClient{headOutput: head}, &recordingPostPresigner{}, keyring, bytes.NewReader(bytes.Repeat([]byte{0x74}, 32)), time.Now)
 	if err != nil {
 		t.Fatalf("new inspection storage: %v", err)
@@ -341,7 +338,7 @@ func TestS3StorageWritesProcessedVariantThroughPrivateServerBoundary(t *testing.
 	}
 	storage, err := newS3Storage(S3StorageConfig{
 		Region: "ap-south-1", Bucket: "private", KMSKeyID: "kms-key", RawPrefix: "raw", VariantPrefix: "variants",
-		TransferTTL: 10 * time.Minute, Environment: "test", PublicBaseURL: "https://images.example.test/base",
+		TransferTTL: 10 * time.Minute, Environment: "test", AddressingStyle: S3AddressingVirtualHosted, PublicBaseURL: "https://images.example.test/base",
 	}, client, &recordingPostPresigner{}, keyring, bytes.NewReader(bytes.Repeat([]byte{0x32}, 32)), time.Now)
 	if err != nil {
 		t.Fatal(err)
@@ -382,7 +379,7 @@ func TestS3StorageReusesExactDeterministicProcessedVariantAcrossRetry(t *testing
 	}
 	storage, err := newS3Storage(S3StorageConfig{
 		Region: "ap-south-1", Bucket: "private", KMSKeyID: "kms-key", RawPrefix: "raw", VariantPrefix: "variants",
-		TransferTTL: 10 * time.Minute, Environment: "test",
+		TransferTTL: 10 * time.Minute, Environment: "test", AddressingStyle: S3AddressingVirtualHosted,
 	}, client, &recordingPostPresigner{}, keyring, bytes.NewReader(bytes.Repeat([]byte{0x32}, 32)), time.Now)
 	if err != nil {
 		t.Fatal(err)
@@ -430,7 +427,7 @@ func TestS3StorageRejectsProcessedVariantWithoutExactFinalizedContext(t *testing
 	}
 	storage, err := newS3Storage(S3StorageConfig{
 		Region: "ap-south-1", Bucket: "private", KMSKeyID: "kms-key", RawPrefix: "raw", VariantPrefix: "variants",
-		TransferTTL: 10 * time.Minute, Environment: "test",
+		TransferTTL: 10 * time.Minute, Environment: "test", AddressingStyle: S3AddressingVirtualHosted,
 	}, client, &recordingPostPresigner{}, keyring, bytes.NewReader(bytes.Repeat([]byte{0x32}, 32)), time.Now)
 	if err != nil {
 		t.Fatal(err)

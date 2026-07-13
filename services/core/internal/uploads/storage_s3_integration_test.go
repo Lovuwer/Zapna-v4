@@ -35,7 +35,8 @@ func TestS3StorageIntegration(t *testing.T) {
 	keyring := mustStorageReferenceKeyring(t, storageReferenceKey{ID: "primary", Material: bytes.Repeat([]byte{0x71}, 32)})
 	storageBoundary, err := NewS3Storage(context.Background(), S3StorageConfig{
 		Region: "ap-south-1", Bucket: bucket, KMSKeyID: kmsKeyID, RawPrefix: "raw", VariantPrefix: "variants",
-		TransferTTL: 10 * time.Minute, Environment: "test", Endpoint: endpoint, UsePathStyle: true,
+		TransferTTL: 10 * time.Minute, Environment: "test", Endpoint: endpoint, AddressingStyle: S3AddressingPath,
+		AllowInsecureTestEndpoint: true,
 	}, keyring)
 	if err != nil {
 		t.Fatalf("NewS3Storage: %v", err)

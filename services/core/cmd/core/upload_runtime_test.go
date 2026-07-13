@@ -208,6 +208,7 @@ func TestUploadRuntimeClamdAndWorkerConfigurationFailsClosed(t *testing.T) {
 		Environment:         api.EnvironmentStaging,
 		RegistryDatabaseURL: "postgres://database",
 		UploadS3Region:      "ap-south-1", UploadS3Bucket: "private", UploadS3KMSKeyID: "kms-key",
+		UploadS3Endpoint:  "https://objects.staging.internal.example",
 		UploadS3RawPrefix: "raw", UploadS3VariantPrefix: "variants",
 		UploadStorageRefPrimaryID:        "primary",
 		UploadStorageRefPrimaryKeyBase64: base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x61}, 32)),

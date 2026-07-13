@@ -334,7 +334,8 @@ func newUploadPublicIntegrationStorage(t *testing.T, ctx context.Context) upload
 	}
 	storage, err := uploads.NewS3Storage(ctx, uploads.S3StorageConfig{
 		Region: "us-east-1", Bucket: bucket, KMSKeyID: kmsKeyID, RawPrefix: "raw", VariantPrefix: "variants",
-		TransferTTL: 10 * time.Minute, Environment: api.EnvironmentLocal, Endpoint: endpoint, UsePathStyle: true,
+		TransferTTL: 10 * time.Minute, Environment: api.EnvironmentLocal, Endpoint: endpoint, AddressingStyle: uploads.S3AddressingPath,
+		AllowInsecureTestEndpoint: true,
 	}, keyring)
 	if err != nil {
 		t.Fatalf("create public-boundary S3 adapter: %v", err)

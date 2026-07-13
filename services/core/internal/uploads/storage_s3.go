@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"strings"
 	"time"
 
@@ -18,25 +17,10 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
+	"github.com/zapna/core/internal/transporttls"
 )
 
-const uploadTransferTTL = 10 * time.Minute
-
-var errS3StorageConfiguration = errors.New("S3 upload storage configuration is invalid")
 var errS3StorageOperation = errors.New("S3 upload storage operation failed")
-
-type S3StorageConfig struct {
-	Region        string
-	Bucket        string
-	KMSKeyID      string
-	RawPrefix     string
-	VariantPrefix string
-	TransferTTL   time.Duration
-	Environment   string
-	Endpoint      string
-	UsePathStyle  bool
-	PublicBaseURL string
-}
 
 type s3PostPresigner interface {
 	PresignPostObject(ctx context.Context, input *s3.PutObjectInput, optionFunctions ...func(*s3.PresignPostOptions)) (*s3.PresignedPostRequest, error)
@@ -62,15 +46,20 @@ func NewS3Storage(ctx context.Context, storageConfig S3StorageConfig, keyring *S
 	if err := validateS3StorageConfig(storageConfig); err != nil {
 		return nil, err
 	}
-	awsConfig, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(storageConfig.Region))
+	httpClient, err := transporttls.NewClient(storageConfig.TLSCAFile)
+	if err != nil {
+		return nil, fmt.Errorf("%w: TLS client", errS3StorageConfiguration)
+	}
+	awsConfig, err := awsconfig.LoadDefaultConfig(
+		ctx,
+		awsconfig.WithRegion(storageConfig.Region),
+		awsconfig.WithHTTPClient(httpClient),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("%w: load default credentials", errS3StorageConfiguration)
 	}
 	client := s3.NewFromConfig(awsConfig, func(options *s3.Options) {
-		options.UsePathStyle = storageConfig.UsePathStyle
-		if storageConfig.Endpoint != "" {
-			options.BaseEndpoint = aws.String(storageConfig.Endpoint)
-		}
+		applyS3StorageClientOptions(storageConfig, options)
 	})
 	return newS3Storage(
 		storageConfig,
@@ -80,6 +69,16 @@ func NewS3Storage(ctx context.Context, storageConfig S3StorageConfig, keyring *S
 		rand.Reader,
 		time.Now,
 	)
+}
+
+func applyS3StorageClientOptions(config S3StorageConfig, options *s3.Options) {
+	if options == nil {
+		return
+	}
+	options.UsePathStyle = config.AddressingStyle == S3AddressingPath
+	if config.Endpoint != "" {
+		options.BaseEndpoint = aws.String(config.Endpoint)
+	}
 }
 
 func newS3Storage(
@@ -405,63 +404,6 @@ func (reader *boundedReadCloser) Close() error {
 		return nil
 	}
 	return reader.closer.Close()
-}
-
-func validateS3StorageConfig(config S3StorageConfig) error {
-	for _, value := range []string{
-		config.Region,
-		config.Bucket,
-		config.KMSKeyID,
-		config.RawPrefix,
-		config.VariantPrefix,
-		config.Environment,
-	} {
-		if !exactNonEmpty(value) {
-			return errS3StorageConfiguration
-		}
-	}
-	if !canonicalObjectPrefix(config.RawPrefix) ||
-		!canonicalObjectPrefix(config.VariantPrefix) ||
-		config.RawPrefix == config.VariantPrefix ||
-		config.TransferTTL != uploadTransferTTL {
-		return errS3StorageConfiguration
-	}
-	production := strings.EqualFold(config.Environment, "production")
-	if production && (config.Endpoint != "" || config.UsePathStyle) {
-		return errS3StorageConfiguration
-	}
-	if config.Endpoint != "" {
-		endpoint, err := url.Parse(config.Endpoint)
-		if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") || endpoint.Host == "" || endpoint.RawQuery != "" || endpoint.Fragment != "" {
-			return errS3StorageConfiguration
-		}
-	}
-	if config.PublicBaseURL != "" {
-		publicBase, err := url.Parse(config.PublicBaseURL)
-		if err != nil || publicBase.Scheme != "https" || publicBase.Host == "" || publicBase.RawQuery != "" || publicBase.Fragment != "" {
-			return errS3StorageConfiguration
-		}
-	}
-	if config.UsePathStyle && config.Endpoint == "" {
-		return errS3StorageConfiguration
-	}
-	return nil
-}
-
-// ValidateS3StorageConfig validates only static provider configuration and
-// performs no credential lookup or network I/O. Runtime startup uses it before
-// constructing the AWS client so malformed configuration cannot silently
-// disable the upload subsystem.
-func ValidateS3StorageConfig(config S3StorageConfig) error {
-	return validateS3StorageConfig(config)
-}
-
-func canonicalObjectPrefix(prefix string) bool {
-	return prefix != "" &&
-		prefix == strings.Trim(prefix, "/") &&
-		!strings.Contains(prefix, "//") &&
-		!strings.Contains(prefix, "..") &&
-		!strings.ContainsAny(prefix, "\\?#")
 }
 
 func (storage *s3Storage) CreatePendingReference(_ context.Context, referenceContext storageReferenceContext) ([]byte, error) {
