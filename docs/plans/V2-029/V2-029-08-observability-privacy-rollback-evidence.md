@@ -19,6 +19,7 @@
 ## Mandatory Worker Skills
 
 - [ ] Use `using-git-worktrees`, `test-driven-development`, `zapna-with-tenant`, `zapna-idempotency-pattern`, `zapna-pii-scrubber-india`, `systematic-debugging`, `verification-before-completion`, and `requesting-code-review`.
+- [ ] Read and apply `docs/agent-guides/model-orchestration.md` and `zapna-slice-review-verdict`; use independent Luna xhigh evidence/rollback review and Terra architecture/source-authority adjudication before marking this reopened plan complete.
 
 ## Owned Files And Directories
 
@@ -43,16 +44,33 @@
 - Modify: `.github/workflows/repo-baseline.yml`
 - Modify: `tools/gate-runner/src/security-gate.mjs`
 - Modify: `tools/gate-runner/src/security-gate.test.mjs`
-- Create: `infra/observability/alerts/upload-service-alerts.yml`
-- Create: `infra/observability/upload-service-dashboard.grafana.json`
+- Modify: `infra/observability/alerts/upload-service-alerts.yml`
+- Modify: `infra/observability/upload-service-dashboard.grafana.json`
 - Modify: `infra/v2-029-upload-evidence/core.Dockerfile`
 - Modify: `infra/v2-029-upload-evidence/compose.yaml`
-- Create: `ops/runbooks/v2-029-upload-incident.md`
-- Create: `docs/release/production-readiness/v2-029/rollback-drill.md`
-- Create: `docs/release/production-readiness/v2-029/s3-provisioning.md`
-- Create: `docs/release/production-readiness/v2-029/clamd-provisioning.md`
-- Create: `docs/release/production-readiness/v2-029/capability-provisioning.md`
-- Create: `docs/release/production-readiness/v2-029/guard-provisioning.md`
+- Modify: `ops/runbooks/v2-029-upload-incident.md`
+- Modify: `docs/release/production-readiness/v2-029/rollback-drill.md`
+- Modify: `docs/release/production-readiness/v2-029/s3-provisioning.md`
+- Modify: `docs/release/production-readiness/v2-029/clamd-provisioning.md`
+- Modify: `docs/release/production-readiness/v2-029/capability-provisioning.md`
+- Modify: `docs/release/production-readiness/v2-029/guard-provisioning.md`
+- Create: `docs/release/production-readiness/v2-029/rc-stack-report.json`
+- Create: `docs/release/production-readiness/v2-029/rc-stack-cleanup.json`
+- Create: `docs/release/production-readiness/v2-029/provider-capabilities.json`
+- Create: `docs/release/production-readiness/v2-029/kms-drill.json`
+- Create: `docs/release/production-readiness/v2-029/cache-drill.json`
+- Create: `docs/release/production-readiness/v2-029/offsite-target-evidence.json`
+- Create: `docs/release/production-readiness/v2-029/backup-target-report.json`
+- Create: `docs/release/production-readiness/v2-029/backup-create.json`
+- Create: `docs/release/production-readiness/v2-029/backup-restore-report.json`
+- Modify: `docs/release/production-readiness/v2-029/evidence/upload-provider-contract.fixture.json`
+- Modify: `docs/release/production-readiness/v2-029/evidence/upload-scanner-outage.fixture.json`
+- Modify: `docs/release/production-readiness/v2-029/evidence/upload-rollback.fixture.json`
+- Create: `docs/release/production-readiness/v2-029/evidence/upload-kms-outage.fixture.json`
+- Create: `docs/release/production-readiness/v2-029/evidence/upload-cache-origin.fixture.json`
+- Create: `docs/release/production-readiness/v2-029/evidence/upload-backup-restore.fixture.json`
+- Create: `docs/release/production-readiness/v2-029/evidence/upload-host-recovery.fixture.json`
+- Create: seven canonical smoke results named `docs/release/production-readiness/v2-029/evidence/<mode>.v2-029-rc-001.json`
 - Create after completion: `docs/release/production-readiness/v2-029/plan-08-verification.md`
 
 ## Draft PR Continuity
@@ -70,7 +88,7 @@
 - [ ] Document emergency pause: block new creation and finalization, keep safe metadata/readiness recovery/audit visible, retain ready uploads for recovery, and leave already-published catalog, checkout, and orders under their owning specs.
 - [ ] Document scanner outage and stale-signature handling: leave work non-ready, alert on bounded failure/freshness state, investigate provider/object-store/signature-update configuration without exposing file contents or raw version replies, and resume only after fresh `zVERSION` evidence plus idempotent worker retry.
 - [ ] Document rollback: set upload-domain create/finalize/public-variant policy to safe values, preserve rows/audit/idempotency/quarantine state, validate no new consumer readiness, then restore only after fresh scanner and route evidence.
-- [ ] Document and evidence production-shaped self-hosted S3 provisioning: private/versioned SeaweedFS bucket, denied anonymous access, prefix-limited service identities, explicit private HTTPS endpoint/addressing style, OpenBao-backed SSE-KMS policy, CORS limited to the approved operator origin/method/headers, authenticated Nginx variant origin, lifecycle/orphan cleanup, external Docker secrets, monitoring, and credential rotation. Separately evidence application storage-reference keyring delivery/rotation and Plan 13's offline restore re-seal; neither object-store nor application key material may enter config files, logs, or artifacts.
+- [ ] Document and evidence production-shaped self-hosted S3 provisioning: private/versioned SeaweedFS bucket, denied anonymous access, prefix-limited service identities, explicit private HTTPS endpoint/addressing style, OpenBao-backed SSE-KMS policy, CORS limited to the approved operator origin/method/headers, authenticated Nginx variant origin, lifecycle/orphan cleanup, deployment-owned Compose file secrets outside the checkout, monitoring, and credential rotation. Separately evidence application storage-reference keyring delivery/rotation and Plan 13's offline restore re-seal; neither object-store nor application key material may enter config files, logs, or artifacts.
 - [ ] Document and evidence private clamd deployment: pinned image digest, UTC container/host clock, network isolation, effective `StreamMaxLength >= 15_728_640`, `MaxScanSize 160M`, `MaxFileSize 40M`, `MaxRecursion 8`, `MaxFiles 5000`, `AlertExceedsMax yes`, CPU request/limit `500m/2`, memory request/limit `2Gi/4Gi`, health checks, bounded `zVERSION` parsing, engine/signature version, named signature-update owner, update schedule, 24-hour maximum-age SLO, timestamp-only cache with network expiry at `min(observed_at + 5 minutes, signature_timestamp + 24 hours)`, 5-minute future-skew tolerance, fresh/stale/malformed/excessively-future tests, crossing the 24-hour boundary with cache time remaining, deployment-clock jumps, EICAR test, outage behavior, and license/security approval. Capture sanitized effective `clamconf` lines plus deployment resource settings and compare them mechanically to the expected contract; missing, lower, disabled, or unparseable values block readiness. Never record a raw version reply, threat name, object payload, or unrelated clamd configuration.
 - [ ] Document scoped capability and guard provisioning using real deployment identities supplied through secure channels. Evidence must cover owner/operator finalize-request versus server-finalizer authority, support/security exact-case-object metadata access, controlled activation of canonical action `v2_029_upload_support_case_bind` from disabled/shadow to enabled/enforce without V2-048, security/admin `upload.quarantine_resolve` break-glass, worker, V2-033, V2-025/V2-024 least privilege, and all five tenant/store/outlet guard rows without including secrets or personal identifiers.
 - [ ] Add a non-HTTP Go provisioning CLI whose exact step-up operation identity is `CLI upload-access-provision bind`, plus a separate revoke subcommand that cannot consume a bind approval. Bind accepts case ID, upload ID, and bind-request ID only through an approved secure operator channel, invokes Plan 02's bind query under the narrow platform action, and uses the authenticated operator actor rather than caller-supplied binder or scope. In one database transaction it derives tenant/store/outlet from the upload, recomputes the exact V2-026 resource target hash for registered action `v2_029_upload_support_case_bind`, re-verifies the authoritative active case-bound capability and approved/executed case, calls the transaction-aware `ConsumeApprovedTwoPersonApproval` primitive to CAS the matching approved/unexpired request to `executed` while preserving the existing V2-026 two-person execution audit (`auth.two_person.approved`, bounded result `executed`), and writes the unique durable binding plus distinct bounded domain audit `upload.support_case_bind_authorized`. The registry metadata remains the allowlisted `auth.step_up.consumed`; the binding flow does not invent or duplicate that event. Any binding or domain-audit failure rolls the approval and both transactional audits back. It prints only success/failure plus opaque correlation ID. Add unknown/disabled action, dry-run (which never consumes), exact committed retry, double/concurrent consume, duplicate, revoke, revoke-then-old-request rebind denial, wrong/empty/tenant-only target, target-hash/request mismatch, unapproved/denied/rolled-back/expired/revoked case, inactive capability, actor mismatch, caller-scope injection, domain-audit-failure rollback, and secret/PII-output tests; it cannot grant metadata capability, create a support case, mutate approval status outside the V2-026 primitive, or expose an HTTP route.
@@ -91,7 +109,7 @@
 
 - [ ] Record every fresh command, exit code, summary, artifact, staging environment identifier, and scrub result in `docs/release/production-readiness/v2-029/plan-08-verification.md`.
 - [ ] Obtain independent GPT-5.6 Luna `xhigh` reviews for security/privacy evidence and operational rollback. Fix valid blocking or material findings and rerun verification/review.
-- [ ] Missing external Docker secrets, independent backup target, OpenBao/SeaweedFS/ClamAV/Nginx health, deployment identities, or any required release-candidate command leaves this slice blocked and unchecked; record the exact dependency and never invent evidence.
+- [ ] Missing deployment-owned Compose secret files, independent backup target, OpenBao/SeaweedFS/ClamAV/Nginx health, deployment identities, or any required release-candidate command leaves this slice blocked and unchecked; record the exact dependency and never invent evidence.
 - [ ] Only after all required evidence exists, update Plan 00's ledger with exact commits, commit the status/evidence delta, and push the existing draft PR branch.
 
 ## Verification Commands
@@ -106,12 +124,30 @@ Push-Location services/core; go test ./internal/uploads ./internal/jobs ./intern
 Push-Location services/core; go test ./... -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
 Invoke-CheckedNative { corepack pnpm repo:observability -- --spec V2-029 --report json }
 Invoke-CheckedNative { corepack pnpm repo:security -- --spec V2-029 --report json }
-Invoke-CheckedNative { docker compose -f infra/v2-029-upload-evidence/compose.yaml config --quiet }
-Invoke-CheckedNative { docker compose -f infra/v2-029-upload-evidence/compose.yaml build }
-Invoke-CheckedNative { docker compose -f infra/v2-029-upload-evidence/compose.yaml run --rm core-test go test -tags=integration ./internal/uploads ./internal/jobs -count=1 }
-Invoke-CheckedNative { corepack pnpm launch:smoke -- --spec V2-029 --window v2-029-staging-candidate-001 --env staging --mode upload-provider-contract --actor-role role:sre_oncall --request-id req_v2_029_provider_001 }
-Invoke-CheckedNative { corepack pnpm launch:smoke -- --spec V2-029 --window v2-029-staging-candidate-001 --env staging --mode upload-scanner-outage --actor-role role:sre_oncall --request-id req_v2_029_scanner_outage_001 }
-Invoke-CheckedNative { corepack pnpm launch:smoke -- --spec V2-029 --window v2-029-staging-candidate-001 --env staging --mode upload-rollback --actor-role role:sre_oncall --request-id req_v2_029_rollback_001 }
+Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-compose --compose infra/v2-029-upload-evidence/compose.yaml --test-compose infra/v2-029-upload-evidence/compose.test.yaml --allow-unresolved-deployment-secret-paths --report json }
+$plan08SecretsRoot = Join-Path $env:TEMP "v2-029-plan-08-secrets-$([guid]::NewGuid().ToString())"
+if (Test-Path -LiteralPath $plan08SecretsRoot) { throw 'fresh Plan 08 secrets root already exists' }
+New-Item -ItemType Directory -Path $plan08SecretsRoot | Out-Null
+try {
+  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts test-up --compose infra/v2-029-upload-evidence/compose.yaml --test-compose infra/v2-029-upload-evidence/compose.test.yaml --secrets-root $plan08SecretsRoot --report-file docs/release/production-readiness/v2-029/rc-stack-report.json }
+  Invoke-CheckedNative { docker compose -f infra/v2-029-upload-evidence/compose.yaml -f infra/v2-029-upload-evidence/compose.test.yaml run --rm core-test go test -tags=integration ./internal/uploads ./internal/jobs ./cmd/core -count=1 }
+  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-provider --compose infra/v2-029-upload-evidence/compose.yaml --report-file docs/release/production-readiness/v2-029/provider-capabilities.json }
+  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-kms --warm-and-cold --compose infra/v2-029-upload-evidence/compose.yaml --report-file docs/release/production-readiness/v2-029/kms-drill.json }
+  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-cache --require-hit-authorization --compose infra/v2-029-upload-evidence/compose.yaml --report-file docs/release/production-readiness/v2-029/cache-drill.json }
+  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-backup.ts verify-target --require-offsite-evidence docs/release/production-readiness/v2-029/offsite-target-evidence.json --report docs/release/production-readiness/v2-029/backup-target-report.json }
+  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-backup.ts create --report docs/release/production-readiness/v2-029/backup-create.json }
+  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-backup.ts drill --clean-room --snapshot-report docs/release/production-readiness/v2-029/backup-create.json --report docs/release/production-readiness/v2-029/backup-restore-report.json }
+  foreach ($mode in @('upload-provider-contract','upload-scanner-outage','upload-rollback','upload-kms-outage','upload-cache-origin','upload-backup-restore','upload-host-recovery')) {
+    $requestID = 'req_v2_029_' + ($mode -replace '-', '_') + '_001'
+    $expectedFixture = "docs/release/production-readiness/v2-029/evidence/$mode.fixture.json"
+    $canonicalResult = "docs/release/production-readiness/v2-029/evidence/$mode.v2-029-rc-001.json"
+    Invoke-CheckedNative { node --experimental-strip-types scripts/launch/smoke.ts --spec V2-029 --window v2-029-rc-001 --env staging --mode $mode --actor-role role:sre_oncall --request-id $requestID --expected-fixture $expectedFixture --report-file $canonicalResult --report json }
+  }
+} finally {
+  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts test-down --compose infra/v2-029-upload-evidence/compose.yaml --test-compose infra/v2-029-upload-evidence/compose.test.yaml --secrets-root $plan08SecretsRoot --remove-secrets --report-file docs/release/production-readiness/v2-029/rc-stack-cleanup.json }
+}
+if (Test-Path -LiteralPath $plan08SecretsRoot) { throw 'Plan 08 synthetic secrets were not removed' }
+Invoke-CheckedNative { corepack pnpm repo:security -- --spec V2-029 --report json }
 ```
 
 ## Acceptance Criteria
@@ -121,5 +157,5 @@ Invoke-CheckedNative { corepack pnpm launch:smoke -- --spec V2-029 --window v2-0
 - [ ] Scanner/provider failure is fail closed and observable.
 - [ ] Runbook and evidence describe exact recovery and rollback steps for the declared upload scope.
 - [ ] Production-shaped Docker proof covers private S3 policy/version/lifecycle/SSE-KMS controls, authenticated cache origin, independent backup/restore, clamd health/scan/outage/effective limits, scoped grants/guards, worker recovery, rollback, and artifact scrubbing.
-- [ ] Real staging proof also covers authenticated application AEAD domain/algorithm/version/key-ID/context binding, duplicate-key-material rejection, verified inventory/rotation behavior, and ClamAV signature freshness/cache-boundary fail-closed behavior without exposing key material or raw scanner replies.
-- [ ] Real staging proof covers canonical action metadata/controlled enabled-enforce activation, one approved request consumed exactly once with bind/audit, exact support-case read/revoke with the canonical header, committed retry, and old-request rebind denial; wrong/expired/unapproved/spoofed cases stay hidden and no support case or capability is fabricated by V2-029.
+- [ ] Production-shaped Docker release-candidate proof also covers authenticated application AEAD domain/algorithm/version/key-ID/context binding, duplicate-key-material rejection, verified inventory/rotation behavior, and ClamAV signature freshness/cache-boundary fail-closed behavior without exposing key material or raw scanner replies.
+- [ ] Production-shaped Docker release-candidate proof covers canonical action metadata/controlled enabled-enforce activation, one approved request consumed exactly once with bind/audit, exact support-case read/revoke with the canonical header, committed retry, and old-request rebind denial; wrong/expired/unapproved/spoofed cases stay hidden and no support case or capability is fabricated by V2-029.

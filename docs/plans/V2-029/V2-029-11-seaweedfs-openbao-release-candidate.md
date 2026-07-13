@@ -2,11 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `subagent-driven-development` (recommended) or `executing-plans` to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Replace the archived MinIO/Community-KES evidence dependency with a production-shaped single-node Docker Compose stack using SeaweedFS 4.29 and OpenBao 2.5.4.
+**Goal:** Replace the archived MinIO/Community-KES evidence dependency with a production-shaped single-node Docker Compose stack using SeaweedFS 4.29 and security-patched OpenBao 2.5.5.
 
-**Architecture:** Reuse the existing V2-029 Postgres, ClamAV, and core integration harness. Run SeaweedFS behind private TLS, back SSE-KMS with an OpenBao transit key, mount all credentials/configuration as Docker secrets, and use a deterministic verifier to prove S3 capabilities instead of trusting product names.
+**Architecture:** Reuse the existing V2-029 Postgres, ClamAV, and core integration harness. Run SeaweedFS behind private TLS, back SSE-KMS with an OpenBao transit key, mount credentials/configuration from deployment-owned Compose file secrets outside the checkout, and use a deterministic verifier to prove S3 capabilities instead of trusting product names.
 
-**Tech Stack:** Docker Compose, SeaweedFS 4.29, OpenBao 2.5.4, Postgres 16.8, ClamAV 1.4.5, Go integration tests, Node.js 22.16.0.
+**Tech Stack:** Docker Compose, SeaweedFS 4.29, OpenBao 2.5.5, Postgres 16.8, ClamAV 1.4.5, Go integration tests, Node.js 22.16.0.
 
 ---
 
@@ -17,6 +17,8 @@
 - Existing harness: infra/v2-029-upload-evidence.
 - SeaweedFS SSE-KMS/OpenBao contract: https://github.com/seaweedfs/seaweedfs/wiki/Server-Side-Encryption-SSE-KMS.
 - OpenBao production configuration and transit engine documentation.
+- OpenBao 2.5.x security release notes: https://openbao.org/community/release-notes/2-5-0/.
+- OpenBao mlock-removal guidance: https://openbao.org/docs/rfcs/mlock-removal/.
 - Prerequisite: Plan 10 complete and review-clean.
 
 ## Foundation Usage Evidence
@@ -30,7 +32,7 @@
 ## Mandatory Worker Skills
 
 - [ ] Use `using-git-worktrees`, `test-driven-development`, `zapna-pii-scrubber-india`, `systematic-debugging`, `verification-before-completion`, and `requesting-code-review`.
-- [ ] Use Luna xhigh for secrets/TLS/KMS/failure-path review and Terra for architecture/source-authority review.
+- [ ] Read and apply `docs/agent-guides/model-orchestration.md` and `zapna-slice-review-verdict`; use Luna xhigh for secrets/TLS/KMS/failure-path review and Terra for architecture/source-authority review before marking this plan complete.
 
 ## Owned Files And Directories
 
@@ -38,6 +40,7 @@
 - Create: infra/v2-029-upload-evidence/compose.test.yaml
 - Create: infra/v2-029-upload-evidence/openbao/openbao.hcl
 - Create: infra/v2-029-upload-evidence/openbao/transit-policy.hcl
+- Create: infra/v2-029-upload-evidence/openbao/provision-policy.hcl
 - Create: infra/v2-029-upload-evidence/seaweed/README.md
 - Create: infra/v2-029-upload-evidence/nginx/internal-ca/README.md
 - Modify: infra/v2-029-upload-evidence/core.Dockerfile
@@ -54,7 +57,10 @@
 
 ## Secret Contract
 
-The production-shaped compose file declares external secrets only:
+The production-shaped Compose file declares required file-backed secrets whose
+source paths are supplied by deployment environment variables as absolute paths
+outside the checkout. Plain `docker compose` does not rely on Swarm/external
+secret objects:
 
 - upload_s3_credentials
 - seaweed_s3_config
@@ -64,11 +70,16 @@ The production-shaped compose file declares external secrets only:
 - openbao_tls_cert
 - openbao_tls_key
 - openbao_transit_token
-- openbao_unseal_material_reference
-- upload_storage_ref_primary
+- openbao_provision_token (one-shot provisioning profile only)
+- upload_storage_ref_keyring (primary plus every live decrypt-only key)
 - postgres_credentials
 
-No secret has a default, committed value, or printed representation. compose.test.yaml may mount explicitly synthetic generated fixtures under a test-only profile; its outputs are never accepted as production credentials.
+No secret has a default, committed value, or printed representation. Preflight
+rejects repository-relative paths, paths within the checkout, missing files,
+weak host permissions, and secret content in rendered Compose/evidence. Shamir
+unseal shares are never Compose secrets or resident VPS files. compose.test.yaml
+may mount explicitly synthetic generated fixtures under a test-only profile;
+its outputs are never accepted as production credentials.
 
 ## Tasks
 
@@ -84,7 +95,13 @@ The tests load Compose through docker compose config --format json and assert:
       "storage-provision", "provider-verify",
     ]);
 
-They must also reject unpinned images, published Seaweed/OpenBao/Postgres/ClamAV admin ports, literal secret environment values, host networking, privileged mode, missing health checks, missing resource limits, or non-internal data networks.
+They must also reject unpinned images, published Seaweed/OpenBao/Postgres/ClamAV admin ports, literal secret environment values, host networking, privileged mode, added Linux capabilities, missing health checks, missing resource limits, OpenBao swap access, or non-internal data networks.
+
+Require the Plan 11 storage segmentation: Postgres, ClamAV, `core-test`, and
+SeaweedFS join data; SeaweedFS alone also joins KMS; and OpenBao joins KMS only.
+The verifier rejects direct core-test access to OpenBao. Plan 12 additively owns
+the edge/origin networks and proves Nginx cannot reach data/KMS while the
+long-running core cannot reach OpenBao directly.
 
 - [ ] **Step 2: Run RED**
 
@@ -113,8 +130,11 @@ It emits only bounded booleans, service names, image references, and failed rule
 Resolve current signed/released tags, then use digest-qualified references only:
 
     docker buildx imagetools inspect chrislusf/seaweedfs:4.29
-    docker buildx imagetools inspect quay.io/openbao/openbao:2.5.4
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    docker buildx imagetools inspect quay.io/openbao/openbao:2.5.5
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     docker buildx imagetools inspect postgres:16.8-alpine
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     docker buildx imagetools inspect clamav/clamav:1.4.5
 
 The committed Compose file must contain tag@sha256 references; the verifier rejects tags without digests.
@@ -138,24 +158,56 @@ openbao.hcl must define persistent integrated storage, TLS, no UI publication, a
 
     api_addr     = "https://openbao:8200"
     cluster_addr = "https://openbao:8201"
-    disable_mlock = false
+OpenBao 2.5 has removed `mlock`; do not add the obsolete `disable_mlock`
+directive or `IPC_LOCK`. Compose and host preflight instead require zero swap
+for the OpenBao cgroup/container and verify it at runtime.
 
-The transit policy permits encrypt/decrypt only for the named V2-029 key paths and denies key deletion/export.
+The runtime transit policy permits encrypt/decrypt only for the named V2-029
+key paths and denies key creation, rotation, deletion, export, and policy
+mutation. A separate short-lived provisioner policy owns enable/create/policy/
+token operations and is revoked immediately after bootstrap.
 
 - [ ] **Step 3: Add SeaweedFS single-node configuration**
 
-Run SeaweedFS with persistent data, TLS, IAM enabled, versioning, private bucket policy, and a secret-mounted S3/KMS JSON using OpenBao over HTTPS. The config uses default_provider openbao, transit_path transit, and the dedicated least-privilege token.
+Run SeaweedFS with persistent data, TLS, IAM enabled, versioning, private bucket policy, and a secret-mounted S3/KMS JSON using OpenBao over HTTPS. The config uses `default_provider=openbao`, `transit_path=transit`, the dedicated least-privilege token, `ca_cert=/run/secrets/internal_ca_cert`, and `tls_skip_verify=false`. Core mounts the same trust bundle through Plan 10's provider-neutral `TLSCAFile` and verifies Seaweed's server name. Tests reject unknown, mismatched, expired, and stale rotated CAs in both core→SeaweedFS and SeaweedFS→OpenBao directions. Disable any provider data-key cache that could allow warm encrypted reads while OpenBao is sealed/unavailable; the verifier proves warm- and cold-path fail-closed behavior.
+
+Configure and mechanically verify a bounded maximum S3 upload request duration
+(no more than 15 minutes for this release candidate). A live slow-upload test
+must prove the provider terminates an over-duration request and exposes a
+bounded active-request/drain signal used by Plan 13; absent evidence blocks the
+provider contract.
 
 - [ ] **Step 4: Add health checks and startup ordering**
 
-OpenBao must be initialized and unsealed by an explicit operator bootstrap outside Compose auto-start. storage-provision waits for unsealed OpenBao and healthy SeaweedFS, creates the transit key and private bucket, enables versioning/lifecycle rules, and installs prefix-limited service identities idempotently.
+Production bootstrap is an explicit phased operator workflow implemented as
+typed, tested `upload-rc-stack.ts` subcommands with fixed argv and secret-safe
+reports:
+
+1. start only OpenBao, initialize it once, and have separate custodians receive
+   Shamir shares outside the VPS;
+2. unseal OpenBao through attended ephemeral input, use the short-lived
+   provisioner credential to create the transit key/policy/runtime token, store
+   only the runtime token in the deployment secret path, then revoke the
+   provisioner;
+3. start SeaweedFS, apply private bucket/versioning/lifecycle and prefix-limited
+   service identities idempotently, store the resulting service credential in
+   its deployment secret path, and remove all bootstrap artifacts; and
+4. start the remaining stack and run capability verification.
+
+`storage-provision` may apply/verify bucket and identity policy only; it cannot
+create OpenBao keys with the runtime transit token or print generated secrets.
+Plan 11 validates storage through `core-test`; Plan 12 owns the later
+long-running dual-listener core/Nginx topology, so this slice does not pretend a
+test job is a serving origin.
 
 - [ ] **Step 5: Validate Compose**
 
-    docker compose -f infra/v2-029-upload-evidence/compose.yaml config --quiet
-    node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-compose --compose infra/v2-029-upload-evidence/compose.yaml --report json
+    node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-compose --compose infra/v2-029-upload-evidence/compose.yaml --allow-unresolved-deployment-secret-paths --report json
 
-Expected: both commands exit 0.
+Expected: exit 0 after structural validation without substituting or printing
+deployment secrets. Task 3 renders `docker compose config` with generated
+out-of-checkout synthetic paths; the production operator preflight renders it
+with deployment-owned paths before startup.
 
 - [ ] **Step 6: Commit**
 
@@ -169,14 +221,27 @@ Expected: both commands exit 0.
 
     node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts generate-test-secrets --out $env:TEMP/v2-029-upload-test-secrets
 
-It generates a temporary CA, service certificates, OpenBao bootstrap inputs, S3 credentials, and storage-reference keys with explicit SYNTHETIC markers. It refuses repository paths and deletes partial output on failure.
+It generates a temporary CA, service certificates, OpenBao bootstrap inputs, S3 credentials, and a complete storage-reference keyring with explicit SYNTHETIC markers. It refuses repository paths and deletes partial output on failure.
 
 - [ ] **Step 3: Configure compose.test.yaml to mount only the generated temporary directory and permit loopback/test HTTP only where Plan 10 explicitly allows it**
-- [ ] **Step 4: Run the synthetic stack**
+- [ ] **Step 4: Run the synthetic stack through the explicit two-phase test bootstrap**
 
-    docker compose -f infra/v2-029-upload-evidence/compose.yaml -f infra/v2-029-upload-evidence/compose.test.yaml up -d --wait
+    node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts test-up --compose infra/v2-029-upload-evidence/compose.yaml --test-compose infra/v2-029-upload-evidence/compose.test.yaml --secrets-root $env:TEMP/v2-029-upload-test-secrets --report json
 
-Expected: all required health checks succeed; no admin port is published.
+The command starts OpenBao alone, performs synthetic-only init/unseal and
+provisioning without logging shares/tokens, starts SeaweedFS and applies its
+policy, then starts the remaining services with `--wait`. Expected: all required
+health checks succeed; no admin port is published. Production evidence must use
+the attended external-custodian workflow, never this synthetic bootstrap.
+
+`upload-rc-stack.ts` also owns a fail-closed `test-down` subcommand that stops
+the synthetic stack and removes the caller-supplied secrets root, plus a
+`verify-artifact-root --reject-secret-material` subcommand that structurally
+parses every retained report and rejects credentials, private keys, Shamir
+shares, tokens, deployment secret paths, unknown files, or nested secret
+directories. Tests prove the secrets root and evidence root must be distinct
+non-ancestor paths, cleanup failure is non-zero, and no artifact root is
+packable until cleanup and secret-material verification succeed.
 
 - [ ] **Step 5: Commit**
 
@@ -209,7 +274,7 @@ Expected: PASS with real SeaweedFS, OpenBao, ClamAV, and Postgres.
 ### Task 5: Document Provisioning And Complete The Slice
 
 - [ ] Replace AWS IAM/KMS/CloudFront terminology in the provisioning document with S3 service identities, OpenBao transit policy, private TLS endpoint, versioning, lifecycle, rotation, monitoring, and single-node limitations.
-- [ ] Document that OpenBao unseal shares are held by separate custodians outside the VPS and that sealed KMS behavior blocks only affected upload storage operations.
+- [ ] Document that OpenBao unseal shares are held by separate custodians outside the VPS and that sealed KMS behavior blocks affected encrypted storage operations on both warm and cold data-key paths.
 - [ ] Run the compose gate, complete integration suite, go test ./... -count=1, repo security/observability gates, and git diff --check.
 - [ ] Record exact commands, exits, sanitized artifacts, image digests, capability booleans, reviewed SHA, and blockers in docs/release/production-readiness/v2-029/plan-11-verification.md.
 - [ ] Obtain Luna xhigh reviews for secrets/TLS/KMS/policy/failure behavior and Terra architecture/source-authority review.
@@ -219,8 +284,8 @@ Expected: PASS with real SeaweedFS, OpenBao, ClamAV, and Postgres.
 ## Acceptance Criteria
 
 - [ ] No active V2-029 Compose or test dependency uses MinIO OSS or Community KES.
-- [ ] Every production-shaped image is pinned by digest and every data/control interface is private TLS.
-- [ ] Compose contains secret references only; synthetic credentials are isolated to the test override.
+- [ ] Every production-shaped image is pinned by digest. This slice makes TLS mandatory and verifies core→SeaweedFS S3 plus SeaweedFS→OpenBao KMS. Plan 12 owns public ingress and Nginx→core variant-origin TLS. Postgres and ClamAV remain unexposed on single-host internal networks, and Plan 11 makes no broader TLS claim for them.
+- [ ] Compose contains only required deployment-owned file-secret references; preflight proves the files are outside the checkout with strong permissions, and synthetic credentials are isolated to the test override.
 - [ ] SeaweedFS/OpenBao pass the existing S3 adapter without provider-specific application branches.
 - [ ] Private bucket, versioning, lifecycle, least privilege, SSE-KMS, KMS outage, and version-pinned operations are mechanically proven.
 - [ ] The stack is explicitly single-node and does not claim host-level high availability.

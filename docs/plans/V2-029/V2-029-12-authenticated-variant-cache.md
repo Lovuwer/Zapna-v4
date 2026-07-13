@@ -4,7 +4,7 @@
 
 **Goal:** Serve only clean processed product-image variants through an Nginx cache whose private Zapna origin is authenticated from day one, without changing downstream readiness DTOs.
 
-**Architecture:** Extend the existing UploadStorage module with a version-pinned processed-variant read and persist a sealed variant storage reference. A new deep variant-origin module owns all state/guard/storage checks. Nginx caches opaque safe_public_ref paths, authenticates to the private origin over mTLS plus a dedicated service credential, and never receives S3 credentials or object keys.
+**Architecture:** Extend the existing UploadStorage module with a version-pinned processed-variant read and persist a sealed variant storage reference plus canonical opaque lookup token. A new deep variant-origin module owns all state/guard/storage checks and fully verifies a bounded spool before emitting bytes. Nginx preserves existing safe_public_ref values, performs authenticated live authorization on every HIT and MISS, caches only verified bodies, and never receives S3 credentials or object keys.
 
 **Tech Stack:** Go 1.26.4, Postgres 16.8 forced RLS, sqlc, Huma/chi, Nginx 1.30.0 stable, Docker Compose, existing V2-004/V2-026/V2-050 foundations.
 
@@ -37,7 +37,7 @@
 ## Mandatory Worker Skills
 
 - [ ] Use `using-git-worktrees`, `test-driven-development`, `zapna-with-tenant`, `zapna-pii-scrubber-india`, `systematic-debugging`, `verification-before-completion`, and `requesting-code-review`.
-- [ ] Use Luna xhigh for RLS/storage-authority/cache-origin review and Terra for the module/interface and source-authority decision.
+- [ ] Read and apply `docs/agent-guides/model-orchestration.md` and `zapna-slice-review-verdict`; use Luna xhigh for RLS/storage-authority/cache-origin review and Terra for the module/interface and source-authority decision before marking this plan complete.
 
 ## Owned Files And Directories
 
@@ -57,22 +57,41 @@
 - Create: services/core/internal/uploads/variant_origin_test.go
 - Create: services/core/internal/uploads/variant_origin_handlers.go
 - Create: services/core/internal/uploads/variant_origin_handlers_test.go
+- Create: services/core/internal/uploads/verified_variant_spool.go
+- Create: services/core/internal/uploads/verified_variant_spool_test.go
 - Modify: services/core/internal/uploads/postgres_store.go
 - Modify: services/core/internal/uploads/worker_processor.go
 - Modify: services/core/internal/uploads/worker_postgres_integration_test.go
+- Create: services/core/internal/uploads/variant_activation.go
+- Create: services/core/internal/uploads/variant_activation_test.go
+- Create: services/core/internal/uploads/variant_activation_postgres_integration_test.go
+- Create: services/core/cmd/upload-variant-activate/main.go
+- Create: services/core/cmd/upload-variant-activate/main_test.go
+- Modify: services/core/cmd/core/scoped_service_token.go to delegate to the shared verifier without behavior change
+- Create: services/core/internal/serviceauth/scoped_service_identity.go
+- Create: services/core/internal/serviceauth/scoped_service_identity_test.go
 - Modify: services/core/internal/authz/capability.go
 - Modify: services/core/internal/authz/capability_test.go
 - Modify: services/core/internal/api/route_record.go
 - Modify: services/core/internal/api/upload_readiness_contract_test.go
 - Modify: services/core/internal/httpserver/server.go
 - Modify: services/core/internal/httpserver/upload_readiness_route_test.go
+- Create: services/core/internal/transporttls/server.go
+- Create: services/core/internal/transporttls/server_test.go
 - Modify: services/core/cmd/core/main.go
 - Modify: services/core/cmd/core/upload_runtime.go
 - Modify: services/core/cmd/core/upload_runtime_test.go
 - Create: infra/v2-029-upload-evidence/nginx/nginx.conf
+- Create: infra/v2-029-upload-evidence/nginx/origin-proxy-common.conf
 - Create: infra/v2-029-upload-evidence/nginx/cache-policy.test.mjs
 - Modify: infra/v2-029-upload-evidence/compose.yaml
 - Modify: infra/v2-029-upload-evidence/compose.test.yaml
+- Modify: scripts/v2-029/upload-rc-stack.ts
+- Modify: scripts/v2-029/upload-rc-stack.test.mjs
+- Modify: scripts/repo/api-gate.ts
+- Modify: scripts/repo/api-gate.test.mjs
+- Regenerate: packages/api-contracts/openapi/core-service.v1.openapi.json only; storefront aliases and generated storefront clients must remain unchanged
+- Modify: docs/release/production-readiness/v2-029/capability-provisioning.md
 - Create after completion: docs/release/production-readiness/v2-029/plan-12-verification.md
 
 ## Tasks
@@ -84,7 +103,8 @@
 The additive column is internal and never selected by safe/public queries:
 
     ALTER TABLE product_image_variant
-      ADD COLUMN storage_reference_envelope bytea;
+      ADD COLUMN storage_reference_envelope bytea,
+      ADD COLUMN opaque_reference char(64);
 
     ALTER TABLE product_image_variant
       ADD CONSTRAINT product_image_variant_storage_ref_bounded
@@ -93,23 +113,70 @@ The additive column is internal and never selected by safe/public queries:
         octet_length(storage_reference_envelope) BETWEEN 64 AND 4096
       );
 
-The worker insert requires a non-null envelope for new rows. Existing nullable rows remain non-servable and fail closed; no unsafe backfill infers an object version.
+    ALTER TABLE product_image_variant
+      ADD CONSTRAINT product_image_variant_opaque_reference_check
+      CHECK (opaque_reference IS NULL OR opaque_reference ~ '^[0-9a-f]{64}$');
+
+    CREATE UNIQUE INDEX product_image_variant_opaque_reference_unique
+      ON product_image_variant (opaque_reference)
+      WHERE opaque_reference IS NOT NULL;
+
+The worker insert requires a non-null envelope and opaque token for new rows.
+The full existing `public_reference` remains byte-for-byte unchanged and both
+the full reference and token are authenticated by the sealed context.
+
+Before origin enablement, run an offline, guarded backfill with image workers,
+readiness, and cache origin disabled. It accepts only existing references whose
+strictly parsed path ends in the established
+`/variants/staging/<64-lowercase-hex>` shape, recomputes the deterministic object
+key, HEADs the current version, verifies exact KMS/content-type/hash/size and
+variant context, then seals that exact version and writes the token under forced
+RLS with an optimistic null predicate. Missing, ambiguous, mutated, or invalid
+rows fail the backfill; origin remains disabled while any otherwise eligible
+legacy variant has a null token/envelope. No version is inferred without live
+provider verification.
+
+Implement this as a narrow fixed-scope `VariantActivationService` plus
+non-HTTP `cmd/upload-variant-activate`. Extract the existing constant-time
+scoped service identity validation from `cmd/core` into a shared internal module
+used unchanged by core and this CLI; do not create a parallel auth path. The
+authorization file binds the dedicated actor, `upload.variant_origin.activate`,
+token hash, and fixed tenant/store/outlet scope. The service acquires an advisory
+lock, requires the public-variant guard disabled and image workers stopped,
+processes deterministic bounded batches, and publishes a resumable report with
+hashed row identities only. Each row uses an optimistic null-envelope/token
+predicate, so committed retry is idempotent and concurrent duplicate activation
+cannot overwrite authority. Provider failure leaves the row null and the origin
+enablement gate closed. The command exits nonzero until the count of eligible
+null rows is exactly zero; tests cover interruption/resume, credential/scope
+denial, changed object, partial batch rollback, and activation race.
+
+    go run ./cmd/upload-variant-activate --authorization-file /run/secrets/upload_variant_activation_authorization --report /evidence/variant-activation.json
+
+After the zero-null gate passes, remove the authorization secret and activation
+identity from deployment, restart/reload guarded configuration, and prove
+post-use denial. Tests reject forged actor/capability/scope, wrong/old-after-
+rotation credentials, missing revocation, and any attempt to grant this
+capability to the long-running core identity. Command retry is idempotent, but a
+static service credential is not falsely claimed to be replay-proof.
 
 - [ ] **Step 2: Run RED**
 
     corepack pnpm db:migration:check --report json --spec V2-029
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     Push-Location services/core
     go test ./internal/db -run "TestV2029.*Variant.*Storage" -count=1
     $code=$LASTEXITCODE
     Pop-Location
     exit $code
 
-- [ ] **Step 3: Add SQL queries that atomically write/read the sealed envelope under forced RLS and regenerate sqlc**
-- [ ] **Step 4: Run GREEN plus the complete DB package**
-- [ ] **Step 5: Commit**
+- [ ] **Step 3: Add SQL queries that atomically write/read the sealed envelope and token under forced RLS and regenerate sqlc**
+- [ ] **Step 4: Implement and test the fixed-scope activation service/CLI and zero-null enablement gate**
+- [ ] **Step 5: Run GREEN plus the complete DB/uploads/activation-command packages**
+- [ ] **Step 6: Commit**
 
-    git add services/core/migrations services/core/internal/db
-    git commit -m "feat: persist sealed image variant authority"
+    git add services/core/migrations services/core/internal/db services/core/internal/authz services/core/internal/serviceauth services/core/internal/uploads/variant_activation.go services/core/internal/uploads/variant_activation_test.go services/core/internal/uploads/variant_activation_postgres_integration_test.go services/core/cmd/core/scoped_service_token.go services/core/cmd/upload-variant-activate docs/release/production-readiness/v2-029/capability-provisioning.md
+    git commit -m "feat: persist and activate sealed image variant authority"
 
 ### Task 2: Deepen UploadStorage For Variant Reads
 
@@ -125,6 +192,7 @@ Use a separate domain and exact context:
         VariantName VariantName
         SHA256      string
         PublicRef   string
+        OpaqueRef   string
     }
 
 Tampering, cross-tenant/store/outlet/upload/name/hash/public-ref swaps, unknown key IDs, noncanonical encoding, and missing provider version IDs must fail.
@@ -133,6 +201,7 @@ Tampering, cross-tenant/store/outlet/upload/name/hash/public-ref swaps, unknown 
 
     type processedVariantWriteResult struct {
         PublicReference          string
+        OpaqueReference          string
         StorageReferenceEnvelope []byte
         Created                  bool
     }
@@ -162,7 +231,7 @@ Tampering, cross-tenant/store/outlet/upload/name/hash/public-ref swaps, unknown 
 
 - [ ] **Step 4: Reuse the existing AEAD keyring/canonical length encoding, seal the exact S3 version returned by write/HEAD, and implement version-pinned bounded GET**
 
-Do not copy encryption primitives from storage_ref.go. Extract a private canonical-envelope helper only where both domains genuinely share it, while keeping domain/context validators separate.
+Do not copy encryption primitives from storage_ref.go. Extract a private canonical-envelope helper only where both domains genuinely share it, while keeping domain/context validators separate. The storage adapter derives and returns `OpaqueReference` with `PublicReference`, validates their exact relationship, and authenticates both in the sealed context; the worker persists token/reference/envelope atomically and never reparses a public URL to invent authority. `OpenProcessedVariant` remains an internal storage stream; HTTP is forbidden from emitting it until the verified spool below has completed.
 
 - [ ] **Step 5: Update existing in-memory storage adapters to satisfy the expanded interface and run GREEN**
 - [ ] **Step 6: Commit**
@@ -174,7 +243,8 @@ Do not copy encryption primitives from storage_ref.go. Extract a private canonic
 
 - [ ] **Step 1: Write failing module tests**
 
-The request accepts only the 64-character lowercase opaque reference tail:
+The request accepts only the persisted 64-character lowercase opaque reference
+token extracted from the unchanged public path:
 
     type VariantOriginRequest struct {
         OpaqueRef string
@@ -192,7 +262,7 @@ The result is:
         Body          io.ReadCloser
     }
 
-Tests cover clean/ready/enabled success and denial for absent, malformed, wrong kind, scan pending/infected, processing incomplete, failed, cancelled, quarantined, deleted, public-variant guard disabled, missing sealed reference, context mismatch, provider error, oversized body, and audit failure.
+Tests cover clean/ready/enabled success and denial for absent, malformed, wrong kind, scan pending/infected, processing incomplete, failed, cancelled, quarantined, deleted, public-variant guard disabled, missing sealed reference, context mismatch, provider error, oversized body, checksum mismatch, and audit failure. Plan 13 later adds the shared disaster-recovery maintenance predicate to this module before release evidence can pass.
 
 - [ ] **Step 2: Run RED**
 
@@ -202,15 +272,30 @@ Tests cover clean/ready/enabled success and denial for absent, malformed, wrong 
     Pop-Location
     exit $code
 
-- [ ] **Step 3: Add an exact cross-tenant scope resolver followed by the normal forced-RLS load**
+- [ ] **Step 3: Resolve inside the fixed Phase 1 service scope and normal forced-RLS load**
 
-The migration creates a locked-down invoker entry point owned by V2-029 that accepts only one canonical opaque public ref, returns tenant/store/outlet/variant IDs, fixes search_path, grants execute only to the variant-origin database role, and exposes no object/storage metadata. The application then enters db.WithTenant for that returned scope and loads the complete variant/parent record under forced RLS. Tests cover duplicate/missing refs, ordinary-role denial, spoofed scope, pooled context isolation, and resolver/load races.
+Reuse the existing scoped-service-token resolver. The dedicated origin identity is
+configured with the one-supermarket Phase 1 tenant/store/outlet scope; Nginx
+sends no client-selected tenant headers. After authenticating that service
+identity, the application enters `db.WithTenant` for its fixed scope and looks
+up exactly one indexed `opaque_reference`, then loads the complete
+variant/parent record under forced RLS. Do not add BYPASSRLS, SECURITY DEFINER,
+or a global cross-tenant locator. Tests cover wrong configured scope,
+duplicate/missing token, ordinary-role denial, spoofed client scope headers,
+pooled context isolation, and lookup/load races. A future multi-store cache
+locator requires its own accepted spec.
 
 - [ ] **Step 4: Use the existing policy/guard evaluator, open the exact provider version, and write a bounded audit**
 
 Do not duplicate readiness conditions in the HTTP handler, resolver, or Nginx.
 
-- [ ] **Step 5: Return immutable cache metadata only after the object content type, length, checksum metadata, and sealed context match**
+- [ ] **Step 5: Verify the complete bounded body before any cacheable 200**
+
+Spool each normalized variant into an isolated bounded temporary file (or
+equivalent bounded seekable abstraction), recompute exact length/hash, validate
+content metadata and sealed context, rewind, and only then return a body to the
+HTTP adapter. Cleanup is mandatory on success, disconnect, and every failure.
+Same-length corruption must never emit response bytes or populate Nginx cache.
 - [ ] **Step 6: Run GREEN and full uploads/DB tests**
 - [ ] **Step 7: Commit**
 
@@ -221,13 +306,22 @@ Do not duplicate readiness conditions in the HTTP handler, resolver, or Nginx.
 
 - [ ] **Step 1: Add failing route/auth tests**
 
-Register:
+Register two private internal-listener routes:
 
     GET /v1/internal/uploads/variant-origin/{variant_ref}
+    GET /v1/internal/uploads/variant-authorize/{variant_ref}
 
-with capability upload.variant_origin.read, server-service identity only, no tenant headers, no public OpenAPI/storefront client generation, Cache-Control from the origin result, and no-store errors.
+with capability upload.variant_origin.read, server-service identity only, no
+tenant headers, no public/storefront client generation, Cache-Control from the
+origin result, and no-store errors. `variant-authorize` returns no body/object
+metadata and performs the same live state/guard/maintenance decision used by
+the body route.
 
-Tests deny missing/wrong/replayed/expired service credential, ordinary JWTs, direct public-listener access, malformed refs, and resolver absence.
+Tests deny missing/wrong/old-after-rotation service credentials, ordinary JWTs,
+direct public-listener access, malformed refs, wrong fixed service scope, and
+resolver absence. A reusable static bearer credential is intentionally not
+claimed to be replay-proof; rotation is a guarded single-node secret update and
+restart. Certificate expiry is enforced by TLS validation.
 
 - [ ] **Step 2: Run RED**
 
@@ -239,13 +333,38 @@ Tests deny missing/wrong/replayed/expired service credential, ordinary JWTs, dir
 
 - [ ] **Step 3: Reuse the scoped service-token resolver pattern and add distinct runtime configuration**
 
-Required values are a dedicated actor ID and SHA-256 token hash that are distinct from parse/image readiness, admin, diagnostics, catalog, and finalizer identities.
+Required values are a dedicated actor ID, fixed tenant/store/outlet scope, and
+SHA-256 token hash distinct from parse/image readiness, admin, diagnostics,
+catalog, and finalizer identities.
 
-- [ ] **Step 4: Wire handlers and runtime without changing ready-image or ready-for-parse routes**
-- [ ] **Step 5: Run GREEN and API drift gates**
-- [ ] **Step 6: Commit**
+- [ ] **Step 4: Add a real private mTLS listener boundary**
 
-    git add services/core/internal/authz services/core/internal/api services/core/internal/httpserver services/core/cmd/core services/core/internal/uploads
+Deepen the shared internal-listener construction with certificate, key, and
+client-CA secret-file configuration; require TLS 1.3 (or the repository's
+approved minimum), `RequireAndVerifyClientCert`, exact Nginx client SAN, and
+startup failure for missing/weak/invalid material. The public listener must not
+register either route. Tests cover expired/untrusted/wrong-SAN client certs,
+server-name mismatch, plaintext attempts, and successful rotation.
+
+Refactor `cmd/core` explicitly from its accepted single server into one runtime
+composition with coordinated public and private `http.Server` instances. The
+public and internal addresses/TLS inputs are distinct fail-closed configuration
+(`ZAPNA_CORE_PUBLIC_LISTEN_ADDR`, `ZAPNA_CORE_INTERNAL_LISTEN_ADDR`, internal
+certificate/key/client-CA files and required client SAN); shared DB,
+storage, services, and workers are constructed once, and the worker scheduler
+starts exactly once. Only public route inventory is mounted on the public
+server; only private route inventory, including the two variant routes, is
+mounted on the mTLS server. Startup is atomic, either listener failure cancels
+both, and graceful shutdown drains both before shared dependencies/workers close.
+Tests prove no duplicate workers, no private route on public, no public route on
+private unless explicitly allowlisted, partial-bind cleanup, signal shutdown,
+and one bounded readiness result for the combined process.
+
+- [ ] **Step 5: Wire handlers and the coordinated dual-listener runtime without changing ready-image or ready-for-parse routes; add the long-running `core` Compose service with both unexposed listener ports, and seed both internal route records in the additive migration**
+- [ ] **Step 6: Update the V2-029 API gate/fixtures from seven to nine exact route records, regenerate only the full core runtime contract, run route/DB parity and API drift gates, and prove storefront aliases/clients are unchanged**
+- [ ] **Step 7: Commit**
+
+    git add services/core/internal/authz services/core/internal/api services/core/internal/httpserver services/core/cmd/core services/core/internal/uploads services/core/internal/transporttls services/core/migrations packages/api-contracts infra/v2-029-upload-evidence scripts/v2-029 scripts/repo/api-gate.ts scripts/repo/api-gate.test.mjs
     git commit -m "feat: expose private variant origin"
 
 ### Task 5: Add Nginx Cache With Authenticated Origin
@@ -254,20 +373,54 @@ Required values are a dedicated actor ID and SHA-256 token hash that are distinc
 
 The Nginx test rejects any proxy_pass to SeaweedFS, S3 credential variable, object key header, raw/finalized route, cache key containing Authorization/cookies/query secrets, missing proxy TLS verification, missing client certificate, or unbounded cache.
 
-The intended location is:
+The intended root-base location is below. If the already configured
+`PublicBaseURL` contains a validated path prefix, the generated tmpfs
+configuration prepends exactly that prefix; tests characterize both root and
+prefixed existing references and never rewrite persisted/public DTO values.
 
-    location ~ ^/variants/([0-9a-f]{64})$ {
+    location ~ ^/variants/staging/([0-9a-f]{64})$ {
+        if ($args != "") { return 400; }
+        auth_request /__v2_029_variant_authorize/$1;
         proxy_cache v2_029_variants;
         proxy_cache_key $uri;
         proxy_cache_valid 200 1h;
         proxy_cache_lock on;
         proxy_pass https://zapna_variant_origin/v1/internal/uploads/variant-origin/$1;
-        proxy_ssl_verify on;
-        proxy_ssl_trusted_certificate /run/secrets/internal_ca_cert;
-        proxy_ssl_certificate /run/secrets/nginx_origin_client_cert;
-        proxy_ssl_certificate_key /run/secrets/nginx_origin_client_key;
-        proxy_set_header Authorization "Bearer ${ORIGIN_SERVICE_TOKEN}";
+        include /etc/nginx/conf.d/v2-029-origin-proxy-common.conf;
         proxy_hide_header Set-Cookie;
+    }
+
+    location ~ ^/__v2_029_variant_authorize/([0-9a-f]{64})$ {
+        internal;
+        proxy_pass https://zapna_variant_origin/v1/internal/uploads/variant-authorize/$1;
+        include /etc/nginx/conf.d/v2-029-origin-proxy-common.conf;
+    }
+
+The shared include is generated on tmpfs and contains the exact common boundary,
+not duplicated location-local policy:
+
+    proxy_ssl_verify on;
+    proxy_ssl_server_name on;
+    proxy_ssl_name zapna-variant-origin.internal;
+    proxy_ssl_trusted_certificate /run/secrets/internal_ca_cert;
+    proxy_ssl_certificate /run/secrets/nginx_origin_client_cert;
+    proxy_ssl_certificate_key /run/secrets/nginx_origin_client_key;
+    proxy_pass_request_headers off;
+    proxy_set_header Host zapna-variant-origin.internal;
+    proxy_set_header Authorization "Bearer ${ORIGIN_SERVICE_TOKEN}";
+    proxy_set_header Cookie "";
+    proxy_set_header X-Zapna-Tenant-ID "";
+    proxy_set_header X-Zapna-Store-ID "";
+    proxy_set_header X-Zapna-Outlet-ID "";
+    proxy_set_header X-Zapna-Support-Case-ID "";
+
+Ordinary public API traffic has a separate non-caching catch-all which proxies
+to the long-running core public listener; only the exact processed-variant
+location uses cache/internal mTLS origin:
+
+    location / {
+        proxy_cache off;
+        proxy_pass http://zapna_core_public;
     }
 
 The generated runtime configuration lives on tmpfs and is created from a Docker secret without printing the token.
@@ -277,16 +430,44 @@ The generated runtime configuration lives on tmpfs and is created from a Docker 
     node --test infra/v2-029-upload-evidence/nginx/cache-policy.test.mjs
 
 - [ ] **Step 3: Add Nginx 1.30.0 stable pinned by digest, a bounded persistent cache volume, public TLS only, internal origin networking, and health checks**
-- [ ] **Step 4: Add live tests for MISS, HIT, cache lock, immutable key isolation, purge, core/origin outage, expired credential, mTLS failure, guard disable, and raw-path denial**
+- [ ] Extend the Compose verifier with edge/origin segmentation: Nginx joins edge+origin only, the long-running core joins origin+data, and neither Nginx nor core can reach KMS directly; Nginx cannot reach Postgres, ClamAV, or SeaweedFS.
+- [ ] **Step 4: Add live tests for MISS, HIT, per-request authorization, cache lock, immutable key isolation, purge, core/origin outage, old-after-rotation credential, mTLS/SNI failure, query/cookie/header stripping, and raw-path denial**
+
+The decisive transition tests first populate a HIT, then disable the public
+variant guard or quarantine/cancel/delete the parent and require the next
+request to fail closed without cached bytes. Loss of the authorization
+subrequest must also fail closed. Emergency cache disable bypasses only body
+caching and still uses the same authorization and origin module.
 - [ ] **Step 5: Run GREEN**
 
-    docker compose -f infra/v2-029-upload-evidence/compose.yaml -f infra/v2-029-upload-evidence/compose.test.yaml up -d --wait
-    node --test infra/v2-029-upload-evidence/nginx/cache-policy.test.mjs
-    node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-cache --compose infra/v2-029-upload-evidence/compose.yaml --report json
+    function Invoke-CheckedNative { param([scriptblock]$Command) & $Command; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+    $cacheRunID = [guid]::NewGuid().ToString()
+    $cacheBase = Join-Path $env:TEMP "v2-029-cache-$cacheRunID"
+    $cacheSecretsRoot = "$cacheBase-secrets"
+    $cacheArtifactRoot = "$cacheBase-artifacts"
+    foreach ($freshRoot in @($cacheSecretsRoot, $cacheArtifactRoot)) {
+      if (Test-Path -LiteralPath $freshRoot) { throw "fresh cache-verification root already exists: $freshRoot" }
+      New-Item -ItemType Directory -Path $freshRoot | Out-Null
+    }
+    try {
+      Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts test-up --compose infra/v2-029-upload-evidence/compose.yaml --test-compose infra/v2-029-upload-evidence/compose.test.yaml --secrets-root $cacheSecretsRoot --report-file (Join-Path $cacheArtifactRoot 'rc-stack-report.json') }
+      Invoke-CheckedNative { node --test infra/v2-029-upload-evidence/nginx/cache-policy.test.mjs }
+      Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-cache --require-hit-authorization --compose infra/v2-029-upload-evidence/compose.yaml --report-file (Join-Path $cacheArtifactRoot 'cache-drill.json') }
+    } finally {
+      Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts test-down --compose infra/v2-029-upload-evidence/compose.yaml --test-compose infra/v2-029-upload-evidence/compose.test.yaml --secrets-root $cacheSecretsRoot --remove-secrets --report-file (Join-Path $cacheArtifactRoot 'rc-stack-cleanup.json') }
+    }
+    if (Test-Path -LiteralPath $cacheSecretsRoot) { throw 'synthetic cache-verification secrets were not removed' }
+    Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-artifact-root --root $cacheArtifactRoot --reject-secret-material --report json }
 
 - [ ] **Step 6: Commit**
 
-    git add infra/v2-029-upload-evidence services/core scripts/v2-029
+The tested `verify-staged-paths --allow-task plan-12-task-5` subcommand reads
+newline-delimited paths from stdin and accepts only the seven exact cache/Compose
+files below. Empty input, unknown paths, directories, deletes, renames, or any
+`services/core` path fail closed.
+
+    git add infra/v2-029-upload-evidence/nginx/nginx.conf infra/v2-029-upload-evidence/nginx/origin-proxy-common.conf infra/v2-029-upload-evidence/nginx/cache-policy.test.mjs infra/v2-029-upload-evidence/compose.yaml infra/v2-029-upload-evidence/compose.test.yaml scripts/v2-029/upload-rc-stack.ts scripts/v2-029/upload-rc-stack.test.mjs
+    git diff --cached --name-only --diff-filter=ACMR | node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-staged-paths --allow-task plan-12-task-5
     git commit -m "feat: cache clean image variants"
 
 ### Task 6: Verify Consumer Stability And Complete The Slice

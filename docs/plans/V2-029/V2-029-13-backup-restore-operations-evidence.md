@@ -6,7 +6,7 @@
 
 **Architecture:** A maintenance-only Go recovery command exports live upload/variant objects through the existing storage seam and restores them through narrowly scoped restore methods that re-seal new provider version IDs atomically. Restic 0.18.1 encrypts the object export, Postgres dump, OpenBao snapshot, and manifest into an independent S3-compatible repository. Plan 08 consumes the resulting operational, rollback, monitoring, and restore evidence before Plan 09 freezes the candidate.
 
-**Tech Stack:** Go 1.26.4, Postgres 16.8, OpenBao 2.5.4, SeaweedFS 4.29, restic 0.18.1, Docker Compose, Node.js readiness/evidence gates.
+**Tech Stack:** Go 1.26.4, Postgres 16.8, OpenBao 2.5.5, SeaweedFS 4.29, restic 0.18.1, age 1.3.1, Docker Compose, Node.js readiness/evidence gates.
 
 ---
 
@@ -17,6 +17,7 @@
 - Existing Plan 08 observability, privacy, smoke, rollback, and evidence tooling.
 - Existing Plan 09 frozen-candidate procedure.
 - Prerequisites: Plans 10, 11, and 12 complete and review-clean.
+- age open-source release authority: https://github.com/FiloSottile/age/releases/tag/v1.3.1.
 
 ## Recovery Scope
 
@@ -35,22 +36,53 @@ This is an offline V2-029 disaster-recovery operation. It is not a generic migra
 ## Mandatory Worker Skills
 
 - [ ] Use `using-git-worktrees`, `test-driven-development`, `zapna-with-tenant`, `zapna-idempotency-pattern`, `zapna-pii-scrubber-india`, `systematic-debugging`, `verification-before-completion`, and `requesting-code-review`.
-- [ ] Use Luna xhigh for recovery transactionality, storage authority, backup privacy, and hostile failure review; use Terra for architecture, source authority, and production readiness.
+- [ ] Read and apply `docs/agent-guides/model-orchestration.md` and `zapna-slice-review-verdict`; use Luna xhigh for recovery transactionality, storage authority, backup privacy, and hostile failure review, and Terra for architecture, source authority, and production readiness before marking this plan complete.
 
 ## Owned Files And Directories
 
-- Modify: services/core/internal/uploads/storage.go
 - Modify: services/core/internal/uploads/storage_s3.go
 - Modify: services/core/internal/uploads/storage_s3_test.go
 - Create: services/core/internal/uploads/recovery.go
 - Create: services/core/internal/uploads/recovery_test.go
 - Create: services/core/internal/uploads/recovery_postgres_integration_test.go
+- Create: services/core/internal/uploads/maintenance.go
+- Create: services/core/internal/uploads/maintenance_test.go
+- Create: services/core/internal/uploads/maintenance_postgres_integration_test.go
+- Modify: services/core/internal/uploads/handlers.go
+- Modify: services/core/internal/uploads/handlers_test.go
+- Modify: services/core/internal/uploads/store.go
+- Modify: services/core/internal/uploads/store_test.go
+- Modify: services/core/internal/uploads/access.go
+- Modify: services/core/internal/uploads/access_test.go
+- Modify: services/core/internal/uploads/finalizer.go
+- Modify: services/core/internal/uploads/finalizer_test.go
+- Modify: services/core/internal/uploads/worker_processor.go
+- Modify: services/core/internal/uploads/worker_processor_test.go
+- Modify: services/core/internal/uploads/worker_store.go
+- Modify: services/core/internal/uploads/worker_postgres_integration_test.go
+- Modify: services/core/internal/uploads/readiness.go
+- Modify: services/core/internal/uploads/stock_sheet_source.go
+- Modify: services/core/internal/uploads/stock_sheet_source_test.go
+- Modify: services/core/internal/uploads/variant_origin.go
+- Modify: services/core/internal/uploads/variant_origin_test.go
 - Modify: services/core/internal/uploads/postgres_store.go
+- Create: services/core/migrations/202607130002_v2_029_recovery_maintenance.sql
 - Modify: services/core/internal/db/queries/v2_029_uploads.sql
 - Regenerate: services/core/internal/db/v2029sqlc/v2_029_uploads.sql.go
 - Create: services/core/cmd/upload-recovery/main.go
 - Create: services/core/cmd/upload-recovery/main_test.go
-- Modify: services/core/cmd/core/main.go only for maintenance-state validation shared with the CLI
+- Modify: services/core/cmd/core/main.go to consume the shared uploads maintenance module
+- Modify: services/core/internal/authz/capability.go
+- Modify: services/core/internal/authz/capability_test.go
+- Modify: services/core/internal/authstepup/generated_actions.go
+- Create: services/core/internal/authstepup/v2_029_upload_disaster_restore_test.go
+- Modify: packages/api-client-ts/src/auth-step-up-actions.ts
+- Modify: packages/api-client-ts/src/auth-step-up-actions.test.mjs
+- Modify: packages/api-contracts/fixtures/v2-026-step-up-actions.valid.json
+- Modify: scripts/repo/api-gate.ts
+- Modify: scripts/repo/api-gate.test.mjs
+- Modify: scripts/repo/db-gate.ts
+- Modify: scripts/repo/db-gate.test.mjs
 - Create: scripts/v2-029/upload-backup.ts
 - Create: scripts/v2-029/upload-backup.test.mjs
 - Modify: scripts/v2-029/upload-rc-stack.ts
@@ -70,22 +102,74 @@ This is an offline V2-029 disaster-recovery operation. It is not a generic migra
 - Modify: infra/observability/upload-service-dashboard.grafana.json
 - Modify: ops/runbooks/v2-029-upload-incident.md
 - Replace AWS wording in: docs/release/production-readiness/v2-029/s3-provisioning.md
+- Modify: docs/release/production-readiness/v2-029/capability-provisioning.md
 - Create: docs/release/production-readiness/v2-029/backup-restore-drill.md
 - Modify: docs/release/production-readiness/v2-029/rollback-drill.md
 - Modify: docs/plans/V2-029/V2-029-08-observability-privacy-rollback-evidence.md
 - Modify: docs/plans/V2-029/V2-029-09-independent-production-readiness-review.md
+- Modify: docs/plans/V2-029/V2-029-00-plan-index.md
+- Modify: docs/specs/V2-029-upload-service.md for backup/restore capability and maintenance invariants
 - Create after completion: docs/release/production-readiness/v2-029/plan-13-verification.md
 
 ## Independent Backup Credential Contract
 
-- backup-maintainer credentials have repository-prefix-scoped list/read/write/delete authority required for restic locks, snapshots, retention, and prune, but no bucket administration or access outside the V2-029 repository prefix.
+The interface remains S3-compatible and provider-neutral, but accepted release
+evidence uses an open-source implementation; the first pinned target is a
+separate SeaweedFS 4.29 deployment on a different host/provider failure domain.
+No proprietary backup service is a required component.
+
+- routine backup-writer credentials have repository-prefix list/read/write and
+  may delete only restic lock objects; they cannot delete data, indexes,
+  snapshots, keys, current/noncurrent versions, or anything outside the prefix.
+- destructive backup-pruner credentials are held off the production VPS and are
+  injected only for an attended retention window. They remain prefix-scoped,
+  cannot administer the bucket or permanently delete protected noncurrent
+  versions inside the recovery window, and are removed immediately afterward.
 - restore-reader credentials use restic read-only/no-lock mode and cannot write/delete the repository or access the primary object store.
 - the production core cannot access the backup target.
-- the backup job receives read-only primary object access and backup-maintainer access.
+- the routine backup job receives read-only primary object access and
+  backup-writer access; the primary never receives backup-pruner credentials.
 - the restore job receives restore-reader access and maintenance-only primary restore access.
-- repository password, credentials, OpenBao snapshot material, and unseal shares are separate Docker secrets and never enter logs or evidence.
+- repository password, credentials, OpenBao snapshot credential, and the
+  custodian-encrypted storage-reference keyring escrow are separate
+  deployment-owned secret files and never enter logs or evidence. Pruner
+  credentials are not among the primary deployment files. OpenBao
+  unseal shares are never stored in Compose, on the VPS, or in the backup;
+  synthetic shares exist only in the disposable test override.
 
 ## Tasks
+
+### Task 0: Register Recovery Authorization And The Shared Maintenance Fence
+
+- [ ] Add failing capability/migration/integration tests for the dedicated
+  `upload.backup` service capability, the attended
+  `v2_029_upload_disaster_restore` V2-026 protected action, exact dry-run hash
+  binding, double-consume denial, maintenance epoch acquisition/renew/release,
+  advisory exclusion, stale owner fencing, and denial from ordinary runtime
+  identities.
+- [ ] Seed disaster restore through the canonical V2-026 action registry as
+  disabled/shadow, regenerate Go and TypeScript action authorities plus the
+  canonical fixture, teach API/DB gates the new action, and document controlled
+  activation to enabled/enforce only for an attended drill. No raw migration
+  status flip or parallel approval consumer is allowed.
+- [ ] Add the maintenance migration, sqlc queries, and shared
+  `internal/uploads` maintenance module. Both `cmd/core` and
+  `cmd/upload-recovery` consume this module; no validation is duplicated between
+  two `package main` directories.
+- [ ] Make every V2-029 mutation, worker claim, readiness read, and variant
+  authorization/body origin fail closed while the epoch is active. Tests prove
+  cache HIT authorization also observes it.
+- [ ] At epoch acquisition, atomically stop all new presigned-policy issuance and
+  record that database time. Wait the ten-minute transfer TTL plus configured
+  clock-skew allowance plus the provider-verified maximum in-flight upload
+  request duration, then prove a policy issued immediately before the epoch is
+  expired/denied. Drain provider requests and require two stable version-pinned
+  HEAD observations for every present pending object before export. If the
+  provider cannot prove a bounded request duration and zero active writes, the
+  backup is blocked. This provider-neutral drain needs no bucket-policy admin
+  credential; the restore write identity is absent on the source.
+- [ ] Run DB, authz, uploads, worker, and core tests and commit the shared fence
+  before implementing export/restore.
 
 ### Task 1: Define A Canonical Recovery Manifest
 
@@ -97,21 +181,43 @@ The JSON manifest is versioned, sorted, and free of raw provider authority:
         Version        int              `json:"version"`
         CreatedAt      time.Time        `json:"created_at"`
         SourceSpec     string           `json:"source_spec"`
+        MaintenanceEpoch string         `json:"maintenance_epoch"`
+        DatabaseSnapshotID string       `json:"database_snapshot_id"`
+        ObjectCount    int              `json:"object_count"`
+        TotalBytes     int64            `json:"total_bytes"`
         Objects        []RecoveryObject `json:"objects"`
         DatabaseSHA256 string           `json:"database_sha256"`
         OpenBaoSHA256  string           `json:"openbao_sha256"`
+        DeploymentInventorySHA256 string `json:"deployment_inventory_sha256"`
+        StorageKeyringEscrowSHA256 string `json:"storage_keyring_escrow_sha256"`
     }
 
     type RecoveryObject struct {
         LogicalID  string `json:"logical_id"`
         Kind       string `json:"kind"`
         Variant    string `json:"variant,omitempty"`
+        Present    bool   `json:"present"`
+        ContentType string `json:"content_type"`
         SHA256     string `json:"sha256"`
         SizeBytes  int64  `json:"size_bytes"`
         BackupPath string `json:"backup_path"`
     }
 
-LogicalID and BackupPath are deterministic domain-separated hashes, not upload IDs, tenant IDs, object keys, filenames, public refs, or provider version IDs. The manifest rejects duplicates, unknown kinds, wrong hash/size, traversal, unsorted entries, trailing JSON, and mismatched aggregate counts.
+One shared `recoveryLogicalID` helper hashes a versioned domain plus canonical
+length-delimited tenant/store/outlet/upload/kind and optional variant name. The
+path is derived only as `objects/<first-two-hex>/<logical-id>`; neither field
+contains upload IDs, tenant IDs, object keys, filenames, public refs, or
+provider version IDs. Restore enumerates the restored DB rows under the same
+maintenance epoch, recomputes the helper, and requires an exact one-to-one
+bijection with the sorted manifest before any write.
+
+Kinds distinguish pending raw upload authority, finalized upload authority, and
+processed variants. A pending upload with no object yet has `present=false` and
+empty byte/content fields; if its object exists, export captures the current bounded
+version and metadata as untrusted pending bytes. Finalized/variant entries must
+be present. The manifest rejects duplicates, unknown kinds, wrong hash/size,
+traversal, unsorted entries, trailing JSON, mismatched counts/bytes, missing DB
+rows, or extra DB rows.
 
 - [ ] **Step 2: Run RED**
 
@@ -132,7 +238,16 @@ LogicalID and BackupPath are deterministic domain-separated hashes, not upload I
 
 - [ ] **Step 1: Add failing forced-RLS integration tests**
 
-Export selects live finalized stock/image uploads and complete processed variants only. It authenticates every sealed reference against its exact persisted context, performs exact-version bounded reads, recomputes SHA-256/size/type, and writes deterministic files to an empty output directory. Unknown/tampered/missing references fail the entire export; no partial manifest is published.
+Export enumerates all live pending/finalized stock/image uploads plus complete
+processed variants. Discovery uses a new exact `WithPlatformGlobal` maintenance
+action and policy that returns scope/identity only; every object load then
+enters `db.WithTenant`. Finalized/variant references are authenticated against
+their exact persisted context and read by exact version. Pending references are
+authenticated as pending; the exporter records an absent object or captures the
+current bounded version as untrusted pending bytes. Every present object has
+type/size/hash recomputed and is written to an empty output directory.
+Unknown/tampered/missing authoritative references fail the entire export; no
+partial manifest is published.
 
 - [ ] **Step 2: Run RED**
 
@@ -145,9 +260,17 @@ Export selects live finalized stock/image uploads and complete processed variant
 - [ ] **Step 3: Implement Export on a RecoveryService that accepts existing store/storage interfaces and an io/filesystem adapter private to the command**
 - [ ] **Step 4: Add the upload-recovery export command**
 
-    go run ./cmd/upload-recovery export --database-url-file /run/secrets/postgres_credentials --output /recovery/staging --maintenance-proof /run/secrets/upload_maintenance_proof
+    $maintenanceEpoch = [guid]::NewGuid().ToString()
+    go run ./cmd/upload-recovery export --database-url-file /run/secrets/postgres_credentials --output /recovery/staging --authorization-file /run/secrets/upload_backup_service_authorization --maintenance-epoch $maintenanceEpoch
 
-The command refuses a non-empty output directory, active upload guards/workers, missing maintenance proof, stdout manifest output, or an output path outside its configured root.
+Scheduled backup authenticates a dedicated V2-026 service identity with the new
+least-privilege `upload.backup` capability and exact maintenance epoch. Restore
+uses a separate attended strong operator identity and the existing V2-026
+two-person protected-action lifecycle for
+`v2_029_upload_disaster_restore`, bound to the manifest/dry-run hash; no generic
+`maintenance-proof` token is invented. The command refuses a non-empty output
+directory, absent/mismatched fenced epoch, stdout manifest output, or an output
+path outside its configured root.
 
 - [ ] **Step 5: Run GREEN and privacy tests**
 - [ ] **Step 6: Commit**
@@ -159,7 +282,7 @@ The command refuses a non-empty output directory, active upload guards/workers, 
 
 - [ ] **Step 1: Add failing clean-room restore tests**
 
-Restore starts from a restored Postgres dump whose sealed references point to the old provider. For every manifest entry it:
+Restore starts from a restored Postgres dump whose sealed references point to the old provider. It first verifies the full authenticated storage-reference keyring inventory and its custodian-encrypted escrow hash. For every manifest entry it:
 
 1. validates manifest/file checksum and size;
 2. writes the object to the empty primary S3 server with SSE-KMS;
@@ -170,27 +293,58 @@ Restore starts from a restored Postgres dump whose sealed references point to th
 
 Any failure rolls back that row, leaves readiness/creation/workers disabled, and records no secret authority.
 
-- [ ] **Step 2: Add narrow storage methods**
+- [ ] **Step 2: Add a narrow recovery-only storage interface**
+
+Do not expand the normal `UploadStorage` interface or force runtime fakes to
+gain restore authority. Define a private `recoveryStorage` interface accepted
+only by `RecoveryService`; `s3Storage` satisfies it with:
+
+    type RecoveryObjectInput struct {
+        Body        io.Reader
+        Present     bool
+        SizeBytes   int64
+        SHA256      string
+        ContentType string
+    }
+
+    type PendingRestoreInput struct {
+        Object              RecoveryObjectInput
+        DeclaredContentType string
+    }
+
+    RestorePending(
+        context.Context,
+        storageReferenceContext,
+        PendingRestoreInput,
+    ) ([]byte, error)
 
     RestoreFinalized(
         context.Context,
         storageReferenceContext,
-        io.Reader,
-        int64,
-        string,
-        string,
+        RecoveryObjectInput,
     ) ([]byte, error)
 
     RestoreProcessedVariant(
         context.Context,
         variantStorageReferenceContext,
-        io.Reader,
-        int64,
-        string,
-        string,
+        RecoveryObjectInput,
     ) ([]byte, error)
 
-The returned byte slice is the new sealed reference. These methods are available only to the internal recovery module, never HTTP handlers.
+The returned byte slice is the new sealed reference. Pending restore reseals the
+new provider/bucket/key context and either recreates the captured raw object or
+records the valid no-object pending state. Pending policy fields come only from
+their actual authority: scope/kind and declared content type come from the
+authenticated restored DB row; a present object's content type/checksum/size
+come from the authenticated manifest and are recomputed from its bytes; and the
+maximum comes from the existing kind policy, not caller input. Pre-finalize rows
+do not invent a persisted declared checksum/size. An absent pending object has
+empty byte fields; its exact checksum/range constraints arise only when the
+unchanged create replay receives the original canonical request and re-mints a
+policy. The storage module regenerates exact kind/upload metadata and SSE-KMS,
+verifies HEAD version/content/checksum/size/metadata/KMS for present bytes, and
+never trusts a free-form manifest map. Finalized/variant restore writes and
+pins a new provider version. These methods are available only to the internal
+recovery module, never HTTP handlers.
 
 - [ ] **Step 3: Run RED**
 
@@ -202,13 +356,25 @@ The returned byte slice is the new sealed reference. These methods are available
 
 - [ ] **Step 4: Implement restore with dry-run and apply modes**
 
-    go run ./cmd/upload-recovery restore --mode dry-run --input /recovery/restored --maintenance-proof /run/secrets/upload_maintenance_proof
-    go run ./cmd/upload-recovery restore --mode apply --input /recovery/restored --maintenance-proof /run/secrets/upload_maintenance_proof
+    $targetLeaseID = [guid]::NewGuid().ToString()
+    $dryRunReport = '/evidence/upload-restore-dry-run.json'
+    go run ./cmd/upload-recovery restore --mode dry-run --input /recovery/restored --operator-authorization-file /run/secrets/upload_restore_operator_authorization --source-maintenance-epoch-from-manifest --target-lease-id $targetLeaseID --report $dryRunReport
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $dryRunHash = (Get-FileHash -LiteralPath $dryRunReport -Algorithm SHA256).Hash.ToLowerInvariant()
+    go run ./cmd/upload-recovery restore --mode apply --input /recovery/restored --operator-authorization-file /run/secrets/upload_restore_operator_authorization --source-maintenance-epoch-from-manifest --target-lease-id $targetLeaseID --approved-dry-run-sha256 $dryRunHash
 
-Dry-run performs every validation except primary writes and database mutation. Apply requires an exact dry-run artifact hash and refuses changed input.
+Dry-run performs every validation except primary writes and database mutation
+under an authenticated strong operator identity, but consumes no two-person
+approval. After its report hash is known, the attended operator obtains the
+V2-026 approval bound to that hash and refreshes the authorization file with the
+approved request ID. Apply consumes that exact approval once and refuses changed
+input, stale source epoch, changed manifest/input aggregate hash, wrong target
+lease ID, reused approval, or a different report hash. Reports are always
+outside the immutable restored input root.
 
 - [ ] **Step 5: Prove idempotent committed retry, concurrent invocation exclusion, wrong old-envelope denial, partial provider write cleanup, audit rollback, and resume after crash**
-- [ ] **Step 6: Run GREEN and commit**
+- [ ] **Step 6: After guarded resume, prove an object-present restored pending upload finalizes through the unchanged production path, while a restored no-object pending upload can only receive a newly minted policy and cannot finalize until valid bytes arrive**
+- [ ] **Step 7: Run GREEN and commit**
 
     git add services/core/internal/uploads services/core/internal/db services/core/cmd/upload-recovery
     git commit -m "feat: restore and reseal V2-029 objects"
@@ -219,27 +385,84 @@ Dry-run performs every validation except primary writes and database mutation. A
 
 upload-backup.ts executes fixed argv arrays only, scrubs stdout/stderr, verifies each artifact hash, and rejects primary/backup endpoints with the same normalized host, credential identity, or provider-failure-domain marker.
 
-- [ ] **Step 2: Pin restic 0.18.1 by digest and add backup/restore jobs**
+The additive maintenance migration defines one durable source epoch record plus
+an exclusive advisory lease. The shared `uploads` maintenance module is consumed
+by core and the recovery CLI. Create/finalize/cancel, workers, readiness,
+variant authorization/body origin, and recovery all check the same epoch/fence.
+The backup orchestrator acquires and renews it before enumeration and holds it
+across object export, `pg_dump`, an OpenBao key-rotation freeze/snapshot,
+deployment/keyring inventory, manifest finalization, restic verification, and a
+final unchanged-epoch check. After successful backup verification, source
+cleanup releases the OpenBao rotation freeze, marks the source epoch released, releases its advisory lease, and
+resumes guarded runtime. Abort cleanup leaves the source disabled until an
+explicit verified release; no process can resume mutations between artifacts.
+
+The source advisory lease does not span a future disaster. The dump captures
+the active source epoch. A clean-room target restores that record, acquires a
+new target-local exclusive restore lease bound to the captured epoch and
+manifest hash, and keeps target runtime disabled until restore completes. Its
+guarded resume marks the restored epoch complete and releases only the target
+lease.
+
+- [ ] **Step 2: Pin restic 0.18.1 and age 1.3.1 by digest and add backup/restore jobs**
 - [ ] **Step 3: Implement the backup sequence**
 
     node --experimental-strip-types scripts/v2-029/upload-backup.ts create --workdir /recovery/staging --report /evidence/backup-create.json
 
-The fixed sequence is:
+The fixed sequence, all under that held fence, is:
 
-1. upload-recovery export;
-2. pg_dump with checksum;
-3. bao operator raft snapshot save with checksum;
-4. canonical manifest finalization;
-5. restic backup to s3:https://independent-backup.example/zapna-v2-029;
-6. restic check --read-data-subset=100%;
-7. retention application with daily/weekly/monthly policy; and
-8. structured secret-free report write only after all commands succeed.
+1. acquire/verify the maintenance epoch, stop signing, wait transfer TTL plus
+   skew plus bounded maximum request duration, deny an expired pre-epoch signed
+   POST, prove stable pending versions, and drain active leases;
+2. `upload-recovery export` of pending/finalized/variant authority;
+3. `pg_dump` with a captured snapshot marker and checksum;
+4. freeze OpenBao transit-key rotation and save a Raft snapshot with checksum;
+5. create a sanitized deployment/image-digest/public-certificate inventory and
+   a separately custodian-encrypted escrow of the complete storage-reference
+   keyring, then hash both;
+6. finalize the canonical manifest and revalidate the unchanged epoch;
+7. restic backup to the configured independent private S3 repository;
+8. `restic check --read-data-subset=100%`;
+9. routine retention bookkeeping without destructive prune;
+10. structured secret-free report write only after all commands succeed; and
+11. verified source cleanup/release of rotation freeze, epoch, and advisory
+    lease.
 
-- [ ] **Step 4: Implement the fixed clean-room restore order and retain no restored secrets after the drill**
+The target verifier must prove private TLS, bucket privacy, versioning,
+repository-prefix least privilege, lifecycle/retention behavior, separate
+credentials, and a sanitized offsite VPS/provider-failure-domain distinction.
+It also proves the routine writer can delete locks but cannot mass-delete
+repository data or delete versions, the primary has no pruner credential, and
+the attended pruner cannot permanently delete protected noncurrent versions
+inside the recovery window.
+The synthetic target proves logic only and cannot close Plan 08's offsite
+evidence requirement.
 
-The drill restores the restic snapshot in read-only/no-lock mode, initializes an empty OpenBao instance, restores and verifies its integrated-storage snapshot, restores the Postgres dump with upload guards/worker/readiness/cache-origin disabled, starts an empty SeaweedFS primary with OpenBao SSE-KMS, runs upload-recovery dry-run and apply, then verifies readiness and cache behavior before guarded resume. Any order deviation or enabled mutation surface fails the drill.
-- [ ] **Step 5: Run the Node tests and synthetic independent-target drill**
-- [ ] **Step 6: Commit**
+- [ ] **Step 4: Implement attended off-primary retention/prune**
+
+    node --experimental-strip-types scripts/v2-029/upload-backup.ts prune --authorization-file /run/secrets/offsite_backup_pruner_authorization --report /evidence/backup-prune.json
+
+The command refuses the production host identity, requires the off-primary
+pruner credential and an exact retained-snapshot policy, runs restic forget/
+prune, verifies protected noncurrent versions remain recoverable, removes the
+credential after use, and emits only a bounded report.
+
+- [ ] **Step 5: Implement the fixed clean-room restore order and retain no restored secrets after the drill**
+
+The drill restores the restic snapshot in read-only/no-lock mode, starts and
+temporarily initializes/unseals an empty OpenBao instance, uses the documented
+forced Raft snapshot restore, restarts, and unseals the restored state with the
+original custodian-held shares injected only for the attended ceremony. It
+verifies the restored transit key, revokes/rotates restored service tokens, and
+removes all temporary root/unseal material. It restores Postgres with the
+maintenance epoch active, starts an empty SeaweedFS primary with OpenBao
+SSE-KMS, verifies/decrypts the escrowed storage-reference keyring, runs
+upload-recovery dry-run and approved apply, rotates S3/origin credentials, then
+verifies readiness and cache behavior before guarded resume. Any order
+deviation, missing key, retained share, or enabled mutation surface fails the
+drill.
+- [ ] **Step 6: Run the Node tests and synthetic independent-target drill**
+- [ ] **Step 7: Commit**
 
     git add scripts/v2-029 infra/v2-029-upload-evidence
     git commit -m "infra: back up V2-029 to independent S3"
@@ -255,23 +478,26 @@ The drill restores the restic snapshot in read-only/no-lock mode, initializes an
     git add infra/observability ops/runbooks docs/release/production-readiness/v2-029
     git commit -m "ops: document self-hosted upload recovery"
 
-### Task 6: Complete Plan 08 With Release-Candidate Evidence
+### Task 6: Prepare The Reopened Plan 08 Evidence Contract
 
 - [ ] Replace Plan 08's AWS account/IAM/KMS/CloudFront/real-staging requirements with the approved provider-neutral Docker release-candidate contract.
-- [ ] Keep synthetic unit fixtures distinct, but accept the production-shaped Compose stack only when TLS, external secrets, private networks, real SeaweedFS/OpenBao/ClamAV/Postgres/Nginx, independent backup target, and clean-room restore all pass.
-- [ ] Extend smoke modes with upload-kms-outage, upload-cache-origin, upload-backup-restore, and upload-host-recovery while preserving provider-contract, scanner-outage, and rollback modes.
-- [ ] Run full Go, DB, API, observability, security, Compose, KMS, cache, backup, restore, and readiness gates.
-- [ ] Record exact commands/exits, artifact hashes, image digests, capability booleans, backup/restore reports, reviewed SHA, and residual blockers in Plan 08 and Plan 13 evidence.
-- [ ] Obtain Luna xhigh reviews split across recovery transaction/storage authority, backup secret/privacy behavior, and operations/evidence. Use Terra for architecture, source authority, and Plan 08 slice readiness.
+- [ ] Keep synthetic unit fixtures distinct, but accept the production-shaped Compose stack only when TLS, deployment-owned file secrets outside the checkout, private networks, real SeaweedFS/OpenBao/ClamAV/Postgres/Nginx, independent backup target, and clean-room restore all pass.
+- [ ] Extend smoke modes with `upload-kms-outage`, `upload-cache-origin`, `upload-backup-restore`, and `upload-host-recovery` while preserving exact existing `upload-provider-contract`, `upload-scanner-outage`, and `upload-rollback` modes. Remove V2-029's implicit tracked write: require explicit `--expected-fixture` and `--report-file`, add `--expected-result` for frozen semantic comparison, and make `--forbid-repository-write` reject any report path inside the checkout. The frozen comparison permits only the fresh `checked_at` value and external report location to differ; all stable fields, check IDs/results, request/window/environment/actor binding, and referenced artifact identities must match canonical Plan 08 evidence.
+- [ ] Run Plan 13's full Go, DB, API, security, Compose, KMS, cache, backup, and restore verification; record only Plan 13-owned evidence here.
+- [ ] Replace Plan 00's pre-review command block with exact fail-fast RC-stack, warm/cold KMS, per-HIT cache authorization, backup-target, fenced backup, clean-room restore, and all seven smoke-mode commands. Production-readiness pack/gate generation must run only after those retained artifacts exist.
+- [ ] Teach the packet/ledger tooling to accept only a fresh, non-repository external artifact root that is a distinct non-ancestor sibling of the synthetic secrets root; hash and list every retained command report, including all seven external smoke reports, from that artifact root, and reject missing, stale-SHA, reused, extra, mutable, or secret-bearing artifacts. The pre-review workflow must start from a clean tracked tree, stop the synthetic stack in `finally`, remove and prove absence of the secrets root, prove the tracked tree is still byte-for-byte clean, structurally scrub the artifact root with `verify-artifact-root --reject-secret-material`, and only then pack the artifact root. Frozen verification never rewrites canonical tracked evidence before packing.
+- [ ] Record exact commands/exits, artifact hashes, image digests, capability booleans, backup/restore reports, reviewed SHA, and residual blockers in Plan 13 evidence.
+- [ ] Obtain Luna xhigh reviews split across recovery transaction/storage authority, backup secret/privacy behavior, and operations/evidence. Use Terra for Plan 13 architecture and source authority.
 - [ ] Repair confirmed material findings test-first, rerun all affected/full gates, and obtain fresh clean reviews.
-- [ ] Mark Plan 13 and then Plan 08 complete only when all required commands have exit 0. Update Plan 00's ledger in a scoped status commit and push PR #3.
+- [ ] Mark Plan 13 complete only when its commands and reviews are clean, update only its Plan 00 ledger row, commit/push, and then return to the independently executed Plan 08. Plan 08 owns its full observability/readiness command run, evidence, review, and later status update; Plan 13 cannot self-complete it.
 
 ## Acceptance Criteria
 
 - [ ] Backup data is encrypted by restic and stored on an independently authenticated S3-compatible target outside the production failure domain.
-- [ ] Postgres, OpenBao, finalized upload objects, and processed variants are all present and hash-bound in the backup.
+- [ ] Postgres, OpenBao, pending/finalized upload authority, processed variants, sanitized deployment/certificate inventory, and the custodian-encrypted complete storage-reference keyring are all present and hash-bound in the backup; unseal shares and TLS private keys are absent.
 - [ ] A clean-room restore writes new provider versions and atomically re-seals exact internal references under forced RLS.
 - [ ] Restore cannot run while upload mutation, workers, readiness, or cache origin are enabled.
+- [ ] One durable source maintenance epoch and lease spans export, database/OpenBao snapshots, manifest finalization, and restic verification, then releases cleanly; a separate target-local restore lease binds to the captured epoch/manifest and every affected target runtime surface enforces it.
 - [ ] V2-033 readiness remains unchanged after restore and returns the original logical checksum/type/size/state.
 - [ ] Backup/cache/KMS/storage failures are observable without secret or PII leakage.
 - [ ] Plan 08 no longer depends on AWS or fabricated cloud evidence and has complete Docker release-candidate evidence before Plan 09 begins.
