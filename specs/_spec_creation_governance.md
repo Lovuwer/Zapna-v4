@@ -6,7 +6,7 @@ must apply this governance before choosing whether a capability is built
 internally, forked from open source, adapted from an open-source package, or
 delegated to a vendor reference implementation.
 
-Existing active numbered specs currently run from V2-001 through V2-064. This
+Existing active numbered specs currently run from V2-001 through V2-066. This
 governance does not make every numbered spec implementation-ready: deferred,
 default-off, legal/commercial-gated, owner-review-gated, release-gated, and
 evidence-gated specs remain gated until their own named requirements are met.

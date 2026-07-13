@@ -55,7 +55,7 @@
 - [ ] Add failing tests proving `mrp_paise` and `selling_price_paise` use integer paise helpers, reject negative values, and reject floating-point inputs at the domain boundary.
 - [ ] Add failing tests proving quantity helpers accept the chosen fixed-scale representation, reject floats, reject negative quantity, and compare requested quantity to available quantity deterministically.
 - [ ] Add failing tests for duplicate barcode/local SKU publish warnings scoped to the same tenant/store/outlet, while allowing the publish review lane to decide the outcome.
-- [ ] Add failing tests proving no global dedup, global merge, marketplace moderation, POS/ERP authority, AI direct publish, search authority, order lifecycle, payment, picker, or rider behavior is exposed from `internal/catalog`.
+- [ ] Add failing tests proving no global dedup, global merge, marketplace moderation, POS/ERP authority, AI-owned publication authority, search authority, order lifecycle, payment, picker, or rider behavior is exposed from `internal/catalog`.
 - [ ] Implement typed constants for statuses, stock states, problem codes, guard names, visibility actions, and safe warning codes.
 - [ ] Implement `CatalogGuardSnapshot` with the exact guard names `catalog.published_reads.enabled`, `catalog.publish_apply.enabled`, `catalog.ordering.enabled`, `catalog.operator_visibility.enabled`, and `catalog.emergency_pause_new_orders`.
 - [ ] Implement guard evaluation so disabled route guards return `catalog.feature_disabled`, emergency pause blocks new checkout snapshots only, and no guard can bypass RLS, tenant/outlet matching, MRP checks, publish approval, audit, idempotency, or checkout revalidation.

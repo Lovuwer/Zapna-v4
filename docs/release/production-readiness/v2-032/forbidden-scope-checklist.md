@@ -90,6 +90,7 @@ Exact scanned files:
 - `services/core/migrations/202607021006_v2_004_platform_audit_denial_repair.sql`
 - `services/core/migrations/202607021007_v2_004_compatibility_cursor_identity.sql`
 - `services/core/migrations/202607050032_v2_032_source_truth_guardrail_event.sql`
+- `services/core/migrations/202607090024_v2_024_catalog_core.sql`
 
 ## Allowed Historical References
 

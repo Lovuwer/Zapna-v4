@@ -173,6 +173,13 @@ The following external behavior is asserted from current official documentation,
 - UPL-FR-019: Each request, finalize, reference, scan, process, download, retention, and reconcile path must emit the lifecycle event, metrics, audit record, and trace span specified in this contract.
 - UPL-FR-020: Upload request, scan, transform, storage, and CDN usage must enforce tenant quotas, per-kind byte budgets, queue backpressure, and cost anomaly kill-switch thresholds before production enablement.
 - UPL-FR-021: V2-029 must consume `catalog.image_enrichment.emergency_pause` as a fail-closed catalog-image-enrichment gate. When the gate is active, unreadable, stale, or missing for the tenant/outlet/source scope, V2-029 must block new `/internal/uploads/materialize-external-image` work, public variant creation for `source = 'external_provider_fetch'`, and catalog image enrichment reference attach/release. Metadata reads, logical delete, quarantine isolation, retention evaluation, and object reconciliation remain available where their own upload and V2-052 gates permit safe recovery.
+- UPL-FR-022: V2-029 must accept V2-066 AI output only through
+  `/internal/uploads/materialize-generated-image`. It stores the bytes as
+  `source = 'ai_generated_derivative'`, binds parent source upload and
+  generation-attempt lineage, runs normal content sniff/scan/EXIF-strip/image
+  processing, and exposes no reference or public variant before `ready` and
+  scan clean. AI output is never `trusted_server_generated` and never skips
+  scan.
 
 ## Non-Functional Requirements
 
@@ -191,6 +198,10 @@ The following external behavior is asserted from current official documentation,
 - Server metadata is authoritative. Client filename, MIME type, size, checksum, and upload completion are evidence that must be revalidated.
 - A file is usable by downstream domains only when the upload state is `ready`, the scan state is `clean` or `trusted_server_generated`, and at least one active reference predicate authorizes the consuming domain.
 - `external_provider_fetch` bytes are untrusted external-provider bytes. They become usable only when `status = 'ready'` and `malware_scan_status = 'clean'`; `trusted_server_generated` is never valid for this source.
+- `ai_generated_derivative` bytes are untrusted model-provider bytes. They
+  become usable only when `status = 'ready'` and
+  `malware_scan_status = 'clean'`; parent-source and V2-066 attempt lineage are
+  mandatory and `trusted_server_generated` is never valid.
 - The object-store bucket owner owns all objects. Client uploads never set ACLs and never control object visibility.
 - Private objects are not public S3 objects. Private downloads are mediated by API authorization and then by short-lived CloudFront signed URLs.
 - Quarantined objects are not downloadable by support or tenant actors. Only security/compliance quarantine reviewers can access quarantined content, and content access requires step-up, case id, and sealed audit.
@@ -234,6 +245,7 @@ CREATE TYPE upload_status AS ENUM (
 CREATE TYPE upload_source AS ENUM (
   'client_upload',
   'external_provider_fetch',
+  'ai_generated_derivative',
   'server_generated',
   'migration_import'
 );
@@ -290,6 +302,7 @@ CREATE TYPE upload_visibility AS ENUM (
   - `upload_object (tenant_id, subject_type, subject_id, kind)`
   - `upload_object (status, updated_at) where status in ('scan_queued','scanning','processing','delete_pending','retention_locked')`
   - `upload_object (tenant_id, source, subject_type, subject_id, (metadata->>'external_materialization_idempotency_scope'), (metadata->>'source_record_id'), (metadata->>'source_payload_hash')) where source = 'external_provider_fetch'` or an equivalent sealed lookup/index that lets exact replay and crash recovery reattach to the existing materialized upload without refetching provider bytes.
+  - `upload_object (tenant_id, source, (metadata->>'generation_attempt_id'), (metadata->>'output_hash')) where source = 'ai_generated_derivative'` or an equivalent sealed lookup/index for exact generated-output replay and crash recovery.
   - `upload_reference (tenant_id, ref_type, ref_id) where status = 'active'`
   - `upload_access_grant (tenant_id, upload_id, created_at desc)`
   - `upload_retention_marker (tenant_id, delete_after) where decision in ('delete_due','retention_locked')`
@@ -300,7 +313,7 @@ All values are seeded by migration and exposed read-only through admin config in
 
 | Kind | Source | Content Types | Max Size | Visibility | Transform | Retention Class | Download Rule | Consumers |
 |---|---|---|---:|---|---|---|---|---|
-| `product_image` | `client_upload`; `external_provider_fetch` for catalog image enrichment only | `image/jpeg`, `image/png`, `image/webp` | 10 MB | `public_catalog` | EXIF strip; WebP thumb 150px and medium 600px | `catalog_image_public_media` | public CDN after ready | V2-025 |
+| `product_image` | `client_upload`; `external_provider_fetch` and `ai_generated_derivative` for V2-066 only | `image/jpeg`, `image/png`, `image/webp` | 10 MB | `public_catalog` | EXIF strip; WebP thumb 150px and medium 600px | `catalog_image_public_media` | public CDN after ready | V2-025, V2-066 |
 | `custom_item_image` | client | `image/jpeg`, `image/png`, `image/webp` | 5 MB | `public_catalog` | EXIF strip; WebP thumb 150px and medium 600px | `catalog_image_public_media` | public CDN after ready | V2-025 |
 | `business_registration_cert` | client | `application/pdf`, `image/jpeg`, `image/png` | 20 MB | `tenant_private` | Images EXIF stripped; no public derivative | `kyc_documents` | signed 15 min; case required for support | V2-017, V2-022 |
 | `gst_cert` | client | `application/pdf`, `image/jpeg`, `image/png` | 20 MB | `tenant_private` | Images EXIF stripped; no public derivative | `kyc_documents` | signed 15 min; case required for support | V2-017, V2-022 |
@@ -322,7 +335,18 @@ MVP first slice enables only `catalog_import_sheet`, `product_image`, and `custo
 
 Public catalog product/listing image originals and immutable variants for `product_image` and `custom_item_image` use the V2-052 `catalog_image_public_media` retention class. No legacy public-media alias is accepted as a V2-029 retention class key.
 
-Seeded `source_allowed` values are part of the kind policy, not caller input. `product_image` allows `client_upload` and `external_provider_fetch`; `external_provider_fetch` is allowed only for catalog image enrichment after source registry, source record, license/rights, and fetch-ticket validation. It is untrusted provider bytes and follows the same normal scan, content sniff, image processing, EXIF strip, immutable public variant, and public CDN rules as client `product_image` uploads. It is not `server_generated`, is never eligible for `trusted_server_generated`, and must never use skip-scan. All other client-upload image/document kinds allow only `client_upload`; server artifact kinds allow only `server_generated`; migration backfill uses `migration_import` under the legacy inventory gate.
+Seeded `source_allowed` values are part of the kind policy, not caller input.
+`product_image` allows `client_upload`, `external_provider_fetch`, and
+`ai_generated_derivative`. `external_provider_fetch` is allowed only for V2-066
+after source-registry, source-record, evidence, and fetch-ticket validation.
+`ai_generated_derivative` is allowed only for V2-066 after generation lineage
+and one-use result-ticket validation. Both are untrusted provider bytes and
+follow normal scan, content sniff, image processing, EXIF strip, immutable
+public variant, and public CDN rules. Neither is `server_generated`, eligible
+for `trusted_server_generated`, or allowed to skip scan. All other
+client-upload image/document kinds allow only `client_upload`; server artifact
+kinds allow only `server_generated`; migration backfill uses
+`migration_import` under the legacy inventory gate.
 
 ### Abuse, Cost, and Backpressure Guardrails
 
@@ -629,7 +653,7 @@ Full path: `/v1/internal/uploads/materialize-external-image`.
 
 Materializes an approved catalog image enrichment candidate from a registered external or licensed provider source into a V2-029 `product_image` upload. This route is internal only; it is not a generic URL fetcher and it does not accept raw URLs, object keys, signed URLs, bucket names, provider payloads, or arbitrary headers in the request.
 
-Auth: internal service token with upload capability `upload.external_materialize.write` and caller service capability `catalog.image_enrichment.materialize_external.write`. The caller service must be the V2-025 `catalog-image-materialize-upload` worker or an explicitly registered replacement owned by the catalog image enrichment spec.
+Auth: internal service token with upload capability `upload.external_materialize.write` and caller service capability `catalog.image_enrichment.materialize_external.write`. The caller service must be the V2-066 `catalog-image-materialize-source` worker or an explicitly registered replacement owned by the catalog image enrichment spec.
 
 Request:
 
@@ -667,7 +691,7 @@ Processing:
 2. Require `uploads.external_provider_fetch.enabled`, `uploads.public_catalog_cdn.enabled`, the catalog source-class gate, and `catalog.image_enrichment.emergency_pause = false` for the tenant/outlet/source scope. If the upload flags or source-class gate are disabled, return `external_materialization_disabled`. If the catalog emergency pause gate is active, unreadable, stale, or missing, return `catalog_image_enrichment_paused` before ticket claim, provider fetch, object write, upload row insert, public variant request, or reference intent persistence.
 3. Require `kind = 'product_image'`, `source_allowed` includes `external_provider_fetch`, `subject_type = 'catalog_image_enrichment_candidate'`, `intended_ref_type = 'catalog_image_candidate_media'`, and `intended_ref_service = 'catalog_image_enrichment'`.
 4. Validate `source_registry_id`, `source_record_id`, `license_evidence_id`, `provider_key`, `source_system`, `source_type`, `source_payload_hash`, `retention_class_key`, `rights_basis`, `rights_scope`, `rights_state`, and `rights_valid_until` against the registered catalog image source registry/rights view. Rights must be active and must permit display, cache, transform, public catalog use, and takedown reprocessing for the tenant/outlet scope.
-5. Claim and redeem `source_fetch_ticket_id` through the registered provider adapter. Fetch tickets are short-lived, one-time internal handles bound to the same tenant, outlet, source registry, source record, payload hash, provider key, expected content type, optional checksum, V2-025 materialization id, and V2-004 idempotency scope. They are never logged, stored in upload metadata, emitted in events, or returned.
+5. Claim and redeem `source_fetch_ticket_id` through the registered provider adapter. Fetch tickets are short-lived, one-time internal handles bound to the same tenant, outlet, source registry, source record, payload hash, provider key, expected content type, optional checksum, V2-066 materialization id, and V2-004 idempotency scope. They are never logged, stored in upload metadata, emitted in events, or returned.
 6. The provider adapter must enforce SSRF controls before every request and redirect: HTTPS-only unless the adapter contract explicitly allows a private test fixture; DNS pinning; host allowlist by provider; denial of private, loopback, link-local, multicast, metadata-service, localhost, bare-IP, and tenant-supplied hosts; redirect target revalidation; response byte limit; and content-type sniffing. Allowlist or host failures return `source_fetch_forbidden_host`; private/reserved network attempts return `source_fetch_ssrf_blocked`.
 7. Write fetched bytes to a private staging object key generated by upload service under `tenants/{tenant_id}/uploads/product_image/{upload_id}/original`. The request and response do not expose the key. Logs, events, support projections, API metadata responses, and `metadata` JSON store only safe ids and hashes, never raw provider URL, source object key, upload object key, signed URL, fetch-ticket secret, query string, response payload, or provider headers.
 8. Insert `upload_object` with `source = 'external_provider_fetch'`, `status = 'scan_queued'`, `malware_scan_status = 'queued'`, `visibility = 'public_catalog'`, `owning_service = 'catalog_image_enrichment'`, and safe metadata containing only source ids/hashes, rights snapshot fields, and a non-reference `pending_reference_intent`.
@@ -677,7 +701,7 @@ Processing:
 Fetch-ticket claim, redeem, and crash recovery:
 
 - Ticket claim states are at least `issued`, `claiming`, `claimed`, `redeemed`, `recoverable`, `expired`, and `revoked`. V2-029 may use equivalent persisted names only if they preserve these semantics and are visible in tests.
-- `claiming`/`claimed` must store the V2-025 materialization id, `uploads.external_materialize:{tenant_id}:{source_record_id}:{source_payload_hash}` idempotency scope, canonical request hash, `tenant_id`, `outlet_id`, `source_record_id`, and `source_payload_hash`. A ticket claimed for a different materialization id, scope, tenant/outlet, source record, payload hash, or canonical request hash fails with `source_fetch_ticket_invalid` and must not fetch bytes.
+- `claiming`/`claimed` must store the V2-066 materialization id, `uploads.external_materialize:{tenant_id}:{source_record_id}:{source_payload_hash}` idempotency scope, canonical request hash, `tenant_id`, `outlet_id`, `source_record_id`, and `source_payload_hash`. A ticket claimed for a different materialization id, scope, tenant/outlet, source record, payload hash, or canonical request hash fails with `source_fetch_ticket_invalid` and must not fetch bytes.
 - Exact idempotency replay always returns the stored HTTP status/body with `reference_id = null` while the stored status is `scan_queued`; replay must not claim, redeem, refetch, rewrite object bytes, insert a second upload, enqueue duplicate scan work, or create a reference.
 - A crash before durable `upload_object`, scan job, audit, and outbox commit must leave the ticket `issued` or move it to a retryable `recoverable` state for the same materialization id and idempotency scope. The retry either reuses the same ticket under the same scope or returns a recoverable provider status; it must not mark the ticket permanently spent.
 - A crash after the durable upload row exists must recover by looking up the existing `external_provider_fetch` upload for the same tenant, materialization id, idempotency scope, source record id, and `source_payload_hash`. V2-029 must persist or rebuild the safe stored response from that upload and return it on exact replay rather than burning the ticket into a dead-end or refetching provider bytes.
@@ -714,10 +738,38 @@ Lifecycle:
 - `scan_queued -> scanning -> processing -> ready` follows the normal product-image pipeline. `ready` requires `malware_scan_status = 'clean'`, successful content sniffing, EXIF stripping, required variants, and public CDN path validation.
 - Before creating or exposing any public variant for `source = 'external_provider_fetch'`, `upload.process_image` must reload `catalog.image_enrichment.emergency_pause` for the tenant/outlet/source scope. Active, unreadable, stale, or missing gate state blocks public variant creation and ready transition with `catalog_image_enrichment_paused`; the upload remains non-serving and retryable after the catalog gate resumes.
 - If scan, validation, rights recheck, or processing fails, the upload transitions to `failed` or `quarantined`; no active reference can be attached and no public URL is returned.
-- After `upload.ready.v1`, the V2-025 `catalog-image-materialize-upload` worker may call `POST /v1/internal/uploads/{upload_id}/references` to attach the `catalog_image_enrichment_candidate` row. The later `catalog-image-apply-decision` worker may attach the `store_listing` primary image row only after the catalog decision and listing guards pass.
+- After `upload.ready.v1`, the V2-066 `catalog-image-materialize-source` worker may call `POST /v1/internal/uploads/{upload_id}/references` to attach the `catalog_image_enrichment_candidate` row. The later V2-066 `catalog-image-apply` worker may attach the `store_listing` primary image row only after the autonomous decision and listing guards pass.
 - The upload service emits V2-051 event_type `upload.external-materialization-accepted` with `schema_version = 1`, safe source ids/hashes, and no raw URLs, object keys, signed URLs, fetch-ticket values, provider payload, or provider headers.
 
 Errors: `external_materialization_disabled`, `catalog_image_enrichment_paused`, `invalid_upload_kind`, `source_not_allowed_for_kind`, `upload_kind_disabled`, `source_registry_invalid`, `source_rights_forbidden`, `source_fetch_ticket_invalid`, `source_fetch_forbidden_host`, `source_fetch_ssrf_blocked`, `source_fetch_unavailable`, `content_type_not_allowed`, `file_too_large`, `checksum_mismatch`, `object_store_unavailable`, `actor_predicate_invalid`, `idempotency.key_reuse`.
+
+### POST `/internal/uploads/materialize-generated-image`
+
+Full path: `/v1/internal/uploads/materialize-generated-image`.
+
+Registers exactly one V2-022 output from a V2-066 generation attempt as an
+untrusted `product_image` derivative. Auth requires upload capability
+`upload.generated_image_materialize.write`, caller capability
+`catalog.image_regeneration.materialize_generated`, tenant/outlet context, and
+`Idempotency-Key` scope
+`uploads.generated_materialize:{tenant_id}:{generation_attempt_id}:{output_hash}`.
+
+The request contains only generation job/attempt ids, parent source upload id
+and content hash, prompt/model/provider version hashes, an opaque one-use
+gateway result ticket, declared/expected MIME and checksum, output profile, and
+retention class. Raw image bytes in JSON, provider URLs, object keys, signed
+URLs, prompts, provider payloads, and arbitrary headers are forbidden.
+
+Exact replay returns the stored response and never redeems the result ticket,
+writes bytes, inserts an upload, or enqueues processing twice. A new object is
+created with `source = 'ai_generated_derivative'`, normal scan and processing
+are enqueued, and the accepted response has `reference_id = null` and
+`active_reference_created = false`. Only `ready` plus scan-clean state permits
+V2-066 candidate/application references. Technical failures remain non-serving
+and return safe codes such as `generated_materialization_disabled`,
+`generation_ticket_invalid`, `generation_lineage_invalid`,
+`generated_image_invalid`, `catalog_image_enrichment_paused`, or the normal
+upload checksum/type/size/idempotency codes.
 
 ### POST `/v1/internal/uploads/{upload_id}/references`
 
@@ -781,8 +833,10 @@ Rules:
 
 - `operation = 'attach'` requires `status = 'ready'`, `malware_scan_status = 'clean'`, active kind policy, and a matrix row that matches `kind`, `subject_type`, `ref_type`, `ref_service`, caller service, and predicate schema.
 - `actor_predicate.tenant_id` must match the upload row and trusted tenant context. The internal service token must carry `upload.reference.write`, and `actor_predicate.capabilities` must contain the caller capability required by the matched matrix row.
-- For `ref_type = 'catalog_listing_primary_image'`, `subject_type` must be `store_listing`, `ref_service` must be `catalog_image_enrichment`, and the caller must be the V2-025 `catalog-image-apply-decision` worker with `catalog.image_enrichment.decision.apply`. The predicate must bind `store_listing_id`, `decision_id`, `materialization_id`, listing/source versions, and source/rights evidence.
-- For `source = 'external_provider_fetch'`, `trusted_server_generated` is invalid even if a caller presents a service token.
+- For `ref_type = 'catalog_listing_primary_image'`, `subject_type` must be `store_listing`, `ref_service` must be `catalog_image_enrichment`, and the caller must be the V2-066 `catalog-image-apply` worker with `catalog.image_enrichment.decision.apply`. The predicate must bind `store_listing_id`, `decision_id`, `materialization_id`, listing/source versions, and source/rights evidence.
+- For `source in ('external_provider_fetch', 'ai_generated_derivative')`,
+  `trusted_server_generated` is invalid even if a caller presents a service
+  token.
 - A pending or intended reference recorded by `/internal/uploads/materialize-external-image` is non-reference metadata only. It is not an `upload_reference`, does not authorize reads, does not prevent deletion, and must not be surfaced as an active reference.
 - For `ref_service = 'catalog_image_enrichment'` and ref types `catalog_image_candidate_media` or `catalog_listing_primary_image`, attach must re-check `catalog.image_enrichment.emergency_pause` before mutation. Active, unreadable, stale, or missing gate state returns `catalog_image_enrichment_paused`. This pause does not block safe upload metadata reads, logical delete requests that are already allowed by retention/reference state, quarantine isolation, object reconciliation, or V2-052 retention evaluation; sealed security/quarantine/retention procedures may still tombstone unsafe content without creating a customer-visible catalog mutation.
 - Release is not accepted on this route. Use `DELETE /v1/internal/uploads/{upload_id}/references/{reference_id}`.
@@ -951,7 +1005,10 @@ Forbidden transitions return `409 upload_invalid_state` and emit `upload.transit
 | `policy_failed` | terminal |
 | `trusted_server_generated` | terminal |
 
-`trusted_server_generated` can be reached only by `source = 'server_generated'` through `/internal/uploads/register-artifact`. Any attempt to set `trusted_server_generated` for `source = 'external_provider_fetch'` fails closed with `source_not_allowed_for_kind` or `upload_invalid_state`.
+`trusted_server_generated` can be reached only by `source = 'server_generated'`
+through `/internal/uploads/register-artifact`. Any attempt to set it for
+`source in ('external_provider_fetch', 'ai_generated_derivative')` fails closed
+with `source_not_allowed_for_kind` or `upload_invalid_state`.
 
 ## Background Jobs and Async Work
 
@@ -1133,8 +1190,8 @@ Negative examples that must fail: missing `tenant_id`; `subject_type` different 
 | Kind | Subject Type | Ref Type | Ref Service | Allowed Attacher | Required Predicate Keys |
 |---|---|---|---|---|---|
 | `product_image` | `catalog_product` | `product_media` | `catalog_ingestion` | Tenant owner/operator with catalog capability or V2-025 worker. | `tenant_id`, `outlet_id`, `subject_type`, `subject_id`, `authorized_subject_ids.catalog_product_id`, `actor_role`, `capabilities`. |
-| `product_image` | `catalog_image_enrichment_candidate` | `catalog_image_candidate_media` | `catalog_image_enrichment` | V2-025 `catalog-image-materialize-upload` worker with service capabilities `upload.external_materialize.write` and `catalog.image_enrichment.materialize_external.write`. | `tenant_id`, `outlet_id`, `subject_type`, `subject_id`, `actor_role`, `authorized_subject_ids.candidate_id`, `authorized_subject_ids.store_listing_id`, `authorized_subject_ids.materialization_id`, `capabilities`, `source_registry_id`, `source_record_id`, `license_evidence_id`, `retention_class_key`, `source_system`, `provider_key`, `source_type`, `source_payload_hash`, `rights_basis`, `rights_scope`, `rights_state`, `rights_valid_until`, `materialization_id`. |
-| `product_image` | `store_listing` | `catalog_listing_primary_image` | `catalog_image_enrichment` | V2-025 `catalog-image-apply-decision` worker with service capability `catalog.image_enrichment.decision.apply`. | `tenant_id`, `outlet_id`, `subject_type`, `subject_id`, `actor_role`, `authorized_subject_ids.store_listing_id`, `authorized_subject_ids.decision_id`, `authorized_subject_ids.materialization_id`, `capabilities`, `source_registry_id`, `source_record_id`, `license_evidence_id`, `retention_class_key`, `source_system`, `provider_key`, `source_type`, `source_payload_hash`, `rights_basis`, `rights_scope`, `rights_state`, `rights_valid_until`, `decision_id`, `materialization_id`, `listing_version`, `source_version`. |
+| `product_image` | `catalog_image_enrichment_candidate` | `catalog_image_candidate_media` | `catalog_image_enrichment` | V2-066 `catalog-image-materialize-source` worker with service capabilities `upload.external_materialize.write` and `catalog.image_enrichment.materialize_external.write`. | `tenant_id`, `outlet_id`, `subject_type`, `subject_id`, `actor_role`, `authorized_subject_ids.candidate_id`, `authorized_subject_ids.store_listing_id`, `authorized_subject_ids.materialization_id`, `capabilities`, `source_registry_id`, `source_record_id`, `license_evidence_id`, `retention_class_key`, `source_system`, `provider_key`, `source_type`, `source_payload_hash`, `rights_basis`, `rights_scope`, `rights_state`, `rights_valid_until`, `materialization_id`. |
+| `product_image` | `store_listing` | `catalog_listing_primary_image` | `catalog_image_enrichment` | V2-066 `catalog-image-apply` worker with service capability `catalog.image_enrichment.decision.apply`. | `tenant_id`, `outlet_id`, `subject_type`, `subject_id`, `actor_role`, `authorized_subject_ids.store_listing_id`, `authorized_subject_ids.decision_id`, `authorized_subject_ids.materialization_id`, `capabilities`, `source_registry_id`, `source_record_id`, `license_evidence_id`, `retention_class_key`, `source_system`, `provider_key`, `source_type`, `source_payload_hash`, `rights_basis`, `rights_scope`, `rights_state`, `rights_valid_until`, `decision_id`, `materialization_id`, `listing_version`, `source_version`. |
 | `custom_item_image` | `custom_item_request` | `custom_item_media` | `catalog_ingestion` | Customer through owning workflow until catalog attach, tenant operator, or V2-025 worker. | `tenant_id`, `custom_item_request_id`, `customer_id` when customer supplied, `actor_role`. |
 | `business_registration_cert` | `tenant_onboarding_profile` | `onboarding_document` | `merchant_onboarding` | Tenant owner, assigned onboarding operator, or V2-017 worker. | `tenant_id`, `onboarding_case_id`, `document_kind`, `actor_role`, `capabilities`. |
 | `gst_cert` | `tenant_onboarding_profile` | `onboarding_document` | `merchant_onboarding` | Tenant owner, assigned onboarding operator, or V2-017 worker. | `tenant_id`, `onboarding_case_id`, `document_kind`, `actor_role`, `capabilities`. |
@@ -1368,6 +1425,11 @@ Required spans:
 - Kind policy validation for every enabled and disabled kind.
 - `product_image` kind policy allows `external_provider_fetch` only for catalog image enrichment and rejects it for all other subjects/ref services.
 - `external_provider_fetch` cannot use `trusted_server_generated`, trusted producer registration, or any skip-scan path.
+- `product_image` kind policy allows `ai_generated_derivative` only for V2-066,
+  requires parent-source and generation-attempt lineage, and rejects it for all
+  other callers/subjects.
+- `ai_generated_derivative` cannot use `trusted_server_generated`, trusted
+  producer registration, or any skip-scan path.
 - Filename sanitization and filename hash behavior.
 - Content-type allowlist and extension mismatch handling.
 - State-machine allowed and forbidden transitions, including absence of persisted `client_uploaded` and `finalize_pending`.
@@ -1472,6 +1534,11 @@ Required spans:
 - [ ] The canonical stored lifecycle is `requested -> scan_queued -> scanning -> processing -> ready` or terminal failure/quarantine/delete states; no DB enum, API schema, event, metric, generated client, or UI copy treats `client_uploaded` or `finalize_pending` as persisted states.
 - [ ] User-supplied uploads cannot become `ready` without object-store metadata validation, content sniffing, malware scan, and required transformations.
 - [ ] `external_provider_fetch` product images can be created only through `/v1/internal/uploads/materialize-external-image` for catalog image enrichment, start at `scan_queued`, run normal scan/process/EXIF-strip/public-variant rules, never use `trusted_server_generated` or skip-scan, and reject SSRF/allowlist/forbidden-host fetch attempts before object write.
+- [ ] `ai_generated_derivative` product images can be created only through
+  `/v1/internal/uploads/materialize-generated-image`, retain parent source and
+  V2-066 attempt lineage, start non-serving, run normal scan/process/EXIF-strip
+  rules, never use `trusted_server_generated` or skip-scan, and never create an
+  active reference before ready/clean.
 - [ ] `/v1/internal/uploads/materialize-external-image` accepted responses explicitly include `reference_id = null` while `status = 'scan_queued'`, keep `active_reference_created = false`, and treat any pending reference intent as non-reference workflow metadata only.
 - [ ] `catalog.image_enrichment.emergency_pause` is consumed fail-closed by V2-029 before external materialization, before public variant creation for `external_provider_fetch`, and before catalog image enrichment reference attach/release, while safe upload reads, deletes, quarantine, retention, and reconcile operations remain available under their own gates.
 - [ ] Fetch-ticket claim/redeem recovery binds tickets to materialization id and V2-004 idempotency scope, returns the stored response on exact replay without refetch, recovers cleanly from crashes before or after durable upload row/outbox, and preserves one-use semantics for successful materialization.
@@ -1502,6 +1569,7 @@ Required spans:
    - `uploads.sensitive_downloads.enabled`
    - `uploads.invoice_artifact_registration.enabled`
    - `uploads.external_provider_fetch.enabled`
+   - `uploads.ai_generated_derivative.enabled`
    - `uploads.malware_quarantine.enforce`
    - `uploads.retention_sweeper.apply`
    V2-029 also consumes, but does not own or seed, `catalog.image_enrichment.emergency_pause`; unknown, stale, or unreadable state is treated as paused for catalog image enrichment materialization, public variant creation, and catalog image enrichment reference attach/release.

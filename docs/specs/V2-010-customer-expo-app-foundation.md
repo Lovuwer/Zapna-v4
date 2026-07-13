@@ -2,7 +2,7 @@ spec_id: V2-010
 title: Customer Expo App Foundation And Commerce Journey
 contract_status: rewritten_for_single_supermarket_phase1
 production_enablement_status: BLOCKED_PENDING_IMPLEMENTATION_VERIFICATION_AND_INDEPENDENT_REVIEW
-last_rewritten_at: 2026-07-04
+last_rewritten_at: 2026-07-13
 
 # V2-010 Customer Expo App Foundation And Commerce Journey
 
@@ -43,24 +43,27 @@ Tool decisions for this spec:
 
 ## Long-Term Product Contract Preserved
 
-The long-term customer app remains an Instamart-style rich grocery experience.
-This spec does not reduce that ambition.
+The long-term customer app remains a rich, low-friction quick-commerce grocery
+experience. Swiggy Instamart may be used as behavioral research, but Zapna must
+not copy Swiggy trademarks, proprietary source code, assets, product copy, or a
+pixel-identical trade dress. Zapna owns its product identity and final design.
 
 Long-term V2-010 includes:
 
 - Store discovery, QR/deep-link entry, explicit store selection, and future
   multi-outlet behavior when the backend supports it.
 - Rich catalog browse with categories, search, product detail, variants,
-  pack-size clarity, stock visibility, recommendations, personalization, and
-  merchandising surfaces.
+  galleries, pack-size clarity, stock visibility, verified ratings, related
+  products, recommendations, personalization, and merchandising surfaces.
 - Cart, checkout, serviceability, delivery or pickup choice, backend-owned
   pricing, backend-owned payment state, and backend-owned order state.
 - Order tracking, notifications, support, invoice/refund surfaces, privacy
   surfaces, consent handling, release/update policy, app-store readiness, and
   support-safe diagnostics.
-- Future promotions, subscriptions, loyalty, wallet, returns, refunds,
-  advanced support, restricted SKU policy, and analytics only when their owning
-  specs explicitly reopen them.
+- Additive rich-commerce contracts cover promotions/coupons, returns/refunds,
+  receipts/invoices, substitutions, scheduled windows, live rider tracking,
+  recurring grocery intents, and an optional Support Zapna membership. They are
+  not initial launch blockers until explicitly promoted into a release slice.
 
 The customer app never becomes source of truth for catalog, stock, price,
 serviceability, cart totals, payment, order state, fulfillment state, delivery
@@ -75,6 +78,8 @@ Phase 1 includes:
 
 - App bootstrap, version-policy check, auth/session guard, backend guard status,
   and maintenance/force-upgrade states.
+- Minimal customer profile, saved-address CRUD, selected-address context, and
+  simple V2-014 serviceability through V2-067.
 - Direct supermarket entry from an app launch link, QR/deep link, or known store
   route. Multi-store marketplace discovery is out of Phase 1.
 - Published category list, product list, search or browse, product detail, MRP,
@@ -84,26 +89,31 @@ Phase 1 includes:
 - Checkout review using backend-calculated totals, stock validation,
   serviceability result, address or pickup mode, and backend-selected payment
   mode.
+- Atomic V2-068 order-bound stock commitment; there is no client or search-owned
+  stock reservation.
 - Order creation using frozen order item, price, quantity, stock, customer,
   address/pickup, and payment snapshots.
 - Payment status display for manual/cash mode or Razorpay prepaid mode as
   returned by the backend. The app does not verify payment locally.
 - Order status timeline through ready for picking, picking, packed, out for
   delivery, delivered, cancelled, unable to fulfill, or delivery failed.
+- Customer-owned order history, eligible cancellation, and reorder into a
+  current reconciled cart.
 - Support-safe diagnostics for failed app states.
 
 Phase 1 excludes:
 
 - Marketplace discovery, multi-store preference automation, broad
-  personalization, coupons, subscriptions, wallet, loyalty, returns/RTO, refund
-  automation, GST invoice automation, live POS lookup, POS writeback, ONDC, 3PL,
-  route optimization, and generic BYO ERP behavior.
+  personalization, wallet, loyalty, live POS lookup, POS writeback, ONDC, 3PL,
+  route optimization, generic BYO ERP behavior, and every rich-commerce contract
+  that has not yet passed its own implementation and enablement gates.
 
 ## UI-Design Handoff Gate
 
-The user will design the final customer UI later. This spec does not define
-final visual style, final layouts, illustration direction, microcopy, empty-state
-copy, iconography, animation, or component polish.
+The recovered customer programme and `UI requirments.txt` are accepted design
+and state-coverage inputs. They are not an API source of truth and do not prove
+that an endpoint exists. Final visual acceptance still requires the user's
+current Zapna design handoff and regression evidence.
 
 Implementation may create route shells, state contracts, test fixtures, and
 data-bound prototype surfaces. Final screens must wait for the user-provided UI
@@ -118,6 +128,7 @@ The route names below are inventory and contract anchors, not final UI.
 | `bootstrap` | `/(app)/bootstrap` | Version policy, domain status, auth/session, selected store bootstrap | app version decision, customer/order guard state, session summary, store/outlet summary |
 | `login` | `/(auth)/login` | Customer auth entry through V2-026 | auth challenge state, session result |
 | `storefront` | `/(store)/[storeId]` | Direct one-store landing after bootstrap | store/outlet status, serviceability summary, catalog freshness |
+| `addresses` | `/(account)/addresses` | Create, edit, archive and select owned addresses | V2-067 address/context versions and V2-014 decision |
 | `categories` | `/(store)/[storeId]/categories` | Browse published categories | category list and visibility status |
 | `search` | `/(store)/[storeId]/search` | Search or browse published listings | query result, hidden/out-of-stock markers, freshness |
 | `product` | `/(store)/[storeId]/product/[listingId]` | Product detail and add/update cart intent | listing, price, MRP, pack, stock, addable state |
@@ -125,12 +136,32 @@ The route names below are inventory and contract anchors, not final UI.
 | `checkout` | `/(checkout)/review` | Checkout review before order creation | serviceability, backend totals, payment mode, blocking reasons |
 | `payment` | `/(checkout)/payment` | Razorpay or manual payment status display when enabled | payment attempt state, redirect/handoff data if backend allows it |
 | `order` | `/(orders)/[orderId]` | Order status and recovery actions | order snapshot, fulfillment state, eligible customer actions |
+| `orders` | `/(orders)` | Customer-owned history and reorder entry | V2-003 paginated summaries and V2-068 reconciliation result |
 | `support` | `/(support)/[orderId]` | Support-safe route for Phase 1 order issues | case eligibility, diagnostic id, allowed support actions |
 | `settings` | `/(account)/settings` | Session, version, privacy links, diagnostic state | account/session summary, allowed actions |
 | `blocked` | `/(system)/blocked` | Maintenance, force upgrade, disabled feature, unsupported route | stable reason code and allowed next action |
 
 Unsupported or old routes must resolve to a safe blocked state or V2-050
 force-upgrade behavior without leaking resource existence.
+
+## Backend Contract Ownership Matrix
+
+| Customer surface | Owning spec | Authority boundary |
+|---|---|---|
+| Bootstrap transport/handler | V2-010/V2-050 | Existing `/v1/mobile/customer/bootstrap`; domain blocks retain their own authority. |
+| Profile, addresses, selected context bootstrap block | V2-067 | V2-026 still owns identity/session; V2-014 owns serviceability. |
+| Catalog/listing/stock | V2-024 | Only published canonical facts are sellable. |
+| Search/suggestions/facets | V2-018 | Search is a hint and never checkout authority. |
+| Variant grouping, galleries, ratings, related products | V2-069 | Presentation references V2-024 listings; it never owns price/stock. |
+| Cart, quote, delivery threshold, stock commitment | V2-068 | Backend paise totals and atomic order commitment. |
+| Order/history/cancel/reorder | V2-003 | Canonical order state and legal actions. |
+| Payment | V2-012 Razorpay | Backend verified payment facts only. |
+| Location candidates and confirmed pin | V2-070 | Provider candidates are suggestions; V2-067 stores confirmation. |
+| Scheduled window/capacity | V2-071 | Slot capacity/hold only; V2-028 still owns delivery tasks. |
+| Live rider map | V2-072 | Customer-safe fresh point only; V2-028 owns delivery state. |
+| Promotions/coupons | V2-039 | Deterministic pricing result consumed by V2-068. |
+| Returns/refunds/invoices/substitutions | V2-038/V2-040/V2-059 | Separate recovery, document and consent authorities. |
+| Grocery recurrence/support membership | V2-045/V2-073 | Intents/membership are not orders or payment authority. |
 
 ## Server Authority And Generated Client Rule
 
@@ -142,7 +173,8 @@ Server authority:
 
 - Catalog, stock, prices, MRP, pack/unit facts, listing visibility, and search
   results are backend-owned.
-- Cart totals, stock caps, checkout totals, payment mode, Razorpay references,
+- Customer profile/address context is V2-067-owned. Cart totals, stock caps,
+  checkout totals and commitments are V2-068-owned. Payment mode, Razorpay references,
   manual payment state, order creation, order state, fulfillment release,
   cancellation, support decisions, and audit are backend-owned.
 - The app may request idempotent cart mutations and order actions, but only the
@@ -181,6 +213,7 @@ status, or local refund state.
 The generated API contract must expose typed responses for:
 
 - customer bootstrap/version-policy result,
+- customer profile, address list/mutation, selected context and serviceability result,
 - store/outlet summary,
 - published category list,
 - published listing search/list result,
@@ -188,9 +221,11 @@ The generated API contract must expose typed responses for:
 - cart snapshot,
 - cart mutation result,
 - checkout preview,
+- eligible payment modes and stock-conflict/reconciliation result,
 - order creation result,
 - payment attempt status,
 - order status/timeline,
+- paginated order history, cancellation disposition and reorder reconciliation,
 - support-safe diagnostic result.
 
 Required stable state codes:
@@ -232,22 +267,35 @@ implementation evidence, old-client behavior, audit, and rollback path:
 - `customer_app.manual_payment.enabled`
 - `customer_app.order_status.enabled`
 - `customer_app.support_entry.enabled`
+- `customer_app.addresses.enabled`
+- `customer_app.order_history.enabled`
+- `customer_app.rich_storefront.enabled`
+- `customer_app.scheduled_delivery.enabled`
+- `customer_app.live_tracking.enabled`
+- `customer_app.promotions.enabled`
+- `customer_app.returns.enabled`
+- `customer_app.subscriptions.enabled`
+- `customer_app.support_zapna.enabled`
 
 Disabling a guard must stop new unsafe actions without hiding existing orders,
 audit trails, support visibility, or recovery routes.
 
-## Future Features Retained Out Of Phase 1
+## Rich-Commerce Follow-On Contracts
 
-Retained but out of Phase 1:
+Accepted as additive contracts, but not initial one-store launch blockers:
 
 - Multi-store marketplace discovery and automatic store preference changes.
-- Rich personalization, recommendations, ads/merchandising, campaigns, loyalty,
-  wallet, subscriptions, coupons, and surge/dynamic pricing.
-- Full notification inbox, marketing consent center, data export, account
-  deletion, phone change, invoice/refund automation, returns/RTO, and advanced
-  support workflows.
-- Offline checkout, offline payment, local stock reservation, live POS checkout
-  authority, and POS writeback.
+- V2-069 rich PDP, variants, galleries, verified ratings and related products.
+- V2-070 location search/map pin, V2-071 scheduled capacity, and V2-072
+  customer-safe live rider tracking.
+- V2-039 promotions/coupons, V2-038 returns/refunds, V2-040 receipts/invoices,
+  V2-059 customer-approved substitutions, V2-045 recurring grocery intents,
+  and V2-073 Support Zapna membership/contributions.
+- Rich personalization, ads/merchandising, loyalty, wallet, and surge/dynamic pricing.
+- Full marketing consent center, data export, account deletion, phone change,
+  advanced support/chat, and features without accepted owners.
+- Offline checkout, offline payment, local stock reservation, and deferred
+  external retail-system authority/write paths governed by V2-032.
 - App-store public rollout and production growth loops.
 
 ## Thought Experiments
@@ -280,6 +328,8 @@ Required evidence:
 - Cart/offline queue test covering replay, conflict, stale stock, and checkout
   blocking.
 - Search/product/cart/order tests proving backend-published data is authority.
+- Profile/address ownership and snapshot tests; cart/order concurrency tests;
+  safe fallback tests for every disabled rich-commerce module.
 - Payment tests for manual mode and Razorpay pending/verified/failed states when
   enabled.
 - Version-policy/force-upgrade tests for unsupported generated client and old
@@ -297,9 +347,23 @@ V2-010 is done for the Phase 1 spec rewrite when:
 - Phase 1 direct one-supermarket storefront, cart, checkout/order creation, and
   order status contracts are explicit.
 - UI finalization is gated on user design handoff.
+- Each design surface maps to exactly one backend owner or an explicit safe
+  disabled/fallback state; the UI inventory is not treated as an endpoint list.
 - Server authority and V2-050 generated clients are mandatory.
-- Future features are retained but outside Phase 1.
+- Rich-commerce contracts are additive and independently gated rather than
+  silently becoming launch blockers.
 - Thought experiments above have one clear answer.
 - Fresh verification evidence is recorded.
 - An independent reviewer returns `APPROVE_PRODUCTION_READY` for the declared
   implementation scope before merge or production enablement.
+
+## Foundation Usage Evidence
+
+- Owning product/spec slice: V2-010 customer app.
+- Foundation owner for API/runtime/RLS/idempotency: V2-004.
+- Foundation owner for auth/capability/audit: V2-026.
+- Foundation owner for OpenAPI/generated clients/mobile compatibility: V2-050.
+- Foundation owner for repo/release evidence: V2-001.
+- Forbidden or deferred specs considered: V2-048, PhonePe, live POS/ERP,
+  platform admin, route optimization, 3PL, copied third-party assets/trade dress.
+- New foundation introduced: No.
