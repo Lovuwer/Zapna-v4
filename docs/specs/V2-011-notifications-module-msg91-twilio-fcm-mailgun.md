@@ -3,7 +3,7 @@ title: Phase 1 Minimal Notifications And Pending Feed
 status: Phase 1 reset contract
 production_readiness: Not self-approved; requires independent review before live sends
 updated_for: single-supermarket Phase 1 reset
-updated_at: 2026-07-04
+updated_at: 2026-07-13
 
 # V2-011: Phase 1 Minimal Notifications And Pending Feed
 
@@ -33,6 +33,27 @@ making live provider integrations a blocker for the pilot.
 - Deduplicate by source event and recipient.
 - Store only route hints, opaque object references, safe reason codes, and
   expiry.
+
+## Rich-Commerce Follow-On Event Hints
+
+When the owning follow-on spec is implemented and enabled, V2-011 also accepts
+transactional refetch hints for:
+
+- V2-038 return information required, decision recorded, refund pending,
+  refunded, or reconciliation required;
+- V2-040 receipt/tax-document available or document review required;
+- V2-045 recurring cycle due, changed, skipped, or expired;
+- V2-059 substitution proposal awaiting customer, expiring, accepted, rejected,
+  expired, or operator review required; and
+- V2-073 Support Zapna payment state, fixed-term activation/expiry, manual-renew
+  availability, or refund state.
+
+V2-039 campaign/offer marketing is not added to V2-011. A promotion may appear
+only through an ordinary storefront refetch; the transactional pending feed
+must not become a campaign channel. Follow-on payloads keep the existing strict
+allowlist and contain opaque ids, safe state/reason, route hint, schema version,
+expiry, and `refetch_required` only. They never contain basket/item names,
+return evidence, document bodies, coupon codes, contribution amounts, or PII.
 
 ## Out Of Scope
 
