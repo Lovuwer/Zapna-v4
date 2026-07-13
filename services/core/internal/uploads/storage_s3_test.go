@@ -31,7 +31,7 @@ func TestS3StorageCreatesOpaquePendingReferenceAndPolicyBoundPostTarget(t *testi
 		S3StorageConfig{
 			Region:          "ap-south-1",
 			Bucket:          "zapna-private-uploads",
-			KMSKeyID:        "arn:aws:kms:ap-south-1:111122223333:key/example",
+			KMSKeyID:        "openbao/transit/zapna-uploads",
 			RawPrefix:       "raw",
 			VariantPrefix:   "variants",
 			TransferTTL:     10 * time.Minute,
@@ -122,6 +122,7 @@ func TestS3StorageCreatesOpaquePendingReferenceAndPolicyBoundPostTarget(t *testi
 		t.Fatalf("presign conditions = %#v", presigner.options.Conditions)
 	}
 	if !containsPostMapCondition(presigner.options.Conditions, "x-amz-server-side-encryption", "aws:kms") ||
+		!containsPostMapCondition(presigner.options.Conditions, "x-amz-server-side-encryption-aws-kms-key-id", storage.config.KMSKeyID) ||
 		!containsPostMapCondition(presigner.options.Conditions, "x-amz-meta-upload-id", refContext.UploadID) {
 		t.Fatalf("presign exact conditions = %#v", presigner.options.Conditions)
 	}
@@ -129,6 +130,32 @@ func TestS3StorageCreatesOpaquePendingReferenceAndPolicyBoundPostTarget(t *testi
 	target.Fields["policy"] = "mutated"
 	if presigner.result.Values["policy"] != "opaque-policy" {
 		t.Fatal("signed target fields alias provider result")
+	}
+}
+
+func TestS3KMSAuthorityRequiresExactCanonicalConfiguredIdentifier(t *testing.T) {
+	config := S3StorageConfig{
+		KMSKeyID:    "openbao/transit/zapna-uploads",
+		Endpoint:    "https://objects.internal.example",
+		Environment: "test",
+	}
+	for _, test := range []struct {
+		name     string
+		observed string
+		want     bool
+	}{
+		{name: "exact", observed: config.KMSKeyID, want: true},
+		{name: "absent"},
+		{name: "leading whitespace", observed: " " + config.KMSKeyID},
+		{name: "trailing whitespace", observed: config.KMSKeyID + " "},
+		{name: "different", observed: "openbao/transit/other"},
+		{name: "AWS alias", observed: "arn:aws:kms:" + config.KMSKeyID},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := kmsKeyAuthorityMatches(config, test.observed); got != test.want {
+				t.Fatalf("kmsKeyAuthorityMatches(%q) = %t, want %t", test.observed, got, test.want)
+			}
+		})
 	}
 }
 
@@ -186,7 +213,11 @@ func TestS3StorageInspectsResealsOpensAndDeletesOnePinnedVersion(t *testing.T) {
 				"kind":      string(pendingContext.Kind),
 			},
 		},
-		getOutput:    &s3.GetObjectOutput{Body: io.NopCloser(strings.NewReader("abcdef"))},
+		getOutput: &s3.GetObjectOutput{
+			Body:                 io.NopCloser(strings.NewReader("abcdef")),
+			ServerSideEncryption: types.ServerSideEncryptionAwsKms,
+			SSEKMSKeyId:          stringPointer("kms-key"),
+		},
 		deleteOutput: &s3.DeleteObjectOutput{},
 	}
 	storage, err := newS3Storage(
@@ -285,7 +316,10 @@ func TestS3StorageInspectionRejectsEncryptionAndMetadataAuthorityMismatch(t *tes
 		{name: "missing checksum", mutate: func(output *s3.HeadObjectOutput) { output.ChecksumSHA256 = nil }},
 		{name: "malformed checksum", mutate: func(output *s3.HeadObjectOutput) { output.ChecksumSHA256 = stringPointer("not-base64") }},
 		{name: "wrong encryption", mutate: func(output *s3.HeadObjectOutput) { output.ServerSideEncryption = types.ServerSideEncryptionAes256 }},
+		{name: "missing KMS authority", mutate: func(output *s3.HeadObjectOutput) { output.SSEKMSKeyId = nil }},
+		{name: "whitespace-mutated KMS authority", mutate: func(output *s3.HeadObjectOutput) { output.SSEKMSKeyId = stringPointer("kms-key ") }},
 		{name: "wrong KMS authority", mutate: func(output *s3.HeadObjectOutput) { output.SSEKMSKeyId = stringPointer("other-key") }},
+		{name: "AWS KMS alias", mutate: func(output *s3.HeadObjectOutput) { output.SSEKMSKeyId = stringPointer("arn:aws:kms:kms-key") }},
 		{name: "wrong tenant metadata", mutate: func(output *s3.HeadObjectOutput) {
 			output.Metadata["tenant-id"] = "99999999-9999-4999-8999-999999999999"
 		}},
@@ -313,6 +347,56 @@ func TestS3StorageInspectionRejectsEncryptionAndMetadataAuthorityMismatch(t *tes
 	}
 }
 
+func TestS3StorageFinalizedOpenRejectsNonCanonicalKMSAuthorityAndClosesBody(t *testing.T) {
+	refContext := storageReferenceContext{
+		Scope:    Scope{TenantID: "11111111-1111-4111-8111-111111111111", StoreID: "22222222-2222-4222-8222-222222222222", OutletID: "33333333-3333-4333-8333-333333333333"},
+		UploadID: "44444444-4444-4444-8444-444444444444", Kind: KindStockSheet, Phase: storageReferenceFinalized,
+	}
+	for _, test := range []struct {
+		name       string
+		encryption types.ServerSideEncryption
+		observed   *string
+	}{
+		{name: "missing encryption", observed: stringPointer("openbao/transit/zapna-uploads")},
+		{name: "wrong encryption", encryption: types.ServerSideEncryptionAes256, observed: stringPointer("openbao/transit/zapna-uploads")},
+		{name: "absent authority", encryption: types.ServerSideEncryptionAwsKms},
+		{name: "whitespace-mutated authority", encryption: types.ServerSideEncryptionAwsKms, observed: stringPointer(" openbao/transit/zapna-uploads")},
+		{name: "different authority", encryption: types.ServerSideEncryptionAwsKms, observed: stringPointer("openbao/transit/other")},
+		{name: "AWS alias", encryption: types.ServerSideEncryptionAwsKms, observed: stringPointer("arn:aws:kms:openbao/transit/zapna-uploads")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			keyring := mustStorageReferenceKeyring(t, storageReferenceKey{ID: "primary", Material: bytes.Repeat([]byte{0x75}, 32)})
+			sealed, err := keyring.seal(refContext, storageReference{
+				Provider: "s3", Bucket: "private", ObjectKey: "raw/object", VersionID: "version-1",
+			})
+			if err != nil {
+				t.Fatalf("seal finalized reference: %v", err)
+			}
+			body := &trackingReadCloser{Reader: strings.NewReader("stock")}
+			storage, err := newS3Storage(S3StorageConfig{
+				Region: "ap-south-1", Bucket: "private", KMSKeyID: "openbao/transit/zapna-uploads", RawPrefix: "raw", VariantPrefix: "variants",
+				TransferTTL: 10 * time.Minute, Environment: "test", AddressingStyle: S3AddressingVirtualHosted,
+			}, &recordingS3ObjectClient{getOutput: &s3.GetObjectOutput{
+				Body: body, ServerSideEncryption: test.encryption, SSEKMSKeyId: test.observed,
+			}}, &recordingPostPresigner{}, keyring, bytes.NewReader(bytes.Repeat([]byte{0x76}, 32)), time.Now)
+			if err != nil {
+				t.Fatalf("new finalized-open storage: %v", err)
+			}
+
+			reader, err := storage.OpenFinalized(context.Background(), refContext, sealed, MaxStockSheetBytes)
+			if reader != nil || !errors.Is(err, errS3StorageOperation) {
+				t.Fatalf("OpenFinalized reader=%#v error=%v", reader, err)
+			}
+			if !body.closed {
+				t.Fatal("rejected finalized object body was not closed")
+			}
+			if strings.Contains(err.Error(), "openbao") || strings.Contains(err.Error(), "arn:aws") {
+				t.Fatalf("storage error disclosed key authority: %v", err)
+			}
+		})
+	}
+}
+
 func newS3InspectionTestStorage(t *testing.T, refContext storageReferenceContext, head *s3.HeadObjectOutput) (*s3Storage, []byte) {
 	t.Helper()
 	keyring := mustStorageReferenceKeyring(t, storageReferenceKey{ID: "primary", Material: bytes.Repeat([]byte{0x73}, 32)})
@@ -333,8 +417,10 @@ func newS3InspectionTestStorage(t *testing.T, refContext storageReferenceContext
 func TestS3StorageWritesProcessedVariantThroughPrivateServerBoundary(t *testing.T) {
 	keyring := mustStorageReferenceKeyring(t, storageReferenceKey{ID: "primary", Material: bytes.Repeat([]byte{0x31}, 32)})
 	client := &recordingS3ObjectClient{
-		headErr:   &smithy.GenericAPIError{Code: "NotFound", Message: "missing"},
-		putOutput: &s3.PutObjectOutput{VersionId: aws.String("variant-version")},
+		headErr: &smithy.GenericAPIError{Code: "NotFound", Message: "missing"},
+		putOutput: &s3.PutObjectOutput{
+			VersionId: aws.String("variant-version"), ServerSideEncryption: types.ServerSideEncryptionAwsKms, SSEKMSKeyId: aws.String("kms-key"),
+		},
 	}
 	storage, err := newS3Storage(S3StorageConfig{
 		Region: "ap-south-1", Bucket: "private", KMSKeyID: "kms-key", RawPrefix: "raw", VariantPrefix: "variants",
@@ -358,8 +444,114 @@ func TestS3StorageWritesProcessedVariantThroughPrivateServerBoundary(t *testing.
 		t.Fatalf("reference=%v input=%#v", reference, client.putInput)
 	}
 	if client.putInput.ContentLength == nil || *client.putInput.ContentLength != 3 || client.putInput.ChecksumSHA256 == nil ||
-		client.putInput.ServerSideEncryption != types.ServerSideEncryptionAwsKms || client.putInput.Metadata["variant"] != string(VariantThumbnail) {
+		client.putInput.ServerSideEncryption != types.ServerSideEncryptionAwsKms || aws.ToString(client.putInput.SSEKMSKeyId) != storage.config.KMSKeyID ||
+		client.putInput.Metadata["variant"] != string(VariantThumbnail) {
 		t.Fatalf("put input = %#v", client.putInput)
+	}
+}
+
+func TestS3StorageProcessedVariantPutRequiresExactKMSAuthority(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		encryption types.ServerSideEncryption
+		observed   *string
+	}{
+		{name: "absent authority", encryption: types.ServerSideEncryptionAwsKms},
+		{name: "whitespace-mutated authority", encryption: types.ServerSideEncryptionAwsKms, observed: stringPointer("openbao/transit/zapna-uploads ")},
+		{name: "different authority", encryption: types.ServerSideEncryptionAwsKms, observed: stringPointer("openbao/transit/other")},
+		{name: "wrong encryption", encryption: types.ServerSideEncryptionAes256, observed: stringPointer("openbao/transit/zapna-uploads")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			storage, client, refContext := newS3ProcessedVariantTestStorage(t, &s3.HeadObjectOutput{}, &smithy.GenericAPIError{Code: "NotFound", Message: "missing"}, &s3.PutObjectOutput{
+				VersionId: aws.String("variant-version"), ServerSideEncryption: test.encryption, SSEKMSKeyId: test.observed,
+			})
+			result, err := storage.PutProcessedVariant(context.Background(), refContext, processedVariantWrite{
+				Name: VariantThumbnail, ContentType: MIMEImagePNG, SizeBytes: 3, SHA256: strings.Repeat("ab", 32), Body: strings.NewReader("png"),
+			})
+			if result != (processedVariantWriteResult{}) || !errors.Is(err, errS3StorageOperation) {
+				t.Fatalf("PutProcessedVariant result=%+v error=%v", result, err)
+			}
+			if client.putInput == nil || client.putInput.ServerSideEncryption != types.ServerSideEncryptionAwsKms ||
+				aws.ToString(client.putInput.SSEKMSKeyId) != "openbao/transit/zapna-uploads" {
+				t.Fatalf("PutObject encryption request = %#v", client.putInput)
+			}
+			if client.deleteInput == nil || aws.ToString(client.deleteInput.VersionId) != "variant-version" {
+				t.Fatalf("rejected PutObject version cleanup = %#v", client.deleteInput)
+			}
+			if strings.Contains(err.Error(), "openbao") || strings.Contains(err.Error(), "arn:aws") {
+				t.Fatalf("storage error disclosed key authority: %v", err)
+			}
+		})
+	}
+}
+
+func TestS3StorageProcessedVariantPutCleansExactRejectedVersionAuthority(t *testing.T) {
+	const returnedVersion = "variant-version "
+	storage, client, refContext := newS3ProcessedVariantTestStorage(t, &s3.HeadObjectOutput{}, &smithy.GenericAPIError{Code: "NotFound", Message: "missing"}, &s3.PutObjectOutput{
+		VersionId: aws.String(returnedVersion), ServerSideEncryption: types.ServerSideEncryptionAwsKms, SSEKMSKeyId: aws.String("openbao/transit/zapna-uploads"),
+	})
+	result, err := storage.PutProcessedVariant(context.Background(), refContext, processedVariantWrite{
+		Name: VariantThumbnail, ContentType: MIMEImagePNG, SizeBytes: 3, SHA256: strings.Repeat("ab", 32), Body: strings.NewReader("png"),
+	})
+	if result != (processedVariantWriteResult{}) || !errors.Is(err, errS3StorageOperation) {
+		t.Fatalf("PutProcessedVariant result=%+v error=%v", result, err)
+	}
+	if client.deleteInput == nil || aws.ToString(client.deleteInput.VersionId) != returnedVersion {
+		t.Fatalf("rejected PutObject version cleanup = %#v, want exact %q", client.deleteInput, returnedVersion)
+	}
+}
+
+func TestS3StorageProcessedVariantRetryRequiresExactKMSAuthority(t *testing.T) {
+	const digest = "abababababababababababababababababababababababababababababababab"
+	for _, test := range []struct {
+		name       string
+		encryption types.ServerSideEncryption
+		observed   *string
+	}{
+		{name: "absent authority", encryption: types.ServerSideEncryptionAwsKms},
+		{name: "whitespace-mutated authority", encryption: types.ServerSideEncryptionAwsKms, observed: stringPointer(" openbao/transit/zapna-uploads")},
+		{name: "different authority", encryption: types.ServerSideEncryptionAwsKms, observed: stringPointer("openbao/transit/other")},
+		{name: "wrong encryption", encryption: types.ServerSideEncryptionAes256, observed: stringPointer("openbao/transit/zapna-uploads")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			head := &s3.HeadObjectOutput{
+				ContentLength: aws.Int64(3), ContentType: aws.String(MIMEImagePNG), VersionId: aws.String("existing-version"),
+				ServerSideEncryption: test.encryption, SSEKMSKeyId: test.observed,
+				Metadata: map[string]string{"content-sha256": digest, "kind": string(KindProductImage), "variant": string(VariantThumbnail)},
+			}
+			storage, client, refContext := newS3ProcessedVariantTestStorage(t, head, nil, nil)
+			result, err := storage.PutProcessedVariant(context.Background(), refContext, processedVariantWrite{
+				Name: VariantThumbnail, ContentType: MIMEImagePNG, SizeBytes: 3, SHA256: digest, Body: strings.NewReader("png"),
+			})
+			if result != (processedVariantWriteResult{}) || !errors.Is(err, errS3StorageOperation) {
+				t.Fatalf("PutProcessedVariant result=%+v error=%v", result, err)
+			}
+			if client.putInput != nil {
+				t.Fatal("authority-mismatched retry attempted a replacement write")
+			}
+		})
+	}
+}
+
+func newS3ProcessedVariantTestStorage(
+	t *testing.T,
+	head *s3.HeadObjectOutput,
+	headErr error,
+	put *s3.PutObjectOutput,
+) (*s3Storage, *recordingS3ObjectClient, storageReferenceContext) {
+	t.Helper()
+	keyring := mustStorageReferenceKeyring(t, storageReferenceKey{ID: "primary", Material: bytes.Repeat([]byte{0x34}, 32)})
+	client := &recordingS3ObjectClient{headOutput: head, headErr: headErr, putOutput: put}
+	storage, err := newS3Storage(S3StorageConfig{
+		Region: "ap-south-1", Bucket: "private", KMSKeyID: "openbao/transit/zapna-uploads", RawPrefix: "raw", VariantPrefix: "variants",
+		TransferTTL: 10 * time.Minute, Environment: "test", AddressingStyle: S3AddressingVirtualHosted,
+	}, client, &recordingPostPresigner{}, keyring, bytes.NewReader(bytes.Repeat([]byte{0x35}, 32)), time.Now)
+	if err != nil {
+		t.Fatalf("new processed-variant storage: %v", err)
+	}
+	return storage, client, storageReferenceContext{
+		Scope:    Scope{TenantID: "11111111-1111-4111-8111-111111111111", StoreID: "22222222-2222-4222-8222-222222222222", OutletID: "33333333-3333-4333-8333-333333333333"},
+		UploadID: "44444444-4444-4444-8444-444444444444", Kind: KindProductImage, Phase: storageReferenceFinalized,
 	}
 }
 
@@ -369,6 +561,7 @@ func TestS3StorageReusesExactDeterministicProcessedVariantAcrossRetry(t *testing
 	client := &recordingS3ObjectClient{
 		headOutput: &s3.HeadObjectOutput{
 			ContentLength: aws.Int64(3), ContentType: aws.String(MIMEImagePNG), VersionId: aws.String("existing-version"),
+			ServerSideEncryption: types.ServerSideEncryptionAwsKms, SSEKMSKeyId: aws.String("kms-key"),
 			Metadata: map[string]string{
 				"content-sha256": digest,
 				"kind":           string(KindProductImage),
@@ -543,3 +736,13 @@ func containsPostMapCondition(conditions []any, key string, value string) bool {
 
 func stringPointer(value string) *string { return &value }
 func int64Pointer(value int64) *int64    { return &value }
+
+type trackingReadCloser struct {
+	io.Reader
+	closed bool
+}
+
+func (reader *trackingReadCloser) Close() error {
+	reader.closed = true
+	return nil
+}

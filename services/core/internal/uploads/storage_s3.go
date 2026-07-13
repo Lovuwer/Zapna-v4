@@ -150,11 +150,7 @@ func (storage *s3Storage) InspectPending(
 }
 
 func kmsKeyAuthorityMatches(config S3StorageConfig, observed string) bool {
-	if observed == config.KMSKeyID {
-		return true
-	}
-	return config.Endpoint != "" && !strings.EqualFold(config.Environment, "production") &&
-		observed == "arn:aws:kms:"+config.KMSKeyID
+	return exactNonEmpty(config.KMSKeyID) && exactNonEmpty(observed) && observed == config.KMSKeyID
 }
 
 func validProviderChecksum(value string) bool {
@@ -227,6 +223,11 @@ func (storage *s3Storage) OpenFinalized(
 		ChecksumMode: types.ChecksumModeEnabled,
 	})
 	if err != nil || output == nil || output.Body == nil {
+		return nil, fmt.Errorf("%w: open object version", errS3StorageOperation)
+	}
+	if output.ServerSideEncryption != types.ServerSideEncryptionAwsKms ||
+		!kmsKeyAuthorityMatches(storage.config, aws.ToString(output.SSEKMSKeyId)) {
+		_ = output.Body.Close()
 		return nil, fmt.Errorf("%w: open object version", errS3StorageOperation)
 	}
 	return &boundedReadCloser{
@@ -323,7 +324,10 @@ func (storage *s3Storage) PutProcessedVariant(
 		Bucket: aws.String(storage.config.Bucket), Key: aws.String(objectKey),
 	})
 	if err == nil {
-		if existing.ContentLength == nil || *existing.ContentLength != variant.SizeBytes ||
+		if existing == nil ||
+			existing.ServerSideEncryption != types.ServerSideEncryptionAwsKms ||
+			!kmsKeyAuthorityMatches(storage.config, aws.ToString(existing.SSEKMSKeyId)) ||
+			existing.ContentLength == nil || *existing.ContentLength != variant.SizeBytes ||
 			existing.ContentType == nil || *existing.ContentType != variant.ContentType ||
 			existing.Metadata["content-sha256"] != variant.SHA256 ||
 			existing.Metadata["kind"] != string(referenceContext.Kind) ||
@@ -354,11 +358,17 @@ func (storage *s3Storage) PutProcessedVariant(
 	if err != nil {
 		return processedVariantWriteResult{}, fmt.Errorf("%w: put processed variant", errS3StorageOperation)
 	}
-	if output.VersionId == nil || strings.TrimSpace(*output.VersionId) == "" {
-		_, _ = storage.client.DeleteObject(ctx, &s3.DeleteObjectInput{
+	if output == nil || output.VersionId == nil || !exactNonEmpty(*output.VersionId) ||
+		output.ServerSideEncryption != types.ServerSideEncryptionAwsKms ||
+		!kmsKeyAuthorityMatches(storage.config, aws.ToString(output.SSEKMSKeyId)) {
+		deleteInput := &s3.DeleteObjectInput{
 			Bucket: aws.String(storage.config.Bucket), Key: aws.String(objectKey),
-		})
-		return processedVariantWriteResult{}, fmt.Errorf("%w: processed variant version unavailable", errS3StorageOperation)
+		}
+		if output != nil && output.VersionId != nil && *output.VersionId != "" {
+			deleteInput.VersionId = aws.String(*output.VersionId)
+		}
+		_, _ = storage.client.DeleteObject(ctx, deleteInput)
+		return processedVariantWriteResult{}, fmt.Errorf("%w: processed variant confirmation unavailable", errS3StorageOperation)
 	}
 	return processedVariantWriteResult{PublicReference: publicReference, Created: true}, nil
 }
