@@ -378,7 +378,7 @@ deployment secrets. Task 3 renders `docker compose config` with generated
 out-of-checkout synthetic paths; the production operator preflight renders it
 with deployment-owned paths before startup.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
     git add infra/v2-029-upload-evidence scripts/v2-029/upload-rc-stack.ts
     git commit -m "infra: add SeaweedFS OpenBao upload stack"
