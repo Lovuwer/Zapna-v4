@@ -4,9 +4,9 @@
 
 **Goal:** Independently determine whether V2-029 is production ready for its declared one-supermarket stock-sheet and product-image upload scope.
 
-**Architecture:** This is a review/evidence slice, not feature implementation. An independent reviewer evaluates the spec, all eight prior plans, a frozen implementation SHA, verification ledger, security/privacy evidence, scanner/outage and rollback drills, dependency contracts, and prohibited-scope checks before recording exactly one verdict. Pre-review runs only after Plans 01–08 are frozen. A SHA-bound final evaluation is then recorded in an allowlisted status commit and a second validation pass checks that exact commit, removing both the pre-review self-dependency and the final-result recording cycle.
+**Architecture:** This is a review/evidence slice, not feature implementation. Independent Luna reviewers provide forensic security/failure/evidence input, while an independent Terra reviewer evaluates source authority, the original slices plus self-hosted amendment Plans 10–13, the frozen implementation SHA, verification ledger, release-candidate drills, rollback/restore, dependency contracts, and prohibited scope before recording exactly one production-readiness verdict. Pre-review runs only after Plans 01–08 and 10–13 are frozen. A SHA-bound final evaluation is then recorded in an allowlisted status commit and a second validation pass checks that exact commit.
 
-**Tech Stack:** Existing production-readiness tooling, repository gates, independent GPT-5.6 Luna review, and `zapna-slice-review-verdict`.
+**Tech Stack:** Existing production-readiness tooling, repository gates, independent GPT-5.6 Luna forensic reviews, independent Terra production-readiness review, and `zapna-slice-review-verdict`.
 
 ---
 
@@ -14,7 +14,8 @@
 
 - Primary spec: `docs/specs/V2-029-upload-service.md`
 - Plan index: `docs/plans/V2-029/V2-029-00-plan-index.md`
-- Implementation plans: `V2-029-01-v2-032-negative-test-guardrail-repair.md` through `V2-029-08-observability-privacy-rollback-evidence.md`
+- Implementation plans: `V2-029-01-v2-032-negative-test-guardrail-repair.md` through `V2-029-08-observability-privacy-rollback-evidence.md`, plus `V2-029-10-provider-neutral-s3-contract.md` through `V2-029-13-backup-restore-operations-evidence.md`
+- Approved amendment design: `docs/superpowers/specs/2026-07-13-v2-029-provider-neutral-self-hosted-storage-design.md`
 - Reviewer packet: `docs/release/production-readiness/v2-029/reviewer-packet.md`
 - Required foundations: V2-004, V2-026, V2-050, V2-032.
 
@@ -22,7 +23,8 @@
 
 - [ ] Use `verification-before-completion`.
 - [ ] Use `requesting-code-review` for independent implementation findings.
-- [ ] Use `zapna-slice-review-verdict` for the final verdict.
+- [ ] Use Luna xhigh for bounded forensic implementation/security/evidence reviews and `zapna-slice-review-verdict` as review input.
+- [ ] Use an independent Terra reviewer for the only final `APPROVE_PRODUCTION_READY` or `BLOCK_NOT_PRODUCTION_READY` decision.
 - [ ] Use `zapna-with-tenant`, `zapna-idempotency-pattern`, and `zapna-pii-scrubber-india` when evaluating scope, replay, audit, and evidence.
 
 ## Owned Files And Directories
@@ -54,7 +56,7 @@
 - [ ] Confirm emergency-pause and rollback evidence preserves recovery/audit/quarantine metadata while stopping new unsafe creation/finalization/public-variant behavior.
 - [ ] Confirm no generic file manager, public raw bucket, customer upload, external stock authority, live POS/ERP integration, local-agent path, or unapproved AI-originated publishing behavior was added.
 - [ ] Re-run only Plan 00's **Pre-Review Verification For The Plan Set** at the frozen SHA, or attach a fresh artifact for every pre-review command in the same review cycle. Do not run Plan 00's post-review final gate before the independent verdict exists.
-- [ ] Have an independent GPT-5.6 Luna reviewer using `zapna-slice-review-verdict` review the exact `T0..S0` manifest, packet, ledger, and retained pre-review output only after confirming `T0` ancestry and `B0=T0`. Record `independent-review.md` and verdict JSON with `target_sha=T0`, `base_sha=B0`, `reviewed_implementation_sha=S0`, exact packet/ledger/pre-review-output SHA-256 values, and exactly one `APPROVE_PRODUCTION_READY` or `BLOCK_NOT_PRODUCTION_READY`. Any hash/lineage mismatch or missing scanner, object-store, RLS, staging-drill, review, ownership, or evidence prerequisite requires the blocking verdict.
+- [ ] Have independent Luna xhigh reviewers examine the frozen implementation's separable security/failure/evidence surfaces and record confirmed material findings. After all confirmed P0-P2 findings are repaired and freshly rereviewed, have an independent Terra reviewer evaluate the exact `T0..S0` manifest, packet, ledger, retained pre-review output, Luna reports, source authority, and production-shaped Docker evidence. Record `independent-review.md` and verdict JSON with `target_sha=T0`, `base_sha=B0`, `reviewed_implementation_sha=S0`, exact packet/ledger/pre-review-output SHA-256 values, and exactly one `APPROVE_PRODUCTION_READY` or `BLOCK_NOT_PRODUCTION_READY`. Any hash/lineage mismatch or missing scanner, object-store, KMS, cache-origin, backup/restore, RLS, review, ownership, rollback, or evidence prerequisite requires the blocking verdict.
 - [ ] Commit only the unchanged bound reviewer packet, verification ledger, pre-review output, independent review, verdict, and Plan 09 evidence through the verdict as review-artifact commit `S1`. The gate must prove all recorded hashes, require the fetched PR target to remain `T0`, re-prove `B0=T0`, reconstruct `T0..S0`, confirm `T0 -> S0 -> S1` ancestry, and require `S0..S1` to contain only those allowlisted review/evidence files.
 - [ ] Run `--phase final --mode evaluate` at `S1`. It must rerun pre-review, verify `T0` ancestry and `B0=T0`, then verify the verdict/reviewer binding to `T0`, `B0`, `S0`, packet, ledger, and pre-review hashes plus the allowlisted post-freeze diff, and atomically write `final-gate-evaluation.json` even when a blocking verdict makes the command nonzero. Record the exact command, exit, artifact hash, evaluated `S1`, `T0`, `B0`, `S0`, and result in Plan 09 evidence.
 - [ ] Commit only `final-gate-evaluation.json`, the recorded Plan 09 evidence, and Plan 00/Plan 09 review-procedure status as `S2`. Leave the distinct V2-029 production-ready row unchecked for both verdicts at this point. A valid blocking verdict may still mark the Plan 09 review procedure complete.
@@ -131,7 +133,7 @@ For an approved exact-S2 result, create only the status-confirmation `S3` and ru
 
 ## Slice Completion Record
 
-**Execution status (2026-07-12):** Blocked before candidate freeze because Plan 08 lacks required real staging/deployment evidence and the protected independent-review producer has not yet landed/configured on `main`. See `docs/release/production-readiness/v2-029/plan-09-verification.md`. No synthetic packet or verdict substitutes for the real S0-S2 flow.
+**Execution status (2026-07-13):** Blocked before candidate freeze because reopened Plan 08 and amendment Plans 10–13 are incomplete. The protected independent-review producer prerequisites also remain mandatory. See `docs/release/production-readiness/v2-029/plan-09-verification.md`. No packet or verdict may be generated until the amended implementation/evidence is frozen.
 
 - [ ] Record fetched PR-target tip `T0`, `B0`, `S0`, `S1`, the complete-manifest verification result, every fresh command/exit code through evaluation, packet/ledger/pre-review/verdict/evaluation hash and path, reviewer identity, verdict, both allowlisted diffs, and the final-evaluation result in `docs/release/production-readiness/v2-029/plan-09-verification.md`; identify the exact-S2 required check/artifact name that will retain the post-recording validation result.
 - [ ] Update Plan 00's ledger and Plan 09 review-procedure boxes only in the allowlisted `S2` status commit. A blocking verdict may mark review procedure tasks complete but must leave production-ready acceptance/status unchecked and PR #3 draft. The separate production-ready row changes only in S3 after exact-S2 approval and is authoritative only after exact-S3 validation.

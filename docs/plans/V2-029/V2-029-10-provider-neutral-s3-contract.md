@@ -1,0 +1,295 @@
+# V2-029 Provider-Neutral S3 Contract Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use `subagent-driven-development` (recommended) or `executing-plans` to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Generalize the existing V2-029 S3 adapter from AWS-only production assumptions to a tested provider-neutral self-hosted contract without changing upload or consumer behavior.
+
+**Architecture:** Keep internal/uploads.UploadStorage as the single deep storage module and keep AWS SDK for Go v2 as the S3 wire-protocol client. Extract endpoint/addressing/KMS policy from storage_s3.go, require production HTTPS custom endpoints, and prove provider transparency at the existing V2-033/V2-025/V2-024 readiness interfaces.
+
+**Tech Stack:** Go 1.26.4, AWS SDK for Go v2 S3 client, Huma v2, Postgres 16.8, existing V2-004/V2-026/V2-050 foundations.
+
+---
+
+## Source Inputs
+
+- Normative spec: docs/specs/V2-029-upload-service.md.
+- Approved design: docs/superpowers/specs/2026-07-13-v2-029-provider-neutral-self-hosted-storage-design.md.
+- Existing implementation: services/core/internal/uploads/storage.go, storage_ref.go, storage_s3.go, and services/core/cmd/core/upload_runtime.go.
+- Consumer contract: services/core/internal/uploadcontract/api.go and docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md.
+- Prerequisites: completed Plans 01 through 07 and design commit 35149df.
+
+## Foundation Usage Evidence
+
+- Owning product/spec slice: V2-029 provider-neutral storage amendment.
+- API/runtime/RLS owner: V2-004; reuse the existing runtime and transaction patterns.
+- Auth/capability/audit owner: V2-026; this slice adds no user capability or role.
+- OpenAPI/generated-client owner: V2-050; existing public and readiness routes remain unchanged.
+- Release evidence owner: V2-001 and V2-029 Plans 08/09.
+- Forbidden/deferred scope considered: V2-048, generic file storage, customer uploads, live ERP/POS, local agents, and provider-specific product modules remain excluded.
+- New foundation introduced: No.
+
+## Mandatory Worker Skills
+
+- [ ] Use `using-git-worktrees`, `test-driven-development`, `zapna-pii-scrubber-india`, `systematic-debugging`, `verification-before-completion`, and `requesting-code-review`.
+- [ ] Route architecture/source-authority findings to Terra and forensic security/failure/test review to Luna xhigh under `docs/agent-guides/model-orchestration.md`.
+
+## V2-033 Compatibility Invariant
+
+V2-033 must observe no behavioral or schema change. The exact StockSheetReadiness fields, route, capability, status/problem behavior, and Cache-Control: no-store contract remain unchanged. Plan 10 also closes V2-033's already-declared Plan 09 dependency by publishing the missing safe stock-sheet byte handle. That in-process handle returns the existing readiness metadata plus a bounded verified stream and never exposes an endpoint, bucket, object key, provider version ID, KMS reference, credential, or cache field.
+
+## Owned Files And Directories
+
+- Modify: docs/specs/V2-029-upload-service.md
+- Modify: docs/plans/V2-029/V2-029-00-plan-index.md
+- Modify: docs/plans/V2-029/V2-029-04-signed-upload-create-finalize-apis.md
+- Create: services/core/internal/uploads/storage_s3_config.go
+- Create: services/core/internal/uploads/storage_s3_config_test.go
+- Modify: services/core/internal/uploads/storage_s3.go
+- Modify: services/core/internal/uploads/storage_s3_test.go
+- Modify: services/core/internal/uploads/storage_s3_integration_test.go
+- Modify: services/core/internal/uploads/observability.go
+- Modify: services/core/internal/uploads/observability_test.go
+- Create: services/core/internal/uploads/stock_sheet_source.go
+- Create: services/core/internal/uploads/stock_sheet_source_test.go
+- Create: services/core/internal/uploads/stock_sheet_source_postgres_integration_test.go
+- Modify: services/core/internal/uploads/readiness.go
+- Modify: services/core/internal/uploadcontract/api.go only for provider-neutral comments; DTO fields must not change
+- Modify: services/core/internal/api/upload_readiness_contract_test.go
+- Modify: services/core/internal/sourcetruth/upload_readiness_contract_test.go
+- Modify: services/core/cmd/core/main.go
+- Modify: services/core/cmd/core/main_test.go
+- Modify: services/core/cmd/core/upload_runtime.go
+- Modify: services/core/cmd/core/upload_runtime_test.go
+- Create after completion: docs/release/production-readiness/v2-029/plan-10-verification.md
+
+## Draft PR Continuity
+
+- [ ] Confirm PR #3 remains open, draft, based on main, and this worktree is on codex/v2-029-upload.
+- [ ] Commit only Plan 10-owned files, update its evidence/status, and push the same branch.
+
+## Tasks
+
+### Task 1: Freeze Existing Consumer Contracts
+
+- [ ] **Step 1: Add failing provider-transparency assertions**
+
+Extend the readiness contract tests with this exact field allowlist:
+
+    wantStockSheetFields := []string{
+        "upload_id", "tenant_id", "store_id", "outlet_id", "kind", "sha256",
+        "detected_content_type", "final_size_bytes", "ready_at", "state",
+    }
+    for _, forbidden := range []string{
+        "provider", "endpoint", "bucket", "object_key", "version_id",
+        "kms", "credential", "cache", "origin",
+    } {
+        assertSchemaFieldAbsent(t, stockSheetSchema, forbidden)
+    }
+
+- [ ] **Step 2: Run the focused contract tests and verify RED**
+
+    Push-Location services/core
+    go test ./internal/api ./internal/sourcetruth ./internal/uploads -run "Test.*Upload.*Readiness|Test.*ReadyForParse" -count=1
+    $code=$LASTEXITCODE
+    Pop-Location
+    exit $code
+
+Expected: the new assertion fails until its helper/fixture is wired; all pre-existing readiness tests remain green.
+
+- [ ] **Step 3: Make the assertion use the existing generated schema and response fixtures without changing the DTO**
+- [ ] **Step 4: Rerun the command and require exit 0**
+- [ ] **Step 5: Commit**
+
+    git add services/core/internal/api/upload_readiness_contract_test.go services/core/internal/sourcetruth/upload_readiness_contract_test.go
+    git commit -m "test: freeze V2-029 consumer provider transparency"
+
+### Task 2: Extract The Provider-Neutral Configuration Policy
+
+- [ ] **Step 1: Write failing table tests for production and test environments**
+
+Use this exact addressing vocabulary:
+
+    type S3AddressingStyle string
+
+    const (
+        S3AddressingPath          S3AddressingStyle = "path"
+        S3AddressingVirtualHosted S3AddressingStyle = "virtual_hosted"
+    )
+
+The production table must accept https://objects.internal.example with either explicit addressing style and reject empty endpoint, HTTP, userinfo, query, fragment, missing host, and any TLS-insecure flag. Unit/integration environments may use HTTP only when AllowInsecureTestEndpoint is true and Environment is neither staging nor production.
+
+- [ ] **Step 2: Run RED**
+
+    Push-Location services/core
+    go test ./internal/uploads -run "TestS3StorageConfig" -count=1
+    $code=$LASTEXITCODE
+    Pop-Location
+    exit $code
+
+Expected: FAIL because the new addressing and endpoint policy does not exist.
+
+- [ ] **Step 3: Move static validation into storage_s3_config.go**
+
+The configuration shape is:
+
+    type S3StorageConfig struct {
+        Region                    string
+        Bucket                    string
+        KMSKeyID                  string
+        RawPrefix                 string
+        VariantPrefix             string
+        TransferTTL               time.Duration
+        Environment               string
+        Endpoint                  string
+        AddressingStyle           S3AddressingStyle
+        AllowInsecureTestEndpoint bool
+        PublicBaseURL             string
+    }
+
+Keep URL parsing, environment rules, prefix normalization, and public-base URL validation private to this module. storage_s3.go maps S3AddressingPath to the SDK UsePathStyle option.
+
+- [ ] **Step 4: Run GREEN and the complete uploads package**
+
+    Push-Location services/core
+    go test ./internal/uploads -count=1
+    $code=$LASTEXITCODE
+    Pop-Location
+    exit $code
+
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+    git add services/core/internal/uploads/storage_s3_config.go services/core/internal/uploads/storage_s3_config_test.go services/core/internal/uploads/storage_s3.go services/core/internal/uploads/storage_s3_test.go
+    git commit -m "refactor: generalize V2-029 S3 configuration"
+
+### Task 3: Generalize KMS And Provider Authority Checks
+
+- [ ] **Step 1: Add failing tests proving the S3 wire value stays aws:kms while key authority is provider-neutral**
+
+Require exact canonical configured/observed equality. Cover presigned POST conditions, HeadObject, PutObject, finalized open, and processed-variant write. An absent, whitespace-mutated, or different observed key fails closed.
+
+- [ ] **Step 2: Run RED**
+
+    Push-Location services/core
+    go test ./internal/uploads -run "TestS3.*KMS|TestS3.*Authority|TestS3.*Post" -count=1
+    $code=$LASTEXITCODE
+    Pop-Location
+    exit $code
+
+- [ ] **Step 3: Replace AWS-identifier special cases with one canonical key-authority helper reused across every storage operation**
+- [ ] **Step 4: Run GREEN plus storage-reference tests**
+
+    Push-Location services/core
+    go test ./internal/uploads -run "TestS3|TestStorageReference" -count=1
+    $code=$LASTEXITCODE
+    Pop-Location
+    exit $code
+
+- [ ] **Step 5: Commit**
+
+    git add services/core/internal/uploads/storage_s3.go services/core/internal/uploads/storage_s3_test.go services/core/internal/uploads/storage_s3_integration_test.go
+    git commit -m "fix: enforce provider-neutral SSE-KMS authority"
+
+### Task 4: Wire Production Runtime Without Provider Leakage
+
+- [ ] **Step 1: Add failing runtime tests**
+
+Require a staging/production endpoint plus addressing style, preserve the existing ZAPNA_CORE_UPLOAD_S3_* names, and accept SDK credentials only from a mounted credential file or standard credential provider chain. Reject partly specified endpoint configuration and TLS bypass.
+
+- [ ] **Step 2: Run RED**
+
+    Push-Location services/core
+    go test ./cmd/core -run "Test.*Upload.*Config|Test.*Upload.*Runtime" -count=1
+    $code=$LASTEXITCODE
+    Pop-Location
+    exit $code
+
+- [ ] **Step 3: Add ZAPNA_CORE_UPLOAD_S3_ADDRESSING_STYLE parsing and pass the validated value into the existing runtime**
+
+Do not add SeaweedFS branches. Preserve the storage-reference keyring, scanner, worker, handlers, and readiness construction.
+
+- [ ] **Step 4: Run GREEN and full core tests**
+
+    Push-Location services/core
+    go test ./cmd/core ./internal/uploads -count=1
+    go test ./... -count=1
+    $code=$LASTEXITCODE
+    Pop-Location
+    exit $code
+
+- [ ] **Step 5: Commit**
+
+    git add services/core/cmd/core/main.go services/core/cmd/core/main_test.go services/core/cmd/core/upload_runtime.go services/core/cmd/core/upload_runtime_test.go
+    git commit -m "feat: configure self-hosted S3 endpoints"
+
+### Task 5: Publish The V2-033 Safe Byte Handle
+
+- [ ] **Step 1: Write failing service tests**
+
+Define the result without provider authority:
+
+    type ReadyStockSheetSource struct {
+        Readiness StockSheetReadiness
+        Body      io.ReadCloser
+    }
+
+    type ReadyStockSheetSourceService struct {
+        store   UploadReadinessStore
+        storage UploadStorage
+        now     func() time.Time
+    }
+
+    func (service *ReadyStockSheetSourceService) Open(
+        ctx context.Context,
+        request UploadRequestContext,
+        uploadID string,
+    ) (ReadyStockSheetSource, error)
+
+Tests cover clean ready success and denial for wrong scope/kind, pending,
+infected, quarantined, failed, cancelled, deleted, guard failure, malformed
+sealed reference, provider error, size/checksum mismatch, early-close before
+EOF, and audit failure. The stream caps reads at final_size_bytes plus one,
+recomputes SHA-256, and reports a stable failure unless exact size/hash are
+observed at EOF and Close succeeds.
+
+- [ ] **Step 2: Run RED**
+
+    Push-Location services/core
+    go test ./internal/uploads -run "TestReadyStockSheetSource" -count=1
+    $code=$LASTEXITCODE
+    Pop-Location
+    exit $code
+
+- [ ] **Step 3: Extract the shared clean-stock-sheet readiness decision used by ReadyForParse and the byte-handle service**
+
+Do not copy state, scan, guard, scope, audit, or problem mapping. The byte
+service calls UploadStorage.OpenFinalized with the existing sealed reference
+and exact row context. It adds no HTTP route.
+
+- [ ] **Step 4: Add a real Postgres/S3 integration test and prove V2-033 can own a narrow UploadReader adapter without importing AWS SDK types**
+- [ ] **Step 5: Run GREEN plus readiness/provider integration tests**
+- [ ] **Step 6: Commit**
+
+    git add services/core/internal/uploads/stock_sheet_source.go services/core/internal/uploads/stock_sheet_source_test.go services/core/internal/uploads/stock_sheet_source_postgres_integration_test.go services/core/internal/uploads/readiness.go
+    git commit -m "feat: expose safe stock-sheet byte handle"
+
+### Task 6: Amend Source Authority And Verify The Slice
+
+- [ ] Amend the V2-029 spec and Plans 00/04 so Amazon S3, AWS IAM/KMS, CloudFront OAC, and the production custom-endpoint prohibition are no longer normative. Keep S3 wire-protocol and SSE-KMS semantics explicit.
+- [ ] State that SeaweedFS is the first tested deployment, not an application dependency, and record the V2-033 zero-drift plus safe-byte-handle invariant.
+- [ ] Run git diff --check, the focused tests above, go test ./... -count=1, and Plan 00's API/readiness gates.
+- [ ] Record exact commands, exits, summaries, reviewed SHA, artifacts, and residual blockers in docs/release/production-readiness/v2-029/plan-10-verification.md.
+- [ ] Obtain an independent Luna xhigh review of endpoint validation, credential/KMS fail-closed behavior, consumer compatibility, and tests. Use Terra for architecture/source-authority approval.
+- [ ] Fix confirmed P0-P2 findings using a failing test first, rerun verification, and obtain fresh clean reviews.
+- [ ] Update Plan 00's ledger, check only verified Plan 10 boxes, commit the status/evidence delta, and push PR #3.
+
+## Acceptance Criteria
+
+- [ ] Production requires a private TLS S3-compatible endpoint and explicit addressing style.
+- [ ] The adapter uses no provider-name branches and retains the existing UploadStorage calling model.
+- [ ] Presigned POST, version-pinned operations, checksum checks, and SSE-KMS fail closed exactly as before.
+- [ ] The V2-033 readiness route and DTO are byte/schema compatible and contain no storage-provider information.
+- [ ] V2-033's existing Plan 09 dependency is satisfied by a bounded exact-version byte handle backed only by V2-029; V2-033 needs no S3 client or provider condition.
+- [ ] V2-025/V2-024 readiness DTOs also remain provider-neutral.
+- [ ] No AWS account, IAM, KMS ARN, CloudFront, MinIO, SeaweedFS, or OpenBao assumption leaks into upload domain handlers or consumer contracts.

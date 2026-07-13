@@ -1,7 +1,7 @@
 # V2-029 Provider-Neutral Self-Hosted Storage Design
 
 **Date:** 2026-07-13
-**Status:** Approved direction; implementation planning required
+**Status:** Approved design; implementation Plans 10 through 13 created
 **Owning product slice:** V2-029 Phase 1 Stock Sheet And Product Image Upload
 
 ## Purpose
@@ -140,6 +140,22 @@ Provider acceptance is behavioral. A release candidate must prove:
 - SSE-KMS backed by the configured OpenBao key; and
 - least-privilege denial outside the allowed bucket and prefixes.
 
+### V2-033 safe stock-sheet byte handle
+
+V2-029 publishes one in-process, provider-neutral service method for V2-033 to
+open a clean ready stock sheet. It returns the existing
+`StockSheetReadiness` metadata plus a bounded exact-version stream that
+verifies size and SHA-256 while being consumed. It exposes no endpoint, bucket,
+object key, provider version ID, storage-reference envelope, credential, or
+signed URL.
+
+The byte-handle implementation reuses the same forced-RLS readiness decision
+and `UploadStorage.OpenFinalized` path as V2-029 workers. V2-033 owns its
+narrow consumer interface and supplies an adapter over this service; it must
+not create an S3 client or duplicate V2-029 state checks. This closes the
+existing V2-033 Plan 09 dependency without changing V2-033's parser, staging,
+route, or DTO contracts.
+
 ### Variant-origin module
 
 A new deep module inside `internal/uploads` owns the complete processed-variant
@@ -218,14 +234,14 @@ Nginx caches only processed image variants. Raw uploads, finalized stock
 sheets, rejected objects, quarantine content, and internal readiness payloads
 are never cacheable.
 
-The client receives a short-lived Zapna-signed variant URL containing an opaque
-reference and expiry. Nginx uses `auth_request` against the existing Zapna
-security/runtime foundation. Successful authorization selects the immutable
-variant cache key; signature material is excluded from that cache key. A cache
-miss is fetched from a private Zapna origin route over mutually authenticated
-TLS. The origin route uses the shared variant-origin module and the core's
+The existing opaque `safe_public_ref` remains the V2-025/V2-024 consumer
+contract and the stable public cache key. Nginx never addresses SeaweedFS
+directly. A cache miss is fetched from a private Zapna origin route over
+mutually authenticated TLS plus a dedicated origin service credential. The
+origin route uses the shared variant-origin module and the core's
 least-privilege S3 credentials. Nginx never receives S3 credentials or raw
-object keys.
+object keys. This origin-authentication design does not add a client-signing
+workflow or change the V2-033, V2-025, or V2-024 DTOs.
 
 Responses bind the content type, content length, ETag/content hash, immutable
 reference, and cache lifetime. Cache purge and emergency disable act on the
