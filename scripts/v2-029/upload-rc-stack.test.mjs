@@ -69,8 +69,16 @@ const mutations = [
   ["literal OpenBao unseal share", "secret.literal_environment_forbidden", (model) => { model.services.openbao.environment.OPENBAO_UNSEAL_SHARE = "synthetic-share"; }],
   ["missing healthcheck", "service.healthcheck_required", (model) => { delete model.services.clamd.healthcheck; }],
   ["disabled healthcheck", "service.healthcheck_required", (model) => { model.services.clamd.healthcheck = { disable: true }; }],
+  ["additive service without a healthcheck", "service.healthcheck_required", (model) => {
+    model.services.sidecar = service("example/sidecar", ["data"]);
+    delete model.services.sidecar.healthcheck;
+  }],
   ["secret file outside the Compose secret mount", "secret.literal_environment_forbidden", (model) => { model.services["core-test"].environment.AWS_SHARED_CREDENTIALS_FILE = "C:/deployment/credentials"; }],
   ["missing resource limit", "service.resource_limits_required", (model) => { delete model.services.postgres.deploy.resources.limits.memory; }],
+  ["additive service without resource limits", "service.resource_limits_required", (model) => {
+    model.services.sidecar = service("example/sidecar", ["data"]);
+    delete model.services.sidecar.deploy;
+  }],
   ["OpenBao swap access", "openbao.swap_forbidden", (model) => { model.services.openbao.memswap_limit = "2G"; }],
   ["OpenBao swap access hidden by zero swappiness", "openbao.swap_forbidden", (model) => { model.services.openbao.memswap_limit = "2G"; model.services.openbao.mem_swappiness = 0; }],
   ["non-internal network", "network.internal_required", (model) => { model.networks.kms.internal = false; }],

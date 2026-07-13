@@ -95,19 +95,18 @@ const rules: Rule[] = [
   },
   {
     id: "service.healthcheck_required",
-    evaluate: ({ services }) => requiredServices.filter((name) => {
-      const service = services[name];
-      return service !== undefined && !validHealthcheck(service.healthcheck);
-    }),
+    evaluate: ({ services }) => entries(services)
+      .filter(([, service]) => !validHealthcheck(service.healthcheck))
+      .map(([name]) => name),
   },
   {
     id: "service.resource_limits_required",
-    evaluate: ({ services }) => requiredServices.filter((name) => {
-      const service = services[name];
-      if (!service) return false;
-      const limits = objectAt(service, "deploy", "resources", "limits");
-      return limits === undefined || limits.cpus === undefined || limits.memory === undefined;
-    }),
+    evaluate: ({ services }) => entries(services)
+      .filter(([, service]) => {
+        const limits = objectAt(service, "deploy", "resources", "limits");
+        return limits === undefined || limits.cpus === undefined || limits.memory === undefined;
+      })
+      .map(([name]) => name),
   },
   {
     id: "openbao.swap_forbidden",
