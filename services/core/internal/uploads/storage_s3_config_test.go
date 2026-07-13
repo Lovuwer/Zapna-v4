@@ -124,6 +124,10 @@ func TestS3StorageConfigPreservesCoreAndPublicBaseURLPolicy(t *testing.T) {
 		{name: "public base shortened hexadecimal IPv4 loopback", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://0x7f.1/images" }},
 		{name: "public base octal multipart non-loopback IPv4", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://0300.0250.0001.0001/images" }},
 		{name: "public base hexadecimal multipart non-loopback IPv4", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://0xc0.0xa8.0x00.0x01/images" }},
+		{name: "public base full-width IPv4 loopback", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://１２７.０.０.１/images" }},
+		{name: "public base shortened full-width IPv4 loopback", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://１２７.１/images" }},
+		{name: "public base full-width hexadecimal IPv4 loopback", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://０ｘ７ｆ０００００１/images" }},
+		{name: "public base ideographic-dot IPv4 loopback", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://127。0。0。1/images" }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := validS3StorageConfigForTest()
@@ -139,6 +143,7 @@ func TestS3StorageConfigAcceptsUnambiguousPublicOriginHosts(t *testing.T) {
 	for _, publicBaseURL := range []string{
 		"https://images.example.test/assets",
 		"https://123.images.example.test/assets",
+		"https://xn--bcher-kva.example/assets",
 		"https://192.0.2.10/assets",
 		"https://[2001:db8::1]/assets",
 	} {

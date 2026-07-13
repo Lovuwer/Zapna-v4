@@ -82,7 +82,7 @@ func validateS3StorageConfig(config S3StorageConfig) error {
 
 	if config.PublicBaseURL != "" {
 		publicBase, err := parseS3ConfigurationURL(config.PublicBaseURL)
-		if err != nil || publicBase.Scheme != "https" || isLoopbackS3PublicBaseHost(publicBase.Hostname()) {
+		if err != nil || publicBase.Scheme != "https" || isUnsafeS3PublicBaseHost(publicBase.Hostname()) {
 			return errS3StorageConfiguration
 		}
 	}
@@ -127,7 +127,13 @@ func parseS3ConfigurationURL(raw string) (*url.URL, error) {
 	return parsed, nil
 }
 
-func isLoopbackS3PublicBaseHost(hostname string) bool {
+// isUnsafeS3PublicBaseHost accepts only ASCII host input, including punycode
+// A-labels. Deployment configuration must not rely on implicit IDNA or browser
+// normalization before loopback and numeric-host checks.
+func isUnsafeS3PublicBaseHost(hostname string) bool {
+	if !containsOnlyASCIIBytes(hostname) {
+		return true
+	}
 	canonicalHostname := strings.TrimSuffix(strings.ToLower(hostname), ".")
 	if canonicalHostname == "localhost" || strings.HasSuffix(canonicalHostname, ".localhost") {
 		return true
@@ -137,6 +143,15 @@ func isLoopbackS3PublicBaseHost(hostname string) bool {
 		return address.IsLoopback()
 	}
 	return looksLikeAmbiguousNumericIPv4Host(canonicalHostname)
+}
+
+func containsOnlyASCIIBytes(value string) bool {
+	for index := 0; index < len(value); index++ {
+		if value[index] > 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 // looksLikeAmbiguousNumericIPv4Host rejects the one-to-four-part legacy
