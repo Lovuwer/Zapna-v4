@@ -1,0 +1,351 @@
+# V2-029 Provider-Neutral Self-Hosted Storage Design
+
+**Date:** 2026-07-13
+**Status:** Approved direction; implementation planning required
+**Owning product slice:** V2-029 Phase 1 Stock Sheet And Product Image Upload
+
+## Purpose
+
+Replace V2-029's AWS-only production assumptions with a maintainable,
+provider-neutral, self-hosted S3 contract. The first tested deployment is a
+single-node Docker Compose release candidate using actively maintained open
+source components.
+
+This is an amendment to the existing V2-029 implementation, not a rewrite. The
+accepted upload domain, HTTP routes, Postgres/RLS model, idempotency, audit,
+ClamAV scanning, image normalization, worker fencing, storage-reference
+envelope, OpenAPI contracts, generated client, observability, and evidence
+gates remain the foundation.
+
+## Approved Decisions
+
+- Deployment is provider-neutral and self-hosted. Hostinger VPS is the first
+  target, but no Hostinger-specific behavior enters application code.
+- Phase 1 is intentionally single-node and therefore has a documented host
+  failure availability limitation.
+- Production object encryption is backed by a separately operated self-hosted
+  KMS. Key material is not stored in Compose files or application settings.
+- Processed image variants use a caching layer with authenticated private
+  origin access from the first release.
+- Disaster-recovery data is written to an independent S3-compatible backup
+  target outside the production VPS and provider failure domain.
+- The application contract remains portable across conforming S3-compatible
+  servers.
+- The pinned open-source release-candidate deployment uses SeaweedFS,
+  OpenBao, and Nginx. Archived MinIO OSS and deprecated Community KES are not
+  production dependencies.
+
+## Foundation Usage Evidence
+
+- Foundation owner for API/runtime/RLS: V2-004. Existing transaction, RLS,
+  idempotency, worker, and HTTP server patterns are extended.
+- Foundation owner for auth/capability/audit: V2-026. No parallel role,
+  capability, service-token, or audit system is introduced.
+- Foundation owner for OpenAPI/generated clients: V2-050. Existing route and
+  generated-client gates remain authoritative.
+- Foundation owner for release evidence/gates: V2-001 and the existing V2-029
+  production-readiness tooling.
+- V2-048 remains forbidden as a Phase 1 dependency.
+- No generic upload manager, public raw bucket, customer upload scope, POS/ERP
+  integration, local agent, Frappe-family runtime, or parallel foundation is
+  introduced.
+
+## Alternatives Considered
+
+### 1. SeaweedFS, OpenBao, and Nginx
+
+Selected. SeaweedFS is actively maintained under Apache-2.0, has a supported
+single-node Docker mode, implements the S3 operations V2-029 uses, and supports
+SSE-KMS through OpenBao/Vault. OpenBao is maintained under MPL-2.0 and owns the
+transit encryption keys. Nginx provides an established open-source cache.
+
+The comparatively recent SeaweedFS SSE-KMS and lifecycle implementations are
+treated as capabilities that must pass Zapna's hostile integration contract,
+not as claims accepted from documentation.
+
+### 2. Ceph RGW and OpenBao
+
+Rejected for the first single-node deployment. Ceph RGW has mature S3 and
+Vault-backed SSE-KMS support, but the operational and resource footprint is
+disproportionate for a single Hostinger VPS. The provider-neutral contract
+keeps Ceph RGW available as a later adapter target without application
+redesign.
+
+### 3. Application-managed object encryption over a lighter store
+
+Rejected. Browser-direct presigned uploads would require a client encryption
+protocol or an application upload relay. Either choice would broaden Zapna's
+cryptographic and large-body handling surface and duplicate behavior already
+provided by a conforming S3 server.
+
+### 4. MinIO OSS and Community KES
+
+Rejected for production. The MinIO OSS repository was archived on 2026-04-25,
+and Community KES was deprecated in 2025. Pinning unmaintained security-critical
+components would violate the repository's long-term-maintainability rule.
+
+## Module Design
+
+### Existing upload storage seam
+
+`internal/uploads.UploadStorage` remains the single interface used by upload
+creation, finalize, processing, cancellation, and cleanup. The existing AWS SDK
+for Go v2 remains an S3 protocol client; it is not evidence of an AWS deployment
+dependency.
+
+The S3 adapter owns:
+
+- endpoint and addressing-mode validation;
+- presigned POST constraints;
+- version-pinned HEAD, GET, PUT, and delete behavior;
+- SSE-KMS request and observed-response validation;
+- checksum and metadata validation;
+- sealed storage-reference handling; and
+- processed-variant storage and version-pinned origin reads.
+
+Provider-specific conditionals must not appear in handlers, workers, or domain
+policy. Compatibility differences stay private to the S3 adapter and its
+configuration policy.
+
+### Provider capability policy
+
+The AWS-only `S3StorageConfig` validation is generalized into one provider-
+neutral S3 deployment policy. Its interface declares only facts callers need:
+
+- signing region;
+- private bucket;
+- HTTPS endpoint;
+- virtual-hosted or path-style addressing;
+- external KMS key reference;
+- raw and processed prefixes;
+- transfer expiry; and
+- public cache base URL.
+
+Production configuration requires an explicit HTTPS endpoint, valid TLS trust,
+private networking, and an explicitly selected addressing mode. Query strings,
+userinfo, fragments, loopback public origins, insecure TLS bypass, and implicit
+anonymous access fail closed. HTTP is permitted only in unit-test adapters; the
+Docker release candidate uses TLS on internal traffic as well as at ingress.
+
+Provider acceptance is behavioral. A release candidate must prove:
+
+- presigned POST policy enforcement for exact key, content type, content
+  length, checksum, upload metadata, and SSE-KMS key;
+- non-empty authoritative version IDs;
+- version-pinned HEAD, GET, and delete;
+- checksum preservation;
+- private bucket policy and denied anonymous reads;
+- bucket versioning;
+- lifecycle rules for abandoned and noncurrent objects;
+- SSE-KMS backed by the configured OpenBao key; and
+- least-privilege denial outside the allowed bucket and prefixes.
+
+### Variant-origin module
+
+A new deep module inside `internal/uploads` owns the complete processed-variant
+read decision. It does not create a second storage abstraction. Through a small
+interface it:
+
+1. resolves an opaque `safe_public_ref`;
+2. checks upload kind, tenant lineage, scan-clean state, processing completion,
+   non-deleted/non-quarantined state, and the public-variant guard;
+3. resolves the authoritative immutable variant identity;
+4. opens the exact object version through `UploadStorage`; and
+5. returns bounded content metadata and a stream with safe cache directives.
+
+The HTTP adapter exposes only this module's result to the private origin route.
+Unit and integration tests exercise the module interface rather than copying
+guard, database, or object-key logic into Nginx configuration.
+
+## Release-Candidate Topology
+
+The production-like Compose stack contains pinned image digests for:
+
+- Zapna core public/internal listeners;
+- Postgres 16;
+- SeaweedFS single-node object storage;
+- OpenBao with persistent integrated storage;
+- ClamAV `clamd` plus controlled signature updates;
+- Nginx cache and TLS ingress;
+- provisioning/verification jobs; and
+- backup and restore-verification jobs.
+
+Only Nginx's TLS ingress is public. Postgres, SeaweedFS, OpenBao, ClamAV, and
+the Zapna variant origin are attached only to internal Docker networks. Admin
+interfaces are not published. Containers run without unnecessary privileges,
+with read-only root filesystems where supported, bounded resources, health
+checks, restart policies, persistent named volumes, and explicit dependency
+health conditions.
+
+Repository Compose files contain secret *references* only. Deployment-created
+Docker secrets provide S3 service credentials, OpenBao service credentials,
+TLS keys, storage-reference keys, database credentials, and backup credentials.
+Synthetic committed fixtures are confined to the test-only stack and are
+rejected by production-readiness gates if used as release evidence.
+
+## Encryption And Key Management
+
+SeaweedFS uses S3-compatible SSE-KMS semantics backed by the OpenBao transit
+engine. Zapna continues to send and policy-bind `aws:kms` as the standardized S3
+wire value, but configuration and evidence call the identifier an external KMS
+key reference rather than an AWS ARN.
+
+OpenBao production rules are:
+
+- TLS-only internal access;
+- persistent integrated storage, never development mode;
+- least-privilege policy restricted to the named transit key operations;
+- service credentials supplied as Docker secrets and rotated through a
+  controlled restart on the single node;
+- audit logging with Zapna PII/secret scrubbing rules;
+- key rotation with old versions retained for decryption;
+- encrypted snapshots sent to the independent backup target; and
+- Shamir unseal shares held out of band by separate custodians, never on the
+  VPS, in Git, or in evidence artifacts.
+
+OpenBao unavailability makes encrypted object reads and writes fail closed. It
+does not disable unrelated catalog, checkout, or order traffic. Monitoring
+distinguishes object-store, KMS, scanner, cache, and backup failures without
+logging credentials, key references, object keys, or signed material.
+
+The existing Zapna storage-reference AES-256-GCM keyring remains separate from
+object SSE-KMS. Its current primary/decrypt-only rotation and authenticated
+inventory invariants remain unchanged.
+
+## Cache And Origin Authentication
+
+Nginx caches only processed image variants. Raw uploads, finalized stock
+sheets, rejected objects, quarantine content, and internal readiness payloads
+are never cacheable.
+
+The client receives a short-lived Zapna-signed variant URL containing an opaque
+reference and expiry. Nginx uses `auth_request` against the existing Zapna
+security/runtime foundation. Successful authorization selects the immutable
+variant cache key; signature material is excluded from that cache key. A cache
+miss is fetched from a private Zapna origin route over mutually authenticated
+TLS. The origin route uses the shared variant-origin module and the core's
+least-privilege S3 credentials. Nginx never receives S3 credentials or raw
+object keys.
+
+Responses bind the content type, content length, ETag/content hash, immutable
+reference, and cache lifetime. Cache purge and emergency disable act on the
+processed-variant namespace only. Disabling the cache falls back to the same
+authenticated origin module and does not create a second serving path.
+
+## Backup And Restore
+
+The independent backup target is another private, versioned S3-compatible
+bucket outside the production VPS and provider failure domain. It uses separate
+write-only backup and read-only restore credentials. Backup credentials cannot
+read production objects or administer either object store.
+
+The backup set contains:
+
+- immutable copies of live raw/finalized objects and processed variants;
+- an inventory binding each backup object to its source checksum and logical
+  upload/variant identity without exposing raw keys in operator artifacts;
+- a consistent Postgres dump;
+- an OpenBao integrated-storage snapshot;
+- encrypted deployment configuration and certificate inventory; and
+- hashes, timestamps, tool versions, and retention metadata.
+
+Because S3 version IDs are provider-local, restore does not pretend copied
+objects retain their original version IDs. A bounded offline disaster-recovery
+command, implemented behind the existing storage and transaction seams,
+restores each object, records the new authoritative version, verifies checksum
+and SSE-KMS state, and re-seals the server-only storage reference atomically
+under forced RLS. It cannot run while upload creation, finalize, or workers are
+enabled. It writes a bounded audit record and supports dry-run inventory
+validation before mutation. This is a recovery operation, not a general online
+rewrap or migration product.
+
+Every release candidate performs a clean-room restore drill into empty
+Postgres, SeaweedFS, and OpenBao volumes. The drill proves upload/readiness
+state, exact object bytes, version-pinned reads, KMS enforcement, variant
+serving, and fail-closed behavior before its evidence is accepted. Cache data
+is disposable and is never backed up.
+
+## Migration Of The Existing Implementation
+
+The amendment is delivered as reviewable extensions:
+
+1. Amend the normative V2-029 spec, plan index, Plans 04/08/09, runbooks, and
+   evidence language from AWS-specific controls to the approved provider-
+   neutral contract.
+2. Add failing tests for production HTTPS endpoints, addressing mode,
+   provider-neutral KMS key authority, and capability failures.
+3. Refactor the existing S3 adapter configuration and validation without
+   changing the `UploadStorage` calling model.
+4. Replace the MinIO evidence services with pinned SeaweedFS and OpenBao,
+   retaining the existing Postgres, ClamAV, and core integration harness.
+5. Add the variant-origin module, internal route, signed cache URL behavior,
+   and Nginx cache tests through the existing HTTP/auth foundations.
+6. Add backup, restore, monitoring, rotation, and rollback automation plus
+   hostile clean-room evidence.
+7. Run the existing V2-029 full verification set, independent Luna forensic
+   reviews, Terra architecture adjudication, and independent Terra production-
+   readiness review against the frozen commit.
+
+Existing accepted behavior is protected by regression tests throughout. No
+database migration is added merely to rename AWS terminology. A schema change
+is permitted only if the variant-origin or offline restore invariant cannot be
+represented safely by the existing sealed references and variant records; such
+a change must be additive, forced-RLS protected, generated through the existing
+sqlc path, and independently reviewed.
+
+## Failure Behavior And Rollback
+
+- S3, KMS, scanner, or origin failure keeps affected uploads or variants
+  non-ready and retryable under existing fenced worker policy.
+- Cache failure bypasses only to the authenticated origin module when the
+  emergency policy permits it; it never exposes SeaweedFS directly.
+- Credential or key mismatch fails startup or the affected operation closed.
+- Backup failure alerts and blocks release evidence but does not delete primary
+  data.
+- Rollback stops new create/finalize work and workers, disables cache ingress,
+  preserves versioned objects and Postgres state, restores the previously
+  pinned images/configuration, validates OpenBao access, and resumes through
+  the existing guarded recovery procedure.
+- The single-node topology explicitly has no host-level high availability.
+  Offsite backup and a rehearsed restore reduce data-loss and recovery risk but
+  do not claim zero downtime.
+
+## Verification And Evidence Contract
+
+The Docker Compose stack is the release-candidate environment, not a mock.
+Plan 08 may accept its evidence only when it uses production-shaped TLS,
+externalized secrets, private networks, real SeaweedFS/OpenBao/ClamAV/Postgres,
+real least-privilege credentials, and a clean-room restore target.
+
+Required evidence includes exact commands and exit codes for:
+
+- Compose syntax, image-digest, secret-reference, network, health, and resource
+  gates;
+- the existing Go unit, integration, RLS, worker, OpenAPI, generated-client,
+  observability, privacy, security, and readiness suites;
+- hostile S3 POST/finalize/version/checksum/SSE-KMS tests;
+- private-bucket and least-privilege denial tests;
+- OpenBao sealed, unavailable, rotated-key, and stale-credential behavior;
+- cache authorization, cache hit/miss, cache-key isolation, purge, origin mTLS,
+  and forbidden raw-object tests;
+- backup completeness, independent-target isolation, retention, and credential
+  separation; and
+- clean-room restore with new provider version IDs and re-sealed references.
+
+Local success cannot self-approve production readiness. Luna reviewers examine
+security, privacy, failure paths, concurrency, tests, and evidence. Terra
+reviews architecture/source authority and independently returns only
+`APPROVE_PRODUCTION_READY` or `BLOCK_NOT_PRODUCTION_READY` for the declared
+single-node Docker release-candidate scope.
+
+## Primary References
+
+- SeaweedFS repository and single-node Docker guidance:
+  https://github.com/seaweedfs/seaweedfs
+- SeaweedFS SSE-KMS with OpenBao/Vault:
+  https://github.com/seaweedfs/seaweedfs/wiki/Server-Side-Encryption-SSE-KMS
+- OpenBao repository and security model: https://github.com/openbao/openbao
+- Ceph RGW SSE-KMS reference:
+  https://docs.ceph.com/en/latest/radosgw/config-ref/
+- Archived MinIO OSS releases: https://github.com/minio/minio/releases
+- Deprecated Community KES notice: https://min.io/docs/kes/
