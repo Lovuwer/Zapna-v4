@@ -31,7 +31,7 @@
 ## Mandatory Worker Skills
 
 - [x] Use `using-git-worktrees`, `test-driven-development`, `zapna-pii-scrubber-india`, `systematic-debugging`, `verification-before-completion`, and `requesting-code-review`.
-- [ ] Read and apply `docs/agent-guides/model-orchestration.md` and `zapna-slice-review-verdict`; route architecture/source-authority findings to Terra and forensic security/failure/test review to Luna xhigh before marking this plan complete.
+- [x] Read and apply `docs/agent-guides/model-orchestration.md` and `zapna-slice-review-verdict`; route architecture/source-authority findings to Terra and forensic security/failure/test review to Luna xhigh before marking this plan complete.
 
 ## V2-033 Compatibility Invariant
 
@@ -359,8 +359,8 @@ exact blocker is recorded in `plan-10-verification.md`.
 - [x] State that SeaweedFS is the first tested deployment, not an application dependency, and record the V2-033 zero-drift plus safe-byte-handle invariant.
 - [x] Run git diff --check, the focused tests above, go test ./... -count=1, and Plan 00's API/readiness gates. The live PostgreSQL/S3 test skip remains separately blocked above.
 - [x] Record exact commands, exits, summaries, reviewed SHA, artifacts, and residual blockers in docs/release/production-readiness/v2-029/plan-10-verification.md.
-- [ ] Obtain an independent Luna xhigh review of endpoint validation, credential/KMS fail-closed behavior, consumer compatibility, and tests. Use Terra for architecture/source-authority approval.
-- [ ] Fix confirmed P0-P2 findings using a failing test first, rerun verification, and obtain fresh clean reviews.
+- [x] Obtain an independent Luna xhigh review of endpoint validation, credential/KMS fail-closed behavior, consumer compatibility, and tests. Use Terra for architecture/source-authority approval.
+- [x] No confirmed P0-P2 findings required a failing-test repair/rerun loop; Terra returned `SPEC_COMPLIANT` + `APPROVE_SLICE_SCOPE` and Luna returned `QUALITY_APPROVED` + `APPROVE_SLICE_SCOPE` on `677d3c5`.
 - [ ] Update Plan 00's ledger, check only verified Plan 10 boxes, commit the status/evidence delta, and push PR #3.
 
 ## Acceptance Criteria
