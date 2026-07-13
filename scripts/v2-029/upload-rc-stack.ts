@@ -76,6 +76,12 @@ const rules: Rule[] = [
       .map(([name]) => name),
   },
   {
+    id: "service.network_namespace_share_forbidden",
+    evaluate: ({ services }) => entries(services)
+      .filter(([, service]) => /^(?:service|container):/i.test(String(service.network_mode ?? "")))
+      .map(([name]) => name),
+  },
+  {
     id: "service.privileged_forbidden",
     evaluate: ({ services }) => entries(services)
       .filter(([, service]) => service.privileged === true)

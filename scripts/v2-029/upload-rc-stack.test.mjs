@@ -63,6 +63,11 @@ const mutations = [
   ["unpinned image", "image.digest_pinned", (model) => { model.services.openbao.image = "example/openbao:1.0"; }],
   ["published admin port", "service.admin_ports_private", (model) => { model.services.openbao.ports = ["8200:8200"]; }],
   ["host networking", "service.host_network_forbidden", (model) => { model.services.seaweed.network_mode = "host"; }],
+  ["shared service network namespace", "service.network_namespace_share_forbidden", (model) => {
+    model.services.sidecar = service("example/sidecar", ["data"]);
+    delete model.services.sidecar.networks;
+    model.services.sidecar.network_mode = "service:seaweed";
+  }],
   ["privileged service", "service.privileged_forbidden", (model) => { model.services.seaweed.privileged = true; }],
   ["added Linux capability", "service.cap_add_forbidden", (model) => { model.services.openbao.cap_add = ["IPC_LOCK"]; }],
   ["literal secret environment", "secret.literal_environment_forbidden", (model) => { model.services["core-test"].environment.AWS_SECRET_ACCESS_KEY = "literal"; }],
@@ -114,6 +119,26 @@ test("CLI renders Compose through Docker and emits a bounded JSON report", async
   assert.deepEqual(report.failed_rule_ids, []);
   assert.deepEqual(new Set(report.service_names), new Set(Object.keys(validComposeModel().services)));
   assert.deepEqual(Object.keys(report).sort(), ["checks", "failed_rule_ids", "image_refs", "ok", "schema_version", "service_names"]);
+});
+
+test("CLI rejects KMS reachability inherited through a shared service network namespace", async (t) => {
+  const docker = spawnSync("docker", ["compose", "version"], { cwd: repoRoot, encoding: "utf8" });
+  assert.equal(docker.status, 0, "Docker Compose is required for the Plan 11 policy gate");
+  const temp = await mkdtemp(join(tmpdir(), "v2-029-compose-namespace-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const composePath = join(temp, "compose.yaml");
+  const model = validComposeModel();
+  model.services.sidecar = service("example/sidecar", ["data"]);
+  delete model.services.sidecar.networks;
+  model.services.sidecar.network_mode = "service:seaweed";
+  await writeFile(composePath, stringify(model), "utf8");
+
+  const result = spawnSync(process.execPath, ["--experimental-strip-types", cliPath, "verify-compose", "--compose", composePath, "--report", "json"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 1);
+  assert.ok(JSON.parse(result.stdout).failed_rule_ids.includes("service.network_namespace_share_forbidden"));
 });
 
 test("current active Compose is rejected without exposing its literal secret values", async () => {
