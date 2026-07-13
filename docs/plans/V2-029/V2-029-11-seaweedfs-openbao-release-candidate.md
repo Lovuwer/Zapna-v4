@@ -85,7 +85,7 @@ its outputs are never accepted as production credentials.
 
 ### Task 1: Add A Deterministic Compose Policy Gate
 
-- [ ] **Step 1: Write failing Node tests**
+- [x] **Step 1: Write failing Node tests**
 
 The tests load Compose through docker compose config --format json and assert:
 
@@ -103,13 +103,13 @@ The verifier rejects direct core-test access to OpenBao. Plan 12 additively owns
 the edge/origin networks and proves Nginx cannot reach data/KMS while the
 long-running core cannot reach OpenBao directly.
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
     node --experimental-strip-types --test scripts/v2-029/upload-rc-stack.test.mjs
 
 Expected: FAIL because the new verifier and release-candidate services do not exist.
 
-- [ ] **Step 3: Implement upload-rc-stack.ts as a structured JSON/YAML verifier**
+- [x] **Step 3: Implement upload-rc-stack.ts as a structured JSON/YAML verifier**
 
 The CLI supports:
 
@@ -117,8 +117,8 @@ The CLI supports:
 
 It emits only bounded booleans, service names, image references, and failed rule IDs. It never reads or prints secret contents.
 
-- [ ] **Step 4: Run GREEN**
-- [ ] **Step 5: Commit**
+- [x] **Step 4: Run GREEN**
+- [x] **Step 5: Commit**
 
     git add scripts/v2-029/upload-rc-stack.ts scripts/v2-029/upload-rc-stack.test.mjs package.json
     git commit -m "test: gate V2-029 release-candidate topology"
