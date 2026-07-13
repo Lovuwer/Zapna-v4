@@ -147,7 +147,10 @@ fail startup. Only `local`, `ci`, and `test` may use HTTP, and only when
 `AllowInsecureTestEndpoint` is true. Public serving origins must reject
 userinfo, query, fragment, and loopback hosts (`localhost`, `127.0.0.0/8`, and
 `::1`) so a production-facing URL cannot silently resolve back to the single
-node.
+node. Require ASCII/A-label host syntax and reject ambiguous decimal, octal,
+hexadecimal, shortened, or Unicode numeric host forms that browsers can
+canonicalize differently; internationalized domains remain supported through
+their punycode A-label representation.
 
 - [ ] **Step 2: Run RED**
 
