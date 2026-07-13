@@ -4,5 +4,10 @@ WORKDIR /workspace/services/core
 COPY services/core/go.mod services/core/go.sum ./
 RUN go mod download
 COPY services/core ./
+COPY infra/v2-029-upload-evidence/run-core-tests.sh /usr/local/bin/run-core-tests.sh
+COPY infra/v2-029-upload-evidence/run-s3-tests.sh /usr/local/bin/run-s3-tests.sh
+COPY infra/v2-029-upload-evidence/lib/file-secret.lib /usr/local/lib/zapna-file-secret.lib
+COPY infra/v2-029-upload-evidence/lib/provider-environment.lib /usr/local/lib/zapna-provider-environment.lib
+RUN go build -o /usr/local/bin/upload-storage-provision ./cmd/upload-storage-provision
 
 CMD ["go", "test", "-tags=integration", "./internal/uploads", "./internal/jobs", "-run", "TestS3StorageIntegration|TestClamdIntegration|TestClamdSignatureFreshnessIntegration|TestUploadProcessProviderIntegration|TestV2029UploadWorker", "-count=1"]

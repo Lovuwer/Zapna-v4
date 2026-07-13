@@ -1,0 +1,54 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+	servers :8333 {
+		protocols h1 h2
+		timeouts {
+			read_body 15m
+			read_header 10s
+			write 15m
+			idle 30s
+		}
+	}
+	log {
+		exclude http.log.error
+	}
+	log safe_proxy_errors {
+		output stdout
+		format append {
+			fields {
+				event zapna_storage_upstream_failure
+			}
+			wrap filter {
+				fields {
+					request delete
+					err_trace delete
+				}
+				wrap json
+			}
+		}
+		level ERROR
+		include http.log.error
+	}
+}
+
+https://:8333 {
+	tls /run/secrets/storage_ingress_tls_cert /run/secrets/storage_ingress_tls_key
+
+	@health path /healthz
+	respond @health 200
+
+	@bucket_key_requested header X-Amz-Server-Side-Encryption-Bucket-Key-Enabled *
+	respond @bucket_key_requested 400
+
+	reverse_proxy https://seaweed:8333 {
+		header_up Host {hostport}
+		transport http {
+			tls_trust_pool file /run/secrets/internal_ca_cert
+			tls_server_name seaweed
+			dial_timeout 5s
+			response_header_timeout 30s
+		}
+	}
+}

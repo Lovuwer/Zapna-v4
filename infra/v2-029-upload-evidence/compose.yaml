@@ -1,55 +1,251 @@
-name: zapna-v2-029-upload-evidence
+name: zapna-v2-029-upload-release-candidate
 
 services:
   postgres:
-    image: postgres:16.8-alpine@sha256:3b057e1c2c6dfee60a30950096f3fab33be141dbb0fdd7af3d477083de94166c
+    image: postgres:16.8-alpine@sha256:b0193ab17e40d8292932955de12d15f065ac9520ac382f6e661a52068e4c27b1
+    platform: linux/amd64
     environment:
       POSTGRES_USER: postgres
       POSTGRES_DB: postgres
-      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets:
+      - postgres_password
+      - postgres_app_password
     volumes:
+      - postgres-data:/var/lib/postgresql/data
       - ./postgres/init:/docker-entrypoint-initdb.d:ro
+      - ./lib/file-secret.lib:/docker-entrypoint-initdb.d/file-secret.lib:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U zapna_v2029_test -d zapna_v2029_test"]
-      interval: 2s
-      timeout: 2s
+      interval: 5s
+      timeout: 3s
       retries: 30
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+    security_opt:
+      - no-new-privileges:true
     networks:
-      - upload-evidence
+      - data
+    restart: unless-stopped
 
-  minio:
-    image: minio/minio:RELEASE.2025-07-23T15-54-02Z@sha256:d249d1fb6966de4d8ad26c04754b545205ff15a62e4fd19ebd0f26fa5baacbc0
-    command: server /data --address :9000
+  openbao:
+    image: quay.io/openbao/openbao:2.5.5@sha256:e59b4c73cfce6875363d25548222819433c6ce0af9c6d3ec9ede220e905723f9
+    platform: linux/amd64
+    command: ["bao", "server", "-config=/openbao/config/openbao.hcl"]
     environment:
-      MINIO_ROOT_USER: zapna_v2029_local
-      MINIO_ROOT_PASSWORD: zapna_v2029_local_secret
-      MINIO_KMS_SECRET_KEY: zapna-v2029-key:QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=
+      BAO_ADDR: https://openbao:8200
+      BAO_CACERT: /run/secrets/internal_ca_cert
+    secrets:
+      - internal_ca_cert
+      - openbao_tls_cert
+      - openbao_tls_key
+    volumes:
+      - ./openbao:/openbao/config:ro
+      - openbao-data:/openbao/data
+      - openbao-audit:/openbao/audit
+    healthcheck:
+      test: ["CMD-SHELL", "bao status >/dev/null 2>&1; code=$$?; [ $$code -eq 0 ] || [ $$code -eq 2 ]"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+    mem_limit: 1G
+    memswap_limit: 1G
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1770
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
     networks:
-      - upload-evidence
+      - kms
+    restart: unless-stopped
 
-  minio-setup:
-    image: minio/mc:RELEASE.2025-07-21T05-28-08Z@sha256:fb8f773eac8ef9d6da0486d5dec2f42f219358bcb8de579d1623d518c9ebd4cc
-    depends_on:
-      - minio
-    entrypoint:
-      - /bin/sh
-      - -ec
-      - |
-        until mc alias set local http://minio:9000 zapna_v2029_local zapna_v2029_local_secret; do sleep 1; done
-        mc mb --ignore-existing local/zapna-private-uploads
-        mc version enable local/zapna-private-uploads
-        mc anonymous set none local/zapna-private-uploads
+  seaweed:
+    image: chrislusf/seaweedfs:4.29@sha256:f16591b02e7a1d79dca57801405eec2c784711436edf65c0aa6394ef52800a3e
+    platform: linux/amd64
+    entrypoint: ["/bin/sh", "/opt/zapna/render-seaweed-config.sh"]
+    command:
+      - server
+      - -ip=seaweed
+      - -ip.bind=0.0.0.0
+      - -dir=/data
+      - -master.dir=/data/master
+      - -master.raftBootstrap=true
+      - -master.telemetry=false
+      - -master.volumeSizeLimitMB=1024
+      - -volume.max=32
+      - -volume.fileSizeLimitMB=256
+      - -volume.concurrentUploadLimitMB=512
+      - -filer=true
+      - -filer.exposeDirectoryData=false
+      - -filer.disableDirListing=true
+      - -filer.concurrentFileUploadLimit=64
+      - -filer.concurrentUploadLimitMB=512
+      - -s3=true
+      - -iam=true
+      - -s3.iam.readOnly=true
+      - -s3.port=8333
+      - -s3.port.https=0
+      - -s3.cert.file=/run/secrets/seaweed_tls_cert
+      - -s3.key.file=/run/secrets/seaweed_tls_key
+      - -s3.cacert.file=/run/secrets/internal_ca_cert
+      - -s3.config=/run/seaweed-config/s3.json
+      - -s3.allowDeleteBucketNotEmpty=false
+      - -s3.concurrentFileUploadLimit=64
+      - -s3.concurrentUploadLimitMB=512
+      - -s3.idleTimeout=60
+    secrets:
+      - internal_ca_cert
+      - openbao_transit_token
+      - upload_s3_credentials
+      - upload_provider_environment
+      - seaweed_tls_cert
+      - seaweed_tls_key
+    volumes:
+      - ./seaweed/render-seaweed-config.sh:/opt/zapna/render-seaweed-config.sh:ro
+      - ./lib/file-secret.lib:/opt/zapna/file-secret.lib:ro
+      - ./lib/provider-environment.lib:/opt/zapna/provider-environment.lib:ro
+      - seaweed-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:9333/cluster/status"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "4.0"
+          memory: 4G
+    read_only: true
+    tmpfs:
+      - /run/seaweed-config:size=1m,mode=0700
+      - /tmp:size=64m,mode=1770
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 60s
     networks:
-      - upload-evidence
+      - storage-origin
+      - kms
+    restart: unless-stopped
+
+  seaweed-bootstrap:
+    image: chrislusf/seaweedfs:4.29@sha256:f16591b02e7a1d79dca57801405eec2c784711436edf65c0aa6394ef52800a3e
+    platform: linux/amd64
+    profiles: ["operator-bootstrap"]
+    hostname: seaweed
+    command:
+      - server
+      - -ip=seaweed
+      - -ip.bind=0.0.0.0
+      - -dir=/data
+      - -master.dir=/data/master
+      - -master.raftBootstrap=true
+      - -master.telemetry=false
+      - -master.volumeSizeLimitMB=1024
+      - -volume.max=32
+      - -filer=true
+      - -filer.exposeDirectoryData=false
+      - -filer.disableDirListing=true
+      - -s3=true
+      - -s3.iam=false
+      - -s3.port=8333
+      - -s3.port.https=0
+      - -s3.cert.file=/run/secrets/seaweed_tls_cert
+      - -s3.key.file=/run/secrets/seaweed_tls_key
+      - -s3.cacert.file=/run/secrets/internal_ca_cert
+    secrets:
+      - internal_ca_cert
+      - seaweed_tls_cert
+      - seaweed_tls_key
+    volumes:
+      - seaweed-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:9333/cluster/status"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "4.0"
+          memory: 4G
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1770
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 60s
+    networks:
+      storage-bootstrap:
+        aliases:
+          - seaweed
+
+  storage-ingress:
+    image: caddy:2.11.4-alpine@sha256:98eb57d882ccd5213d1688764db10c1ca2c58a1ca3a6717a3411ad798f7a423a
+    platform: linux/amd64
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    depends_on:
+      seaweed:
+        condition: service_healthy
+    secrets:
+      - storage_ingress_tls_cert
+      - storage_ingress_tls_key
+      - internal_ca_cert
+    volumes:
+      - ./storage-ingress/Caddyfile:/etc/caddy/Caddyfile:ro
+    healthcheck:
+      test: ["CMD-SHELL", "SSL_CERT_FILE=/run/secrets/internal_ca_cert exec wget -q --spider https://storage-ingress:8333/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+    read_only: true
+    tmpfs:
+      - /config:size=8m,mode=0700
+      - /data:size=8m,mode=0700
+      - /tmp:size=8m,mode=1770
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    networks:
+      - storage-client
+      - storage-origin
+    restart: unless-stopped
 
   clamd:
-    image: clamav/clamav:1.4.5@sha256:86c2a50372da8522186cc8f68e23ebebe9782c7eac21439a6fece9e1a867d038
-    entrypoint:
-      - /bin/sh
-      - -ec
-      - freshclam --stdout; exec clamd --foreground --config-file=/etc/clamav/clamd.conf
+    image: clamav/clamav:1.4.5@sha256:48eaad9644475c2d466ce6d4ba2da892dbd4dcd47713201d31b665364655cc3c
+    platform: linux/amd64
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ["freshclam --stdout; exec clamd --foreground --config-file=/etc/clamav/clamd.conf"]
     volumes:
       - ./clamd/clamd.conf:/etc/clamav/clamd.conf:ro
+      - clamd-signatures:/var/lib/clamav
     healthcheck:
       test: ["CMD", "clamdscan", "--ping=1"]
       interval: 5s
@@ -58,40 +254,178 @@ services:
       start_period: 30s
     deploy:
       resources:
-        reservations:
-          cpus: "0.5"
-          memory: 2G
         limits:
           cpus: "2.0"
           memory: 4G
+    security_opt:
+      - no-new-privileges:true
     networks:
-      - upload-evidence
+      - data
       - signature-update
+    restart: unless-stopped
 
   core-test:
     build:
       context: ../..
       dockerfile: infra/v2-029-upload-evidence/core.Dockerfile
+    platform: linux/amd64
+    profiles: ["verification"]
     depends_on:
       postgres:
         condition: service_healthy
-      minio-setup:
-        condition: service_completed_successfully
+      storage-ingress:
+        condition: service_healthy
       clamd:
         condition: service_healthy
+    entrypoint: ["/bin/sh", "/usr/local/bin/run-core-tests.sh"]
+    command: ["./internal/uploads", "./internal/jobs"]
     environment:
-      AWS_ACCESS_KEY_ID: zapna_v2029_local
-      AWS_SECRET_ACCESS_KEY: zapna_v2029_local_secret
+      AWS_SHARED_CREDENTIALS_FILE: /run/secrets/upload_s3_credentials
       AWS_EC2_METADATA_DISABLED: "true"
-      ZAPNA_TEST_S3_ENDPOINT: http://minio:9000
-      ZAPNA_TEST_S3_BUCKET: zapna-private-uploads
-      ZAPNA_TEST_S3_KMS_KEY_ID: zapna-v2029-key
-      ZAPNA_TEST_DATABASE_URL: postgres://zapna_v2029_test@postgres:5432/zapna_v2029_test?sslmode=disable
+      ZAPNA_TEST_S3_ENDPOINT: https://storage-ingress:8333
+      ZAPNA_TEST_S3_CA_FILE: /run/secrets/internal_ca_cert
+      ZAPNA_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE: /run/secrets/upload_storage_ref_keyring
       ZAPNA_TEST_CLAMD_ADDRESS: clamd:3310
+    secrets:
+      - postgres_app_password
+      - internal_ca_cert
+      - upload_provider_environment
+      - upload_s3_credentials
+      - upload_storage_ref_keyring
+    healthcheck:
+      test: ["CMD", "go", "version"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "4.0"
+          memory: 4G
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     networks:
-      - upload-evidence
+      - data
+      - storage-client
+
+  storage-provision:
+    build:
+      context: ../..
+      dockerfile: infra/v2-029-upload-evidence/core.Dockerfile
+    platform: linux/amd64
+    profiles: ["operator-bootstrap"]
+    entrypoint: ["/usr/local/bin/upload-storage-provision"]
+    environment:
+      AWS_EC2_METADATA_DISABLED: "true"
+      ZAPNA_STORAGE_BOOTSTRAP_ENDPOINT: https://seaweed:8333
+      ZAPNA_STORAGE_BOOTSTRAP_CA_FILE: /run/secrets/internal_ca_cert
+      ZAPNA_UPLOAD_PROVIDER_ENVIRONMENT_FILE: /run/secrets/upload_provider_environment
+    secrets:
+      - internal_ca_cert
+      - upload_provider_environment
+    healthcheck:
+      test: ["CMD", "go", "version"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - storage-bootstrap
+
+  provider-verify:
+    build:
+      context: ../..
+      dockerfile: infra/v2-029-upload-evidence/core.Dockerfile
+    platform: linux/amd64
+    profiles: ["verification"]
+    depends_on:
+      storage-ingress:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/usr/local/bin/run-s3-tests.sh"]
+    command: ["./internal/uploads", "-run", "^TestS3StorageIntegration$"]
+    environment:
+      AWS_SHARED_CREDENTIALS_FILE: /run/secrets/upload_s3_credentials
+      AWS_EC2_METADATA_DISABLED: "true"
+      ZAPNA_TEST_S3_ENDPOINT: https://storage-ingress:8333
+      ZAPNA_TEST_S3_CA_FILE: /run/secrets/internal_ca_cert
+      ZAPNA_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE: /run/secrets/upload_storage_ref_keyring
+    secrets:
+      - internal_ca_cert
+      - upload_provider_environment
+      - upload_s3_credentials
+      - upload_storage_ref_keyring
+    healthcheck:
+      test: ["CMD", "go", "version"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - storage-client
+
+secrets:
+  upload_s3_credentials:
+    file: ${ZAPNA_V2_029_UPLOAD_S3_CREDENTIALS_FILE:?absolute deployment secret path required}
+  upload_provider_environment:
+    file: ${ZAPNA_V2_029_UPLOAD_PROVIDER_ENVIRONMENT_FILE:?absolute deployment secret path required}
+  seaweed_tls_cert:
+    file: ${ZAPNA_V2_029_SEAWEED_TLS_CERT_FILE:?absolute deployment secret path required}
+  seaweed_tls_key:
+    file: ${ZAPNA_V2_029_SEAWEED_TLS_KEY_FILE:?absolute deployment secret path required}
+  storage_ingress_tls_cert:
+    file: ${ZAPNA_V2_029_STORAGE_INGRESS_TLS_CERT_FILE:?absolute deployment secret path required}
+  storage_ingress_tls_key:
+    file: ${ZAPNA_V2_029_STORAGE_INGRESS_TLS_KEY_FILE:?absolute deployment secret path required}
+  internal_ca_cert:
+    file: ${ZAPNA_V2_029_INTERNAL_CA_CERT_FILE:?absolute deployment secret path required}
+  openbao_tls_cert:
+    file: ${ZAPNA_V2_029_OPENBAO_TLS_CERT_FILE:?absolute deployment secret path required}
+  openbao_tls_key:
+    file: ${ZAPNA_V2_029_OPENBAO_TLS_KEY_FILE:?absolute deployment secret path required}
+  openbao_transit_token:
+    file: ${ZAPNA_V2_029_OPENBAO_TRANSIT_TOKEN_FILE:?absolute deployment secret path required}
+  upload_storage_ref_keyring:
+    file: ${ZAPNA_V2_029_UPLOAD_STORAGE_REF_KEYRING_FILE:?absolute deployment secret path required}
+  postgres_password:
+    file: ${ZAPNA_V2_029_POSTGRES_PASSWORD_FILE:?absolute deployment secret path required}
+  postgres_app_password:
+    file: ${ZAPNA_V2_029_POSTGRES_APP_PASSWORD_FILE:?absolute deployment secret path required}
+
+volumes:
+  postgres-data:
+  openbao-data:
+  openbao-audit:
+  seaweed-data:
+  clamd-signatures:
 
 networks:
-  upload-evidence:
+  data:
+    internal: true
+  storage-client:
+    internal: true
+  storage-origin:
+    internal: true
+  kms:
+    internal: true
+  storage-bootstrap:
     internal: true
   signature-update:

@@ -5,18 +5,21 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { stringify } from "yaml";
+import { parse, stringify } from "yaml";
 
 import { verifyComposeModel } from "./upload-rc-stack.ts";
+import { uploadRCCaddyFailureMarker, uploadRCDeploymentSecretEnvironment, uploadRCImages, uploadRCS3Endpoint, uploadRCServiceSecretMounts, uploadRCStorageIngressHealthcheck } from "./upload-rc-contract.ts";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const cliPath = join(repoRoot, "scripts/v2-029/upload-rc-stack.ts");
 const activeComposePath = join(repoRoot, "infra/v2-029-upload-evidence/compose.yaml");
 const digest = `sha256:${"a".repeat(64)}`;
+const storageIngressHealthcheck = [...uploadRCStorageIngressHealthcheck];
 
 function service(image, networks) {
   return {
     image: `${image}:1.0@${digest}`,
+    platform: "linux/amd64",
     environment: {},
     healthcheck: { test: ["CMD", "true"] },
     deploy: { resources: { limits: { cpus: "1", memory: "1G" } } },
@@ -24,32 +27,145 @@ function service(image, networks) {
   };
 }
 
+function productionService(image, networks) {
+  return { ...service(image, networks), restart: "unless-stopped" };
+}
+
 function validComposeModel() {
   const services = {
-    postgres: service("example/postgres", ["data"]),
-    openbao: { ...service("example/openbao", ["kms"]), mem_limit: "1G", memswap_limit: "1G" },
-    seaweed: service("example/seaweed", ["data", "kms"]),
-    clamd: service("example/clamd", ["data"]),
+    postgres: { ...productionService("example/postgres", ["data"]), secrets: ["postgres_password", "postgres_app_password"] },
+    openbao: { ...productionService("example/openbao", ["kms"]), mem_limit: "1G", memswap_limit: "1G", secrets: ["internal_ca_cert", "openbao_tls_cert", "openbao_tls_key"] },
+    seaweed: { ...productionService("example/seaweed", ["kms", "storage-origin"]), secrets: ["internal_ca_cert", "openbao_transit_token", "upload_s3_credentials", "upload_provider_environment", "seaweed_tls_cert", "seaweed_tls_key"] },
+    "seaweed-bootstrap": { ...service("example/seaweed", ["storage-bootstrap"]), secrets: ["internal_ca_cert", "seaweed_tls_cert", "seaweed_tls_key"] },
+    "storage-ingress": { ...productionService("example/caddy", ["storage-client", "storage-origin"]), healthcheck: { test: storageIngressHealthcheck }, secrets: ["storage_ingress_tls_cert", "storage_ingress_tls_key", "internal_ca_cert"] },
+    clamd: { ...productionService("example/clamd", ["data"]), secrets: [] },
     "core-test": {
       build: { context: ".", dockerfile: "core.Dockerfile" },
-      environment: { AWS_SHARED_CREDENTIALS_FILE: "/run/secrets/upload_s3_credentials" },
+      platform: "linux/amd64",
+      environment: {
+        AWS_SHARED_CREDENTIALS_FILE: "/run/secrets/upload_s3_credentials",
+        ZAPNA_TEST_S3_ENDPOINT: uploadRCS3Endpoint,
+      },
       healthcheck: { test: ["CMD", "true"] },
       deploy: { resources: { limits: { cpus: "1", memory: "1G" } } },
-      networks: ["data"],
+      networks: ["data", "storage-client"],
+      secrets: ["postgres_app_password", "internal_ca_cert", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring"],
     },
-    "storage-provision": service("example/storage-provision", ["data"]),
-    "provider-verify": service("example/provider-verify", ["data"]),
+    "storage-provision": {
+      build: { context: ".", dockerfile: "core.Dockerfile" },
+      platform: "linux/amd64",
+      environment: {},
+      healthcheck: { test: ["CMD", "true"] },
+      deploy: { resources: { limits: { cpus: "1", memory: "1G" } } },
+      networks: ["storage-bootstrap"],
+      secrets: ["internal_ca_cert", "upload_provider_environment"],
+    },
+    "provider-verify": {
+      build: { context: ".", dockerfile: "core.Dockerfile" },
+      platform: "linux/amd64",
+      environment: {},
+      healthcheck: { test: ["CMD", "true"] },
+      deploy: { resources: { limits: { cpus: "1", memory: "1G" } } },
+      networks: ["storage-client"],
+      secrets: ["internal_ca_cert", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring"],
+    },
   };
   return {
     name: "v2-029-test",
     services,
-    networks: { data: { internal: true }, kms: { internal: true } },
+    secrets: Object.fromEntries(Object.keys(uploadRCDeploymentSecretEnvironment).map((name) => [name, { file: activeComposePath }])),
+    networks: { data: { internal: true }, "storage-client": { internal: true }, "storage-origin": { internal: true }, kms: { internal: true }, "storage-bootstrap": { internal: true } },
   };
+}
+
+function validUnresolvedSecretComposeModel() {
+  const model = validComposeModel();
+  model.secrets = Object.fromEntries(Object.entries(uploadRCDeploymentSecretEnvironment).map(([name, variable]) => [
+    name,
+    { file: `\${${variable}:?absolute deployment secret path required}` },
+  ]));
+  return model;
 }
 
 function failedRuleIDs(model) {
   return verifyComposeModel(model).checks.filter((check) => !check.ok).map((check) => check.rule_id);
 }
+
+test("deployment secret environment contract stays canonical and shared", () => {
+  assert.deepEqual(uploadRCStorageIngressHealthcheck, [
+    "CMD-SHELL",
+    "SSL_CERT_FILE=/run/secrets/internal_ca_cert exec wget -q --spider https://storage-ingress:8333/healthz",
+  ]);
+  assert.deepEqual(uploadRCDeploymentSecretEnvironment, {
+    upload_s3_credentials: "ZAPNA_V2_029_UPLOAD_S3_CREDENTIALS_FILE",
+    upload_provider_environment: "ZAPNA_V2_029_UPLOAD_PROVIDER_ENVIRONMENT_FILE",
+    seaweed_tls_cert: "ZAPNA_V2_029_SEAWEED_TLS_CERT_FILE",
+    seaweed_tls_key: "ZAPNA_V2_029_SEAWEED_TLS_KEY_FILE",
+    storage_ingress_tls_cert: "ZAPNA_V2_029_STORAGE_INGRESS_TLS_CERT_FILE",
+    storage_ingress_tls_key: "ZAPNA_V2_029_STORAGE_INGRESS_TLS_KEY_FILE",
+    internal_ca_cert: "ZAPNA_V2_029_INTERNAL_CA_CERT_FILE",
+    openbao_tls_cert: "ZAPNA_V2_029_OPENBAO_TLS_CERT_FILE",
+    openbao_tls_key: "ZAPNA_V2_029_OPENBAO_TLS_KEY_FILE",
+    openbao_transit_token: "ZAPNA_V2_029_OPENBAO_TRANSIT_TOKEN_FILE",
+    upload_storage_ref_keyring: "ZAPNA_V2_029_UPLOAD_STORAGE_REF_KEYRING_FILE",
+    postgres_password: "ZAPNA_V2_029_POSTGRES_PASSWORD_FILE",
+    postgres_app_password: "ZAPNA_V2_029_POSTGRES_APP_PASSWORD_FILE",
+  });
+});
+
+test("Task 2 Compose uses separate persistent secret authorities and real provisioners", async () => {
+  const compose = parse(await readFile(activeComposePath, "utf8"));
+  assert.equal(compose.secrets.seaweed_s3_config, undefined);
+  assert.equal(compose.secrets.openbao_provision_token, undefined);
+  assert.equal(compose.secrets.core_database_url, undefined);
+  for (const name of ["openbao_transit_token", "upload_s3_credentials", "postgres_app_password"]) assert.ok(compose.secrets[name], name);
+  assert.deepEqual(new Set(compose.services.seaweed.secrets), new Set([
+    "internal_ca_cert", "openbao_transit_token", "upload_s3_credentials", "upload_provider_environment", "seaweed_tls_cert", "seaweed_tls_key",
+  ]));
+  assert.notDeepEqual(compose.services["storage-provision"].entrypoint, ["/bin/false"]);
+  assert.match(compose.services.seaweed.entrypoint.join(" "), /render-seaweed-config\.sh/);
+  assert.ok(compose.services.postgres.secrets.includes("postgres_app_password"));
+  assert.deepEqual(compose.services["seaweed-bootstrap"].profiles, ["operator-bootstrap"]);
+  assert.deepEqual(Object.keys(compose.services["seaweed-bootstrap"].networks), ["storage-bootstrap"]);
+  assert.deepEqual(compose.services["seaweed-bootstrap"].networks["storage-bootstrap"].aliases, ["seaweed"]);
+  assert.equal(compose.services["seaweed-bootstrap"].ports, undefined);
+  assert.doesNotMatch(compose.services["seaweed-bootstrap"].command.join(" "), /-iam=true|-s3\.config=/);
+  assert.deepEqual(compose.services["storage-provision"].networks, ["storage-bootstrap"]);
+  assert.equal(compose.services["storage-provision"].environment.ZAPNA_STORAGE_BOOTSTRAP_ENDPOINT, "https://seaweed:8333");
+  assert.ok(!compose.services["storage-provision"].secrets?.includes("upload_s3_credentials"));
+  assert.ok(!compose.services["storage-ingress"].depends_on?.["seaweed-bootstrap"]);
+});
+
+test("Seaweed runtime renderer validates source secrets before tmpfs-only config rendering", async () => {
+  const source = await readFile(join(repoRoot, "infra/v2-029-upload-evidence/seaweed/render-seaweed-config.sh"), "utf8");
+  assert.match(source, /\/run\/secrets\/openbao_transit_token/);
+  assert.match(source, /\/run\/secrets\/upload_s3_credentials/);
+  assert.match(source, /\/run\/seaweed-config\/s3\.json/);
+  assert.match(source, /umask 077/);
+  assert.match(source, /exec \/usr\/bin\/weed \"\$@\"/);
+  assert.doesNotMatch(source, /echo .*token|echo .*access|echo .*secret/i);
+});
+
+test("Postgres app role and test launcher share one SCRAM password authority", async () => {
+  const [composeSource, initSource, launcherSource, librarySource, rendererSource] = await Promise.all([
+    readFile(activeComposePath, "utf8"),
+    readFile(join(repoRoot, "infra/v2-029-upload-evidence/postgres/init/01-create-test-role.sh"), "utf8"),
+    readFile(join(repoRoot, "infra/v2-029-upload-evidence/run-core-tests.sh"), "utf8"),
+    readFile(join(repoRoot, "infra/v2-029-upload-evidence/lib/file-secret.lib"), "utf8"),
+    readFile(join(repoRoot, "infra/v2-029-upload-evidence/seaweed/render-seaweed-config.sh"), "utf8"),
+  ]);
+  assert.match(composeSource, /POSTGRES_INITDB_ARGS:\s*--auth-host=scram-sha-256/);
+  assert.match(initSource, /\/run\/secrets\/postgres_app_password/);
+  assert.match(initSource, /PASSWORD :'role_password'/);
+  assert.match(launcherSource, /\/run\/secrets\/postgres_app_password/);
+  assert.match(launcherSource, /postgres:\/\/zapna_v2029_test:/);
+  assert.match(librarySource, /read_bounded_file_secret/);
+  assert.match(initSource, /read_bounded_file_secret \/run\/secrets\/postgres_app_password 32 128/);
+  assert.match(launcherSource, /read_bounded_file_secret \/run\/secrets\/postgres_app_password 32 128/);
+  assert.match(rendererSource, /read_bounded_file_secret \/run\/secrets\/openbao_transit_token 16 4096/);
+  assert.doesNotMatch(initSource + launcherSource, /\*\[!A-Za-z0-9\._-\]\*/);
+  assert.doesNotMatch(composeSource + initSource + launcherSource, /trust|core_database_url/i);
+});
 
 test("valid Plan 11 topology satisfies the reusable Compose policy", () => {
   const report = verifyComposeModel(validComposeModel());
@@ -57,10 +173,36 @@ test("valid Plan 11 topology satisfies the reusable Compose policy", () => {
   assert.deepEqual(report.failed_rule_ids, []);
 });
 
+test("every service mount exactly matches its executable file-secret consumers", async () => {
+  const compose = parse(await readFile(activeComposePath, "utf8"));
+  const sourceRoot = join(repoRoot, "infra/v2-029-upload-evidence");
+  const associatedSources = {
+    postgres: ["postgres/init/01-create-test-role.sh"],
+    openbao: ["openbao/openbao.hcl", "openbao/operator-command.sh"],
+    seaweed: ["seaweed/render-seaweed-config.sh"],
+    "seaweed-bootstrap": [],
+    "storage-ingress": ["storage-ingress/Caddyfile"],
+    clamd: [],
+    "core-test": ["run-core-tests.sh"],
+    "storage-provision": [],
+    "provider-verify": ["run-s3-tests.sh"],
+  };
+  assert.deepEqual(Object.keys(uploadRCServiceSecretMounts).sort(), Object.keys(associatedSources).sort());
+  for (const [serviceName, files] of Object.entries(associatedSources)) {
+    const source = [JSON.stringify(compose.services[serviceName])];
+    for (const file of files) source.push(await readFile(join(sourceRoot, file), "utf8"));
+    const consumed = [...new Set(source.flatMap((value) => [...value.matchAll(/\/run\/secrets\/([A-Za-z0-9_]+)/g)].map((match) => match[1])))].sort();
+    assert.deepEqual(consumed, [...uploadRCServiceSecretMounts[serviceName]].sort(), serviceName);
+    assert.deepEqual([...(compose.services[serviceName].secrets ?? [])].sort(), consumed, `${serviceName} mounts`);
+  }
+});
+
 const mutations = [
   ["forbidden service", "service.forbidden", (model) => { model.services.minio = service("example/minio", ["data"]); }],
   ["missing required service", "service.required", (model) => { delete model.services.seaweed; }],
+  ["missing private storage ingress", "service.required", (model) => { delete model.services["storage-ingress"]; }],
   ["unpinned image", "image.digest_pinned", (model) => { model.services.openbao.image = "example/openbao:1.0"; }],
+  ["non-amd64 image platform", "image.linux_amd64_required", (model) => { model.services.seaweed.platform = "linux/arm64"; }],
   ["published admin port", "service.admin_ports_private", (model) => { model.services.openbao.ports = ["8200:8200"]; }],
   ["host networking", "service.host_network_forbidden", (model) => { model.services.seaweed.network_mode = "host"; }],
   ["shared service network namespace", "service.network_namespace_share_forbidden", (model) => {
@@ -74,6 +216,7 @@ const mutations = [
   ["literal OpenBao unseal share", "secret.literal_environment_forbidden", (model) => { model.services.openbao.environment.OPENBAO_UNSEAL_SHARE = "synthetic-share"; }],
   ["missing healthcheck", "service.healthcheck_required", (model) => { delete model.services.clamd.healthcheck; }],
   ["disabled healthcheck", "service.healthcheck_required", (model) => { model.services.clamd.healthcheck = { disable: true }; }],
+  ["storage ingress healthcheck that bypasses the pinned TLS probe", "storage_ingress.healthcheck_contract", (model) => { model.services["storage-ingress"].healthcheck.test = ["CMD", "wget", "--no-check-certificate", "https://storage-ingress:8333/healthz"]; }],
   ["additive service without a healthcheck", "service.healthcheck_required", (model) => {
     model.services.sidecar = service("example/sidecar", ["data"]);
     delete model.services.sidecar.healthcheck;
@@ -87,9 +230,19 @@ const mutations = [
   ["OpenBao swap access", "openbao.swap_forbidden", (model) => { model.services.openbao.memswap_limit = "2G"; }],
   ["OpenBao swap access hidden by zero swappiness", "openbao.swap_forbidden", (model) => { model.services.openbao.memswap_limit = "2G"; model.services.openbao.mem_swappiness = 0; }],
   ["non-internal network", "network.internal_required", (model) => { model.networks.kms.internal = false; }],
+  ["missing production restart policy", "service.restart_policy_required", (model) => { delete model.services.seaweed.restart; }],
   ["wrong data membership", "network.data_membership", (model) => { model.services.postgres.networks = ["kms"]; }],
+  ["additive service on data", "network.data_membership", (model) => { model.services.intruder = service("example/intruder", ["data"]); }],
+  ["additive service on storage client", "network.storage_client_membership", (model) => { model.services.intruder = service("example/intruder", ["storage-client"]); }],
+  ["core direct storage-origin reach", "network.storage_origin_membership", (model) => { model.services["core-test"].networks = ["data", "storage-origin"]; }],
+  ["additive service on storage origin", "network.storage_origin_membership", (model) => { model.services.intruder = service("example/intruder", ["storage-origin"]); }],
+  ["ingress KMS reach", "network.kms_membership", (model) => { model.services["storage-ingress"].networks = ["data", "kms", "storage-origin"]; }],
   ["wrong KMS membership", "network.kms_membership", (model) => { model.services["core-test"].networks = ["data", "kms"]; }],
   ["unlisted service on KMS", "network.kms_membership", (model) => { model.services.intruder = service("example/intruder", ["kms"]); }],
+  ["additive service on storage bootstrap", "network.storage_bootstrap_membership", (model) => { model.services.intruder = service("example/intruder", ["storage-bootstrap"]); }],
+  ["missing consumed Seaweed provider environment mount", "secret.consumer_mounts_required", (model) => { model.services.seaweed.secrets = model.services.seaweed.secrets.filter((name) => name !== "upload_provider_environment"); }],
+  ["extra unconsumed OpenBao secret mount", "secret.consumer_mounts_required", (model) => { model.services.openbao.secrets.push("upload_s3_credentials"); }],
+  ["extra secret mount on a zero-secret service", "secret.consumer_mounts_required", (model) => { model.services.clamd.secrets.push("internal_ca_cert"); }],
   ["direct core OpenBao dependency", "core_test.openbao_forbidden", (model) => { model.services["core-test"].depends_on = ["openbao"]; }],
 ];
 
@@ -141,21 +294,127 @@ test("CLI rejects KMS reachability inherited through a shared service network na
   assert.ok(JSON.parse(result.stdout).failed_rule_ids.includes("service.network_namespace_share_forbidden"));
 });
 
-test("current active Compose is rejected without exposing its literal secret values", async () => {
-  const source = await readFile(activeComposePath, "utf8");
-  const secretMatch = source.match(/MINIO_ROOT_PASSWORD:\s*(\S+)/);
-  assert.ok(secretMatch);
-  const result = spawnSync(process.execPath, ["--experimental-strip-types", cliPath, "verify-compose", "--compose", activeComposePath, "--report", "json"], {
+test("active Task 2 Compose passes with bounded unresolved deployment secret paths", async () => {
+  const result = spawnSync(process.execPath, ["--experimental-strip-types", cliPath, "verify-compose", "--compose", activeComposePath, "--allow-unresolved-deployment-secret-paths", "--report", "json"], {
     cwd: repoRoot,
     encoding: "utf8",
   });
-  assert.equal(result.status, 1);
+  assert.equal(result.status, 0, `${result.stderr}\n${result.stdout}`);
   const report = JSON.parse(result.stdout);
-  assert.equal(report.ok, false);
-  for (const rule of ["service.forbidden", "service.required", "secret.literal_environment_forbidden", "service.resource_limits_required", "network.data_membership"]) {
-    assert.ok(report.failed_rule_ids.includes(rule), `${rule}: ${result.stdout}`);
+  assert.equal(report.ok, true);
+  assert.ok(report.service_names.includes("storage-ingress"));
+  assert.ok(report.image_refs.includes(uploadRCImages.storageIngress));
+  assert.doesNotMatch(result.stdout + result.stderr, /deployment-secrets|ZAPNA_V2_029_.*_FILE/i);
+});
+
+test("Task 2 source configuration pins TLS-only SeaweedFS, bounded Caddy ingress, and least-privilege OpenBao", async () => {
+  const [composeSource, caddyfile, openbaoConfig, transitPolicy, provisionPolicy, seaweedSchemaSource, openbaoOperator] = await Promise.all([
+    readFile(activeComposePath, "utf8"),
+    readFile(join(repoRoot, "infra/v2-029-upload-evidence/storage-ingress/Caddyfile"), "utf8"),
+    readFile(join(repoRoot, "infra/v2-029-upload-evidence/openbao/openbao.hcl"), "utf8"),
+    readFile(join(repoRoot, "infra/v2-029-upload-evidence/openbao/transit-policy.hcl"), "utf8"),
+    readFile(join(repoRoot, "infra/v2-029-upload-evidence/openbao/provision-policy.hcl"), "utf8"),
+    readFile(join(repoRoot, "infra/v2-029-upload-evidence/seaweed/s3-config.schema.json"), "utf8"),
+    readFile(join(repoRoot, "infra/v2-029-upload-evidence/openbao/operator-command.sh"), "utf8"),
+  ]);
+  const compose = parse(composeSource);
+  assert.equal(compose.services.seaweed.image, uploadRCImages.seaweed);
+  assert.equal(compose.services.openbao.image, uploadRCImages.openbao);
+  assert.equal(compose.services.postgres.image, uploadRCImages.postgres);
+  assert.equal(compose.services.clamd.image, uploadRCImages.clamd);
+  assert.equal(compose.services["storage-ingress"].image, uploadRCImages.storageIngress);
+  for (const service of ["postgres", "openbao", "seaweed", "storage-ingress", "clamd", "core-test", "storage-provision", "provider-verify"]) {
+    assert.equal(compose.services[service].platform, "linux/amd64", service);
   }
-  assert.doesNotMatch(result.stdout + result.stderr, new RegExp(secretMatch[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  const seaweedCommand = compose.services.seaweed.command.join(" ");
+  const bootstrapCommand = compose.services["seaweed-bootstrap"].command.join(" ");
+  assert.match(seaweedCommand, /-iam=true\b/);
+  assert.match(seaweedCommand, /-s3\.port=8333\b/);
+  assert.match(seaweedCommand, /-s3\.port\.https=0\b/);
+  assert.match(bootstrapCommand, /-s3\.port=8333\b/);
+  assert.match(bootstrapCommand, /-s3\.port\.https=0\b/);
+  assert.match(seaweedCommand, /-s3\.cert\.file=\/run\/secrets\/seaweed_tls_cert\b/);
+  assert.match(seaweedCommand, /-s3\.key\.file=\/run\/secrets\/seaweed_tls_key\b/);
+  assert.match(seaweedCommand, /-s3\.config=\/run\/seaweed-config\/s3\.json\b/);
+  assert.equal(compose.services["core-test"].environment.ZAPNA_TEST_S3_ENDPOINT, uploadRCS3Endpoint);
+  assert.deepEqual(compose.services["core-test"].networks, ["data", "storage-client"]);
+  assert.deepEqual(compose.services["provider-verify"].networks, ["storage-client"]);
+  assert.equal(compose.services["provider-verify"].secrets.includes("postgres_app_password"), false);
+  assert.deepEqual(compose.services["storage-ingress"].networks, ["storage-client", "storage-origin"]);
+  assert.deepEqual(compose.services.seaweed.networks, ["storage-origin", "kms"]);
+  assert.deepEqual(compose.services.openbao.networks, ["kms"]);
+  assert.deepEqual(new Set(compose.services["storage-ingress"].secrets), new Set(["storage_ingress_tls_cert", "storage_ingress_tls_key", "internal_ca_cert"]));
+  assert.deepEqual(compose.services["storage-ingress"].healthcheck.test, storageIngressHealthcheck);
+  for (const name of ["postgres", "openbao", "seaweed", "storage-ingress", "clamd"]) {
+    assert.equal(compose.services[name].restart, "unless-stopped", name);
+  }
+
+  assert.match(caddyfile, /admin off/);
+  assert.match(caddyfile, /auto_https off/);
+  assert.match(caddyfile, /read_body 15m/);
+  assert.match(caddyfile, /reverse_proxy https:\/\/seaweed:8333/);
+  assert.match(caddyfile, /header_up Host \{hostport\}/);
+  assert.match(caddyfile, /tls_trust_pool file \/run\/secrets\/internal_ca_cert/);
+  assert.match(caddyfile, /tls_server_name seaweed/);
+  assert.match(caddyfile, /X-Amz-Server-Side-Encryption-Bucket-Key-Enabled/i);
+  assert.match(caddyfile, /respond @bucket_key_requested 400/);
+  assert.match(caddyfile, /exclude http\.log\.error/);
+  assert.match(caddyfile, /include http\.log\.error/);
+  assert.match(caddyfile, /request delete/);
+  assert.match(caddyfile, new RegExp(`event ${uploadRCCaddyFailureMarker}`));
+  assert.doesNotMatch(caddyfile, /credential|access[_-]?key|secret[_-]?key|log_append/i);
+
+  assert.match(openbaoConfig, /storage "raft"[\s\S]*path\s*=\s*"\/openbao\/data"[\s\S]*node_id\s*=\s*"zapna-v2-029-single-node"/);
+  assert.match(openbaoConfig, /listener "tcp"[\s\S]*tls_cert_file\s*=\s*"\/run\/secrets\/openbao_tls_cert"[\s\S]*tls_key_file\s*=\s*"\/run\/secrets\/openbao_tls_key"[\s\S]*tls_client_ca_file\s*=\s*"\/run\/secrets\/internal_ca_cert"/);
+  assert.match(openbaoConfig, /ui\s*=\s*false/);
+  assert.match(openbaoConfig, /audit "file" "zapna-v2-029"[\s\S]*file_path\s*=\s*"\/openbao\/audit\/audit\.log"[\s\S]*log_raw\s*=\s*"false"/);
+  assert.doesNotMatch(openbaoConfig, /disable_mlock|IPC_LOCK|tls_disable\s*=\s*true/i);
+  assert.match(transitPolicy, /path "transit\/encrypt\/zapna-v2-029-upload"[\s\S]*capabilities\s*=\s*\["update"\]/);
+  assert.match(transitPolicy, /path "transit\/decrypt\/zapna-v2-029-upload"[\s\S]*capabilities\s*=\s*\["update"\]/);
+  assert.doesNotMatch(transitPolicy, /transit\/keys|sys\/policies|auth\/token/i);
+  assert.doesNotMatch(provisionPolicy, /sys\/audit|auth\/token\/create"/);
+  for (const path of ["sys/mounts/transit", "transit/keys/zapna-v2-029-upload", "sys/policies/acl/zapna-v2-029-upload-runtime", "auth/token/create/zapna-v2-029-upload-runtime"]) {
+    assert.match(provisionPolicy, new RegExp(path.replaceAll("/", "\\/")));
+  }
+  assert.match(openbaoOperator, /read_operation_id/);
+  assert.equal((openbaoOperator.match(/-metadata=zapna_operation="\$operation_id"/g) ?? []).length, 2);
+  assert.doesNotMatch(openbaoOperator, /zapna_operation=.*\$\{?[A-Z_]+/);
+  const openbaoSchema = JSON.parse(seaweedSchemaSource).properties.kms.properties.providers.properties.openbao;
+  assert.equal(openbaoSchema.properties.type.const, "openbao");
+  assert.equal(openbaoSchema.properties.address.const, "https://openbao:8200");
+  assert.equal(openbaoSchema.properties.transit_path.const, "transit");
+  assert.equal(openbaoSchema.properties.ca_cert.const, "/run/secrets/internal_ca_cert");
+  assert.equal(openbaoSchema.properties.tls_skip_verify.const, false);
+  assert.equal(openbaoSchema.properties.cache_enabled, undefined);
+  assert.equal(openbaoSchema.properties.cache_ttl, undefined);
+  assert.equal(openbaoSchema.properties.max_cache_size, undefined);
+  const actions = JSON.parse(seaweedSchemaSource).properties.identities.items.properties.actions.items.enum;
+  assert.deepEqual(actions, ["Read:zapna-private-uploads/raw/*", "Write:zapna-private-uploads/raw/*", "Read:zapna-private-uploads/variants/*", "Write:zapna-private-uploads/variants/*"]);
+});
+
+test("CLI resolves only exact required top-level deployment secret paths", async (t) => {
+  const temp = await mkdtemp(join(tmpdir(), "v2-029-compose-secrets-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const composePath = join(temp, "compose.yaml");
+  await writeFile(composePath, stringify(validUnresolvedSecretComposeModel()), "utf8");
+
+  const allowed = spawnSync(process.execPath, ["--experimental-strip-types", cliPath, "verify-compose", "--compose", composePath, "--allow-unresolved-deployment-secret-paths", "--report", "json"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  });
+  assert.equal(allowed.status, 0, `${allowed.stderr}\n${allowed.stdout}`);
+  assert.doesNotMatch(allowed.stdout + allowed.stderr, /deployment-secrets|ZAPNA_V2_029_.*_FILE/i);
+
+  const unsafeModel = validUnresolvedSecretComposeModel();
+  unsafeModel.secrets.upload_s3_credentials.file = "${ZAPNA_V2_029_UPLOAD_S3_CREDENTIALS_FILE:-committed-default}";
+  await writeFile(composePath, stringify(unsafeModel), "utf8");
+  const rejected = spawnSync(process.execPath, ["--experimental-strip-types", cliPath, "verify-compose", "--compose", composePath, "--allow-unresolved-deployment-secret-paths", "--report", "json"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  });
+  assert.equal(rejected.status, 1);
+  assert.deepEqual(JSON.parse(rejected.stdout).failed_rule_ids, ["compose.render"]);
+  assert.doesNotMatch(rejected.stdout + rejected.stderr, /committed-default/i);
 });
 
 test("CLI never interpolates or reports caller environment secrets", async (t) => {

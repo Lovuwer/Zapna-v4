@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { uploadRCImages } from "./upload-rc-contract.ts";
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const libraryPath = join(repoRoot, "infra/v2-029-upload-evidence/lib/file-secret.lib");
+const providerLibraryPath = join(repoRoot, "infra/v2-029-upload-evidence/lib/provider-environment.lib");
+const rendererPath = join(repoRoot, "infra/v2-029-upload-evidence/seaweed/render-seaweed-config.sh");
+const coreLauncherPath = join(repoRoot, "infra/v2-029-upload-evidence/run-core-tests.sh");
+
+test("attended stdin reader stops after the 64 KiB limit plus one detection byte", async () => {
+  const { readBoundedAttendedInput } = await import("./upload-rc-secrets.ts");
+  let supplied = 0;
+  const requested = [];
+  assert.throws(() => readBoundedAttendedInput((_fd, buffer, offset, length) => {
+    requested.push(length);
+    const count = Math.min(length, 70 * 1024 - supplied);
+    buffer.fill(88, offset, offset + count);
+    supplied += count;
+    return count;
+  }), /attended input is too large/);
+  assert.equal(supplied, 64 * 1024 + 1);
+  assert.ok(requested.reduce((sum, value) => sum + value, 0) <= 64 * 1024 + 1);
+});
+
+test("shared file-secret library accepts one bounded token and rejects extra lines", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "v2-029-file-secret-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const secretPath = join(directory, "secret");
+  const baseArgs = [
+    "run", "--rm", "--entrypoint", "/bin/sh",
+    "--mount", `type=bind,source=${libraryPath},target=/opt/file-secret.lib,readonly`,
+    "--mount", `type=bind,source=${secretPath},target=/run/secret,readonly`,
+    uploadRCImages.seaweed,
+    "-ec", '. /opt/file-secret.lib; value=$(read_bounded_file_secret /run/secret 32 32); [ "${#value}" -eq 32 ]',
+  ];
+
+  await writeFile(secretPath, `${"A".repeat(32)}\n`, { mode: 0o600 });
+  const accepted = spawnSync("docker", baseArgs, { cwd: repoRoot, encoding: "utf8", shell: false });
+  assert.equal(accepted.status, 0, `${accepted.stderr}\n${accepted.stdout}`);
+  assert.equal(accepted.stdout, "");
+
+  await writeFile(secretPath, `${"A".repeat(32)}\n\n`, { mode: 0o600 });
+  const rejected = spawnSync("docker", baseArgs, { cwd: repoRoot, encoding: "utf8", shell: false });
+  assert.notEqual(rejected.status, 0);
+  assert.equal(rejected.stdout, "");
+});
+
+test("shared provider-environment parser rejects duplicate, unknown, and missing keys through both consumers", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "v2-029-provider-environment-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const providerPath = join(directory, "provider.env");
+  const tokenPath = join(directory, "token");
+  const credentialsPath = join(directory, "credentials");
+  const postgresPath = join(directory, "postgres");
+  const fakeCommandPath = join(directory, "fake-command");
+  await writeFile(tokenPath, `${"T".repeat(32)}\n`, { mode: 0o600 });
+  await writeFile(credentialsPath, `[default]\naws_access_key_id=${"A".repeat(20)}\naws_secret_access_key=${"s".repeat(32)}\n`, { mode: 0o600 });
+  await writeFile(postgresPath, `${"P".repeat(32)}\n`, { mode: 0o600 });
+  await writeFile(fakeCommandPath, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+
+  const consumers = [
+    {
+      name: "seaweed renderer",
+      mounts: [
+        [rendererPath, "/opt/zapna/render-seaweed-config.sh"],
+        [libraryPath, "/opt/zapna/file-secret.lib"],
+        [providerLibraryPath, "/opt/zapna/provider-environment.lib"],
+        [tokenPath, "/run/secrets/openbao_transit_token"],
+        [credentialsPath, "/run/secrets/upload_s3_credentials"],
+        [fakeCommandPath, "/usr/bin/weed"],
+      ],
+      command: ["/opt/zapna/render-seaweed-config.sh", "version"],
+    },
+    {
+      name: "core test launcher",
+      mounts: [
+        [coreLauncherPath, "/usr/local/bin/run-core-tests.sh"],
+        [libraryPath, "/usr/local/lib/zapna-file-secret.lib"],
+        [providerLibraryPath, "/usr/local/lib/zapna-provider-environment.lib"],
+        [postgresPath, "/run/secrets/postgres_app_password"],
+        [fakeCommandPath, "/usr/local/bin/go"],
+      ],
+      command: ["/usr/local/bin/run-core-tests.sh", "./internal/uploads"],
+    },
+  ];
+  const invalid = {
+    duplicate: "ZAPNA_TEST_S3_BUCKET=zapna-private-uploads\nZAPNA_TEST_S3_BUCKET=zapna-private-uploads\nZAPNA_TEST_S3_KMS_KEY_ID=zapna-v2-029-upload\n",
+    unknown: "ZAPNA_TEST_S3_BUCKET=zapna-private-uploads\nZAPNA_TEST_S3_KMS_KEY_ID=zapna-v2-029-upload\nUNKNOWN=value\n",
+    missing: "ZAPNA_TEST_S3_BUCKET=zapna-private-uploads\n",
+  };
+
+  const invoke = (consumer) => {
+    const mounts = [...consumer.mounts, [providerPath, "/run/secrets/upload_provider_environment"]]
+      .flatMap(([source, target]) => ["--mount", `type=bind,source=${source},target=${target},readonly`]);
+    return spawnSync("docker", ["run", "--rm", "--entrypoint", "/bin/sh", "--tmpfs", "/run/seaweed-config", ...mounts, uploadRCImages.seaweed, ...consumer.command], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      shell: false,
+    });
+  };
+
+  await writeFile(providerPath, "ZAPNA_TEST_S3_BUCKET=zapna-private-uploads\nZAPNA_TEST_S3_KMS_KEY_ID=zapna-v2-029-upload\n", { mode: 0o600 });
+  for (const consumer of consumers) {
+    const accepted = invoke(consumer);
+    assert.equal(accepted.status, 0, `${consumer.name}: ${accepted.stderr}`);
+    assert.equal(accepted.stdout, "");
+  }
+
+  for (const [fixture, content] of Object.entries(invalid)) {
+    await writeFile(providerPath, content, { mode: 0o600 });
+    for (const consumer of consumers) {
+      const result = invoke(consumer);
+      assert.notEqual(result.status, 0, `${consumer.name} accepted ${fixture}`);
+      assert.equal(result.stdout, "");
+    }
+  }
+});

@@ -4,9 +4,9 @@
 
 **Goal:** Replace the archived MinIO/Community-KES evidence dependency with a production-shaped single-node Docker Compose stack using SeaweedFS 4.29 and security-patched OpenBao 2.5.5.
 
-**Architecture:** Reuse the existing V2-029 Postgres, ClamAV, and core integration harness. Run SeaweedFS behind private TLS, back SSE-KMS with an OpenBao transit key, mount credentials/configuration from deployment-owned Compose file secrets outside the checkout, and use a deterministic verifier to prove S3 capabilities instead of trusting product names.
+**Architecture:** Reuse the existing V2-029 Postgres, ClamAV, and core integration harness. Run SeaweedFS behind a private Caddy ingress with verified TLS on both hops and an absolute 15-minute request-body timeout, back SSE-KMS with an OpenBao transit key, and keep data, storage-client, storage-origin, KMS, and one-shot storage-bootstrap networks separate. Deployment-owned file secrets live outside the checkout; SeaweedFS renders the unavoidable combined S3 identity/OpenBao configuration only into container tmpfs. A deterministic verifier proves S3 capabilities instead of trusting product names.
 
-**Tech Stack:** Docker Compose, SeaweedFS 4.29, OpenBao 2.5.5, Postgres 16.8, ClamAV 1.4.5, Go integration tests, Node.js 22.16.0.
+**Tech Stack:** Docker Compose, SeaweedFS 4.29, OpenBao 2.5.5, Caddy 2.11.4, Postgres 16.8, ClamAV 1.4.5, AWS SDK for Go v2 standard S3 APIs, Go integration tests, Node.js 22.16.0.
 
 ---
 
@@ -29,6 +29,137 @@
 - V2-050 public route and generated-client contracts remain unchanged.
 - New foundation introduced: No.
 
+## Task 2 Review-Failure Invariant Amendment
+
+The original Task 2 file inventory and topology below were stale. The active
+implementation does **not** use Nginx, does **not** attach storage ingress or
+provider verification to the Postgres/ClamAV data network, and does **not**
+persist a combined provider configuration. This amendment is authoritative for
+Task 2 and must be enforced by executable tests rather than treated as a later
+documentation cleanup.
+
+- Caddy is the private storage ingress. Its only networks are
+  `storage-client` and `storage-origin`; SeaweedFS owns `storage-origin` plus
+  `kms`; OpenBao owns only `kms`; `core-test` owns `data` plus
+  `storage-client`; and `provider-verify` owns only `storage-client`.
+  `storage-bootstrap` remains an isolated one-shot network shared only by
+  `seaweed-bootstrap` and `storage-provision`. Each sensitive network uses an
+  exact service allowlist so adding a new member fails the Compose gate.
+- Provider-neutral bucket state (private ACL, no public bucket policy,
+  versioning, lifecycle) is applied through standard S3 APIs by the Go
+  `storagebootstrap` package. SeaweedFS-specific static identity and OpenBao
+  provider configuration are rendered from separate authoritative file secrets
+  into container tmpfs by the deployment adapter.
+- Production SeaweedFS must mount `upload_provider_environment` because its
+  renderer consumes that secret. One shared exact service-secret inventory
+  includes every required service, including the zero-secret `clamd` service
+  and isolated `seaweed-bootstrap`; the Compose verifier rejects missing and
+  extra mounts. Executable consumer-to-mount checks collect literal
+  `/run/secrets/*` references from Compose commands and environments plus every
+  associated launcher, configuration, renderer, and Postgres init script, then
+  prove exact equality with both mounted secrets and the shared inventory.
+- Every production operator command uses one typed, secret-safe preflight. The
+  preflight derives the exact secret inventory for that phase, rejects missing
+  or non-regular files, resolves real paths to reject symlink escape/checkout
+  containment, enforces strong POSIX file and output-parent permissions where
+  the host exposes POSIX mode semantics, and performs a real Compose render
+  without reporting secret paths. Compose rendering and every later operator
+  Docker subprocess share one sanitized deployment-tool environment containing
+  only an explicit system allowlist plus exact preflight overrides; unrelated
+  caller variables and secrets are never inherited. An absent output authority
+  is returned as the canonical `realpath(parent) + basename`, and both the
+  Compose secret-file override and controller persistence use only that returned
+  path. An ancestor symlink may resolve to a secure parent outside the checkout,
+  while any resolution into the checkout remains rejected. Windows-only/synthetic behavior is deferred
+  to Task 3 and cannot be cited as production weak-permission evidence.
+  `start-openbao` additionally verifies the running OpenBao container has zero
+  swap after startup.
+- OpenBao runtime-token creation uses the 2.5.x token-accessor API as a recovery
+  boundary. The operator records a root-authorized baseline of accessors before
+  creation, lists the post-create accessor set, looks up only newly observed
+  accessors, and accepts a runtime response only when its accessor matches the
+  exact role path, policy, orphan flag, bounded TTL, and a random per-run
+  non-secret operation ID stored in the API's `data.meta` shape. The operation
+  ID travels with attended authority through stdin only, so the fixed Docker
+  argv remains unchanged. Concurrent same-role accessors bearing another
+  operation ID are unrelated and are never cleanup targets; malformed authority
+  claiming the current operation fails closed and is deterministically revoked
+  before root authority may be released. If the create response
+  is malformed or lost, every exact-match new accessor is revoked by accessor.
+  The initial root is retained whenever provisioner or runtime cleanup is
+  uncertain; it is revoked only after all created authority is either safely
+  persisted or deterministically revoked. Tokens and accessors never enter
+  argv, phase reports, or retained output.
+- OpenBao lease expectations are one executable contract, not a unit-test
+  fixture. Production `openbao.hcl` declares a 30-day (`720h`) maximum lease,
+  the runtime role and token request that same bound, and the TypeScript
+  classifier consumes the corresponding centralized duration/seconds
+  constants. The 15-minute provisioner remains separately bounded. A pinned
+  OpenBao 2.5.5 live contract probe creates and looks up both token kinds and
+  feeds the real `auth/token/lookup-accessor` JSON to the production classifier,
+  so a mock cannot silently encode impossible TTL or response-shape behavior.
+- Every accessor whose real lookup metadata carries the current operation ID
+  is a deterministic rollback target even when another authority field is
+  malformed. Accessors for another operation are unrelated and are never
+  revoked; diff-only accessors with an unreadable/unknown operation binding are
+  also never revoked. The initial root may be revoked only after every provably
+  current-operation target has been revoked successfully; incomplete lookup or
+  cleanup retains root authority and fails closed.
+- Token-create response provenance is independent of list-diff provenance. The
+  parsed accessor returned by the provisioner/runtime token-create response is
+  owned by the current attended operation and is always a deterministic
+  rollback target when later reconciliation fails, even if its lookup metadata
+  is missing, malformed, or names another operation. Newly listed diff-only
+  accessors remain rollback targets only when authoritative lookup metadata
+  binds them to the current operation; concurrent or unknown diff-only
+  accessors are never revoked. Adversarial provisioner and runtime controller
+  tests must exercise response-ownership disagreement, concurrent accessors,
+  cleanup failure, and the rule that initial root revocation follows only
+  proven cleanup of every response-owned/current-operation target.
+- The Caddy healthcheck is an executable pinned-image contract, not a source
+  string assertion. The exact rendered Compose probe must use only tooling
+  present in `caddy:2.11.4-alpine`, perform private-CA and `storage-ingress`
+  server-name verification, succeed with the intended CA/certificate, and fail
+  with an unrelated CA or wrong server identity. The Compose verifier and a
+  pinned-container regression jointly reject drift to unsupported or
+  verification-bypassing probe flags.
+- Caddy upstream failures expose one bounded non-sensitive operational signal
+  without enabling request access logs. Pinned-image live regression starts a
+  failing upstream, sends request-path, query, Authorization, Cookie, and
+  signed-header sentinels, then scans container logs: a fixed failure marker
+  must be present while every sentinel is absent. The Caddy config verifier
+  enforces the supported logger/filter contract that produces this signal and
+  rejects raw request-context logging.
+- Atomic authority persistence requires the canonical preflight output path,
+  fsyncs the file and containing directory on POSIX where supported, and removes
+  a linked target if a later persistence step throws. The OpenBao controller
+  independently removes any partial target before revoking the runtime accessor
+  and records partial-target removal failure as an explicit failed phase.
+- Attended stdin is read as at most 64 KiB plus one detection byte; the process
+  never buffers an unbounded file descriptor. Storage credentials are persisted
+  only after standard-S3 provisioning has succeeded and the bootstrap
+  SeaweedFS container has stopped and been removed.
+- The neutral shell libraries under `infra/v2-029-upload-evidence/lib` own both
+  bounded single-line file-secret parsing and strict provider-environment
+  parsing. Both the Go/core test launcher and SeaweedFS renderer use the same
+  provider-environment parser, and tests cover duplicate, unknown, missing, and
+  empty keys through both consumers.
+
+Task 2 therefore owns the following implementation surfaces:
+
+- `infra/v2-029-upload-evidence/compose.yaml`, `core.Dockerfile`,
+  `run-core-tests.sh`, `lib/*`, `openbao/*`, `seaweed/*`,
+  `storage-ingress/Caddyfile`, and the Postgres init script;
+- `scripts/v2-029/upload-rc-caddy.ts`, `upload-rc-contract.ts`,
+  `upload-rc-process.ts`, `upload-rc-report.ts`, `upload-rc-secrets.ts`,
+  `upload-rc-preflight.ts`, `upload-rc-operator.ts`, `upload-rc-stack.ts`, and
+  their focused tests, including the pinned Caddy and OpenBao contract tests; and
+- `services/core/internal/uploads/storagebootstrap/*` plus the thin
+  `services/core/cmd/upload-storage-provision` command.
+
+`compose.test.yaml`, synthetic fixture generation, live KMS/S3 capability
+evidence, and public edge/origin behavior remain Tasks 3, 4, and 12 respectively.
+
 ## Mandatory Worker Skills
 
 - [ ] Use `using-git-worktrees`, `test-driven-development`, `zapna-pii-scrubber-india`, `systematic-debugging`, `verification-before-completion`, and `requesting-code-review`.
@@ -42,11 +173,25 @@
 - Create: infra/v2-029-upload-evidence/openbao/transit-policy.hcl
 - Create: infra/v2-029-upload-evidence/openbao/provision-policy.hcl
 - Create: infra/v2-029-upload-evidence/seaweed/README.md
-- Create: infra/v2-029-upload-evidence/nginx/internal-ca/README.md
+- Create: infra/v2-029-upload-evidence/storage-ingress/Caddyfile
+- Create: infra/v2-029-upload-evidence/lib/file-secret.lib
+- Create: infra/v2-029-upload-evidence/lib/provider-environment.lib
+- Create: infra/v2-029-upload-evidence/run-core-tests.sh
+- Create: infra/v2-029-upload-evidence/run-s3-tests.sh
 - Modify: infra/v2-029-upload-evidence/core.Dockerfile
 - Delete from active composition: MinIO and minio-setup services; historical evidence documents remain immutable
 - Create: scripts/v2-029/upload-rc-stack.ts
 - Create: scripts/v2-029/upload-rc-stack.test.mjs
+- Create: scripts/v2-029/upload-rc-contract.ts
+- Create: scripts/v2-029/upload-rc-openbao.ts
+- Create: scripts/v2-029/upload-rc-operator.ts
+- Create: scripts/v2-029/upload-rc-preflight.ts
+- Create: scripts/v2-029/upload-rc-process.ts
+- Create: scripts/v2-029/upload-rc-report.ts
+- Create: scripts/v2-029/upload-rc-secrets.ts
+- Create: scripts/v2-029/upload-rc-helpers.test.mjs
+- Create: scripts/v2-029/upload-rc-operator.test.mjs
+- Create: scripts/v2-029/upload-rc-preflight.test.mjs
 - Modify: scripts/launch/smoke.ts
 - Modify: scripts/launch/smoke.test.mjs
 - Modify: package.json
@@ -63,16 +208,18 @@ outside the checkout. Plain `docker compose` does not rely on Swarm/external
 secret objects:
 
 - upload_s3_credentials
-- seaweed_s3_config
+- upload_provider_environment
 - seaweed_tls_cert
 - seaweed_tls_key
+- storage_ingress_tls_cert
+- storage_ingress_tls_key
 - internal_ca_cert
 - openbao_tls_cert
 - openbao_tls_key
 - openbao_transit_token
-- openbao_provision_token (one-shot provisioning profile only)
 - upload_storage_ref_keyring (primary plus every live decrypt-only key)
-- postgres_credentials
+- postgres_password
+- postgres_app_password
 
 No secret has a default, committed value, or printed representation. Preflight
 rejects repository-relative paths, paths within the checkout, missing files,
@@ -97,11 +244,13 @@ The tests load Compose through docker compose config --format json and assert:
 
 They must also reject unpinned images, published Seaweed/OpenBao/Postgres/ClamAV admin ports, literal secret environment values, host networking, privileged mode, added Linux capabilities, missing health checks, missing resource limits, OpenBao swap access, or non-internal data networks.
 
-Require the Plan 11 storage segmentation: Postgres, ClamAV, `core-test`, and
-SeaweedFS join data; SeaweedFS alone also joins KMS; and OpenBao joins KMS only.
-The verifier rejects direct core-test access to OpenBao. Plan 12 additively owns
-the edge/origin networks and proves Nginx cannot reach data/KMS while the
-long-running core cannot reach OpenBao directly.
+Require the amended Plan 11 storage segmentation above. In particular,
+Postgres and ClamAV join `data`; `core-test` joins `data` and `storage-client`;
+provider verification has no database credential or data-network reach; Caddy
+bridges only `storage-client` and `storage-origin`; SeaweedFS bridges only
+`storage-origin` and `kms`; and OpenBao joins `kms` only. Plan 12 additively
+owns the public edge/origin topology and proves its long-running core cannot
+reach OpenBao directly.
 
 - [x] **Step 2: Run RED**
 
@@ -125,7 +274,7 @@ It emits only bounded booleans, service names, image references, and failed rule
 
 ### Task 2: Replace MinIO With Pinned SeaweedFS And OpenBao
 
-- [ ] **Step 1: Resolve and record immutable Linux amd64 image digests**
+- [x] **Step 1: Resolve and record immutable Linux amd64 image digests**
 
 Resolve current signed/released tags, then use digest-qualified references only:
 
@@ -139,9 +288,11 @@ Resolve current signed/released tags, then use digest-qualified references only:
 
 The committed Compose file must contain tag@sha256 references; the verifier rejects tags without digests.
 
-- [ ] **Step 2: Add production OpenBao configuration**
+- [x] **Step 2: Add production OpenBao configuration**
 
-openbao.hcl must define persistent integrated storage, TLS, no UI publication, and audit-capable file output:
+openbao.hcl must define persistent integrated storage, TLS, no UI publication,
+and a declarative `audit "file" "zapna-v2-029"` stanza writing redacted
+(`log_raw = "false"`) events to the persistent OpenBao audit volume:
 
     storage "raft" {
       path    = "/openbao/data"
@@ -162,12 +313,18 @@ OpenBao 2.5 has removed `mlock`; do not add the obsolete `disable_mlock`
 directive or `IPC_LOCK`. Compose and host preflight instead require zero swap
 for the OpenBao cgroup/container and verify it at runtime.
 
+Initialization is an attended OpenBao-native ceremony outside the operator CLI:
+Shamir shares and the initial root token must be PGP-encrypted to separate
+custodians. The CLI never captures, persists, or prints initialization output;
+it accepts unseal shares and the initial root token only through bounded stdin
+for the one provisioning run.
+
 The runtime transit policy permits encrypt/decrypt only for the named V2-029
 key paths and denies key creation, rotation, deletion, export, and policy
 mutation. A separate short-lived provisioner policy owns enable/create/policy/
 token operations and is revoked immediately after bootstrap.
 
-- [ ] **Step 3: Add SeaweedFS single-node configuration**
+- [x] **Step 3: Add SeaweedFS single-node configuration**
 
 Run SeaweedFS with persistent data, TLS, IAM enabled, versioning, private bucket policy, and a secret-mounted S3/KMS JSON using OpenBao over HTTPS. The config uses `default_provider=openbao`, `transit_path=transit`, the dedicated least-privilege token, `ca_cert=/run/secrets/internal_ca_cert`, and `tls_skip_verify=false`. Core mounts the same trust bundle through Plan 10's provider-neutral `TLSCAFile` and verifies Seaweed's server name. Tests reject unknown, mismatched, expired, and stale rotated CAs in both core→SeaweedFS and SeaweedFS→OpenBao directions. Disable any provider data-key cache that could allow warm encrypted reads while OpenBao is sealed/unavailable; the verifier proves warm- and cold-path fail-closed behavior.
 
@@ -177,7 +334,16 @@ must prove the provider terminates an over-duration request and exposes a
 bounded active-request/drain signal used by Plan 13; absent evidence blocks the
 provider contract.
 
-- [ ] **Step 4: Add health checks and startup ordering**
+The private Caddy ingress rejects
+`X-Amz-Server-Side-Encryption-Bucket-Key-Enabled` before proxying so callers
+cannot request bucket-key reuse. SeaweedFS 4.29's OpenBao provider performs the
+per-object transit operation without relying on its parsed but unused cache
+fields; the configuration does not claim those fields as a cache control.
+Lifecycle configuration aborts incomplete raw/variant multipart uploads after
+one day and expires noncurrent raw/variant versions after a bounded 30-day
+recovery window.
+
+- [x] **Step 4: Add health checks and startup ordering**
 
 Production bootstrap is an explicit phased operator workflow implemented as
 typed, tested `upload-rc-stack.ts` subcommands with fixed argv and secret-safe
@@ -185,13 +351,16 @@ reports:
 
 1. start only OpenBao, initialize it once, and have separate custodians receive
    Shamir shares outside the VPS;
-2. unseal OpenBao through attended ephemeral input, use the short-lived
-   provisioner credential to create the transit key/policy/runtime token, store
-   only the runtime token in the deployment secret path, then revoke the
-   provisioner;
-3. start SeaweedFS, apply private bucket/versioning/lifecycle and prefix-limited
-   service identities idempotently, store the resulting service credential in
-   its deployment secret path, and remove all bootstrap artifacts; and
+2. unseal OpenBao through attended ephemeral input, use a 15-minute provisioner
+   to create the transit key, runtime policy, orphan runtime-token role, and
+   runtime token, revoke the provisioner with the still-ephemeral root, store
+   only the runtime token, and then revoke the initial root;
+3. refuse authority overwrite, stop/remove any production storage volume
+   owners, start IAM-disabled `seaweed-bootstrap` only on the isolated internal
+   bootstrap network with verified private TLS, apply private bucket ACL,
+   versioning, lifecycle, and the static prefix-limited identity idempotently
+   through standard S3 APIs, stop/remove bootstrap, store only the generated S3
+   credential, and only then start production SeaweedFS plus Caddy; and
 4. start the remaining stack and run capability verification.
 
 `storage-provision` may apply/verify bucket and identity policy only; it cannot
@@ -200,7 +369,7 @@ Plan 11 validates storage through `core-test`; Plan 12 owns the later
 long-running dual-listener core/Nginx topology, so this slice does not pretend a
 test job is a serving origin.
 
-- [ ] **Step 5: Validate Compose**
+- [x] **Step 5: Validate Compose**
 
     node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-compose --compose infra/v2-029-upload-evidence/compose.yaml --allow-unresolved-deployment-secret-paths --report json
 
