@@ -66,6 +66,7 @@ const mutations = [
   ["privileged service", "service.privileged_forbidden", (model) => { model.services.seaweed.privileged = true; }],
   ["added Linux capability", "service.cap_add_forbidden", (model) => { model.services.openbao.cap_add = ["IPC_LOCK"]; }],
   ["literal secret environment", "secret.literal_environment_forbidden", (model) => { model.services["core-test"].environment.AWS_SECRET_ACCESS_KEY = "literal"; }],
+  ["literal OpenBao unseal share", "secret.literal_environment_forbidden", (model) => { model.services.openbao.environment.OPENBAO_UNSEAL_SHARE = "synthetic-share"; }],
   ["missing healthcheck", "service.healthcheck_required", (model) => { delete model.services.clamd.healthcheck; }],
   ["disabled healthcheck", "service.healthcheck_required", (model) => { model.services.clamd.healthcheck = { disable: true }; }],
   ["secret file outside the Compose secret mount", "secret.literal_environment_forbidden", (model) => { model.services["core-test"].environment.AWS_SHARED_CREDENTIALS_FILE = "C:/deployment/credentials"; }],

@@ -18,7 +18,7 @@ const requiredServices = [
 const forbiddenServices = new Set(["minio", "minio-setup", "kes"]);
 const privateAdminServices = new Set(["postgres", "openbao", "seaweed", "clamd"]);
 const digestReference = /:[^/@]+@sha256:[a-f0-9]{64}$/;
-const sensitiveEnvironmentKey = /(PASSWORD|SECRET|TOKEN|CREDENTIAL|ACCESS_KEY|PRIVATE_KEY|KMS_KEY|KEYRING)/i;
+const sensitiveEnvironmentKey = /(PASSWORD|SECRET|TOKEN|CREDENTIAL|ACCESS_KEY|PRIVATE_KEY|KMS_KEY|KEYRING|SHAMIR|UNSEAL|RECOVERY_(?:KEY|SHARE)|ROOT_TOKEN|MASTER_KEY)/i;
 
 type ComposeObject = Record<string, unknown>;
 type ComposeService = Record<string, unknown>;
