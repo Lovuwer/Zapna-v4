@@ -53,6 +53,22 @@ checkout and later returns.
 - V2-004 owns runtime/RLS/idempotency; V2-026 owns protected actions; V2-050
   owns `/v1`, OpenAPI, and generated clients.
 
+## Module Design
+
+The `promotions` module has one interface: read displayable offers, evaluate a
+server-owned quote, hold or release an allocation, apply a verified order fact,
+and execute a versioned campaign command. Customer/operator HTTP handlers and
+asynchronous fact consumers are adapters; campaign rules, stacking, budget
+locking, audience predicates, and reward allocation remain local to the module.
+
+Postgres is local-substitutable. Calls that participate in V2-068 quote or
+V2-003 order transactions are in-process and use the global lock order. Later
+verified order/payment facts arrive through event or job adapters that invoke
+the same module interface; inbound facts do not create a dependency port. The
+interface is the test surface: tests provide authoritative cart/order inputs and
+assert priced results, holds, redemptions, releases, and stable problems without
+testing repositories or individual rule helpers directly.
+
 ## Core Data Model
 
 | Record | Purpose |
@@ -94,7 +110,7 @@ creates the new hold in one transaction.
   held through `payment_pending` and releases only from a verified terminal
   payment failure/expiry or legal V2-003 cancellation fact.
 
-## API Contract
+## HTTP Adapter Contract
 
 | Method | Route | Purpose |
 | --- | --- | --- |
@@ -195,6 +211,7 @@ create a new campaign/rule version.
 
 ## Definition Of Done
 
+- One `promotions` module interface is the caller and test surface; HTTP and fact adapters contain no pricing or budget decisions.
 - The server can reproduce every displayed/applied offer from versioned rules,
   a quote hash, and frozen paise allocations.
 - Budget/redemption concurrency cannot overspend and rollback releases holds.

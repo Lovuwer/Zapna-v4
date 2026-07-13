@@ -71,6 +71,21 @@ production retention duration is authorized by this spec.
 
 V2-048 is not a dependency. Tracking uses domain-owned, default-off controls.
 
+## Module Design
+
+The `deliverytracking` module presents one interface: ingest authorized samples,
+apply a canonical task fact, and read customer-safe or operator-safe current
+projections. Rider/customer/operator HTTP handlers and retention/rebuild jobs
+are adapters; authorization predicates, ordering, coarsening, freshness,
+visibility, and retention rules are not duplicated in clients or handlers.
+
+Postgres is local-substitutable. V2-028 task state is an owned-module port with
+production and in-memory adapters when not in-process. The clock is a private
+internal seam with system and deterministic test adapters; coordinate
+coarsening remains pure in-process implementation. Tests cross the module
+interface and assert accepted/rejected batches, privacy-safe projections,
+assignment changes, freshness, terminal hiding, deletion, and rebuild behavior.
+
 ## Data Model And Projection Rules
 
 | Record | Required purpose and fields |
@@ -110,7 +125,7 @@ Freshness from server receipt time:
 
 Freshness does not change V2-028 task state or imply delivery progress.
 
-## API Contract
+## HTTP Adapter Contract
 
 | Method | Route | Purpose |
 |---|---|---|
@@ -243,6 +258,7 @@ a hard production block, not a value for engineers to infer.
 
 ## Definition Of Done
 
+- One `deliverytracking` module interface is the caller and test surface; HTTP, retention, and rebuild adapters contain no visibility, coarsening, or retention decisions.
 - Local synthetic clients can submit samples and observe deterministic
   freshness and one customer-safe point.
 - V2-028 remains assignment/task-state authority and V2-015 remains the rider

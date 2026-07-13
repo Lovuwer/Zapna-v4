@@ -65,6 +65,22 @@ Source-of-truth rules:
 
 V2-048 is not a dependency. V2-071 owns its default-off domain controls.
 
+## Module Design
+
+The `deliverycapacity` module has one interface: list windows, hold capacity,
+confirm or release a booking, and execute a versioned template/window command.
+Customer/operator HTTP handlers, the materialization/reaper jobs, and V2-003
+order coordination are adapters or in-process callers of that interface;
+capacity math, cutoff handling, expiry, and transition rules remain local.
+
+Postgres is local-substitutable and contains the row-lock implementation. The
+clock is an internal seam with system and deterministic test adapters; timezone
+conversion remains pure in-process implementation. Confirmation and release
+stay in-process inside the V2-003 transaction and global lock order; V2-068 and
+V2-014 supply typed quote and serviceability facts. Tests cross the module
+interface and assert windows, holds, bookings, conflicts, expiry, DST behavior,
+and concurrency outcomes.
+
 ## Time Contract
 
 - Phase 1 accepts only IANA timezone `Asia/Kolkata`. Any other template
@@ -124,7 +140,7 @@ Required database invariants:
 - Tenant/outlet/customer facts are derived from persisted checkout and slot
   rows, not accepted as authority from request payloads.
 
-## API Contract
+## HTTP Adapter Contract
 
 | Method | Route | Purpose |
 |---|---|---|
@@ -254,6 +270,7 @@ hold/booking mutation replay returns the existing result without count drift.
 
 ## Definition Of Done
 
+- One `deliverycapacity` module interface is the caller and test surface; HTTP and job adapters contain no capacity, cutoff, or booking decisions.
 - Templates generate deterministic `Asia/Kolkata` windows with frozen UTC
   instants.
 - Capacity cannot oversubscribe under concurrent hold, confirm, release, and

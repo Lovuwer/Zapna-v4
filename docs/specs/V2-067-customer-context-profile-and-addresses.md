@@ -65,6 +65,24 @@ It emits a typed context-change result that V2-068 may consume later. V2-068
 does depend on V2-067 before enabling checkout, so the implementation DAG is
 acyclic.
 
+## Module Design
+
+The `customercontext` module has one interface: compose bootstrap context, read
+profile/address state, execute a typed profile or address command, and select an
+address. The existing bootstrap handler and customer HTTP routes are adapters
+over that interface; masking, ownership, versioning, selection, retention, and
+snapshot rules are not reimplemented in mobile or route handlers.
+
+Postgres is local-substitutable. V2-014 and V2-070 are owned-module dependencies
+reached through typed ports only where a real deployment seam exists. V2-068 is
+a downstream consumer: the interface emits a typed context-change result for an
+adapter to deliver, and `customercontext` never synchronously calls the cart
+module. A nullable serviceability projection keeps launch-core reads available
+during downstream failure. Tests use the module interface with a local database
+and in-memory adapters, asserting customer-visible context, conflicts, masking,
+snapshots, erasure, and emitted reconciliation facts rather than repositories or
+bootstrap assembly helpers.
+
 ## Authority And Privacy Rules
 
 - `customer_id` is derived from the authenticated V2-026 actor.
@@ -111,7 +129,7 @@ Address requirements:
   candidate is not authoritative until the customer confirms it.
 - `version` is required for update, archive, and selection.
 
-## API Contract
+## HTTP Adapter Contract
 
 | Method | Route | Purpose |
 |---|---|---|
@@ -223,6 +241,7 @@ unselected -> selected -> superseded
 
 ## Definition Of Done
 
+- One `customercontext` module interface is the caller and test surface; bootstrap and customer HTTP adapters contain no ownership, masking, or retention decisions.
 - Customer bootstrap, profile, address CRUD, and selected address have one
   explicit backend owner and generated contracts.
 - Auth identity and phone verification remain exclusively V2-026-owned.

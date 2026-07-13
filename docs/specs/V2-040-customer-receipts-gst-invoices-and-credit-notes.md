@@ -56,6 +56,22 @@ payment, return, and substitution facts.
 - V2-004 owns RLS/idempotency/jobs; V2-026 owns step-up/capabilities/audit;
   V2-050 owns routes/OpenAPI/generated clients.
 
+## Module Design
+
+The `customerdocuments` module presents one interface: read document state,
+request a document from frozen facts, apply a policy-allowed operator command,
+and render or reconcile accepted work. HTTP handlers, domain-fact consumers,
+render workers, and authenticated download handlers are adapters over that
+interface. Tax classification, numbering, correction, immutability, and artifact
+state are not duplicated in callers.
+
+Postgres and the local artifact-store stand-in are local-substitutable. A real
+artifact store or approved renderer is an adapter at an internal seam only when
+a production and test implementation both exist. V2-003, V2-038, V2-039,
+V2-059, and V2-012 supply typed frozen facts; they cannot call rendering
+implementation details. Tests cross the module interface and assert document
+state, immutable artifacts, download authorization, retries, and outbox facts.
+
 ## Mandatory Approval Gate
 
 Before `tax_documents.issue.enabled` can be on, an accepted versioned policy
@@ -89,7 +105,7 @@ Missing, expired, or mismatched policy fails closed to `tax_review_required`.
 All money is integer `*_paise`. Issued document numbers are unique within the
 approved series and cannot be reused or edited.
 
-## API Contract
+## HTTP Adapter Contract
 
 | Method | Route | Purpose |
 | --- | --- | --- |
@@ -188,6 +204,7 @@ V2-048 dependencies.
 
 ## Definition Of Done
 
+- One `customerdocuments` module interface is the caller and test surface; HTTP, worker, and storage adapters contain no tax/document decisions.
 - Convenience receipts and tax documents are visibly distinct.
 - Every artifact is reproducible from frozen source facts, policy version, and
   renderer hash; issued documents are immutable.

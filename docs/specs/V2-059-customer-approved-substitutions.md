@@ -63,6 +63,25 @@ price, stock, refund, or tax state.
 - V2-004 owns RLS/idempotency/jobs; V2-026 owns capabilities; V2-050 owns API
   lifecycle/generated clients.
 
+## Module Design
+
+The `substitutions` module presents one interface: find an authorized candidate
+set, open a proposal, apply the owning customer's decision, apply one constrained
+recovery command, and read proposal state. Picker/customer/operator HTTP
+handlers and pending-feed consumers are adapters. Candidate eligibility uses
+current V2-024 list-price facts inside the module; V2-039 remains authority for
+promotion allocation and the payable delta. Consent, expiry, and transition
+rules remain inside the module.
+
+Postgres is local-substitutable. Acceptance returns a typed decision plan to the
+V2-003 coordinator. Inside the owning transaction and global lock order, V2-003
+invokes V2-039 in-process to freeze the promotion/payable-delta result before it
+invokes the V2-068 commitment transfer; no HTTP adapter participates while locks
+are held. V2-012 receives a durable post-commit adjustment fact through an
+outbox adapter. Tests cross the module interface and assert proposals, legal
+actions, atomic outcomes, durable adjustment facts, and recovery states without
+testing helper packages directly.
+
 ## Core Data Model
 
 | Record | Purpose |
@@ -101,7 +120,7 @@ with the order line's UOM. Candidate display snapshots are not stock authority.
   fact. Any failure rolls back every change; V2-059 never partially mutates
   order, commitment, stock, refund, or document state.
 
-## API Contract
+## HTTP Adapter Contract
 
 | Method | Route | Purpose |
 | --- | --- | --- |
@@ -200,6 +219,7 @@ controls do not depend on V2-048.
 
 ## Definition Of Done
 
+- One `substitutions` module interface is the caller and test surface; HTTP and pending-feed adapters contain no eligibility or consent decisions.
 - Only a current, customer-owned explicit acceptance can authorize an eligible
   equal-or-lower replacement.
 - V2-003 remains order-transition authority and V2-068 remains commitment

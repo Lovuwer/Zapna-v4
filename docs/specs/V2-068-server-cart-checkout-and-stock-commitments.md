@@ -79,6 +79,23 @@ Implementation/merge order is explicit and independently reviewable:
 Later V2-039/V2-071/V2-059 integrations remain separate additive worktrees and
 must preserve the shared transaction/lock contract.
 
+## Module Design
+
+The `commercecommitments` module presents one interface: mutate/read the active
+cart, produce a checkout quote, commit all order stock, and apply a typed stock
+fact (`rebase`, `release`, `consume`, or `substitute`). Customer HTTP handlers
+are adapters for cart and quote operations. V2-003 and V2-025 call the same
+interface in-process for atomic commands; they never reach repositories or a
+parallel internal HTTP route.
+
+Postgres is local-substitutable and owns the transaction/lock implementation.
+V2-014, V2-039, and V2-071 are owned-module dependencies behind typed ports
+only for non-atomic composition; atomic quote/order work uses in-process seams
+and the single global lock order. Cart, quote, stock-account, commitment, and
+ledger helpers are private implementation details, not seams or caller
+interfaces. Tests cross the module interface and assert complete transactions,
+availability, replay, recovery, and durable facts under concurrency.
+
 ## Commerce Authority Invariants
 
 - A client may request a target cart quantity, but only the backend response
@@ -191,7 +208,7 @@ recovery_required -> committed|consumed|released
 `active_unfulfilled_commitments` until a verified atomic release or consumption
 transition completes.
 
-## API Contract
+## HTTP Adapter Contract
 
 | Method | Route | Purpose |
 |---|---|---|
@@ -333,6 +350,7 @@ remain active during rollback.
 
 ## Definition Of Done
 
+- One `commercecommitments` module interface is the caller and test surface; HTTP handlers and cross-domain callers cannot reach its repositories or private seams.
 - Server cart, checkout quote, payment-mode eligibility and stock commitments
   have one explicit authority and generated contract.
 - V2-003 order plus all commitments are atomic and concurrency tested.

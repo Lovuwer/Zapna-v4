@@ -63,6 +63,25 @@ preventing dark patterns or accidental mixing with essential grocery commerce.
   protected copy/product actions, and audit; V2-050 owns API lifecycle and
   generated clients.
 
+## Module Design
+
+The `supportzapna` module has one interface: query approved products/membership,
+execute a typed customer purchase or refund command, execute a versioned product
+command, and apply one verified payment/refund fact. Customer/operator HTTP
+handlers and payment/expiry workers are adapters; consent, copy versioning,
+term calculation, entitlement, refund eligibility, and separation from grocery
+totals remain inside the module.
+
+Postgres is local-substitutable. V2-012 is an owned payment-module port with
+production and in-memory adapters when it crosses a deployment seam; Razorpay
+stays hidden behind V2-012 and is not a support-module seam. Completed
+purchase/refund facts are delivered durably through an outbox/event adapter for
+V2-040 to consume through its own interface; V2-040 is not a synchronous
+dependency. The clock is a private internal seam with system and deterministic
+test adapters. Tests cross the module interface and assert explicit consent,
+independent money totals, payment reconciliation, terms, expiry, refunds, copy,
+and customer-safe reads.
+
 ## Mandatory Copy And Consent Rules
 
 - Customer-facing name is `Support Zapna contribution` or `Support Zapna
@@ -92,7 +111,7 @@ All money is integer `*_paise`. A support purchase uses its own payment purpose,
 receipt, refundable balance, and reconciliation key; a grocery `order_id` is not
 accepted as a substitute.
 
-## API Contract
+## HTTP Adapter Contract
 
 | Method | Route | Purpose |
 | --- | --- | --- |
@@ -202,6 +221,7 @@ recovery readable. Controls are domain-local and do not use V2-048.
 
 ## Definition Of Done
 
+- One `supportzapna` module interface is the caller and test surface; HTTP, payment, and expiry adapters contain no consent, entitlement, or refund decisions.
 - Support purchases are voluntary, dedicated, unselected by default, transparent,
   and isolated from grocery commerce money/state.
 - Membership is a one-time fixed-term purchase until a separate accepted

@@ -53,6 +53,22 @@ confirm an ordinary checkout each time.
 - V2-004 owns RLS/idempotency/jobs; V2-026 owns customer identity; V2-050 owns
   public routes and generated clients.
 
+## Module Design
+
+The `recurringorders` module has one interface: query a customer's schedule,
+execute a typed template command, materialize due cycles, and prepare an
+ordinary V2-068 cart from one customer-approved cycle. HTTP handlers, the clock
+scheduler, and reminder/failure consumers are adapters; cadence calculation,
+consent versions, deduplication, drift reporting, and cycle state stay inside.
+
+Postgres is local-substitutable, and system time is an internal clock seam with
+production and deterministic test adapters. V2-068 is an owned-module port when
+not in-process; V2-011 consumes durable reminder facts through an outbox adapter
+rather than a synchronous port. No adapter may confirm an order or payment.
+Tests use the module interface with a local database and deterministic clock,
+asserting observable cycles, reminders, prepared-cart facts, conflicts, and
+stable problems rather than scheduler or repository internals.
+
 ## Core Data Model
 
 | Record | Purpose |
@@ -81,7 +97,7 @@ amount. Display amounts are current quote facts in integer paise.
 - Editing a template increments its version and affects only future uncreated
   cycles; an existing intent retains its source version and refetch requirement.
 
-## API Contract
+## HTTP Adapter Contract
 
 | Method | Route | Purpose |
 | --- | --- | --- |
@@ -177,6 +193,7 @@ and audit. These are domain-local controls and do not use V2-048.
 
 ## Definition Of Done
 
+- One `recurringorders` module interface is the caller and test surface; HTTP, scheduler, and reminder adapters contain no cadence or consent decisions.
 - Recurrence creates reminders and reviewable intents, never authoritative
   orders, stock/slot reservations, or charges.
 - Every cycle revalidates all commerce facts and requires explicit customer

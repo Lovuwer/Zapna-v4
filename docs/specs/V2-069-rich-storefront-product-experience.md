@@ -83,6 +83,23 @@ published V2-024 listing
 Source uploads, provider payloads, product presentation records, ratings,
 relations, and aggregates cannot override V2-024 catalog facts.
 
+## Module Design
+
+The `storefrontexperience` module has one interface: compose a visible listing
+experience, execute a versioned presentation command, submit or edit an eligible
+rating, moderate a rating, and read rating pages. The existing V2-024 listing
+handler, customer/operator HTTP handlers, and search projection consumers are
+adapters; none may assemble variant, gallery, PDP, rating, or relation rules.
+
+Postgres is local-substitutable. V2-024 catalog reads, V2-029 media readiness,
+and V2-003 delivered-line eligibility are owned-module ports with production and
+in-memory adapters when not in-process. V2-069 reads the primary image reference
+already attached to V2-024 and verifies its V2-029 readiness; V2-066 has no
+separate inbound seam or adapter. Tests cross the module interface and assert
+composed experiences, publication validation, rating eligibility/moderation,
+and durable projection facts without testing individual assemblers or
+repositories.
+
 ## Core Data Contracts
 
 Every tenant-scoped record includes `tenant_id`, `store_id`, `outlet_id`,
@@ -201,7 +218,7 @@ checkout fact. Empty aggregates return `rating_count = 0` and no average.
 Customer responses re-read each target's V2-024 visibility/orderability. A
 missing or hidden target is omitted, never replaced by an unregistered item.
 
-## API Contract
+## HTTP Adapter Contract
 
 All routes use V2-004 envelopes and V2-050 registration/generated clients.
 Mutations require `Idempotency-Key`; version-sensitive mutations also require
@@ -343,6 +360,7 @@ feeds include only `published`. Moderation never changes the submitted score.
 
 ## Definition Of Done
 
+- One `storefrontexperience` module interface is the caller and test surface; listing, customer, operator, and search adapters contain no presentation decisions.
 - Every variant member and related target resolves to a current V2-024
   `listing_id`; no parallel sellable model exists.
 - Product detail composes current V2-024 authority with versioned V2-069

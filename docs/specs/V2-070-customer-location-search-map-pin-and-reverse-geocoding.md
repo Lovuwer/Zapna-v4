@@ -75,6 +75,21 @@ Authority boundaries are strict:
 V2-048 is not a dependency. All controls below are V2-070 domain configuration
 returned through existing bootstrap/status patterns.
 
+## Module Design
+
+The `customerlocation` module presents one interface: search, reverse geocode,
+and confirm a pin. Customer HTTP handlers are adapters over it. Normalization,
+privacy scrubbing, provider quotas, candidate tokens, locality conflicts,
+expiry, and confirmation idempotency stay inside the module rather than leaking
+into V2-067 or the mobile client.
+
+Postgres/cache stand-ins are local-substitutable. A live geocoder is a true
+external dependency behind one provider port with production, deterministic
+local, and mock adapters; this is a real seam. The clock is an internal seam
+with system and deterministic test adapters. Tests cross the module interface
+and assert normalized candidates, safe failures, expiring confirmations, quota
+behavior, and retained data, never raw provider payloads or adapter internals.
+
 ## Data Contract
 
 | Record | Required purpose and fields |
@@ -104,7 +119,7 @@ Confirmation rules:
   worker. The provider-call aggregate may remain without customer linkage under
   the approved operational retention policy.
 
-## API Contract
+## HTTP Adapter Contract
 
 | Method | Route | Purpose |
 |---|---|---|
@@ -215,6 +230,7 @@ payment references, and delivery notes before backend egress.
 
 ## Definition Of Done
 
+- One `customerlocation` module interface is the caller and test surface; HTTP and provider adapters contain no saved-address or serviceability decisions.
 - The generated client can search, reverse geocode, and explicitly confirm a
   point without persisting an address.
 - V2-067 can consume one current confirmation idempotently.

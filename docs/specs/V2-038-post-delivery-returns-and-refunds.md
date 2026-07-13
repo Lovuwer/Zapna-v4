@@ -58,6 +58,22 @@ owner without exceeding money actually captured for the order.
 No current catalog price, promotion, tax rule, search result, or client cache
 may recompute a return. The frozen V2-003 order allocation is authoritative.
 
+## Module Design
+
+The `returns` module presents one interface to callers and tests: read eligibility
+or a case, open a return, apply one legal case action, and record one verified
+refund fact. Customer/operator HTTP handlers, reconciliation jobs, and the
+V2-012 fact consumer are adapters over that interface; they do not restate
+eligibility, allocation, or transition rules.
+
+Postgres is local-substitutable for interface tests. V2-003, V2-012, and V2-040
+are owned-module dependencies reached through typed ports only when deployment
+requires a network seam; same-transaction work stays in-process. Razorpay is
+not a returns seam because V2-012 hides it. The module hides persistence,
+locking, allocation, retry, and outbox implementation details, and tests assert
+only observable results, legal actions, durable facts, and emitted intents
+through the module interface.
+
 ## Core Data Model
 
 | Record | Purpose |
@@ -89,7 +105,7 @@ forbidden.
   payment. Manual-payment refunds require an operator amount, method category,
   evidence reference, step-up capability, and reconciliation fact.
 
-## API Contract
+## HTTP Adapter Contract
 
 | Method | Route | Purpose |
 | --- | --- | --- |
@@ -192,6 +208,7 @@ Refund failure never silently closes the case. It enters `refund_failed` or
 
 ## Definition Of Done
 
+- One `returns` module interface is the caller and test surface; HTTP, job, and fact adapters contain no return-domain decisions.
 - One authoritative case and refund-intent path exists for the declared scope.
 - Refund execution is replay-safe, paise-only, original-method/manual-only, and
   cannot exceed captured money.
