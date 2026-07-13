@@ -85,12 +85,53 @@ func TestUploadReadinessOpenAPIIsVersionedNarrowAndCapabilitySeparated(t *testin
 		}
 	}
 	components := doc["components"].(map[string]any)["schemas"].(map[string]any)
+	stockSheetSchema := components["StockSheetReadiness"].(map[string]any)
+	wantStockSheetFields := []string{
+		"upload_id", "tenant_id", "store_id", "outlet_id", "kind", "sha256",
+		"detected_content_type", "final_size_bytes", "ready_at", "state",
+	}
+	assertSchemaFieldsExactly(t, stockSheetSchema, wantStockSheetFields)
+	for _, forbidden := range []string{
+		"provider", "endpoint", "bucket", "object_key", "version_id",
+		"kms", "credential", "cache", "origin",
+	} {
+		assertSchemaFieldAbsent(t, stockSheetSchema, forbidden)
+	}
 	for _, schemaName := range []string{"StockSheetReadiness", "ProductImageReadiness", "ImageVariantReadiness"} {
 		encoded, _ := json.Marshal(components[schemaName])
 		for _, forbidden := range []string{"original_filename", "storage_ref", "transfer", "scan_state", "scanner", "exif", "raw"} {
 			if strings.Contains(strings.ToLower(string(encoded)), forbidden) {
 				t.Fatalf("schema %s leaked %q: %s", schemaName, forbidden, encoded)
 			}
+		}
+	}
+}
+
+func assertSchemaFieldsExactly(t *testing.T, schema map[string]any, want []string) {
+	t.Helper()
+	properties, ok := schema["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("schema properties = %#v", schema["properties"])
+	}
+	if len(properties) != len(want) {
+		t.Fatalf("schema fields = %#v, want exactly %v", properties, want)
+	}
+	for _, field := range want {
+		if _, ok := properties[field]; !ok {
+			t.Fatalf("schema missing allowed field %q: %#v", field, properties)
+		}
+	}
+}
+
+func assertSchemaFieldAbsent(t *testing.T, schema map[string]any, forbidden string) {
+	t.Helper()
+	properties, ok := schema["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("schema properties = %#v", schema["properties"])
+	}
+	for field := range properties {
+		if strings.Contains(strings.ToLower(field), forbidden) {
+			t.Fatalf("schema leaked provider field containing %q: %s", forbidden, field)
 		}
 	}
 }
