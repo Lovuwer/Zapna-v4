@@ -113,7 +113,9 @@ type runtimeConfig struct {
 	UploadS3RawPrefix                 string
 	UploadS3VariantPrefix             string
 	UploadS3Endpoint                  string
-	UploadS3UsePathStyle              bool
+	UploadS3AddressingStyle           uploads.S3AddressingStyle
+	UploadS3TLSCAFile                 string
+	UploadS3ProviderConfigRequested   bool
 	UploadPublicBaseURL               string
 	UploadStorageRefPrimaryID         string
 	UploadStorageRefPrimaryKeyBase64  string
@@ -268,14 +270,15 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		CatalogPublishOutletID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_PUBLISH_OUTLET_ID", "")),
 		CatalogOperatorVisibilityEnabled:  readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_OPERATOR_VISIBILITY_ENABLED", "")),
 		CatalogOrderingEnabled:            readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_ORDERING_ENABLED", "")),
-		UploadS3Region:                    strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_S3_REGION", "")),
-		UploadS3Bucket:                    strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_S3_BUCKET", "")),
-		UploadS3KMSKeyID:                  strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_S3_KMS_KEY_ID", "")),
-		UploadS3RawPrefix:                 strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_S3_RAW_PREFIX", "raw")),
-		UploadS3VariantPrefix:             strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_S3_VARIANT_PREFIX", "variants")),
-		UploadS3Endpoint:                  strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_S3_ENDPOINT", "")),
-		UploadS3UsePathStyle:              readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_S3_USE_PATH_STYLE", "")),
-		UploadPublicBaseURL:               strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL", "")),
+		UploadS3Region:                    uploadS3StringFromEnv(lookup, uploadS3RegionEnvironment, ""),
+		UploadS3Bucket:                    uploadS3StringFromEnv(lookup, uploadS3BucketEnvironment, ""),
+		UploadS3KMSKeyID:                  uploadS3StringFromEnv(lookup, uploadS3KMSKeyIDEnvironment, ""),
+		UploadS3RawPrefix:                 uploadS3StringFromEnv(lookup, uploadS3RawPrefixEnvironment, uploadS3RawPrefixDefault),
+		UploadS3VariantPrefix:             uploadS3StringFromEnv(lookup, uploadS3VariantPrefixEnvironment, uploadS3VariantPrefixDefault),
+		UploadS3Endpoint:                  uploadS3StringFromEnv(lookup, uploadS3EndpointEnvironment, ""),
+		UploadS3AddressingStyle:           uploads.S3AddressingStyle(uploadS3StringFromEnv(lookup, uploadS3AddressingStyleEnvironment, "")),
+		UploadS3TLSCAFile:                 uploadS3StringFromEnv(lookup, uploadS3TLSCAFileEnvironment, ""),
+		UploadPublicBaseURL:               uploadS3StringFromEnv(lookup, uploadPublicBaseURLEnvironment, ""),
 		UploadStorageRefPrimaryID:         strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_ID", "")),
 		UploadStorageRefPrimaryKeyBase64:  strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_KEY_BASE64", "")), // #nosec G101 -- secret value comes from runtime environment.
 		UploadStorageRefDecryptKeysJSON:   strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_DECRYPT_KEYS_JSON", "")),  // #nosec G101 -- secret value comes from runtime environment.
@@ -315,6 +318,10 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		KratosPublicURL:                   stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_PUBLIC_URL", ""),
 		KratosAdminURL:                    stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_ADMIN_URL", ""),
 		KratosAdminBearerToken:            stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN", ""),
+	}
+	config.UploadS3ProviderConfigRequested = uploadS3ProviderEnvironmentRequested(lookup)
+	if uploadS3ForbiddenEnvironmentRequested(lookup) {
+		return runtimeConfig{}, errors.New("V2-029 upload provider configuration contains a forbidden override")
 	}
 
 	fs := flag.NewFlagSet("core", flag.ContinueOnError)

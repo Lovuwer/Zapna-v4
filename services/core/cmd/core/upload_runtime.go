@@ -43,7 +43,24 @@ type uploadDecryptKeyJSON struct {
 	KeyBase64 string `json:"key_base64"`
 }
 
+const (
+	uploadS3RawPrefixDefault           = "raw"
+	uploadS3VariantPrefixDefault       = "variants"
+	uploadS3RegionEnvironment          = "ZAPNA_CORE_UPLOAD_S3_REGION"
+	uploadS3BucketEnvironment          = "ZAPNA_CORE_UPLOAD_S3_BUCKET"
+	uploadS3KMSKeyIDEnvironment        = "ZAPNA_CORE_UPLOAD_S3_KMS_KEY_ID"
+	uploadS3RawPrefixEnvironment       = "ZAPNA_CORE_UPLOAD_S3_RAW_PREFIX"
+	uploadS3VariantPrefixEnvironment   = "ZAPNA_CORE_UPLOAD_S3_VARIANT_PREFIX"
+	uploadS3EndpointEnvironment        = "ZAPNA_CORE_UPLOAD_S3_ENDPOINT"
+	uploadS3AddressingStyleEnvironment = "ZAPNA_CORE_UPLOAD_S3_ADDRESSING_STYLE"
+	uploadS3TLSCAFileEnvironment       = "ZAPNA_CORE_UPLOAD_S3_TLS_CA_FILE"
+	uploadPublicBaseURLEnvironment     = "ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL"
+)
+
 func buildProductionUploadRuntime(config runtimeConfig, sessionService authstepup.SessionAPI) (productionUploadRuntime, error) {
+	if uploadProviderConfigRequested(config) && validateUploadProviderConfig(config) != nil {
+		return productionUploadRuntime{}, errors.New("V2-029 upload provider configuration unavailable")
+	}
 	if !uploadRuntimeConfigured(config) || strings.TrimSpace(config.RegistryDatabaseURL) == "" {
 		return productionUploadRuntime{}, nil
 	}
@@ -56,18 +73,7 @@ func buildProductionUploadRuntime(config runtimeConfig, sessionService authstepu
 		pool.Close()
 		return productionUploadRuntime{}, errors.New("V2-029 upload storage reference configuration unavailable")
 	}
-	storage, err := uploads.NewS3Storage(context.Background(), uploads.S3StorageConfig{
-		Region:          config.UploadS3Region,
-		Bucket:          config.UploadS3Bucket,
-		KMSKeyID:        config.UploadS3KMSKeyID,
-		RawPrefix:       config.UploadS3RawPrefix,
-		VariantPrefix:   config.UploadS3VariantPrefix,
-		TransferTTL:     10 * time.Minute,
-		Environment:     config.Environment,
-		Endpoint:        config.UploadS3Endpoint,
-		AddressingStyle: uploadS3AddressingStyle(config.UploadS3UsePathStyle),
-		PublicBaseURL:   config.UploadPublicBaseURL,
-	}, keyring)
+	storage, err := uploads.NewS3Storage(context.Background(), uploadS3StorageConfig(config), keyring)
 	if err != nil {
 		pool.Close()
 		return productionUploadRuntime{}, errors.New("V2-029 upload provider configuration unavailable")
@@ -205,13 +211,11 @@ func (runtime productionUploadRuntime) Close() {
 }
 
 func uploadRuntimeConfigured(config runtimeConfig) bool {
+	if validateUploadProviderConfig(config) != nil {
+		return false
+	}
 	for _, value := range []string{
 		config.RegistryDatabaseURL,
-		config.UploadS3Region,
-		config.UploadS3Bucket,
-		config.UploadS3KMSKeyID,
-		config.UploadS3RawPrefix,
-		config.UploadS3VariantPrefix,
 		config.UploadStorageRefPrimaryID,
 		config.UploadStorageRefPrimaryKeyBase64,
 		config.UploadFinalizerActorID,
@@ -234,9 +238,8 @@ func uploadRuntimeConfigured(config runtimeConfig) bool {
 }
 
 func validateRuntimeUploadConfig(config runtimeConfig) error {
-	requested := false
+	requested := uploadProviderConfigRequested(config)
 	for _, value := range []string{
-		config.UploadS3Region, config.UploadS3Bucket, config.UploadS3KMSKeyID,
 		config.UploadStorageRefPrimaryID, config.UploadStorageRefPrimaryKeyBase64,
 		config.UploadFinalizerActorID, config.UploadClamdAddress,
 		config.UploadReadyForParseTokenHash, config.UploadReadyForParseActorID,
@@ -249,20 +252,14 @@ func validateRuntimeUploadConfig(config runtimeConfig) error {
 	if !requested {
 		return nil
 	}
+	if validateUploadProviderConfig(config) != nil {
+		return errors.New("V2-029 upload provider configuration is invalid")
+	}
 	if !uploadRuntimeConfigured(config) {
 		return errors.New("V2-029 upload runtime configuration is invalid")
 	}
 	if _, err := uploadStorageReferenceKeyring(config); err != nil {
 		return errors.New("V2-029 upload storage reference configuration is invalid")
-	}
-	if err := uploads.ValidateS3StorageConfig(uploads.S3StorageConfig{
-		Region: config.UploadS3Region, Bucket: config.UploadS3Bucket, KMSKeyID: config.UploadS3KMSKeyID,
-		RawPrefix: config.UploadS3RawPrefix, VariantPrefix: config.UploadS3VariantPrefix,
-		TransferTTL: 10 * time.Minute, Environment: config.Environment,
-		Endpoint: config.UploadS3Endpoint, AddressingStyle: uploadS3AddressingStyle(config.UploadS3UsePathStyle),
-		PublicBaseURL: config.UploadPublicBaseURL,
-	}); err != nil {
-		return errors.New("V2-029 upload provider configuration is invalid")
 	}
 	if _, err := uploads.NewClamdScanner(uploads.ClamdScannerConfig{
 		Network: config.UploadClamdNetwork, Address: config.UploadClamdAddress,
@@ -283,11 +280,93 @@ func validateRuntimeUploadConfig(config runtimeConfig) error {
 	return nil
 }
 
-func uploadS3AddressingStyle(usePathStyle bool) uploads.S3AddressingStyle {
-	if usePathStyle {
-		return uploads.S3AddressingPath
+func uploadS3StorageConfig(config runtimeConfig) uploads.S3StorageConfig {
+	return uploads.S3StorageConfig{
+		Region:          config.UploadS3Region,
+		Bucket:          config.UploadS3Bucket,
+		KMSKeyID:        config.UploadS3KMSKeyID,
+		RawPrefix:       config.UploadS3RawPrefix,
+		VariantPrefix:   config.UploadS3VariantPrefix,
+		TransferTTL:     10 * time.Minute,
+		Environment:     config.Environment,
+		Endpoint:        config.UploadS3Endpoint,
+		AddressingStyle: config.UploadS3AddressingStyle,
+		TLSCAFile:       config.UploadS3TLSCAFile,
+		PublicBaseURL:   config.UploadPublicBaseURL,
 	}
-	return uploads.S3AddressingVirtualHosted
+}
+
+func validateUploadProviderConfig(config runtimeConfig) error {
+	return uploads.ValidateS3StorageConfig(uploadS3StorageConfig(config))
+}
+
+func uploadProviderConfigRequested(config runtimeConfig) bool {
+	if config.UploadS3ProviderConfigRequested {
+		return true
+	}
+	for _, value := range []string{
+		config.UploadS3Region,
+		config.UploadS3Bucket,
+		config.UploadS3KMSKeyID,
+		config.UploadS3Endpoint,
+		string(config.UploadS3AddressingStyle),
+		config.UploadS3TLSCAFile,
+		config.UploadPublicBaseURL,
+	} {
+		if value != "" {
+			return true
+		}
+	}
+	return config.UploadS3RawPrefix != uploadS3RawPrefixDefault ||
+		config.UploadS3VariantPrefix != uploadS3VariantPrefixDefault
+}
+
+func uploadS3ProviderEnvironmentRequested(lookup envLookup) bool {
+	for _, name := range []string{
+		uploadS3RegionEnvironment,
+		uploadS3BucketEnvironment,
+		uploadS3KMSKeyIDEnvironment,
+		uploadS3EndpointEnvironment,
+		uploadS3AddressingStyleEnvironment,
+		uploadS3TLSCAFileEnvironment,
+		uploadPublicBaseURLEnvironment,
+	} {
+		if _, present := lookup(name); present {
+			return true
+		}
+	}
+	for name, defaultValue := range map[string]string{
+		uploadS3RawPrefixEnvironment:     uploadS3RawPrefixDefault,
+		uploadS3VariantPrefixEnvironment: uploadS3VariantPrefixDefault,
+	} {
+		if value, present := lookup(name); present && strings.TrimSpace(value) != defaultValue {
+			return true
+		}
+	}
+	return false
+}
+
+func uploadS3StringFromEnv(lookup envLookup, name string, fallback string) string {
+	if value, present := lookup(name); present {
+		return value
+	}
+	return fallback
+}
+
+func uploadS3ForbiddenEnvironmentRequested(lookup envLookup) bool {
+	for _, name := range []string{
+		"ZAPNA_CORE_UPLOAD_S3_USE_PATH_STYLE",
+		"ZAPNA_CORE_UPLOAD_S3_ALLOW_INSECURE_TEST_ENDPOINT",
+		"ZAPNA_CORE_UPLOAD_S3_INSECURE_SKIP_VERIFY",
+		"ZAPNA_CORE_UPLOAD_S3_ACCESS_KEY_ID",
+		"ZAPNA_CORE_UPLOAD_S3_SECRET_ACCESS_KEY",
+		"ZAPNA_CORE_UPLOAD_S3_SESSION_TOKEN",
+	} {
+		if _, present := lookup(name); present {
+			return true
+		}
+	}
+	return false
 }
 
 func uploadReadinessConsumerAuthConfigured(config runtimeConfig) bool {

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -203,26 +205,187 @@ func TestUploadStorageReferenceRuntimeConfigurationAcceptsPrimaryAndDecryptOnlyK
 	}
 }
 
-func TestUploadRuntimeClamdAndWorkerConfigurationFailsClosed(t *testing.T) {
-	valid := runtimeConfig{
-		Environment:         api.EnvironmentStaging,
-		RegistryDatabaseURL: "postgres://database",
-		UploadS3Region:      "ap-south-1", UploadS3Bucket: "private", UploadS3KMSKeyID: "kms-key",
-		UploadS3Endpoint:  "https://objects.staging.internal.example",
-		UploadS3RawPrefix: "raw", UploadS3VariantPrefix: "variants",
-		UploadStorageRefPrimaryID:        "primary",
-		UploadStorageRefPrimaryKeyBase64: base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x61}, 32)),
-		UploadFinalizerActorID:           uploadRuntimeActorID,
-		UploadClamdNetwork:               "tcp", UploadClamdAddress: "clamd:3310",
-		UploadClamdDialTimeout: 3 * time.Second, UploadClamdScanTimeout: 60 * time.Second,
-		UploadClamdMaximumStreamBytes: uploads.RequiredClamdMaxFileSizeBytes,
-		UploadClamdMaxScanSizeBytes:   uploads.RequiredClamdMaxScanSizeBytes,
-		UploadClamdMaxFileSizeBytes:   uploads.RequiredClamdMaxFileSizeBytes,
-		UploadClamdMaxRecursion:       uploads.RequiredClamdMaxRecursion,
-		UploadClamdMaxFiles:           uploads.RequiredClamdMaxFiles,
-		UploadClamdAlertExceedsMax:    true,
-		UploadWorkerPollInterval:      2 * time.Second, UploadWorkerBatchSize: 16, UploadWorkerConcurrency: 2,
+func TestUploadRuntimeConfigLoadsProviderNeutralS3Environment(t *testing.T) {
+	env := validUploadRuntimeEnvironmentForTest()
+	config, err := loadRuntimeConfig(nil, env.lookup)
+	if err != nil {
+		t.Fatalf("load upload runtime configuration: %v", err)
 	}
+	if config.UploadS3Region != "self-hosted-region" || config.UploadS3Bucket != "private-uploads" ||
+		config.UploadS3KMSKeyID != "openbao/transit/zapna-uploads" || config.UploadS3RawPrefix != "incoming" ||
+		config.UploadS3VariantPrefix != "processed" || config.UploadS3Endpoint != "https://objects.internal.example" ||
+		config.UploadS3AddressingStyle != uploads.S3AddressingPath || config.UploadS3TLSCAFile != "/run/secrets/object-store-ca.pem" ||
+		config.UploadPublicBaseURL != "https://images.example.test" {
+		t.Fatalf("provider-neutral upload configuration = %#v", config)
+	}
+	providerConfig := uploadS3StorageConfig(config)
+	if providerConfig.AddressingStyle != uploads.S3AddressingPath ||
+		providerConfig.TLSCAFile != "/run/secrets/object-store-ca.pem" || providerConfig.AllowInsecureTestEndpoint {
+		t.Fatalf("S3 provider configuration = %#v", providerConfig)
+	}
+}
+
+func TestUploadRuntimePartialProviderEnvironmentFailsClosed(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		key   string
+		value string
+	}{
+		{name: "region", key: "ZAPNA_CORE_UPLOAD_S3_REGION", value: "self-hosted-region"},
+		{name: "bucket", key: "ZAPNA_CORE_UPLOAD_S3_BUCKET", value: "private-uploads"},
+		{name: "KMS key", key: "ZAPNA_CORE_UPLOAD_S3_KMS_KEY_ID", value: "openbao/transit/zapna-uploads"},
+		{name: "endpoint", key: "ZAPNA_CORE_UPLOAD_S3_ENDPOINT", value: "https://objects.internal.example"},
+		{name: "whitespace endpoint", key: "ZAPNA_CORE_UPLOAD_S3_ENDPOINT", value: "   "},
+		{name: "addressing style", key: "ZAPNA_CORE_UPLOAD_S3_ADDRESSING_STYLE", value: "path"},
+		{name: "TLS CA", key: "ZAPNA_CORE_UPLOAD_S3_TLS_CA_FILE", value: "/run/secrets/object-store-ca.pem"},
+		{name: "whitespace TLS CA", key: "ZAPNA_CORE_UPLOAD_S3_TLS_CA_FILE", value: "   "},
+		{name: "raw prefix", key: "ZAPNA_CORE_UPLOAD_S3_RAW_PREFIX", value: "incoming"},
+		{name: "variant prefix", key: "ZAPNA_CORE_UPLOAD_S3_VARIANT_PREFIX", value: "processed"},
+		{name: "public base", key: "ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL", value: "https://images.example.test"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			env := testEnv{test.key: test.value}
+			if _, err := loadRuntimeConfig(nil, env.lookup); err == nil {
+				t.Fatalf("partial provider configuration error = %v", err)
+			}
+		})
+	}
+
+	for _, test := range []struct {
+		name  string
+		key   string
+		value string
+	}{
+		{name: "unchanged raw default", key: "ZAPNA_CORE_UPLOAD_S3_RAW_PREFIX", value: "raw"},
+		{name: "unchanged variant default", key: "ZAPNA_CORE_UPLOAD_S3_VARIANT_PREFIX", value: "variants"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			env := testEnv{test.key: test.value}
+			if _, err := loadRuntimeConfig(nil, env.lookup); err != nil {
+				t.Fatalf("default-only provider configuration error = %v", err)
+			}
+		})
+	}
+}
+
+func TestUploadRuntimeProviderEnvironmentPreservesSharedValidationAuthority(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		key   string
+		value string
+	}{
+		{name: "region whitespace", key: "ZAPNA_CORE_UPLOAD_S3_REGION", value: " self-hosted-region"},
+		{name: "bucket whitespace", key: "ZAPNA_CORE_UPLOAD_S3_BUCKET", value: "private-uploads "},
+		{name: "KMS key whitespace", key: "ZAPNA_CORE_UPLOAD_S3_KMS_KEY_ID", value: " openbao/transit/zapna-uploads"},
+		{name: "raw prefix whitespace", key: "ZAPNA_CORE_UPLOAD_S3_RAW_PREFIX", value: " incoming"},
+		{name: "variant prefix whitespace", key: "ZAPNA_CORE_UPLOAD_S3_VARIANT_PREFIX", value: "processed "},
+		{name: "endpoint whitespace", key: "ZAPNA_CORE_UPLOAD_S3_ENDPOINT", value: " https://objects.internal.example"},
+		{name: "addressing style whitespace", key: "ZAPNA_CORE_UPLOAD_S3_ADDRESSING_STYLE", value: "path "},
+		{name: "TLS CA whitespace", key: "ZAPNA_CORE_UPLOAD_S3_TLS_CA_FILE", value: " /run/secrets/object-store-ca.pem"},
+		{name: "public base whitespace", key: "ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL", value: "https://images.example.test "},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			env := validUploadRuntimeEnvironmentForTest()
+			env[test.key] = test.value
+			if _, err := loadRuntimeConfig(nil, env.lookup); err == nil {
+				t.Fatal("noncanonical provider environment was normalized before shared validation")
+			}
+		})
+	}
+}
+
+func TestUploadRuntimeConfigRejectsLegacyAddressingAndTLSBypassEnvironment(t *testing.T) {
+	for _, key := range []string{
+		"ZAPNA_CORE_UPLOAD_S3_USE_PATH_STYLE",
+		"ZAPNA_CORE_UPLOAD_S3_ALLOW_INSECURE_TEST_ENDPOINT",
+		"ZAPNA_CORE_UPLOAD_S3_INSECURE_SKIP_VERIFY",
+		"ZAPNA_CORE_UPLOAD_S3_ACCESS_KEY_ID",
+		"ZAPNA_CORE_UPLOAD_S3_SECRET_ACCESS_KEY",
+		"ZAPNA_CORE_UPLOAD_S3_SESSION_TOKEN",
+	} {
+		t.Run(key, func(t *testing.T) {
+			env := validUploadRuntimeEnvironmentForTest()
+			env[key] = "true"
+			if key == "ZAPNA_CORE_UPLOAD_S3_USE_PATH_STYLE" {
+				delete(env, "ZAPNA_CORE_UPLOAD_S3_ADDRESSING_STYLE")
+			}
+			if _, err := loadRuntimeConfig(nil, env.lookup); err == nil {
+				t.Fatalf("forbidden upload provider environment %s was accepted", key)
+			}
+		})
+	}
+}
+
+func TestUploadRuntimeInvalidProviderConfigurationCannotSilentlyDisable(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		mutate func(*runtimeConfig)
+	}{
+		{name: "HTTP staging endpoint", mutate: func(config *runtimeConfig) { config.UploadS3Endpoint = "http://objects.staging.internal.example" }},
+		{name: "missing addressing style", mutate: func(config *runtimeConfig) { config.UploadS3AddressingStyle = "" }},
+		{name: "whitespace TLS CA", mutate: func(config *runtimeConfig) { config.UploadS3TLSCAFile = " " }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			config := validUploadRuntimeConfigForTest()
+			test.mutate(&config)
+			if _, err := buildProductionUploadRuntime(config, nil); err == nil {
+				t.Fatal("requested invalid provider configuration silently disabled the upload runtime")
+			}
+		})
+	}
+}
+
+func TestUploadProviderConfigRequestedUsesOneCompleteSignalSet(t *testing.T) {
+	defaults := runtimeConfig{UploadS3RawPrefix: "raw", UploadS3VariantPrefix: "variants"}
+	if uploadProviderConfigRequested(defaults) {
+		t.Fatal("default prefixes requested the upload provider")
+	}
+	for _, test := range []struct {
+		name   string
+		mutate func(*runtimeConfig)
+	}{
+		{name: "explicit environment signal", mutate: func(config *runtimeConfig) { config.UploadS3ProviderConfigRequested = true }},
+		{name: "region", mutate: func(config *runtimeConfig) { config.UploadS3Region = "region" }},
+		{name: "bucket", mutate: func(config *runtimeConfig) { config.UploadS3Bucket = "bucket" }},
+		{name: "KMS key", mutate: func(config *runtimeConfig) { config.UploadS3KMSKeyID = "key" }},
+		{name: "endpoint", mutate: func(config *runtimeConfig) { config.UploadS3Endpoint = "https://objects.internal.example" }},
+		{name: "whitespace endpoint", mutate: func(config *runtimeConfig) { config.UploadS3Endpoint = " " }},
+		{name: "addressing style", mutate: func(config *runtimeConfig) { config.UploadS3AddressingStyle = uploads.S3AddressingPath }},
+		{name: "TLS CA", mutate: func(config *runtimeConfig) { config.UploadS3TLSCAFile = "/run/secrets/ca.pem" }},
+		{name: "public base", mutate: func(config *runtimeConfig) { config.UploadPublicBaseURL = "https://images.example.test" }},
+		{name: "raw prefix override", mutate: func(config *runtimeConfig) { config.UploadS3RawPrefix = "incoming" }},
+		{name: "invalid empty raw prefix", mutate: func(config *runtimeConfig) { config.UploadS3RawPrefix = "" }},
+		{name: "variant prefix override", mutate: func(config *runtimeConfig) { config.UploadS3VariantPrefix = "processed" }},
+		{name: "invalid empty variant prefix", mutate: func(config *runtimeConfig) { config.UploadS3VariantPrefix = "" }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			config := defaults
+			test.mutate(&config)
+			if !uploadProviderConfigRequested(config) {
+				t.Fatal("provider configuration signal was ignored")
+			}
+		})
+	}
+}
+
+func TestUploadRuntimeConfigDoesNotOwnS3CredentialSecrets(t *testing.T) {
+	typeOfConfig := reflect.TypeOf(runtimeConfig{})
+	for index := 0; index < typeOfConfig.NumField(); index++ {
+		fieldName := typeOfConfig.Field(index).Name
+		if !strings.HasPrefix(fieldName, "UploadS3") {
+			continue
+		}
+		normalized := strings.ToLower(fieldName)
+		for _, forbidden := range []string{"accesskey", "secretkey", "sessiontoken", "credential"} {
+			if strings.Contains(normalized, forbidden) {
+				t.Fatalf("runtimeConfig contains direct S3 credential field %q", fieldName)
+			}
+		}
+	}
+}
+
+func TestUploadRuntimeClamdAndWorkerConfigurationFailsClosed(t *testing.T) {
+	valid := validUploadRuntimeConfigForTest()
 	if err := validateRuntimeUploadConfig(valid); err != nil {
 		t.Fatal(err)
 	}
@@ -230,6 +393,11 @@ func TestUploadRuntimeClamdAndWorkerConfigurationFailsClosed(t *testing.T) {
 		name   string
 		mutate func(*runtimeConfig)
 	}{
+		{"missing endpoint", func(value *runtimeConfig) { value.UploadS3Endpoint = "" }},
+		{"HTTP endpoint", func(value *runtimeConfig) { value.UploadS3Endpoint = "http://objects.staging.internal.example" }},
+		{"missing addressing style", func(value *runtimeConfig) { value.UploadS3AddressingStyle = "" }},
+		{"misspelled addressing style", func(value *runtimeConfig) { value.UploadS3AddressingStyle = "virtual-hosted" }},
+		{"whitespace TLS CA", func(value *runtimeConfig) { value.UploadS3TLSCAFile = " " }},
 		{"missing clamd", func(value *runtimeConfig) { value.UploadClamdAddress = "" }},
 		{"undersized scan", func(value *runtimeConfig) { value.UploadClamdMaxScanSizeBytes-- }},
 		{"undersized file", func(value *runtimeConfig) { value.UploadClamdMaxFileSizeBytes-- }},
@@ -250,6 +418,47 @@ func TestUploadRuntimeClamdAndWorkerConfigurationFailsClosed(t *testing.T) {
 				t.Fatal("invalid upload runtime configuration accepted")
 			}
 		})
+	}
+}
+
+func validUploadRuntimeConfigForTest() runtimeConfig {
+	return runtimeConfig{
+		Environment:         api.EnvironmentStaging,
+		RegistryDatabaseURL: "postgres://database",
+		UploadS3Region:      "ap-south-1", UploadS3Bucket: "private", UploadS3KMSKeyID: "kms-key",
+		UploadS3Endpoint: "https://objects.staging.internal.example", UploadS3AddressingStyle: uploads.S3AddressingVirtualHosted,
+		UploadS3RawPrefix: "raw", UploadS3VariantPrefix: "variants", UploadS3TLSCAFile: "/run/secrets/object-store-ca.pem",
+		UploadStorageRefPrimaryID:        "primary",
+		UploadStorageRefPrimaryKeyBase64: base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x61}, 32)),
+		UploadFinalizerActorID:           uploadRuntimeActorID,
+		UploadClamdNetwork:               "tcp", UploadClamdAddress: "clamd:3310",
+		UploadClamdDialTimeout: 3 * time.Second, UploadClamdScanTimeout: 60 * time.Second,
+		UploadClamdMaximumStreamBytes: uploads.RequiredClamdMaxFileSizeBytes,
+		UploadClamdMaxScanSizeBytes:   uploads.RequiredClamdMaxScanSizeBytes,
+		UploadClamdMaxFileSizeBytes:   uploads.RequiredClamdMaxFileSizeBytes,
+		UploadClamdMaxRecursion:       uploads.RequiredClamdMaxRecursion,
+		UploadClamdMaxFiles:           uploads.RequiredClamdMaxFiles,
+		UploadClamdAlertExceedsMax:    true,
+		UploadWorkerPollInterval:      2 * time.Second, UploadWorkerBatchSize: 16, UploadWorkerConcurrency: 2,
+	}
+}
+
+func validUploadRuntimeEnvironmentForTest() testEnv {
+	return testEnv{
+		"ZAPNA_DATABASE_URL":                               "postgres://database",
+		"ZAPNA_CORE_UPLOAD_S3_REGION":                      "self-hosted-region",
+		"ZAPNA_CORE_UPLOAD_S3_BUCKET":                      "private-uploads",
+		"ZAPNA_CORE_UPLOAD_S3_KMS_KEY_ID":                  "openbao/transit/zapna-uploads",
+		"ZAPNA_CORE_UPLOAD_S3_RAW_PREFIX":                  "incoming",
+		"ZAPNA_CORE_UPLOAD_S3_VARIANT_PREFIX":              "processed",
+		"ZAPNA_CORE_UPLOAD_S3_ENDPOINT":                    "https://objects.internal.example",
+		"ZAPNA_CORE_UPLOAD_S3_ADDRESSING_STYLE":            "path",
+		"ZAPNA_CORE_UPLOAD_S3_TLS_CA_FILE":                 "/run/secrets/object-store-ca.pem",
+		"ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL":                "https://images.example.test",
+		"ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_ID":         "primary",
+		"ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_KEY_BASE64": base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x71}, 32)),
+		"ZAPNA_CORE_UPLOAD_FINALIZER_ACTOR_ID":             uploadRuntimeActorID,
+		"ZAPNA_CORE_UPLOAD_CLAMD_ADDRESS":                  "clamd:3310",
 	}
 }
 
