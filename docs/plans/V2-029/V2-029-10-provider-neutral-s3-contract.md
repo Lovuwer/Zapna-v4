@@ -56,7 +56,14 @@ field.
 - Modify: services/core/cmd/core/upload_runtime.go in Task 2 only for the
   mechanical existing-bool-to-addressing-enum bridge required to keep the
   repository compiling; Task 4 still owns the environment contract
-- Modify: services/core/internal/uploads/storage_s3_integration_test.go
+- Modify: services/core/cmd/core/upload_runtime_test.go in Task 2 only to add
+  the now-required private HTTPS endpoint to the existing valid staging fixture;
+  Task 4 still owns the new environment parsing/negative test matrix
+- Modify: services/core/internal/uploads/storage_s3_integration_test.go in Task
+  2 only for the mechanical integration-tag enum callsite, then in Task 3 for
+  KMS authority coverage
+- Modify: services/core/cmd/core/upload_public_postgres_integration_test.go in
+  Task 2 only for the mechanical integration-tag enum callsite
 - Modify: services/core/internal/uploads/observability.go
 - Modify: services/core/internal/uploads/observability_test.go
 - Create: services/core/internal/uploads/stock_sheet_source.go
@@ -132,7 +139,15 @@ Use this exact addressing vocabulary:
         S3AddressingVirtualHosted S3AddressingStyle = "virtual_hosted"
     )
 
-The production table must accept https://objects.internal.example with either explicit addressing style and reject empty endpoint, HTTP, userinfo, query, fragment, missing host, and any TLS-insecure flag. Environment is a closed enum (`local`, `ci`, `test`, `staging`, `production`); unknown or misspelled values fail startup. Only `local`, `ci`, and `test` may use HTTP, and only when AllowInsecureTestEndpoint is true.
+The production table must accept `https://objects.internal.example` with either
+explicit addressing style and reject empty endpoint, HTTP, userinfo, query,
+fragment, missing host, and any TLS-insecure flag. Environment is a closed enum
+(`local`, `ci`, `test`, `staging`, `production`); unknown or misspelled values
+fail startup. Only `local`, `ci`, and `test` may use HTTP, and only when
+`AllowInsecureTestEndpoint` is true. Public serving origins must reject
+userinfo, query, fragment, and loopback hosts (`localhost`, `127.0.0.0/8`, and
+`::1`) so a production-facing URL cannot silently resolve back to the single
+node.
 
 - [ ] **Step 2: Run RED**
 
@@ -172,6 +187,20 @@ new environment variable or change runtime validation yet; Task 4 owns that
 contract. This narrow bridge prevents a broken intermediate commit without
 retaining a duplicate compatibility field in the storage module.
 
+Apply the same addressing-field conversion to the existing integration-tag
+config literals in `storage_s3_integration_test.go` and
+`upload_public_postgres_integration_test.go`. Because the accepted Compose
+fixture intentionally uses the local HTTP MinIO endpoint, those literals must
+also opt in explicitly with `AllowInsecureTestEndpoint: true`; this preserves
+their existing test-only behavior under the new fail-closed policy. Exercise at
+least one focused constructor/config regression so the opt-in is validated at
+runtime, not only by compilation. Compile both integration-tag packages with an
+empty test pattern so the task cannot leave optional builds broken without
+requiring live services.
+Update only the existing valid staging runtime fixture in
+`upload_runtime_test.go` with an explicit private HTTPS endpoint so it reflects
+the new static invariant; do not add Task 4's environment parsing matrix early.
+
 - [ ] **Step 4: Run GREEN and the complete uploads package**
 
     Push-Location services/core
@@ -180,11 +209,17 @@ retaining a duplicate compatibility field in the storage module.
     Pop-Location
     exit $code
 
+    Push-Location services/core
+    go test -tags=integration ./internal/uploads ./cmd/core -run "^$" -count=1
+    $code=$LASTEXITCODE
+    Pop-Location
+    exit $code
+
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
-    git add services/core/internal/uploads/storage_s3_config.go services/core/internal/uploads/storage_s3_config_test.go services/core/internal/uploads/storage_s3.go services/core/internal/uploads/storage_s3_test.go services/core/internal/transporttls services/core/cmd/core/upload_runtime.go
+    git add services/core/internal/uploads/storage_s3_config.go services/core/internal/uploads/storage_s3_config_test.go services/core/internal/uploads/storage_s3.go services/core/internal/uploads/storage_s3_test.go services/core/internal/uploads/storage_s3_integration_test.go services/core/internal/transporttls services/core/cmd/core/upload_runtime.go services/core/cmd/core/upload_runtime_test.go services/core/cmd/core/upload_public_postgres_integration_test.go
     git commit -m "refactor: generalize V2-029 S3 configuration"
 
 ### Task 3: Generalize KMS And Provider Authority Checks
