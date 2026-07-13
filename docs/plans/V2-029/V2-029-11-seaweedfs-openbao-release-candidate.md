@@ -550,7 +550,7 @@ packable until cleanup and secret-material verification succeed.
 
     node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts test-down --compose infra/v2-029-upload-evidence/compose.yaml --test-compose infra/v2-029-upload-evidence/compose.test.yaml --secrets-root $env:TEMP/v2-029-upload-test-secrets --remove-secrets --report-file $env:TEMP/v2-029-upload-test-artifacts/rc-stack-cleanup.json
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
     git add infra/v2-029-upload-evidence/compose.test.yaml scripts/v2-029/upload-rc-stack.ts scripts/v2-029/upload-rc-stack.test.mjs
     git commit -m "test: isolate V2-029 synthetic stack secrets"
