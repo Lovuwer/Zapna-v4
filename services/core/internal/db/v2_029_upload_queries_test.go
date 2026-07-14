@@ -42,6 +42,17 @@ func TestV2029UploadSupportQueriesAcceptOnlyServerAuthoritativeScope(t *testing.
 	assertExactStructFields(t, reflect.TypeOf(ResolveV2029UploadSupportCaseParams{}), "ActorID", "CaseID", "UploadID")
 }
 
+func TestV2029VariantOriginQueryUsesOnlyFixedScopeAndOpaqueToken(t *testing.T) {
+	t.Parallel()
+
+	assertExactStructFields(t, reflect.TypeOf(ListV2029VariantOriginCandidatesParams{}),
+		"TenantID", "StoreID", "OutletID", "OpaqueReference")
+	assertExactStructFields(t, reflect.TypeOf(V2029VariantOriginCandidate{}),
+		"TenantID", "StoreID", "OutletID", "VariantID", "ParentUploadID", "VariantName",
+		"ContentSHA256", "PublicReference", "StorageReferenceEnvelope", "OpaqueReference",
+		"ParentKind", "ParentState", "ParentScanState", "ParentProcessingState")
+}
+
 func assertExactStructFields(t *testing.T, typ reflect.Type, want ...string) {
 	t.Helper()
 

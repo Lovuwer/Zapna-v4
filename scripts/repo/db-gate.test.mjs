@@ -297,6 +297,33 @@ test("V2-029 database gate rejects drift in the sealed ready-source projection",
   }
 });
 
+test("V2-029 database gate rejects drift in the private variant-origin projection", async () => {
+  const canonical = validV2029UploadQueriesFixture();
+  const drifts = [
+    ["wildcard projection", "SELECT variant.tenant_id,", "SELECT variant.*,"],
+    ["missing exact token", "  AND variant.opaque_reference = @opaque_reference::text\n", ""],
+    ["unbounded duplicate detection", "LIMIT 2;", ""],
+    ["missing parent state", "       parent.state AS parent_state,\n", ""],
+  ];
+
+  for (const [name, expected, replacement] of drifts) {
+    const root = await fixtureRoot(`zapna-db-gate-v2029-variant-origin-${name.replaceAll(" ", "-")}`);
+    await writeV2029Migration(root, validV2029UploadMigrationFixture());
+    await writeV2029Queries(root, mutateV2029QueryDefinition(
+      canonical,
+      "ListV2029VariantOriginCandidates",
+      (definition) => definition.replace(expected, replacement),
+    ));
+
+    const checks = await dbGate.collectDatabaseMigrationChecks(root);
+    assert.equal(
+      checks.find((check) => check.code === "DRIFT-DB-V2-029-SAFE-QUERY")?.status,
+      "fail",
+      `${name} must fail the recurring private origin-projection gate`,
+    );
+  }
+});
+
 test("V2-029 database gate rejects multiple sqlc owners and raw facade SQL", async () => {
   const drifts = [
     {
@@ -553,6 +580,7 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
     ["GetV2029CleanProductImageReadiness", "safe."],
     ["InsertV2029ProductImageVariantSet", "upload."],
     ["ListV2029ProductImageVariants", ""],
+    ["ListV2029VariantOriginCandidates", "variant."],
     ["ListV2029UploadGuardSnapshot", ""],
     ["ListV2029LiveStorageReferenceInventory", ""],
   ];

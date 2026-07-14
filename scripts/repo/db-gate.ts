@@ -659,6 +659,7 @@ const v2029TenantScopedQueryNames = [
   "GetV2029CleanProductImageReadiness",
   "InsertV2029ProductImageVariantSet",
   "ListV2029ProductImageVariants",
+  "ListV2029VariantOriginCandidates",
   "ListV2029VariantActivationCandidates",
   "ActivateV2029ProductImageVariantAuthority",
   "CountV2029VariantActivationPending",
@@ -5370,6 +5371,7 @@ function v2029TenantQueryScopeIsStrict(sql) {
   const aliasedScopeQueries = new Map([
     ["GetV2029CleanProductImageReadiness", "safe"],
     ["InsertV2029ProductImageVariantSet", "upload"],
+    ["ListV2029VariantOriginCandidates", "variant"],
   ]);
   return v2029TenantScopedQueryNames.every((queryName) => {
     const queries = sqlcNamedQueries(sql, queryName);
@@ -5578,7 +5580,13 @@ function v2029ReadProjectionQueriesAreStrict(sql) {
         "safe.processing_state = 'complete'",
         "(SELECT COUNT(*) FROM product_image_variant variant WHERE variant.tenant_id = safe.tenant_id AND variant.store_id = safe.store_id AND variant.outlet_id = safe.outlet_id AND variant.parent_upload_id = safe.upload_id) = 3",
       ],
-    })
+    }) &&
+    v2029NamedQueryBodyIsExact(
+      sql,
+      "ListV2029VariantOriginCandidates",
+      "many",
+      "SELECT variant.tenant_id, variant.store_id, variant.outlet_id, variant.variant_id, variant.parent_upload_id, variant.variant_name, variant.content_sha256, variant.public_reference, variant.storage_reference_envelope, variant.opaque_reference, parent.kind AS parent_kind, parent.state AS parent_state, parent.scan_state AS parent_scan_state, parent.processing_state AS parent_processing_state FROM product_image_variant variant JOIN upload_object parent ON parent.tenant_id = variant.tenant_id AND parent.store_id = variant.store_id AND parent.outlet_id = variant.outlet_id AND parent.upload_id = variant.parent_upload_id AND parent.kind = variant.parent_kind WHERE variant.tenant_id = @tenant_id::uuid AND variant.store_id = @store_id::uuid AND variant.outlet_id = @outlet_id::uuid AND variant.opaque_reference = @opaque_reference::text ORDER BY variant.variant_id LIMIT 2",
+    )
   );
 }
 

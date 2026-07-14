@@ -1932,6 +1932,100 @@ func (q *Queries) ListV2029VariantActivationCandidates(ctx context.Context, arg 
 	return items, nil
 }
 
+const listV2029VariantOriginCandidates = `-- name: ListV2029VariantOriginCandidates :many
+SELECT variant.tenant_id,
+       variant.store_id,
+       variant.outlet_id,
+       variant.variant_id,
+       variant.parent_upload_id,
+       variant.variant_name,
+       variant.content_sha256,
+       variant.public_reference,
+       variant.storage_reference_envelope,
+       variant.opaque_reference,
+       parent.kind AS parent_kind,
+       parent.state AS parent_state,
+       parent.scan_state AS parent_scan_state,
+       parent.processing_state AS parent_processing_state
+FROM product_image_variant variant
+JOIN upload_object parent
+  ON parent.tenant_id = variant.tenant_id
+ AND parent.store_id = variant.store_id
+ AND parent.outlet_id = variant.outlet_id
+ AND parent.upload_id = variant.parent_upload_id
+ AND parent.kind = variant.parent_kind
+WHERE variant.tenant_id = $1::uuid
+  AND variant.store_id = $2::uuid
+  AND variant.outlet_id = $3::uuid
+  AND variant.opaque_reference = $4::text
+ORDER BY variant.variant_id
+LIMIT 2
+`
+
+type ListV2029VariantOriginCandidatesParams struct {
+	TenantID        string
+	StoreID         string
+	OutletID        string
+	OpaqueReference string
+}
+
+type ListV2029VariantOriginCandidatesRow struct {
+	TenantID                 string
+	StoreID                  string
+	OutletID                 string
+	VariantID                string
+	ParentUploadID           string
+	VariantName              string
+	ContentSHA256            []byte
+	PublicReference          string
+	StorageReferenceEnvelope []byte
+	OpaqueReference          pgtype.Text
+	ParentKind               string
+	ParentState              string
+	ParentScanState          string
+	ParentProcessingState    string
+}
+
+func (q *Queries) ListV2029VariantOriginCandidates(ctx context.Context, arg ListV2029VariantOriginCandidatesParams) ([]ListV2029VariantOriginCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listV2029VariantOriginCandidates,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.OpaqueReference,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListV2029VariantOriginCandidatesRow{}
+	for rows.Next() {
+		var i ListV2029VariantOriginCandidatesRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.OutletID,
+			&i.VariantID,
+			&i.ParentUploadID,
+			&i.VariantName,
+			&i.ContentSHA256,
+			&i.PublicReference,
+			&i.StorageReferenceEnvelope,
+			&i.OpaqueReference,
+			&i.ParentKind,
+			&i.ParentState,
+			&i.ParentScanState,
+			&i.ParentProcessingState,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markV2029UploadFinalizePending = `-- name: MarkV2029UploadFinalizePending :one
 UPDATE upload_object
 SET state = 'finalize_pending',

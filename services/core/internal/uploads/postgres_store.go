@@ -94,6 +94,19 @@ func (store *PostgresUploadStore) WithReadyStockSheetSourceTenant(
 	})
 }
 
+func (store *PostgresUploadStore) WithVariantOriginTenant(
+	ctx context.Context,
+	request UploadRequestContext,
+	fn func(context.Context, variantOriginTransaction) error,
+) error {
+	if fn == nil {
+		return ErrUploadConfiguration
+	}
+	return store.withTenant(ctx, request, func(ctx context.Context, transaction postgresUploadTransaction) error {
+		return fn(ctx, transaction)
+	})
+}
+
 func (store *PostgresUploadStore) WithInventoryTenant(
 	ctx context.Context,
 	request UploadRequestContext,
@@ -323,6 +336,30 @@ func (transaction postgresUploadTransaction) ListProductImageVariants(ctx contex
 		}
 	}
 	return variants, nil
+}
+
+func (transaction postgresUploadTransaction) ListVariantOriginCandidates(ctx context.Context, scope Scope, opaqueReference string) ([]variantOriginCandidate, error) {
+	rows, err := transaction.queries.ListV2029VariantOriginCandidates(ctx, coredb.ListV2029VariantOriginCandidatesParams{
+		TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID, OpaqueReference: opaqueReference,
+	})
+	if err != nil {
+		return nil, err
+	}
+	candidates := make([]variantOriginCandidate, 0, len(rows))
+	for _, row := range rows {
+		if !row.OpaqueReference.Valid {
+			return nil, ErrVariantOriginDenied
+		}
+		candidates = append(candidates, variantOriginCandidate{
+			Scope:    Scope{TenantID: row.TenantID, StoreID: row.StoreID, OutletID: row.OutletID},
+			UploadID: row.ParentUploadID, Kind: UploadKind(row.ParentKind), State: LifecycleState(row.ParentState),
+			ScanState: ScanState(row.ParentScanState), ProcessingState: ProcessingState(row.ParentProcessingState),
+			VariantID: row.VariantID, VariantName: VariantName(row.VariantName), SHA256: hex.EncodeToString(row.ContentSHA256),
+			PublicReference: row.PublicReference, OpaqueReference: row.OpaqueReference.String,
+			SealedStorageReference: append([]byte(nil), row.StorageReferenceEnvelope...),
+		})
+	}
+	return candidates, nil
 }
 
 func (transaction postgresUploadTransaction) MarkUploaded(ctx context.Context, expected uploadRecord, at time.Time) (uploadRecord, error) {
@@ -562,11 +599,13 @@ var _ UploadTransactions = (*PostgresUploadStore)(nil)
 var _ UploadFinalizationStore = (*PostgresUploadStore)(nil)
 var _ UploadAccessStore = (*PostgresUploadStore)(nil)
 var _ UploadReadinessStore = (*PostgresUploadStore)(nil)
+var _ VariantOriginStore = (*PostgresUploadStore)(nil)
 var _ StorageReferenceInventoryStore = (*PostgresUploadStore)(nil)
 var _ uploadTransaction = postgresUploadTransaction{}
 var _ uploadFinalizationTransaction = postgresUploadTransaction{}
 var _ uploadAccessTransaction = postgresUploadTransaction{}
 var _ uploadReadinessTransaction = postgresUploadTransaction{}
+var _ variantOriginTransaction = postgresUploadTransaction{}
 var _ storageReferenceInventoryTransaction = postgresUploadTransaction{}
 
 func uploadStateError(err error) error {
