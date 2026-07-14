@@ -352,7 +352,7 @@ Final Luna and Terra rereviews reported no unresolved P0-P2 finding.
 
 ### Task 4: Register A Private Origin Route And Capability
 
-- [ ] **Step 1: Add failing route/auth tests**
+- [x] **Step 1: Add failing route/auth tests**
 
 Register two private internal-listener routes:
 
@@ -371,7 +371,7 @@ resolver absence. A reusable static bearer credential is intentionally not
 claimed to be replay-proof; rotation is a guarded single-node secret update and
 restart. Certificate expiry is enforced by TLS validation.
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
     Push-Location services/core
     go test ./internal/api ./internal/httpserver ./cmd/core -run "Test.*VariantOrigin" -count=1
@@ -379,13 +379,13 @@ restart. Certificate expiry is enforced by TLS validation.
     Pop-Location
     exit $code
 
-- [ ] **Step 3: Reuse the scoped service-token resolver pattern and add distinct runtime configuration**
+- [x] **Step 3: Reuse the scoped service-token resolver pattern and add distinct runtime configuration**
 
 Required values are a dedicated actor ID, fixed tenant/store/outlet scope, and
 SHA-256 token hash distinct from parse/image readiness, admin, diagnostics,
 catalog, and finalizer identities.
 
-- [ ] **Step 4: Add a real private mTLS listener boundary**
+- [x] **Step 4: Add a real private mTLS listener boundary**
 
 Deepen the shared internal-listener construction with certificate, key, and
 client-CA secret-file configuration; require TLS 1.3 (or the repository's
@@ -408,18 +408,40 @@ Tests prove no duplicate workers, no private route on public, no public route on
 private unless explicitly allowlisted, partial-bind cleanup, signal shutdown,
 and one bounded readiness result for the combined process.
 
-- [ ] **Step 5: Wire handlers and the coordinated dual-listener runtime without changing ready-image or ready-for-parse routes; add the long-running `core` Compose service with both unexposed listener ports, and seed both internal route records in the additive migration**
-- [ ] **Step 6: Update the V2-029 API gate/fixtures from seven to nine exact route records, regenerate only the full core runtime contract, run route/DB parity and API drift gates, and prove storefront aliases/clients are unchanged**
-- [ ] **Step 7: Commit**
+- [x] **Step 5: Wire handlers and the coordinated dual-listener runtime without changing ready-image or ready-for-parse routes; add the long-running `core` Compose service with both unexposed listener ports, and seed both internal route records in the additive migration**
+- [x] **Step 6: Update the V2-029 API gate/fixtures from seven to nine exact route records, regenerate only the full core runtime contract, run route/DB parity and API drift gates, and prove storefront aliases/clients are unchanged**
+- [x] **Step 7: Commit**
 
     git add services/core/internal/authz services/core/internal/api services/core/internal/httpserver services/core/cmd/core services/core/internal/uploads services/core/internal/transporttls services/core/migrations packages/api-contracts infra/v2-029-upload-evidence scripts/v2-029 scripts/repo/api-gate.ts scripts/repo/api-gate.test.mjs
     git commit -m "feat: expose private variant origin"
+
+Task 4 review checkpoint (2026-07-14): implementation commit `14dc376` and
+review repair `84ee03d`. The focused route/auth Go command and full
+`go test ./...` exited 0; `go vet ./...` and
+`go test -tags integration ./... -run '^$' -count=1` exited 0. The V2-029
+API gate passed 81/81 tests, the Compose/synthetic contract suites passed
+90/90 tests, the migration gate passed 71/71 checks,
+`pnpm db:v2-029:sqlc:verify` exited 0, and API generation/drift verification
+commands exited 0 without storefront or generated-client changes. The released
+`202607100032_v2_029_internal_route_registry.sql` remained byte-identical to
+its accepted base, while the two new route rows moved to the later additive
+migration. A live base-to-head database upgrade was not captured locally
+because `ZAPNA_TEST_DATABASE_URL` was unavailable and the existing isolated
+harness supports fresh-to-head only; this is retained Task 6 evidence work,
+not a Task 4 slice blocker. Final Luna and Terra rereviews reported no
+remaining P0-P2 finding and returned `APPROVE_SLICE_SCOPE` /
+`BLOCK_NOT_PRODUCTION_READY`; the production-readiness block is only the
+future Tasks 5-6 gate.
 
 ### Task 5: Add Nginx Cache With Authenticated Origin
 
 - [ ] **Step 1: Write failing configuration tests**
 
-The Nginx test rejects any proxy_pass to SeaweedFS, S3 credential variable, object key header, raw/finalized route, cache key containing Authorization/cookies/query secrets, missing proxy TLS verification, missing client certificate, or unbounded cache.
+The Nginx test rejects any proxy_pass to SeaweedFS, S3 credential variable,
+object key header, raw/finalized route, cache key containing
+Authorization/cookies/query secrets, missing proxy TLS verification, missing
+client certificate, missing exact
+`proxy_set_header X-Internal-API-Version "1";`, or unbounded cache.
 
 The intended root-base location is below. If the already configured
 `PublicBaseURL` contains a validated path prefix, the generated tmpfs
@@ -455,6 +477,7 @@ not duplicated location-local policy:
     proxy_ssl_certificate_key /run/secrets/nginx_origin_client_key;
     proxy_pass_request_headers off;
     proxy_set_header Host zapna-variant-origin.internal;
+    proxy_set_header X-Internal-API-Version "1";
     proxy_set_header Authorization "Bearer ${ORIGIN_SERVICE_TOKEN}";
     proxy_set_header Cookie "";
     proxy_set_header X-Zapna-Tenant-ID "";
@@ -479,7 +502,7 @@ The generated runtime configuration lives on tmpfs and is created from a Docker 
 
 - [ ] **Step 3: Add Nginx 1.30.0 stable pinned by digest, a bounded persistent cache volume, public TLS only, internal origin networking, and health checks**
 - [ ] Extend the Compose verifier with edge/origin segmentation: Nginx joins edge+origin only, the long-running core joins origin+data, and neither Nginx nor core can reach KMS directly; Nginx cannot reach Postgres, ClamAV, or SeaweedFS.
-- [ ] **Step 4: Add live tests for MISS, HIT, per-request authorization, cache lock, immutable key isolation, purge, core/origin outage, old-after-rotation credential, mTLS/SNI failure, query/cookie/header stripping, and raw-path denial**
+- [ ] **Step 4: Add live tests for MISS, HIT, per-request authorization, cache lock, immutable key isolation, purge, core/origin outage, old-after-rotation credential, mTLS/SNI failure, query/cookie/header stripping, and raw-path denial; require the exact `X-Internal-API-Version: 1` origin header and fail when it is absent or different**
 
 The decisive transition tests first populate a HIT, then disable the public
 variant guard or quarantine/cancel/delete the parent and require the next
