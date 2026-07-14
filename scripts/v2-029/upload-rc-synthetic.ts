@@ -5,7 +5,7 @@ import process from "node:process";
 import { createRequire } from "node:module";
 
 import { dockerComposePrefix, type ComposeTarget } from "./upload-rc-compose.ts";
-import { uploadRCDeploymentSecretEnvironment, uploadRCStartStackServices } from "./upload-rc-contract.ts";
+import { uploadRCDeploymentSecretEnvironment, uploadRCSyntheticStartStackServices } from "./upload-rc-contract.ts";
 import { renderSyntheticComposeOverride, requireCanonicalSyntheticBaseComposePath, requireCanonicalSyntheticTestComposePath, type SyntheticOverrideReport } from "./upload-rc-synthetic-compose.ts";
 import { freezeSyntheticComposeAuthority, validateSyntheticComposeAuthority, type FrozenSyntheticComposeAuthority } from "./upload-rc-synthetic-authority.ts";
 import { generateSyntheticInstanceID, requireSyntheticInstanceID, syntheticComposeProjectName, uploadRCSyntheticAuthorityFiles, uploadRCSyntheticGeneratedFiles, uploadRCSyntheticSecretFiles } from "./upload-rc-synthetic-contract.ts";
@@ -188,7 +188,7 @@ export function executeSyntheticTestUp(options: SyntheticStackOptions, dependenc
     runRequired(active.run, phases, syntheticComposeCommand(target, environment, "synthetic.storage_policy_applied", ["operator-bootstrap"], ["run", "--no-deps", "--rm", "storage-provision"]));
     runRequired(active.run, phases, syntheticComposeCommand(target, environment, "synthetic.storage_bootstrap_stopped", ["operator-bootstrap"], ["stop", "seaweed-bootstrap"]));
     runRequired(active.run, phases, syntheticComposeCommand(target, environment, "synthetic.storage_bootstrap_removed", ["operator-bootstrap"], ["rm", "-f", "seaweed-bootstrap"]));
-    runRequired(active.run, phases, syntheticComposeCommand(target, environment, "synthetic.stack_started", [], ["up", "-d", "--wait", "openbao", ...uploadRCStartStackServices]));
+    runRequired(active.run, phases, syntheticComposeCommand(target, environment, "synthetic.stack_started", ["verification"], ["up", "-d", "--wait", "openbao", ...uploadRCSyntheticStartStackServices]));
     runVerifiedPhase(active.run, phases, syntheticComposeCommand(target, environment, "synthetic.seaweed_runtime_image_verified", [], ["images", "-q", "seaweed"]), (stdout) =>
       requireExactSeaweedComposeImageID(stdout, seaweedImageID));
     const report = syntheticOperatorReport("test-up", phases, syntheticInstanceID);

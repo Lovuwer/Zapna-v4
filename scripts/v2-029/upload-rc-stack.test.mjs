@@ -56,6 +56,35 @@ function validComposeModel() {
     "seaweed-bootstrap": { ...service("example/seaweed", ["storage-bootstrap"]), image: uploadRCSeaweedPatchedImage, secrets: ["internal_ca_cert", "seaweed_tls_cert", "seaweed_tls_key"] },
     "storage-ingress": { ...productionService("example/caddy", ["storage-client", "storage-origin"]), healthcheck: { test: storageIngressHealthcheck }, secrets: ["storage_ingress_tls_cert", "storage_ingress_tls_key", "internal_ca_cert"] },
     clamd: { ...productionService("example/clamd", ["data"]), secrets: [] },
+    "database-migrate": {
+      build: { context: ".", dockerfile: "core.Dockerfile" },
+      platform: "linux/amd64",
+      environment: { ZAPNA_CORE_MIGRATIONS_DIR: "/workspace/services/core/migrations" },
+      healthcheck: { test: ["CMD", "true"] },
+      deploy: { resources: { limits: { cpus: "1", memory: "1G" } } },
+      networks: ["data"],
+      secrets: ["postgres_app_password"],
+      restart: "no",
+      depends_on: { postgres: { condition: "service_healthy" } },
+    },
+    "upload-cache-candidate": {
+      build: { context: ".", dockerfile: "core.Dockerfile" },
+      platform: "linux/amd64",
+      profiles: ["verification"],
+      environment: {
+        ZAPNA_UPLOAD_RC_SYNTHETIC: "true",
+        ZAPNA_CORE_UPLOAD_S3_ENDPOINT: uploadRCS3Endpoint,
+      },
+      healthcheck: { test: ["CMD", "true"] },
+      deploy: { resources: { limits: { cpus: "1", memory: "1G" } } },
+      networks: ["data", "storage-client"],
+      secrets: ["postgres_app_password", "internal_ca_cert", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring"],
+      restart: "no",
+      depends_on: {
+        "database-migrate": { condition: "service_completed_successfully" },
+        "storage-ingress": { condition: "service_healthy" },
+      },
+    },
     core: {
       build: { context: ".", dockerfile: "core.Dockerfile" },
       platform: "linux/amd64",
@@ -71,6 +100,10 @@ function validComposeModel() {
       networks: ["data", "storage-client", "variant-origin"],
       secrets: ["postgres_app_password", "internal_ca_cert", "core_internal_tls_cert", "core_internal_tls_key", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring", "upload_variant_origin_token"],
       restart: "unless-stopped",
+      depends_on: {
+        "database-migrate": { condition: "service_completed_successfully" },
+        "upload-cache-candidate": { condition: "service_completed_successfully", required: false },
+      },
     },
     "variant-cache": {
       ...productionService("example/nginx", ["edge", "variant-origin"]),
@@ -169,6 +202,36 @@ test("release candidate provides one isolated pinned OSS variant cache", async (
     const networks = Array.isArray(compose.services[name].networks) ? compose.services[name].networks : Object.keys(compose.services[name].networks ?? {});
     assert.ok(!networks.includes("edge") && !networks.includes("variant-origin"), `${name} is isolated from the cache boundary`);
   }
+});
+
+test("clean RC startup migrates then seeds through a verification-only product workflow before core", async () => {
+  const compose = parse(await readFile(activeComposePath, "utf8"));
+  const migration = compose.services?.["database-migrate"];
+  const candidate = compose.services?.["upload-cache-candidate"];
+  const core = compose.services?.core;
+
+  assert.ok(migration, "one-shot database migration service is required");
+  assert.deepEqual(migration.networks, ["data"]);
+  assert.deepEqual(migration.secrets, ["postgres_app_password"]);
+  assert.equal(migration.restart, "no");
+  assert.ok(candidate, "verification candidate service is required");
+  assert.deepEqual(candidate.profiles, ["verification"]);
+  assert.deepEqual(new Set(candidate.networks), new Set(["data", "storage-client"]));
+  assert.equal(candidate.restart, "no");
+  assert.deepEqual(core.depends_on["database-migrate"], { condition: "service_completed_successfully" });
+  assert.deepEqual(core.depends_on["upload-cache-candidate"], { condition: "service_completed_successfully", required: false });
+
+  const [candidateSource, migrationSource, migrationImplementation] = await Promise.all([
+    readFile(join(repoRoot, "services/core/internal/uploadrc/candidate.go"), "utf8"),
+    readFile(join(repoRoot, "services/core/cmd/core-migrate/main.go"), "utf8"),
+    readFile(join(repoRoot, "services/core/internal/databasemigrate/migrate.go"), "utf8"),
+  ]);
+  assert.match(candidateSource, /NewUploadService|\.Create\(/);
+  assert.match(candidateSource, /NewUploadFinalizer|\.Finalize\(/);
+  assert.doesNotMatch(candidateSource, /INSERT\s+INTO\s+(?:upload_object|product_image_variant)/i);
+  assert.doesNotMatch(candidateSource, /PutProcessedVariant|product_image_variant\s*\(/i);
+  assert.match(migrationSource, /databasemigrate\.Up/);
+  assert.match(migrationImplementation, /goose\.UpContext/);
 });
 
 test("variant cache image and secret ownership have one canonical contract", () => {
@@ -382,19 +445,21 @@ test("Seaweed runtime renderer validates source secrets before tmpfs-only config
   assert.doesNotMatch(source, /echo .*token|echo .*access|echo .*secret/i);
 });
 
-test("Postgres app role and test launcher share one SCRAM password authority", async () => {
-  const [composeSource, initSource, launcherSource, librarySource, rendererSource] = await Promise.all([
+test("Postgres app role and core launchers share one SCRAM password authority", async () => {
+  const [composeSource, initSource, launcherSource, librarySource, runtimeLibrarySource, rendererSource] = await Promise.all([
     readFile(activeComposePath, "utf8"),
     readFile(join(repoRoot, "infra/v2-029-upload-evidence/postgres/init/01-create-test-role.sh"), "utf8"),
     readFile(join(repoRoot, "infra/v2-029-upload-evidence/run-core-tests.sh"), "utf8"),
     readFile(join(repoRoot, "infra/v2-029-upload-evidence/lib/file-secret.lib"), "utf8"),
+    readFile(join(repoRoot, "infra/v2-029-upload-evidence/lib/core-runtime-environment.lib"), "utf8"),
     readFile(join(repoRoot, "infra/v2-029-upload-evidence/seaweed/render-seaweed-config.sh"), "utf8"),
   ]);
   assert.match(composeSource, /POSTGRES_INITDB_ARGS:\s*--auth-local=peer --auth-host=scram-sha-256/);
   assert.match(initSource, /\/run\/secrets\/postgres_app_password/);
   assert.match(initSource, /PASSWORD :'role_password'/);
   assert.match(launcherSource, /\/run\/secrets\/postgres_app_password/);
-  assert.match(launcherSource, /postgres:\/\/zapna_v2029_test:/);
+  assert.match(launcherSource, /load_zapna_database_environment \/run\/secrets\/postgres_app_password/);
+  assert.match(runtimeLibrarySource, /postgres:\/\/zapna_v2029_test:/);
   assert.match(launcherSource, /ZAPNA_TEST_TERMINAL_EVENT/);
   assert.match(launcherSource, /terminal_event_status=\$\(mktemp\)/);
   assert.match(launcherSource, /printf '%s\\n' "\$test_status" >"\$terminal_event_status"/);
@@ -404,10 +469,10 @@ test("Postgres app role and test launcher share one SCRAM password authority", a
   assert.doesNotMatch(launcherSource, /terminal_event_source|ulimit -f/);
   assert.match(librarySource, /read_bounded_file_secret/);
   assert.match(initSource, /read_bounded_file_secret \/run\/secrets\/postgres_app_password 32 128/);
-  assert.match(launcherSource, /read_bounded_file_secret \/run\/secrets\/postgres_app_password 32 128/);
+  assert.match(runtimeLibrarySource, /read_bounded_file_secret "\$1" 32 128/);
   assert.match(rendererSource, /read_bounded_file_secret \/run\/secrets\/openbao_transit_token 16 4096/);
   assert.doesNotMatch(initSource + launcherSource, /\*\[!A-Za-z0-9\._-\]\*/);
-  assert.doesNotMatch(composeSource + initSource + launcherSource, /trust|core_database_url/i);
+  assert.doesNotMatch(composeSource + initSource + launcherSource + runtimeLibrarySource, /trust|core_database_url/i);
 });
 
 test("Postgres init explicitly requires peer local auth and SCRAM host auth", async () => {
@@ -438,6 +503,8 @@ test("every service mount exactly matches its executable file-secret consumers",
     "storage-ingress": ["storage-ingress/Caddyfile"],
     "variant-cache": ["nginx/nginx.conf", "nginx/render-cache-config.sh", "nginx/origin-proxy-common.conf", "nginx/cache-mode-on.conf", "nginx/cache-mode-off.conf", "nginx/run-cache.sh"],
     clamd: [],
+    "database-migrate": ["run-core-migrate.sh", "lib/core-runtime-environment.lib"],
+    "upload-cache-candidate": ["run-cache-candidate.sh", "lib/core-runtime-environment.lib"],
     core: ["run-core-service.sh"],
     "core-test": ["run-core-tests.sh"],
     "storage-provision": [],
@@ -484,6 +551,7 @@ const mutations = [
   ["published core listener", "core.listener_contract", (model) => { model.services.core.ports = ["8443:8443"]; }],
   ["missing private core listener", "core.listener_contract", (model) => { model.services.core.expose = ["8080"]; }],
   ["profile-gated production core", "core.listener_contract", (model) => { model.services.core.profiles = ["verification"]; }],
+  ["missing core migration prerequisite", "core.prerequisite_contract", (model) => { delete model.services.core.depends_on["database-migrate"]; }],
   ["variant cache public-base authority drift", "variant_cache.service_contract", (model) => { model.services["variant-cache"].environment.ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL = "https://images.other.test/assets"; }],
   ["additive service without a healthcheck", "service.healthcheck_required", (model) => {
     model.services.sidecar = service("example/sidecar", ["data"]);
@@ -603,7 +671,7 @@ test("Task 2 source configuration pins TLS-only SeaweedFS, bounded Caddy ingress
   assert.equal(compose.services.postgres.image, uploadRCImages.postgres);
   assert.equal(compose.services.clamd.image, uploadRCImages.clamd);
   assert.equal(compose.services["storage-ingress"].image, uploadRCImages.storageIngress);
-  for (const service of ["postgres", "openbao", "seaweed", "storage-ingress", "clamd", "core", "variant-cache", "core-test", "storage-provision", "provider-verify"]) {
+  for (const service of ["postgres", "openbao", "seaweed", "storage-ingress", "clamd", "database-migrate", "upload-cache-candidate", "core", "variant-cache", "core-test", "storage-provision", "provider-verify"]) {
     assert.equal(compose.services[service].platform, "linux/amd64", service);
   }
   const seaweedCommand = compose.services.seaweed.command.join(" ");
@@ -750,6 +818,10 @@ test("cache verification reuses one bounded ordered live-drill plan", async () =
   assert.ok(commands.length > cacheVerificationPhaseIDs.length);
   assert.ok(commands.every((command) => command.executable === "docker" && command.argv[0] === "compose"));
   assert.ok(commands.every((command) => !command.argv.join(" ").includes("a".repeat(64))), "public refs are carried over stdin, not argv");
+  const candidatePoll = plan[0].commands.find((command) => command.phase_id === "cache.preflight_candidate");
+  assert.match(candidatePoll.argv.join(" "), /attempt.*-lt 90/);
+  assert.match(candidatePoll.argv.join(" "), /sleep 1/);
+  assert.match(candidatePoll.argv.join(" "), /candidate unavailable after bounded wait/);
   assert.deepEqual(plan.find((phase) => phase.phase_id === "cache.revocation_denied").cleanup.map((command) => command.phase_id), ["cache.revocation_restore"]);
   const revocationSQL = plan.find((phase) => phase.phase_id === "cache.revocation_denied").commands[0].argv.at(-1);
   assert.match(revocationSQL, /^WITH changed AS \(UPDATE /);

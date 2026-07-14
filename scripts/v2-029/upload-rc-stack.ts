@@ -198,13 +198,18 @@ export function buildCacheVerificationPlan(options: CacheVerificationOptions): C
     'export PGPASSWORD="$(cat /run/secrets/postgres_password)"; exec psql -X -v ON_ERROR_STOP=1 -U postgres -d zapna_v2029_test -At -c "$1"',
     "cache-verification", sql,
   ]);
+  const candidatePoll = command("cache.preflight_candidate", [
+    "exec", "-T", "postgres", "/bin/sh", "-ec",
+    'export PGPASSWORD="$(cat /run/secrets/postgres_password)"; attempt=0; while [ "$attempt" -lt 90 ]; do candidate="$(psql -X -v ON_ERROR_STOP=1 -U postgres -d zapna_v2029_test -At -c "$1")"; if [ -n "$candidate" ]; then printf "%s\\n" "$candidate"; exit 0; fi; attempt=$((attempt + 1)); sleep 1; done; printf "%s\\n" "candidate unavailable after bounded wait" >&2; exit 1',
+    "cache-verification", cacheCandidateSQL,
+  ]);
   const cache = (phase_id: string, script: string) => command(phase_id, ["exec", "-T", "variant-cache", "/bin/sh", "-ec", script]);
   return [
     {
       phase_id: cacheVerificationPhaseIDs[0],
       commands: [
         command("cache.preflight_services", ["ps", "--services", "--status", "running", "core", "variant-cache"]),
-        postgres("cache.preflight_candidate", cacheCandidateSQL),
+        candidatePoll,
       ], cleanup: [],
     },
     { phase_id: cacheVerificationPhaseIDs[1], commands: [cache("cache.miss_request", cacheMISSRequest)], cleanup: [] },

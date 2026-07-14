@@ -8,6 +8,8 @@ export const uploadRCRequiredServices = [
   "storage-ingress",
   "variant-cache",
   "clamd",
+  "database-migrate",
+  "upload-cache-candidate",
   "core",
   "core-test",
   "storage-provision",
@@ -57,6 +59,8 @@ export const uploadRCServiceSecretMounts: Readonly<Record<string, readonly Uploa
   "seaweed-bootstrap": ["internal_ca_cert", "seaweed_tls_cert", "seaweed_tls_key"],
   "storage-ingress": ["storage_ingress_tls_cert", "storage_ingress_tls_key", "internal_ca_cert"],
   clamd: [],
+  "database-migrate": ["postgres_app_password"],
+  "upload-cache-candidate": ["postgres_app_password", "internal_ca_cert", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring"],
   core: ["postgres_app_password", "internal_ca_cert", "core_internal_tls_cert", "core_internal_tls_key", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring", "upload_variant_origin_token"],
   "variant-cache": ["internal_ca_cert", "nginx_public_tls_cert", "nginx_public_tls_key", "nginx_origin_client_cert", "nginx_origin_client_key", "upload_variant_origin_token"],
   "core-test": ["postgres_app_password", "internal_ca_cert", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring"],
@@ -65,6 +69,10 @@ export const uploadRCServiceSecretMounts: Readonly<Record<string, readonly Uploa
 };
 
 export const uploadRCStartStackServices = ["postgres", "seaweed", "storage-ingress", "clamd", "core", "variant-cache"] as const;
+
+export const uploadRCSyntheticStartStackServices = [
+  "postgres", "seaweed", "storage-ingress", "clamd", "database-migrate", "upload-cache-candidate", "core", "variant-cache",
+] as const;
 
 export const uploadRCStartStackSecretMounts: readonly UploadRCDeploymentSecretName[] = [
   ...new Set(uploadRCStartStackServices.flatMap((name) => uploadRCServiceSecretMounts[name])),

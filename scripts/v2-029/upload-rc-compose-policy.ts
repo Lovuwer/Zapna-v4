@@ -9,7 +9,7 @@ import {
 import { uploadRCSeaweedPatchedImage } from "./upload-rc-seaweed-patch.ts";
 
 const forbiddenServices = new Set(["minio", "minio-setup", "kes"]);
-const privateAdminServices = new Set(["postgres", "openbao", "seaweed", "storage-ingress", "clamd", "core"]);
+const privateAdminServices = new Set(["postgres", "openbao", "seaweed", "storage-ingress", "clamd", "database-migrate", "upload-cache-candidate", "core"]);
 const digestReference = /:[^/@]+@sha256:[a-f0-9]{64}$/;
 const sensitiveEnvironmentKey = /(PASSWORD|SECRET|TOKEN|CREDENTIAL|ACCESS_KEY|PRIVATE_KEY|KMS_KEY|KEYRING|SHAMIR|UNSEAL|RECOVERY_(?:KEY|SHARE)|ROOT_TOKEN|MASTER_KEY)/i;
 
@@ -123,6 +123,10 @@ const rules: Rule[] = [
     evaluate: ({ services }) => coreListenerContractIsExact(services.core) ? [] : ["core"],
   },
   {
+    id: "core.prerequisite_contract",
+    evaluate: ({ services }) => corePrerequisiteContractIsExact(services) ? [] : ["database-migrate", "upload-cache-candidate", "core"],
+  },
+  {
     id: "variant_cache.service_contract",
     evaluate: ({ services }) => variantCacheServiceContractIsExact(services["variant-cache"], services.core) ? [] : ["variant-cache"],
   },
@@ -187,11 +191,11 @@ const rules: Rule[] = [
   },
   {
     id: "network.data_membership",
-    evaluate: ({ services, serviceNames }) => exactNetworkMembershipFailures(services, serviceNames, "data", ["postgres", "clamd", "core", "core-test"]),
+    evaluate: ({ services, serviceNames }) => exactNetworkMembershipFailures(services, serviceNames, "data", ["postgres", "clamd", "database-migrate", "upload-cache-candidate", "core", "core-test"]),
   },
   {
     id: "network.storage_client_membership",
-    evaluate: ({ services, serviceNames }) => exactNetworkMembershipFailures(services, serviceNames, "storage-client", ["core", "core-test", "provider-verify", "storage-ingress"]),
+    evaluate: ({ services, serviceNames }) => exactNetworkMembershipFailures(services, serviceNames, "storage-client", ["upload-cache-candidate", "core", "core-test", "provider-verify", "storage-ingress"]),
   },
   {
     id: "network.storage_origin_membership",
@@ -304,6 +308,35 @@ function coreListenerContractIsExact(service: ComposeService | undefined): boole
   return JSON.stringify(expose) === JSON.stringify(["8080", "8443"]) &&
     environment.get("ZAPNA_CORE_PUBLIC_LISTEN_ADDR") === ":8080" &&
     environment.get("ZAPNA_CORE_INTERNAL_LISTEN_ADDR") === ":8443";
+}
+
+function corePrerequisiteContractIsExact(services: Record<string, ComposeService>): boolean {
+  const migration = services["database-migrate"];
+  const candidate = services["upload-cache-candidate"];
+  const core = services.core;
+  if (!migration || !candidate || !core) return false;
+  const migrationDependencies = objectAt(migration, "depends_on");
+  const candidateDependencies = objectAt(candidate, "depends_on");
+  const coreDependencies = objectAt(core, "depends_on");
+  const migrationEnvironment = new Map(environmentEntries(migration.environment));
+  const candidateEnvironment = new Map(environmentEntries(candidate.environment));
+  return migration.restart === "no" && migration.profiles === undefined &&
+    JSON.stringify(networkNames(migration.networks)) === JSON.stringify(["data"]) &&
+    migrationEnvironment.get("ZAPNA_CORE_MIGRATIONS_DIR") === "/workspace/services/core/migrations" &&
+    dependencyCondition(migrationDependencies, "postgres") === "service_healthy" &&
+    candidate.restart === "no" && JSON.stringify(candidate.profiles) === JSON.stringify(["verification"]) &&
+    JSON.stringify(networkNames(candidate.networks)) === JSON.stringify(["data", "storage-client"]) &&
+    candidateEnvironment.get("ZAPNA_UPLOAD_RC_SYNTHETIC") === "true" &&
+    candidateEnvironment.get("ZAPNA_CORE_UPLOAD_S3_ENDPOINT") === uploadRCS3Endpoint &&
+    dependencyCondition(candidateDependencies, "database-migrate") === "service_completed_successfully" &&
+    dependencyCondition(candidateDependencies, "storage-ingress") === "service_healthy" &&
+    dependencyCondition(coreDependencies, "database-migrate") === "service_completed_successfully" &&
+    dependencyCondition(coreDependencies, "upload-cache-candidate") === "service_completed_successfully" &&
+    objectAt(coreDependencies, "upload-cache-candidate")?.required === false;
+}
+
+function dependencyCondition(dependencies: ComposeObject | undefined, name: string): unknown {
+  return objectAt(dependencies, name)?.condition;
 }
 
 function variantCacheServiceContractIsExact(service: ComposeService | undefined, core: ComposeService | undefined): boolean {

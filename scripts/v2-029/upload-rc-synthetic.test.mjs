@@ -600,7 +600,7 @@ test("synthetic lifecycle binds exact up/down report schemas to one synthetic in
     ]);
     const stackStart = calls.find((call) => call.phase_id === "synthetic.stack_started");
     assert.deepEqual(stackStart.argv.slice(stackStart.argv.indexOf("--wait")), [
-      "--wait", "openbao", "postgres", "seaweed", "storage-ingress", "clamd", "core", "variant-cache",
+      "--wait", "openbao", "postgres", "seaweed", "storage-ingress", "clamd", "database-migrate", "upload-cache-candidate", "core", "variant-cache",
     ], "the isolated lifecycle must leave the complete cache runtime running");
     for (const command of calls) {
       if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
