@@ -808,8 +808,14 @@ const cacheVerificationPhaseIDs = [
 test("cache verification reuses one bounded ordered live-drill plan", async () => {
   const stack = await import("./upload-rc-stack.ts");
   assert.equal(typeof stack.buildCacheVerificationPlan, "function");
+  const mergedAuthority = "C:/synthetic/secrets/synthetic-compose-merged.snapshot.json";
+  const composeEnvironment = { ZAPNA_V2_029_TEST_SECRETS_ROOT: "C:/synthetic/secrets" };
   const plan = stack.buildCacheVerificationPlan({
     composePath: activeComposePath,
+    composePaths: [mergedAuthority],
+    projectName: "zapna-v2-029-synthetic-0123456789ab",
+    composeProfiles: ["synthetic-test"],
+    composeEnvironment,
     reportFile: "C:/evidence/cache-drill.json",
     requireHitAuthorization: true,
   });
@@ -817,6 +823,12 @@ test("cache verification reuses one bounded ordered live-drill plan", async () =
   const commands = plan.flatMap((phase) => [...phase.commands, ...phase.cleanup]);
   assert.ok(commands.length > cacheVerificationPhaseIDs.length);
   assert.ok(commands.every((command) => command.executable === "docker" && command.argv[0] === "compose"));
+  assert.ok(commands.every((command) => command.argv.includes("--project-name") && command.argv.includes("zapna-v2-029-synthetic-0123456789ab")));
+  assert.ok(commands.every((command) => command.argv.filter((value) => value === "--profile").length === 2));
+  assert.ok(commands.every((command) => command.argv.includes("synthetic-test") && command.argv.includes("verification")));
+  assert.ok(commands.every((command) => command.argv.filter((value) => value === "-f").length === 1 && command.argv.includes(mergedAuthority)));
+  assert.ok(commands.every((command) => !command.argv.includes(activeComposePath)));
+  assert.ok(commands.every((command) => command.environment === composeEnvironment));
   assert.ok(commands.every((command) => !command.argv.join(" ").includes("a".repeat(64))), "public refs are carried over stdin, not argv");
   const candidatePoll = plan[0].commands.find((command) => command.phase_id === "cache.preflight_candidate");
   assert.match(candidatePoll.argv.join(" "), /attempt.*-lt 90/);
@@ -915,16 +927,29 @@ test("cache verification restores mutations when a live phase fails", async () =
   assert.deepEqual(report.failed_phase_ids, ["cache.revocation_denied"]);
 });
 
-test("verify-cache CLI accepts only the existing exact command contract", async () => {
+test("verify-cache CLI requires the exact synthetic lifecycle authority contract", async () => {
   const stack = await import("./upload-rc-stack.ts");
   assert.equal(typeof stack.parseCacheVerificationArgs, "function");
-  const exact = ["verify-cache", "--require-hit-authorization", "--compose", activeComposePath, "--report-file", "C:/evidence/cache-drill.json"];
+  const testComposePath = join(repoRoot, "infra/v2-029-upload-evidence/compose.test.yaml");
+  const exact = [
+    "verify-cache", "--require-hit-authorization", "--compose", activeComposePath,
+    "--test-compose", testComposePath, "--secrets-root", "C:/synthetic/secrets",
+    "--report-file", "C:/evidence/cache-drill.json",
+  ];
   assert.deepEqual(stack.parseCacheVerificationArgs(exact), {
     composePath: activeComposePath,
+    testComposePath,
+    secretsRoot: "C:/synthetic/secrets",
     reportFile: "C:/evidence/cache-drill.json",
     requireHitAuthorization: true,
   });
-  for (const invalid of [exact.slice(0, -2), [...exact, "--extra"], exact.filter((value) => value !== "--require-hit-authorization")]) {
+  for (const invalid of [
+    exact.slice(0, -2),
+    [...exact, "--extra"],
+    exact.filter((value) => value !== "--require-hit-authorization"),
+    exact.filter((value) => value !== "--test-compose" && value !== testComposePath),
+    exact.filter((value) => value !== "--secrets-root" && value !== "C:/synthetic/secrets"),
+  ]) {
     assert.throws(() => stack.parseCacheVerificationArgs(invalid), /cache verification arguments are invalid/);
   }
 });

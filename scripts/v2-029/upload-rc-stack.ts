@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { renderCompose } from "./upload-rc-compose-render.ts";
-import { dockerComposePrefix } from "./upload-rc-compose.ts";
+import { dockerComposePrefix, type ComposeTarget } from "./upload-rc-compose.ts";
 import { verifyComposeModel, type ComposePolicyReport } from "./upload-rc-compose-policy.ts";
 import { adaptPinnedCaddyfile, verifyStorageIngressCaddyModel } from "./upload-rc-caddy.ts";
 import { executeOpenBaoProvision, executeOpenBaoRotation, executeOperatorPlan, executeStorageProvision, uploadRCOperatorCommands, type OperatorCommandName } from "./upload-rc-operator.ts";
@@ -12,7 +12,7 @@ import { runProductionPreflight } from "./upload-rc-preflight.ts";
 import { operatorReport, writeRefuseOverwriteJSONReport, type OperatorPhase } from "./upload-rc-report.ts";
 import { readAttendedOpenBaoInput } from "./upload-rc-secrets.ts";
 import { renderSyntheticComposeOverride } from "./upload-rc-synthetic-compose.ts";
-import { executeSyntheticTestDown, executeSyntheticTestUp, generateSyntheticFixtureRoot } from "./upload-rc-synthetic.ts";
+import { executeSyntheticTestDown, executeSyntheticTestUp, generateSyntheticFixtureRoot, loadSyntheticRuntimeContext } from "./upload-rc-synthetic.ts";
 import { verifySyntheticArtifactRoot } from "./upload-rc-artifacts.ts";
 import { executeSyntheticCapabilities } from "./upload-rc-capabilities.ts";
 import { canonicalExternalReportPath } from "./upload-rc-external-paths.ts";
@@ -32,8 +32,15 @@ function valueAfter(args: string[], name: string): string | undefined {
   return index >= 0 ? args[index + 1] : undefined;
 }
 
-export type CacheVerificationOptions = {
+export type CacheVerificationCLIOptions = {
   composePath: string;
+  testComposePath: string;
+  secretsRoot: string;
+  reportFile: string;
+  requireHitAuthorization: true;
+};
+
+export type CacheVerificationOptions = ComposeTarget & {
   reportFile: string;
   requireHitAuthorization: true;
   composeEnvironment?: NodeJS.ProcessEnv;
@@ -172,21 +179,45 @@ printf '${expectedStatus}\\n'
 `.trim();
 }
 
-export function parseCacheVerificationArgs(args: string[]): CacheVerificationOptions {
+export function parseCacheVerificationArgs(args: string[]): CacheVerificationCLIOptions {
   const composePath = valueAfter(args, "--compose");
+  const testComposePath = valueAfter(args, "--test-compose");
+  const secretsRoot = valueAfter(args, "--secrets-root");
   const reportFile = valueAfter(args, "--report-file");
-  const expected = composePath && reportFile
-    ? ["verify-cache", "--require-hit-authorization", "--compose", composePath, "--report-file", reportFile]
+  const expected = composePath && testComposePath && secretsRoot && reportFile
+    ? [
+      "verify-cache", "--require-hit-authorization", "--compose", composePath,
+      "--test-compose", testComposePath, "--secrets-root", secretsRoot,
+      "--report-file", reportFile,
+    ]
     : [];
-  if (!composePath || !reportFile || !matchesExactOperatorArgs(args, expected)) {
+  if (!composePath || !testComposePath || !secretsRoot || !reportFile || !matchesExactOperatorArgs(args, expected)) {
     throw new Error("cache verification arguments are invalid");
   }
-  return { composePath, reportFile, requireHitAuthorization: true };
+  return { composePath, testComposePath, secretsRoot, reportFile, requireHitAuthorization: true };
+}
+
+export function loadCacheVerificationRuntime(options: CacheVerificationCLIOptions, repositoryRoot: string): CacheVerificationOptions {
+  const composePath = resolve(options.composePath);
+  const testComposePath = resolve(options.testComposePath);
+  const runtime = loadSyntheticRuntimeContext({
+    composePath,
+    composePaths: [composePath, testComposePath],
+    secretsRoot: options.secretsRoot,
+    reportFile: options.reportFile,
+    repoRoot: repositoryRoot,
+  });
+  return {
+    ...runtime.target,
+    reportFile: options.reportFile,
+    requireHitAuthorization: true,
+    composeEnvironment: runtime.environment,
+  };
 }
 
 export function buildCacheVerificationPlan(options: CacheVerificationOptions): CacheVerificationPhase[] {
   if (options.requireHitAuthorization !== true) throw new Error("per-HIT authorization is required");
-  const prefix = dockerComposePrefix({ composePath: resolve(options.composePath) }, []);
+  const prefix = dockerComposePrefix(options, ["verification"]);
   const command = (phase_id: string, tail: string[]): FixedCommand => ({
     phase_id,
     executable: "docker",
@@ -368,7 +399,7 @@ function buildCacheCleanupCommand(options: CacheVerificationOptions): FixedComma
   return {
     phase_id: "cache.cleanup",
     executable: "docker",
-    argv: [...dockerComposePrefix({ composePath: resolve(options.composePath) }, []), "exec", "-T", "variant-cache", "rm", "-f", "/run/zapna-nginx/cache-smoke-body.sha256"],
+    argv: [...dockerComposePrefix(options, ["verification"]), "exec", "-T", "variant-cache", "rm", "-f", "/run/zapna-nginx/cache-smoke-body.sha256"],
     environment: options.composeEnvironment,
   };
 }
@@ -435,9 +466,7 @@ function runCLI(args: string[]): number {
 function runCacheVerificationCLI(args: string[]): number {
   try {
     const parsed = parseCacheVerificationArgs(args);
-    const composePath = resolve(parsed.composePath);
-    const preflight = runProductionPreflight({ command: "start-stack", composePath, repoRoot: repoRoot() });
-    const report = executeCacheVerification({ ...parsed, composePath, composeEnvironment: preflight.environment });
+    const report = executeCacheVerification(loadCacheVerificationRuntime(parsed, repoRoot()));
     process.stdout.write(`${JSON.stringify(report)}\n`);
     return report.ok ? 0 : 1;
   } catch {

@@ -16,9 +16,29 @@ func TestSeedCacheCandidateUsesTheExistingCreateTransferFinalizeWorkflow(t *test
 	var created uploads.CreateUploadCommand
 	var finalized uploads.FinalizeUploadCommand
 	body := DeterministicCandidatePNG()
-	imageConfig, err := png.DecodeConfig(bytes.NewReader(body))
-	if err != nil || imageConfig.Width != 4 || imageConfig.Height != 2 {
-		t.Fatalf("candidate PNG config = %#v/%v", imageConfig, err)
+	decoded, err := png.Decode(bytes.NewReader(body))
+	if err != nil || decoded.Bounds().Dx() != 4 || decoded.Bounds().Dy() != 2 {
+		t.Fatalf("candidate PNG = %#v/%v", decoded, err)
+	}
+	normalized, err := uploads.NormalizeProductImage(bytes.NewReader(body), uploads.MIMEImagePNG)
+	if err != nil {
+		t.Fatalf("normalize candidate PNG: %v", err)
+	}
+	requiredVariants := map[uploads.VariantName]bool{
+		uploads.VariantThumbnail: false,
+		uploads.VariantListing:   false,
+		uploads.VariantDetail:    false,
+	}
+	for _, variant := range normalized.Variants {
+		if _, required := requiredVariants[variant.Name]; !required || len(variant.Body) == 0 || len(variant.SHA256) != 64 {
+			t.Fatalf("normalized candidate variant = %#v", variant)
+		}
+		requiredVariants[variant.Name] = true
+	}
+	for name, present := range requiredVariants {
+		if !present {
+			t.Fatalf("normalized candidate is missing %s", name)
+		}
 	}
 	dependencies := CandidateDependencies{
 		Bootstrap: func(_ context.Context, scope uploads.Scope, actorID string) error {

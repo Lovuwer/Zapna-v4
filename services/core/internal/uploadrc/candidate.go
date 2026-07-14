@@ -1,12 +1,15 @@
 package uploadrc
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"strings"
 
 	"github.com/zapna/core/internal/uploads"
@@ -15,7 +18,6 @@ import (
 const (
 	SyntheticCacheActorID = "55555555-5555-4555-8555-555555555555"
 	candidateUploadID     = "v2-029-rc-cache-candidate-v1"
-	candidatePNGBase64    = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEElEQVR4nGP4z8DwnwEJAAAjJgP9H8P0WQAAAABJRU5ErkJggg=="
 )
 
 var (
@@ -91,11 +93,23 @@ func SeedCacheCandidate(ctx context.Context, requestID string, dependencies Cand
 }
 
 func DeterministicCandidatePNG() []byte {
-	body, err := base64.StdEncoding.DecodeString(candidatePNGBase64)
-	if err != nil {
+	source := image.NewNRGBA(image.Rect(0, 0, 4, 2))
+	colors := [...]color.NRGBA{
+		{R: 0x15, G: 0x5a, B: 0xa8, A: 0xff},
+		{R: 0xf0, G: 0x9a, B: 0x24, A: 0xff},
+		{R: 0x22, G: 0xa0, B: 0x6b, A: 0xff},
+		{R: 0xd9, G: 0x43, B: 0x43, A: 0xff},
+	}
+	for y := 0; y < source.Bounds().Dy(); y++ {
+		for x := 0; x < source.Bounds().Dx(); x++ {
+			source.SetNRGBA(x, y, colors[(x+y)%len(colors)])
+		}
+	}
+	var body bytes.Buffer
+	if err := png.Encode(&body, source); err != nil {
 		return nil
 	}
-	return body
+	return body.Bytes()
 }
 
 func CandidatePNGChecksum() string {

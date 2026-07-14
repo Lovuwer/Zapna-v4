@@ -117,6 +117,60 @@ test("frozen synthetic topology binds every named resource to the path-derived s
   }
 });
 
+test("cache verification loads only the validated frozen synthetic runtime authority", async () => {
+  const synthetic = await import("./upload-rc-synthetic.ts");
+  const composePolicy = await import("./upload-rc-synthetic-compose.ts");
+  const composeAuthority = await import("./upload-rc-synthetic-authority.ts");
+  const stack = await import("./upload-rc-stack.ts");
+  assert.equal(typeof stack.loadCacheVerificationRuntime, "function");
+  const parent = mkdtempSync(join(tmpdir(), "v2-029-cache-runtime-authority-red-"));
+  const template = join(parent, "template");
+  try {
+    synthetic.generateSyntheticFixtureRoot(template, repoRoot);
+    writeFileSync(join(template, "openbao_transit_token"), "SYNTHETIC_cache_runtime_authority_token\n", { mode: 0o600 });
+    const marker = JSON.parse(readFileSync(join(template, "synthetic-fixture.json"), "utf8"));
+    const authority = composeAuthority.freezeSyntheticComposeAuthority(
+      template,
+      marker.synthetic_instance_id,
+      composePolicy.renderSyntheticComposeOverride(compose, testCompose, template),
+      repoRoot,
+    );
+    const options = {
+      composePath: compose,
+      testComposePath: testCompose,
+      secretsRoot: template,
+      reportFile: join(parent, "cache-verification.json"),
+      requireHitAuthorization: true,
+    };
+    const runtime = stack.loadCacheVerificationRuntime(options, repoRoot);
+    assert.deepEqual(runtime.composePaths, [authority.mergedPath]);
+    assert.equal(runtime.projectName, `zapna-v2-029-synthetic-${createHash("sha256").update(resolve(template)).digest("hex").slice(0, 12)}`);
+    assert.deepEqual(runtime.composeProfiles, ["synthetic-test"]);
+    assert.equal(runtime.composeEnvironment.ZAPNA_V2_029_TEST_SECRETS_ROOT, resolve(template));
+
+    const missing = join(parent, "missing");
+    cpSync(template, missing, { recursive: true });
+    for (const filename of ["synthetic-compose-base.snapshot.json", "synthetic-compose-merged.snapshot.json", "synthetic-compose-authority.json"]) rmSync(join(missing, filename));
+    assert.throws(() => stack.loadCacheVerificationRuntime({ ...options, secretsRoot: missing }, repoRoot));
+
+    const tampered = join(parent, "tampered");
+    cpSync(template, tampered, { recursive: true });
+    rewritePrivateAuthority(join(tampered, "synthetic-compose-merged.snapshot.json"), `${readFileSync(join(tampered, "synthetic-compose-merged.snapshot.json"), "utf8")} `);
+    assert.throws(() => stack.loadCacheVerificationRuntime({ ...options, secretsRoot: tampered }, repoRoot));
+
+    const mismatched = join(parent, "mismatched");
+    cpSync(template, mismatched, { recursive: true });
+    writeFileSync(join(mismatched, "synthetic-fixture.json"), `${JSON.stringify({
+      schema_version: "v2-029.synthetic-fixture.v1",
+      synthetic: true,
+      synthetic_instance_id: `syn-${"f".repeat(32)}`,
+    })}\n`);
+    assert.throws(() => stack.loadCacheVerificationRuntime({ ...options, secretsRoot: mismatched }, repoRoot));
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
 test("test-up rejects port, privilege, image, command, and network override drift before the lifecycle Docker runner", async () => {
   const synthetic = await import("./upload-rc-synthetic.ts");
   const parent = mkdtempSync(join(tmpdir(), "v2-029-drifted-test-up-red-"));
