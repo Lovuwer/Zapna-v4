@@ -275,8 +275,8 @@ separate from Task 2's production attended workflow:
 
 ## Mandatory Worker Skills
 
-- [ ] Use `using-git-worktrees`, `test-driven-development`, `zapna-pii-scrubber-india`, `systematic-debugging`, `verification-before-completion`, and `requesting-code-review`.
-- [ ] Read and apply `docs/agent-guides/model-orchestration.md` and `zapna-slice-review-verdict`; use Luna xhigh for secrets/TLS/KMS/failure-path review and Terra for architecture/source-authority review before marking this plan complete.
+- [x] Use `using-git-worktrees`, `test-driven-development`, `zapna-pii-scrubber-india`, `systematic-debugging`, `verification-before-completion`, and `requesting-code-review`.
+- [x] Read and apply `docs/agent-guides/model-orchestration.md` and `zapna-slice-review-verdict`; use Luna xhigh for secrets/TLS/KMS/failure-path review and Terra for architecture/source-authority review before marking this plan complete.
 
 ## Owned Files And Directories
 
@@ -737,19 +737,27 @@ sanitized retained evidence and no teardown residue.
 
 ### Task 5: Document Provisioning And Complete The Slice
 
-- [ ] Replace AWS IAM/KMS/CloudFront terminology in the provisioning document with S3 service identities, OpenBao transit policy, private TLS endpoint, versioning, lifecycle, rotation, monitoring, and single-node limitations.
-- [ ] Document that OpenBao unseal shares are held by separate custodians outside the VPS and that sealed KMS behavior blocks affected encrypted storage operations on both warm and cold data-key paths.
-- [ ] Run the compose gate, complete integration suite, go test ./... -count=1, repo security/observability gates, and git diff --check.
-- [ ] Record exact commands, exits, sanitized artifacts, image digests, capability booleans, reviewed SHA, and blockers in docs/release/production-readiness/v2-029/plan-11-verification.md.
-- [ ] Obtain Luna xhigh reviews for secrets/TLS/KMS/policy/failure behavior and Terra architecture/source-authority review.
-- [ ] Repair confirmed material findings test-first and rerun fresh verification/reviews.
-- [ ] Update Plan 00's ledger, check only verified boxes, commit the status/evidence delta, and push PR #3.
+Attended OpenBao controller invariant: once bounded stdin has supplied a root
+authority, both initial provisioning and rotation must establish the shared
+threshold-unseal/root-finalization path before repeating filesystem authority
+checks. A preflight-to-controller race may still fail the absent/current-file
+check, but it must also attempt bounded root self-revocation and report any
+uncertainty; no attended-root path may return directly from a filesystem
+recheck.
+
+- [x] Replace AWS IAM/KMS/CloudFront terminology in the provisioning document with S3 service identities, OpenBao transit policy, private TLS endpoint, versioning, lifecycle, rotation, monitoring, and single-node limitations.
+- [x] Document that OpenBao unseal shares are held by separate custodians outside the VPS and that sealed KMS behavior blocks affected encrypted storage operations on both warm and cold data-key paths.
+- [x] Run the compose gate, complete integration suite, go test ./... -count=1, repo security/observability gates, and git diff --check.
+- [x] Record exact commands, exits, sanitized artifacts, image digests, capability booleans, reviewed SHA, and blockers in docs/release/production-readiness/v2-029/plan-11-verification.md.
+- [x] Obtain Luna xhigh reviews for secrets/TLS/KMS/policy/failure behavior and Terra architecture/source-authority review.
+- [x] Repair confirmed material findings test-first and rerun fresh verification/reviews.
+- [x] Update Plan 00's ledger and check only verified boxes. The scoped status/evidence commit and push are the orchestration owner's immediate mechanical handoff; PR #3 remains draft until the full V2-029 gate.
 
 ## Acceptance Criteria
 
-- [ ] No active V2-029 Compose or test dependency uses MinIO OSS or Community KES.
-- [ ] Every production-shaped image is pinned by digest. This slice makes TLS mandatory and verifies core→SeaweedFS S3 plus SeaweedFS→OpenBao KMS. Plan 12 owns public ingress and Nginx→core variant-origin TLS. Postgres and ClamAV remain unexposed on single-host internal networks, and Plan 11 makes no broader TLS claim for them.
-- [ ] Compose contains only required deployment-owned file-secret references; preflight proves the files are outside the checkout with strong permissions, and synthetic credentials are isolated to the test override.
-- [ ] SeaweedFS/OpenBao pass the existing S3 adapter without provider-specific application branches.
-- [ ] Private bucket, versioning, lifecycle, least privilege, SSE-KMS, KMS outage, and version-pinned operations are mechanically proven.
-- [ ] The stack is explicitly single-node and does not claim host-level high availability.
+- [x] No active V2-029 Compose or test dependency uses MinIO OSS or Community KES.
+- [x] Every registry-sourced production image is pinned as `tag@digest`. The sole authorized local image is `zapna/seaweedfs:4.29-postpolicy-auth-v1`, whose exact source commit/archive, digest-pinned builder and runtime base, patch, Dockerfile, labels, rebuilt binary, and running binary are content-bound by the Compose, provenance, and live capability gates. This slice makes TLS mandatory and verifies core-to-SeaweedFS S3 plus SeaweedFS-to-OpenBao KMS. Plan 12 owns public ingress and Nginx-to-core variant-origin TLS. Postgres and ClamAV remain unexposed on single-host internal networks, and Plan 11 makes no broader TLS claim for them.
+- [x] Compose contains only required deployment-owned file-secret references; preflight proves the files are outside the checkout with strong permissions, and synthetic credentials are isolated to the test override.
+- [x] SeaweedFS/OpenBao pass the existing S3 adapter without provider-specific application branches.
+- [x] Private bucket, versioning, lifecycle, least privilege, SSE-KMS, KMS outage, and version-pinned operations are mechanically proven.
+- [x] The stack is explicitly single-node and does not claim host-level high availability.

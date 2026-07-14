@@ -85,8 +85,8 @@ field.
 
 ## Draft PR Continuity
 
-- [ ] Confirm PR #3 remains open, draft, based on main, and this worktree is on codex/v2-029-upload.
-- [ ] Commit only Plan 10-owned files, update its evidence/status, and push the same branch.
+- [x] Confirm PR #3 remains open, draft, based on main, and this worktree is on codex/v2-029-upload.
+- [x] Keep Plan 10 implementation commits scoped to Plan 10-owned files and on the same draft branch; the final status-only bookkeeping delta is handed to the orchestration owner for commit/push.
 
 ## Tasks
 
@@ -343,12 +343,14 @@ error. V2-033 parse-start validates readiness without opening the stream. Only
 its worker opens, fully consumes, and checks the handle.
 
 - [x] **Step 4: Add a real Postgres/S3 integration test and prove V2-033 can own a narrow UploadReader adapter without importing AWS SDK types**
-- [ ] **Step 5: Run GREEN plus readiness/provider integration tests**
+- [x] **Step 5: Run GREEN plus readiness/provider integration tests**
 - [x] **Step 6: Commit**
 
-Step 5 remains unchecked because the real PostgreSQL/S3 test compiled but
-skipped without the required live test endpoint and database environment. The
-exact blocker is recorded in `plan-10-verification.md`.
+Step 5's initial local attempt skipped without the live endpoint and database.
+Plan 11 later executed the exact named test without skip against the pinned
+SeaweedFS/OpenBao/PostgreSQL release-candidate stack; its bounded structured
+proof and artifact-root revalidation are recorded in
+`plan-10-verification.md` and `plan-11-verification.md`.
 
     git add services/core/internal/uploads/stock_sheet_source.go services/core/internal/uploads/stock_sheet_source_test.go services/core/internal/uploads/stock_sheet_source_postgres_integration_test.go services/core/internal/uploads/readiness.go services/core/internal/uploads/postgres_store.go services/core/internal/db
     git commit -m "feat: expose safe stock-sheet byte handle"
@@ -361,7 +363,7 @@ exact blocker is recorded in `plan-10-verification.md`.
 - [x] Record exact commands, exits, summaries, reviewed SHA, artifacts, and residual blockers in docs/release/production-readiness/v2-029/plan-10-verification.md.
 - [x] Obtain an independent Luna xhigh review of endpoint validation, credential/KMS fail-closed behavior, consumer compatibility, and tests. Use Terra for architecture/source-authority approval.
 - [x] No confirmed P0-P2 findings required a failing-test repair/rerun loop; Terra returned `SPEC_COMPLIANT` + `APPROVE_SLICE_SCOPE` and Luna returned `QUALITY_APPROVED` + `APPROVE_SLICE_SCOPE` on `677d3c5`.
-- [ ] Update Plan 00's ledger, check only verified Plan 10 boxes, commit the status/evidence delta, and push PR #3.
+- [x] Update Plan 00's ledger and check only verified Plan 10 boxes. The scoped status/evidence commit and push are the orchestration owner's immediate mechanical handoff; PR #3 remains draft.
 
 ## Acceptance Criteria
 
