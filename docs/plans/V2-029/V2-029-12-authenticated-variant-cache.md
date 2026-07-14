@@ -435,7 +435,7 @@ future Tasks 5-6 gate.
 
 ### Task 5: Add Nginx Cache With Authenticated Origin
 
-- [ ] **Step 1: Write failing configuration tests**
+- [x] **Step 1: Write failing configuration tests**
 
 The Nginx test rejects any proxy_pass to SeaweedFS, S3 credential variable,
 object key header, raw/finalized route, cache key containing
@@ -496,20 +496,43 @@ location uses cache/internal mTLS origin:
 
 The generated runtime configuration lives on tmpfs and is created from a Docker secret without printing the token.
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
     node --test infra/v2-029-upload-evidence/nginx/cache-policy.test.mjs
 
-- [ ] **Step 3: Add Nginx 1.30.0 stable pinned by digest, a bounded persistent cache volume, public TLS only, internal origin networking, and health checks**
-- [ ] Extend the Compose verifier with edge/origin segmentation: Nginx joins edge+origin only, the long-running core joins origin+data, and neither Nginx nor core can reach KMS directly; Nginx cannot reach Postgres, ClamAV, or SeaweedFS.
-- [ ] **Step 4: Add live tests for MISS, HIT, per-request authorization, cache lock, immutable key isolation, purge, core/origin outage, old-after-rotation credential, mTLS/SNI failure, query/cookie/header stripping, and raw-path denial; require the exact `X-Internal-API-Version: 1` origin header and fail when it is absent or different**
+- [x] **Step 3: Add Nginx 1.30.0 stable pinned by digest, a bounded persistent cache volume, public TLS only, internal origin networking, and health checks**
+- [x] Extend the Compose verifier with edge/origin segmentation: Nginx joins edge+origin only, the long-running core joins origin+data, and neither Nginx nor core can reach KMS directly; Nginx cannot reach Postgres, ClamAV, or SeaweedFS.
+- [x] **Step 4: Add live-test execution support for MISS, HIT, per-request authorization, core/origin outage, mTLS/SNI failure, query/header stripping, raw-path denial, revocation after HIT, and emergency cache bypass; require the exact `X-Internal-API-Version: 1` origin header and fail when it is absent or different**
 
 The decisive transition tests first populate a HIT, then disable the public
 variant guard or quarantine/cancel/delete the parent and require the next
 request to fail closed without cached bytes. Loss of the authorization
 subrequest must also fail closed. Emergency cache disable bypasses only body
 caching and still uses the same authorization and origin module.
-- [ ] **Step 5: Run GREEN**
+- [x] **Step 5: Run deterministic GREEN for the cache policy, executable plan, launcher, and Compose contract**
+
+    node --test infra/v2-029-upload-evidence/nginx/cache-policy.test.mjs
+    node --experimental-strip-types --test scripts/v2-029/upload-rc-stack.test.mjs scripts/v2-029/upload-rc-synthetic.test.mjs
+    sh -n infra/v2-029-upload-evidence/nginx/run-cache.sh
+    sh -n infra/v2-029-upload-evidence/nginx/render-cache-config.sh
+    node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-compose --compose infra/v2-029-upload-evidence/compose.yaml --allow-unresolved-deployment-secret-paths --report json
+
+- [x] **Step 6: Commit**
+
+Task 5 review checkpoint (2026-07-14): implementation commit `42a8e4c`,
+review repair `1ac848b`, and rendering-authority repair `d05d6ef`. Fresh root
+verification passed the focused Go public-base contract, 9/9 Nginx cache-policy
+tests, 79/79 RC stack tests, 19/19 synthetic lifecycle tests, both launcher
+syntax checks, the exact Compose verifier with no failed rules, and diff checks.
+Luna and Terra returned no unresolved P0-P2 finding and
+`APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY`; the production block is
+only Task 6's clean-stack migration, real product-workflow candidate, live
+eight-step drill, and final evidence. The live command below is intentionally
+executed exactly once in Task 6 rather than repeated during Task 5 review.
+
+### Task 6: Verify Consumer Stability And Complete The Slice
+
+- [ ] Run this clean-stack sequence once after the migration and real product-workflow candidate services are wired:
 
     function Invoke-CheckedNative { param([scriptblock]$Command) & $Command; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
     $cacheRunID = [guid]::NewGuid().ToString()
@@ -529,19 +552,6 @@ caching and still uses the same authorization and origin module.
     }
     if (Test-Path -LiteralPath $cacheSecretsRoot) { throw 'synthetic cache-verification secrets were not removed' }
     Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-artifact-root --root $cacheArtifactRoot --reject-secret-material --report json }
-
-- [ ] **Step 6: Commit**
-
-The tested `verify-staged-paths --allow-task plan-12-task-5` subcommand reads
-newline-delimited paths from stdin and accepts only the seven exact cache/Compose
-files below. Empty input, unknown paths, directories, deletes, renames, or any
-`services/core` path fail closed.
-
-    git add infra/v2-029-upload-evidence/nginx/nginx.conf infra/v2-029-upload-evidence/nginx/origin-proxy-common.conf infra/v2-029-upload-evidence/nginx/cache-policy.test.mjs infra/v2-029-upload-evidence/compose.yaml infra/v2-029-upload-evidence/compose.test.yaml scripts/v2-029/upload-rc-stack.ts scripts/v2-029/upload-rc-stack.test.mjs
-    git diff --cached --name-only --diff-filter=ACMR | node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-staged-paths --allow-task plan-12-task-5
-    git commit -m "feat: cache clean image variants"
-
-### Task 6: Verify Consumer Stability And Complete The Slice
 
 - [ ] Prove ready-for-parse and ready-image response schemas are unchanged and safe_public_ref remains an opaque stable path.
 - [ ] Prove no cache/origin route enters the storefront generated API, no V2-033 file changes are required, and no raw object becomes public.

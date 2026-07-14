@@ -137,7 +137,7 @@ found adjacent ownership, lifecycle, and evidence defects:
 - [x] Finish Plan 07 Phase B after Plans 04 and 06 expose final route records and response models.
 - [x] Execute `V2-029-10-provider-neutral-s3-contract.md` first for the approved self-hosted amendment. It preserves existing upload/readiness behavior while generalizing only the S3 deployment policy.
 - [x] Execute `V2-029-11-seaweedfs-openbao-release-candidate.md` after Plan 10. It replaces the active MinIO evidence dependency with the pinned open-source SeaweedFS/OpenBao release-candidate stack.
-- [ ] Continue `V2-029-12-authenticated-variant-cache.md`; Tasks 1-4 sealed variant authority, exact-version reads, verified private origin, route/capability, and mTLS runtime are implementation-complete and independently review-clean, while Tasks 5-6 add authenticated Nginx caching and final slice evidence without changing consumer DTOs.
+- [ ] Continue `V2-029-12-authenticated-variant-cache.md`; Tasks 1-5 are implementation-complete and independently review-clean, including the authenticated Nginx cache. Task 6 owns the one clean-stack live drill, final verification, and evidence without changing consumer DTOs.
 - [ ] Execute `V2-029-13-backup-restore-operations-evidence.md` after Plans 10 through 12. It adds the independent S3 backup target, clean-room restore, and production-shaped evidence.
 - [ ] Resume and complete `V2-029-08-observability-privacy-rollback-evidence.md` only after Plans 10 through 13 establish the amended provider, KMS, cache, backup, restore, and operations evidence.
 - [ ] Execute `V2-029-09-independent-production-readiness-review.md` only after every preceding plan has fresh evidence and no material review finding remains.
@@ -155,7 +155,7 @@ found adjacent ownership, lifecycle, and evidence defects:
 - [ ] Plan 09 is an independent review/evidence slice, not an implementation slice.
 - [x] Plan 10 owns provider-neutral S3 configuration, endpoint/addressing/KMS policy, the V2-033 safe stock-sheet byte handle, and V2-033/V2-025/V2-024 provider-transparency regression gates.
 - [x] Plan 11 owns the pinned SeaweedFS/OpenBao Docker release-candidate topology, external-secret/TLS policy, and real S3/KMS capability evidence.
-- [ ] Plan 12 owns sealed variant version authority, the shared variant-origin module/private route, and Nginx authenticated caching. Tasks 1-4 are complete and review-clean; Tasks 5-6 remain.
+- [ ] Plan 12 owns sealed variant version authority, the shared variant-origin module/private route, and Nginx authenticated caching. Tasks 1-5 are complete and review-clean; Task 6 remains.
 - [ ] Plan 13 owns independent-target backup, offline restore/re-seal, clean-room recovery, and the amended operational evidence that unblocks Plan 08.
 
 The execution is deliberately serial where files overlap. `postgres_store.go`, route records, the HTTP server, runtime composition, and repo gates may be touched by more than one slice; each later slice must build on the pushed earlier slice and stage only its own delta. No two editing agents may modify an overlapping file concurrently.
@@ -193,7 +193,7 @@ The execution is deliberately serial where files overlap. `postgres_store.go`, r
 - [x] Provider-neutral self-hosted amendment design approved, committed as `35149df`, and expanded into Plans 10 through 13 on 2026-07-13.
 - [x] Plan 10 completed on 2026-07-14 with clean independent review, zero V2-033/V2-025/V2-024 contract drift, and Plan 11's `f8e9f55` exact no-skip PostgreSQL/S3 safe-source proof. Evidence: `docs/release/production-readiness/v2-029/plan-10-verification.md` and `plan-11-verification.md`.
 - [x] Plan 11 completed on 2026-07-14 with clean Luna/Terra reviews, the pinned SeaweedFS/OpenBao release-candidate stack, exact S3/KMS capability evidence, attended OpenBao maintenance/rotation, and no remaining slice-owned blocker. Evidence: `docs/release/production-readiness/v2-029/plan-11-verification.md`.
-- [ ] Plan 12 is in progress: Tasks 1-4 sealed variant authority, exact-version reads, the verified private origin, private routes, and mTLS runtime are complete and review-clean; the authenticated Nginx cache and final slice evidence in Tasks 5-6 remain.
+- [ ] Plan 12 is in progress: Tasks 1-5 sealed variant authority, exact-version reads, the verified private origin, private routes, mTLS runtime, and the authenticated Nginx cache are complete and review-clean; Task 6's clean-stack live drill and final evidence remain.
 - [ ] Plan 13 is planned: independent S3 backup target, restore/re-seal, operations, and amended evidence.
 - [ ] Plan 08 is reopened by the approved self-hosted amendment. Its AWS-specific staging blocker is superseded, but it remains incomplete until Plans 12-13 add the cache/backup/restore surfaces and the amended production-shaped Docker evidence passes.
 - [ ] Plan 09 is blocked before candidate freeze because reopened Plan 08 and Plans 12-13 are incomplete. Evidence: `docs/release/production-readiness/v2-029/plan-09-verification.md`.
@@ -201,8 +201,8 @@ The execution is deliberately serial where files overlap. `postgres_store.go`, r
 - [ ] V2-029 production ready for the declared scope: Plan 09 records `APPROVE_PRODUCTION_READY` and the post-recording final validation gate exits zero. A blocking verdict or failed validation leaves this unchecked and PR #3 draft.
 - Production-readiness validation artifact: `Pending`; an approving S3 replaces this only with the immutable exact-S2 artifact/check pointer verified again by the exact-S3 required check.
 
-Formal plan completion remains 9/13. Plan 12 stays in progress until Tasks 5-6
-complete, so this Task 4 checkpoint does not increase the formal count.
+Formal plan completion remains 9/13. Plan 12 stays in progress until Task 6
+completes, so this Task 5 checkpoint does not increase the formal count.
 
 ## Slice Evidence And Status Ledger
 
@@ -221,7 +221,7 @@ Each slice owns `docs/release/production-readiness/v2-029/plan-XX-verification.m
 | 09 | Blocked before freeze | — | `docs/release/production-readiness/v2-029/plan-09-verification.md` | `BLOCK_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | Reopened Plan 08 and Plans 12-13 incomplete; no candidate freeze may run |
 | 10 | Complete | `11588ea` through `4fc57c5`; Task 6 authority/evidence `677d3c5a21b8e1ef71956e4846580fc24588bdaa`; Plan 11 live proof `f8e9f55759e0b4883dae699b78bda921ebfb1250` | `docs/release/production-readiness/v2-029/plan-10-verification.md`; live proof reconciled in `plan-11-verification.md` | Terra `SPEC_COMPLIANT` + `APPROVE_SLICE_SCOPE`; Luna `QUALITY_APPROVED` + `APPROVE_SLICE_SCOPE`; no confirmed P0-P2 finding | None in Plan 10 slice scope; Plans 12-13, reopened Plan 08, and Plan 09 remain `future_full_spec_gate` work |
 | 11 | Complete | Tasks 1-2 `adbea301e163b806a883be97742ee9eb0e1c00c1` + status `b7db2b4f3556d2592d39f1cf3104af047210b204`; Task 3 `d57aedefc9b2b3b8e2155a2b4927cd1421d41a10` + status `e35d6639456dfb2c67bf09cea4ab17c1b729f107`; Task 4 `f8e9f55759e0b4883dae699b78bda921ebfb1250` + status/base `5a582b1dc56540bdec458fbd2409c14f2234c3b5`; Task 5 source `3b16045f1f30174492f18b9876440c7a520111d8`, immutable binding `5a582b1dc56540bdec458fbd2409c14f2234c3b5..3b16045f1f30174492f18b9876440c7a520111d8`, status/evidence `62043c0d869b2726815bb606db5edc784cd327f4` | `docs/release/production-readiness/v2-029/plan-11-verification.md`; historical Task 5 verification/reviews ran against the parent plus working diff before source materialization | Luna `LUNA_REVIEW_CLEAN`; Terra no P0-P2; both `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | None in Plan 11 slice scope; Plans 12-13, reopened Plan 08, and Plan 09 remain `future_full_spec_gate` work |
-| 12 | In progress | Task 1 `6791525` + repairs `97a9c38`, `045f5fa`; Task 2 `6887fb2` + repair `3c9d38f`; Task 3 `25fa447` + repair `138d86c`; Task 4 `14dc376` + repair `84ee03d` | Task 1-4 review checkpoints in `docs/plans/V2-029/V2-029-12-authenticated-variant-cache.md`; final `plan-12-verification.md` remains pending Task 6 | Luna and Terra found no unresolved P0-P2 for Tasks 1-4; `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | Tasks 5-6: authenticated Nginx cache, final evidence and slice review |
+| 12 | In progress | Task 1 `6791525` + repairs `97a9c38`, `045f5fa`; Task 2 `6887fb2` + repair `3c9d38f`; Task 3 `25fa447` + repair `138d86c`; Task 4 `14dc376` + repair `84ee03d`; Task 5 `42a8e4c` + repairs `1ac848b`, `d05d6ef` | Task 1-5 review checkpoints in `docs/plans/V2-029/V2-029-12-authenticated-variant-cache.md`; final `plan-12-verification.md` remains pending Task 6 | Luna and Terra found no unresolved P0-P2 for Tasks 1-5; `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | Task 6: clean-stack migration and real product-workflow candidate, one live eight-step cache drill, final evidence and slice review |
 | 13 | Planned | — | `docs/release/production-readiness/v2-029/plan-13-verification.md` | Pending | Independent backup/restore and amended evidence not implemented |
 
 ## Pre-Review Verification For The Plan Set
