@@ -148,6 +148,12 @@ const rules: Rule[] = [
     },
   },
   {
+    id: "openbao.tmpfs_authority",
+    evaluate: ({ services }) => JSON.stringify(services.openbao?.tmpfs) === JSON.stringify(["/tmp:size=16m,mode=1770,uid=100,gid=1000"])
+      ? []
+      : ["openbao"],
+  },
+  {
     id: "network.internal_required",
     evaluate: ({ model }) => ["data", "storage-client", "storage-origin", "kms", "storage-bootstrap"].filter((name) => objectAt(model, "networks", name)?.internal !== true),
   },

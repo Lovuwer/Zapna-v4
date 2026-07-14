@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -148,6 +149,63 @@ test("V2-029 collector blocks unpinned evidence images", async () => {
   const digestCheck = checks.find((check) => check.code === "V2-029-SECURITY-PINNED-IMAGES");
   assert.equal(digestCheck?.status, "fail");
   assert.match(digestCheck?.message ?? "", /digest/i);
+});
+
+test("V2-029 collector accepts only the content-bound local SeaweedFS build exception", async () => {
+  const root = await createV2029SecurityFixture();
+  await mkdir(join(root, "infra/v2-029-upload-evidence/seaweed-patched"), { recursive: true });
+  await writeFile(
+    join(root, "infra/v2-029-upload-evidence/compose.yaml"),
+    `services:\n  clamd:\n    image: clamav/clamav:1.4.5@sha256:${"a".repeat(64)}\n    deploy:\n      resources:\n        reservations:\n          cpus: "0.5"\n          memory: 2G\n        limits:\n          cpus: "2.0"\n          memory: 4G\n  seaweed:\n    image: zapna/seaweedfs:4.29-postpolicy-auth-v1\n    build:\n      context: ./seaweed-patched\n      dockerfile: Dockerfile\n  seaweed-bootstrap:\n    image: zapna/seaweedfs:4.29-postpolicy-auth-v1\n`,
+  );
+  for (const file of ["Dockerfile", "README.md", "postpolicy-prefix-auth.patch", "provenance.json"]) {
+    await writeFile(
+      join(root, "infra/v2-029-upload-evidence/seaweed-patched", file),
+      await readFile(join(process.cwd(), "infra/v2-029-upload-evidence/seaweed-patched", file)),
+    );
+  }
+
+  let checks = await collectV2029SecurityChecks({ root });
+  assert.equal(checks.find((check) => check.code === "V2-029-SECURITY-PINNED-IMAGES")?.status, "pass");
+
+  await writeFile(
+    join(root, "infra/v2-029-upload-evidence/seaweed-patched/postpolicy-prefix-auth.patch"),
+    "tampered patch\n",
+  );
+  checks = await collectV2029SecurityChecks({ root });
+  assert.equal(checks.find((check) => check.code === "V2-029-SECURITY-PINNED-IMAGES")?.status, "fail");
+
+  const patchDirectory = join(root, "infra/v2-029-upload-evidence/seaweed-patched");
+  const originalPatch = await readFile(join(process.cwd(), "infra/v2-029-upload-evidence/seaweed-patched/postpolicy-prefix-auth.patch"), "utf8");
+  const originalDockerfile = await readFile(join(process.cwd(), "infra/v2-029-upload-evidence/seaweed-patched/Dockerfile"), "utf8");
+  const provenance = JSON.parse(await readFile(join(process.cwd(), "infra/v2-029-upload-evidence/seaweed-patched/provenance.json"), "utf8"));
+  const replacementCommit = "f".repeat(40);
+  const replacementArchiveSHA256 = "e".repeat(64);
+  const replacementBuilder = `golang:1.25.9-bookworm@sha256:${"d".repeat(64)}`;
+  const replacementRuntime = `chrislusf/seaweedfs:4.29@sha256:${"c".repeat(64)}`;
+  const coordinatedPatch = `${originalPatch}\n# coordinated authority drift\n`;
+  const coordinatedPatchSHA256 = createHash("sha256").update(coordinatedPatch).digest("hex");
+  const coordinatedDockerfile = originalDockerfile
+    .replaceAll(provenance.source_commit, replacementCommit)
+    .replaceAll(provenance.source_archive_sha256, replacementArchiveSHA256)
+    .replaceAll(provenance.patch_sha256, coordinatedPatchSHA256)
+    .replaceAll(provenance.builder_image, replacementBuilder)
+    .replaceAll(provenance.runtime_base_image, replacementRuntime);
+  Object.assign(provenance, {
+    source_commit: replacementCommit,
+    source_archive_url: `https://codeload.github.com/seaweedfs/seaweedfs/tar.gz/${replacementCommit}`,
+    source_archive_sha256: replacementArchiveSHA256,
+    builder_image: replacementBuilder,
+    runtime_base_image: replacementRuntime,
+    patch_sha256: coordinatedPatchSHA256,
+    dockerfile_sha256: createHash("sha256").update(coordinatedDockerfile).digest("hex"),
+  });
+  await writeFile(join(patchDirectory, "postpolicy-prefix-auth.patch"), coordinatedPatch);
+  await writeFile(join(patchDirectory, "Dockerfile"), coordinatedDockerfile);
+  await writeFile(join(patchDirectory, "provenance.json"), `${JSON.stringify(provenance, null, 2)}\n`);
+
+  checks = await collectV2029SecurityChecks({ root });
+  assert.equal(checks.find((check) => check.code === "V2-029-SECURITY-PINNED-IMAGES")?.status, "fail");
 });
 
 test("V2-029 collector does not accept a commented-out central metric validator", async () => {
@@ -339,13 +397,19 @@ test("V2-029 evidence rejects raw digests and additional provider or operator id
   }
 });
 
-test("V2-029 Gitleaks exception is one exact historical synthetic fingerprint", async () => {
+test("V2-029 Gitleaks exceptions are exact historical hostile-fixture fingerprints", async () => {
   const ignore = await readFile(".gitleaksignore", "utf8");
-  const fingerprint = "50e15a9cf753a40b24e64fa6fe63adbed573d49e:tools/gate-runner/src/security-gate.test.mjs:aws-access-token:212";
+  const fingerprints = [
+    "50e15a9cf753a40b24e64fa6fe63adbed573d49e:tools/gate-runner/src/security-gate.test.mjs:aws-access-token:212",
+    "f8e9f55759e0b4883dae699b78bda921ebfb1250:services/core/internal/testsupport/providerfixture/fixture_test.go:generic-api-key:56",
+  ];
   const activeLines = ignore.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
 
-  assert.equal(activeLines.filter((line) => line === fingerprint).length, 1);
+  for (const fingerprint of fingerprints) {
+    assert.equal(activeLines.filter((line) => line === fingerprint).length, 1, fingerprint);
+  }
   assert.match(ignore, /V2-029.*synthetic.*hostile.*fixture/i);
+  assert.match(ignore, /V2-029.*hostile.*endpoint.*fixture/i);
 });
 
 test("V2-029 closed schemas accept the synthetic record and all three smoke modes", () => {
@@ -539,7 +603,7 @@ async function createV2029SecurityFixture() {
     "services/core/cmd/upload-access-provision/main.go": `const bindOperationIdentity = "CLI upload-access-provision bind"\nfunc runCLI(stdout, stderr io.Writer, lookup func(string) string, store Store) int {\n  correlationID := uuid.NewString()\n  fail := func() int { _, _ = fmt.Fprintf(stderr, "failure correlation_id=%s\\n", correlationID); return 1 }\n  flags.SetOutput(io.Discard)\n  actorID := lookup("ZAPNA_UPLOAD_ACCESS_OPERATOR_ACTOR_ID"); if actorID == "" { return fail() }\n  store.ValidateBind(); store.Bind(); store.Revoke()\n  _, _ = fmt.Fprintf(stdout, "success correlation_id=%s\\n", correlationID)\n  return 0\n}`,
     "infra/v2-029-upload-evidence/compose.yaml": `services:\n  clamd:\n    image: clamav/clamav:1.4.5@sha256:${"a".repeat(64)}\n    deploy:\n      resources:\n        reservations:\n          cpus: "0.5"\n          memory: 2G\n        limits:\n          cpus: "2.0"\n          memory: 4G\n`,
     "infra/v2-029-upload-evidence/core.Dockerfile": `FROM golang:1.26.4-bookworm@sha256:${"b".repeat(64)}\n`,
-    "docs/release/production-readiness/v2-029/s3-provisioning.md": "private versioned Block Public Access bucket-owner-enforced SSE-KMS workload identity CloudFront Origin Access Control secret manager rotation fail closed",
+    "docs/release/production-readiness/v2-029/self-hosted-s3-provisioning.md": "private versioned path-style SSE-KMS OpenBao mounted service identity lifecycle rotation monitoring backup restore fail closed",
     "docs/release/production-readiness/v2-029/clamd-provisioning.md": "digest-pinned network-isolated StreamMaxLength MaxScanSize MaxFileSize MaxRecursion MaxFiles AlertExceedsMax 24 hours fail closed",
     "docs/release/production-readiness/v2-029/capability-provisioning.md": "least privilege v2_029_upload_support_case_bind CLI upload-access-provision bind dry run revoke",
     "docs/release/production-readiness/v2-029/guard-provisioning.md": "uploads.stock_sheet.enabled uploads.product_image.enabled uploads.scan.enforce uploads.product_image.public_variants.enabled uploads.emergency_pause",

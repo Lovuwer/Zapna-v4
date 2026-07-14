@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 import { renderCompose } from "./upload-rc-compose-render.ts";
 import { verifyComposeModel, type ComposePolicyReport } from "./upload-rc-compose-policy.ts";
 import { adaptPinnedCaddyfile, verifyStorageIngressCaddyModel } from "./upload-rc-caddy.ts";
-import { executeOpenBaoProvision, executeOperatorPlan, executeStorageProvision, uploadRCOperatorCommands, type OperatorCommandName } from "./upload-rc-operator.ts";
+import { executeOpenBaoProvision, executeOpenBaoRotation, executeOperatorPlan, executeStorageProvision, uploadRCOperatorCommands, type OperatorCommandName } from "./upload-rc-operator.ts";
+import { uploadRCDeploymentSecretEnvironment } from "./upload-rc-contract.ts";
 import { runProductionPreflight } from "./upload-rc-preflight.ts";
 import { operatorReport } from "./upload-rc-report.ts";
 import { readAttendedOpenBaoInput } from "./upload-rc-secrets.ts";
@@ -190,6 +191,22 @@ function runOperatorCLI(args: string[]): number {
         report = executeOpenBaoProvision({
           composePath: absoluteComposePath,
           runtimeTokenPath: preflight.outputAuthorityPath,
+          attendedInput,
+          composeEnvironment: preflight.environment,
+        });
+        break;
+      }
+      case "rotate-openbao": {
+        const nextRuntimeTokenPath = valueAfter(args, "--next-runtime-token");
+        if (!nextRuntimeTokenPath || !matchesExactOperatorArgs(args, [command, "--compose", composePath, "--next-runtime-token", nextRuntimeTokenPath, "--report", "json"])) return writeOperatorCLIError(command);
+        const preflight = runProductionPreflight({ command, composePath: absoluteComposePath, repoRoot: repoRoot(), outputAuthorityPath: nextRuntimeTokenPath });
+        const currentRuntimeTokenPath = preflight.environment[uploadRCDeploymentSecretEnvironment.openbao_transit_token];
+        if (preflight.outputAuthorityPath === undefined || currentRuntimeTokenPath === undefined) throw new Error("canonical rotation authority path is missing");
+        const attendedInput = readAttendedOpenBaoInput();
+        report = executeOpenBaoRotation({
+          composePath: absoluteComposePath,
+          currentRuntimeTokenPath,
+          nextRuntimeTokenPath: preflight.outputAuthorityPath,
           attendedInput,
           composeEnvironment: preflight.environment,
         });

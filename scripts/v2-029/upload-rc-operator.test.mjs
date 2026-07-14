@@ -121,21 +121,146 @@ test("start-openbao blocks when the runtime cgroup reports non-zero swap", async
   assert.deepEqual(report.failed_phase_ids, ["openbao.zero_swap_verified"]);
 });
 
-test("OpenBao provisioning refuses to overwrite an existing runtime token authority", async () => {
+test("OpenBao provisioning output race unseals and revokes the attended root without overwrite", async () => {
   const { executeOpenBaoProvision } = await import("./upload-rc-operator.ts");
   const calls = [];
+  const writes = [];
   const report = executeOpenBaoProvision({
     composePath: resolve("infra/v2-029-upload-evidence/compose.yaml"),
     runtimeTokenPath: resolve(tmpdir(), "v2-029-existing-runtime-token"),
     attendedInput: { unseal_shares: ["unseal-share-sentinel-value"], initial_root_token: "initial-root-token-sentinel-value" },
   }, {
     secretExists: () => true,
-    run(command) { calls.push(command); return { exitCode: 0, stdout: "" }; },
-    writeSecretAtomic() {},
+    run(command) {
+      calls.push(command);
+      if (command.phase_id === "openbao.unsealed") return { exitCode: 0, stdout: JSON.stringify({ sealed: false }) };
+      if (command.argv.at(-1) === "revoke-self") return { exitCode: 0, stdout: "" };
+      throw new Error("state race must not invoke another OpenBao action");
+    },
+    writeSecretAtomic(path, value) { writes.push({ path, value }); },
   });
   assert.equal(report.ok, false);
   assert.deepEqual(report.failed_phase_ids, ["openbao.runtime_token_absent"]);
-  assert.deepEqual(calls, []);
+  assert.deepEqual(writes, []);
+  assert.equal(calls.filter((call) => call.phase_id === "openbao.unsealed").length, 1);
+  assert.equal(calls.filter((call) => call.argv.at(-1) === "revoke-self").length, 1);
+  assert.ok(report.phases.some((phase) => phase.phase_id === "openbao.initial_root_revoked" && phase.ok));
+});
+
+test("OpenBao rotation proves the replacement and retires the exact prior accessor", async () => {
+  const { executeOpenBaoRotation } = await import("./upload-rc-operator.ts");
+  const calls = [];
+  const writes = [];
+  const priorToken = "prior-runtime-token-sentinel-value";
+  const priorAccessor = "prior-runtime-accessor-sentinel";
+  const replacement = { token: "replacement-runtime-token-value", accessor: "replacement-runtime-accessor-value" };
+  let listCount = 0;
+  const report = executeOpenBaoRotation({
+    composePath: resolve("infra/v2-029-upload-evidence/compose.yaml"),
+    currentRuntimeTokenPath: resolve(tmpdir(), "v2-029-current-runtime-token"),
+    nextRuntimeTokenPath: resolve(tmpdir(), "v2-029-next-runtime-token"),
+    attendedInput: { unseal_shares: ["unseal-share-sentinel-value"], initial_root_token: "recovery-root-token-sentinel-value" },
+  }, {
+    generateOperationID: () => operationID,
+    secretExists: (path) => path.endsWith("current-runtime-token"),
+    readRuntimeToken: () => priorToken,
+    writeSecretAtomic(path, value) { writes.push({ path, value }); },
+    run(command) {
+      calls.push(command);
+      const action = command.argv.at(-1);
+      if (command.phase_id === "openbao.unsealed") return { exitCode: 0, stdout: JSON.stringify({ sealed: false }) };
+      if (action === "lookup-token") return { exitCode: 0, stdout: accessorLookup("runtime", priorAccessor, "prior-operation-id-0001") };
+      if (action === "list-accessors") {
+        listCount += 1;
+        return { exitCode: 0, stdout: accessorList(listCount === 1 ? [priorAccessor, "recovery-root-accessor"] : [priorAccessor, "recovery-root-accessor", replacement.accessor]) };
+      }
+      if (action === "provision-runtime") return { exitCode: 0, stdout: JSON.stringify(replacement) };
+      if (action === "lookup-accessor") return { exitCode: 0, stdout: accessorLookup("runtime", replacement.accessor) };
+      if (action === "verify-runtime") return { exitCode: 0, stdout: JSON.stringify({ data: { ciphertext: "vault:v1:cHJvYmU=" } }) };
+      return { exitCode: 0, stdout: "" };
+    },
+  });
+
+  assert.equal(report.ok, true, JSON.stringify(report));
+  assert.deepEqual(writes, [{ path: resolve(tmpdir(), "v2-029-next-runtime-token"), value: `${replacement.token}\n` }]);
+  assert.deepEqual(calls.filter((call) => call.argv.at(-1) === "revoke-accessor").map((call) => call.input), [
+    `recovery-root-token-sentinel-value\n${priorAccessor}`,
+  ]);
+  assert.equal(calls.find((call) => call.argv.at(-1) === "lookup-token")?.input, `recovery-root-token-sentinel-value\n${priorToken}`);
+  assert.equal(calls.filter((call) => call.argv.at(-1) === "revoke-self").length, 1);
+  assert.ok(report.phases.some((phase) => phase.phase_id === "openbao.replacement_runtime_verified" && phase.ok));
+  assert.ok(report.phases.some((phase) => phase.phase_id === "openbao.prior_runtime_revoked" && phase.ok));
+  assert.doesNotMatch(JSON.stringify({ calls: calls.map(({ executable, argv }) => ({ executable, argv })), report }), new RegExp(`${priorToken}|${replacement.token}|recovery-root-token`));
+});
+
+test("OpenBao rotation reports prior or root revocation uncertainty and still attempts root cleanup", async () => {
+  const { executeOpenBaoRotation } = await import("./upload-rc-operator.ts");
+  const calls = [];
+  const priorAccessor = "prior-runtime-accessor-sentinel";
+  const replacement = { token: "replacement-runtime-token-value", accessor: "replacement-runtime-accessor-value" };
+  let listCount = 0;
+  const report = executeOpenBaoRotation({
+    composePath: resolve("infra/v2-029-upload-evidence/compose.yaml"),
+    currentRuntimeTokenPath: resolve(tmpdir(), "v2-029-current-runtime-token-fail"),
+    nextRuntimeTokenPath: resolve(tmpdir(), "v2-029-next-runtime-token-fail"),
+    attendedInput: { unseal_shares: ["unseal-share-sentinel-value"], initial_root_token: "recovery-root-token-sentinel-value" },
+  }, {
+    generateOperationID: () => operationID,
+    secretExists: (path) => path.includes("current-runtime-token"),
+    readRuntimeToken: () => "prior-runtime-token-sentinel-value",
+    writeSecretAtomic() {},
+    run(command) {
+      calls.push(command);
+      const action = command.argv.at(-1);
+      if (command.phase_id === "openbao.unsealed") return { exitCode: 0, stdout: JSON.stringify({ sealed: false }) };
+      if (action === "lookup-token") return { exitCode: 0, stdout: accessorLookup("runtime", priorAccessor, "prior-operation-id-0001") };
+      if (action === "list-accessors") {
+        listCount += 1;
+        return { exitCode: 0, stdout: accessorList(listCount === 1 ? [priorAccessor] : [priorAccessor, replacement.accessor]) };
+      }
+      if (action === "provision-runtime") return { exitCode: 0, stdout: JSON.stringify(replacement) };
+      if (action === "lookup-accessor") return { exitCode: 0, stdout: accessorLookup("runtime", replacement.accessor) };
+      if (action === "verify-runtime") return { exitCode: 0, stdout: JSON.stringify({ data: { ciphertext: "vault:v1:cHJvYmU=" } }) };
+      if (action === "revoke-accessor" || action === "revoke-self") return { exitCode: 9, stdout: "" };
+      return { exitCode: 0, stdout: "" };
+    },
+  });
+
+  assert.equal(report.ok, false);
+  assert.ok(report.failed_phase_ids.includes("openbao.prior_runtime_revoked"));
+  assert.ok(report.failed_phase_ids.includes("openbao.recovery_root_revoked"));
+  assert.equal(calls.filter((call) => call.argv.at(-1) === "revoke-self").length, 1);
+});
+
+test("OpenBao rotation state races still unseal and revoke the attended recovery root", async () => {
+  const { executeOpenBaoRotation } = await import("./upload-rc-operator.ts");
+  for (const race of ["current-missing", "next-existing"]) {
+    const calls = [];
+    const report = executeOpenBaoRotation({
+      composePath: resolve("infra/v2-029-upload-evidence/compose.yaml"),
+      currentRuntimeTokenPath: resolve(tmpdir(), `v2-029-current-${race}`),
+      nextRuntimeTokenPath: resolve(tmpdir(), `v2-029-next-${race}`),
+      attendedInput: { unseal_shares: ["unseal-share-sentinel-value"], initial_root_token: "recovery-root-token-sentinel-value" },
+    }, {
+      readRuntimeToken() { throw new Error("state race must stop before token read"); },
+      secretExists(path) {
+        if (race === "current-missing") return false;
+        return true;
+      },
+      writeSecretAtomic() { throw new Error("state race must not persist"); },
+      run(command) {
+        calls.push(command);
+        if (command.phase_id === "openbao.unsealed") return { exitCode: 0, stdout: JSON.stringify({ sealed: false }) };
+        if (command.argv.at(-1) === "revoke-self") return { exitCode: 0, stdout: "" };
+        throw new Error("state race must not invoke another OpenBao action");
+      },
+    });
+    assert.equal(report.ok, false, race);
+    assert.equal(calls.filter((call) => call.phase_id === "openbao.unsealed").length, 1, race);
+    assert.equal(calls.filter((call) => call.argv.at(-1) === "revoke-self").length, 1, race);
+    assert.ok(report.phases.some((phase) => phase.phase_id === "openbao.recovery_root_revoked" && phase.ok), race);
+    assert.ok(report.failed_phase_ids.includes(race === "current-missing" ? "openbao.prior_runtime_present" : "openbao.replacement_runtime_absent"), race);
+  }
 });
 
 test("concurrent same-role OpenBao workflows ignore and never revoke other operation accessors", async () => {
@@ -347,6 +472,7 @@ test("OpenBao lease constants match production maximum and both token requests",
   const operator = readFileSync(resolve("infra/v2-029-upload-evidence/openbao/operator-command.sh"), "utf8");
   assert.match(configuration, /default_lease_ttl\s*=\s*"168h"/);
   assert.match(configuration, /max_lease_ttl\s*=\s*"720h"/);
+  assert.match(configuration, /disable_unauthed_generate_root_endpoints\s*=\s*true/);
   assert.match(operator, /token create[^\n]*-ttl=15m[^\n]*-explicit-max-ttl=15m/);
   assert.match(operator, /token_explicit_max_ttl=720h/);
   assert.match(operator, /token create[^\n]*-ttl=720h[^\n]*-explicit-max-ttl=720h/);
@@ -789,6 +915,16 @@ test("production operator CLI fails closed on Windows without exposing existing 
   assert.equal(openbao.status, 1);
   assert.deepEqual(JSON.parse(openbao.stdout).failed_phase_ids, ["operator.preflight"]);
   assert.doesNotMatch(openbao.stdout + openbao.stderr, new RegExp(rootSentinel));
+
+  const rotation = spawnSync(process.execPath, ["--experimental-strip-types", cliPath, "rotate-openbao", "--compose", "infra/v2-029-upload-evidence/compose.yaml", "--next-runtime-token", join(directory, "runtime-token-next"), "--report", "json"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    input: JSON.stringify({ unseal_shares: ["unseal-share-sentinel-value"], initial_root_token: rootSentinel }),
+    shell: false,
+  });
+  assert.equal(rotation.status, 1);
+  assert.deepEqual(JSON.parse(rotation.stdout).failed_phase_ids, ["operator.preflight"]);
+  assert.doesNotMatch(rotation.stdout + rotation.stderr, new RegExp(rootSentinel));
 
   const storage = spawnSync(process.execPath, ["--experimental-strip-types", cliPath, "provision-storage", "--compose", "infra/v2-029-upload-evidence/compose.yaml", "--credentials", storageCredentialPath, "--report", "json"], {
     cwd: repoRoot,

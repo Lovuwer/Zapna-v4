@@ -19,6 +19,7 @@ storage "raft" {
 listener "tcp" {
   address            = "0.0.0.0:8200"
   cluster_address    = "0.0.0.0:8201"
+  disable_unauthed_generate_root_endpoints = true
   tls_cert_file      = "/run/secrets/openbao_tls_cert"
   tls_key_file       = "/run/secrets/openbao_tls_key"
   tls_client_ca_file = "/run/secrets/internal_ca_cert"

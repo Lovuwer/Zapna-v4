@@ -4,7 +4,7 @@ set -eu
 read_secret() {
   IFS= read -r value || [ -n "$value" ]
   case "$value" in
-    ""|*[!A-Za-z0-9._-]*) exit 78 ;;
+    ""|*[!A-Za-z0-9._+/=:-]*) exit 78 ;;
   esac
   [ "${#value}" -ge 16 ] && [ "${#value}" -le 4096 ] || exit 78
   printf '%s' "$value"
@@ -56,6 +56,17 @@ case "$action" in
     accessor=$(read_secret)
     export BAO_TOKEN=$root_token
     printf '%s' "$accessor" | exec bao write -format=json auth/token/lookup-accessor accessor=-
+    ;;
+  lookup-token)
+    root_token=$(read_secret)
+    runtime_token=$(read_secret)
+    export BAO_TOKEN=$root_token
+    printf '%s' "$runtime_token" | exec bao write -format=json auth/token/lookup token=-
+    ;;
+  verify-runtime)
+    runtime_token=$(read_secret)
+    export BAO_TOKEN=$runtime_token
+    exec bao write -format=json transit/encrypt/zapna-v2-029-upload plaintext=Y2FwYWJpbGl0eS1wcm9iZQ==
     ;;
   revoke-accessor)
     root_token=$(read_secret)

@@ -3,25 +3,26 @@ import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import type { FixedCommand } from "./upload-rc-process.ts";
+import {
+  uploadRCSeaweedPatchContract,
+  uploadRCSeaweedPatchDirectoryFiles,
+  uploadRCSeaweedPatchProvenanceKeys,
+} from "./upload-rc-seaweed-patch-contract.mjs";
 
-export const uploadRCSeaweedPatchedImage = "zapna/seaweedfs:4.29-postpolicy-auth-v1";
+export const uploadRCSeaweedPatchedImage = uploadRCSeaweedPatchContract.localImage;
 export const uploadRCSeaweedImageInspectFormat = '{"image_id":{{json .Id}},"architecture":{{json .Architecture}},"os":{{json .Os}},"labels":{{json .Config.Labels}}}';
 
-const sourceCommit = "1355c7a102194d6c461baf090eff50367b575afb";
-const sourceTag = "4.29";
-const sourceArchiveURL = `https://codeload.github.com/seaweedfs/seaweedfs/tar.gz/${sourceCommit}`;
-const sourceArchiveSHA256 = "d4ec97a7eda952296913fbfdcb3aefc62546fb80da7ad06f8e0c85f59474c6ed";
-const patchSHA256 = "428972ea2b2529a659e0e74f3ddbafa691b3b1e717873d0fff0bf06e0a5fd258";
-const dockerfileSHA256 = "822d2fcb4557ef47a70e456e27b2f4810295dcf43bb6f24396d15781e1ca0b4f";
-const readmeSHA256 = "65223696c4f381a3b54a9930dab53070826725215c8e663ecd7a6984fcddee63";
-const builderImage = "golang:1.25.9-bookworm@sha256:1a1408bf8d2d3077f9508880caf0e8bb0fde195fe3c890e7ea480dfb66dc7827";
-const runtimeBaseImage = "chrislusf/seaweedfs:4.29@sha256:f16591b02e7a1d79dca57801405eec2c784711436edf65c0aa6394ef52800a3e";
-const patchDirectoryFiles = ["Dockerfile", "README.md", "postpolicy-prefix-auth.patch", "provenance.json"] as const;
-const provenanceKeys = [
-  "builder_image", "dockerfile_sha256", "license", "local_image", "patch_file", "patch_sha256",
-  "readme_sha256", "runtime_base_image", "schema_version", "source_archive_sha256", "source_archive_url",
-  "source_commit", "source_tag",
-] as const;
+const {
+  sourceCommit,
+  sourceTag,
+  sourceArchiveURL,
+  sourceArchiveSHA256,
+  patchSHA256,
+  dockerfileSHA256,
+  readmeSHA256,
+  builderImage,
+  runtimeBaseImage,
+} = uploadRCSeaweedPatchContract;
 
 export type SeaweedPatchProvenance = {
   source_commit: string;
@@ -59,10 +60,10 @@ export function verifySeaweedPatchDirectory(directory: string): SeaweedPatchProv
     throw new Error("Seaweed patch directory is invalid");
   }
   const inventory = readdirSync(root).sort();
-  if (JSON.stringify(inventory) !== JSON.stringify([...patchDirectoryFiles].sort())) {
+  if (JSON.stringify(inventory) !== JSON.stringify([...uploadRCSeaweedPatchDirectoryFiles].sort())) {
     throw new Error("Seaweed patch inventory is invalid");
   }
-  for (const filename of patchDirectoryFiles) {
+  for (const filename of uploadRCSeaweedPatchDirectoryFiles) {
     const file = lstatSync(join(root, filename));
     if (file.isSymbolicLink() || !file.isFile() || file.size < 2 || file.size > 128 * 1024) {
       throw new Error("Seaweed patch input is invalid");
@@ -74,13 +75,13 @@ export function verifySeaweedPatchDirectory(directory: string): SeaweedPatchProv
   if (provenanceSource !== `${JSON.stringify(provenance, null, 2)}\n`) {
     throw new Error("Seaweed patch provenance encoding is invalid");
   }
-  if (JSON.stringify(Object.keys(provenance).sort()) !== JSON.stringify([...provenanceKeys].sort()) ||
-    provenance.schema_version !== "v2-029.seaweed-patch-provenance.v1" ||
+  if (JSON.stringify(Object.keys(provenance).sort()) !== JSON.stringify([...uploadRCSeaweedPatchProvenanceKeys].sort()) ||
+    provenance.schema_version !== uploadRCSeaweedPatchContract.schemaVersion ||
     provenance.source_commit !== sourceCommit || provenance.source_tag !== sourceTag ||
     provenance.source_archive_url !== sourceArchiveURL || provenance.source_archive_sha256 !== sourceArchiveSHA256 ||
-    provenance.license !== "Apache-2.0" || provenance.builder_image !== builderImage ||
+    provenance.license !== uploadRCSeaweedPatchContract.license || provenance.builder_image !== builderImage ||
     provenance.runtime_base_image !== runtimeBaseImage || provenance.local_image !== uploadRCSeaweedPatchedImage ||
-    provenance.patch_file !== "postpolicy-prefix-auth.patch" || provenance.patch_sha256 !== patchSHA256 ||
+    provenance.patch_file !== uploadRCSeaweedPatchContract.patchFile || provenance.patch_sha256 !== patchSHA256 ||
     provenance.dockerfile_sha256 !== dockerfileSHA256 || provenance.readme_sha256 !== readmeSHA256) {
     throw new Error("Seaweed patch provenance is invalid");
   }
@@ -115,7 +116,7 @@ export function verifySeaweedPatchDirectory(directory: string): SeaweedPatchProv
     source_commit: sourceCommit,
     source_tag: sourceTag,
     source_archive_sha256: sourceArchiveSHA256,
-    license: "Apache-2.0",
+    license: uploadRCSeaweedPatchContract.license,
     builder_image: builderImage,
     runtime_base_image: runtimeBaseImage,
     local_image: uploadRCSeaweedPatchedImage,
@@ -131,7 +132,7 @@ export function expectedSeaweedPatchImageLabels(provenance: SeaweedPatchProvenan
     "org.opencontainers.image.base.digest": provenance.runtime_base_image.slice(provenance.runtime_base_image.indexOf("@") + 1),
     "org.opencontainers.image.licenses": provenance.license,
     "org.opencontainers.image.revision": provenance.source_commit,
-    "org.opencontainers.image.version": "4.29-postpolicy-auth-v1",
+    "org.opencontainers.image.version": uploadRCSeaweedPatchContract.imageVersion,
   };
 }
 

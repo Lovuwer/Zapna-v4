@@ -46,17 +46,46 @@ export function classifyOpenBaoAccessor(source: string, kind: OpenBaoTokenKind, 
     const value = isObject(parsed.data) ? parsed.data : parsed;
     if (!isObject(value.meta) || typeof value.meta.zapna_operation !== "string") return "unknown";
     if (value.meta.zapna_operation !== operationID) return "unrelated";
-    const runtime = kind === "runtime";
-    const expectedPolicy = runtime ? "zapna-v2-029-upload-runtime" : "zapna-v2-029-upload-provision";
-    const expectedPath = runtime ? "auth/token/create/zapna-v2-029-upload-runtime" : "auth/token/create";
-    const expectedTTL = openBaoTokenLeaseContract[kind].seconds;
-    const matches = value.accessor === expectedAccessor && value.path === expectedPath && value.orphan === true && value.renewable === false && value.creation_ttl === expectedTTL && value.explicit_max_ttl === expectedTTL &&
-      Array.isArray(value.policies) && value.policies.length === 1 && value.policies[0] === expectedPolicy &&
-      value.meta.zapna_scope === (runtime ? "v2-029-runtime" : "v2-029-provisioner");
-    return matches ? "match" : "malformed-same-operation";
+    return exactAccessorRecord(value, kind, expectedAccessor, operationID) ? "match" : "malformed-same-operation";
   } catch {
     return "unknown";
   }
+}
+
+export function parseOpenBaoRuntimeAccessor(source: string): string | undefined {
+  try {
+    const parsed: unknown = JSON.parse(source);
+    if (!isObject(parsed)) return undefined;
+    const value = isObject(parsed.data) ? parsed.data : parsed;
+    if (!isObject(value.meta) || typeof value.accessor !== "string" || !authorityGrammar.test(value.accessor)) return undefined;
+    const operationID = value.meta.zapna_operation;
+    if (typeof operationID !== "string" || !/^[a-z0-9-]{16,64}$/.test(operationID)) return undefined;
+    return exactAccessorRecord(value, "runtime", value.accessor, operationID) ? value.accessor : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function parseOpenBaoTransitCiphertext(source: string): string | undefined {
+  try {
+    const parsed: unknown = JSON.parse(source);
+    const data = isObject(parsed) && isObject(parsed.data) ? parsed.data : undefined;
+    const ciphertext = data?.ciphertext;
+    return typeof ciphertext === "string" && /^vault:v[1-9][0-9]*:[A-Za-z0-9+/=_-]{8,8192}$/.test(ciphertext) ? ciphertext : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function exactAccessorRecord(value: Record<string, unknown>, kind: OpenBaoTokenKind, expectedAccessor: string, operationID: string): boolean {
+  if (!isObject(value.meta)) return false;
+  const runtime = kind === "runtime";
+  const expectedPolicy = runtime ? "zapna-v2-029-upload-runtime" : "zapna-v2-029-upload-provision";
+  const expectedPath = runtime ? "auth/token/create/zapna-v2-029-upload-runtime" : "auth/token/create";
+  const expectedTTL = openBaoTokenLeaseContract[kind].seconds;
+  return value.accessor === expectedAccessor && value.path === expectedPath && value.orphan === true && value.renewable === false && value.creation_ttl === expectedTTL && value.explicit_max_ttl === expectedTTL &&
+    Array.isArray(value.policies) && value.policies.length === 1 && value.policies[0] === expectedPolicy &&
+    value.meta.zapna_scope === (runtime ? "v2-029-runtime" : "v2-029-provisioner") && value.meta.zapna_operation === operationID;
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

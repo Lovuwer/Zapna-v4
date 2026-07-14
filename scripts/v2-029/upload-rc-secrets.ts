@@ -1,4 +1,4 @@
-import { closeSync, fsyncSync, linkSync, openSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, fsyncSync, linkSync, lstatSync, openSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, posix, relative, resolve, win32 } from "node:path";
 import process from "node:process";
 
@@ -43,6 +43,15 @@ export function readBoundedAttendedInput(read: typeof readSync = readSync): stri
   }
   if (offset > maximumAttendedInputBytes) throw new Error("attended input is too large");
   return buffer.toString("utf8", 0, offset);
+}
+
+export function readOpenBaoRuntimeToken(path: string): string {
+  const stat = lstatSync(path);
+  if (stat.isSymbolicLink() || !stat.isFile() || stat.size < 16 || stat.size > 4098) throw new Error("runtime token input is invalid");
+  const source = readFileSync(path, "utf8");
+  const token = source.endsWith("\r\n") ? source.slice(0, -2) : source.endsWith("\n") ? source.slice(0, -1) : source;
+  if (!secretGrammar.test(token) || source !== token && source !== `${token}\n` && source !== `${token}\r\n`) throw new Error("runtime token input is invalid");
+  return token;
 }
 
 export function validateDeploymentSecretPath(path: string, repoRoot: string): string {

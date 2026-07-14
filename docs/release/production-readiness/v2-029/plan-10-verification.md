@@ -2,12 +2,18 @@
 
 **Slice:** `V2-029-10-provider-neutral-s3-contract`
 
-**Status:** Independent review clean; required live PostgreSQL/S3 integration
-evidence blocked until Plan 11 provisions the release-candidate environment.
+**Status:** Complete and independent-review clean for Plan 10 slice scope. The
+required live PostgreSQL/S3 integration gate executed without skip and passed
+in Plan 11's pinned SeaweedFS/OpenBao release-candidate environment. No Plan 10
+slice-owned blocker remains.
 
 **Verified at (UTC):** `2026-07-13T13:46:41Z`
 
 **Review reconciled at (UTC):** `2026-07-13T14:02:09Z`
+
+**Live gate reconciled at (UTC):** `2026-07-14T02:56:06Z`
+
+**Status reconciled at (UTC):** `2026-07-14T04:22:30Z`
 
 **Delivery branch:** `codex/v2-029-upload`
 
@@ -62,10 +68,10 @@ evidence blocked until Plan 11 provisions the release-candidate environment.
 | Terra architecture/source authority | `677d3c5a21b8e1ef71956e4846580fc24588bdaa` | `SPEC_COMPLIANT` + `APPROVE_SLICE_SCOPE`; no confirmed P0-P2 finding. |
 | Luna xhigh endpoint/credential/KMS/compatibility review | `677d3c5a21b8e1ef71956e4846580fc24588bdaa` | `QUALITY_APPROVED` + `APPROVE_SLICE_SCOPE`; no confirmed P0-P2 finding. |
 
-The independent implementation reviews are clean. Their positive labels do not
-override Plan 10 Task 5 Step 5 or Plan 00's verifier invariant: the required
-live PostgreSQL/S3 command skipped, so the orchestrator verdict remains blocked
-until the exact command executes without a skip and exits zero.
+The independent implementation reviews are clean. The initial local attempt
+below skipped because its environment was absent. Plan 11 later supplied the
+required release-candidate environment and structured exact-test proof; the
+gate closure is recorded below.
 
 ## Fresh Deterministic Verification
 
@@ -102,38 +108,55 @@ implementation session unless a repository artifact is named.
 client file changed. The only tracked changes at that checkpoint were the two
 Task 6 authority documents.
 
-## Live Integration Evidence And Exact Blockers
+## Initial Local Live Attempt
 
 | Exact command | Exit | Result |
 | --- | ---: | --- |
 | `$names=@('ZAPNA_TEST_DATABASE_URL','ZAPNA_TEST_S3_ENDPOINT','ZAPNA_TEST_S3_BUCKET','ZAPNA_TEST_S3_KMS_KEY_ID','AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY'); foreach($name in $names){ $value=[Environment]::GetEnvironmentVariable($name); '{0}={1}' -f $name,(-not [string]::IsNullOrWhiteSpace($value)) }` | 0 | Every required live-test variable was `False`; no secret value was printed. |
 | `go test -tags=integration ./internal/uploads -run '^TestReadyStockSheetSourcePostgresS3Integration$' -v -count=1` | 0 | Test binary passed, but the named test was **SKIPPED** with `ZAPNA_TEST_S3_ENDPOINT is required`. This is not live PostgreSQL/S3 evidence. |
 
-The real PostgreSQL/S3 safe-source integration test exists and compiles, but it
-did not execute because `ZAPNA_TEST_DATABASE_URL` and the required S3 test
-endpoint/bucket/KMS/credentials were not provisioned. Therefore this record does
-not claim a live provider, live KMS, SeaweedFS/OpenBao release candidate, or
-production-shaped result.
+The real PostgreSQL/S3 safe-source integration test existed and compiled, but
+that 2026-07-13 attempt did not execute because the local environment was not
+provisioned. It was a historical blocked attempt, not completion evidence.
+
+## Plan 11 Live Gate Closure
+
+Plan 11's `test-capabilities` runner executed at implementation commit
+`f8e9f55759e0b4883dae699b78bda921ebfb1250` against the pinned SeaweedFS,
+OpenBao, PostgreSQL, ClamAV, and verified-TLS Caddy release-candidate stack.
+The bounded retained report is:
+
+`C:\Users\Joel\AppData\Local\Temp\zapna-v2-029-task4-acl-provider-20260714074219\artifacts\provider-capabilities.json`
+
+The report records `provider.integration_suite`,
+`provider.ready_stock_sheet_pass_verified`, and the other 15 bounded command
+exits as zero. The ready-stock-sheet proof reran
+`TestReadyStockSheetSourcePostgresS3Integration` as the exact named test with
+`-json`; the verifier required its terminal `pass` event for
+`github.com/zapna/core/internal/uploads` and rejects any skip even when the Go
+process exits zero.
+
+On 2026-07-14, the artifact-root verifier reopened the retained artifact root
+with `--reject-secret-material`: exit 0, exact three-file inventory, 8/8 rules
+passed, successful up/cleanup reports, and one matching synthetic instance.
+All 12 provider capability booleans were true, including version-pinned
+operations, checksum preservation, SSE-KMS authority, KMS outage fail-closed,
+KMS recovery, lifecycle provenance, and slow-upload drain. This is the exact
+unblock condition from Plan 10 Task 5 Step 5, so that step is now satisfied.
 
 ## Findings, Residual Blockers, And Verdict
 
 - No confirmed P0-P2 code, security, privacy, contract, or source-authority
   finding remains on reviewed Task 6 commit `677d3c5`.
-- `external_evidence`: the required live PostgreSQL/S3 safe-source integration
-  test skipped because the live test environment was absent. This is not a code
-  defect. Plan 11 owns the pinned SeaweedFS/OpenBao release-candidate topology
-  and the provider/KMS environment that can unblock it. The exact unblock
-  condition is for
-  `go test -tags=integration ./internal/uploads -run '^TestReadyStockSheetSourcePostgresS3Integration$' -v -count=1`
-  to execute the named test without `SKIP` and exit zero against that provisioned
-  environment.
+- The prior `external_evidence` blocker is closed by the Plan 11 exact named
+  no-skip proof above. No Plan 10 slice-owned blocker remains.
 - `future_full_spec_gate`: Plan 12 owns the authenticated variant cache, Plan 13
   owns independent backup and restore, and Plans 08 and 09 remain incomplete.
   Production readiness cannot be claimed.
-- No push, release-candidate run, candidate freeze, production-readiness packet,
-  or production approval was performed by Task 6.
+- Plan 10 status reconciliation does not perform candidate freeze, the final
+  production-readiness packet, or production approval. PR #3 remains draft.
 
 ```text
-slice_scope_verdict: BLOCK_SLICE_SCOPE
+slice_scope_verdict: APPROVE_SLICE_SCOPE
 production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY
 ```

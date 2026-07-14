@@ -1,6 +1,12 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { access, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { extname, join, relative } from "node:path";
+
+import {
+  uploadRCSeaweedPatchContract,
+  uploadRCSeaweedPatchProvenanceKeys,
+} from "../../../scripts/v2-029/upload-rc-seaweed-patch-contract.mjs";
 
 const ARTIFACT_ROOT = "artifacts/security";
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
@@ -39,7 +45,7 @@ const V2_029_FORBIDDEN_EVIDENCE_VALUE_PATTERNS = [
   { label: "Aadhaar number", pattern: /\b[0-9]{4}[ -]?[0-9]{4}[ -]?[0-9]{4}\b/ },
 ];
 const V2_029_OPERATIONAL_DOC_CONTRACTS = Object.freeze([
-  ["docs/release/production-readiness/v2-029/s3-provisioning.md", ["private", "versioned", "Block Public Access", "bucket-owner-enforced", "SSE-KMS", "workload identity", "Origin Access Control", "rotation", "fail closed"]],
+  ["docs/release/production-readiness/v2-029/self-hosted-s3-provisioning.md", ["private", "versioned", "path-style", "SSE-KMS", "OpenBao", "mounted", "service identity", "lifecycle", "rotation", "monitoring", "backup", "restore", "fail closed"]],
   ["docs/release/production-readiness/v2-029/clamd-provisioning.md", ["digest-pinned", "network-isolated", "StreamMaxLength", "MaxScanSize", "MaxFileSize", "MaxRecursion", "MaxFiles", "AlertExceedsMax", "24 hours"]],
   ["docs/release/production-readiness/v2-029/capability-provisioning.md", ["least privilege", "v2_029_upload_support_case_bind", "CLI upload-access-provision bind", "revoke"]],
   ["docs/release/production-readiness/v2-029/guard-provisioning.md", ["uploads.stock_sheet.enabled", "uploads.product_image.enabled", "uploads.scan.enforce", "uploads.product_image.public_variants.enabled", "uploads.emergency_pause"]],
@@ -237,10 +243,15 @@ export async function collectV2029SecurityChecks({ root = process.cwd() } = {}) 
     cli: "services/core/cmd/upload-access-provision/main.go",
     compose: "infra/v2-029-upload-evidence/compose.yaml",
     dockerfile: "infra/v2-029-upload-evidence/core.Dockerfile",
+    seaweedDockerfile: "infra/v2-029-upload-evidence/seaweed-patched/Dockerfile",
+    seaweedPatch: "infra/v2-029-upload-evidence/seaweed-patched/postpolicy-prefix-auth.patch",
+    seaweedProvenance: "infra/v2-029-upload-evidence/seaweed-patched/provenance.json",
+    seaweedReadme: "infra/v2-029-upload-evidence/seaweed-patched/README.md",
     evidenceDir: "docs/release/production-readiness/v2-029/evidence",
   };
-  const [scrubber, runtime, cli, compose, dockerfile] = await Promise.all(
-    [paths.scrubber, paths.runtime, paths.cli, paths.compose, paths.dockerfile].map((path) => readTextOrEmpty(join(root, path))),
+  const [scrubber, runtime, cli, compose, dockerfile, seaweedDockerfile, seaweedPatch, seaweedProvenance, seaweedReadme] = await Promise.all(
+    [paths.scrubber, paths.runtime, paths.cli, paths.compose, paths.dockerfile, paths.seaweedDockerfile, paths.seaweedPatch, paths.seaweedProvenance, paths.seaweedReadme]
+      .map((path) => readTextOrEmpty(join(root, path))),
   );
   const checks = [];
 
@@ -269,15 +280,15 @@ export async function collectV2029SecurityChecks({ root = process.cwd() } = {}) 
   ));
 
   const imageLines = [...compose.matchAll(/^\s*image:\s*([^\s#]+)\s*$/gm)].map((match) => match[1]);
-  const pinnedImages = imageLines.length > 0 && imageLines.every(isDigestPinnedImage);
+  const pinnedImages = v2029ImageReferencesContentBound({ imageLines, compose, seaweedDockerfile, seaweedPatch, seaweedProvenance, seaweedReadme });
   const pinnedBuilder = /^\s*FROM\s+[^\s]+@sha256:[0-9a-f]{64}\s*$/m.test(dockerfile);
   const clamdResources = requiredTextFragments(compose, ['cpus: "0.5"', "memory: 2G", 'cpus: "2.0"', "memory: 4G"]).length === 0;
   const imagesSafe = pinnedImages && pinnedBuilder && clamdResources;
   checks.push(v2029Check(
     "V2-029-SECURITY-PINNED-IMAGES",
     imagesSafe,
-    imagesSafe ? "Every V2-029 evidence image is digest-pinned and the clamd resource contract is present." : "Every evidence image and builder must be digest-pinned and clamd resources must match the bounded contract.",
-    [paths.compose, paths.dockerfile],
+    imagesSafe ? "Every V2-029 registry image is digest-pinned, the authorized local SeaweedFS build is content-bound, and the clamd resource contract is present." : "Every registry image and builder must be digest-pinned, the exact local SeaweedFS exception must be content-bound, and clamd resources must match the bounded contract.",
+    [paths.compose, paths.dockerfile, paths.seaweedDockerfile, paths.seaweedPatch, paths.seaweedProvenance, paths.seaweedReadme],
   ));
 
   const docFailures = [];
@@ -865,6 +876,52 @@ function finiteStringSetDeclared(source, name) {
 
 function isDigestPinnedImage(image) {
   return /@sha256:[0-9a-f]{64}$/.test(image);
+}
+
+function v2029ImageReferencesContentBound({ imageLines, compose, seaweedDockerfile, seaweedPatch, seaweedProvenance, seaweedReadme }) {
+  if (imageLines.length === 0) return false;
+  const localImages = imageLines.filter((image) => !isDigestPinnedImage(image));
+  if (localImages.length === 0) return true;
+
+  let provenance;
+  try {
+    provenance = JSON.parse(seaweedProvenance);
+  } catch {
+    return false;
+  }
+  const sha256 = (value) => createHash("sha256").update(value).digest("hex");
+  const contract = uploadRCSeaweedPatchContract;
+  const expectedProvenance = {
+    schema_version: contract.schemaVersion,
+    source_commit: contract.sourceCommit,
+    source_tag: contract.sourceTag,
+    source_archive_url: contract.sourceArchiveURL,
+    source_archive_sha256: contract.sourceArchiveSHA256,
+    license: contract.license,
+    builder_image: contract.builderImage,
+    runtime_base_image: contract.runtimeBaseImage,
+    local_image: contract.localImage,
+    patch_file: contract.patchFile,
+    patch_sha256: contract.patchSHA256,
+    dockerfile_sha256: contract.dockerfileSHA256,
+    readme_sha256: contract.readmeSHA256,
+  };
+
+  return JSON.stringify(Object.keys(provenance).sort()) === JSON.stringify([...uploadRCSeaweedPatchProvenanceKeys].sort())
+    && seaweedProvenance === `${JSON.stringify(provenance, null, 2)}\n`
+    && Object.entries(expectedProvenance).every(([key, expected]) => provenance[key] === expected)
+    && localImages.every((image) => image === contract.localImage)
+    && sha256(seaweedPatch) === contract.patchSHA256
+    && sha256(seaweedDockerfile) === contract.dockerfileSHA256
+    && sha256(seaweedReadme) === contract.readmeSHA256
+    && seaweedDockerfile.includes(contract.sourceArchiveURL)
+    && seaweedDockerfile.includes(contract.sourceCommit)
+    && seaweedDockerfile.includes(contract.sourceArchiveSHA256)
+    && seaweedDockerfile.includes(contract.patchSHA256)
+    && seaweedDockerfile.includes(contract.builderImage)
+    && seaweedDockerfile.includes(contract.runtimeBaseImage)
+    && /^\s*context:\s*\.\/seaweed-patched\s*$/m.test(compose)
+    && /^\s*dockerfile:\s*Dockerfile\s*$/m.test(compose);
 }
 
 async function readText(path) {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -38,6 +39,46 @@ test("Seaweed patch provenance rejects any mutable build input", async () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  }
+});
+
+test("Seaweed patch provenance rejects coordinated authority drift", async () => {
+  const module = await import("./upload-rc-seaweed-patch.ts");
+  const root = mkdtempSync(join(tmpdir(), "v2-029-seaweed-patch-drift-"));
+  try {
+    cpSync(patchRoot, root, { recursive: true });
+    const provenancePath = join(root, "provenance.json");
+    const patchPath = join(root, "postpolicy-prefix-auth.patch");
+    const dockerfilePath = join(root, "Dockerfile");
+    const provenance = JSON.parse(readFileSync(provenancePath, "utf8"));
+    const replacementCommit = "f".repeat(40);
+    const replacementArchiveSHA256 = "e".repeat(64);
+    const replacementBuilder = `golang:1.25.9-bookworm@sha256:${"d".repeat(64)}`;
+    const replacementRuntime = `chrislusf/seaweedfs:4.29@sha256:${"c".repeat(64)}`;
+    const coordinatedPatch = `${readFileSync(patchPath, "utf8")}\n# coordinated authority drift\n`;
+    const coordinatedPatchSHA256 = createHash("sha256").update(coordinatedPatch).digest("hex");
+    const coordinatedDockerfile = readFileSync(dockerfilePath, "utf8")
+      .replaceAll(provenance.source_commit, replacementCommit)
+      .replaceAll(provenance.source_archive_sha256, replacementArchiveSHA256)
+      .replaceAll(provenance.patch_sha256, coordinatedPatchSHA256)
+      .replaceAll(provenance.builder_image, replacementBuilder)
+      .replaceAll(provenance.runtime_base_image, replacementRuntime);
+    Object.assign(provenance, {
+      source_commit: replacementCommit,
+      source_archive_url: `https://codeload.github.com/seaweedfs/seaweedfs/tar.gz/${replacementCommit}`,
+      source_archive_sha256: replacementArchiveSHA256,
+      builder_image: replacementBuilder,
+      runtime_base_image: replacementRuntime,
+      patch_sha256: coordinatedPatchSHA256,
+      dockerfile_sha256: createHash("sha256").update(coordinatedDockerfile).digest("hex"),
+    });
+    writeFileSync(patchPath, coordinatedPatch);
+    writeFileSync(dockerfilePath, coordinatedDockerfile);
+    writeFileSync(provenancePath, `${JSON.stringify(provenance, null, 2)}\n`);
+
+    assert.throws(() => module.verifySeaweedPatchDirectory(root), /provenance is invalid/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

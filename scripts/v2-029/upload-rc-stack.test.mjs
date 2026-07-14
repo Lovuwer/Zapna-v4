@@ -35,7 +35,13 @@ function productionService(image, networks) {
 function validComposeModel() {
   const services = {
     postgres: { ...productionService("example/postgres", ["data"]), secrets: ["postgres_password", "postgres_app_password"] },
-    openbao: { ...productionService("example/openbao", ["kms"]), mem_limit: "1G", memswap_limit: "1G", secrets: ["internal_ca_cert", "openbao_tls_cert", "openbao_tls_key"] },
+    openbao: {
+      ...productionService("example/openbao", ["kms"]),
+      mem_limit: "1G",
+      memswap_limit: "1G",
+      tmpfs: ["/tmp:size=16m,mode=1770,uid=100,gid=1000"],
+      secrets: ["internal_ca_cert", "openbao_tls_cert", "openbao_tls_key"],
+    },
     seaweed: {
       ...productionService("example/seaweed", ["kms", "storage-origin"]),
       image: uploadRCSeaweedPatchedImage,
@@ -159,6 +165,7 @@ test("OpenBao runs as the pinned image user with writable image-owned persistent
   assert.ok(openbao.volumes.includes("openbao-data:/openbao/file"));
   assert.ok(openbao.volumes.includes("openbao-audit:/openbao/logs"));
   assert.deepEqual(openbao.cap_drop, ["ALL"]);
+  assert.deepEqual(openbao.tmpfs, ["/tmp:size=16m,mode=1770,uid=100,gid=1000"]);
   assert.match(config, /file_path\s*=\s*"\/openbao\/logs\/audit\.log"/);
   assert.match(config, /path\s*=\s*"\/openbao\/file"/);
   assert.doesNotMatch(config, /\/openbao\/(?:data|audit)/);
@@ -358,6 +365,7 @@ const mutations = [
   }],
   ["OpenBao swap access", "openbao.swap_forbidden", (model) => { model.services.openbao.memswap_limit = "2G"; }],
   ["OpenBao swap access hidden by zero swappiness", "openbao.swap_forbidden", (model) => { model.services.openbao.memswap_limit = "2G"; model.services.openbao.mem_swappiness = 0; }],
+  ["OpenBao root-owned tmpfs", "openbao.tmpfs_authority", (model) => { model.services.openbao.tmpfs = ["/tmp:size=16m,mode=1770"]; }],
   ["non-internal network", "network.internal_required", (model) => { model.networks.kms.internal = false; }],
   ["missing production restart policy", "service.restart_policy_required", (model) => { delete model.services.seaweed.restart; }],
   ["wrong data membership", "network.data_membership", (model) => { model.services.postgres.networks = ["kms"]; }],

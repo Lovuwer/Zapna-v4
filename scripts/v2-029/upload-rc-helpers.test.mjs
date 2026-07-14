@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -14,6 +14,7 @@ const providerLibraryPath = join(repoRoot, "infra/v2-029-upload-evidence/lib/pro
 const rendererPath = join(repoRoot, "infra/v2-029-upload-evidence/seaweed/render-seaweed-config.sh");
 const seaweedDataPreparationPath = join(repoRoot, "infra/v2-029-upload-evidence/seaweed/prepare-data.sh");
 const coreLauncherPath = join(repoRoot, "infra/v2-029-upload-evidence/run-core-tests.sh");
+const attendedInputPath = join(repoRoot, "scripts/v2-029/openbao-attended-input.ps1");
 
 test("attended stdin reader stops after the 64 KiB limit plus one detection byte", async () => {
   const { readBoundedAttendedInput } = await import("./upload-rc-secrets.ts");
@@ -28,6 +29,28 @@ test("attended stdin reader stops after the 64 KiB limit plus one detection byte
   }), /attended input is too large/);
   assert.equal(supplied, 64 * 1024 + 1);
   assert.ok(requested.reduce((sum, value) => sum + value, 0) <= 64 * 1024 + 1);
+});
+
+test("OpenBao runtime token reader accepts one bounded authority and rejects extra records", async (t) => {
+  const { readOpenBaoRuntimeToken } = await import("./upload-rc-secrets.ts");
+  const directory = await mkdtemp(join(tmpdir(), "v2-029-runtime-token-reader-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "runtime-token");
+  await writeFile(path, "runtime-token-sentinel-value\n", { mode: 0o600 });
+  assert.equal(readOpenBaoRuntimeToken(path), "runtime-token-sentinel-value");
+  await writeFile(path, "runtime-token-sentinel-value\nsecond-token-sentinel-value\n", { mode: 0o600 });
+  assert.throws(() => readOpenBaoRuntimeToken(path), /runtime token input is invalid/);
+});
+
+test("PowerShell attended entry emits only the closed stdin JSON contract", async () => {
+  const source = await readFile(attendedInputPath, "utf8");
+  assert.match(source, /Read-Host[^\n]*-AsSecureString/);
+  assert.match(source, /\[Console\]::Out\.Write\(\$json\)/);
+  assert.match(source, /64 \* 1024/);
+  assert.match(source, /unseal_shares/);
+  assert.match(source, /initial_root_token/);
+  assert.match(source, /SingleSecret/);
+  assert.doesNotMatch(source, /Tee-Object|Set-Content|Out-File|Start-Transcript|Write-Output/);
 });
 
 test("shared file-secret library accepts one bounded token and rejects extra lines", async (t) => {

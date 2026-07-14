@@ -4,12 +4,13 @@ import { existsSync } from "node:fs";
 import { type FixedCommand, type FixedCommandResult, runFixedCommand } from "./upload-rc-process.ts";
 import { dockerComposePrefix, type ComposeTarget } from "./upload-rc-compose.ts";
 import { operatorReport, type OperatorPhase, type OperatorReport } from "./upload-rc-report.ts";
-import { classifyOpenBaoAccessor, newOpenBaoAccessors, parseOpenBaoAccessorList, parseOpenBaoCredential, type OpenBaoTokenCredential, type OpenBaoTokenKind } from "./upload-rc-openbao.ts";
-import { removeSecret, writeSecretAtomic, type AttendedOpenBaoInput } from "./upload-rc-secrets.ts";
+import { classifyOpenBaoAccessor, newOpenBaoAccessors, parseOpenBaoAccessorList, parseOpenBaoCredential, parseOpenBaoRuntimeAccessor, parseOpenBaoTransitCiphertext, type OpenBaoTokenCredential, type OpenBaoTokenKind } from "./upload-rc-openbao.ts";
+import { readOpenBaoRuntimeToken, removeSecret, writeSecretAtomic, type AttendedOpenBaoInput } from "./upload-rc-secrets.ts";
 
 export const uploadRCOperatorCommands = [
   "start-openbao",
   "provision-openbao",
+  "rotate-openbao",
   "provision-storage",
   "start-stack",
   "verify-capabilities",
@@ -33,6 +34,27 @@ type OpenBaoProvisionDependencies = {
   secretExists?: (path: string) => boolean;
 };
 
+type OpenBaoRotationOptions = PlanOptions & {
+  currentRuntimeTokenPath: string;
+  nextRuntimeTokenPath: string;
+  attendedInput: AttendedOpenBaoInput;
+};
+
+type OpenBaoRotationDependencies = OpenBaoProvisionDependencies & {
+  readRuntimeToken: (path: string) => string;
+};
+
+type AttendedOpenBaoOptions = PlanOptions & {
+  attendedInput: AttendedOpenBaoInput;
+};
+
+type AttendedOpenBaoSession = {
+  prefix: string[];
+  rootToken: string;
+  unsealed: boolean;
+  finalize: () => OperatorReport;
+};
+
 type StorageProvisionOptions = PlanOptions & { credentialsPath: string };
 type StorageCredential = { accessKey: string; secretKey: string };
 type StorageProvisionDependencies = {
@@ -44,6 +66,7 @@ type StorageProvisionDependencies = {
 };
 
 const defaultOpenBaoDependencies: OpenBaoProvisionDependencies = { run: runFixedCommand, writeSecretAtomic, removeSecret };
+const defaultOpenBaoRotationDependencies: OpenBaoRotationDependencies = { ...defaultOpenBaoDependencies, readRuntimeToken: readOpenBaoRuntimeToken };
 const defaultStorageDependencies: StorageProvisionDependencies = {
   run: runFixedCommand,
   generateS3Credential,
@@ -79,32 +102,22 @@ export function executeOperatorPlan(command: "start-openbao" | "start-stack" | "
 }
 
 export function executeOpenBaoProvision(options: OpenBaoProvisionOptions, dependencies: OpenBaoProvisionDependencies = defaultOpenBaoDependencies): OperatorReport {
-  if ((dependencies.secretExists ?? existsSync)(options.runtimeTokenPath)) {
-    return operatorReport("provision-openbao", [{ phase_id: "openbao.runtime_token_absent", ok: false, exit_code: 1 }]);
-  }
   const run = withEnvironment(dependencies.run, options.composeEnvironment);
+  const phases: OperatorPhase[] = [];
+  const session = beginAttendedOpenBaoSession("provision-openbao", "openbao.initial_root_revoked", options, run, phases);
+  if (!session.unsealed) return operatorReport("provision-openbao", phases);
+
+  const runtimeTokenAbsent = !(dependencies.secretExists ?? existsSync)(options.runtimeTokenPath);
+  phases.push(phase("openbao.runtime_token_absent", runtimeTokenAbsent ? 0 : 1));
+  if (!runtimeTokenAbsent) return session.finalize();
+
   const operationID = (dependencies.generateOperationID ?? generateOperationID)();
   if (!/^[a-z0-9-]{16,64}$/.test(operationID)) {
-    return operatorReport("provision-openbao", [{ phase_id: "openbao.operation_id_generated", ok: false, exit_code: 1 }]);
+    phases.push(phase("openbao.operation_id_generated", 1));
+    return session.finalize();
   }
-  const phases: OperatorPhase[] = [];
-  const prefix = [...dockerComposePrefix(options, ["operator-bootstrap"]), "exec", "-T", "openbao"];
-  let unsealed = false;
-  for (const share of options.attendedInput.unseal_shares) {
-    const result = safeRun(run, {
-      phase_id: "openbao.unsealed",
-      executable: "docker",
-      argv: [...prefix, "bao", "write", "-format=json", "sys/unseal", "key=-"],
-      input: share,
-    });
-    if (result.exitCode !== 0) return operatorReport("provision-openbao", [...phases, phase("openbao.unsealed", result.exitCode)]);
-    unsealed = parseBooleanField(result.stdout, "sealed") === false;
-    if (unsealed) break;
-  }
-  phases.push({ phase_id: "openbao.unsealed", ok: unsealed, exit_code: unsealed ? 0 : 1 });
-  if (!unsealed) return operatorReport("provision-openbao", phases);
 
-  const rootToken = options.attendedInput.initial_root_token;
+  const { prefix, rootToken } = session;
   const initialAccessors = listOpenBaoAccessors(run, options, rootToken);
   phases.push(phase("openbao.accessor_baseline_captured", initialAccessors === undefined ? 1 : 0));
   if (initialAccessors === undefined) return operatorReport("provision-openbao", phases);
@@ -122,7 +135,7 @@ export function executeOpenBaoProvision(options: OpenBaoProvisionOptions, depend
   if (!provisionerValid) {
     const cleanup = cleanupOpenBaoAccessors(run, options, rootToken, authorityCleanupTargets(provisionerAuthority));
     if (provisionerAuthority.complete && !provisionerAuthority.unknown && cleanup) {
-      phases.push(phase("openbao.initial_root_revoked", safeRun(run, authenticatedHelper(options, "openbao.initial_root_revoked", "revoke-self", rootToken)).exitCode));
+      return session.finalize();
     }
     return operatorReport("provision-openbao", phases);
   }
@@ -141,7 +154,7 @@ export function executeOpenBaoProvision(options: OpenBaoProvisionOptions, depend
     const runtimeCleanup = cleanupOpenBaoAccessors(run, options, rootToken, authorityCleanupTargets(runtimeAuthority));
     const provisionerCleanup = cleanupOpenBaoAccessors(run, options, rootToken, [provisionerCredential.accessor]);
     if (runtimeAuthority.complete && !runtimeAuthority.unknown && runtimeCleanup && provisionerCleanup) {
-      phases.push(phase("openbao.initial_root_revoked", safeRun(run, authenticatedHelper(options, "openbao.initial_root_revoked", "revoke-self", rootToken)).exitCode));
+      return session.finalize();
     }
     return operatorReport("provision-openbao", phases);
   }
@@ -166,15 +179,92 @@ export function executeOpenBaoProvision(options: OpenBaoProvisionOptions, depend
     const rollbackResult = safeRun(run, revokeAccessorHelper(options, rootToken, runtimeCredential.accessor, "openbao.runtime_token_rolled_back"));
     phases.push(phase("openbao.runtime_token_rolled_back", rollbackResult.exitCode));
     if (rollbackResult.exitCode === 0) {
-      phases.push(phase("openbao.initial_root_revoked", safeRun(run, authenticatedHelper(options, "openbao.initial_root_revoked", "revoke-self", rootToken)).exitCode));
+      return session.finalize();
     }
     return operatorReport("provision-openbao", phases);
   }
 
-  const rootRevokeResult = safeRun(run, authenticatedHelper(options, "openbao.initial_root_revoked", "revoke-self", rootToken));
-  phases.push(phase("openbao.initial_root_revoked", rootRevokeResult.exitCode));
-  if (!tokenWritten || rootRevokeResult.exitCode !== 0) return operatorReport("provision-openbao", phases);
-  return operatorReport("provision-openbao", phases);
+  return tokenWritten ? session.finalize() : operatorReport("provision-openbao", phases);
+}
+
+export function executeOpenBaoRotation(options: OpenBaoRotationOptions, dependencies: OpenBaoRotationDependencies = defaultOpenBaoRotationDependencies): OperatorReport {
+  const secretExists = dependencies.secretExists ?? existsSync;
+  const run = withEnvironment(dependencies.run, options.composeEnvironment);
+  const phases: OperatorPhase[] = [];
+  const session = beginAttendedOpenBaoSession("rotate-openbao", "openbao.recovery_root_revoked", options, run, phases);
+  const { finalize: finish, prefix, rootToken } = session;
+  if (!session.unsealed) return finish();
+
+  const priorRuntimePresent = secretExists(options.currentRuntimeTokenPath);
+  phases.push(phase("openbao.prior_runtime_present", priorRuntimePresent ? 0 : 1));
+  if (!priorRuntimePresent) return finish();
+  const replacementRuntimeAbsent = !secretExists(options.nextRuntimeTokenPath);
+  phases.push(phase("openbao.replacement_runtime_absent", replacementRuntimeAbsent ? 0 : 1));
+  if (!replacementRuntimeAbsent) return finish();
+
+  let priorToken: string;
+  try {
+    priorToken = dependencies.readRuntimeToken(options.currentRuntimeTokenPath);
+    phases.push({ phase_id: "openbao.prior_runtime_loaded", ok: true, exit_code: 0 });
+  } catch {
+    phases.push({ phase_id: "openbao.prior_runtime_loaded", ok: false, exit_code: 1 });
+    return finish();
+  }
+  const priorLookup = safeRun(run, openBaoHelper(options, "openbao.prior_runtime_looked_up", "lookup-token", `${rootToken}\n${priorToken}`));
+  const priorAccessor = priorLookup.exitCode === 0 ? parseOpenBaoRuntimeAccessor(priorLookup.stdout) : undefined;
+  phases.push(phase("openbao.prior_runtime_bound", priorAccessor === undefined ? 1 : 0));
+  if (priorAccessor === undefined) return finish();
+
+  const baseline = listOpenBaoAccessors(run, options, rootToken);
+  const exactPriorBinding = baseline !== undefined && baseline.filter((accessor) => accessor === priorAccessor).length === 1;
+  phases.push(phase("openbao.prior_runtime_binding_unique", exactPriorBinding ? 0 : 1));
+  if (!exactPriorBinding || baseline === undefined) return finish();
+
+  const operationID = (dependencies.generateOperationID ?? generateOperationID)();
+  if (!/^[a-z0-9-]{16,64}$/.test(operationID)) {
+    phases.push(phase("openbao.operation_id_generated", 1));
+    return finish();
+  }
+  const runtimeResult = safeRun(run, {
+    phase_id: "openbao.replacement_runtime_provisioned",
+    executable: "docker",
+    argv: [...prefix, "/openbao/config/operator-command.sh", "provision-runtime"],
+    input: `${rootToken}\n${operationID}`,
+  });
+  const runtimeCredential = runtimeResult.exitCode === 0 ? parseOpenBaoCredential(runtimeResult.stdout) : undefined;
+  const runtimeAuthority = reconcileOpenBaoAuthority(run, options, rootToken, baseline, "runtime", operationID, runtimeCredential?.accessor);
+  const runtimeValid = authorityResponseMatches(runtimeCredential, runtimeAuthority);
+  phases.push(phase("openbao.replacement_runtime_reconciled", runtimeValid ? 0 : 1));
+  if (!runtimeValid) {
+    const cleanup = cleanupOpenBaoAccessors(run, options, rootToken, authorityCleanupTargets(runtimeAuthority));
+    phases.push(phase("openbao.replacement_runtime_rolled_back", cleanup ? 0 : 1));
+    return finish();
+  }
+
+  const runtimeVerification = safeRun(run, openBaoHelper(options, "openbao.replacement_runtime_verified", "verify-runtime", runtimeCredential.token));
+  const runtimeVerified = runtimeVerification.exitCode === 0 && parseOpenBaoTransitCiphertext(runtimeVerification.stdout) !== undefined;
+  phases.push(phase("openbao.replacement_runtime_verified", runtimeVerified ? 0 : 1));
+  if (!runtimeVerified) {
+    const rollback = safeRun(run, revokeAccessorHelper(options, rootToken, runtimeCredential.accessor, "openbao.replacement_runtime_rolled_back"));
+    phases.push(phase("openbao.replacement_runtime_rolled_back", rollback.exitCode));
+    return finish();
+  }
+
+  try {
+    dependencies.writeSecretAtomic(options.nextRuntimeTokenPath, `${runtimeCredential.token}\n`);
+    phases.push({ phase_id: "openbao.replacement_runtime_written", ok: true, exit_code: 0 });
+  } catch {
+    phases.push({ phase_id: "openbao.replacement_runtime_written", ok: false, exit_code: 1 });
+    const partialRemoved = tryRemove(dependencies.removeSecret ?? removeSecret, options.nextRuntimeTokenPath);
+    phases.push({ phase_id: "openbao.replacement_runtime_partial_removed", ok: partialRemoved, exit_code: partialRemoved ? 0 : 1 });
+    const rollback = safeRun(run, revokeAccessorHelper(options, rootToken, runtimeCredential.accessor, "openbao.replacement_runtime_rolled_back"));
+    phases.push(phase("openbao.replacement_runtime_rolled_back", rollback.exitCode));
+    return finish();
+  }
+
+  const priorRevoke = safeRun(run, revokeAccessorHelper(options, rootToken, priorAccessor, "openbao.prior_runtime_revoked"));
+  phases.push(phase("openbao.prior_runtime_revoked", priorRevoke.exitCode));
+  return finish();
 }
 
 export function executeStorageProvision(options: StorageProvisionOptions, dependencies: StorageProvisionDependencies = defaultStorageDependencies): OperatorReport {
@@ -274,6 +364,44 @@ function withEnvironment(run: Runner, environment?: NodeJS.ProcessEnv): Runner {
   return (command) => run({ ...command, environment });
 }
 
+function beginAttendedOpenBaoSession(
+  command: "provision-openbao" | "rotate-openbao",
+  rootRevocationPhase: "openbao.initial_root_revoked" | "openbao.recovery_root_revoked",
+  options: AttendedOpenBaoOptions,
+  run: Runner,
+  phases: OperatorPhase[],
+): AttendedOpenBaoSession {
+  const prefix = [...dockerComposePrefix(options, ["operator-bootstrap"]), "exec", "-T", "openbao"];
+  const rootToken = options.attendedInput.initial_root_token;
+  let finalized = false;
+  const finalize = (): OperatorReport => {
+    if (!finalized) {
+      const result = safeRun(run, authenticatedHelper(options, rootRevocationPhase, "revoke-self", rootToken));
+      phases.push(phase(rootRevocationPhase, result.exitCode));
+      finalized = true;
+    }
+    return operatorReport(command, phases);
+  };
+
+  let unsealed = false;
+  for (const share of options.attendedInput.unseal_shares) {
+    const result = safeRun(run, {
+      phase_id: "openbao.unsealed",
+      executable: "docker",
+      argv: [...prefix, "bao", "write", "-format=json", "sys/unseal", "key=-"],
+      input: share,
+    });
+    if (result.exitCode !== 0) {
+      phases.push(phase("openbao.unsealed", result.exitCode));
+      return { prefix, rootToken, unsealed, finalize };
+    }
+    unsealed = parseBooleanField(result.stdout, "sealed") === false;
+    if (unsealed) break;
+  }
+  phases.push({ phase_id: "openbao.unsealed", ok: unsealed, exit_code: unsealed ? 0 : 1 });
+  return { prefix, rootToken, unsealed, finalize };
+}
+
 function phase(phase_id: string, exitCode: number): OperatorPhase {
   return { phase_id, ok: exitCode === 0, exit_code: exitCode };
 }
@@ -351,7 +479,7 @@ function cleanupOpenBaoAccessors(run: Runner, target: ComposeTarget, rootToken: 
   return cleaned;
 }
 
-function openBaoHelper(target: ComposeTarget, phase_id: string, action: "list-accessors" | "lookup-accessor", input: string): FixedCommand {
+function openBaoHelper(target: ComposeTarget, phase_id: string, action: "list-accessors" | "lookup-accessor" | "lookup-token" | "verify-runtime", input: string): FixedCommand {
   return {
     phase_id,
     executable: "docker",

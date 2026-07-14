@@ -50,6 +50,7 @@ test("production preflight keeps an exact phase-specific secret inventory", () =
   assert.deepEqual(uploadRCPreflightSecretInventory, {
     "start-openbao": ["internal_ca_cert", "openbao_tls_cert", "openbao_tls_key"],
     "provision-openbao": ["internal_ca_cert", "openbao_tls_cert", "openbao_tls_key"],
+    "rotate-openbao": ["internal_ca_cert", "openbao_tls_cert", "openbao_tls_key", "openbao_transit_token"],
     "provision-storage": ["internal_ca_cert", "openbao_transit_token", "upload_provider_environment", "seaweed_tls_cert", "seaweed_tls_key", "storage_ingress_tls_cert", "storage_ingress_tls_key"],
     "start-stack": ["postgres_password", "postgres_app_password", "internal_ca_cert", "openbao_transit_token", "upload_s3_credentials", "upload_provider_environment", "seaweed_tls_cert", "seaweed_tls_key", "storage_ingress_tls_cert", "storage_ingress_tls_key"],
     "verify-capabilities": ["internal_ca_cert", "upload_s3_credentials", "upload_provider_environment", "upload_storage_ref_keyring"],
@@ -99,6 +100,14 @@ test("production preflight validates a secure absent output authority parent", (
   const fixture = virtualPreflight("provision-openbao", { options: { outputAuthorityPath: "/secure/runtime-token" } });
   const result = runProductionPreflight(fixture.options, fixture.dependencies);
   assert.equal(result.environment.ZAPNA_V2_029_OPENBAO_TRANSIT_TOKEN_FILE, "/secure/runtime-token");
+  assert.equal(fixture.calls.length, 1);
+});
+
+test("OpenBao rotation preflight preserves the prior mounted authority and canonicalizes an absent replacement", () => {
+  const fixture = virtualPreflight("rotate-openbao", { options: { outputAuthorityPath: "/secure/runtime-token-next" } });
+  const result = runProductionPreflight(fixture.options, fixture.dependencies);
+  assert.equal(result.environment.ZAPNA_V2_029_OPENBAO_TRANSIT_TOKEN_FILE, "/secure/openbao_transit_token");
+  assert.equal(result.outputAuthorityPath, "/secure/runtime-token-next");
   assert.equal(fixture.calls.length, 1);
 });
 
