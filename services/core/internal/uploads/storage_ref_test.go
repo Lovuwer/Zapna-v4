@@ -63,6 +63,11 @@ func TestStorageReferencePendingAndFinalizedRoundTrip(t *testing.T) {
 	if _, err := keyring.seal(finalizedContext, pending); !errors.Is(err, errStorageReferenceInvalid) {
 		t.Fatalf("finalized reference accepted missing version ID: %v", err)
 	}
+	reserved := finalized
+	reserved.VersionID = "null"
+	if _, err := keyring.seal(finalizedContext, reserved); !errors.Is(err, errStorageReferenceInvalid) {
+		t.Fatalf("finalized reference accepted reserved null version ID: %v", err)
+	}
 }
 
 func TestStorageReferenceRejectsTamperingAndContextSubstitution(t *testing.T) {

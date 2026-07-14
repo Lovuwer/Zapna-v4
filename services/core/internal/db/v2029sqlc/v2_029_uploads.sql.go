@@ -1509,8 +1509,8 @@ WITH variant_input AS (
   JOIN unnest($15::bytea[]) WITH ORDINALITY
        AS sealed(storage_reference_envelope, ordinal) USING (ordinal)
 ), valid_input AS (
-  SELECT input.variant_id, input.variant_name, input.content_sha256, input.width_pixels, input.height_pixels, input.public_reference, input.opaque_reference, input.storage_reference_envelope
-  FROM variant_input input
+  SELECT candidate.variant_id, candidate.variant_name, candidate.content_sha256, candidate.width_pixels, candidate.height_pixels, candidate.public_reference, candidate.opaque_reference, candidate.storage_reference_envelope
+  FROM variant_input candidate
   WHERE cardinality($8::uuid[]) = 3
     AND cardinality($9::text[]) = 3
     AND cardinality($10::bytea[]) = 3
@@ -1522,6 +1522,16 @@ WITH variant_input AS (
     AND (SELECT COUNT(DISTINCT variant_name) = 3 FROM variant_input)
     AND ARRAY(SELECT variant_name FROM variant_input)
         <@ ARRAY['thumbnail', 'listing', 'detail']::text[]
+    AND NOT EXISTS (
+      SELECT 1
+      FROM variant_input input
+      WHERE input.storage_reference_envelope IS NULL
+         OR octet_length(input.storage_reference_envelope) NOT BETWEEN 64 AND 4096
+         OR input.opaque_reference IS NULL
+         OR input.opaque_reference !~ '^[0-9a-f]{64}$'
+         OR input.public_reference IS NULL
+         OR right(input.public_reference, length(input.opaque_reference) + 1) IS DISTINCT FROM '/' || input.opaque_reference
+    )
 )
 INSERT INTO product_image_variant (
   tenant_id, store_id, outlet_id, variant_id, parent_upload_id, parent_kind,

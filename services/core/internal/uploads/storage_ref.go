@@ -262,18 +262,20 @@ func validateStorageReferenceContext(context storageReferenceContext) error {
 func validateStorageReference(phase storageReferencePhase, reference storageReference) error {
 	if reference.Provider != "s3" ||
 		!boundedExact(reference.Bucket, 255) ||
-		!boundedExact(reference.ObjectKey, 1024) ||
-		len(reference.VersionID) > 1024 ||
-		(reference.VersionID != "" && !exactNonEmpty(reference.VersionID)) {
+		!boundedExact(reference.ObjectKey, 1024) {
 		return errStorageReferenceInvalid
 	}
 	if phase == storageReferencePending && reference.VersionID != "" {
 		return errStorageReferenceInvalid
 	}
-	if phase == storageReferenceFinalized && reference.VersionID == "" {
+	if phase == storageReferenceFinalized && !validImmutableProviderVersion(reference.VersionID) {
 		return errStorageReferenceInvalid
 	}
 	return nil
+}
+
+func validImmutableProviderVersion(value string) bool {
+	return boundedExact(value, 1024) && value != "null"
 }
 
 func exactNonEmpty(value string) bool {

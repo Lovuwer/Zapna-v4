@@ -126,7 +126,7 @@ func (storage *s3Storage) InspectPending(
 		ChecksumMode: types.ChecksumModeEnabled,
 	})
 	if err != nil || output == nil ||
-		output.VersionId == nil || !exactNonEmpty(*output.VersionId) ||
+		output.VersionId == nil || !validImmutableProviderVersion(*output.VersionId) ||
 		output.ContentLength == nil || *output.ContentLength < 0 ||
 		output.ServerSideEncryption != types.ServerSideEncryptionAwsKms ||
 		!kmsKeyAuthorityMatches(storage.config, aws.ToString(output.SSEKMSKeyId)) ||
@@ -189,7 +189,7 @@ func (storage *s3Storage) SealFinalizedReference(
 		!pendingContext.Scope.Matches(finalizedContext.Scope) ||
 		pendingContext.UploadID != finalizedContext.UploadID ||
 		pendingContext.Kind != finalizedContext.Kind ||
-		!exactNonEmpty(versionID) {
+		!validImmutableProviderVersion(versionID) {
 		return nil, errStorageReferenceInvalid
 	}
 	reference, err := storage.keyring.open(pendingContext, sealedPending)
@@ -263,7 +263,7 @@ func (storage *s3Storage) AbandonPending(
 	if storage == nil || storage.client == nil || storage.keyring == nil {
 		return errS3StorageConfiguration
 	}
-	if referenceContext.Phase != storageReferencePending || strings.TrimSpace(versionID) == "" || versionID != strings.TrimSpace(versionID) {
+	if referenceContext.Phase != storageReferencePending || !validImmutableProviderVersion(versionID) {
 		return errStorageReferenceInvalid
 	}
 	reference, err := storage.keyring.open(referenceContext, sealedReference)
@@ -278,7 +278,7 @@ func (storage *s3Storage) AbandonPending(
 
 func (storage *s3Storage) deleteReferenceVersion(ctx context.Context, reference storageReference, versionID string) error {
 	if strings.TrimSpace(reference.Bucket) == "" || strings.TrimSpace(reference.ObjectKey) == "" ||
-		strings.TrimSpace(versionID) == "" || versionID != strings.TrimSpace(versionID) {
+		!validImmutableProviderVersion(versionID) {
 		return errStorageReferenceInvalid
 	}
 	_, err := storage.client.DeleteObject(ctx, &s3.DeleteObjectInput{
@@ -332,7 +332,7 @@ func (storage *s3Storage) PutProcessedVariant(
 			existing.Metadata["content-sha256"] != variant.SHA256 ||
 			existing.Metadata["kind"] != string(referenceContext.Kind) ||
 			existing.Metadata["variant"] != string(variant.Name) ||
-			existing.VersionId == nil || strings.TrimSpace(*existing.VersionId) == "" {
+			existing.VersionId == nil || !validImmutableProviderVersion(*existing.VersionId) {
 			return processedVariantWriteResult{}, fmt.Errorf("%w: processed variant identity mismatch", errS3StorageOperation)
 		}
 		result, err := storage.headAndSealProcessedVariantAuthority(ctx, variantStorageReferenceContext{
@@ -366,7 +366,7 @@ func (storage *s3Storage) PutProcessedVariant(
 	if err != nil {
 		return processedVariantWriteResult{}, fmt.Errorf("%w: put processed variant", errS3StorageOperation)
 	}
-	if output == nil || output.VersionId == nil || !exactNonEmpty(*output.VersionId) ||
+	if output == nil || output.VersionId == nil || !validImmutableProviderVersion(*output.VersionId) ||
 		output.ServerSideEncryption != types.ServerSideEncryptionAwsKms ||
 		!kmsKeyAuthorityMatches(storage.config, aws.ToString(output.SSEKMSKeyId)) {
 		deleteInput := &s3.DeleteObjectInput{
@@ -375,21 +375,28 @@ func (storage *s3Storage) PutProcessedVariant(
 		if output != nil && output.VersionId != nil && *output.VersionId != "" {
 			deleteInput.VersionId = aws.String(*output.VersionId)
 		}
-		_, _ = storage.client.DeleteObject(ctx, deleteInput)
-		return processedVariantWriteResult{}, fmt.Errorf("%w: processed variant confirmation unavailable", errS3StorageOperation)
+		cleanup := storage.cleanupRejectedProcessedVariant(ctx, deleteInput)
+		return cleanup, fmt.Errorf("%w: processed variant confirmation unavailable", errS3StorageOperation)
 	}
 	result, authorityErr := storage.headAndSealProcessedVariantAuthority(ctx, variantStorageReferenceContext{
 		Scope: referenceContext.Scope, UploadID: referenceContext.UploadID, VariantName: variant.Name,
 		SHA256: variant.SHA256, PublicRef: publicReference, OpaqueRef: processedVariantOpaqueReference(objectKey),
 	}, objectKey, variant.ContentType, variant.SizeBytes, aws.ToString(output.VersionId))
 	if authorityErr != nil {
-		_, _ = storage.client.DeleteObject(ctx, &s3.DeleteObjectInput{
+		cleanup := storage.cleanupRejectedProcessedVariant(ctx, &s3.DeleteObjectInput{
 			Bucket: aws.String(storage.config.Bucket), Key: aws.String(objectKey), VersionId: output.VersionId,
 		})
-		return processedVariantWriteResult{}, authorityErr
+		return cleanup, authorityErr
 	}
 	result.Created = true
 	return result, nil
+}
+
+func (storage *s3Storage) cleanupRejectedProcessedVariant(ctx context.Context, input *s3.DeleteObjectInput) processedVariantWriteResult {
+	if _, err := storage.client.DeleteObject(ctx, input); err != nil {
+		return processedVariantWriteResult{Created: true, retentionDisposition: processedVariantPossiblyRetained}
+	}
+	return processedVariantWriteResult{}
 }
 
 func (storage *s3Storage) ActivateProcessedVariant(
@@ -427,7 +434,7 @@ func (storage *s3Storage) headAndSealProcessedVariantAuthority(
 	if storage == nil || storage.client == nil || storage.keyring == nil ||
 		validateVariantStorageReferenceContext(referenceContext) != nil ||
 		objectKey != storage.config.VariantPrefix+"/staging/"+referenceContext.OpaqueRef ||
-		(versionID != "" && !exactNonEmpty(versionID)) {
+		(versionID != "" && !validImmutableProviderVersion(versionID)) {
 		return processedVariantWriteResult{}, errStorageReferenceInvalid
 	}
 	input := &s3.HeadObjectInput{
@@ -447,7 +454,7 @@ func (storage *s3Storage) headAndSealProcessedVariantAuthority(
 	}
 	validContentType := observed != nil && (aws.ToString(observed.ContentType) == MIMEImageJPEG || aws.ToString(observed.ContentType) == MIMEImagePNG)
 	validSize := observed != nil && observed.ContentLength != nil && *observed.ContentLength > 0 && *observed.ContentLength <= MaxProductImageBytes
-	if decodeErr != nil || observed == nil || !exactNonEmpty(observedVersion) ||
+	if decodeErr != nil || observed == nil || !validImmutableProviderVersion(observedVersion) ||
 		(versionID != "" && observedVersion != versionID) ||
 		observed.ServerSideEncryption != types.ServerSideEncryptionAwsKms ||
 		!kmsKeyAuthorityMatches(storage.config, aws.ToString(observed.SSEKMSKeyId)) ||

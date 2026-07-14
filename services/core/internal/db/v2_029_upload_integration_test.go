@@ -1,6 +1,7 @@
 package db
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -58,6 +59,12 @@ func TestV2029VariantStorageMigrationContract(t *testing.T) {
 		"ListV2029VariantActivationCandidates",
 		"ActivateV2029ProductImageVariantAuthority",
 		"CountV2029VariantActivationPending",
+		"input.storage_reference_envelope IS NULL",
+		"octet_length(input.storage_reference_envelope) NOT BETWEEN 64 AND 4096",
+		"input.opaque_reference IS NULL",
+		"input.opaque_reference !~ '^[0-9a-f]{64}$'",
+		"input.public_reference IS NULL",
+		"right(input.public_reference, length(input.opaque_reference) + 1) IS DISTINCT FROM '/' || input.opaque_reference",
 	} {
 		if !strings.Contains(querySQL, required) {
 			t.Errorf("variant storage queries missing %q", required)
@@ -65,6 +72,89 @@ func TestV2029VariantStorageMigrationContract(t *testing.T) {
 	}
 	if strings.Contains(querySQL, "-- name: ListV2029ProductImageVariants :many\nSELECT *") {
 		t.Error("safe product-image variant query selects internal authority with wildcard")
+	}
+}
+
+func TestV2029VariantInsertRejectsIncompleteOrNoncanonicalAuthorityAtomically(t *testing.T) {
+	ctx, pool := openV2029UploadIntegrationPool(t)
+	scope := insertV2029UploadTestScope(t, ctx, pool)
+	validOpaque := []string{strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)}
+
+	for _, test := range []struct {
+		name   string
+		mutate func(*InsertV2029ProductImageVariantSetParams)
+	}{
+		{name: "null first envelope element", mutate: func(value *InsertV2029ProductImageVariantSetParams) { value.StorageReferenceEnvelopes[0] = nil }},
+		{name: "null second envelope element", mutate: func(value *InsertV2029ProductImageVariantSetParams) { value.StorageReferenceEnvelopes[1] = nil }},
+		{name: "null third envelope element", mutate: func(value *InsertV2029ProductImageVariantSetParams) { value.StorageReferenceEnvelopes[2] = nil }},
+		{name: "short envelope element", mutate: func(value *InsertV2029ProductImageVariantSetParams) {
+			value.StorageReferenceEnvelopes[1] = make([]byte, 63)
+		}},
+		{name: "oversized envelope element", mutate: func(value *InsertV2029ProductImageVariantSetParams) {
+			value.StorageReferenceEnvelopes[1] = make([]byte, 4097)
+		}},
+		{name: "missing opaque element", mutate: func(value *InsertV2029ProductImageVariantSetParams) { value.OpaqueReferences[1] = "" }},
+		{name: "uppercase opaque element", mutate: func(value *InsertV2029ProductImageVariantSetParams) {
+			value.OpaqueReferences[1] = strings.ToUpper(value.OpaqueReferences[1])
+		}},
+		{name: "short opaque element", mutate: func(value *InsertV2029ProductImageVariantSetParams) {
+			value.OpaqueReferences[1] = strings.Repeat("b", 63)
+		}},
+		{name: "missing public reference element", mutate: func(value *InsertV2029ProductImageVariantSetParams) { value.PublicReferences[1] = "" }},
+		{name: "public reference does not end in opaque element", mutate: func(value *InsertV2029ProductImageVariantSetParams) { value.PublicReferences[1] += "/suffix" }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			now := time.Now().UTC().Truncate(time.Microsecond)
+			uploadID := v2029TestUUID(t)
+			queued := prepareV2029ProcessingQueued(t, ctx, pool, scope, uploadID, "product_image", now)
+			leaseOwner := "variant-authority-test"
+			claimNow := time.Now().UTC().Truncate(time.Microsecond)
+			var claimed V2029UploadObject
+			if err := WithTenant(ctx, pool, v2029TenantContext(scope), func(ctx context.Context, tx Tx) error {
+				var err error
+				claimed, err = NewV2029Queries(tx).ClaimV2029ProcessingWork(ctx, ClaimV2029ProcessingWorkParams{
+					TenantID: scope.tenantID, StoreID: scope.storeID, OutletID: scope.outletID,
+					UploadID: uploadID, ExpectedWorkVersion: queued.WorkVersion, LeaseOwner: leaseOwner,
+					LeaseExpiresAt: claimNow.Add(2 * time.Minute), NowAt: claimNow,
+				})
+				return err
+			}); err != nil {
+				t.Fatalf("claim image processing: %v", err)
+			}
+
+			params := InsertV2029ProductImageVariantSetParams{
+				CreatedAt: claimNow.Add(time.Second), TenantID: scope.tenantID, StoreID: scope.storeID, OutletID: scope.outletID,
+				UploadID: uploadID, ExpectedWorkVersion: claimed.WorkVersion, LeaseOwner: leaseOwner,
+				VariantIDs:     []string{v2029TestUUID(t), v2029TestUUID(t), v2029TestUUID(t)},
+				VariantNames:   []string{"thumbnail", "listing", "detail"},
+				ContentSHA256s: [][]byte{bytes.Repeat([]byte{0x11}, 32), bytes.Repeat([]byte{0x22}, 32), bytes.Repeat([]byte{0x33}, 32)},
+				WidthPixels:    []int32{160, 640, 1280}, HeightPixels: []int32{160, 640, 1280},
+				PublicReferences:          []string{"/variants/staging/" + validOpaque[0], "/variants/staging/" + validOpaque[1], "/variants/staging/" + validOpaque[2]},
+				OpaqueReferences:          append([]string(nil), validOpaque...),
+				StorageReferenceEnvelopes: [][]byte{bytes.Repeat([]byte{0x41}, 96), bytes.Repeat([]byte{0x42}, 96), bytes.Repeat([]byte{0x43}, 96)},
+			}
+			test.mutate(&params)
+			if err := WithTenant(ctx, pool, v2029TenantContext(scope), func(ctx context.Context, tx Tx) error {
+				queries := NewV2029Queries(tx)
+				rows, err := queries.InsertV2029ProductImageVariantSet(ctx, params)
+				if err != nil {
+					return fmt.Errorf("invalid authority reached table constraints: %w", err)
+				}
+				if len(rows) != 0 {
+					return fmt.Errorf("invalid authority inserted %d variant rows", len(rows))
+				}
+				_, err = queries.CompleteV2029UploadProcessing(ctx, CompleteV2029UploadProcessingParams{
+					ReadyAt: claimNow.Add(2 * time.Second), TenantID: scope.tenantID, StoreID: scope.storeID, OutletID: scope.outletID,
+					UploadID: uploadID, ExpectedWorkVersion: claimed.WorkVersion, LeaseOwner: leaseOwner,
+				})
+				if !errors.Is(err, pgx.ErrNoRows) {
+					return fmt.Errorf("invalid authority allowed completion: %w", err)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
@@ -1127,7 +1217,7 @@ func TestV2029UploadLeaseRecoveryAndFencing(t *testing.T) {
 				HeightPixels:     []int32{64, 320, 1024},
 				PublicReferences: []string{"media/test/thumb", "media/test/listing", "media/test/detail"},
 				OpaqueReferences: variantOpaqueReferences, StorageReferenceEnvelopes: variantStorageReferences,
-				CreatedAt:        now.Add(4 * time.Second),
+				CreatedAt: now.Add(4 * time.Second),
 			})
 			if err != nil {
 				return err

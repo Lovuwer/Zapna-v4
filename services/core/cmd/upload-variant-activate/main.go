@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -16,11 +15,16 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zapna/core/internal/safefile"
 	"github.com/zapna/core/internal/serviceauth"
 	"github.com/zapna/core/internal/uploads"
 )
 
-const activationCredentialEnvironment = "ZAPNA_UPLOAD_VARIANT_ACTIVATION_TOKEN" // #nosec G101 -- environment name, not secret material.
+const (
+	activationCredentialFileEnvironment = "ZAPNA_UPLOAD_VARIANT_ACTIVATION_TOKEN_FILE"
+	activationDatabaseFileEnvironment   = "ZAPNA_UPLOAD_VARIANT_ACTIVATION_DATABASE_URL_FILE"
+	activationKeyringFileEnvironment    = "ZAPNA_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE"
+)
 
 type variantActivationAuthorization struct {
 	Version             string `json:"version"`
@@ -92,22 +96,30 @@ func runVariantActivation(arguments []string) int {
 		StoreID:  strings.TrimSpace(os.Getenv("ZAPNA_UPLOAD_VARIANT_ACTIVATION_STORE_ID")),
 		OutletID: strings.TrimSpace(os.Getenv("ZAPNA_UPLOAD_VARIANT_ACTIVATION_OUTLET_ID")),
 	}
-	authorizationData, err := os.ReadFile(*authorizationFile)
+	authorizationData, err := safefile.ReadExactLineWithinParent(*authorizationFile, 8192)
 	if err != nil {
 		return 1
 	}
-	authorization, err := parseVariantActivationAuthorization(authorizationData, scope, os.Getenv(activationCredentialEnvironment))
+	credential, err := readMountedActivationSecretLine(os.Getenv(activationCredentialFileEnvironment), 4096)
+	if err != nil {
+		return 1
+	}
+	authorization, err := parseVariantActivationAuthorization(authorizationData, scope, credential)
 	if err != nil {
 		return 1
 	}
 
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, strings.TrimSpace(os.Getenv("ZAPNA_DATABASE_URL")))
+	databaseURL, err := readMountedActivationSecretLine(os.Getenv(activationDatabaseFileEnvironment), 4096)
+	if err != nil {
+		return 1
+	}
+	pool, err := pgxpool.New(ctx, databaseURL)
 	if err != nil {
 		return 1
 	}
 	defer pool.Close()
-	keyring, err := activationStorageReferenceKeyring()
+	keyring, err := activationStorageReferenceKeyring(os.Getenv(activationKeyringFileEnvironment))
 	if err != nil {
 		return 1
 	}
@@ -129,15 +141,16 @@ func runVariantActivation(arguments []string) int {
 	return variantActivationExitCode(report, activationErr)
 }
 
-func activationStorageReferenceKeyring() (*uploads.StorageReferenceKeyring, error) {
-	encoded := strings.TrimSpace(os.Getenv("ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_KEY_BASE64")) // #nosec G101 -- secret comes from runtime environment.
-	material, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil || len(material) != 32 || base64.StdEncoding.EncodeToString(material) != encoded {
-		return nil, errors.New("storage reference key unavailable")
+func readMountedActivationSecretLine(path string, maximum int) (string, error) {
+	data, err := safefile.ReadExactLineWithinParent(path, maximum)
+	if err != nil {
+		return "", errors.New("mounted activation secret unavailable")
 	}
-	return uploads.NewStorageReferenceKeyring(uploads.StorageReferenceKeyConfig{
-		ID: strings.TrimSpace(os.Getenv("ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_ID")), Material: material,
-	})
+	return string(data), nil
+}
+
+func activationStorageReferenceKeyring(path string) (*uploads.StorageReferenceKeyring, error) {
+	return uploads.LoadStorageReferenceKeyringFile(path)
 }
 
 func activationS3StorageConfig() uploads.S3StorageConfig {

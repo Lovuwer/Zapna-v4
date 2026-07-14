@@ -318,6 +318,7 @@ func TestS3StorageInspectionRejectsEncryptionAndMetadataAuthorityMismatch(t *tes
 		mutate func(*s3.HeadObjectOutput)
 	}{
 		{name: "missing version", mutate: func(output *s3.HeadObjectOutput) { output.VersionId = nil }},
+		{name: "reserved null version", mutate: func(output *s3.HeadObjectOutput) { output.VersionId = stringPointer("null") }},
 		{name: "missing content length", mutate: func(output *s3.HeadObjectOutput) { output.ContentLength = nil }},
 		{name: "missing checksum", mutate: func(output *s3.HeadObjectOutput) { output.ChecksumSHA256 = nil }},
 		{name: "malformed checksum", mutate: func(output *s3.HeadObjectOutput) { output.ChecksumSHA256 = stringPointer("not-base64") }},
@@ -350,6 +351,58 @@ func TestS3StorageInspectionRejectsEncryptionAndMetadataAuthorityMismatch(t *tes
 				t.Fatal("authority-mismatched HEAD was accepted")
 			}
 		})
+	}
+}
+
+func TestS3StorageRejectsReservedNullVersionBeforeOpenSealOrDelete(t *testing.T) {
+	keyring := mustStorageReferenceKeyring(t, storageReferenceKey{ID: "primary", Material: bytes.Repeat([]byte{0x77}, 32)})
+	finalizedContext := storageReferenceContext{
+		Scope:    Scope{TenantID: "11111111-1111-4111-8111-111111111111", StoreID: "22222222-2222-4222-8222-222222222222", OutletID: "33333333-3333-4333-8333-333333333333"},
+		UploadID: "44444444-4444-4444-8444-444444444444", Kind: KindStockSheet, Phase: storageReferenceFinalized,
+	}
+	pendingContext := finalizedContext
+	pendingContext.Phase = storageReferencePending
+	client := &recordingS3ObjectClient{}
+	storage, err := newS3Storage(S3StorageConfig{
+		Region: "ap-south-1", Bucket: "private", KMSKeyID: "kms-key", RawPrefix: "raw", VariantPrefix: "variants",
+		TransferTTL: 10 * time.Minute, Environment: "test", AddressingStyle: S3AddressingVirtualHosted,
+	}, client, &recordingPostPresigner{}, keyring, bytes.NewReader(bytes.Repeat([]byte{0x78}, 32)), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	plaintext, err := marshalStorageReferencePlaintext(storageReference{Provider: "s3", Bucket: "private", ObjectKey: "raw/object", VersionID: "null"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacySealed, err := keyring.sealCanonicalReference(canonicalReferenceEnvelopeSpec{
+		Domain: storageReferenceDomain, Algorithm: storageReferenceAlgorithm, Version: storageReferenceVersion,
+	}, func(keyID string) ([]byte, error) { return storageReferenceAAD(finalizedContext, keyID) }, plaintext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reader, err := storage.OpenFinalized(context.Background(), finalizedContext, legacySealed, MaxStockSheetBytes); reader != nil || !errors.Is(err, errStorageReferenceInvalid) {
+		t.Fatalf("OpenFinalized reserved version reader=%#v error=%v", reader, err)
+	}
+	if err := storage.DeleteFinalized(context.Background(), finalizedContext, legacySealed); !errors.Is(err, errStorageReferenceInvalid) {
+		t.Fatalf("DeleteFinalized reserved version error=%v", err)
+	}
+	if client.getInput != nil || client.deleteInput != nil {
+		t.Fatalf("reserved sealed version reached provider get=%#v delete=%#v", client.getInput, client.deleteInput)
+	}
+
+	pending, err := storage.CreatePendingReference(context.Background(), pendingContext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storage.SealFinalizedReference(pendingContext, finalizedContext, pending, "null"); !errors.Is(err, errStorageReferenceInvalid) {
+		t.Fatalf("SealFinalizedReference reserved version error=%v", err)
+	}
+	if err := storage.AbandonPending(context.Background(), pendingContext, pending, "null"); !errors.Is(err, errStorageReferenceInvalid) {
+		t.Fatalf("AbandonPending reserved version error=%v", err)
+	}
+	if client.deleteInput != nil {
+		t.Fatalf("reserved pending version reached provider delete=%#v", client.deleteInput)
 	}
 }
 
@@ -625,6 +678,85 @@ func TestS3StorageProcessedVariantPutCleansExactRejectedVersionAuthority(t *test
 	if client.deleteInput == nil || aws.ToString(client.deleteInput.VersionId) != returnedVersion {
 		t.Fatalf("rejected PutObject version cleanup = %#v, want exact %q", client.deleteInput, returnedVersion)
 	}
+}
+
+func TestS3StorageProcessedVariantCleanupFailureReportsPossibleRetentionWithoutAuthority(t *testing.T) {
+	const digest = "abababababababababababababababababababababababababababababababab"
+	for _, test := range []struct {
+		name        string
+		put         *s3.PutObjectOutput
+		verified    *s3.HeadObjectOutput
+		verifiedErr error
+	}{
+		{
+			name: "put confirmation rejected",
+			put:  &s3.PutObjectOutput{VersionId: aws.String("variant-version"), ServerSideEncryption: types.ServerSideEncryptionAes256},
+		},
+		{
+			name:     "exact head and seal rejected",
+			put:      &s3.PutObjectOutput{VersionId: aws.String("variant-version"), ServerSideEncryption: types.ServerSideEncryptionAwsKms, SSEKMSKeyId: aws.String("openbao/transit/zapna-uploads")},
+			verified: &s3.HeadObjectOutput{ContentLength: aws.Int64(3), ContentType: aws.String(MIMEImagePNG), VersionId: aws.String("different-version")},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			storage, client, refContext := newS3ProcessedVariantTestStorage(t, nil, nil, test.put)
+			client.headOutputs = []*s3.HeadObjectOutput{nil, test.verified}
+			client.headErrs = []error{&smithy.GenericAPIError{Code: "NotFound", Message: "missing"}, test.verifiedErr}
+			client.deleteErr = errors.New("injected delete failure with provider details")
+			result, err := storage.PutProcessedVariant(context.Background(), refContext, processedVariantWrite{
+				Name: VariantThumbnail, ContentType: MIMEImagePNG, SizeBytes: 3, SHA256: digest, Body: strings.NewReader("png"),
+			})
+			if err == nil || !result.Created || !result.possiblyRetained() {
+				t.Fatalf("cleanup failure result=%#v error=%v, want bounded possible-retention outcome", result, err)
+			}
+			if result.PublicReference != "" || result.OpaqueReference != "" || result.StorageReferenceEnvelope != nil {
+				t.Fatalf("cleanup outcome disclosed authority: %#v", result)
+			}
+			if strings.Contains(err.Error(), "provider details") || strings.Contains(err.Error(), "variant-version") {
+				t.Fatalf("cleanup error disclosed provider authority: %v", err)
+			}
+		})
+	}
+}
+
+func TestS3StorageRejectsReservedNullImmutableVersionsAcrossVariantFlows(t *testing.T) {
+	const digest = "abababababababababababababababababababababababababababababababab"
+	validHead := func(version string) *s3.HeadObjectOutput {
+		return &s3.HeadObjectOutput{
+			ContentLength: aws.Int64(3), ContentType: aws.String(MIMEImagePNG), VersionId: aws.String(version),
+			ChecksumSHA256:       aws.String(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0xab}, 32))),
+			ServerSideEncryption: types.ServerSideEncryptionAwsKms, SSEKMSKeyId: aws.String("openbao/transit/zapna-uploads"),
+			Metadata: map[string]string{"content-sha256": digest, "kind": string(KindProductImage), "variant": string(VariantThumbnail)},
+		}
+	}
+	t.Run("new write", func(t *testing.T) {
+		storage, client, refContext := newS3ProcessedVariantTestStorage(t, nil, nil, &s3.PutObjectOutput{
+			VersionId: aws.String("null"), ServerSideEncryption: types.ServerSideEncryptionAwsKms, SSEKMSKeyId: aws.String("openbao/transit/zapna-uploads"),
+		})
+		client.headOutputs = []*s3.HeadObjectOutput{nil, validHead("null")}
+		client.headErrs = []error{&smithy.GenericAPIError{Code: "NotFound", Message: "missing"}, nil}
+		if result, err := storage.PutProcessedVariant(context.Background(), refContext, processedVariantWrite{Name: VariantThumbnail, ContentType: MIMEImagePNG, SizeBytes: 3, SHA256: digest, Body: strings.NewReader("png")}); err == nil || result.PublicReference != "" {
+			t.Fatalf("reserved new-write version result=%#v error=%v", result, err)
+		}
+	})
+	t.Run("existing write", func(t *testing.T) {
+		storage, _, refContext := newS3ProcessedVariantTestStorage(t, validHead("null"), nil, nil)
+		if result, err := storage.PutProcessedVariant(context.Background(), refContext, processedVariantWrite{Name: VariantThumbnail, ContentType: MIMEImagePNG, SizeBytes: 3, SHA256: digest, Body: strings.NewReader("png")}); err == nil || result.PublicReference != "" {
+			t.Fatalf("reserved existing version result=%#v error=%v", result, err)
+		}
+	})
+	t.Run("legacy activation", func(t *testing.T) {
+		storage, _, refContext := newS3ProcessedVariantTestStorage(t, validHead("null"), nil, nil)
+		objectKey, err := processedVariantObjectKey("variants", refContext, processedVariantWrite{Name: VariantThumbnail, SHA256: digest})
+		if err != nil {
+			t.Fatal(err)
+		}
+		token := processedVariantOpaqueReference(objectKey)
+		legacy := variantStorageReferenceContext{Scope: refContext.Scope, UploadID: refContext.UploadID, VariantName: VariantThumbnail, SHA256: digest, PublicRef: "/variants/staging/" + token, OpaqueRef: token}
+		if result, err := storage.ActivateProcessedVariant(context.Background(), legacy); err == nil || result.PublicReference != "" {
+			t.Fatalf("reserved activation version result=%#v error=%v", result, err)
+		}
+	})
 }
 
 func TestS3StorageProcessedVariantRetryRequiresExactKMSAuthority(t *testing.T) {

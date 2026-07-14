@@ -34,9 +34,15 @@ func TestVariantStorageReferenceAuthenticatesFullPublicAuthority(t *testing.T) {
 		name   string
 		mutate func(*variantStorageReferenceContext)
 	}{
-		{name: "tenant", mutate: func(value *variantStorageReferenceContext) { value.Scope.TenantID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }},
-		{name: "store", mutate: func(value *variantStorageReferenceContext) { value.Scope.StoreID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }},
-		{name: "outlet", mutate: func(value *variantStorageReferenceContext) { value.Scope.OutletID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc" }},
+		{name: "tenant", mutate: func(value *variantStorageReferenceContext) {
+			value.Scope.TenantID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+		}},
+		{name: "store", mutate: func(value *variantStorageReferenceContext) {
+			value.Scope.StoreID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+		}},
+		{name: "outlet", mutate: func(value *variantStorageReferenceContext) {
+			value.Scope.OutletID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+		}},
 		{name: "upload", mutate: func(value *variantStorageReferenceContext) { value.UploadID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd" }},
 		{name: "variant", mutate: func(value *variantStorageReferenceContext) { value.VariantName = VariantDetail }},
 		{name: "hash", mutate: func(value *variantStorageReferenceContext) { value.SHA256 = strings.Repeat("cd", 32) }},
@@ -81,6 +87,11 @@ func TestVariantStorageReferenceRejectsTamperUnknownKeyAndInvalidContext(t *test
 	missingVersion.VersionID = ""
 	if _, err := keyring.sealVariant(refContext, missingVersion); !errors.Is(err, errStorageReferenceInvalid) {
 		t.Fatalf("missing version error = %v", err)
+	}
+	reservedVersion := reference
+	reservedVersion.VersionID = "null"
+	if _, err := keyring.sealVariant(refContext, reservedVersion); !errors.Is(err, errStorageReferenceInvalid) {
+		t.Fatalf("reserved null version error = %v", err)
 	}
 }
 

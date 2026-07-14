@@ -1,0 +1,56 @@
+package uploads
+
+import (
+	"bytes"
+	"encoding/base64"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestLoadStorageReferenceKeyringFileUsesReleaseCandidateFormatAndRemovalDeniesUse(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "storage-reference-keyring.json")
+	primary := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x91}, 32))
+	old := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x92}, 32))
+	data := fmt.Sprintf(`{"schema_version":"v2-029.storage-reference-keyring.v1","synthetic":false,"primary":{"id":"primary","key_base64":%q},"decrypt_only":[{"id":"old","key_base64":%q}]}`+"\n", primary, old)
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keyring, err := LoadStorageReferenceKeyringFile(path)
+	if err != nil || keyring == nil {
+		t.Fatalf("load mounted keyring=%v error=%v", keyring, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadStorageReferenceKeyringFile(path); err == nil {
+		t.Fatal("removed mounted keyring remained usable")
+	}
+}
+
+func TestLoadStorageReferenceKeyringFileRejectsNoncanonicalOrUnboundedInput(t *testing.T) {
+	primary := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x93}, 32))
+	valid := fmt.Sprintf(`{"schema_version":"v2-029.storage-reference-keyring.v1","synthetic":true,"primary":{"id":"primary","key_base64":%q},"decrypt_only":[]}`, primary)
+	for _, test := range []struct {
+		name string
+		data string
+	}{
+		{name: "unknown field", data: strings.Replace(valid, `"synthetic":true`, `"synthetic":true,"secret":"forbidden"`, 1)},
+		{name: "wrong schema", data: strings.Replace(valid, "v2-029.storage-reference-keyring.v1", "v2-029.storage-reference-keyring.v0", 1)},
+		{name: "multiline", data: strings.Replace(valid, `,"primary"`, ",\n\"primary\"", 1)},
+		{name: "nul", data: valid + "\x00"},
+		{name: "oversized", data: valid + strings.Repeat(" ", maximumStorageReferenceKeyringFileBytes)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "keyring.json")
+			if err := os.WriteFile(path, []byte(test.data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := LoadStorageReferenceKeyringFile(path); err == nil {
+				t.Fatal("invalid mounted keyring accepted")
+			}
+		})
+	}
+}

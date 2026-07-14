@@ -208,8 +208,8 @@ WITH variant_input AS (
   JOIN unnest(sqlc.arg(storage_reference_envelopes)::bytea[]) WITH ORDINALITY
        AS sealed(storage_reference_envelope, ordinal) USING (ordinal)
 ), valid_input AS (
-  SELECT input.*
-  FROM variant_input input
+  SELECT candidate.*
+  FROM variant_input candidate
   WHERE cardinality(sqlc.arg(variant_ids)::uuid[]) = 3
     AND cardinality(sqlc.arg(variant_names)::text[]) = 3
     AND cardinality(sqlc.arg(content_sha256s)::bytea[]) = 3
@@ -221,6 +221,16 @@ WITH variant_input AS (
     AND (SELECT COUNT(DISTINCT variant_name) = 3 FROM variant_input)
     AND ARRAY(SELECT variant_name FROM variant_input)
         <@ ARRAY['thumbnail', 'listing', 'detail']::text[]
+    AND NOT EXISTS (
+      SELECT 1
+      FROM variant_input input
+      WHERE input.storage_reference_envelope IS NULL
+         OR octet_length(input.storage_reference_envelope) NOT BETWEEN 64 AND 4096
+         OR input.opaque_reference IS NULL
+         OR input.opaque_reference !~ '^[0-9a-f]{64}$'
+         OR input.public_reference IS NULL
+         OR right(input.public_reference, length(input.opaque_reference) + 1) IS DISTINCT FROM '/' || input.opaque_reference
+    )
 )
 INSERT INTO product_image_variant (
   tenant_id, store_id, outlet_id, variant_id, parent_upload_id, parent_kind,

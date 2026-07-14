@@ -141,9 +141,13 @@ func TestV2029UploadWorkerReusesAndAuditsPartialVariantsAcrossRetry(t *testing.T
 		t.Fatalf("objects=%d reused=%d want=3/2", storage.objectCount(), storage.reusedCount())
 	}
 
-	var retainedAudits, reconciledAudits int
+	var retainedAudits, retainedCount, reconciledAudits int
 	err = coredb.WithTenant(ctx, pool, coredb.TenantContext{TenantID: fixture.scope.TenantID, RequestID: uuid.NewString(), ActorID: fixture.actorID}, func(ctx context.Context, tx coredb.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM api_audit_log WHERE target_id = $1 AND action = 'upload.variant_retry_retained'`, uploadID).Scan(&retainedAudits); err != nil {
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*), COALESCE(max((safe_diff->>'retained_count')::integer), 0)
+			FROM api_audit_log
+			WHERE target_id = $1 AND action = 'upload.variant_retry_retained'
+		`, uploadID).Scan(&retainedAudits, &retainedCount); err != nil {
 			return err
 		}
 		return tx.QueryRow(ctx, `SELECT count(*) FROM api_audit_log WHERE target_id = $1 AND action = 'upload.variant_retry_reconciled'`, uploadID).Scan(&reconciledAudits)
@@ -151,8 +155,8 @@ func TestV2029UploadWorkerReusesAndAuditsPartialVariantsAcrossRetry(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if retainedAudits != 1 || reconciledAudits != 1 {
-		t.Fatalf("retained/reconciled audits=%d/%d", retainedAudits, reconciledAudits)
+	if retainedAudits != 1 || retainedCount != 3 || reconciledAudits != 1 {
+		t.Fatalf("retained audits/count and reconciled audits=%d/%d/%d, want 1/3/1", retainedAudits, retainedCount, reconciledAudits)
 	}
 }
 
@@ -326,7 +330,7 @@ func (storage *retryVariantIntegrationStorage) PutProcessedVariant(_ context.Con
 	defer storage.mu.Unlock()
 	storage.calls++
 	if storage.calls == storage.failOnCall {
-		return processedVariantWriteResult{}, errors.New("injected variant provider failure")
+		return processedVariantWriteResult{Created: true, retentionDisposition: processedVariantPossiblyRetained}, errors.New("injected variant provider failure")
 	}
 	key := string(variant.Name) + ":" + variant.SHA256
 	_, exists := storage.objects[key]

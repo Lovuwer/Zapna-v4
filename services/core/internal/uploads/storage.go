@@ -44,6 +44,18 @@ type processedVariantWriteResult struct {
 	OpaqueReference          string
 	StorageReferenceEnvelope []byte
 	Created                  bool
+	retentionDisposition     processedVariantRetentionDisposition
+}
+
+type processedVariantRetentionDisposition uint8
+
+const (
+	processedVariantRetentionNone processedVariantRetentionDisposition = iota
+	processedVariantPossiblyRetained
+)
+
+func (result processedVariantWriteResult) possiblyRetained() bool {
+	return result.retentionDisposition == processedVariantPossiblyRetained
 }
 
 // UploadStorage is the only upload-domain boundary that may turn a sealed

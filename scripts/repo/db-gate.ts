@@ -5333,8 +5333,32 @@ function v2029QueryClassificationIsExact(sql) {
     exactStringSet(
       queries.map((query) => query.name),
       classified,
-    )
+    ) &&
+    v2029VariantInsertAuthorityIsStrict(sql)
   );
+}
+
+function v2029VariantInsertAuthorityIsStrict(sql) {
+  const definitions = sqlcNamedQueries(sql, "InsertV2029ProductImageVariantSet");
+  if (definitions.length !== 1) {
+    return false;
+  }
+  const body = stripSQLComments(definitions[0].body).replace(/\s+/g, " ");
+  const fenceStart = body.indexOf("AND NOT EXISTS ( SELECT 1 FROM variant_input input WHERE ");
+  const insertStart = body.indexOf(" ) INSERT INTO product_image_variant", fenceStart);
+  if (fenceStart < 0 || insertStart < 0) {
+    return false;
+  }
+  const fence = body.slice(fenceStart, insertStart);
+  return fence === [
+    "AND NOT EXISTS ( SELECT 1 FROM variant_input input WHERE",
+    "input.storage_reference_envelope IS NULL",
+    "OR octet_length(input.storage_reference_envelope) NOT BETWEEN 64 AND 4096",
+    "OR input.opaque_reference IS NULL",
+    "OR input.opaque_reference !~ '^[0-9a-f]{64}$'",
+    "OR input.public_reference IS NULL",
+    "OR right(input.public_reference, length(input.opaque_reference) + 1) IS DISTINCT FROM '/' || input.opaque_reference )",
+  ].join(" ");
 }
 
 function v2029TenantQueryScopeIsStrict(sql) {

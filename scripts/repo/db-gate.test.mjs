@@ -608,6 +608,24 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
       migration,
       queries: `${queries}\n-- name: UnclassifiedV2029Query :one\nSELECT 1;\n`,
     },
+    ...[
+      ["whole-set authority fence", "AND NOT EXISTS (", "AND ("],
+      ["envelope null rejection", "input.storage_reference_envelope IS NULL", "input.storage_reference_envelope IS NOT NULL"],
+      ["envelope bounds rejection", "octet_length(input.storage_reference_envelope) NOT BETWEEN 64 AND 4096", "octet_length(input.storage_reference_envelope) NOT BETWEEN 1 AND 4096"],
+      ["opaque null rejection", "input.opaque_reference IS NULL", "input.opaque_reference IS NOT NULL"],
+      ["opaque canonical rejection", "input.opaque_reference !~ '^[0-9a-f]{64}$'", "input.opaque_reference ~ '^[0-9a-f]{64}$'"],
+      ["public null rejection", "input.public_reference IS NULL", "input.public_reference IS NOT NULL"],
+      ["public opaque suffix rejection", "right(input.public_reference, length(input.opaque_reference) + 1) IS DISTINCT FROM '/' || input.opaque_reference", "right(input.public_reference, length(input.opaque_reference) + 1) = '/' || input.opaque_reference"],
+    ].map(([name, authorityPredicate, weakenedPredicate]) => ({
+      name: `InsertV2029ProductImageVariantSet loses ${name}`,
+      code: "DRIFT-DB-V2-029-QUERY-CLASSIFICATION",
+      migration,
+      queries: mutateV2029QueryDefinition(
+        queries,
+        "InsertV2029ProductImageVariantSet",
+        (definition) => definition.replace(authorityPredicate, weakenedPredicate),
+      ),
+    })),
     ...namedTenantScopeQueries.flatMap(([queryName, qualifier]) =>
       ["tenant", "store", "outlet"].map((scope) => ({
         name: `${queryName} loses ${scope} WHERE scope`,

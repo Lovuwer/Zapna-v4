@@ -409,7 +409,11 @@ func (processor *UploadWorkerProcessor) persistImageVariants(ctx context.Context
 			SHA256: variant.SHA256, Body: bytes.NewReader(variant.Body),
 		})
 		if err != nil {
-			retentionErr := processor.auditRetainedVariants(ctx, record, requestID, len(writes))
+			retainedCount := len(writes)
+			if write.possiblyRetained() {
+				retainedCount++
+			}
+			retentionErr := processor.auditRetainedVariants(ctx, record, requestID, retainedCount)
 			return errors.Join(processor.requeueProcessing(ctx, queries, record, leaseOwner, "variant_provider_unavailable"), retentionErr)
 		}
 		writes = append(writes, write)
