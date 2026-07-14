@@ -546,7 +546,7 @@ executed exactly once in Task 6 rather than repeated during Task 5 review.
     try {
       Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts test-up --compose infra/v2-029-upload-evidence/compose.yaml --test-compose infra/v2-029-upload-evidence/compose.test.yaml --secrets-root $cacheSecretsRoot --report-file (Join-Path $cacheArtifactRoot 'rc-stack-report.json') }
       Invoke-CheckedNative { node --test infra/v2-029-upload-evidence/nginx/cache-policy.test.mjs }
-      Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-cache --require-hit-authorization --compose infra/v2-029-upload-evidence/compose.yaml --report-file (Join-Path $cacheArtifactRoot 'cache-drill.json') }
+      Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-cache --require-hit-authorization --compose infra/v2-029-upload-evidence/compose.yaml --test-compose infra/v2-029-upload-evidence/compose.test.yaml --secrets-root $cacheSecretsRoot --report-file (Join-Path $cacheArtifactRoot 'cache-drill.json') }
     } finally {
       Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts test-down --compose infra/v2-029-upload-evidence/compose.yaml --test-compose infra/v2-029-upload-evidence/compose.test.yaml --secrets-root $cacheSecretsRoot --remove-secrets --report-file (Join-Path $cacheArtifactRoot 'rc-stack-cleanup.json') }
     }
