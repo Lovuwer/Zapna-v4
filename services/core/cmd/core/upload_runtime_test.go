@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -202,6 +204,24 @@ func TestUploadStorageReferenceRuntimeConfigurationAcceptsPrimaryAndDecryptOnlyK
 	})
 	if err != nil || keyring == nil {
 		t.Fatalf("keyring = %v, %v", keyring, err)
+	}
+}
+
+func TestUploadStorageReferenceRuntimeConfigurationLoadsOneMountedKeyringAuthority(t *testing.T) {
+	primary := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x53}, 32))
+	path := filepath.Join(t.TempDir(), "upload-keyring.json")
+	document := fmt.Sprintf(`{"schema_version":"v2-029.storage-reference-keyring.v1","synthetic":false,"primary":{"id":"primary","key_base64":%q},"decrypt_only":[]}`+"\n", primary)
+	if err := os.WriteFile(path, []byte(document), 0o600); err != nil {
+		t.Fatalf("write keyring: %v", err)
+	}
+	keyring, err := uploadStorageReferenceKeyring(runtimeConfig{UploadStorageRefKeyringFile: path})
+	if err != nil || keyring == nil {
+		t.Fatalf("mounted keyring = %v, %v", keyring, err)
+	}
+	if _, err := uploadStorageReferenceKeyring(runtimeConfig{
+		UploadStorageRefKeyringFile: path, UploadStorageRefPrimaryID: "parallel-authority",
+	}); err == nil {
+		t.Fatal("mounted and environment keyring authorities were accepted together")
 	}
 }
 

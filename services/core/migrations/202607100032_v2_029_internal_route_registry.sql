@@ -17,7 +17,9 @@ INSERT INTO api_route_version (
 )
 VALUES
   ('00000000-0000-0000-0000-000000029206', '00000000-0000-0000-0000-000000029102', '/v1/internal/uploads/{upload_id}/ready-for-parse', 'GET', 1, '1.0.0', 'active', 'service', false, false, false, '{}'::jsonb, '{}'::jsonb),
-  ('00000000-0000-0000-0000-000000029207', '00000000-0000-0000-0000-000000029102', '/v1/internal/uploads/{upload_id}/ready-image', 'GET', 1, '1.0.0', 'active', 'service', false, false, false, '{}'::jsonb, '{}'::jsonb)
+  ('00000000-0000-0000-0000-000000029207', '00000000-0000-0000-0000-000000029102', '/v1/internal/uploads/{upload_id}/ready-image', 'GET', 1, '1.0.0', 'active', 'service', false, false, false, '{}'::jsonb, '{}'::jsonb),
+  ('00000000-0000-0000-0000-000000029208', '00000000-0000-0000-0000-000000029102', '/v1/internal/uploads/variant-origin/{variant_ref}', 'GET', 1, '1.0.0', 'active', 'service', false, false, false, '{}'::jsonb, '{}'::jsonb),
+  ('00000000-0000-0000-0000-000000029209', '00000000-0000-0000-0000-000000029102', '/v1/internal/uploads/variant-authorize/{variant_ref}', 'GET', 1, '1.0.0', 'active', 'service', false, false, false, '{}'::jsonb, '{}'::jsonb)
 ON CONFLICT (route_pattern, method, api_major) DO UPDATE
 SET namespace_id = EXCLUDED.namespace_id,
     schema_version = EXCLUDED.schema_version,

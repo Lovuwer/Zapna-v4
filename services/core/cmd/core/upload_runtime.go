@@ -8,6 +8,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -33,6 +35,8 @@ type productionUploadRuntime struct {
 	readiness                     *uploads.UploadReadinessService
 	readyForParseSecurityResolver httpserver.RouteSecurityResolver
 	readyImageSecurityResolver    httpserver.RouteSecurityResolver
+	variantOrigin                 *uploads.VariantOriginService
+	variantOriginSecurityResolver httpserver.RouteSecurityResolver
 	observability                 *uploads.UploadObservability
 	pool                          *pgxpool.Pool
 	worker                        *jobs.UploadProcessScheduler
@@ -157,7 +161,51 @@ func buildProductionUploadRuntime(config runtimeConfig, sessionService authstepu
 	runtime.securityResolver = productionUploadRouteSecurityResolver(sessionService, access, supportResolver)
 	runtime.readyForParseSecurityResolver = productionUploadReadinessRouteSecurityResolver(config, false)
 	runtime.readyImageSecurityResolver = productionUploadReadinessRouteSecurityResolver(config, true)
+	if uploadVariantOriginConfigurationRequested(config) {
+		if !uploadVariantOriginConfigured(config) {
+			pool.Close()
+			return productionUploadRuntime{}, errors.New("V2-029 upload variant-origin configuration unavailable")
+		}
+		spoolInfo, statErr := os.Lstat(config.UploadVariantOriginSpoolDirectory)
+		if statErr != nil || !spoolInfo.IsDir() || spoolInfo.Mode()&os.ModeSymlink != 0 {
+			pool.Close()
+			return productionUploadRuntime{}, errors.New("V2-029 upload variant-origin spool unavailable")
+		}
+		runtime.variantOrigin, err = uploads.NewVariantOriginService(uploads.VariantOriginServiceConfig{
+			Store: store, Storage: storage,
+			Scope: uploads.Scope{
+				TenantID: config.UploadVariantOriginTenantID,
+				StoreID:  config.UploadVariantOriginStoreID,
+				OutletID: config.UploadVariantOriginOutletID,
+			},
+			ActorID: config.UploadVariantOriginActorID, SpoolDirectory: config.UploadVariantOriginSpoolDirectory,
+			GuardTelemetry: uploadObservability,
+		})
+		if err != nil {
+			pool.Close()
+			return productionUploadRuntime{}, errors.New("V2-029 upload variant-origin service unavailable")
+		}
+		runtime.variantOriginSecurityResolver = productionUploadVariantOriginRouteSecurityResolver(config)
+		if runtime.variantOriginSecurityResolver == nil {
+			pool.Close()
+			return productionUploadRuntime{}, errors.New("V2-029 upload variant-origin identity unavailable")
+		}
+	}
 	return runtime, nil
+}
+
+func productionUploadVariantOriginRouteSecurityResolver(config runtimeConfig) httpserver.RouteSecurityResolver {
+	return scopedServiceTokenRouteSecurityResolver(scopedServiceTokenRouteConfig{
+		TokenSHA256: config.UploadVariantOriginTokenHash,
+		ActorID:     config.UploadVariantOriginActorID,
+		Scope: uploads.Scope{
+			TenantID: config.UploadVariantOriginTenantID,
+			StoreID:  config.UploadVariantOriginStoreID,
+			OutletID: config.UploadVariantOriginOutletID,
+		},
+		Capability: authz.CapabilityUploadVariantOriginRead, ObjectType: "product_image_variant",
+		ObjectIDPathParameter: "variant_ref", ExposeScopeOnObject: true,
+	})
 }
 
 func productionUploadReadinessRouteSecurityResolver(config runtimeConfig, image bool) httpserver.RouteSecurityResolver {
@@ -216,8 +264,6 @@ func uploadRuntimeConfigured(config runtimeConfig) bool {
 	}
 	for _, value := range []string{
 		config.RegistryDatabaseURL,
-		config.UploadStorageRefPrimaryID,
-		config.UploadStorageRefPrimaryKeyBase64,
 		config.UploadFinalizerActorID,
 		config.UploadClamdAddress,
 	} {
@@ -226,7 +272,8 @@ func uploadRuntimeConfigured(config runtimeConfig) bool {
 		}
 	}
 	_, err := uuid.Parse(config.UploadFinalizerActorID)
-	return err == nil && (config.UploadClamdNetwork == "tcp" || config.UploadClamdNetwork == "unix") &&
+	return err == nil && uploadStorageReferenceKeyringConfigured(config) &&
+		(config.UploadClamdNetwork == "tcp" || config.UploadClamdNetwork == "unix") &&
 		config.UploadClamdDialTimeout == 3*time.Second && config.UploadClamdScanTimeout == 60*time.Second &&
 		uploads.ValidateClamdProductionLimits(uploads.ClamdProductionLimits{
 			MaxScanSizeBytes: config.UploadClamdMaxScanSizeBytes,
@@ -240,6 +287,7 @@ func uploadRuntimeConfigured(config runtimeConfig) bool {
 func validateRuntimeUploadConfig(config runtimeConfig) error {
 	requested := uploadProviderConfigRequested(config)
 	for _, value := range []string{
+		config.UploadStorageRefKeyringFile,
 		config.UploadStorageRefPrimaryID, config.UploadStorageRefPrimaryKeyBase64,
 		config.UploadFinalizerActorID, config.UploadClamdAddress,
 		config.UploadReadyForParseTokenHash, config.UploadReadyForParseActorID,
@@ -277,7 +325,43 @@ func validateRuntimeUploadConfig(config runtimeConfig) error {
 		config.Listener == api.ListenerInternal && !uploadReadinessConsumerAuthConfigured(config) {
 		return errors.New("V2-029 internal upload readiness service-token configuration is invalid")
 	}
+	if uploadVariantOriginConfigurationRequested(config) && !uploadVariantOriginConfigured(config) {
+		return errors.New("V2-029 upload variant-origin configuration is invalid")
+	}
 	return nil
+}
+
+func uploadVariantOriginConfigurationRequested(config runtimeConfig) bool {
+	for _, value := range []string{
+		config.UploadVariantOriginTokenHash, config.UploadVariantOriginActorID,
+		config.UploadVariantOriginTenantID, config.UploadVariantOriginStoreID, config.UploadVariantOriginOutletID,
+	} {
+		if strings.TrimSpace(value) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func uploadVariantOriginConfigured(config runtimeConfig) bool {
+	scope := uploads.Scope{
+		TenantID: config.UploadVariantOriginTenantID,
+		StoreID:  config.UploadVariantOriginStoreID,
+		OutletID: config.UploadVariantOriginOutletID,
+	}
+	spool := strings.TrimSpace(config.UploadVariantOriginSpoolDirectory)
+	return validServiceTokenSHA256(config.UploadVariantOriginTokenHash) &&
+		config.UploadVariantOriginActorID == uploads.VariantOriginActorID && scope.CanonicalUUIDs() &&
+		spool != "" && filepath.IsAbs(spool) && filepath.Clean(spool) == spool &&
+		nonEmptyValuesAreDistinct(
+			config.UploadVariantOriginTokenHash, config.UploadReadyForParseTokenHash, config.UploadReadyImageTokenHash,
+			config.AdminBearerTokenSHA256, config.SourceTruthGuardrailTokenHash, config.SourceTruthDiagnosticsTokenHash,
+			config.CatalogReadTokenHash, config.CatalogPublishTokenHash, config.CatalogSnapshotTokenHash,
+		) && nonEmptyValuesAreDistinct(
+		config.UploadVariantOriginActorID, config.UploadReadyForParseActorID, config.UploadReadyImageActorID,
+		config.SourceTruthDiagnosticsActorID, config.CatalogReadActorID, config.CatalogPublishActorID,
+		config.CatalogSnapshotActorID, config.UploadFinalizerActorID,
+	)
 }
 
 func uploadS3StorageConfig(config runtimeConfig) uploads.S3StorageConfig {
@@ -412,6 +496,13 @@ func uploadReadinessServiceTokenConfigured(config runtimeConfig, image bool) boo
 }
 
 func uploadStorageReferenceKeyring(config runtimeConfig) (*uploads.StorageReferenceKeyring, error) {
+	if strings.TrimSpace(config.UploadStorageRefKeyringFile) != "" {
+		if strings.TrimSpace(config.UploadStorageRefPrimaryID) != "" || strings.TrimSpace(config.UploadStorageRefPrimaryKeyBase64) != "" ||
+			strings.TrimSpace(config.UploadStorageRefDecryptKeysJSON) != "" {
+			return nil, errors.New("parallel upload storage reference keyring authorities are invalid")
+		}
+		return uploads.LoadStorageReferenceKeyringFile(config.UploadStorageRefKeyringFile)
+	}
 	primaryMaterial, err := decodeUploadStorageKey(config.UploadStorageRefPrimaryKeyBase64)
 	if err != nil {
 		return nil, err
@@ -439,6 +530,13 @@ func uploadStorageReferenceKeyring(config runtimeConfig) (*uploads.StorageRefere
 		uploads.StorageReferenceKeyConfig{ID: config.UploadStorageRefPrimaryID, Material: primaryMaterial},
 		decryptOnly...,
 	)
+}
+
+func uploadStorageReferenceKeyringConfigured(config runtimeConfig) bool {
+	fileConfigured := strings.TrimSpace(config.UploadStorageRefKeyringFile) != ""
+	environmentConfigured := strings.TrimSpace(config.UploadStorageRefPrimaryID) != "" ||
+		strings.TrimSpace(config.UploadStorageRefPrimaryKeyBase64) != "" || strings.TrimSpace(config.UploadStorageRefDecryptKeysJSON) != ""
+	return fileConfigured != environmentConfigured
 }
 
 func decodeUploadStorageKey(value string) ([]byte, error) {

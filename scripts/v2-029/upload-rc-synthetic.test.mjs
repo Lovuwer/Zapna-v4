@@ -13,6 +13,8 @@ const compose = resolve(repoRoot, "infra", "v2-029-upload-evidence", "compose.ya
 const testCompose = resolve(repoRoot, "infra", "v2-029-upload-evidence", "compose.test.yaml");
 
 const generatedFixtureFiles = [
+  "core_internal_tls_cert.pem",
+  "core_internal_tls_key.pem",
   "internal_ca_cert.pem",
   "openbao_tls_cert.pem",
   "openbao_tls_key.pem",
@@ -27,6 +29,7 @@ const generatedFixtureFiles = [
   "upload_provider_environment",
   "upload_s3_credentials",
   "upload_storage_ref_keyring.json",
+  "upload_variant_origin_token",
 ];
 
 function runCLI(args) {
@@ -488,11 +491,11 @@ test("generate-test-secrets creates bounded SAN-correct SYNTHETIC fixtures with 
 
     const ca = new X509Certificate(readFileSync(join(root, "internal_ca_cert.pem")));
     assert.equal(ca.ca, true);
-    for (const service of ["seaweed", "storage_ingress", "openbao"]) {
+    for (const service of ["seaweed", "storage_ingress", "openbao", "core_internal"]) {
       const filename = `${service}_tls_cert.pem`;
       const keyFilename = `${service}_tls_key.pem`;
       const certificate = new X509Certificate(readFileSync(join(root, filename)));
-      const host = service === "storage_ingress" ? "storage-ingress" : service;
+      const host = service === "storage_ingress" ? "storage-ingress" : service === "core_internal" ? "core" : service;
       assert.ok(certificate.checkHost(host), `${filename} missing ${host} SAN`);
       assert.equal(certificate.verify(ca.publicKey), true);
       assert.equal(certificate.checkPrivateKey(createPrivateKey(readFileSync(join(root, keyFilename)))), true);

@@ -13,6 +13,10 @@ secrets:
     file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/storage_ingress_tls_key.pem
   internal_ca_cert:
     file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/internal_ca_cert.pem
+  core_internal_tls_cert:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/core_internal_tls_cert.pem
+  core_internal_tls_key:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/core_internal_tls_key.pem
   openbao_tls_cert:
     file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/openbao_tls_cert.pem
   openbao_tls_key:
@@ -25,3 +29,5 @@ secrets:
     file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/postgres_password
   postgres_app_password:
     file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/postgres_app_password
+  upload_variant_origin_token:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/upload_variant_origin_token

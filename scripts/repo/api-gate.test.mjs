@@ -431,6 +431,8 @@ test("V2-029 API gate dispatches to its canonical upload and shared internal roo
   assert.equal(apiGate.isAllowedAPIPath("/v1/uploads/{upload_id}/finalize", "V2-029"), true);
   assert.equal(apiGate.isAllowedAPIPath("/v1/internal/uploads/{upload_id}/ready-for-parse", "V2-029"), true);
   assert.equal(apiGate.isAllowedAPIPath("/v1/internal/uploads/{upload_id}/ready-image", "V2-029"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/internal/uploads/variant-origin/{variant_ref}", "V2-029"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/internal/uploads/variant-authorize/{variant_ref}", "V2-029"), true);
   assert.equal(apiGate.isAllowedAPIPath("/v1/catalog/categories", "V2-029"), true);
   assert.equal(apiGate.isAllowedAPIPath("/v1/operator/catalog/listings/{listing_id}/visibility", "V2-029"), true);
 
@@ -538,6 +540,21 @@ test("V2-029 final upload contract gate reconciles service storefront and genera
   assert.deepEqual(checks.filter((check) => check.status !== "pass"), []);
 });
 
+test("V2-029 full runtime adds both private variant routes without changing storefront clients", async () => {
+  const repoRoot = process.cwd();
+  const service = JSON.parse(await readFile(join(repoRoot, "packages/api-contracts/openapi/core-service.v1.openapi.json"), "utf8"));
+  const storefront = JSON.parse(await readFile(join(repoRoot, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
+  const generatedClient = await readFile(join(repoRoot, "packages/api-client-ts/src/generated/core.ts"), "utf8");
+  for (const path of [
+    "/v1/internal/uploads/variant-origin/{variant_ref}",
+    "/v1/internal/uploads/variant-authorize/{variant_ref}",
+  ]) {
+    assert.ok(service.paths?.[path]?.get, `full runtime missing ${path}`);
+    assert.equal(storefront.paths?.[path], undefined, `storefront exposed ${path}`);
+  }
+  assert.doesNotMatch(generatedClient, /getUploadVariantOrigin|authorizeUploadVariantOrigin|variant-(?:origin|authorize)/);
+});
+
 test("V2-029 contract gate rejects reachable private fields and misplaced support or transfer inputs", async () => {
   const root = await createV2029ContractFixtureRoot("zapna-v2-029-private-surface");
   const servicePath = join(root, "packages/api-contracts/openapi/core-service.v1.openapi.json");
@@ -625,7 +642,7 @@ test("V2-029 contract gate rejects route problem substitution and DB route metad
   assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-CLIENT-BOUNDARY")?.status, "fail");
 });
 
-test("V2-029 contract gate rejects unexpected eighth DB route rows", async () => {
+test("V2-029 contract gate rejects unexpected tenth DB route rows", async () => {
   const root = await createV2029ContractFixtureRoot("zapna-v2-029-extra-route-row");
   const migrationRoot = join(root, "services/core/migrations");
   const routeMigration = (await readdir(migrationRoot)).find((name) => name.includes("v2_029_public_route_registry"));

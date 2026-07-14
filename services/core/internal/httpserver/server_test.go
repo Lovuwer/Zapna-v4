@@ -396,9 +396,10 @@ func TestStepUpChallengeVerifyRouteMountsRuntimeHandler(t *testing.T) {
 }
 
 func TestOpenAPIExposureMatrix(t *testing.T) {
-	local := NewWithOptions(testBuildInfo(), Options{Environment: api.EnvironmentLocal, Listener: api.ListenerPublic})
+	local := NewWithOptions(testBuildInfo(), Options{Environment: api.EnvironmentLocal, Listener: api.ListenerInternal})
 	request := httptest.NewRequest(http.MethodGet, "/v1/openapi.json", nil)
 	request.RemoteAddr = "127.0.0.1:12345"
+	request.Header.Set(apiversioning.InternalAPIVersionHeader, apiversioning.InternalAPIVersion)
 	response := httptest.NewRecorder()
 
 	local.ServeHTTP(response, request)
@@ -978,7 +979,7 @@ func TestSourceTruthRoutesEmitRuntimeMetrics(t *testing.T) {
 			},
 		},
 	}
-	server := NewWithOptions(testBuildInfo(), Options{
+	options := Options{
 		Now:                    fixedHTTPTestNow,
 		Listener:               api.ListenerInternal,
 		IdempotencyStore:       idempotency.NewMemoryStore(),
@@ -990,7 +991,8 @@ func TestSourceTruthRoutesEmitRuntimeMetrics(t *testing.T) {
 		),
 		SourceTruthGuardrailEventStore: eventStore,
 		SourceTruthFlags:               flags,
-	})
+	}
+	server := NewWithOptions(testBuildInfo(), options)
 
 	check := httptest.NewRequest(http.MethodPost, "/v1/internal/source-truth/guardrails/check", strings.NewReader(`{
 		"store_id":"11111111-1111-4111-8111-111111111111",
@@ -1012,7 +1014,8 @@ func TestSourceTruthRoutesEmitRuntimeMetrics(t *testing.T) {
 	diagnostics := httptest.NewRequest(http.MethodGet, "/v1/support/source-truth/diagnostics/"+sourceTruthHTTPStoreID+"/"+sourceTruthHTTPOutletID+"?case_id="+sourceTruthHTTPSupportCaseID, nil)
 	diagnostics.Header.Set("Authorization", "Bearer support-session")
 	diagnosticsResponse := httptest.NewRecorder()
-	server.ServeHTTP(diagnosticsResponse, diagnostics)
+	options.Listener = api.ListenerPublic
+	NewWithOptions(testBuildInfo(), options).ServeHTTP(diagnosticsResponse, diagnostics)
 	if diagnosticsResponse.Code != http.StatusOK {
 		t.Fatalf("diagnostics status = %d, want 200: %s", diagnosticsResponse.Code, diagnosticsResponse.Body.String())
 	}

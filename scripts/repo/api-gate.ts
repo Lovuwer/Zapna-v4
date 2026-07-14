@@ -50,6 +50,8 @@ const V2_029_UPLOAD_OPERATIONS = [
   { path: "/v1/uploads/{upload_id}/cancel", method: "post", operationId: "cancelUpload", capability: "upload.cancel", authClass: "bearer", internal: false, hidden: false, idempotency: "upload.cancel.v1" },
   { path: "/v1/internal/uploads/{upload_id}/ready-for-parse", method: "get", operationId: "getUploadReadyForParse", capability: "upload.ready_for_parse.read", authClass: "service_token", internal: true, hidden: true, idempotency: "" },
   { path: "/v1/internal/uploads/{upload_id}/ready-image", method: "get", operationId: "getUploadReadyImage", capability: "upload.ready_image.read", authClass: "service_token", internal: true, hidden: true, idempotency: "" },
+  { path: "/v1/internal/uploads/variant-origin/{variant_ref}", method: "get", operationId: "getUploadVariantOrigin", capability: "upload.variant_origin.read", authClass: "service_token", internal: true, hidden: true, idempotency: "" },
+  { path: "/v1/internal/uploads/variant-authorize/{variant_ref}", method: "get", operationId: "authorizeUploadVariantOrigin", capability: "upload.variant_origin.read", authClass: "service_token", internal: true, hidden: true, idempotency: "" },
 ];
 const V2_029_UPLOAD_PROBLEM_CONTRACTS = new Map([
   ["upload.kind_not_allowed", { status: 422, retryable: false }],
@@ -2058,8 +2060,10 @@ export async function collectV2029UploadContractChecks(root, storefront) {
 
   const boundaryFindings = [];
   if (coreAlias !== storefrontText) boundaryFindings.push("core.v1.json is not an exact storefront alias");
-  if (generatedClient.includes("getUploadReadyForParse") || generatedClient.includes("getUploadReadyImage") || generatedClient.includes("/v1/internal/uploads")) {
-    boundaryFindings.push("generated TypeScript client exposes readiness operations");
+  if (generatedClient.includes("getUploadReadyForParse") || generatedClient.includes("getUploadReadyImage") ||
+    generatedClient.includes("getUploadVariantOrigin") || generatedClient.includes("authorizeUploadVariantOrigin") ||
+    generatedClient.includes("/v1/internal/uploads")) {
+    boundaryFindings.push("generated TypeScript client exposes private upload operations");
   }
   if (manifest.source !== OPENAPI_PATH || manifest.operation_count !== collectOperations(storefront).length) {
     boundaryFindings.push("generated-client manifest does not bind the filtered storefront snapshot");

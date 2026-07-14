@@ -79,6 +79,8 @@ type Options struct {
 	UploadReadiness                             *uploads.UploadReadinessService
 	UploadReadyForParseRouteSecurityResolver    RouteSecurityResolver
 	UploadReadyImageRouteSecurityResolver       RouteSecurityResolver
+	UploadVariantOrigin                         uploads.VariantOriginAuthority
+	UploadVariantOriginRouteSecurityResolver    RouteSecurityResolver
 	AdminService                                *apiversioning.AdminService
 	AdminContextResolver                        AdminContextResolver
 	InternalContractBearerTokenSHA256           string
@@ -102,14 +104,16 @@ type RouteSecurityContext struct {
 type adminActorContextKey struct{}
 
 func New(info buildinfo.Info) http.Handler {
-	return NewWithOptions(info, Options{Environment: api.EnvironmentLocal, Listener: api.ListenerInternal})
+	return NewWithOptions(info, Options{Environment: api.EnvironmentLocal})
 }
 
 func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 	if options.Environment == "" {
 		options.Environment = api.EnvironmentLocal
 	}
-	if options.Listener == "" {
+	inventoryListener := options.Listener
+	if inventoryListener == "" {
+		inventoryListener = listenerCombinedCompatibility
 		options.Listener = api.ListenerInternal
 	}
 	if options.Readiness == nil {
@@ -128,9 +132,10 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 	routeLimiter.Now = options.Now
 	metaPolicy, _ := committedRuntimeRateLimitPolicy("public.meta.read.v1")
 
-	router := chi.NewRouter()
+	router := newListenerRouter(inventoryListener, routeRecords)
 	router.Use(correlationMiddleware)
 	router.NotFound(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
 	})
 
@@ -515,6 +520,49 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 			}
 			runtimeHandler(w, r)
 		}))
+	}
+
+	variantOriginHandlers := uploads.NewVariantOriginHTTPHandlers(options.UploadVariantOrigin)
+	variantOriginRoutes := []struct {
+		path    string
+		handler http.HandlerFunc
+	}{
+		{path: "/v1/internal/uploads/variant-origin/{variant_ref}", handler: variantOriginHandlers.Origin},
+		{path: "/v1/internal/uploads/variant-authorize/{variant_ref}", handler: variantOriginHandlers.Authorize},
+	}
+	for _, originRoute := range variantOriginRoutes {
+		record := routeRecords[routeKey(http.MethodGet, originRoute.path)]
+		registerRuntimeRouteControls(controlPlan, record,
+			runtimeControlEvidence(runtimeControlTenant, "upload_variant_origin_fixed_service_scope"),
+			runtimeControlEvidence(runtimeControlObject, record.ObjectPredicate),
+			runtimeControlEvidence(runtimeControlRateLimit, "upload_variant_origin_rate_limit_policy"),
+			runtimeControlEvidence(runtimeControlAudit, "upload_variant_origin_transactional_audit"),
+		)
+		originOptions := options
+		if options.UploadVariantOriginRouteSecurityResolver != nil {
+			originOptions.RouteSecurityResolver = options.UploadVariantOriginRouteSecurityResolver
+		} else {
+			originOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+		}
+		runtimeHandler := withRouteSecurityControls(record, originOptions, routeLimiter, func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+			originRoute.handler(w, r)
+		})
+		lifecycleHandler := withRouteLifecycle(record, options, func(w http.ResponseWriter, r *http.Request) {
+			if options.Listener != api.ListenerInternal {
+				writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+				return
+			}
+			if !internalAPIVersionAllowed(r, options) {
+				writeProblem(w, r, api.NewProblem("api.internal_version_unsupported", requestIDFromResponse(w), nil, map[string]any{"required_internal_api_version": apiversioning.InternalAPIVersion}), nil)
+				return
+			}
+			runtimeHandler(w, r)
+		})
+		router.Get(originRoute.path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			lifecycleHandler(w, r)
+		})
 	}
 
 	sourceTruthGuardrailRecord := routeRecords[routeKey(http.MethodPost, "/v1/internal/source-truth/guardrails/check")]

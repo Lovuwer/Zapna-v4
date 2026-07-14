@@ -33,6 +33,7 @@ const (
 	CapabilityUploadReadyForParseRead     = "upload.ready_for_parse.read"
 	CapabilityUploadReadyImageRead        = "upload.ready_image.read"
 	CapabilityUploadWorkerProcess         = "upload.worker.process"
+	CapabilityUploadVariantOriginRead     = "upload.variant_origin.read"
 	CapabilityUploadQuarantineResolve     = "upload.quarantine_resolve"
 	CapabilityUploadVariantOriginActivate = "upload.variant_origin.activate"
 )
@@ -46,6 +47,7 @@ const (
 	UploadSubjectV2033Service              UploadCapabilitySubject = "v2_033_service"
 	UploadSubjectV2025V2024Service         UploadCapabilitySubject = "v2_025_v2_024_service"
 	UploadSubjectWorkerIdentity            UploadCapabilitySubject = "upload_worker_identity"
+	UploadSubjectVariantOriginIdentity     UploadCapabilitySubject = "upload_variant_origin_identity"
 	UploadSubjectVariantActivationIdentity UploadCapabilitySubject = "upload_variant_activation_identity"
 	UploadSubjectSupportExactCase          UploadCapabilitySubject = "support_exact_case"
 	UploadSubjectSecurityAdminBreakGlass   UploadCapabilitySubject = "security_admin_break_glass"
@@ -80,6 +82,7 @@ var uploadCapabilities = [...]string{
 	CapabilityUploadReadyForParseRead,
 	CapabilityUploadReadyImageRead,
 	CapabilityUploadWorkerProcess,
+	CapabilityUploadVariantOriginRead,
 	CapabilityUploadVariantOriginActivate,
 	CapabilityUploadQuarantineResolve,
 }
@@ -123,6 +126,11 @@ var uploadCapabilityProvisioningMatrix = [...]UploadCapabilityProvision{
 		Subject:      UploadSubjectWorkerIdentity,
 		Kind:         UploadSubjectKindService,
 		Capabilities: []string{CapabilityUploadWorkerProcess},
+	},
+	{
+		Subject:      UploadSubjectVariantOriginIdentity,
+		Kind:         UploadSubjectKindService,
+		Capabilities: []string{CapabilityUploadVariantOriginRead},
 	},
 	{
 		Subject:      UploadSubjectVariantActivationIdentity,

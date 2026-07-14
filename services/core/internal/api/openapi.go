@@ -535,6 +535,24 @@ type productImageReadinessOutput struct {
 	Body         ProductImageReadinessEnvelope `nameHint:"ProductImageReadinessEnvelope"`
 }
 
+type uploadVariantOriginInput struct {
+	VariantRef         string `path:"variant_ref" required:"true" minLength:"64" maxLength:"64" pattern:"^[0-9a-f]{64}$"`
+	InternalAPIVersion string `header:"X-Internal-API-Version" required:"true" enum:"1" doc:"Closed internal variant-origin contract version."`
+}
+
+type uploadVariantOriginOutput struct {
+	CacheControl  string `header:"Cache-Control"`
+	ContentType   string `header:"Content-Type"`
+	ContentLength int64  `header:"Content-Length"`
+	ETag          string `header:"ETag"`
+	Body          []byte
+}
+
+type uploadVariantAuthorizeOutput struct {
+	Status       int    `status:"204"`
+	CacheControl string `header:"Cache-Control"`
+}
+
 type createUploadOutput struct {
 	Status                   int                  `status:"201"`
 	CacheControl             string               `header:"Cache-Control"`
@@ -1326,6 +1344,30 @@ func registerV2029UploadDocumentationRoutes(app huma.API) {
 				},
 			}, Meta: sampleResponseMeta(),
 		}}, nil
+	})
+	originOperation := operationWithProblem(uploadVariantOriginRouteRecord(false), "getUploadVariantOrigin")
+	if originOperation.Responses == nil {
+		originOperation.Responses = map[string]*huma.Response{}
+	}
+	originOperation.Responses["200"] = &huma.Response{
+		Description: "Verified processed image variant",
+		Content: map[string]*huma.MediaType{
+			"image/jpeg": {Schema: &huma.Schema{Type: "string", Format: "binary"}},
+			"image/png":  {Schema: &huma.Schema{Type: "string", Format: "binary"}},
+			"image/webp": {Schema: &huma.Schema{Type: "string", Format: "binary"}},
+		},
+	}
+	huma.Register(app, originOperation, func(context.Context, *uploadVariantOriginInput) (*uploadVariantOriginOutput, error) {
+		body := []byte("verified-processed-variant")
+		return &uploadVariantOriginOutput{
+			CacheControl: "public, max-age=0, s-maxage=3600, must-revalidate",
+			ContentType:  "image/png", ContentLength: int64(len(body)), ETag: `"example-variant-etag"`, Body: body,
+		}, nil
+	})
+	authorizeOperation := operationWithProblem(uploadVariantOriginRouteRecord(true), "authorizeUploadVariantOrigin")
+	authorizeOperation.DefaultStatus = http.StatusNoContent
+	huma.Register(app, authorizeOperation, func(context.Context, *uploadVariantOriginInput) (*uploadVariantAuthorizeOutput, error) {
+		return &uploadVariantAuthorizeOutput{Status: http.StatusNoContent, CacheControl: "no-store"}, nil
 	})
 }
 

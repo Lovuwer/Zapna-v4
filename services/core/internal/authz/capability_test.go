@@ -15,6 +15,7 @@ func TestUploadCapabilityContractMatchesExactV2029Vocabulary(t *testing.T) {
 		CapabilityUploadReadyForParseRead,
 		CapabilityUploadReadyImageRead,
 		CapabilityUploadWorkerProcess,
+		CapabilityUploadVariantOriginRead,
 		CapabilityUploadVariantOriginActivate,
 		CapabilityUploadQuarantineResolve,
 	}
@@ -27,6 +28,7 @@ func TestUploadCapabilityContractMatchesExactV2029Vocabulary(t *testing.T) {
 		"upload.ready_for_parse.read",
 		"upload.ready_image.read",
 		"upload.worker.process",
+		"upload.variant_origin.read",
 		"upload.variant_origin.activate",
 		"upload.quarantine_resolve",
 	}
@@ -85,6 +87,11 @@ func TestUploadCapabilityProvisioningMatrixIsExactLeastPrivilegeContract(t *test
 			Subject:      UploadSubjectWorkerIdentity,
 			Kind:         UploadSubjectKindService,
 			Capabilities: []string{CapabilityUploadWorkerProcess},
+		},
+		{
+			Subject:      UploadSubjectVariantOriginIdentity,
+			Kind:         UploadSubjectKindService,
+			Capabilities: []string{CapabilityUploadVariantOriginRead},
 		},
 		{
 			Subject:      UploadSubjectVariantActivationIdentity,

@@ -497,6 +497,8 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		uploadCancelRouteRecord(),
 		uploadReadinessRouteRecord(KindStockSheetRoute),
 		uploadReadinessRouteRecord(KindProductImageRoute),
+		uploadVariantOriginRouteRecord(false),
+		uploadVariantOriginRouteRecord(true),
 		sourceTruthGuardrailCheckRouteRecord(),
 		sourceTruthDiagnosticsRouteRecord(),
 		metaRouteRecord(http.MethodGet, "/v1/_meta/version-policy", "getVersionPolicy"),
@@ -640,6 +642,34 @@ func uploadReadinessRouteRecord(kind string) RouteRecord {
 	record.RateLimitPolicyKey = "catalog.read.default.v1"
 	record.AuditEvent = auditEvent
 	record.ErrorCodes = append(uploadReadProblemCodes(), "api.internal_version_unsupported", "upload.feature_disabled")
+	record.GeneratedClientTag = "internal-uploads"
+	record.PackageExportName = operationID
+	record.Hidden = true
+	return normalizeRouteRecord(record)
+}
+
+func uploadVariantOriginRouteRecord(authorizeOnly bool) RouteRecord {
+	path := "/v1/internal/uploads/variant-origin/{variant_ref}"
+	operationID := "getUploadVariantOrigin"
+	responseSchema := "UploadVariantOriginBody"
+	if authorizeOnly {
+		path = "/v1/internal/uploads/variant-authorize/{variant_ref}"
+		operationID = "authorizeUploadVariantOrigin"
+		responseSchema = "EmptyResponse"
+	}
+	record := baseRouteRecord(http.MethodGet, path, operationID, "upload.variant_origin.read", AuthClassServiceToken, "internal", true)
+	record.RequestSchema = "UploadVariantOriginRequest"
+	record.ResponseSchema = responseSchema
+	record.Example = map[string]any{"variant_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+	record.AuthAdapter = "ZapnaServiceTokenAdapter"
+	record.TenantSource = TenantSourceWorkerSource
+	record.ObjectPredicate = PredicateServiceTenantScopeRoute
+	record.RateLimitPolicyKey = "catalog.read.default.v1"
+	record.AuditEvent = "upload.variant_origin.read"
+	record.ErrorCodes = []string{
+		"object.not_found", "auth.capability_denied", "api.internal_version_unsupported", "rate.limit_exceeded",
+		"audit.write_unavailable", "system.dependency_unready", "system.internal",
+	}
 	record.GeneratedClientTag = "internal-uploads"
 	record.PackageExportName = operationID
 	record.Hidden = true

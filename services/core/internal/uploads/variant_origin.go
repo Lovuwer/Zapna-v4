@@ -37,6 +37,11 @@ type VariantOriginResult struct {
 	Body          io.ReadCloser
 }
 
+type variantOriginAuthorization struct {
+	referenceContext variantStorageReferenceContext
+	sealedReference  []byte
+}
+
 type VariantOriginStore interface {
 	WithVariantOriginTenant(context.Context, UploadRequestContext, func(context.Context, variantOriginTransaction) error) error
 }
@@ -111,8 +116,36 @@ func NewVariantOriginService(config VariantOriginServiceConfig) (*VariantOriginS
 }
 
 func (service *VariantOriginService) Open(ctx context.Context, request VariantOriginRequest) (VariantOriginResult, error) {
+	authorization, err := service.authorize(ctx, request, "openVariantOrigin")
+	if err != nil {
+		return VariantOriginResult{}, err
+	}
+
+	object, err := service.storage.OpenProcessedVariant(ctx, authorization.referenceContext, authorization.sealedReference, MaxProductImageBytes)
+	if err != nil || object.Body == nil {
+		closeProcessedVariantObjectBody(object)
+		return VariantOriginResult{}, ErrVariantOriginVerification
+	}
+	spool, err := newVerifiedVariantSpool(object, authorization.referenceContext.SHA256, service.spoolDirectory, service.spoolOperations)
+	if err != nil {
+		return VariantOriginResult{}, ErrVariantOriginVerification
+	}
+	return VariantOriginResult{
+		ContentType: object.ContentType, ContentLength: object.ContentLength, SHA256: authorization.referenceContext.SHA256,
+		ETag: object.ETag, CacheControl: VariantOriginCacheControl, Body: spool,
+	}, nil
+}
+
+// Authorize performs the same fixed-scope state, guard, and transactional
+// audit decision as Open without opening provider storage or creating a spool.
+func (service *VariantOriginService) Authorize(ctx context.Context, request VariantOriginRequest) error {
+	_, err := service.authorize(ctx, request, "authorizeVariantOrigin")
+	return err
+}
+
+func (service *VariantOriginService) authorize(ctx context.Context, request VariantOriginRequest, operationID string) (variantOriginAuthorization, error) {
 	if !service.valid() || !validVariantOriginRequest(request) {
-		return VariantOriginResult{}, ErrVariantOriginDenied
+		return variantOriginAuthorization{}, ErrVariantOriginDenied
 	}
 	requestContext := UploadRequestContext{
 		Scope: service.scope, ActorType: "service", ActorID: service.actorID, RequestID: request.RequestID,
@@ -133,25 +166,12 @@ func (service *VariantOriginService) Open(ctx context.Context, request VariantOr
 			return err
 		}
 		sealedReference = append([]byte(nil), candidates[0].SealedStorageReference...)
-		return transaction.WriteAudit(ctx, variantOriginAudit(requestContext, candidates[0], service.now().UTC()))
+		return transaction.WriteAudit(ctx, variantOriginAudit(requestContext, candidates[0], operationID, service.now().UTC()))
 	})
 	if err != nil {
-		return VariantOriginResult{}, ErrVariantOriginDenied
+		return variantOriginAuthorization{}, ErrVariantOriginDenied
 	}
-
-	object, err := service.storage.OpenProcessedVariant(ctx, referenceContext, sealedReference, MaxProductImageBytes)
-	if err != nil || object.Body == nil {
-		closeProcessedVariantObjectBody(object)
-		return VariantOriginResult{}, ErrVariantOriginVerification
-	}
-	spool, err := newVerifiedVariantSpool(object, referenceContext.SHA256, service.spoolDirectory, service.spoolOperations)
-	if err != nil {
-		return VariantOriginResult{}, ErrVariantOriginVerification
-	}
-	return VariantOriginResult{
-		ContentType: object.ContentType, ContentLength: object.ContentLength, SHA256: referenceContext.SHA256,
-		ETag: object.ETag, CacheControl: VariantOriginCacheControl, Body: spool,
-	}, nil
+	return variantOriginAuthorization{referenceContext: referenceContext, sealedReference: sealedReference}, nil
 }
 
 func (service *VariantOriginService) valid() bool {
@@ -203,7 +223,7 @@ func evaluateVariantOriginEligibility(
 	}, nil
 }
 
-func variantOriginAudit(request UploadRequestContext, candidate variantOriginCandidate, now time.Time) audit.Entry {
+func variantOriginAudit(request UploadRequestContext, candidate variantOriginCandidate, operationID string, now time.Time) audit.Entry {
 	targetHash := audit.HashValue("variant_origin_target", candidate.UploadID+"\x00"+candidate.VariantID)
 	return audit.Entry{
 		TenantID: candidate.Scope.TenantID, RequestID: request.RequestID,
@@ -215,6 +235,6 @@ func variantOriginAudit(request UploadRequestContext, candidate variantOriginCan
 			"variant_identity_hash": targetHash,
 		},
 		RetentionClass: audit.RetentionClassOperationalAudit, CreatedAt: now,
-		OperationID: "openVariantOrigin", HighRiskAbortable: true,
+		OperationID: operationID, HighRiskAbortable: true,
 	}
 }

@@ -8,7 +8,7 @@ import {
 import { uploadRCSeaweedPatchedImage } from "./upload-rc-seaweed-patch.ts";
 
 const forbiddenServices = new Set(["minio", "minio-setup", "kes"]);
-const privateAdminServices = new Set(["postgres", "openbao", "seaweed", "storage-ingress", "clamd"]);
+const privateAdminServices = new Set(["postgres", "openbao", "seaweed", "storage-ingress", "clamd", "core"]);
 const digestReference = /:[^/@]+@sha256:[a-f0-9]{64}$/;
 const sensitiveEnvironmentKey = /(PASSWORD|SECRET|TOKEN|CREDENTIAL|ACCESS_KEY|PRIVATE_KEY|KMS_KEY|KEYRING|SHAMIR|UNSEAL|RECOVERY_(?:KEY|SHARE)|ROOT_TOKEN|MASTER_KEY)/i;
 
@@ -118,6 +118,10 @@ const rules: Rule[] = [
       : ["storage-ingress"],
   },
   {
+    id: "core.listener_contract",
+    evaluate: ({ services }) => coreListenerContractIsExact(services.core) ? [] : ["core"],
+  },
+  {
     id: "service.resource_limits_required",
     evaluate: ({ services }) => entries(services)
       .filter(([, service]) => {
@@ -159,11 +163,11 @@ const rules: Rule[] = [
   },
   {
     id: "network.data_membership",
-    evaluate: ({ services, serviceNames }) => exactNetworkMembershipFailures(services, serviceNames, "data", ["postgres", "clamd", "core-test"]),
+    evaluate: ({ services, serviceNames }) => exactNetworkMembershipFailures(services, serviceNames, "data", ["postgres", "clamd", "core", "core-test"]),
   },
   {
     id: "network.storage_client_membership",
-    evaluate: ({ services, serviceNames }) => exactNetworkMembershipFailures(services, serviceNames, "storage-client", ["core-test", "provider-verify", "storage-ingress"]),
+    evaluate: ({ services, serviceNames }) => exactNetworkMembershipFailures(services, serviceNames, "storage-client", ["core", "core-test", "provider-verify", "storage-ingress"]),
   },
   {
     id: "network.storage_origin_membership",
@@ -191,6 +195,10 @@ const rules: Rule[] = [
   {
     id: "core_test.openbao_forbidden",
     evaluate: ({ services }) => ["openbao", "seaweed"].some((target) => hasDirectServiceReference(services["core-test"], target)) ? ["core-test"] : [],
+  },
+  {
+    id: "core.openbao_forbidden",
+    evaluate: ({ services }) => ["openbao", "seaweed"].some((target) => hasDirectServiceReference(services.core, target)) ? ["core"] : [],
   },
   {
     id: "core_test.storage_ingress_required",
@@ -263,6 +271,15 @@ function hasLiteralSecretEnvironment(value: unknown): boolean {
 function validHealthcheck(value: unknown): boolean {
   if (!isObject(value) || value.disable === true || !Array.isArray(value.test) || value.test.length === 0) return false;
   return String(value.test[0]).toUpperCase() !== "NONE";
+}
+
+function coreListenerContractIsExact(service: ComposeService | undefined): boolean {
+  if (!service || nonEmpty(service.ports) || service.profiles !== undefined) return false;
+  const expose = Array.isArray(service.expose) ? service.expose.map(String).sort() : [];
+  const environment = new Map(environmentEntries(service.environment));
+  return JSON.stringify(expose) === JSON.stringify(["8080", "8443"]) &&
+    environment.get("ZAPNA_CORE_PUBLIC_LISTEN_ADDR") === ":8080" &&
+    environment.get("ZAPNA_CORE_INTERNAL_LISTEN_ADDR") === ":8443";
 }
 
 function networkNames(value: unknown): string[] {

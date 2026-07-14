@@ -2,7 +2,7 @@ import { lstatSync, realpathSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import process from "node:process";
 
-import { uploadRCDeploymentSecretEnvironment } from "./upload-rc-contract.ts";
+import { uploadRCDeploymentSecretEnvironment, uploadRCStartStackSecretMounts } from "./upload-rc-contract.ts";
 import { type FixedCommandRunner, runFixedCommand, sanitizedDeploymentToolEnvironment } from "./upload-rc-process.ts";
 
 type DeploymentSecretName = keyof typeof uploadRCDeploymentSecretEnvironment;
@@ -13,7 +13,7 @@ export const uploadRCPreflightSecretInventory: Readonly<Record<ProductionOperato
   "provision-openbao": ["internal_ca_cert", "openbao_tls_cert", "openbao_tls_key"],
   "rotate-openbao": ["internal_ca_cert", "openbao_tls_cert", "openbao_tls_key", "openbao_transit_token"],
   "provision-storage": ["internal_ca_cert", "openbao_transit_token", "upload_provider_environment", "seaweed_tls_cert", "seaweed_tls_key", "storage_ingress_tls_cert", "storage_ingress_tls_key"],
-  "start-stack": ["postgres_password", "postgres_app_password", "internal_ca_cert", "openbao_transit_token", "upload_s3_credentials", "upload_provider_environment", "seaweed_tls_cert", "seaweed_tls_key", "storage_ingress_tls_cert", "storage_ingress_tls_key"],
+  "start-stack": uploadRCStartStackSecretMounts,
   "verify-capabilities": ["internal_ca_cert", "upload_s3_credentials", "upload_provider_environment", "upload_storage_ref_keyring"],
 };
 

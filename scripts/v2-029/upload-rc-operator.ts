@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 
+import { uploadRCStartStackServices } from "./upload-rc-contract.ts";
 import { type FixedCommand, type FixedCommandResult, runFixedCommand } from "./upload-rc-process.ts";
 import { dockerComposePrefix, type ComposeTarget } from "./upload-rc-compose.ts";
 import { operatorReport, type OperatorPhase, type OperatorReport } from "./upload-rc-report.ts";
@@ -83,7 +84,7 @@ export function buildOperatorCommandPlan(command: OperatorCommandName, options: 
         operatorCommand("openbao.zero_swap_verified", [...prefix, "exec", "-T", "openbao", "/bin/sh", "-ec", 'test "$(cat /sys/fs/cgroup/memory.swap.current)" = 0 && test "$(cat /sys/fs/cgroup/memory.swap.max)" = 0'], options.composeEnvironment),
       ];
     case "start-stack":
-      return [operatorCommand("stack.started", [...prefix, "up", "-d", "--wait", "postgres", "seaweed", "storage-ingress", "clamd"], options.composeEnvironment)];
+      return [operatorCommand("stack.started", [...prefix, "up", "-d", "--wait", ...uploadRCStartStackServices], options.composeEnvironment)];
     case "verify-capabilities":
       return [operatorCommand("capabilities.verified", [...prefix, "run", "--no-deps", "--rm", "provider-verify"], options.composeEnvironment)];
     default:

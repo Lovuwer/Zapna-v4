@@ -11,12 +11,15 @@ export const uploadRCSyntheticSecretFiles = {
   storage_ingress_tls_cert: "storage_ingress_tls_cert.pem",
   storage_ingress_tls_key: "storage_ingress_tls_key.pem",
   internal_ca_cert: "internal_ca_cert.pem",
+  core_internal_tls_cert: "core_internal_tls_cert.pem",
+  core_internal_tls_key: "core_internal_tls_key.pem",
   openbao_tls_cert: "openbao_tls_cert.pem",
   openbao_tls_key: "openbao_tls_key.pem",
   openbao_transit_token: "openbao_transit_token",
   upload_storage_ref_keyring: "upload_storage_ref_keyring.json",
   postgres_password: "postgres_password",
   postgres_app_password: "postgres_app_password",
+  upload_variant_origin_token: "upload_variant_origin_token",
 } as const;
 
 export const uploadRCSyntheticGeneratedFiles = [

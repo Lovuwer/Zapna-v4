@@ -74,12 +74,13 @@ export function generateSyntheticFixtureRoot(out: string, repoRoot: string, depe
     if (process.platform !== "win32") chmodSync(root, 0o700);
     const pki = (dependencies.generatePKI ?? generateSyntheticPKI)();
     writeSecret(root, "internal_ca_cert.pem", pki.caCertificate);
-    for (const service of ["seaweed", "storage_ingress", "openbao"] as const) {
+    for (const service of ["seaweed", "storage_ingress", "openbao", "core_internal"] as const) {
       writeSecret(root, `${service}_tls_cert.pem`, pki.services[service].certificate);
       writeSecret(root, `${service}_tls_key.pem`, pki.services[service].privateKey);
     }
     writeSecret(root, "postgres_password", `${syntheticSecret(48)}\n`);
     writeSecret(root, "postgres_app_password", `${syntheticSecret(48)}\n`);
+    writeSecret(root, "upload_variant_origin_token", `${syntheticSecret(48)}\n`);
     writeSecret(root, "upload_s3_credentials", `[default]\naws_access_key_id=${syntheticAccessKey()}\naws_secret_access_key=${syntheticSecret(64)}\n`);
     writeSecret(root, "upload_provider_environment", "ZAPNA_TEST_S3_BUCKET=zapna-private-uploads\nZAPNA_TEST_S3_KMS_KEY_ID=zapna-v2-029-upload\n");
     writeSecret(root, "upload_storage_ref_keyring.json", jsonLine({
@@ -282,11 +283,12 @@ function validateSyntheticFixture(root: string, repoRoot: string, runtimeTokenRe
   validateSyntheticKeyring(keyring);
   validateSyntheticFileSecret(readFileSync(join(canonical, "postgres_password"), "utf8"), "synthetic Postgres secret");
   validateSyntheticFileSecret(readFileSync(join(canonical, "postgres_app_password"), "utf8"), "synthetic Postgres app secret");
+  validateSyntheticFileSecret(readFileSync(join(canonical, "upload_variant_origin_token"), "utf8"), "synthetic variant-origin token");
   validateSyntheticS3Credentials(readFileSync(join(canonical, "upload_s3_credentials"), "utf8"));
   if (readFileSync(join(canonical, "upload_provider_environment"), "utf8") !== exactSyntheticProviderEnvironment) throw new Error("synthetic provider environment is invalid");
   const ca = new X509Certificate(readFileSync(join(canonical, "internal_ca_cert.pem")));
   if (!ca.ca || ca.subject !== syntheticCASubject || ca.issuer !== syntheticCASubject || !ca.verify(ca.publicKey)) throw new Error("synthetic certificate authority is invalid");
-  for (const [name, host] of [["seaweed", "seaweed"], ["storage_ingress", "storage-ingress"], ["openbao", "openbao"]]) {
+  for (const [name, host] of [["seaweed", "seaweed"], ["storage_ingress", "storage-ingress"], ["openbao", "openbao"], ["core_internal", "core"]]) {
     const certificate = new X509Certificate(readFileSync(join(canonical, `${name}_tls_cert.pem`)));
     const privateKey = createPrivateKey(readFileSync(join(canonical, `${name}_tls_key.pem`)));
     if (!certificate.subject.includes("O=SYNTHETIC TEST ONLY") || !certificate.checkHost(host) || !certificate.verify(ca.publicKey) || !certificate.checkPrivateKey(privateKey)) throw new Error("synthetic service certificate is invalid");
@@ -496,7 +498,7 @@ function generateSyntheticPKI() {
   ca.sign(caKeys.privateKey, forge.md.sha256.create());
 
   const services = {};
-  for (const [name, host] of [["seaweed", "seaweed"], ["storage_ingress", "storage-ingress"], ["openbao", "openbao"]]) {
+  for (const [name, host] of [["seaweed", "seaweed"], ["storage_ingress", "storage-ingress"], ["openbao", "openbao"], ["core_internal", "core"]]) {
     const keys = forge.pki.rsa.generateKeyPair(2048);
     const certificate = forge.pki.createCertificate();
     certificate.publicKey = keys.publicKey;

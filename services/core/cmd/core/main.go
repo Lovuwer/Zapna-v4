@@ -42,6 +42,7 @@ import (
 	"github.com/zapna/core/internal/ratelimit"
 	"github.com/zapna/core/internal/sourcetruth"
 	"github.com/zapna/core/internal/tenantscope"
+	"github.com/zapna/core/internal/transporttls"
 	"github.com/zapna/core/internal/uploads"
 )
 
@@ -50,6 +51,12 @@ type envLookup func(string) (string, bool)
 type runtimeConfig struct {
 	EmitOpenAPI                       string
 	Addr                              string
+	PublicAddr                        string
+	InternalAddr                      string
+	InternalTLSCertFile               string
+	InternalTLSKeyFile                string
+	InternalTLSClientCAFile           string
+	InternalTLSRequiredClientSAN      string
 	Environment                       string
 	Listener                          string
 	Readiness                         api.ReadinessChecker
@@ -117,6 +124,7 @@ type runtimeConfig struct {
 	UploadS3TLSCAFile                 string
 	UploadS3ProviderConfigRequested   bool
 	UploadPublicBaseURL               string
+	UploadStorageRefKeyringFile       string
 	UploadStorageRefPrimaryID         string
 	UploadStorageRefPrimaryKeyBase64  string
 	UploadStorageRefDecryptKeysJSON   string
@@ -144,6 +152,12 @@ type runtimeConfig struct {
 	UploadReadyImageTenantID          string
 	UploadReadyImageStoreID           string
 	UploadReadyImageOutletID          string
+	UploadVariantOriginTokenHash      string
+	UploadVariantOriginActorID        string
+	UploadVariantOriginTenantID       string
+	UploadVariantOriginStoreID        string
+	UploadVariantOriginOutletID       string
+	UploadVariantOriginSpoolDirectory string
 }
 
 type mobileKillSwitchConfig struct {
@@ -212,20 +226,48 @@ func run(ctx context.Context, args []string, lookup envLookup) error {
 		return err
 	}
 
-	log.Printf("starting %s %s on %s (%s/%s)", info.Service, info.Version, config.Addr, config.Environment, config.Listener)
+	log.Printf("starting %s %s on public=%s internal=%s (%s)", info.Service, info.Version, config.PublicAddr, config.InternalAddr, config.Environment)
 	if err := reconcileRouteRegistry(ctx, config, info); err != nil {
 		return err
 	}
-	stopJobs := startV2050BackgroundJobs(ctx, config, info)
-	defer stopJobs()
+	internalTLS, err := transporttls.NewServerTLSConfig(transporttls.ServerConfig{
+		CertificateFile: config.InternalTLSCertFile, PrivateKeyFile: config.InternalTLSKeyFile,
+		ClientCAFile: config.InternalTLSClientCAFile, RequiredClientDNSName: config.InternalTLSRequiredClientSAN,
+	})
+	if err != nil {
+		return errors.New("private listener TLS configuration unavailable")
+	}
 	uploadRuntime, err := buildProductionUploadRuntime(config, newProductionSessionService(config))
 	if err != nil {
 		return err
 	}
-	defer uploadRuntime.Close()
-	stopUploadWorker := uploadRuntime.StartWorker(ctx)
-	defer stopUploadWorker()
-	return serve(ctx, newConfiguredHTTPServer(config, newProductionHandlerWithUploadRuntime(config, info, uploadRuntime)), config.ShutdownTimeout)
+	publicConfig := listenerRuntimeConfig(config, api.ListenerPublic, config.PublicAddr)
+	internalConfig := listenerRuntimeConfig(config, api.ListenerInternal, config.InternalAddr)
+	sharedHTTPOptions := productionHTTPOptionsWithUploadRuntime(config, info, &uploadRuntime)
+	publicHTTPOptions := sharedHTTPOptions
+	publicHTTPOptions.Listener = api.ListenerPublic
+	internalHTTPOptions := sharedHTTPOptions
+	internalHTTPOptions.Listener = api.ListenerInternal
+	publicServer := newConfiguredHTTPServer(publicConfig, httpserver.NewWithOptions(info, publicHTTPOptions))
+	internalServer := newConfiguredHTTPServer(internalConfig, httpserver.NewWithOptions(info, internalHTTPOptions))
+	return serveCoordinated(
+		ctx, publicServer, internalServer, internalTLS, config.ShutdownTimeout, net.Listen,
+		func(workerCtx context.Context) func() {
+			stopJobs := startV2050BackgroundJobs(workerCtx, config, info)
+			stopUploadWorker := uploadRuntime.StartWorker(workerCtx)
+			return func() {
+				stopUploadWorker()
+				stopJobs()
+			}
+		},
+		uploadRuntime.Close,
+	)
+}
+
+func listenerRuntimeConfig(config runtimeConfig, listener string, address string) runtimeConfig {
+	config.Listener = listener
+	config.Addr = address
+	return config
 }
 
 func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
@@ -234,6 +276,12 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 	}
 	config := runtimeConfig{
 		Addr:                              stringFromEnv(lookup, "ZAPNA_CORE_ADDR", ":8080"),
+		PublicAddr:                        strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_PUBLIC_LISTEN_ADDR", ":8080")),
+		InternalAddr:                      strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_LISTEN_ADDR", ":8443")),
+		InternalTLSCertFile:               strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_CERT_FILE", "")),
+		InternalTLSKeyFile:                strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_KEY_FILE", "")),
+		InternalTLSClientCAFile:           strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_CLIENT_CA_FILE", "")),
+		InternalTLSRequiredClientSAN:      strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_REQUIRED_CLIENT_SAN", "")),
 		Environment:                       stringFromEnv(lookup, "ZAPNA_CORE_ENVIRONMENT", api.EnvironmentLocal),
 		Listener:                          stringFromEnv(lookup, "ZAPNA_CORE_LISTENER", api.ListenerPublic),
 		ReadHeaderTimeout:                 durationFromEnv(lookup, "ZAPNA_CORE_READ_HEADER_TIMEOUT", 5*time.Second),
@@ -279,6 +327,7 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		UploadS3AddressingStyle:           uploads.S3AddressingStyle(uploadS3StringFromEnv(lookup, uploadS3AddressingStyleEnvironment, "")),
 		UploadS3TLSCAFile:                 uploadS3StringFromEnv(lookup, uploadS3TLSCAFileEnvironment, ""),
 		UploadPublicBaseURL:               uploadS3StringFromEnv(lookup, uploadPublicBaseURLEnvironment, ""),
+		UploadStorageRefKeyringFile:       strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE", "")),
 		UploadStorageRefPrimaryID:         strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_ID", "")),
 		UploadStorageRefPrimaryKeyBase64:  strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_KEY_BASE64", "")), // #nosec G101 -- secret value comes from runtime environment.
 		UploadStorageRefDecryptKeysJSON:   strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_DECRYPT_KEYS_JSON", "")),  // #nosec G101 -- secret value comes from runtime environment.
@@ -306,6 +355,12 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		UploadReadyImageTenantID:          strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_IMAGE_TENANT_ID", "")),
 		UploadReadyImageStoreID:           strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_IMAGE_STORE_ID", "")),
 		UploadReadyImageOutletID:          strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_IMAGE_OUTLET_ID", "")),
+		UploadVariantOriginTokenHash:      strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
+		UploadVariantOriginActorID:        strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_ACTOR_ID", "")),
+		UploadVariantOriginTenantID:       strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_TENANT_ID", "")),
+		UploadVariantOriginStoreID:        strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_STORE_ID", "")),
+		UploadVariantOriginOutletID:       strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_OUTLET_ID", "")),
+		UploadVariantOriginSpoolDirectory: strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_SPOOL_DIRECTORY", "")),
 		CatalogEmergencyPauseNewOrders:    readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_EMERGENCY_PAUSE_NEW_ORDERS", "")),
 		CatalogSnapshotTokenHash:          strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
 		CatalogSnapshotActorID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_ACTOR_ID", "")),
@@ -328,6 +383,8 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&config.EmitOpenAPI, "emit-openapi", stringFromEnv(lookup, "ZAPNA_CORE_EMIT_OPENAPI", ""), "write deterministic OpenAPI JSON to this path")
 	fs.StringVar(&config.Addr, "addr", config.Addr, "HTTP listen address")
+	fs.StringVar(&config.PublicAddr, "public-addr", config.PublicAddr, "public HTTP listen address")
+	fs.StringVar(&config.InternalAddr, "internal-addr", config.InternalAddr, "private HTTPS listen address")
 	fs.StringVar(&config.Environment, "environment", config.Environment, "deployment environment: local, ci, staging, or production")
 	fs.StringVar(&config.Listener, "listener", config.Listener, "listener class: public or internal")
 	fs.DurationVar(&config.ReadHeaderTimeout, "read-header-timeout", config.ReadHeaderTimeout, "HTTP read header timeout")
@@ -520,6 +577,8 @@ func productionHTTPOptionsWithUploadRuntime(config runtimeConfig, _ buildinfo.In
 		UploadReadiness:                             uploadRuntime.readiness,
 		UploadReadyForParseRouteSecurityResolver:    uploadRuntime.readyForParseSecurityResolver,
 		UploadReadyImageRouteSecurityResolver:       uploadRuntime.readyImageSecurityResolver,
+		UploadVariantOrigin:                         uploadRuntime.variantOrigin,
+		UploadVariantOriginRouteSecurityResolver:    uploadRuntime.variantOriginSecurityResolver,
 		InternalContractBearerTokenSHA256:           config.AdminBearerTokenSHA256,
 		PaginationCursorSecret:                      config.AdminContextHMACSecret,
 		CatalogReadPaginationCursorSecret:           config.CatalogReadCursorSecret,
@@ -3249,6 +3308,9 @@ func validateRuntimeConfig(config runtimeConfig) error {
 	}
 	if config.Addr == "" {
 		return errors.New("addr is required")
+	}
+	if config.PublicAddr == "" || config.InternalAddr == "" || config.PublicAddr == config.InternalAddr {
+		return errors.New("distinct public and internal listener addresses are required")
 	}
 	switch strings.ToLower(strings.TrimSpace(config.CompatibilityTelemetryBackend)) {
 	case "", "transient", "persistent_stream":

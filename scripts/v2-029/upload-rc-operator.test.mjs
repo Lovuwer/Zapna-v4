@@ -109,6 +109,13 @@ test("operator plans convert a thrown runner into a bounded failed phase", async
   assert.doesNotMatch(JSON.stringify(report), /secret-bearing/);
 });
 
+test("start-stack includes the long-running core service", async () => {
+  const { buildOperatorCommandPlan } = await import("./upload-rc-operator.ts");
+  const composePath = resolve("infra/v2-029-upload-evidence/compose.yaml");
+  const [start] = buildOperatorCommandPlan("start-stack", { composePath });
+  assert.deepEqual(start.argv.slice(-6), ["--wait", "postgres", "seaweed", "storage-ingress", "clamd", "core"]);
+});
+
 test("start-openbao blocks when the runtime cgroup reports non-zero swap", async () => {
   const { executeOperatorPlan } = await import("./upload-rc-operator.ts");
   const calls = [];

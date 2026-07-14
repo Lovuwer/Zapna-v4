@@ -7,6 +7,7 @@ export const uploadRCRequiredServices = [
   "seaweed-bootstrap",
   "storage-ingress",
   "clamd",
+  "core",
   "core-test",
   "storage-provision",
   "provider-verify",
@@ -20,13 +21,18 @@ export const uploadRCDeploymentSecretEnvironment = {
   storage_ingress_tls_cert: "ZAPNA_V2_029_STORAGE_INGRESS_TLS_CERT_FILE",
   storage_ingress_tls_key: "ZAPNA_V2_029_STORAGE_INGRESS_TLS_KEY_FILE",
   internal_ca_cert: "ZAPNA_V2_029_INTERNAL_CA_CERT_FILE",
+  core_internal_tls_cert: "ZAPNA_V2_029_CORE_INTERNAL_TLS_CERT_FILE",
+  core_internal_tls_key: "ZAPNA_V2_029_CORE_INTERNAL_TLS_KEY_FILE",
   openbao_tls_cert: "ZAPNA_V2_029_OPENBAO_TLS_CERT_FILE",
   openbao_tls_key: "ZAPNA_V2_029_OPENBAO_TLS_KEY_FILE",
   openbao_transit_token: "ZAPNA_V2_029_OPENBAO_TRANSIT_TOKEN_FILE",
   upload_storage_ref_keyring: "ZAPNA_V2_029_UPLOAD_STORAGE_REF_KEYRING_FILE",
   postgres_password: "ZAPNA_V2_029_POSTGRES_PASSWORD_FILE",
   postgres_app_password: "ZAPNA_V2_029_POSTGRES_APP_PASSWORD_FILE",
+  upload_variant_origin_token: "ZAPNA_V2_029_UPLOAD_VARIANT_ORIGIN_TOKEN_FILE",
 } as const;
+
+export type UploadRCDeploymentSecretName = keyof typeof uploadRCDeploymentSecretEnvironment;
 
 export const uploadRCS3Endpoint = "https://storage-ingress:8333";
 
@@ -37,19 +43,26 @@ export const uploadRCStorageIngressHealthcheck = [
 
 export const uploadRCCaddyFailureMarker = "zapna_storage_upstream_failure";
 
-export const uploadRCProductionServices = ["postgres", "openbao", "seaweed", "storage-ingress", "clamd"] as const;
+export const uploadRCProductionServices = ["postgres", "openbao", "seaweed", "storage-ingress", "clamd", "core"] as const;
 
-export const uploadRCServiceSecretMounts: Readonly<Record<string, readonly string[]>> = {
+export const uploadRCServiceSecretMounts: Readonly<Record<string, readonly UploadRCDeploymentSecretName[]>> = {
   postgres: ["postgres_password", "postgres_app_password"],
   openbao: ["internal_ca_cert", "openbao_tls_cert", "openbao_tls_key"],
   seaweed: ["internal_ca_cert", "openbao_transit_token", "upload_s3_credentials", "upload_provider_environment", "seaweed_tls_cert", "seaweed_tls_key"],
   "seaweed-bootstrap": ["internal_ca_cert", "seaweed_tls_cert", "seaweed_tls_key"],
   "storage-ingress": ["storage_ingress_tls_cert", "storage_ingress_tls_key", "internal_ca_cert"],
   clamd: [],
+  core: ["postgres_app_password", "internal_ca_cert", "core_internal_tls_cert", "core_internal_tls_key", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring", "upload_variant_origin_token"],
   "core-test": ["postgres_app_password", "internal_ca_cert", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring"],
   "storage-provision": ["internal_ca_cert", "upload_provider_environment"],
   "provider-verify": ["internal_ca_cert", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring"],
 };
+
+export const uploadRCStartStackServices = ["postgres", "seaweed", "storage-ingress", "clamd", "core"] as const;
+
+export const uploadRCStartStackSecretMounts: readonly UploadRCDeploymentSecretName[] = [
+  ...new Set(uploadRCStartStackServices.flatMap((name) => uploadRCServiceSecretMounts[name])),
+];
 
 export const uploadRCImages = {
   seaweed: uploadRCSeaweedPatchedImage,

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -14,6 +15,7 @@ const providerLibraryPath = join(repoRoot, "infra/v2-029-upload-evidence/lib/pro
 const rendererPath = join(repoRoot, "infra/v2-029-upload-evidence/seaweed/render-seaweed-config.sh");
 const seaweedDataPreparationPath = join(repoRoot, "infra/v2-029-upload-evidence/seaweed/prepare-data.sh");
 const coreLauncherPath = join(repoRoot, "infra/v2-029-upload-evidence/run-core-tests.sh");
+const coreServiceLauncherPath = join(repoRoot, "infra/v2-029-upload-evidence/run-core-service.sh");
 const attendedInputPath = join(repoRoot, "scripts/v2-029/openbao-attended-input.ps1");
 
 test("attended stdin reader stops after the 64 KiB limit plus one detection byte", async () => {
@@ -114,6 +116,18 @@ test("shared provider-environment parser rejects duplicate, unknown, and missing
       ],
       command: ["/usr/local/bin/run-core-tests.sh", "./internal/uploads"],
     },
+    {
+      name: "core service launcher",
+      mounts: [
+        [coreServiceLauncherPath, "/usr/local/bin/run-core-service.sh"],
+        [libraryPath, "/usr/local/lib/zapna-file-secret.lib"],
+        [providerLibraryPath, "/usr/local/lib/zapna-provider-environment.lib"],
+        [postgresPath, "/run/secrets/postgres_app_password"],
+        [tokenPath, "/run/secrets/upload_variant_origin_token"],
+        [fakeCommandPath, "/usr/local/bin/core"],
+      ],
+      command: ["/usr/local/bin/run-core-service.sh"],
+    },
   ];
   const invalid = {
     duplicate: "ZAPNA_TEST_S3_BUCKET=zapna-private-uploads\nZAPNA_TEST_S3_BUCKET=zapna-private-uploads\nZAPNA_TEST_S3_KMS_KEY_ID=zapna-v2-029-upload\n",
@@ -146,4 +160,45 @@ test("shared provider-environment parser rejects duplicate, unknown, and missing
       assert.equal(result.stdout, "");
     }
   }
+});
+
+test("core service launcher derives runtime-only values without exposing secret material", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "v2-029-core-service-launcher-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const providerPath = join(directory, "provider.env");
+  const tokenPath = join(directory, "origin-token");
+  const postgresPath = join(directory, "postgres");
+  const fakeCorePath = join(directory, "core");
+  const token = "SYNTHETIC_variant_origin_token_1234567890";
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  await writeFile(providerPath, "ZAPNA_TEST_S3_BUCKET=zapna-private-uploads\nZAPNA_TEST_S3_KMS_KEY_ID=zapna-v2-029-upload\n", { mode: 0o600 });
+  await writeFile(tokenPath, `${token}\n`, { mode: 0o600 });
+  await writeFile(postgresPath, `${"P".repeat(32)}\n`, { mode: 0o600 });
+  await writeFile(fakeCorePath, `#!/bin/sh\nset -eu\n[ "$ZAPNA_CORE_UPLOAD_S3_BUCKET" = zapna-private-uploads ]\n[ "$ZAPNA_CORE_UPLOAD_S3_KMS_KEY_ID" = zapna-v2-029-upload ]\n[ "$ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_SERVICE_TOKEN_SHA256" = ${tokenHash} ]\ncase "$ZAPNA_DATABASE_URL" in postgres://zapna_v2029_test:*@postgres:5432/zapna_v2029_test?sslmode=disable) ;; *) exit 1 ;; esac\n`, { mode: 0o755 });
+
+  const mounts = [
+    [coreServiceLauncherPath, "/usr/local/bin/run-core-service.sh"],
+    [libraryPath, "/usr/local/lib/zapna-file-secret.lib"],
+    [providerLibraryPath, "/usr/local/lib/zapna-provider-environment.lib"],
+    [providerPath, "/run/secrets/upload_provider_environment"],
+    [tokenPath, "/run/secrets/upload_variant_origin_token"],
+    [postgresPath, "/run/secrets/postgres_app_password"],
+    [fakeCorePath, "/usr/local/bin/core"],
+  ].flatMap(([source, target]) => ["--mount", `type=bind,source=${source},target=${target},readonly`]);
+  const invoke = () => spawnSync("docker", ["run", "--rm", "--entrypoint", "/bin/sh", ...mounts, uploadRCImages.seaweed, "/usr/local/bin/run-core-service.sh"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    shell: false,
+  });
+
+  const accepted = invoke();
+  assert.equal(accepted.status, 0, `${accepted.stderr}\n${accepted.stdout}`);
+  assert.equal(accepted.stdout, "");
+  assert.equal(accepted.stderr, "");
+
+  await writeFile(tokenPath, `${token}\nsecond-token-authority\n`, { mode: 0o600 });
+  const rejected = invoke();
+  assert.notEqual(rejected.status, 0);
+  assert.equal(rejected.stdout, "");
+  assert.doesNotMatch(rejected.stderr, new RegExp(token));
 });

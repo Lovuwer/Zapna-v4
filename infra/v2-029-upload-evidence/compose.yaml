@@ -292,6 +292,83 @@ services:
       - signature-update
     restart: unless-stopped
 
+  core:
+    build:
+      context: ../..
+      dockerfile: infra/v2-029-upload-evidence/core.Dockerfile
+    platform: linux/amd64
+    user: "1000:1000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      storage-ingress:
+        condition: service_healthy
+      clamd:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/usr/local/bin/run-core-service.sh"]
+    environment:
+      AWS_SHARED_CREDENTIALS_FILE: /run/secrets/upload_s3_credentials
+      AWS_EC2_METADATA_DISABLED: "true"
+      ZAPNA_CORE_ENVIRONMENT: local
+      ZAPNA_CORE_PUBLIC_LISTEN_ADDR: :8080
+      ZAPNA_CORE_INTERNAL_LISTEN_ADDR: :8443
+      ZAPNA_CORE_INTERNAL_TLS_CERT_FILE: /run/secrets/core_internal_tls_cert
+      ZAPNA_CORE_INTERNAL_TLS_KEY_FILE: /run/secrets/core_internal_tls_key
+      ZAPNA_CORE_INTERNAL_TLS_CLIENT_CA_FILE: /run/secrets/internal_ca_cert
+      ZAPNA_CORE_INTERNAL_TLS_REQUIRED_CLIENT_SAN: nginx-origin.internal
+      ZAPNA_CORE_UPLOAD_S3_REGION: self-hosted-region
+      ZAPNA_CORE_UPLOAD_S3_RAW_PREFIX: raw
+      ZAPNA_CORE_UPLOAD_S3_VARIANT_PREFIX: variants
+      ZAPNA_CORE_UPLOAD_S3_ENDPOINT: https://storage-ingress:8333
+      ZAPNA_CORE_UPLOAD_S3_ADDRESSING_STYLE: path
+      ZAPNA_CORE_UPLOAD_S3_TLS_CA_FILE: /run/secrets/internal_ca_cert
+      ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL: https://images.example.test
+      ZAPNA_CORE_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE: /run/secrets/upload_storage_ref_keyring
+      ZAPNA_CORE_UPLOAD_FINALIZER_ACTOR_ID: 44444444-4444-4444-8444-444444444444
+      ZAPNA_CORE_UPLOAD_CLAMD_NETWORK: tcp
+      ZAPNA_CORE_UPLOAD_CLAMD_ADDRESS: clamd:3310
+      ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_ACTOR_ID: service:v2-029-upload-variant-origin
+      ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_TENANT_ID: 11111111-1111-4111-8111-111111111111
+      ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_STORE_ID: 22222222-2222-4222-8222-222222222222
+      ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_OUTLET_ID: 33333333-3333-4333-8333-333333333333
+      ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_SPOOL_DIRECTORY: /run/variant-origin-spool
+    secrets:
+      - postgres_app_password
+      - internal_ca_cert
+      - core_internal_tls_cert
+      - core_internal_tls_key
+      - upload_provider_environment
+      - upload_s3_credentials
+      - upload_storage_ref_keyring
+      - upload_variant_origin_token
+    expose:
+      - "8080"
+      - "8443"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1770,uid=1000,gid=1000
+      - /run/variant-origin-spool:size=128m,mode=0700,uid=1000,gid=1000
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    networks:
+      - data
+      - storage-client
+    restart: unless-stopped
+
   core-test:
     build:
       context: ../..
@@ -425,6 +502,10 @@ secrets:
     file: ${ZAPNA_V2_029_STORAGE_INGRESS_TLS_KEY_FILE:?absolute deployment secret path required}
   internal_ca_cert:
     file: ${ZAPNA_V2_029_INTERNAL_CA_CERT_FILE:?absolute deployment secret path required}
+  core_internal_tls_cert:
+    file: ${ZAPNA_V2_029_CORE_INTERNAL_TLS_CERT_FILE:?absolute deployment secret path required}
+  core_internal_tls_key:
+    file: ${ZAPNA_V2_029_CORE_INTERNAL_TLS_KEY_FILE:?absolute deployment secret path required}
   openbao_tls_cert:
     file: ${ZAPNA_V2_029_OPENBAO_TLS_CERT_FILE:?absolute deployment secret path required}
   openbao_tls_key:
@@ -437,6 +518,8 @@ secrets:
     file: ${ZAPNA_V2_029_POSTGRES_PASSWORD_FILE:?absolute deployment secret path required}
   postgres_app_password:
     file: ${ZAPNA_V2_029_POSTGRES_APP_PASSWORD_FILE:?absolute deployment secret path required}
+  upload_variant_origin_token:
+    file: ${ZAPNA_V2_029_UPLOAD_VARIANT_ORIGIN_TOKEN_FILE:?absolute deployment secret path required}
 
 volumes:
   postgres-data:

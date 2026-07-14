@@ -47,7 +47,7 @@ func scopedServiceTokenRouteSecurityResolver(config scopedServiceTokenRouteConfi
 		if identity.AuthenticateBearer(r.Header.Get("Authorization"), record.Capability, config.Scope) != nil {
 			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
 		}
-		if config.RequireExactScopeHeaders && !requestHasExactServiceScope(r, config.Scope) {
+		if !serviceScopeHeadersAllowed(r, config.Scope, config.RequireExactScopeHeaders) {
 			return httpserver.RouteSecurityContext{}, authz.ErrTenantContextAmbiguous
 		}
 		objectID := config.StaticObjectID
@@ -79,6 +79,18 @@ func scopedServiceTokenRouteSecurityResolver(config scopedServiceTokenRouteConfi
 			Object: object,
 		}, nil
 	}
+}
+
+func serviceScopeHeadersAllowed(r *http.Request, scope tenantscope.Scope, requireExact bool) bool {
+	if r == nil || strings.TrimSpace(r.Header.Get("X-Zapna-Support-Case-ID")) != "" {
+		return false
+	}
+	if requireExact {
+		return requestHasExactServiceScope(r, scope)
+	}
+	return strings.TrimSpace(r.Header.Get("X-Zapna-Tenant-ID")) == "" &&
+		strings.TrimSpace(r.Header.Get("X-Zapna-Store-ID")) == "" &&
+		strings.TrimSpace(r.Header.Get("X-Zapna-Outlet-ID")) == ""
 }
 
 func requestHasExactServiceScope(r *http.Request, scope tenantscope.Scope) bool {

@@ -56,6 +56,20 @@ function validComposeModel() {
     "seaweed-bootstrap": { ...service("example/seaweed", ["storage-bootstrap"]), image: uploadRCSeaweedPatchedImage, secrets: ["internal_ca_cert", "seaweed_tls_cert", "seaweed_tls_key"] },
     "storage-ingress": { ...productionService("example/caddy", ["storage-client", "storage-origin"]), healthcheck: { test: storageIngressHealthcheck }, secrets: ["storage_ingress_tls_cert", "storage_ingress_tls_key", "internal_ca_cert"] },
     clamd: { ...productionService("example/clamd", ["data"]), secrets: [] },
+    core: {
+      build: { context: ".", dockerfile: "core.Dockerfile" },
+      platform: "linux/amd64",
+      environment: {
+        ZAPNA_CORE_PUBLIC_LISTEN_ADDR: ":8080",
+        ZAPNA_CORE_INTERNAL_LISTEN_ADDR: ":8443",
+      },
+      expose: ["8080", "8443"],
+      healthcheck: { test: ["CMD", "true"] },
+      deploy: { resources: { limits: { cpus: "1", memory: "1G" } } },
+      networks: ["data", "storage-client"],
+      secrets: ["postgres_app_password", "internal_ca_cert", "core_internal_tls_cert", "core_internal_tls_key", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring", "upload_variant_origin_token"],
+      restart: "unless-stopped",
+    },
     "core-test": {
       build: { context: ".", dockerfile: "core.Dockerfile" },
       platform: "linux/amd64",
@@ -121,13 +135,38 @@ test("deployment secret environment contract stays canonical and shared", () => 
     storage_ingress_tls_cert: "ZAPNA_V2_029_STORAGE_INGRESS_TLS_CERT_FILE",
     storage_ingress_tls_key: "ZAPNA_V2_029_STORAGE_INGRESS_TLS_KEY_FILE",
     internal_ca_cert: "ZAPNA_V2_029_INTERNAL_CA_CERT_FILE",
+    core_internal_tls_cert: "ZAPNA_V2_029_CORE_INTERNAL_TLS_CERT_FILE",
+    core_internal_tls_key: "ZAPNA_V2_029_CORE_INTERNAL_TLS_KEY_FILE",
     openbao_tls_cert: "ZAPNA_V2_029_OPENBAO_TLS_CERT_FILE",
     openbao_tls_key: "ZAPNA_V2_029_OPENBAO_TLS_KEY_FILE",
     openbao_transit_token: "ZAPNA_V2_029_OPENBAO_TRANSIT_TOKEN_FILE",
     upload_storage_ref_keyring: "ZAPNA_V2_029_UPLOAD_STORAGE_REF_KEYRING_FILE",
     postgres_password: "ZAPNA_V2_029_POSTGRES_PASSWORD_FILE",
     postgres_app_password: "ZAPNA_V2_029_POSTGRES_APP_PASSWORD_FILE",
+    upload_variant_origin_token: "ZAPNA_V2_029_UPLOAD_VARIANT_ORIGIN_TOKEN_FILE",
   });
+});
+
+test("active release-candidate Compose runs core with unexposed public and private listeners", async () => {
+  const compose = parse(await readFile(activeComposePath, "utf8"));
+  const core = compose.services?.core;
+  assert.ok(core, "long-running core service is required");
+  assert.equal(core.profiles, undefined);
+  assert.equal(core.ports, undefined, "core listeners must not be host-published");
+  assert.deepEqual((core.expose ?? []).map(String).sort(), ["8080", "8443"]);
+  assert.deepEqual(core.networks, ["data", "storage-client"]);
+  assert.equal(core.environment?.ZAPNA_CORE_PUBLIC_LISTEN_ADDR, ":8080");
+  assert.equal(core.environment?.ZAPNA_CORE_INTERNAL_LISTEN_ADDR, ":8443");
+  assert.deepEqual(new Set(core.secrets ?? []), new Set([
+    "postgres_app_password",
+    "internal_ca_cert",
+    "core_internal_tls_cert",
+    "core_internal_tls_key",
+    "upload_provider_environment",
+    "upload_s3_credentials",
+    "upload_storage_ref_keyring",
+    "upload_variant_origin_token",
+  ]));
 });
 
 test("Task 2 Compose uses separate persistent secret authorities and real provisioners", async () => {
@@ -207,6 +246,7 @@ test("production services pin image-native non-root identities without startup c
     postgres: "70:70",
     clamd: "100:101",
     "storage-ingress": "1001:1001",
+    core: "1000:1000",
   };
   for (const [serviceName, user] of Object.entries(expected)) {
     const service = compose.services[serviceName];
@@ -311,6 +351,7 @@ test("every service mount exactly matches its executable file-secret consumers",
     "seaweed-bootstrap": [],
     "storage-ingress": ["storage-ingress/Caddyfile"],
     clamd: [],
+    core: ["run-core-service.sh"],
     "core-test": ["run-core-tests.sh"],
     "storage-provision": [],
     "provider-verify": ["run-s3-tests.sh"],
@@ -353,6 +394,9 @@ const mutations = [
   ["missing healthcheck", "service.healthcheck_required", (model) => { delete model.services.clamd.healthcheck; }],
   ["disabled healthcheck", "service.healthcheck_required", (model) => { model.services.clamd.healthcheck = { disable: true }; }],
   ["storage ingress healthcheck that bypasses the pinned TLS probe", "storage_ingress.healthcheck_contract", (model) => { model.services["storage-ingress"].healthcheck.test = ["CMD", "wget", "--no-check-certificate", "https://storage-ingress:8333/healthz"]; }],
+  ["published core listener", "core.listener_contract", (model) => { model.services.core.ports = ["8443:8443"]; }],
+  ["missing private core listener", "core.listener_contract", (model) => { model.services.core.expose = ["8080"]; }],
+  ["profile-gated production core", "core.listener_contract", (model) => { model.services.core.profiles = ["verification"]; }],
   ["additive service without a healthcheck", "service.healthcheck_required", (model) => {
     model.services.sidecar = service("example/sidecar", ["data"]);
     delete model.services.sidecar.healthcheck;
@@ -381,6 +425,7 @@ const mutations = [
   ["extra unconsumed OpenBao secret mount", "secret.consumer_mounts_required", (model) => { model.services.openbao.secrets.push("upload_s3_credentials"); }],
   ["extra secret mount on a zero-secret service", "secret.consumer_mounts_required", (model) => { model.services.clamd.secrets.push("internal_ca_cert"); }],
   ["direct core OpenBao dependency", "core_test.openbao_forbidden", (model) => { model.services["core-test"].depends_on = ["openbao"]; }],
+  ["direct production core OpenBao dependency", "core.openbao_forbidden", (model) => { model.services.core.depends_on = ["openbao"]; }],
 ];
 
 for (const [name, ruleID, mutate] of mutations) {
@@ -470,7 +515,7 @@ test("Task 2 source configuration pins TLS-only SeaweedFS, bounded Caddy ingress
   assert.equal(compose.services.postgres.image, uploadRCImages.postgres);
   assert.equal(compose.services.clamd.image, uploadRCImages.clamd);
   assert.equal(compose.services["storage-ingress"].image, uploadRCImages.storageIngress);
-  for (const service of ["postgres", "openbao", "seaweed", "storage-ingress", "clamd", "core-test", "storage-provision", "provider-verify"]) {
+  for (const service of ["postgres", "openbao", "seaweed", "storage-ingress", "clamd", "core", "core-test", "storage-provision", "provider-verify"]) {
     assert.equal(compose.services[service].platform, "linux/amd64", service);
   }
   const seaweedCommand = compose.services.seaweed.command.join(" ");
@@ -492,7 +537,7 @@ test("Task 2 source configuration pins TLS-only SeaweedFS, bounded Caddy ingress
   assert.deepEqual(compose.services.openbao.networks, ["kms"]);
   assert.deepEqual(new Set(compose.services["storage-ingress"].secrets), new Set(["storage_ingress_tls_cert", "storage_ingress_tls_key", "internal_ca_cert"]));
   assert.deepEqual(compose.services["storage-ingress"].healthcheck.test, storageIngressHealthcheck);
-  for (const name of ["postgres", "openbao", "seaweed", "storage-ingress", "clamd"]) {
+  for (const name of ["postgres", "openbao", "seaweed", "storage-ingress", "clamd", "core"]) {
     assert.equal(compose.services[name].restart, "unless-stopped", name);
   }
 
