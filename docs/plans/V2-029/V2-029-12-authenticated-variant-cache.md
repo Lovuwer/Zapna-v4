@@ -206,7 +206,7 @@ production readiness remains future-gated by the remaining tasks and plans.
 
 ### Task 2: Add Version-Pinned Processed-Variant Reads
 
-- [ ] **Step 1: Add failing version-pinned processed-variant read tests**
+- [x] **Step 1: Add failing version-pinned processed-variant read tests**
 
 Reuse the separate variant-reference domain and exact context established by
 Task 1:
@@ -227,7 +227,7 @@ swaps, unknown key IDs, noncanonical encoding, and missing provider version IDs
 fail. This task proves the read path opens only the authenticated exact version
 and rejects provider metadata, size, checksum, and version drift.
 
-- [ ] **Step 2: Add the minimal UploadStorage read result and method**
+- [x] **Step 2: Add the minimal UploadStorage read result and method**
 
     type processedVariantObject struct {
         ContentType   string
@@ -244,7 +244,7 @@ and rejects provider metadata, size, checksum, and version drift.
         int64,
     ) (processedVariantObject, error)
 
-- [ ] **Step 3: Run RED**
+- [x] **Step 3: Run RED**
 
     Push-Location services/core
     go test ./internal/uploads -run "TestVariantStorageReference|TestS3.*ProcessedVariant" -count=1
@@ -252,7 +252,7 @@ and rejects provider metadata, size, checksum, and version drift.
     Pop-Location
     exit $code
 
-- [ ] **Step 4: Open the Task 1 sealed authority and implement version-pinned bounded GET**
+- [x] **Step 4: Open the Task 1 sealed authority and implement version-pinned bounded GET**
 
 Do not add another encryption or public-reference parser. Reuse the shared
 canonical envelope primitive and variant-specific validators established by
@@ -261,11 +261,19 @@ validates provider metadata against the authenticated context, and remains an
 internal storage stream; HTTP is forbidden from emitting it until the verified
 spool below has completed.
 
-- [ ] **Step 5: Update existing in-memory storage adapters to satisfy the expanded interface and run GREEN**
-- [ ] **Step 6: Commit**
+- [x] **Step 5: Update existing in-memory storage adapters to satisfy the expanded interface and run GREEN**
+- [x] **Step 6: Commit**
 
     git add services/core/internal/uploads
     git commit -m "feat: add version-pinned variant storage reads"
+
+Task 2 review checkpoint (2026-07-14): implementation commit `6887fb2` and
+entity-tag hardening commit `3c9d38f`. Fresh focused and full uploads tests,
+all Go packages, vet, and integration-tag compilation passed. The live S3
+integration assertion is present but was skipped locally because the release-
+candidate endpoint was absent; final provider execution remains Task 6
+evidence. Final Luna and Terra reviews reported no unresolved P0-P2 finding and
+returned `APPROVE_SLICE_SCOPE`.
 
 ### Task 3: Add The Shared Variant-Origin Module
 

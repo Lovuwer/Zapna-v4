@@ -137,7 +137,7 @@ found adjacent ownership, lifecycle, and evidence defects:
 - [x] Finish Plan 07 Phase B after Plans 04 and 06 expose final route records and response models.
 - [x] Execute `V2-029-10-provider-neutral-s3-contract.md` first for the approved self-hosted amendment. It preserves existing upload/readiness behavior while generalizing only the S3 deployment policy.
 - [x] Execute `V2-029-11-seaweedfs-openbao-release-candidate.md` after Plan 10. It replaces the active MinIO evidence dependency with the pinned open-source SeaweedFS/OpenBao release-candidate stack.
-- [ ] Continue `V2-029-12-authenticated-variant-cache.md`; Task 1 sealed variant write/activation authority is implementation-complete and independently review-clean, while Tasks 2-6 add exact-version reads, the private origin, and Nginx origin authentication without changing consumer DTOs.
+- [ ] Continue `V2-029-12-authenticated-variant-cache.md`; Tasks 1-2 sealed variant authority and exact-version reads are implementation-complete and independently review-clean, while Tasks 3-6 add the private verified origin and Nginx origin authentication without changing consumer DTOs.
 - [ ] Execute `V2-029-13-backup-restore-operations-evidence.md` after Plans 10 through 12. It adds the independent S3 backup target, clean-room restore, and production-shaped evidence.
 - [ ] Resume and complete `V2-029-08-observability-privacy-rollback-evidence.md` only after Plans 10 through 13 establish the amended provider, KMS, cache, backup, restore, and operations evidence.
 - [ ] Execute `V2-029-09-independent-production-readiness-review.md` only after every preceding plan has fresh evidence and no material review finding remains.
@@ -155,7 +155,7 @@ found adjacent ownership, lifecycle, and evidence defects:
 - [ ] Plan 09 is an independent review/evidence slice, not an implementation slice.
 - [x] Plan 10 owns provider-neutral S3 configuration, endpoint/addressing/KMS policy, the V2-033 safe stock-sheet byte handle, and V2-033/V2-025/V2-024 provider-transparency regression gates.
 - [x] Plan 11 owns the pinned SeaweedFS/OpenBao Docker release-candidate topology, external-secret/TLS policy, and real S3/KMS capability evidence.
-- [ ] Plan 12 owns sealed variant version authority, the shared variant-origin module/private route, and Nginx authenticated caching. Task 1 is complete and review-clean; Tasks 2-6 remain.
+- [ ] Plan 12 owns sealed variant version authority, the shared variant-origin module/private route, and Nginx authenticated caching. Tasks 1-2 are complete and review-clean; Tasks 3-6 remain.
 - [ ] Plan 13 owns independent-target backup, offline restore/re-seal, clean-room recovery, and the amended operational evidence that unblocks Plan 08.
 
 The execution is deliberately serial where files overlap. `postgres_store.go`, route records, the HTTP server, runtime composition, and repo gates may be touched by more than one slice; each later slice must build on the pushed earlier slice and stage only its own delta. No two editing agents may modify an overlapping file concurrently.
@@ -193,7 +193,7 @@ The execution is deliberately serial where files overlap. `postgres_store.go`, r
 - [x] Provider-neutral self-hosted amendment design approved, committed as `35149df`, and expanded into Plans 10 through 13 on 2026-07-13.
 - [x] Plan 10 completed on 2026-07-14 with clean independent review, zero V2-033/V2-025/V2-024 contract drift, and Plan 11's `f8e9f55` exact no-skip PostgreSQL/S3 safe-source proof. Evidence: `docs/release/production-readiness/v2-029/plan-10-verification.md` and `plan-11-verification.md`.
 - [x] Plan 11 completed on 2026-07-14 with clean Luna/Terra reviews, the pinned SeaweedFS/OpenBao release-candidate stack, exact S3/KMS capability evidence, attended OpenBao maintenance/rotation, and no remaining slice-owned blocker. Evidence: `docs/release/production-readiness/v2-029/plan-11-verification.md`.
-- [ ] Plan 12 is in progress: Task 1 sealed variant write/activation authority is complete and review-clean; exact-version reads, private origin, authenticated Nginx cache, and final slice evidence remain.
+- [ ] Plan 12 is in progress: Tasks 1-2 sealed variant authority and exact-version reads are complete and review-clean; the verified private origin, authenticated Nginx cache, and final slice evidence remain.
 - [ ] Plan 13 is planned: independent S3 backup target, restore/re-seal, operations, and amended evidence.
 - [ ] Plan 08 is reopened by the approved self-hosted amendment. Its AWS-specific staging blocker is superseded, but it remains incomplete until Plans 12-13 add the cache/backup/restore surfaces and the amended production-shaped Docker evidence passes.
 - [ ] Plan 09 is blocked before candidate freeze because reopened Plan 08 and Plans 12-13 are incomplete. Evidence: `docs/release/production-readiness/v2-029/plan-09-verification.md`.
