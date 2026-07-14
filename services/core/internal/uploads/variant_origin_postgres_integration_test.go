@@ -24,6 +24,7 @@ func TestVariantOriginPostgresUsesFixedScopeForcedRLSAndClearsPooledContext(t *t
 	fixture := seedUploadIntegrationScope(t, ctx, pool)
 	body := []byte("postgres-verified-image")
 	candidate := seedVariantOriginIntegrationCandidate(t, ctx, pool, fixture, body)
+	assertVariantOriginUsesOpaqueReferenceIndex(t, ctx, pool, fixture, candidate.OpaqueReference)
 	storage := &variantOriginStorageStub{object: processedVariantObject{
 		ContentType: MIMEImagePNG, ContentLength: int64(len(body)), SHA256: candidate.SHA256,
 		ETag: `"postgres-etag"`, Body: &variantOriginProviderBody{Reader: bytes.NewReader(body)},
@@ -95,6 +96,55 @@ func TestVariantOriginPostgresUsesFixedScopeForcedRLSAndClearsPooledContext(t *t
 	})
 	if err != nil {
 		t.Fatalf("wrong tenant context query: %v", err)
+	}
+}
+
+func assertVariantOriginUsesOpaqueReferenceIndex(
+	t *testing.T,
+	ctx context.Context,
+	database coredb.Beginner,
+	fixture uploadIntegrationFixture,
+	opaqueReference string,
+) {
+	t.Helper()
+	err := coredb.WithTenant(ctx, database, coredb.TenantContext{
+		TenantID: fixture.scope.TenantID, RequestID: uuid.NewString(), ActorID: VariantOriginActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		if _, err := tx.Exec(ctx, "SET LOCAL enable_seqscan = off"); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `
+			EXPLAIN (COSTS OFF)
+			SELECT variant.variant_id
+			FROM product_image_variant variant
+			WHERE variant.tenant_id = $1::uuid
+			  AND variant.store_id = $2::uuid
+			  AND variant.outlet_id = $3::uuid
+			  AND variant.opaque_reference = $4::char(64)
+		`, fixture.scope.TenantID, fixture.scope.StoreID, fixture.scope.OutletID, opaqueReference)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		var plan strings.Builder
+		for rows.Next() {
+			var line string
+			if err := rows.Scan(&line); err != nil {
+				return err
+			}
+			plan.WriteString(line)
+			plan.WriteByte('\n')
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if !strings.Contains(plan.String(), "product_image_variant_opaque_reference_unique") {
+			t.Fatalf("variant origin plan did not use opaque-reference index:\n%s", plan.String())
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("explain variant origin lookup: %v", err)
 	}
 }
 

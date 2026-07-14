@@ -98,6 +98,7 @@ func TestVerifiedVariantSpoolRejectsReadCloseAndFilesystemFailures(t *testing.T)
 		}},
 		{name: "chmod", mutate: func(file *memoryVariantSpoolFile, _ *variantSpoolOperations) { file.chmodErr = errors.New("chmod") }},
 		{name: "write", mutate: func(file *memoryVariantSpoolFile, _ *variantSpoolOperations) { file.writeErr = errors.New("write") }},
+		{name: "sync", mutate: func(file *memoryVariantSpoolFile, _ *variantSpoolOperations) { file.syncErr = errors.New("sync") }},
 		{name: "rewind", mutate: func(file *memoryVariantSpoolFile, _ *variantSpoolOperations) { file.seekErr = errors.New("seek") }},
 		{name: "remove during cleanup", mutate: func(file *memoryVariantSpoolFile, ops *variantSpoolOperations) {
 			file.writeErr = errors.New("write")
@@ -213,6 +214,7 @@ type memoryVariantSpoolFile struct {
 	name     string
 	writeErr error
 	readErr  error
+	syncErr  error
 	seekErr  error
 	chmodErr error
 	closeErr error
@@ -233,6 +235,8 @@ func (file *memoryVariantSpoolFile) Write(buffer []byte) (int, error) {
 	}
 	return file.contents.Write(buffer)
 }
+
+func (file *memoryVariantSpoolFile) Sync() error { return file.syncErr }
 
 func (file *memoryVariantSpoolFile) Seek(offset int64, whence int) (int64, error) {
 	if file.seekErr != nil {

@@ -301,7 +301,7 @@ JOIN upload_object parent
 WHERE variant.tenant_id = @tenant_id::uuid
   AND variant.store_id = @store_id::uuid
   AND variant.outlet_id = @outlet_id::uuid
-  AND variant.opaque_reference = @opaque_reference::text
+  AND variant.opaque_reference = @opaque_reference::char(64)
 ORDER BY variant.variant_id
 LIMIT 2;
 

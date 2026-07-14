@@ -301,7 +301,8 @@ test("V2-029 database gate rejects drift in the private variant-origin projectio
   const canonical = validV2029UploadQueriesFixture();
   const drifts = [
     ["wildcard projection", "SELECT variant.tenant_id,", "SELECT variant.*,"],
-    ["missing exact token", "  AND variant.opaque_reference = @opaque_reference::text\n", ""],
+    ["missing exact token", "  AND variant.opaque_reference = @opaque_reference::char(64)\n", ""],
+    ["index-disabling token cast", "@opaque_reference::char(64)", "@opaque_reference::text"],
     ["unbounded duplicate detection", "LIMIT 2;", ""],
     ["missing parent state", "       parent.state AS parent_state,\n", ""],
   ];

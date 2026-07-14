@@ -1957,7 +1957,7 @@ JOIN upload_object parent
 WHERE variant.tenant_id = $1::uuid
   AND variant.store_id = $2::uuid
   AND variant.outlet_id = $3::uuid
-  AND variant.opaque_reference = $4::text
+  AND variant.opaque_reference = $4::char(64)
 ORDER BY variant.variant_id
 LIMIT 2
 `

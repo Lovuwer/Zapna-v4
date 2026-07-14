@@ -16,6 +16,7 @@ type variantSpoolFile interface {
 	io.Closer
 	Name() string
 	Chmod(os.FileMode) error
+	Sync() error
 }
 
 type variantSpoolOperations struct {
@@ -97,6 +98,9 @@ func newVerifiedVariantSpool(
 	providerCloseErr := closeProvider()
 	if copyErr != nil || providerCloseErr != nil || written != object.ContentLength ||
 		!sameSHA256(expectedSHA256, hex.EncodeToString(hasher.Sum(nil))) {
+		return cleanupFailure()
+	}
+	if err := file.Sync(); err != nil {
 		return cleanupFailure()
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
