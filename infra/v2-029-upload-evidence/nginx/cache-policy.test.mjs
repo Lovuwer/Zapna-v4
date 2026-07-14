@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -20,6 +21,11 @@ process.stdout.write(stack.renderVariantCacheNginxConfig(${JSON.stringify(public
   const result = spawnSync(process.execPath, ["--experimental-strip-types", "--input-type=module", "--eval", script], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   return result.stdout;
+}
+
+function shellPath(value) {
+  if (process.platform !== "win32") return value;
+  return `/${value[0].toLowerCase()}${value.slice(2).replaceAll("\\", "/")}`;
 }
 
 test("renders only the exact opaque variant path for root and prefixed public bases", () => {
@@ -117,11 +123,31 @@ test("launcher renders the one bearer secret into tmpfs without logging it", asy
   assert.match(launcher, /unset ORIGIN_SERVICE_TOKEN token/);
   assert.match(launcher, /nginx -t -c \/run\/zapna-nginx\/nginx\.conf >\/dev\/null 2>&1/);
   assert.match(launcher, /exec nginx -c \/run\/zapna-nginx\/nginx\.conf -g 'daemon off;'/);
+  assert.match(launcher, /render-cache-config\.sh.*ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL.*\/run\/zapna-nginx\/nginx\.conf/);
+  assert.doesNotMatch(launcher, /cp \/opt\/zapna\/nginx\.conf \/run\/zapna-nginx\/nginx\.conf/);
   assert.match(launcher, /cache-on\)/);
   assert.match(launcher, /cache-off\)/);
   assert.match(launcher, /find \/var\/cache\/nginx\/v2-029 -type f -delete/);
   assert.doesNotMatch(launcher, /set -x|echo|tee|logger|cat \/run\/secrets/);
   assert.doesNotMatch(launcher, /printf[^\n]*(?:token|ORIGIN_SERVICE_TOKEN)/i);
+});
+
+test("runtime renderer writes the active prefixed policy and rejects unsafe public bases", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "v2-029-cache-render-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const renderer = join(nginxRoot, "render-cache-config.sh");
+  const template = join(nginxRoot, "nginx.conf");
+  const prefixedTarget = join(root, "prefixed.conf");
+  const prefixed = spawnSync("sh", [shellPath(renderer), "https://images.example.test/assets", shellPath(template), shellPath(prefixedTarget)], { encoding: "utf8" });
+  assert.equal(prefixed.status, 0, prefixed.stderr);
+  const rendered = await readFile(prefixedTarget, "utf8");
+  assert.match(rendered, /location ~ \^\/assets\/variants\/staging\/\(\[0-9a-f\]\{64\}\)\$\s*\{/);
+  assert.doesNotMatch(rendered, /location ~ \^\/variants\/staging/);
+
+  const rejectedTarget = join(root, "rejected.conf");
+  const rejected = spawnSync("sh", [shellPath(renderer), "https://images.example.test/assets?token=secret", shellPath(template), shellPath(rejectedTarget)], { encoding: "utf8" });
+  assert.notEqual(rejected.status, 0);
+  await assert.rejects(readFile(rejectedTarget, "utf8"), { code: "ENOENT" });
 });
 
 test("operational cache modes are fixed checked-in policy and cannot bypass authorization", async () => {

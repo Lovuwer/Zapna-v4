@@ -1,5 +1,7 @@
 name: zapna-v2-029-upload-release-candidate
 
+x-zapna-upload-public-base-url: &zapna-upload-public-base-url https://images.example.test
+
 services:
   postgres:
     image: postgres:16.8-alpine@sha256:b0193ab17e40d8292932955de12d15f065ac9520ac382f6e661a52068e4c27b1
@@ -323,7 +325,7 @@ services:
       ZAPNA_CORE_UPLOAD_S3_ENDPOINT: https://storage-ingress:8333
       ZAPNA_CORE_UPLOAD_S3_ADDRESSING_STYLE: path
       ZAPNA_CORE_UPLOAD_S3_TLS_CA_FILE: /run/secrets/internal_ca_cert
-      ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL: https://images.example.test
+      ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL: *zapna-upload-public-base-url
       ZAPNA_CORE_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE: /run/secrets/upload_storage_ref_keyring
       ZAPNA_CORE_UPLOAD_FINALIZER_ACTOR_ID: 44444444-4444-4444-8444-444444444444
       ZAPNA_CORE_UPLOAD_CLAMD_NETWORK: tcp
@@ -379,6 +381,8 @@ services:
       core:
         condition: service_healthy
     entrypoint: ["/bin/sh", "/opt/zapna/run-cache.sh"]
+    environment:
+      ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL: *zapna-upload-public-base-url
     secrets:
       - internal_ca_cert
       - nginx_public_tls_cert
@@ -388,6 +392,7 @@ services:
       - upload_variant_origin_token
     volumes:
       - ./nginx/nginx.conf:/opt/zapna/nginx.conf:ro
+      - ./nginx/render-cache-config.sh:/opt/zapna/render-cache-config.sh:ro
       - ./nginx/origin-proxy-common.conf:/opt/zapna/origin-proxy-common.conf:ro
       - ./nginx/cache-mode-on.conf:/opt/zapna/cache-mode-on.conf:ro
       - ./nginx/cache-mode-off.conf:/opt/zapna/cache-mode-off.conf:ro

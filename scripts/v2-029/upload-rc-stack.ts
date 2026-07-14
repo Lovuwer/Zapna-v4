@@ -144,8 +144,8 @@ LIMIT 1;
 `.trim();
 
 const cacheAuditCountSQL = "SELECT count(*) FROM api_audit_log WHERE action = 'upload.variant_origin.read';";
-const cacheDisableGuardSQL = `UPDATE upload_guard_policy SET enabled = false, updated_at = now() WHERE tenant_id = '${cacheScope.tenant}'::uuid AND store_id = '${cacheScope.store}'::uuid AND outlet_id = '${cacheScope.outlet}'::uuid AND guard_key = 'uploads.product_image.public_variants.enabled' AND enabled = true RETURNING 'disabled';`;
-const cacheRestoreGuardSQL = `UPDATE upload_guard_policy SET enabled = true, updated_at = now() WHERE tenant_id = '${cacheScope.tenant}'::uuid AND store_id = '${cacheScope.store}'::uuid AND outlet_id = '${cacheScope.outlet}'::uuid AND guard_key = 'uploads.product_image.public_variants.enabled' RETURNING 'restored';`;
+const cacheDisableGuardSQL = `WITH changed AS (UPDATE upload_guard_policy SET enabled = false, updated_at = now() WHERE tenant_id = '${cacheScope.tenant}'::uuid AND store_id = '${cacheScope.store}'::uuid AND outlet_id = '${cacheScope.outlet}'::uuid AND guard_key = 'uploads.product_image.public_variants.enabled' AND enabled = true RETURNING 1) SELECT CASE count(*) WHEN 1 THEN 'disabled' ELSE 'not-disabled' END FROM changed;`;
+const cacheRestoreGuardSQL = `WITH changed AS (UPDATE upload_guard_policy SET enabled = true, updated_at = now() WHERE tenant_id = '${cacheScope.tenant}'::uuid AND store_id = '${cacheScope.store}'::uuid AND outlet_id = '${cacheScope.outlet}'::uuid AND guard_key = 'uploads.product_image.public_variants.enabled' RETURNING 1) SELECT CASE WHEN count(*) > 0 THEN 'restored' ELSE 'not-restored' END FROM changed;`;
 
 const cacheMISSRequest = cacheRequestScript("MISS", true);
 const cacheHITRequest = cacheRequestScript("HIT", false);

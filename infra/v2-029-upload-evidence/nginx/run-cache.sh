@@ -59,7 +59,7 @@ mv "$temporary" "$target"
 trap - EXIT HUP INT TERM
 
 set_cache_mode on
-cp /opt/zapna/nginx.conf /run/zapna-nginx/nginx.conf
-chmod 0600 /run/zapna-nginx/nginx.conf
+/bin/sh /opt/zapna/render-cache-config.sh "$ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL" /opt/zapna/nginx.conf /run/zapna-nginx/nginx.conf
+unset ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL
 nginx -t -c /run/zapna-nginx/nginx.conf >/dev/null 2>&1
 exec nginx -c /run/zapna-nginx/nginx.conf -g 'daemon off;'

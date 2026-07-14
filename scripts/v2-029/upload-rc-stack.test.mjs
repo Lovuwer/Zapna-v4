@@ -63,6 +63,7 @@ function validComposeModel() {
         ZAPNA_CORE_PUBLIC_LISTEN_ADDR: ":8080",
         ZAPNA_CORE_INTERNAL_LISTEN_ADDR: ":8443",
         ZAPNA_CORE_INTERNAL_TLS_REQUIRED_SERVER_DNS_NAME: "zapna-variant-origin.internal",
+        ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL: "https://images.example.test",
       },
       expose: ["8080", "8443"],
       healthcheck: { test: ["CMD", "true"] },
@@ -79,6 +80,7 @@ function validComposeModel() {
       read_only: true,
       cap_drop: ["ALL"],
       security_opt: ["no-new-privileges:true"],
+      environment: { ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL: "https://images.example.test" },
       volumes: ["v2_029_variant_cache:/var/cache/nginx"],
       tmpfs: ["/etc/nginx/conf.d:size=1m,mode=0700,uid=101,gid=101"],
       secrets: ["internal_ca_cert", "nginx_public_tls_cert", "nginx_public_tls_key", "nginx_origin_client_cert", "nginx_origin_client_key", "upload_variant_origin_token"],
@@ -146,6 +148,8 @@ test("release candidate provides one isolated pinned OSS variant cache", async (
   assert.doesNotMatch(cache.healthcheck.test.join(" "), /no-check-certificate|-k\b/);
   assert.ok(cache.volumes?.some((mount) => /v2_029_variant_cache:\/var\/cache\/nginx/.test(mount)), "bounded cache volume is required");
   assert.ok(cache.tmpfs?.some((mount) => /^\/etc\/nginx\/conf\.d:/.test(mount)), "runtime config must be generated on tmpfs");
+  assert.equal(cache.environment?.ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL, compose.services.core.environment.ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL);
+  assert.ok(cache.volumes?.some((mount) => /nginx\/render-cache-config\.sh:\/opt\/zapna\/render-cache-config\.sh:ro/.test(mount)), "the shared runtime renderer must be mounted read-only");
   assert.deepEqual(new Set(cache.secrets ?? []), new Set([
     "internal_ca_cert",
     "nginx_public_tls_cert",
@@ -432,7 +436,7 @@ test("every service mount exactly matches its executable file-secret consumers",
     seaweed: ["seaweed/render-seaweed-config.sh"],
     "seaweed-bootstrap": [],
     "storage-ingress": ["storage-ingress/Caddyfile"],
-    "variant-cache": ["nginx/nginx.conf", "nginx/origin-proxy-common.conf", "nginx/cache-mode-on.conf", "nginx/cache-mode-off.conf", "nginx/run-cache.sh"],
+    "variant-cache": ["nginx/nginx.conf", "nginx/render-cache-config.sh", "nginx/origin-proxy-common.conf", "nginx/cache-mode-on.conf", "nginx/cache-mode-off.conf", "nginx/run-cache.sh"],
     clamd: [],
     core: ["run-core-service.sh"],
     "core-test": ["run-core-tests.sh"],
@@ -480,6 +484,7 @@ const mutations = [
   ["published core listener", "core.listener_contract", (model) => { model.services.core.ports = ["8443:8443"]; }],
   ["missing private core listener", "core.listener_contract", (model) => { model.services.core.expose = ["8080"]; }],
   ["profile-gated production core", "core.listener_contract", (model) => { model.services.core.profiles = ["verification"]; }],
+  ["variant cache public-base authority drift", "variant_cache.service_contract", (model) => { model.services["variant-cache"].environment.ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL = "https://images.other.test/assets"; }],
   ["additive service without a healthcheck", "service.healthcheck_required", (model) => {
     model.services.sidecar = service("example/sidecar", ["data"]);
     delete model.services.sidecar.healthcheck;
@@ -746,6 +751,10 @@ test("cache verification reuses one bounded ordered live-drill plan", async () =
   assert.ok(commands.every((command) => command.executable === "docker" && command.argv[0] === "compose"));
   assert.ok(commands.every((command) => !command.argv.join(" ").includes("a".repeat(64))), "public refs are carried over stdin, not argv");
   assert.deepEqual(plan.find((phase) => phase.phase_id === "cache.revocation_denied").cleanup.map((command) => command.phase_id), ["cache.revocation_restore"]);
+  const revocationSQL = plan.find((phase) => phase.phase_id === "cache.revocation_denied").commands[0].argv.at(-1);
+  assert.match(revocationSQL, /^WITH changed AS \(UPDATE /);
+  assert.match(revocationSQL, /\) SELECT CASE count\(\*\) WHEN 1 THEN 'disabled'/);
+  assert.doesNotMatch(revocationSQL, /RETURNING 'disabled'/);
   assert.deepEqual(plan.find((phase) => phase.phase_id === "cache.origin_outage_denied").cleanup.map((command) => command.phase_id), ["cache.origin_resume"]);
   assert.deepEqual(plan.find((phase) => phase.phase_id === "cache.disabled_still_authorized").cleanup.map((command) => command.phase_id), ["cache.disabled_restore"]);
   for (const command of [

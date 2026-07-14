@@ -124,7 +124,7 @@ const rules: Rule[] = [
   },
   {
     id: "variant_cache.service_contract",
-    evaluate: ({ services }) => variantCacheServiceContractIsExact(services["variant-cache"]) ? [] : ["variant-cache"],
+    evaluate: ({ services }) => variantCacheServiceContractIsExact(services["variant-cache"], services.core) ? [] : ["variant-cache"],
   },
   {
     id: "variant_cache.secret_authority",
@@ -306,13 +306,16 @@ function coreListenerContractIsExact(service: ComposeService | undefined): boole
     environment.get("ZAPNA_CORE_INTERNAL_LISTEN_ADDR") === ":8443";
 }
 
-function variantCacheServiceContractIsExact(service: ComposeService | undefined): boolean {
+function variantCacheServiceContractIsExact(service: ComposeService | undefined, core: ComposeService | undefined): boolean {
   if (!service || service.image !== uploadRCImages.variantCache || service.platform !== "linux/amd64" || service.user !== "101:101" || service.read_only !== true) return false;
   const serialized = JSON.stringify(service).toLowerCase();
+  const publicBaseURL = new Map(environmentEntries(service.environment)).get("ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL");
+  const corePublicBaseURL = new Map(environmentEntries(core?.environment)).get("ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL");
   return JSON.stringify(service.cap_drop) === JSON.stringify(["ALL"]) &&
     Array.isArray(service.security_opt) && service.security_opt.includes("no-new-privileges:true") &&
     hasExactVolume(service.volumes, "v2_029_variant_cache", "/var/cache/nginx") &&
     Array.isArray(service.tmpfs) && service.tmpfs.some((mount) => String(mount).startsWith("/etc/nginx/conf.d:")) &&
+    typeof publicBaseURL === "string" && publicBaseURL.startsWith("https://") && publicBaseURL === corePublicBaseURL &&
     !/(?:seaweed|openbao|postgres|clamd|s3[_-]?(?:credential|key)|object[_-]?key)/.test(serialized);
 }
 
