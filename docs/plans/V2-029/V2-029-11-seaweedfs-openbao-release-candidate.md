@@ -730,7 +730,7 @@ the Caddy gate, shell syntax checks, and `git diff --check`.
 Expected: PASS with real SeaweedFS, OpenBao, ClamAV, and Postgres, plus exact
 sanitized retained evidence and no teardown residue.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
     git add services/core/internal/uploads/storage_s3_integration_test.go services/core/cmd/core/upload_public_postgres_integration_test.go infra/v2-029-upload-evidence scripts/v2-029
     git commit -m "test: verify self-hosted S3 KMS contract"
