@@ -117,6 +117,16 @@ export function requireCanonicalSyntheticBaseComposePath(baseComposePath: string
   return candidate;
 }
 
+export function requireCanonicalSyntheticTestComposePath(testComposePath: string, repoRoot: string): string {
+  const expected = resolve(repoRoot, "infra", "v2-029-upload-evidence", "compose.test.yaml");
+  const candidate = resolve(testComposePath);
+  const stat = lstatSync(candidate);
+  if (!stat.isFile() || stat.isSymbolicLink() || candidate !== expected || realpathSync.native(candidate) !== realpathSync.native(expected)) {
+    throw new Error("synthetic test Compose authority is invalid");
+  }
+  return candidate;
+}
+
 function scopeChecks(scope: "base" | "merged", checks: readonly PolicyCheck[]): PolicyCheck[] {
   return checks.map((check) => ({ ...check, rule_id: `${scope}.${check.rule_id}` }));
 }

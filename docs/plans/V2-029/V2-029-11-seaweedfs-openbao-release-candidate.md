@@ -557,22 +557,179 @@ packable until cleanup and secret-material verification succeed.
 
 ### Task 4: Prove The Complete S3/KMS Capability Contract
 
-- [ ] **Step 1: Extend integration tests before changing fixtures**
+#### Authorized SeaweedFS POST-policy patch amendment (2026-07-14)
 
-Tests must prove real presigned POST constraints, anonymous denial, wrong-prefix denial, version IDs, version-pinned HEAD/GET/delete, checksum preservation, lifecycle configuration, SSE-KMS observed key authority, and failure when OpenBao is sealed or unavailable.
+Independent source review and the first live capability run proved that
+SeaweedFS 4.29, 4.39, and current upstream authorize browser POST policy
+signatures against `Write:<bucket>` before considering the already validated
+object key. That behavior rejects this plan's required prefix-limited runtime
+identity. Granting bucket-wide `Write` remains forbidden.
 
-- [ ] **Step 2: Run RED against the incomplete stack**
+Task 4 therefore owns one bounded Apache-2.0 source patch based on exact
+SeaweedFS 4.29 commit `1355c7a102194d6c461baf090eff50367b575afb`.
+The handler passes its already expanded and normalized bucket/object values to
+both SigV4 and SigV2 policy-signature authorization. Each path verifies the
+signature first, then authorizes `ACTION_WRITE` against that exact object. It
+must not reparse a second key, change the application adapter, or add a
+provider-specific application branch. Focused upstream-package tests prove an
+allowed raw prefix, denied sibling prefix, bad signature, `${filename}`
+expansion, existing bucket-wide compatibility, and SSE-KMS POST behavior.
 
-    docker compose -f infra/v2-029-upload-evidence/compose.yaml -f infra/v2-029-upload-evidence/compose.test.yaml run --rm core-test go test -tags=integration ./internal/uploads ./cmd/core -run "TestS3StorageIntegration|TestUploadPublicBoundary" -count=1
+The first patched live run then proved a second pinned-upstream defect: the
+SeaweedFS POST policy handler writes directly through `putToFiler`, bypassing
+the PUT handler's Enabled/Suspended/default versioning state machine. Two POSTs
+therefore overwrite one `null` version, making a supposedly version-pinned
+reference alias newer bytes. This is a Task 4 production-safety failure, not an
+application-adapter concern. The same bounded patch must extract one shared
+`putObjectByVersioningState` boundary used by PUT and POST. It reuses the
+existing `putVersionedObject`, `putSuspendedVersioningObject`, and regular
+`putToFiler` paths and receives the logical object size/precomputed lifecycle
+TTL so a POST never uses multipart `Content-Length`.
 
-- [ ] **Step 3: Complete SeaweedFS policies/configuration until the unchanged S3 adapter passes without provider branches**
-- [ ] **Step 4: Run GREEN and the existing ClamAV/Postgres worker suite**
+Executable upstream/live coverage must prove that two enabled-bucket POSTs to
+one key return distinct non-empty, non-`null` versions and checksums; current
+HEAD/GET returns the second object while historical version-pinned HEAD/GET
+returns the first; a wrong version fails; version-pinned deletion leaves the
+current version intact; a never-configured bucket retains ordinary overwrite
+behavior; SSE-KMS checksum and key authority survive the versioned POST path;
+and the suspended branch remains unchanged. The patch-source pattern test is
+only a guardrail and does not replace those behavior tests.
 
-    docker compose -f infra/v2-029-upload-evidence/compose.yaml -f infra/v2-029-upload-evidence/compose.test.yaml run --rm core-test go test -tags=integration ./internal/uploads ./internal/jobs ./cmd/core -count=1
+The pinned upstream package must include executable dispatch/behavior tests
+for all three shared-helper branches. In particular, the never-configured
+default branch must overwrite the canonical object without returning a version
+ID, and the suspended branch must reuse the existing null-version write path
+without returning a version ID; enabled coverage remains mandatory. The image
+build gate must name and execute these exact upstream tests so a source-pattern
+match cannot make an unexercised provider binary releasable.
 
-Expected: PASS with real SeaweedFS, OpenBao, ClamAV, and Postgres.
+The maintainable build surface is exactly
+`infra/v2-029-upload-evidence/seaweed-patched`. It contains the small patch,
+Dockerfile, Apache-2.0/source provenance, and concrete upstream removal/rebase
+criteria; it does not vendor a full fork. The Dockerfile uses a digest-pinned
+frontend, digest-pinned Go 1.25 builder, checksum-pinned source archive,
+upstream `go.sum` verification, no package installation, focused source tests,
+and the accepted digest-pinned 4.29 runtime base. Only `/usr/bin/weed` is
+replaced.
 
-- [ ] **Step 5: Add provider-verify output containing only booleans, rule IDs, image digests, timestamps, and command exits**
+Because this single-node release candidate deliberately does not push an
+external registry artifact, Compose may use exactly the local image tag
+`zapna/seaweedfs:4.29-postpolicy-auth-v1` for `seaweed` and
+`seaweed-bootstrap`; every other production-shaped image remains
+`tag@sha256`. The Compose gate permits that exception only with the exact
+source-build context, the pinned upstream commit's exact
+`SOURCE_DATE_EPOCH=1779774085`, and BuildKit default provenance disabled.
+Two direct no-source-change builds must return one exact image ID. Docker
+Compose 5.1 nevertheless emits variable manifest-list identities for cached
+builds through exporter attestation metadata, so a Compose manifest-list ID is
+not accepted as the sole content authority. `test-up` builds the image before either Seaweed service
+starts and proves the bootstrap and runtime containers use the resulting local
+`sha256:` image ID. `test-capabilities` rebuilds, verifies image labels, and
+requires the rebuilt tag and running Seaweed container to expose the same exact
+`/usr/bin/weed` SHA-256 while recording both image IDs. Source, patch,
+Dockerfile, label, or running-binary drift fails closed.
+
+The bounded provider capability artifact additionally records the exact source
+commit/archive hash, patch hash, Dockerfile hash, builder/runtime base refs, and
+rebuilt/running image IDs plus the bound `weed` binary SHA-256. It contains no build paths, logs, downloaded source, or mutable
+tags other than the fixed local contract name.
+
+- [x] **Step 1: Amend and test the retained capability-evidence contract**
+
+The authoritative operator command is:
+
+    corepack pnpm v2-029:upload-rc-stack -- test-capabilities --compose infra/v2-029-upload-evidence/compose.yaml --test-compose infra/v2-029-upload-evidence/compose.test.yaml --secrets-root <external-synthetic-root> --stack-report-file <external-artifact-root>/rc-stack-report.json --report-file <external-artifact-root>/provider-capabilities.json
+
+`test-capabilities` must reuse the Task 3 synthetic target, sanitized
+environment, frozen Compose authority, project identity, topology snapshot,
+instance binding, report writer, and artifact policy. It validates that the
+stack report is successful and carries the same exact `synthetic_instance_id`
+as the validated fixture root, then executes the existing `core-test` service
+from the frozen merged snapshot. It never executes mutable caller Compose
+paths. Caller environment values outside the shared allowlist are not inherited.
+
+The capability report is a bounded exact-schema document that refuses
+overwrite. It contains only schema version, the synthetic instance ID, start
+and finish timestamps, exact capability rule IDs with boolean outcomes, exact
+pinned image references/digests, and exact command exits. Raw child output,
+credentials, tokens, paths, queries, object keys, request data, and
+secret-shaped values are forbidden. The artifact verifier extends its exact
+allowlist by exactly `provider-capabilities.json`; broad globs remain forbidden.
+
+Node RED tests must cover exact argv and target selection, caller-environment
+sanitization, report schema and refusal to overwrite, secret-shaped output
+rejection, wrong instance, frozen-authority drift, no-Docker preflight failure,
+provider-outage failure, and unconditional provider recovery.
+
+- [x] **Step 2: Extend the live provider-neutral integration seams test-first**
+
+Add one small shared `services/core/internal/testsupport/providerfixture`
+package for exact endpoint/bucket/KMS/CA loading plus a verified TLS HTTP
+client. The three live constructors in
+`storage_s3_integration_test.go`,
+`stock_sheet_source_postgres_integration_test.go`, and
+`upload_public_postgres_integration_test.go` must use
+`ZAPNA_TEST_S3_CA_FILE`/`TLSCAFile`; MinIO-era insecure-endpoint allowance is
+removed. Presigned POST uses that verified client rather than
+`http.DefaultClient`.
+
+Integration tests prove real presigned POST constraints, anonymous denial,
+wrong-prefix denial, bucket-key form-field denial, version IDs,
+version-pinned HEAD/GET/delete, checksum preservation, lifecycle
+configuration/provenance, observed SSE-KMS key authority, and fail-closed
+behavior plus recovery while OpenBao is unavailable. Browser POST must enforce
+the bucket-key field as well as the SSE-KMS header. Caddy must preserve `Host`
+for SigV4. The application adapter stays provider-neutral; no SeaweedFS or
+provider-name branch is permitted.
+
+Use the existing `storagebootstrap` standard-S3 verifier as the authority for
+private ACL, versioning, and lifecycle. Do not grant the runtime storage
+identity bucket administration or list permissions merely to collect evidence.
+Preserve the exact SeaweedFS 4.29 private-ACL compatibility already accepted by
+Task 2.
+
+KMS outage evidence uses provider pause/unpause or network isolation and always
+recovers in a `finally` path. No OpenBao root token or unseal share is persisted
+for this drill. An affected warm read and a cold write/read must fail closed
+within bounded timeouts and then recover.
+
+- [x] **Step 3: Prove bounded slow-upload drain behavior through the production mechanism**
+
+Add only a private storage-client-facing, bounded, non-sensitive active-request
+and drain signal. Evidence must observe in-flight requests above zero, terminate
+the provider at the configured request-body bound of at most 15 minutes, and
+then observe zero. A shorter test bound is acceptable only when it uses the
+same production mechanism and configuration path and the test mechanically
+proves its equivalence to the production bound. Otherwise the final live gate
+runs the real bound. This evidence is owned here and is not deferred to Plan
+13.
+
+- [x] **Step 4: Run focused RED then GREEN against the frozen synthetic stack**
+
+`core-test` already prepends `go test -tags=integration`; arguments therefore
+start with package paths. The focused command target is:
+
+    ./internal/uploads ./cmd/core -run "TestS3StorageIntegration|TestReadyStockSheetSourcePostgresS3Integration|TestUploadPromotedRegressionsCrossPublicHTTPAndPostgres" -count=1
+
+The capability runner must reuse Task 3's path-hashed synthetic Compose project,
+sanitized environment, exact frozen authority, and instance binding. It must not
+invoke `TestUploadPublicBoundary`, which does not exist.
+
+- [x] **Step 5: Run the complete live release-candidate gate**
+
+Start a fresh synthetic stack with `test-up`, run `test-capabilities`, then run
+the existing ClamAV, Postgres, worker, upload-storage, ready-stock-sheet, and
+public-boundary integration suite. In particular,
+`TestReadyStockSheetSourcePostgresS3Integration` must execute without a skip.
+Run `test-down --remove-secrets`, verify the exact artifact root, and prove zero
+residual containers, networks, volumes, or synthetic secret root. Also run the
+affected/full Go tests as proportionate, repository lint, typecheck, V2-029
+security and observability gates, both base and base-plus-test Compose gates,
+the Caddy gate, shell syntax checks, and `git diff --check`.
+
+Expected: PASS with real SeaweedFS, OpenBao, ClamAV, and Postgres, plus exact
+sanitized retained evidence and no teardown residue.
+
 - [ ] **Step 6: Commit**
 
     git add services/core/internal/uploads/storage_s3_integration_test.go services/core/cmd/core/upload_public_postgres_integration_test.go infra/v2-029-upload-evidence scripts/v2-029

@@ -1,0 +1,15 @@
+{
+  "schema_version": "v2-029.seaweed-patch-provenance.v1",
+  "source_commit": "1355c7a102194d6c461baf090eff50367b575afb",
+  "source_tag": "4.29",
+  "source_archive_url": "https://codeload.github.com/seaweedfs/seaweedfs/tar.gz/1355c7a102194d6c461baf090eff50367b575afb",
+  "source_archive_sha256": "d4ec97a7eda952296913fbfdcb3aefc62546fb80da7ad06f8e0c85f59474c6ed",
+  "license": "Apache-2.0",
+  "builder_image": "golang:1.25.9-bookworm@sha256:1a1408bf8d2d3077f9508880caf0e8bb0fde195fe3c890e7ea480dfb66dc7827",
+  "runtime_base_image": "chrislusf/seaweedfs:4.29@sha256:f16591b02e7a1d79dca57801405eec2c784711436edf65c0aa6394ef52800a3e",
+  "local_image": "zapna/seaweedfs:4.29-postpolicy-auth-v1",
+  "patch_file": "postpolicy-prefix-auth.patch",
+  "patch_sha256": "428972ea2b2529a659e0e74f3ddbafa691b3b1e717873d0fff0bf06e0a5fd258",
+  "dockerfile_sha256": "822d2fcb4557ef47a70e456e27b2f4810295dcf43bb6f24396d15781e1ca0b4f",
+  "readme_sha256": "65223696c4f381a3b54a9930dab53070826725215c8e663ecd7a6984fcddee63"
+}

@@ -2,13 +2,24 @@
 	admin off
 	auto_https off
 	persist_config off
-	servers :8333 {
+	metrics
+	servers :{$ZAPNA_STORAGE_PORT:8333} {
+		name storage_ingress
 		protocols h1 h2
 		timeouts {
-			read_body 15m
+			read_body {$ZAPNA_STORAGE_REQUEST_BODY_TIMEOUT:15m}
 			read_header 10s
 			write 15m
 			idle 30s
+		}
+	}
+	servers :{$ZAPNA_STORAGE_DRAIN_PORT:9443} {
+		name storage_drain_metrics
+		protocols h1 h2
+		timeouts {
+			read_header 5s
+			write 5s
+			idle 10s
 		}
 	}
 	log {
@@ -33,7 +44,7 @@
 	}
 }
 
-https://:8333 {
+https://:{$ZAPNA_STORAGE_PORT:8333} {
 	tls /run/secrets/storage_ingress_tls_cert /run/secrets/storage_ingress_tls_key
 
 	@health path /healthz
@@ -51,4 +62,11 @@ https://:8333 {
 			response_header_timeout 30s
 		}
 	}
+}
+
+https://:{$ZAPNA_STORAGE_DRAIN_PORT:9443} {
+	tls /run/secrets/storage_ingress_tls_cert /run/secrets/storage_ingress_tls_key
+	metrics /internal/storage-drain/metrics
+	@not_drain_metrics not path /internal/storage-drain/metrics
+	respond @not_drain_metrics 404
 }

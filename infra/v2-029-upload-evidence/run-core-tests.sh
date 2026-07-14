@@ -18,4 +18,31 @@ export ZAPNA_TEST_S3_BUCKET=$upload_provider_bucket
 export ZAPNA_TEST_S3_KMS_KEY_ID=$upload_provider_kms_key_id
 unset upload_provider_bucket upload_provider_kms_key_id
 
+if [ -n "${ZAPNA_TEST_TERMINAL_EVENT:-}" ]; then
+  case "$ZAPNA_TEST_TERMINAL_EVENT" in
+    Test*[!A-Za-z0-9_]*)
+      printf '%s\n' "Go test terminal event selector is invalid" >&2
+      exit 78
+      ;;
+    Test*) ;;
+    *)
+      printf '%s\n' "Go test terminal event selector is invalid" >&2
+      exit 78
+      ;;
+  esac
+  umask 077
+  terminal_event_status=$(mktemp)
+  trap 'rm -f "$terminal_event_status"' EXIT HUP INT TERM
+  (
+    test_status=0
+    go test -tags=integration "$@" -count=1 || test_status=$?
+    printf '%s\n' "$test_status" >"$terminal_event_status"
+  ) | awk -v expected="$ZAPNA_TEST_TERMINAL_EVENT" '
+    index($0, "\"Test\":\"" expected "\"") &&
+      ($0 ~ /\"Action\":\"pass\"/ || $0 ~ /\"Action\":\"skip\"/) { print }
+  '
+  test_status=$(cat "$terminal_event_status")
+  exit "$test_status"
+fi
+
 exec go test -tags=integration "$@" -count=1

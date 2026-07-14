@@ -462,6 +462,7 @@ func (storage *s3Storage) SignTransferTarget(
 	input := &s3.PutObjectInput{
 		Bucket:               aws.String(reference.Bucket),
 		Key:                  aws.String(reference.ObjectKey),
+		ACL:                  types.ObjectCannedACLPrivate,
 		ContentType:          aws.String(constraints.ContentType),
 		ContentLength:        aws.Int64(constraints.SizeBytes),
 		ChecksumSHA256:       aws.String(checksum),
@@ -479,6 +480,7 @@ func (storage *s3Storage) SignTransferTarget(
 		options.Expires = storage.config.TransferTTL
 		options.Conditions = append(options.Conditions,
 			[]any{"content-length-range", constraints.SizeBytes, constraints.SizeBytes},
+			map[string]string{"acl": string(input.ACL)},
 			map[string]string{"Content-Type": constraints.ContentType},
 			map[string]string{"x-amz-checksum-sha256": checksum},
 			map[string]string{"x-amz-server-side-encryption": string(types.ServerSideEncryptionAwsKms)},
@@ -498,9 +500,10 @@ func (storage *s3Storage) SignTransferTarget(
 		fields[key] = value
 	}
 	for key, value := range map[string]string{
-		"Content-Type":                                constraints.ContentType,
-		"x-amz-checksum-sha256":                       checksum,
-		"x-amz-server-side-encryption":                string(types.ServerSideEncryptionAwsKms),
+		"acl":                          string(input.ACL),
+		"Content-Type":                 constraints.ContentType,
+		"x-amz-checksum-sha256":        checksum,
+		"x-amz-server-side-encryption": string(types.ServerSideEncryptionAwsKms),
 		"x-amz-server-side-encryption-aws-kms-key-id": storage.config.KMSKeyID,
 		"x-amz-meta-tenant-id":                        referenceContext.Scope.TenantID,
 		"x-amz-meta-store-id":                         referenceContext.Scope.StoreID,

@@ -25,6 +25,7 @@ import (
 	"github.com/zapna/core/internal/httpserver"
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/testsupport/integrationdb"
+	"github.com/zapna/core/internal/testsupport/providerfixture"
 	"github.com/zapna/core/internal/uploads"
 )
 
@@ -322,20 +323,18 @@ func performRawIdempotentPublicRequest(t *testing.T, handler http.Handler, key s
 
 func newUploadPublicIntegrationStorage(t *testing.T, ctx context.Context) uploads.UploadStorage {
 	t.Helper()
-	endpoint := os.Getenv("ZAPNA_TEST_S3_ENDPOINT")
-	bucket := os.Getenv("ZAPNA_TEST_S3_BUCKET")
-	kmsKeyID := os.Getenv("ZAPNA_TEST_S3_KMS_KEY_ID")
-	if endpoint == "" || bucket == "" || kmsKeyID == "" {
-		t.Fatal("ZAPNA_TEST_S3_ENDPOINT, ZAPNA_TEST_S3_BUCKET, and ZAPNA_TEST_S3_KMS_KEY_ID are required")
+	provider, err := providerfixture.LoadFromEnvironment()
+	if err != nil {
+		t.Fatal("provider fixture is required")
 	}
 	keyring, err := uploads.NewStorageReferenceKeyring(uploads.StorageReferenceKeyConfig{ID: "public-test", Material: bytes.Repeat([]byte{0x29}, 32)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	storage, err := uploads.NewS3Storage(ctx, uploads.S3StorageConfig{
-		Region: "us-east-1", Bucket: bucket, KMSKeyID: kmsKeyID, RawPrefix: "raw", VariantPrefix: "variants",
-		TransferTTL: 10 * time.Minute, Environment: api.EnvironmentLocal, Endpoint: endpoint, AddressingStyle: uploads.S3AddressingPath,
-		AllowInsecureTestEndpoint: true,
+		Region: "us-east-1", Bucket: provider.Bucket, KMSKeyID: provider.KMSKeyID, RawPrefix: "raw", VariantPrefix: "variants",
+		TransferTTL: 10 * time.Minute, Environment: api.EnvironmentLocal, Endpoint: provider.Endpoint, AddressingStyle: uploads.S3AddressingPath,
+		TLSCAFile: provider.TLSCAFile,
 	}, keyring)
 	if err != nil {
 		t.Fatalf("create public-boundary S3 adapter: %v", err)

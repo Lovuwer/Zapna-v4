@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const patchRoot = join(repoRoot, "infra/v2-029-upload-evidence/seaweed-patched");
+
+test("Seaweed patch provenance binds the exact source, patch, Dockerfile, runtime and builder", async () => {
+  const module = await import("./upload-rc-seaweed-patch.ts");
+  const verified = module.verifySeaweedPatchProvenance(repoRoot);
+  assert.deepEqual(Object.keys(verified).sort(), [
+    "builder_image", "dockerfile_sha256", "license", "local_image", "patch_sha256",
+    "runtime_base_image", "source_archive_sha256", "source_commit", "source_tag",
+  ]);
+  assert.equal(verified.source_commit, "1355c7a102194d6c461baf090eff50367b575afb");
+  assert.equal(verified.source_tag, "4.29");
+  assert.equal(verified.source_archive_sha256, "d4ec97a7eda952296913fbfdcb3aefc62546fb80da7ad06f8e0c85f59474c6ed");
+  assert.equal(verified.license, "Apache-2.0");
+  assert.match(verified.builder_image, /@sha256:[a-f0-9]{64}$/);
+  assert.match(verified.runtime_base_image, /chrislusf\/seaweedfs:4\.29@sha256:[a-f0-9]{64}$/);
+  assert.equal(verified.local_image, "zapna/seaweedfs:4.29-postpolicy-auth-v1");
+  assert.match(verified.patch_sha256, /^[a-f0-9]{64}$/);
+  assert.match(verified.dockerfile_sha256, /^[a-f0-9]{64}$/);
+});
+
+test("Seaweed patch provenance rejects any mutable build input", async () => {
+  const module = await import("./upload-rc-seaweed-patch.ts");
+  for (const filename of ["Dockerfile", "postpolicy-prefix-auth.patch", "provenance.json"]) {
+    const root = mkdtempSync(join(tmpdir(), "v2-029-seaweed-patch-"));
+    try {
+      cpSync(patchRoot, root, { recursive: true });
+      const path = join(root, filename);
+      writeFileSync(path, `${readFileSync(path, "utf8")}\n`);
+      assert.throws(() => module.verifySeaweedPatchDirectory(root));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("Seaweed patch is key-aware for V4 and V2 without broad bucket authorization", () => {
+  const source = readFileSync(join(patchRoot, "postpolicy-prefix-auth.patch"), "utf8");
+  const additions = source.split(/\r?\n/).filter((line) => line.startsWith("+") && !line.startsWith("+++ ")).join("\n");
+  assert.match(additions, /doesPolicySignatureMatch\(formValues, bucket, object\)/);
+  assert.match(additions, /doesPolicySignatureV4Match\(formValues http\.Header, bucket, object string\)/);
+  assert.match(additions, /doesPolicySignatureV2Match\(formValues http\.Header, bucket, object string\)/);
+  assert.equal(additions.includes("CanDo(s3_constants.ACTION_WRITE, bucket, \"\")"), false);
+  assert.ok((additions.match(/CanDo\(s3_constants\.ACTION_WRITE, bucket, object\)/g) ?? []).length >= 2);
+  for (const behavior of ["allowed raw prefix", "denied sibling prefix", "bad signature", "expanded filename", "bucket-wide compatibility", "SSE-KMS form"]) {
+    assert.ok(additions.includes(behavior), behavior);
+  }
+});
+
+test("Seaweed POST policy writes reuse the PUT versioning state machine", () => {
+  const source = readFileSync(join(patchRoot, "postpolicy-prefix-auth.patch"), "utf8");
+  const additions = source.split(/\r?\n/).filter((line) => line.startsWith("+") && !line.startsWith("+++ ")).join("\n");
+  assert.match(additions, /putObjectByVersioningState/);
+  assert.match(additions, /getVersioningState\(bucket\)/);
+  assert.match(additions, /s3_constants\.VersioningEnabled/);
+  assert.match(additions, /s3_constants\.VersioningSuspended/);
+  assert.match(additions, /w\.Header\(\)\.Set\("x-amz-version-id", versionId\)/);
+});
+
+test("Seaweed patch image inspection binds labels, platform and immutable image ID", async () => {
+  const module = await import("./upload-rc-seaweed-patch.ts");
+  const provenance = module.verifySeaweedPatchProvenance(repoRoot);
+  const labels = module.expectedSeaweedPatchImageLabels(provenance);
+  const imageID = `sha256:${"b".repeat(64)}`;
+  const source = JSON.stringify({ image_id: imageID, architecture: "amd64", os: "linux", labels: { author: "upstream", ...labels } });
+  assert.equal(module.verifySeaweedPatchImageInspection(source, provenance), imageID);
+  assert.equal(module.requireExactSeaweedComposeImageID(`${imageID}\n`, imageID), imageID);
+  assert.equal(module.requireExactSeaweedComposeImageID(`${imageID.slice("sha256:".length)}\n`, imageID), imageID);
+  assert.equal(module.verifySeaweedImageIDOutput(`${imageID}\n`), imageID);
+  assert.equal(module.verifySeaweedImageIDOutput(`${imageID.slice("sha256:".length)}\n`), imageID);
+  const project = "zapna-v2-029-synthetic-aaaaaaaaaaaa";
+  assert.equal(module.verifySeaweedRuntimeComposeOutput(`${JSON.stringify({
+    ID: "b".repeat(12), Image: imageID, Project: project, Service: "seaweed", State: "running", Health: "healthy", Name: `${project}-seaweed-1`,
+  })}\n`, project), imageID);
+  assert.equal(module.verifyWeedBinarySHA256Output(`${"d".repeat(64)}  /usr/bin/weed\n`), "d".repeat(64));
+  assert.throws(() => module.verifySeaweedPatchImageInspection(source.replace(provenance.patch_sha256, "0".repeat(64)), provenance));
+  assert.throws(() => module.verifySeaweedPatchImageInspection(source.replace('"amd64"', '"arm64"'), provenance));
+  assert.throws(() => module.requireExactSeaweedComposeImageID(`sha256:${"c".repeat(64)}\n`, imageID));
+  assert.throws(() => module.requireExactSeaweedComposeImageID(`${imageID}\n${imageID}\n`, imageID));
+  assert.throws(() => module.verifyWeedBinarySHA256Output(`${"d".repeat(64)} /usr/bin/weed\n`));
+  assert.throws(() => module.verifySeaweedRuntimeComposeOutput(`${JSON.stringify({ Image: imageID })}\n`, project));
+});

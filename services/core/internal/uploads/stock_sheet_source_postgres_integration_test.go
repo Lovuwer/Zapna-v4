@@ -8,8 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
-	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -18,18 +16,15 @@ import (
 )
 
 func TestReadyStockSheetSourcePostgresS3Integration(t *testing.T) {
-	endpoint := strings.TrimSpace(os.Getenv("ZAPNA_TEST_S3_ENDPOINT"))
-	if endpoint == "" {
-		t.Skip("ZAPNA_TEST_S3_ENDPOINT is required")
-	}
+	provider := requireProviderFixture(t)
 	ctx, pool := openUploadIntegrationPool(t)
 	fixture := seedUploadIntegrationScope(t, ctx, pool)
 	keyring := mustStorageReferenceKeyring(t, storageReferenceKey{ID: "primary", Material: bytes.Repeat([]byte{0x73}, 32)})
 	storage, err := NewS3Storage(ctx, S3StorageConfig{
-		Region: "ap-south-1", Bucket: strings.TrimSpace(os.Getenv("ZAPNA_TEST_S3_BUCKET")),
-		KMSKeyID: strings.TrimSpace(os.Getenv("ZAPNA_TEST_S3_KMS_KEY_ID")), RawPrefix: "raw", VariantPrefix: "variants",
-		TransferTTL: 10 * time.Minute, Environment: "test", Endpoint: endpoint,
-		AddressingStyle: S3AddressingPath, AllowInsecureTestEndpoint: true,
+		Region: "ap-south-1", Bucket: provider.Bucket,
+		KMSKeyID: provider.KMSKeyID, RawPrefix: "raw", VariantPrefix: "variants",
+		TransferTTL: 10 * time.Minute, Environment: "test", Endpoint: provider.Endpoint,
+		AddressingStyle: S3AddressingPath, TLSCAFile: provider.TLSCAFile,
 	}, keyring)
 	if err != nil {
 		t.Fatalf("NewS3Storage: %v", err)

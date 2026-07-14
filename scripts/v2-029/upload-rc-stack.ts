@@ -12,6 +12,7 @@ import { readAttendedOpenBaoInput } from "./upload-rc-secrets.ts";
 import { renderSyntheticComposeOverride } from "./upload-rc-synthetic-compose.ts";
 import { executeSyntheticTestDown, executeSyntheticTestUp, generateSyntheticFixtureRoot } from "./upload-rc-synthetic.ts";
 import { verifySyntheticArtifactRoot } from "./upload-rc-artifacts.ts";
+import { executeSyntheticCapabilities } from "./upload-rc-capabilities.ts";
 
 export { verifyComposeModel } from "./upload-rc-compose-policy.ts";
 
@@ -30,6 +31,7 @@ function valueAfter(args: string[], name: string): string | undefined {
 function runCLI(args: string[]): number {
   if (args[0] === "generate-test-secrets") return runGenerateTestSecretsCLI(args);
   if (args[0] === "test-up" || args[0] === "test-down") return runSyntheticLifecycleCLI(args);
+  if (args[0] === "test-capabilities") return runSyntheticCapabilitiesCLI(args);
   if (args[0] === "verify-artifact-root") return runArtifactRootCLI(args);
   if (args[0] === "verify-caddy-config") return runCaddyCLI(args);
   if (args[0] !== "verify-compose") return runOperatorCLI(args);
@@ -53,6 +55,34 @@ function runCLI(args: string[]): number {
   } catch {
     process.stdout.write(`${JSON.stringify({ schema_version: "v2-029.compose-policy.v1", ok: false, failed_rule_ids: ["compose.render"] })}\n`);
     return 1;
+  }
+}
+
+function runSyntheticCapabilitiesCLI(args: string[]): number {
+  const command = args[0];
+  const composePath = valueAfter(args, "--compose");
+  const testComposePath = valueAfter(args, "--test-compose");
+  const secretsRoot = valueAfter(args, "--secrets-root");
+  const stackReportFile = valueAfter(args, "--stack-report-file");
+  const reportFile = valueAfter(args, "--report-file");
+  if (command !== "test-capabilities" || !composePath || !testComposePath || !secretsRoot || !stackReportFile || !reportFile ||
+    !matchesExactOperatorArgs(args, [
+      command, "--compose", composePath, "--test-compose", testComposePath, "--secrets-root", secretsRoot,
+      "--stack-report-file", stackReportFile, "--report-file", reportFile,
+    ])) return writeOperatorCLIError(command ?? "test-capabilities");
+  try {
+    const report = executeSyntheticCapabilities({
+      composePath: resolve(composePath),
+      composePaths: [resolve(composePath), resolve(testComposePath)],
+      secretsRoot,
+      stackReportFile,
+      reportFile,
+      repoRoot: repoRoot(),
+    });
+    process.stdout.write(`${JSON.stringify(report)}\n`);
+    return report.ok ? 0 : 1;
+  } catch {
+    return writeOperatorCLIError(command, "capabilities.preflight");
   }
 }
 

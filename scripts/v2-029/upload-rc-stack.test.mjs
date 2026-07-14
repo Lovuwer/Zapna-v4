@@ -9,6 +9,7 @@ import { parse, stringify } from "yaml";
 
 import { verifyComposeModel } from "./upload-rc-stack.ts";
 import { uploadRCCaddyFailureMarker, uploadRCDeploymentSecretEnvironment, uploadRCImages, uploadRCS3Endpoint, uploadRCServiceSecretMounts, uploadRCStorageIngressHealthcheck } from "./upload-rc-contract.ts";
+import { uploadRCSeaweedPatchedImage } from "./upload-rc-seaweed-patch.ts";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const cliPath = join(repoRoot, "scripts/v2-029/upload-rc-stack.ts");
@@ -35,8 +36,18 @@ function validComposeModel() {
   const services = {
     postgres: { ...productionService("example/postgres", ["data"]), secrets: ["postgres_password", "postgres_app_password"] },
     openbao: { ...productionService("example/openbao", ["kms"]), mem_limit: "1G", memswap_limit: "1G", secrets: ["internal_ca_cert", "openbao_tls_cert", "openbao_tls_key"] },
-    seaweed: { ...productionService("example/seaweed", ["kms", "storage-origin"]), secrets: ["internal_ca_cert", "openbao_transit_token", "upload_s3_credentials", "upload_provider_environment", "seaweed_tls_cert", "seaweed_tls_key"] },
-    "seaweed-bootstrap": { ...service("example/seaweed", ["storage-bootstrap"]), secrets: ["internal_ca_cert", "seaweed_tls_cert", "seaweed_tls_key"] },
+    seaweed: {
+      ...productionService("example/seaweed", ["kms", "storage-origin"]),
+      image: uploadRCSeaweedPatchedImage,
+      build: {
+        context: "C:/repo/infra/v2-029-upload-evidence/seaweed-patched",
+        dockerfile: "Dockerfile",
+        args: { SOURCE_DATE_EPOCH: "1779774085" },
+        provenance: "false",
+      },
+      secrets: ["internal_ca_cert", "openbao_transit_token", "upload_s3_credentials", "upload_provider_environment", "seaweed_tls_cert", "seaweed_tls_key"],
+    },
+    "seaweed-bootstrap": { ...service("example/seaweed", ["storage-bootstrap"]), image: uploadRCSeaweedPatchedImage, secrets: ["internal_ca_cert", "seaweed_tls_cert", "seaweed_tls_key"] },
     "storage-ingress": { ...productionService("example/caddy", ["storage-client", "storage-origin"]), healthcheck: { test: storageIngressHealthcheck }, secrets: ["storage_ingress_tls_cert", "storage_ingress_tls_key", "internal_ca_cert"] },
     clamd: { ...productionService("example/clamd", ["data"]), secrets: [] },
     "core-test": {
@@ -251,6 +262,13 @@ test("Postgres app role and test launcher share one SCRAM password authority", a
   assert.match(initSource, /PASSWORD :'role_password'/);
   assert.match(launcherSource, /\/run\/secrets\/postgres_app_password/);
   assert.match(launcherSource, /postgres:\/\/zapna_v2029_test:/);
+  assert.match(launcherSource, /ZAPNA_TEST_TERMINAL_EVENT/);
+  assert.match(launcherSource, /terminal_event_status=\$\(mktemp\)/);
+  assert.match(launcherSource, /printf '%s\\n' "\$test_status" >"\$terminal_event_status"/);
+  assert.match(launcherSource, /"Action\\":\\"pass/);
+  assert.match(launcherSource, /"Action\\":\\"skip/);
+  assert.match(launcherSource, /trap 'rm -f/);
+  assert.doesNotMatch(launcherSource, /terminal_event_source|ulimit -f/);
   assert.match(librarySource, /read_bounded_file_secret/);
   assert.match(initSource, /read_bounded_file_secret \/run\/secrets\/postgres_app_password 32 128/);
   assert.match(launcherSource, /read_bounded_file_secret \/run\/secrets\/postgres_app_password 32 128/);
@@ -305,6 +323,14 @@ const mutations = [
   ["missing required service", "service.required", (model) => { delete model.services.seaweed; }],
   ["missing private storage ingress", "service.required", (model) => { delete model.services["storage-ingress"]; }],
   ["unpinned image", "image.digest_pinned", (model) => { model.services.openbao.image = "example/openbao:1.0"; }],
+  ["unapproved local image", "image.digest_pinned", (model) => { model.services.openbao.image = uploadRCSeaweedPatchedImage; }],
+  ["missing Seaweed patch build", "seaweed.patch_build_contract", (model) => { delete model.services.seaweed.build; }],
+  ["wrong Seaweed patch build context", "seaweed.patch_build_contract", (model) => { model.services.seaweed.build.context = "C:/repo/infra/unreviewed"; }],
+  ["missing Seaweed reproducible epoch", "seaweed.patch_build_contract", (model) => { delete model.services.seaweed.build.args; }],
+  ["wrong Seaweed reproducible epoch", "seaweed.patch_build_contract", (model) => { model.services.seaweed.build.args.SOURCE_DATE_EPOCH = "0"; }],
+  ["Seaweed default provenance enabled", "seaweed.patch_build_contract", (model) => { model.services.seaweed.build.provenance = "true"; }],
+  ["bootstrap build override", "seaweed.patch_build_contract", (model) => { model.services["seaweed-bootstrap"].build = model.services.seaweed.build; }],
+  ["bootstrap image drift", "seaweed.patch_build_contract", (model) => { model.services["seaweed-bootstrap"].image = `example/seaweed:1.0@${digest}`; }],
   ["non-amd64 image platform", "image.linux_amd64_required", (model) => { model.services.seaweed.platform = "linux/arm64"; }],
   ["published admin port", "service.admin_ports_private", (model) => { model.services.openbao.ports = ["8200:8200"]; }],
   ["host networking", "service.host_network_forbidden", (model) => { model.services.seaweed.network_mode = "host"; }],
@@ -411,7 +437,7 @@ test("active Task 2 Compose passes with bounded unresolved deployment secret pat
 });
 
 test("Task 2 source configuration pins TLS-only SeaweedFS, bounded Caddy ingress, and least-privilege OpenBao", async () => {
-  const [composeSource, caddyfile, openbaoConfig, transitPolicy, provisionPolicy, seaweedSchemaSource, openbaoOperator] = await Promise.all([
+  const [composeSource, caddyfile, openbaoConfig, transitPolicy, provisionPolicy, seaweedSchemaSource, openbaoOperator, startDrainTest, stopDrainTest] = await Promise.all([
     readFile(activeComposePath, "utf8"),
     readFile(join(repoRoot, "infra/v2-029-upload-evidence/storage-ingress/Caddyfile"), "utf8"),
     readFile(join(repoRoot, "infra/v2-029-upload-evidence/openbao/openbao.hcl"), "utf8"),
@@ -419,9 +445,19 @@ test("Task 2 source configuration pins TLS-only SeaweedFS, bounded Caddy ingress
     readFile(join(repoRoot, "infra/v2-029-upload-evidence/openbao/provision-policy.hcl"), "utf8"),
     readFile(join(repoRoot, "infra/v2-029-upload-evidence/seaweed/s3-config.schema.json"), "utf8"),
     readFile(join(repoRoot, "infra/v2-029-upload-evidence/openbao/operator-command.sh"), "utf8"),
+    readFile(join(repoRoot, "infra/v2-029-upload-evidence/storage-ingress/start-drain-test.sh"), "utf8"),
+    readFile(join(repoRoot, "infra/v2-029-upload-evidence/storage-ingress/stop-drain-test.sh"), "utf8"),
   ]);
   const compose = parse(composeSource);
   assert.equal(compose.services.seaweed.image, uploadRCImages.seaweed);
+  assert.equal(compose.services["seaweed-bootstrap"].image, uploadRCImages.seaweed);
+  assert.deepEqual(compose.services.seaweed.build, {
+    context: "./seaweed-patched",
+    dockerfile: "Dockerfile",
+    args: { SOURCE_DATE_EPOCH: "1779774085" },
+    provenance: false,
+  });
+  assert.equal(compose.services["seaweed-bootstrap"].build, undefined);
   assert.equal(compose.services.openbao.image, uploadRCImages.openbao);
   assert.equal(compose.services.postgres.image, uploadRCImages.postgres);
   assert.equal(compose.services.clamd.image, uploadRCImages.clamd);
@@ -454,7 +490,11 @@ test("Task 2 source configuration pins TLS-only SeaweedFS, bounded Caddy ingress
 
   assert.match(caddyfile, /admin off/);
   assert.match(caddyfile, /auto_https off/);
-  assert.match(caddyfile, /read_body 15m/);
+  assert.match(caddyfile, /metrics/);
+  assert.match(caddyfile, /servers :\{\$ZAPNA_STORAGE_PORT:8333\}[\s\S]*name storage_ingress/);
+  assert.match(caddyfile, /read_body \{\$ZAPNA_STORAGE_REQUEST_BODY_TIMEOUT:15m\}/);
+  assert.match(caddyfile, /https:\/\/:\{\$ZAPNA_STORAGE_DRAIN_PORT:9443\}[\s\S]*metrics \/internal\/storage-drain\/metrics/);
+  assert.match(caddyfile, /@not_drain_metrics not path \/internal\/storage-drain\/metrics[\s\S]*respond @not_drain_metrics 404/);
   assert.match(caddyfile, /reverse_proxy https:\/\/seaweed:8333/);
   assert.match(caddyfile, /header_up Host \{hostport\}/);
   assert.match(caddyfile, /tls_trust_pool file \/run\/secrets\/internal_ca_cert/);
@@ -466,6 +506,12 @@ test("Task 2 source configuration pins TLS-only SeaweedFS, bounded Caddy ingress
   assert.match(caddyfile, /request delete/);
   assert.match(caddyfile, new RegExp(`event ${uploadRCCaddyFailureMarker}`));
   assert.doesNotMatch(caddyfile, /credential|access[_-]?key|secret[_-]?key|log_append/i);
+  assert.match(startDrainTest, /ZAPNA_STORAGE_PORT.*18333/);
+  assert.match(startDrainTest, /ZAPNA_STORAGE_DRAIN_PORT.*19443/);
+  assert.match(startDrainTest, /ZAPNA_STORAGE_REQUEST_BODY_TIMEOUT.*2s/);
+  assert.match(startDrainTest, /exec \/run\/caddy-bin\/caddy-unprivileged run --config \/etc\/caddy\/Caddyfile --adapter caddyfile/);
+  assert.match(stopDrainTest, /kill "\$pid"/);
+  assert.doesNotMatch(startDrainTest + stopDrainTest, /credential|token|secret|curl|wget/i);
 
   assert.match(openbaoConfig, /storage "raft"[\s\S]*path\s*=\s*"\/openbao\/file"[\s\S]*node_id\s*=\s*"zapna-v2-029-single-node"/);
   assert.match(openbaoConfig, /listener "tcp"[\s\S]*tls_cert_file\s*=\s*"\/run\/secrets\/openbao_tls_cert"[\s\S]*tls_key_file\s*=\s*"\/run\/secrets\/openbao_tls_key"[\s\S]*tls_client_ca_file\s*=\s*"\/run\/secrets\/internal_ca_cert"/);

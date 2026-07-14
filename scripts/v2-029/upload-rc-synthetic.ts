@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 
 import { dockerComposePrefix, type ComposeTarget } from "./upload-rc-compose.ts";
 import { uploadRCDeploymentSecretEnvironment } from "./upload-rc-contract.ts";
-import { renderSyntheticComposeOverride, requireCanonicalSyntheticBaseComposePath, type SyntheticOverrideReport } from "./upload-rc-synthetic-compose.ts";
+import { renderSyntheticComposeOverride, requireCanonicalSyntheticBaseComposePath, requireCanonicalSyntheticTestComposePath, type SyntheticOverrideReport } from "./upload-rc-synthetic-compose.ts";
 import { freezeSyntheticComposeAuthority, validateSyntheticComposeAuthority, type FrozenSyntheticComposeAuthority } from "./upload-rc-synthetic-authority.ts";
 import { generateSyntheticInstanceID, requireSyntheticInstanceID, syntheticComposeProjectName, uploadRCSyntheticAuthorityFiles, uploadRCSyntheticGeneratedFiles, uploadRCSyntheticSecretFiles } from "./upload-rc-synthetic-contract.ts";
 import { canonicalExternalReportPath, canonicalExternalRoot, requireDistinctNonAncestorRoots } from "./upload-rc-external-paths.ts";
@@ -14,6 +14,12 @@ import { executeOpenBaoProvision } from "./upload-rc-operator.ts";
 import { type FixedCommand, type FixedCommandResult, runFixedCommand, sanitizedDeploymentToolEnvironment } from "./upload-rc-process.ts";
 import { operatorReport, type OperatorPhase, type OperatorReport, writeOperatorReportFile } from "./upload-rc-report.ts";
 import { parseAttendedOpenBaoInput } from "./upload-rc-secrets.ts";
+import {
+  requireExactSeaweedComposeImageID,
+  seaweedPatchImageInspectCommand,
+  verifySeaweedPatchImageInspectionOutput,
+  verifySeaweedPatchProvenance,
+} from "./upload-rc-seaweed-patch.ts";
 
 const forge = createRequire(import.meta.url)("node-forge");
 const maximumSyntheticFixtureBytes = 64 * 1024;
@@ -26,10 +32,18 @@ type SyntheticFixtureDependencies = {
   generatePKI?: typeof generateSyntheticPKI;
 };
 
-type SyntheticStackOptions = ComposeTarget & {
+export type SyntheticStackOptions = ComposeTarget & {
   secretsRoot: string;
   reportFile: string;
   repoRoot: string;
+};
+
+export type SyntheticRuntimeContext = {
+  root: string;
+  instanceID: string;
+  authority: FrozenSyntheticComposeAuthority;
+  target: ComposeTarget & { composeProfiles: readonly string[]; projectName: string };
+  environment: NodeJS.ProcessEnv;
 };
 
 type SyntheticStackDependencies = {
@@ -141,9 +155,20 @@ export function executeSyntheticTestUp(options: SyntheticStackOptions, dependenc
   const target = syntheticComposeTarget(options, canonicalRoot, [authority.mergedPath]);
 
   try {
-    runRequired(active.run, phases, command(target, environment, "synthetic.openbao_started", ["operator-bootstrap"], ["up", "-d", "--wait", "openbao"]));
-    runRequired(active.run, phases, command(target, environment, "synthetic.openbao_zero_swap_verified", ["operator-bootstrap"], ["exec", "-T", "openbao", "/bin/sh", "-ec", 'test "$(cat /sys/fs/cgroup/memory.swap.current)" = 0 && test "$(cat /sys/fs/cgroup/memory.swap.max)" = 0']));
-    const initialized = runRequired(active.run, phases, command(target, environment, "synthetic.openbao_initialized", ["operator-bootstrap"], ["exec", "-T", "openbao", "bao", "operator", "init", "-key-shares=1", "-key-threshold=1", "-format=json"]));
+    let seaweedProvenance: ReturnType<typeof verifySeaweedPatchProvenance>;
+    try {
+      seaweedProvenance = verifySeaweedPatchProvenance(options.repoRoot);
+      phases.push(successPhase("synthetic.seaweed_patch_source_verified"));
+    } catch {
+      phases.push({ phase_id: "synthetic.seaweed_patch_source_verified", ok: false, exit_code: 1 });
+      throw new Error("synthetic Seaweed patch source is invalid");
+    }
+    runRequired(active.run, phases, syntheticComposeCommand(target, environment, "synthetic.seaweed_patch_built", [], ["build", "--pull=false", "seaweed"]));
+    const seaweedImageID = runVerifiedPhase(active.run, phases, seaweedPatchImageInspectCommand(environment, "synthetic.seaweed_patch_image_verified"), (stdout) =>
+      verifySeaweedPatchImageInspectionOutput(stdout, seaweedProvenance));
+    runRequired(active.run, phases, syntheticComposeCommand(target, environment, "synthetic.openbao_started", ["operator-bootstrap"], ["up", "-d", "--wait", "openbao"]));
+    runRequired(active.run, phases, syntheticComposeCommand(target, environment, "synthetic.openbao_zero_swap_verified", ["operator-bootstrap"], ["exec", "-T", "openbao", "/bin/sh", "-ec", 'test "$(cat /sys/fs/cgroup/memory.swap.current)" = 0 && test "$(cat /sys/fs/cgroup/memory.swap.max)" = 0']));
+    const initialized = runRequired(active.run, phases, syntheticComposeCommand(target, environment, "synthetic.openbao_initialized", ["operator-bootstrap"], ["exec", "-T", "openbao", "bao", "operator", "init", "-key-shares=1", "-key-threshold=1", "-format=json"]));
     const attendedInput = parseSyntheticOpenBaoInit(initialized.stdout);
     const runtimeTokenPath = join(canonicalRoot, uploadRCSyntheticSecretFiles.openbao_transit_token);
     const provisioned = active.provisionOpenBao({
@@ -156,16 +181,20 @@ export function executeSyntheticTestUp(options: SyntheticStackOptions, dependenc
     if (!provisioned.ok) throw new Error("synthetic OpenBao provisioning failed");
     validateSyntheticFixtureRoot(canonicalRoot, options.repoRoot, true);
 
-    runRequired(active.run, phases, command(target, environment, "synthetic.storage_bootstrap_started", ["operator-bootstrap"], ["up", "-d", "--wait", "seaweed-bootstrap"]));
-    runRequired(active.run, phases, command(target, environment, "synthetic.storage_policy_applied", ["operator-bootstrap"], ["run", "--no-deps", "--rm", "storage-provision"]));
-    runRequired(active.run, phases, command(target, environment, "synthetic.storage_bootstrap_stopped", ["operator-bootstrap"], ["stop", "seaweed-bootstrap"]));
-    runRequired(active.run, phases, command(target, environment, "synthetic.storage_bootstrap_removed", ["operator-bootstrap"], ["rm", "-f", "seaweed-bootstrap"]));
-    runRequired(active.run, phases, command(target, environment, "synthetic.stack_started", [], ["up", "-d", "--wait", "postgres", "openbao", "seaweed", "storage-ingress", "clamd"]));
+    runRequired(active.run, phases, syntheticComposeCommand(target, environment, "synthetic.storage_bootstrap_started", ["operator-bootstrap"], ["up", "-d", "--wait", "seaweed-bootstrap"]));
+    runVerifiedPhase(active.run, phases, syntheticComposeCommand(target, environment, "synthetic.seaweed_bootstrap_image_verified", ["operator-bootstrap"], ["images", "-q", "seaweed-bootstrap"]), (stdout) =>
+      requireExactSeaweedComposeImageID(stdout, seaweedImageID));
+    runRequired(active.run, phases, syntheticComposeCommand(target, environment, "synthetic.storage_policy_applied", ["operator-bootstrap"], ["run", "--no-deps", "--rm", "storage-provision"]));
+    runRequired(active.run, phases, syntheticComposeCommand(target, environment, "synthetic.storage_bootstrap_stopped", ["operator-bootstrap"], ["stop", "seaweed-bootstrap"]));
+    runRequired(active.run, phases, syntheticComposeCommand(target, environment, "synthetic.storage_bootstrap_removed", ["operator-bootstrap"], ["rm", "-f", "seaweed-bootstrap"]));
+    runRequired(active.run, phases, syntheticComposeCommand(target, environment, "synthetic.stack_started", [], ["up", "-d", "--wait", "postgres", "openbao", "seaweed", "storage-ingress", "clamd"]));
+    runVerifiedPhase(active.run, phases, syntheticComposeCommand(target, environment, "synthetic.seaweed_runtime_image_verified", [], ["images", "-q", "seaweed"]), (stdout) =>
+      requireExactSeaweedComposeImageID(stdout, seaweedImageID));
     const report = syntheticOperatorReport("test-up", phases, syntheticInstanceID);
     writeOperatorReportFile(reportTarget.path, report);
     return report;
   } catch {
-    const stopped = safeRun(active.run, command(target, environment, "synthetic.rollback_stack_stopped", ["operator-bootstrap"], ["down", "--volumes", "--remove-orphans"]));
+    const stopped = safeRun(active.run, syntheticComposeCommand(target, environment, "synthetic.rollback_stack_stopped", ["operator-bootstrap"], ["down", "--volumes", "--remove-orphans"]));
     phases.push(resultPhase("synthetic.rollback_stack_stopped", stopped.exitCode));
     const removed = stopped.exitCode === 0 && removeValidatedFixtureRoot(canonicalRoot, options.repoRoot, active.removeRoot);
     phases.push({ phase_id: "synthetic.rollback_secrets_removed", ok: removed, exit_code: removed ? 0 : 1 });
@@ -192,7 +221,7 @@ export function executeSyntheticTestDown(options: SyntheticStackOptions, depende
     return report;
   }
   const target = syntheticComposeTarget(options, canonicalRoot, [fixture.authority.basePath]);
-  const stopped = safeRun(active.run, command(target, environment, "synthetic.stack_stopped", ["operator-bootstrap"], ["down", "--volumes", "--remove-orphans"]));
+  const stopped = safeRun(active.run, syntheticComposeCommand(target, environment, "synthetic.stack_stopped", ["operator-bootstrap"], ["down", "--volumes", "--remove-orphans"]));
   phases.push(resultPhase("synthetic.stack_stopped", stopped.exitCode));
   const removed = stopped.exitCode === 0 && removeValidatedFixtureRoot(canonicalRoot, options.repoRoot, active.removeRoot);
   phases.push({ phase_id: "synthetic.secrets_removed", ok: removed, exit_code: removed ? 0 : 1 });
@@ -203,6 +232,22 @@ export function executeSyntheticTestDown(options: SyntheticStackOptions, depende
 
 export function validateSyntheticFixtureRoot(root: string, repoRoot: string, runtimeTokenRequired: boolean): string {
   return validateSyntheticFixture(root, repoRoot, runtimeTokenRequired).root;
+}
+
+export function loadSyntheticRuntimeContext(options: SyntheticStackOptions): SyntheticRuntimeContext {
+  const canonicalRoot = canonicalExternalRoot(options.secretsRoot, options.repoRoot, { mustExist: true });
+  const [baseComposePath, testComposePath] = exactSyntheticComposePaths(options);
+  requireCanonicalSyntheticBaseComposePath(baseComposePath, options.repoRoot);
+  requireCanonicalSyntheticTestComposePath(testComposePath, options.repoRoot);
+  const fixture = validateSyntheticFixture(canonicalRoot, options.repoRoot, true);
+  if (fixture.authority === undefined) throw new Error("synthetic Compose authority is unavailable");
+  return {
+    root: canonicalRoot,
+    instanceID: fixture.instanceID,
+    authority: fixture.authority,
+    target: syntheticComposeTarget(options, canonicalRoot, [fixture.authority.mergedPath]),
+    environment: syntheticComposeEnvironment(canonicalRoot),
+  };
 }
 
 type ValidatedSyntheticFixture = {
@@ -253,7 +298,7 @@ function validateSyntheticFixture(root: string, repoRoot: string, runtimeTokenRe
   return authority === undefined ? { root: canonical, instanceID } : { root: canonical, instanceID, authority };
 }
 
-function exactSyntheticComposePaths(options: SyntheticStackOptions): [string, string] {
+export function exactSyntheticComposePaths(options: SyntheticStackOptions): [string, string] {
   const composePaths = options.composePaths ?? [];
   if (composePaths.length !== 2 || composePaths[0] !== options.composePath || composePaths[0] === composePaths[1]) {
     throw new Error("synthetic Compose path contract is invalid");
@@ -261,7 +306,7 @@ function exactSyntheticComposePaths(options: SyntheticStackOptions): [string, st
   return [composePaths[0], composePaths[1]];
 }
 
-function syntheticComposeTarget(options: SyntheticStackOptions, canonicalRoot: string, composePaths: readonly string[]): ComposeTarget & { composeProfiles: readonly string[]; projectName: string } {
+export function syntheticComposeTarget(options: SyntheticStackOptions, canonicalRoot: string, composePaths: readonly string[]): ComposeTarget & { composeProfiles: readonly string[]; projectName: string } {
   return {
     composePath: options.composePath,
     composePaths,
@@ -278,7 +323,7 @@ export function syntheticComposeEnvironment(canonicalRoot: string): NodeJS.Proce
   return sanitizedDeploymentToolEnvironment(process.env, overrides);
 }
 
-function command(target: ComposeTarget, environment: NodeJS.ProcessEnv, phase_id: string, profiles: readonly string[], tail: string[]): FixedCommand {
+export function syntheticComposeCommand(target: ComposeTarget, environment: NodeJS.ProcessEnv, phase_id: string, profiles: readonly string[], tail: string[]): FixedCommand {
   return {
     phase_id,
     executable: "docker",
@@ -299,6 +344,19 @@ function safeRun(run: SyntheticStackDependencies["run"], step: FixedCommand): Fi
     return run(step);
   } catch {
     return { exitCode: 1, stdout: "" };
+  }
+}
+
+function runVerifiedPhase<T>(run: SyntheticStackDependencies["run"], phases: OperatorPhase[], step: FixedCommand, verify: (stdout: string) => T): T {
+  const result = safeRun(run, step);
+  try {
+    if (result.exitCode !== 0) throw new Error("synthetic phase failed");
+    const value = verify(result.stdout);
+    phases.push(successPhase(step.phase_id));
+    return value;
+  } catch {
+    phases.push({ phase_id: step.phase_id, ok: false, exit_code: result.exitCode === 0 ? 1 : result.exitCode });
+    throw new Error("synthetic phase failed");
   }
 }
 

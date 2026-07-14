@@ -38,6 +38,20 @@ function runCLI(args) {
   });
 }
 
+function seaweedInspectionFixture(seaweedPatch) {
+  const provenance = seaweedPatch.verifySeaweedPatchProvenance(repoRoot);
+  const imageID = `sha256:${"b".repeat(64)}`;
+  return {
+    imageID,
+    inspection: {
+      image_id: imageID,
+      architecture: "amd64",
+      os: "linux",
+      labels: seaweedPatch.expectedSeaweedPatchImageLabels(provenance),
+    },
+  };
+}
+
 const driftedOverrideMutations = {
   port: '    ports: ["8333:8333"]',
   privilege: "    privileged: true",
@@ -196,6 +210,8 @@ test("test-up applies the full shared Compose policy to unsafe base topology bef
 test("test-up and rollback execute the frozen verified topology after the caller override mutates", async () => {
   const synthetic = await import("./upload-rc-synthetic.ts");
   const composePolicy = await import("./upload-rc-synthetic-compose.ts");
+  const seaweedPatch = await import("./upload-rc-seaweed-patch.ts");
+  const seaweedImage = seaweedInspectionFixture(seaweedPatch);
   const parent = mkdtempSync(join(tmpdir(), "v2-029-check-use-red-"));
   const secretsRoot = join(parent, "secrets");
   const artifactRoot = join(parent, "artifacts");
@@ -228,6 +244,9 @@ test("test-up and rollback execute the frozen verified topology after the caller
           composeFiles,
           sources: composeFiles.map((path) => readFileSync(path, "utf8")),
         });
+        if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
+          return { exitCode: 0, stdout: `${JSON.stringify(seaweedImage.inspection)}\n` };
+        }
         return { exitCode: command.phase_id === "synthetic.openbao_started" ? 17 : 0, stdout: "" };
       },
     });
@@ -235,10 +254,16 @@ test("test-up and rollback execute the frozen verified topology after the caller
     assert.equal(report.ok, false);
     assert.deepEqual(report.failed_phase_ids, ["synthetic.openbao_started"]);
     assert.deepEqual(executedAuthorities.map(({ phaseID }) => phaseID), [
+      "synthetic.seaweed_patch_built",
+      "synthetic.seaweed_patch_image_verified",
       "synthetic.openbao_started",
       "synthetic.rollback_stack_stopped",
     ]);
     for (const authority of executedAuthorities) {
+      if (authority.phaseID === "synthetic.seaweed_patch_image_verified") {
+        assert.equal(authority.composeFiles.length, 0);
+        continue;
+      }
       assert.equal(authority.composeFiles.length, 1, authority.phaseID);
       assert.equal(authority.argv.includes(compose), false, authority.phaseID);
       assert.equal(authority.argv.includes(mutableTestCompose), false, authority.phaseID);
@@ -483,6 +508,7 @@ test("generate-test-secrets creates bounded SAN-correct SYNTHETIC fixtures with 
 
 test("synthetic lifecycle binds exact up/down report schemas to one synthetic instance identity", async () => {
   const synthetic = await import("./upload-rc-synthetic.ts");
+  const seaweedPatch = await import("./upload-rc-seaweed-patch.ts");
   assert.equal(typeof synthetic.executeSyntheticTestUp, "function");
   assert.equal(typeof synthetic.executeSyntheticTestDown, "function");
   const parent = mkdtempSync(join(tmpdir(), "v2-029-lifecycle-red-"));
@@ -494,6 +520,14 @@ test("synthetic lifecycle binds exact up/down report schemas to one synthetic in
   mkdirSync(artifactRoot, { mode: 0o700 });
   const calls = [];
   const secrets = ["synthetic-unseal-share-sentinel-value", "synthetic-root-token-sentinel-value"];
+  const seaweedImageID = `sha256:${"b".repeat(64)}`;
+  const seaweedProvenance = seaweedPatch.verifySeaweedPatchProvenance(repoRoot);
+  const seaweedInspection = JSON.stringify({
+    image_id: seaweedImageID,
+    architecture: "amd64",
+    os: "linux",
+    labels: seaweedPatch.expectedSeaweedPatchImageLabels(seaweedProvenance),
+  });
   try {
     const up = synthetic.executeSyntheticTestUp({
       composePath: compose,
@@ -506,6 +540,10 @@ test("synthetic lifecycle binds exact up/down report schemas to one synthetic in
         calls.push(command);
         if (command.phase_id === "synthetic.openbao_initialized") {
           return { exitCode: 0, stdout: JSON.stringify({ unseal_keys_b64: [secrets[0]], root_token: secrets[1] }) };
+        }
+        if (command.phase_id === "synthetic.seaweed_patch_image_verified") return { exitCode: 0, stdout: `${seaweedInspection}\n` };
+        if (command.phase_id === "synthetic.seaweed_bootstrap_image_verified" || command.phase_id === "synthetic.seaweed_runtime_image_verified") {
+          return { exitCode: 0, stdout: `${seaweedImageID}\n` };
         }
         return { exitCode: 0, stdout: "" };
       },
@@ -540,16 +578,24 @@ test("synthetic lifecycle binds exact up/down report schemas to one synthetic in
     assert.doesNotMatch(JSON.stringify(retainedUp), new RegExp(secrets.join("|")));
     assert.equal(JSON.stringify(retainedUp).includes(secretsRoot), false);
     assert.deepEqual(calls.map((call) => call.phase_id), [
+      "synthetic.seaweed_patch_built",
+      "synthetic.seaweed_patch_image_verified",
       "synthetic.openbao_started",
       "synthetic.openbao_zero_swap_verified",
       "synthetic.openbao_initialized",
       "synthetic.storage_bootstrap_started",
+      "synthetic.seaweed_bootstrap_image_verified",
       "synthetic.storage_policy_applied",
       "synthetic.storage_bootstrap_stopped",
       "synthetic.storage_bootstrap_removed",
       "synthetic.stack_started",
+      "synthetic.seaweed_runtime_image_verified",
     ]);
     for (const command of calls) {
+      if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
+        assert.deepEqual(command.argv, ["image", "inspect", "--format", seaweedPatch.uploadRCSeaweedImageInspectFormat, seaweedPatch.uploadRCSeaweedPatchedImage]);
+        continue;
+      }
       assert.ok(command.argv.includes("--project-name"));
       assert.ok(command.argv.includes("--profile"));
       assert.equal(command.argv.includes(compose), false);
@@ -609,6 +655,8 @@ test("test-down reports cleanup failure and never deletes an unmarked caller dir
 
 test("test-up retains validated retry authority when rollback stack teardown fails", async () => {
   const synthetic = await import("./upload-rc-synthetic.ts");
+  const seaweedPatch = await import("./upload-rc-seaweed-patch.ts");
+  const seaweedImage = seaweedInspectionFixture(seaweedPatch);
   const parent = mkdtempSync(join(tmpdir(), "v2-029-rollback-retention-red-"));
   const secretsRoot = join(parent, "secrets");
   const artifactRoot = join(parent, "artifacts");
@@ -625,6 +673,9 @@ test("test-up retains validated retry authority when rollback stack teardown fai
       repoRoot,
     }, {
       run(command) {
+        if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
+          return { exitCode: 0, stdout: `${JSON.stringify(seaweedImage.inspection)}\n` };
+        }
         if (command.phase_id === "synthetic.openbao_started") {
           return { exitCode: 17, stdout: `startup failure ${secretSentinel} ${secretsRoot}` };
         }
@@ -645,6 +696,9 @@ test("test-up retains validated retry authority when rollback stack teardown fai
       ["synthetic.fixtures_prepared", 0],
       ["synthetic.test_override_verified", 0],
       ["synthetic.compose_authority_frozen", 0],
+      ["synthetic.seaweed_patch_source_verified", 0],
+      ["synthetic.seaweed_patch_built", 0],
+      ["synthetic.seaweed_patch_image_verified", 0],
       ["synthetic.openbao_started", 17],
       ["synthetic.rollback_stack_stopped", 29],
       ["synthetic.rollback_secrets_removed", 1],
@@ -862,6 +916,7 @@ test("test-down CLI requires --remove-secrets and routes exact arguments to a re
 
 test("artifact verifier binds exact successful up/cleanup schemas to one synthetic instance and rejects mixed reports", async () => {
   const artifacts = await import("./upload-rc-artifacts.ts").catch(() => ({}));
+  const seaweedPatch = await import("./upload-rc-seaweed-patch.ts");
   assert.equal(typeof artifacts.verifySyntheticArtifactRoot, "function");
   const parent = mkdtempSync(join(tmpdir(), "v2-029-artifact-red-"));
   const root = join(parent, "artifacts");
@@ -876,15 +931,20 @@ test("artifact verifier binds exact successful up/cleanup schemas to one synthet
       "synthetic.fixtures_prepared",
       "synthetic.test_override_verified",
       "synthetic.compose_authority_frozen",
+      "synthetic.seaweed_patch_source_verified",
+      "synthetic.seaweed_patch_built",
+      "synthetic.seaweed_patch_image_verified",
       "synthetic.openbao_started",
       "synthetic.openbao_zero_swap_verified",
       "synthetic.openbao_initialized",
       "synthetic.openbao_provisioned",
       "synthetic.storage_bootstrap_started",
+      "synthetic.seaweed_bootstrap_image_verified",
       "synthetic.storage_policy_applied",
       "synthetic.storage_bootstrap_stopped",
       "synthetic.storage_bootstrap_removed",
       "synthetic.stack_started",
+      "synthetic.seaweed_runtime_image_verified",
     ].map((phase_id) => ({ phase_id, ok: true, exit_code: 0 })),
   };
   const cleanup = {
@@ -899,8 +959,59 @@ test("artifact verifier binds exact successful up/cleanup schemas to one synthet
       { phase_id: "synthetic.secrets_removed", ok: true, exit_code: 0 },
     ],
   };
+  const capabilities = {
+    schema_version: "v2-029.provider-capabilities.v1",
+    synthetic_instance_id: `syn-${"a".repeat(32)}`,
+    started_at: "2026-07-14T00:00:00.000Z",
+    finished_at: "2026-07-14T00:01:00.000Z",
+    ok: true,
+    failed_rule_ids: [],
+    checks: [
+      "provider.stack_instance_bound",
+      "provider.lifecycle_provenance",
+      "provider.seaweed_patch_verified",
+      "provider.presigned_constraints",
+      "provider.anonymous_denied",
+      "provider.prefix_denied",
+      "provider.version_pinned",
+      "provider.checksum_preserved",
+      "provider.sse_kms_authority",
+      "provider.kms_outage_fail_closed",
+      "provider.kms_recovered",
+      "provider.slow_upload_drained",
+    ].map((rule_id) => ({ rule_id, ok: true })),
+    seaweed_patch: seaweedPatch.seaweedPatchEvidence(
+      seaweedPatch.verifySeaweedPatchProvenance(repoRoot),
+      `sha256:${"c".repeat(64)}`,
+      `sha256:${"d".repeat(64)}`,
+      "e".repeat(64),
+    ),
+    image_digests: [
+      `docker.io/library/postgres:16.8-alpine@sha256:${"a".repeat(64)}`,
+    ],
+    command_exits: [
+      "provider.seaweed_patch_built",
+      "provider.seaweed_patch_image_verified",
+      "provider.seaweed_rebuilt_binary_verified",
+      "provider.seaweed_runtime_image_recorded",
+      "provider.seaweed_runtime_binary_verified",
+      "provider.integration_suite",
+      "provider.s3_integration_pass_verified",
+      "provider.ready_stock_sheet_pass_verified",
+      "provider.public_boundary_pass_verified",
+      "provider.kms_fixture_prepared",
+      "provider.openbao_paused",
+      "provider.kms_outage_checked",
+      "provider.openbao_unpaused",
+      "provider.kms_recovery_checked",
+      "provider.slow_ingress_started",
+      "provider.slow_upload_checked",
+      "provider.slow_ingress_stopped",
+    ].map((command_id) => ({ command_id, exit_code: 0 })),
+  };
   try {
     writeFileSync(join(root, "rc-stack-report.json"), JSON.stringify(up));
+    writeFileSync(join(root, "provider-capabilities.json"), JSON.stringify(capabilities));
     const beforeCleanup = artifacts.verifySyntheticArtifactRoot(root, repoRoot, true);
     assert.equal(beforeCleanup.ok, false);
     assert.ok(beforeCleanup.failed_rule_ids.includes("artifact.cleanup_required"));
@@ -917,16 +1028,24 @@ test("artifact verifier binds exact successful up/cleanup schemas to one synthet
     assert.ok(mixedInstances.failed_rule_ids.includes("artifact.synthetic_instance_binding"));
     writeFileSync(join(root, "rc-stack-cleanup.json"), JSON.stringify(cleanup));
 
+    writeFileSync(join(root, "provider-capabilities.json"), JSON.stringify({
+      ...capabilities,
+      seaweed_patch: { ...capabilities.seaweed_patch, patch_sha256: "f".repeat(64) },
+    }));
+    const tamperedPatchEvidence = artifacts.verifySyntheticArtifactRoot(root, repoRoot, true);
+    assert.ok(tamperedPatchEvidence.failed_rule_ids.includes("artifact.provider_capabilities_required"));
+    writeFileSync(join(root, "provider-capabilities.json"), JSON.stringify(capabilities));
+
     writeFileSync(join(root, "unknown.json"), "{}\n");
     const unknown = artifacts.verifySyntheticArtifactRoot(root, repoRoot, true);
     assert.ok(unknown.failed_rule_ids.includes("artifact.file_inventory_exact"));
-    assert.deepEqual(unknown.file_names, ["rc-stack-cleanup.json", "rc-stack-report.json"]);
+    assert.deepEqual(unknown.file_names, ["provider-capabilities.json", "rc-stack-cleanup.json", "rc-stack-report.json"]);
     rmSync(join(root, "unknown.json"));
 
     for (let index = 0; index < 33; index += 1) writeFileSync(join(root, `attacker-${index}.json`), "{}\n");
     const excessiveInventory = artifacts.verifySyntheticArtifactRoot(root, repoRoot, true);
     assert.ok(excessiveInventory.failed_rule_ids.includes("artifact.inventory_bounded"));
-    assert.deepEqual(excessiveInventory.file_names, ["rc-stack-cleanup.json", "rc-stack-report.json"]);
+    assert.deepEqual(excessiveInventory.file_names, ["provider-capabilities.json", "rc-stack-cleanup.json", "rc-stack-report.json"]);
     for (let index = 0; index < 33; index += 1) rmSync(join(root, `attacker-${index}.json`));
 
     mkdirSync(join(root, "nested-secret-dir"));
@@ -936,6 +1055,11 @@ test("artifact verifier binds exact successful up/cleanup schemas to one synthet
     writeFileSync(join(root, "rc-stack-cleanup.json"), JSON.stringify({ ...cleanup, root_token: "hvs.synthetic-authority" }));
     const secretBearing = artifacts.verifySyntheticArtifactRoot(root, repoRoot, true);
     assert.ok(secretBearing.failed_rule_ids.includes("artifact.secret_material_absent"));
+    writeFileSync(join(root, "rc-stack-cleanup.json"), JSON.stringify(cleanup));
+
+    writeFileSync(join(root, "provider-capabilities.json"), JSON.stringify({ ...capabilities, synthetic_instance_id: `syn-${"b".repeat(32)}` }));
+    const mixedCapabilityInstance = artifacts.verifySyntheticArtifactRoot(root, repoRoot, true);
+    assert.ok(mixedCapabilityInstance.failed_rule_ids.includes("artifact.synthetic_instance_binding"));
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }

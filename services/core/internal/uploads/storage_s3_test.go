@@ -89,9 +89,10 @@ func TestS3StorageCreatesOpaquePendingReferenceAndPolicyBoundPostTarget(t *testi
 		t.Fatalf("signed fields = %#v", target.Fields)
 	}
 	for key, expected := range map[string]string{
-		"Content-Type":                                "text/csv",
-		"x-amz-checksum-sha256":                       "q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s=",
-		"x-amz-server-side-encryption":                "aws:kms",
+		"acl":                          string(types.ObjectCannedACLPrivate),
+		"Content-Type":                 "text/csv",
+		"x-amz-checksum-sha256":        "q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s=",
+		"x-amz-server-side-encryption": "aws:kms",
 		"x-amz-server-side-encryption-aws-kms-key-id": storage.config.KMSKeyID,
 		"x-amz-meta-upload-id":                        refContext.UploadID,
 	} {
@@ -105,6 +106,9 @@ func TestS3StorageCreatesOpaquePendingReferenceAndPolicyBoundPostTarget(t *testi
 	}
 	if input.ContentType == nil || *input.ContentType != "text/csv" || input.ContentLength == nil || *input.ContentLength != 1024 {
 		t.Fatalf("presign content constraints = %#v", input)
+	}
+	if input.ACL != types.ObjectCannedACLPrivate {
+		t.Fatalf("presign ACL = %q, want %q", input.ACL, types.ObjectCannedACLPrivate)
 	}
 	if input.ChecksumSHA256 == nil || *input.ChecksumSHA256 != "q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s=" {
 		t.Fatalf("presign checksum = %#v", input.ChecksumSHA256)
@@ -121,7 +125,8 @@ func TestS3StorageCreatesOpaquePendingReferenceAndPolicyBoundPostTarget(t *testi
 	if !containsPostCondition(presigner.options.Conditions, []any{"content-length-range", int64(1024), int64(1024)}) {
 		t.Fatalf("presign conditions = %#v", presigner.options.Conditions)
 	}
-	if !containsPostMapCondition(presigner.options.Conditions, "x-amz-server-side-encryption", "aws:kms") ||
+	if !containsPostMapCondition(presigner.options.Conditions, "acl", string(types.ObjectCannedACLPrivate)) ||
+		!containsPostMapCondition(presigner.options.Conditions, "x-amz-server-side-encryption", "aws:kms") ||
 		!containsPostMapCondition(presigner.options.Conditions, "x-amz-server-side-encryption-aws-kms-key-id", storage.config.KMSKeyID) ||
 		!containsPostMapCondition(presigner.options.Conditions, "x-amz-meta-upload-id", refContext.UploadID) {
 		t.Fatalf("presign exact conditions = %#v", presigner.options.Conditions)

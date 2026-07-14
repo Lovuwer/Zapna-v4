@@ -23,7 +23,7 @@ type OperatorReportMetadata = {
 };
 
 export function operatorReport(command: string, phases: OperatorPhase[], metadata: OperatorReportMetadata = {}): OperatorReport {
-  const bounded = phases.slice(0, 16).map((phase) => ({
+  const bounded = phases.slice(0, 32).map((phase) => ({
     phase_id: boundedIdentifier(phase.phase_id),
     ok: phase.ok === true,
     exit_code: Number.isSafeInteger(phase.exit_code) ? phase.exit_code : 1,
@@ -42,8 +42,14 @@ export function operatorReport(command: string, phases: OperatorPhase[], metadat
 }
 
 export function writeOperatorReportFile(path: string, report: OperatorReport): void {
+  writeRefuseOverwriteJSONReport(path, report, 16 * 1024);
+}
+
+export function writeRefuseOverwriteJSONReport(path: string, report: unknown, maximumBytes: number): void {
   const serialized = `${JSON.stringify(report)}\n`;
-  if (Buffer.byteLength(serialized, "utf8") > 16 * 1024) throw new Error("operator report is too large");
+  if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 2 || Buffer.byteLength(serialized, "utf8") > maximumBytes) {
+    throw new Error("operator report is too large");
+  }
   writeFileSync(path, serialized, { encoding: "utf8", flag: "wx", mode: 0o600 });
   if (process.platform !== "win32") chmodSync(path, 0o600);
 }

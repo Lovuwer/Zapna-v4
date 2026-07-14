@@ -5,6 +5,7 @@ import {
   uploadRCServiceSecretMounts,
   uploadRCStorageIngressHealthcheck,
 } from "./upload-rc-contract.ts";
+import { uploadRCSeaweedPatchedImage } from "./upload-rc-seaweed-patch.ts";
 
 const forbiddenServices = new Set(["minio", "minio-setup", "kes"]);
 const privateAdminServices = new Set(["postgres", "openbao", "seaweed", "storage-ingress", "clamd"]);
@@ -54,8 +55,13 @@ const rules: Rule[] = [
   {
     id: "image.digest_pinned",
     evaluate: ({ services }) => entries(services)
-      .filter(([, service]) => typeof service.image === "string" && !digestReference.test(service.image))
+      .filter(([name, service]) => typeof service.image === "string" && !digestReference.test(service.image) &&
+        !((name === "seaweed" || name === "seaweed-bootstrap") && service.image === uploadRCSeaweedPatchedImage))
       .map(([name]) => name),
+  },
+  {
+    id: "seaweed.patch_build_contract",
+    evaluate: ({ services }) => seaweedPatchBuildContractIsExact(services) ? [] : ["seaweed", "seaweed-bootstrap"],
   },
   {
     id: "image.linux_amd64_required",
@@ -283,4 +289,19 @@ function hasDirectServiceReference(service: ComposeService | undefined, target: 
 
 function imagesForServices(services: Record<string, ComposeService>, names: string[]): string[] {
   return names.flatMap((name) => typeof services[name]?.image === "string" ? [services[name].image as string] : []).sort();
+}
+
+function seaweedPatchBuildContractIsExact(services: Record<string, ComposeService>): boolean {
+  const runtime = services.seaweed;
+  const bootstrap = services["seaweed-bootstrap"];
+  if (!runtime || !bootstrap || runtime.image !== uploadRCSeaweedPatchedImage || bootstrap.image !== uploadRCSeaweedPatchedImage ||
+    bootstrap.build !== undefined || !isObject(runtime.build) || !exactObjectKeys(runtime.build, ["args", "context", "dockerfile", "provenance"]) ||
+    !isObject(runtime.build.args) || !exactObjectKeys(runtime.build.args, ["SOURCE_DATE_EPOCH"])) return false;
+  const context = runtime.build.context;
+  return typeof context === "string" && context.replaceAll("\\", "/").endsWith("/infra/v2-029-upload-evidence/seaweed-patched") &&
+    runtime.build.dockerfile === "Dockerfile" && runtime.build.args.SOURCE_DATE_EPOCH === "1779774085" && runtime.build.provenance === "false";
+}
+
+function exactObjectKeys(value: ComposeObject, keys: readonly string[]): boolean {
+  return JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...keys].sort());
 }

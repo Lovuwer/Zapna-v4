@@ -1,0 +1,496 @@
+diff --git a/weed/s3api/auth_signature_v2.go b/weed/s3api/auth_signature_v2.go
+index 786243f..d1649ef 100644
+--- a/weed/s3api/auth_signature_v2.go
++++ b/weed/s3api/auth_signature_v2.go
+@@ -68,7 +68,7 @@ func (iam *IdentityAccessManagement) isReqAuthenticatedV2(r *http.Request) (*Ide
+ 	return iam.doesPresignV2SignatureMatch(r)
+ }
+ 
+-func (iam *IdentityAccessManagement) doesPolicySignatureV2Match(formValues http.Header) s3err.ErrorCode {
++func (iam *IdentityAccessManagement) doesPolicySignatureV2Match(formValues http.Header, bucket, object string) s3err.ErrorCode {
+ 
+ 	accessKey := formValues.Get("AWSAccessKeyId")
+ 	if accessKey == "" {
+@@ -95,11 +95,6 @@ func (iam *IdentityAccessManagement) doesPolicySignatureV2Match(formValues http.
+ 		return s3err.ErrAccessDenied
+ 	}
+ 
+-	bucket := formValues.Get("bucket")
+-	if !identity.CanDo(s3_constants.ACTION_WRITE, bucket, "") {
+-		return s3err.ErrAccessDenied
+-	}
+-
+ 	policy := formValues.Get("Policy")
+ 	if policy == "" {
+ 		return s3err.ErrMissingFields
+@@ -113,6 +108,9 @@ func (iam *IdentityAccessManagement) doesPolicySignatureV2Match(formValues http.
+ 	if !compareSignatureV2(signature, calculateSignatureV2(policy, cred.SecretKey)) {
+ 		return s3err.ErrSignatureDoesNotMatch
+ 	}
++	if !identity.CanDo(s3_constants.ACTION_WRITE, bucket, object) {
++		return s3err.ErrAccessDenied
++	}
+ 	return s3err.ErrNone
+ }
+ 
+diff --git a/weed/s3api/auth_signature_v4.go b/weed/s3api/auth_signature_v4.go
+index 7d37052..a9127ea 100644
+--- a/weed/s3api/auth_signature_v4.go
++++ b/weed/s3api/auth_signature_v4.go
+@@ -723,7 +723,7 @@ func parseSignedHeader(signedHdrElement string) ([]string, s3err.ErrorCode) {
+ 	return signedHeaders, s3err.ErrNone
+ }
+ 
+-func (iam *IdentityAccessManagement) doesPolicySignatureV4Match(formValues http.Header) s3err.ErrorCode {
++func (iam *IdentityAccessManagement) doesPolicySignatureV4Match(formValues http.Header, bucket, object string) s3err.ErrorCode {
+ 
+ 	// Parse credential tag.
+ 	credHeader, err := parseCredentialHeader("Credential=" + formValues.Get("X-Amz-Credential"))
+@@ -751,11 +751,6 @@ func (iam *IdentityAccessManagement) doesPolicySignatureV4Match(formValues http.
+ 		return s3err.ErrAccessDenied
+ 	}
+ 
+-	bucket := formValues.Get("bucket")
+-	if !identity.CanDo(s3_constants.ACTION_WRITE, bucket, "") {
+-		return s3err.ErrAccessDenied
+-	}
+-
+ 	// Get signing key.
+ 	signingKey := getSigningKey(cred.SecretKey, credHeader.scope.date.Format(yyyymmdd), credHeader.scope.region, credHeader.scope.service)
+ 
+@@ -766,6 +761,9 @@ func (iam *IdentityAccessManagement) doesPolicySignatureV4Match(formValues http.
+ 	if !compareSignatureV4(newSignature, formValues.Get("X-Amz-Signature")) {
+ 		return s3err.ErrSignatureDoesNotMatch
+ 	}
++	if !identity.CanDo(s3_constants.ACTION_WRITE, bucket, object) {
++		return s3err.ErrAccessDenied
++	}
+ 	return s3err.ErrNone
+ }
+ 
+diff --git a/weed/s3api/s3api_object_handlers_postpolicy.go b/weed/s3api/s3api_object_handlers_postpolicy.go
+index b3cab13..b5e73df 100644
+--- a/weed/s3api/s3api_object_handlers_postpolicy.go
++++ b/weed/s3api/s3api_object_handlers_postpolicy.go
+@@ -4,7 +4,6 @@ import (
+ 	"bytes"
+ 	"encoding/base64"
+ 	"errors"
+-	"fmt"
+ 	"io"
+ 	"mime/multipart"
+ 	"net/http"
+@@ -74,7 +73,7 @@ func (s3a *S3ApiServer) PostPolicyBucketHandler(w http.ResponseWriter, r *http.R
+ 	}
+ 
+ 	// Verify policy signature.
+-	errCode := s3a.iam.doesPolicySignatureMatch(formValues)
++	errCode := s3a.iam.doesPolicySignatureMatch(formValues, bucket, object)
+ 	if errCode != s3err.ErrNone {
+ 		s3err.WriteErrorResponse(w, r, errCode)
+ 		return
+@@ -118,8 +117,6 @@ func (s3a *S3ApiServer) PostPolicyBucketHandler(w http.ResponseWriter, r *http.R
+ 		}
+ 	}
+ 
+-	filePath := fmt.Sprintf("%s/%s", s3a.bucketDir(bucket), object)
+-
+ 	// Get ContentType from post formData
+ 	// Otherwise from formFile ContentType
+ 	contentType := formValues.Get("Content-Type")
+@@ -131,11 +128,19 @@ func (s3a *S3ApiServer) PostPolicyBucketHandler(w http.ResponseWriter, r *http.R
+ 	// Forward validated POST form fields to the underlying PUT as headers.
+ 	applyPostPolicyFormHeaders(r, formValues)
+ 
++	versioningState, err := s3a.getVersioningState(bucket)
++	if err != nil {
++		glog.Errorf("PostPolicyBucketHandler: failed to read versioning state for bucket %s: %v", bucket, err)
++		s3err.WriteErrorResponse(w, r, s3err.ErrInternalError)
++		return
++	}
+ 	// Use fileSize, not r.ContentLength: the multipart body wrapping form
+ 	// fields and boundaries inflates ContentLength relative to the
+ 	// object body, which would mis-evaluate any size-filtered rule.
+-	ttlSec := s3a.lifecycleTTLForObjectWrite(bucket, object, fileSize)
+-	etag, errCode, sseMetadata := s3a.putToFiler(r, filePath, fileBody, bucket, object, 1, ttlSec, nil, false)
++	versionId, etag, errCode, sseMetadata := s3a.putObjectByVersioningState(
++		r, bucket, object, fileBody, contentType, versioningState,
++		s3a.lifecycleTTLForObjectWrite(bucket, object, fileSize),
++	)
+ 
+ 	if errCode != s3err.ErrNone {
+ 		s3err.WriteErrorResponse(w, r, errCode)
+@@ -150,6 +155,9 @@ func (s3a *S3ApiServer) PostPolicyBucketHandler(w http.ResponseWriter, r *http.R
+ 		return
+ 	}
+ 
++	if versionId != "" {
++		w.Header().Set("x-amz-version-id", versionId)
++	}
+ 	setEtag(w, etag)
+ 	// Include SSE response headers (important for bucket-default encryption)
+ 	s3a.setSSEResponseHeaders(w, r, sseMetadata)
+@@ -315,10 +323,10 @@ func getRedirectPostRawQuery(bucket, key, etag string) string {
+ }
+ 
+ // Check to see if Policy is signed correctly.
+-func (iam *IdentityAccessManagement) doesPolicySignatureMatch(formValues http.Header) s3err.ErrorCode {
++func (iam *IdentityAccessManagement) doesPolicySignatureMatch(formValues http.Header, bucket, object string) s3err.ErrorCode {
+ 	// For SignV2 - Signature field will be valid
+ 	if _, ok := formValues["Signature"]; ok {
+-		return iam.doesPolicySignatureV2Match(formValues)
++		return iam.doesPolicySignatureV2Match(formValues, bucket, object)
+ 	}
+-	return iam.doesPolicySignatureV4Match(formValues)
++	return iam.doesPolicySignatureV4Match(formValues, bucket, object)
+ }
+diff --git a/weed/s3api/s3api_object_handlers_put.go b/weed/s3api/s3api_object_handlers_put.go
+index b941f6a..c8a38ad 100644
+--- a/weed/s3api/s3api_object_handlers_put.go
++++ b/weed/s3api/s3api_object_handlers_put.go
+@@ -245,71 +245,23 @@ func (s3a *S3ApiServer) PutObjectHandler(w http.ResponseWriter, r *http.Request)
+ 			}
+ 		}
+ 
+-		switch versioningState {
+-		case s3_constants.VersioningEnabled:
+-			// Handle enabled versioning - create new versions with real version IDs
+-			glog.V(3).Infof("PutObjectHandler: ENABLED versioning detected for %s/%s, calling putVersionedObject", bucket, object)
+-			versionId, etag, errCode, sseMetadata := s3a.putVersionedObject(r, bucket, object, dataReader, objectContentType)
+-			if errCode != s3err.ErrNone {
+-				glog.Errorf("PutObjectHandler: putVersionedObject failed with errCode=%v for %s/%s", errCode, bucket, object)
+-				s3err.WriteErrorResponse(w, r, errCode)
+-				return
+-			}
+-
+-			glog.V(3).Infof("PutObjectHandler: putVersionedObject returned versionId=%s, etag=%s for %s/%s", versionId, etag, bucket, object)
+-
+-			// Set version ID in response header
+-			if versionId != "" {
+-				w.Header().Set("x-amz-version-id", versionId)
+-				glog.V(3).Infof("PutObjectHandler: set x-amz-version-id header to %s for %s/%s", versionId, bucket, object)
+-			} else {
++		versionId, etag, errCode, sseMetadata := s3a.putObjectByVersioningState(
++			r, bucket, object, dataReader, objectContentType, versioningState,
++			s3a.lifecycleTTLForObjectWrite(bucket, object, r.ContentLength),
++		)
++		if errCode != s3err.ErrNone {
++			s3err.WriteErrorResponse(w, r, errCode)
++			return
++		}
++		if versioningState == s3_constants.VersioningEnabled {
++			if versionId == "" {
+ 				glog.Errorf("PutObjectHandler: CRITICAL - versionId is EMPTY for versioned bucket %s, object %s", bucket, object)
++			} else {
++				w.Header().Set("x-amz-version-id", versionId)
+ 			}
+-
+-			// Set ETag in response
+-			setEtag(w, etag)
+-
+-			// Set SSE response headers for versioned objects
+-			s3a.setSSEResponseHeaders(w, r, sseMetadata)
+-
+-		case s3_constants.VersioningSuspended:
+-			// Handle suspended versioning - overwrite with "null" version ID but preserve existing versions
+-			glog.V(3).Infof("PutObjectHandler: SUSPENDED versioning detected for %s/%s, calling putSuspendedVersioningObject", bucket, object)
+-			etag, errCode, sseMetadata := s3a.putSuspendedVersioningObject(r, bucket, object, dataReader, objectContentType)
+-			if errCode != s3err.ErrNone {
+-				s3err.WriteErrorResponse(w, r, errCode)
+-				return
+-			}
+-
+-			// Note: Suspended versioning should NOT return x-amz-version-id header per AWS S3 spec
+-			// The object is stored with "null" version internally but no version header is returned
+-
+-			// Set ETag in response
+-			setEtag(w, etag)
+-
+-			// Set SSE response headers for suspended versioning
+-			s3a.setSSEResponseHeaders(w, r, sseMetadata)
+-		default:
+-			// Handle regular PUT (never configured versioning)
+-			filePath := s3a.toFilerPath(bucket, object)
+-			if objectContentType == "" {
+-				dataReader = mimeDetect(r, dataReader)
+-			}
+-
+-			ttlSec := s3a.lifecycleTTLForObjectWrite(bucket, object, r.ContentLength)
+-			etag, errCode, sseMetadata := s3a.putToFiler(r, filePath, dataReader, bucket, object, 1, ttlSec, nil, false)
+-
+-			if errCode != s3err.ErrNone {
+-				s3err.WriteErrorResponse(w, r, errCode)
+-				return
+-			}
+-
+-			// No version ID header for never-configured versioning
+-			setEtag(w, etag)
+-
+-			// Set SSE response headers based on encryption type used
+-			s3a.setSSEResponseHeaders(w, r, sseMetadata)
+ 		}
++		setEtag(w, etag)
++		s3a.setSSEResponseHeaders(w, r, sseMetadata)
+ 	}
+ 	stats_collect.RecordBucketActiveTime(bucket)
+ 	stats_collect.S3UploadedObjectsCounter.WithLabelValues(bucket).Inc()
+@@ -352,6 +304,54 @@ func (s3a *S3ApiServer) withObjectWriteLock(bucket, object string, preconditionF
+ 	return fn()
+ }
+ 
++// putObjectByVersioningState is the single object-write boundary shared by
++// PUT Object and POST policy uploads after each handler has validated its own
++// request. lifecycleTTLSec must be derived from the logical object body size,
++// never the enclosing multipart POST size.
++func (s3a *S3ApiServer) putObjectByVersioningState(
++	r *http.Request,
++	bucket, object string,
++	dataReader io.Reader,
++	objectContentType, versioningState string,
++	lifecycleTTLSec int32,
++) (versionId, etag string, errCode s3err.ErrorCode, sseMetadata SSEResponseMetadata) {
++	return dispatchObjectWriteByVersioningState(
++		versioningState,
++		func() (string, string, s3err.ErrorCode, SSEResponseMetadata) {
++			return s3a.putVersionedObject(r, bucket, object, dataReader, objectContentType)
++		},
++		func() (string, string, s3err.ErrorCode, SSEResponseMetadata) {
++			etag, errCode, sseMetadata := s3a.putSuspendedVersioningObject(r, bucket, object, dataReader, objectContentType)
++			return "", etag, errCode, sseMetadata
++		},
++		func() (string, string, s3err.ErrorCode, SSEResponseMetadata) {
++			if objectContentType == "" {
++				dataReader = mimeDetect(r, dataReader)
++			}
++			etag, errCode, sseMetadata := s3a.putToFiler(
++				r, s3a.toFilerPath(bucket, object), dataReader, bucket, object, 1, lifecycleTTLSec, nil, false,
++			)
++			return "", etag, errCode, sseMetadata
++		},
++	)
++}
++
++type objectWriteByVersioningState func() (versionId, etag string, errCode s3err.ErrorCode, sseMetadata SSEResponseMetadata)
++
++func dispatchObjectWriteByVersioningState(
++	versioningState string,
++	writeEnabled, writeSuspended, writeDefault objectWriteByVersioningState,
++) (versionId, etag string, errCode s3err.ErrorCode, sseMetadata SSEResponseMetadata) {
++	switch versioningState {
++	case s3_constants.VersioningEnabled:
++		return writeEnabled()
++	case s3_constants.VersioningSuspended:
++		return writeSuspended()
++	default:
++		return writeDefault()
++	}
++}
++
+ // putToFiler writes one chunk of object bytes (a full PutObject body, a
+ // single MPU part, a copy-part destination). lifecycleTTLSec is non-zero
+ // only for top-level PutObject paths where the lifecycle XML's
+diff --git a/weed/s3api/zapna_postpolicy_prefix_auth_test.go b/weed/s3api/zapna_postpolicy_prefix_auth_test.go
+new file mode 100644
+index 0000000..e96148f
+--- /dev/null
++++ b/weed/s3api/zapna_postpolicy_prefix_auth_test.go
+@@ -0,0 +1,199 @@
++package s3api
++
++import (
++	"encoding/base64"
++	"fmt"
++	"net/http"
++	"strings"
++	"testing"
++
++	"github.com/seaweedfs/seaweedfs/weed/s3api/s3_constants"
++	"github.com/seaweedfs/seaweedfs/weed/s3api/s3err"
++)
++
++const (
++	zapnaPostPolicyAccessKey = "AKIAZAPNAPOSTPOLICY"
++	zapnaPostPolicySecretKey = "zapna-post-policy-secret"
++	zapnaPostPolicyBucket    = "zapna-private-uploads"
++)
++
++func TestZapnaPostPolicySignatureV4ObjectAuthorization(t *testing.T) {
++	tests := []struct {
++		name         string
++		actions      []Action
++		object       string
++		badSignature bool
++		kms          bool
++		want         s3err.ErrorCode
++	}{
++		{name: "allowed raw prefix", actions: []Action{"Write:zapna-private-uploads/raw/*"}, object: "raw/upload.csv", want: s3err.ErrNone},
++		{name: "denied sibling prefix", actions: []Action{"Write:zapna-private-uploads/raw/*"}, object: "variants/upload.csv", want: s3err.ErrAccessDenied},
++		{name: "bad signature", actions: []Action{"Write:zapna-private-uploads/raw/*"}, object: "raw/upload.csv", badSignature: true, want: s3err.ErrSignatureDoesNotMatch},
++		{name: "expanded filename", actions: []Action{"Write:zapna-private-uploads/raw/*"}, object: "raw/photo.jpg", want: s3err.ErrNone},
++		{name: "bucket-wide compatibility", actions: []Action{"Write:zapna-private-uploads"}, object: "legacy/object", want: s3err.ErrNone},
++		{name: "SSE-KMS form", actions: []Action{"Write:zapna-private-uploads/raw/*"}, object: "raw/kms.csv", kms: true, want: s3err.ErrNone},
++	}
++	for _, test := range tests {
++		t.Run(test.name, func(t *testing.T) {
++			iam := zapnaPostPolicyIAM(test.actions)
++			form := zapnaSignedV4PostPolicy(test.object, test.kms)
++			if test.badSignature {
++				form.Set("X-Amz-Signature", strings.Repeat("0", 64))
++			}
++			if got := iam.doesPolicySignatureMatch(form, zapnaPostPolicyBucket, test.object); got != test.want {
++				t.Fatalf("doesPolicySignatureMatch() = %v, want %v", got, test.want)
++			}
++		})
++	}
++}
++
++func TestZapnaPostPolicySignatureV2ObjectAuthorization(t *testing.T) {
++	tests := []struct {
++		name         string
++		actions      []Action
++		object       string
++		badSignature bool
++		want         s3err.ErrorCode
++	}{
++		{name: "allowed raw prefix", actions: []Action{"Write:zapna-private-uploads/raw/*"}, object: "raw/upload.csv", want: s3err.ErrNone},
++		{name: "denied sibling prefix", actions: []Action{"Write:zapna-private-uploads/raw/*"}, object: "variants/upload.csv", want: s3err.ErrAccessDenied},
++		{name: "bad signature", actions: []Action{"Write:zapna-private-uploads/raw/*"}, object: "raw/upload.csv", badSignature: true, want: s3err.ErrSignatureDoesNotMatch},
++		{name: "bucket-wide compatibility", actions: []Action{"Write:zapna-private-uploads"}, object: "legacy/object", want: s3err.ErrNone},
++	}
++	for _, test := range tests {
++		t.Run(test.name, func(t *testing.T) {
++			iam := zapnaPostPolicyIAM(test.actions)
++			form := zapnaSignedV2PostPolicy()
++			if test.badSignature {
++				form.Set("Signature", base64.StdEncoding.EncodeToString([]byte("invalid")))
++			}
++			if got := iam.doesPolicySignatureMatch(form, zapnaPostPolicyBucket, test.object); got != test.want {
++				t.Fatalf("doesPolicySignatureMatch() = %v, want %v", got, test.want)
++			}
++		})
++	}
++}
++
++func TestZapnaPutObjectByVersioningStateDefaultOverwritesCanonicalObject(t *testing.T) {
++	var enabledCalls, suspendedCalls, defaultCalls int
++	currentBody := ""
++	nextBody := "first"
++	enabled := func() (string, string, s3err.ErrorCode, SSEResponseMetadata) {
++		enabledCalls++
++		return "unexpected-version", "", s3err.ErrNone, SSEResponseMetadata{}
++	}
++	suspended := func() (string, string, s3err.ErrorCode, SSEResponseMetadata) {
++		suspendedCalls++
++		return "", "", s3err.ErrNone, SSEResponseMetadata{}
++	}
++	writeDefault := func() (string, string, s3err.ErrorCode, SSEResponseMetadata) {
++		defaultCalls++
++		currentBody = nextBody
++		return "", nextBody + "-etag", s3err.ErrNone, SSEResponseMetadata{}
++	}
++
++	versionID, etag, code, _ := dispatchObjectWriteByVersioningState("", enabled, suspended, writeDefault)
++	if versionID != "" || etag != "first-etag" || code != s3err.ErrNone || currentBody != "first" {
++		t.Fatalf("first default write = version %q etag %q code %v body %q", versionID, etag, code, currentBody)
++	}
++	nextBody = "second"
++	versionID, etag, code, _ = dispatchObjectWriteByVersioningState("", enabled, suspended, writeDefault)
++	if versionID != "" || etag != "second-etag" || code != s3err.ErrNone || currentBody != "second" {
++		t.Fatalf("second default write = version %q etag %q code %v body %q", versionID, etag, code, currentBody)
++	}
++	if defaultCalls != 2 || enabledCalls != 0 || suspendedCalls != 0 {
++		t.Fatalf("dispatch calls = enabled %d suspended %d default %d", enabledCalls, suspendedCalls, defaultCalls)
++	}
++}
++
++func TestZapnaPutObjectByVersioningStateSuspendedReplacesNullVersion(t *testing.T) {
++	historical := map[string]string{"version-1": "historical"}
++	nullVersion := "old-null"
++	var enabledCalls, suspendedCalls, defaultCalls int
++	versionID, etag, code, _ := dispatchObjectWriteByVersioningState(
++		s3_constants.VersioningSuspended,
++		func() (string, string, s3err.ErrorCode, SSEResponseMetadata) {
++			enabledCalls++
++			return "unexpected-version", "", s3err.ErrNone, SSEResponseMetadata{}
++		},
++		func() (string, string, s3err.ErrorCode, SSEResponseMetadata) {
++			suspendedCalls++
++			nullVersion = "new-null"
++			return "", "suspended-etag", s3err.ErrNone, SSEResponseMetadata{}
++		},
++		func() (string, string, s3err.ErrorCode, SSEResponseMetadata) {
++			defaultCalls++
++			return "", "", s3err.ErrNone, SSEResponseMetadata{}
++		},
++	)
++	if versionID != "" || etag != "suspended-etag" || code != s3err.ErrNone || nullVersion != "new-null" || historical["version-1"] != "historical" {
++		t.Fatalf("suspended write = version %q etag %q code %v null %q historical %q", versionID, etag, code, nullVersion, historical["version-1"])
++	}
++	if suspendedCalls != 1 || enabledCalls != 0 || defaultCalls != 0 {
++		t.Fatalf("dispatch calls = enabled %d suspended %d default %d", enabledCalls, suspendedCalls, defaultCalls)
++	}
++}
++
++func TestZapnaPutObjectByVersioningStateEnabledReturnsVersion(t *testing.T) {
++	var enabledCalls, suspendedCalls, defaultCalls int
++	versionID, etag, code, _ := dispatchObjectWriteByVersioningState(
++		s3_constants.VersioningEnabled,
++		func() (string, string, s3err.ErrorCode, SSEResponseMetadata) {
++			enabledCalls++
++			return "version-1", "enabled-etag", s3err.ErrNone, SSEResponseMetadata{}
++		},
++		func() (string, string, s3err.ErrorCode, SSEResponseMetadata) {
++			suspendedCalls++
++			return "", "", s3err.ErrNone, SSEResponseMetadata{}
++		},
++		func() (string, string, s3err.ErrorCode, SSEResponseMetadata) {
++			defaultCalls++
++			return "", "", s3err.ErrNone, SSEResponseMetadata{}
++		},
++	)
++	if versionID != "version-1" || etag != "enabled-etag" || code != s3err.ErrNone {
++		t.Fatalf("enabled write = version %q etag %q code %v", versionID, etag, code)
++	}
++	if enabledCalls != 1 || suspendedCalls != 0 || defaultCalls != 0 {
++		t.Fatalf("dispatch calls = enabled %d suspended %d default %d", enabledCalls, suspendedCalls, defaultCalls)
++	}
++}
++
++func zapnaPostPolicyIAM(actions []Action) *IdentityAccessManagement {
++	credential := &Credential{AccessKey: zapnaPostPolicyAccessKey, SecretKey: zapnaPostPolicySecretKey}
++	identity := &Identity{Name: "zapna-post-policy", Account: &AccountAdmin, Credentials: []*Credential{credential}, Actions: actions}
++	return &IdentityAccessManagement{accessKeyIdent: map[string]*Identity{zapnaPostPolicyAccessKey: identity}}
++}
++
++func zapnaSignedV4PostPolicy(object string, kms bool) http.Header {
++	const (
++		date    = "20260714"
++		region  = "ap-south-1"
++		service = "s3"
++	)
++	credential := fmt.Sprintf("%s/%s/%s/%s/aws4_request", zapnaPostPolicyAccessKey, date, region, service)
++	policy := fmt.Sprintf(`{"conditions":[["eq","$bucket","%s"],["eq","$key","%s"]]`, zapnaPostPolicyBucket, object)
++	if kms {
++		policy += `,"kms":"aws:kms","kms_key":"zapna-upload-key"`
++	}
++	policy += "}"
++	encoded := base64.StdEncoding.EncodeToString([]byte(policy))
++	form := make(http.Header)
++	form.Set("X-Amz-Credential", credential)
++	form.Set("Policy", encoded)
++	form.Set("X-Amz-Signature", getSignature(getSigningKey(zapnaPostPolicySecretKey, date, region, service), encoded))
++	if kms {
++		form.Set("X-Amz-Server-Side-Encryption", "aws:kms")
++		form.Set("X-Amz-Server-Side-Encryption-Aws-Kms-Key-Id", "zapna-upload-key")
++	}
++	return form
++}
++
++func zapnaSignedV2PostPolicy() http.Header {
++	policy := base64.StdEncoding.EncodeToString([]byte(`{"conditions":[]}`))
++	form := make(http.Header)
++	form.Set("AWSAccessKeyId", zapnaPostPolicyAccessKey)
++	form.Set("Policy", policy)
++	form.Set("Signature", calculateSignatureV2(policy, zapnaPostPolicySecretKey))
++	return form
++}

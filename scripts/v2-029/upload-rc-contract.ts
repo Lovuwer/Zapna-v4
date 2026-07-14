@@ -1,3 +1,5 @@
+import { uploadRCSeaweedPatchedImage } from "./upload-rc-seaweed-patch.ts";
+
 export const uploadRCRequiredServices = [
   "postgres",
   "openbao",
@@ -50,7 +52,7 @@ export const uploadRCServiceSecretMounts: Readonly<Record<string, readonly strin
 };
 
 export const uploadRCImages = {
-  seaweed: "chrislusf/seaweedfs:4.29@sha256:f16591b02e7a1d79dca57801405eec2c784711436edf65c0aa6394ef52800a3e",
+  seaweed: uploadRCSeaweedPatchedImage,
   openbao: "quay.io/openbao/openbao:2.5.5@sha256:e59b4c73cfce6875363d25548222819433c6ce0af9c6d3ec9ede220e905723f9",
   postgres: "postgres:16.8-alpine@sha256:b0193ab17e40d8292932955de12d15f065ac9520ac382f6e661a52068e4c27b1",
   clamd: "clamav/clamav:1.4.5@sha256:48eaad9644475c2d466ce6d4ba2da892dbd4dcd47713201d31b665364655cc3c",
