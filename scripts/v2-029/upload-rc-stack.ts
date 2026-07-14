@@ -1,5 +1,4 @@
 import process from "node:process";
-import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -20,48 +19,6 @@ import { canonicalExternalReportPath } from "./upload-rc-external-paths.ts";
 import { runFixedCommand, type FixedCommand, type FixedCommandResult } from "./upload-rc-process.ts";
 
 export { verifyComposeModel } from "./upload-rc-compose-policy.ts";
-
-const variantLocationMarker = "location ~ ^/variants/staging/([0-9a-f]{64})$ {";
-
-/**
- * Render the checked-in cache policy for the already-validated public image
- * origin. This function deliberately has no token parameter: credentials are
- * substituted from the mounted Docker secret inside the Nginx tmpfs at
- * container start, never returned by deployment tooling or written to source.
- */
-export function renderVariantCacheNginxConfig(publicBaseURL: string, source?: string): string {
-  const prefix = validatedVariantPublicPathPrefix(publicBaseURL);
-  const template = source ?? readFileSync(resolve(repoRoot(), "infra", "v2-029-upload-evidence", "nginx", "nginx.conf"), "utf8");
-  const occurrences = template.split(variantLocationMarker).length - 1;
-  if (occurrences !== 1) throw new Error("variant cache location authority is invalid");
-  return template.replace(variantLocationMarker, `location ~ ^${escapeNginxRegex(prefix)}/variants/staging/([0-9a-f]{64})$ {`);
-}
-
-function validatedVariantPublicPathPrefix(raw: string): string {
-  if (raw === "" || raw.trim() !== raw || raw.includes("?") || raw.includes("#") || /%(?![0-9a-f]{2})/i.test(raw)) {
-    throw new Error("public base URL is invalid");
-  }
-  const authority = /^https:\/\/([^/?#]+)/.exec(raw)?.[1];
-  if (authority === undefined || /[^\x00-\x7f]/.test(authority)) throw new Error("public base URL is invalid");
-  let parsed: URL;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    throw new Error("public base URL is invalid");
-  }
-  if (parsed.protocol !== "https:" || parsed.username !== "" || parsed.password !== "" || parsed.hostname === "") {
-    throw new Error("public base URL is invalid");
-  }
-  const hostname = parsed.hostname.toLowerCase().replace(/\.$/, "");
-  if (hostname === "localhost" || hostname.endsWith(".localhost") || hostname === "[::1]" || /^127\./.test(hostname)) {
-    throw new Error("public base URL is invalid");
-  }
-  return parsed.pathname.replace(/\/+$/, "");
-}
-
-function escapeNginxRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
 
 function renderSyntheticCompose(baseComposePath: string, testComposePath: string): ComposePolicyReport {
   const syntheticRoot = resolve(repoRoot(), "..", "v2-029-synthetic-compose-verify");

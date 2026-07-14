@@ -1,26 +1,32 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 const nginxRoot = dirname(fileURLToPath(import.meta.url));
-const repoRoot = resolve(nginxRoot, "..", "..", "..");
-const stackModuleURL = pathToFileURL(join(repoRoot, "scripts/v2-029/upload-rc-stack.ts")).href;
 
 async function source(name) {
   return readFile(join(nginxRoot, name), "utf8").catch(() => "");
 }
 
 function render(publicBaseURL) {
-  const script = `import * as stack from ${JSON.stringify(stackModuleURL)};
-if (typeof stack.renderVariantCacheNginxConfig !== "function") throw new Error("renderVariantCacheNginxConfig export is required");
-process.stdout.write(stack.renderVariantCacheNginxConfig(${JSON.stringify(publicBaseURL)}));`;
-  const result = spawnSync(process.execPath, ["--experimental-strip-types", "--input-type=module", "--eval", script], { encoding: "utf8" });
-  assert.equal(result.status, 0, result.stderr);
-  return result.stdout;
+  const root = mkdtempSync(join(tmpdir(), "v2-029-cache-render-sync-"));
+  try {
+    const target = join(root, "nginx.conf");
+    const result = spawnSync("sh", [
+      shellPath(join(nginxRoot, "render-cache-config.sh")),
+      publicBaseURL,
+      shellPath(join(nginxRoot, "nginx.conf")),
+      shellPath(target),
+    ], { encoding: "utf8" });
+    return { ...result, config: result.status === 0 ? readFileSync(target, "utf8") : "" };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 }
 
 function shellPath(value) {
@@ -29,8 +35,12 @@ function shellPath(value) {
 }
 
 test("renders only the exact opaque variant path for root and prefixed public bases", () => {
-  const root = render("https://images.example.test");
-  const prefixed = render("https://images.example.test/assets");
+  const rootResult = render("https://images.example.test");
+  const prefixedResult = render("https://images.example.test/assets");
+  assert.equal(rootResult.status, 0, rootResult.stderr);
+  assert.equal(prefixedResult.status, 0, prefixedResult.stderr);
+  const root = rootResult.config;
+  const prefixed = prefixedResult.config;
   const token = "a".repeat(64);
 
   assert.match(root, /location ~ \^\/variants\/staging\/\(\[0-9a-f\]\{64\}\)\$\s*\{/);
@@ -50,7 +60,8 @@ test("fails closed for public bases outside the existing HTTPS origin contract",
     "https://localhost/assets",
     "https://127.0.0.1/assets",
     " https://images.example.test/assets",
-  ]) assert.throws(() => render(invalid), /public base URL is invalid/);
+    "https://images.example.test/assets/%23stable",
+  ]) assert.notEqual(render(invalid).status, 0, invalid);
 });
 
 test("authorizes every cache HIT and MISS before using a bounded locked uri cache", async () => {
@@ -106,7 +117,9 @@ test("centralizes the authenticated origin boundary and strips caller identity",
   const sentinel = "task5-secret-sentinel";
   assert.doesNotMatch(config + common, new RegExp(sentinel));
   assert.match(common, /\$\{ORIGIN_SERVICE_TOKEN\}/);
-  assert.doesNotMatch(render("https://images.example.test"), /Bearer [^$]/);
+  const rendered = render("https://images.example.test");
+  assert.equal(rendered.status, 0, rendered.stderr);
+  assert.doesNotMatch(rendered.config, /Bearer [^$]/);
 });
 
 test("keeps ordinary public traffic non-cacheable and cannot address storage", async () => {

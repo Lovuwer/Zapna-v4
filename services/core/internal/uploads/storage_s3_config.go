@@ -82,7 +82,8 @@ func validateS3StorageConfig(config S3StorageConfig) error {
 
 	if config.PublicBaseURL != "" {
 		publicBase, err := parseS3ConfigurationURL(config.PublicBaseURL)
-		if err != nil || publicBase.Scheme != "https" || isUnsafeS3PublicBaseHost(publicBase.Hostname()) {
+		if err != nil || publicBase.Scheme != "https" || isUnsafeS3PublicBaseHost(publicBase.Hostname()) ||
+			publicBase.RawPath != "" || strings.Contains(publicBase.EscapedPath(), "%") {
 			return errS3StorageConfiguration
 		}
 	}

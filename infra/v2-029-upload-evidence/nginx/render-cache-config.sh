@@ -20,6 +20,11 @@ authority=${authority_and_path%%/*}
 case "$authority" in
   *@*|*[!A-Za-z0-9.:-]*) exit 1 ;;
 esac
+canonical_authority=$(printf '%s' "$authority" | tr '[:upper:]' '[:lower:]')
+canonical_host=${canonical_authority%%:*}
+case "$canonical_host" in
+  localhost|*.localhost|127.*) exit 1 ;;
+esac
 
 if [ "$authority_and_path" = "$authority" ]; then
   path_prefix=

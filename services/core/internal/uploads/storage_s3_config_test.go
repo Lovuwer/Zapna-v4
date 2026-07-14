@@ -141,6 +141,7 @@ func TestS3StorageConfigPreservesCoreAndPublicBaseURLPolicy(t *testing.T) {
 
 func TestS3StorageConfigAcceptsUnambiguousPublicOriginHosts(t *testing.T) {
 	for _, publicBaseURL := range []string{
+		"https://images.example.test",
 		"https://images.example.test/assets",
 		"https://123.images.example.test/assets",
 		"https://xn--bcher-kva.example/assets",
@@ -157,12 +158,16 @@ func TestS3StorageConfigAcceptsUnambiguousPublicOriginHosts(t *testing.T) {
 	}
 }
 
-func TestS3StorageConfigPreservesPercentEncodedURLPathData(t *testing.T) {
+func TestS3StorageConfigPreservesEndpointPercentEncodingButRejectsEncodedPublicBasePathData(t *testing.T) {
 	config := validS3StorageConfigForTest()
 	config.Endpoint = "https://objects.internal.example/buckets/%23private"
-	config.PublicBaseURL = "https://images.example.test/assets/%23stable"
 	if err := ValidateS3StorageConfig(config); err != nil {
-		t.Fatalf("ValidateS3StorageConfig() error = %v", err)
+		t.Fatalf("percent-encoded endpoint must remain valid: %v", err)
+	}
+
+	config.PublicBaseURL = "https://images.example.test/assets/%23stable"
+	if err := ValidateS3StorageConfig(config); err == nil {
+		t.Fatal("percent-encoded public-base path was accepted")
 	}
 }
 
