@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -531,6 +532,7 @@ test("V2-029 final upload contract gate reconciles service storefront and genera
   const checks = await apiGate.collectV2029UploadContractChecks(repoRoot, storefront);
 
   assert.deepEqual(checks.map((check) => check.code), [
+    "DRIFT-API-V2-029-RELEASED-MIGRATION-IMMUTABLE",
     "API-LINT-V2-029-ROUTES",
     "API-LINT-V2-029-PROBLEMS",
     "API-LINT-V2-029-SAFE-SCHEMAS",
@@ -538,6 +540,36 @@ test("V2-029 final upload contract gate reconciles service storefront and genera
     "API-LINT-V2-029-CLIENT-BOUNDARY",
   ]);
   assert.deepEqual(checks.filter((check) => check.status !== "pass"), []);
+});
+
+test("V2-029 released internal route migration stays immutable and variant routes use a later additive migration", async () => {
+  const repoRoot = process.cwd();
+  const releasedPath = join(repoRoot, "services/core/migrations/202607100032_v2_029_internal_route_registry.sql");
+  const released = await readFile(releasedPath);
+  assert.equal(createHash("sha256").update(released).digest("hex"), "39cbbe8cc8624774366d5d0ad0632b280f588bd52cc55cedfa19968fed410860");
+  assert.doesNotMatch(released.toString("utf8"), /00000002920[89]|variant-(?:origin|authorize)/);
+
+  const additivePath = join(repoRoot, "services/core/migrations/202607140029_v2_029_internal_route_registry.sql");
+  const additive = await readFile(additivePath, "utf8");
+  assert.match(additive, /000000029208[\s\S]*variant-origin/);
+  assert.match(additive, /000000029209[\s\S]*variant-authorize/);
+  assert.doesNotMatch(additive, /CREATE\s+(?:OR\s+REPLACE\s+)?VIEW|ready-for-parse|ready-image/i);
+});
+
+test("V2-029 API gate rejects released migration drift and scans the additive final route state", async () => {
+  const root = await createV2029ContractFixtureRoot("zapna-v2-029-released-migration");
+  const storefront = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
+  const releasedPath = join(root, "services/core/migrations/202607100032_v2_029_internal_route_registry.sql");
+  let checks = await apiGate.collectV2029UploadContractChecks(root, storefront);
+  assert.equal(checks.find((check) => check.code === "DRIFT-API-V2-029-RELEASED-MIGRATION-IMMUTABLE")?.status, "pass");
+
+  await writeFile(releasedPath, `${await readFile(releasedPath, "utf8")}\n-- forbidden released migration drift\n`);
+  checks = await apiGate.collectV2029UploadContractChecks(root, storefront);
+  assert.equal(checks.find((check) => check.code === "DRIFT-API-V2-029-RELEASED-MIGRATION-IMMUTABLE")?.status, "fail");
+
+  await rm(join(root, "services/core/migrations/202607140029_v2_029_internal_route_registry.sql"));
+  checks = await apiGate.collectV2029UploadContractChecks(root, storefront);
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-CLIENT-BOUNDARY")?.status, "fail");
 });
 
 test("V2-029 full runtime adds both private variant routes without changing storefront clients", async () => {

@@ -62,6 +62,7 @@ function validComposeModel() {
       environment: {
         ZAPNA_CORE_PUBLIC_LISTEN_ADDR: ":8080",
         ZAPNA_CORE_INTERNAL_LISTEN_ADDR: ":8443",
+        ZAPNA_CORE_INTERNAL_TLS_REQUIRED_SERVER_DNS_NAME: "zapna-variant-origin.internal",
       },
       expose: ["8080", "8443"],
       healthcheck: { test: ["CMD", "true"] },

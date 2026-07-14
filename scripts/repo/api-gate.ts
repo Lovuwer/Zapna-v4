@@ -36,6 +36,8 @@ const API_CI_PROMOTION_EVIDENCE_PATH = "docs/release/production-readiness/v2-050
 const API_VERSION_EMERGENCY_EXCEPTION_EVIDENCE_PATH = "docs/release/production-readiness/v2-050/evidence/api-version-emergency-exception.json";
 const GENERATED_PATH = "packages/api-client-ts/src/generated/core.ts";
 const MANIFEST_PATH = "packages/api-client-ts/openapi-client-manifest.json";
+const V2_029_RELEASED_INTERNAL_ROUTE_MIGRATION_PATH = "services/core/migrations/202607100032_v2_029_internal_route_registry.sql";
+const V2_029_RELEASED_INTERNAL_ROUTE_MIGRATION_SHA256 = "39cbbe8cc8624774366d5d0ad0632b280f588bd52cc55cedfa19968fed410860";
 const CLIENT_PACKAGE_PATH = "packages/api-client-ts/package.json";
 const OPENAPI_TYPESCRIPT_VERSION = "7.8.0";
 const REDOCLY_VERSION = "2.35.1";
@@ -1913,6 +1915,8 @@ export async function collectV2029UploadContractChecks(root, storefront) {
   const manifest = await readJson(join(root, MANIFEST_PATH));
   const coreAlias = await readFile(join(root, LEGACY_OPENAPI_ALIAS_PATH), "utf8");
   const storefrontText = await readFile(join(root, OPENAPI_PATH), "utf8");
+  const releasedInternalRouteMigration = await readFile(join(root, V2_029_RELEASED_INTERNAL_ROUTE_MIGRATION_PATH));
+  const releasedInternalRouteMigrationHash = createHash("sha256").update(releasedInternalRouteMigration).digest("hex");
   const migrationEntries = (await readdir(join(root, "services/core/migrations"), { withFileTypes: true }))
     .filter((entry) => entry.isFile() && /_v2_029_(?:public|internal)_route_registry\.sql$/i.test(entry.name));
   const migrationSQL = (await Promise.all(migrationEntries.map((entry) =>
@@ -2103,6 +2107,11 @@ export async function collectV2029UploadContractChecks(root, storefront) {
   }
 
   return [
+    check(releasedInternalRouteMigrationHash === V2_029_RELEASED_INTERNAL_ROUTE_MIGRATION_SHA256,
+      "DRIFT-API-V2-029-RELEASED-MIGRATION-IMMUTABLE",
+      "The released V2-029 internal route migration remains byte-identical.",
+      "Restore the released V2-029 internal route migration and place new route rows in a later additive migration.",
+      [V2_029_RELEASED_INTERNAL_ROUTE_MIGRATION_PATH]),
     check(routeFindings.length === 0, "API-LINT-V2-029-ROUTES", "V2-029 full-service and storefront route boundaries reconcile exactly.", `Fix V2-029 route reconciliation: ${routeFindings.join("; ")}.`, [SERVICE_OPENAPI_PATH, OPENAPI_PATH, "services/core/internal/api/route_record.go", "services/core/migrations"]),
     check(problemFindings.length === 0, "API-LINT-V2-029-PROBLEMS", "V2-029 publishes the ten exact stable problem contracts.", `Fix V2-029 problem contracts: ${problemFindings.join("; ")}.`, [SERVICE_OPENAPI_PATH, "services/core/internal/uploadcontract/problem.go"]),
     check(schemaFindings.length === 0, "API-LINT-V2-029-SAFE-SCHEMAS", "V2-029 response schemas retain only safe upload metadata and immediate no-store transfer material.", `Fix V2-029 safe schema boundary: ${schemaFindings.join("; ")}.`, [SERVICE_OPENAPI_PATH, OPENAPI_PATH]),

@@ -288,7 +288,7 @@ function validateSyntheticFixture(root: string, repoRoot: string, runtimeTokenRe
   if (readFileSync(join(canonical, "upload_provider_environment"), "utf8") !== exactSyntheticProviderEnvironment) throw new Error("synthetic provider environment is invalid");
   const ca = new X509Certificate(readFileSync(join(canonical, "internal_ca_cert.pem")));
   if (!ca.ca || ca.subject !== syntheticCASubject || ca.issuer !== syntheticCASubject || !ca.verify(ca.publicKey)) throw new Error("synthetic certificate authority is invalid");
-  for (const [name, host] of [["seaweed", "seaweed"], ["storage_ingress", "storage-ingress"], ["openbao", "openbao"], ["core_internal", "core"]]) {
+  for (const [name, host] of [["seaweed", "seaweed"], ["storage_ingress", "storage-ingress"], ["openbao", "openbao"], ["core_internal", "zapna-variant-origin.internal"]]) {
     const certificate = new X509Certificate(readFileSync(join(canonical, `${name}_tls_cert.pem`)));
     const privateKey = createPrivateKey(readFileSync(join(canonical, `${name}_tls_key.pem`)));
     if (!certificate.subject.includes("O=SYNTHETIC TEST ONLY") || !certificate.checkHost(host) || !certificate.verify(ca.publicKey) || !certificate.checkPrivateKey(privateKey)) throw new Error("synthetic service certificate is invalid");
@@ -498,7 +498,7 @@ function generateSyntheticPKI() {
   ca.sign(caKeys.privateKey, forge.md.sha256.create());
 
   const services = {};
-  for (const [name, host] of [["seaweed", "seaweed"], ["storage_ingress", "storage-ingress"], ["openbao", "openbao"], ["core_internal", "core"]]) {
+  for (const [name, host] of [["seaweed", "seaweed"], ["storage_ingress", "storage-ingress"], ["openbao", "openbao"], ["core_internal", "zapna-variant-origin.internal"]]) {
     const keys = forge.pki.rsa.generateKeyPair(2048);
     const certificate = forge.pki.createCertificate();
     certificate.publicKey = keys.publicKey;

@@ -9,10 +9,12 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"io"
 	"net"
-	"os"
 	"strings"
 	"time"
+
+	"github.com/zapna/core/internal/safefile"
 )
 
 var errServerConfiguration = errors.New("TLS server configuration is invalid")
@@ -23,6 +25,7 @@ type ServerConfig struct {
 	CertificateFile       string
 	PrivateKeyFile        string
 	ClientCAFile          string
+	RequiredServerDNSName string
 	RequiredClientDNSName string
 }
 
@@ -45,8 +48,11 @@ func NewServerTLSConfig(config ServerConfig) (*tls.Config, error) {
 	if err != nil || len(pair.Certificate) == 0 {
 		return nil, errServerConfiguration
 	}
+	requiredServerDNSName := strings.TrimSpace(config.RequiredServerDNSName)
 	leaf, err := x509.ParseCertificate(pair.Certificate[0])
-	if err != nil || !validServerLeaf(leaf, time.Now().UTC()) {
+	if err != nil || !validExactDNSName(requiredServerDNSName) || !validServerLeaf(leaf, time.Now().UTC()) ||
+		leaf.VerifyHostname(requiredServerDNSName) != nil || len(leaf.DNSNames) != 1 || leaf.DNSNames[0] != requiredServerDNSName ||
+		len(leaf.IPAddresses) != 0 || len(leaf.EmailAddresses) != 0 || len(leaf.URIs) != 0 {
 		return nil, errServerConfiguration
 	}
 	pair.Leaf = leaf
@@ -62,12 +68,13 @@ func readTLSSecretFile(path string) ([]byte, error) {
 	if path == "" {
 		return nil, errServerConfiguration
 	}
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maximumTLSSecretFileBytes {
+	file, err := safefile.OpenWithinParent(path)
+	if err != nil {
 		return nil, errServerConfiguration
 	}
-	contents, err := os.ReadFile(path)
-	if err != nil || int64(len(contents)) != info.Size() {
+	defer file.Close()
+	contents, err := io.ReadAll(io.LimitReader(file, maximumTLSSecretFileBytes+1))
+	if err != nil || len(contents) == 0 || int64(len(contents)) > maximumTLSSecretFileBytes {
 		return nil, errServerConfiguration
 	}
 	return contents, nil

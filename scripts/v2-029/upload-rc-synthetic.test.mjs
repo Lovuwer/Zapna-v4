@@ -495,7 +495,7 @@ test("generate-test-secrets creates bounded SAN-correct SYNTHETIC fixtures with 
       const filename = `${service}_tls_cert.pem`;
       const keyFilename = `${service}_tls_key.pem`;
       const certificate = new X509Certificate(readFileSync(join(root, filename)));
-      const host = service === "storage_ingress" ? "storage-ingress" : service === "core_internal" ? "core" : service;
+      const host = service === "storage_ingress" ? "storage-ingress" : service === "core_internal" ? "zapna-variant-origin.internal" : service;
       assert.ok(certificate.checkHost(host), `${filename} missing ${host} SAN`);
       assert.equal(certificate.verify(ca.publicKey), true);
       assert.equal(certificate.checkPrivateKey(createPrivateKey(readFileSync(join(root, keyFilename)))), true);

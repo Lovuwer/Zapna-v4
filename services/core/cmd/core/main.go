@@ -56,6 +56,7 @@ type runtimeConfig struct {
 	InternalTLSCertFile               string
 	InternalTLSKeyFile                string
 	InternalTLSClientCAFile           string
+	InternalTLSRequiredServerDNS      string
 	InternalTLSRequiredClientSAN      string
 	Environment                       string
 	Listener                          string
@@ -232,7 +233,8 @@ func run(ctx context.Context, args []string, lookup envLookup) error {
 	}
 	internalTLS, err := transporttls.NewServerTLSConfig(transporttls.ServerConfig{
 		CertificateFile: config.InternalTLSCertFile, PrivateKeyFile: config.InternalTLSKeyFile,
-		ClientCAFile: config.InternalTLSClientCAFile, RequiredClientDNSName: config.InternalTLSRequiredClientSAN,
+		ClientCAFile: config.InternalTLSClientCAFile, RequiredServerDNSName: config.InternalTLSRequiredServerDNS,
+		RequiredClientDNSName: config.InternalTLSRequiredClientSAN,
 	})
 	if err != nil {
 		return errors.New("private listener TLS configuration unavailable")
@@ -281,6 +283,7 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		InternalTLSCertFile:               strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_CERT_FILE", "")),
 		InternalTLSKeyFile:                strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_KEY_FILE", "")),
 		InternalTLSClientCAFile:           strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_CLIENT_CA_FILE", "")),
+		InternalTLSRequiredServerDNS:      strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_REQUIRED_SERVER_DNS_NAME", "")),
 		InternalTLSRequiredClientSAN:      strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_REQUIRED_CLIENT_SAN", "")),
 		Environment:                       stringFromEnv(lookup, "ZAPNA_CORE_ENVIRONMENT", api.EnvironmentLocal),
 		Listener:                          stringFromEnv(lookup, "ZAPNA_CORE_LISTENER", api.ListenerPublic),
