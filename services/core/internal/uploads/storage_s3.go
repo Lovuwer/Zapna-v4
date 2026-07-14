@@ -456,7 +456,20 @@ func processedVariantProviderAttributesMatch(
 		validProcessedVariantContentLength(*output.ContentLength, maximumBytes) &&
 		processedVariantChecksumMatches(referenceContext.SHA256, aws.ToString(output.ChecksumSHA256)) &&
 		processedVariantMetadataMatches(output.Metadata, referenceContext) &&
-		boundedExact(aws.ToString(output.ETag), maxProcessedVariantETagBytes)
+		validProcessedVariantStrongEntityTag(aws.ToString(output.ETag))
+}
+
+func validProcessedVariantStrongEntityTag(value string) bool {
+	if len(value) < 3 || len(value) > maxProcessedVariantETagBytes ||
+		value[0] != '"' || value[len(value)-1] != '"' {
+		return false
+	}
+	for _, character := range []byte(value[1 : len(value)-1]) {
+		if character < 0x21 || character > 0x7e || character == '"' {
+			return false
+		}
+	}
+	return true
 }
 
 func validProcessedVariantContentType(contentType string) bool {

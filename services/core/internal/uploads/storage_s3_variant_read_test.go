@@ -70,8 +70,22 @@ func TestS3StorageProcessedVariantReadRejectsProviderDriftAndClosesBody(t *testi
 		{name: "different KMS authority", mutate: func(output *s3.GetObjectOutput) { output.SSEKMSKeyId = aws.String("openbao/transit/other") }},
 		{name: "missing ETag", mutate: func(output *s3.GetObjectOutput) { output.ETag = nil }},
 		{name: "empty ETag", mutate: func(output *s3.GetObjectOutput) { output.ETag = aws.String("") }},
-		{name: "noncanonical ETag", mutate: func(output *s3.GetObjectOutput) { output.ETag = aws.String(" variant-etag ") }},
-		{name: "oversized ETag", mutate: func(output *s3.GetObjectOutput) { output.ETag = aws.String(strings.Repeat("e", 1025)) }},
+		{name: "unquoted ETag", mutate: func(output *s3.GetObjectOutput) { output.ETag = aws.String("variant-etag") }},
+		{name: "weak ETag", mutate: func(output *s3.GetObjectOutput) { output.ETag = aws.String(`W/"variant-etag"`) }},
+		{name: "empty quoted ETag", mutate: func(output *s3.GetObjectOutput) { output.ETag = aws.String(`""`) }},
+		{name: "unterminated ETag", mutate: func(output *s3.GetObjectOutput) { output.ETag = aws.String(`"variant-etag`) }},
+		{name: "trailing ETag data", mutate: func(output *s3.GetObjectOutput) { output.ETag = aws.String(`"variant-etag"junk`) }},
+		{name: "embedded quote", mutate: func(output *s3.GetObjectOutput) { output.ETag = aws.String(`"variant"etag"`) }},
+		{name: "carriage return", mutate: func(output *s3.GetObjectOutput) { output.ETag = aws.String("\"variant\retag\"") }},
+		{name: "line feed", mutate: func(output *s3.GetObjectOutput) { output.ETag = aws.String("\"variant\netag\"") }},
+		{name: "tab", mutate: func(output *s3.GetObjectOutput) { output.ETag = aws.String("\"variant\tetag\"") }},
+		{name: "space", mutate: func(output *s3.GetObjectOutput) { output.ETag = aws.String(`"variant etag"`) }},
+		{name: "nul", mutate: func(output *s3.GetObjectOutput) { output.ETag = aws.String("\"variant\x00etag\"") }},
+		{name: "unit separator", mutate: func(output *s3.GetObjectOutput) { output.ETag = aws.String("\"variant\x1fetag\"") }},
+		{name: "delete control", mutate: func(output *s3.GetObjectOutput) { output.ETag = aws.String("\"variant\x7fetag\"") }},
+		{name: "non-ASCII", mutate: func(output *s3.GetObjectOutput) { output.ETag = aws.String(`"variant-étag"`) }},
+		{name: "noncanonical ETag", mutate: func(output *s3.GetObjectOutput) { output.ETag = aws.String(" \"variant-etag\" ") }},
+		{name: "oversized ETag", mutate: func(output *s3.GetObjectOutput) { output.ETag = aws.String(`"` + strings.Repeat("e", 1023) + `"`) }},
 	}
 
 	for _, test := range tests {
@@ -92,6 +106,24 @@ func TestS3StorageProcessedVariantReadRejectsProviderDriftAndClosesBody(t *testi
 				t.Fatalf("storage error disclosed provider authority: %v", err)
 			}
 		})
+	}
+}
+
+func TestS3StorageProcessedVariantReadPreservesStrongProviderETag(t *testing.T) {
+	body := &trackingReadCloser{Reader: strings.NewReader("png")}
+	output := validProcessedVariantGetOutput(referenceContextDigest, body)
+	output.ETag = aws.String(`"0123456789abcdef-2"`)
+	storage, _, referenceContext, sealed := newS3ProcessedVariantReadTestStorage(t, output, nil)
+
+	object, err := storage.OpenProcessedVariant(context.Background(), referenceContext, sealed, 3)
+	if err != nil {
+		t.Fatalf("OpenProcessedVariant: %v", err)
+	}
+	if object.ETag != `"0123456789abcdef-2"` {
+		t.Fatalf("processed variant ETag = %q", object.ETag)
+	}
+	if err := object.Body.Close(); err != nil || !body.closed {
+		t.Fatalf("close processed variant = %v, closed=%v", err, body.closed)
 	}
 }
 
