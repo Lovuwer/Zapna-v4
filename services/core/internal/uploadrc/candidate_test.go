@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image/png"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/zapna/core/internal/uploads"
@@ -137,5 +138,28 @@ func TestSeedCacheCandidateFailsClosedAtEveryWorkflowBoundary(t *testing.T) {
 				t.Fatalf("evidence/error = %#v/%v", evidence, err)
 			}
 		})
+	}
+}
+
+func TestCandidateFailureStagePreservesClassificationAndCauseWithoutLeakingIt(t *testing.T) {
+	secretCause := errors.New("postgres://user:secret-bearing-password@database/provider-detail")
+	_, err := SeedCacheCandidate(context.Background(), "018f5ce2-3154-7d01-8000-000000000030", CandidateDependencies{
+		Bootstrap: func(context.Context, uploads.Scope, string) error { return secretCause },
+		Create: func(context.Context, uploads.CreateUploadCommand) (uploads.CreateUploadResult, error) {
+			return uploads.CreateUploadResult{}, nil
+		},
+		Transfer: func(context.Context, uploads.UploadTransferTarget, []byte) error { return nil },
+		Finalize: func(context.Context, uploads.FinalizeUploadCommand) (uploads.FinalizeUploadResult, error) {
+			return uploads.FinalizeUploadResult{}, nil
+		},
+	})
+	if CandidateFailureStageOf(err) != CandidateFailureBootstrap {
+		t.Fatalf("failure stage = %q", CandidateFailureStageOf(err))
+	}
+	if !errors.Is(err, ErrCandidateWorkflow) || !errors.Is(err, secretCause) {
+		t.Fatalf("failure chain does not preserve classification/cause: %v", err)
+	}
+	if strings.Contains(err.Error(), secretCause.Error()) || strings.Contains(err.Error(), "secret-bearing-password") {
+		t.Fatalf("failure text leaked wrapped cause: %q", err.Error())
 	}
 }

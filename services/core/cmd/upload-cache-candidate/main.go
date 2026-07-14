@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"regexp"
@@ -24,26 +25,31 @@ func main() {
 }
 
 func runCLI(ctx context.Context, args []string, lookup func(string) string, stdout io.Writer, stderr io.Writer, seed candidateSeeder) int {
-	fail := func() int {
-		_, _ = io.WriteString(stderr, "cache candidate failed\n")
+	fail := func(stage uploadrc.CandidateFailureStage) int {
+		if stderr != nil {
+			_, _ = fmt.Fprintf(stderr, "cache candidate failed stage=%s\n", stage)
+		}
 		return 1
 	}
 	if len(args) != 0 || lookup == nil || stdout == nil || stderr == nil || seed == nil {
-		return fail()
+		return fail(uploadrc.CandidateFailureConfiguration)
 	}
 	config, err := uploadrc.LoadCandidateRuntimeConfig(lookup)
 	if err != nil {
-		return fail()
+		return fail(uploadrc.CandidateFailureStageOf(err))
 	}
 	evidence, err := seed(ctx, uuid.NewString(), config)
-	if err != nil || evidence.SchemaVersion != "v2-029.cache-candidate.v1" ||
+	if err != nil {
+		return fail(uploadrc.CandidateFailureStageOf(err))
+	}
+	if evidence.SchemaVersion != "v2-029.cache-candidate.v1" ||
 		!lowercaseSHA256.MatchString(evidence.UploadIDHash) || evidence.State != uploads.StateScanQueued {
-		return fail()
+		return fail(uploadrc.CandidateFailureEvidence)
 	}
 	encoder := json.NewEncoder(stdout)
 	encoder.SetEscapeHTML(false)
 	if err := encoder.Encode(evidence); err != nil {
-		return fail()
+		return fail(uploadrc.CandidateFailureEvidence)
 	}
 	return 0
 }

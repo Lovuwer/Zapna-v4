@@ -64,23 +64,23 @@ func SeedProductionCacheCandidate(ctx context.Context, requestID string, config 
 	}
 	pool, err := pgxpool.New(ctx, config.DatabaseURL)
 	if err != nil {
-		return CandidateEvidence{}, ErrCandidateConfiguration
+		return CandidateEvidence{}, candidateFailure(CandidateFailureConfiguration, ErrCandidateConfiguration, err)
 	}
 	defer pool.Close()
 	if err := pool.Ping(ctx); err != nil {
-		return CandidateEvidence{}, ErrCandidateConfiguration
+		return CandidateEvidence{}, candidateFailure(CandidateFailureConfiguration, ErrCandidateConfiguration, err)
 	}
 	keyring, err := uploads.LoadStorageReferenceKeyringFile(config.KeyringFile)
 	if err != nil {
-		return CandidateEvidence{}, ErrCandidateConfiguration
+		return CandidateEvidence{}, candidateFailure(CandidateFailureConfiguration, ErrCandidateConfiguration, err)
 	}
 	storage, err := uploads.NewS3Storage(ctx, config.Storage, keyring)
 	if err != nil {
-		return CandidateEvidence{}, ErrCandidateConfiguration
+		return CandidateEvidence{}, candidateFailure(CandidateFailureConfiguration, ErrCandidateConfiguration, err)
 	}
 	client, err := transporttls.NewClient(config.Storage.TLSCAFile)
 	if err != nil {
-		return CandidateEvidence{}, ErrCandidateConfiguration
+		return CandidateEvidence{}, candidateFailure(CandidateFailureConfiguration, ErrCandidateConfiguration, err)
 	}
 	client.Timeout = 30 * time.Second
 	store := uploads.NewPostgresUploadStore(pool)

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/zapna/core/internal/uploadrc"
+	"github.com/zapna/core/internal/uploads"
 )
 
 func TestRunCLIEmitsOnlyBoundedCandidateEvidence(t *testing.T) {
@@ -27,34 +28,72 @@ func TestRunCLIEmitsOnlyBoundedCandidateEvidence(t *testing.T) {
 	}
 }
 
-func TestRunCLIFailsClosed(t *testing.T) {
+func TestRunCLIFailsClosedWithOneAllowlistedStageAndNoWrappedCause(t *testing.T) {
+	secretCause := errors.New("postgres://user:secret-bearing-password@database/provider-detail")
 	for _, test := range []struct {
-		name   string
+		stage  string
 		args   []string
 		mutate func(map[string]string)
 		seed   candidateSeeder
 	}{
-		{name: "arguments", args: []string{"unexpected"}, mutate: func(map[string]string) {}, seed: func(context.Context, string, uploadrc.CandidateRuntimeConfig) (uploadrc.CandidateEvidence, error) {
+		{stage: "configuration", args: []string{"unexpected"}, mutate: func(map[string]string) {}, seed: func(context.Context, string, uploadrc.CandidateRuntimeConfig) (uploadrc.CandidateEvidence, error) {
 			return uploadrc.CandidateEvidence{}, nil
 		}},
-		{name: "configuration", mutate: func(values map[string]string) { delete(values, "ZAPNA_DATABASE_URL") }, seed: func(context.Context, string, uploadrc.CandidateRuntimeConfig) (uploadrc.CandidateEvidence, error) {
+		{stage: "bootstrap", mutate: func(map[string]string) {}, seed: workflowFailureSeeder("bootstrap", secretCause)},
+		{stage: "create", mutate: func(map[string]string) {}, seed: workflowFailureSeeder("create", secretCause)},
+		{stage: "transfer", mutate: func(map[string]string) {}, seed: workflowFailureSeeder("transfer", secretCause)},
+		{stage: "finalize", mutate: func(map[string]string) {}, seed: workflowFailureSeeder("finalize", secretCause)},
+		{stage: "evidence", mutate: func(map[string]string) {}, seed: func(context.Context, string, uploadrc.CandidateRuntimeConfig) (uploadrc.CandidateEvidence, error) {
 			return uploadrc.CandidateEvidence{}, nil
 		}},
-		{name: "workflow", mutate: func(map[string]string) {}, seed: func(context.Context, string, uploadrc.CandidateRuntimeConfig) (uploadrc.CandidateEvidence, error) {
-			return uploadrc.CandidateEvidence{}, errors.New("provider detail")
+		{stage: "unknown", mutate: func(map[string]string) {}, seed: func(context.Context, string, uploadrc.CandidateRuntimeConfig) (uploadrc.CandidateEvidence, error) {
+			return uploadrc.CandidateEvidence{}, secretCause
 		}},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		t.Run(test.stage, func(t *testing.T) {
 			values := validCandidateEnvironment()
 			test.mutate(values)
 			var stdout, stderr strings.Builder
 			if code := runCLI(context.Background(), test.args, func(name string) string { return values[name] }, &stdout, &stderr, test.seed); code == 0 {
 				t.Fatal("runCLI unexpectedly succeeded")
 			}
-			if stdout.Len() != 0 || stderr.String() != "cache candidate failed\n" || strings.Contains(stderr.String(), "provider detail") {
+			if stdout.Len() != 0 || stderr.String() != "cache candidate failed stage="+test.stage+"\n" || strings.Contains(stderr.String(), "provider-detail") || strings.Contains(stderr.String(), "secret-bearing-password") {
 				t.Fatalf("failure output stdout=%q stderr=%q", stdout.String(), stderr.String())
 			}
 		})
+	}
+}
+
+func workflowFailureSeeder(stage string, cause error) candidateSeeder {
+	return func(ctx context.Context, requestID string, _ uploadrc.CandidateRuntimeConfig) (uploadrc.CandidateEvidence, error) {
+		dependencies := uploadrc.CandidateDependencies{
+			Bootstrap: func(context.Context, uploads.Scope, string) error { return nil },
+			Create: func(context.Context, uploads.CreateUploadCommand) (uploads.CreateUploadResult, error) {
+				return uploads.CreateUploadResult{
+					UploadID: "018f5ce2-3154-7d01-8000-000000000029",
+					Transfer: uploads.UploadTransferTarget{URL: "https://storage.example.test/upload", Fields: map[string]string{"policy": "opaque"}},
+				}, nil
+			},
+			Transfer: func(context.Context, uploads.UploadTransferTarget, []byte) error { return nil },
+			Finalize: func(context.Context, uploads.FinalizeUploadCommand) (uploads.FinalizeUploadResult, error) {
+				return uploads.FinalizeUploadResult{Metadata: uploads.SafeMetadata{State: uploads.StateScanQueued}}, nil
+			},
+		}
+		switch stage {
+		case "bootstrap":
+			dependencies.Bootstrap = func(context.Context, uploads.Scope, string) error { return cause }
+		case "create":
+			dependencies.Create = func(context.Context, uploads.CreateUploadCommand) (uploads.CreateUploadResult, error) {
+				return uploads.CreateUploadResult{}, cause
+			}
+		case "transfer":
+			dependencies.Transfer = func(context.Context, uploads.UploadTransferTarget, []byte) error { return cause }
+		case "finalize":
+			dependencies.Finalize = func(context.Context, uploads.FinalizeUploadCommand) (uploads.FinalizeUploadResult, error) {
+				return uploads.FinalizeUploadResult{}, cause
+			}
+		}
+		return uploadrc.SeedCacheCandidate(ctx, requestID, dependencies)
 	}
 }
 

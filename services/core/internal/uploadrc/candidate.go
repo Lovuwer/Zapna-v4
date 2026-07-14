@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -49,14 +48,14 @@ type CandidateEvidence struct {
 func SeedCacheCandidate(ctx context.Context, requestID string, dependencies CandidateDependencies) (CandidateEvidence, error) {
 	requestID = strings.TrimSpace(requestID)
 	if requestID == "" || dependencies.Bootstrap == nil || dependencies.Create == nil || dependencies.Transfer == nil || dependencies.Finalize == nil {
-		return CandidateEvidence{}, ErrCandidateWorkflow
+		return CandidateEvidence{}, candidateFailure(CandidateFailureConfiguration, ErrCandidateWorkflow, nil)
 	}
 	if err := dependencies.Bootstrap(ctx, SyntheticCacheScope, SyntheticCacheActorID); err != nil {
-		return CandidateEvidence{}, fmt.Errorf("%w: bootstrap", ErrCandidateWorkflow)
+		return CandidateEvidence{}, candidateFailure(CandidateFailureBootstrap, ErrCandidateWorkflow, err)
 	}
 	body := DeterministicCandidatePNG()
 	if len(body) == 0 {
-		return CandidateEvidence{}, ErrCandidateWorkflow
+		return CandidateEvidence{}, candidateFailure(CandidateFailureEvidence, ErrCandidateWorkflow, nil)
 	}
 	digest := CandidatePNGChecksum()
 	requestHashDigest := sha256.Sum256([]byte(candidateUploadID + "\x00" + digest))
@@ -70,10 +69,10 @@ func SeedCacheCandidate(ctx context.Context, requestID string, dependencies Cand
 		IdempotencyKey: candidateUploadID, RequestHash: "sha256:" + hex.EncodeToString(requestHashDigest[:]),
 	})
 	if err != nil || strings.TrimSpace(created.UploadID) == "" || strings.TrimSpace(created.Transfer.URL) == "" {
-		return CandidateEvidence{}, fmt.Errorf("%w: create", ErrCandidateWorkflow)
+		return CandidateEvidence{}, candidateFailure(CandidateFailureCreate, ErrCandidateWorkflow, err)
 	}
 	if err := dependencies.Transfer(ctx, created.Transfer, body); err != nil {
-		return CandidateEvidence{}, fmt.Errorf("%w: transfer", ErrCandidateWorkflow)
+		return CandidateEvidence{}, candidateFailure(CandidateFailureTransfer, ErrCandidateWorkflow, err)
 	}
 	finalized, err := dependencies.Finalize(ctx, uploads.FinalizeUploadCommand{
 		Request: uploads.UploadRequestContext{
@@ -82,7 +81,7 @@ func SeedCacheCandidate(ctx context.Context, requestID string, dependencies Cand
 		UploadID: created.UploadID,
 	})
 	if err != nil || finalized.Metadata.State != uploads.StateScanQueued {
-		return CandidateEvidence{}, fmt.Errorf("%w: finalize", ErrCandidateWorkflow)
+		return CandidateEvidence{}, candidateFailure(CandidateFailureFinalize, ErrCandidateWorkflow, err)
 	}
 	idHash := sha256.Sum256([]byte(created.UploadID))
 	return CandidateEvidence{
