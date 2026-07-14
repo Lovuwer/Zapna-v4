@@ -664,19 +664,35 @@ func TestS3StorageProcessedVariantPutRequiresExactKMSAuthority(t *testing.T) {
 	}
 }
 
-func TestS3StorageProcessedVariantPutCleansExactRejectedVersionAuthority(t *testing.T) {
-	const returnedVersion = "variant-version "
-	storage, client, refContext := newS3ProcessedVariantTestStorage(t, &s3.HeadObjectOutput{}, &smithy.GenericAPIError{Code: "NotFound", Message: "missing"}, &s3.PutObjectOutput{
-		VersionId: aws.String(returnedVersion), ServerSideEncryption: types.ServerSideEncryptionAwsKms, SSEKMSKeyId: aws.String("openbao/transit/zapna-uploads"),
-	})
-	result, err := storage.PutProcessedVariant(context.Background(), refContext, processedVariantWrite{
-		Name: VariantThumbnail, ContentType: MIMEImagePNG, SizeBytes: 3, SHA256: strings.Repeat("ab", 32), Body: strings.NewReader("png"),
-	})
-	if !reflect.DeepEqual(result, processedVariantWriteResult{}) || !errors.Is(err, errS3StorageOperation) {
-		t.Fatalf("PutProcessedVariant result=%+v error=%v", result, err)
-	}
-	if client.deleteInput == nil || aws.ToString(client.deleteInput.VersionId) != returnedVersion {
-		t.Fatalf("rejected PutObject version cleanup = %#v, want exact %q", client.deleteInput, returnedVersion)
+func TestS3StorageProcessedVariantIndeterminateVersionCleanupRemainsPossiblyRetained(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		versionID *string
+	}{
+		{name: "missing version", versionID: nil},
+		{name: "empty version", versionID: aws.String("")},
+		{name: "noncanonical version", versionID: aws.String("variant-version ")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			storage, client, refContext := newS3ProcessedVariantTestStorage(t, &s3.HeadObjectOutput{}, &smithy.GenericAPIError{Code: "NotFound", Message: "missing"}, &s3.PutObjectOutput{
+				VersionId: test.versionID, ServerSideEncryption: types.ServerSideEncryptionAwsKms, SSEKMSKeyId: aws.String("openbao/transit/zapna-uploads"),
+			})
+			result, err := storage.PutProcessedVariant(context.Background(), refContext, processedVariantWrite{
+				Name: VariantThumbnail, ContentType: MIMEImagePNG, SizeBytes: 3, SHA256: strings.Repeat("ab", 32), Body: strings.NewReader("png"),
+			})
+			if !result.Created || !result.possiblyRetained() || !errors.Is(err, errS3StorageOperation) {
+				t.Fatalf("PutProcessedVariant result=%+v error=%v, want possible retention", result, err)
+			}
+			if result.PublicReference != "" || result.OpaqueReference != "" || len(result.StorageReferenceEnvelope) != 0 {
+				t.Fatalf("indeterminate cleanup disclosed authority: %+v", result)
+			}
+			if client.deleteInput == nil || aws.ToString(client.deleteInput.VersionId) != aws.ToString(test.versionID) {
+				t.Fatalf("rejected PutObject cleanup = %#v, want version %q", client.deleteInput, aws.ToString(test.versionID))
+			}
+			if strings.Contains(err.Error(), "openbao") || strings.Contains(err.Error(), "arn:aws") {
+				t.Fatalf("storage error disclosed key authority: %v", err)
+			}
+		})
 	}
 }
 

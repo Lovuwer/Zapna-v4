@@ -1214,8 +1214,12 @@ func TestV2029UploadLeaseRecoveryAndFencing(t *testing.T) {
 				UploadID: imageID, ExpectedWorkVersion: resumed.WorkVersion, LeaseOwner: "image-c",
 				VariantIDs: variantIDs, VariantNames: []string{"thumbnail", "listing", "detail"},
 				ContentSHA256s: variantHashes, WidthPixels: []int32{64, 320, 1024},
-				HeightPixels:     []int32{64, 320, 1024},
-				PublicReferences: []string{"media/test/thumb", "media/test/listing", "media/test/detail"},
+				HeightPixels: []int32{64, 320, 1024},
+				PublicReferences: []string{
+					"/variants/staging/" + variantOpaqueReferences[0],
+					"/variants/staging/" + variantOpaqueReferences[1],
+					"/variants/staging/" + variantOpaqueReferences[2],
+				},
 				OpaqueReferences: variantOpaqueReferences, StorageReferenceEnvelopes: variantStorageReferences,
 				CreatedAt: now.Add(4 * time.Second),
 			})

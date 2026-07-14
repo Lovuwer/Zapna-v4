@@ -24,8 +24,9 @@ type storageReferenceKeyFile struct {
 	KeyBase64 string `json:"key_base64"`
 }
 
-// LoadStorageReferenceKeyringFile loads the V2-029 release-candidate mounted
-// keyring without exposing key material through environment configuration.
+// LoadStorageReferenceKeyringFile loads the V2-029 production-mounted keyring
+// without exposing key material through environment configuration. Synthetic
+// release-candidate keyrings are never production activation authority.
 func LoadStorageReferenceKeyringFile(path string) (*StorageReferenceKeyring, error) {
 	data, err := safefile.ReadExactLineWithinParent(path, maximumStorageReferenceKeyringFileBytes)
 	if err != nil {
@@ -39,7 +40,7 @@ func LoadStorageReferenceKeyringFile(path string) (*StorageReferenceKeyring, err
 	}
 	if err := decoder.Decode(&struct{}{}); err != io.EOF ||
 		document.SchemaVersion != "v2-029.storage-reference-keyring.v1" ||
-		document.Synthetic == nil || document.Primary == nil || document.DecryptOnly == nil ||
+		document.Synthetic == nil || *document.Synthetic || document.Primary == nil || document.DecryptOnly == nil ||
 		len(*document.DecryptOnly) > 16 {
 		return nil, errors.New("storage reference keyring invalid")
 	}

@@ -393,7 +393,8 @@ func (storage *s3Storage) PutProcessedVariant(
 }
 
 func (storage *s3Storage) cleanupRejectedProcessedVariant(ctx context.Context, input *s3.DeleteObjectInput) processedVariantWriteResult {
-	if _, err := storage.client.DeleteObject(ctx, input); err != nil {
+	exactVersionDeleted := input != nil && input.VersionId != nil && validImmutableProviderVersion(aws.ToString(input.VersionId))
+	if _, err := storage.client.DeleteObject(ctx, input); err != nil || !exactVersionDeleted {
 		return processedVariantWriteResult{Created: true, retentionDisposition: processedVariantPossiblyRetained}
 	}
 	return processedVariantWriteResult{}

@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func TestLoadStorageReferenceKeyringFileUsesReleaseCandidateFormatAndRemovalDeniesUse(t *testing.T) {
+func TestLoadStorageReferenceKeyringFileUsesProductionFormatAndRemovalDeniesUse(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "storage-reference-keyring.json")
 	primary := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x91}, 32))
 	old := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x92}, 32))
@@ -32,12 +32,14 @@ func TestLoadStorageReferenceKeyringFileUsesReleaseCandidateFormatAndRemovalDeni
 
 func TestLoadStorageReferenceKeyringFileRejectsNoncanonicalOrUnboundedInput(t *testing.T) {
 	primary := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x93}, 32))
-	valid := fmt.Sprintf(`{"schema_version":"v2-029.storage-reference-keyring.v1","synthetic":true,"primary":{"id":"primary","key_base64":%q},"decrypt_only":[]}`, primary)
+	valid := fmt.Sprintf(`{"schema_version":"v2-029.storage-reference-keyring.v1","synthetic":false,"primary":{"id":"primary","key_base64":%q},"decrypt_only":[]}`, primary)
 	for _, test := range []struct {
 		name string
 		data string
 	}{
-		{name: "unknown field", data: strings.Replace(valid, `"synthetic":true`, `"synthetic":true,"secret":"forbidden"`, 1)},
+		{name: "synthetic release-candidate keyring", data: strings.Replace(valid, `"synthetic":false`, `"synthetic":true`, 1)},
+		{name: "missing production marker", data: strings.Replace(valid, `,"synthetic":false`, "", 1)},
+		{name: "unknown field", data: strings.Replace(valid, `"synthetic":false`, `"synthetic":false,"secret":"forbidden"`, 1)},
 		{name: "wrong schema", data: strings.Replace(valid, "v2-029.storage-reference-keyring.v1", "v2-029.storage-reference-keyring.v0", 1)},
 		{name: "multiline", data: strings.Replace(valid, `,"primary"`, ",\n\"primary\"", 1)},
 		{name: "nul", data: valid + "\x00"},
