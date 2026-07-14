@@ -98,7 +98,15 @@
 
 ### Task 1: Persist A Version-Pinned Sealed Variant Reference
 
-- [ ] **Step 1: Add a failing migration/DB integration test**
+This task owns the complete write-side authority required for the migration to
+be safe at launch. That includes the shared canonical envelope primitive, the
+variant-specific sealed-reference domain, the expanded processed-variant write
+result, exact-version HEAD/sealing for new writes and legacy activation, and
+atomic worker persistence. Task 2 owns only the subsequent version-pinned read
+path. This boundary avoids both a transient nullable-authority worker path and a
+CLI-local storage implementation.
+
+- [ ] **Step 1: Add failing migration/DB, variant-reference, S3 write/activation, and worker persistence tests**
 
 The additive column is internal and never selected by safe/public queries:
 
@@ -166,23 +174,34 @@ static service credential is not falsely claimed to be replay-proof.
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     Push-Location services/core
     go test ./internal/db -run "TestV2029.*Variant.*Storage" -count=1
+    if ($LASTEXITCODE -ne 0) { $code=$LASTEXITCODE; Pop-Location; exit $code }
+    go test ./internal/uploads -run "TestVariantStorageReference|TestS3.*ProcessedVariant.*(Write|Activate)|TestUploadWorkerProcessor.*Variant.*Authority|TestVariantActivation" -count=1
     $code=$LASTEXITCODE
     Pop-Location
     exit $code
 
 - [ ] **Step 3: Add SQL queries that atomically write/read the sealed envelope and token under forced RLS and regenerate sqlc**
-- [ ] **Step 4: Implement and test the fixed-scope activation service/CLI and zero-null enablement gate**
-- [ ] **Step 5: Run GREEN plus the complete DB/uploads/activation-command packages**
-- [ ] **Step 6: Commit**
+- [ ] **Step 4: Extract the shared canonical AEAD-envelope primitive, add the independent variant-reference domain/validators, and expand processed-variant writes to return and persist public ref, opaque ref, and exact-version sealed authority atomically**
 
-    git add services/core/migrations services/core/internal/db services/core/internal/authz services/core/internal/serviceauth services/core/internal/uploads/variant_activation.go services/core/internal/uploads/variant_activation_test.go services/core/internal/uploads/variant_activation_postgres_integration_test.go services/core/cmd/core/scoped_service_token.go services/core/cmd/upload-variant-activate docs/release/production-readiness/v2-029/capability-provisioning.md
+The S3 adapter owns one private exact-metadata/version validation and sealing
+helper shared by new writes and legacy activation. The activation service may
+submit persisted variant identity and the strict public reference, but it never
+parses provider authority or implements encryption. New worker rows fail closed
+unless all three authority values are present.
+
+- [ ] **Step 5: Implement and test the fixed-scope activation service/CLI and zero-null enablement gate**
+- [ ] **Step 6: Run GREEN plus the complete DB/uploads/activation-command packages**
+- [ ] **Step 7: Commit**
+
+    git add services/core/migrations services/core/internal/db services/core/internal/authz services/core/internal/serviceauth services/core/internal/uploads/storage.go services/core/internal/uploads/storage_ref.go services/core/internal/uploads/variant_storage_ref.go services/core/internal/uploads/variant_storage_ref_test.go services/core/internal/uploads/storage_s3.go services/core/internal/uploads/storage_s3_test.go services/core/internal/uploads/worker_processor.go services/core/internal/uploads/worker_processor_test.go services/core/internal/uploads/worker_postgres_integration_test.go services/core/internal/uploads/variant_activation.go services/core/internal/uploads/variant_activation_test.go services/core/internal/uploads/variant_activation_postgres_integration_test.go services/core/cmd/core/scoped_service_token.go services/core/cmd/upload-variant-activate docs/release/production-readiness/v2-029/capability-provisioning.md
     git commit -m "feat: persist and activate sealed image variant authority"
 
-### Task 2: Deepen UploadStorage For Variant Reads
+### Task 2: Add Version-Pinned Processed-Variant Reads
 
-- [ ] **Step 1: Add failing storage-reference tests**
+- [ ] **Step 1: Add failing version-pinned processed-variant read tests**
 
-Use a separate domain and exact context:
+Reuse the separate variant-reference domain and exact context established by
+Task 1:
 
     const variantStorageReferenceDomain = "zapna.upload.variant-storage-ref.v1"
 
@@ -195,16 +214,12 @@ Use a separate domain and exact context:
         OpaqueRef   string
     }
 
-Tampering, cross-tenant/store/outlet/upload/name/hash/public-ref swaps, unknown key IDs, noncanonical encoding, and missing provider version IDs must fail.
+Task 1 already proves tampering, cross-tenant/store/outlet/upload/name/hash/public-ref
+swaps, unknown key IDs, noncanonical encoding, and missing provider version IDs
+fail. This task proves the read path opens only the authenticated exact version
+and rejects provider metadata, size, checksum, and version drift.
 
-- [ ] **Step 2: Add the minimal UploadStorage interface result**
-
-    type processedVariantWriteResult struct {
-        PublicReference          string
-        OpaqueReference          string
-        StorageReferenceEnvelope []byte
-        Created                  bool
-    }
+- [ ] **Step 2: Add the minimal UploadStorage read result and method**
 
     type processedVariantObject struct {
         ContentType   string
@@ -229,9 +244,14 @@ Tampering, cross-tenant/store/outlet/upload/name/hash/public-ref swaps, unknown 
     Pop-Location
     exit $code
 
-- [ ] **Step 4: Reuse the existing AEAD keyring/canonical length encoding, seal the exact S3 version returned by write/HEAD, and implement version-pinned bounded GET**
+- [ ] **Step 4: Open the Task 1 sealed authority and implement version-pinned bounded GET**
 
-Do not copy encryption primitives from storage_ref.go. Extract a private canonical-envelope helper only where both domains genuinely share it, while keeping domain/context validators separate. The storage adapter derives and returns `OpaqueReference` with `PublicReference`, validates their exact relationship, and authenticates both in the sealed context; the worker persists token/reference/envelope atomically and never reparses a public URL to invent authority. `OpenProcessedVariant` remains an internal storage stream; HTTP is forbidden from emitting it until the verified spool below has completed.
+Do not add another encryption or public-reference parser. Reuse the shared
+canonical envelope primitive and variant-specific validators established by
+Task 1. `OpenProcessedVariant` performs an exact `VersionId`-pinned bounded GET,
+validates provider metadata against the authenticated context, and remains an
+internal storage stream; HTTP is forbidden from emitting it until the verified
+spool below has completed.
 
 - [ ] **Step 5: Update existing in-memory storage adapters to satisfy the expanded interface and run GREEN**
 - [ ] **Step 6: Commit**
