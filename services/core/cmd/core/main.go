@@ -126,6 +126,7 @@ type runtimeConfig struct {
 	UploadS3ProviderConfigRequested   bool
 	UploadPublicBaseURL               string
 	UploadStorageRefKeyringFile       string
+	UploadSyntheticRuntime            bool
 	UploadStorageRefPrimaryID         string
 	UploadStorageRefPrimaryKeyBase64  string
 	UploadStorageRefDecryptKeysJSON   string
@@ -276,6 +277,10 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 	if lookup == nil {
 		lookup = os.LookupEnv
 	}
+	uploadSyntheticRuntime, err := uploadSyntheticRuntimeFromEnv(lookup)
+	if err != nil {
+		return runtimeConfig{}, err
+	}
 	config := runtimeConfig{
 		Addr:                              stringFromEnv(lookup, "ZAPNA_CORE_ADDR", ":8080"),
 		PublicAddr:                        strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_PUBLIC_LISTEN_ADDR", ":8080")),
@@ -331,6 +336,7 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		UploadS3TLSCAFile:                 uploadS3StringFromEnv(lookup, uploadS3TLSCAFileEnvironment, ""),
 		UploadPublicBaseURL:               uploadS3StringFromEnv(lookup, uploadPublicBaseURLEnvironment, ""),
 		UploadStorageRefKeyringFile:       strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE", "")),
+		UploadSyntheticRuntime:            uploadSyntheticRuntime,
 		UploadStorageRefPrimaryID:         strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_ID", "")),
 		UploadStorageRefPrimaryKeyBase64:  strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_KEY_BASE64", "")), // #nosec G101 -- secret value comes from runtime environment.
 		UploadStorageRefDecryptKeysJSON:   strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_DECRYPT_KEYS_JSON", "")),  // #nosec G101 -- secret value comes from runtime environment.

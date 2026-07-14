@@ -30,6 +30,31 @@ func TestLoadStorageReferenceKeyringFileUsesProductionFormatAndRemovalDeniesUse(
 	}
 }
 
+func TestStorageReferenceKeyringFileLoadersRequireTheDeclaredAuthority(t *testing.T) {
+	primary := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x94}, 32))
+	production := fmt.Sprintf(`{"schema_version":"v2-029.storage-reference-keyring.v1","synthetic":false,"primary":{"id":"primary","key_base64":%q},"decrypt_only":[]}`+"\n", primary)
+	synthetic := strings.Replace(production, `"synthetic":false`, `"synthetic":true`, 1)
+
+	productionPath := filepath.Join(t.TempDir(), "production-keyring.json")
+	if err := os.WriteFile(productionPath, []byte(production), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	syntheticPath := filepath.Join(t.TempDir(), "synthetic-keyring.json")
+	if err := os.WriteFile(syntheticPath, []byte(synthetic), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := LoadStorageReferenceKeyringFile(syntheticPath); err == nil {
+		t.Fatal("production loader accepted synthetic authority")
+	}
+	if _, err := LoadSyntheticStorageReferenceKeyringFile(productionPath); err == nil {
+		t.Fatal("synthetic loader accepted production authority")
+	}
+	if keyring, err := LoadSyntheticStorageReferenceKeyringFile(syntheticPath); err != nil || keyring == nil {
+		t.Fatalf("synthetic loader keyring=%v error=%v", keyring, err)
+	}
+}
+
 func TestLoadStorageReferenceKeyringFileRejectsNoncanonicalOrUnboundedInput(t *testing.T) {
 	primary := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x93}, 32))
 	valid := fmt.Sprintf(`{"schema_version":"v2-029.storage-reference-keyring.v1","synthetic":false,"primary":{"id":"primary","key_base64":%q},"decrypt_only":[]}`, primary)

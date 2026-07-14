@@ -59,6 +59,7 @@ const (
 	uploadS3AddressingStyleEnvironment = "ZAPNA_CORE_UPLOAD_S3_ADDRESSING_STYLE"
 	uploadS3TLSCAFileEnvironment       = "ZAPNA_CORE_UPLOAD_S3_TLS_CA_FILE"
 	uploadPublicBaseURLEnvironment     = "ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL"
+	uploadSyntheticRuntimeEnvironment  = "ZAPNA_CORE_UPLOAD_SYNTHETIC_RUNTIME"
 )
 
 func buildProductionUploadRuntime(config runtimeConfig, sessionService authstepup.SessionAPI) (productionUploadRuntime, error) {
@@ -285,7 +286,7 @@ func uploadRuntimeConfigured(config runtimeConfig) bool {
 }
 
 func validateRuntimeUploadConfig(config runtimeConfig) error {
-	requested := uploadProviderConfigRequested(config)
+	requested := uploadProviderConfigRequested(config) || config.UploadSyntheticRuntime
 	for _, value := range []string{
 		config.UploadStorageRefKeyringFile,
 		config.UploadStorageRefPrimaryID, config.UploadStorageRefPrimaryKeyBase64,
@@ -299,6 +300,9 @@ func validateRuntimeUploadConfig(config runtimeConfig) error {
 	}
 	if !requested {
 		return nil
+	}
+	if config.UploadSyntheticRuntime && !uploadSyntheticRuntimeEnvironmentAllowed(config.Environment) {
+		return errors.New("V2-029 synthetic upload runtime environment is invalid")
 	}
 	if validateUploadProviderConfig(config) != nil {
 		return errors.New("V2-029 upload provider configuration is invalid")
@@ -496,12 +500,21 @@ func uploadReadinessServiceTokenConfigured(config runtimeConfig, image bool) boo
 }
 
 func uploadStorageReferenceKeyring(config runtimeConfig) (*uploads.StorageReferenceKeyring, error) {
+	if config.UploadSyntheticRuntime && !uploadSyntheticRuntimeEnvironmentAllowed(config.Environment) {
+		return nil, errors.New("synthetic upload storage reference authority is invalid")
+	}
 	if strings.TrimSpace(config.UploadStorageRefKeyringFile) != "" {
 		if strings.TrimSpace(config.UploadStorageRefPrimaryID) != "" || strings.TrimSpace(config.UploadStorageRefPrimaryKeyBase64) != "" ||
 			strings.TrimSpace(config.UploadStorageRefDecryptKeysJSON) != "" {
 			return nil, errors.New("parallel upload storage reference keyring authorities are invalid")
 		}
+		if config.UploadSyntheticRuntime {
+			return uploads.LoadSyntheticStorageReferenceKeyringFile(config.UploadStorageRefKeyringFile)
+		}
 		return uploads.LoadStorageReferenceKeyringFile(config.UploadStorageRefKeyringFile)
+	}
+	if config.UploadSyntheticRuntime {
+		return nil, errors.New("synthetic upload storage reference authority requires a mounted keyring")
 	}
 	primaryMaterial, err := decodeUploadStorageKey(config.UploadStorageRefPrimaryKeyBase64)
 	if err != nil {
@@ -530,6 +543,21 @@ func uploadStorageReferenceKeyring(config runtimeConfig) (*uploads.StorageRefere
 		uploads.StorageReferenceKeyConfig{ID: config.UploadStorageRefPrimaryID, Material: primaryMaterial},
 		decryptOnly...,
 	)
+}
+
+func uploadSyntheticRuntimeFromEnv(lookup envLookup) (bool, error) {
+	value, present := lookup(uploadSyntheticRuntimeEnvironment)
+	if !present {
+		return false, nil
+	}
+	if value != "true" {
+		return false, errors.New("V2-029 synthetic upload runtime flag is invalid")
+	}
+	return true, nil
+}
+
+func uploadSyntheticRuntimeEnvironmentAllowed(environment string) bool {
+	return environment == api.EnvironmentLocal || environment == api.EnvironmentCI
 }
 
 func uploadStorageReferenceKeyringConfigured(config runtimeConfig) bool {

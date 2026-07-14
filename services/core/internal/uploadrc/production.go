@@ -26,10 +26,11 @@ type CandidateRuntimeConfig struct {
 	KeyringFile      string
 	FinalizerActorID string
 	Storage          uploads.S3StorageConfig
+	SyntheticRuntime bool
 }
 
 func LoadCandidateRuntimeConfig(lookup func(string) string) (CandidateRuntimeConfig, error) {
-	if lookup == nil || strings.TrimSpace(lookup("ZAPNA_UPLOAD_RC_SYNTHETIC")) != "true" {
+	if lookup == nil || lookup("ZAPNA_UPLOAD_RC_SYNTHETIC") != "true" {
 		return CandidateRuntimeConfig{}, ErrCandidateConfiguration
 	}
 	config := CandidateRuntimeConfig{
@@ -49,9 +50,11 @@ func LoadCandidateRuntimeConfig(lookup func(string) string) (CandidateRuntimeCon
 			TLSCAFile:       strings.TrimSpace(lookup("ZAPNA_CORE_UPLOAD_S3_TLS_CA_FILE")),
 			PublicBaseURL:   strings.TrimSpace(lookup("ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL")),
 		},
+		SyntheticRuntime: true,
 	}
 	if config.DatabaseURL == "" || config.KeyringFile == "" || config.FinalizerActorID == "" ||
-		uuid.Validate(config.FinalizerActorID) != nil || uploads.ValidateS3StorageConfig(config.Storage) != nil {
+		uuid.Validate(config.FinalizerActorID) != nil || uploads.ValidateS3StorageConfig(config.Storage) != nil ||
+		(config.Storage.Environment != "local" && config.Storage.Environment != "ci") {
 		return CandidateRuntimeConfig{}, ErrCandidateConfiguration
 	}
 	return config, nil
@@ -59,8 +62,13 @@ func LoadCandidateRuntimeConfig(lookup func(string) string) (CandidateRuntimeCon
 
 func SeedProductionCacheCandidate(ctx context.Context, requestID string, config CandidateRuntimeConfig) (CandidateEvidence, error) {
 	if strings.TrimSpace(config.DatabaseURL) == "" || strings.TrimSpace(config.KeyringFile) == "" ||
-		uuid.Validate(config.FinalizerActorID) != nil || uploads.ValidateS3StorageConfig(config.Storage) != nil {
+		uuid.Validate(config.FinalizerActorID) != nil || uploads.ValidateS3StorageConfig(config.Storage) != nil ||
+		(config.Storage.Environment != "local" && config.Storage.Environment != "ci") {
 		return CandidateEvidence{}, ErrCandidateConfiguration
+	}
+	keyring, err := loadCandidateStorageReferenceKeyring(config)
+	if err != nil {
+		return CandidateEvidence{}, candidateFailure(CandidateFailureConfiguration, ErrCandidateConfiguration, err)
 	}
 	pool, err := pgxpool.New(ctx, config.DatabaseURL)
 	if err != nil {
@@ -68,10 +76,6 @@ func SeedProductionCacheCandidate(ctx context.Context, requestID string, config 
 	}
 	defer pool.Close()
 	if err := pool.Ping(ctx); err != nil {
-		return CandidateEvidence{}, candidateFailure(CandidateFailureConfiguration, ErrCandidateConfiguration, err)
-	}
-	keyring, err := uploads.LoadStorageReferenceKeyringFile(config.KeyringFile)
-	if err != nil {
 		return CandidateEvidence{}, candidateFailure(CandidateFailureConfiguration, ErrCandidateConfiguration, err)
 	}
 	storage, err := uploads.NewS3Storage(ctx, config.Storage, keyring)
@@ -98,6 +102,13 @@ func SeedProductionCacheCandidate(ctx context.Context, requestID string, config 
 		},
 		Finalize: finalizer.Finalize,
 	})
+}
+
+func loadCandidateStorageReferenceKeyring(config CandidateRuntimeConfig) (*uploads.StorageReferenceKeyring, error) {
+	if !config.SyntheticRuntime || strings.TrimSpace(config.KeyringFile) == "" {
+		return nil, ErrCandidateConfiguration
+	}
+	return uploads.LoadSyntheticStorageReferenceKeyringFile(config.KeyringFile)
 }
 
 func bootstrapSyntheticCacheScope(ctx context.Context, pool *pgxpool.Pool, scope uploads.Scope, actorID string) error {

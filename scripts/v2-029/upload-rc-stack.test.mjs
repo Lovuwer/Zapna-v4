@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { parse, stringify } from "yaml";
 
 import { verifyComposeModel } from "./upload-rc-stack.ts";
-import { uploadRCCaddyFailureMarker, uploadRCDeploymentSecretEnvironment, uploadRCImages, uploadRCProductionServices, uploadRCRequiredServices, uploadRCS3Endpoint, uploadRCServiceSecretMounts, uploadRCStorageIngressHealthcheck } from "./upload-rc-contract.ts";
+import { uploadRCCaddyFailureMarker, uploadRCCoreSyntheticRuntimeEnvironment, uploadRCDeploymentSecretEnvironment, uploadRCImages, uploadRCProductionServices, uploadRCRequiredServices, uploadRCS3Endpoint, uploadRCServiceSecretMounts, uploadRCStorageIngressHealthcheck } from "./upload-rc-contract.ts";
 import { uploadRCSeaweedPatchedImage } from "./upload-rc-seaweed-patch.ts";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -261,6 +261,21 @@ test("compose policy centrally enforces the variant cache boundary", () => {
     "variant_cache.network_boundary",
     "variant_cache.only_public_edge",
   ]) assert.ok(ruleIDs.includes(ruleID), `${ruleID} policy rule is required`);
+});
+
+test("core synthetic runtime authority is denied by production policy and exact in synthetic context", () => {
+  const model = validComposeModel();
+  model.services.core.environment[uploadRCCoreSyntheticRuntimeEnvironment] = "true";
+  assert.ok(failedRuleIDs(model).includes("core.synthetic_runtime_contract"));
+
+  const synthetic = verifyComposeModel(model, { syntheticRuntime: true });
+  assert.equal(synthetic.ok, true, JSON.stringify(synthetic));
+
+  for (const invalid of ["false", "1", " true ", true]) {
+    model.services.core.environment[uploadRCCoreSyntheticRuntimeEnvironment] = invalid;
+    const report = verifyComposeModel(model, { syntheticRuntime: true });
+    assert.ok(report.failed_rule_ids.includes("core.synthetic_runtime_contract"), JSON.stringify(report));
+  }
 });
 
 function failedRuleIDs(model) {

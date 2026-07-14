@@ -3,9 +3,14 @@ package uploadrc
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/zapna/core/internal/uploads"
@@ -35,12 +40,50 @@ func TestLoadCandidateRuntimeConfigUsesTheExistingProviderEnvironment(t *testing
 	if config.DatabaseURL != values["ZAPNA_DATABASE_URL"] || config.KeyringFile != values["ZAPNA_CORE_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE"] || config.FinalizerActorID != values["ZAPNA_CORE_UPLOAD_FINALIZER_ACTOR_ID"] {
 		t.Fatalf("runtime config = %#v", config)
 	}
+	if !config.SyntheticRuntime {
+		t.Fatal("explicit synthetic runtime authority was not retained")
+	}
 	if config.Storage.Endpoint != values["ZAPNA_CORE_UPLOAD_S3_ENDPOINT"] || config.Storage.AddressingStyle != uploads.S3AddressingPath || config.Storage.TLSCAFile != values["ZAPNA_CORE_UPLOAD_S3_TLS_CA_FILE"] || uploads.ValidateS3StorageConfig(config.Storage) != nil {
 		t.Fatalf("provider config = %#v", config.Storage)
 	}
-	values["ZAPNA_UPLOAD_RC_SYNTHETIC"] = "false"
+	for _, invalid := range []string{"false", "1", " true ", "TRUE"} {
+		values["ZAPNA_UPLOAD_RC_SYNTHETIC"] = invalid
+		if _, err := LoadCandidateRuntimeConfig(func(name string) string { return values[name] }); err == nil {
+			t.Fatalf("non-exact synthetic candidate flag %q was accepted", invalid)
+		}
+	}
+	values["ZAPNA_UPLOAD_RC_SYNTHETIC"] = "true"
+	values["ZAPNA_CORE_ENVIRONMENT"] = "production"
 	if _, err := LoadCandidateRuntimeConfig(func(name string) string { return values[name] }); err == nil {
-		t.Fatal("non-synthetic candidate configuration was accepted")
+		t.Fatal("production environment accepted synthetic candidate runtime authority")
+	}
+}
+
+func TestCandidateKeyringSelectionRequiresExplicitSyntheticRuntime(t *testing.T) {
+	primary := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x95}, 32))
+	production := fmt.Sprintf(`{"schema_version":"v2-029.storage-reference-keyring.v1","synthetic":false,"primary":{"id":"primary","key_base64":%q},"decrypt_only":[]}`+"\n", primary)
+	synthetic := strings.Replace(production, `"synthetic":false`, `"synthetic":true`, 1)
+	writeKeyring := func(name, contents string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	config := CandidateRuntimeConfig{SyntheticRuntime: true, KeyringFile: writeKeyring("synthetic.json", synthetic)}
+	if keyring, err := loadCandidateStorageReferenceKeyring(config); err != nil || keyring == nil {
+		t.Fatalf("synthetic candidate keyring=%v error=%v", keyring, err)
+	}
+	config.SyntheticRuntime = false
+	if _, err := loadCandidateStorageReferenceKeyring(config); err == nil {
+		t.Fatal("candidate accepted synthetic keyring without explicit synthetic runtime authority")
+	}
+	config.SyntheticRuntime = true
+	config.KeyringFile = writeKeyring("production.json", production)
+	if _, err := loadCandidateStorageReferenceKeyring(config); err == nil {
+		t.Fatal("candidate synthetic runtime accepted production keyring authority")
 	}
 }
 

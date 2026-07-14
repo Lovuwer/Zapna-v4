@@ -28,6 +28,17 @@ type storageReferenceKeyFile struct {
 // without exposing key material through environment configuration. Synthetic
 // release-candidate keyrings are never production activation authority.
 func LoadStorageReferenceKeyringFile(path string) (*StorageReferenceKeyring, error) {
+	return loadStorageReferenceKeyringFile(path, false)
+}
+
+// LoadSyntheticStorageReferenceKeyringFile loads a keyring that is explicitly
+// marked as synthetic. Callers must independently gate this authority to an
+// isolated local or test runtime.
+func LoadSyntheticStorageReferenceKeyringFile(path string) (*StorageReferenceKeyring, error) {
+	return loadStorageReferenceKeyringFile(path, true)
+}
+
+func loadStorageReferenceKeyringFile(path string, requireSynthetic bool) (*StorageReferenceKeyring, error) {
 	data, err := safefile.ReadExactLineWithinParent(path, maximumStorageReferenceKeyringFileBytes)
 	if err != nil {
 		return nil, errors.New("storage reference keyring unavailable")
@@ -40,7 +51,7 @@ func LoadStorageReferenceKeyringFile(path string) (*StorageReferenceKeyring, err
 	}
 	if err := decoder.Decode(&struct{}{}); err != io.EOF ||
 		document.SchemaVersion != "v2-029.storage-reference-keyring.v1" ||
-		document.Synthetic == nil || *document.Synthetic || document.Primary == nil || document.DecryptOnly == nil ||
+		document.Synthetic == nil || *document.Synthetic != requireSynthetic || document.Primary == nil || document.DecryptOnly == nil ||
 		len(*document.DecryptOnly) > 16 {
 		return nil, errors.New("storage reference keyring invalid")
 	}

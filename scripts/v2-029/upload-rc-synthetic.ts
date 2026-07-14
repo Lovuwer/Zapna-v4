@@ -195,7 +195,7 @@ export function executeSyntheticTestUp(options: SyntheticStackOptions, dependenc
     writeOperatorReportFile(reportTarget.path, report);
     return report;
   } catch {
-    const stopped = safeRun(active.run, syntheticComposeCommand(target, environment, "synthetic.rollback_stack_stopped", ["operator-bootstrap"], ["down", "--volumes", "--remove-orphans"]));
+    const stopped = safeRun(active.run, syntheticComposeCommand(target, environment, "synthetic.rollback_stack_stopped", ["operator-bootstrap", "verification"], ["down", "--volumes", "--remove-orphans"]));
     phases.push(resultPhase("synthetic.rollback_stack_stopped", stopped.exitCode));
     const removed = stopped.exitCode === 0 && removeValidatedFixtureRoot(canonicalRoot, options.repoRoot, active.removeRoot);
     phases.push({ phase_id: "synthetic.rollback_secrets_removed", ok: removed, exit_code: removed ? 0 : 1 });
@@ -222,7 +222,7 @@ export function executeSyntheticTestDown(options: SyntheticStackOptions, depende
     return report;
   }
   const target = syntheticComposeTarget(options, canonicalRoot, [fixture.authority.basePath]);
-  const stopped = safeRun(active.run, syntheticComposeCommand(target, environment, "synthetic.stack_stopped", ["operator-bootstrap"], ["down", "--volumes", "--remove-orphans"]));
+  const stopped = safeRun(active.run, syntheticComposeCommand(target, environment, "synthetic.stack_stopped", ["operator-bootstrap", "verification"], ["down", "--volumes", "--remove-orphans"]));
   phases.push(resultPhase("synthetic.stack_stopped", stopped.exitCode));
   const removed = stopped.exitCode === 0 && removeValidatedFixtureRoot(canonicalRoot, options.repoRoot, active.removeRoot);
   phases.push({ phase_id: "synthetic.secrets_removed", ok: removed, exit_code: removed ? 0 : 1 });

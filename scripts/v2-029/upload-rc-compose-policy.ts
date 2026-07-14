@@ -5,6 +5,7 @@ import {
   uploadRCS3Endpoint,
   uploadRCServiceSecretMounts,
   uploadRCStorageIngressHealthcheck,
+  uploadRCCoreSyntheticRuntimeEnvironment,
 } from "./upload-rc-contract.ts";
 import { uploadRCSeaweedPatchedImage } from "./upload-rc-seaweed-patch.ts";
 
@@ -42,7 +43,10 @@ type PolicyContext = {
   services: Record<string, ComposeService>;
   serviceNames: string[];
   images: string[];
+  syntheticRuntime: boolean;
 };
+
+export type ComposePolicyOptions = { syntheticRuntime?: boolean };
 
 const rules: Rule[] = [
   {
@@ -121,6 +125,15 @@ const rules: Rule[] = [
   {
     id: "core.listener_contract",
     evaluate: ({ services }) => coreListenerContractIsExact(services.core) ? [] : ["core"],
+  },
+  {
+    id: "core.synthetic_runtime_contract",
+    evaluate: ({ services, serviceNames, syntheticRuntime }) => {
+      const configured = serviceNames.filter((name) => new Map(environmentEntries(services[name]?.environment)).has(uploadRCCoreSyntheticRuntimeEnvironment));
+      if (!syntheticRuntime) return configured;
+      const coreValue = new Map(environmentEntries(services.core?.environment)).get(uploadRCCoreSyntheticRuntimeEnvironment);
+      return coreValue === "true" && configured.length === 1 && configured[0] === "core" ? [] : [...new Set(["core", ...configured])];
+    },
   },
   {
     id: "core.prerequisite_contract",
@@ -235,7 +248,7 @@ const rules: Rule[] = [
   },
 ];
 
-export function verifyComposeModel(model: unknown): ComposePolicyReport {
+export function verifyComposeModel(model: unknown, options: ComposePolicyOptions = {}): ComposePolicyReport {
   const root = isObject(model) ? model : {};
   const services = isObject(root.services) ? root.services as Record<string, ComposeService> : {};
   const serviceNames = Object.keys(services).sort();
@@ -243,7 +256,7 @@ export function verifyComposeModel(model: unknown): ComposePolicyReport {
     .map(([, service]) => typeof service.image === "string" ? service.image : "")
     .filter(Boolean)
     .sort();
-  const context: PolicyContext = { model: root, services, serviceNames, images };
+  const context: PolicyContext = { model: root, services, serviceNames, images, syntheticRuntime: options.syntheticRuntime === true };
   const checks = rules.map((rule): PolicyCheck => {
     const failures = [...new Set(rule.evaluate(context))].sort();
     return { rule_id: rule.id, ok: failures.length === 0, services: failures, images: rule.id === "image.digest_pinned" ? imagesForServices(services, failures) : [] };

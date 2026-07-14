@@ -42,6 +42,7 @@ export const uploadRCDeploymentSecretEnvironment = {
 export type UploadRCDeploymentSecretName = keyof typeof uploadRCDeploymentSecretEnvironment;
 
 export const uploadRCS3Endpoint = "https://storage-ingress:8333";
+export const uploadRCCoreSyntheticRuntimeEnvironment = "ZAPNA_CORE_UPLOAD_SYNTHETIC_RUNTIME";
 
 export const uploadRCStorageIngressHealthcheck = [
   "CMD-SHELL",

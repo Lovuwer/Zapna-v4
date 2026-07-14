@@ -225,6 +225,64 @@ func TestUploadStorageReferenceRuntimeConfigurationLoadsOneMountedKeyringAuthori
 	}
 }
 
+func TestUploadSyntheticRuntimeRequiresExactLocalMountedAuthority(t *testing.T) {
+	primary := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x54}, 32))
+	productionDocument := fmt.Sprintf(`{"schema_version":"v2-029.storage-reference-keyring.v1","synthetic":false,"primary":{"id":"primary","key_base64":%q},"decrypt_only":[]}`+"\n", primary)
+	writeKeyring := func(name, document string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(path, []byte(document), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	productionPath := writeKeyring("production.json", productionDocument)
+	syntheticPath := writeKeyring("synthetic.json", strings.Replace(productionDocument, `"synthetic":false`, `"synthetic":true`, 1))
+
+	if keyring, err := uploadStorageReferenceKeyring(runtimeConfig{
+		Environment: api.EnvironmentLocal, UploadSyntheticRuntime: true, UploadStorageRefKeyringFile: syntheticPath,
+	}); err != nil || keyring == nil {
+		t.Fatalf("explicit local synthetic keyring=%v error=%v", keyring, err)
+	}
+	for _, test := range []struct {
+		name   string
+		config runtimeConfig
+	}{
+		{name: "local marker without flag", config: runtimeConfig{Environment: api.EnvironmentLocal, UploadStorageRefKeyringFile: syntheticPath}},
+		{name: "production environment", config: runtimeConfig{Environment: api.EnvironmentProduction, UploadSyntheticRuntime: true, UploadStorageRefKeyringFile: syntheticPath}},
+		{name: "production keyring in synthetic runtime", config: runtimeConfig{Environment: api.EnvironmentLocal, UploadSyntheticRuntime: true, UploadStorageRefKeyringFile: productionPath}},
+		{name: "environment key authority in synthetic runtime", config: runtimeConfig{Environment: api.EnvironmentLocal, UploadSyntheticRuntime: true, UploadStorageRefPrimaryID: "primary", UploadStorageRefPrimaryKeyBase64: primary}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := uploadStorageReferenceKeyring(test.config); err == nil {
+				t.Fatal("invalid synthetic runtime key authority was accepted")
+			}
+		})
+	}
+
+	valid := validUploadRuntimeEnvironmentForTest()
+	delete(valid, "ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_ID")
+	delete(valid, "ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_KEY_BASE64")
+	valid["ZAPNA_CORE_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE"] = syntheticPath
+	valid["ZAPNA_CORE_UPLOAD_SYNTHETIC_RUNTIME"] = "true"
+	config, err := loadRuntimeConfig(nil, valid.lookup)
+	if err != nil || !config.UploadSyntheticRuntime {
+		t.Fatalf("load explicit synthetic runtime config=%#v error=%v", config, err)
+	}
+	for _, invalid := range []string{"false", "1", " true ", "TRUE"} {
+		candidate := validUploadRuntimeEnvironmentForTest()
+		candidate["ZAPNA_CORE_UPLOAD_SYNTHETIC_RUNTIME"] = invalid
+		if _, err := loadRuntimeConfig(nil, candidate.lookup); err == nil {
+			t.Fatalf("non-exact synthetic runtime flag %q was accepted", invalid)
+		}
+	}
+	production := valid
+	production["ZAPNA_CORE_ENVIRONMENT"] = api.EnvironmentProduction
+	if _, err := loadRuntimeConfig(nil, production.lookup); err == nil {
+		t.Fatal("production environment accepted synthetic runtime authority")
+	}
+}
+
 func TestUploadRuntimeConfigLoadsProviderNeutralS3Environment(t *testing.T) {
 	env := validUploadRuntimeEnvironmentForTest()
 	config, err := loadRuntimeConfig(nil, env.lookup)

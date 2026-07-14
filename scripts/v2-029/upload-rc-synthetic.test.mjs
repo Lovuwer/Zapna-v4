@@ -68,10 +68,19 @@ const driftedOverrideMutations = {
 };
 
 function writeDriftedTestOverride(path, mutation = "privilege") {
-  writeFileSync(path, `${readFileSync(testCompose, "utf8")}\nservices:\n  storage-ingress:\n${driftedOverrideMutations[mutation]}\n`);
+  const model = parseYAML(readFileSync(testCompose, "utf8"));
+  const drift = parseYAML(`services:\n  storage-ingress:\n${driftedOverrideMutations[mutation]}\n`);
+  model.services["storage-ingress"] = drift.services["storage-ingress"];
+  writeFileSync(path, stringifyYAML(model));
 }
 
 test("compose.test.yaml is an additive secret-source override accepted by the structured gate", () => {
+  const baseModel = parseYAML(readFileSync(compose, "utf8"));
+  const overrideModel = parseYAML(readFileSync(testCompose, "utf8"));
+  assert.equal(baseModel.services.core.environment.ZAPNA_CORE_UPLOAD_SYNTHETIC_RUNTIME, undefined);
+  assert.deepEqual(overrideModel.services, {
+    core: { environment: { ZAPNA_CORE_UPLOAD_SYNTHETIC_RUNTIME: "true" } },
+  });
   const result = runCLI([
     "verify-compose",
     "--compose", compose,
@@ -671,6 +680,10 @@ test("synthetic lifecycle binds exact up/down report schemas to one synthetic in
     }
 
     const downCalls = [];
+    const cleanupModel = JSON.parse(readFileSync(join(secretsRoot, "synthetic-compose-base.snapshot.json"), "utf8"));
+    for (const serviceName of ["upload-cache-candidate", "core", "variant-cache"]) {
+      assert.ok(cleanupModel.services[serviceName], `${serviceName} must be inside cleanup authority`);
+    }
     const down = synthetic.executeSyntheticTestDown({
       composePath: compose,
       composePaths: [compose, testCompose],
@@ -682,6 +695,9 @@ test("synthetic lifecycle binds exact up/down report schemas to one synthetic in
     assert.equal(downCalls.length, 1);
     assert.ok(downCalls[0].argv.includes("synthetic-test"));
     assert.ok(downCalls[0].argv.includes("operator-bootstrap"));
+    assert.ok(downCalls[0].argv.includes("verification"));
+    assert.deepEqual(downCalls[0].argv.slice(-3), ["down", "--volumes", "--remove-orphans"]);
+    assert.ok(downCalls[0].argv.includes(join(secretsRoot, "synthetic-compose-base.snapshot.json")));
     assert.equal(existsSync(secretsRoot), false);
     const retainedDown = JSON.parse(readFileSync(downReportPath, "utf8"));
     assert.equal(retainedDown.ok, true);
@@ -829,6 +845,8 @@ test("test-up removes the exact marked root after every startup or provisioning 
       const rollback = calls.find((call) => call.phase_id === "synthetic.rollback_stack_stopped");
       assert.ok(rollback.argv.includes("synthetic-test"), failedPhase);
       assert.ok(rollback.argv.includes("operator-bootstrap"), failedPhase);
+      assert.ok(rollback.argv.includes("verification"), failedPhase);
+      assert.deepEqual(rollback.argv.slice(-3), ["down", "--volumes", "--remove-orphans"], failedPhase);
       const retained = readFileSync(join(artifactRoot, "rc-stack-report.json"), "utf8");
       for (const sentinel of authoritySentinels) {
         assert.doesNotMatch(retained, new RegExp(sentinel), failedPhase);

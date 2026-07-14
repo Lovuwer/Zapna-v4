@@ -1,3 +1,8 @@
+services:
+  core:
+    environment:
+      ZAPNA_CORE_UPLOAD_SYNTHETIC_RUNTIME: "true"
+
 secrets:
   upload_s3_credentials:
     file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/upload_s3_credentials

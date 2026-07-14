@@ -5,6 +5,7 @@ import { parse as parseYAML } from "yaml";
 import { verifyComposeModel, type ComposePolicyReport, type PolicyCheck } from "./upload-rc-compose-policy.ts";
 import { renderComposeJSON, renderComposeJSONFiles, validateUnresolvedDeploymentSecrets } from "./upload-rc-compose-render.ts";
 import { syntheticComposeProjectName, uploadRCSyntheticSecretFiles } from "./upload-rc-synthetic-contract.ts";
+import { uploadRCCoreSyntheticRuntimeEnvironment } from "./upload-rc-contract.ts";
 
 type ComposeObject = Record<string, unknown>;
 
@@ -50,6 +51,7 @@ export function verifySyntheticOverrideInvariants(baseModel: unknown, mergedMode
   const override = isObject(overrideModel) ? overrideModel : {};
   const rendered = renderedSyntheticInvariants(base, merged, syntheticRoot);
   const overrideSecrets = isObject(override.secrets) ? override.secrets : {};
+  const overrideServices = isObject(override.services) ? override.services : {};
   const expectedSecretNames = Object.keys(uploadRCSyntheticSecretFiles).sort();
   const overrideSecretSourcesExact = JSON.stringify(Object.keys(overrideSecrets).sort()) === JSON.stringify(expectedSecretNames) &&
     expectedSecretNames.every((name) => {
@@ -57,7 +59,7 @@ export function verifySyntheticOverrideInvariants(baseModel: unknown, mergedMode
       const expectedSource = `\${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/${uploadRCSyntheticSecretFiles[name as keyof typeof uploadRCSyntheticSecretFiles]}`;
       return isObject(definition) && exactObjectKeys(definition, ["file"]) && definition.file === expectedSource;
     });
-  const additiveOnly = exactObjectKeys(override, ["secrets"]) && rendered.additiveOnly;
+  const additiveOnly = exactObjectKeys(override, ["secrets", "services"]) && syntheticRuntimeOverrideIsExact(overrideServices) && rendered.additiveOnly;
   const secretRootOnly = overrideSecretSourcesExact && rendered.mergedSecretRootOnly;
   return [
     { rule_id: "test_override.additive_only", ok: additiveOnly, services: additiveOnly ? [] : ["compose.test"], images: [] },
@@ -68,7 +70,7 @@ export function verifySyntheticOverrideInvariants(baseModel: unknown, mergedMode
 
 export function verifySyntheticComposePolicy(baseModel: unknown, mergedModel: unknown, overrideModel: unknown, syntheticRoot: string): ComposePolicyReport {
   const baseReport = verifyComposeModel(baseModel);
-  const mergedReport = verifyComposeModel(mergedModel);
+  const mergedReport = verifyComposeModel(mergedModel, { syntheticRuntime: true });
   const checks = [
     ...scopeChecks("base", baseReport.checks),
     ...scopeChecks("merged", mergedReport.checks),
@@ -81,7 +83,7 @@ export function verifyFrozenSyntheticComposePolicy(baseModel: unknown, mergedMod
   const base = isObject(baseModel) ? baseModel : {};
   const merged = isObject(mergedModel) ? mergedModel : {};
   const baseReport = verifyComposeModel(base);
-  const mergedReport = verifyComposeModel(merged);
+  const mergedReport = verifyComposeModel(merged, { syntheticRuntime: true });
   const rendered = renderedSyntheticInvariants(base, merged, syntheticRoot);
   const cleanupSafe = cleanupSafeBaseModel(base, repoRoot);
   const checks: PolicyCheck[] = [
@@ -147,12 +149,29 @@ function renderedSyntheticInvariants(base: ComposeObject, merged: ComposeObject,
         resolve(definition.file) === resolve(syntheticRoot, uploadRCSyntheticSecretFiles[name as keyof typeof uploadRCSyntheticSecretFiles]);
     });
   return {
-    additiveOnly: JSON.stringify(base.services) === JSON.stringify(merged.services) &&
+    additiveOnly: servicesOnlyAddSyntheticRuntime(base.services, merged.services) &&
       JSON.stringify(base.networks) === JSON.stringify(merged.networks) &&
       JSON.stringify(base.volumes) === JSON.stringify(merged.volumes),
     mergedSecretRootOnly,
     projectOwned: namedResourcesOwned(base, projectName) && namedResourcesOwned(merged, projectName),
   };
+}
+
+function syntheticRuntimeOverrideIsExact(services: ComposeObject): boolean {
+  if (!exactObjectKeys(services, ["core"]) || !isObject(services.core) || !exactObjectKeys(services.core, ["environment"]) || !isObject(services.core.environment)) return false;
+  return exactObjectKeys(services.core.environment, [uploadRCCoreSyntheticRuntimeEnvironment]) &&
+    services.core.environment[uploadRCCoreSyntheticRuntimeEnvironment] === "true";
+}
+
+function servicesOnlyAddSyntheticRuntime(baseServices: unknown, mergedServices: unknown): boolean {
+  if (!isObject(baseServices) || !isObject(mergedServices) || !isObject(baseServices.core) || !isObject(mergedServices.core) ||
+    !isObject(baseServices.core.environment) || !isObject(mergedServices.core.environment) ||
+    baseServices.core.environment[uploadRCCoreSyntheticRuntimeEnvironment] !== undefined ||
+    mergedServices.core.environment[uploadRCCoreSyntheticRuntimeEnvironment] !== "true") return false;
+  const normalizedMerged = JSON.parse(JSON.stringify(mergedServices)) as ComposeObject;
+  if (!isObject(normalizedMerged.core) || !isObject(normalizedMerged.core.environment)) return false;
+  delete normalizedMerged.core.environment[uploadRCCoreSyntheticRuntimeEnvironment];
+  return JSON.stringify(baseServices) === JSON.stringify(normalizedMerged);
 }
 
 function namedResourcesOwned(model: ComposeObject, projectName: string): boolean {
