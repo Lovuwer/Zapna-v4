@@ -368,6 +368,59 @@ services:
     networks:
       - data
       - storage-client
+      - variant-origin
+    restart: unless-stopped
+
+  variant-cache:
+    image: nginx:1.30.0-alpine@sha256:0272e4604ed93c1792f03695a033a6e8546840f86e0de20a884bb17d2c924883
+    platform: linux/amd64
+    user: "101:101"
+    depends_on:
+      core:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/opt/zapna/run-cache.sh"]
+    secrets:
+      - internal_ca_cert
+      - nginx_public_tls_cert
+      - nginx_public_tls_key
+      - nginx_origin_client_cert
+      - nginx_origin_client_key
+      - upload_variant_origin_token
+    volumes:
+      - ./nginx/nginx.conf:/opt/zapna/nginx.conf:ro
+      - ./nginx/origin-proxy-common.conf:/opt/zapna/origin-proxy-common.conf:ro
+      - ./nginx/cache-mode-on.conf:/opt/zapna/cache-mode-on.conf:ro
+      - ./nginx/cache-mode-off.conf:/opt/zapna/cache-mode-off.conf:ro
+      - ./nginx/run-cache.sh:/opt/zapna/run-cache.sh:ro
+      - ./lib/file-secret.lib:/opt/zapna/file-secret.lib:ro
+      - v2_029_variant_cache:/var/cache/nginx
+    ports:
+      - "443:8443"
+    healthcheck:
+      test: ["CMD-SHELL", "nginx -t -c /run/zapna-nginx/nginx.conf >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+    read_only: true
+    tmpfs:
+      - /etc/nginx/conf.d:size=1m,mode=0700,uid=101,gid=101
+      - /run/zapna-nginx:size=1m,mode=0700,uid=101,gid=101
+      - /tmp:size=16m,mode=1770,uid=101,gid=101
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      edge:
+        aliases:
+          - images.example.test
+      variant-origin:
     restart: unless-stopped
 
   core-test:
@@ -521,6 +574,14 @@ secrets:
     file: ${ZAPNA_V2_029_POSTGRES_APP_PASSWORD_FILE:?absolute deployment secret path required}
   upload_variant_origin_token:
     file: ${ZAPNA_V2_029_UPLOAD_VARIANT_ORIGIN_TOKEN_FILE:?absolute deployment secret path required}
+  nginx_public_tls_cert:
+    file: ${ZAPNA_V2_029_NGINX_PUBLIC_TLS_CERT_FILE:?absolute deployment secret path required}
+  nginx_public_tls_key:
+    file: ${ZAPNA_V2_029_NGINX_PUBLIC_TLS_KEY_FILE:?absolute deployment secret path required}
+  nginx_origin_client_cert:
+    file: ${ZAPNA_V2_029_NGINX_ORIGIN_CLIENT_CERT_FILE:?absolute deployment secret path required}
+  nginx_origin_client_key:
+    file: ${ZAPNA_V2_029_NGINX_ORIGIN_CLIENT_KEY_FILE:?absolute deployment secret path required}
 
 volumes:
   postgres-data:
@@ -528,6 +589,7 @@ volumes:
   openbao-audit:
   seaweed-data:
   clamd-signatures:
+  v2_029_variant_cache:
 
 networks:
   data:
@@ -541,3 +603,6 @@ networks:
   storage-bootstrap:
     internal: true
   signature-update:
+  edge:
+  variant-origin:
+    internal: true

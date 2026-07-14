@@ -16,6 +16,10 @@ const generatedFixtureFiles = [
   "core_internal_tls_cert.pem",
   "core_internal_tls_key.pem",
   "internal_ca_cert.pem",
+  "nginx_origin_client_tls_cert.pem",
+  "nginx_origin_client_tls_key.pem",
+  "nginx_public_tls_cert.pem",
+  "nginx_public_tls_key.pem",
   "openbao_tls_cert.pem",
   "openbao_tls_key.pem",
   "postgres_app_password",
@@ -491,11 +495,11 @@ test("generate-test-secrets creates bounded SAN-correct SYNTHETIC fixtures with 
 
     const ca = new X509Certificate(readFileSync(join(root, "internal_ca_cert.pem")));
     assert.equal(ca.ca, true);
-    for (const service of ["seaweed", "storage_ingress", "openbao", "core_internal"]) {
+    for (const service of ["seaweed", "storage_ingress", "openbao", "core_internal", "nginx_public", "nginx_origin_client"]) {
       const filename = `${service}_tls_cert.pem`;
       const keyFilename = `${service}_tls_key.pem`;
       const certificate = new X509Certificate(readFileSync(join(root, filename)));
-      const host = service === "storage_ingress" ? "storage-ingress" : service === "core_internal" ? "zapna-variant-origin.internal" : service;
+      const host = service === "storage_ingress" ? "storage-ingress" : service === "core_internal" ? "zapna-variant-origin.internal" : service === "nginx_public" ? "images.example.test" : service === "nginx_origin_client" ? "nginx-origin.internal" : service;
       assert.ok(certificate.checkHost(host), `${filename} missing ${host} SAN`);
       assert.equal(certificate.verify(ca.publicKey), true);
       assert.equal(certificate.checkPrivateKey(createPrivateKey(readFileSync(join(root, keyFilename)))), true);

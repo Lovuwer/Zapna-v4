@@ -6,6 +6,7 @@ export const uploadRCRequiredServices = [
   "seaweed",
   "seaweed-bootstrap",
   "storage-ingress",
+  "variant-cache",
   "clamd",
   "core",
   "core-test",
@@ -30,6 +31,10 @@ export const uploadRCDeploymentSecretEnvironment = {
   postgres_password: "ZAPNA_V2_029_POSTGRES_PASSWORD_FILE",
   postgres_app_password: "ZAPNA_V2_029_POSTGRES_APP_PASSWORD_FILE",
   upload_variant_origin_token: "ZAPNA_V2_029_UPLOAD_VARIANT_ORIGIN_TOKEN_FILE",
+  nginx_public_tls_cert: "ZAPNA_V2_029_NGINX_PUBLIC_TLS_CERT_FILE",
+  nginx_public_tls_key: "ZAPNA_V2_029_NGINX_PUBLIC_TLS_KEY_FILE",
+  nginx_origin_client_cert: "ZAPNA_V2_029_NGINX_ORIGIN_CLIENT_CERT_FILE",
+  nginx_origin_client_key: "ZAPNA_V2_029_NGINX_ORIGIN_CLIENT_KEY_FILE",
 } as const;
 
 export type UploadRCDeploymentSecretName = keyof typeof uploadRCDeploymentSecretEnvironment;
@@ -43,7 +48,7 @@ export const uploadRCStorageIngressHealthcheck = [
 
 export const uploadRCCaddyFailureMarker = "zapna_storage_upstream_failure";
 
-export const uploadRCProductionServices = ["postgres", "openbao", "seaweed", "storage-ingress", "clamd", "core"] as const;
+export const uploadRCProductionServices = ["postgres", "openbao", "seaweed", "storage-ingress", "clamd", "core", "variant-cache"] as const;
 
 export const uploadRCServiceSecretMounts: Readonly<Record<string, readonly UploadRCDeploymentSecretName[]>> = {
   postgres: ["postgres_password", "postgres_app_password"],
@@ -53,12 +58,13 @@ export const uploadRCServiceSecretMounts: Readonly<Record<string, readonly Uploa
   "storage-ingress": ["storage_ingress_tls_cert", "storage_ingress_tls_key", "internal_ca_cert"],
   clamd: [],
   core: ["postgres_app_password", "internal_ca_cert", "core_internal_tls_cert", "core_internal_tls_key", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring", "upload_variant_origin_token"],
+  "variant-cache": ["internal_ca_cert", "nginx_public_tls_cert", "nginx_public_tls_key", "nginx_origin_client_cert", "nginx_origin_client_key", "upload_variant_origin_token"],
   "core-test": ["postgres_app_password", "internal_ca_cert", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring"],
   "storage-provision": ["internal_ca_cert", "upload_provider_environment"],
   "provider-verify": ["internal_ca_cert", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring"],
 };
 
-export const uploadRCStartStackServices = ["postgres", "seaweed", "storage-ingress", "clamd", "core"] as const;
+export const uploadRCStartStackServices = ["postgres", "seaweed", "storage-ingress", "clamd", "core", "variant-cache"] as const;
 
 export const uploadRCStartStackSecretMounts: readonly UploadRCDeploymentSecretName[] = [
   ...new Set(uploadRCStartStackServices.flatMap((name) => uploadRCServiceSecretMounts[name])),
@@ -70,4 +76,5 @@ export const uploadRCImages = {
   postgres: "postgres:16.8-alpine@sha256:b0193ab17e40d8292932955de12d15f065ac9520ac382f6e661a52068e4c27b1",
   clamd: "clamav/clamav:1.4.5@sha256:48eaad9644475c2d466ce6d4ba2da892dbd4dcd47713201d31b665364655cc3c",
   storageIngress: "caddy:2.11.4-alpine@sha256:98eb57d882ccd5213d1688764db10c1ca2c58a1ca3a6717a3411ad798f7a423a",
+  variantCache: "nginx:1.30.0-alpine@sha256:0272e4604ed93c1792f03695a033a6e8546840f86e0de20a884bb17d2c924883",
 } as const;

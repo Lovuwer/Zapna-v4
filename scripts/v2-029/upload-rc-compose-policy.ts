@@ -1,6 +1,7 @@
 import {
   uploadRCProductionServices,
   uploadRCRequiredServices,
+  uploadRCImages,
   uploadRCS3Endpoint,
   uploadRCServiceSecretMounts,
   uploadRCStorageIngressHealthcheck,
@@ -122,6 +123,29 @@ const rules: Rule[] = [
     evaluate: ({ services }) => coreListenerContractIsExact(services.core) ? [] : ["core"],
   },
   {
+    id: "variant_cache.service_contract",
+    evaluate: ({ services }) => variantCacheServiceContractIsExact(services["variant-cache"]) ? [] : ["variant-cache"],
+  },
+  {
+    id: "variant_cache.secret_authority",
+    evaluate: ({ services }) => {
+      const mounted = secretMountNames(services["variant-cache"]?.secrets).sort();
+      return JSON.stringify(mounted) === JSON.stringify([...uploadRCServiceSecretMounts["variant-cache"]].sort()) ? [] : ["variant-cache"];
+    },
+  },
+  {
+    id: "variant_cache.network_boundary",
+    evaluate: ({ services, serviceNames }) => exactNetworkMembershipFailures(services, serviceNames, "variant-origin", ["core", "variant-cache"]),
+  },
+  {
+    id: "variant_cache.only_public_edge",
+    evaluate: ({ services, serviceNames }) => serviceNames.filter((name) => {
+      const ports = services[name]?.ports;
+      const onEdge = networkNames(services[name]?.networks).includes("edge");
+      return name === "variant-cache" ? !variantCachePublicPortIsExact(ports) || !onEdge : nonEmpty(ports) || onEdge;
+    }),
+  },
+  {
     id: "service.resource_limits_required",
     evaluate: ({ services }) => entries(services)
       .filter(([, service]) => {
@@ -159,7 +183,7 @@ const rules: Rule[] = [
   },
   {
     id: "network.internal_required",
-    evaluate: ({ model }) => ["data", "storage-client", "storage-origin", "kms", "storage-bootstrap"].filter((name) => objectAt(model, "networks", name)?.internal !== true),
+    evaluate: ({ model }) => ["data", "storage-client", "storage-origin", "kms", "storage-bootstrap", "variant-origin"].filter((name) => objectAt(model, "networks", name)?.internal !== true),
   },
   {
     id: "network.data_membership",
@@ -280,6 +304,27 @@ function coreListenerContractIsExact(service: ComposeService | undefined): boole
   return JSON.stringify(expose) === JSON.stringify(["8080", "8443"]) &&
     environment.get("ZAPNA_CORE_PUBLIC_LISTEN_ADDR") === ":8080" &&
     environment.get("ZAPNA_CORE_INTERNAL_LISTEN_ADDR") === ":8443";
+}
+
+function variantCacheServiceContractIsExact(service: ComposeService | undefined): boolean {
+  if (!service || service.image !== uploadRCImages.variantCache || service.platform !== "linux/amd64" || service.user !== "101:101" || service.read_only !== true) return false;
+  const serialized = JSON.stringify(service).toLowerCase();
+  return JSON.stringify(service.cap_drop) === JSON.stringify(["ALL"]) &&
+    Array.isArray(service.security_opt) && service.security_opt.includes("no-new-privileges:true") &&
+    hasExactVolume(service.volumes, "v2_029_variant_cache", "/var/cache/nginx") &&
+    Array.isArray(service.tmpfs) && service.tmpfs.some((mount) => String(mount).startsWith("/etc/nginx/conf.d:")) &&
+    !/(?:seaweed|openbao|postgres|clamd|s3[_-]?(?:credential|key)|object[_-]?key)/.test(serialized);
+}
+
+function variantCachePublicPortIsExact(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length !== 1) return false;
+  if (value[0] === "443:8443") return true;
+  return isObject(value[0]) && String(value[0].published) === "443" && Number(value[0].target) === 8443 && value[0].protocol === "tcp";
+}
+
+function hasExactVolume(value: unknown, source: string, target: string): boolean {
+  if (!Array.isArray(value)) return false;
+  return value.some((mount) => mount === `${source}:${target}` || (isObject(mount) && mount.source === source && mount.target === target));
 }
 
 function networkNames(value: unknown): string[] {

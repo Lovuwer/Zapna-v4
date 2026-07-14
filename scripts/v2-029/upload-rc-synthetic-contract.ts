@@ -20,6 +20,10 @@ export const uploadRCSyntheticSecretFiles = {
   postgres_password: "postgres_password",
   postgres_app_password: "postgres_app_password",
   upload_variant_origin_token: "upload_variant_origin_token",
+  nginx_public_tls_cert: "nginx_public_tls_cert.pem",
+  nginx_public_tls_key: "nginx_public_tls_key.pem",
+  nginx_origin_client_cert: "nginx_origin_client_tls_cert.pem",
+  nginx_origin_client_key: "nginx_origin_client_tls_key.pem",
 } as const;
 
 export const uploadRCSyntheticGeneratedFiles = [
