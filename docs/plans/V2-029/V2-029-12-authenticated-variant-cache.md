@@ -277,7 +277,7 @@ returned `APPROVE_SLICE_SCOPE`.
 
 ### Task 3: Add The Shared Variant-Origin Module
 
-- [ ] **Step 1: Write failing module tests**
+- [x] **Step 1: Write failing module tests**
 
 The request accepts only the persisted 64-character lowercase opaque reference
 token extracted from the unchanged public path:
@@ -300,7 +300,7 @@ The result is:
 
 Tests cover clean/ready/enabled success and denial for absent, malformed, wrong kind, scan pending/infected, processing incomplete, failed, cancelled, quarantined, deleted, public-variant guard disabled, missing sealed reference, context mismatch, provider error, oversized body, checksum mismatch, and audit failure. Plan 13 later adds the shared disaster-recovery maintenance predicate to this module before release evidence can pass.
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
     Push-Location services/core
     go test ./internal/uploads -run "TestVariantOrigin" -count=1
@@ -308,7 +308,7 @@ Tests cover clean/ready/enabled success and denial for absent, malformed, wrong 
     Pop-Location
     exit $code
 
-- [ ] **Step 3: Resolve inside the fixed Phase 1 service scope and normal forced-RLS load**
+- [x] **Step 3: Resolve inside the fixed Phase 1 service scope and normal forced-RLS load**
 
 Reuse the existing scoped-service-token resolver. The dedicated origin identity is
 configured with the one-supermarket Phase 1 tenant/store/outlet scope; Nginx
@@ -321,22 +321,34 @@ duplicate/missing token, ordinary-role denial, spoofed client scope headers,
 pooled context isolation, and lookup/load races. A future multi-store cache
 locator requires its own accepted spec.
 
-- [ ] **Step 4: Use the existing policy/guard evaluator, open the exact provider version, and write a bounded audit**
+- [x] **Step 4: Use the existing policy/guard evaluator, open the exact provider version, and write a bounded audit**
 
 Do not duplicate readiness conditions in the HTTP handler, resolver, or Nginx.
 
-- [ ] **Step 5: Verify the complete bounded body before any cacheable 200**
+- [x] **Step 5: Verify the complete bounded body before any cacheable 200**
 
 Spool each normalized variant into an isolated bounded temporary file (or
 equivalent bounded seekable abstraction), recompute exact length/hash, validate
 content metadata and sealed context, rewind, and only then return a body to the
 HTTP adapter. Cleanup is mandatory on success, disconnect, and every failure.
 Same-length corruption must never emit response bytes or populate Nginx cache.
-- [ ] **Step 6: Run GREEN and full uploads/DB tests**
-- [ ] **Step 7: Commit**
+- [x] **Step 6: Run GREEN and full uploads/DB tests**
+- [x] **Step 7: Commit**
 
     git add services/core/internal/uploads services/core/internal/db
     git commit -m "feat: add authenticated image variant origin"
+
+Task 3 review checkpoint (2026-07-14): implementation commit `25fa447` and
+review repair `138d86c`. Fresh root verification recorded
+`go test ./internal/uploads ./internal/db -count=1` from `services/core` exit
+0, `go vet ./...` from `services/core` exit 0,
+`pnpm db:v2-029:sqlc:verify` exit 0,
+`node --experimental-strip-types --test --test-name-pattern "private variant-origin projection" scripts/repo/db-gate.test.mjs`
+exit 0, and `pnpm db:migration:check` exit 0 with 71/71 checks.
+Final Luna and Terra rereviews reported no unresolved P0-P2 finding.
+`slice_scope_verdict: APPROVE_SLICE_SCOPE`;
+`production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY` only for the
+`future_full_spec_gate` work in Tasks 4-6.
 
 ### Task 4: Register A Private Origin Route And Capability
 

@@ -28,6 +28,12 @@ Plan 09.
 
 **Task 4 status/base for this evidence delta:** `5a582b1dc56540bdec458fbd2409c14f2234c3b5`
 
+**Task 5 source materialization:** `3b16045f1f30174492f18b9876440c7a520111d8`
+whose parent is `5a582b1dc56540bdec458fbd2409c14f2234c3b5`; immutable source binding
+`5a582b1dc56540bdec458fbd2409c14f2234c3b5..3b16045f1f30174492f18b9876440c7a520111d8`
+
+**Task 5 status/evidence follow-up:** `62043c0d869b2726815bb606db5edc784cd327f4`
+
 ## Foundation And Scope Evidence
 
 - V2-001 owns the Compose and release-evidence conventions extended here.
@@ -52,7 +58,7 @@ Plan 09.
 | Structured Compose policy, pinned private topology, external file-secret preflight, TLS, OpenBao controller, storage bootstrap, and Caddy policy | `adbea301e163b806a883be97742ee9eb0e1c00c1`; status `b7db2b4f3556d2592d39f1cf3104af047210b204` | Committed before synthetic/live evidence; fresh Compose, Caddy, operator, preflight, shell, Core, and repository gates below are green. |
 | Synthetic secret authority, frozen Compose authority, teardown, and bounded artifact policy | `d57aedefc9b2b3b8e2155a2b4927cd1421d41a10`; status `e35d6639456dfb2c67bf09cea4ab17c1b729f107` | Committed before Task 4; fresh unit, Compose, artifact, and cleanup gates below are green. |
 | Provider/KMS capability runner, verified integration seams, slow-upload drain, and authorized SeaweedFS patch | `f8e9f55759e0b4883dae699b78bda921ebfb1250`; status `5a582b1dc56540bdec458fbd2409c14f2234c3b5` | Live artifact was produced at the implementation commit, then independently revalidated from disk during Task 5. |
-| Task 5 runbook, immutable source authority, attended OpenBao initialization/rotation controller, security-gate reconciliation, and evidence/ledger delta | working diff from `5a582b1dc56540bdec458fbd2409c14f2234c3b5` | Deterministic and pinned OpenBao verification is green after the confirmed Luna P2/P1 repair rounds. Final Luna and Terra rereviews found no P0-P2 issue and approved Plan 11 slice scope. |
+| Task 5 runbook, immutable source authority, attended OpenBao initialization/rotation controller, security-gate reconciliation, and evidence/ledger delta | Historical working diff from parent `5a582b1dc56540bdec458fbd2409c14f2234c3b5`; source materialized in `3b16045f1f30174492f18b9876440c7a520111d8`; immutable binding `5a582b1dc56540bdec458fbd2409c14f2234c3b5..3b16045f1f30174492f18b9876440c7a520111d8`; status/evidence follow-up `62043c0d869b2726815bb606db5edc784cd327f4` | Historical deterministic verification and Luna/Terra rereviews ran against the parent plus working Task 5 diff. The later source materialization preserves that source binding without relabeling those historical reviews as SHA reviews. No P0-P2 issue remained, and both reviewers approved Plan 11 slice scope. |
 
 The Task 5 repair adds operator-only OpenBao initialization/rotation tooling,
 an explicit hardened listener value, and an exact temporary maintenance
@@ -168,7 +174,10 @@ materialization. Acceptance binds the exact OCI labels and the byte-identical
 ## Fresh Deterministic Verification
 
 All commands below ran on 2026-07-14 against code head `5a582b1` plus the Task
-5 working diff.
+5 working diff. That source was later materialized in `3b16045`, whose parent
+is `5a582b1`; the immutable source binding is `5a582b1..3b16045`, with
+status/evidence follow-up `62043c0`. This provenance correction does not
+relabel the historical verification or reviews as SHA reviews.
 
 | Exact command | Working directory | Exit | Summary |
 | --- | --- | ---: | --- |
