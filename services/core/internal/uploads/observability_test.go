@@ -169,14 +169,20 @@ func TestObservedUploadStorageRecordsOnlyBoundedOutcomes(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _ = observed.SignTransferTarget(context.Background(), referenceContext, sealed, uploadTransferConstraints{})
+	_, _ = observed.OpenProcessedVariant(context.Background(), variantStorageReferenceContext{}, nil, 1)
 	samples := observability.StorefrontMetricSamples()
-	if len(samples) != 2 {
+	if len(samples) != 3 {
 		t.Fatalf("storage metric samples = %#v", samples)
 	}
+	kindCounts := map[string]int{}
 	for _, sample := range samples {
-		if sample.Name != "upload_storage_operations_total" || len(sample.Labels) != 4 || sample.Labels["kind"] != string(KindStockSheet) {
+		if sample.Name != "upload_storage_operations_total" || len(sample.Labels) != 4 {
 			t.Fatalf("storage metric sample = %#v", sample)
 		}
+		kindCounts[sample.Labels["kind"]]++
+	}
+	if kindCounts[string(KindStockSheet)] != 2 || kindCounts[string(KindProductImage)] != 1 || len(kindCounts) != 2 {
+		t.Fatalf("storage metric kind counts = %#v", kindCounts)
 	}
 }
 

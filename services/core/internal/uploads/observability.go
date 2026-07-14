@@ -102,6 +102,12 @@ func (storage *observedUploadStorage) PutProcessedVariant(ctx context.Context, r
 	return value, err
 }
 
+func (storage *observedUploadStorage) OpenProcessedVariant(ctx context.Context, referenceContext variantStorageReferenceContext, sealedReference []byte, maximumBytes int64) (processedVariantObject, error) {
+	value, err := storage.storage.OpenProcessedVariant(ctx, referenceContext, sealedReference, maximumBytes)
+	storage.record(KindProductImage, err)
+	return value, err
+}
+
 func (storage *observedUploadStorage) AbandonPending(ctx context.Context, referenceContext storageReferenceContext, sealedReference []byte, versionID string) error {
 	err := storage.storage.AbandonPending(ctx, referenceContext, sealedReference, versionID)
 	storage.record(referenceContext.Kind, err)

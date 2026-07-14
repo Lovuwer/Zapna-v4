@@ -47,6 +47,14 @@ type processedVariantWriteResult struct {
 	retentionDisposition     processedVariantRetentionDisposition
 }
 
+type processedVariantObject struct {
+	ContentType   string
+	ContentLength int64
+	SHA256        string
+	ETag          string
+	Body          io.ReadCloser
+}
+
 type processedVariantRetentionDisposition uint8
 
 const (
@@ -68,6 +76,7 @@ type UploadStorage interface {
 	SealFinalizedReference(pendingContext storageReferenceContext, finalizedContext storageReferenceContext, sealedPending []byte, versionID string) ([]byte, error)
 	OpenFinalized(ctx context.Context, referenceContext storageReferenceContext, sealedReference []byte, maximumBytes int64) (io.ReadCloser, error)
 	PutProcessedVariant(ctx context.Context, referenceContext storageReferenceContext, variant processedVariantWrite) (processedVariantWriteResult, error)
+	OpenProcessedVariant(ctx context.Context, referenceContext variantStorageReferenceContext, sealedReference []byte, maximumBytes int64) (processedVariantObject, error)
 	AbandonPending(ctx context.Context, referenceContext storageReferenceContext, sealedReference []byte, versionID string) error
 	DeleteFinalized(ctx context.Context, referenceContext storageReferenceContext, sealedReference []byte) error
 }

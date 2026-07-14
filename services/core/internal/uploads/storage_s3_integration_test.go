@@ -332,6 +332,20 @@ func TestS3StorageIntegration(t *testing.T) {
 		variantHead.Metadata["variant"] != string(VariantThumbnail) {
 		t.Fatalf("processed variant HEAD = %#v, error=%v", variantHead, err)
 	}
+	variantReadContext := variantStorageReferenceContext{
+		Scope: imageContext.Scope, UploadID: imageContext.UploadID, VariantName: VariantThumbnail,
+		SHA256: sha256HexBytes(variantBody), PublicRef: variantReference.PublicReference, OpaqueRef: variantReference.OpaqueReference,
+	}
+	pinnedVariant, err := storage.OpenProcessedVariant(context.Background(), variantReadContext, variantReference.StorageReferenceEnvelope, int64(len(variantBody)))
+	if err != nil || pinnedVariant.Body == nil || pinnedVariant.ContentType != MIMEImagePNG ||
+		pinnedVariant.ContentLength != int64(len(variantBody)) || pinnedVariant.SHA256 != sha256HexBytes(variantBody) || pinnedVariant.ETag == "" {
+		t.Fatalf("version-pinned processed variant = %#v, error=%v", pinnedVariant, err)
+	}
+	pinnedVariantBody, readErr := io.ReadAll(pinnedVariant.Body)
+	closeErr = pinnedVariant.Body.Close()
+	if readErr != nil || closeErr != nil || !bytes.Equal(pinnedVariantBody, variantBody) {
+		t.Fatalf("version-pinned processed variant body=%q read=%v close=%v", pinnedVariantBody, readErr, closeErr)
+	}
 	variantObject, err := storage.client.GetObject(context.Background(), &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(variantKey)})
 	if err != nil || variantObject == nil || variantObject.Body == nil {
 		t.Fatalf("processed variant GET unavailable: %v", err)

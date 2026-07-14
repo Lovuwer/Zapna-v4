@@ -309,6 +309,10 @@ func (*recordingUploadStorage) PutProcessedVariant(context.Context, storageRefer
 	return processedVariantWriteResult{}, nil
 }
 
+func (*recordingUploadStorage) OpenProcessedVariant(context.Context, variantStorageReferenceContext, []byte, int64) (processedVariantObject, error) {
+	return processedVariantObject{}, errStorageReferenceInvalid
+}
+
 func (*recordingUploadStorage) AbandonPending(context.Context, storageReferenceContext, []byte, string) error {
 	return nil
 }

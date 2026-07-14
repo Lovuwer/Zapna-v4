@@ -294,6 +294,10 @@ func (storage workerIntegrationStorage) OpenFinalized(context.Context, storageRe
 func (workerIntegrationStorage) PutProcessedVariant(context.Context, storageReferenceContext, processedVariantWrite) (processedVariantWriteResult, error) {
 	return processedVariantWriteResult{}, errors.New("unexpected")
 }
+
+func (workerIntegrationStorage) OpenProcessedVariant(context.Context, variantStorageReferenceContext, []byte, int64) (processedVariantObject, error) {
+	return processedVariantObject{}, errStorageReferenceInvalid
+}
 func (workerIntegrationStorage) AbandonPending(context.Context, storageReferenceContext, []byte, string) error {
 	return errors.New("unexpected")
 }
@@ -345,6 +349,10 @@ func (storage *retryVariantIntegrationStorage) PutProcessedVariant(_ context.Con
 		PublicReference: "/variants/staging/" + token, OpaqueReference: token,
 		StorageReferenceEnvelope: bytes.Repeat([]byte{0xa5}, 96), Created: !exists,
 	}, nil
+}
+
+func (*retryVariantIntegrationStorage) OpenProcessedVariant(context.Context, variantStorageReferenceContext, []byte, int64) (processedVariantObject, error) {
+	return processedVariantObject{}, errStorageReferenceInvalid
 }
 func (*retryVariantIntegrationStorage) AbandonPending(context.Context, storageReferenceContext, []byte, string) error {
 	return errors.New("unexpected")

@@ -388,6 +388,10 @@ func (*finalizerUploadStorage) PutProcessedVariant(context.Context, storageRefer
 	return processedVariantWriteResult{}, errors.New("unexpected PutProcessedVariant")
 }
 
+func (*finalizerUploadStorage) OpenProcessedVariant(context.Context, variantStorageReferenceContext, []byte, int64) (processedVariantObject, error) {
+	return processedVariantObject{}, errStorageReferenceInvalid
+}
+
 func (*finalizerUploadStorage) AbandonPending(context.Context, storageReferenceContext, []byte, string) error {
 	return errors.New("unexpected AbandonPending")
 }

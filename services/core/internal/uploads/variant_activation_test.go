@@ -267,6 +267,10 @@ func (*memoryVariantActivationStorage) OpenFinalized(context.Context, storageRef
 func (*memoryVariantActivationStorage) PutProcessedVariant(context.Context, storageReferenceContext, processedVariantWrite) (processedVariantWriteResult, error) {
 	return processedVariantWriteResult{}, errors.New("unexpected")
 }
+
+func (*memoryVariantActivationStorage) OpenProcessedVariant(context.Context, variantStorageReferenceContext, []byte, int64) (processedVariantObject, error) {
+	return processedVariantObject{}, errStorageReferenceInvalid
+}
 func (*memoryVariantActivationStorage) AbandonPending(context.Context, storageReferenceContext, []byte, string) error {
 	return errors.New("unexpected")
 }

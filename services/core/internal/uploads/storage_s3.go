@@ -22,6 +22,8 @@ import (
 
 var errS3StorageOperation = errors.New("S3 upload storage operation failed")
 
+const maxProcessedVariantETagBytes = 1024
+
 type s3PostPresigner interface {
 	PresignPostObject(ctx context.Context, input *s3.PutObjectInput, optionFunctions ...func(*s3.PresignPostOptions)) (*s3.PresignedPostRequest, error)
 }
@@ -392,6 +394,99 @@ func (storage *s3Storage) PutProcessedVariant(
 	return result, nil
 }
 
+func (storage *s3Storage) OpenProcessedVariant(
+	ctx context.Context,
+	referenceContext variantStorageReferenceContext,
+	sealedReference []byte,
+	maximumBytes int64,
+) (processedVariantObject, error) {
+	if storage == nil || storage.client == nil || storage.keyring == nil {
+		return processedVariantObject{}, errS3StorageConfiguration
+	}
+	if validateVariantStorageReferenceContext(referenceContext) != nil ||
+		maximumBytes <= 0 || maximumBytes > MaxProductImageBytes {
+		return processedVariantObject{}, errStorageReferenceInvalid
+	}
+	reference, err := storage.keyring.openVariant(referenceContext, sealedReference)
+	if err != nil {
+		return processedVariantObject{}, err
+	}
+	output, err := storage.client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket:       aws.String(reference.Bucket),
+		Key:          aws.String(reference.ObjectKey),
+		VersionId:    aws.String(reference.VersionID),
+		ChecksumMode: types.ChecksumModeEnabled,
+	})
+	if err != nil || output == nil || output.Body == nil {
+		closeProcessedVariantProviderBody(output)
+		return processedVariantObject{}, fmt.Errorf("%w: open processed variant", errS3StorageOperation)
+	}
+	if !processedVariantProviderAttributesMatch(storage.config, output, referenceContext, reference.VersionID, maximumBytes) {
+		closeProcessedVariantProviderBody(output)
+		return processedVariantObject{}, fmt.Errorf("%w: verify processed variant", errS3StorageOperation)
+	}
+	contentLength := aws.ToInt64(output.ContentLength)
+	return processedVariantObject{
+		ContentType:   aws.ToString(output.ContentType),
+		ContentLength: contentLength,
+		SHA256:        referenceContext.SHA256,
+		ETag:          aws.ToString(output.ETag),
+		Body: &boundedReadCloser{
+			Reader: io.LimitReader(output.Body, contentLength+1),
+			closer: output.Body,
+		},
+	}, nil
+}
+
+func processedVariantProviderAttributesMatch(
+	config S3StorageConfig,
+	output *s3.GetObjectOutput,
+	referenceContext variantStorageReferenceContext,
+	versionID string,
+	maximumBytes int64,
+) bool {
+	if output == nil || output.ContentLength == nil {
+		return false
+	}
+	observedVersion := aws.ToString(output.VersionId)
+	return validImmutableProviderVersion(observedVersion) && observedVersion == versionID &&
+		output.ServerSideEncryption == types.ServerSideEncryptionAwsKms &&
+		kmsKeyAuthorityMatches(config, aws.ToString(output.SSEKMSKeyId)) &&
+		validProcessedVariantContentType(aws.ToString(output.ContentType)) &&
+		validProcessedVariantContentLength(*output.ContentLength, maximumBytes) &&
+		processedVariantChecksumMatches(referenceContext.SHA256, aws.ToString(output.ChecksumSHA256)) &&
+		processedVariantMetadataMatches(output.Metadata, referenceContext) &&
+		boundedExact(aws.ToString(output.ETag), maxProcessedVariantETagBytes)
+}
+
+func validProcessedVariantContentType(contentType string) bool {
+	return contentType == MIMEImageJPEG || contentType == MIMEImagePNG
+}
+
+func validProcessedVariantContentLength(contentLength int64, maximumBytes int64) bool {
+	return maximumBytes > 0 && maximumBytes <= MaxProductImageBytes &&
+		contentLength > 0 && contentLength <= maximumBytes && contentLength <= MaxProductImageBytes
+}
+
+func processedVariantChecksumMatches(expectedSHA256 string, observed string) bool {
+	digest, err := hex.DecodeString(expectedSHA256)
+	return err == nil && len(digest) == sha256.Size &&
+		observed == base64.StdEncoding.EncodeToString(digest)
+}
+
+func processedVariantMetadataMatches(metadata map[string]string, referenceContext variantStorageReferenceContext) bool {
+	return len(metadata) == 3 &&
+		metadata["content-sha256"] == referenceContext.SHA256 &&
+		metadata["kind"] == string(KindProductImage) &&
+		metadata["variant"] == string(referenceContext.VariantName)
+}
+
+func closeProcessedVariantProviderBody(output *s3.GetObjectOutput) {
+	if output != nil && output.Body != nil {
+		_ = output.Body.Close()
+	}
+}
+
 func (storage *s3Storage) cleanupRejectedProcessedVariant(ctx context.Context, input *s3.DeleteObjectInput) processedVariantWriteResult {
 	exactVersionDeleted := input != nil && input.VersionId != nil && validImmutableProviderVersion(aws.ToString(input.VersionId))
 	if _, err := storage.client.DeleteObject(ctx, input); err != nil || !exactVersionDeleted {
@@ -448,24 +543,21 @@ func (storage *s3Storage) headAndSealProcessedVariantAuthority(
 	if err != nil {
 		return processedVariantWriteResult{}, fmt.Errorf("%w: verify processed variant", errS3StorageOperation)
 	}
-	digest, decodeErr := hex.DecodeString(referenceContext.SHA256)
 	observedVersion := ""
 	if observed != nil {
 		observedVersion = aws.ToString(observed.VersionId)
 	}
-	validContentType := observed != nil && (aws.ToString(observed.ContentType) == MIMEImageJPEG || aws.ToString(observed.ContentType) == MIMEImagePNG)
-	validSize := observed != nil && observed.ContentLength != nil && *observed.ContentLength > 0 && *observed.ContentLength <= MaxProductImageBytes
-	if decodeErr != nil || observed == nil || !validImmutableProviderVersion(observedVersion) ||
+	validContentType := observed != nil && validProcessedVariantContentType(aws.ToString(observed.ContentType))
+	validSize := observed != nil && observed.ContentLength != nil && validProcessedVariantContentLength(*observed.ContentLength, MaxProductImageBytes)
+	if observed == nil || !validImmutableProviderVersion(observedVersion) ||
 		(versionID != "" && observedVersion != versionID) ||
 		observed.ServerSideEncryption != types.ServerSideEncryptionAwsKms ||
 		!kmsKeyAuthorityMatches(storage.config, aws.ToString(observed.SSEKMSKeyId)) ||
 		!validContentType || !validSize ||
 		(expectedContentType != "" && aws.ToString(observed.ContentType) != expectedContentType) ||
 		(expectedSize > 0 && *observed.ContentLength != expectedSize) ||
-		aws.ToString(observed.ChecksumSHA256) != base64.StdEncoding.EncodeToString(digest) ||
-		observed.Metadata["content-sha256"] != referenceContext.SHA256 ||
-		observed.Metadata["kind"] != string(KindProductImage) ||
-		observed.Metadata["variant"] != string(referenceContext.VariantName) {
+		!processedVariantChecksumMatches(referenceContext.SHA256, aws.ToString(observed.ChecksumSHA256)) ||
+		!processedVariantMetadataMatches(observed.Metadata, referenceContext) {
 		return processedVariantWriteResult{}, fmt.Errorf("%w: processed variant authority mismatch", errS3StorageOperation)
 	}
 	sealed, err := storage.keyring.sealVariant(referenceContext, storageReference{

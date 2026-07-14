@@ -548,6 +548,10 @@ func (*postgresIntegrationStorage) PutProcessedVariant(context.Context, storageR
 	return processedVariantWriteResult{}, errors.New("not used")
 }
 
+func (*postgresIntegrationStorage) OpenProcessedVariant(context.Context, variantStorageReferenceContext, []byte, int64) (processedVariantObject, error) {
+	return processedVariantObject{}, errStorageReferenceInvalid
+}
+
 func (*postgresIntegrationStorage) AbandonPending(context.Context, storageReferenceContext, []byte, string) error {
 	return errors.New("not used")
 }
