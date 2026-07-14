@@ -36,8 +36,8 @@
 
 ## Mandatory Worker Skills
 
-- [ ] Use `using-git-worktrees`, `test-driven-development`, `zapna-with-tenant`, `zapna-pii-scrubber-india`, `systematic-debugging`, `verification-before-completion`, and `requesting-code-review`.
-- [ ] Read and apply `docs/agent-guides/model-orchestration.md` and `zapna-slice-review-verdict`; use Luna xhigh for RLS/storage-authority/cache-origin review and Terra for the module/interface and source-authority decision before marking this plan complete.
+- [x] Use `using-git-worktrees`, `test-driven-development`, `zapna-with-tenant`, `zapna-pii-scrubber-india`, `systematic-debugging`, `verification-before-completion`, and `requesting-code-review`.
+- [x] Read and apply `docs/agent-guides/model-orchestration.md` and `zapna-slice-review-verdict`; use Luna xhigh for RLS/storage-authority/cache-origin review and Terra for the module/interface and source-authority decision before marking this plan complete.
 
 ## Owned Files And Directories
 
@@ -106,7 +106,7 @@ atomic worker persistence. Task 2 owns only the subsequent version-pinned read
 path. This boundary avoids both a transient nullable-authority worker path and a
 CLI-local storage implementation.
 
-- [ ] **Step 1: Add failing migration/DB, variant-reference, S3 write/activation, and worker persistence tests**
+- [x] **Step 1: Add failing migration/DB, variant-reference, S3 write/activation, and worker persistence tests**
 
 The additive column is internal and never selected by safe/public queries:
 
@@ -168,7 +168,7 @@ rotation credentials, missing revocation, and any attempt to grant this
 capability to the long-running core identity. Command retry is idempotent, but a
 static service credential is not falsely claimed to be replay-proof.
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
     corepack pnpm db:migration:check --report json --spec V2-029
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -180,8 +180,8 @@ static service credential is not falsely claimed to be replay-proof.
     Pop-Location
     exit $code
 
-- [ ] **Step 3: Add SQL queries that atomically write/read the sealed envelope and token under forced RLS and regenerate sqlc**
-- [ ] **Step 4: Extract the shared canonical AEAD-envelope primitive, add the independent variant-reference domain/validators, and expand processed-variant writes to return and persist public ref, opaque ref, and exact-version sealed authority atomically**
+- [x] **Step 3: Add SQL queries that atomically write/read the sealed envelope and token under forced RLS and regenerate sqlc**
+- [x] **Step 4: Extract the shared canonical AEAD-envelope primitive, add the independent variant-reference domain/validators, and expand processed-variant writes to return and persist public ref, opaque ref, and exact-version sealed authority atomically**
 
 The S3 adapter owns one private exact-metadata/version validation and sealing
 helper shared by new writes and legacy activation. The activation service may
@@ -189,12 +189,20 @@ submit persisted variant identity and the strict public reference, but it never
 parses provider authority or implements encryption. New worker rows fail closed
 unless all three authority values are present.
 
-- [ ] **Step 5: Implement and test the fixed-scope activation service/CLI and zero-null enablement gate**
-- [ ] **Step 6: Run GREEN plus the complete DB/uploads/activation-command packages**
-- [ ] **Step 7: Commit**
+- [x] **Step 5: Implement and test the fixed-scope activation service/CLI and zero-null enablement gate**
+- [x] **Step 6: Run GREEN plus the complete DB/uploads/activation-command packages**
+- [x] **Step 7: Commit**
 
     git add services/core/migrations services/core/internal/db services/core/internal/authz services/core/internal/serviceauth services/core/internal/uploads/storage.go services/core/internal/uploads/storage_ref.go services/core/internal/uploads/variant_storage_ref.go services/core/internal/uploads/variant_storage_ref_test.go services/core/internal/uploads/storage_s3.go services/core/internal/uploads/storage_s3_test.go services/core/internal/uploads/worker_processor.go services/core/internal/uploads/worker_processor_test.go services/core/internal/uploads/worker_postgres_integration_test.go services/core/internal/uploads/variant_activation.go services/core/internal/uploads/variant_activation_test.go services/core/internal/uploads/variant_activation_postgres_integration_test.go services/core/cmd/core/scoped_service_token.go services/core/cmd/upload-variant-activate docs/release/production-readiness/v2-029/capability-provisioning.md
     git commit -m "feat: persist and activate sealed image variant authority"
+
+Task 1 review checkpoint (2026-07-14): implementation commit `6791525`,
+review repairs `97a9c38` and `045f5fa`. Fresh migration checks passed 71/71,
+DB-gate tests passed 128/128, full Go tests and vet passed, and the complete
+live DB package plus worker retention-audit integration passed under a
+non-superuser/NOBYPASSRLS role. Final Luna and Terra reviews reported no
+unresolved P0-P2 finding and returned `APPROVE_SLICE_SCOPE`. Full V2-029
+production readiness remains future-gated by the remaining tasks and plans.
 
 ### Task 2: Add Version-Pinned Processed-Variant Reads
 
