@@ -1,9 +1,6 @@
 package main
 
 import (
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/hex"
 	"net/http"
 	"strings"
 
@@ -11,6 +8,7 @@ import (
 	"github.com/zapna/core/internal/api"
 	"github.com/zapna/core/internal/authz"
 	"github.com/zapna/core/internal/httpserver"
+	"github.com/zapna/core/internal/serviceauth"
 	"github.com/zapna/core/internal/tenantscope"
 )
 
@@ -38,12 +36,15 @@ func scopedServiceTokenRouteSecurityResolver(config scopedServiceTokenRouteConfi
 	config.ObjectType = strings.TrimSpace(config.ObjectType)
 	config.StaticObjectID = strings.TrimSpace(config.StaticObjectID)
 	config.ObjectIDPathParameter = strings.TrimSpace(config.ObjectIDPathParameter)
-	if !validServiceTokenSHA256(config.TokenSHA256) || config.ActorID == "" || !config.Scope.Complete() ||
+	identity, identityErr := serviceauth.NewScopedServiceIdentity(serviceauth.ScopedServiceIdentityConfig{
+		ActorID: config.ActorID, Capability: config.Capability, TokenSHA256: config.TokenSHA256, Scope: config.Scope,
+	})
+	if identityErr != nil ||
 		config.Capability == "" || config.ObjectType == "" || (config.StaticObjectID == "" && config.ObjectIDPathParameter == "") {
 		return nil
 	}
 	return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
-		if record.Capability != config.Capability || !serviceTokenMatchesSHA256(r.Header.Get("Authorization"), config.TokenSHA256) {
+		if identity.AuthenticateBearer(r.Header.Get("Authorization"), record.Capability, config.Scope) != nil {
 			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
 		}
 		if config.RequireExactScopeHeaders && !requestHasExactServiceScope(r, config.Scope) {
@@ -90,19 +91,9 @@ func requestHasExactServiceScope(r *http.Request, scope tenantscope.Scope) bool 
 }
 
 func validServiceTokenSHA256(value string) bool {
-	decoded, err := hex.DecodeString(strings.TrimSpace(value))
-	return err == nil && len(decoded) == sha256.Size
+	return serviceauth.ValidTokenSHA256(value)
 }
 
 func serviceTokenMatchesSHA256(authorization string, expectedHex string) bool {
-	expected, err := hex.DecodeString(strings.ToLower(strings.TrimSpace(expectedHex)))
-	if err != nil || len(expected) != sha256.Size {
-		return false
-	}
-	token, ok := bearerToken(authorization)
-	if !ok {
-		return false
-	}
-	digest := sha256.Sum256([]byte(token))
-	return subtle.ConstantTimeCompare(digest[:], expected) == 1
+	return serviceauth.BearerTokenMatchesSHA256(authorization, expectedHex)
 }

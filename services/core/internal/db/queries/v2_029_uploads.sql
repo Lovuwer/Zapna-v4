@@ -189,7 +189,8 @@ WHERE safe.tenant_id = @tenant_id::uuid
 -- name: InsertV2029ProductImageVariantSet :many
 WITH variant_input AS (
   SELECT ids.variant_id, names.variant_name, hashes.content_sha256,
-         widths.width_pixels, heights.height_pixels, refs.public_reference
+         widths.width_pixels, heights.height_pixels, refs.public_reference,
+         opaque.opaque_reference, sealed.storage_reference_envelope
   FROM unnest(sqlc.arg(variant_ids)::uuid[]) WITH ORDINALITY
        AS ids(variant_id, ordinal)
   JOIN unnest(sqlc.arg(variant_names)::text[]) WITH ORDINALITY
@@ -202,6 +203,10 @@ WITH variant_input AS (
        AS heights(height_pixels, ordinal) USING (ordinal)
   JOIN unnest(sqlc.arg(public_references)::text[]) WITH ORDINALITY
        AS refs(public_reference, ordinal) USING (ordinal)
+  JOIN unnest(sqlc.arg(opaque_references)::text[]) WITH ORDINALITY
+       AS opaque(opaque_reference, ordinal) USING (ordinal)
+  JOIN unnest(sqlc.arg(storage_reference_envelopes)::bytea[]) WITH ORDINALITY
+       AS sealed(storage_reference_envelope, ordinal) USING (ordinal)
 ), valid_input AS (
   SELECT input.*
   FROM variant_input input
@@ -211,6 +216,8 @@ WITH variant_input AS (
     AND cardinality(sqlc.arg(width_pixels)::integer[]) = 3
     AND cardinality(sqlc.arg(height_pixels)::integer[]) = 3
     AND cardinality(sqlc.arg(public_references)::text[]) = 3
+    AND cardinality(sqlc.arg(opaque_references)::text[]) = 3
+    AND cardinality(sqlc.arg(storage_reference_envelopes)::bytea[]) = 3
     AND (SELECT COUNT(DISTINCT variant_name) = 3 FROM variant_input)
     AND ARRAY(SELECT variant_name FROM variant_input)
         <@ ARRAY['thumbnail', 'listing', 'detail']::text[]
@@ -218,11 +225,12 @@ WITH variant_input AS (
 INSERT INTO product_image_variant (
   tenant_id, store_id, outlet_id, variant_id, parent_upload_id, parent_kind,
   variant_name, content_sha256, width_pixels, height_pixels, public_reference,
-  created_at
+  storage_reference_envelope, opaque_reference, created_at
 )
 SELECT upload.tenant_id, upload.store_id, upload.outlet_id, input.variant_id,
        upload.upload_id, 'product_image', input.variant_name, input.content_sha256,
-       input.width_pixels, input.height_pixels, input.public_reference, @created_at::timestamptz
+       input.width_pixels, input.height_pixels, input.public_reference,
+       input.storage_reference_envelope, input.opaque_reference, @created_at::timestamptz
 FROM upload_object upload
 CROSS JOIN valid_input input
 WHERE upload.tenant_id = @tenant_id::uuid
@@ -243,16 +251,56 @@ WHERE product_image_variant.variant_id = EXCLUDED.variant_id
   AND product_image_variant.width_pixels = EXCLUDED.width_pixels
   AND product_image_variant.height_pixels = EXCLUDED.height_pixels
   AND product_image_variant.public_reference = EXCLUDED.public_reference
+  AND product_image_variant.opaque_reference = EXCLUDED.opaque_reference
+  AND product_image_variant.storage_reference_envelope = EXCLUDED.storage_reference_envelope
 RETURNING *;
 
 -- name: ListV2029ProductImageVariants :many
-SELECT *
+SELECT tenant_id, store_id, outlet_id, variant_id, parent_upload_id,
+       parent_kind, variant_name, content_sha256, width_pixels, height_pixels,
+       public_reference, created_at
 FROM product_image_variant
 WHERE tenant_id = @tenant_id::uuid
   AND store_id = @store_id::uuid
   AND outlet_id = @outlet_id::uuid
   AND parent_upload_id = @upload_id::uuid
 ORDER BY variant_name;
+
+-- name: ListV2029VariantActivationCandidates :many
+SELECT tenant_id, store_id, outlet_id, variant_id, parent_upload_id,
+       variant_name, content_sha256, width_pixels, height_pixels,
+       public_reference, storage_reference_envelope, opaque_reference
+FROM product_image_variant
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND (storage_reference_envelope IS NULL OR opaque_reference IS NULL)
+ORDER BY variant_id
+LIMIT @limit_count;
+
+-- name: ActivateV2029ProductImageVariantAuthority :one
+UPDATE product_image_variant
+SET storage_reference_envelope = @storage_reference_envelope::bytea,
+    opaque_reference = @opaque_reference::text
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND variant_id = @variant_id::uuid
+  AND parent_upload_id = @upload_id::uuid
+  AND variant_name = @variant_name
+  AND content_sha256 = @content_sha256::bytea
+  AND public_reference = @public_reference
+  AND storage_reference_envelope IS NULL
+  AND opaque_reference IS NULL
+RETURNING variant_id;
+
+-- name: CountV2029VariantActivationPending :one
+SELECT COUNT(*)
+FROM product_image_variant
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND (storage_reference_envelope IS NULL OR opaque_reference IS NULL);
 
 -- name: ListV2029UploadGuardSnapshot :many
 SELECT *

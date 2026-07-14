@@ -9,6 +9,10 @@ const v2029UploadMigrationSource = await readFile(
   new URL("../../services/core/migrations/202607100029_v2_029_uploads.sql", import.meta.url),
   "utf8",
 );
+const v2029VariantStorageMigrationSource = await readFile(
+  new URL("../../services/core/migrations/202607130001_v2_029_variant_storage_reference.sql", import.meta.url),
+  "utf8",
+);
 const v2029UploadQueriesSource = await readFile(
   new URL("../../services/core/internal/db/queries/v2_029_uploads.sql", import.meta.url),
   "utf8",
@@ -232,6 +236,36 @@ test("V2-029 database gate accepts the exact upload persistence contract", async
       checks.find((check) => check.code === code)?.status,
       "pass",
       `${code} must exist and accept the canonical V2-029 fixture`,
+    );
+  }
+});
+
+test("V2-029 database gate rejects variant storage authority migration drift", async () => {
+  const drifts = [
+    ["unbounded envelope", "BETWEEN 64 AND 4096", ">= 1"],
+    ["noncanonical token", "'^[0-9a-f]{64}$'", "'^[0-9A-Fa-f]+$'"],
+    ["nonunique token", "CREATE UNIQUE INDEX product_image_variant_opaque_reference_unique", "CREATE INDEX product_image_variant_opaque_reference_unique"],
+    ["destructive down", "-- Expand-only storage authority is intentionally retained.", "DROP INDEX product_image_variant_opaque_reference_unique;"],
+  ];
+
+  for (const [name, expected, replacement] of drifts) {
+    const root = await fixtureRoot(
+      `zapna-db-gate-v2029-variant-storage-${name.replaceAll(" ", "-")}`,
+    );
+    await writeV2029Migration(root, validV2029UploadMigrationFixture());
+    await writeV2029Queries(root, validV2029UploadQueriesFixture());
+    await writeV2029VariantStorageMigration(
+      root,
+      v2029VariantStorageMigrationSource.replace(expected, replacement),
+    );
+
+    const checks = await dbGate.collectDatabaseMigrationChecks(root);
+    assert.equal(
+      checks.find(
+        (check) => check.code === "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE",
+      )?.status,
+      "fail",
+      `${name} must fail the exact variant storage migration contract`,
     );
   }
 });
@@ -5063,6 +5097,20 @@ async function writeV2029Migration(root, sql) {
         .replace("uploaded_by_actor_id, created_at, updated_at", "uploaded_by_actor_id, created_at, updated_at, ready_at")}\n`,
     );
   }
+  await writeV2029VariantStorageMigration(
+    root,
+    v2029VariantStorageMigrationSource,
+  );
+}
+
+async function writeV2029VariantStorageMigration(root, sql) {
+  await writeFile(
+    join(
+      root,
+      "services/core/migrations/202607130001_v2_029_variant_storage_reference.sql",
+    ),
+    sql,
+  );
 }
 
 async function writeV2029Queries(root, sql) {

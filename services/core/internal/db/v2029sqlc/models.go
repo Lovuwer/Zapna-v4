@@ -7,6 +7,8 @@ package v2029sqlc
 import (
 	"database/sql"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type ProductImageVariant struct {
@@ -22,6 +24,10 @@ type ProductImageVariant struct {
 	HeightPixels    int32
 	PublicReference string
 	CreatedAt       time.Time
+	// Internal authenticated exact-version provider authority; forbidden from safe/public projections.
+	StorageReferenceEnvelope []byte
+	// Canonical lowercase lookup token authenticated with the full unchanged public reference.
+	OpaqueReference pgtype.Text
 }
 
 type UploadGuardPolicy struct {

@@ -84,6 +84,12 @@ type storageReferenceEnvelope struct {
 	Ciphertext []byte
 }
 
+type canonicalReferenceEnvelopeSpec struct {
+	Domain    string
+	Algorithm string
+	Version   uint16
+}
+
 func newStorageReferenceKeyring(primary storageReferenceKey, decryptOnly ...storageReferenceKey) (*storageReferenceKeyring, error) {
 	all := append([]storageReferenceKey{primary}, decryptOnly...)
 	keys := make(map[string][]byte, len(all))
@@ -123,7 +129,46 @@ func (keyring *storageReferenceKeyring) seal(context storageReferenceContext, re
 	if err := validateStorageReference(context.Phase, reference); err != nil {
 		return nil, err
 	}
-	if keyring == nil {
+	plaintext, err := marshalStorageReferencePlaintext(reference)
+	if err != nil {
+		return nil, err
+	}
+	return keyring.sealCanonicalReference(canonicalReferenceEnvelopeSpec{
+		Domain: storageReferenceDomain, Algorithm: storageReferenceAlgorithm, Version: storageReferenceVersion,
+	}, func(keyID string) ([]byte, error) {
+		return storageReferenceAAD(context, keyID)
+	}, plaintext)
+}
+
+func (keyring *storageReferenceKeyring) open(context storageReferenceContext, sealed []byte) (storageReference, error) {
+	if err := validateStorageReferenceContext(context); err != nil {
+		return storageReference{}, err
+	}
+	plaintext, _, err := keyring.openCanonicalReference(canonicalReferenceEnvelopeSpec{
+		Domain: storageReferenceDomain, Algorithm: storageReferenceAlgorithm, Version: storageReferenceVersion,
+	}, func(keyID string) ([]byte, error) {
+		return storageReferenceAAD(context, keyID)
+	}, sealed)
+	if err != nil {
+		return storageReference{}, err
+	}
+	reference, err := parseStorageReferencePlaintext(plaintext)
+	if err != nil {
+		return storageReference{}, err
+	}
+	if err := validateStorageReference(context.Phase, reference); err != nil {
+		return storageReference{}, err
+	}
+	return reference, nil
+}
+
+func (keyring *storageReferenceKeyring) sealCanonicalReference(
+	spec canonicalReferenceEnvelopeSpec,
+	aadForKey func(string) ([]byte, error),
+	plaintext []byte,
+) ([]byte, error) {
+	if keyring == nil || aadForKey == nil || !boundedExact(spec.Domain, 128) ||
+		!boundedExact(spec.Algorithm, 64) || spec.Version == 0 {
 		return nil, errStorageReferenceKeyring
 	}
 	key, ok := keyring.keys[keyring.primaryID]
@@ -142,69 +187,55 @@ func (keyring *storageReferenceKeyring) seal(context storageReferenceContext, re
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		return nil, fmt.Errorf("%w: nonce", errStorageReferenceInvalid)
 	}
-	plaintext, err := marshalStorageReferencePlaintext(reference)
+	aad, err := aadForKey(keyring.primaryID)
 	if err != nil {
 		return nil, err
 	}
-	aad, err := storageReferenceAAD(context, keyring.primaryID)
-	if err != nil {
-		return nil, err
-	}
-	envelope := storageReferenceEnvelope{
-		Domain:     storageReferenceDomain,
-		Algorithm:  storageReferenceAlgorithm,
-		Version:    storageReferenceVersion,
-		KeyID:      keyring.primaryID,
-		Nonce:      nonce,
-		Ciphertext: gcm.Seal(nil, nonce, plaintext, aad),
-	}
-	return envelope.marshal()
+	return (storageReferenceEnvelope{
+		Domain: spec.Domain, Algorithm: spec.Algorithm, Version: spec.Version,
+		KeyID: keyring.primaryID, Nonce: nonce, Ciphertext: gcm.Seal(nil, nonce, plaintext, aad),
+	}).marshal()
 }
 
-func (keyring *storageReferenceKeyring) open(context storageReferenceContext, sealed []byte) (storageReference, error) {
-	if err := validateStorageReferenceContext(context); err != nil {
-		return storageReference{}, err
+func (keyring *storageReferenceKeyring) openCanonicalReference(
+	spec canonicalReferenceEnvelopeSpec,
+	aadForKey func(string) ([]byte, error),
+	sealed []byte,
+) ([]byte, string, error) {
+	if aadForKey == nil {
+		return nil, "", errStorageReferenceInvalid
 	}
 	envelope, err := parseStorageReferenceEnvelope(sealed)
 	if err != nil {
-		return storageReference{}, err
+		return nil, "", err
 	}
-	if envelope.Domain != storageReferenceDomain ||
-		envelope.Algorithm != storageReferenceAlgorithm ||
-		envelope.Version != storageReferenceVersion {
-		return storageReference{}, errStorageReferenceAuthentication
+	if envelope.Domain != spec.Domain || envelope.Algorithm != spec.Algorithm || envelope.Version != spec.Version {
+		return nil, "", errStorageReferenceAuthentication
 	}
 	if keyring == nil {
-		return storageReference{}, errStorageReferenceUnknownKey
+		return nil, "", errStorageReferenceUnknownKey
 	}
 	key, ok := keyring.keys[envelope.KeyID]
 	if !ok {
-		return storageReference{}, errStorageReferenceUnknownKey
+		return nil, "", errStorageReferenceUnknownKey
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
-		return storageReference{}, errStorageReferenceAuthentication
+		return nil, "", errStorageReferenceAuthentication
 	}
 	gcm, err := cipher.NewGCM(block)
 	if err != nil || len(envelope.Nonce) != gcm.NonceSize() {
-		return storageReference{}, errStorageReferenceEncoding
+		return nil, "", errStorageReferenceEncoding
 	}
-	aad, err := storageReferenceAAD(context, envelope.KeyID)
+	aad, err := aadForKey(envelope.KeyID)
 	if err != nil {
-		return storageReference{}, err
+		return nil, "", err
 	}
 	plaintext, err := gcm.Open(nil, envelope.Nonce, envelope.Ciphertext, aad)
 	if err != nil {
-		return storageReference{}, errStorageReferenceAuthentication
+		return nil, "", errStorageReferenceAuthentication
 	}
-	reference, err := parseStorageReferencePlaintext(plaintext)
-	if err != nil {
-		return storageReference{}, err
-	}
-	if err := validateStorageReference(context.Phase, reference); err != nil {
-		return storageReference{}, err
-	}
-	return reference, nil
+	return plaintext, envelope.KeyID, nil
 }
 
 func (keyring *storageReferenceKeyring) authenticateKeyID(context storageReferenceContext, sealed []byte) (string, error) {

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -395,7 +396,6 @@ func (processor *UploadWorkerProcessor) persistImageVariants(ctx context.Context
 	hashes := make([][]byte, 0, len(result.Variants))
 	widths := make([]int32, 0, len(result.Variants))
 	heights := make([]int32, 0, len(result.Variants))
-	references := make([]string, 0, len(result.Variants))
 	writes := make([]processedVariantWriteResult, 0, len(result.Variants))
 	reused := 0
 	context := storageReferenceContext{Scope: record.Scope, UploadID: record.UploadID, Kind: record.Kind, Phase: storageReferenceFinalized}
@@ -430,7 +430,10 @@ func (processor *UploadWorkerProcessor) persistImageVariants(ctx context.Context
 		hashes = append(hashes, digest)
 		widths = append(widths, width)
 		heights = append(heights, height)
-		references = append(references, write.PublicReference)
+	}
+	references, opaqueReferences, storageReferenceEnvelopes, err := processedVariantAuthorityColumns(writes)
+	if err != nil {
+		return errors.Join(err, processor.auditRetainedVariants(ctx, record, requestID, len(writes)))
 	}
 	now := processor.now().UTC()
 	fence := workerFence(record, leaseOwner)
@@ -439,6 +442,7 @@ func (processor *UploadWorkerProcessor) persistImageVariants(ctx context.Context
 		UploadID: fence.uploadID, ExpectedWorkVersion: fence.version, LeaseOwner: fence.owner,
 		VariantIDs: variantIDs, VariantNames: variantNames, ContentSHA256s: hashes,
 		WidthPixels: widths, HeightPixels: heights, PublicReferences: references,
+		OpaqueReferences: opaqueReferences, StorageReferenceEnvelopes: storageReferenceEnvelopes,
 	})
 	if err != nil {
 		return errors.Join(err, processor.auditRetainedVariants(ctx, record, requestID, len(writes)))
@@ -456,6 +460,26 @@ func (processor *UploadWorkerProcessor) persistImageVariants(ctx context.Context
 		return errors.Join(err, processor.auditRetainedVariants(ctx, record, requestID, len(writes)))
 	}
 	return nil
+}
+
+func processedVariantAuthorityColumns(writes []processedVariantWriteResult) ([]string, []string, [][]byte, error) {
+	if len(writes) == 0 {
+		return nil, nil, nil, ErrUploadConfiguration
+	}
+	references := make([]string, 0, len(writes))
+	opaqueReferences := make([]string, 0, len(writes))
+	storageReferenceEnvelopes := make([][]byte, 0, len(writes))
+	for _, write := range writes {
+		if !boundedExact(write.PublicReference, 4096) || !validLowercaseSHA256(write.OpaqueReference) ||
+			!strings.HasSuffix(write.PublicReference, "/"+write.OpaqueReference) ||
+			len(write.StorageReferenceEnvelope) < 64 || len(write.StorageReferenceEnvelope) > 4096 {
+			return nil, nil, nil, ErrUploadConfiguration
+		}
+		references = append(references, write.PublicReference)
+		opaqueReferences = append(opaqueReferences, write.OpaqueReference)
+		storageReferenceEnvelopes = append(storageReferenceEnvelopes, append([]byte(nil), write.StorageReferenceEnvelope...))
+	}
+	return references, opaqueReferences, storageReferenceEnvelopes, nil
 }
 
 func (processor *UploadWorkerProcessor) retryDelayForAttempt(attempt int32) time.Duration {

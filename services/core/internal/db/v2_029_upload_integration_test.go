@@ -28,6 +28,46 @@ type v2029UploadTestScope struct {
 	requestID    string
 }
 
+func TestV2029VariantStorageMigrationContract(t *testing.T) {
+	migration, err := os.ReadFile("../../migrations/202607130001_v2_029_variant_storage_reference.sql")
+	if err != nil {
+		t.Fatalf("read variant storage migration: %v", err)
+	}
+	migrationSQL := string(migration)
+	for _, required := range []string{
+		"ADD COLUMN storage_reference_envelope bytea",
+		"ADD COLUMN opaque_reference char(64)",
+		"octet_length(storage_reference_envelope) BETWEEN 64 AND 4096",
+		"opaque_reference ~ '^[0-9a-f]{64}$'",
+		"CREATE UNIQUE INDEX product_image_variant_opaque_reference_unique",
+		"WHERE opaque_reference IS NOT NULL",
+	} {
+		if !strings.Contains(migrationSQL, required) {
+			t.Errorf("variant storage migration missing %q", required)
+		}
+	}
+
+	queries, err := os.ReadFile("queries/v2_029_uploads.sql")
+	if err != nil {
+		t.Fatalf("read V2-029 queries: %v", err)
+	}
+	querySQL := string(queries)
+	for _, required := range []string{
+		"storage_reference_envelopes",
+		"opaque_references",
+		"ListV2029VariantActivationCandidates",
+		"ActivateV2029ProductImageVariantAuthority",
+		"CountV2029VariantActivationPending",
+	} {
+		if !strings.Contains(querySQL, required) {
+			t.Errorf("variant storage queries missing %q", required)
+		}
+	}
+	if strings.Contains(querySQL, "-- name: ListV2029ProductImageVariants :many\nSELECT *") {
+		t.Error("safe product-image variant query selects internal authority with wildcard")
+	}
+}
+
 func TestV2029UploadRLSLifecycleAndLineage(t *testing.T) {
 	ctx, pool := openV2029UploadIntegrationPool(t)
 	scopeA := insertV2029UploadTestScope(t, ctx, pool)
@@ -1068,9 +1108,14 @@ func TestV2029UploadLeaseRecoveryAndFencing(t *testing.T) {
 
 		variantIDs := []string{v2029TestUUID(t), v2029TestUUID(t), v2029TestUUID(t)}
 		variantHashes := make([][]byte, 3)
+		variantOpaqueReferences := make([]string, 3)
+		variantStorageReferences := make([][]byte, 3)
 		for i := range variantHashes {
 			hash := sha256.Sum256([]byte(fmt.Sprintf("variant:%s:%d", imageID, i)))
 			variantHashes[i] = hash[:]
+			opaque := sha256.Sum256([]byte(fmt.Sprintf("opaque:%s:%d", imageID, i)))
+			variantOpaqueReferences[i] = hex.EncodeToString(opaque[:])
+			variantStorageReferences[i] = []byte(strings.Repeat(fmt.Sprintf("%d", i+1), 96))
 		}
 		if err := WithTenant(ctx, pool, v2029TenantContext(scope), func(ctx context.Context, tx Tx) error {
 			queries := NewV2029Queries(tx)
@@ -1081,6 +1126,7 @@ func TestV2029UploadLeaseRecoveryAndFencing(t *testing.T) {
 				ContentSHA256s: variantHashes, WidthPixels: []int32{64, 320, 1024},
 				HeightPixels:     []int32{64, 320, 1024},
 				PublicReferences: []string{"media/test/thumb", "media/test/listing", "media/test/detail"},
+				OpaqueReferences: variantOpaqueReferences, StorageReferenceEnvelopes: variantStorageReferences,
 				CreatedAt:        now.Add(4 * time.Second),
 			})
 			if err != nil {

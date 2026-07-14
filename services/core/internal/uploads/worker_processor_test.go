@@ -1,8 +1,10 @@
 package uploads
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,6 +35,48 @@ func TestUploadWorkerProcessorConfigurationMatchesDatabaseTimingPolicy(t *testin
 			test.mutate(&candidate)
 			if _, err := NewUploadWorkerProcessor(candidate); err == nil {
 				t.Fatal("database-incompatible timing policy accepted")
+			}
+		})
+	}
+}
+
+func TestUploadWorkerProcessorPersistsVariantAuthorityAtomically(t *testing.T) {
+	writes := []processedVariantWriteResult{
+		{PublicReference: "/variants/staging/" + strings.Repeat("a", 64), OpaqueReference: strings.Repeat("a", 64), StorageReferenceEnvelope: bytes.Repeat([]byte{0x91}, 96)},
+		{PublicReference: "/variants/staging/" + strings.Repeat("b", 64), OpaqueReference: strings.Repeat("b", 64), StorageReferenceEnvelope: bytes.Repeat([]byte{0x92}, 97)},
+	}
+	references, opaque, sealed, err := processedVariantAuthorityColumns(writes)
+	if err != nil {
+		t.Fatalf("processedVariantAuthorityColumns: %v", err)
+	}
+	if len(references) != 2 || len(opaque) != 2 || len(sealed) != 2 ||
+		references[0] != writes[0].PublicReference || opaque[1] != writes[1].OpaqueReference || !bytes.Equal(sealed[0], writes[0].StorageReferenceEnvelope) {
+		t.Fatalf("authority columns refs=%v opaque=%v sealed lengths=%d/%d", references, opaque, len(sealed[0]), len(sealed[1]))
+	}
+	sealed[0][0] ^= 0xff
+	if bytes.Equal(sealed[0], writes[0].StorageReferenceEnvelope) {
+		t.Fatal("authority columns alias storage result envelope")
+	}
+}
+
+func TestUploadWorkerProcessorRejectsVariantAuthorityMissingAnyAtomicField(t *testing.T) {
+	valid := processedVariantWriteResult{
+		PublicReference: "/variants/staging/" + strings.Repeat("a", 64),
+		OpaqueReference: strings.Repeat("a", 64), StorageReferenceEnvelope: bytes.Repeat([]byte{0x93}, 96),
+	}
+	for _, test := range []struct {
+		name   string
+		mutate func(*processedVariantWriteResult)
+	}{
+		{name: "public reference", mutate: func(value *processedVariantWriteResult) { value.PublicReference = "" }},
+		{name: "opaque reference", mutate: func(value *processedVariantWriteResult) { value.OpaqueReference = "" }},
+		{name: "sealed envelope", mutate: func(value *processedVariantWriteResult) { value.StorageReferenceEnvelope = nil }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			candidate := valid
+			test.mutate(&candidate)
+			if _, _, _, err := processedVariantAuthorityColumns([]processedVariantWriteResult{candidate}); err == nil {
+				t.Fatal("missing authority field accepted")
 			}
 		})
 	}

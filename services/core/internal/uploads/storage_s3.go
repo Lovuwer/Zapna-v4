@@ -335,7 +335,15 @@ func (storage *s3Storage) PutProcessedVariant(
 			existing.VersionId == nil || strings.TrimSpace(*existing.VersionId) == "" {
 			return processedVariantWriteResult{}, fmt.Errorf("%w: processed variant identity mismatch", errS3StorageOperation)
 		}
-		return processedVariantWriteResult{PublicReference: publicReference, Created: false}, nil
+		result, err := storage.headAndSealProcessedVariantAuthority(ctx, variantStorageReferenceContext{
+			Scope: referenceContext.Scope, UploadID: referenceContext.UploadID, VariantName: variant.Name,
+			SHA256: variant.SHA256, PublicRef: publicReference, OpaqueRef: processedVariantOpaqueReference(objectKey),
+		}, objectKey, variant.ContentType, variant.SizeBytes, aws.ToString(existing.VersionId))
+		if err != nil {
+			return processedVariantWriteResult{}, err
+		}
+		result.Created = false
+		return result, nil
 	}
 	if !isS3NotFound(err) {
 		return processedVariantWriteResult{}, fmt.Errorf("%w: inspect processed variant", errS3StorageOperation)
@@ -370,7 +378,106 @@ func (storage *s3Storage) PutProcessedVariant(
 		_, _ = storage.client.DeleteObject(ctx, deleteInput)
 		return processedVariantWriteResult{}, fmt.Errorf("%w: processed variant confirmation unavailable", errS3StorageOperation)
 	}
-	return processedVariantWriteResult{PublicReference: publicReference, Created: true}, nil
+	result, authorityErr := storage.headAndSealProcessedVariantAuthority(ctx, variantStorageReferenceContext{
+		Scope: referenceContext.Scope, UploadID: referenceContext.UploadID, VariantName: variant.Name,
+		SHA256: variant.SHA256, PublicRef: publicReference, OpaqueRef: processedVariantOpaqueReference(objectKey),
+	}, objectKey, variant.ContentType, variant.SizeBytes, aws.ToString(output.VersionId))
+	if authorityErr != nil {
+		_, _ = storage.client.DeleteObject(ctx, &s3.DeleteObjectInput{
+			Bucket: aws.String(storage.config.Bucket), Key: aws.String(objectKey), VersionId: output.VersionId,
+		})
+		return processedVariantWriteResult{}, authorityErr
+	}
+	result.Created = true
+	return result, nil
+}
+
+func (storage *s3Storage) ActivateProcessedVariant(
+	ctx context.Context,
+	referenceContext variantStorageReferenceContext,
+) (processedVariantWriteResult, error) {
+	if storage == nil || storage.client == nil || storage.keyring == nil ||
+		validateVariantStorageReferenceContext(referenceContext) != nil {
+		return processedVariantWriteResult{}, errStorageReferenceInvalid
+	}
+	objectKey, err := processedVariantObjectKey(storage.config.VariantPrefix, storageReferenceContext{
+		Scope: referenceContext.Scope, UploadID: referenceContext.UploadID, Kind: KindProductImage, Phase: storageReferenceFinalized,
+	}, processedVariantWrite{Name: referenceContext.VariantName, SHA256: referenceContext.SHA256})
+	if err != nil {
+		return processedVariantWriteResult{}, err
+	}
+	publicReference := "/" + objectKey
+	if storage.config.PublicBaseURL != "" {
+		publicReference = strings.TrimRight(storage.config.PublicBaseURL, "/") + "/" + objectKey
+	}
+	if referenceContext.PublicRef != publicReference || referenceContext.OpaqueRef != processedVariantOpaqueReference(objectKey) {
+		return processedVariantWriteResult{}, errStorageReferenceInvalid
+	}
+	return storage.headAndSealProcessedVariantAuthority(ctx, referenceContext, objectKey, "", 0, "")
+}
+
+func (storage *s3Storage) headAndSealProcessedVariantAuthority(
+	ctx context.Context,
+	referenceContext variantStorageReferenceContext,
+	objectKey string,
+	expectedContentType string,
+	expectedSize int64,
+	versionID string,
+) (processedVariantWriteResult, error) {
+	if storage == nil || storage.client == nil || storage.keyring == nil ||
+		validateVariantStorageReferenceContext(referenceContext) != nil ||
+		objectKey != storage.config.VariantPrefix+"/staging/"+referenceContext.OpaqueRef ||
+		(versionID != "" && !exactNonEmpty(versionID)) {
+		return processedVariantWriteResult{}, errStorageReferenceInvalid
+	}
+	input := &s3.HeadObjectInput{
+		Bucket: aws.String(storage.config.Bucket), Key: aws.String(objectKey), ChecksumMode: types.ChecksumModeEnabled,
+	}
+	if versionID != "" {
+		input.VersionId = aws.String(versionID)
+	}
+	observed, err := storage.client.HeadObject(ctx, input)
+	if err != nil {
+		return processedVariantWriteResult{}, fmt.Errorf("%w: verify processed variant", errS3StorageOperation)
+	}
+	digest, decodeErr := hex.DecodeString(referenceContext.SHA256)
+	observedVersion := ""
+	if observed != nil {
+		observedVersion = aws.ToString(observed.VersionId)
+	}
+	validContentType := observed != nil && (aws.ToString(observed.ContentType) == MIMEImageJPEG || aws.ToString(observed.ContentType) == MIMEImagePNG)
+	validSize := observed != nil && observed.ContentLength != nil && *observed.ContentLength > 0 && *observed.ContentLength <= MaxProductImageBytes
+	if decodeErr != nil || observed == nil || !exactNonEmpty(observedVersion) ||
+		(versionID != "" && observedVersion != versionID) ||
+		observed.ServerSideEncryption != types.ServerSideEncryptionAwsKms ||
+		!kmsKeyAuthorityMatches(storage.config, aws.ToString(observed.SSEKMSKeyId)) ||
+		!validContentType || !validSize ||
+		(expectedContentType != "" && aws.ToString(observed.ContentType) != expectedContentType) ||
+		(expectedSize > 0 && *observed.ContentLength != expectedSize) ||
+		aws.ToString(observed.ChecksumSHA256) != base64.StdEncoding.EncodeToString(digest) ||
+		observed.Metadata["content-sha256"] != referenceContext.SHA256 ||
+		observed.Metadata["kind"] != string(KindProductImage) ||
+		observed.Metadata["variant"] != string(referenceContext.VariantName) {
+		return processedVariantWriteResult{}, fmt.Errorf("%w: processed variant authority mismatch", errS3StorageOperation)
+	}
+	sealed, err := storage.keyring.sealVariant(referenceContext, storageReference{
+		Provider: "s3", Bucket: storage.config.Bucket, ObjectKey: objectKey, VersionID: observedVersion,
+	})
+	if err != nil {
+		return processedVariantWriteResult{}, err
+	}
+	return processedVariantWriteResult{
+		PublicReference: referenceContext.PublicRef, OpaqueReference: referenceContext.OpaqueRef,
+		StorageReferenceEnvelope: sealed,
+	}, nil
+}
+
+func processedVariantOpaqueReference(objectKey string) string {
+	index := strings.LastIndexByte(objectKey, '/')
+	if index < 0 || index == len(objectKey)-1 {
+		return ""
+	}
+	return objectKey[index+1:]
 }
 
 func isS3NotFound(err error) bool {

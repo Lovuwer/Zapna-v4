@@ -552,6 +552,7 @@ const v2024CatalogTables = [
   "catalog_publish_approval_evidence",
 ];
 const v2029UploadMigrationPath = `${migrationDir}/202607100029_v2_029_uploads.sql`;
+const v2029VariantStorageMigrationPath = `${migrationDir}/202607130001_v2_029_variant_storage_reference.sql`;
 const v2029UploadQueriesPath =
   "services/core/internal/db/queries/v2_029_uploads.sql";
 const v2029QueryFacadePath = "services/core/internal/db/queries_v2_029.go";
@@ -658,6 +659,9 @@ const v2029TenantScopedQueryNames = [
   "GetV2029CleanProductImageReadiness",
   "InsertV2029ProductImageVariantSet",
   "ListV2029ProductImageVariants",
+  "ListV2029VariantActivationCandidates",
+  "ActivateV2029ProductImageVariantAuthority",
+  "CountV2029VariantActivationPending",
   "ListV2029UploadGuardSnapshot",
   "UpsertV2029UploadGuardPolicy",
   "ListV2029LiveStorageReferenceInventory",
@@ -750,6 +754,10 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
   const v2029UploadMigrationSQL = await readTextIfExists(
     root,
     v2029UploadMigrationPath,
+  );
+  const v2029VariantStorageMigrationSQL = await readTextIfExists(
+    root,
+    v2029VariantStorageMigrationPath,
   );
   const v2029UploadQueriesSQL = await readTextIfExists(
     root,
@@ -2342,6 +2350,7 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
       sql,
       v2029RelatedMigrationsSQL,
       v2029SQLCArchitectureIsStrict,
+      v2029VariantStorageMigrationSQL,
     ),
   );
   checks.push(...v2024CatalogChecks(sql));
@@ -3292,6 +3301,7 @@ function v2029UploadDatabaseChecks(
   repositorySQL = sql,
   relatedMigrationsSQL = sql,
   sqlcArchitectureIsStrict = false,
+  variantStorageMigrationSQL = "",
 ) {
   const activeSQL = stripSQLComments(stripGooseDownSections(sql));
   const activeRepositorySQL = stripSQLComments(
@@ -3756,6 +3766,10 @@ function v2029UploadDatabaseChecks(
   const expectedIndexPairs = requiredIndexes.map(
     (index) => `${index.table}:${index.name}`,
   );
+  const expectedRepositoryIndexPairs = [
+    ...expectedIndexPairs,
+    "product_image_variant:product_image_variant_opaque_reference_unique",
+  ];
   const createdIndexPairs = activeCreateIndexPairs(activeSQL);
   const indexesAreExact =
     exactStringSet(createdIndexPairs, expectedIndexPairs) &&
@@ -3765,8 +3779,10 @@ function v2029UploadDatabaseChecks(
     activeRepositorySQL,
     activeRelatedMigrationsSQL,
     expectedPolicyNames,
-    expectedIndexPairs,
+    expectedRepositoryIndexPairs,
   );
+  const variantStorageMigrationIsExact =
+    v2029VariantStorageMigrationIsExact(variantStorageMigrationSQL);
   const queryClassificationIsExact =
     v2029QueryClassificationIsExact(querySQL);
   const tenantQueryScopeIsStrict = v2029TenantQueryScopeIsStrict(querySQL);
@@ -3873,11 +3889,13 @@ function v2029UploadDatabaseChecks(
       ["services/core/sqlc*.yaml", v2029QueryFacadePath],
     ),
     check(
-      migrationFinalStateIsStrict && repositoryFinalStateIsStrict,
+      migrationFinalStateIsStrict &&
+        repositoryFinalStateIsStrict &&
+        variantStorageMigrationIsExact,
       "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE",
       "The repository preserves V2-029 canonical tables, forced RLS, policies, indexes, and action metadata through final migration state.",
       "Remove owned or later migration drift affecting V2-029 tables, RLS, policies, indexes, dynamic SQL, or action metadata.",
-      [v2029UploadMigrationPath, migrationDir],
+      [v2029UploadMigrationPath, v2029VariantStorageMigrationPath, migrationDir],
     ),
     check(
       actionRegistrySeedIsExact,
@@ -4386,6 +4404,9 @@ function v2029RepositoryStatementIsCanonical(
   expectedIndexPairs,
 ) {
   const normalized = oneLine(statement);
+  if (v2029VariantStorageStatementIsCanonical(statement)) {
+    return true;
+  }
   const table = /^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(/i.exec(
     normalized,
   );
@@ -4433,6 +4454,55 @@ function v2029RepositoryStatementIsCanonical(
     );
   }
   return false;
+}
+
+const v2029VariantStorageStatements = [
+  `ALTER TABLE product_image_variant
+     ADD COLUMN storage_reference_envelope bytea,
+     ADD COLUMN opaque_reference char(64)`,
+  `ALTER TABLE product_image_variant
+     ADD CONSTRAINT product_image_variant_storage_ref_bounded
+     CHECK (storage_reference_envelope IS NULL OR octet_length(storage_reference_envelope) BETWEEN 64 AND 4096),
+     ADD CONSTRAINT product_image_variant_opaque_reference_check
+     CHECK (opaque_reference IS NULL OR opaque_reference ~ '^[0-9a-f]{64}$')`,
+  `CREATE UNIQUE INDEX product_image_variant_opaque_reference_unique
+     ON product_image_variant (opaque_reference)
+     WHERE opaque_reference IS NOT NULL`,
+  `COMMENT ON COLUMN product_image_variant.storage_reference_envelope IS
+     'Internal authenticated exact-version provider authority; forbidden from safe/public projections.'`,
+  `COMMENT ON COLUMN product_image_variant.opaque_reference IS
+     'Canonical lowercase lookup token authenticated with the full unchanged public reference.'`,
+];
+
+function v2029VariantStorageStatementIsCanonical(statement) {
+  return v2029VariantStorageStatements.some((expected) =>
+    v2029SQLExpressionIsExact(statement, expected),
+  );
+}
+
+function v2029VariantStorageMigrationIsExact(sql) {
+  if (!/--\s*\+goose\s+Up\b/i.test(sql) || !/--\s*\+goose\s+Down\b/i.test(sql)) {
+    return false;
+  }
+  const activeStatements = topLevelSQLStatements(
+    stripSQLComments(stripGooseDownSections(sql)),
+  );
+  const matchedStatements = activeStatements.map((statement) =>
+    v2029VariantStorageStatements.findIndex((expected) =>
+      v2029SQLExpressionIsExact(statement, expected),
+    ),
+  );
+  const downSQL = stripSQLComments(
+    sql.slice(sql.search(/--\s*\+goose\s+Down\b/i)),
+  );
+  return (
+    activeStatements.length === v2029VariantStorageStatements.length &&
+    exactStringSet(
+      matchedStatements.map(String),
+      v2029VariantStorageStatements.map((_, index) => String(index)),
+    ) &&
+    !/\b(?:ALTER|CREATE|DELETE|DROP|INSERT|TRUNCATE|UPDATE)\b/i.test(downSQL)
+  );
 }
 
 function v2029MigrationFinalStateIsStrict(sql, expectedPolicyNames) {

@@ -25,28 +25,30 @@ const (
 	CapabilityAPIVersioningMobilePolicyWrite = "api.versioning.mobile_policy.write"
 	CapabilityAPIVersioningEASRolloutWrite   = "api.versioning.eas_rollout.write"
 
-	CapabilityUploadRequest           = "upload.request"
-	CapabilityUploadFinalizeRequest   = "upload.finalize.request"
-	CapabilityUploadFinalize          = "upload.finalize"
-	CapabilityUploadMetadataRead      = "upload.metadata_read"
-	CapabilityUploadCancel            = "upload.cancel"
-	CapabilityUploadReadyForParseRead = "upload.ready_for_parse.read"
-	CapabilityUploadReadyImageRead    = "upload.ready_image.read"
-	CapabilityUploadWorkerProcess     = "upload.worker.process"
-	CapabilityUploadQuarantineResolve = "upload.quarantine_resolve"
+	CapabilityUploadRequest               = "upload.request"
+	CapabilityUploadFinalizeRequest       = "upload.finalize.request"
+	CapabilityUploadFinalize              = "upload.finalize"
+	CapabilityUploadMetadataRead          = "upload.metadata_read"
+	CapabilityUploadCancel                = "upload.cancel"
+	CapabilityUploadReadyForParseRead     = "upload.ready_for_parse.read"
+	CapabilityUploadReadyImageRead        = "upload.ready_image.read"
+	CapabilityUploadWorkerProcess         = "upload.worker.process"
+	CapabilityUploadQuarantineResolve     = "upload.quarantine_resolve"
+	CapabilityUploadVariantOriginActivate = "upload.variant_origin.activate"
 )
 
 type UploadCapabilitySubject string
 
 const (
-	UploadSubjectOwnerTenantAssignment    UploadCapabilitySubject = "owner_tenant_assignment"
-	UploadSubjectOperatorTenantAssignment UploadCapabilitySubject = "operator_tenant_assignment"
-	UploadSubjectServerFinalizerIdentity  UploadCapabilitySubject = "server_finalizer_identity"
-	UploadSubjectV2033Service             UploadCapabilitySubject = "v2_033_service"
-	UploadSubjectV2025V2024Service        UploadCapabilitySubject = "v2_025_v2_024_service"
-	UploadSubjectWorkerIdentity           UploadCapabilitySubject = "upload_worker_identity"
-	UploadSubjectSupportExactCase         UploadCapabilitySubject = "support_exact_case"
-	UploadSubjectSecurityAdminBreakGlass  UploadCapabilitySubject = "security_admin_break_glass"
+	UploadSubjectOwnerTenantAssignment     UploadCapabilitySubject = "owner_tenant_assignment"
+	UploadSubjectOperatorTenantAssignment  UploadCapabilitySubject = "operator_tenant_assignment"
+	UploadSubjectServerFinalizerIdentity   UploadCapabilitySubject = "server_finalizer_identity"
+	UploadSubjectV2033Service              UploadCapabilitySubject = "v2_033_service"
+	UploadSubjectV2025V2024Service         UploadCapabilitySubject = "v2_025_v2_024_service"
+	UploadSubjectWorkerIdentity            UploadCapabilitySubject = "upload_worker_identity"
+	UploadSubjectVariantActivationIdentity UploadCapabilitySubject = "upload_variant_activation_identity"
+	UploadSubjectSupportExactCase          UploadCapabilitySubject = "support_exact_case"
+	UploadSubjectSecurityAdminBreakGlass   UploadCapabilitySubject = "security_admin_break_glass"
 )
 
 type UploadCapabilitySubjectKind string
@@ -78,6 +80,7 @@ var uploadCapabilities = [...]string{
 	CapabilityUploadReadyForParseRead,
 	CapabilityUploadReadyImageRead,
 	CapabilityUploadWorkerProcess,
+	CapabilityUploadVariantOriginActivate,
 	CapabilityUploadQuarantineResolve,
 }
 
@@ -120,6 +123,11 @@ var uploadCapabilityProvisioningMatrix = [...]UploadCapabilityProvision{
 		Subject:      UploadSubjectWorkerIdentity,
 		Kind:         UploadSubjectKindService,
 		Capabilities: []string{CapabilityUploadWorkerProcess},
+	},
+	{
+		Subject:      UploadSubjectVariantActivationIdentity,
+		Kind:         UploadSubjectKindService,
+		Capabilities: []string{CapabilityUploadVariantOriginActivate},
 	},
 	{
 		Subject:       UploadSubjectSupportExactCase,

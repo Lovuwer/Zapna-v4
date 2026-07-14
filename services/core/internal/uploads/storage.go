@@ -40,8 +40,10 @@ type processedVariantWrite struct {
 // upload storage boundary. Public references alone must never be parsed back
 // into bucket keys or versions by worker code.
 type processedVariantWriteResult struct {
-	PublicReference string
-	Created         bool
+	PublicReference          string
+	OpaqueReference          string
+	StorageReferenceEnvelope []byte
+	Created                  bool
 }
 
 // UploadStorage is the only upload-domain boundary that may turn a sealed

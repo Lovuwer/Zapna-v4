@@ -9,7 +9,57 @@ import (
 	"context"
 	"database/sql"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const activateV2029ProductImageVariantAuthority = `-- name: ActivateV2029ProductImageVariantAuthority :one
+UPDATE product_image_variant
+SET storage_reference_envelope = $1::bytea,
+    opaque_reference = $2::text
+WHERE tenant_id = $3::uuid
+  AND store_id = $4::uuid
+  AND outlet_id = $5::uuid
+  AND variant_id = $6::uuid
+  AND parent_upload_id = $7::uuid
+  AND variant_name = $8
+  AND content_sha256 = $9::bytea
+  AND public_reference = $10
+  AND storage_reference_envelope IS NULL
+  AND opaque_reference IS NULL
+RETURNING variant_id
+`
+
+type ActivateV2029ProductImageVariantAuthorityParams struct {
+	StorageReferenceEnvelope []byte
+	OpaqueReference          string
+	TenantID                 string
+	StoreID                  string
+	OutletID                 string
+	VariantID                string
+	UploadID                 string
+	VariantName              string
+	ContentSHA256            []byte
+	PublicReference          string
+}
+
+func (q *Queries) ActivateV2029ProductImageVariantAuthority(ctx context.Context, arg ActivateV2029ProductImageVariantAuthorityParams) (string, error) {
+	row := q.db.QueryRow(ctx, activateV2029ProductImageVariantAuthority,
+		arg.StorageReferenceEnvelope,
+		arg.OpaqueReference,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.VariantID,
+		arg.UploadID,
+		arg.VariantName,
+		arg.ContentSHA256,
+		arg.PublicReference,
+	)
+	var variant_id string
+	err := row.Scan(&variant_id)
+	return variant_id, err
+}
 
 const bindV2029UploadSupportCase = `-- name: BindV2029UploadSupportCase :one
 INSERT INTO upload_support_case_scope (
@@ -562,6 +612,28 @@ func (q *Queries) CompleteV2029UploadProcessing(ctx context.Context, arg Complet
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const countV2029VariantActivationPending = `-- name: CountV2029VariantActivationPending :one
+SELECT COUNT(*)
+FROM product_image_variant
+WHERE tenant_id = $1::uuid
+  AND store_id = $2::uuid
+  AND outlet_id = $3::uuid
+  AND (storage_reference_envelope IS NULL OR opaque_reference IS NULL)
+`
+
+type CountV2029VariantActivationPendingParams struct {
+	TenantID string
+	StoreID  string
+	OutletID string
+}
+
+func (q *Queries) CountV2029VariantActivationPending(ctx context.Context, arg CountV2029VariantActivationPendingParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countV2029VariantActivationPending, arg.TenantID, arg.StoreID, arg.OutletID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const createV2029UploadObject = `-- name: CreateV2029UploadObject :one
@@ -1418,7 +1490,8 @@ func (q *Queries) GetV2029UploadSafeMetadata(ctx context.Context, arg GetV2029Up
 const insertV2029ProductImageVariantSet = `-- name: InsertV2029ProductImageVariantSet :many
 WITH variant_input AS (
   SELECT ids.variant_id, names.variant_name, hashes.content_sha256,
-         widths.width_pixels, heights.height_pixels, refs.public_reference
+         widths.width_pixels, heights.height_pixels, refs.public_reference,
+         opaque.opaque_reference, sealed.storage_reference_envelope
   FROM unnest($8::uuid[]) WITH ORDINALITY
        AS ids(variant_id, ordinal)
   JOIN unnest($9::text[]) WITH ORDINALITY
@@ -1431,8 +1504,12 @@ WITH variant_input AS (
        AS heights(height_pixels, ordinal) USING (ordinal)
   JOIN unnest($13::text[]) WITH ORDINALITY
        AS refs(public_reference, ordinal) USING (ordinal)
+  JOIN unnest($14::text[]) WITH ORDINALITY
+       AS opaque(opaque_reference, ordinal) USING (ordinal)
+  JOIN unnest($15::bytea[]) WITH ORDINALITY
+       AS sealed(storage_reference_envelope, ordinal) USING (ordinal)
 ), valid_input AS (
-  SELECT input.variant_id, input.variant_name, input.content_sha256, input.width_pixels, input.height_pixels, input.public_reference
+  SELECT input.variant_id, input.variant_name, input.content_sha256, input.width_pixels, input.height_pixels, input.public_reference, input.opaque_reference, input.storage_reference_envelope
   FROM variant_input input
   WHERE cardinality($8::uuid[]) = 3
     AND cardinality($9::text[]) = 3
@@ -1440,6 +1517,8 @@ WITH variant_input AS (
     AND cardinality($11::integer[]) = 3
     AND cardinality($12::integer[]) = 3
     AND cardinality($13::text[]) = 3
+    AND cardinality($14::text[]) = 3
+    AND cardinality($15::bytea[]) = 3
     AND (SELECT COUNT(DISTINCT variant_name) = 3 FROM variant_input)
     AND ARRAY(SELECT variant_name FROM variant_input)
         <@ ARRAY['thumbnail', 'listing', 'detail']::text[]
@@ -1447,11 +1526,12 @@ WITH variant_input AS (
 INSERT INTO product_image_variant (
   tenant_id, store_id, outlet_id, variant_id, parent_upload_id, parent_kind,
   variant_name, content_sha256, width_pixels, height_pixels, public_reference,
-  created_at
+  storage_reference_envelope, opaque_reference, created_at
 )
 SELECT upload.tenant_id, upload.store_id, upload.outlet_id, input.variant_id,
        upload.upload_id, 'product_image', input.variant_name, input.content_sha256,
-       input.width_pixels, input.height_pixels, input.public_reference, $1::timestamptz
+       input.width_pixels, input.height_pixels, input.public_reference,
+       input.storage_reference_envelope, input.opaque_reference, $1::timestamptz
 FROM upload_object upload
 CROSS JOIN valid_input input
 WHERE upload.tenant_id = $2::uuid
@@ -1472,23 +1552,27 @@ WHERE product_image_variant.variant_id = EXCLUDED.variant_id
   AND product_image_variant.width_pixels = EXCLUDED.width_pixels
   AND product_image_variant.height_pixels = EXCLUDED.height_pixels
   AND product_image_variant.public_reference = EXCLUDED.public_reference
-RETURNING tenant_id, store_id, outlet_id, variant_id, parent_upload_id, parent_kind, variant_name, content_sha256, width_pixels, height_pixels, public_reference, created_at
+  AND product_image_variant.opaque_reference = EXCLUDED.opaque_reference
+  AND product_image_variant.storage_reference_envelope = EXCLUDED.storage_reference_envelope
+RETURNING tenant_id, store_id, outlet_id, variant_id, parent_upload_id, parent_kind, variant_name, content_sha256, width_pixels, height_pixels, public_reference, created_at, storage_reference_envelope, opaque_reference
 `
 
 type InsertV2029ProductImageVariantSetParams struct {
-	CreatedAt           time.Time
-	TenantID            string
-	StoreID             string
-	OutletID            string
-	UploadID            string
-	ExpectedWorkVersion int64
-	LeaseOwner          string
-	VariantIDs          []string
-	VariantNames        []string
-	ContentSHA256s      [][]byte
-	WidthPixels         []int32
-	HeightPixels        []int32
-	PublicReferences    []string
+	CreatedAt                 time.Time
+	TenantID                  string
+	StoreID                   string
+	OutletID                  string
+	UploadID                  string
+	ExpectedWorkVersion       int64
+	LeaseOwner                string
+	VariantIDs                []string
+	VariantNames              []string
+	ContentSHA256s            [][]byte
+	WidthPixels               []int32
+	HeightPixels              []int32
+	PublicReferences          []string
+	OpaqueReferences          []string
+	StorageReferenceEnvelopes [][]byte
 }
 
 func (q *Queries) InsertV2029ProductImageVariantSet(ctx context.Context, arg InsertV2029ProductImageVariantSetParams) ([]ProductImageVariant, error) {
@@ -1506,6 +1590,8 @@ func (q *Queries) InsertV2029ProductImageVariantSet(ctx context.Context, arg Ins
 		arg.WidthPixels,
 		arg.HeightPixels,
 		arg.PublicReferences,
+		arg.OpaqueReferences,
+		arg.StorageReferenceEnvelopes,
 	)
 	if err != nil {
 		return nil, err
@@ -1527,6 +1613,8 @@ func (q *Queries) InsertV2029ProductImageVariantSet(ctx context.Context, arg Ins
 			&i.HeightPixels,
 			&i.PublicReference,
 			&i.CreatedAt,
+			&i.StorageReferenceEnvelope,
+			&i.OpaqueReference,
 		); err != nil {
 			return nil, err
 		}
@@ -1646,7 +1734,9 @@ func (q *Queries) ListV2029OldestScanQueueTimes(ctx context.Context) ([]ListV202
 }
 
 const listV2029ProductImageVariants = `-- name: ListV2029ProductImageVariants :many
-SELECT tenant_id, store_id, outlet_id, variant_id, parent_upload_id, parent_kind, variant_name, content_sha256, width_pixels, height_pixels, public_reference, created_at
+SELECT tenant_id, store_id, outlet_id, variant_id, parent_upload_id,
+       parent_kind, variant_name, content_sha256, width_pixels, height_pixels,
+       public_reference, created_at
 FROM product_image_variant
 WHERE tenant_id = $1::uuid
   AND store_id = $2::uuid
@@ -1662,7 +1752,22 @@ type ListV2029ProductImageVariantsParams struct {
 	UploadID string
 }
 
-func (q *Queries) ListV2029ProductImageVariants(ctx context.Context, arg ListV2029ProductImageVariantsParams) ([]ProductImageVariant, error) {
+type ListV2029ProductImageVariantsRow struct {
+	TenantID        string
+	StoreID         string
+	OutletID        string
+	VariantID       string
+	ParentUploadID  string
+	ParentKind      string
+	VariantName     string
+	ContentSHA256   []byte
+	WidthPixels     int32
+	HeightPixels    int32
+	PublicReference string
+	CreatedAt       time.Time
+}
+
+func (q *Queries) ListV2029ProductImageVariants(ctx context.Context, arg ListV2029ProductImageVariantsParams) ([]ListV2029ProductImageVariantsRow, error) {
 	rows, err := q.db.Query(ctx, listV2029ProductImageVariants,
 		arg.TenantID,
 		arg.StoreID,
@@ -1673,9 +1778,9 @@ func (q *Queries) ListV2029ProductImageVariants(ctx context.Context, arg ListV20
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ProductImageVariant{}
+	items := []ListV2029ProductImageVariantsRow{}
 	for rows.Next() {
-		var i ProductImageVariant
+		var i ListV2029ProductImageVariantsRow
 		if err := rows.Scan(
 			&i.TenantID,
 			&i.StoreID,
@@ -1733,6 +1838,79 @@ func (q *Queries) ListV2029UploadGuardSnapshot(ctx context.Context, arg ListV202
 			&i.UpdatedByActorID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listV2029VariantActivationCandidates = `-- name: ListV2029VariantActivationCandidates :many
+SELECT tenant_id, store_id, outlet_id, variant_id, parent_upload_id,
+       variant_name, content_sha256, width_pixels, height_pixels,
+       public_reference, storage_reference_envelope, opaque_reference
+FROM product_image_variant
+WHERE tenant_id = $1::uuid
+  AND store_id = $2::uuid
+  AND outlet_id = $3::uuid
+  AND (storage_reference_envelope IS NULL OR opaque_reference IS NULL)
+ORDER BY variant_id
+LIMIT $4
+`
+
+type ListV2029VariantActivationCandidatesParams struct {
+	TenantID   string
+	StoreID    string
+	OutletID   string
+	LimitCount int32
+}
+
+type ListV2029VariantActivationCandidatesRow struct {
+	TenantID                 string
+	StoreID                  string
+	OutletID                 string
+	VariantID                string
+	ParentUploadID           string
+	VariantName              string
+	ContentSHA256            []byte
+	WidthPixels              int32
+	HeightPixels             int32
+	PublicReference          string
+	StorageReferenceEnvelope []byte
+	OpaqueReference          pgtype.Text
+}
+
+func (q *Queries) ListV2029VariantActivationCandidates(ctx context.Context, arg ListV2029VariantActivationCandidatesParams) ([]ListV2029VariantActivationCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listV2029VariantActivationCandidates,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.LimitCount,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListV2029VariantActivationCandidatesRow{}
+	for rows.Next() {
+		var i ListV2029VariantActivationCandidatesRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.OutletID,
+			&i.VariantID,
+			&i.ParentUploadID,
+			&i.VariantName,
+			&i.ContentSHA256,
+			&i.WidthPixels,
+			&i.HeightPixels,
+			&i.PublicReference,
+			&i.StorageReferenceEnvelope,
+			&i.OpaqueReference,
 		); err != nil {
 			return nil, err
 		}

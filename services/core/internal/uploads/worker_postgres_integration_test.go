@@ -5,6 +5,8 @@ package uploads
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"image"
 	"image/color"
@@ -333,7 +335,12 @@ func (storage *retryVariantIntegrationStorage) PutProcessedVariant(_ context.Con
 	} else {
 		storage.objects[key] = struct{}{}
 	}
-	return processedVariantWriteResult{PublicReference: "/variants/" + string(variant.Name), Created: !exists}, nil
+	tokenDigest := sha256.Sum256([]byte(key))
+	token := hex.EncodeToString(tokenDigest[:])
+	return processedVariantWriteResult{
+		PublicReference: "/variants/staging/" + token, OpaqueReference: token,
+		StorageReferenceEnvelope: bytes.Repeat([]byte{0xa5}, 96), Created: !exists,
+	}, nil
 }
 func (*retryVariantIntegrationStorage) AbandonPending(context.Context, storageReferenceContext, []byte, string) error {
 	return errors.New("unexpected")
