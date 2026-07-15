@@ -88,6 +88,8 @@
 - Modify: infra/v2-029-upload-evidence/compose.test.yaml
 - Modify: scripts/v2-029/upload-rc-stack.ts
 - Modify: scripts/v2-029/upload-rc-stack.test.mjs
+- Modify: scripts/v2-029/upload-rc-capabilities.ts
+- Modify: scripts/v2-029/upload-rc-capabilities.test.mjs
 - Modify: scripts/repo/api-gate.ts
 - Modify: scripts/repo/api-gate.test.mjs
 - Regenerate: packages/api-contracts/openapi/core-service.v1.openapi.json only; storefront aliases and generated storefront clients must remain unchanged
@@ -526,40 +528,47 @@ tests, 79/79 RC stack tests, 19/19 synthetic lifecycle tests, both launcher
 syntax checks, the exact Compose verifier with no failed rules, and diff checks.
 Luna and Terra returned no unresolved P0-P2 finding and
 `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY`; the production block is
-only Task 6's clean-stack migration, real product-workflow candidate, live
-eight-step drill, and final evidence. The live command below is intentionally
-executed exactly once in Task 6 rather than repeated during Task 5 review.
+Task 6's capability-harness repair plus the migration, real product-workflow
+candidate, live cache drill, and final evidence. The live drill is deliberately
+deferred to Plan 08's single consolidated release-candidate session.
 
-### Task 6: Verify Consumer Stability And Complete The Slice
+### Task 6: Repair The Capability Harness And Prepare Consolidated Evidence
 
-- [ ] Run this clean-stack sequence once after the migration and real product-workflow candidate services are wired:
-
-    function Invoke-CheckedNative { param([scriptblock]$Command) & $Command; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
-    $cacheRunID = [guid]::NewGuid().ToString()
-    $cacheBase = Join-Path $env:TEMP "v2-029-cache-$cacheRunID"
-    $cacheSecretsRoot = "$cacheBase-secrets"
-    $cacheArtifactRoot = "$cacheBase-artifacts"
-    foreach ($freshRoot in @($cacheSecretsRoot, $cacheArtifactRoot)) {
-      if (Test-Path -LiteralPath $freshRoot) { throw "fresh cache-verification root already exists: $freshRoot" }
-      New-Item -ItemType Directory -Path $freshRoot | Out-Null
-    }
-    try {
-      Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts test-up --compose infra/v2-029-upload-evidence/compose.yaml --test-compose infra/v2-029-upload-evidence/compose.test.yaml --secrets-root $cacheSecretsRoot --report-file (Join-Path $cacheArtifactRoot 'rc-stack-report.json') }
-      Invoke-CheckedNative { node --test infra/v2-029-upload-evidence/nginx/cache-policy.test.mjs }
-      Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-cache --require-hit-authorization --compose infra/v2-029-upload-evidence/compose.yaml --test-compose infra/v2-029-upload-evidence/compose.test.yaml --secrets-root $cacheSecretsRoot --report-file (Join-Path $cacheArtifactRoot 'cache-drill.json') }
-    } finally {
-      Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts test-down --compose infra/v2-029-upload-evidence/compose.yaml --test-compose infra/v2-029-upload-evidence/compose.test.yaml --secrets-root $cacheSecretsRoot --remove-secrets --report-file (Join-Path $cacheArtifactRoot 'rc-stack-cleanup.json') }
-    }
-    if (Test-Path -LiteralPath $cacheSecretsRoot) { throw 'synthetic cache-verification secrets were not removed' }
-    Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-artifact-root --root $cacheArtifactRoot --reject-secret-material --report json }
-
-- [ ] Prove ready-for-parse and ready-image response schemas are unchanged and safe_public_ref remains an opaque stable path.
-- [ ] Prove no cache/origin route enters the storefront generated API, no V2-033 file changes are required, and no raw object becomes public.
-- [ ] Run DB migration gates, Go full tests, API lint/generate/drift/compat, storefront usage, Compose/cache tests, security, observability, and git diff --check.
-- [ ] Record exact commands/exits, cache HIT/MISS artifacts, mTLS/origin-auth results, reviewed SHA, and blockers in docs/release/production-readiness/v2-029/plan-12-verification.md.
-- [ ] Obtain separate Luna xhigh reviews for variant authorization/storage authority and Nginx/TLS/cache failure behavior. Use Terra for the new module/interface and source-authority review.
-- [ ] Repair confirmed material findings test-first, rerun verification, and obtain fresh clean reviews.
-- [ ] Update Plan 00's ledger, check only verified boxes, commit status/evidence, and push PR #3.
+- [ ] Add failing tests in `scripts/v2-029/upload-rc-capabilities.test.mjs`
+  proving that `test-capabilities` uses one structured JSON integration run for
+  all normal-state integration packages, derives the named provider pass proofs
+  from that one stream without per-test reruns, and executes each stateful
+  KMS/slow-drain proof exactly once under its required fault state. It inspects
+  the already-running pinned SeaweedFS image instead of rebuilding it.
+- [ ] Make the smallest shared-harness change in
+  `scripts/v2-029/upload-rc-capabilities.ts` that passes those tests. Preserve
+  the existing per-test machine-readable proof derived from the shared stream,
+  synthetic instance binding, provider/KMS outage behavior, and fail-closed
+  semantics. The same deep capability executor accepts synthetic and release
+  runtime adapters; Plan 13 adds the deployment-secrets adapter without copying
+  provider checks.
+- [ ] Prove ready-for-parse and ready-image response schemas are unchanged,
+  `safe_public_ref` remains an opaque stable path, no cache/origin route enters
+  the storefront generated API, no V2-033 file changes are required, and no raw
+  object becomes public.
+- [ ] Run only the focused capability/stack/cache-policy suites plus affected Go,
+  DB, API-contract, Compose, security, observability, and diff gates at this
+  checkpoint. Do not start a clean Docker stack and do not rerun full repository
+  gates; Plan 08 owns the live cache drill, Plan 00 defines the frozen full-gate
+  pass, and Plan 09 executes that pass once.
+- [ ] Record exact focused commands/exits, reviewed SHA, and blockers in
+  `docs/release/production-readiness/v2-029/plan-12-verification.md`. Record live
+  cache HIT/MISS and mTLS/origin-auth artifacts only after Plan 08's consolidated
+  session produces them.
+- [ ] Obtain separate Luna xhigh reviews for variant authorization/storage
+  authority and Nginx/TLS/cache failure behavior. Use Terra for the shared
+  harness/module interface and source-authority review.
+- [ ] Repair confirmed material findings test-first, rerun affected verification,
+  and obtain fresh clean reviews.
+- [ ] Mark Plan 12 implementation-complete/review-clean after this checkpoint,
+  but leave its final live-evidence and Plan 00 completion boxes unchecked until
+  Plan 08's consolidated release-candidate artifacts pass the exact verifier.
+  Commit only the scoped delta and push the follow-up draft PR.
 
 ## Acceptance Criteria
 

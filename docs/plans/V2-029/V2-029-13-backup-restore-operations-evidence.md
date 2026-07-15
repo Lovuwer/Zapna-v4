@@ -16,7 +16,10 @@
 - Existing storage-reference keyring/inventory and V2-004 forced-RLS transaction helpers.
 - Existing Plan 08 observability, privacy, smoke, rollback, and evidence tooling.
 - Existing Plan 09 frozen-candidate procedure.
-- Prerequisites: Plans 10, 11, and 12 complete and review-clean.
+- Prerequisites: Plans 10 and 11 complete and review-clean; Plan 12 Tasks 1-5
+  plus its Task 6 capability-harness repair are implementation-complete and
+  review-clean. Plan 12's live cache evidence is intentionally deferred to the
+  consolidated Plan 08 release-candidate session.
 - age open-source release authority: https://github.com/FiloSottile/age/releases/tag/v1.3.1.
 
 ## Recovery Scope
@@ -37,6 +40,20 @@ This is an offline V2-029 disaster-recovery operation. It is not a generic migra
 
 - [ ] Use `using-git-worktrees`, `test-driven-development`, `zapna-with-tenant`, `zapna-idempotency-pattern`, `zapna-pii-scrubber-india`, `systematic-debugging`, `verification-before-completion`, and `requesting-code-review`.
 - [ ] Read and apply `docs/agent-guides/model-orchestration.md` and `zapna-slice-review-verdict`; use Luna xhigh for recovery transactionality, storage authority, backup privacy, and hostile failure review, and Terra for architecture, source authority, and production readiness before marking this plan complete.
+
+## Verification Cadence
+
+- [ ] Use focused tests for each recovery module while implementing and run
+  affected-package/contract gates at the Plan 13 review checkpoint.
+- [ ] A running development stack may be reused while debugging recovery, but
+  its output is not release evidence. Do not create a separate clean Plan 13
+  release-candidate stack and do not rerun full Go or full repository gates.
+- [ ] Plan 08 owns the one clean final base-Compose stack with externally
+  provisioned deployment secrets and executes provider/KMS, cache, backup,
+  clean-room restore, smoke, cleanup, and artifact verification in one retained
+  session. The test-only override and generated synthetic secrets remain
+  implementation evidence and cannot close release readiness. Plan 00 defines
+  the frozen full-gate pass that Plan 09 executes once.
 
 ## Owned Files And Directories
 
@@ -85,6 +102,8 @@ This is an offline V2-029 disaster-recovery operation. It is not a generic migra
 - Modify: scripts/repo/db-gate.test.mjs
 - Create: scripts/v2-029/upload-backup.ts
 - Create: scripts/v2-029/upload-backup.test.mjs
+- Modify: scripts/v2-029/upload-rc-artifacts.ts
+- Create: scripts/v2-029/upload-rc-artifacts.test.mjs
 - Modify: scripts/v2-029/upload-rc-stack.ts
 - Modify: scripts/v2-029/upload-rc-stack.test.mjs
 - Modify: scripts/launch/smoke.ts
@@ -438,6 +457,8 @@ inside the recovery window.
 The synthetic target proves logic only and cannot close Plan 08's offsite
 evidence requirement.
 
+    node --experimental-strip-types scripts/v2-029/upload-backup.ts verify-target --require-offsite-evidence /evidence/offsite-target-evidence.json --report /evidence/backup-target-report.json
+
 - [ ] **Step 4: Implement attended off-primary retention/prune**
 
     node --experimental-strip-types scripts/v2-029/upload-backup.ts prune --authorization-file /run/secrets/offsite_backup_pruner_authorization --report /evidence/backup-prune.json
@@ -448,6 +469,8 @@ prune, verifies protected noncurrent versions remain recoverable, removes the
 credential after use, and emits only a bounded report.
 
 - [ ] **Step 5: Implement the fixed clean-room restore order and retain no restored secrets after the drill**
+
+    node --experimental-strip-types scripts/v2-029/upload-backup.ts drill --clean-room --snapshot-report /evidence/backup-create.json --report /evidence/backup-restore-report.json
 
 The drill restores the restic snapshot in read-only/no-lock mode, starts and
 temporarily initializes/unseals an empty OpenBao instance, uses the documented
@@ -482,14 +505,67 @@ drill.
 
 - [ ] Replace Plan 08's AWS account/IAM/KMS/CloudFront/real-staging requirements with the approved provider-neutral Docker release-candidate contract.
 - [ ] Keep synthetic unit fixtures distinct, but accept the production-shaped Compose stack only when TLS, deployment-owned file secrets outside the checkout, private networks, real SeaweedFS/OpenBao/ClamAV/Postgres/Nginx, independent backup target, and clean-room restore all pass.
+- [ ] Add one release runtime adapter behind the existing RC lifecycle,
+  capability, and cache modules. Its `release-up`, `release-capabilities`,
+  `release-cache`, and `release-down` commands use the base Compose file only,
+  require pre-existing deployment-owned secret files outside the checkout,
+  never generate or delete those secrets, and reuse the same deep checks as the
+  synthetic adapter. Tests prove the release adapter rejects
+  `compose.test.yaml`, generated fixture identities, unresolved secret paths,
+  checkout-local secrets, and a non-independent backup target.
 - [ ] Extend smoke modes with `upload-kms-outage`, `upload-cache-origin`, `upload-backup-restore`, and `upload-host-recovery` while preserving exact existing `upload-provider-contract`, `upload-scanner-outage`, and `upload-rollback` modes. Remove V2-029's implicit tracked write: require explicit `--expected-fixture` and `--report-file`, add `--expected-result` for frozen semantic comparison, and make `--forbid-repository-write` reject any report path inside the checkout. The frozen comparison permits only the fresh `checked_at` value and external report location to differ; all stable fields, check IDs/results, request/window/environment/actor binding, and referenced artifact identities must match canonical Plan 08 evidence.
-- [ ] Run Plan 13's full Go, DB, API, security, Compose, KMS, cache, backup, and restore verification; record only Plan 13-owned evidence here.
-- [ ] Replace Plan 00's pre-review command block with exact fail-fast RC-stack, warm/cold KMS, per-HIT cache authorization, backup-target, fenced backup, clean-room restore, and all seven smoke-mode commands. Production-readiness pack/gate generation must run only after those retained artifacts exist.
-- [ ] Teach the packet/ledger tooling to accept only a fresh, non-repository external artifact root that is a distinct non-ancestor sibling of the synthetic secrets root; hash and list every retained command report, including all seven external smoke reports, from that artifact root, and reject missing, stale-SHA, reused, extra, mutable, or secret-bearing artifacts. The pre-review workflow must start from a clean tracked tree, stop the synthetic stack in `finally`, remove and prove absence of the secrets root, prove the tracked tree is still byte-for-byte clean, structurally scrub the artifact root with `verify-artifact-root --reject-secret-material`, and only then pack the artifact root. Frozen verification never rewrites canonical tracked evidence before packing.
-- [ ] Record exact commands/exits, artifact hashes, image digests, capability booleans, backup/restore reports, reviewed SHA, and residual blockers in Plan 13 evidence.
+- [ ] Extend `scripts/v2-029/upload-rc-artifacts.ts` and its focused tests
+  before the live run. The exact accepted external artifact inventory is one
+  `candidate-manifest.json`, one `rc-stack-report.json`, one `provider-capabilities.json`, one
+  `cache-drill.json`, one `backup-target-report.json`, one `backup-create.json`,
+  one `backup-restore-report.json`, seven `smoke-<mode>.json` reports, and one
+  `rc-stack-cleanup.json`. Reject every missing, extra, secret-bearing,
+  stale-candidate, mutable, or cross-session artifact. A single
+  `candidate-manifest.json` binds `verified_implementation_sha=V0`, the
+  release-candidate window, every other artifact's SHA-256, and the shared stack
+  instance identities. It also records only sanitized booleans proving the
+  deployment-secrets root was external, permission-checked, and disjoint from
+  the artifact root; it never records the root path, file contents, or secret
+  hashes. The manifest does not hash itself. This avoids copying SHA-binding
+  fields into every report schema.
+- [ ] Run only Plan 13's focused and affected Go, DB, API, security, Compose,
+  backup, restore, and artifact-contract verification at this checkpoint.
+  Provider/KMS, cache, clean-room restore, and smoke live proofs execute later in
+  the one Plan 08 session; Plan 00 performs the full repository gates once.
+- [ ] Replace Plan 00's former live-drill block with validation and hash binding
+  of Plan 08's retained external artifact root. Production-readiness pack/gate
+  generation must run only after that exact artifact inventory passes.
+- [ ] Extend the existing `S0` evidence-only allowlist, without broadening it, to
+  the verification-command evidence source plus Plan 08/12/13 verification
+  files and Plan 00/08/12/13 status documents. Require every other code, config,
+  fixture, canonical smoke result, runbook, and tracked evidence input to exist
+  already in `V0`; reject a missing command-evidence source or any other
+  `V0..S0` path.
+- [ ] Teach the packet/ledger tooling to accept only a fresh, non-repository
+  external artifact root that is distinct from and neither an ancestor nor a
+  descendant of the external deployment-secrets root; hash and list every retained command report
+  from that root. The Plan 08 workflow starts from clean tracked implementation
+  `V0`, stops the stack in `finally`, proves the deployment secrets were neither
+  generated, changed, nor deleted, proves the tracked tree is still byte-for-byte
+  clean, writes the candidate manifest only after cleanup, structurally scrubs
+  the artifact root with
+  `verify-artifact-root --reject-secret-material`, and then retains it for Plan
+  00 packing. Frozen Plan 00 and Plan 09 verification never rewrite canonical
+  tracked evidence or rerun Docker.
+- [ ] Require `verify-artifact-root` at both Plan 08 and the frozen Plan 00
+  boundary to receive the deployment-secrets root again, recheck path
+  disjointness/externality/permissions without logging secret paths or values,
+  and compare those results to the sanitized candidate-manifest booleans.
+- [ ] Record exact commands/exits, artifact hashes, image digests, capability
+  booleans, backup/restore reports, `V0`, and residual blockers in Plan 13
+  evidence.
 - [ ] Obtain Luna xhigh reviews split across recovery transaction/storage authority, backup secret/privacy behavior, and operations/evidence. Use Terra for Plan 13 architecture and source authority.
-- [ ] Repair confirmed material findings test-first, rerun all affected/full gates, and obtain fresh clean reviews.
-- [ ] Mark Plan 13 complete only when its commands and reviews are clean, update only its Plan 00 ledger row, commit/push, and then return to the independently executed Plan 08. Plan 08 owns its full observability/readiness command run, evidence, review, and later status update; Plan 13 cannot self-complete it.
+- [ ] Repair confirmed material findings test-first, rerun affected gates, and obtain fresh clean reviews.
+- [ ] Mark Plan 13 implementation-complete/review-clean when its focused and
+  affected commands and reviews are clean, then commit/push. Leave final
+  live-evidence and Plan 00 completion boxes unchecked until Plan 08's exact
+  artifact inventory passes. Plan 08 owns the consolidated readiness run and
+  later status update; Plan 13 cannot self-complete it.
 
 ## Acceptance Criteria
 

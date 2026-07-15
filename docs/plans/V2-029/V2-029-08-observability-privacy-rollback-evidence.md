@@ -13,7 +13,9 @@
 ## Source Inputs
 
 - Primary spec sections: Upload Guards, Thought Experiments, Verification Evidence, Definition Of Done.
-- Prerequisites: Plans 02 through 07 plus self-hosted amendment Plans 10 through 13.
+- Prerequisites: Plans 02 through 07 and Plans 10/11 complete; Plans 12/13
+  implementation-complete and review-clean with their live evidence deliberately
+  pending this consolidated release-candidate session.
 - Existing gate roots: `scripts/repo/observability-gate.ts`, `scripts/repo/production-readiness-pack.ts`, `scripts/repo/production-readiness-gate.ts`.
 
 ## Mandatory Worker Skills
@@ -54,15 +56,10 @@
 - Modify: `docs/release/production-readiness/v2-029/clamd-provisioning.md`
 - Modify: `docs/release/production-readiness/v2-029/capability-provisioning.md`
 - Modify: `docs/release/production-readiness/v2-029/guard-provisioning.md`
-- Create: `docs/release/production-readiness/v2-029/rc-stack-report.json`
-- Create: `docs/release/production-readiness/v2-029/rc-stack-cleanup.json`
-- Create: `docs/release/production-readiness/v2-029/provider-capabilities.json`
-- Create: `docs/release/production-readiness/v2-029/kms-drill.json`
-- Create: `docs/release/production-readiness/v2-029/cache-drill.json`
 - Create: `docs/release/production-readiness/v2-029/offsite-target-evidence.json`
-- Create: `docs/release/production-readiness/v2-029/backup-target-report.json`
-- Create: `docs/release/production-readiness/v2-029/backup-create.json`
-- Create: `docs/release/production-readiness/v2-029/backup-restore-report.json`
+- Generate outside the checkout: the exact release-candidate report inventory
+  declared by Plan 13; tracked evidence stores only scrubbed summaries and
+  hashes, never mutable runtime reports.
 - Modify: `docs/release/production-readiness/v2-029/evidence/upload-provider-contract.fixture.json`
 - Modify: `docs/release/production-readiness/v2-029/evidence/upload-scanner-outage.fixture.json`
 - Modify: `docs/release/production-readiness/v2-029/evidence/upload-rollback.fixture.json`
@@ -72,11 +69,20 @@
 - Create: `docs/release/production-readiness/v2-029/evidence/upload-host-recovery.fixture.json`
 - Create: seven canonical smoke results named `docs/release/production-readiness/v2-029/evidence/<mode>.v2-029-rc-001.json`
 - Create after completion: `docs/release/production-readiness/v2-029/plan-08-verification.md`
+- Modify after the consolidated live session, status/evidence only:
+  `docs/plans/V2-029/V2-029-00-plan-index.md`,
+  `docs/plans/V2-029/V2-029-12-authenticated-variant-cache.md`,
+  `docs/plans/V2-029/V2-029-13-backup-restore-operations-evidence.md`,
+  `docs/release/production-readiness/v2-029/plan-12-verification.md`, and
+  `docs/release/production-readiness/v2-029/plan-13-verification.md`.
 
-## Draft PR Continuity
+## Follow-Up PR Continuity
 
-- [ ] Before implementation, confirm the open V2-029 draft PR created by Plan 01 targets `main` and this worktree is on its head branch.
-- [ ] After scoped verification, commit only these owned files and push the existing draft PR branch. Do not open another PR.
+- [ ] Before implementation, confirm the follow-up V2-029 draft PR targets
+  `main` and this worktree is on its head branch. Original PR #3 is merged and
+  is historical evidence only.
+- [ ] After scoped verification, commit only these owned files and push the
+  follow-up draft PR branch. Do not open another per-slice PR.
 
 ## Tasks
 
@@ -97,20 +103,28 @@
 - [ ] Add `upload-provider-contract`, `upload-kms-outage`, `upload-cache-origin`, `upload-backup-restore`, `upload-host-recovery`, `upload-scanner-outage`, and `upload-rollback` smoke modes. Sanitized production-shaped Docker artifacts must prove the existing hostile upload/scanner/worker contract plus SeaweedFS versioning/lifecycle/least privilege, OpenBao SSE-KMS/seal/rotation behavior, Nginx authenticated cache behavior, independent-target backup, clean-room restore/re-seal, and rollback.
 - [ ] Reuse the existing Postgres/ClamAV/core harness while replacing active MinIO services with the pinned SeaweedFS/OpenBao/Nginx stack from Plans 11/12. Synthetic overrides remain test evidence; only the base production-shaped Compose contract plus clean-room drill may close this slice.
 - [ ] Extend security and evidence registries for `--spec V2-029`; reject secret-bearing or stale artifacts.
-- [ ] Split production readiness into `--phase pre-review` (all technical/evidence gates, no verdict required) and `--phase final --mode evaluate|validate`. Evaluation requires the frozen-scope independent verdict and emits a bound artifact before the result/status commit; validation accepts only the allowlisted evaluation/evidence/plan-status delta, rechecks `T0`, `B0`, `S0`, packet, ledger, pre-review output, verdict, and every pre-review input, and emits an immutable external PR/CI artifact. The verdict JSON schema must contain the exact `target_sha`, `base_sha`, `reviewed_implementation_sha`, packet SHA-256, ledger SHA-256, and pre-review-output SHA-256. Fixture tests must prove the phases and modes cannot bypass one another, approve a valid two-pass sequence, and reject stale artifacts, changed verdicts, implementation/target/base drift, non-allowlisted files, or inconsistent production-ready status.
-- [ ] Add one atomic `production-readiness:pack --target-sha <T0> --base-sha <B0> --reviewed-sha <S0> --out <packet> --ledger-out <ledger>` workflow. Freeze `T0` from fetched `origin/main`, require `T0` to be an ancestor of `S0`, derive `B0=merge-base(T0,S0)`, and require `B0=T0`; the packer rejects a divergent head rather than reviewing an untested prospective merge. Plan 09 must first incorporate a newer target through the normal branch workflow and rerun affected plus full pre-review verification before choosing a new S0. Reject target/base drift, missing/non-HEAD/uncommitted `S0`, or pre-existing dirty state. Read tracked inputs from the exact Git trees and create a complete deterministic `T0..S0` manifest: every add/modify/delete/rename record includes change status, old/new path where applicable, mode, Git blob OID, and SHA-256 content identity for each extant side, plus hashes for the governing spec, all plans, and evidence inputs. Verify the manifest independently against Git so an omitted path, rename/delete, wrong base, divergent/force-pushed lineage, or stale packet fails. Write `T0`, `B0=T0`, and `S0` into both artifacts, write the completed ledger's SHA-256 into the packet, and publish neither on partial failure; permit exactly those two generated outputs as the post-freeze working-tree delta. Fixture tests cover clean S0 containing T0 with a nonempty manifest, omitted files, `B0!=T0`, non-ancestor/divergent target, PR-target drift, force-push/lineage changes, rename/delete, stale packet, dirty output allowlist, partial-write cleanup, and unchanged pair commit in S1.
+- [ ] Split production readiness into `--phase pre-review` (all technical/evidence gates, no verdict required) and `--phase final --mode evaluate|validate`. Evaluation requires the frozen-scope independent verdict and emits a bound artifact before the result/status commit; validation accepts only the allowlisted evaluation/evidence/plan-status delta, rechecks `T0`, `B0`, `V0`, `S0`, candidate manifest, packet, ledger, pre-review output, verdict, and every pre-review input, and emits an immutable external PR/CI artifact. The verdict JSON schema must contain the exact `target_sha`, `base_sha`, `verified_implementation_sha`, `reviewed_implementation_sha`, candidate-manifest SHA-256, packet SHA-256, ledger SHA-256, and pre-review-output SHA-256. Fixture tests must prove the phases and modes cannot bypass one another, approve a valid two-pass sequence, and reject stale artifacts, changed verdicts, implementation/target/base drift, non-allowlisted files, or inconsistent production-ready status.
+- [ ] Add one atomic `production-readiness:pack --target-sha <T0> --base-sha <B0> --verified-implementation-sha <V0> --reviewed-sha <S0> --out <packet> --ledger-out <ledger>` workflow. Freeze `T0` from fetched `origin/main`, derive `V0=parent(S0)`, require the candidate manifest to bind `V0`, require `S0^..S0` to contain only Plan 08 evidence/status, require `T0` to be an ancestor of `S0`, derive `B0=merge-base(T0,S0)`, and require `B0=T0`; the packer rejects a divergent head rather than reviewing an untested prospective merge. Plan 09 must first incorporate a newer target through the normal branch workflow and rerun affected plus full pre-review verification before choosing a new V0/S0. Reject target/base/candidate drift, missing/non-HEAD/uncommitted `S0`, or pre-existing dirty state. Read tracked inputs from the exact Git trees and create a complete deterministic `T0..S0` manifest: every add/modify/delete/rename record includes change status, old/new path where applicable, mode, Git blob OID, and SHA-256 content identity for each extant side, plus hashes for the governing spec, all plans, evidence inputs, and external candidate manifest/root. Verify the manifest independently against Git so an omitted path, rename/delete, wrong base, divergent/force-pushed lineage, stale packet, or `parent(S0)!=V0` fails. Write `T0`, `B0=T0`, `V0`, and `S0` into both artifacts, write the completed ledger's SHA-256 into the packet, and publish neither on partial failure; permit exactly those two generated outputs as the post-freeze working-tree delta. Fixture tests cover clean S0 containing T0 with a nonempty manifest, omitted files, invalid S0 parent delta, V0/artifact drift, `B0!=T0`, non-ancestor/divergent target, PR-target drift, force-push/lineage changes, rename/delete, stale packet, dirty output allowlist, partial-write cleanup, and unchanged pair commit in S1.
 - [ ] Plan 08 tests the readiness phases and two-pass final flow with synthetic fixtures only. It must not run the real V2-029 packet or candidate pre-review gate against its own unfinished evidence/status. Plan 09 alone runs the real packet and pre-review after Plans 01–08, including this slice's evidence/status commit, are frozen.
 - [ ] Wire final validation to the existing PR workflow after a committed evaluation artifact exists. The required check must fetch the configured PR target, require its tip to remain `T0`, re-prove `T0` is an ancestor of `S0` and `B0=T0`, verify the `T0 -> S0 -> S1 -> S2` lineage and complete `T0..S0` manifest, bind the exact head SHA and packet/ledger/pre-review/verdict/evaluation hashes, upload the structured validation JSON as `v2-029-final-gate-validation-<head-sha>`, and retain command/exit metadata outside the reviewed tree. It must validate the `S2` result commit with production readiness still unchecked; for an approving status-only `S3`, it must download/verify the immutable exact-S2 artifact and reject any delta beyond the production-ready checkbox plus its artifact pointer. Missing, stale, cancelled, target/base-drifted, or nonzero validation keeps the PR draft and cannot be substituted with an unretained local temp file.
 - [ ] Add alerts for scanner down, signature age warning at 12 hours, signature stale/fail-closed at 24 hours, `scanner_limit_exceeded`/partial-scan result, clamd configuration drift below the pinned contract, container resource pressure/OOM, oldest queue age, storage error rate, processing failures, quarantine detection/spike, emergency pause, and lease reclaims. Every alert links the V2-029 incident runbook and uses bounded labels only.
 
 ## Slice Completion Record
 
-**Execution status (2026-07-13):** Reopened by the approved provider-neutral self-hosted amendment. The prior local implementation/review evidence remains historical, but fresh Plan 08 completion requires Plans 10 through 13 and the production-shaped Docker release-candidate evidence.
+**Execution status (2026-07-15):** Reopened by the approved provider-neutral
+self-hosted amendment. The prior local implementation/review evidence remains
+historical. Fresh Plan 08 completion waits for Plans 12/13 to become
+implementation-complete/review-clean, then owns the one production-shaped
+Docker release-candidate session that closes all three plans' live evidence.
 
 - [ ] Record every fresh command, exit code, summary, artifact, staging environment identifier, and scrub result in `docs/release/production-readiness/v2-029/plan-08-verification.md`.
 - [ ] Obtain independent GPT-5.6 Luna `xhigh` reviews for security/privacy evidence and operational rollback. Fix valid blocking or material findings and rerun verification/review.
 - [ ] Missing deployment-owned Compose secret files, independent backup target, OpenBao/SeaweedFS/ClamAV/Nginx health, deployment identities, or any required release-candidate command leaves this slice blocked and unchecked; record the exact dependency and never invent evidence.
-- [ ] Only after all required evidence exists, update Plan 00's ledger with exact commits, commit the status/evidence delta, and push the existing draft PR branch.
+- [ ] Only after all required evidence exists, update Plan 00's ledger and the
+  Plan 12/13 live-evidence boxes with exact commits and artifact hashes, commit
+  that allowlisted status/evidence delta as one `S0` commit whose parent is the
+  verified implementation `V0`, and push the follow-up draft PR branch. Any code,
+  config, or runtime repair creates a new `V0` and invalidates the live session.
 
 ## Verification Commands
 
@@ -121,34 +135,55 @@ Invoke-CheckedNative { node --experimental-strip-types --test --test-name-patter
 Invoke-CheckedNative { node --experimental-strip-types --test --test-name-pattern "V2-029" scripts/repo/production-readiness.test.mjs }
 Invoke-CheckedNative { node --test --test-name-pattern "V2-029" tools/gate-runner/src/security-gate.test.mjs }
 Push-Location services/core; go test ./internal/uploads ./internal/jobs ./internal/observability ./cmd/core ./cmd/upload-access-provision -run "Test.*Upload|Test.*Observability|Test.*Scrub|Test.*Metric|Test.*Trace|Test.*Provision" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
-Push-Location services/core; go test ./... -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
 Invoke-CheckedNative { corepack pnpm repo:observability -- --spec V2-029 --report json }
-Invoke-CheckedNative { corepack pnpm repo:security -- --spec V2-029 --report json }
-Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-compose --compose infra/v2-029-upload-evidence/compose.yaml --test-compose infra/v2-029-upload-evidence/compose.test.yaml --allow-unresolved-deployment-secret-paths --report json }
-$plan08SecretsRoot = Join-Path $env:TEMP "v2-029-plan-08-secrets-$([guid]::NewGuid().ToString())"
-if (Test-Path -LiteralPath $plan08SecretsRoot) { throw 'fresh Plan 08 secrets root already exists' }
-New-Item -ItemType Directory -Path $plan08SecretsRoot | Out-Null
+Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-compose --compose infra/v2-029-upload-evidence/compose.yaml --allow-unresolved-deployment-secret-paths --report json }
+$trackedBefore = (& git status --porcelain=v1 --untracked-files=no) -join "`n"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($trackedBefore) { throw 'consolidated Plan 08 evidence requires a clean tracked worktree' }
+$verifiedImplementationSha = (git rev-parse HEAD).Trim()
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$plan08DeploymentSecretsRoot = $env:ZAPNA_V2_029_DEPLOYMENT_SECRETS_ROOT
+if (!$plan08DeploymentSecretsRoot -or !(Test-Path -LiteralPath $plan08DeploymentSecretsRoot -PathType Container)) {
+  throw 'ZAPNA_V2_029_DEPLOYMENT_SECRETS_ROOT must name the externally provisioned deployment secrets directory'
+}
+$plan08RunID = [guid]::NewGuid().ToString()
+$plan08Base = Join-Path $env:TEMP "v2-029-plan-08-$plan08RunID"
+$plan08ArtifactRoot = "$plan08Base-artifacts"
+if (Test-Path -LiteralPath $plan08ArtifactRoot) { throw 'fresh Plan 08 artifact root already exists' }
+New-Item -ItemType Directory -Path $plan08ArtifactRoot | Out-Null
+Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts release-preflight --compose infra/v2-029-upload-evidence/compose.yaml --deployment-secrets-root $plan08DeploymentSecretsRoot --report json }
 try {
-  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts test-up --compose infra/v2-029-upload-evidence/compose.yaml --test-compose infra/v2-029-upload-evidence/compose.test.yaml --secrets-root $plan08SecretsRoot --report-file docs/release/production-readiness/v2-029/rc-stack-report.json }
-  Invoke-CheckedNative { docker compose -f infra/v2-029-upload-evidence/compose.yaml -f infra/v2-029-upload-evidence/compose.test.yaml run --rm core-test go test -tags=integration ./internal/uploads ./internal/jobs ./cmd/core -count=1 }
-  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-provider --compose infra/v2-029-upload-evidence/compose.yaml --report-file docs/release/production-readiness/v2-029/provider-capabilities.json }
-  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-kms --warm-and-cold --compose infra/v2-029-upload-evidence/compose.yaml --report-file docs/release/production-readiness/v2-029/kms-drill.json }
-  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-cache --require-hit-authorization --compose infra/v2-029-upload-evidence/compose.yaml --report-file docs/release/production-readiness/v2-029/cache-drill.json }
-  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-backup.ts verify-target --require-offsite-evidence docs/release/production-readiness/v2-029/offsite-target-evidence.json --report docs/release/production-readiness/v2-029/backup-target-report.json }
-  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-backup.ts create --report docs/release/production-readiness/v2-029/backup-create.json }
-  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-backup.ts drill --clean-room --snapshot-report docs/release/production-readiness/v2-029/backup-create.json --report docs/release/production-readiness/v2-029/backup-restore-report.json }
+  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts release-up --compose infra/v2-029-upload-evidence/compose.yaml --deployment-secrets-root $plan08DeploymentSecretsRoot --report-file (Join-Path $plan08ArtifactRoot 'rc-stack-report.json') }
+  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts release-capabilities --compose infra/v2-029-upload-evidence/compose.yaml --deployment-secrets-root $plan08DeploymentSecretsRoot --stack-report-file (Join-Path $plan08ArtifactRoot 'rc-stack-report.json') --report-file (Join-Path $plan08ArtifactRoot 'provider-capabilities.json') }
+  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts release-cache --require-hit-authorization --compose infra/v2-029-upload-evidence/compose.yaml --deployment-secrets-root $plan08DeploymentSecretsRoot --report-file (Join-Path $plan08ArtifactRoot 'cache-drill.json') }
+  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-backup.ts verify-target --require-offsite-evidence docs/release/production-readiness/v2-029/offsite-target-evidence.json --report (Join-Path $plan08ArtifactRoot 'backup-target-report.json') }
+  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-backup.ts create --workdir /recovery/staging --report (Join-Path $plan08ArtifactRoot 'backup-create.json') }
+  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-backup.ts drill --clean-room --snapshot-report (Join-Path $plan08ArtifactRoot 'backup-create.json') --report (Join-Path $plan08ArtifactRoot 'backup-restore-report.json') }
   foreach ($mode in @('upload-provider-contract','upload-scanner-outage','upload-rollback','upload-kms-outage','upload-cache-origin','upload-backup-restore','upload-host-recovery')) {
     $requestID = 'req_v2_029_' + ($mode -replace '-', '_') + '_001'
     $expectedFixture = "docs/release/production-readiness/v2-029/evidence/$mode.fixture.json"
-    $canonicalResult = "docs/release/production-readiness/v2-029/evidence/$mode.v2-029-rc-001.json"
-    Invoke-CheckedNative { node --experimental-strip-types scripts/launch/smoke.ts --spec V2-029 --window v2-029-rc-001 --env staging --mode $mode --actor-role role:sre_oncall --request-id $requestID --expected-fixture $expectedFixture --report-file $canonicalResult --report json }
+    $expectedResult = "docs/release/production-readiness/v2-029/evidence/$mode.v2-029-rc-001.json"
+    $externalReport = Join-Path $plan08ArtifactRoot "smoke-$mode.json"
+    Invoke-CheckedNative { node --experimental-strip-types scripts/launch/smoke.ts --spec V2-029 --window v2-029-rc-001 --env staging --mode $mode --actor-role role:sre_oncall --request-id $requestID --expected-fixture $expectedFixture --expected-result $expectedResult --report-file $externalReport --forbid-repository-write --report json }
   }
 } finally {
-  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts test-down --compose infra/v2-029-upload-evidence/compose.yaml --test-compose infra/v2-029-upload-evidence/compose.test.yaml --secrets-root $plan08SecretsRoot --remove-secrets --report-file docs/release/production-readiness/v2-029/rc-stack-cleanup.json }
+  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts release-down --compose infra/v2-029-upload-evidence/compose.yaml --deployment-secrets-root $plan08DeploymentSecretsRoot --report-file (Join-Path $plan08ArtifactRoot 'rc-stack-cleanup.json') }
 }
-if (Test-Path -LiteralPath $plan08SecretsRoot) { throw 'Plan 08 synthetic secrets were not removed' }
 Invoke-CheckedNative { corepack pnpm repo:security -- --spec V2-029 --report json }
+Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts bind-artifact-root --root $plan08ArtifactRoot --deployment-secrets-root $plan08DeploymentSecretsRoot --verified-implementation-sha $verifiedImplementationSha --window v2-029-rc-001 --report-file (Join-Path $plan08ArtifactRoot 'candidate-manifest.json') }
+Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-artifact-root --root $plan08ArtifactRoot --deployment-secrets-root $plan08DeploymentSecretsRoot --reject-secret-material --report json }
+$trackedAfter = (& git status --porcelain=v1 --untracked-files=no) -join "`n"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($trackedAfter -ne $trackedBefore) { throw 'consolidated Plan 08 evidence mutated the tracked tree' }
+$env:ZAPNA_V2_029_RC_ARTIFACT_ROOT = $plan08ArtifactRoot
 ```
+
+This is the only clean Docker release-candidate session. It uses base Compose
+with deployment-owned external secrets; `compose.test.yaml` and generated
+synthetic secrets are forbidden. Retain the external artifact root unchanged
+through the Plan 00 boundary that Plan 09 executes; neither repeats Docker. The
+full Go and full Node repository gates run once there after `S0` is frozen, while
+the candidate manifest keeps the live evidence bound to `V0=parent(S0)`.
 
 ## Acceptance Criteria
 

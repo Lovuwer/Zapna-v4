@@ -72,22 +72,54 @@ These values close underspecified implementation gaps without broadening the nor
 | Problem semantics | Register all ten upload codes centrally as `status/retryable`: kind `422/false`, content type `415/false`, size `413/false`, checksum `422/false`, not finalized `409/true`, scan pending `409/true`, quarantined `409/false`, deleted `404/false`, wrong scope `404/false`, feature disabled `503/true`. Unknown upload codes must still fail to `system.internal`; routes/OpenAPI must prove every declared upload code resolves to its registered status. |
 | Route namespaces | Add canonical `/v1/uploads` with surface `uploads`; reconcile the already-shared `/v1/internal` namespace with surface `internal` without claiming it as V2-029 product ownership. The accepted seven records remain unchanged and Plan 12 additively seeds private `variant-authorize` and `variant-origin`, for nine V2-029 route-version records total. |
 | Contract artifacts | Preserve V2-050's `core.v1*.json` compatibility aliases as exact storefront aliases. Add a separate full runtime contract/baseline for server and internal-route reconciliation, then derive the storefront artifact and the one existing TypeScript client by a deterministic visibility filter. This is an explicit V2-050 client-boundary amendment and must pass V2-024, V2-029, and V2-050 gates. |
-| Frozen review scope | Plan 09 records fetched PR-target tip `T0` and reviewed implementation commit `S0`, and requires `T0` to be an ancestor of `S0`; therefore trusted merge-base `B0` must equal `T0`. If not, the branch must first incorporate the target and rerun affected/full slice verification before S0 can freeze. The atomic packet/ledger workflow inventories the complete `T0..S0` change set with status, path, mode, Git blob OID, and SHA-256 content identity, including rename/delete records; both artifacts bind `T0`, `B0=T0`, and `S0`, and the packet binds the completed ledger hash. Target drift, merge conflict, non-ancestor target, omitted paths, dirty non-output deltas, or changed lineage invalidate the review. The independent verdict additionally binds packet, ledger, and pre-review-output hashes. |
+| Frozen review scope | Plan 08 runs live evidence at clean verified implementation `V0`, then creates one allowlisted evidence/status commit `S0` with `parent(S0)=V0`. Plan 09 records fetched PR-target tip `T0`, requires `T0` to be an ancestor of `S0`, and requires trusted merge-base `B0=T0`. If not, the branch first incorporates the target and reruns affected/full verification before choosing a new `V0`/`S0`; Docker reruns only when implementation or bound runtime evidence changes. The candidate manifest binds `V0` and hashes the complete external artifact set. The atomic packet/ledger workflow inventories `T0..S0` and binds `T0`, `B0=T0`, `V0`, `S0`, the artifact-root hash, and completed ledger hash. Target drift, merge conflict, non-ancestor target, omitted paths, dirty non-output deltas, changed lineage, or `parent(S0)!=V0` invalidates review. The independent verdict additionally binds packet, ledger, and pre-review-output hashes. |
 | Idempotent create replay | Reuse V2-004 `idempotency_record.resource_type/resource_id` with handler-managed `resource_refresh`. Atomically create one upload, required audit, and resource-bound completion. Never persist the presigned response; exact replay re-mints credentials for the same transfer-eligible upload. |
 
 ## Mandatory Completion And Review Protocol
 
 - [ ] Every implementation slice uses `verification-before-completion` and records each command, exit code, summary, and artifact path.
 - [ ] Before dispatching, reviewing, or closing every slice, read and apply `docs/agent-guides/model-orchestration.md`; record the two-field verdict required by the `zapna-slice-review-verdict` skill. GPT-5.6 owns implementation, Luna owns forensic review, and Terra owns architecture/source authority plus the independent readiness decision. A reviewer never approves its own implementation.
-- [ ] Plan 01 establishes one isolated V2-029 delivery worktree and the draft-PR branch. Plans 02 through 08 commit only their owned files to that same branch.
+- [x] Plan 01 established the original V2-029 delivery worktree and PR #3. PR #3 merged to `main` at `ab7847b5c0e9926d768c8d34a4aea689a4a452af`; remaining Plans 12, 13, 08, and 09 continue from that merge on the isolated `codex/v2-029-completion` follow-up branch and one new draft PR.
 - [ ] A failed prerequisite, missing Postgres service, missing scanner configuration, unavailable object store, or missing independent approval is recorded as `blocked`, with the exact dependency named.
 - [ ] V2-029 guards are upload-domain policy with the defaults in the spec. They do not use V2-048 rollout, experiment, SDK, or kill-switch surfaces.
 - [ ] Guards never bypass RLS, tenant/store/outlet matching, capability checks, idempotency, audit, checksum verification, scan-clean requirements, or quarantine.
 - [ ] Independent reviewers use the declared scope and return `APPROVE_PRODUCTION_READY` or `BLOCK_NOT_PRODUCTION_READY`; a conditional verdict is a block.
-- [ ] Implementation slices 01–08 and amendment slices 10–13 are marked complete only after their task and acceptance boxes have fresh evidence, required tests exit zero, independent Luna review has no unresolved slice-owned blocking or material finding, Terra has adjudicated architecture/source-authority findings, the evidence file records `slice_scope_verdict: APPROVE_SLICE_SCOPE`, and the same draft-PR branch is pushed.
+- [ ] Implementation slices 01–08 and amendment slices 10–13 are marked complete only after their task and acceptance boxes have fresh evidence, required tests exit zero, independent Luna review has no unresolved slice-owned blocking or material finding, Terra has adjudicated architecture/source-authority findings, the evidence file records `slice_scope_verdict: APPROVE_SLICE_SCOPE`, and the follow-up draft-PR branch is pushed. Plans 12 and 13 may become implementation-complete/review-clean before the consolidated Plan 08 release-candidate run, but their final live-evidence boxes stay unchecked until that one run passes.
 - [ ] Plan 09's review procedure may record `slice_scope_verdict: APPROVE_SLICE_SCOPE` with `production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY` when the independent review is complete but identifies inherited, external-evidence, or production blockers. Those blockers stay explicit, the production-ready row stays unchecked, and the PR stays draft; only a flaw in the review procedure itself blocks Plan 09 slice scope.
 - [ ] Every slice evidence file records both verdict-contract fields. Plans 01–08 and 10–13 must retain `production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY`; Plan 09 alone may record `APPROVE_PRODUCTION_READY` after full evidence. A command that cannot run remains unchecked and records its exact blocker.
-- [ ] Verifier-scope invariant: before completing a slice, map every owned `.go` file to its package, run targeted tests for every affected package, and run `go test ./... -count=1` from `services/core`. Required DB/provider integration tests must fail explicitly when their environment is absent; a skipped integration test is not completion evidence.
+- [ ] Verifier-scope invariant: while implementing a slice, map every owned `.go` file to its package and run focused tests for every affected package. Run affected-package gates at the slice boundary. Plan 00 defines the frozen pre-review boundary; Plan 09 executes its `go test ./... -count=1`, `repo:test:unit`, and other full repository gates exactly once. Plans 12, 13, and 08 do not run them, and Plan 09 does not repeat them. Required DB/provider integration tests must fail explicitly when their environment is absent; a skipped integration test is not completion evidence.
+
+## Optimized Verification Cadence
+
+This cadence applies to all remaining work and implements the speed rules in
+`docs/agent-guides/model-orchestration.md` without weakening production
+readiness:
+
+- [ ] Plans 12 and 13 use focused tests while code changes and affected-package
+  gates at their implementation/review checkpoints. They do not start a clean
+  Docker release-candidate stack merely to duplicate the final evidence run.
+- [ ] Plan 12 replaces the duplicate combined-plus-individual provider runs with
+  one structured JSON integration run. Each normal-state provider test runs once
+  and emits its own parsed machine-readable proof; each stateful KMS/slow-drain
+  test runs once under its required fault state. The already-running pinned
+  SeaweedFS image is inspected instead of rebuilt by the capability command.
+- [ ] Plan 08 owns one clean consolidated release-candidate session after Plans
+  12 and 13 are implementation-complete and review-clean. It uses base Compose
+  plus deployment-owned external secrets, never the test override or generated
+  synthetic fixtures. The session covers provider/KMS, cache authorization,
+  independent backup, clean-room restore, seven smoke modes, cleanup, and
+  secret-free artifact verification.
+- [ ] The consolidated session writes only to one new external artifact root and
+  binds it to `verified_implementation_sha=V0`. Plan 00 defines, and Plan 09
+  executes once, the validation/hash-binding boundary for that immutable root;
+  neither starts Docker or repeats provider, KMS, cache, backup, restore, or
+  smoke work.
+- [ ] `repo:test:unit` is the sole full Node test pass at freeze. Do not also run
+  its constituent focused test files in the same completion command block.
+- [ ] Full gates rerun only after an implementation change, a material finding
+  repair, target-branch drift that changes the candidate, or loss/corruption of
+  the bound evidence. A documentation-only status commit does not trigger a
+  Docker rerun.
 
 ## Repeated Review-Failure Invariants
 
@@ -121,13 +153,15 @@ found adjacent ownership, lifecycle, and evidence defects:
   first captured by a passing baseline. New RED tests target genuinely missing
   behavior and cannot manufacture fixture/compile failures.
 
-## Draft PR Delivery Workflow
+## Follow-Up PR Delivery Workflow
 
 - [x] Plan 01 starts the delivery branch from the approved V2-029 planning commit, verifies its baseline, fixes the V2-032 gate issue, commits the repair, pushes the branch, and opens a draft PR to `main` titled `feat: implement V2-029 uploads`.
 - [x] The draft PR body records that Plans 02 through 08 remain pending and links this plan index, the V2-029 spec, the V2-004/V2-026/V2-050 foundations, and the V2-032 repair evidence.
-- [ ] Before starting each later plan, confirm the delivery worktree is on the draft PR head branch and that the PR is still open and targets `main`.
-- [ ] After each later plan passes its scoped verification, commit only its owned files and push that same draft PR branch. Do not create a per-slice branch, a replacement PR, or an unrelated commit.
-- [ ] Plan 09 records independent review on the same PR. Convert the PR from draft to ready only when the review verdict is `APPROVE_PRODUCTION_READY`; otherwise keep it draft with exact blockers.
+- [x] The original delivery PR #3 merged into `main`; it is historical evidence and cannot be reused as an open review surface.
+- [ ] Push `codex/v2-029-completion` and open one follow-up draft PR to `main` after the first coherent verified repair. All remaining plans use that PR; do not create a per-slice PR.
+- [ ] Before starting each remaining plan, confirm the completion worktree is on the follow-up PR head branch and that the PR is still open and targets `main`.
+- [ ] After each remaining implementation checkpoint passes scoped verification, commit only its owned files and push the same follow-up draft PR branch.
+- [ ] Plan 09 records independent review on the follow-up PR. Convert it from draft to ready only when the review verdict is `APPROVE_PRODUCTION_READY`; otherwise keep it draft with exact blockers.
 
 ## Execution Order
 
@@ -141,9 +175,9 @@ found adjacent ownership, lifecycle, and evidence defects:
 - [x] Finish Plan 07 Phase B after Plans 04 and 06 expose final route records and response models.
 - [x] Execute `V2-029-10-provider-neutral-s3-contract.md` first for the approved self-hosted amendment. It preserves existing upload/readiness behavior while generalizing only the S3 deployment policy.
 - [x] Execute `V2-029-11-seaweedfs-openbao-release-candidate.md` after Plan 10. It replaces the active MinIO evidence dependency with the pinned open-source SeaweedFS/OpenBao release-candidate stack.
-- [ ] Continue `V2-029-12-authenticated-variant-cache.md`; Tasks 1-5 are implementation-complete and independently review-clean, including the authenticated Nginx cache. Task 6 owns the one clean-stack live drill, final verification, and evidence without changing consumer DTOs.
-- [ ] Execute `V2-029-13-backup-restore-operations-evidence.md` after Plans 10 through 12. It adds the independent S3 backup target, clean-room restore, and production-shaped evidence.
-- [ ] Resume and complete `V2-029-08-observability-privacy-rollback-evidence.md` only after Plans 10 through 13 establish the amended provider, KMS, cache, backup, restore, and operations evidence.
+- [ ] Continue `V2-029-12-authenticated-variant-cache.md`; Tasks 1-5 are implementation-complete and independently review-clean. Task 6 removes duplicate capability execution and prepares cache evidence for the consolidated Plan 08 run; it does not start a separate clean stack.
+- [ ] Execute `V2-029-13-backup-restore-operations-evidence.md` after Plan 12 Tasks 1-5 and the Task 6 harness repair are review-clean. It adds the independent S3 backup target, clean-room restore, and the exact full-artifact verifier required by Plan 08.
+- [ ] Resume `V2-029-08-observability-privacy-rollback-evidence.md` after Plans 12 and 13 are implementation-complete/review-clean. Plan 08 executes the single consolidated Docker release-candidate run and closes the remaining live-evidence boxes for Plans 12, 13, and 08.
 - [ ] Execute `V2-029-09-independent-production-readiness-review.md` only after every preceding plan has fresh evidence and no material review finding remains.
 
 ## Ownership Boundaries
@@ -190,7 +224,7 @@ The execution is deliberately serial where files overlap. `postgres_store.go`, r
 - [x] Plan 03 completed on 2026-07-12 with slice-scope approval and evidence in `docs/release/production-readiness/v2-029/plan-03-verification.md`.
 - [x] Plan 04 completed on 2026-07-12 with clean transaction/RLS and content/provider Luna reviews, Terra slice-scope approval, and evidence in `docs/release/production-readiness/v2-029/plan-04-verification.md`.
 - [x] Plan 07 Phase A completed on 2026-07-12 with clean remediation review and partial-slice evidence in `docs/release/production-readiness/v2-029/plan-07-verification.md`; Plan 07 remains in progress.
-- [x] Single delivery draft PR opened: [#3 feat: implement V2-029 uploads](https://github.com/Lovuwer/Zapna-v4/pull/3).
+- [x] Original delivery PR [#3 feat: implement V2-029 uploads](https://github.com/Lovuwer/Zapna-v4/pull/3) merged to `main` on 2026-07-15 at `ab7847b5c0e9926d768c8d34a4aea689a4a452af`.
 - [x] Plan-set repair checkpoint completed on 2026-07-11: signed-transfer replay, provider/runtime wiring, route/capability registration, policy constants, evidence ownership, and final-verdict ordering gaps are closed in plan scope. Evidence: `docs/release/production-readiness/v2-029/plan-set-repair-verification.md`.
 - [x] Plan 05 completed on 2026-07-12 with clean tenant/fencing/idempotency and content/provider/privacy Luna reviews, Terra slice-scope approval, and evidence in `docs/release/production-readiness/v2-029/plan-05-verification.md`.
 - [x] Plan 06 completed on 2026-07-12 with clean auth/runtime and data/privacy Luna rereviews, Terra slice-scope approval, real PostgreSQL upgrade evidence, and evidence in `docs/release/production-readiness/v2-029/plan-06-verification.md`.
@@ -198,17 +232,19 @@ The execution is deliberately serial where files overlap. `postgres_store.go`, r
 - [x] Provider-neutral self-hosted amendment design approved, committed as `35149df`, and expanded into Plans 10 through 13 on 2026-07-13.
 - [x] Plan 10 completed on 2026-07-14 with clean independent review, zero V2-033/V2-025/V2-024 contract drift, and Plan 11's `f8e9f55` exact no-skip PostgreSQL/S3 safe-source proof. Evidence: `docs/release/production-readiness/v2-029/plan-10-verification.md` and `plan-11-verification.md`.
 - [x] Plan 11 completed on 2026-07-14 with clean Luna/Terra reviews, the pinned SeaweedFS/OpenBao release-candidate stack, exact S3/KMS capability evidence, attended OpenBao maintenance/rotation, and no remaining slice-owned blocker. Evidence: `docs/release/production-readiness/v2-029/plan-11-verification.md`.
-- [ ] Plan 12 is in progress: Tasks 1-5 sealed variant authority, exact-version reads, the verified private origin, private routes, mTLS runtime, and the authenticated Nginx cache are complete and review-clean; Task 6's clean-stack live drill and final evidence remain.
+- [ ] Plan 12 is in progress: Tasks 1-5 sealed variant authority, exact-version reads, the verified private origin, private routes, mTLS runtime, and the authenticated Nginx cache are complete and review-clean. Task 6 now owns the duplicate capability-run deletion and consolidated-evidence preparation; final live cache evidence comes from Plan 08's single release-candidate session.
 - [ ] Plan 13 is planned: independent S3 backup target, restore/re-seal, operations, and amended evidence.
 - [ ] Plan 08 is reopened by the approved self-hosted amendment. Its AWS-specific staging blocker is superseded, but it remains incomplete until Plans 12-13 add the cache/backup/restore surfaces and the amended production-shaped Docker evidence passes.
-- [ ] Plan 09 is blocked before candidate freeze because reopened Plan 08 and Plans 12-13 are incomplete. Evidence: `docs/release/production-readiness/v2-029/plan-09-verification.md`.
+- [ ] Plan 09 is blocked before candidate freeze because reopened Plan 08 and Plans 12-13 are incomplete, PR #3 is already merged, and the latest `main` GitHub Actions run failed every job before any step started. The completion branch must use a new draft PR and trusted CI must execute normally before exact-SHA validation can close. Evidence: `docs/release/production-readiness/v2-029/plan-09-verification.md`.
 - The accepted V2-066 future-consumer contract from `main` is preserved without fabricating current implementation evidence; its deferred surfaces are outside this Plan 09 candidate and remain production-disabled until V2-066 closes its own gates.
 - [ ] Plan 09 independent review procedure completed and recorded, whether its verdict approves or blocks production readiness.
-- [ ] V2-029 production ready for the declared scope: Plan 09 records `APPROVE_PRODUCTION_READY` and the post-recording final validation gate exits zero. A blocking verdict or failed validation leaves this unchecked and PR #3 draft.
+- [ ] V2-029 production ready for the declared scope: Plan 09 records `APPROVE_PRODUCTION_READY` and the post-recording final validation gate exits zero. A blocking verdict or failed validation leaves this unchecked and the follow-up PR draft.
 - Production-readiness validation artifact: `Pending`; an approving S3 replaces this only with the immutable exact-S2 artifact/check pointer verified again by the exact-S3 required check.
 
-Formal plan completion remains 9/13. Plan 12 stays in progress until Task 6
-completes, so this Task 5 checkpoint does not increase the formal count.
+Formal plan completion remains 9/13. Plans 12 and 13 may reach
+implementation-complete/review-clean status without separate clean-stack runs;
+their final live-evidence boxes, Plan 08, and Plan 09 remain unchecked until the
+single consolidated release-candidate session and independent review pass.
 
 ## Slice Evidence And Status Ledger
 
@@ -223,11 +259,11 @@ Each slice owns `docs/release/production-readiness/v2-029/plan-XX-verification.m
 | 05 | Complete | `6725d68a76f84e7f8eebf1ce73bdc54ed935d07b`; evidence/status `4cad404f64e07d37bac6170fe1208f74ad20514a` | `docs/release/production-readiness/v2-029/plan-05-verification.md` | `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | None in slice scope |
 | 06 | Complete | `76d13c824de6d134f81771d62e2c4be3ab2603ab` through `208161bda3c2e07351f449e77bb5d8968b19b47c`; evidence/status `b7da21ce1761f7ac8da696d2d47a1b8ad3820f9b` | `docs/release/production-readiness/v2-029/plan-06-verification.md` | `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | None in slice scope |
 | 07 | Complete | Phase A `0f6132a8c8a6a8266bf34162f6ef544eee834f71`; Phase B `23f4cfbb8770e6350506a924b4c3399ed4f99fe6` through `377204d10a3ca8d4d21909499b736f7367953c6f`; evidence/status `b2b7f30ab56a1a7ec984eba254008cf6e2b2dac2` | `docs/release/production-readiness/v2-029/plan-07-verification.md` | `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | None in slice scope |
-| 08 | Reopened by amendment | `f321fe8` through `86d0e4e`; prior evidence/status `b77fbab` | `docs/release/production-readiness/v2-029/plan-08-verification.md` | Prior `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY`; fresh review required | Plans 12-13 and amended cache/backup/restore operations evidence incomplete |
-| 09 | Blocked before freeze | — | `docs/release/production-readiness/v2-029/plan-09-verification.md` | `BLOCK_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | Reopened Plan 08 and Plans 12-13 incomplete; no candidate freeze may run |
+| 08 | Reopened by amendment | `f321fe8` through `86d0e4e`; prior evidence/status `b77fbab` | `docs/release/production-readiness/v2-029/plan-08-verification.md` | Prior `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY`; fresh review required | Plans 12/13 must become implementation-complete/review-clean; then Plan 08 owns the one consolidated live session |
+| 09 | Blocked before freeze | — | `docs/release/production-readiness/v2-029/plan-09-verification.md` | `BLOCK_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | Reopened Plan 08 and Plans 12/13 incomplete; original PR #3 merged; trusted CI must execute on the follow-up PR |
 | 10 | Complete | `11588ea` through `4fc57c5`; Task 6 authority/evidence `677d3c5a21b8e1ef71956e4846580fc24588bdaa`; Plan 11 live proof `f8e9f55759e0b4883dae699b78bda921ebfb1250` | `docs/release/production-readiness/v2-029/plan-10-verification.md`; live proof reconciled in `plan-11-verification.md` | Terra `SPEC_COMPLIANT` + `APPROVE_SLICE_SCOPE`; Luna `QUALITY_APPROVED` + `APPROVE_SLICE_SCOPE`; no confirmed P0-P2 finding | None in Plan 10 slice scope; Plans 12-13, reopened Plan 08, and Plan 09 remain `future_full_spec_gate` work |
 | 11 | Complete | Tasks 1-2 `adbea301e163b806a883be97742ee9eb0e1c00c1` + status `b7db2b4f3556d2592d39f1cf3104af047210b204`; Task 3 `d57aedefc9b2b3b8e2155a2b4927cd1421d41a10` + status `e35d6639456dfb2c67bf09cea4ab17c1b729f107`; Task 4 `f8e9f55759e0b4883dae699b78bda921ebfb1250` + status/base `5a582b1dc56540bdec458fbd2409c14f2234c3b5`; Task 5 source `3b16045f1f30174492f18b9876440c7a520111d8`, immutable binding `5a582b1dc56540bdec458fbd2409c14f2234c3b5..3b16045f1f30174492f18b9876440c7a520111d8`, status/evidence `62043c0d869b2726815bb606db5edc784cd327f4` | `docs/release/production-readiness/v2-029/plan-11-verification.md`; historical Task 5 verification/reviews ran against the parent plus working diff before source materialization | Luna `LUNA_REVIEW_CLEAN`; Terra no P0-P2; both `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | None in Plan 11 slice scope; Plans 12-13, reopened Plan 08, and Plan 09 remain `future_full_spec_gate` work |
-| 12 | In progress | Task 1 `6791525` + repairs `97a9c38`, `045f5fa`; Task 2 `6887fb2` + repair `3c9d38f`; Task 3 `25fa447` + repair `138d86c`; Task 4 `14dc376` + repair `84ee03d`; Task 5 `42a8e4c` + repairs `1ac848b`, `d05d6ef` | Task 1-5 review checkpoints in `docs/plans/V2-029/V2-029-12-authenticated-variant-cache.md`; final `plan-12-verification.md` remains pending Task 6 | Luna and Terra found no unresolved P0-P2 for Tasks 1-5; `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | Task 6: clean-stack migration and real product-workflow candidate, one live eight-step cache drill, final evidence and slice review |
+| 12 | In progress | Task 1 `6791525` + repairs `97a9c38`, `045f5fa`; Task 2 `6887fb2` + repair `3c9d38f`; Task 3 `25fa447` + repair `138d86c`; Task 4 `14dc376` + repair `84ee03d`; Task 5 `42a8e4c` + repairs `1ac848b`, `d05d6ef` | Task 1-5 review checkpoints in `docs/plans/V2-029/V2-029-12-authenticated-variant-cache.md`; final `plan-12-verification.md` remains pending Task 6 | Luna and Terra found no unresolved P0-P2 for Tasks 1-5; `APPROVE_SLICE_SCOPE` / `BLOCK_NOT_PRODUCTION_READY` | Task 6 capability-harness repair and affected gates; live cache proof is consolidated into Plan 08 |
 | 13 | Planned | — | `docs/release/production-readiness/v2-029/plan-13-verification.md` | Pending | Independent backup/restore and amended evidence not implemented |
 
 ## Pre-Review Verification For The Plan Set
@@ -236,14 +272,13 @@ Each slice owns `docs/release/production-readiness/v2-029/plan-XX-verification.m
 function Invoke-CheckedNative { param([scriptblock]$Command) & $Command; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
 Invoke-CheckedNative { git fetch --no-tags origin main }
 $reviewedSha = (git rev-parse HEAD).Trim(); if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$verifiedImplementationSha = (git rev-parse "$reviewedSha^").Trim(); if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $targetSha = (git rev-parse origin/main).Trim(); if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Invoke-CheckedNative { git merge-base --is-ancestor $targetSha $reviewedSha }
 $baseSha = (git merge-base $targetSha $reviewedSha).Trim(); if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if ($baseSha -ne $targetSha) { throw 'reviewed head must contain the fetched PR target; B0 must equal T0' }
-Invoke-CheckedNative { node --experimental-strip-types --test scripts/repo/source-truth-guardrail-gate.test.mjs }
 Invoke-CheckedNative { corepack pnpm source-truth:guardrail -- --spec V2-032 --report json }
 Invoke-CheckedNative { corepack pnpm db:migration:check --report json --spec V2-029 }
-Push-Location services/core; go test ./internal/uploads ./internal/db ./internal/idempotency ./internal/jobs ./internal/httpserver -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
 Push-Location services/core; go test ./... -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
 Invoke-CheckedNative { corepack pnpm api:lint --report json --spec V2-029 }
 Invoke-CheckedNative { corepack pnpm api:generate --report json --spec V2-029 }
@@ -263,39 +298,19 @@ Invoke-CheckedNative { corepack pnpm repo:test:unit }
 $frozenTreeBefore = (& git status --porcelain=v1 --untracked-files=no) -join "`n"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if ($frozenTreeBefore) { throw 'pre-review requires a clean tracked worktree' }
-$preReviewRunID = [guid]::NewGuid().ToString()
-$preReviewBase = Join-Path $env:TEMP "v2-029-pre-review-$reviewedSha-$preReviewRunID"
-$preReviewSecretsRoot = "$preReviewBase-secrets"
-$preReviewArtifactRoot = "$preReviewBase-artifacts"
-foreach ($freshRoot in @($preReviewSecretsRoot, $preReviewArtifactRoot)) {
-  if (Test-Path -LiteralPath $freshRoot) { throw "fresh pre-review root already exists: $freshRoot" }
-  New-Item -ItemType Directory -Path $freshRoot | Out-Null
+$preReviewArtifactRoot = $env:ZAPNA_V2_029_RC_ARTIFACT_ROOT
+if (!$preReviewArtifactRoot -or !(Test-Path -LiteralPath $preReviewArtifactRoot -PathType Container)) {
+  throw 'ZAPNA_V2_029_RC_ARTIFACT_ROOT must name the retained external artifact root from the consolidated Plan 08 run'
 }
-Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-compose --compose infra/v2-029-upload-evidence/compose.yaml --test-compose infra/v2-029-upload-evidence/compose.test.yaml --allow-unresolved-deployment-secret-paths --report json }
-try {
-  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts test-up --compose infra/v2-029-upload-evidence/compose.yaml --test-compose infra/v2-029-upload-evidence/compose.test.yaml --secrets-root $preReviewSecretsRoot --report-file (Join-Path $preReviewArtifactRoot 'rc-stack-report.json') }
-  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-provider --compose infra/v2-029-upload-evidence/compose.yaml --expected docs/release/production-readiness/v2-029/provider-capabilities.json --report-file (Join-Path $preReviewArtifactRoot 'provider-capabilities.json') }
-  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-kms --warm-and-cold --compose infra/v2-029-upload-evidence/compose.yaml --expected docs/release/production-readiness/v2-029/kms-drill.json --report-file (Join-Path $preReviewArtifactRoot 'kms-drill.json') }
-  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-cache --require-hit-authorization --compose infra/v2-029-upload-evidence/compose.yaml --expected docs/release/production-readiness/v2-029/cache-drill.json --report-file (Join-Path $preReviewArtifactRoot 'cache-drill.json') }
-  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-backup.ts verify-target --require-offsite-evidence docs/release/production-readiness/v2-029/offsite-target-evidence.json --report (Join-Path $preReviewArtifactRoot 'backup-target-report.json') }
-  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-backup.ts create --report (Join-Path $preReviewArtifactRoot 'backup-create.json') }
-  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-backup.ts drill --clean-room --snapshot-report (Join-Path $preReviewArtifactRoot 'backup-create.json') --report (Join-Path $preReviewArtifactRoot 'backup-restore-report.json') }
-  foreach ($mode in @('upload-provider-contract','upload-scanner-outage','upload-rollback','upload-kms-outage','upload-cache-origin','upload-backup-restore','upload-host-recovery')) {
-    $requestID = 'req_v2_029_' + ($mode -replace '-', '_') + '_001'
-    $expectedFixture = "docs/release/production-readiness/v2-029/evidence/$mode.fixture.json"
-    $expectedResult = "docs/release/production-readiness/v2-029/evidence/$mode.v2-029-rc-001.json"
-    $externalSmokeReport = Join-Path $preReviewArtifactRoot "smoke-$mode.json"
-    Invoke-CheckedNative { node --experimental-strip-types scripts/launch/smoke.ts --spec V2-029 --window v2-029-rc-001 --env staging --mode $mode --actor-role role:sre_oncall --request-id $requestID --expected-fixture $expectedFixture --expected-result $expectedResult --report-file $externalSmokeReport --forbid-repository-write --report json }
-  }
-} finally {
-  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts test-down --compose infra/v2-029-upload-evidence/compose.yaml --test-compose infra/v2-029-upload-evidence/compose.test.yaml --secrets-root $preReviewSecretsRoot --remove-secrets --report-file (Join-Path $preReviewArtifactRoot 'rc-stack-cleanup.json') }
+$preReviewDeploymentSecretsRoot = $env:ZAPNA_V2_029_DEPLOYMENT_SECRETS_ROOT
+if (!$preReviewDeploymentSecretsRoot -or !(Test-Path -LiteralPath $preReviewDeploymentSecretsRoot -PathType Container)) {
+  throw 'ZAPNA_V2_029_DEPLOYMENT_SECRETS_ROOT must name the retained external deployment secrets directory'
 }
-if (Test-Path -LiteralPath $preReviewSecretsRoot) { throw 'synthetic pre-review secrets were not removed' }
+Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-artifact-root --root $preReviewArtifactRoot --deployment-secrets-root $preReviewDeploymentSecretsRoot --expected-verified-implementation-sha $verifiedImplementationSha --reject-secret-material --report json }
 $frozenTreeAfter = (& git status --porcelain=v1 --untracked-files=no) -join "`n"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if ($frozenTreeAfter -ne $frozenTreeBefore) { throw 'frozen verification mutated the reviewed tracked tree' }
-Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts verify-artifact-root --root $preReviewArtifactRoot --reject-secret-material --report json }
-Invoke-CheckedNative { corepack pnpm production-readiness:pack -- --spec V2-029 --target-sha $targetSha --base-sha $baseSha --reviewed-sha $reviewedSha --external-artifact-root $preReviewArtifactRoot --out docs/release/production-readiness/v2-029/reviewer-packet.md --ledger-out docs/release/production-readiness/v2-029/verification-commands.json }
+Invoke-CheckedNative { corepack pnpm production-readiness:pack -- --spec V2-029 --target-sha $targetSha --base-sha $baseSha --verified-implementation-sha $verifiedImplementationSha --reviewed-sha $reviewedSha --external-artifact-root $preReviewArtifactRoot --out docs/release/production-readiness/v2-029/reviewer-packet.md --ledger-out docs/release/production-readiness/v2-029/verification-commands.json }
 Invoke-CheckedNative { corepack pnpm repo:production-ready -- --spec V2-029 --phase pre-review --target-sha $targetSha --base-sha $baseSha --reviewed-sha $reviewedSha --packet docs/release/production-readiness/v2-029/reviewer-packet.md --out docs/release/production-readiness/v2-029/pre-review-output.json --report json }
 ```
 
@@ -303,7 +318,7 @@ Invoke-CheckedNative { corepack pnpm repo:production-ready -- --spec V2-029 --ph
 
 Run only after independent review artifacts are recorded against the frozen implementation SHA. Plan 09 first evaluates the review-artifact commit and writes a bound evaluation artifact. It then records that result and Plan 09 procedure status in an allowlisted `S2` commit while leaving production readiness unchecked, and runs exact-S2 validation. After an approving S2 validation only, a final `S3` commit may change the distinct production-ready checkbox and its validation-artifact pointer; exact-S3 validation must prove that is the only delta and verify the immutable S2 artifact. Each validation output is retained as an immutable PR/CI artifact, so recording results never mutates the commit being validated.
 
-The producer `.github/workflows/v2-029-independent-review.yml` must first land unchanged on trusted `main`, and the external GitHub environment `v2-029-independent-review` must exist with at least one required reviewer. Until both bootstrap prerequisites exist, the current PR remains draft and Plan 09 is blocked. Missing or unprotected environment configuration, a non-main workflow ref, a changed workflow blob, or signer mismatch is a production-readiness blocker; local JSON cannot substitute for the workflow's signed attestation and API-derived metadata. Plan 09 contains the mandatory pre-S2 download, GitHub API, attestation verification, and shared-verifier commands.
+The producer `.github/workflows/v2-029-independent-review.yml` must first land unchanged on trusted `main`, and the external GitHub environment `v2-029-independent-review` must exist with at least one required reviewer. Until both bootstrap prerequisites exist, the follow-up PR remains draft and Plan 09 is blocked. Missing or unprotected environment configuration, a non-main workflow ref, a changed workflow blob, or signer mismatch is a production-readiness blocker; local JSON cannot substitute for the workflow's signed attestation and API-derived metadata. Plan 09 contains the mandatory pre-S2 download, GitHub API, attestation verification, and shared-verifier commands.
 
 ```powershell
 function Invoke-CheckedNative { param([scriptblock]$Command) & $Command; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
