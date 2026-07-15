@@ -93,6 +93,13 @@ Phase 1 excludes:
   automated returns/RTO, broad proof fraud program, OTP/POD proof, delivery
   offer/reject pools, and app-store public rollout.
 
+V2-072 is the optional rich-commerce tracking extension. V2-015 may submit
+foreground or separately approved background samples through its generated
+client only when V2-072 and the canonical V2-028 assignment say collection is
+eligible. V2-072 owns raw samples, freshness, and the customer-safe point;
+V2-015 does not own tracking authority, expose a customer map, retain an
+unbounded coordinate queue, or advance delivery state from location.
+
 ## UI-Design Handoff Gate
 
 The user will design the final rider UI later. This spec does not define final
@@ -139,6 +146,9 @@ Server authority:
   displays only the server-returned canonical state.
 - Push notifications, deep links, stale cache, location samples, and map app
   returns are hints only.
+- V2-072 location-sample acceptance and customer-safe projection are optional
+  backend facts. The app must obey V2-072 privacy/retention and collection-mode
+  gates and must stop collection when assignment eligibility ends.
 - The app must not mark delivered locally, infer assignment from cached data,
   reveal inactive customer details, or override revocation.
 
@@ -272,7 +282,9 @@ Retained but out of Phase 1:
 
 - Production background location certification, OEM battery program, foreground
   service policy, location cadence/liveness SLAs, and app-store location
-  disclosures.
+  disclosures. V2-072 may implement synthetic/local tracking contracts, but
+  production raw tracking stays blocked until its explicit privacy/retention
+  approval and this app's mobile collection evidence both pass.
 - OTP/POD and proof upload unless a separate accepted future backend contract
   explicitly reopens them.
 - Route optimization, batching, scheduled delivery, multi-stop route planning,

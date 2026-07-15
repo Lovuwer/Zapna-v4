@@ -14,6 +14,8 @@
 
 - Primary spec: `docs/specs/V2-029-upload-service.md`
 - Approved self-hosted amendment design: `docs/superpowers/specs/2026-07-13-v2-029-provider-neutral-self-hosted-storage-design.md`
+- Accepted future-consumer design: `docs/plans/2026-07-11-autonomous-product-image-regeneration-design.md`
+- Deferred consumer spec: `docs/specs/V2-066-product-image-sourcing-and-autonomous-regeneration.md`
 - Workflow map: `docs/specs/00-phase1-workflow-map.md`
 - Foundation usage guide: `docs/agent-guides/v2-foundation-spec-usage.md`
 - Reusable execution and review prompts: `docs/agent-guides/v2-029-universal-prompts.md`
@@ -25,7 +27,7 @@
 - Historical reference only: `docs/plans/phase1-stock-import-catalog/V2-029-upload-worktree-plan.md`. Do not reuse its V2-048 flag dependency.
 - Reference-only provider research: root `specs/V2-029-upload-service.md`, `specs/_env_secrets_matrix.md`, and the dated upload OSS reports. These may inform adapter selection, but they cannot add upload kinds, routes, lifecycle states, capabilities, or downstream authority to the normative spec.
 
-Authority order is strict: `docs/specs/V2-029-upload-service.md` is normative; V2-004, V2-026, and V2-050 own their foundations; all historical and provider-research documents are non-normative.
+Authority order is strict: `docs/specs/V2-029-upload-service.md` is normative; V2-004, V2-026, and V2-050 own their foundations; the accepted V2-066 design/spec own the deferred image-orchestration delivery boundary; all historical and provider-research documents are non-normative.
 
 ## Foundation Usage Evidence
 
@@ -35,7 +37,8 @@ Authority order is strict: `docs/specs/V2-029-upload-service.md` is normative; V
 - Foundation owner for auth/capability/audit: V2-026; use route capability metadata and existing authorization/audit enforcement without creating roles or middleware.
 - Foundation owner for OpenAPI/generated clients: V2-050; use route records, OpenAPI generation, compatibility checks, and the existing TypeScript client only.
 - Foundation owner for release evidence/gates: V2-001/V2-050 repo gates and production-readiness tooling.
-- Forbidden or deferred specs considered: V2-048 is partial/non-default and is not a dependency. No live POS/ERP, local agent, Tally/ODBC, Frappe-family runtime, generic upload manager, public raw bucket, or customer-upload scope is allowed.
+- Forbidden or deferred specs considered: V2-048 is partial/non-default and is not a dependency. V2-066 is accepted but production-disabled by default; its provider/generated materialization routes, source/lineage columns, service capabilities/guards, provenance, and orchestration are deferred to V2-066 implementation authority after its production gates close. No live POS/ERP, local agent, Tally/ODBC, Frappe-family runtime, generic upload manager, public raw bucket, or customer-upload scope is allowed.
+- Current-candidate boundary: Plans 01–13 preserve the existing product-image upload, scan, normalization, variant, and safe-readiness seams but do not implement or claim evidence for the deferred V2-066 lane. V2-066 must extend those shared seams in its own plan/PR rather than create a parallel upload or storage stack. This merge reruns the affected source-truth and API contract gates only to prove no regression of those existing seams.
 - Existing files/routes/gates extended: the V2-032 aggregate guardrail; V2-004 tenant, idempotency, audit, and worker helpers; V2-050 route records and contract gates.
 - New foundation introduced: No. The storage and scanner interfaces are private to `internal/uploads` and serve only the two V2-029 kinds.
 
@@ -50,6 +53,7 @@ These values close underspecified implementation gaps without broadening the nor
 | Variant cache | Nginx 1.30.0 preserves the established `/variants/staging/<opaque-token>` `safe_public_ref` shape and caches only verified clean processed-image bodies. Every HIT and MISS performs a live authorization subrequest over verified mTLS plus a dedicated fixed-scope service credential, so guard/quarantine/cancel/delete/maintenance changes fail closed. Nginx has no S3 credentials and cannot address raw/finalized stock-sheet objects. V2-033/V2-025/V2-024 readiness DTOs remain unchanged. |
 | Backup and restore | Restic-encrypted backups are written to an independent private S3-compatible target outside the production VPS/provider failure domain using a routine repository-prefix writer that may delete locks only, an attended off-primary prune identity, and a separate read-only/no-lock restore identity. A durable source maintenance epoch spans export, Postgres/OpenBao snapshots, manifest/keyring inventory, and backup verification; a new target-local restore lease binds to the captured epoch/manifest after disaster. Restore imports pending/finalized/variant authority into a fresh primary, verifies SSE-KMS/checksum/version authority, and atomically re-seals new provider-local references under forced RLS while all upload mutation/workers/readiness/cache origin remain disabled. OpenBao unseal shares remain out of band. |
 | V2-033 byte handle | V2-029 publishes one in-process safe stock-sheet source method returning the unchanged `StockSheetReadiness` metadata plus a bounded exact-version stream that verifies size/SHA-256 at EOF/close. It reuses the forced-RLS readiness decision and `UploadStorage`; it exposes no storage authority and gives V2-033 no S3/provider dependency. |
+| Deferred V2-066 lane | The accepted V2-066 contract may later add registered-provider/generated-image materialization, source/lineage persistence, dedicated service authority, and orchestration. That delivery is production-disabled by default and belongs to a future V2-066 plan/PR after its own gates close. It must reuse V2-029 upload/storage/scan/variant/readiness modules and cannot become a dependency or completion claim for the current Plans 01–13 candidate. |
 | Storage reference | A versioned AES-256-GCM server-only envelope containing a non-secret key ID. The length-delimited canonical AAD is domain-separated with `zapna.upload.storage-ref` and binds algorithm `AES-256-GCM`, envelope version, key ID, tenant, store, outlet, upload ID, kind, and phase. `phase=pending` contains provider, bucket, and opaque key but no object version; finalize decrypts with the exact row context and re-seals as `phase=finalized`, which requires the authoritative S3 version ID. A keyring has one encrypting primary plus retained decrypt-only keys for rotation; duplicate IDs or duplicate key-material aliases, unknown IDs, key-ID/algorithm/context/phase swaps, noncanonical encodings, tampering, or removed required keys fail closed. Inventory attributes a live envelope to a key ID only after successful authentication against its exact persisted context. V2-029 rotation means new writes/re-seals use the new primary while old keys remain decrypt-only until natural deletion/retention makes their authenticated live count zero; early rewrap/retirement is outside this scope and blocks readiness if operations require it. Neither form is selected by safe queries or included in logs, audit payloads, traces, events, idempotency bodies, or API schemas. |
 | Stock-sheet types and limit | `text/csv` and `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`; maximum `15_728_640` bytes. |
 | Product-image types and limit | `image/jpeg`, `image/png`, and `image/webp`; maximum `10_485_760` bytes. |
@@ -177,6 +181,7 @@ The execution is deliberately serial where files overlap. `postgres_store.go`, r
 | Pinned SeaweedFS/OpenBao single-node release-candidate stack | `V2-029-11-seaweedfs-openbao-release-candidate.md` |
 | Exact-version variant origin and authenticated Nginx cache | `V2-029-12-authenticated-variant-cache.md` |
 | Independent S3 backup, restore/re-seal, and amended production evidence | `V2-029-13-backup-restore-operations-evidence.md` |
+| V2-066 provider/generated materialization routes, source/lineage fields, service capabilities/guards, provenance, and orchestration | Deferred to a future V2-066 plan/PR; explicitly excluded from the current Plan 09 candidate and its declared-scope Definition of Done |
 
 ## Current Delivery Status
 
@@ -197,6 +202,7 @@ The execution is deliberately serial where files overlap. `postgres_store.go`, r
 - [ ] Plan 13 is planned: independent S3 backup target, restore/re-seal, operations, and amended evidence.
 - [ ] Plan 08 is reopened by the approved self-hosted amendment. Its AWS-specific staging blocker is superseded, but it remains incomplete until Plans 12-13 add the cache/backup/restore surfaces and the amended production-shaped Docker evidence passes.
 - [ ] Plan 09 is blocked before candidate freeze because reopened Plan 08 and Plans 12-13 are incomplete. Evidence: `docs/release/production-readiness/v2-029/plan-09-verification.md`.
+- The accepted V2-066 future-consumer contract from `main` is preserved without fabricating current implementation evidence; its deferred surfaces are outside this Plan 09 candidate and remain production-disabled until V2-066 closes its own gates.
 - [ ] Plan 09 independent review procedure completed and recorded, whether its verdict approves or blocks production readiness.
 - [ ] V2-029 production ready for the declared scope: Plan 09 records `APPROVE_PRODUCTION_READY` and the post-recording final validation gate exits zero. A blocking verdict or failed validation leaves this unchecked and PR #3 draft.
 - Production-readiness validation artifact: `Pending`; an approving S3 replaces this only with the immutable exact-S2 artifact/check pointer verified again by the exact-S3 required check.

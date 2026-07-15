@@ -1,0 +1,61 @@
+# V2-033 Schema RLS And Immutable Staging Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use `subagent-driven-development` (recommended) or `executing-plans` to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Add the forced-RLS persistence and safe query boundary for parse runs, immutable staged rows, and parser-owned guards.
+
+**Architecture:** One expand-only migration creates tenant/store/outlet-scoped records. Final staged rows are append-only; state changes occur on parse runs, and raw-value reads use a separate authorized projection.
+
+**Tech Stack:** Postgres 16.8, goose v3, sqlc, pgx v5, Go 1.26.4, existing V2-004 tenant transaction helpers.
+
+---
+
+> **Spec precedence:** If this plan or its review conflicts with the active `docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md`, stop, follow the active spec, correct the plan on the same draft PR, and only then resume.
+
+## Source Authority Rule
+
+The active `docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md` controls. If this plan differs, stop and correct this plan before implementation. The older `specs/V2-033...` supplies only compatible limits/canonicalization and does not add tables or adapter-platform scope.
+
+## Files
+
+- Create: `services/core/migrations/202607110033_v2_033_import_parser.sql`
+- Create: `services/core/internal/db/queries/v2_033_import_parser.sql`
+- Modify: `services/core/sqlc.yaml`
+- Create/generated: `services/core/internal/db/queries_v2_033.go`
+- Create: `services/core/internal/db/v2_033_import_parser_queries_test.go`
+- Modify: `services/core/internal/db/rls_integration_test.go`
+- Modify: `scripts/repo/db-gate.ts`
+- Modify: `scripts/repo/db-gate.test.mjs`
+
+## Mandatory Skills And PR Continuity
+
+- [ ] Use `using-git-worktrees`, `test-driven-development`, `zapna-with-tenant`, `zapna-pii-scrubber-india`, `systematic-debugging`, `verification-before-completion`, and `requesting-code-review`.
+- [ ] Create `codex/v2-033-parser-staging` from the accepted planning commit. After verification, commit only the files above, push, and open the single draft PR to `main`.
+
+## Tasks
+
+- [ ] Write failing DB-gate tests requiring `stock_import_parse_run`, `stock_import_staged_row`, and `import_parser_guard_policy`; tenant/store/outlet scope; forced RLS; constrained states; immutable row evidence; and separate safe/raw projections.
+- [ ] Create `stock_import_parse_run` with opaque run ID, tenant/store/outlet, V2-029 upload ID/SHA-256, immutable parser version, exact active states, source format `csv|xlsx`, physical/staged/error counts, actor, timestamps, and optimistic version for state transitions.
+- [ ] Create `stock_import_staged_row` with opaque row ID, run/scope, sheet name or `csv`, 1-based source row, ordered source headers, raw cell strings, normalized candidate JSON, stable safe error JSON, row hash, and `staged|parser_error|ignored_blank` state.
+- [ ] Enforce same-scope composite foreign keys. Deny UPDATE/DELETE of final staged rows through grants and an immutable-row trigger; allow test/retention cleanup only through an explicitly privileged maintenance role outside ordinary tenant queries.
+- [ ] Create `import_parser_guard_policy` with scoped key, boolean value, updater, version, and timestamps. Seed only the four active keys with all defaults false.
+- [ ] Apply and force RLS to every table. Add indexes for scoped run lookup, upload lineage, state/worker pickup, row pagination, row hash comparison, and guard lookup; do not add global dedup uniqueness.
+- [ ] Add SQLC queries for create/get/transition run, worker pickup, count finalization, insert staged row, safe row page, elevated raw row page, scrubbed sample input, handoff refs/counts, and guard snapshot. Safe queries must omit `raw_values_json`.
+- [ ] Add unit and real-Postgres tests for no-context denial, cross-tenant/store/outlet denial, pooled-context isolation, immutable-row denial, safe-projection omission, and privileged raw projection requiring the caller's established authorization path.
+- [ ] Extend `db:migration:check --spec V2-033` to report tables, constraints, indexes, forced RLS, immutable rows, exact states, guard defaults, and raw projection separation.
+
+## Verification
+
+```powershell
+node --experimental-strip-types --test scripts/repo/db-gate.test.mjs --test-name-pattern "V2-033"
+corepack pnpm db:migration:check --report json --spec V2-033
+Push-Location services/core; go test ./internal/db -run "TestV2033|TestRLS" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
+$env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:5432/zapna_test?sslmode=disable'; Push-Location services/core; go test -tags=integration ./internal/db -run "TestV2033ImportParserRLS" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
+```
+
+## Acceptance Criteria
+
+- [ ] All records are tenant/store/outlet scoped and forced-RLS protected.
+- [ ] Staged rows are immutable after final insertion, and safe reads cannot expose raw values.
+- [ ] Exact active states and guard defaults are database constrained.
+- [ ] No catalog, mapping, upload, adapter, or flag-platform table is introduced.

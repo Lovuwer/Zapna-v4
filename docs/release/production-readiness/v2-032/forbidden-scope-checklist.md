@@ -37,6 +37,7 @@ Exact scanned files:
 - `docs/specs/V2-032-byo-erp-integration-foundation-external-system-of-record-mode.md`
 - `package.json`
 - `packages/api-client-ts/src/generated/core.ts`
+- `packages/api-contracts/openapi/core-service.v1.openapi.json`
 - `packages/api-contracts/openapi/core.v1.json`
 - `packages/api-contracts/openapi/storefront-api.v1.openapi.json`
 - `scripts/repo/fixtures/v2-032/checkout-from-published.valid.json`
@@ -51,6 +52,9 @@ Exact scanned files:
 - `scripts/repo/source-truth-forbidden-scope-gate.ts`
 - `scripts/repo/source-truth-guardrail-gate.ts`
 - `services/core/cmd/core/main.go`
+- `services/core/cmd/core/coordinated_servers.go`
+- `services/core/cmd/core/scoped_service_token.go`
+- `services/core/cmd/core/upload_runtime.go`
 - `services/core/internal/api/envelope.go`
 - `services/core/internal/api/errors.go`
 - `services/core/internal/api/health.go`
@@ -60,6 +64,7 @@ Exact scanned files:
 - `services/core/internal/api/route_record.go`
 - `services/core/internal/httpserver/route_authorization.go`
 - `services/core/internal/httpserver/route_controls.go`
+- `services/core/internal/httpserver/listener_router.go`
 - `services/core/internal/httpserver/server.go`
 - `services/core/internal/sourcetruth/check.go`
 - `services/core/internal/sourcetruth/diagnostics.go`
@@ -91,6 +96,13 @@ Exact scanned files:
 - `services/core/migrations/202607021007_v2_004_compatibility_cursor_identity.sql`
 - `services/core/migrations/202607050032_v2_032_source_truth_guardrail_event.sql`
 - `services/core/migrations/202607090024_v2_024_catalog_core.sql`
+- `services/core/migrations/202607100029_v2_029_uploads.sql`
+- `services/core/migrations/202607100030_v2_029_api_namespaces.sql`
+- `services/core/migrations/202607100031_v2_029_public_route_registry.sql`
+- `services/core/migrations/202607100032_v2_029_internal_route_registry.sql`
+- `services/core/migrations/202607120029_v2_029_idempotency_response_bytes.sql`
+- `services/core/migrations/202607130001_v2_029_variant_storage_reference.sql`
+- `services/core/migrations/202607140029_v2_029_internal_route_registry.sql`
 
 ## Allowed Historical References
 

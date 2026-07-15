@@ -34,7 +34,12 @@ Prohibited until production gates close:
 2. Customer Magic List image processing by a live model.
 3. Production safety/CSAM evidence handling without Trust and Safety ownership and evidence-locker approval.
 4. Retention of customer content for training, prompt improvement, or eval sets.
-5. AI writes to catalog, listing, inventory, GST, price, MRP, stock, cart, checkout, order, refund, ERP sync, compliance, identity, preference, attribution, or support authority.
+5. AI writes to catalog, listing, inventory, GST, price, MRP, stock, cart,
+checkout, order, refund, ERP sync, compliance, identity, preference,
+attribution, or support authority, except the V2-066 image-only lane described
+below. V2-066 may attach one technically ready generated primary-image
+reference to an existing/current listing; it cannot change a structured
+catalog or commerce fact.
 6. Model-initiated tool calls, web browsing, grounding, code execution, provider side-effect tools, or direct provider SDK imports outside approved gateway adapters and fixtures.
 
 ## Owner
@@ -58,14 +63,20 @@ Magic List is a deferred customer feature that converts a customer-uploaded groc
 1. Build a provider-gated gateway with adapter types `fake` and approved `google_vertex_gemini`; self-hosted/open-weight adapters are rejected/deferred for staging and production until a future accepted ADR/spec revises this boundary.
 2. Make `fake` the default implementation for tests, local development, CI, and disabled-flag integration.
 3. Require prompt registry, provider registry, exact model pins, strict schemas, PII minimization, cost reservation, audit, metrics, and feature flags for every call.
-4. Allow AI to propose only reviewable candidates; deterministic validation and human/customer review decide whether anything can affect commerce.
+4. Allow AI to propose only reviewable candidates; deterministic validation
+and human/customer review decide whether structured output can affect commerce.
+V2-066 is the sole exception for autonomous image media attachment and remains
+subject to registered prompt/model/provider, upload, cost, and listing-version
+guards.
 5. Preserve manual ordering, manual onboarding, and deterministic ERP sync as non-AI paths.
 
 ## Non-Goals
 
 1. No arbitrary prompt API.
 2. No direct provider integration outside gateway adapters and test fixtures.
-3. No automatic catalog, inventory, GST, price, stock, cart, checkout, order, refund, ERP sync, or compliance mutation from AI output.
+3. No automatic catalog, inventory, GST, price, stock, cart, checkout, order,
+refund, ERP sync, or compliance mutation from AI output. V2-066 may mutate only
+the primary image reference of an existing/current listing.
 4. No provider account approval, DPO approval, or production Trust and Safety approval by this spec text alone.
 5. No production use of customer content for training, model improvement, prompt improvement, or evaluation unless separately approved.
 6. No RAG over live catalog, pricing, inventory, account state, permissions, transactional state, or ERP mapping truth.
@@ -82,7 +93,11 @@ Magic List is a deferred customer feature that converts a customer-uploaded groc
 
 ## Source Of Truth And AI Boundaries
 
-AI outputs are proposal-only. Active mapping profiles, deterministic validators, human approvals, canonical catalog/inventory/pricing/order services, and domain source tables are the source of truth for commerce decisions.
+AI outputs are proposal-only for structured data and commerce decisions. Active
+mapping profiles, deterministic validators, human approvals, canonical
+catalog/inventory/pricing/order services, and domain source tables remain the
+source of truth. V2-066 may autonomously attach an image artifact only after it
+revalidates the existing listing and V2-029 technical readiness.
 
 | Object or fact | Source of truth | AI/RAG/tool decision | Permission boundary | Required fallback/refusal |
 | --- | --- | --- | --- | --- |
@@ -107,8 +122,16 @@ AI outputs are proposal-only. Active mapping profiles, deterministic validators,
 | Schema repair | Structured-output repair | Previous redacted output and schema error | One repaired typed payload | Prompt registry and validation code | One registered repair prompt only; no free-form repair loop | Not applicable; failure after one retry |
 | Business-registration extraction | Structured extraction | Approved business-registration document ref or fixture | Proposal-only field suggestions | Onboarding service and operator approval | Gateway only; no production live provider without separate owner approval | Operator confirms before any account/profile update |
 | ERP mapping assistance | Structured classification/mapping suggestion | ERP source rows approved for mapping | Proposal-only mapping suggestions | V2-035 active mapping profile and operator activation | No RAG for canonical ERP truth | Operator confirms before profile activation |
+| Catalog primary-image regeneration | Image-to-image editing | One V2-029 ready/clean source image plus V2-066 safe identity refs | One generated image artifact ref; no structured product facts | V2-066 generation/application lineage and existing V2-024 listing | Gateway only; one registered preservation prompt, exact model pin, no tools/RAG | No image approval; V2-066 autonomously attaches after technical/listing guards |
 
-Hallucination policy: any AI output that invents a listing ID, brand assertion, pack size, price, MRP, stock, GST/tax, expiry, seller, delivery ETA, refund eligibility, compliance status, customer identity, tenant identity, or permission state is invalid. The gateway must discard it, emit `AI_SCHEMA_REJECTED` or `MAGIC_LIST_MANUAL_FALLBACK_REQUIRED`, and record a privacy-safe audit event.
+Hallucination policy: any structured AI output that invents a listing ID, brand
+assertion, pack size, price, MRP, stock, GST/tax, expiry, seller, delivery ETA,
+refund eligibility, compliance status, customer identity, tenant identity, or
+permission state is invalid. The gateway must discard it, emit
+`AI_SCHEMA_REJECTED` or `MAGIC_LIST_MANUAL_FALLBACK_REQUIRED`, and record a
+privacy-safe audit event. V2-066 image output carries no structured assertions;
+its approved Phase 1 contract uses prompt-led identity preservation and does
+not invoke this structured-output rejection rule as a semantic image-diff gate.
 
 Refusal and fallback policy:
 
@@ -234,7 +257,7 @@ AI may extract grocery-line candidates and match suggestions. AI must not invent
 
 ## Commerce-Impact Guardrail
 
-AI output is a candidate only.
+AI structured output is a candidate only.
 
 Before any commerce-impacting effect:
 
@@ -243,7 +266,18 @@ Before any commerce-impacting effect:
 3. The downstream authoritative service must revalidate.
 4. The request must be auditable without raw prompt/image/OCR/provider response.
 
-This applies to Magic List cart suggestions, business-registration extraction, and V2-035 ERP mapping. V2-035 mapping profiles cannot activate until operator review, deterministic validation, capability check, and profile activation audit pass.
+This applies to Magic List cart suggestions, business-registration extraction,
+and V2-035 ERP mapping. V2-035 mapping profiles cannot activate until operator
+review, deterministic validation, capability check, and profile activation
+audit pass.
+
+V2-066 is the only image-output exception. It may autonomously attach one
+generated primary image after V2-029 scan/decode/variant readiness and a current
+V2-024 listing-version check. The AI gateway still enforces the registered
+prompt, exact model/provider allowlist, one-image output profile, safety,
+privacy, cost reservation, audit, and no-direct-SDK rules. V2-066 owns the
+product decision not to add a semantic OCR/visual-diff rejection gate in Phase
+1.
 
 ## Data Model And Retention Contract
 
@@ -601,7 +635,9 @@ V2-022 is implementation-ready behind disabled flags when:
 3. Prompt registry and provider registry enforce exact model/provider/data-class rules.
 4. PII and raw-content leak tests pass.
 5. Cost reservation interface prevents provider execution on denial.
-6. AI output is persisted only as candidate/review/proposal data.
+6. AI structured output is persisted only as candidate/review/proposal data;
+   V2-066 image artifacts use its separately versioned lineage and application
+   records and cannot carry authoritative structured catalog fields.
 7. Feature flags can disable provider calls, Magic List jobs, workers, cache, training retention, safety-case creation, and cart apply independently.
 8. API request/response schemas, error envelopes, auth scopes, idempotency semantics, and event schemas in this spec have tests.
 9. Data migrations enforce uniqueness, tenancy keys, state versions, retention fields, and no-raw-content constraints.
@@ -631,6 +667,7 @@ This inline checklist is the production gate checklist for V2-022 until the cano
 | Support/admin readiness | Support operations, T&S | Safe support view, playbooks, escalation SLAs, safety-case queue, training evidence | Beta blocked without support coverage |
 | Observability/SRE readiness | SRE | Dashboards, alert routing, kill switch drill, rollback drill, DLQ runbook, incident disablement proof | Production blocked on failed drill |
 | Customer UX readiness | Storefront Product, Support, Legal/DPO where required | Consent text, review/edit/reject/manual fallback UX, confirmation summary hash, delete/cancel UX, accessibility/localization checks | Magic List production blocked without UX approval |
+| V2-066 image regeneration | Catalog owner, AI platform, V2-029 owner, Security, Privacy/DPO, Legal, SRE | Registered preservation prompt and exact model; product-image eval; V2-029 generated-derivative readiness; V2-049 cost row; autonomous-attach rollback | Live image generation/attach blocked until V2-066 evidence closes |
 
 ## Rollout
 

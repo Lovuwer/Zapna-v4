@@ -133,6 +133,49 @@ test("OpenAPI checker rejects customer checkout authority from staged rows", () 
   );
 });
 
+test("public OpenAPI boundary rejects the internal source-truth assertion route", () => {
+  const checks = gate.checkPublicOpenAPIDocument("storefront.openapi.json", {
+    components: { schemas: sourceTruthSchemas() },
+    paths: {
+      "/v1/internal/source-truth/guardrails/check": {
+        post: sourceTruthInternalOperation(),
+      },
+    },
+  });
+
+  assert.equal(
+    checks.some((check) => check.status === "fail" && check.code === "SOURCE-TRUTH-FLOW-OPENAPI-PUBLIC-BOUNDARY"),
+    true,
+    JSON.stringify(checks, null, 2),
+  );
+});
+
+test("public OpenAPI boundary accepts a pruned source-truth assertion contract", () => {
+  const checks = gate.checkPublicOpenAPIDocument("storefront.openapi.json", {
+    components: { schemas: {} },
+    paths: {},
+  });
+
+  assert.equal(checks.every((check) => check.status !== "fail"), true, JSON.stringify(checks, null, 2));
+});
+
+test("public OpenAPI boundary rejects the internal assertion path under any method", () => {
+  const checks = gate.checkPublicOpenAPIDocument("storefront.openapi.json", {
+    components: { schemas: {} },
+    paths: {
+      "/v1/internal/source-truth/guardrails/check": {
+        get: { operationId: "wrongMethodStillInternal" },
+      },
+    },
+  });
+
+  assert.equal(
+    checks.some((check) => check.status === "fail" && check.code === "SOURCE-TRUTH-FLOW-OPENAPI-PUBLIC-BOUNDARY"),
+    true,
+    JSON.stringify(checks, null, 2),
+  );
+});
+
 test("OpenAPI checker rejects assertion request-body checkout examples from source evidence", () => {
   const checks = gate.checkOpenAPIDocument("bad.openapi.json", {
     components: { schemas: sourceTruthSchemas() },
@@ -364,6 +407,12 @@ export interface operations {
     true,
     JSON.stringify(checks, null, 2),
   );
+});
+
+test("generated public client accepts the pruned internal source-truth contract", () => {
+  const checks = gate.checkGeneratedClient("public.ts", "export interface paths {}\nexport interface operations {}\n");
+
+  assert.equal(checks.every((check) => check.status !== "fail"), true, JSON.stringify(checks, null, 2));
 });
 
 test("route metadata checker rejects customer checkout metadata from staged rows", () => {
