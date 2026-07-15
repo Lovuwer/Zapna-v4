@@ -95,7 +95,7 @@ func (q *Queries) InsertIdempotencyRecord(ctx context.Context, arg InsertIdempot
 			$8, $9, $10, $11, $12, $13
 		)
 		RETURNING tenant_id::text, scope, key, request_hash, response_status,
-			response_body::text, state, resource_type, resource_id, actor_type,
+			COALESCE(response_body_bytes, convert_to(response_body::text, 'UTF8')), state, resource_type, resource_id, actor_type,
 			actor_id, request_id::text, expires_at, created_at, updated_at
 	`, arg.TenantID, arg.Scope, arg.Key, arg.RequestHash, arg.State, nullStringArg(arg.ResourceType), nullStringArg(arg.ResourceID),
 		arg.ActorType, arg.ActorID, arg.RequestID, arg.ExpiresAt, arg.CreatedAt, arg.UpdatedAt))
@@ -104,7 +104,7 @@ func (q *Queries) InsertIdempotencyRecord(ctx context.Context, arg InsertIdempot
 func (q *Queries) LookupIdempotencyReplay(ctx context.Context, arg LookupIdempotencyReplayParams) (IdempotencyRecord, error) {
 	return scanIdempotencyRecord(queryRower(q.db).QueryRow(ctx, `
 		SELECT tenant_id::text, scope, key, request_hash, response_status,
-			response_body::text, state, resource_type, resource_id, actor_type,
+			COALESCE(response_body_bytes, convert_to(response_body::text, 'UTF8')), state, resource_type, resource_id, actor_type,
 			actor_id, request_id::text, expires_at, created_at, updated_at
 		FROM idempotency_record
 		WHERE tenant_id = $1
@@ -119,22 +119,23 @@ func (q *Queries) CompleteIdempotencyRecord(ctx context.Context, arg CompleteIde
 		UPDATE idempotency_record
 		SET state = 'completed',
 			response_status = $5,
-			response_body = $6::jsonb,
+			response_body = CASE WHEN length($6::bytea) = 0 THEN NULL ELSE convert_from($6::bytea, 'UTF8')::jsonb END,
+			response_body_bytes = $6::bytea,
 			updated_at = $7
 		WHERE tenant_id = $1
 		  AND scope = $2
 		  AND key = $3
 		  AND request_hash = $4
 		RETURNING tenant_id::text, scope, key, request_hash, response_status,
-			response_body::text, state, resource_type, resource_id, actor_type,
+			response_body_bytes, state, resource_type, resource_id, actor_type,
 			actor_id, request_id::text, expires_at, created_at, updated_at
-	`, arg.TenantID, arg.Scope, arg.Key, arg.RequestHash, arg.ResponseStatus, nullableJSONArg(arg.ResponseBody), arg.UpdatedAt))
+	`, arg.TenantID, arg.Scope, arg.Key, arg.RequestHash, arg.ResponseStatus, arg.ResponseBody, arg.UpdatedAt))
 }
 
 func (q *Queries) LookupIdempotencyMismatch(ctx context.Context, arg LookupIdempotencyMismatchParams) (IdempotencyRecord, error) {
 	return scanIdempotencyRecord(queryRower(q.db).QueryRow(ctx, `
 		SELECT tenant_id::text, scope, key, request_hash, response_status,
-			response_body::text, state, resource_type, resource_id, actor_type,
+			COALESCE(response_body_bytes, convert_to(response_body::text, 'UTF8')), state, resource_type, resource_id, actor_type,
 			actor_id, request_id::text, expires_at, created_at, updated_at
 		FROM idempotency_record
 		WHERE tenant_id = $1

@@ -6,6 +6,100 @@ import (
 	"testing"
 )
 
+type v2029UploadProblemExpectation struct {
+	code      string
+	title     string
+	status    int
+	retryable bool
+	detail    string
+}
+
+func v2029UploadProblemExpectations() []v2029UploadProblemExpectation {
+	return []v2029UploadProblemExpectation{
+		{code: "upload.kind_not_allowed", title: "Upload kind not allowed", status: 422, detail: "The upload kind is not allowed."},
+		{code: "upload.content_type_not_allowed", title: "Upload content type not allowed", status: 415, detail: "The upload content type is not allowed."},
+		{code: "upload.size_limit_exceeded", title: "Upload size limit exceeded", status: 413, detail: "The upload exceeds the allowed size."},
+		{code: "upload.checksum_mismatch", title: "Upload checksum mismatch", status: 422, detail: "The upload checksum does not match."},
+		{code: "upload.not_finalized", title: "Upload not finalized", status: 409, retryable: true, detail: "The upload has not been finalized."},
+		{code: "upload.scan_pending", title: "Upload scan pending", status: 409, retryable: true, detail: "The upload scan is not complete."},
+		{code: "upload.quarantined", title: "Upload quarantined", status: 409, detail: "The upload is quarantined."},
+		{code: "upload.deleted", title: "Not found", status: 404, detail: "The requested upload was not found."},
+		{code: "upload.wrong_store_or_outlet", title: "Not found", status: 404, detail: "The requested upload was not found."},
+		{code: "upload.feature_disabled", title: "Upload temporarily unavailable", status: 503, retryable: true, detail: "New upload work is temporarily unavailable."},
+	}
+}
+
+func TestProblemEnvelopeCoversV2029UploadTaxonomy(t *testing.T) {
+	expected := v2029UploadProblemExpectations()
+	registered := make(map[string]ProblemCodeSpec, len(expected))
+	for _, spec := range ProblemCodeSpecs() {
+		if strings.HasPrefix(spec.Code, "upload.") {
+			if _, duplicate := registered[spec.Code]; duplicate {
+				t.Fatalf("ProblemCodeSpecs contains duplicate upload code %q", spec.Code)
+			}
+			registered[spec.Code] = spec
+		}
+	}
+	if len(registered) != len(expected) {
+		t.Fatalf("ProblemCodeSpecs upload-code count = %d, want %d: %#v", len(registered), len(expected), registered)
+	}
+
+	envelopeCodes := make(map[string]int, len(expected))
+	for _, value := range ProblemEnvelopeCodeValues() {
+		code, ok := value.(string)
+		if !ok {
+			t.Fatalf("ProblemEnvelopeCodeValues contains non-string %T", value)
+		}
+		if strings.HasPrefix(code, "upload.") {
+			envelopeCodes[code]++
+		}
+	}
+
+	for _, want := range expected {
+		spec, ok := registered[want.code]
+		if !ok {
+			t.Errorf("ProblemCodeSpecs is missing %q", want.code)
+			continue
+		}
+		if spec.Title != want.title || spec.Status != want.status || spec.Retryable != want.retryable || spec.Detail != want.detail {
+			t.Errorf("%s spec = %#v, want title %q status %d retryable %t detail %q", want.code, spec, want.title, want.status, want.retryable, want.detail)
+		}
+		if len(spec.Detail) > 128 {
+			t.Errorf("%s detail length = %d, want at most 128 bytes", want.code, len(spec.Detail))
+		}
+		if envelopeCodes[want.code] != 1 {
+			t.Errorf("ProblemEnvelopeCodeValues occurrence count for %s = %d, want 1", want.code, envelopeCodes[want.code])
+		}
+
+		problem := NewProblem(want.code, "11111111-1111-4111-8111-111111111111", nil, nil)
+		if problem.Code != want.code || problem.Title != want.title || problem.Status != want.status || problem.Retryable != want.retryable || problem.Detail != want.detail {
+			t.Errorf("NewProblem(%q) = %#v", want.code, problem)
+		}
+	}
+}
+
+func TestProblemEnvelopeRejectsUnknownV2029UploadCode(t *testing.T) {
+	problem := NewProblem("upload.unregistered_future_code", "11111111-1111-4111-8111-111111111111", nil, nil)
+	if problem.Code != "system.internal" || problem.Status != 500 || problem.Retryable {
+		t.Fatalf("unknown upload problem = %#v, want non-retryable system.internal", problem)
+	}
+	if problem.Type != "https://api.zapna.invalid/problems/system.internal" {
+		t.Fatalf("unknown upload problem type = %q", problem.Type)
+	}
+}
+
+func TestProblemSpecMergerRejectsDivergentDuplicateDefinitions(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("mergeProblemSpecGroups accepted conflicting definitions")
+		}
+	}()
+	mergeProblemSpecGroups(
+		[]ProblemCodeSpec{{Code: "upload.example", Title: "Example", Status: 409}},
+		[]ProblemCodeSpec{{Code: "upload.example", Title: "Different", Status: 422}},
+	)
+}
+
 func TestProblemEnvelopeCoversBaseTaxonomy(t *testing.T) {
 	expected := map[string]struct {
 		status    int

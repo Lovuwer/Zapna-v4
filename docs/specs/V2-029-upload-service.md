@@ -1,7 +1,7 @@
 spec_id: V2-029
 title: V2-029: Phase 1 Stock Sheet And Product Image Upload
 status: Rewritten for one-supermarket Phase 1 reset
-updated_at: 2026-07-04
+updated_at: 2026-07-13
 
 # V2-029: Phase 1 Stock Sheet And Product Image Upload
 
@@ -68,6 +68,50 @@ External docs checked on 2026-07-04:
 
 - Go `encoding/csv`: https://pkg.go.dev/encoding/csv
 - Excelize Go XLSX reader: https://pkg.go.dev/github.com/xuri/excelize/v2
+
+## Provider-Neutral Storage Contract
+
+- Production uses private, versioned S3-compatible object storage behind an
+  explicit private HTTPS endpoint. TLS certificate verification is mandatory,
+  an optional private CA may be appended to the system trust roots, and the
+  addressing style is explicitly `path` or `virtual_hosted`.
+- The AWS SDK for Go v2 remains an implementation detail as the S3 wire-protocol
+  client. Provider acceptance is capability-based: presigned POST, authoritative
+  HEAD metadata, version-pinned GET and delete, processed-variant PUT/read,
+  checksums, versioning, and SSE-KMS must pass the V2-029 contract.
+- SSE-KMS retains the interoperable S3 wire value `aws:kms`. The configured and
+  observed key authority must match exactly and fail closed when absent,
+  malformed, or different. No AWS account, IAM policy model, KMS ARN,
+  CloudFront distribution, or provider-name branch is application authority.
+- Credentials come from the standard SDK credential provider chain or a
+  deployment-owned mounted credential file. Credentials, endpoints, bucket and
+  object keys, provider version IDs, KMS references, signed transfer material,
+  and sealed storage references never enter safe DTOs, logs, audit payloads,
+  traces, events, or support views.
+- SeaweedFS 4.29 with OpenBao-backed key authority is the first pinned tested
+  self-hosted deployment. It is release-candidate infrastructure owned by the
+  deployment plans, not an application dependency; another S3-compatible
+  provider is acceptable only after passing the same fail-closed capability
+  contract.
+
+## V2-033 Safe Stock-Sheet Source
+
+- The existing `/v1/internal/uploads/{upload_id}/ready-for-parse` route,
+  capability, status/problem behavior, `Cache-Control: no-store`, and
+  `StockSheetReadiness` fields remain byte/schema compatible. No provider or
+  storage field is added to that DTO.
+- Parse-start checks readiness metadata only. The V2-033 worker obtains bytes
+  through one in-process V2-029 source method that returns the unchanged
+  readiness value plus an `io.ReadCloser`; V2-033 owns no S3 client, endpoint,
+  credentials, bucket/key parsing, or provider condition.
+- V2-029 evaluates the same clean stock-sheet state, scan, kind, and exact
+  tenant/store/outlet predicates under forced RLS, audits eligibility in that
+  tenant transaction, and opens the exact finalized sealed reference through
+  `UploadStorage`.
+- The worker must drain the stream to its terminal result and check `Close`.
+  V2-029 bounds reads to the persisted size plus one byte, recomputes SHA-256,
+  and returns one stable generic failure for overflow, short data, checksum or
+  read failure, early close, or underlying close failure.
 
 ## Core Data Model
 
@@ -206,15 +250,26 @@ Implementation must record:
 - Sample product image metadata, EXIF-strip evidence, processed variant refs, and no raw object key leakage.
 - Negative evidence for wrong tenant/outlet, bad checksum, oversized file, unsupported type, scan pending, quarantined file, and disabled guard.
 - OpenAPI/generated-client evidence for upload creation, finalize, metadata read, and readiness checks.
+- Provider-contract evidence for private verified-TLS endpoint validation,
+  explicit addressing, version-pinned operations, exact SSE-KMS authority, and
+  provider-error redaction.
+- Characterization evidence that V2-033/V2-025/V2-024 readiness DTOs have zero
+  provider-field drift, plus safe stock-sheet byte-handle tests for exact scope,
+  scan/state denial, bounded size/SHA-256 verification, and close behavior.
 
 ## Definition Of Done
 
 - Only `stock_sheet` and `product_image` upload kinds are implemented for Phase 1.
-- Clean stock sheets can be handed to V2-033 by `upload_id`, `store_id`, `outlet_id`, checksum, and safe metadata.
+- Clean stock sheets can be handed to V2-033 by `upload_id`, `store_id`,
+  `outlet_id`, checksum, unchanged safe metadata, and the bounded verified
+  in-process byte handle. V2-033 receives no storage-provider authority.
 - Clean product images can be handed to V2-025 or V2-066 by `upload_id`,
   `image_variant_ref`, checksum, dimensions, lineage, and safe metadata. V2-025
   controls structured row publication; V2-066 controls the narrow autonomous
   generated-primary-image attachment lane.
 - Quarantined, failed, deleted, or non-clean uploads cannot be parsed, attached, published, or served.
 - Upload guards stop new unsafe actions without hiding existing metadata, audit, or recovery paths.
+- Production storage is selected by the private S3 capability contract rather
+  than an AWS account/provider identity; SeaweedFS is the first tested
+  deployment, not an application dependency.
 - No broad upload platform behavior or Phase 2 POS behavior is present.

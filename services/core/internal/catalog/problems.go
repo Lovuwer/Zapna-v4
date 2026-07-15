@@ -1,6 +1,6 @@
 package catalog
 
-import "strings"
+import "github.com/zapna/core/internal/domainvalidation"
 
 type ProblemCode string
 
@@ -34,44 +34,13 @@ func ProblemCodes() []ProblemCode {
 	}
 }
 
-type ValidationIssue struct {
-	ProblemCode ProblemCode
-	Field       string
-	ReasonCode  string
-}
-
-func (issue ValidationIssue) Error() string {
-	parts := []string{string(issue.ProblemCode)}
-	if strings.TrimSpace(issue.Field) != "" {
-		parts = append(parts, "field="+issue.Field)
-	}
-	if strings.TrimSpace(issue.ReasonCode) != "" {
-		parts = append(parts, "reason="+issue.ReasonCode)
-	}
-	return strings.Join(parts, " ")
-}
-
-func (issue ValidationIssue) Is(target error) bool {
-	code, ok := target.(ProblemCode)
-	return ok && issue.ProblemCode == code
-}
-
-type ValidationResult struct {
-	Issues []ValidationIssue
-}
-
-func (result ValidationResult) OK() bool {
-	return len(result.Issues) == 0
-}
+type ValidationIssue = domainvalidation.Issue[ProblemCode]
+type ValidationResult = domainvalidation.Result[ProblemCode]
 
 func okResult() ValidationResult {
-	return ValidationResult{}
+	return domainvalidation.OK[ProblemCode]()
 }
 
 func problem(code ProblemCode, field string, reason string) ValidationResult {
-	return ValidationResult{Issues: []ValidationIssue{{
-		ProblemCode: code,
-		Field:       field,
-		ReasonCode:  reason,
-	}}}
+	return domainvalidation.Problem(code, field, reason)
 }

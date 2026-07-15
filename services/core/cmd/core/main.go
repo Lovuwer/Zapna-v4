@@ -19,7 +19,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -27,6 +27,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zapna/core/internal/actorref"
 	"github.com/zapna/core/internal/api"
 	"github.com/zapna/core/internal/apiversioning"
 	"github.com/zapna/core/internal/audit"
@@ -40,11 +41,9 @@ import (
 	"github.com/zapna/core/internal/jobs"
 	"github.com/zapna/core/internal/ratelimit"
 	"github.com/zapna/core/internal/sourcetruth"
-)
-
-var (
-	runtimeCatalogPublishSafeActorRefPattern = regexp.MustCompile(`^[a-z_]+:[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
-	runtimeCatalogPublishSafeHashPattern     = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	"github.com/zapna/core/internal/tenantscope"
+	"github.com/zapna/core/internal/transporttls"
+	"github.com/zapna/core/internal/uploads"
 )
 
 type envLookup func(string) (string, bool)
@@ -52,6 +51,13 @@ type envLookup func(string) (string, bool)
 type runtimeConfig struct {
 	EmitOpenAPI                       string
 	Addr                              string
+	PublicAddr                        string
+	InternalAddr                      string
+	InternalTLSCertFile               string
+	InternalTLSKeyFile                string
+	InternalTLSClientCAFile           string
+	InternalTLSRequiredServerDNS      string
+	InternalTLSRequiredClientSAN      string
 	Environment                       string
 	Listener                          string
 	Readiness                         api.ReadinessChecker
@@ -109,6 +115,51 @@ type runtimeConfig struct {
 	KratosPublicURL                   string
 	KratosAdminURL                    string
 	KratosAdminBearerToken            string
+	UploadS3Region                    string
+	UploadS3Bucket                    string
+	UploadS3KMSKeyID                  string
+	UploadS3RawPrefix                 string
+	UploadS3VariantPrefix             string
+	UploadS3Endpoint                  string
+	UploadS3AddressingStyle           uploads.S3AddressingStyle
+	UploadS3TLSCAFile                 string
+	UploadS3ProviderConfigRequested   bool
+	UploadPublicBaseURL               string
+	UploadStorageRefKeyringFile       string
+	UploadSyntheticRuntime            bool
+	UploadStorageRefPrimaryID         string
+	UploadStorageRefPrimaryKeyBase64  string
+	UploadStorageRefDecryptKeysJSON   string
+	UploadFinalizerActorID            string
+	UploadClamdNetwork                string
+	UploadClamdAddress                string
+	UploadClamdDialTimeout            time.Duration
+	UploadClamdScanTimeout            time.Duration
+	UploadClamdMaximumStreamBytes     int64
+	UploadClamdMaxScanSizeBytes       int64
+	UploadClamdMaxFileSizeBytes       int64
+	UploadClamdMaxRecursion           int
+	UploadClamdMaxFiles               int
+	UploadClamdAlertExceedsMax        bool
+	UploadWorkerPollInterval          time.Duration
+	UploadWorkerBatchSize             int
+	UploadWorkerConcurrency           int
+	UploadReadyForParseTokenHash      string
+	UploadReadyForParseActorID        string
+	UploadReadyForParseTenantID       string
+	UploadReadyForParseStoreID        string
+	UploadReadyForParseOutletID       string
+	UploadReadyImageTokenHash         string
+	UploadReadyImageActorID           string
+	UploadReadyImageTenantID          string
+	UploadReadyImageStoreID           string
+	UploadReadyImageOutletID          string
+	UploadVariantOriginTokenHash      string
+	UploadVariantOriginActorID        string
+	UploadVariantOriginTenantID       string
+	UploadVariantOriginStoreID        string
+	UploadVariantOriginOutletID       string
+	UploadVariantOriginSpoolDirectory string
 }
 
 type mobileKillSwitchConfig struct {
@@ -177,21 +228,68 @@ func run(ctx context.Context, args []string, lookup envLookup) error {
 		return err
 	}
 
-	log.Printf("starting %s %s on %s (%s/%s)", info.Service, info.Version, config.Addr, config.Environment, config.Listener)
+	log.Printf("starting %s %s on public=%s internal=%s (%s)", info.Service, info.Version, config.PublicAddr, config.InternalAddr, config.Environment)
 	if err := reconcileRouteRegistry(ctx, config, info); err != nil {
 		return err
 	}
-	stopJobs := startV2050BackgroundJobs(ctx, config, info)
-	defer stopJobs()
-	return serve(ctx, newConfiguredHTTPServer(config, newProductionHandler(config, info)), config.ShutdownTimeout)
+	internalTLS, err := transporttls.NewServerTLSConfig(transporttls.ServerConfig{
+		CertificateFile: config.InternalTLSCertFile, PrivateKeyFile: config.InternalTLSKeyFile,
+		ClientCAFile: config.InternalTLSClientCAFile, RequiredServerDNSName: config.InternalTLSRequiredServerDNS,
+		RequiredClientDNSName: config.InternalTLSRequiredClientSAN,
+	})
+	if err != nil {
+		return errors.New("private listener TLS configuration unavailable")
+	}
+	uploadRuntime, err := buildProductionUploadRuntime(config, newProductionSessionService(config))
+	if err != nil {
+		return err
+	}
+	publicConfig := listenerRuntimeConfig(config, api.ListenerPublic, config.PublicAddr)
+	internalConfig := listenerRuntimeConfig(config, api.ListenerInternal, config.InternalAddr)
+	sharedHTTPOptions := productionHTTPOptionsWithUploadRuntime(config, info, &uploadRuntime)
+	publicHTTPOptions := sharedHTTPOptions
+	publicHTTPOptions.Listener = api.ListenerPublic
+	internalHTTPOptions := sharedHTTPOptions
+	internalHTTPOptions.Listener = api.ListenerInternal
+	publicServer := newConfiguredHTTPServer(publicConfig, httpserver.NewWithOptions(info, publicHTTPOptions))
+	internalServer := newConfiguredHTTPServer(internalConfig, httpserver.NewWithOptions(info, internalHTTPOptions))
+	return serveCoordinated(
+		ctx, publicServer, internalServer, internalTLS, config.ShutdownTimeout, net.Listen,
+		func(workerCtx context.Context) func() {
+			stopJobs := startV2050BackgroundJobs(workerCtx, config, info)
+			stopUploadWorker := uploadRuntime.StartWorker(workerCtx)
+			return func() {
+				stopUploadWorker()
+				stopJobs()
+			}
+		},
+		uploadRuntime.Close,
+	)
+}
+
+func listenerRuntimeConfig(config runtimeConfig, listener string, address string) runtimeConfig {
+	config.Listener = listener
+	config.Addr = address
+	return config
 }
 
 func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 	if lookup == nil {
 		lookup = os.LookupEnv
 	}
+	uploadSyntheticRuntime, err := uploadSyntheticRuntimeFromEnv(lookup)
+	if err != nil {
+		return runtimeConfig{}, err
+	}
 	config := runtimeConfig{
 		Addr:                              stringFromEnv(lookup, "ZAPNA_CORE_ADDR", ":8080"),
+		PublicAddr:                        strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_PUBLIC_LISTEN_ADDR", ":8080")),
+		InternalAddr:                      strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_LISTEN_ADDR", ":8443")),
+		InternalTLSCertFile:               strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_CERT_FILE", "")),
+		InternalTLSKeyFile:                strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_KEY_FILE", "")),
+		InternalTLSClientCAFile:           strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_CLIENT_CA_FILE", "")),
+		InternalTLSRequiredServerDNS:      strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_REQUIRED_SERVER_DNS_NAME", "")),
+		InternalTLSRequiredClientSAN:      strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_REQUIRED_CLIENT_SAN", "")),
 		Environment:                       stringFromEnv(lookup, "ZAPNA_CORE_ENVIRONMENT", api.EnvironmentLocal),
 		Listener:                          stringFromEnv(lookup, "ZAPNA_CORE_LISTENER", api.ListenerPublic),
 		ReadHeaderTimeout:                 durationFromEnv(lookup, "ZAPNA_CORE_READ_HEADER_TIMEOUT", 5*time.Second),
@@ -228,6 +326,50 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		CatalogPublishOutletID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_PUBLISH_OUTLET_ID", "")),
 		CatalogOperatorVisibilityEnabled:  readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_OPERATOR_VISIBILITY_ENABLED", "")),
 		CatalogOrderingEnabled:            readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_ORDERING_ENABLED", "")),
+		UploadS3Region:                    uploadS3StringFromEnv(lookup, uploadS3RegionEnvironment, ""),
+		UploadS3Bucket:                    uploadS3StringFromEnv(lookup, uploadS3BucketEnvironment, ""),
+		UploadS3KMSKeyID:                  uploadS3StringFromEnv(lookup, uploadS3KMSKeyIDEnvironment, ""),
+		UploadS3RawPrefix:                 uploadS3StringFromEnv(lookup, uploadS3RawPrefixEnvironment, uploadS3RawPrefixDefault),
+		UploadS3VariantPrefix:             uploadS3StringFromEnv(lookup, uploadS3VariantPrefixEnvironment, uploadS3VariantPrefixDefault),
+		UploadS3Endpoint:                  uploadS3StringFromEnv(lookup, uploadS3EndpointEnvironment, ""),
+		UploadS3AddressingStyle:           uploads.S3AddressingStyle(uploadS3StringFromEnv(lookup, uploadS3AddressingStyleEnvironment, "")),
+		UploadS3TLSCAFile:                 uploadS3StringFromEnv(lookup, uploadS3TLSCAFileEnvironment, ""),
+		UploadPublicBaseURL:               uploadS3StringFromEnv(lookup, uploadPublicBaseURLEnvironment, ""),
+		UploadStorageRefKeyringFile:       strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE", "")),
+		UploadSyntheticRuntime:            uploadSyntheticRuntime,
+		UploadStorageRefPrimaryID:         strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_ID", "")),
+		UploadStorageRefPrimaryKeyBase64:  strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_KEY_BASE64", "")), // #nosec G101 -- secret value comes from runtime environment.
+		UploadStorageRefDecryptKeysJSON:   strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_DECRYPT_KEYS_JSON", "")),  // #nosec G101 -- secret value comes from runtime environment.
+		UploadFinalizerActorID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_FINALIZER_ACTOR_ID", "")),
+		UploadClamdNetwork:                strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_NETWORK", "tcp"))),
+		UploadClamdAddress:                strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_ADDRESS", "")),
+		UploadClamdDialTimeout:            durationFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_DIAL_TIMEOUT", 3*time.Second),
+		UploadClamdScanTimeout:            durationFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_SCAN_TIMEOUT", 60*time.Second),
+		UploadClamdMaximumStreamBytes:     int64FromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_MAXIMUM_STREAM_BYTES", uploads.RequiredClamdMaxFileSizeBytes),
+		UploadClamdMaxScanSizeBytes:       int64FromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_MAX_SCAN_SIZE_BYTES", uploads.RequiredClamdMaxScanSizeBytes),
+		UploadClamdMaxFileSizeBytes:       int64FromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_MAX_FILE_SIZE_BYTES", uploads.RequiredClamdMaxFileSizeBytes),
+		UploadClamdMaxRecursion:           intFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_MAX_RECURSION", uploads.RequiredClamdMaxRecursion),
+		UploadClamdMaxFiles:               intFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_MAX_FILES", uploads.RequiredClamdMaxFiles),
+		UploadClamdAlertExceedsMax:        readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_ALERT_EXCEEDS_MAX", "true")),
+		UploadWorkerPollInterval:          durationFromEnv(lookup, "ZAPNA_CORE_UPLOAD_WORKER_POLL_INTERVAL", 2*time.Second),
+		UploadWorkerBatchSize:             intFromEnv(lookup, "ZAPNA_CORE_UPLOAD_WORKER_BATCH_SIZE", 16),
+		UploadWorkerConcurrency:           intFromEnv(lookup, "ZAPNA_CORE_UPLOAD_WORKER_CONCURRENCY", 2),
+		UploadReadyForParseTokenHash:      strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_FOR_PARSE_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
+		UploadReadyForParseActorID:        strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_FOR_PARSE_ACTOR_ID", "")),
+		UploadReadyForParseTenantID:       strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_FOR_PARSE_TENANT_ID", "")),
+		UploadReadyForParseStoreID:        strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_FOR_PARSE_STORE_ID", "")),
+		UploadReadyForParseOutletID:       strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_FOR_PARSE_OUTLET_ID", "")),
+		UploadReadyImageTokenHash:         strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_IMAGE_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
+		UploadReadyImageActorID:           strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_IMAGE_ACTOR_ID", "")),
+		UploadReadyImageTenantID:          strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_IMAGE_TENANT_ID", "")),
+		UploadReadyImageStoreID:           strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_IMAGE_STORE_ID", "")),
+		UploadReadyImageOutletID:          strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_IMAGE_OUTLET_ID", "")),
+		UploadVariantOriginTokenHash:      strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
+		UploadVariantOriginActorID:        strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_ACTOR_ID", "")),
+		UploadVariantOriginTenantID:       strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_TENANT_ID", "")),
+		UploadVariantOriginStoreID:        strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_STORE_ID", "")),
+		UploadVariantOriginOutletID:       strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_OUTLET_ID", "")),
+		UploadVariantOriginSpoolDirectory: strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_SPOOL_DIRECTORY", "")),
 		CatalogEmergencyPauseNewOrders:    readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_EMERGENCY_PAUSE_NEW_ORDERS", "")),
 		CatalogSnapshotTokenHash:          strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
 		CatalogSnapshotActorID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_ACTOR_ID", "")),
@@ -241,11 +383,17 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		KratosAdminURL:                    stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_ADMIN_URL", ""),
 		KratosAdminBearerToken:            stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN", ""),
 	}
+	config.UploadS3ProviderConfigRequested = uploadS3ProviderEnvironmentRequested(lookup)
+	if uploadS3ForbiddenEnvironmentRequested(lookup) {
+		return runtimeConfig{}, errors.New("V2-029 upload provider configuration contains a forbidden override")
+	}
 
 	fs := flag.NewFlagSet("core", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&config.EmitOpenAPI, "emit-openapi", stringFromEnv(lookup, "ZAPNA_CORE_EMIT_OPENAPI", ""), "write deterministic OpenAPI JSON to this path")
 	fs.StringVar(&config.Addr, "addr", config.Addr, "HTTP listen address")
+	fs.StringVar(&config.PublicAddr, "public-addr", config.PublicAddr, "public HTTP listen address")
+	fs.StringVar(&config.InternalAddr, "internal-addr", config.InternalAddr, "private HTTPS listen address")
 	fs.StringVar(&config.Environment, "environment", config.Environment, "deployment environment: local, ci, staging, or production")
 	fs.StringVar(&config.Listener, "listener", config.Listener, "listener class: public or internal")
 	fs.DurationVar(&config.ReadHeaderTimeout, "read-header-timeout", config.ReadHeaderTimeout, "HTTP read header timeout")
@@ -289,6 +437,9 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		return runtimeConfig{}, err
 	}
 	if err := validateRuntimeCatalogVisibilityConfig(config); err != nil {
+		return runtimeConfig{}, err
+	}
+	if err := validateRuntimeUploadConfig(config); err != nil {
 		return runtimeConfig{}, err
 	}
 	config.Readiness = readinessCheckerFromEnv(config.Environment, lookup)
@@ -384,12 +535,26 @@ func newProductionHandler(config runtimeConfig, info buildinfo.Info) http.Handle
 	return httpserver.NewWithOptions(info, productionHTTPOptions(config, info))
 }
 
+func newProductionHandlerWithUploadRuntime(config runtimeConfig, info buildinfo.Info, uploadRuntime productionUploadRuntime) http.Handler {
+	return httpserver.NewWithOptions(info, productionHTTPOptionsWithUploadRuntime(config, info, &uploadRuntime))
+}
+
 func productionHTTPOptions(config runtimeConfig, _ buildinfo.Info) httpserver.Options {
+	return productionHTTPOptionsWithUploadRuntime(config, buildinfo.Info{}, nil)
+}
+
+func productionHTTPOptionsWithUploadRuntime(config runtimeConfig, _ buildinfo.Info, providedUploadRuntime *productionUploadRuntime) httpserver.Options {
 	sourceTruthGuardrailEventStore := newProductionSourceTruthGuardrailEventStore(config)
 	sessionService := newProductionSessionService(config)
 	catalogPublishDataSource := newProductionCatalogPublishDataSource(config)
 	catalogSnapshotDataSource := newProductionCatalogSnapshotDataSource(config)
 	catalogVisibilityDataSource := newProductionCatalogVisibilityDataSource(config)
+	uploadRuntime := productionUploadRuntime{}
+	if providedUploadRuntime == nil {
+		uploadRuntime = newProductionUploadRuntime(config, sessionService)
+	} else {
+		uploadRuntime = *providedUploadRuntime
+	}
 	return httpserver.Options{
 		Environment:                config.Environment,
 		Listener:                   config.Listener,
@@ -413,6 +578,16 @@ func productionHTTPOptions(config runtimeConfig, _ buildinfo.Info) httpserver.Op
 		CatalogVisibilityDataSource:                 catalogVisibilityDataSource,
 		CatalogVisibilityRouteSecurityResolver:      productionCatalogVisibilityRouteSecurityResolver(config, sessionService),
 		CatalogGuardSnapshot:                        catalogGuardSnapshotFromConfig(config),
+		UploadCreator:                               uploadRuntime.creator,
+		UploadFinalizer:                             uploadRuntime.finalizer,
+		UploadAccess:                                uploadRuntime.access,
+		UploadObservability:                         uploadRuntime.observability,
+		UploadRouteSecurityResolver:                 uploadRuntime.securityResolver,
+		UploadReadiness:                             uploadRuntime.readiness,
+		UploadReadyForParseRouteSecurityResolver:    uploadRuntime.readyForParseSecurityResolver,
+		UploadReadyImageRouteSecurityResolver:       uploadRuntime.readyImageSecurityResolver,
+		UploadVariantOrigin:                         uploadRuntime.variantOrigin,
+		UploadVariantOriginRouteSecurityResolver:    uploadRuntime.variantOriginSecurityResolver,
 		InternalContractBearerTokenSHA256:           config.AdminBearerTokenSHA256,
 		PaginationCursorSecret:                      config.AdminContextHMACSecret,
 		CatalogReadPaginationCursorSecret:           config.CatalogReadCursorSecret,
@@ -637,83 +812,21 @@ func catalogReadActorType(value string) string {
 }
 
 func productionCatalogPublishRouteSecurityResolver(config runtimeConfig) httpserver.RouteSecurityResolver {
-	expectedHash := strings.ToLower(strings.TrimSpace(config.CatalogPublishTokenHash))
-	actorID := strings.TrimSpace(config.CatalogPublishActorID)
-	tenantID := strings.TrimSpace(config.CatalogPublishTenantID)
-	storeID := strings.TrimSpace(config.CatalogPublishStoreID)
-	outletID := strings.TrimSpace(config.CatalogPublishOutletID)
-	if expectedHash == "" || actorID == "" || tenantID == "" || storeID == "" || outletID == "" {
-		return nil
-	}
-	return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
-		token, ok := bearerToken(r.Header.Get("Authorization"))
-		if !ok || sha256Hex(token) != expectedHash {
-			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
-		}
-		actor := authz.Actor{
-			ID:                  actorID,
-			Type:                "service",
-			TenantID:            tenantID,
-			Capabilities:        []string{record.Capability},
-			MembershipTenantIDs: []string{tenantID},
-		}
-		object := authz.Object{
-			ID:                 outletID,
-			Type:               "catalog_publish_scope",
-			TenantID:           tenantID,
-			ProviderAccountRef: storeID,
-			Exists:             true,
-		}
-		return httpserver.RouteSecurityContext{
-			Actor: actor,
-			TenantInput: authz.TenantResolutionInput{
-				AuthenticatedTenantID: tenantID,
-				ObjectTenantID:        tenantID,
-				WorkerSourceTenantID:  tenantID,
-			},
-			Object: object,
-		}, nil
-	}
+	return scopedServiceTokenRouteSecurityResolver(scopedServiceTokenRouteConfig{
+		TokenSHA256: config.CatalogPublishTokenHash, ActorID: config.CatalogPublishActorID,
+		Scope:      tenantscope.Scope{TenantID: config.CatalogPublishTenantID, StoreID: config.CatalogPublishStoreID, OutletID: config.CatalogPublishOutletID},
+		Capability: "catalog.publish.apply", ObjectType: "catalog_publish_scope", StaticObjectID: strings.TrimSpace(config.CatalogPublishOutletID),
+		StoreAsProviderReference: true,
+	})
 }
 
 func productionCatalogSnapshotRouteSecurityResolver(config runtimeConfig) httpserver.RouteSecurityResolver {
-	expectedHash := strings.ToLower(strings.TrimSpace(config.CatalogSnapshotTokenHash))
-	actorID := strings.TrimSpace(config.CatalogSnapshotActorID)
-	tenantID := strings.TrimSpace(config.CatalogSnapshotTenantID)
-	storeID := strings.TrimSpace(config.CatalogSnapshotStoreID)
-	outletID := strings.TrimSpace(config.CatalogSnapshotOutletID)
-	if expectedHash == "" || actorID == "" || tenantID == "" || storeID == "" || outletID == "" {
-		return nil
-	}
-	return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
-		token, ok := bearerToken(r.Header.Get("Authorization"))
-		if !ok || sha256Hex(token) != expectedHash {
-			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
-		}
-		actor := authz.Actor{
-			ID:                  actorID,
-			Type:                "service",
-			TenantID:            tenantID,
-			Capabilities:        []string{record.Capability},
-			MembershipTenantIDs: []string{tenantID},
-		}
-		object := authz.Object{
-			ID:                 outletID,
-			Type:               "catalog_snapshot_scope",
-			TenantID:           tenantID,
-			ProviderAccountRef: storeID,
-			Exists:             true,
-		}
-		return httpserver.RouteSecurityContext{
-			Actor: actor,
-			TenantInput: authz.TenantResolutionInput{
-				AuthenticatedTenantID: tenantID,
-				ObjectTenantID:        tenantID,
-				WorkerSourceTenantID:  tenantID,
-			},
-			Object: object,
-		}, nil
-	}
+	return scopedServiceTokenRouteSecurityResolver(scopedServiceTokenRouteConfig{
+		TokenSHA256: config.CatalogSnapshotTokenHash, ActorID: config.CatalogSnapshotActorID,
+		Scope:      tenantscope.Scope{TenantID: config.CatalogSnapshotTenantID, StoreID: config.CatalogSnapshotStoreID, OutletID: config.CatalogSnapshotOutletID},
+		Capability: "catalog.checkout.snapshot", ObjectType: "catalog_snapshot_scope", StaticObjectID: strings.TrimSpace(config.CatalogSnapshotOutletID),
+		StoreAsProviderReference: true,
+	})
 }
 
 func productionCatalogVisibilityRouteSecurityResolver(config runtimeConfig, sessionService authstepup.SessionAPI) httpserver.RouteSecurityResolver {
@@ -1155,43 +1268,9 @@ func newProductionAuditWriter(config runtimeConfig) audit.Writer {
 	return audit.NewPostgresWriter(pool)
 }
 
-type productionAuthPepperProvider struct {
-	peppers map[string]authstepup.Pepper
-}
-
-func newProductionAuthPepperProvider(secret string) productionAuthPepperProvider {
-	return productionAuthPepperProvider{peppers: map[string]authstepup.Pepper{
-		authstepup.TargetHashPepperPurpose:   productionAuthPepper(secret, authstepup.TargetHashPepperPurpose),
-		authstepup.NoncePepperPurpose:        productionAuthPepper(secret, authstepup.NoncePepperPurpose),
-		authstepup.RateLimitKeyPepperPurpose: productionAuthPepper(secret, authstepup.RateLimitKeyPepperPurpose),
-	}}
-}
-
-func productionAuthPepper(secret string, purpose string) authstepup.Pepper {
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte("zapna-v2-026-production-auth-pepper"))
-	mac.Write([]byte{0})
-	mac.Write([]byte(purpose))
-	return authstepup.Pepper{
-		ID:     "v2-026",
-		Secret: mac.Sum(nil),
-	}
-}
-
-func (p productionAuthPepperProvider) ActivePepper(_ context.Context, purpose string) (authstepup.Pepper, error) {
-	pepper, ok := p.peppers[purpose]
-	if !ok || strings.TrimSpace(pepper.ID) == "" || len(pepper.Secret) == 0 {
-		return authstepup.Pepper{}, fmt.Errorf("%w: purpose %s unavailable", authstepup.ErrPepperUnavailable, purpose)
-	}
-	return pepper, nil
-}
-
-func (p productionAuthPepperProvider) PepperByID(_ context.Context, purpose string, pepperID string) (authstepup.Pepper, error) {
-	pepper, ok := p.peppers[purpose]
-	if !ok || strings.TrimSpace(pepperID) == "" || pepper.ID != pepperID {
-		return authstepup.Pepper{}, fmt.Errorf("%w: pepper %s unavailable", authstepup.ErrPepperUnavailable, pepperID)
-	}
-	return pepper, nil
+func newProductionAuthPepperProvider(secret string) authstepup.DerivedPepperProvider {
+	provider, _ := authstepup.NewDerivedPepperProvider(secret)
+	return provider
 }
 
 type productionStepUpChallengeRiskChecker struct {
@@ -3239,6 +3318,9 @@ func validateRuntimeConfig(config runtimeConfig) error {
 	if config.Addr == "" {
 		return errors.New("addr is required")
 	}
+	if config.PublicAddr == "" || config.InternalAddr == "" || config.PublicAddr == config.InternalAddr {
+		return errors.New("distinct public and internal listener addresses are required")
+	}
 	switch strings.ToLower(strings.TrimSpace(config.CompatibilityTelemetryBackend)) {
 	case "", "transient", "persistent_stream":
 	default:
@@ -3386,20 +3468,7 @@ func catalogSnapshotServiceTokenAuthConfigured(config runtimeConfig) bool {
 }
 
 func safeRuntimeCatalogPublishActorRef(value string) bool {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return false
-	}
-	if api.IsUUID(value) || runtimeCatalogPublishSafeHashPattern.MatchString(value) {
-		return true
-	}
-	if !runtimeCatalogPublishSafeActorRefPattern.MatchString(value) {
-		return false
-	}
-	if strings.ContainsAny(value, "@/\\ \t\r\n") {
-		return false
-	}
-	return true
+	return actorref.Valid(value)
 }
 
 func validateRuntimeStepUpTokenConfig(config runtimeConfig) error {
@@ -3451,4 +3520,25 @@ func durationFromEnv(lookup envLookup, key string, fallback time.Duration) time.
 		return fallback
 	}
 	return duration
+}
+
+func int64FromEnv(lookup envLookup, key string, fallback int64) int64 {
+	value, ok := lookup(key)
+	if !ok || strings.TrimSpace(value) == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+	if err != nil {
+		return -1
+	}
+	return parsed
+}
+
+func intFromEnv(lookup envLookup, key string, fallback int) int {
+	parsed := int64FromEnv(lookup, key, int64(fallback))
+	converted := int(parsed)
+	if int64(converted) != parsed {
+		return -1
+	}
+	return converted
 }

@@ -6,6 +6,7 @@ import process from "node:process";
 import tls from "node:tls";
 import { fileURLToPath } from "node:url";
 import { formatGateOutput } from "../../tools/gate-runner/src/lib.mjs";
+import { verifyV2029SQLCArchitecture } from "./verify-v2-029-sqlc.mjs";
 
 const migrationDir = "services/core/migrations";
 const tenantTables = ["idempotency_record", "api_audit_log"];
@@ -550,6 +551,176 @@ const v2024CatalogTables = [
   "catalog_publish_ledger",
   "catalog_publish_approval_evidence",
 ];
+const v2029UploadMigrationPath = `${migrationDir}/202607100029_v2_029_uploads.sql`;
+const v2029VariantStorageMigrationPath = `${migrationDir}/202607130001_v2_029_variant_storage_reference.sql`;
+const v2029UploadQueriesPath =
+  "services/core/internal/db/queries/v2_029_uploads.sql";
+const v2029QueryFacadePath = "services/core/internal/db/queries_v2_029.go";
+const v2029UploadTables = [
+  "upload_object",
+  "product_image_variant",
+  "upload_guard_policy",
+  "upload_support_case_scope",
+];
+const v2029ExpectedFunctionNames = [
+  "v2029_current_uuid_setting",
+  "v2029_guard_upload_two_person_transition",
+  "v2029_upload_lease_window_valid",
+  "v2029_upload_observed_at_is_current",
+  "v2029_upload_retry_window_valid",
+  "v2029_upload_work_discoverable",
+  "v2029_upload_support_case_context_visible",
+  "v2029_upload_support_bind_approval_visible",
+  "v2029_upload_two_person_lifecycle_visible",
+  "v2029_upload_two_person_lifecycle_proof_use_visible",
+];
+const v2029ApprovalTransitionTrigger =
+  "auth_two_person_approval_v2029_transition_guard";
+const v2029ExpectedViewNames = [
+  "v2029_upload_safe_metadata",
+  "v2029_upload_support_authority",
+];
+// This trigger is a database-level immutability boundary. Lock its normalized
+// body so an added early return or widened transition cannot preserve a few
+// expected fragments while silently bypassing the rest of the state machine.
+const v2029ApprovalTransitionGuardBodySHA256 =
+  "8f17986c8fc5406298a6ca52f478f4863a993be4b3d1fec2ad90cd39903e6687";
+// The support authority view is a single, security-sensitive join boundary.
+// Lock its normalized statement so consumers cannot retain the view name while
+// a join, expiry, actor, capability, or post-consume predicate is weakened.
+const v2029SupportAuthorityViewSHA256 =
+  "a90e8856ab7d965ecd450b6fb4a743459ec2c31aeb33d0edf1c869b56935541b";
+const v2029ExpectedPolicyNames = new Map([
+  [
+    "upload_object",
+    [
+      "upload_object_tenant_isolation",
+      "upload_object_platform_worker_discover_select",
+      "upload_object_platform_worker_observe_select",
+      "upload_object_platform_worker_resolve_select",
+    ],
+  ],
+  ["product_image_variant", ["product_image_variant_tenant_isolation"]],
+  ["upload_guard_policy", ["upload_guard_policy_tenant_isolation"]],
+  [
+    "upload_support_case_scope",
+    [
+      "upload_support_case_scope_platform_bind_select",
+      "upload_support_case_scope_platform_bind_insert",
+      "upload_support_case_scope_platform_revoke_select",
+      "upload_support_case_scope_platform_revoke_update",
+      "upload_support_case_scope_platform_resolve_select",
+    ],
+  ],
+  [
+    "auth_actor_capability",
+    ["auth_actor_capability_v2029_upload_lifecycle_select"],
+  ],
+  [
+    "auth_two_person_approval",
+    [
+      "auth_two_person_approval_v2029_upload_bind_select",
+      "auth_two_person_approval_v2029_upload_lifecycle_select",
+      "auth_two_person_approval_v2029_upload_lifecycle_insert",
+      "auth_two_person_approval_v2029_upload_lifecycle_update",
+      "auth_two_person_approval_v2029_upload_bind_update",
+      "auth_two_person_approval_v2029_upload_resolve_select",
+    ],
+  ],
+  [
+    "auth_two_person_approval_proof_use",
+    [
+      "auth_two_person_approval_proof_use_v2029_upload_lifecycle_select",
+      "auth_two_person_approval_proof_use_v2029_upload_lifecycle_insert",
+      "auth_two_person_approval_proof_use_v2029_upload_lifecycle_delete",
+    ],
+  ],
+  [
+    "api_audit_log",
+    [
+      "api_audit_log_v2029_upload_support_resolve_select",
+      "api_audit_log_v2029_upload_support_resolve_insert",
+    ],
+  ],
+]);
+const v2029TenantScopedQueryNames = [
+  "CreateV2029UploadObject",
+  "GetV2029UploadForFinalize",
+  "GetV2029UploadForCancel",
+  "MarkV2029UploadUploaded",
+  "MarkV2029UploadFinalizePending",
+  "FailV2029UploadValidation",
+  "QueueV2029UploadForScan",
+  "CancelV2029PendingUpload",
+  "GetV2029UploadSafeMetadata",
+  "GetV2029UploadAuthorizationProjection",
+  "GetV2029ReadyStockSheetSourceCandidate",
+  "GetV2029CleanStockSheetReadiness",
+  "GetV2029CleanProductImageReadiness",
+  "InsertV2029ProductImageVariantSet",
+  "ListV2029ProductImageVariants",
+  "ListV2029VariantOriginCandidates",
+  "ListV2029VariantActivationCandidates",
+  "ActivateV2029ProductImageVariantAuthority",
+  "CountV2029VariantActivationPending",
+  "ListV2029UploadGuardSnapshot",
+  "UpsertV2029UploadGuardPolicy",
+  "ListV2029LiveStorageReferenceInventory",
+];
+const v2029WorkerQueryNames = [
+  "SetV2029UploadWorkerContext",
+  "DiscoverV2029UploadWorkCandidates",
+  "ListV2029OldestScanQueueTimes",
+  "ResolveV2029UploadWorkerScope",
+  "ClaimV2029ScanWork",
+  "ClaimV2029ProcessingWork",
+  "ClaimV2029BlockedImageWork",
+  "TakeOverV2029ExpiredScanWork",
+  "TakeOverV2029ExpiredProcessingWork",
+  "TakeOverV2029ExpiredBlockedImageWork",
+  "RequeueV2029ScannerTimeout",
+  "GetV2029ClaimedUploadWork",
+  "RequeueV2029ProcessingFailure",
+  "MarkV2029UploadScanClean",
+  "MarkV2029UploadQuarantined",
+  "FailV2029UploadScanValidation",
+  "MarkV2029UploadProcessingBlocked",
+  "ResumeV2029BlockedImageProcessing",
+  "ReleaseV2029BlockedImageWork",
+  "CompleteV2029UploadProcessing",
+  "FailV2029UploadProcessing",
+];
+const v2029SupportQueryNames = [
+  "SetV2029UploadSupportBindContext",
+  "SetV2029UploadSupportResolveContext",
+  "ResolveV2029UploadTenantLineageForBind",
+  "BindV2029UploadSupportCase",
+  "GetV2029ExactUploadSupportCaseBinding",
+  "RevokeV2029UploadSupportCase",
+  "ResolveV2029UploadSupportCase",
+];
+const v2029BaseSafeUploadProjectionColumns = [
+  "upload_id",
+  "tenant_id",
+  "store_id",
+  "outlet_id",
+  "kind",
+  "state",
+  "original_filename",
+  "declared_content_type",
+  "detected_content_type",
+  "final_size_bytes",
+  "content_sha256",
+  "scan_state",
+  "processing_state",
+  "uploaded_by_actor_id",
+  "created_at",
+  "updated_at",
+];
+const v2029SafeUploadProjectionColumns = [
+  ...v2029BaseSafeUploadProjectionColumns,
+  "ready_at",
+];
 const v2032GuardrailEventMigrationPath = `${migrationDir}/202607050032_v2_032_source_truth_guardrail_event.sql`;
 const v2032SourceSpecs = ["V2-029", "V2-033", "V2-035", "V2-025", "V2-024"];
 const v2032GuardrailCodes = [
@@ -580,6 +751,29 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
   const v2004PlatformAuditRepairSQL = await readTextIfExists(
     root,
     v2004PlatformAuditRepairMigrationPath,
+  );
+  const v2029UploadMigrationSQL = await readTextIfExists(
+    root,
+    v2029UploadMigrationPath,
+  );
+  const v2029VariantStorageMigrationSQL = await readTextIfExists(
+    root,
+    v2029VariantStorageMigrationPath,
+  );
+  const v2029UploadQueriesSQL = await readTextIfExists(
+    root,
+    v2029UploadQueriesPath,
+  );
+  let v2029SQLCArchitectureIsStrict = false;
+  try {
+    await verifyV2029SQLCArchitecture(join(root, "services/core"));
+    v2029SQLCArchitectureIsStrict = true;
+  } catch {
+    v2029SQLCArchitectureIsStrict = false;
+  }
+  const v2029RelatedMigrationsSQL = await readMigrationsMatching(
+    root,
+    (entry) => /_v2_029_/i.test(entry),
   );
   const checks = [];
 
@@ -2011,11 +2205,18 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
   const expectedStepUpKeys = v2026StepUpActions.map(
     (action) => action.actionKey,
   );
+  const acceptedAdditiveStepUpKeys = v2029ActionRegistrySeedIsExact(
+    stripSQLComments(stripGooseDownSections(v2029UploadMigrationSQL)),
+  )
+    ? ["v2_029_upload_support_case_bind"]
+    : [];
   const missingStepUpRows = expectedStepUpKeys.filter(
     (key) => !seededStepUpKeys.includes(key),
   );
   const extraStepUpRows = seededStepUpKeys.filter(
-    (key) => !expectedStepUpKeys.includes(key),
+    (key) =>
+      !expectedStepUpKeys.includes(key) &&
+      !acceptedAdditiveStepUpKeys.includes(key),
   );
   const blockedStepUpRows = v2026BlockedStepUpActionKeys.filter((key) =>
     seededStepUpKeys.includes(key),
@@ -2143,6 +2344,16 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
     ),
   );
 
+  checks.push(
+    ...v2029UploadDatabaseChecks(
+      v2029UploadMigrationSQL,
+      v2029UploadQueriesSQL,
+      sql,
+      v2029RelatedMigrationsSQL,
+      v2029SQLCArchitectureIsStrict,
+      v2029VariantStorageMigrationSQL,
+    ),
+  );
   checks.push(...v2024CatalogChecks(sql));
   checks.push(...sourceTruthGuardrailEventChecks(sql));
 
@@ -2200,6 +2411,22 @@ async function readMigrations(root) {
     return "";
   }
   const sqlFiles = entries.filter((entry) => entry.endsWith(".sql")).sort();
+  const contents = await Promise.all(
+    sqlFiles.map((entry) => readFile(join(root, migrationDir, entry), "utf8")),
+  );
+  return contents.join("\n\n");
+}
+
+async function readMigrationsMatching(root, predicate) {
+  let entries = [];
+  try {
+    entries = await readdir(join(root, migrationDir));
+  } catch {
+    return "";
+  }
+  const sqlFiles = entries
+    .filter((entry) => entry.endsWith(".sql") && predicate(entry))
+    .sort();
   const contents = await Promise.all(
     sqlFiles.map((entry) => readFile(join(root, migrationDir, entry), "utf8")),
   );
@@ -3067,6 +3294,2387 @@ function isV2026AuthRateLimitPolicyCandidate(policy, expectedKeys) {
     return true;
   }
   return policy.policy_key.startsWith("auth.");
+}
+
+function v2029UploadDatabaseChecks(
+  sql,
+  querySQL,
+  repositorySQL = sql,
+  relatedMigrationsSQL = sql,
+  sqlcArchitectureIsStrict = false,
+  variantStorageMigrationSQL = "",
+) {
+  const activeSQL = stripSQLComments(stripGooseDownSections(sql));
+  const activeRepositorySQL = stripSQLComments(
+    stripGooseDownSections(repositorySQL),
+  );
+  const activeRelatedMigrationsSQL = stripSQLComments(
+    stripGooseDownSections(relatedMigrationsSQL),
+  );
+  const createdTableNames = activeCreateTableNames(activeSQL);
+  const definitions = new Map(
+    v2029UploadTables.map((table) => [table, tableDefinition(activeSQL, table)]),
+  );
+  const uploadObject = definitions.get("upload_object") ?? "";
+  const productImageVariant =
+    definitions.get("product_image_variant") ?? "";
+  const uploadGuardPolicy = definitions.get("upload_guard_policy") ?? "";
+  const supportCaseScope =
+    definitions.get("upload_support_case_scope") ?? "";
+  const missingTables = v2029UploadTables.filter(
+    (table) => (definitions.get(table) ?? "") === "",
+  );
+  const tableInventoryIsExact = exactStringSet(
+    createdTableNames,
+    v2029UploadTables,
+  );
+  const requiredScopeColumns = ["tenant_id", "store_id", "outlet_id"];
+  const scopeColumnsAreStrict = v2029UploadTables.every((table) => {
+    const definition = definitions.get(table) ?? "";
+    return requiredScopeColumns.every((column) =>
+      tableHasUUIDNotNullColumn(definition, column),
+    );
+  });
+  const scopeKeysAreStrict =
+    tableHasExactPrimaryKey(uploadObject, [
+      "tenant_id",
+      "store_id",
+      "outlet_id",
+      "upload_id",
+    ]) &&
+    namedForeignKeyMatches(
+      uploadObject,
+      "upload_object_scope_outlet_fkey",
+      ["tenant_id", "store_id", "outlet_id"],
+      "outlet",
+      ["tenant_id", "store_id", "outlet_id"],
+    ) &&
+    namedForeignKeyMatches(
+      uploadObject,
+      "upload_object_uploaded_by_actor_fkey",
+      ["uploaded_by_actor_id"],
+      "auth_actor_identity",
+      ["actor_id"],
+    ) &&
+    namedUniqueConstraintMatches(
+      uploadObject,
+      "upload_object_upload_id_unique",
+      ["upload_id"],
+    ) &&
+    tableHasExactPrimaryKey(productImageVariant, [
+      "tenant_id",
+      "store_id",
+      "outlet_id",
+      "variant_id",
+    ]) &&
+    tableHasExactPrimaryKey(uploadGuardPolicy, [
+      "tenant_id",
+      "store_id",
+      "outlet_id",
+      "guard_key",
+    ]) &&
+    namedForeignKeyMatches(
+      uploadGuardPolicy,
+      "upload_guard_policy_outlet_fkey",
+      ["tenant_id", "store_id", "outlet_id"],
+      "outlet",
+      ["tenant_id", "store_id", "outlet_id"],
+    ) &&
+    namedForeignKeyMatches(
+      uploadGuardPolicy,
+      "upload_guard_policy_updater_actor_fkey",
+      ["updated_by_actor_id"],
+      "auth_actor_identity",
+      ["actor_id"],
+    );
+
+  const expectedPolicyNames = v2029ExpectedPolicyNames;
+  const tenantPolicyTables = [
+    "upload_object",
+    "product_image_variant",
+    "upload_guard_policy",
+  ];
+  const rowSecurityIsStrict =
+    v2029UploadTables.every(
+      (table) =>
+        new RegExp(
+          `\\bALTER\\s+TABLE\\s+${escapeRegExp(table)}\\s+ENABLE\\s+ROW\\s+LEVEL\\s+SECURITY\\s*;`,
+          "i",
+        ).test(activeSQL) &&
+        new RegExp(
+          `\\bALTER\\s+TABLE\\s+${escapeRegExp(table)}\\s+FORCE\\s+ROW\\s+LEVEL\\s+SECURITY\\s*;`,
+          "i",
+        ).test(activeSQL),
+    ) &&
+    v2029UploadTables.every((table) =>
+      exactStringSet(
+        policyNamesForTable(activeSQL, table),
+        expectedPolicyNames.get(table) ?? [],
+      ),
+    ) &&
+    tenantPolicyTables.every((table) => {
+      const policyName = `${table}_tenant_isolation`;
+      return tenantPolicyEnforcesCurrentTenant(
+        policyDefinition(activeSQL, policyName, table),
+      );
+    }) &&
+    Array.from(expectedPolicyNames.entries())
+      .filter(([table]) => !v2029UploadTables.includes(table))
+      .every(([table, policyNames]) =>
+        exactStringSet(policyNamesForTable(activeSQL, table), policyNames),
+      ) &&
+    v2029PlatformPoliciesAreExact(activeSQL);
+  const migrationFinalStateIsStrict = v2029MigrationFinalStateIsStrict(
+    activeSQL,
+    expectedPolicyNames,
+  );
+
+  const uploadConstraintsAreExact =
+    exactInCheckConstraint(
+      uploadObject,
+      "upload_object_kind_check",
+      "kind",
+      ["stock_sheet", "product_image"],
+    ) &&
+    exactInCheckConstraint(
+      uploadObject,
+      "upload_object_state_check",
+      "state",
+      [
+        "requested",
+        "uploaded",
+        "finalize_pending",
+        "scan_queued",
+        "scanning",
+        "processing",
+        "ready",
+        "cancelled",
+        "failed_validation",
+        "failed_processing",
+        "quarantined",
+        "deleted",
+      ],
+    ) &&
+    exactInCheckConstraint(
+      uploadObject,
+      "upload_object_scan_state_check",
+      "scan_state",
+      ["not_required", "queued", "clean", "infected", "failed"],
+    ) &&
+    exactInCheckConstraint(
+      uploadObject,
+      "upload_object_processing_state_check",
+      "processing_state",
+      [
+        "not_started",
+        "queued",
+        "in_progress",
+        "blocked_by_policy",
+        "complete",
+        "failed",
+      ],
+    ) &&
+    exactInCheckConstraint(
+      supportCaseScope,
+      "upload_support_case_scope_status_check",
+      "status",
+      ["active", "revoked", "expired"],
+    ) &&
+    exactInCheckConstraint(
+      uploadGuardPolicy,
+      "upload_guard_policy_guard_key_check",
+      "guard_key",
+      [
+        "uploads.stock_sheet.enabled",
+        "uploads.product_image.enabled",
+        "uploads.scan.enforce",
+        "uploads.product_image.public_variants.enabled",
+        "uploads.emergency_pause",
+      ],
+    ) &&
+    exactCheckConstraintMatches(
+      uploadObject,
+      "upload_object_size_check",
+      /^final_size_bytes\s+IS\s+NULL\s+OR\s+final_size_bytes\s*>=\s*0$/i,
+    ) &&
+    exactCheckConstraintMatches(
+      uploadObject,
+      "upload_object_checksum_check",
+      /^content_sha256\s+IS\s+NULL\s+OR\s+octet_length\s*\(\s*content_sha256\s*\)\s*=\s*32$/i,
+    ) &&
+    exactCheckConstraintMatches(
+      uploadObject,
+      "upload_object_work_version_check",
+      /^work_version\s*>=\s*0$/i,
+    ) &&
+    exactCheckConstraintMatches(
+      uploadObject,
+      "upload_object_attempt_count_check",
+      /^attempt_count\s*>=\s*0$/i,
+    ) &&
+    v2029CheckConstraintIsExact(
+      uploadObject,
+      "upload_object_failure_code_check",
+      "failure_code IS NULL OR failure_code ~ '^[a-z0-9_]{1,64}$'",
+    ) &&
+    /(?:^|,)\s*storage_reference_envelope\s+BYTEA\s+NOT\s+NULL\b/i.test(
+      uploadObject,
+    ) &&
+    v2029CheckConstraintIsExact(
+      uploadObject,
+      "upload_object_storage_envelope_check",
+      "octet_length(storage_reference_envelope) > 0",
+    ) &&
+    v2029CheckConstraintIsExact(
+      uploadObject,
+      "upload_object_finalized_metadata_group_check",
+      "num_nonnulls(detected_content_type, final_size_bytes, content_sha256, finalized_at) IN (0, 4)",
+    ) &&
+    v2029CheckConstraintIsExact(
+      uploadObject,
+      "upload_object_prefinalize_metadata_check",
+      "state NOT IN ('requested', 'uploaded') OR num_nonnulls(detected_content_type, final_size_bytes, content_sha256, finalized_at) = 0",
+    ) &&
+    v2029CheckConstraintIsExact(
+      uploadObject,
+      "upload_object_finalized_state_metadata_check",
+      "state NOT IN ('finalize_pending', 'scan_queued', 'scanning', 'processing', 'ready', 'failed_validation', 'failed_processing', 'quarantined') OR (detected_content_type IS NOT NULL AND final_size_bytes IS NOT NULL AND content_sha256 IS NOT NULL AND finalized_at IS NOT NULL)",
+    ) &&
+    v2029CheckConstraintIsExact(
+      uploadObject,
+      "upload_object_lease_pair_check",
+      "(lease_owner IS NULL AND lease_expires_at IS NULL) OR (lease_owner IS NOT NULL AND lease_expires_at IS NOT NULL)",
+    ) &&
+    v2029CheckConstraintIsExact(
+      uploadObject,
+      "upload_object_worker_state_consistency_check",
+      "(state = 'scan_queued' AND scan_state = 'queued' AND processing_state = 'not_started' AND lease_owner IS NULL) OR (state = 'scanning' AND scan_state = 'queued' AND processing_state = 'not_started' AND lease_owner IS NOT NULL) OR (state = 'processing' AND scan_state = 'clean' AND processing_state IN ('queued', 'in_progress', 'blocked_by_policy') AND (processing_state <> 'queued' OR lease_owner IS NULL) AND (processing_state <> 'in_progress' OR lease_owner IS NOT NULL) AND (processing_state <> 'blocked_by_policy' OR kind = 'product_image')) OR state NOT IN ('scan_queued', 'scanning', 'processing')",
+    ) &&
+    namedUniqueConstraintMatches(
+      uploadObject,
+      "upload_object_scope_kind_unique",
+      ["tenant_id", "store_id", "outlet_id", "upload_id", "kind"],
+    );
+
+  const variantLineageIsStrict =
+    v2029CheckConstraintIsExact(
+      productImageVariant,
+      "product_image_variant_parent_kind_check",
+      "parent_kind = 'product_image'",
+    ) &&
+    namedForeignKeyMatches(
+      productImageVariant,
+      "product_image_variant_parent_fkey",
+      [
+        "tenant_id",
+        "store_id",
+        "outlet_id",
+        "parent_upload_id",
+        "parent_kind",
+      ],
+      "upload_object",
+      ["tenant_id", "store_id", "outlet_id", "upload_id", "kind"],
+    ) &&
+    exactInCheckConstraint(
+      productImageVariant,
+      "product_image_variant_name_check",
+      "variant_name",
+      ["thumbnail", "listing", "detail"],
+    ) &&
+    exactCheckConstraintMatches(
+      productImageVariant,
+      "product_image_variant_hash_check",
+      /^octet_length\s*\(\s*content_sha256\s*\)\s*=\s*32$/i,
+    ) &&
+    exactCheckConstraintMatches(
+      productImageVariant,
+      "product_image_variant_dimensions_check",
+      /^width_pixels\s*>\s*0\s+AND\s+height_pixels\s*>\s*0$/i,
+    ) &&
+    namedUniqueConstraintMatches(
+      productImageVariant,
+      "product_image_variant_name_unique",
+      [
+        "tenant_id",
+        "store_id",
+        "outlet_id",
+        "parent_upload_id",
+        "variant_name",
+      ],
+    );
+
+  const supportBindingIsStrict =
+    tableHasExactPrimaryKey(supportCaseScope, [
+      "case_id",
+      "tenant_id",
+      "store_id",
+      "outlet_id",
+      "upload_id",
+    ]) &&
+    namedForeignKeyMatches(
+      supportCaseScope,
+      "upload_support_case_scope_case_fkey",
+      ["case_id"],
+      "auth_support_recovery_case",
+      ["case_id"],
+    ) &&
+    namedForeignKeyMatches(
+      supportCaseScope,
+      "upload_support_case_scope_upload_fkey",
+      ["tenant_id", "store_id", "outlet_id", "upload_id"],
+      "upload_object",
+      ["tenant_id", "store_id", "outlet_id", "upload_id"],
+    ) &&
+    namedForeignKeyMatches(
+      supportCaseScope,
+      "upload_support_case_scope_binder_actor_fkey",
+      ["binder_actor_id"],
+      "auth_actor_identity",
+      ["actor_id"],
+    ) &&
+    namedForeignKeyMatches(
+      supportCaseScope,
+      "upload_support_case_scope_consumed_request_fkey",
+      [
+        "consumed_bind_request_id",
+        "consumed_target_hash",
+        "tenant_id",
+        "case_id",
+        "binder_actor_id",
+      ],
+      "auth_two_person_approval",
+      [
+        "request_id",
+        "target_hash",
+        "tenant_id",
+        "case_id",
+        "requester_actor_id",
+      ],
+    ) &&
+    namedUniqueConstraintMatches(
+      supportCaseScope,
+      "upload_support_case_scope_consumed_request_unique",
+      ["consumed_bind_request_id"],
+    ) &&
+    exactCheckConstraintMatches(
+      supportCaseScope,
+      "upload_support_case_scope_binding_version_check",
+      /^binding_version\s*>=\s*1$/i,
+    ) &&
+    v2029CheckConstraintIsExact(
+      supportCaseScope,
+      "upload_support_case_scope_target_hash_check",
+      "consumed_target_hash ~ '^v1:[A-Za-z0-9_.:-]+:[A-Za-z0-9_-]{32,}$'",
+    ) &&
+    exactCheckConstraintMatches(
+      supportCaseScope,
+      "upload_support_case_scope_expiry_check",
+      /^expires_at\s*>\s*created_at$/i,
+    ) &&
+    v2029CheckConstraintIsExact(
+      supportCaseScope,
+      "upload_support_case_scope_revocation_check",
+      "(status = 'revoked') = (revoked_at IS NOT NULL)",
+    ) &&
+    namedIndexMatches(activeSQL, {
+      name: "auth_two_person_approval_request_target_v2029_idx",
+      table: "auth_two_person_approval",
+      columns: [
+        "request_id",
+        "target_hash",
+        "tenant_id",
+        "case_id",
+        "requester_actor_id",
+      ],
+      unique: true,
+    });
+
+  const requiredIndexes = [
+    {
+      name: "auth_two_person_approval_request_target_v2029_idx",
+      table: "auth_two_person_approval",
+      columns: [
+        "request_id",
+        "target_hash",
+        "tenant_id",
+        "case_id",
+        "requester_actor_id",
+      ],
+      unique: true,
+    },
+    {
+      name: "upload_object_state_scan_work_idx",
+      table: "upload_object",
+      columns: [
+        "state",
+        "scan_state",
+        "next_attempt_at",
+        "lease_expires_at",
+        "tenant_id",
+        "store_id",
+        "outlet_id",
+        "upload_id",
+      ],
+    },
+    {
+      name: "upload_object_processing_work_idx",
+      table: "upload_object",
+      columns: [
+        "state",
+        "processing_state",
+        "next_attempt_at",
+        "lease_expires_at",
+        "tenant_id",
+        "store_id",
+        "outlet_id",
+        "upload_id",
+      ],
+    },
+    {
+      name: "upload_object_checksum_lookup_idx",
+      table: "upload_object",
+      columns: [
+        "tenant_id",
+        "store_id",
+        "outlet_id",
+        "content_sha256",
+      ],
+      predicate: "content_sha256 IS NOT NULL",
+    },
+    {
+      name: "upload_object_uploader_history_idx",
+      table: "upload_object",
+      columns: [
+        "tenant_id",
+        "store_id",
+        "outlet_id",
+        "uploaded_by_actor_id",
+        "created_at DESC",
+      ],
+    },
+    {
+      name: "upload_support_case_scope_exact_idx",
+      table: "upload_support_case_scope",
+      columns: [
+        "case_id",
+        "upload_id",
+        "binder_actor_id",
+        "status",
+        "expires_at",
+      ],
+    },
+  ];
+  const expectedIndexPairs = requiredIndexes.map(
+    (index) => `${index.table}:${index.name}`,
+  );
+  const expectedRepositoryIndexPairs = [
+    ...expectedIndexPairs,
+    "product_image_variant:product_image_variant_opaque_reference_unique",
+  ];
+  const createdIndexPairs = activeCreateIndexPairs(activeSQL);
+  const indexesAreExact =
+    exactStringSet(createdIndexPairs, expectedIndexPairs) &&
+    requiredIndexes.every((expected) => namedIndexMatches(activeSQL, expected));
+  const actionRegistrySeedIsExact = v2029ActionRegistrySeedIsExact(activeSQL);
+  const repositoryFinalStateIsStrict = v2029RepositoryFinalStateIsStrict(
+    activeRepositorySQL,
+    activeRelatedMigrationsSQL,
+    expectedPolicyNames,
+    expectedRepositoryIndexPairs,
+  );
+  const variantStorageMigrationIsExact =
+    v2029VariantStorageMigrationIsExact(variantStorageMigrationSQL);
+  const queryClassificationIsExact =
+    v2029QueryClassificationIsExact(querySQL);
+  const tenantQueryScopeIsStrict = v2029TenantQueryScopeIsStrict(querySQL);
+  const supportAuthorityIsStrict =
+    v2029ViewsAreExact(activeSQL) &&
+    v2029SupportAuthorityConsumersAreStrict(querySQL);
+  const readProjectionQueriesAreStrict =
+    v2029ViewsAreExact(activeSQL) && v2029ReadProjectionQueriesAreStrict(querySQL);
+  const workerRecoveryQueriesAreStrict =
+    v2029WorkerRecoveryQueriesAreStrict(querySQL);
+  const workerTimingContractIsStrict =
+    v2029WorkerTimingFunctionsAreExact(activeSQL) &&
+    v2029WorkerTimingQueriesAreStrict(querySQL);
+  return [
+    check(
+      missingTables.length === 0 && tableInventoryIsExact,
+      "DRIFT-DB-V2-029-UPLOAD-TABLES",
+      "The owned V2-029 migration creates exactly the four upload persistence tables once each.",
+      `Restore the exact V2-029 CREATE TABLE inventory; missing=${missingTables.join(",") || "none"}, created=${createdTableNames.join(",") || "none"}.`,
+      [v2029UploadMigrationPath],
+    ),
+    check(
+      scopeColumnsAreStrict && scopeKeysAreStrict,
+      "DRIFT-DB-V2-029-UPLOAD-SCOPE",
+      "V2-029 upload tables preserve mandatory tenant, store, and outlet scope through composite keys.",
+      "Declare tenant_id, store_id, and outlet_id as UUID NOT NULL on every V2-029 upload table and restore the required composite primary and foreign keys.",
+      [v2029UploadMigrationPath],
+    ),
+    check(
+      rowSecurityIsStrict && workerRecoveryQueriesAreStrict,
+      "DRIFT-DB-V2-029-UPLOAD-RLS",
+      "V2-029 upload tables force exact RLS and keep every durable worker state recoverable.",
+      "Restore the exact tenant/platform policies and the named expired blocked-image discovery/takeover queries; ordinary support-scope access must remain denied.",
+      [v2029UploadMigrationPath, v2029UploadQueriesPath],
+    ),
+    check(
+      uploadConstraintsAreExact,
+      "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+      "V2-029 upload kind, lifecycle, scan, processing, and support-status constraints use exact allowlists.",
+      "Restore the exact V2-029 upload kind, lifecycle, scan, processing, and support-status CHECK allowlists without missing or extra values.",
+      [v2029UploadMigrationPath],
+    ),
+    check(
+      variantLineageIsStrict,
+      "DRIFT-DB-V2-029-VARIANT-LINEAGE",
+      "V2-029 image variants are pinned to same-scope product-image parents and exact variant names.",
+      "Restore the product-image discriminator CHECK, discriminator-bearing same-scope parent foreign key, and exact variant-name allowlist.",
+      [v2029UploadMigrationPath],
+    ),
+    check(
+      supportBindingIsStrict,
+      "DRIFT-DB-V2-029-SUPPORT-BINDING",
+      "V2-029 support bindings preserve exact case, upload, and single-use approval lineage.",
+      "Restore the exact case-upload primary key, support-case/upload/approval foreign keys, and unique consumed approval constraint.",
+      [v2029UploadMigrationPath],
+    ),
+    check(
+      supportAuthorityIsStrict,
+      "DRIFT-DB-V2-029-SUPPORT-AUTHORITY",
+      "V2-029 support retry and resolution consume one exact post-consume authority view.",
+      "Restore the security-invoker/barrier support authority view and keep retry/resolution consumers limited to exact case, upload, actor, and request lookup keys.",
+      [v2029UploadMigrationPath, v2029UploadQueriesPath],
+    ),
+    check(
+      indexesAreExact,
+      "DRIFT-DB-V2-029-UPLOAD-INDEXES",
+      "V2-029 explicit indexes preserve their named scoped order without duplicating constraint-backed lookups.",
+      "Restore each non-redundant named V2-029 index; primary-key and unique-constraint indexes own exact scope, variant-parent, and guard lookups.",
+      [v2029UploadMigrationPath],
+    ),
+    check(
+      queryClassificationIsExact,
+      "DRIFT-DB-V2-029-QUERY-CLASSIFICATION",
+      "Every V2-029 sqlc query is classified exactly once as tenant, worker, or support authority.",
+      "Classify every canonical V2-029 named query exactly once and remove duplicate or unowned query definitions.",
+      [v2029UploadQueriesPath],
+    ),
+    check(
+      tenantQueryScopeIsStrict,
+      "DRIFT-DB-V2-029-TENANT-QUERY-SCOPE",
+      "Every tenant-classified V2-029 query binds tenant, store, and outlet in its mutation source or WHERE predicates.",
+      "Restore explicit tenant_id, store_id, and outlet_id argument binding for every tenant-classified V2-029 query.",
+      [v2029UploadQueriesPath],
+    ),
+    check(
+      workerTimingContractIsStrict,
+      "DRIFT-DB-V2-029-WORKER-TIMING",
+      "V2-029 worker leases, retries, and fenced transitions use bounded database-validated clocks.",
+      "Restore the shared 5-second observed-clock, 2-minute lease, and 5-second-to-5-minute retry helpers on every owning worker query.",
+      [v2029UploadMigrationPath, v2029UploadQueriesPath],
+    ),
+    check(
+      readProjectionQueriesAreStrict,
+      "DRIFT-DB-V2-029-SAFE-QUERY",
+      "V2-029 safe metadata/readiness reads and the internal sealed ready-source read use exact scoped projections without wildcard or extra authority.",
+      "Restore exact allowlisted result columns and tenant/store/outlet/upload predicates on every V2-029 read projection; keep sealed authority confined to the dedicated source query.",
+      [v2029UploadQueriesPath],
+    ),
+    check(
+      sqlcArchitectureIsStrict,
+      "DRIFT-DB-V2-029-SQLC-OWNERSHIP",
+      "V2-029 upload queries have one structurally resolved sqlc owner and a Go-AST-validated alias-only facade.",
+      "Resolve the canonical V2-029 query file from exactly one sqlc query entry and keep the domain-facing Go facade declaration-only.",
+      ["services/core/sqlc*.yaml", v2029QueryFacadePath],
+    ),
+    check(
+      migrationFinalStateIsStrict &&
+        repositoryFinalStateIsStrict &&
+        variantStorageMigrationIsExact,
+      "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE",
+      "The repository preserves V2-029 canonical tables, forced RLS, policies, indexes, and action metadata through final migration state.",
+      "Remove owned or later migration drift affecting V2-029 tables, RLS, policies, indexes, dynamic SQL, or action metadata.",
+      [v2029UploadMigrationPath, v2029VariantStorageMigrationPath, migrationDir],
+    ),
+    check(
+      actionRegistrySeedIsExact,
+      "DRIFT-DB-V2-029-ACTION-REGISTRY",
+      "The owned V2-029 migration seeds exactly the disabled-shadow support-case bind action with canonical metadata.",
+      "Seed only v2_029_upload_support_case_bind with the exact V2-026 metadata and deterministic ON CONFLICT synchronization.",
+      [v2029UploadMigrationPath],
+    ),
+  ];
+}
+
+function activeCreateTableNames(sql) {
+  return topLevelSQLStatements(sql)
+    .filter((statement) =>
+      /^CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+)?TABLE\b/i.test(
+        statement,
+      ),
+    )
+    .map((statement, index) => {
+      const match = /^CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?((?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_]*)(?:\s*\.\s*(?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_]*))?)/i.exec(
+        statement,
+      );
+      return match
+        ? normalizeSQLObjectName(match[1] ?? "")
+        : `__unparsed_create_table_${index}`;
+    });
+}
+
+function activeCreateIndexPairs(sql) {
+  return topLevelSQLStatements(sql)
+    .filter((statement) =>
+      /^CREATE\s+(?:UNIQUE\s+)?INDEX\b/i.test(statement),
+    )
+    .map((statement, index) => {
+      const match = /^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+ON\s+([A-Za-z_][A-Za-z0-9_]*)\b/i.exec(
+        oneLine(statement),
+      );
+      return match
+        ? `${(match[2] ?? "").toLowerCase()}:${(match[1] ?? "").toLowerCase()}`
+        : `__unparsed_create_index_${index}`;
+    });
+}
+
+function v2029ActionRegistrySeedIsExact(sql) {
+  const statements = topLevelSQLStatements(sql).filter((statement) =>
+    /^INSERT\s+INTO\s+auth_step_up_action\b/i.test(statement),
+  );
+  if (statements.length !== 1) {
+    return false;
+  }
+  const statement = statements[0];
+  const columns = /^INSERT\s+INTO\s+auth_step_up_action\s*\(([^)]*)\)\s*VALUES\b/i.exec(
+    statement,
+  )?.[1];
+  if (
+    !columns ||
+    !sqlColumnListMatches(columns, [
+      "action_key",
+      "owner_spec_id",
+      "capability",
+      "allowed_actor_types",
+      "proof_policy",
+      "ttl_seconds",
+      "target_binding",
+      "two_person_policy",
+      "route_patterns",
+      "audit_event",
+      "enabled",
+      "enforcement_mode",
+      "registry_version",
+    ])
+  ) {
+    return false;
+  }
+  const seededKeys = Array.from(
+    statement.matchAll(/\(\s*['"]([a-z][a-z0-9_]*)['"]\s*,/gi),
+  ).map((match) => match[1] ?? "");
+  const tuple = new RegExp(
+    [
+      String.raw`\(\s*${sqlLiteralPattern("v2_029_upload_support_case_bind")}`,
+      sqlLiteralPattern("V2-029"),
+      sqlLiteralPattern("upload.metadata_read"),
+      sqlArrayPattern(["platform_member"]),
+      sqlLiteralPattern("staff_strong_plus_two_person"),
+      String.raw`120`,
+      sqlLiteralPattern("resource"),
+      sqlLiteralPattern("required"),
+      sqlArrayPattern(["CLI upload-access-provision bind"]),
+      sqlLiteralPattern("auth.step_up.consumed"),
+      String.raw`false`,
+      sqlLiteralPattern("shadow"),
+      String.raw`1\s*\)`,
+    ].join(String.raw`\s*,\s*`),
+    "i",
+  );
+  const conflict = /ON\s+CONFLICT\s*\(\s*action_key\s*\)\s+DO\s+UPDATE\s+SET\s+([\s\S]*)$/i.exec(
+    statement,
+  );
+  if (!exactStringSet(seededKeys, ["v2_029_upload_support_case_bind"]) || !tuple.test(statement) || !conflict) {
+    return false;
+  }
+  const assignments = (conflict[1] ?? "")
+    .split(",")
+    .map((assignment) => oneLine(assignment).toLowerCase())
+    .filter(Boolean);
+  return exactStringSet(assignments, [
+    "owner_spec_id = excluded.owner_spec_id",
+    "capability = excluded.capability",
+    "allowed_actor_types = excluded.allowed_actor_types",
+    "proof_policy = excluded.proof_policy",
+    "ttl_seconds = excluded.ttl_seconds",
+    "target_binding = excluded.target_binding",
+    "two_person_policy = excluded.two_person_policy",
+    "route_patterns = excluded.route_patterns",
+    "audit_event = excluded.audit_event",
+    "enabled = excluded.enabled",
+    "enforcement_mode = excluded.enforcement_mode",
+    "registry_version = excluded.registry_version",
+    "disabled_at = null",
+    "disabled_reason = null",
+    "disabled_by_actor_id = null",
+  ]);
+}
+
+function activeCreatePolicyPairs(sql) {
+  return topLevelSQLStatements(sql)
+    .filter((statement) => /^CREATE\s+POLICY\b/i.test(statement))
+    .map((statement, index) => {
+      const match = /^CREATE\s+POLICY\s+([A-Za-z_][A-Za-z0-9_]*)\s+ON\s+([A-Za-z_][A-Za-z0-9_]*)\b/i.exec(
+        oneLine(statement),
+      );
+      return match
+        ? `${(match[2] ?? "").toLowerCase()}:${(match[1] ?? "").toLowerCase()}`
+        : `__unparsed_create_policy_${index}`;
+    });
+}
+
+function v2029RepositoryFinalStateIsStrict(
+  sql,
+  relatedSQL,
+  expectedPolicyNames,
+  expectedIndexPairs,
+) {
+  const statements = topLevelSQLStatements(sql);
+  const relatedStatements = topLevelSQLStatements(relatedSQL);
+  const expectedPolicyPairs = Array.from(expectedPolicyNames.entries()).flatMap(
+    ([table, policies]) =>
+      policies.map((policyName) => `${table}:${policyName}`),
+  );
+  const policyNames = expectedPolicyPairs.map((pair) => pair.split(":")[1]);
+  const indexNames = expectedIndexPairs.map((pair) => pair.split(":")[1]);
+  const ownedIdentifiers = [
+    ...v2029UploadTables,
+    ...policyNames,
+    ...indexNames,
+    "v2_029_upload_support_case_bind",
+    v2029ApprovalTransitionTrigger,
+    ...v2029ExpectedViewNames,
+    ...v2029ExpectedFunctionNames,
+  ];
+  const repositoryTableInventory = activeCreateTableNames(sql).filter(
+    v2029TableNameIsCandidate,
+  );
+  const relatedTableInventory = activeCreateTableNames(relatedSQL);
+  const ownedPolicyInventory = activeCreatePolicyPairs(sql).filter((pair) => {
+    const [table, policyName] = pair.split(":");
+    return (
+      v2029UploadTables.includes(table ?? "") ||
+      (v2029ExpectedPolicyNames.has(table ?? "") &&
+        /_v2029_upload_/i.test(policyName ?? ""))
+    );
+  });
+  const relatedPolicyInventory = activeCreatePolicyPairs(relatedSQL);
+  const ownedIndexInventory = activeCreateIndexPairs(sql).filter((pair) => {
+    const [table, indexName] = pair.split(":");
+    return (
+      v2029UploadTables.includes(table ?? "") ||
+      (table === "auth_two_person_approval" &&
+        indexName === "auth_two_person_approval_request_target_v2029_idx")
+    );
+  });
+  const relatedIndexInventory = activeCreateIndexPairs(relatedSQL);
+  const ownedFunctionInventory = v2029FunctionInventory(statements);
+  const relatedFunctionInventory = v2029FunctionInventory(relatedStatements);
+  const ownedTriggerInventory = v2029TriggerInventory(statements);
+  const relatedTriggerInventory = v2029TriggerInventory(relatedStatements);
+  const ownedViewInventory = v2029ViewInventory(
+    v2029EffectiveViewStatements(statements),
+  );
+  const relatedViewInventory = v2029ViewInventory(
+    v2029EffectiveViewStatements(relatedStatements),
+  );
+  const ownedRLSInventory = v2029RLSInventory(statements);
+  const relatedRLSInventory = v2029RLSInventory(relatedStatements);
+  const expectedRLSInventory = v2029UploadTables.flatMap((table) => [
+    `${table}:ENABLE`,
+    `${table}:FORCE`,
+  ]);
+  const repositoryRelevantStatements = statements.filter((statement) =>
+    sqlMentionsAnyIdentifier(
+      v2029IdentifierInspectionText(statement),
+      ownedIdentifiers,
+    ),
+  );
+  const relatedRelevantStatements = relatedStatements.filter((statement) =>
+    sqlMentionsAnyIdentifier(v2029InspectionText(statement), ownedIdentifiers),
+  );
+  const relatedRegistryMutations = relatedStatements.filter((statement) =>
+    v2029RegistryMutationStatement(statement),
+  );
+  const actionScopedRegistryMutations = statements.filter((statement) =>
+    v2029ActionScopedRegistryMutation(statement),
+  );
+  const globalRegistryDestructive = statements.filter((statement) =>
+    v2029GlobalRegistryDestructiveStatement(statement),
+  );
+  return (
+    exactStringSet(repositoryTableInventory, v2029UploadTables) &&
+    exactStringSet(relatedTableInventory, v2029UploadTables) &&
+    exactStringSet(ownedPolicyInventory, expectedPolicyPairs) &&
+    exactStringSet(relatedPolicyInventory, expectedPolicyPairs) &&
+    exactStringSet(ownedIndexInventory, expectedIndexPairs) &&
+    exactStringSet(relatedIndexInventory, expectedIndexPairs) &&
+    exactStringSet(ownedFunctionInventory, v2029ExpectedFunctionNames) &&
+    exactStringSet(relatedFunctionInventory, v2029ExpectedFunctionNames) &&
+    exactStringSet(ownedTriggerInventory, [v2029ApprovalTransitionTrigger]) &&
+    exactStringSet(relatedTriggerInventory, [v2029ApprovalTransitionTrigger]) &&
+    exactStringSet(ownedViewInventory, v2029ExpectedViewNames) &&
+    exactStringSet(relatedViewInventory, v2029ExpectedViewNames) &&
+    v2029EffectiveViewsAreExact(sql) &&
+    v2029EffectiveViewsAreExact(relatedSQL) &&
+    v2029AuthorityFunctionsAreExact(sql) &&
+    v2029AuthorityFunctionsAreExact(relatedSQL) &&
+    v2029WorkerTimingFunctionsAreExact(sql) &&
+    v2029WorkerTimingFunctionsAreExact(relatedSQL) &&
+    v2029WorkerEligibilityFunctionIsExact(sql) &&
+    v2029WorkerEligibilityFunctionIsExact(relatedSQL) &&
+    exactStringSet(ownedRLSInventory, expectedRLSInventory) &&
+    exactStringSet(relatedRLSInventory, expectedRLSInventory) &&
+    relatedRegistryMutations.length === 1 &&
+    v2029ActionRegistrySeedIsExact(relatedRegistryMutations[0] ?? "") &&
+    actionScopedRegistryMutations.length === 1 &&
+    v2029ActionRegistrySeedIsExact(
+      actionScopedRegistryMutations[0] ?? "",
+    ) &&
+    globalRegistryDestructive.length === 0 &&
+    repositoryRelevantStatements.every((statement) =>
+      v2029RepositoryStatementIsCanonical(
+        statement,
+        expectedPolicyPairs,
+        expectedIndexPairs,
+      ),
+    ) &&
+    relatedRelevantStatements.every((statement) =>
+      v2029RepositoryStatementIsCanonical(
+        statement,
+        expectedPolicyPairs,
+        expectedIndexPairs,
+      ),
+    )
+  );
+}
+
+function v2029FunctionInventory(statements) {
+  return statements
+    .map(v2029CreatedFunctionName)
+    .filter((name) => name !== "");
+}
+
+function v2029CreatedFunctionName(statement) {
+  const match =
+    /^CREATE\s+OR\s+REPLACE\s+FUNCTION\s+(v2029_[A-Za-z0-9_]+)\s*\(/i.exec(
+      oneLine(statement),
+    );
+  return (match?.[1] ?? "").toLowerCase();
+}
+
+function v2029TriggerInventory(statements) {
+  return statements
+    .filter(
+      (statement) =>
+        /^CREATE\s+TRIGGER\b/i.test(oneLine(statement)) &&
+        /\bv2029_/i.test(v2029InspectionText(statement)) &&
+        /\bauth_two_person_approval\b/i.test(
+          v2029InspectionText(statement),
+        ),
+    )
+    .map((statement, index) => {
+      const match =
+        /^CREATE\s+TRIGGER\s+([A-Za-z_][A-Za-z0-9_]*)\s+BEFORE\s+UPDATE\s+ON\s+auth_two_person_approval\s+FOR\s+EACH\s+ROW\s+EXECUTE\s+FUNCTION\s+v2029_guard_upload_two_person_transition\s*\(\s*\)$/i.exec(
+          oneLine(statement),
+        );
+      return match
+        ? (match[1] ?? "").toLowerCase()
+        : `__invalid_v2029_trigger_${index}`;
+    });
+}
+
+function v2029ViewInventory(statements) {
+  return statements
+    .map((statement) => {
+      const match = /^CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+(v2029_[A-Za-z0-9_]+)\b/i.exec(
+        oneLine(statement),
+      );
+      return (match?.[1] ?? "").toLowerCase();
+    })
+    .filter((name) => name !== "");
+}
+
+function v2029ViewsAreExact(
+  sql,
+  safeProjectionColumns = v2029BaseSafeUploadProjectionColumns,
+) {
+  const statements = topLevelSQLStatements(sql);
+  const viewStatements = statements.filter((statement) =>
+    /^CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+v2029_/i.test(oneLine(statement)),
+  );
+  return (
+    exactStringSet(v2029ViewInventory(viewStatements), v2029ExpectedViewNames) &&
+    v2029SafeMetadataViewIsExact(
+      viewStatements.find((statement) =>
+        /^CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+v2029_upload_safe_metadata\b/i.test(
+          oneLine(statement),
+        ),
+      ) ?? "",
+      safeProjectionColumns,
+    ) &&
+    v2029SupportAuthorityViewIsExact(
+      viewStatements.find((statement) =>
+        /^CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+v2029_upload_support_authority\b/i.test(
+          oneLine(statement),
+        ),
+      ) ?? "",
+    )
+  );
+}
+
+function v2029EffectiveViewStatements(statements) {
+  const effective = new Map();
+  for (const statement of statements) {
+    const name = v2029ViewInventory([statement])[0] ?? "";
+    if (name !== "") {
+      effective.set(name, statement);
+    }
+  }
+  return Array.from(effective.values());
+}
+
+function v2029EffectiveViewsAreExact(sql) {
+  const statements = v2029EffectiveViewStatements(topLevelSQLStatements(sql));
+  return v2029ViewsAreExact(
+    statements.map((statement) => `${statement};`).join("\n"),
+    v2029SafeUploadProjectionColumns,
+  );
+}
+
+function v2029ViewStatementIsCanonical(statement) {
+  const viewName = v2029ViewInventory([statement])[0] ?? "";
+  if (viewName === "v2029_upload_safe_metadata") {
+    return v2029SafeMetadataViewIsExact(
+      statement,
+      v2029BaseSafeUploadProjectionColumns,
+    ) || v2029SafeMetadataViewIsExact(statement, v2029SafeUploadProjectionColumns);
+  }
+  if (viewName === "v2029_upload_support_authority") {
+    return v2029SupportAuthorityViewIsExact(statement);
+  }
+  return false;
+}
+
+function v2029SafeMetadataViewIsExact(
+  statement,
+  expectedColumns = v2029BaseSafeUploadProjectionColumns,
+) {
+  const parsed =
+    /^CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+v2029_upload_safe_metadata\s+WITH\s*\(([^)]*)\)\s+AS\s+SELECT\s+([\s\S]*?)\s+FROM\s+upload_object\s+WHERE\s+([\s\S]*)$/i.exec(
+      stripSQLComments(statement).trim(),
+    );
+  if (!parsed || !v2029ViewOptionsAreExact(parsed[1] ?? "")) {
+    return false;
+  }
+  const columns = (parsed[2] ?? "")
+    .split(",")
+    .map((column) => oneLine(column).toLowerCase())
+    .filter(Boolean);
+  const predicates = splitTopLevelAnd(oneLine(parsed[3] ?? ""));
+  return (
+    exactStringSet(columns, expectedColumns) &&
+    predicates.length === 2 &&
+    v2029SQLExpressionIsExact(predicates[0] ?? "", "state <> 'deleted'") &&
+    v2029SQLExpressionIsExact(predicates[1] ?? "", "deleted_at IS NULL")
+  );
+}
+
+function v2029SupportAuthorityViewIsExact(statement) {
+  if (!v2029ViewOptionsAreExact(
+    /^CREATE\s+VIEW\s+v2029_upload_support_authority\s+WITH\s*\(([^)]*)\)/i.exec(
+      stripSQLComments(statement).trim(),
+    )?.[1] ?? "",
+  )) {
+    return false;
+  }
+  return (
+    createHash("sha256")
+      .update(oneLine(stripSQLComments(statement)), "utf8")
+      .digest("hex") === v2029SupportAuthorityViewSHA256
+  );
+}
+
+function v2029ViewOptionsAreExact(options) {
+  return exactStringSet(
+    options
+      .split(",")
+      .map((option) => oneLine(option).toLowerCase().replace(/\s*=\s*/g, "="))
+      .filter(Boolean),
+    ["security_barrier=true", "security_invoker=true"],
+  );
+}
+
+function v2029RLSInventory(statements) {
+  return statements
+    .map((statement) =>
+      /^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+(ENABLE|FORCE)\s+ROW\s+LEVEL\s+SECURITY$/i.exec(
+        oneLine(statement),
+      ),
+    )
+    .filter(
+      (match) =>
+        match && v2029UploadTables.includes((match[1] ?? "").toLowerCase()),
+    )
+    .map(
+      (match) =>
+        `${(match?.[1] ?? "").toLowerCase()}:${(match?.[2] ?? "").toUpperCase()}`,
+    );
+}
+
+function v2029TableNameIsCandidate(tableName) {
+  return (
+    v2029UploadTables.includes(tableName) ||
+    /(?:^|_)v2_029(?:_|$)/i.test(tableName)
+  );
+}
+
+function v2029IdentifierInspectionText(sql) {
+  return decodePostgresUnicodeEscapes(stripSQLStringLiterals(sql));
+}
+
+function v2029InspectionText(sql) {
+  const literals = sqlStringLiterals(sql);
+  return [sql, literals.join(""), literals.join(" ")]
+    .map(decodePostgresUnicodeEscapes)
+    .join(" ");
+}
+
+function decodePostgresUnicodeEscapes(value) {
+  return value.replace(
+    /\\(?:\+([0-9A-Fa-f]{6})|([0-9A-Fa-f]{4}))/g,
+    (_match, longCodePoint, shortCodePoint) => {
+      const parsed = Number.parseInt(longCodePoint || shortCodePoint, 16);
+      return Number.isSafeInteger(parsed) && parsed <= 0x10ffff
+        ? String.fromCodePoint(parsed)
+        : _match;
+    },
+  );
+}
+
+function v2029RegistryMutationStatement(statement) {
+  const normalized = oneLine(statement);
+  if (!/\bauth_step_up_action\b/i.test(v2029InspectionText(statement))) {
+    return false;
+  }
+  return /^(?:INSERT|UPDATE|DELETE|MERGE|WITH|DO|CALL|SELECT|TRUNCATE|ALTER|DROP)\b/i.test(
+    normalized,
+  );
+}
+
+function v2029ActionScopedRegistryMutation(statement) {
+  return (
+    v2029RegistryMutationStatement(statement) &&
+    sqlMentionsAnyIdentifier(v2029InspectionText(statement), [
+      "v2_029_upload_support_case_bind",
+    ])
+  );
+}
+
+function v2029GlobalRegistryDestructiveStatement(statement) {
+  const inspection = v2029InspectionText(statement);
+  return (
+    /\bauth_step_up_action\b/i.test(inspection) &&
+    /\b(?:TRUNCATE|DROP)\b/i.test(inspection) &&
+    /^(?:TRUNCATE|DROP|DO|CALL|SELECT|WITH)\b/i.test(oneLine(statement))
+  );
+}
+
+function sqlMentionsAnyIdentifier(sql, identifiers) {
+  return identifiers.some((identifier) =>
+    new RegExp(`(?:^|[^A-Za-z0-9_])${escapeRegExp(identifier)}(?:$|[^A-Za-z0-9_])`, "i").test(
+      sql,
+    ),
+  );
+}
+
+function v2029RepositoryStatementIsCanonical(
+  statement,
+  expectedPolicyPairs,
+  expectedIndexPairs,
+) {
+  const normalized = oneLine(statement);
+  if (v2029VariantStorageStatementIsCanonical(statement)) {
+    return true;
+  }
+  const table = /^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(/i.exec(
+    normalized,
+  );
+  if (table) {
+    return v2029UploadTables.includes((table[1] ?? "").toLowerCase());
+  }
+  const policy = /^CREATE\s+POLICY\s+([A-Za-z_][A-Za-z0-9_]*)\s+ON\s+([A-Za-z_][A-Za-z0-9_]*)\b/i.exec(
+    normalized,
+  );
+  if (policy) {
+    return expectedPolicyPairs.includes(
+      `${(policy[2] ?? "").toLowerCase()}:${(policy[1] ?? "").toLowerCase()}`,
+    );
+  }
+  const index = /^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+ON\s+([A-Za-z_][A-Za-z0-9_]*)\b/i.exec(
+    normalized,
+  );
+  if (index) {
+    return expectedIndexPairs.includes(
+      `${(index[2] ?? "").toLowerCase()}:${(index[1] ?? "").toLowerCase()}`,
+    );
+  }
+  const rls = /^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+(ENABLE|FORCE)\s+ROW\s+LEVEL\s+SECURITY$/i.exec(
+    normalized,
+  );
+  if (rls) {
+    return v2029UploadTables.includes((rls[1] ?? "").toLowerCase());
+  }
+  if (/^INSERT\s+INTO\s+auth_step_up_action\b/i.test(normalized)) {
+    return v2029ActionRegistrySeedIsExact(statement);
+  }
+  if (/^CREATE\s+TRIGGER\b/i.test(normalized)) {
+    return exactStringSet(v2029TriggerInventory([statement]), [
+      v2029ApprovalTransitionTrigger,
+    ]);
+  }
+  if (/^CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+v2029_/i.test(normalized)) {
+    return v2029ViewStatementIsCanonical(statement);
+  }
+  const functionName = v2029CreatedFunctionName(statement);
+  if (functionName !== "") {
+    return (
+      v2029ExpectedFunctionNames.includes(functionName) &&
+      !/\bSECURITY\s+DEFINER\b/i.test(normalized)
+    );
+  }
+  return false;
+}
+
+const v2029VariantStorageStatements = [
+  `ALTER TABLE product_image_variant
+     ADD COLUMN storage_reference_envelope bytea,
+     ADD COLUMN opaque_reference char(64)`,
+  `ALTER TABLE product_image_variant
+     ADD CONSTRAINT product_image_variant_storage_ref_bounded
+     CHECK (storage_reference_envelope IS NULL OR octet_length(storage_reference_envelope) BETWEEN 64 AND 4096),
+     ADD CONSTRAINT product_image_variant_opaque_reference_check
+     CHECK (opaque_reference IS NULL OR opaque_reference ~ '^[0-9a-f]{64}$')`,
+  `CREATE UNIQUE INDEX product_image_variant_opaque_reference_unique
+     ON product_image_variant (opaque_reference)
+     WHERE opaque_reference IS NOT NULL`,
+  `COMMENT ON COLUMN product_image_variant.storage_reference_envelope IS
+     'Internal authenticated exact-version provider authority; forbidden from safe/public projections.'`,
+  `COMMENT ON COLUMN product_image_variant.opaque_reference IS
+     'Canonical lowercase lookup token authenticated with the full unchanged public reference.'`,
+];
+
+function v2029VariantStorageStatementIsCanonical(statement) {
+  return v2029VariantStorageStatements.some((expected) =>
+    v2029SQLExpressionIsExact(statement, expected),
+  );
+}
+
+function v2029VariantStorageMigrationIsExact(sql) {
+  if (!/--\s*\+goose\s+Up\b/i.test(sql) || !/--\s*\+goose\s+Down\b/i.test(sql)) {
+    return false;
+  }
+  const activeStatements = topLevelSQLStatements(
+    stripSQLComments(stripGooseDownSections(sql)),
+  );
+  const matchedStatements = activeStatements.map((statement) =>
+    v2029VariantStorageStatements.findIndex((expected) =>
+      v2029SQLExpressionIsExact(statement, expected),
+    ),
+  );
+  const downSQL = stripSQLComments(
+    sql.slice(sql.search(/--\s*\+goose\s+Down\b/i)),
+  );
+  return (
+    activeStatements.length === v2029VariantStorageStatements.length &&
+    exactStringSet(
+      matchedStatements.map(String),
+      v2029VariantStorageStatements.map((_, index) => String(index)),
+    ) &&
+    !/\b(?:ALTER|CREATE|DELETE|DROP|INSERT|TRUNCATE|UPDATE)\b/i.test(downSQL)
+  );
+}
+
+function v2029MigrationFinalStateIsStrict(sql, expectedPolicyNames) {
+  const statements = topLevelSQLStatements(sql);
+  const statementsAreOwned = statements.every(v2029OwnedStatementIsAllowed);
+  const alterTableStatements = statements.filter((statement) =>
+    /^ALTER\s+TABLE\b/i.test(statement),
+  );
+  const actualRLSStatements = alterTableStatements.map((statement, index) => {
+    const match = /^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+(ENABLE|FORCE)\s+ROW\s+LEVEL\s+SECURITY$/i.exec(
+      oneLine(statement),
+    );
+    return match
+      ? `${(match[1] ?? "").toLowerCase()}:${(match[2] ?? "").toUpperCase()}`
+      : `__invalid_alter_table_${index}`;
+  });
+  const expectedRLSStatements = v2029UploadTables.flatMap((table) => [
+    `${table}:ENABLE`,
+    `${table}:FORCE`,
+  ]);
+  const rlsInventoryIsExact = exactStringSet(
+    actualRLSStatements,
+    expectedRLSStatements,
+  );
+
+  const forbiddenFinalStateStatement = statements.some((statement) =>
+    /^(?:ALTER\s+POLICY|DROP\s+POLICY|DROP\s+TABLE|ALTER\s+INDEX|DROP\s+INDEX|ALTER\s+TRIGGER|DROP\s+TRIGGER|ALTER\s+VIEW|DROP\s+VIEW)\b/i.test(
+      oneLine(statement),
+    ),
+  );
+  const createPolicyStatements = statements.filter((statement) =>
+    /^CREATE\s+POLICY\b/i.test(statement),
+  );
+  const actualPolicyPairs = createPolicyStatements.map((statement, index) => {
+    const match = /^CREATE\s+POLICY\s+([A-Za-z_][A-Za-z0-9_]*)\s+ON\s+([A-Za-z_][A-Za-z0-9_]*)\b/i.exec(
+      oneLine(statement),
+    );
+    return match
+      ? `${(match[2] ?? "").toLowerCase()}:${(match[1] ?? "").toLowerCase()}`
+      : `__unparsed_create_policy_${index}`;
+  });
+  const expectedPolicyPairs = Array.from(expectedPolicyNames.entries()).flatMap(
+    ([table, policies]) =>
+      policies.map((policyName) => `${table}:${policyName}`),
+  );
+  const policyInventoryIsExact = exactStringSet(
+    actualPolicyPairs,
+    expectedPolicyPairs,
+  );
+  const functionInventoryIsExact = exactStringSet(
+    v2029FunctionInventory(statements),
+    v2029ExpectedFunctionNames,
+  );
+  const triggerInventoryIsExact = exactStringSet(
+    v2029TriggerInventory(statements),
+    [v2029ApprovalTransitionTrigger],
+  );
+  const viewInventoryIsExact = exactStringSet(
+    v2029ViewInventory(statements),
+    v2029ExpectedViewNames,
+  );
+  return (
+    statementsAreOwned &&
+    rlsInventoryIsExact &&
+    !forbiddenFinalStateStatement &&
+    policyInventoryIsExact &&
+    functionInventoryIsExact &&
+    triggerInventoryIsExact &&
+    viewInventoryIsExact &&
+    v2029ViewsAreExact(sql) &&
+    v2029AuthorityFunctionsAreExact(sql) &&
+    v2029WorkerTimingFunctionsAreExact(sql) &&
+    v2029WorkerEligibilityFunctionIsExact(sql)
+  );
+}
+
+function v2029OwnedStatementIsAllowed(statement) {
+  const normalized = oneLine(statement);
+  return (
+    /^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[A-Za-z_][A-Za-z0-9_]*\s*\(/i.test(
+      normalized,
+    ) ||
+    /^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?[A-Za-z_][A-Za-z0-9_]*\s+ON\s+[A-Za-z_][A-Za-z0-9_]*\s*\(/i.test(
+      normalized,
+    ) ||
+    /^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?[A-Za-z_][A-Za-z0-9_]*\s+(?:ENABLE|FORCE)\s+ROW\s+LEVEL\s+SECURITY$/i.test(
+      normalized,
+    ) ||
+    /^CREATE\s+POLICY\s+[A-Za-z_][A-Za-z0-9_]*\s+ON\s+[A-Za-z_][A-Za-z0-9_]*\b/i.test(
+      normalized,
+    ) ||
+    exactStringSet(v2029TriggerInventory([statement]), [
+      v2029ApprovalTransitionTrigger,
+    ]) ||
+    (/^CREATE\s+VIEW\s+v2029_/i.test(normalized) &&
+      v2029ViewStatementIsCanonical(statement)) ||
+    v2029ExpectedFunctionNames.includes(v2029CreatedFunctionName(statement)) ||
+    /^INSERT\s+INTO\s+auth_step_up_action\b/i.test(normalized)
+  );
+}
+
+function topLevelSQLStatements(sql) {
+  const statements = [];
+  let start = 0;
+  let inSingleQuote = false;
+  let inDoubleQuote = false;
+  let dollarTag = "";
+  for (let index = 0; index < sql.length; index++) {
+    if (dollarTag !== "") {
+      if (sql.startsWith(dollarTag, index)) {
+        index += dollarTag.length - 1;
+        dollarTag = "";
+      }
+      continue;
+    }
+    const char = sql[index];
+    const next = sql[index + 1];
+    if (inSingleQuote) {
+      if (char === "'" && next === "'") {
+        index++;
+        continue;
+      }
+      if (char === "'") {
+        inSingleQuote = false;
+      }
+      continue;
+    }
+    if (inDoubleQuote) {
+      if (char === '"' && next === '"') {
+        index++;
+        continue;
+      }
+      if (char === '"') {
+        inDoubleQuote = false;
+      }
+      continue;
+    }
+    if (char === "'") {
+      inSingleQuote = true;
+      continue;
+    }
+    if (char === '"') {
+      inDoubleQuote = true;
+      continue;
+    }
+    if (char === "$") {
+      const match = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.exec(
+        sql.slice(index),
+      );
+      if (match) {
+        dollarTag = match[0];
+        index += dollarTag.length - 1;
+        continue;
+      }
+    }
+    if (char === ";") {
+      const statement = sql.slice(start, index).trim();
+      if (statement !== "") {
+        statements.push(statement);
+      }
+      start = index + 1;
+    }
+  }
+  if (inSingleQuote || inDoubleQuote || dollarTag !== "") {
+    return [`__unparsed_sql__ ${sql}`];
+  }
+  const trailing = sql.slice(start).trim();
+  if (trailing !== "") {
+    statements.push(trailing);
+  }
+  return statements;
+}
+
+function normalizeSQLObjectName(value) {
+  return value
+    .replace(/\s*\.\s*/g, ".")
+    .split(".")
+    .map((part) => {
+      const trimmed = part.trim();
+      return trimmed.startsWith('"') && trimmed.endsWith('"')
+        ? trimmed.slice(1, -1).replaceAll('""', '"')
+        : trimmed;
+    })
+    .join(".")
+    .toLowerCase();
+}
+
+function tableHasUUIDNotNullColumn(definition, columnName) {
+  return new RegExp(
+    `(?:^|,)\\s*${escapeRegExp(columnName)}\\s+UUID\\s+NOT\\s+NULL\\b`,
+    "i",
+  ).test(definition);
+}
+
+function tableHasExactPrimaryKey(definition, expectedColumns) {
+  const matches = Array.from(
+    definition.matchAll(/\bPRIMARY\s+KEY\s*\(([^)]*)\)/gi),
+  );
+  return (
+    matches.length === 1 &&
+    sqlColumnListMatches(matches[0][1] ?? "", expectedColumns)
+  );
+}
+
+function namedForeignKeyMatches(
+  definition,
+  constraintName,
+  expectedColumns,
+  referencedTable,
+  expectedReferencedColumns,
+) {
+  const pattern = new RegExp(
+    `\\bCONSTRAINT\\s+${escapeRegExp(constraintName)}\\s+FOREIGN\\s+KEY\\s*\\(([^)]*)\\)\\s+REFERENCES\\s+${escapeRegExp(referencedTable)}\\s*\\(([^)]*)\\)`,
+    "gi",
+  );
+  const matches = Array.from(definition.matchAll(pattern));
+  return (
+    matches.length === 1 &&
+    sqlColumnListMatches(matches[0][1] ?? "", expectedColumns) &&
+    sqlColumnListMatches(
+      matches[0][2] ?? "",
+      expectedReferencedColumns,
+    )
+  );
+}
+
+function namedUniqueConstraintMatches(
+  definition,
+  constraintName,
+  expectedColumns,
+) {
+  const pattern = new RegExp(
+    `\\bCONSTRAINT\\s+${escapeRegExp(constraintName)}\\s+UNIQUE\\s*\\(([^)]*)\\)`,
+    "gi",
+  );
+  const matches = Array.from(definition.matchAll(pattern));
+  return (
+    matches.length === 1 &&
+    sqlColumnListMatches(matches[0][1] ?? "", expectedColumns)
+  );
+}
+
+function sqlColumnListMatches(actual, expected) {
+  const actualColumns = actual
+    .split(",")
+    .map((column) => oneLine(column).toLowerCase())
+    .filter(Boolean);
+  const expectedColumns = expected.map((column) => column.toLowerCase());
+  return (
+    actualColumns.length === expectedColumns.length &&
+    actualColumns.every((column, index) => column === expectedColumns[index])
+  );
+}
+
+function exactInCheckConstraint(
+  definition,
+  constraintName,
+  columnName,
+  expectedValues,
+) {
+  const expression = oneLine(
+    stripSQLComments(checkConstraintExpression(definition, constraintName)),
+  );
+  const structure = new RegExp(
+    `^${escapeRegExp(columnName)}\\s+IN\\s*\\(\\s*'(?:[^']|'')*'(?:\\s*,\\s*'(?:[^']|'')*')*\\s*\\)$`,
+    "i",
+  );
+  const actualValues = Array.from(
+    expression.matchAll(/'((?:[^']|'')*)'/g),
+  ).map((match) => (match[1] ?? "").replaceAll("''", "'"));
+  return structure.test(expression) && exactStringSet(actualValues, expectedValues);
+}
+
+function exactCheckConstraintMatches(definition, constraintName, expected) {
+  const expression = oneLine(
+    stripSQLComments(checkConstraintExpression(definition, constraintName)),
+  );
+  return expression !== "" && expected.test(expression);
+}
+
+function exactEqualityCheckConstraint(
+  definition,
+  constraintName,
+  columnName,
+  expectedValue,
+) {
+  const expression = oneLine(
+    stripSQLComments(checkConstraintExpression(definition, constraintName)),
+  );
+  return new RegExp(
+    `^${escapeRegExp(columnName)}\\s*=\\s*'${escapeRegExp(expectedValue)}'$`,
+    "i",
+  ).test(expression);
+}
+
+function namedIndexMatches(sql, expected) {
+  const pattern = new RegExp(
+    `\\bCREATE\\s+(?:(UNIQUE)\\s+)?INDEX\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?${escapeRegExp(expected.name)}\\s+ON\\s+${escapeRegExp(expected.table)}\\s*\\(([^()]*)\\)\\s*(?:WHERE\\s+([^;]+?))?\\s*;`,
+    "gi",
+  );
+  const matches = Array.from(sql.matchAll(pattern));
+  if (
+    matches.length !== 1 ||
+    Boolean(matches[0][1]) !== Boolean(expected.unique) ||
+    !sqlColumnListMatches(matches[0][2] ?? "", expected.columns)
+  ) {
+    return false;
+  }
+  const actualPredicate = oneLine(matches[0][3] ?? "").toLowerCase();
+  const expectedPredicate = oneLine(expected.predicate ?? "").toLowerCase();
+  return actualPredicate === expectedPredicate;
+}
+
+function v2029PlatformPoliciesAreExact(sql) {
+  const platformSentinel =
+    "NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid";
+  const nonPlatformTenant =
+    "NULLIF(current_setting('app.tenant_id', true), '')::uuid <> '00000000-0000-0000-0000-000000000000'::uuid";
+  const workerActor =
+    "current_setting('app.actor_id', true) = 'service:v2-029-upload-worker'";
+  const workerDiscovery = [
+    platformSentinel,
+    workerActor,
+    "current_setting('app.platform_action', true) = 'v2_029_upload_worker_discover'",
+    "v2029_upload_work_discoverable(kind, state, scan_state, processing_state, lease_owner, lease_expires_at, next_attempt_at, now())",
+  ].join(" AND ");
+  const workerResolve = [
+    platformSentinel,
+    workerActor,
+    "current_setting('app.platform_action', true) = 'v2_029_upload_worker_resolve'",
+    "current_setting('app.upload_worker_upload_id', true) = upload_id::text",
+  ].join(" AND ");
+  const workerObserve = [
+    platformSentinel,
+    workerActor,
+    "current_setting('app.platform_action', true) = 'v2_029_upload_worker_observe'",
+    "state = 'scan_queued'",
+    "scan_state = 'queued'",
+  ].join(" AND ");
+  const supportBindContext =
+    "v2029_upload_support_case_context_visible('v2_029_upload_support_case_bind', case_id, upload_id, binder_actor_id)";
+  const supportResolveContext =
+    "v2029_upload_support_case_context_visible('v2_029_upload_support_case_resolve', case_id, upload_id, binder_actor_id)";
+  const supportBindSelect = [
+    supportBindContext,
+    "current_setting('app.two_person_request_id', true) = consumed_bind_request_id::text",
+    "status = 'active'",
+    "expires_at > now()",
+  ].join(" AND ");
+  const supportRevokeUsing = [
+    supportBindContext,
+    "status = 'active'",
+    "expires_at > now()",
+  ].join(" AND ");
+  const supportRevokeCheck = [
+    supportBindContext,
+    "status = 'revoked'",
+    "revoked_at IS NOT NULL",
+  ].join(" AND ");
+  const supportRevokeSelect = [
+    supportBindContext,
+    "status IN ('active', 'revoked')",
+    "(status = 'revoked' OR expires_at > now())",
+  ].join(" AND ");
+  const supportResolveScope = [
+    supportResolveContext,
+    "status = 'active'",
+    "expires_at > now()",
+  ].join(" AND ");
+  const approvalAuthority =
+    "v2029_upload_support_bind_approval_visible(request_id, action_key, tenant_id, case_id, requester_actor_id)";
+  const resolveApproval = [
+    "action_key = 'v2_029_upload_support_case_bind'",
+    "tenant_id IS NOT NULL",
+    "status = 'executed'",
+    "v2029_upload_support_case_context_visible('v2_029_upload_support_case_resolve', case_id, v2029_current_uuid_setting('app.support_upload_id'), requester_actor_id)",
+    "EXISTS ( SELECT 1 FROM upload_support_case_scope binding WHERE binding.case_id = auth_two_person_approval.case_id AND binding.tenant_id = auth_two_person_approval.tenant_id AND binding.upload_id = v2029_current_uuid_setting('app.support_upload_id') AND binding.binder_actor_id = requester_actor_id AND binding.consumed_bind_request_id = request_id AND binding.consumed_target_hash = target_hash AND binding.status = 'active' AND binding.expires_at > now() )",
+  ].join(" AND ");
+  const lifecycleCapability = [
+    "tenant_id IS NULL",
+    "source = 'support_case'",
+    "actor_id = v2029_current_uuid_setting('app.actor_id')",
+    "case_id = v2029_current_uuid_setting('app.support_case_id')",
+    "capability = current_setting('app.two_person_required_capability', true)",
+    "status = 'active'",
+    "(expires_at IS NULL OR expires_at > now())",
+    nonPlatformTenant,
+    "current_setting('app.two_person_lifecycle_action_key', true) = 'v2_029_upload_support_case_bind'",
+    "((current_setting('app.two_person_lifecycle_operation', true) = 'request' AND capability = 'upload.metadata_read') OR (current_setting('app.two_person_lifecycle_operation', true) = 'approve' AND capability = 'governance.approval.approve'))",
+    "v2029_current_uuid_setting('app.two_person_request_id') IS NOT NULL",
+    "NULLIF(current_setting('app.two_person_target_hash', true), '') IS NOT NULL",
+  ].join(" AND ");
+  const lifecycleAuthority =
+    "v2029_upload_two_person_lifecycle_visible(request_id, action_key, target_hash, tenant_id, case_id, requester_actor_id)";
+  const lifecycleSelect = [
+    lifecycleAuthority,
+    "((current_setting('app.two_person_lifecycle_operation', true) = 'request' AND ((status IN ('requested', 'pending_approval', 'approved', 'expired') AND expires_at <= now()) OR (status IN ('requested', 'pending_approval', 'approved') AND expires_at > now()))) OR (current_setting('app.two_person_lifecycle_operation', true) = 'approve' AND status IN ('requested', 'pending_approval', 'approved', 'expired')))",
+  ].join(" AND ");
+  const lifecycleInsert = [
+    "current_setting('app.two_person_lifecycle_operation', true) = 'request'",
+    "request_id = v2029_current_uuid_setting('app.two_person_request_id')",
+    lifecycleAuthority,
+    "status = 'pending_approval'",
+    "approver_actor_id IS NULL",
+    "approved_at IS NULL",
+    "executed_at IS NULL",
+    "expires_at > now()",
+  ].join(" AND ");
+  const lifecycleUpdateUsing = [
+    lifecycleAuthority,
+    "((current_setting('app.two_person_lifecycle_operation', true) = 'approve' AND status IN ('requested', 'pending_approval', 'approved')) OR (current_setting('app.two_person_lifecycle_operation', true) = 'request' AND status IN ('requested', 'pending_approval', 'approved')))",
+  ].join(" AND ");
+  const lifecycleUpdateCheck = [
+    lifecycleAuthority,
+    "((current_setting('app.two_person_lifecycle_operation', true) = 'approve' AND status IN ('approved', 'expired')) OR (current_setting('app.two_person_lifecycle_operation', true) = 'request' AND status = 'expired' AND reason_code = 'two_person_required'))",
+  ].join(" AND ");
+  const proofUseAuthority = [
+    "request_id = v2029_current_uuid_setting('app.two_person_request_id')",
+    "v2029_upload_two_person_lifecycle_proof_use_visible(request_id, tenant_id, case_id)",
+  ].join(" AND ");
+  const supportResolveAuditAuthority = [
+    "tenant_id = '00000000-0000-0000-0000-000000000000'::uuid",
+    platformSentinel,
+    "current_setting('app.platform_action', true) = 'v2_029_upload_support_case_resolve'",
+    "current_setting('app.actor_id', true) = actor_id",
+    "NULLIF(current_setting('app.request_id', true), '')::uuid = request_id",
+    "actor_type = 'platform_member'",
+    "capability = 'upload.metadata_read'",
+    "action = 'authorization.exact_upload_support_case.resolved'",
+    "target_type = 'upload_support_authority'",
+    "decision IN ('allow', 'deny')",
+    "reason IN ('exact_binding_verified', 'hidden')",
+    "safe_diff = jsonb_build_object('authz_outcome', decision, 'response_shape_code', 'object.not_found')",
+    "retention_class = 'security'",
+  ].join(" AND ");
+  const policies = [
+    {
+      name: "upload_object_platform_worker_discover_select",
+      table: "upload_object",
+      command: "SELECT",
+      using: workerDiscovery,
+      withCheck: "",
+    },
+    {
+      name: "upload_object_platform_worker_resolve_select",
+      table: "upload_object",
+      command: "SELECT",
+      using: workerResolve,
+      withCheck: "",
+    },
+    {
+      name: "upload_object_platform_worker_observe_select",
+      table: "upload_object",
+      command: "SELECT",
+      using: workerObserve,
+      withCheck: "",
+    },
+    {
+      name: "auth_actor_capability_v2029_upload_lifecycle_select",
+      table: "auth_actor_capability",
+      command: "SELECT",
+      using: lifecycleCapability,
+      withCheck: "",
+    },
+    {
+      name: "upload_support_case_scope_platform_bind_select",
+      table: "upload_support_case_scope",
+      command: "SELECT",
+      using: supportBindSelect,
+      withCheck: "",
+    },
+    {
+      name: "upload_support_case_scope_platform_bind_insert",
+      table: "upload_support_case_scope",
+      command: "INSERT",
+      using: "",
+      withCheck: supportBindSelect,
+    },
+    {
+      name: "upload_support_case_scope_platform_revoke_select",
+      table: "upload_support_case_scope",
+      command: "SELECT",
+      using: supportRevokeSelect,
+      withCheck: "",
+    },
+    {
+      name: "upload_support_case_scope_platform_revoke_update",
+      table: "upload_support_case_scope",
+      command: "UPDATE",
+      using: supportRevokeUsing,
+      withCheck: supportRevokeCheck,
+    },
+    {
+      name: "upload_support_case_scope_platform_resolve_select",
+      table: "upload_support_case_scope",
+      command: "SELECT",
+      using: supportResolveScope,
+      withCheck: "",
+    },
+    {
+      name: "auth_two_person_approval_v2029_upload_bind_select",
+      table: "auth_two_person_approval",
+      command: "SELECT",
+      using: approvalAuthority,
+      withCheck: "",
+    },
+    {
+      name: "auth_two_person_approval_v2029_upload_lifecycle_select",
+      table: "auth_two_person_approval",
+      command: "SELECT",
+      using: lifecycleSelect,
+      withCheck: "",
+    },
+    {
+      name: "auth_two_person_approval_v2029_upload_lifecycle_insert",
+      table: "auth_two_person_approval",
+      command: "INSERT",
+      using: "",
+      withCheck: lifecycleInsert,
+    },
+    {
+      name: "auth_two_person_approval_v2029_upload_lifecycle_update",
+      table: "auth_two_person_approval",
+      command: "UPDATE",
+      using: lifecycleUpdateUsing,
+      withCheck: lifecycleUpdateCheck,
+    },
+    {
+      name: "auth_two_person_approval_v2029_upload_bind_update",
+      table: "auth_two_person_approval",
+      command: "UPDATE",
+      using: approvalAuthority,
+      withCheck: approvalAuthority,
+    },
+    {
+      name: "auth_two_person_approval_v2029_upload_resolve_select",
+      table: "auth_two_person_approval",
+      command: "SELECT",
+      using: resolveApproval,
+      withCheck: "",
+    },
+    {
+      name: "auth_two_person_approval_proof_use_v2029_upload_lifecycle_select",
+      table: "auth_two_person_approval_proof_use",
+      command: "SELECT",
+      using: proofUseAuthority,
+      withCheck: "",
+    },
+    {
+      name: "auth_two_person_approval_proof_use_v2029_upload_lifecycle_insert",
+      table: "auth_two_person_approval_proof_use",
+      command: "INSERT",
+      using: "",
+      withCheck: proofUseAuthority,
+    },
+    {
+      name: "auth_two_person_approval_proof_use_v2029_upload_lifecycle_delete",
+      table: "auth_two_person_approval_proof_use",
+      command: "DELETE",
+      using: proofUseAuthority,
+      withCheck: "",
+    },
+    {
+      name: "api_audit_log_v2029_upload_support_resolve_select",
+      table: "api_audit_log",
+      command: "SELECT",
+      using: supportResolveAuditAuthority,
+      withCheck: "",
+    },
+    {
+      name: "api_audit_log_v2029_upload_support_resolve_insert",
+      table: "api_audit_log",
+      command: "INSERT",
+      using: "",
+      withCheck: supportResolveAuditAuthority,
+    },
+  ];
+  return (
+    policies.every((policy) => v2029PolicyMatchesExact(sql, policy)) &&
+    v2029AuthorityFunctionsAreExact(sql, platformSentinel) &&
+    v2029WorkerTimingFunctionsAreExact(sql) &&
+    v2029WorkerEligibilityFunctionIsExact(sql)
+  );
+}
+
+function v2029AuthorityFunctionsAreExact(
+  sql,
+  platformSentinel = "NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid",
+) {
+  const uuidPattern =
+    "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
+  const uuidSettingBody =
+    `SELECT CASE WHEN current_setting(setting_name, true) ~* '${uuidPattern}' THEN current_setting(setting_name, true)::uuid ELSE NULL::uuid END;`;
+  const actorMatchesRow = "row_actor_id = v2029_current_uuid_setting('app.actor_id')";
+  const capabilityIsActive =
+    "EXISTS ( SELECT 1 FROM auth_actor_capability capability WHERE capability.actor_id = row_actor_id AND capability.tenant_id IS NULL AND capability.source = 'support_case' AND capability.case_id = row_case_id AND capability.capability = 'upload.metadata_read' AND capability.status = 'active' AND (capability.expires_at IS NULL OR capability.expires_at > now()) )";
+  const caseContextBody = [
+    "SELECT expected_action IN ('v2_029_upload_support_case_bind', 'v2_029_upload_support_case_resolve')",
+    platformSentinel,
+    "current_setting('app.platform_action', true) = expected_action",
+    "v2029_current_uuid_setting('app.support_case_id') = row_case_id",
+    "v2029_current_uuid_setting('app.support_upload_id') = row_upload_id",
+    actorMatchesRow,
+    capabilityIsActive,
+  ].join(" AND ") + ";";
+  const safeUploadID = "v2029_current_uuid_setting('app.support_upload_id')";
+  const bindApprovalBody = [
+    "SELECT row_action_key = 'v2_029_upload_support_case_bind'",
+    "row_tenant_id IS NOT NULL",
+    "v2029_current_uuid_setting('app.support_upload_id') IS NOT NULL",
+    "current_setting('app.two_person_request_id', true) = row_request_id::text",
+    `v2029_upload_support_case_context_visible('v2_029_upload_support_case_bind', row_case_id, ${safeUploadID}, row_requester_actor_id)`,
+  ].join(" AND ") + ";";
+  const lifecycleBody = [
+    "SELECT row_action_key = 'v2_029_upload_support_case_bind'",
+    "row_tenant_id IS NOT NULL",
+    "row_case_id IS NOT NULL",
+    "row_tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid",
+    "row_case_id = v2029_current_uuid_setting('app.support_case_id')",
+    "row_action_key = current_setting('app.two_person_lifecycle_action_key', true)",
+    "row_target_hash = current_setting('app.two_person_target_hash', true)",
+    "(current_setting('app.two_person_lifecycle_operation', true) = 'request' OR row_request_id = v2029_current_uuid_setting('app.two_person_request_id'))",
+    "((current_setting('app.two_person_lifecycle_operation', true) = 'request' AND current_setting('app.two_person_required_capability', true) = 'upload.metadata_read' AND row_requester_actor_id = v2029_current_uuid_setting('app.actor_id')) OR (current_setting('app.two_person_lifecycle_operation', true) = 'approve' AND current_setting('app.two_person_required_capability', true) = 'governance.approval.approve' AND row_requester_actor_id <> v2029_current_uuid_setting('app.actor_id')))",
+    "EXISTS ( SELECT 1 FROM auth_actor_capability capability WHERE capability.actor_id = v2029_current_uuid_setting('app.actor_id') AND capability.tenant_id IS NULL AND capability.source = 'support_case' AND capability.case_id = row_case_id AND capability.capability = current_setting('app.two_person_required_capability', true) AND capability.status = 'active' AND (capability.expires_at IS NULL OR capability.expires_at > now()) )",
+  ].join(" AND ") + ";";
+  const lifecycleProofUseBody =
+    "SELECT EXISTS ( SELECT 1 FROM auth_two_person_approval approval " +
+    "WHERE approval.request_id = row_request_id " +
+    "AND approval.tenant_id = row_tenant_id " +
+    "AND approval.case_id = row_case_id " +
+    "AND v2029_upload_two_person_lifecycle_visible(approval.request_id, approval.action_key, approval.target_hash, approval.tenant_id, approval.case_id, approval.requester_actor_id) );";
+
+  const checks = {
+    uuid: v2029SQLExpressionIsExact(
+      functionDefinition(sql, "v2029_current_uuid_setting"),
+      uuidSettingBody,
+    ),
+    context: v2029SQLExpressionIsExact(
+      functionDefinition(sql, "v2029_upload_support_case_context_visible"),
+      caseContextBody,
+    ),
+    approval: v2029SQLExpressionIsExact(
+      functionDefinition(sql, "v2029_upload_support_bind_approval_visible"),
+      bindApprovalBody,
+    ),
+    lifecycle: v2029SQLExpressionIsExact(
+      functionDefinition(sql, "v2029_upload_two_person_lifecycle_visible"),
+      lifecycleBody,
+    ),
+    lifecycleProofUse: v2029SQLExpressionIsExact(
+      functionDefinition(
+        sql,
+        "v2029_upload_two_person_lifecycle_proof_use_visible",
+      ),
+      lifecycleProofUseBody,
+    ),
+    transitionGuard: v2029ApprovalTransitionGuardIsExact(sql),
+    invoker: !/CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+v2029_[A-Za-z0-9_]+\s*\([\s\S]*?\bSECURITY\s+DEFINER\b/i.test(
+      sql,
+    ),
+  };
+  return Object.values(checks).every(Boolean);
+}
+
+function v2029ApprovalTransitionGuardIsExact(sql) {
+  const headers = Array.from(
+    sql.matchAll(
+      /CREATE\s+OR\s+REPLACE\s+FUNCTION\s+v2029_guard_upload_two_person_transition\s*\(\s*\)\s*RETURNS\s+TRIGGER\s*LANGUAGE\s+plpgsql\s*AS\s+\$\$/gi,
+    ),
+  );
+  if (headers.length !== 1) {
+    return false;
+  }
+  const normalizedBody = oneLine(
+    stripSQLComments(
+      functionDefinition(sql, "v2029_guard_upload_two_person_transition"),
+    ),
+  );
+  return (
+    createHash("sha256").update(normalizedBody, "utf8").digest("hex") ===
+    v2029ApprovalTransitionGuardBodySHA256
+  );
+}
+
+function v2029WorkerTimingFunctionsAreExact(sql) {
+  return (
+    v2029SQLExpressionIsExact(
+      functionDefinition(sql, "v2029_upload_observed_at_is_current"),
+      "SELECT observed_at IS NOT NULL AND observed_at BETWEEN statement_timestamp() - INTERVAL '5 seconds' AND statement_timestamp() + INTERVAL '5 seconds';",
+    ) &&
+    v2029SQLExpressionIsExact(
+      functionDefinition(sql, "v2029_upload_lease_window_valid"),
+      "SELECT v2029_upload_observed_at_is_current(observed_at) AND proposed_expiry = observed_at + INTERVAL '2 minutes';",
+    ) &&
+    v2029SQLExpressionIsExact(
+      functionDefinition(sql, "v2029_upload_retry_window_valid"),
+      "SELECT v2029_upload_observed_at_is_current(observed_at) AND proposed_attempt >= observed_at + INTERVAL '5 seconds' AND proposed_attempt <= observed_at + INTERVAL '5 minutes';",
+    )
+  );
+}
+
+function v2029WorkerEligibilityFunctionIsExact(sql) {
+  const body = [
+    "SELECT CASE",
+    "WHEN row_state = 'scan_queued' THEN row_scan_state = 'queued' AND row_lease_owner IS NULL AND row_lease_expires_at IS NULL AND COALESCE(row_next_attempt_at, '-infinity'::timestamptz) <= observed_at",
+    "WHEN row_state = 'scanning' THEN row_scan_state = 'queued' AND row_lease_owner IS NOT NULL AND row_lease_expires_at <= observed_at",
+    "WHEN row_state = 'processing' AND row_processing_state = 'queued' THEN row_scan_state = 'clean' AND row_lease_owner IS NULL AND row_lease_expires_at IS NULL AND COALESCE(row_next_attempt_at, '-infinity'::timestamptz) <= observed_at",
+    "WHEN row_state = 'processing' AND row_processing_state = 'blocked_by_policy' THEN row_kind = 'product_image' AND row_scan_state = 'clean' AND ((row_lease_owner IS NULL AND row_lease_expires_at IS NULL AND COALESCE(row_next_attempt_at, '-infinity'::timestamptz) <= observed_at) OR (row_lease_owner IS NOT NULL AND row_lease_expires_at <= observed_at))",
+    "WHEN row_state = 'processing' AND row_processing_state = 'in_progress' THEN row_scan_state = 'clean' AND row_lease_owner IS NOT NULL AND row_lease_expires_at <= observed_at",
+    "ELSE false END;",
+  ].join(" ");
+  return v2029SQLExpressionIsExact(
+    functionDefinition(sql, "v2029_upload_work_discoverable"),
+    body,
+  );
+}
+
+function v2029PolicyMatchesExact(sql, expected) {
+  const policy = policyDefinition(sql, expected.name, expected.table);
+  const commands = Array.from(
+    policy.matchAll(/\bFOR\s+(ALL|SELECT|INSERT|UPDATE|DELETE)\b/gi),
+  ).map((match) => (match[1] ?? "").toUpperCase());
+  if (
+    policy === "" ||
+    commands.length !== 1 ||
+    commands[0] !== expected.command
+  ) {
+    return false;
+  }
+  const using = parenthesizedClauseAfter(policy, /\bUSING\b/i);
+  const withCheck = parenthesizedClauseAfter(policy, /\bWITH\s+CHECK\b/i);
+  return (
+    v2029SQLExpressionIsExact(using, expected.using) &&
+    v2029SQLExpressionIsExact(withCheck, expected.withCheck)
+  );
+}
+
+function v2029SQLExpressionIsExact(actual, expected) {
+  const normalize = (value) => {
+    const literals = [];
+    const protectedSQL = oneLine(value).replace(
+      /'(?:[^']|'')*'/g,
+      (literal) => {
+        const placeholder = `__v2029_literal_${literals.length}__`;
+        literals.push([placeholder, literal]);
+        return placeholder;
+      },
+    );
+    let normalized = protectedSQL
+      .toLowerCase()
+      .replace(/\s*([(),])\s*/g, "$1")
+      .replace(/\s*(::|<=|>=|=|~)\s*/g, "$1");
+    for (const [placeholder, literal] of literals) {
+      normalized = normalized.replaceAll(placeholder, literal);
+    }
+    return normalized;
+  };
+  return normalize(actual) === normalize(expected);
+}
+
+function v2029CheckConstraintIsExact(definition, constraintName, expected) {
+  return v2029SQLExpressionIsExact(
+    checkConstraintExpression(definition, constraintName),
+    expected,
+  );
+}
+
+function splitTopLevelAnd(expression) {
+  const terms = [];
+  let start = 0;
+  let depth = 0;
+  let inSingleQuote = false;
+  for (let index = 0; index < expression.length; index++) {
+    const char = expression[index];
+    const next = expression[index + 1];
+    if (inSingleQuote) {
+      if (char === "'" && next === "'") {
+        index++;
+        continue;
+      }
+      if (char === "'") {
+        inSingleQuote = false;
+      }
+      continue;
+    }
+    if (char === "'") {
+      inSingleQuote = true;
+      continue;
+    }
+    if (char === "(") {
+      depth++;
+      continue;
+    }
+    if (char === ")") {
+      depth--;
+      if (depth < 0) {
+        return [];
+      }
+      continue;
+    }
+    if (
+      depth === 0 &&
+      expression.slice(index, index + 3).toUpperCase() === "AND" &&
+      /[^A-Za-z0-9_]/.test(expression[index - 1] ?? " ") &&
+      /[^A-Za-z0-9_]/.test(expression[index + 3] ?? " ")
+    ) {
+      terms.push(expression.slice(start, index).trim());
+      start = index + 3;
+      index += 2;
+    }
+  }
+  if (inSingleQuote || depth !== 0) {
+    return [];
+  }
+  terms.push(expression.slice(start).trim());
+  return terms.filter(Boolean);
+}
+
+function v2029QueryClassificationIsExact(sql) {
+  const classified = [
+    ...v2029TenantScopedQueryNames,
+    ...v2029WorkerQueryNames,
+    ...v2029SupportQueryNames,
+  ];
+  const queries = sqlcNamedQueries(sql);
+  return (
+    new Set(classified).size === classified.length &&
+    exactStringSet(
+      queries.map((query) => query.name),
+      classified,
+    ) &&
+    v2029VariantInsertAuthorityIsStrict(sql)
+  );
+}
+
+function v2029VariantInsertAuthorityIsStrict(sql) {
+  const definitions = sqlcNamedQueries(sql, "InsertV2029ProductImageVariantSet");
+  if (definitions.length !== 1) {
+    return false;
+  }
+  const body = stripSQLComments(definitions[0].body).replace(/\s+/g, " ");
+  const fenceStart = body.indexOf("AND NOT EXISTS ( SELECT 1 FROM variant_input input WHERE ");
+  const insertStart = body.indexOf(" ) INSERT INTO product_image_variant", fenceStart);
+  if (fenceStart < 0 || insertStart < 0) {
+    return false;
+  }
+  const fence = body.slice(fenceStart, insertStart);
+  return fence === [
+    "AND NOT EXISTS ( SELECT 1 FROM variant_input input WHERE",
+    "input.storage_reference_envelope IS NULL",
+    "OR octet_length(input.storage_reference_envelope) NOT BETWEEN 64 AND 4096",
+    "OR input.opaque_reference IS NULL",
+    "OR input.opaque_reference !~ '^[0-9a-f]{64}$'",
+    "OR input.public_reference IS NULL",
+    "OR right(input.public_reference, length(input.opaque_reference) + 1) IS DISTINCT FROM '/' || input.opaque_reference )",
+  ].join(" ");
+}
+
+function v2029TenantQueryScopeIsStrict(sql) {
+  const valueScopedQueries = new Map([
+    ["CreateV2029UploadObject", "upload_object"],
+    ["UpsertV2029UploadGuardPolicy", "upload_guard_policy"],
+  ]);
+  const positionalScopeQueries = new Set(["GetV2029UploadSafeMetadata"]);
+  const aliasedScopeQueries = new Map([
+    ["GetV2029CleanProductImageReadiness", "safe"],
+    ["InsertV2029ProductImageVariantSet", "upload"],
+    ["ListV2029VariantOriginCandidates", "variant"],
+  ]);
+  return v2029TenantScopedQueryNames.every((queryName) => {
+    const queries = sqlcNamedQueries(sql, queryName);
+    if (queries.length !== 1) {
+      return false;
+    }
+    const body = stripSQLComments(queries[0].body);
+    const valueTable = valueScopedQueries.get(queryName);
+    if (valueTable) {
+      return v2029InsertValuesCarryScope(body, valueTable);
+    }
+    if (positionalScopeQueries.has(queryName)) {
+      return v2029QueryHasPositionalScopePredicates(body);
+    }
+    return v2029QueryHasNamedScopePredicates(
+      body,
+      aliasedScopeQueries.get(queryName) ?? "",
+    );
+  });
+}
+
+function v2029InsertValuesCarryScope(sql, tableName) {
+  return new RegExp(
+    `INSERT\\s+INTO\\s+${escapeRegExp(tableName)}\\s*\\(\\s*tenant_id\\s*,\\s*store_id\\s*,\\s*outlet_id\\b[\\s\\S]*?\\)\\s*(?:VALUES|SELECT)\\s*\\(?(?:\\s*)@tenant_id::uuid\\s*,\\s*@store_id::uuid\\s*,\\s*@outlet_id::uuid\\b`,
+    "i",
+  ).test(sql);
+}
+
+function v2029QueryHasNamedScopePredicates(sql, alias) {
+  const qualifier = alias === "" ? "" : `${escapeRegExp(alias)}\\s*\\.\\s*`;
+  return ["tenant", "store", "outlet"].every((scope) =>
+    new RegExp(
+      `(?:WHERE|AND)\\s+${qualifier}${scope}_id\\s*=\\s*@${scope}_id::uuid\\b`,
+      "i",
+    ).test(sql),
+  );
+}
+
+function v2029QueryHasPositionalScopePredicates(sql) {
+  return [
+    ["tenant_id", "$1"],
+    ["store_id", "$2"],
+    ["outlet_id", "$3"],
+  ].every(([column, parameter]) =>
+    new RegExp(
+      `(?:WHERE|AND)\\s+${column}\\s*=\\s*${escapeRegExp(parameter)}\\b`,
+      "i",
+    ).test(sql),
+  );
+}
+
+function v2029WorkerRecoveryQueriesAreStrict(sql) {
+  const discovery = sqlcNamedQueries(
+    sql,
+    "DiscoverV2029UploadWorkCandidates",
+  );
+  const takeover = sqlcNamedQueries(
+    sql,
+    "TakeOverV2029ExpiredBlockedImageWork",
+  );
+  if (
+    discovery.length !== 1 ||
+    discovery[0].command.toLowerCase() !== "many" ||
+    takeover.length !== 1 ||
+    takeover[0].command.toLowerCase() !== "one"
+  ) {
+    return false;
+  }
+  const discoverySQL = oneLine(discovery[0].body);
+  const takeoverSQL = oneLine(takeover[0].body);
+  const sharedEligibilityQueries = [
+    "ClaimV2029ScanWork",
+    "ClaimV2029ProcessingWork",
+    "ClaimV2029BlockedImageWork",
+    "TakeOverV2029ExpiredScanWork",
+    "TakeOverV2029ExpiredProcessingWork",
+    "TakeOverV2029ExpiredBlockedImageWork",
+  ];
+  return (
+    /WHERE\s+v2029_upload_work_discoverable\s*\(\s*kind\s*,\s*state\s*,\s*scan_state\s*,\s*processing_state\s*,\s*lease_owner\s*,\s*lease_expires_at\s*,\s*next_attempt_at\s*,\s*@now_at::timestamptz\s*\)/i.test(discoverySQL) &&
+    sharedEligibilityQueries.every((queryName) => {
+      const queries = sqlcNamedQueries(sql, queryName);
+      return (
+        queries.length === 1 &&
+        oneLine(queries[0].body).includes("v2029_upload_work_discoverable(")
+      );
+    }) &&
+    [
+      "UPDATE upload_object",
+      "kind = 'product_image'",
+      "state = 'processing'",
+      "processing_state = 'blocked_by_policy'",
+      "scan_state = 'clean'",
+      "work_version = @expected_work_version",
+      "lease_expires_at <= @now_at",
+      "lease_owner = @lease_owner",
+      "lease_expires_at = @lease_expires_at",
+      "next_attempt_at = NULL",
+      "attempt_count = attempt_count + 1",
+      "work_version = work_version + 1",
+      "v2029_upload_work_discoverable(",
+    ].every((required) => takeoverSQL.includes(required))
+  );
+}
+
+function v2029WorkerTimingQueriesAreStrict(sql) {
+  const leaseQueries = [
+    "ClaimV2029ScanWork",
+    "ClaimV2029ProcessingWork",
+    "ClaimV2029BlockedImageWork",
+    "TakeOverV2029ExpiredScanWork",
+    "TakeOverV2029ExpiredProcessingWork",
+    "TakeOverV2029ExpiredBlockedImageWork",
+  ];
+  const retryQueries = [
+    "RequeueV2029ScannerTimeout",
+    "RequeueV2029ProcessingFailure",
+    "MarkV2029UploadProcessingBlocked",
+    "ReleaseV2029BlockedImageWork",
+  ];
+  const observedQueries = new Map([
+    ["MarkV2029UploadScanClean", "updated_at"],
+    ["GetV2029ClaimedUploadWork", "now_at"],
+    ["MarkV2029UploadQuarantined", "updated_at"],
+    ["FailV2029UploadScanValidation", "updated_at"],
+    ["ResumeV2029BlockedImageProcessing", "updated_at"],
+    ["CompleteV2029UploadProcessing", "ready_at"],
+    ["FailV2029UploadProcessing", "updated_at"],
+  ]);
+  return (
+    leaseQueries.every((queryName) =>
+      v2029QueryHasSingleCall(
+        sql,
+        queryName,
+        String.raw`v2029_upload_lease_window_valid\s*\(\s*@now_at::timestamptz\s*,\s*@lease_expires_at::timestamptz\s*\)`,
+      ),
+    ) &&
+    retryQueries.every((queryName) =>
+      v2029QueryHasSingleCall(
+        sql,
+        queryName,
+        String.raw`v2029_upload_retry_window_valid\s*\(\s*@updated_at::timestamptz\s*,\s*@next_attempt_at::timestamptz\s*\)`,
+      ),
+    ) &&
+    Array.from(observedQueries.entries()).every(([queryName, parameter]) =>
+      v2029QueryHasSingleCall(
+        sql,
+        queryName,
+        `v2029_upload_observed_at_is_current\\s*\\(\\s*@${parameter}::timestamptz\\s*\\)`,
+      ),
+    )
+  );
+}
+
+function v2029QueryHasSingleCall(sql, queryName, callPattern) {
+  const queries = sqlcNamedQueries(sql, queryName);
+  if (queries.length !== 1) {
+    return false;
+  }
+  return (
+    Array.from(queries[0].body.matchAll(new RegExp(callPattern, "gi"))).length ===
+    1
+  );
+}
+
+function v2029ReadProjectionQueriesAreStrict(sql) {
+  return (
+    v2029SafeViewConsumerIsStrict(sql, {
+      name: "GetV2029UploadSafeMetadata",
+      predicates: [
+        "tenant_id = $1",
+        "store_id = $2",
+        "outlet_id = $3",
+        "upload_id = $4",
+      ],
+    }) &&
+    v2029NamedQueryBodyIsExact(
+      sql,
+      "GetV2029ReadyStockSheetSourceCandidate",
+      "one",
+      "SELECT tenant_id, store_id, outlet_id, upload_id, kind, state, scan_state, processing_state, detected_content_type, final_size_bytes, content_sha256, ready_at, storage_reference_envelope FROM upload_object WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid AND outlet_id = @outlet_id::uuid AND upload_id = @upload_id::uuid",
+    ) &&
+    v2029SafeViewConsumerIsStrict(sql, {
+      name: "GetV2029CleanStockSheetReadiness",
+      predicates: [
+        "tenant_id = @tenant_id::uuid",
+        "store_id = @store_id::uuid",
+        "outlet_id = @outlet_id::uuid",
+        "upload_id = @upload_id::uuid",
+        "kind = 'stock_sheet'",
+        "state = 'ready'",
+        "scan_state = 'clean'",
+        "processing_state = 'complete'",
+      ],
+    }) &&
+    v2029SafeViewConsumerIsStrict(sql, {
+      name: "GetV2029CleanProductImageReadiness",
+      predicates: [
+        "safe.tenant_id = @tenant_id::uuid",
+        "safe.store_id = @store_id::uuid",
+        "safe.outlet_id = @outlet_id::uuid",
+        "safe.upload_id = @upload_id::uuid",
+        "safe.kind = 'product_image'",
+        "safe.state = 'ready'",
+        "safe.scan_state = 'clean'",
+        "safe.processing_state = 'complete'",
+        "(SELECT COUNT(*) FROM product_image_variant variant WHERE variant.tenant_id = safe.tenant_id AND variant.store_id = safe.store_id AND variant.outlet_id = safe.outlet_id AND variant.parent_upload_id = safe.upload_id) = 3",
+      ],
+    }) &&
+    v2029NamedQueryBodyIsExact(
+      sql,
+      "ListV2029VariantOriginCandidates",
+      "many",
+      "SELECT variant.tenant_id, variant.store_id, variant.outlet_id, variant.variant_id, variant.parent_upload_id, variant.variant_name, variant.content_sha256, variant.public_reference, variant.storage_reference_envelope, variant.opaque_reference, parent.kind AS parent_kind, parent.state AS parent_state, parent.scan_state AS parent_scan_state, parent.processing_state AS parent_processing_state FROM product_image_variant variant JOIN upload_object parent ON parent.tenant_id = variant.tenant_id AND parent.store_id = variant.store_id AND parent.outlet_id = variant.outlet_id AND parent.upload_id = variant.parent_upload_id AND parent.kind = variant.parent_kind WHERE variant.tenant_id = @tenant_id::uuid AND variant.store_id = @store_id::uuid AND variant.outlet_id = @outlet_id::uuid AND variant.opaque_reference = @opaque_reference::char(64) ORDER BY variant.variant_id LIMIT 2",
+    )
+  );
+}
+
+function v2029SafeViewConsumerIsStrict(sql, expected) {
+  const queries = sqlcNamedQueries(sql, expected.name);
+  if (queries.length !== 1 || queries[0].command.toLowerCase() !== "one") {
+    return false;
+  }
+  const executable = stripSQLComments(queries[0].body).trim();
+  if (!executable.endsWith(";")) {
+    return false;
+  }
+  const statements = executable
+    .split(";")
+    .map((statement) => statement.trim())
+    .filter(Boolean);
+  if (statements.length !== 1) {
+    return false;
+  }
+  const select =
+    /^SELECT\s+safe\s*\.\s*\*\s+FROM\s+v2029_upload_safe_metadata\s+safe\s+WHERE\b([\s\S]*)$/i.exec(
+      statements[0],
+    );
+  if (!select || /\bupload_object\b/i.test(statements[0])) {
+    return false;
+  }
+  const predicates = splitTopLevelAnd(oneLine(select[1] ?? ""));
+  return (
+    predicates.length === expected.predicates.length &&
+    predicates.every((predicate, index) =>
+      v2029SQLExpressionIsExact(predicate, expected.predicates[index] ?? ""),
+    )
+  );
+}
+
+function v2029SupportAuthorityConsumersAreStrict(sql) {
+  return (
+    v2029NamedQueryBodyIsExact(
+      sql,
+      "GetV2029ExactUploadSupportCaseBinding",
+      "one",
+      "SELECT binding.* FROM upload_support_case_scope binding JOIN v2029_upload_support_authority authority ON authority.case_id = binding.case_id AND authority.tenant_id = binding.tenant_id AND authority.store_id = binding.store_id AND authority.outlet_id = binding.outlet_id AND authority.upload_id = binding.upload_id WHERE authority.case_id = @case_id::uuid AND authority.upload_id = @upload_id::uuid AND authority.binder_actor_id = @actor_id::uuid AND authority.consumed_bind_request_id = @two_person_request_id::uuid",
+    ) &&
+    v2029NamedQueryBodyIsExact(
+      sql,
+      "ResolveV2029UploadSupportCase",
+      "one",
+      "SELECT authority.tenant_id::text AS tenant_id, authority.store_id::text AS store_id, authority.outlet_id::text AS outlet_id, authority.upload_id::text AS upload_id FROM v2029_upload_support_authority authority WHERE authority.case_id = @case_id::uuid AND authority.upload_id = @upload_id::uuid AND authority.binder_actor_id = @actor_id::uuid",
+    )
+  );
+}
+
+function v2029NamedQueryBodyIsExact(sql, queryName, command, expectedBody) {
+  const queries = sqlcNamedQueries(sql, queryName);
+  if (
+    queries.length !== 1 ||
+    queries[0].command.toLowerCase() !== command.toLowerCase()
+  ) {
+    return false;
+  }
+  const executable = stripSQLComments(queries[0].body).trim();
+  if (!executable.endsWith(";")) {
+    return false;
+  }
+  const statements = executable
+    .split(";")
+    .map((statement) => statement.trim())
+    .filter(Boolean);
+  return (
+    statements.length === 1 &&
+    v2029SQLExpressionIsExact(statements[0] ?? "", expectedBody)
+  );
+}
+
+function sqlcNamedQueries(sql, queryName = "") {
+  const marker =
+    /^[ \t]*--[ \t]*name:[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]+:([A-Za-z_][A-Za-z0-9_]*)[ \t]*$/gm;
+  const markers = Array.from(sql.matchAll(marker));
+  return markers
+    .map((match, index) => ({
+      name: match[1] ?? "",
+      command: match[2] ?? "",
+      body: sql.slice(
+        (match.index ?? 0) + match[0].length,
+        markers[index + 1]?.index ?? sql.length,
+      ),
+    }))
+    .filter((query) => queryName === "" || query.name === queryName);
 }
 
 function v2024CatalogChecks(sql) {

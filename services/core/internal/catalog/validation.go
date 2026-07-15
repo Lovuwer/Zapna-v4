@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/zapna/core/internal/tenantscope"
 )
 
 const (
@@ -386,11 +388,7 @@ func safeCatalogRef(value string, prefixes map[string]struct{}) bool {
 }
 
 func sameScope(left CatalogScope, right CatalogScope) bool {
-	return completeScope(left) &&
-		completeScope(right) &&
-		left.TenantID == right.TenantID &&
-		left.StoreID == right.StoreID &&
-		left.OutletID == right.OutletID
+	return tenantScope(left).Matches(tenantScope(right))
 }
 
 func validateListingLinks(input CatalogFixture, requireCategory bool) ValidationResult {
@@ -467,14 +465,15 @@ func validateListingMoney(listing CatalogListing) ValidationResult {
 }
 
 func completeScope(scope CatalogScope) bool {
-	return completeScopeValue(scope.TenantID) &&
-		completeScopeValue(scope.StoreID) &&
-		completeScopeValue(scope.OutletID)
+	return tenantScope(scope).Complete()
 }
 
-func completeScopeValue(value string) bool {
-	trimmed := strings.TrimSpace(value)
-	return trimmed != "" && trimmed == value
+func tenantScope(scope CatalogScope) tenantscope.Scope {
+	return tenantscope.Scope{
+		TenantID: scope.TenantID,
+		StoreID:  scope.StoreID,
+		OutletID: scope.OutletID,
+	}
 }
 
 func knownCategoryStatus(status CategoryStatus) bool {

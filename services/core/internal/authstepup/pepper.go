@@ -2,6 +2,7 @@ package authstepup
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -26,6 +27,44 @@ type Pepper struct {
 type PepperProvider interface {
 	ActivePepper(ctx context.Context, purpose string) (Pepper, error)
 	PepperByID(ctx context.Context, purpose string, pepperID string) (Pepper, error)
+}
+
+type DerivedPepperProvider struct {
+	peppers map[string]Pepper
+}
+
+// NewDerivedPepperProvider is the shared production derivation used by both
+// the core runtime and narrow operational CLIs. The reference secret never
+// leaves the caller and no derived material is exposed by logs or output.
+func NewDerivedPepperProvider(referenceSecret string) (DerivedPepperProvider, error) {
+	if strings.TrimSpace(referenceSecret) == "" {
+		return DerivedPepperProvider{}, ErrPepperUnavailable
+	}
+	provider := DerivedPepperProvider{peppers: map[string]Pepper{}}
+	for _, purpose := range []string{TargetHashPepperPurpose, NoncePepperPurpose, RateLimitKeyPepperPurpose} {
+		mac := hmac.New(sha256.New, []byte(referenceSecret))
+		mac.Write([]byte("zapna-v2-026-production-auth-pepper"))
+		mac.Write([]byte{0})
+		mac.Write([]byte(purpose))
+		provider.peppers[purpose] = Pepper{ID: "v2-026", Secret: mac.Sum(nil)}
+	}
+	return provider, nil
+}
+
+func (provider DerivedPepperProvider) ActivePepper(_ context.Context, purpose string) (Pepper, error) {
+	pepper, ok := provider.peppers[purpose]
+	if !ok {
+		return Pepper{}, fmt.Errorf("%w: purpose unavailable", ErrPepperUnavailable)
+	}
+	return validatePepperForWrite(pepper, time.Now().UTC())
+}
+
+func (provider DerivedPepperProvider) PepperByID(_ context.Context, purpose string, pepperID string) (Pepper, error) {
+	pepper, ok := provider.peppers[purpose]
+	if !ok || strings.TrimSpace(pepperID) == "" || pepper.ID != pepperID {
+		return Pepper{}, fmt.Errorf("%w: pepper unavailable", ErrPepperUnavailable)
+	}
+	return validatePepperForRead(pepper, time.Now().UTC())
 }
 
 type ParsedTargetHash struct {

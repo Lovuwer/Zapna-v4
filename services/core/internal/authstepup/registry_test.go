@@ -2,12 +2,15 @@ package authstepup
 
 import (
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/zapna/core/internal/db"
 )
 
-func TestRegistryRowsMatchV2026Plan(t *testing.T) {
+func TestRegistryRowsMatchCanonicalGeneratedMetadata(t *testing.T) {
 	rows := expectedStepUpRegistryRows()
-	if got, want := len(rows), 21; got != want {
+	if got, want := len(rows), 22; got != want {
 		t.Fatalf("registry row count = %d, want %d", got, want)
 	}
 
@@ -35,6 +38,109 @@ func TestRegistryRowsMatchV2026Plan(t *testing.T) {
 		if _, exists := seen[blocked]; exists {
 			t.Fatalf("blocked action key %q must not be active", blocked)
 		}
+	}
+}
+
+func TestV2029UploadSupportBindRegistryMetadata(t *testing.T) {
+	row := registryRowByKey(t, StepUpActionV2029UploadSupportCaseBind)
+	if row.OwnerSpecID != "V2-029" ||
+		row.Capability != "upload.metadata_read" ||
+		!slices.Equal(row.AllowedActorTypes, []ActorType{ActorTypePlatformMember}) ||
+		row.ProofPolicy != ProofPolicyStaffStrongPlusTwoPerson ||
+		row.TTLSeconds != 120 ||
+		row.TargetBinding != TargetBindingResource ||
+		row.TwoPersonPolicy != TwoPersonPolicyRequired ||
+		!slices.Equal(row.RoutePatterns, []string{"CLI upload-access-provision bind"}) ||
+		row.AuditEvent != string(EventAuthStepUpConsumed) ||
+		row.RegistryVersion != 1 {
+		t.Fatalf("V2-029 support bind metadata drifted: %#v", row)
+	}
+	if row.Enabled || row.EnforcementMode != EnforcementModeShadow {
+		t.Fatalf("V2-029 support bind must seed disabled/shadow: %#v", row)
+	}
+}
+
+func TestValidateStepUpActionRejectsNonAllowlistedRegistryAuditEvent(t *testing.T) {
+	row := expectedRegistryRow("test_audit_event", "V2-026", "auth.test", []ActorType{ActorTypePlatformMember}, ProofPolicyStaffTOTPOrWebAuthn, 120, TargetBindingResource, TwoPersonPolicyNotRequired, "POST /v1/test")
+	row.AuditEvent = "auth.registry.unlisted"
+	if err := ValidateStepUpAction(row); err == nil || !strings.Contains(err.Error(), "audit event") {
+		t.Fatalf("ValidateStepUpAction() error = %v, want non-allowlisted audit event rejection", err)
+	}
+}
+
+func TestStepUpActionFromDBRejectsUnknownAndStableMetadataDrift(t *testing.T) {
+	tests := []struct {
+		name    string
+		row     db.AuthStepUpAction
+		wantErr string
+	}{
+		{
+			name: "unknown action",
+			row: db.AuthStepUpAction{
+				ActionKey:         "unregistered_action",
+				OwnerSpecID:       "V2-999",
+				Capability:        "unknown.write",
+				AllowedActorTypes: []string{"platform_member"},
+				ProofPolicy:       "staff_totp_or_webauthn",
+				TTLSeconds:        120,
+				TargetBinding:     "resource",
+				TwoPersonPolicy:   "not_required",
+				RoutePatterns:     []string{"POST /v1/unknown"},
+				AuditEvent:        "auth.step_up.denied",
+				EnforcementMode:   "shadow",
+				RegistryVersion:   1,
+			},
+			wantErr: "generated metadata",
+		},
+		{
+			name: "capability drift",
+			row: func() db.AuthStepUpAction {
+				row := generatedActionDBRow(StepUpActionAccountDelete)
+				row.Capability = "customer.account.unsafe"
+				return row
+			}(),
+			wantErr: "stable metadata",
+		},
+		{
+			name: "HTTP attached to non-HTTP operation",
+			row: db.AuthStepUpAction{
+				ActionKey:         StepUpActionV2029UploadSupportCaseBind,
+				OwnerSpecID:       "V2-029",
+				Capability:        "upload.metadata_read",
+				AllowedActorTypes: []string{"platform_member"},
+				ProofPolicy:       "staff_strong_plus_two_person",
+				TTLSeconds:        120,
+				TargetBinding:     "resource",
+				TwoPersonPolicy:   "required",
+				RoutePatterns:     []string{"POST /v1/uploads/{upload_id}/support-bind"},
+				AuditEvent:        "auth.step_up.consumed",
+				EnforcementMode:   "shadow",
+				RegistryVersion:   1,
+			},
+			wantErr: "stable metadata",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := stepUpActionFromDB(test.row); err == nil || !strings.Contains(err.Error(), test.wantErr) {
+				t.Fatalf("stepUpActionFromDB() error = %v, want containing %q", err, test.wantErr)
+			}
+		})
+	}
+}
+
+func TestStepUpActionFromDBAllowsMutableActivationMetadata(t *testing.T) {
+	row := generatedActionDBRow(StepUpActionAccountDelete)
+	row.Enabled = true
+	row.EnforcementMode = string(EnforcementModeEnforce)
+
+	action, err := stepUpActionFromDB(row)
+	if err != nil {
+		t.Fatalf("stepUpActionFromDB() error = %v", err)
+	}
+	if !action.Enabled || action.EnforcementMode != EnforcementModeEnforce {
+		t.Fatalf("mutable activation metadata was not preserved: %#v", action)
 	}
 }
 
@@ -124,6 +230,25 @@ func registryRowByKey(t *testing.T, key string) StepUpAction {
 }
 
 func expectedStepUpRegistryRows() []StepUpAction {
+	rows := expectedV2026BaseStepUpRegistryRows()
+	return append(rows, StepUpAction{
+		ActionKey:         StepUpActionV2029UploadSupportCaseBind,
+		OwnerSpecID:       "V2-029",
+		Capability:        "upload.metadata_read",
+		AllowedActorTypes: []ActorType{ActorTypePlatformMember},
+		ProofPolicy:       ProofPolicyStaffStrongPlusTwoPerson,
+		TTLSeconds:        120,
+		TargetBinding:     TargetBindingResource,
+		TwoPersonPolicy:   TwoPersonPolicyRequired,
+		RoutePatterns:     []string{"CLI upload-access-provision bind"},
+		AuditEvent:        string(EventAuthStepUpConsumed),
+		Enabled:           false,
+		EnforcementMode:   EnforcementModeShadow,
+		RegistryVersion:   1,
+	})
+}
+
+func expectedV2026BaseStepUpRegistryRows() []StepUpAction {
 	return []StepUpAction{
 		expectedRegistryRow(StepUpActionAccountDelete, "V2-027", "customer.account.delete", []ActorType{ActorTypeCustomer}, ProofPolicyCustomerOTPDevice, 180, TargetBindingActor, TwoPersonPolicyNotRequired, "DELETE /v1/users/me"),
 		expectedRegistryRow(StepUpActionPaymentMethodRemove, "V2-012", "customer.payment_method.delete", []ActorType{ActorTypeCustomer}, ProofPolicyCustomerOTPDevice, 180, TargetBindingResource, TwoPersonPolicyNotRequired, "DELETE /v1/users/me/payment-methods/{token_id}"),
@@ -146,6 +271,29 @@ func expectedStepUpRegistryRows() []StepUpAction {
 		expectedRegistryRow(StepUpActionCSAMEvidenceView, "V2-022", "trust_safety.evidence.view", []ActorType{ActorTypePlatformMember}, ProofPolicyStaffStrongPlusTwoPerson, 60, TargetBindingCase, TwoPersonPolicyRequired, "POST /v1/admin/trust-safety/evidence/{case_id}/view-session"),
 		expectedRegistryRow(StepUpActionGSTNCredentialUpdate, "V2-040", "tenant.gstn_credentials.write", []ActorType{ActorTypeTenantMember}, ProofPolicyStaffTOTPOrWebAuthn, 120, TargetBindingTenant, TwoPersonPolicyConditionalByPayload, "PUT /v1/operator/gstn-credentials"),
 		expectedRegistryRow(StepUpActionNetworkPolicyChange, "V2-030", "platform.network_policy.write", []ActorType{ActorTypePlatformMember}, ProofPolicyStaffStrongPlusTwoPerson, 120, TargetBindingResource, TwoPersonPolicyRequired, "PUT /v1/admin/network-policy/{policy_id}"),
+	}
+}
+
+func generatedActionDBRow(actionKey string) db.AuthStepUpAction {
+	metadata := GeneratedStepUpActions[actionKey]
+	actors := make([]string, 0, len(metadata.AllowedActorTypes))
+	for _, actor := range metadata.AllowedActorTypes {
+		actors = append(actors, string(actor))
+	}
+	return db.AuthStepUpAction{
+		ActionKey:         metadata.ActionKey,
+		OwnerSpecID:       metadata.OwnerSpecID,
+		Capability:        metadata.Capability,
+		AllowedActorTypes: actors,
+		ProofPolicy:       string(metadata.ProofPolicy),
+		TTLSeconds:        int32(metadata.TTLSeconds),
+		TargetBinding:     string(metadata.TargetBinding),
+		TwoPersonPolicy:   string(metadata.TwoPersonPolicy),
+		RoutePatterns:     append([]string(nil), metadata.RoutePatterns...),
+		AuditEvent:        metadata.AuditEvent,
+		Enabled:           false,
+		EnforcementMode:   string(EnforcementModeShadow),
+		RegistryVersion:   int32(metadata.RegistryVersion),
 	}
 }
 

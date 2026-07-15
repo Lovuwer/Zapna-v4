@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zapna.invalid/v2-029/seaweed-s3-config.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["identities", "kms"],
+  "properties": {
+    "identities": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "credentials", "actions"],
+        "properties": {
+          "name": {"const": "zapna-v2-029-upload-runtime"},
+          "credentials": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["accessKey", "secretKey"],
+              "properties": {
+                "accessKey": {"type": "string", "pattern": "^[A-Z0-9]{20,64}$"},
+                "secretKey": {"type": "string", "pattern": "^[A-Za-z0-9_-]{32,128}$"}
+              }
+            }
+          },
+          "actions": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "Read:zapna-private-uploads/raw/*",
+                "Write:zapna-private-uploads/raw/*",
+                "Read:zapna-private-uploads/variants/*",
+                "Write:zapna-private-uploads/variants/*"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "kms": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["default_provider", "providers"],
+      "properties": {
+        "default_provider": {"const": "openbao"},
+        "providers": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["openbao"],
+          "properties": {
+            "openbao": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["type", "address", "token", "transit_path", "ca_cert", "tls_skip_verify", "request_timeout"],
+              "properties": {
+                "type": {"const": "openbao"},
+                "address": {"const": "https://openbao:8200"},
+                "token": {"type": "string", "minLength": 16, "maxLength": 4096},
+                "transit_path": {"const": "transit"},
+                "ca_cert": {"const": "/run/secrets/internal_ca_cert"},
+                "tls_skip_verify": {"const": false},
+                "request_timeout": {"const": 15}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,14 +1,19 @@
 import { spawnSync } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { createHash } from "node:crypto";
+import { access, link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { formatGateOutput } from "../../tools/gate-runner/src/lib.mjs";
-import { REQUIRED_V2_001_VERIFICATION_COMMANDS, REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_024_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_032_VERIFICATION_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, formatEvidenceMarkdown, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
+import { REQUIRED_V2_001_VERIFICATION_COMMANDS, REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_024_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_029_VERIFICATION_COMMANDS, REQUIRED_V2_032_VERIFICATION_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, formatEvidenceMarkdown, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
 import { buildV2024EvidenceChecks, buildV2026EvidenceChecks, buildV2032EvidenceChecks } from "./production-readiness-gate.ts";
 
 const DEFAULT_OUT = "docs/release/production-readiness/v2-001/reviewer-packet.md";
 const DEFAULT_EVIDENCE = "docs/release/production-readiness/v2-001/evidence/verification-commands.json";
+const V2_029_SPEC_PATH = "docs/specs/V2-029-upload-service.md";
+const V2_029_PLAN_PREFIX = "docs/plans/V2-029/";
+const V2_029_EVIDENCE_PREFIX = "docs/release/production-readiness/v2-029/";
+const V2_029_COMMAND_EVIDENCE_SOURCE = "docs/release/production-readiness/v2-029/evidence/verification-commands.json";
 
 const V2_004_OWNED_PATHS = [
   "docs/plans/V2-004",
@@ -992,8 +997,358 @@ function formatReviewedCheckout(reviewedCheckout) {
   return `commit_sha=${reviewedCheckout.commit_sha ?? "unknown"} dirty=${Boolean(reviewedCheckout.dirty)} dirty_paths_sha256=${reviewedCheckout.dirty_paths_sha256 ?? "unknown"} dirty_tree_sha256=${reviewedCheckout.dirty_tree_sha256 ?? "unknown"} dirty_path_count=${Number(reviewedCheckout.dirty_path_count ?? 0)}`;
 }
 
+export function sha256CanonicalJson(value) {
+  return `sha256:${createHash("sha256").update(canonicalJson(value)).digest("hex")}`;
+}
+
+export async function createV2029ImmutableArtifacts(options) {
+  const context = await v2029GitContext(options);
+  const manifest = await v2029Manifest(context.root, context.targetSha, context.reviewedSha);
+  const governingInputs = await v2029GoverningInputs(context.root, context.reviewedSha, options);
+  const verificationCommands = await v2029VerificationCommands(context, options);
+  const generationId = sha256CanonicalJson({
+    target_sha: context.targetSha, base_sha: context.baseSha, reviewed_implementation_sha: context.reviewedSha,
+    manifest, governing_inputs: governingInputs, verification_evidence_source: verificationCommands.source,
+  });
+  const ledger = {
+    schema_version: "v2-029-immutable-ledger.v1",
+    spec_id: "V2-029",
+    target_sha: context.targetSha,
+    base_sha: context.baseSha,
+    reviewed_implementation_sha: context.reviewedSha,
+    manifest,
+    governing_inputs: governingInputs,
+    verification_commands: verificationCommands,
+    verification_evidence_source: verificationCommands.source,
+    generation_id: generationId,
+  };
+  const packet = {
+    schema_version: "v2-029-production-readiness-packet.v1",
+    spec_id: "V2-029",
+    target_sha: context.targetSha,
+    base_sha: context.baseSha,
+    reviewed_implementation_sha: context.reviewedSha,
+    generation_id: generationId,
+    ledger_sha256: sha256CanonicalJson(ledger),
+    manifest_entry_count: manifest.length,
+    governing_inputs: governingInputs,
+  };
+  return { packet, ledger };
+}
+
+async function v2029VerificationCommands(context, options) {
+  const sourcePath = options.evidencePath ?? V2_029_COMMAND_EVIDENCE_SOURCE;
+  let source;
+  try {
+    source = JSON.parse(v2029GitText(context.root, ["show", `${context.reviewedSha}:${sourcePath}`]));
+  } catch (error) {
+    throw new Error(`V2-029 committed verification evidence source is missing from exact S0: ${error.message}`);
+  }
+  if (source?.schema_version !== "verification-command-evidence.v1" || source?.spec_id !== "V2-029" || !Array.isArray(source?.commands)) {
+    throw new Error("V2-029 committed verification evidence source has an invalid schema/spec binding.");
+  }
+  const entries = source.commands;
+  const parents = v2029GitText(context.root, ["rev-list", "--parents", "-n", "1", context.reviewedSha]).trim().split(/\s+/).slice(1);
+  if (parents.length !== 1) throw new Error("V2-029 exact S0 must have one verified implementation parent for command evidence.");
+  const verifiedCommitSha = parents[0];
+  const evidenceDelta = v2029GitText(context.root, ["diff", "--name-only", "-z", verifiedCommitSha, context.reviewedSha])
+    .split("\0").filter(Boolean).sort();
+  const allowedEvidenceDelta = new Set([
+    sourcePath,
+    "docs/release/production-readiness/v2-029/plan-08-verification.md",
+    "docs/plans/V2-029/V2-029-00-plan-index.md",
+    "docs/plans/V2-029/V2-029-08-observability-privacy-rollback-evidence.md",
+  ]);
+  const disallowed = evidenceDelta.filter((path) => !allowedEvidenceDelta.has(path));
+  if (!evidenceDelta.includes(sourcePath) || disallowed.length > 0) {
+    throw new Error(`V2-029 S0 verification-evidence commit has an invalid delta: ${disallowed.join(", ") || "source missing"}`);
+  }
+  const scoped = entriesForRequiredCommands(entries ?? [], REQUIRED_V2_029_VERIFICATION_COMMANDS);
+  const validation = validateVerificationEvidence(scoped, REQUIRED_V2_029_VERIFICATION_COMMANDS);
+  if (!validation.ok) {
+    const problems = [
+      ...validation.missing_commands.map((command) => `missing command: ${command}`),
+      ...validation.invalid_entries.flatMap((entry) => entry.problems.map((problem) => `${entry.command}: ${problem}`)),
+    ];
+    throw new Error(`V2-029 verification command evidence is invalid: ${problems.join("; ")}`);
+  }
+  for (const entry of scoped) {
+    if (entry.reviewed_implementation_sha !== verifiedCommitSha) {
+      throw new Error(`V2-029 verification command evidence is stale for reviewed implementation: ${entry.command}`);
+    }
+  }
+  const byCommand = new Map(scoped.map((entry) => [entry.command, entry]));
+  const sourceOid = v2029GitText(context.root, ["rev-parse", `${context.reviewedSha}:${sourcePath}`]).trim();
+  const sourceContent = v2029GitBuffer(context.root, ["show", `${context.reviewedSha}:${sourcePath}`]);
+  const commands = REQUIRED_V2_029_VERIFICATION_COMMANDS.map((command) => byCommand.get(command));
+  commands.source = {
+    path: sourcePath,
+    git_blob_oid: sourceOid,
+    sha256: `sha256:${createHash("sha256").update(sourceContent).digest("hex")}`,
+    verified_commit_sha: verifiedCommitSha,
+  };
+  return commands;
+}
+
+export async function verifyV2029ImmutableArtifacts(options, artifacts) {
+  try {
+    const expected = await createV2029ImmutableArtifacts(options);
+    const errors = [];
+    if (canonicalJson(artifacts?.ledger) !== canonicalJson(expected.ledger)) {
+      errors.push("immutable ledger does not match the exact Git trees");
+    }
+    if (canonicalJson(artifacts?.packet) !== canonicalJson(expected.packet)) {
+      errors.push("reviewer packet does not match the independently reconstructed ledger");
+    }
+    if (artifacts?.packet?.ledger_sha256 !== sha256CanonicalJson(artifacts?.ledger)) {
+      errors.push("packet ledger SHA-256 binding is stale");
+    }
+    return { ok: errors.length === 0, errors };
+  } catch (error) {
+    return { ok: false, errors: [error.message] };
+  }
+}
+
+export async function writeV2029ImmutablePack(options) {
+  const context = await v2029GitContext(options);
+  const out = v2029OutputPath(context.root, options.out, "--out");
+  const ledgerOut = v2029OutputPath(context.root, options.ledgerOut, "--ledger-out");
+  if (out.absolute === ledgerOut.absolute) throw new Error("--out and --ledger-out must be different paths.");
+  const artifacts = await createV2029ImmutableArtifacts(options);
+  await v2029RecoverIncompletePair({ out, ledgerOut, artifacts });
+  for (const output of [out, ledgerOut]) if (await v2029PathExists(output.absolute)) {
+    throw new Error(`V2-029 immutable pack refuses to overwrite pre-existing output: ${output.relative}`);
+  }
+  const head = v2029GitText(context.root, ["rev-parse", "HEAD"]).trim();
+  if (head !== context.reviewedSha) throw new Error("reviewed SHA must be the exact current HEAD.");
+  const dirtyBefore = v2029StatusPaths(context.root);
+  if (dirtyBefore.length > 0) {
+    throw new Error(`V2-029 immutable pack requires a clean pre-existing worktree; found: ${dirtyBefore.join(", ")}`);
+  }
+
+  const verified = await verifyV2029ImmutableArtifacts(options, artifacts);
+  if (!verified.ok) throw new Error(`Independent manifest verification failed: ${verified.errors.join("; ")}`);
+
+  const suffix = `.v2-029-stage-${process.pid}-${Date.now()}`;
+  const stagedPacket = `${out.absolute}${suffix}`;
+  const stagedLedger = `${ledgerOut.absolute}${suffix}`;
+  const published = [];
+  try {
+    await mkdir(dirname(out.absolute), { recursive: true });
+    await mkdir(dirname(ledgerOut.absolute), { recursive: true });
+    await writeFile(stagedLedger, canonicalJson(artifacts.ledger), { flag: "wx" });
+    await writeFile(stagedPacket, canonicalJson(artifacts.packet), { flag: "wx" });
+    const stagedLedgerValue = JSON.parse(await readFile(stagedLedger, "utf8"));
+    const stagedPacketValue = JSON.parse(await readFile(stagedPacket, "utf8"));
+    const stagedVerification = await verifyV2029ImmutableArtifacts(options, { packet: stagedPacketValue, ledger: stagedLedgerValue });
+    if (!stagedVerification.ok) throw new Error(`Staged immutable pair failed verification: ${stagedVerification.errors.join("; ")}`);
+    await link(stagedLedger, ledgerOut.absolute);
+    published.push(ledgerOut.absolute);
+    if (options.simulateCrashAfterFirstPublish === true) {
+      const error = new Error("simulated process crash after first V2-029 output publication");
+      error.code = "V2_029_SIMULATED_CRASH";
+      throw error;
+    }
+    await link(stagedPacket, out.absolute);
+    published.push(out.absolute);
+    await rm(stagedLedger, { force: true });
+    await rm(stagedPacket, { force: true });
+    const delta = v2029StatusPaths(context.root);
+    const expectedDelta = [out.relative, ledgerOut.relative].sort();
+    if (canonicalJson(delta) !== canonicalJson(expectedDelta)) {
+      throw new Error(`Post-freeze worktree delta must contain only the output pair; found: ${delta.join(", ")}`);
+    }
+    return { ...artifacts, out: out.relative, ledgerOut: ledgerOut.relative };
+  } catch (error) {
+    if (error?.code === "V2_029_SIMULATED_CRASH") {
+      await Promise.allSettled([rm(stagedPacket, { force: true }), rm(stagedLedger, { force: true })]);
+      throw error;
+    }
+    await Promise.allSettled([
+      rm(stagedPacket, { force: true }),
+      rm(stagedLedger, { force: true }),
+      ...published.map((path) => rm(path, { force: true })),
+    ]);
+    throw error;
+  }
+}
+
+async function v2029RecoverIncompletePair({ out, ledgerOut, artifacts }) {
+  const packetExists = await v2029PathExists(out.absolute);
+  const ledgerExists = await v2029PathExists(ledgerOut.absolute);
+  if (packetExists === ledgerExists) return;
+  const orphan = packetExists ? out : ledgerOut;
+  const expected = packetExists ? artifacts.packet : artifacts.ledger;
+  let observed;
+  try {
+    observed = JSON.parse(await readFile(orphan.absolute, "utf8"));
+  } catch {
+    throw new Error(`V2-029 incomplete output pair contains an arbitrary pre-existing file and cannot be recovered: ${orphan.relative}`);
+  }
+  if (observed?.generation_id !== artifacts.packet.generation_id || canonicalJson(observed) !== canonicalJson(expected)) {
+    throw new Error(`V2-029 incomplete output pair is not the exact recoverable generated artifact: ${orphan.relative}`);
+  }
+  await rm(orphan.absolute);
+}
+
+async function v2029PathExists(path) {
+  try {
+    await access(path);
+    return true;
+  } catch (error) {
+    if (error?.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+export async function loadV2029ImmutablePair({ root = process.cwd(), out, ledgerOut }) {
+  const packetPath = v2029OutputPath(root, out, "--out");
+  const ledgerPath = v2029OutputPath(root, ledgerOut, "--ledger-out");
+  if (!(await v2029PathExists(packetPath.absolute)) || !(await v2029PathExists(ledgerPath.absolute))) {
+    throw new Error("V2-029 immutable packet/ledger pair is incomplete.");
+  }
+  return {
+    packet: JSON.parse(await readFile(packetPath.absolute, "utf8")),
+    ledger: JSON.parse(await readFile(ledgerPath.absolute, "utf8")),
+  };
+}
+
+async function v2029GitContext({ root = process.cwd(), targetSha, baseSha, reviewedSha } = {}) {
+  for (const [name, value] of [["target", targetSha], ["base", baseSha], ["reviewed", reviewedSha]]) {
+    if (!/^[a-f0-9]{40,64}$/.test(value ?? "")) throw new Error(`${name} SHA must be a full lowercase Git object ID.`);
+    const resolved = v2029GitText(root, ["rev-parse", "--verify", `${value}^{commit}`]).trim();
+    if (resolved !== value) throw new Error(`${name} SHA must resolve exactly to the supplied commit.`);
+  }
+  if (baseSha !== targetSha) throw new Error("V2-029 base SHA must equal the target SHA.");
+  const ancestor = spawnSync("git", ["merge-base", "--is-ancestor", targetSha, reviewedSha], { cwd: root, encoding: "utf8" });
+  if (ancestor.status !== 0) throw new Error("V2-029 target must be an ancestor of the reviewed implementation SHA.");
+  const mergeBase = v2029GitText(root, ["merge-base", targetSha, reviewedSha]).trim();
+  if (mergeBase !== targetSha) throw new Error("V2-029 merge base must equal the target SHA.");
+  return { root, targetSha, baseSha, reviewedSha };
+}
+
+async function v2029Manifest(root, targetSha, reviewedSha) {
+  const raw = v2029GitText(root, ["diff-tree", "-r", "-M", "--no-commit-id", "--raw", "-z", targetSha, reviewedSha]);
+  const fields = raw.split("\0");
+  const entries = [];
+  for (let index = 0; index < fields.length - 1;) {
+    const header = fields[index++];
+    const match = /^:(\d{6}) (\d{6}) ([a-f0-9]+) ([a-f0-9]+) ([A-Z]\d*)$/.exec(header);
+    if (!match) throw new Error(`Unable to parse V2-029 diff-tree manifest header: ${header}`);
+    const [, oldMode, newMode, oldOid, newOid, status] = match;
+    const renamed = status.startsWith("R") || status.startsWith("C");
+    const oldPath = fields[index++];
+    const newPath = renamed ? fields[index++] : oldPath;
+    const oldSide = oldMode === "000000" ? null : await v2029BlobIdentity(root, oldMode, oldOid);
+    const newSide = newMode === "000000" ? null : await v2029BlobIdentity(root, newMode, newOid);
+    entries.push({
+      status,
+      old_path: oldSide ? oldPath : null,
+      new_path: newSide ? newPath : null,
+      old: oldSide,
+      new: newSide,
+    });
+  }
+  return entries.sort((left, right) => `${left.new_path ?? left.old_path}\0${left.status}`.localeCompare(`${right.new_path ?? right.old_path}\0${right.status}`));
+}
+
+async function v2029BlobIdentity(root, mode, oid) {
+  const content = v2029GitBuffer(root, ["cat-file", "blob", oid]);
+  return {
+    mode,
+    git_blob_oid: oid,
+    sha256: `sha256:${createHash("sha256").update(content).digest("hex")}`,
+  };
+}
+
+async function v2029GoverningInputs(root, reviewedSha, options) {
+  const excluded = new Set([options.out, options.ledgerOut].filter(Boolean).map(v2029NormalizePath));
+  const paths = v2029GitText(root, ["ls-tree", "-r", "--name-only", reviewedSha])
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .filter((path) => path === V2_029_SPEC_PATH || path.startsWith(V2_029_PLAN_PREFIX) || (path.startsWith(V2_029_EVIDENCE_PREFIX) && !excluded.has(path)))
+    .sort();
+  if (!paths.includes(V2_029_SPEC_PATH)) throw new Error(`Governing V2-029 spec is missing from ${reviewedSha}.`);
+  if (!paths.some((path) => path.startsWith(V2_029_PLAN_PREFIX))) throw new Error(`V2-029 plans are missing from ${reviewedSha}.`);
+  const inputs = [];
+  for (const path of paths) {
+    const oid = v2029GitText(root, ["rev-parse", `${reviewedSha}:${path}`]).trim();
+    const content = v2029GitBuffer(root, ["show", `${reviewedSha}:${path}`]);
+    inputs.push({ path, git_blob_oid: oid, sha256: `sha256:${createHash("sha256").update(content).digest("hex")}` });
+  }
+  return inputs;
+}
+
+function canonicalJson(value) {
+  return JSON.stringify(v2029SortJson(value));
+}
+
+function v2029SortJson(value) {
+  if (Array.isArray(value)) return value.map(v2029SortJson);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.keys(value).sort().map((key) => [key, v2029SortJson(value[key])]));
+}
+
+function v2029OutputPath(root, path, flag) {
+  const normalized = v2029NormalizePath(path ?? "");
+  if (!normalized || isAbsolute(path ?? "") || normalized === ".." || normalized.startsWith("../")) {
+    throw new Error(`${flag} must be a repository-relative path.`);
+  }
+  const absolute = resolve(root, normalized);
+  const relativePath = v2029NormalizePath(relative(root, absolute));
+  if (relativePath.startsWith("../") || isAbsolute(relativePath)) throw new Error(`${flag} escapes the repository.`);
+  return { absolute, relative: relativePath };
+}
+
+function v2029StatusPaths(root) {
+  return v2029GitText(root, ["status", "--porcelain", "-z", "--untracked-files=all"])
+    .split("\0")
+    .filter(Boolean)
+    .map((entry) => v2029NormalizePath(entry.slice(3)))
+    .sort();
+}
+
+function v2029NormalizePath(path) {
+  return String(path).replace(/\\/g, "/").replace(/^\.\//, "");
+}
+
+function v2029GitText(root, args) {
+  const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  if (result.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${String(result.stderr).trim()}`);
+  return result.stdout;
+}
+
+function v2029GitBuffer(root, args) {
+  const result = spawnSync("git", args, { cwd: root, encoding: "buffer", maxBuffer: 256 * 1024 * 1024 });
+  if (result.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${String(result.stderr).trim()}`);
+  return result.stdout;
+}
+
 async function main() {
   const spec = (valueAfter("--spec") ?? "V2-001").toUpperCase();
+  if (spec === "V2-029") {
+    const result = await writeV2029ImmutablePack({
+      root: process.cwd(),
+      targetSha: valueAfter("--target-sha"),
+      baseSha: valueAfter("--base-sha"),
+      reviewedSha: valueAfter("--reviewed-sha"),
+      out: valueAfter("--out"),
+      ledgerOut: valueAfter("--ledger-out"),
+    });
+    const output = formatGateOutput("production-readiness:pack", [{
+      code: "EVIDENCE-V2-029-IMMUTABLE-PACKET",
+      status: "pass",
+      message: "V2-029 immutable packet and ledger were generated from exact Git trees and independently verified.",
+      owner: "Release",
+      action: "Run pre-review, obtain the independent bound verdict, then commit only the Plan 09 S1 review-artifact allowlist.",
+      paths: [result.out, result.ledgerOut],
+    }], { owner: "Release", artifacts: [
+      { path: result.out, privacy_classification: "internal_operational" },
+      { path: result.ledgerOut, privacy_classification: "internal_operational" },
+    ] });
+    console.log(JSON.stringify(output, null, 2));
+    return;
+  }
   const out = valueAfter("--out") ?? defaultOutForSpec(spec);
   const evidencePath = valueAfter("--evidence") ?? defaultEvidenceForSpec(spec);
   const result = await buildReviewerPacket({ root: process.cwd(), spec, out, evidencePath });

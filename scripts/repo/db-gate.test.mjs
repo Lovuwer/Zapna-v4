@@ -1,10 +1,30 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 const dbGate = await import("./db-gate.ts");
+const v2029UploadMigrationSource = await readFile(
+  new URL("../../services/core/migrations/202607100029_v2_029_uploads.sql", import.meta.url),
+  "utf8",
+);
+const v2029VariantStorageMigrationSource = await readFile(
+  new URL("../../services/core/migrations/202607130001_v2_029_variant_storage_reference.sql", import.meta.url),
+  "utf8",
+);
+const v2029UploadQueriesSource = await readFile(
+  new URL("../../services/core/internal/db/queries/v2_029_uploads.sql", import.meta.url),
+  "utf8",
+);
+const v2029SQLCConfigSource = await readFile(
+  new URL("../../services/core/sqlc.v2_029.yaml", import.meta.url),
+  "utf8",
+);
+const v2029QueryFacadeSource = await readFile(
+  new URL("../../services/core/internal/db/queries_v2_029.go", import.meta.url),
+  "utf8",
+);
 
 test("database gate accepts standard tenant tables and controlled V2-004 tables", async () => {
   const root = await fixtureRoot("zapna-db-gate-pass");
@@ -30,6 +50,8 @@ test("database gate accepts standard tenant tables and controlled V2-004 tables"
   await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
   await writeV2032Migration(root, validV2032GuardrailEventMigrationFixture());
   await writeV2024Migration(root, validV2024CatalogMigrationFixture());
+  await writeV2029Migration(root, validV2029UploadMigrationFixture());
+  await writeV2029Queries(root, validV2029UploadQueriesFixture());
 
   const checks = await dbGate.collectDatabaseMigrationChecks(root);
 
@@ -182,6 +204,1741 @@ test("database gate accepts standard tenant tables and controlled V2-004 tables"
       ?.status,
     "pass",
   );
+});
+
+const v2029UploadGateCodes = [
+  "DRIFT-DB-V2-029-UPLOAD-TABLES",
+  "DRIFT-DB-V2-029-UPLOAD-SCOPE",
+  "DRIFT-DB-V2-029-UPLOAD-RLS",
+  "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+  "DRIFT-DB-V2-029-VARIANT-LINEAGE",
+  "DRIFT-DB-V2-029-SUPPORT-BINDING",
+  "DRIFT-DB-V2-029-SUPPORT-AUTHORITY",
+  "DRIFT-DB-V2-029-UPLOAD-INDEXES",
+  "DRIFT-DB-V2-029-QUERY-CLASSIFICATION",
+  "DRIFT-DB-V2-029-TENANT-QUERY-SCOPE",
+  "DRIFT-DB-V2-029-WORKER-TIMING",
+  "DRIFT-DB-V2-029-SAFE-QUERY",
+  "DRIFT-DB-V2-029-SQLC-OWNERSHIP",
+  "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE",
+  "DRIFT-DB-V2-029-ACTION-REGISTRY",
+];
+
+test("V2-029 database gate accepts the exact upload persistence contract", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2029-pass");
+  await writeV2029Migration(root, validV2029UploadMigrationFixture());
+  await writeV2029Queries(root, validV2029UploadQueriesFixture());
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  for (const code of v2029UploadGateCodes) {
+    assert.equal(
+      checks.find((check) => check.code === code)?.status,
+      "pass",
+      `${code} must exist and accept the canonical V2-029 fixture`,
+    );
+  }
+});
+
+test("V2-029 database gate rejects variant storage authority migration drift", async () => {
+  const drifts = [
+    ["unbounded envelope", "BETWEEN 64 AND 4096", ">= 1"],
+    ["noncanonical token", "'^[0-9a-f]{64}$'", "'^[0-9A-Fa-f]+$'"],
+    ["nonunique token", "CREATE UNIQUE INDEX product_image_variant_opaque_reference_unique", "CREATE INDEX product_image_variant_opaque_reference_unique"],
+    ["destructive down", "-- Expand-only storage authority is intentionally retained.", "DROP INDEX product_image_variant_opaque_reference_unique;"],
+  ];
+
+  for (const [name, expected, replacement] of drifts) {
+    const root = await fixtureRoot(
+      `zapna-db-gate-v2029-variant-storage-${name.replaceAll(" ", "-")}`,
+    );
+    await writeV2029Migration(root, validV2029UploadMigrationFixture());
+    await writeV2029Queries(root, validV2029UploadQueriesFixture());
+    await writeV2029VariantStorageMigration(
+      root,
+      v2029VariantStorageMigrationSource.replace(expected, replacement),
+    );
+
+    const checks = await dbGate.collectDatabaseMigrationChecks(root);
+    assert.equal(
+      checks.find(
+        (check) => check.code === "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE",
+      )?.status,
+      "fail",
+      `${name} must fail the exact variant storage migration contract`,
+    );
+  }
+});
+
+test("V2-029 database gate rejects drift in the sealed ready-source projection", async () => {
+  const canonical = validV2029UploadQueriesFixture();
+  const drifts = [
+    ["wildcard projection", "SELECT tenant_id, store_id, outlet_id, upload_id, kind, state, scan_state,\n       processing_state, detected_content_type, final_size_bytes,\n       content_sha256, ready_at, storage_reference_envelope", "SELECT *"],
+    ["missing sealed reference", ", storage_reference_envelope\nFROM upload_object", "\nFROM upload_object"],
+    ["extra persisted field", "storage_reference_envelope\nFROM upload_object", "storage_reference_envelope, original_filename\nFROM upload_object"],
+    ["kind filter changes denial semantics", "  AND upload_id = @upload_id::uuid;", "  AND upload_id = @upload_id::uuid\n  AND kind = 'stock_sheet';"],
+  ];
+
+  for (const [name, expected, replacement] of drifts) {
+    const root = await fixtureRoot(`zapna-db-gate-v2029-source-${name.replaceAll(" ", "-")}`);
+    await writeV2029Migration(root, validV2029UploadMigrationFixture());
+    await writeV2029Queries(root, mutateV2029QueryDefinition(
+      canonical,
+      "GetV2029ReadyStockSheetSourceCandidate",
+      (definition) => definition.replace(expected, replacement),
+    ));
+
+    const checks = await dbGate.collectDatabaseMigrationChecks(root);
+    assert.equal(
+      checks.find((check) => check.code === "DRIFT-DB-V2-029-SAFE-QUERY")?.status,
+      "fail",
+      `${name} must fail the recurring V2-029 read-projection gate`,
+    );
+  }
+});
+
+test("V2-029 database gate rejects drift in the private variant-origin projection", async () => {
+  const canonical = validV2029UploadQueriesFixture();
+  const drifts = [
+    ["wildcard projection", "SELECT variant.tenant_id,", "SELECT variant.*,"],
+    ["missing exact token", "  AND variant.opaque_reference = @opaque_reference::char(64)\n", ""],
+    ["index-disabling token cast", "@opaque_reference::char(64)", "@opaque_reference::text"],
+    ["unbounded duplicate detection", "LIMIT 2;", ""],
+    ["missing parent state", "       parent.state AS parent_state,\n", ""],
+  ];
+
+  for (const [name, expected, replacement] of drifts) {
+    const root = await fixtureRoot(`zapna-db-gate-v2029-variant-origin-${name.replaceAll(" ", "-")}`);
+    await writeV2029Migration(root, validV2029UploadMigrationFixture());
+    await writeV2029Queries(root, mutateV2029QueryDefinition(
+      canonical,
+      "ListV2029VariantOriginCandidates",
+      (definition) => definition.replace(expected, replacement),
+    ));
+
+    const checks = await dbGate.collectDatabaseMigrationChecks(root);
+    assert.equal(
+      checks.find((check) => check.code === "DRIFT-DB-V2-029-SAFE-QUERY")?.status,
+      "fail",
+      `${name} must fail the recurring private origin-projection gate`,
+    );
+  }
+});
+
+test("V2-029 database gate rejects multiple sqlc owners and raw facade SQL", async () => {
+  const drifts = [
+    {
+      name: "duplicate sqlc owner",
+      path: "services/core/sqlc.duplicate.yaml",
+      source: v2029SQLCConfigSource,
+    },
+    {
+      name: "missing sqlc owner",
+      path: "services/core/sqlc.v2_029.yaml",
+      source: v2029SQLCConfigSource.replace(
+        "internal/db/queries/v2_029_uploads.sql",
+        "internal/db/queries/v2_029_uploads_drift.sql",
+      ),
+    },
+    {
+      name: "raw facade SQL",
+      path: "services/core/internal/db/queries_v2_029.go",
+      source: `${v2029QueryFacadeSource}\nconst v2029RawSQL = "DELETE FROM upload_object"\n`,
+    },
+    {
+      name: "missing facade",
+      path: "services/core/internal/db/queries_v2_029.go",
+      source: "",
+    },
+  ];
+
+  for (const drift of drifts) {
+    const root = await fixtureRoot(
+      `zapna-db-gate-v2029-sqlc-${drift.name.replaceAll(" ", "-")}`,
+    );
+    await writeV2029Migration(root, validV2029UploadMigrationFixture());
+    await writeV2029Queries(root, validV2029UploadQueriesFixture());
+    await writeSourceFile(root, drift.path, drift.source);
+
+    const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+    assert.equal(
+      checks.find(
+        (check) => check.code === "DRIFT-DB-V2-029-SQLC-OWNERSHIP",
+      )?.status,
+      "fail",
+      `${drift.name} must fail the recurring V2-029 sqlc ownership gate`,
+    );
+  }
+});
+
+test("V2-029 database gate rejects upload schema outside its owned migration", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2029-wrong-migration");
+  await writeSourceFile(
+    root,
+    "services/core/migrations/202607100099_unowned_upload_schema.sql",
+    validV2029UploadMigrationFixture(),
+  );
+  await writeV2029Queries(root, validV2029UploadQueriesFixture());
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  for (const code of v2029UploadGateCodes.filter(
+    (candidate) =>
+      ![
+        "DRIFT-DB-V2-029-QUERY-CLASSIFICATION",
+        "DRIFT-DB-V2-029-TENANT-QUERY-SCOPE",
+        "DRIFT-DB-V2-029-SQLC-OWNERSHIP",
+      ].includes(candidate),
+  )) {
+    assert.ok(
+      failedCodes(checks).includes(code),
+      `${code} must inspect the owned V2-029 migration rather than aggregate SQL`,
+    );
+  }
+});
+
+test("V2-029 database gate rejects later migration weakening", async () => {
+  const laterDrifts = [
+    "ALTER TABLE upload_object NO FORCE ROW LEVEL SECURITY;",
+    "ALTER TABLE upload_object DROP CONSTRAINT upload_object_state_check;",
+    "ALTER POLICY upload_object_platform_worker_resolve_select ON upload_object USING (true);",
+    "DROP POLICY upload_support_case_scope_platform_resolve_select ON upload_support_case_scope;",
+    "CREATE POLICY upload_object_later_bypass ON upload_object FOR SELECT USING (true);",
+    "CREATE INDEX upload_object_later_bypass_idx ON upload_object (state);",
+    "CREATE TABLE upload_later_sidecar (sidecar_id UUID PRIMARY KEY);",
+    "CREATE TABLE v2_029_upload_object_alias (alias_id UUID PRIMARY KEY);",
+    'CREATE TABLE "v2_029_upload_object_alias" (alias_id UUID PRIMARY KEY);',
+    'CREATE TABLE "v2_029_sidecar" (sidecar_id UUID PRIMARY KEY);',
+    "DROP TABLE upload_guard_policy;",
+    "TRUNCATE TABLE auth_step_up_action;",
+    "UPDATE auth_step_up_action SET enabled = true, enforcement_mode = 'enforce' WHERE action_key = 'v2_029_upload_support_case_bind';",
+    "UPDATE auth_step_up_action SET enabled = true WHERE action_key = 'v2_029_' || 'upload_support_case_bind';",
+    "DO $$ BEGIN EXECUTE 'ALTER POLICY upload_object_platform_worker_resolve_select ON upload_object USING (true)'; END $$;",
+    "DO $$ BEGIN EXECUTE 'ALTER TABLE ' || 'upload_' || 'object NO FORCE ROW LEVEL SECURITY'; END $$;",
+    'ALTER TABLE U&"upload\\005fobject" NO FORCE ROW LEVEL SECURITY;',
+  ];
+
+  for (const [index, laterSQL] of laterDrifts.entries()) {
+    const root = await fixtureRoot(`zapna-db-gate-v2029-later-drift-${index}`);
+    await writeV2029Migration(root, validV2029UploadMigrationFixture());
+    await writeV2029Queries(root, validV2029UploadQueriesFixture());
+    await writeSourceFile(
+      root,
+      `services/core/migrations/2026071100${index + 10}_v2_029_later_drift.sql`,
+      `-- +goose Up\n${laterSQL}`,
+    );
+
+    const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+    assert.ok(
+      failedCodes(checks).includes(
+        "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE",
+      ),
+      `later migration drift must fail final-state verification: ${laterSQL}`,
+    );
+  }
+});
+
+test("V2-029 database gate accepts an exact additive safe-view upgrade", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2029-safe-view-upgrade");
+  const migration = validV2029UploadMigrationFixture();
+  await writeV2029Migration(root, migration);
+  await writeV2029Queries(root, validV2029UploadQueriesFixture());
+  const safeView = migration.match(
+    /CREATE VIEW v2029_upload_safe_metadata[\s\S]*?deleted_at IS NULL;/i,
+  )?.[0];
+  assert.ok(safeView, "fixture must contain the canonical safe metadata view");
+  await writeSourceFile(
+    root,
+    "services/core/migrations/202607100032_v2_029_safe_view_upgrade.sql",
+    `-- +goose Up\n${safeView
+      .replace(/^CREATE VIEW/i, "CREATE OR REPLACE VIEW")
+      .replace("uploaded_by_actor_id, created_at, updated_at", "uploaded_by_actor_id, created_at, updated_at, ready_at")}`,
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  for (const code of v2029UploadGateCodes) {
+    assert.equal(
+      checks.find((check) => check.code === code)?.status,
+      "pass",
+      `${code} must accept an exact forward-only replacement of the owned safe view`,
+    );
+  }
+});
+
+test("V2-029 database gate ignores unrelated later migration work", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2029-unrelated-later-work");
+  await writeV2029Migration(root, validV2029UploadMigrationFixture());
+  await writeV2029Queries(root, validV2029UploadQueriesFixture());
+  await writeSourceFile(
+    root,
+    "services/core/migrations/202607120001_v2_099_unrelated.sql",
+    `-- +goose Up
+    CREATE TABLE upload_future_feature (
+      id UUID PRIMARY KEY,
+      note TEXT NOT NULL
+    );
+    INSERT INTO upload_future_feature (id, note)
+    VALUES ('00000000-0000-0000-0000-000000000099', 'upload_object');
+    ALTER TABLE auth_step_up_action
+      ADD COLUMN IF NOT EXISTS future_metadata JSONB;
+    ALTER TABLE auth_step_up_action ENABLE ROW LEVEL SECURITY;
+    CREATE INDEX auth_two_person_approval_v2099_future_idx
+      ON auth_two_person_approval (status);
+    CREATE POLICY auth_two_person_approval_v2099_future_select
+      ON auth_two_person_approval FOR SELECT USING (false);
+    INSERT INTO auth_step_up_action (action_key)
+    VALUES ('v2_099_future_action');`,
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  for (const code of v2029UploadGateCodes) {
+    assert.equal(
+      checks.find((check) => check.code === code)?.status,
+      "pass",
+      `${code} must ignore unrelated later migration objects and data`,
+    );
+  }
+});
+
+test("V2-029 database gate rejects upload persistence drift", async () => {
+  const migration = validV2029UploadMigrationFixture();
+  const queries = validV2029UploadQueriesFixture();
+  const tableNames = [
+    "upload_object",
+    "product_image_variant",
+    "upload_guard_policy",
+    "upload_support_case_scope",
+  ];
+  const tenantTables = [
+    "upload_object",
+    "product_image_variant",
+    "upload_guard_policy",
+  ];
+  const platformPolicies = [
+    {
+      table: "upload_object",
+      name: "upload_object_platform_worker_discover_select",
+      command: "SELECT",
+      action: "v2_029_upload_worker_discover",
+      actorClause:
+        "AND current_setting('app.actor_id', true) = 'service:v2-029-upload-worker'",
+    },
+    {
+      table: "upload_object",
+      name: "upload_object_platform_worker_observe_select",
+      command: "SELECT",
+      action: "v2_029_upload_worker_observe",
+      actorClause:
+        "AND current_setting('app.actor_id', true) = 'service:v2-029-upload-worker'",
+    },
+    {
+      table: "api_audit_log",
+      name: "api_audit_log_v2029_upload_support_resolve_select",
+      command: "SELECT",
+      action: "v2_029_upload_support_case_resolve",
+      actorClause:
+        "AND current_setting('app.actor_id', true) = actor_id",
+    },
+    {
+      table: "api_audit_log",
+      name: "api_audit_log_v2029_upload_support_resolve_insert",
+      command: "INSERT",
+      action: "v2_029_upload_support_case_resolve",
+      actorClause:
+        "AND current_setting('app.actor_id', true) = actor_id",
+    },
+    {
+      table: "upload_object",
+      name: "upload_object_platform_worker_resolve_select",
+      command: "SELECT",
+      action: "v2_029_upload_worker_resolve",
+      actorClause:
+        "AND current_setting('app.actor_id', true) = 'service:v2-029-upload-worker'",
+    },
+  ];
+  const indexDefinitions = [
+    "CREATE UNIQUE INDEX IF NOT EXISTS auth_two_person_approval_request_target_v2029_idx ON auth_two_person_approval (request_id, target_hash, tenant_id, case_id, requester_actor_id);",
+    "CREATE INDEX IF NOT EXISTS upload_object_state_scan_work_idx ON upload_object (state, scan_state, next_attempt_at, lease_expires_at, tenant_id, store_id, outlet_id, upload_id);",
+    "CREATE INDEX IF NOT EXISTS upload_object_processing_work_idx ON upload_object (state, processing_state, next_attempt_at, lease_expires_at, tenant_id, store_id, outlet_id, upload_id);",
+    "CREATE INDEX IF NOT EXISTS upload_object_checksum_lookup_idx ON upload_object (tenant_id, store_id, outlet_id, content_sha256) WHERE content_sha256 IS NOT NULL;",
+    "CREATE INDEX IF NOT EXISTS upload_object_uploader_history_idx ON upload_object (tenant_id, store_id, outlet_id, uploaded_by_actor_id, created_at DESC);",
+    "CREATE INDEX IF NOT EXISTS upload_support_case_scope_exact_idx ON upload_support_case_scope (case_id, upload_id, binder_actor_id, status, expires_at);",
+  ];
+  const namedTenantScopeQueries = [
+    ["GetV2029UploadForFinalize", ""],
+    ["GetV2029UploadForCancel", ""],
+    ["MarkV2029UploadUploaded", ""],
+    ["MarkV2029UploadFinalizePending", ""],
+    ["FailV2029UploadValidation", ""],
+    ["QueueV2029UploadForScan", ""],
+    ["CancelV2029PendingUpload", ""],
+    ["GetV2029ReadyStockSheetSourceCandidate", ""],
+    ["GetV2029CleanStockSheetReadiness", ""],
+    ["GetV2029CleanProductImageReadiness", "safe."],
+    ["InsertV2029ProductImageVariantSet", "upload."],
+    ["ListV2029ProductImageVariants", ""],
+    ["ListV2029VariantOriginCandidates", "variant."],
+    ["ListV2029UploadGuardSnapshot", ""],
+    ["ListV2029LiveStorageReferenceInventory", ""],
+  ];
+  const valueScopedTenantQueries = [
+    "CreateV2029UploadObject",
+    "UpsertV2029UploadGuardPolicy",
+  ];
+  const workerTimingQueries = [
+    ...[
+      "ClaimV2029ScanWork",
+      "ClaimV2029ProcessingWork",
+      "ClaimV2029BlockedImageWork",
+      "TakeOverV2029ExpiredScanWork",
+      "TakeOverV2029ExpiredProcessingWork",
+      "TakeOverV2029ExpiredBlockedImageWork",
+    ].map((queryName) => [queryName, "v2029_upload_lease_window_valid"]),
+    ...[
+      "RequeueV2029ScannerTimeout",
+      "RequeueV2029ProcessingFailure",
+      "MarkV2029UploadProcessingBlocked",
+      "ReleaseV2029BlockedImageWork",
+    ].map((queryName) => [queryName, "v2029_upload_retry_window_valid"]),
+    ...[
+      "MarkV2029UploadScanClean",
+      "MarkV2029UploadQuarantined",
+      "ResumeV2029BlockedImageProcessing",
+      "CompleteV2029UploadProcessing",
+      "FailV2029UploadProcessing",
+    ].map((queryName) => [queryName, "v2029_upload_observed_at_is_current"]),
+  ];
+  const cases = [
+    ...tableNames.map((tableName) => ({
+      name: `missing ${tableName} table`,
+      code: "DRIFT-DB-V2-029-UPLOAD-TABLES",
+      migration: migration.replace(
+        `CREATE TABLE IF NOT EXISTS ${tableName}`,
+        `CREATE TABLE IF NOT EXISTS ${tableName}_drift`,
+      ),
+      queries,
+    })),
+    {
+      name: "owned migration creates an extra table",
+      code: "DRIFT-DB-V2-029-UPLOAD-TABLES",
+      migration: `${migration}
+    CREATE TABLE IF NOT EXISTS upload_unowned_sidecar (
+      sidecar_id UUID PRIMARY KEY
+    );`,
+      queries,
+    },
+    {
+      name: "canonical query source gains an unclassified command",
+      code: "DRIFT-DB-V2-029-QUERY-CLASSIFICATION",
+      migration,
+      queries: `${queries}\n-- name: UnclassifiedV2029Query :one\nSELECT 1;\n`,
+    },
+    ...[
+      ["whole-set authority fence", "AND NOT EXISTS (", "AND ("],
+      ["envelope null rejection", "input.storage_reference_envelope IS NULL", "input.storage_reference_envelope IS NOT NULL"],
+      ["envelope bounds rejection", "octet_length(input.storage_reference_envelope) NOT BETWEEN 64 AND 4096", "octet_length(input.storage_reference_envelope) NOT BETWEEN 1 AND 4096"],
+      ["opaque null rejection", "input.opaque_reference IS NULL", "input.opaque_reference IS NOT NULL"],
+      ["opaque canonical rejection", "input.opaque_reference !~ '^[0-9a-f]{64}$'", "input.opaque_reference ~ '^[0-9a-f]{64}$'"],
+      ["public null rejection", "input.public_reference IS NULL", "input.public_reference IS NOT NULL"],
+      ["public opaque suffix rejection", "right(input.public_reference, length(input.opaque_reference) + 1) IS DISTINCT FROM '/' || input.opaque_reference", "right(input.public_reference, length(input.opaque_reference) + 1) = '/' || input.opaque_reference"],
+    ].map(([name, authorityPredicate, weakenedPredicate]) => ({
+      name: `InsertV2029ProductImageVariantSet loses ${name}`,
+      code: "DRIFT-DB-V2-029-QUERY-CLASSIFICATION",
+      migration,
+      queries: mutateV2029QueryDefinition(
+        queries,
+        "InsertV2029ProductImageVariantSet",
+        (definition) => definition.replace(authorityPredicate, weakenedPredicate),
+      ),
+    })),
+    ...namedTenantScopeQueries.flatMap(([queryName, qualifier]) =>
+      ["tenant", "store", "outlet"].map((scope) => ({
+        name: `${queryName} loses ${scope} WHERE scope`,
+        code: "DRIFT-DB-V2-029-TENANT-QUERY-SCOPE",
+        migration,
+        queries: mutateV2029QueryDefinition(
+          queries,
+          queryName,
+          (definition) =>
+            definition.replace(
+              new RegExp(
+                `^[ \\t]*(?:WHERE|AND)\\s+${qualifier.replace(".", "\\.")}${scope}_id\\s*=\\s*@${scope}_id::uuid\\s*\\r?\\n`,
+                "mi",
+              ),
+              "",
+            ),
+        ),
+      })),
+    ),
+    ...valueScopedTenantQueries.flatMap((queryName) =>
+      ["tenant", "store", "outlet"].map((scope) => ({
+        name: `${queryName} loses ${scope} value scope`,
+        code: "DRIFT-DB-V2-029-TENANT-QUERY-SCOPE",
+        migration,
+        queries: mutateV2029QueryDefinition(
+          queries,
+          queryName,
+          (definition) =>
+            definition.replace(`@${scope}_id::uuid`, "NULL::uuid"),
+        ),
+      })),
+    ),
+    ...workerTimingQueries.map(([queryName, helperName]) => ({
+      name: `${queryName} loses shared timing helper ${helperName}`,
+      code: "DRIFT-DB-V2-029-WORKER-TIMING",
+      migration,
+      queries: mutateV2029QueryDefinition(
+        queries,
+        queryName,
+        (definition) => definition.replace(helperName, `${helperName}_drift`),
+      ),
+    })),
+    ...[
+      [
+        "observed clock skew widens",
+        "v2029_upload_observed_at_is_current",
+        "statement_timestamp() - INTERVAL '5 seconds'",
+        "statement_timestamp() - INTERVAL '5 minutes'",
+      ],
+      [
+        "lease accepts a variable duration",
+        "v2029_upload_lease_window_valid",
+        "proposed_expiry = observed_at + INTERVAL '2 minutes'",
+        "proposed_expiry <= observed_at + INTERVAL '2 minutes'",
+      ],
+      [
+        "fixed lease duration drifts",
+        "v2029_upload_lease_window_valid",
+        "INTERVAL '2 minutes'",
+        "INTERVAL '1 minute'",
+      ],
+      [
+        "retry lower bound permits immediate retry",
+        "v2029_upload_retry_window_valid",
+        "proposed_attempt >= observed_at + INTERVAL '5 seconds'",
+        "proposed_attempt >= observed_at",
+      ],
+      [
+        "retry upper bound widens",
+        "v2029_upload_retry_window_valid",
+        "INTERVAL '5 minutes'",
+        "INTERVAL '50 minutes'",
+      ],
+    ].map(([name, functionName, expected, replacement]) => ({
+      name,
+      code: "DRIFT-DB-V2-029-WORKER-TIMING",
+      migration: mutateV2029FunctionDefinition(
+        migration,
+        functionName,
+        (definition) => definition.replace(expected, replacement),
+      ),
+      queries,
+    })),
+    ...tableNames.flatMap((tableName) =>
+      ["tenant_id", "store_id", "outlet_id"].map((columnName) => ({
+        name: `${tableName} missing ${columnName} scope`,
+        code: "DRIFT-DB-V2-029-UPLOAD-SCOPE",
+        migration: mutateV2029TableDefinition(
+          migration,
+          tableName,
+          (definition) =>
+            definition.replace(
+              new RegExp(`\\b${columnName}\\s+UUID\\s+NOT\\s+NULL,?`, "i"),
+              "",
+            ),
+        ),
+        queries,
+      })),
+    ),
+    {
+      name: "upload object loses same-scope outlet lineage",
+      code: "DRIFT-DB-V2-029-UPLOAD-SCOPE",
+      migration: replaceV2029SQLFragment(
+        migration,
+        "CONSTRAINT upload_object_scope_outlet_fkey FOREIGN KEY (tenant_id, store_id, outlet_id) REFERENCES outlet (tenant_id, store_id, outlet_id),",
+        "CONSTRAINT upload_object_scope_outlet_fkey FOREIGN KEY (outlet_id) REFERENCES outlet (outlet_id),",
+      ),
+      queries,
+    },
+    {
+      name: "platform-resolved upload identity becomes ambiguous",
+      code: "DRIFT-DB-V2-029-UPLOAD-SCOPE",
+      migration: migration.replace(
+        "CONSTRAINT upload_object_upload_id_unique UNIQUE (upload_id),",
+        "",
+      ),
+      queries,
+    },
+    {
+      name: "guard policy loses same-scope outlet lineage",
+      code: "DRIFT-DB-V2-029-UPLOAD-SCOPE",
+      migration: replaceV2029SQLFragment(
+        migration,
+        "CONSTRAINT upload_guard_policy_outlet_fkey FOREIGN KEY (tenant_id, store_id, outlet_id) REFERENCES outlet (tenant_id, store_id, outlet_id),",
+        "CONSTRAINT upload_guard_policy_outlet_fkey FOREIGN KEY (outlet_id) REFERENCES outlet (outlet_id),",
+      ),
+      queries,
+    },
+    ...[
+      [
+        "upload object loses uploader actor lineage",
+        "CONSTRAINT upload_object_uploaded_by_actor_fkey FOREIGN KEY (uploaded_by_actor_id) REFERENCES auth_actor_identity (actor_id),",
+      ],
+      [
+        "guard policy loses updater actor lineage",
+        "CONSTRAINT upload_guard_policy_updater_actor_fkey FOREIGN KEY (updated_by_actor_id) REFERENCES auth_actor_identity (actor_id),",
+      ],
+    ].map(([name, definition]) => ({
+      name,
+      code: "DRIFT-DB-V2-029-UPLOAD-SCOPE",
+      migration: replaceV2029SQLFragment(migration, definition, ""),
+      queries,
+    })),
+    ...tableNames.flatMap((tableName) =>
+      ["ENABLE", "FORCE"].map((mode) => ({
+        name: `${tableName} missing ${mode.toLowerCase()} RLS`,
+        code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+        migration: migration.replace(
+          `ALTER TABLE ${tableName} ${mode} ROW LEVEL SECURITY;`,
+          "",
+        ),
+        queries,
+      })),
+    ),
+    ...tenantTables.map((tableName) => ({
+      name: `${tableName} missing strict tenant policy`,
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: migration.replace(
+        `CREATE POLICY ${tableName}_tenant_isolation ON ${tableName}`,
+        `CREATE POLICY ${tableName}_tenant_isolation_drift ON ${tableName}`,
+      ),
+      queries,
+    })),
+    ...tenantTables.flatMap((tableName) => [
+      {
+        name: `${tableName} tenant policy weakens using predicate`,
+        code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+        migration: mutateV2029PolicyDefinition(
+          migration,
+          `${tableName}_tenant_isolation`,
+          (definition) =>
+            definition.replace(
+              "USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)",
+              "USING (true)",
+            ),
+        ),
+        queries,
+      },
+      {
+        name: `${tableName} tenant policy weakens with-check predicate`,
+        code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+        migration: mutateV2029PolicyDefinition(
+          migration,
+          `${tableName}_tenant_isolation`,
+          (definition) =>
+            definition.replace(
+              "WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)",
+              "WITH CHECK (true)",
+            ),
+        ),
+        queries,
+      },
+    ]),
+    {
+      name: "support scope gains an ordinary tenant policy",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: migration.replace(
+        "ALTER TABLE upload_support_case_scope FORCE ROW LEVEL SECURITY;",
+        `ALTER TABLE upload_support_case_scope FORCE ROW LEVEL SECURITY;
+    CREATE POLICY upload_support_case_scope_tenant_isolation ON upload_support_case_scope
+      FOR SELECT
+      USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);`,
+      ),
+      queries,
+    },
+    {
+      name: "upload object regains a broad support select policy",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: migration.replace(
+        "CREATE POLICY upload_guard_policy_tenant_isolation ON upload_guard_policy",
+        `CREATE POLICY upload_object_platform_support_resolve_select ON upload_object
+      FOR SELECT USING (true);
+
+    CREATE POLICY upload_guard_policy_tenant_isolation ON upload_guard_policy`,
+      ),
+      queries,
+    },
+    ...platformPolicies.flatMap((policy) => [
+      {
+        name: `${policy.name} missing`,
+        code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+        migration: migration.replace(
+          `CREATE POLICY ${policy.name} ON ${policy.table}`,
+          `CREATE POLICY ${policy.name}_drift ON ${policy.table}`,
+        ),
+        queries,
+      },
+      {
+        name: `${policy.name} command widened`,
+        code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+        migration: mutateV2029PolicyDefinition(
+          migration,
+          policy.name,
+          (definition) =>
+            definition.replace(`FOR ${policy.command}`, "FOR ALL"),
+        ),
+        queries,
+      },
+      {
+        name: `${policy.name} action drift`,
+        code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+        migration: mutateV2029PolicyDefinition(
+          migration,
+          policy.name,
+          (definition) =>
+            definition.replace(
+              `'${policy.action}'`,
+              "'v2_029_unapproved_action'",
+            ),
+        ),
+        queries,
+      },
+      {
+        name: `${policy.name} platform sentinel removed`,
+        code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+        migration: mutateV2029PolicyDefinition(
+          migration,
+          policy.name,
+          (definition) =>
+            definition.replace(
+              "NULLIF(current_setting('app.tenant_id', true), '')::uuid = '00000000-0000-0000-0000-000000000000'::uuid",
+              "true",
+            ),
+        ),
+        queries,
+      },
+      {
+        name: `${policy.name} actor context removed`,
+        code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+        migration: mutateV2029PolicyDefinition(
+          migration,
+          policy.name,
+          (definition) =>
+            definition.replace(
+              policy.actorClause,
+              "",
+            ),
+        ),
+        queries,
+      },
+    ]),
+    ...[
+      [
+        "worker resolver loses exact upload binding",
+        "upload_object_platform_worker_resolve_select",
+        "AND current_setting('app.upload_worker_upload_id', true) = upload_id::text",
+        "",
+      ],
+      [
+        "support bind retry loses consumed request binding",
+        "upload_support_case_scope_platform_bind_select",
+        "AND current_setting('app.two_person_request_id', true) = consumed_bind_request_id::text",
+        "",
+      ],
+      [
+        "support bind insert loses authenticated binder binding",
+        "upload_support_case_scope_platform_bind_insert",
+        "'v2_029_upload_support_case_bind', case_id, upload_id, binder_actor_id",
+        "'v2_029_upload_support_case_bind', case_id, upload_id, NULL::uuid",
+      ],
+      [
+        "support revoke loses exact case binding",
+        "upload_support_case_scope_platform_revoke_update",
+        "'v2_029_upload_support_case_bind', case_id, upload_id, binder_actor_id",
+        "'v2_029_upload_support_case_bind', NULL::uuid, upload_id, binder_actor_id",
+      ],
+      [
+        "support resolution loses exact upload binding",
+        "upload_support_case_scope_platform_resolve_select",
+        "'v2_029_upload_support_case_resolve', case_id, upload_id, binder_actor_id",
+        "'v2_029_upload_support_case_resolve', case_id, NULL::uuid, binder_actor_id",
+      ],
+    ].map(([name, policyName, expected, replacement]) => ({
+      name,
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: mutateV2029PolicyDefinition(
+        migration,
+        policyName,
+        (definition) => definition.replace(expected, replacement),
+      ),
+      queries,
+    })),
+    {
+      name: "shared worker eligibility strands blocked-image work",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: mutateV2029FunctionDefinition(
+        migration,
+        "v2029_upload_work_discoverable",
+        (definition) => definition.replace(
+          "WHEN row_state = 'processing' AND row_processing_state = 'blocked_by_policy' THEN",
+          "WHEN false THEN",
+        ),
+      ),
+      queries,
+    },
+    {
+      name: "worker query discovery strands an expired blocked-image lease",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration,
+      queries: mutateV2029QueryDefinition(
+        queries,
+        "DiscoverV2029UploadWorkCandidates",
+        (definition) => definition.replace(
+          "v2029_upload_work_discoverable(",
+          "v2029_upload_work_discoverable_drift(",
+        ),
+      ),
+    },
+    {
+      name: "expired blocked-image takeover query missing",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration,
+      queries: queries.replace(
+        "-- name: TakeOverV2029ExpiredBlockedImageWork :one",
+        "-- name: TakeOverV2029ExpiredBlockedImageWorkDrift :one",
+      ),
+    },
+    ...[
+      ["upload_support_case_scope_platform_bind_select", "upload_support_case_scope"],
+      ["upload_support_case_scope_platform_bind_insert", "upload_support_case_scope"],
+      ["upload_support_case_scope_platform_revoke_select", "upload_support_case_scope"],
+      ["upload_support_case_scope_platform_revoke_update", "upload_support_case_scope"],
+      ["upload_support_case_scope_platform_resolve_select", "upload_support_case_scope"],
+      ["auth_actor_capability_v2029_upload_lifecycle_select", "auth_actor_capability"],
+      ["auth_two_person_approval_v2029_upload_bind_select", "auth_two_person_approval"],
+      ["auth_two_person_approval_v2029_upload_lifecycle_select", "auth_two_person_approval"],
+      ["auth_two_person_approval_v2029_upload_lifecycle_insert", "auth_two_person_approval"],
+      ["auth_two_person_approval_v2029_upload_lifecycle_update", "auth_two_person_approval"],
+      ["auth_two_person_approval_v2029_upload_bind_update", "auth_two_person_approval"],
+      ["auth_two_person_approval_v2029_upload_resolve_select", "auth_two_person_approval"],
+      ["auth_two_person_approval_proof_use_v2029_upload_lifecycle_select", "auth_two_person_approval_proof_use"],
+      ["auth_two_person_approval_proof_use_v2029_upload_lifecycle_insert", "auth_two_person_approval_proof_use"],
+      ["auth_two_person_approval_proof_use_v2029_upload_lifecycle_delete", "auth_two_person_approval_proof_use"],
+    ].map(([policyName]) => ({
+      name: `${policyName} missing`,
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: replaceV2029SQLFragment(
+        migration,
+        `CREATE POLICY ${policyName}`,
+        `CREATE POLICY ${policyName}_drift`,
+      ),
+      queries,
+    })),
+    {
+      name: "shared support authority accepts tenant-bearing support grants",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: migration.replace("AND capability.tenant_id IS NULL", ""),
+      queries,
+    },
+    {
+      name: "shared proof-use authority loses authoritative approval join",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: migration.replace(
+        "AND v2029_upload_two_person_lifecycle_visible(",
+        "AND true /* approval authority removed */ OR v2029_upload_two_person_lifecycle_visible(",
+      ),
+      queries,
+    },
+    {
+      name: "shared support authority becomes security definer",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: migration.replace("LANGUAGE sql\nSTABLE\nAS $$", "LANGUAGE sql\nSTABLE\nSECURITY DEFINER\nAS $$"),
+      queries,
+    },
+    ...[
+      [
+        "approval policy loses exact request binding",
+        "AND current_setting('app.two_person_request_id', true) = row_request_id::text",
+        "",
+      ],
+      [
+        "approval policy loses tenant-bearing request requirement",
+        "AND row_tenant_id IS NOT NULL",
+        "",
+      ],
+      [
+        "approval policy accepts non-case capability",
+        "AND capability.source = 'support_case'",
+        "AND capability.source = 'platform_membership'",
+      ],
+      [
+        "approval policy capability widens from metadata read",
+        "AND capability.capability = 'upload.metadata_read'",
+        "AND capability.capability = 'upload.raw_file.read'",
+      ],
+    ].map(([name, expected, replacement]) => ({
+      name,
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: migration.replace(expected, replacement),
+      queries,
+    })),
+    {
+      name: "UUID setting parser becomes case-sensitive",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: mutateV2029FunctionDefinition(
+        migration,
+        "v2029_current_uuid_setting",
+        (definition) => definition.replace("~*", "~"),
+      ),
+      queries,
+    },
+    {
+      name: "active duplicate request becomes current-request-only",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: mutateV2029PolicyDefinition(
+        migration,
+        "auth_two_person_approval_v2029_upload_lifecycle_select",
+        (definition) =>
+          definition.replace(
+            "AND expires_at > now()",
+            "AND request_id = v2029_current_uuid_setting('app.two_person_request_id') AND expires_at > now()",
+          ),
+      ),
+      queries,
+    },
+    {
+      name: "stale request retry loses expiry confinement",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: mutateV2029PolicyDefinition(
+        migration,
+        "auth_two_person_approval_v2029_upload_lifecycle_select",
+        (definition) => definition.replace("AND expires_at <= now()", ""),
+      ),
+      queries,
+    },
+    {
+      name: "lifecycle insert loses current request binding",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: mutateV2029PolicyDefinition(
+        migration,
+        "auth_two_person_approval_v2029_upload_lifecycle_insert",
+        (definition) =>
+          definition.replace(
+            "AND request_id = v2029_current_uuid_setting('app.two_person_request_id')",
+            "",
+          ),
+      ),
+      queries,
+    },
+    {
+      name: "proof-use insert loses current request binding",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: mutateV2029PolicyDefinition(
+        migration,
+        "auth_two_person_approval_proof_use_v2029_upload_lifecycle_insert",
+        (definition) =>
+          definition.replace(
+            "request_id = v2029_current_uuid_setting('app.two_person_request_id')",
+            "true",
+          ),
+      ),
+      queries,
+    },
+    {
+      name: "approval transition guard gains an early bypass",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: mutateV2029FunctionDefinition(
+        migration,
+        "v2029_guard_upload_two_person_transition",
+        (definition) => definition.replace("BEGIN", "BEGIN\n  RETURN NEW;"),
+      ),
+      queries,
+    },
+    {
+      name: "approval transition guard allows premature expiry",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: mutateV2029FunctionDefinition(
+        migration,
+        "v2029_guard_upload_two_person_transition",
+        (definition) => definition.replace(
+          "OR OLD.expires_at > statement_timestamp()",
+          "",
+        ),
+      ),
+      queries,
+    },
+    {
+      name: "request lock policy hides active duplicate approval",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: mutateV2029PolicyDefinition(
+        migration,
+        "auth_two_person_approval_v2029_upload_lifecycle_update",
+        (definition) => definition.replace(
+          "current_setting('app.two_person_lifecycle_operation', true) = 'request'\n        AND status IN ('requested', 'pending_approval', 'approved')",
+          "current_setting('app.two_person_lifecycle_operation', true) = 'request'\n        AND status IN ('requested', 'pending_approval', 'approved')\n        AND expires_at <= now()",
+        ),
+      ),
+      queries,
+    },
+    {
+      name: "approval transition trigger missing",
+      code: "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE",
+      migration: migration.replace(
+        "CREATE TRIGGER auth_two_person_approval_v2029_transition_guard",
+        "CREATE TRIGGER auth_two_person_approval_v2029_transition_guard_drift",
+      ),
+      queries,
+    },
+    ...[
+      ["support authority disables security invoker", "security_invoker = true", "security_invoker = false"],
+      ["support authority disables security barrier", "security_barrier = true", "security_barrier = false"],
+      ["support authority accepts tenant grants", "AND capability.tenant_id IS NULL", ""],
+      ["support authority accepts pre-consume approval", "AND approval.status = 'executed'", "AND approval.status = 'approved'"],
+      ["support authority loses binding expiry", "AND binding.expires_at > statement_timestamp()", ""],
+    ].map(([name, expected, replacement]) => ({
+      name,
+      code: "DRIFT-DB-V2-029-SUPPORT-AUTHORITY",
+      migration: mutateV2029ViewDefinition(
+        migration,
+        "v2029_upload_support_authority",
+        (definition) => definition.replace(expected, replacement),
+      ),
+      queries,
+    })),
+    {
+      name: "exact support retry bypasses authority view",
+      code: "DRIFT-DB-V2-029-SUPPORT-AUTHORITY",
+      migration,
+      queries: mutateV2029QueryDefinition(
+        queries,
+        "GetV2029ExactUploadSupportCaseBinding",
+        (definition) =>
+          definition.replace(
+            "JOIN v2029_upload_support_authority authority",
+            "JOIN upload_support_case_scope authority",
+          ),
+      ),
+    },
+    {
+      name: "exact support retry loses request identity",
+      code: "DRIFT-DB-V2-029-SUPPORT-AUTHORITY",
+      migration,
+      queries: mutateV2029QueryDefinition(
+        queries,
+        "GetV2029ExactUploadSupportCaseBinding",
+        (definition) =>
+          definition.replace(
+            "AND authority.consumed_bind_request_id = @two_person_request_id::uuid",
+            "",
+          ),
+      ),
+    },
+    {
+      name: "support resolution bypasses authority view",
+      code: "DRIFT-DB-V2-029-SUPPORT-AUTHORITY",
+      migration,
+      queries: mutateV2029QueryDefinition(
+        queries,
+        "ResolveV2029UploadSupportCase",
+        (definition) =>
+          definition.replace(
+            "FROM v2029_upload_support_authority authority",
+            "FROM upload_support_case_scope authority",
+          ),
+      ),
+    },
+    {
+      name: "support resolution exposes authority internals",
+      code: "DRIFT-DB-V2-029-SUPPORT-AUTHORITY",
+      migration,
+      queries: mutateV2029QueryDefinition(
+        queries,
+        "ResolveV2029UploadSupportCase",
+        (definition) =>
+          definition.replace(
+            "authority.upload_id::text AS upload_id",
+            "authority.upload_id::text AS upload_id, authority.binding_version",
+          ),
+      ),
+    },
+    {
+      name: "platform action literal case drift",
+      code: "DRIFT-DB-V2-029-UPLOAD-RLS",
+      migration: mutateV2029PolicyDefinition(
+        migration,
+        "upload_object_platform_worker_resolve_select",
+        (definition) =>
+          definition.replace(
+            "'v2_029_upload_worker_resolve'",
+            "'V2_029_UPLOAD_WORKER_RESOLVE'",
+          ),
+      ),
+      queries,
+    },
+    {
+      name: "lifecycle enum drift",
+      code: "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+      migration: migration.replace(
+        "'failed_processing'",
+        "'failed_processing_drift'",
+      ),
+      queries,
+    },
+    ...[
+      ["kind", "'stock_sheet'", "'stock_sheet_drift'"],
+      ["scan", "'infected'", "'infected_drift'"],
+      ["processing", "'blocked_by_policy'", "'blocked_by_policy_drift'"],
+      ["support status", "'active', 'revoked', 'expired'", "'active', 'revoked', 'expired_drift'"],
+    ].map(([name, expected, replacement]) => ({
+      name: `${name} enum drift`,
+      code: "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+      migration: migration.replace(expected, replacement),
+      queries,
+    })),
+    ...[
+      [
+        "kind",
+        "'stock_sheet', 'product_image'",
+        "'stock_sheet', 'product_image', 'other'",
+      ],
+      [
+        "lifecycle",
+        "'requested', 'uploaded', 'finalize_pending', 'scan_queued', 'scanning', 'processing', 'ready', 'cancelled', 'failed_validation', 'failed_processing', 'quarantined', 'deleted'",
+        "'requested', 'uploaded', 'finalize_pending', 'scan_queued', 'scanning', 'processing', 'ready', 'cancelled', 'failed_validation', 'failed_processing', 'quarantined', 'deleted', 'other'",
+      ],
+      [
+        "scan",
+        "'not_required', 'queued', 'clean', 'infected', 'failed'",
+        "'not_required', 'queued', 'clean', 'infected', 'failed', 'other'",
+      ],
+      [
+        "processing",
+        "'not_started', 'queued', 'in_progress', 'blocked_by_policy', 'complete', 'failed'",
+        "'not_started', 'queued', 'in_progress', 'blocked_by_policy', 'complete', 'failed', 'other'",
+      ],
+      [
+        "support status",
+        "'active', 'revoked', 'expired'",
+        "'active', 'revoked', 'expired', 'other'",
+      ],
+    ].map(([name, exactValues, valuesWithExtra]) => ({
+      name: `${name} enum unauthorized superset`,
+      code: "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+      migration: migration.replace(exactValues, valuesWithExtra),
+      queries,
+    })),
+    {
+      name: "variant parent product-image pin removed",
+      code: "DRIFT-DB-V2-029-VARIANT-LINEAGE",
+      migration: replaceV2029SQLFragment(
+        migration,
+        "CONSTRAINT product_image_variant_parent_kind_check CHECK (parent_kind = 'product_image'),",
+        "",
+      ),
+      queries,
+    },
+    {
+      name: "variant parent discriminator removed",
+      code: "DRIFT-DB-V2-029-VARIANT-LINEAGE",
+      migration: replaceV2029SQLFragment(
+        migration,
+        "FOREIGN KEY (tenant_id, store_id, outlet_id, parent_upload_id, parent_kind) REFERENCES upload_object (tenant_id, store_id, outlet_id, upload_id, kind)",
+        "FOREIGN KEY (tenant_id, store_id, outlet_id, parent_upload_id) REFERENCES upload_object (tenant_id, store_id, outlet_id, upload_id)",
+      ),
+      queries,
+    },
+    {
+      name: "variant parent same-scope lineage removed",
+      code: "DRIFT-DB-V2-029-VARIANT-LINEAGE",
+      migration: replaceV2029SQLFragment(
+        migration,
+        "FOREIGN KEY (tenant_id, store_id, outlet_id, parent_upload_id, parent_kind) REFERENCES upload_object (tenant_id, store_id, outlet_id, upload_id, kind)",
+        "FOREIGN KEY (parent_upload_id, parent_kind) REFERENCES upload_object (upload_id, kind)",
+      ),
+      queries,
+    },
+    {
+      name: "variant name enum drift",
+      code: "DRIFT-DB-V2-029-VARIANT-LINEAGE",
+      migration: migration.replace("'thumbnail', 'listing', 'detail'", "'thumbnail', 'listing', 'detail_drift'"),
+      queries,
+    },
+    ...[
+      [
+        "support case lineage removed",
+        "CONSTRAINT upload_support_case_scope_case_fkey FOREIGN KEY (case_id) REFERENCES auth_support_recovery_case (case_id),",
+      ],
+      [
+        "support upload lineage removed",
+        "CONSTRAINT upload_support_case_scope_upload_fkey FOREIGN KEY (tenant_id, store_id, outlet_id, upload_id) REFERENCES upload_object (tenant_id, store_id, outlet_id, upload_id),",
+      ],
+      [
+        "support consumed request lineage removed",
+        "CONSTRAINT upload_support_case_scope_consumed_request_fkey FOREIGN KEY (consumed_bind_request_id, consumed_target_hash, tenant_id, case_id, binder_actor_id) REFERENCES auth_two_person_approval (request_id, target_hash, tenant_id, case_id, requester_actor_id),",
+      ],
+      [
+        "support binder actor lineage removed",
+        "CONSTRAINT upload_support_case_scope_binder_actor_fkey FOREIGN KEY (binder_actor_id) REFERENCES auth_actor_identity (actor_id),",
+      ],
+    ].map(([name, definition]) => ({
+      name,
+      code: "DRIFT-DB-V2-029-SUPPORT-BINDING",
+      migration: replaceV2029SQLFragment(migration, definition, ""),
+      queries,
+    })),
+    {
+      name: "consumed approval can be reused",
+      code: "DRIFT-DB-V2-029-SUPPORT-BINDING",
+      migration: replaceV2029SQLFragment(
+        migration,
+        "CONSTRAINT upload_support_case_scope_consumed_request_unique UNIQUE (consumed_bind_request_id),",
+        "",
+      ),
+      queries,
+    },
+    {
+      name: "consumed approval target hash is not relationally bound",
+      code: "DRIFT-DB-V2-029-SUPPORT-BINDING",
+      migration: replaceV2029SQLFragment(
+        migration,
+        "CONSTRAINT upload_support_case_scope_consumed_request_fkey FOREIGN KEY (consumed_bind_request_id, consumed_target_hash, tenant_id, case_id, binder_actor_id) REFERENCES auth_two_person_approval (request_id, target_hash, tenant_id, case_id, requester_actor_id),",
+        "CONSTRAINT upload_support_case_scope_consumed_request_fkey FOREIGN KEY (consumed_bind_request_id) REFERENCES auth_two_person_approval (request_id),",
+      ),
+      queries,
+    },
+    {
+      name: "approval request-target relation is not unique",
+      code: "DRIFT-DB-V2-029-SUPPORT-BINDING",
+      migration: replaceV2029SQLFragment(
+        migration,
+        "CREATE UNIQUE INDEX IF NOT EXISTS auth_two_person_approval_request_target_v2029_idx ON auth_two_person_approval (request_id, target_hash, tenant_id, case_id, requester_actor_id);",
+        "",
+      ),
+      queries,
+    },
+    {
+      name: "approval request-target relation uses a non-unique index",
+      code: "DRIFT-DB-V2-029-SUPPORT-BINDING",
+      migration: migration.replace(
+        "CREATE UNIQUE INDEX IF NOT EXISTS auth_two_person_approval_request_target_v2029_idx",
+        "CREATE INDEX IF NOT EXISTS auth_two_person_approval_request_target_v2029_idx",
+      ),
+      queries,
+    },
+    {
+      name: "support exact case-upload key removed",
+      code: "DRIFT-DB-V2-029-SUPPORT-BINDING",
+      migration: migration.replace(
+        "PRIMARY KEY (case_id, tenant_id, store_id, outlet_id, upload_id),",
+        "PRIMARY KEY (case_id, upload_id),",
+      ),
+      queries,
+    },
+    {
+      name: "sealed storage envelope becomes nullable",
+      code: "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+      migration: migration.replace(
+        "storage_reference_envelope BYTEA NOT NULL,",
+        "storage_reference_envelope BYTEA,",
+      ),
+      queries,
+    },
+    {
+      name: "bounded failure-code regex literal case drift",
+      code: "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+      migration: migration.replace(
+        "failure_code ~ '^[a-z0-9_]{1,64}$'",
+        "failure_code ~ '^[A-Z0-9_]{1,64}$'",
+      ),
+      queries,
+    },
+    {
+      name: "support target-hash regex literal case drift",
+      code: "DRIFT-DB-V2-029-SUPPORT-BINDING",
+      migration: migration.replace(
+        "consumed_target_hash ~ '^v1:[A-Za-z0-9_.:-]+:[A-Za-z0-9_-]{32,}$'",
+        "consumed_target_hash ~ '^V1:[A-Za-z0-9_.:-]+:[A-Za-z0-9_-]{32,}$'",
+      ),
+      queries,
+    },
+    ...[
+      [
+        "upload size constraint",
+        "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+        "CONSTRAINT upload_object_size_check CHECK (final_size_bytes IS NULL OR final_size_bytes >= 0),",
+      ],
+      [
+        "upload checksum constraint",
+        "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+        "CONSTRAINT upload_object_checksum_check CHECK (content_sha256 IS NULL OR octet_length(content_sha256) = 32),",
+      ],
+      [
+        "upload work fence constraint",
+        "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+        "CONSTRAINT upload_object_work_version_check CHECK (work_version >= 0),",
+      ],
+      [
+        "upload attempt constraint",
+        "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+        "CONSTRAINT upload_object_attempt_count_check CHECK (attempt_count >= 0),",
+      ],
+      [
+        "upload failure code constraint",
+        "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+        "CONSTRAINT upload_object_failure_code_check CHECK (failure_code IS NULL OR failure_code ~ '^[a-z0-9_]{1,64}$'),",
+      ],
+      [
+        "upload storage envelope constraint",
+        "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+        "CONSTRAINT upload_object_storage_envelope_check CHECK (octet_length(storage_reference_envelope) > 0),",
+      ],
+      [
+        "upload finalized metadata grouping constraint",
+        "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+        "CONSTRAINT upload_object_finalized_metadata_group_check CHECK (num_nonnulls(detected_content_type, final_size_bytes, content_sha256, finalized_at) IN (0, 4)),",
+      ],
+      [
+        "upload pre-finalize metadata exclusion constraint",
+        "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+        "CONSTRAINT upload_object_prefinalize_metadata_check CHECK (state NOT IN ('requested', 'uploaded') OR num_nonnulls(detected_content_type, final_size_bytes, content_sha256, finalized_at) = 0),",
+      ],
+      [
+        "upload finalized-state metadata constraint",
+        "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+        `CONSTRAINT upload_object_finalized_state_metadata_check CHECK (
+        state NOT IN ('finalize_pending', 'scan_queued', 'scanning', 'processing', 'ready', 'failed_validation', 'failed_processing', 'quarantined')
+        OR (detected_content_type IS NOT NULL AND final_size_bytes IS NOT NULL AND content_sha256 IS NOT NULL AND finalized_at IS NOT NULL)
+      ),`,
+      ],
+      [
+        "upload lease-pair constraint",
+        "DRIFT-DB-V2-029-UPLOAD-CONSTRAINTS",
+        `CONSTRAINT upload_object_lease_pair_check CHECK (
+        (lease_owner IS NULL AND lease_expires_at IS NULL)
+        OR (lease_owner IS NOT NULL AND lease_expires_at IS NOT NULL)
+      ),`,
+      ],
+      [
+        "variant hash constraint",
+        "DRIFT-DB-V2-029-VARIANT-LINEAGE",
+        "CONSTRAINT product_image_variant_hash_check CHECK (octet_length(content_sha256) = 32),",
+      ],
+      [
+        "variant dimensions constraint",
+        "DRIFT-DB-V2-029-VARIANT-LINEAGE",
+        "CONSTRAINT product_image_variant_dimensions_check CHECK (width_pixels > 0 AND height_pixels > 0),",
+      ],
+      [
+        "support binding version constraint",
+        "DRIFT-DB-V2-029-SUPPORT-BINDING",
+        "CONSTRAINT upload_support_case_scope_binding_version_check CHECK (binding_version >= 1),",
+      ],
+      [
+        "support target hash constraint",
+        "DRIFT-DB-V2-029-SUPPORT-BINDING",
+        "CONSTRAINT upload_support_case_scope_target_hash_check CHECK (consumed_target_hash ~ '^v1:[A-Za-z0-9_.:-]+:[A-Za-z0-9_-]{32,}$'),",
+      ],
+      [
+        "support expiry constraint",
+        "DRIFT-DB-V2-029-SUPPORT-BINDING",
+        "CONSTRAINT upload_support_case_scope_expiry_check CHECK (expires_at > created_at),",
+      ],
+      [
+        "support revocation constraint",
+        "DRIFT-DB-V2-029-SUPPORT-BINDING",
+        "CONSTRAINT upload_support_case_scope_revocation_check CHECK ((status = 'revoked') = (revoked_at IS NOT NULL))",
+      ],
+    ].map(([name, code, constraint]) => ({
+      name: `${name} removed`,
+      code,
+      migration: replaceV2029SQLFragment(migration, constraint, ""),
+      queries,
+    })),
+    {
+      name: "support bind action seed missing",
+      code: "DRIFT-DB-V2-029-ACTION-REGISTRY",
+      migration: migration.replace(v2029ActionSeedFixture(), ""),
+      queries,
+    },
+    ...[
+      [
+        "action key",
+        "'v2_029_upload_support_case_bind'",
+        "'v2_029_unapproved_action'",
+      ],
+      ["owner", "'V2-029'", "'V2-048'"],
+      ["capability", "'upload.metadata_read'", "'upload.raw_file.read'"],
+      [
+        "actor type",
+        "ARRAY['platform_member']::TEXT[]",
+        "ARRAY['tenant_member']::TEXT[]",
+      ],
+      [
+        "proof policy",
+        "'staff_strong_plus_two_person'",
+        "'staff_totp_or_webauthn'",
+      ],
+      ["TTL", "\n  120,", "\n  121,"],
+      ["target binding", "'resource'", "'tenant'"],
+      ["two-person policy", "'required'", "'not_required'"],
+      [
+        "operation identity",
+        "ARRAY['CLI upload-access-provision bind']::TEXT[]",
+        "ARRAY['POST /v1/admin/uploads/bind']::TEXT[]",
+      ],
+      [
+        "audit event",
+        "'auth.step_up.consumed'",
+        "'upload.support_case_bind_authorized'",
+      ],
+      ["enabled state", "\n  false,", "\n  true,"],
+      ["enforcement mode", "'shadow'", "'enforce'"],
+      ["registry version", "\n  1\n)", "\n  2\n)"],
+      [
+        "conflict behavior",
+        "ON CONFLICT (action_key) DO UPDATE",
+        "ON CONFLICT (action_key) DO NOTHING",
+      ],
+      [
+        "metadata synchronization",
+        "    capability = EXCLUDED.capability,\n",
+        "",
+      ],
+    ].map(([name, expected, replacement]) => ({
+      name: `support bind ${name} drift`,
+      code: "DRIFT-DB-V2-029-ACTION-REGISTRY",
+      migration: mutateV2029ActionSeed(migration, expected, replacement),
+      queries,
+    })),
+    {
+      name: "owned migration seeds an arbitrary second action",
+      code: "DRIFT-DB-V2-029-ACTION-REGISTRY",
+      migration: `${migration}
+    ${v2029ActionSeedFixture().replace(
+      "'v2_029_upload_support_case_bind'",
+      "'v2_029_unapproved_action'",
+    )}`,
+      queries,
+    },
+    ...indexDefinitions.map((definition) => ({
+      name: `${definition.match(/EXISTS (\S+)/)?.[1]} removed`,
+      code: "DRIFT-DB-V2-029-UPLOAD-INDEXES",
+      migration: replaceV2029SQLFragment(migration, definition, ""),
+      queries,
+    })),
+    ...indexDefinitions
+      .filter((definition) => definition.includes("(tenant_id,"))
+      .map((definition) => ({
+        name: `${definition.match(/EXISTS (\S+)/)?.[1]} loses tenant-leading scope`,
+        code: "DRIFT-DB-V2-029-UPLOAD-INDEXES",
+        migration: replaceV2029SQLFragment(
+          migration,
+          definition,
+          definition.replace("(tenant_id,", "(store_id,"),
+        ),
+        queries,
+      })),
+    {
+      name: "owned migration adds an extra upload index",
+      code: "DRIFT-DB-V2-029-UPLOAD-INDEXES",
+      migration: `${migration}
+    CREATE INDEX upload_object_extra_idx ON upload_object (state);`,
+      queries,
+    },
+    {
+      name: "owned migration adds an unrelated index",
+      code: "DRIFT-DB-V2-029-UPLOAD-INDEXES",
+      migration: `${migration}
+    CREATE INDEX outlet_v2029_unrelated_idx ON outlet (outlet_id);`,
+      queries,
+    },
+    {
+      name: "sealed storage reference exposed",
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration: mutateV2029ViewDefinition(
+        migration,
+        "v2029_upload_safe_metadata",
+        (definition) =>
+          definition.replace(
+            "SELECT upload_id, tenant_id,",
+            "SELECT upload_id, storage_reference_envelope, tenant_id,",
+          ),
+      ),
+      queries,
+    },
+    {
+      name: "signed transfer material exposed",
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration: mutateV2029ViewDefinition(
+        migration,
+        "v2029_upload_safe_metadata",
+        (definition) =>
+          definition.replace(
+            "SELECT upload_id, tenant_id,",
+            "SELECT upload_id, signed_transfer_url, tenant_id,",
+          ),
+      ),
+      queries,
+    },
+    {
+      name: "wildcard safe projection",
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration: mutateV2029ViewDefinition(
+        migration,
+        "v2029_upload_safe_metadata",
+        (definition) =>
+          definition.replace(
+            "SELECT upload_id, tenant_id,",
+            "SELECT *, upload_id, tenant_id,",
+          ),
+      ),
+      queries,
+    },
+    ...[
+      "storage_ref",
+      "storage_reference",
+      "sealed_storage_ref",
+      "object_storage_reference",
+    ].map((columnName) => ({
+      name: `${columnName} safe projection alias exposed`,
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration: mutateV2029ViewDefinition(
+        migration,
+        "v2029_upload_safe_metadata",
+        (definition) =>
+          definition.replace(
+            "SELECT upload_id, tenant_id,",
+            `SELECT upload_id, ${columnName}, tenant_id,`,
+          ),
+      ),
+      queries,
+    })),
+    {
+      name: "safe projection gains a non-contract column",
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration: mutateV2029ViewDefinition(
+        migration,
+        "v2029_upload_safe_metadata",
+        (definition) =>
+          definition.replace(
+            "SELECT upload_id, tenant_id,",
+            "SELECT upload_id, failure_code, tenant_id,",
+          ),
+      ),
+      queries,
+    },
+    {
+      name: "stock readiness uses a wildcard projection",
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration,
+      queries: mutateV2029QueryDefinition(
+        queries,
+        "GetV2029CleanStockSheetReadiness",
+        (definition) =>
+          definition.replace(
+            "SELECT safe.*",
+            "SELECT *",
+          ),
+      ),
+    },
+    {
+      name: "image readiness uses an alias wildcard projection",
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration,
+      queries: mutateV2029QueryDefinition(
+        queries,
+        "GetV2029CleanProductImageReadiness",
+        (definition) =>
+          definition.replace(
+            "SELECT safe.*",
+            "SELECT *",
+          ),
+      ),
+    },
+    {
+      name: "stock readiness bypasses the safe view",
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration,
+      queries: mutateV2029QueryDefinition(
+        queries,
+        "GetV2029CleanStockSheetReadiness",
+        (definition) =>
+          definition.replace(
+            "FROM v2029_upload_safe_metadata safe",
+            "FROM upload_object safe",
+          ),
+      ),
+    },
+    {
+      name: "image readiness bypasses the safe view",
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration,
+      queries: mutateV2029QueryDefinition(
+        queries,
+        "GetV2029CleanProductImageReadiness",
+        (definition) =>
+          definition.replace(
+            "FROM v2029_upload_safe_metadata safe",
+            "FROM upload_object safe",
+          ),
+      ),
+    },
+    ...[
+      ["GetV2029CleanStockSheetReadiness", "AND kind = 'stock_sheet'"],
+      ["GetV2029CleanStockSheetReadiness", "AND state = 'ready'"],
+      ["GetV2029CleanStockSheetReadiness", "AND scan_state = 'clean'"],
+      ["GetV2029CleanStockSheetReadiness", "AND processing_state = 'complete'"],
+      ["GetV2029CleanProductImageReadiness", "AND safe.kind = 'product_image'"],
+      ["GetV2029CleanProductImageReadiness", "AND safe.state = 'ready'"],
+      ["GetV2029CleanProductImageReadiness", "AND safe.scan_state = 'clean'"],
+      ["GetV2029CleanProductImageReadiness", "AND safe.processing_state = 'complete'"],
+      ["GetV2029CleanProductImageReadiness", ") = 3"],
+    ].map(([queryName, predicate]) => ({
+      name: `${queryName} loses readiness predicate ${predicate}`,
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration,
+      queries: mutateV2029QueryDefinition(
+        queries,
+        queryName,
+        (definition) => definition.replace(predicate, ""),
+      ),
+    })),
+    {
+      name: "safe projection omits a contract column",
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration: mutateV2029ViewDefinition(
+        migration,
+        "v2029_upload_safe_metadata",
+        (definition) => definition.replace(
+          "uploaded_by_actor_id, created_at, updated_at",
+          "uploaded_by_actor_id, updated_at",
+        ),
+      ),
+      queries,
+    },
+    {
+      name: "safe projection renames a contract output",
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration: mutateV2029ViewDefinition(
+        migration,
+        "v2029_upload_safe_metadata",
+        (definition) => definition.replace(
+          "  original_filename, declared_content_type,",
+          "  original_filename AS filename, declared_content_type,",
+        ),
+      ),
+      queries,
+    },
+    {
+      name: "sealed storage source hides behind a safe alias",
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration: mutateV2029ViewDefinition(
+        migration,
+        "v2029_upload_safe_metadata",
+        (definition) => definition.replace(
+          "  original_filename, declared_content_type,",
+          "  storage_reference_envelope AS original_filename, declared_content_type,",
+        ),
+      ),
+      queries,
+    },
+    ...[
+      ["safe view disables security invoker", "security_invoker = true", "security_invoker = false"],
+      ["safe view disables security barrier", "security_barrier = true", "security_barrier = false"],
+      ["safe view admits deleted state", "WHERE state <> 'deleted'", "WHERE true"],
+      ["safe view admits deleted rows", "AND deleted_at IS NULL", ""],
+    ].map(([name, expected, replacement]) => ({
+      name,
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration: mutateV2029ViewDefinition(
+        migration,
+        "v2029_upload_safe_metadata",
+        (definition) => definition.replace(expected, replacement),
+      ),
+      queries,
+    })),
+    ...[
+      "WHERE tenant_id = $1",
+      "  AND store_id = $2",
+      "  AND outlet_id = $3",
+      "  AND upload_id = $4",
+    ].map((predicate) => ({
+      name: `safe projection missing ${predicate.trim()} predicate`,
+      code: "DRIFT-DB-V2-029-SAFE-QUERY",
+      migration,
+      queries: queries.replace(predicate, ""),
+    })),
+    ...[
+      [
+        "platform policy widened after creation",
+        "ALTER POLICY upload_object_platform_worker_resolve_select ON upload_object USING (true);",
+      ],
+      [
+        "platform policy dropped after creation",
+        "DROP POLICY upload_support_case_scope_platform_resolve_select ON upload_support_case_scope;",
+      ],
+      [
+        "platform policy renamed after creation",
+        "ALTER POLICY upload_support_case_scope_platform_bind_select ON upload_support_case_scope RENAME TO upload_support_case_scope_platform_bind_select_old;",
+      ],
+      [
+        "lifecycle constraint dropped after creation",
+        "ALTER TABLE upload_object DROP CONSTRAINT upload_object_state_check;",
+      ],
+      [
+        "forced RLS disabled after creation",
+        "ALTER TABLE upload_object NO FORCE ROW LEVEL SECURITY;",
+      ],
+      [
+        "RLS disabled after creation",
+        "ALTER TABLE upload_object DISABLE ROW LEVEL SECURITY;",
+      ],
+      [
+        "owned table dropped after creation",
+        "DROP TABLE upload_guard_policy;",
+      ],
+      [
+        "owned migration adds an unrelated policy",
+        "CREATE POLICY outlet_v2029_unrelated_policy ON outlet FOR SELECT USING (true);",
+      ],
+      [
+        "dynamic SQL widens a policy",
+        "DO $$ BEGIN EXECUTE 'ALTER POLICY upload_object_platform_worker_resolve_select ON upload_object USING (true)'; END $$;",
+      ],
+      [
+        "owned migration grants a BYPASSRLS role",
+        "ALTER ROLE v2_029_unapproved_worker BYPASSRLS;",
+      ],
+    ].map(([name, appendedSQL]) => ({
+      name,
+      code: "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE",
+      migration: `${migration}\n    ${appendedSQL}`,
+      queries,
+    })),
+  ];
+
+  for (const drift of cases) {
+    assert.ok(
+      drift.migration !== migration || drift.queries !== queries,
+      `${drift.name} fixture must differ from the valid fixture`,
+    );
+    const root = await fixtureRoot(
+      `zapna-db-gate-v2029-${drift.name.replaceAll(" ", "-")}`,
+    );
+    await writeV2029Migration(root, drift.migration);
+    await writeV2029Queries(root, drift.queries);
+
+    const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+    assert.ok(
+      failedCodes(checks).includes(drift.code),
+      `${drift.name} must fail ${drift.code}`,
+    );
+  }
 });
 
 test("database gate rejects missing V2-024 catalog schema and invariants", async () => {
@@ -1457,6 +3214,8 @@ test("database gate accepts tenant policies that explicitly exclude the platform
   await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
   await writeV2032Migration(root, validV2032GuardrailEventMigrationFixture());
   await writeV2024Migration(root, validV2024CatalogMigrationFixture());
+  await writeV2029Migration(root, validV2029UploadMigrationFixture());
+  await writeV2029Queries(root, validV2029UploadQueriesFixture());
 
   const checks = await dbGate.collectDatabaseMigrationChecks(root);
 
@@ -3369,6 +5128,56 @@ async function writeV2024Migration(root, sql) {
   );
 }
 
+async function writeV2029Migration(root, sql) {
+  await writeFile(
+    join(root, "services/core/migrations/202607100029_v2_029_uploads.sql"),
+    sql,
+  );
+  const safeView = sql.match(
+    /CREATE VIEW v2029_upload_safe_metadata[\s\S]*?deleted_at IS NULL;/i,
+  )?.[0];
+  if (safeView) {
+    await writeFile(
+      join(root, "services/core/migrations/202607100032_v2_029_safe_view_upgrade.sql"),
+      `-- +goose Up\n${safeView
+        .replace(/^CREATE VIEW/i, "CREATE OR REPLACE VIEW")
+        .replace("uploaded_by_actor_id, created_at, updated_at", "uploaded_by_actor_id, created_at, updated_at, ready_at")}\n`,
+    );
+  }
+  await writeV2029VariantStorageMigration(
+    root,
+    v2029VariantStorageMigrationSource,
+  );
+}
+
+async function writeV2029VariantStorageMigration(root, sql) {
+  await writeFile(
+    join(
+      root,
+      "services/core/migrations/202607130001_v2_029_variant_storage_reference.sql",
+    ),
+    sql,
+  );
+}
+
+async function writeV2029Queries(root, sql) {
+  await writeSourceFile(
+    root,
+    "services/core/internal/db/queries/v2_029_uploads.sql",
+    sql,
+  );
+  await writeSourceFile(
+    root,
+    "services/core/sqlc.v2_029.yaml",
+    v2029SQLCConfigSource,
+  );
+  await writeSourceFile(
+    root,
+    "services/core/internal/db/queries_v2_029.go",
+    v2029QueryFacadeSource,
+  );
+}
+
 async function writeV2026RateLimitConfig(root, config) {
   await mkdir(join(root, "services/core/config"), { recursive: true });
   await writeFile(
@@ -3389,6 +5198,162 @@ function restoreEnv(name, value) {
     return;
   }
   process.env[name] = value;
+}
+
+function mutateV2029TableDefinition(sql, tableName, mutate) {
+  const marker = `CREATE TABLE IF NOT EXISTS ${tableName}`;
+  const start = sql.indexOf(marker);
+  assert.notEqual(start, -1, `${tableName} fixture must exist`);
+  const followingMarkers = [
+    sql.indexOf("CREATE TABLE IF NOT EXISTS", start + marker.length),
+    sql.indexOf("CREATE INDEX IF NOT EXISTS", start + marker.length),
+  ].filter((position) => position !== -1);
+  assert.ok(
+    followingMarkers.length > 0,
+    `${tableName} fixture must have an explicit following boundary`,
+  );
+  const end = Math.min(...followingMarkers);
+  const definition = sql.slice(start, end);
+  assert.equal(
+    Array.from(definition.matchAll(/CREATE TABLE IF NOT EXISTS/g)).length,
+    1,
+    `${tableName} mutation region must contain exactly one table`,
+  );
+  const mutated = mutate(definition);
+  assert.notEqual(
+    mutated,
+    definition,
+    `${tableName} mutation must alter its table definition`,
+  );
+  return `${sql.slice(0, start)}${mutated}${sql.slice(end)}`;
+}
+
+function mutateV2029PolicyDefinition(sql, policyName, mutate) {
+  const marker = `CREATE POLICY ${policyName}`;
+  const start = sql.indexOf(marker);
+  assert.notEqual(start, -1, `${policyName} fixture must exist`);
+  const semicolon = sql.indexOf(";", start + marker.length);
+  assert.notEqual(
+    semicolon,
+    -1,
+    `${policyName} fixture must have a statement terminator`,
+  );
+  const end = semicolon + 1;
+  const definition = sql.slice(start, end);
+  assert.equal(
+    Array.from(definition.matchAll(/CREATE POLICY/g)).length,
+    1,
+    `${policyName} mutation region must contain exactly one policy`,
+  );
+  const mutated = mutate(definition);
+  assert.notEqual(
+    mutated,
+    definition,
+    `${policyName} mutation must alter its policy definition`,
+  );
+  return `${sql.slice(0, start)}${mutated}${sql.slice(end)}`;
+}
+
+function mutateV2029FunctionDefinition(sql, functionName, mutate) {
+  const marker = `CREATE OR REPLACE FUNCTION ${functionName}`;
+  const start = sql.indexOf(marker);
+  assert.notEqual(start, -1, `${functionName} fixture must exist`);
+  const statementEnd = sql.indexOf("-- +goose StatementEnd", start);
+  assert.notEqual(
+    statementEnd,
+    -1,
+    `${functionName} fixture must have a Goose statement boundary`,
+  );
+  const definition = sql.slice(start, statementEnd);
+  assert.equal(
+    Array.from(definition.matchAll(/CREATE OR REPLACE FUNCTION/g)).length,
+    1,
+    `${functionName} mutation region must contain exactly one function`,
+  );
+  const mutated = mutate(definition);
+  assert.notEqual(
+    mutated,
+    definition,
+    `${functionName} mutation must alter its function definition`,
+  );
+  return `${sql.slice(0, start)}${mutated}${sql.slice(statementEnd)}`;
+}
+
+function mutateV2029ViewDefinition(sql, viewName, mutate) {
+  const marker = `CREATE VIEW ${viewName}`;
+  const start = sql.indexOf(marker);
+  assert.notEqual(start, -1, `${viewName} fixture must exist`);
+  const semicolon = sql.indexOf(";", start + marker.length);
+  assert.notEqual(
+    semicolon,
+    -1,
+    `${viewName} fixture must have a statement terminator`,
+  );
+  const end = semicolon + 1;
+  const definition = sql.slice(start, end);
+  assert.equal(
+    Array.from(definition.matchAll(/CREATE VIEW/g)).length,
+    1,
+    `${viewName} mutation region must contain exactly one view`,
+  );
+  const mutated = mutate(definition);
+  assert.notEqual(
+    mutated,
+    definition,
+    `${viewName} mutation must alter its view definition`,
+  );
+  return `${sql.slice(0, start)}${mutated}${sql.slice(end)}`;
+}
+
+function mutateV2029QueryDefinition(sql, queryName, mutate) {
+  const marker = `-- name: ${queryName} `;
+  const start = sql.indexOf(marker);
+  assert.notEqual(start, -1, `${queryName} query fixture must exist`);
+  const next = sql.indexOf("-- name:", start + marker.length);
+  const end = next === -1 ? sql.length : next;
+  const definition = sql.slice(start, end);
+  const mutated = mutate(definition);
+  assert.notEqual(
+    mutated,
+    definition,
+    `${queryName} mutation must alter its query definition`,
+  );
+  return `${sql.slice(0, start)}${mutated}${sql.slice(end)}`;
+}
+
+function mutateV2029ActionSeed(sql, expected, replacement) {
+  const seed = v2029ActionSeedFixture();
+  assert.ok(seed.includes(expected), "action seed mutation target must exist");
+  const mutatedSeed = seed.replace(expected, replacement);
+  assert.notEqual(mutatedSeed, seed, "action seed mutation must change SQL");
+  assert.ok(sql.includes(seed), "canonical action seed must exist in fixture");
+  return sql.replace(seed, mutatedSeed);
+}
+
+function replaceV2029SQLFragment(sql, expected, replacement) {
+  const escaped = expected
+    .trim()
+    .split(/\s+/)
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("\\s+");
+  const mutated = sql.replace(new RegExp(escaped), replacement);
+  assert.notEqual(mutated, sql, "V2-029 SQL mutation target must exist");
+  return mutated;
+}
+
+function validV2029UploadMigrationFixture() {
+  return v2029UploadMigrationSource;
+}
+
+function validV2029UploadQueriesFixture() {
+  return v2029UploadQueriesSource;
+}
+
+function v2029ActionSeedFixture() {
+  const marker = "INSERT INTO auth_step_up_action";
+  const start = v2029UploadMigrationSource.indexOf(marker);
+  assert.notEqual(start, -1, "canonical V2-029 migration must contain its action seed");
+  return v2029UploadMigrationSource.slice(start).trim();
 }
 
 function validV2024CatalogMigrationFixture() {
@@ -4955,7 +6920,23 @@ function validV2026StepUpRegistryFixture() {
       ('tenant_data_export_download', 'V2-061', 'tenant.data_export.download', ARRAY['tenant_member', 'platform_member']::TEXT[], 'staff_strong_plus_two_person', 120, 'resource', 'required', ARRAY['POST /v1/operator/tenant-exports/{export_id}/download-session']::TEXT[], 'auth.step_up.denied', false, 'shadow', 1),
       ('csam_evidence_view', 'V2-022', 'trust_safety.evidence.view', ARRAY['platform_member']::TEXT[], 'staff_strong_plus_two_person', 60, 'case', 'required', ARRAY['POST /v1/admin/trust-safety/evidence/{case_id}/view-session']::TEXT[], 'auth.step_up.denied', false, 'shadow', 1),
       ('gstn_credential_update', 'V2-040', 'tenant.gstn_credentials.write', ARRAY['tenant_member']::TEXT[], 'staff_totp_or_webauthn', 120, 'tenant', 'conditional_by_payload', ARRAY['PUT /v1/operator/gstn-credentials']::TEXT[], 'auth.step_up.denied', false, 'shadow', 1),
-      ('network_policy_change', 'V2-030', 'platform.network_policy.write', ARRAY['platform_member']::TEXT[], 'staff_strong_plus_two_person', 120, 'resource', 'required', ARRAY['PUT /v1/admin/network-policy/{policy_id}']::TEXT[], 'auth.step_up.denied', false, 'shadow', 1);
+      ('network_policy_change', 'V2-030', 'platform.network_policy.write', ARRAY['platform_member']::TEXT[], 'staff_strong_plus_two_person', 120, 'resource', 'required', ARRAY['PUT /v1/admin/network-policy/{policy_id}']::TEXT[], 'auth.step_up.denied', false, 'shadow', 1)
+    ON CONFLICT (action_key) DO UPDATE
+    SET owner_spec_id = EXCLUDED.owner_spec_id,
+        capability = EXCLUDED.capability,
+        allowed_actor_types = EXCLUDED.allowed_actor_types,
+        proof_policy = EXCLUDED.proof_policy,
+        ttl_seconds = EXCLUDED.ttl_seconds,
+        target_binding = EXCLUDED.target_binding,
+        two_person_policy = EXCLUDED.two_person_policy,
+        route_patterns = EXCLUDED.route_patterns,
+        audit_event = EXCLUDED.audit_event,
+        enabled = EXCLUDED.enabled,
+        enforcement_mode = EXCLUDED.enforcement_mode,
+        registry_version = EXCLUDED.registry_version,
+        disabled_at = NULL,
+        disabled_reason = NULL,
+        disabled_by_actor_id = NULL;
   `;
 }
 
