@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "reviewed_head": "44ddf7387728e959499ca36265a253e19ba13458",
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+  "findings": [
+    {
+      "id": "plan10-production-wiring",
+      "severity": "P1",
+      "status": "resolved",
+      "resolution_commit": "2842e43223ac7471ee03366e7697cd555f6e08c0",
+      "summary": "Production now constructs the V2-029-backed parse starter and inserts the opaque River job in the caller transaction."
+    },
+    {
+      "id": "plan10-real-postgres-coverage",
+      "severity": "P2",
+      "status": "resolved",
+      "resolution_commit": "2842e43223ac7471ee03366e7697cd555f6e08c0",
+      "summary": "Focused integration evidence now covers V2-029 readiness, River insertion, rollback, RLS, checksum normalization, and tenant-separated idempotency keys."
+    },
+    {
+      "id": "plan10-client-id-validation",
+      "severity": "P2",
+      "status": "resolved",
+      "resolution_commit": "2842e43223ac7471ee03366e7697cd555f6e08c0",
+      "summary": "Missing or malformed client identifiers now return the stable request validation problem."
+    },
+    {
+      "id": "plan10-upload-not-found-privacy",
+      "severity": "P2",
+      "status": "resolved",
+      "resolution_commit": "44ddf7387728e959499ca36265a253e19ba13458",
+      "summary": "V2-029 not-found and cross-scope results now return the existence-hiding wrong-store-or-outlet response without side effects."
+    },
+    {
+      "id": "plan10-outlet-authorization",
+      "severity": "P1",
+      "status": "withdrawn_after_adjudication",
+      "summary": "The accepted V2-004 model grants the capability tenant-wide and has no outlet-grant projection; V2-029 supplies the authoritative exact upload scope under tenant RLS."
+    }
+  ],
+  "remaining_gates": [
+    "official River v0.39 schema provisioning",
+    "Plan 11 worker registration and lifecycle ownership",
+    "Plans 11-21 production-readiness evidence"
+  ]
+}

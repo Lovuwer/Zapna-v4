@@ -16,6 +16,23 @@ dependency without exposing storage authority. Plans 09-16 are authorized on
 draft PR #4. Plan 17 remains blocked until the remaining V2-029
 production-readiness work is complete and merged.
 
+Plans 09-10 are complete and independently review-clean at
+`44ddf7387728e959499ca36265a253e19ba13458`. The production route now uses the
+accepted V2-029 readiness service, shared tenant transaction, Postgres audit and
+idempotency stores, and official River `InsertTx` adapter. Focused real-Postgres
+evidence covers rollback, RLS, tenant-separated keys, checksum normalization,
+and existence-hiding cross-scope behavior. Spec compliance, Terra, and both
+Luna reviews report no remaining P0-P2 findings and record
+`APPROVE_SLICE_SCOPE` with `BLOCK_NOT_PRODUCTION_READY`. Evidence is under
+`reviews/09-parse-start/`.
+
+Plan 11 is the next implementation plan, but its text must first be corrected
+against the accepted repository: River schema/startup ownership is not yet
+provisioned, a parse-run-only job needs an exact server-side tenant resolver,
+blank physical rows must satisfy finalization counts, retry idempotency must be
+transactional, and supersession/failure-state commits need explicit atomic
+database boundaries. These are Plan 11 corrections, not worker-local shortcuts.
+
 The latest PR #4 GitHub Actions run
 (`https://github.com/Lovuwer/Zapna-v4/actions/runs/29244330599`) did not start
 repository jobs. GitHub annotated each failure with an account-payment or
