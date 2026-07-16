@@ -138,11 +138,30 @@
     "terra_resolution": "non_finding",
     "reason": "The request linearizes at the successful staged-state authorization read, immutable rows do not change, and subsequent requests recheck state and fail closed. No SQLC or manifest change is warranted."
   },
+  "final_rereviews": {
+    "reviewed_repair": "155e7d0",
+    "terra_r2": {
+      "unresolved_p0_p2": [],
+      "slice_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    "luna_privacy_rls_r2": {
+      "unresolved_p0_p2": [],
+      "slice_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    "luna_pagination_api_r2": {
+      "unresolved_p0_p2": [],
+      "slice_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    }
+  },
   "artifact_paths": [
+    "docs/release/production-readiness/v2-033/reviews/13-read-apis/review.md",
     "docs/release/production-readiness/v2-033/reviews/13-read-apis/progress.md",
     "docs/release/production-readiness/v2-033/reviews/13-read-apis/verification-commands.json",
     "docs/release/production-readiness/v2-033/reviews/13-read-apis/finding-resolution.json"
   ],
-  "scope_verdict": "REPAIR_VERIFIED_AWAITING_FRESH_PLAN_14_REVIEW",
+  "scope_verdict": "APPROVE_SLICE_SCOPE",
   "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
 }

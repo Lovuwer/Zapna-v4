@@ -3,7 +3,8 @@
   "spec_id": "V2-033",
   "plan_id": "V2-033-14",
   "implementation_base": "4b85ba6",
-  "status": "REPAIR_VERIFIED_AWAITING_FRESH_REVIEW",
+  "repair_commit": "155e7d0",
+  "status": "APPROVE_SLICE_SCOPE",
   "findings": [
     {
       "id": "PLAN14-PARSE-READER-CURSOR-SECRET",
@@ -18,7 +19,24 @@
       "evidence": "Terra adjudicated the Luna hypothesis as a non-finding. The read request linearizes at its successful staged-state authorization read; staged rows are immutable, and every later request repeats the staged-state check and fails closed after supersession. Adding a second parent-state predicate would not repair an authorization or data-integrity defect. SQLC source, generated SQLC output, and the current-source manifest were intentionally left unchanged."
     }
   ],
-  "remaining_review": "Fresh Plan 14 rereview must confirm the P1 repair and final slice verdict.",
-  "slice_verdict": "REPAIR_VERIFIED_AWAITING_FRESH_REVIEW",
+  "rereviews": {
+    "terra_r2": {
+      "unresolved_p0_p2": [],
+      "slice_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    "luna_privacy_rls_r2": {
+      "unresolved_p0_p2": [],
+      "slice_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    "luna_pagination_api_r2": {
+      "unresolved_p0_p2": [],
+      "slice_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    }
+  },
+  "remaining_review": null,
+  "slice_verdict": "APPROVE_SLICE_SCOPE",
   "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
 }
