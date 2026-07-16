@@ -44,7 +44,7 @@ func mapUploadReadinessError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, uploads.ProblemWrongStoreOrOutlet) {
+	if errors.Is(err, uploads.ProblemWrongStoreOrOutlet) || errors.Is(err, uploads.ErrUploadNotFound) {
 		return ProblemWrongStoreOrOutlet
 	}
 	if errors.Is(err, uploads.ProblemSizeLimitExceeded) {
@@ -54,8 +54,7 @@ func mapUploadReadinessError(err error) error {
 		return ProblemUnsupportedFileType
 	}
 	if errors.Is(err, uploads.ProblemScanPending) || errors.Is(err, uploads.ProblemQuarantined) ||
-		errors.Is(err, uploads.ProblemDeleted) || errors.Is(err, uploads.ProblemNotFinalized) ||
-		errors.Is(err, uploads.ErrUploadNotFound) {
+		errors.Is(err, uploads.ProblemDeleted) || errors.Is(err, uploads.ProblemNotFinalized) {
 		return ProblemUploadNotReady
 	}
 	return err

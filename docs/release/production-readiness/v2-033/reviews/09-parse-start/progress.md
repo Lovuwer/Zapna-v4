@@ -14,6 +14,7 @@ Implemented:
 - Production construction now builds the starter from the live V2-029 readiness service and shared Postgres pool, with official River v0.39 `InsertTx` on the same pgx transaction.
 - The V2-029 lowercase 64-hex readiness checksum is normalized exactly once at the Postgres adapter boundary to the schema-owned `sha256:<64-hex>` form.
 - Missing or malformed client `upload_id`, `store_id`, and `outlet_id` values return the registered `request.validation_failed` problem instead of `system.internal`.
+- V2-029 nonexistent or cross-scope upload misses remain existence-hiding and return `import_parser.wrong_store_or_outlet` (404), while genuine non-ready lifecycle states retain `import_parser.upload_not_ready` (409).
 - Exact replay, key-reuse conflict, and concurrent-duplicate coverage proving one run and one job.
 - Opaque queue payload containing only `parse_run_id` and hashed request/idempotency references; the worker must reload authority from the database.
 

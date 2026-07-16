@@ -56,6 +56,30 @@
     ],
     "release_prerequisite": "The production database must have the official River v0.39 schema provisioned by the V2-004/Plan 11 release path before parse-start traffic is enabled. Plan 09 fails closed if that schema is absent and does not copy River SQL or create a parallel queue."
   },
+  "plan10_error_mapping_repair": {
+    "red": {
+      "command": "Push-Location services/core; go test ./internal/importparser -run '^TestParseRunStartHidesUploadNotFoundAsWrongStoreOrOutlet$' -count=1; $code=$LASTEXITCODE; Pop-Location; exit $code",
+      "exit_code": 1,
+      "duration_seconds": 6.5,
+      "summary": "The regression failed because the V2-029 ErrUploadNotFound sentinel mapped to import_parser.upload_not_ready (409) instead of the existence-hiding import_parser.wrong_store_or_outlet (404)."
+    },
+    "commands": [
+      {
+        "command": "Push-Location services/core; go test ./internal/importparser -run '^TestParseRunStart(RejectsInvalidReadinessBeforeSideEffects|HidesUploadNotFoundAsWrongStoreOrOutlet)$' -count=1; $code=$LASTEXITCODE; Pop-Location; exit $code",
+        "working_directory": ".",
+        "exit_code": 0,
+        "duration_seconds": 5.9,
+        "summary": "Focused V2-029 readiness-error mapping tests passed, including the public 404 problem response and zero parse-run side effects for nonexistent or cross-scope uploads."
+      },
+      {
+        "command": "git diff --check",
+        "working_directory": "services/core",
+        "exit_code": 0,
+        "duration_seconds": 1.2,
+        "summary": "No whitespace errors; Git emitted only Windows line-ending conversion warnings."
+      }
+    ]
+  },
   "commands": [
     {
       "command": "Push-Location services/core; go test ./internal/importparser ./internal/api ./internal/httpserver -run \"Test.*ParseRun.*(Start|Create|Route)\" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }",

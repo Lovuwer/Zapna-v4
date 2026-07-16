@@ -183,6 +183,26 @@ func TestParseRunStartRejectsInvalidReadinessBeforeSideEffects(t *testing.T) {
 	}
 }
 
+func TestParseRunStartHidesUploadNotFoundAsWrongStoreOrOutlet(t *testing.T) {
+	store := &parseStartStoreStub{guards: enabledParseGuards()}
+	starter := testParseRunStarter(&parseStartReadinessStub{err: uploads.ErrUploadNotFound}, store)
+	_, err := starter.Start(context.Background(), ParseRunStartCommand{
+		Request: parseStartRequestContext(),
+		Input:   ParseRunCreateInput{UploadID: parseTestUploadID, StoreID: parseTestStoreID, OutletID: parseTestOutletID},
+	})
+	if !IsProblem(err, ProblemWrongStoreOrOutlet) {
+		t.Fatalf("Start error = %v, want existence-hiding %s", err, ProblemWrongStoreOrOutlet)
+	}
+	if len(store.created)+len(store.jobs)+len(store.audits) != 0 {
+		t.Fatalf("not-found readiness committed side effects: %#v", store)
+	}
+	handler, _ := parseRunIdempotencyHarness(t, &parseStartReadinessStub{err: uploads.ErrUploadNotFound})
+	response := serveParseRunRequest(handler, "not-found-hidden", parseRunRequestBody(parseTestUploadID))
+	if response.Code != http.StatusNotFound || !bytes.Contains(response.Body.Bytes(), []byte(`"code":"import_parser.wrong_store_or_outlet"`)) {
+		t.Fatalf("response = %d %s, want existence-hiding 404", response.Code, response.Body.String())
+	}
+}
+
 func TestParseRunStartRejectsMalformedClientIDsAsValidation(t *testing.T) {
 	starter := testParseRunStarter(&parseStartReadinessStub{readiness: readyCSVUpload()}, &parseStartStoreStub{guards: enabledParseGuards()})
 	for _, test := range []struct {
