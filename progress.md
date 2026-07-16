@@ -6,15 +6,15 @@
 
 This direction is a required design and review gate for all remaining work. In particular, the SQL-contract verifier must be implemented as a deep reusable module under `tools/gate-runner`, not as more V2-033-local regex or slicing logic in `scripts/repo/db-gate.ts` or `scripts/repo/db-gate.test.mjs`.
 
-## Current Resume Point: Plans 09-16 Unblocked By Merged V2-029 Contract
+## Current Resume Point: Plans 09-16 Complete; Plan 17 Upstream-Gated
 
 V2-029 PR #3 merged into `main` at
 `ab7847b5c0e9926d768c8d34a4aea689a4a452af`. Its accepted
 `UploadReadinessService.ReadyForParse` DTO and verified
 `ReadyStockSheetSourceService.Open` byte source satisfy the V2-033 Plan 09/11
-dependency without exposing storage authority. Plans 09-16 are authorized on
-draft PR #4. Plan 17 remains blocked until the remaining V2-029
-production-readiness work is complete and merged.
+dependency without exposing storage authority. Plans 09-16 are complete on
+draft PR #4. Stop before Plan 17 until refreshed `main` contains the remaining
+V2-029 production-readiness completion and the integration gate is rerun.
 
 Plans 09-10 are complete and independently review-clean at
 `44ddf7387728e959499ca36265a253e19ba13458`. The production route now uses the
@@ -56,8 +56,20 @@ at the successful staged authorization read, rows are immutable, and later
 requests recheck state. SQLC and manifest sources remain unchanged. Terra R2,
 Luna privacy/RLS R2, and Luna pagination/API R2 found no unresolved P0-P2
 findings and unanimously returned `APPROVE_SLICE_SCOPE` with
-`BLOCK_NOT_PRODUCTION_READY`. Plans 13-14 are complete and review-clean; Plan 15
-is the next authorized implementation plan.
+`BLOCK_NOT_PRODUCTION_READY`. Plans 13-14 are complete and review-clean.
+
+Plans 15-16 are complete and independently review-clean. Plan 15 was
+implemented at `1b6d5da`, then repaired at `d0ff828`, `1b6ed10`, and
+`fac975e`. The final implementation uses one parser-owned fail-closed boundary
+for sample headers, sample candidates, and handoff candidates; one shared
+privileged-identity inventory; deterministic removed-value hashes independent
+of removed bytes; and field-valid PLU/UPC-A/GTIN handling without weakening
+numeric PII removal outside the barcode field. Luna auth R2, Terra R4, and Luna
+privacy R4 report no unresolved P0-P2 findings and unanimously return
+`APPROVE_SLICE_SCOPE` with `BLOCK_NOT_PRODUCTION_READY`. The full finding and
+repair history plus exact bounded command ledger is under
+`reviews/15-handoffs/`. Do not start Plan 17 until refreshed `main` contains the
+remaining V2-029 completion and the combined integration gate authorizes it.
 
 The latest PR #4 GitHub Actions run
 (`https://github.com/Lovuwer/Zapna-v4/actions/runs/29244330599`) did not start
@@ -122,8 +134,8 @@ Plan 01D R2 is now unanimously review-clean for slice scope at `5d7ceab`. Read-o
 - Planning base before this progress commit: `82f1778af583d7f24551f9c2dca297b18fec8aa2`
 - Branch position: 10 commits ahead of `origin/main` when this file was created.
 - Draft PR: `https://github.com/Lovuwer/Zapna-v4/pull/4`.
-- The remote branch is pushed through Plan 08 evidence commit `7b7ee59`.
-- Authorized independent implementation scope through Plan 08 is complete. V2-029 PR #3 is merged and its consumer boundary is integrated; Plans 09-16 may proceed on draft PR #4, while Plan 17 remains upstream-gated.
+- The remote branch is pushed through Plan 14 evidence commit `a0c866b`; the local Plan 15/16 commits and review evidence remain unpushed at this checkpoint.
+- Authorized implementation scope through Plan 16 is complete and review-clean. V2-029 PR #3 is merged and its consumer boundary is integrated; Plan 17 remains upstream-gated.
 
 ## Completed Work
 
@@ -206,7 +218,7 @@ Plan 01C must not start until Plan 01F records `APPROVE_SLICE_SCOPE`. Plan 01B i
 2. Plans 03-04 domain normalization and guards: complete and review-clean.
 3. Plans 05-06 streaming CSV parser: complete and review-clean.
 4. Plans 07-08 XLSX safety and streaming parser: complete and review-clean.
-5. Plans 09-16: unblocked by the merged V2-029 consumer boundary; no mock or parallel upload contract is permitted.
+5. Plans 09-16: complete and independently review-clean against the merged V2-029 consumer boundary; no mock or parallel upload contract was introduced.
 6. Plan 17+: blocked until the remaining V2-029 production-readiness completion is merged.
 
 The missing representative pilot CSV/XLSX remains `external_evidence`: Plans 05-08 may receive slice approval with that classification, but full production readiness remains blocked.

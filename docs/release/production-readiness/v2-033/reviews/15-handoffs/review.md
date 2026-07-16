@@ -22,4 +22,11 @@
 - R3 confirmed the original privacy gaps fixed and retained one P1 for URL authority parsing order, bare/single-label authority forms, colon/dot provider-token separators, and barcode-versus-Aadhaar ordering.
 - R3 again changed only the central classifier. Existing schemes and scheme-relative authorities use standard parsing directly; bare DNS/IP forms use the same host validator; opaque-token separators are normalized; and only field-valid barcodes bypass numeric PII removal.
 
-Independent Terra/Luna rereview is still required. Until it completes, the slice remains `BLOCK_SLICE_SCOPE_PENDING_INDEPENDENT_REREVIEW` and production remains `BLOCK_NOT_PRODUCTION_READY`.
+## Final Independent Rereview
+
+- Luna auth R2 approved the credential-root repair with no unresolved P0-P2 findings.
+- Terra R4 approved the complete Plan 15/16 architecture and authority boundary with no unresolved P0-P2 findings.
+- Luna privacy R4 approved the final shared scrub boundary and adversarial evidence with no unresolved P0-P2 findings.
+- The implementation and repair sequence is `1b6d5da` -> `d0ff828` -> `1b6ed10` -> `fac975e`; the exact RED/GREEN and bounded verification ledger remains in `verification-commands.json`.
+
+Final slice verdict: `APPROVE_SLICE_SCOPE`. Production remains `BLOCK_NOT_PRODUCTION_READY`, and Plan 17 remains blocked on the refreshed V2-029 completion/main integration gate.
