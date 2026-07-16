@@ -52,6 +52,14 @@ func (store *parseRunReadStoreStub) Rows(_ context.Context, request ParseRunRead
 	return append([]ParseRunReadRow(nil), store.rows...), store.err
 }
 
+func (store *parseRunReadStoreStub) SampleInput(context.Context, ParseRunReadRequest, string, int, audit.TxWriter, audit.Entry) (ParseRunSample, error) {
+	return ParseRunSample{}, store.err
+}
+
+func (store *parseRunReadStoreStub) HandoffInput(context.Context, ParseRunReadRequest, string, int, audit.TxWriter, audit.Entry) (ParseRunHandoff, error) {
+	return ParseRunHandoff{}, store.err
+}
+
 func TestParseRunSummaryEveryStateIsSafe(t *testing.T) {
 	for _, state := range RunStates() {
 		t.Run(string(state), func(t *testing.T) {

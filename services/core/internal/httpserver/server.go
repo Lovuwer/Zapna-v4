@@ -85,6 +85,8 @@ type Options struct {
 	ParseRunStarter                             *importparser.ParseRunStarter
 	ParseRunReader                              *importparser.ParseRunReadService
 	ParseRunRouteSecurityResolver               RouteSecurityResolver
+	ParseRunSampleRouteSecurityResolver         RouteSecurityResolver
+	ParseRunHandoffRouteSecurityResolver        RouteSecurityResolver
 	AdminService                                *apiversioning.AdminService
 	AdminContextResolver                        AdminContextResolver
 	InternalContractBearerTokenSHA256           string
@@ -543,6 +545,47 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 		router.Get(readRoute.path, withRouteLifecycle(record, options, func(w http.ResponseWriter, r *http.Request) {
 			if options.Listener != api.ListenerPublic {
 				writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+				return
+			}
+			runtimeHandler(w, r)
+		}))
+	}
+
+	parseRunDownstreamHandlers := importparser.NewParseRunReadHTTPHandlers(importparser.ParseRunReadHTTPHandlerConfig{
+		Service: options.ParseRunReader, ResolveRequest: parseRunDownstreamRequestContextFromRouteSecurity,
+	})
+	for _, downstreamRoute := range []struct {
+		path     string
+		handler  http.HandlerFunc
+		resolver RouteSecurityResolver
+	}{
+		{path: "/v1/internal/imports/parse-runs/{parse_run_id}/sample", handler: parseRunDownstreamHandlers.Sample, resolver: options.ParseRunSampleRouteSecurityResolver},
+		{path: "/v1/internal/imports/parse-runs/{parse_run_id}/handoff", handler: parseRunDownstreamHandlers.Handoff, resolver: options.ParseRunHandoffRouteSecurityResolver},
+	} {
+		record := routeRecords[routeKey(http.MethodGet, downstreamRoute.path)]
+		registerRuntimeRouteControls(controlPlan, record,
+			runtimeControlEvidence(runtimeControlTenant, "parse_run_service_tenant_scope"),
+			runtimeControlEvidence(runtimeControlObject, record.ObjectPredicate),
+			runtimeControlEvidence(runtimeControlRateLimit, "parse_run_downstream_rate_limit_policy"),
+			runtimeControlEvidence(runtimeControlAudit, record.AuditEvent),
+		)
+		downstreamOptions := options
+		if downstreamRoute.resolver != nil {
+			downstreamOptions.RouteSecurityResolver = downstreamRoute.resolver
+		} else if options.Environment == api.EnvironmentProduction {
+			downstreamOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+		}
+		runtimeHandler := withRouteSecurityControls(record, downstreamOptions, routeLimiter, func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+			downstreamRoute.handler(w, r)
+		})
+		router.Get(downstreamRoute.path, withRouteLifecycle(record, options, func(w http.ResponseWriter, r *http.Request) {
+			if options.Listener != api.ListenerInternal {
+				writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+				return
+			}
+			if !internalAPIVersionAllowed(r, options) {
+				writeProblem(w, r, api.NewProblem("api.internal_version_unsupported", requestIDFromResponse(w), nil, map[string]any{"required_internal_api_version": apiversioning.InternalAPIVersion}), nil)
 				return
 			}
 			runtimeHandler(w, r)
@@ -1131,9 +1174,17 @@ func uploadRequestContextFromRouteSecurity(r *http.Request) (uploads.UploadReque
 }
 
 func parseRunReadRequestContextFromRouteSecurity(r *http.Request) (importparser.ParseRunReadRequest, error) {
+	return parseRunScopedReadRequestContext(r, string(authstepup.ActorTypeTenantMember))
+}
+
+func parseRunDownstreamRequestContextFromRouteSecurity(r *http.Request) (importparser.ParseRunReadRequest, error) {
+	return parseRunScopedReadRequestContext(r, "service")
+}
+
+func parseRunScopedReadRequestContext(r *http.Request, actorType string) (importparser.ParseRunReadRequest, error) {
 	security, ok := storefrontRouteSecurityContext(r)
 	parseRunID := strings.TrimSpace(chi.URLParam(r, "parse_run_id"))
-	if !ok || security.Actor.Type != string(authstepup.ActorTypeTenantMember) || strings.TrimSpace(security.Actor.ID) == "" ||
+	if !ok || security.Actor.Type != actorType || strings.TrimSpace(security.Actor.ID) == "" || security.Object.Type != "import_parse_run" ||
 		strings.TrimSpace(security.Object.TenantID) == "" || strings.TrimSpace(security.Object.StoreID) == "" ||
 		strings.TrimSpace(security.Object.OutletID) == "" || parseRunID == "" || security.Object.ID != parseRunID {
 		return importparser.ParseRunReadRequest{}, errors.New("tenant.required")

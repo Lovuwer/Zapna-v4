@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2/adapters/humachi"
 	"github.com/go-chi/chi/v5"
 	"github.com/zapna/core/internal/apiversioning"
+	"github.com/zapna/core/internal/buildinfo"
 )
 
 func validRouteRecord() RouteRecord {
@@ -298,6 +300,34 @@ func TestParseRunSummaryRowsRoutesPublishSafeV2033Contracts(t *testing.T) {
 	}
 	if bytes.Contains(encoded, []byte("raw_values")) {
 		t.Fatalf("route example leaks raw values: %s", encoded)
+	}
+}
+
+func TestParseRunSampleHandoffRoutesAreHiddenPurposeBoundServiceContracts(t *testing.T) {
+	want := map[string]string{
+		"/v1/internal/imports/parse-runs/{parse_run_id}/sample":  "import.parser.mapping.sample.read",
+		"/v1/internal/imports/parse-runs/{parse_run_id}/handoff": "import.parser.publish.handoff.read",
+	}
+	records := RuntimeRouteRecords(buildinfo.Info{Service: "core", Version: "test"})
+	for path, capability := range want {
+		var found *RouteRecord
+		for index := range records {
+			if records[index].Method == http.MethodGet && records[index].Path == path {
+				found = &records[index]
+				break
+			}
+		}
+		if found == nil {
+			t.Fatalf("missing route record %s", path)
+		}
+		if !found.Hidden || found.AuthClass != AuthClassServiceToken || found.AuthAudience != "internal" || found.Capability != capability || found.TenantSource != TenantSourceWorkerSource || found.ObjectPredicate != PredicateServiceTenantScopeRoute {
+			t.Fatalf("unsafe route metadata for %s: %#v", path, *found)
+		}
+		for _, code := range []string{"api.internal_version_unsupported", "auth.capability_denied", "object.not_found", "audit.write_unavailable"} {
+			if !slices.Contains(found.ErrorCodes, code) {
+				t.Fatalf("%s missing %s: %#v", path, code, found.ErrorCodes)
+			}
+		}
 	}
 }
 

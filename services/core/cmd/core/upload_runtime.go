@@ -376,6 +376,10 @@ func validateRuntimeImportParserReadConfig(config runtimeConfig) error {
 	if uploadRuntimeConfigured(config) && len(config.CatalogReadCursorSecret) < 32 {
 		return errors.New("ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET must be at least 32 bytes when the V2-033 parse reader is configured")
 	}
+	environment := strings.ToLower(strings.TrimSpace(config.Environment))
+	if uploadRuntimeConfigured(config) && (environment == api.EnvironmentStaging || environment == api.EnvironmentProduction) && !parseRunDownstreamServicesConfigured(config) {
+		return errors.New("V2-033 internal sample and handoff require distinct scoped service identities in staging and production")
+	}
 	if strings.TrimSpace(config.ParserRawDatabaseURL) == "" {
 		return nil
 	}

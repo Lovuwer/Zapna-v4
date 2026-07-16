@@ -1,0 +1,278 @@
+package importparser
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+const parseRunSampleMaxRows = 25
+
+var (
+	errParseRunScrubInput = errors.New("parse-run scrub input is invalid")
+	scrubEmailPattern     = regexp.MustCompile(`(?i)\b[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}\b`)
+	scrubPhonePattern     = regexp.MustCompile(`(?:\+?91[ -]?)?[6-9][0-9]{9}`)
+	scrubAadhaarPattern   = regexp.MustCompile(`\b[2-9][0-9]{3}[ -]?[0-9]{4}[ -]?[0-9]{4}\b`)
+	scrubUPIPattern       = regexp.MustCompile(`(?i)\b[[:alnum:]._-]{2,}@[[:alpha:]][[:alnum:].-]{1,}\b`)
+	scrubAddressPattern   = regexp.MustCompile(`(?i)\b(address|road|street|lane|nagar|colony|pincode|pin[ -]?code)\b`)
+	scrubReferencePattern = regexp.MustCompile(`(?i)(https?://|s3://|gs://|file://|x-amz-|signature=|signed_url|object[_ -]?key|bucket[_ -]?key)`)
+	scrubSecretPattern    = regexp.MustCompile(`(?i)(password|passwd|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|bearer[ :]|private[_ -]?key|client[_ -]?secret|otp[ :=])`)
+	scrubCodePattern      = regexp.MustCompile(`^[a-z][a-z0-9_.-]{1,127}$`)
+	scrubNumericPattern   = regexp.MustCompile(`^-?[0-9]+(?:\.[0-9]+)?$`)
+	scrubPaisePattern     = regexp.MustCompile(`^[0-9]+$`)
+	scrubQuantityPattern  = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)\.[0-9]{3}$`)
+)
+
+type ParseRunDownstreamLineage struct {
+	ParseRunID     string
+	UploadSHA256   string
+	ParserVersion  string
+	SourceFormat   SourceFormat
+	RowCountTotal  int32
+	RowCountStaged int32
+	RowCountError  int32
+	RowRefCount    int32
+}
+
+type ParseRunSampleInput struct {
+	StagedRowID      string
+	SourceSheetName  string
+	SourceRowNumber  int32
+	SourceColumns    []string
+	NormalizedValues map[string]*string
+	ParserErrors     []SafeParserError
+	RowHash          string
+	RowState         RowState
+}
+
+type ParseRunHandoffInput struct {
+	StagedRowID      string
+	NormalizedValues map[string]*string
+	ParserErrors     []SafeParserError
+	RowHash          string
+	RowState         RowState
+}
+
+type SafeDownstreamValue struct {
+	Name        string `json:"name"`
+	Value       string `json:"value,omitempty"`
+	RemovedCode string `json:"removed_code,omitempty"`
+	RemovedHash string `json:"removed_hash,omitempty"`
+}
+
+type ScrubbedSampleRow struct {
+	StagedRowRef     string                `json:"staged_row_ref"`
+	Headers          []SafeDownstreamValue `json:"headers"`
+	Candidates       []SafeDownstreamValue `json:"candidates"`
+	ParserErrorCodes []string              `json:"parser_error_codes"`
+	RowHash          string                `json:"row_hash"`
+}
+
+type ParseRunSample struct {
+	ParseRunID        string              `json:"parse_run_id"`
+	UploadSHA256      string              `json:"upload_sha256"`
+	ParserVersion     string              `json:"parser_version"`
+	SourceFormat      SourceFormat        `json:"source_format"`
+	RowCountStaged    int32               `json:"row_count_staged"`
+	Rows              []ScrubbedSampleRow `json:"rows"`
+	SampleHash        string              `json:"sample_hash"`
+	InputSnapshotHash string              `json:"input_snapshot_hash"`
+}
+
+type ParseRunHandoffRow struct {
+	StagedRowRef     string                `json:"staged_row_ref"`
+	RowHash          string                `json:"row_hash"`
+	RowState         RowState              `json:"row_state"`
+	Candidates       []SafeDownstreamValue `json:"candidates"`
+	ParserErrorCodes []string              `json:"parser_error_codes"`
+}
+
+type ParseRunHandoff struct {
+	ParseRunID     string               `json:"parse_run_id"`
+	UploadSHA256   string               `json:"upload_sha256"`
+	ParserVersion  string               `json:"parser_version"`
+	SourceFormat   SourceFormat         `json:"source_format"`
+	RowCountTotal  int32                `json:"row_count_total"`
+	RowCountStaged int32                `json:"row_count_staged"`
+	RowCountError  int32                `json:"row_count_error"`
+	Rows           []ParseRunHandoffRow `json:"rows"`
+	HandoffHash    string               `json:"handoff_hash"`
+}
+
+func buildScrubbedSample(lineage ParseRunDownstreamLineage, inputs []ParseRunSampleInput) (ParseRunSample, error) {
+	if !validDownstreamLineage(lineage) || len(inputs) > parseRunSampleMaxRows {
+		return ParseRunSample{}, errParseRunScrubInput
+	}
+	ordered := append([]ParseRunSampleInput(nil), inputs...)
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].SourceSheetName != ordered[j].SourceSheetName {
+			return ordered[i].SourceSheetName < ordered[j].SourceSheetName
+		}
+		if ordered[i].SourceRowNumber != ordered[j].SourceRowNumber {
+			return ordered[i].SourceRowNumber < ordered[j].SourceRowNumber
+		}
+		return ordered[i].StagedRowID < ordered[j].StagedRowID
+	})
+	rows := make([]ScrubbedSampleRow, 0, len(ordered))
+	for _, input := range ordered {
+		if !validDownstreamRow(input.StagedRowID, input.RowHash, input.RowState) || input.SourceSheetName == "" || input.SourceRowNumber < 1 {
+			return ParseRunSample{}, errParseRunScrubInput
+		}
+		headers := make([]SafeDownstreamValue, 0, len(input.SourceColumns))
+		for index, header := range input.SourceColumns {
+			headers = append(headers, scrubDownstreamValue("source_header", header, input.RowHash, "header:"+strconv.Itoa(index), false))
+		}
+		rows = append(rows, ScrubbedSampleRow{
+			StagedRowRef: input.StagedRowID, Headers: headers,
+			Candidates:       safeCandidates(input.NormalizedValues, input.RowHash),
+			ParserErrorCodes: safeParserErrorCodes(input.ParserErrors), RowHash: input.RowHash,
+		})
+	}
+	sample := ParseRunSample{
+		ParseRunID: lineage.ParseRunID, UploadSHA256: lineage.UploadSHA256, ParserVersion: lineage.ParserVersion,
+		SourceFormat: lineage.SourceFormat, RowCountStaged: lineage.RowCountStaged, Rows: rows,
+	}
+	sample.SampleHash = canonicalDownstreamHash(rows)
+	sample.InputSnapshotHash = canonicalDownstreamHash(struct {
+		ParseRunID     string              `json:"parse_run_id"`
+		UploadSHA256   string              `json:"upload_sha256"`
+		ParserVersion  string              `json:"parser_version"`
+		SourceFormat   SourceFormat        `json:"source_format"`
+		RowCountStaged int32               `json:"row_count_staged"`
+		Rows           []ScrubbedSampleRow `json:"rows"`
+	}{sample.ParseRunID, sample.UploadSHA256, sample.ParserVersion, sample.SourceFormat, sample.RowCountStaged, sample.Rows})
+	return sample, nil
+}
+
+func buildStagedHandoff(lineage ParseRunDownstreamLineage, inputs []ParseRunHandoffInput) (ParseRunHandoff, error) {
+	if !validDownstreamLineage(lineage) || lineage.RowCountStaged != int32(len(inputs)) || lineage.RowRefCount != lineage.RowCountStaged {
+		return ParseRunHandoff{}, ErrParseRunHandoffIntegrity
+	}
+	ordered := append([]ParseRunHandoffInput(nil), inputs...)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].StagedRowID < ordered[j].StagedRowID })
+	rows := make([]ParseRunHandoffRow, 0, len(ordered))
+	for _, input := range ordered {
+		if !validDownstreamRow(input.StagedRowID, input.RowHash, input.RowState) || input.RowState != RowStateStaged {
+			return ParseRunHandoff{}, ErrParseRunHandoffIntegrity
+		}
+		rows = append(rows, ParseRunHandoffRow{
+			StagedRowRef: input.StagedRowID, RowHash: input.RowHash, RowState: input.RowState,
+			Candidates: safeCandidates(input.NormalizedValues, input.RowHash), ParserErrorCodes: safeParserErrorCodes(input.ParserErrors),
+		})
+	}
+	handoff := ParseRunHandoff{
+		ParseRunID: lineage.ParseRunID, UploadSHA256: lineage.UploadSHA256, ParserVersion: lineage.ParserVersion,
+		SourceFormat: lineage.SourceFormat, RowCountTotal: lineage.RowCountTotal, RowCountStaged: lineage.RowCountStaged,
+		RowCountError: lineage.RowCountError, Rows: rows,
+	}
+	handoff.HandoffHash = canonicalDownstreamHash(struct {
+		ParseRunID     string               `json:"parse_run_id"`
+		UploadSHA256   string               `json:"upload_sha256"`
+		ParserVersion  string               `json:"parser_version"`
+		SourceFormat   SourceFormat         `json:"source_format"`
+		RowCountTotal  int32                `json:"row_count_total"`
+		RowCountStaged int32                `json:"row_count_staged"`
+		RowCountError  int32                `json:"row_count_error"`
+		Rows           []ParseRunHandoffRow `json:"rows"`
+	}{handoff.ParseRunID, handoff.UploadSHA256, handoff.ParserVersion, handoff.SourceFormat, handoff.RowCountTotal, handoff.RowCountStaged, handoff.RowCountError, handoff.Rows})
+	return handoff, nil
+}
+
+func safeCandidates(values map[string]*string, rowHash string) []SafeDownstreamValue {
+	candidates := make([]SafeDownstreamValue, 0, len(values))
+	for _, key := range CandidateKeys() {
+		if key == CandidateImageReference {
+			continue
+		}
+		value, ok := values[string(key)]
+		if !ok || value == nil {
+			continue
+		}
+		candidates = append(candidates, scrubDownstreamValue(string(key), *value, rowHash, "candidate:"+string(key), true))
+	}
+	return candidates
+}
+
+func scrubDownstreamValue(name, value, rowHash, coordinate string, candidate bool) SafeDownstreamValue {
+	value = strings.TrimSpace(value)
+	code := scrubRemovalCode(name, value, candidate)
+	if code == "" {
+		return SafeDownstreamValue{Name: name, Value: value}
+	}
+	return SafeDownstreamValue{Name: name, RemovedCode: code, RemovedHash: removedValueHash(rowHash, coordinate, code)}
+}
+
+func scrubRemovalCode(name, value string, candidate bool) string {
+	if name == string(CandidateImageReference) {
+		return "image_reference_removed"
+	}
+	if value == "" {
+		return "empty_removed"
+	}
+	if len(value) > 256 {
+		return "oversized_removed"
+	}
+	if strings.Contains("=+@", value[:1]) || (strings.HasPrefix(value, "-") && !scrubNumericPattern.MatchString(value)) {
+		return "formula_removed"
+	}
+	if scrubReferencePattern.MatchString(value) {
+		return "reference_removed"
+	}
+	if scrubSecretPattern.MatchString(value) {
+		return "credential_removed"
+	}
+	if scrubEmailPattern.MatchString(value) || scrubPhonePattern.MatchString(value) || scrubAadhaarPattern.MatchString(value) || scrubUPIPattern.MatchString(value) || scrubAddressPattern.MatchString(value) {
+		return "pii_removed"
+	}
+	if candidate && (name == string(CandidateMRPPaise) || name == string(CandidateSellingPricePaise)) && !scrubPaisePattern.MatchString(value) {
+		return "invalid_money_removed"
+	}
+	if candidate && name == string(CandidateStockQuantity) && !scrubQuantityPattern.MatchString(value) {
+		return "invalid_quantity_removed"
+	}
+	return ""
+}
+
+func safeParserErrorCodes(values []SafeParserError) []string {
+	codes := make([]string, 0, len(values))
+	for _, value := range values {
+		if strings.HasPrefix(value.Code, "import_parser.") && scrubCodePattern.MatchString(value.Code) && !slices.Contains(codes, value.Code) {
+			codes = append(codes, value.Code)
+		}
+	}
+	sort.Strings(codes)
+	return codes
+}
+
+func validDownstreamLineage(lineage ParseRunDownstreamLineage) bool {
+	return lineage.ParseRunID != "" && strings.HasPrefix(lineage.UploadSHA256, "sha256:") && len(lineage.UploadSHA256) == 71 &&
+		lineage.ParserVersion != "" && slices.Contains(SourceFormats(), lineage.SourceFormat) && lineage.RowCountTotal >= 0 &&
+		lineage.RowCountStaged >= 0 && lineage.RowCountError >= 0 && lineage.RowRefCount >= 0
+}
+
+func validDownstreamRow(id, rowHash string, state RowState) bool {
+	return id != "" && strings.HasPrefix(rowHash, "sha256:") && len(rowHash) == 71 && slices.Contains(RowStates(), state)
+}
+
+func removedValueHash(rowHash, coordinate, code string) string {
+	return sha256String("removed-v1\x00" + rowHash + "\x00" + coordinate + "\x00" + code)
+}
+
+func canonicalDownstreamHash(value any) string {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return ""
+	}
+	return sha256String(string(encoded))
+}
+
+func sha256String(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}

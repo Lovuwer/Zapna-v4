@@ -34,6 +34,14 @@ func (parseRunReadHTTPStore) Rows(context.Context, importparser.ParseRunReadRequ
 	return []importparser.ParseRunReadRow{}, nil
 }
 
+func (parseRunReadHTTPStore) SampleInput(context.Context, importparser.ParseRunReadRequest, string, int, audit.TxWriter, audit.Entry) (importparser.ParseRunSample, error) {
+	return importparser.ParseRunSample{}, nil
+}
+
+func (parseRunReadHTTPStore) HandoffInput(context.Context, importparser.ParseRunReadRequest, string, int, audit.TxWriter, audit.Entry) (importparser.ParseRunHandoff, error) {
+	return importparser.ParseRunHandoff{}, nil
+}
+
 func TestParseRunSummaryRowsRoutesUseSharedSecurityAndHandlers(t *testing.T) {
 	service := importparser.NewParseRunReadService(importparser.ParseRunReadServiceConfig{
 		Store: parseRunReadHTTPStore{}, AuditWriter: &audit.MemoryWriter{}, CursorSecret: []byte(strings.Repeat("s", 32)),

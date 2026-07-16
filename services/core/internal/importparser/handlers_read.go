@@ -37,6 +37,7 @@ var (
 	ErrParseRunReadNotFound      = errors.New("parse-run not found")
 	ErrParseRunReadDependency    = errors.New("parse-run read dependency unavailable")
 	ErrParseRunReadAudit         = errors.New("parse-run read audit unavailable")
+	ErrParseRunHandoffIntegrity  = errors.New("parse-run handoff integrity failed")
 )
 
 type ParseRunReadRequest struct {
@@ -92,6 +93,8 @@ type ParseRunReadStore interface {
 	Summary(context.Context, ParseRunReadRequest, string) (ParseRunSummary, error)
 	GuardSnapshot(context.Context, ParseRunReadRequest) (GuardSnapshot, error)
 	Rows(context.Context, ParseRunReadRequest, string, ParseRunRowsCursor, int, bool) ([]ParseRunReadRow, error)
+	SampleInput(context.Context, ParseRunReadRequest, string, int, audit.TxWriter, audit.Entry) (ParseRunSample, error)
+	HandoffInput(context.Context, ParseRunReadRequest, string, int, audit.TxWriter, audit.Entry) (ParseRunHandoff, error)
 }
 
 type ParseRunReadServiceConfig struct {
@@ -197,10 +200,20 @@ func (service *ParseRunReadService) Rows(ctx context.Context, request ParseRunRe
 }
 
 func (service *ParseRunReadService) validate(request ParseRunReadRequest, parseRunID string) error {
+	if err := service.validateBase(request, parseRunID); err != nil {
+		return err
+	}
+	if !slices.Contains(request.Capabilities, authz.CapabilityImportParserParseRead) {
+		return ErrParseRunReadCapability
+	}
+	return nil
+}
+
+func (service *ParseRunReadService) validateBase(request ParseRunReadRequest, parseRunID string) error {
 	if service == nil || service.config.Store == nil || service.config.AuditWriter == nil || service.config.Now == nil || len(service.config.CursorSecret) < 32 {
 		return ErrParseRunReadConfiguration
 	}
-	if !request.Scope.Complete() || !slices.Contains(request.Capabilities, authz.CapabilityImportParserParseRead) {
+	if !request.Scope.Complete() {
 		return ErrParseRunReadCapability
 	}
 	for _, value := range []string{request.Scope.TenantID, request.Scope.StoreID, request.Scope.OutletID, request.ActorID, request.RequestID, parseRunID} {
@@ -255,18 +268,22 @@ func parseRunReadScopeHash(scope uploads.Scope) string {
 }
 
 func (service *ParseRunReadService) writeAudit(ctx context.Context, request ParseRunReadRequest, parseRunID, operationID, capability, action string, safeDiff map[string]any) error {
-	err := audit.RequiredWrite(ctx, service.config.AuditWriter, audit.Entry{
+	err := audit.RequiredWrite(ctx, service.config.AuditWriter, service.auditEntry(request, parseRunID, operationID, capability, action, safeDiff))
+	if err != nil {
+		return ErrParseRunReadAudit
+	}
+	return nil
+}
+
+func (service *ParseRunReadService) auditEntry(request ParseRunReadRequest, parseRunID, operationID, capability, action string, safeDiff map[string]any) audit.Entry {
+	return audit.Entry{
 		TenantID: request.Scope.TenantID, RequestID: request.RequestID, TraceID: request.TraceID,
 		ActorType: request.ActorType, ActorID: request.ActorID, Capability: capability,
 		Action: action, TargetType: parseRunTargetType, TargetID: parseRunID,
 		Decision: "allow", Reason: "authorized_read", SafeDiff: safeDiff,
 		RetentionClass: audit.RetentionClassOperationalAudit, CreatedAt: service.config.Now().UTC(),
 		OperationID: operationID, HighRiskAbortable: true,
-	})
-	if err != nil {
-		return ErrParseRunReadAudit
 	}
-	return nil
 }
 
 type ParseRunReadRequestResolver func(*http.Request) (ParseRunReadRequest, error)
@@ -395,6 +412,8 @@ func writeParseRunReadError(w http.ResponseWriter, requestID string, err error) 
 		code = string(ProblemFeatureDisabled)
 	case errors.Is(err, ErrParseRunReadCapability):
 		code = "auth.capability_denied"
+	case errors.Is(err, ErrParseRunHandoffIntegrity):
+		code = "import_parser.handoff_integrity_failed"
 	}
 	writeParseRunProblem(w, requestID, code)
 }

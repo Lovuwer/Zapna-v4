@@ -70,6 +70,16 @@ type runtimeConfig struct {
 	ShutdownTimeout                   time.Duration
 	RegistryDatabaseURL               string
 	ParserRawDatabaseURL              string
+	ParseSampleTokenHash              string
+	ParseSampleActorID                string
+	ParseSampleTenantID               string
+	ParseSampleStoreID                string
+	ParseSampleOutletID               string
+	ParseHandoffTokenHash             string
+	ParseHandoffActorID               string
+	ParseHandoffTenantID              string
+	ParseHandoffStoreID               string
+	ParseHandoffOutletID              string
 	AdminBearerTokenSHA256            string
 	AdminCapabilities                 []string
 	AdminContextHMACSecret            string
@@ -312,7 +322,17 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		IdleTimeout:                       durationFromEnv(lookup, "ZAPNA_CORE_IDLE_TIMEOUT", 60*time.Second),
 		ShutdownTimeout:                   durationFromEnv(lookup, "ZAPNA_CORE_SHUTDOWN_TIMEOUT", 10*time.Second),
 		RegistryDatabaseURL:               stringFromEnv(lookup, "ZAPNA_CORE_ROUTE_REGISTRY_DATABASE_URL", stringFromEnv(lookup, "ZAPNA_DATABASE_URL", "")),
-		ParserRawDatabaseURL:              strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_RAW_EXECUTOR_DATABASE_URL", "")), // #nosec G101 -- environment variable name, not secret material.
+		ParserRawDatabaseURL:              strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_RAW_EXECUTOR_DATABASE_URL", "")),                            // #nosec G101 -- environment variable name, not secret material.
+		ParseSampleTokenHash:              strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_MAPPING_SAMPLE_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
+		ParseSampleActorID:                strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_MAPPING_SAMPLE_ACTOR_ID", "")),
+		ParseSampleTenantID:               strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_MAPPING_SAMPLE_TENANT_ID", "")),
+		ParseSampleStoreID:                strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_MAPPING_SAMPLE_STORE_ID", "")),
+		ParseSampleOutletID:               strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_MAPPING_SAMPLE_OUTLET_ID", "")),
+		ParseHandoffTokenHash:             strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_PUBLISH_HANDOFF_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
+		ParseHandoffActorID:               strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_PUBLISH_HANDOFF_ACTOR_ID", "")),
+		ParseHandoffTenantID:              strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_PUBLISH_HANDOFF_TENANT_ID", "")),
+		ParseHandoffStoreID:               strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_PUBLISH_HANDOFF_STORE_ID", "")),
+		ParseHandoffOutletID:              strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_PUBLISH_HANDOFF_OUTLET_ID", "")),
 		AdminBearerTokenSHA256:            strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_ADMIN_BEARER_TOKEN_SHA256", ""))),
 		AdminCapabilities:                 setValuesFromCSV(stringFromEnv(lookup, "ZAPNA_CORE_ADMIN_CAPABILITIES", "")),
 		AdminContextHMACSecret:            stringFromEnv(lookup, "ZAPNA_CORE_ADMIN_CONTEXT_HMAC_SECRET", ""),
@@ -607,6 +627,8 @@ func productionHTTPOptionsWithUploadRuntime(config runtimeConfig, info buildinfo
 		UploadVariantOrigin:                         uploadRuntime.variantOrigin,
 		UploadVariantOriginRouteSecurityResolver:    uploadRuntime.variantOriginSecurityResolver,
 		ParseRunRouteSecurityResolver:               productionParseRunRouteSecurityResolver(sessionService),
+		ParseRunSampleRouteSecurityResolver:         productionParseRunSampleRouteSecurityResolver(config),
+		ParseRunHandoffRouteSecurityResolver:        productionParseRunHandoffRouteSecurityResolver(config),
 		ParseRunStarter:                             uploadRuntime.parseRunStarter,
 		ParseRunReader:                              uploadRuntime.parseRunReader,
 		InternalContractBearerTokenSHA256:           config.AdminBearerTokenSHA256,
@@ -965,6 +987,29 @@ func productionParseRunRouteSecurityResolver(sessionService authstepup.SessionAP
 			},
 		}, nil
 	}
+}
+
+func productionParseRunSampleRouteSecurityResolver(config runtimeConfig) httpserver.RouteSecurityResolver {
+	return productionParseRunDownstreamRouteSecurityResolver(
+		config.ParseSampleTokenHash, config.ParseSampleActorID,
+		tenantscope.Scope{TenantID: config.ParseSampleTenantID, StoreID: config.ParseSampleStoreID, OutletID: config.ParseSampleOutletID},
+		authz.CapabilityImportParserMappingSampleRead,
+	)
+}
+
+func productionParseRunHandoffRouteSecurityResolver(config runtimeConfig) httpserver.RouteSecurityResolver {
+	return productionParseRunDownstreamRouteSecurityResolver(
+		config.ParseHandoffTokenHash, config.ParseHandoffActorID,
+		tenantscope.Scope{TenantID: config.ParseHandoffTenantID, StoreID: config.ParseHandoffStoreID, OutletID: config.ParseHandoffOutletID},
+		authz.CapabilityImportParserPublishHandoffRead,
+	)
+}
+
+func productionParseRunDownstreamRouteSecurityResolver(tokenHash, actorID string, scope tenantscope.Scope, capability string) httpserver.RouteSecurityResolver {
+	return scopedServiceTokenRouteSecurityResolver(scopedServiceTokenRouteConfig{
+		TokenSHA256: tokenHash, ActorID: actorID, Scope: scope, Capability: capability,
+		ObjectType: "import_parse_run", ObjectIDPathParameter: "parse_run_id", ExposeScopeOnObject: true, RequireExactScopeHeaders: true,
+	})
 }
 
 func requestJSONFields(r *http.Request, names ...string) map[string]string {
@@ -3549,6 +3594,23 @@ func catalogSnapshotServiceTokenAuthConfigured(config runtimeConfig) bool {
 		api.IsUUID(strings.TrimSpace(config.CatalogSnapshotTenantID)) &&
 		api.IsUUID(strings.TrimSpace(config.CatalogSnapshotStoreID)) &&
 		api.IsUUID(strings.TrimSpace(config.CatalogSnapshotOutletID))
+}
+
+func parseRunDownstreamServicesConfigured(config runtimeConfig) bool {
+	mapping := parseRunDownstreamServiceConfigured(
+		config.ParseSampleTokenHash, config.ParseSampleActorID,
+		config.ParseSampleTenantID, config.ParseSampleStoreID, config.ParseSampleOutletID,
+	)
+	handoff := parseRunDownstreamServiceConfigured(
+		config.ParseHandoffTokenHash, config.ParseHandoffActorID,
+		config.ParseHandoffTenantID, config.ParseHandoffStoreID, config.ParseHandoffOutletID,
+	)
+	return mapping && handoff && config.ParseSampleTokenHash != config.ParseHandoffTokenHash && config.ParseSampleActorID != config.ParseHandoffActorID
+}
+
+func parseRunDownstreamServiceConfigured(tokenHash, actorID, tenantID, storeID, outletID string) bool {
+	return validServiceTokenSHA256(tokenHash) && api.IsUUID(strings.TrimSpace(actorID)) && api.IsUUID(strings.TrimSpace(tenantID)) &&
+		api.IsUUID(strings.TrimSpace(storeID)) && api.IsUUID(strings.TrimSpace(outletID))
 }
 
 func safeRuntimeCatalogPublishActorRef(value string) bool {

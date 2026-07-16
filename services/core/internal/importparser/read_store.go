@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/zapna/core/internal/audit"
 	coredb "github.com/zapna/core/internal/db"
 )
 
@@ -107,6 +108,158 @@ func (store *PostgresParseRunReadStore) Rows(ctx context.Context, request ParseR
 		return nil
 	})
 	return rows, err
+}
+
+func (store *PostgresParseRunReadStore) SampleInput(ctx context.Context, request ParseRunReadRequest, parseRunID string, limit int, writer audit.TxWriter, entry audit.Entry) (sample ParseRunSample, err error) {
+	err = store.withTenantAudit(ctx, request, writer, entry, func(ctx context.Context, tx coredb.Tx) error {
+		queries := coredb.New(tx)
+		lineageRow, err := queries.GetImportParserHandoffCounts(ctx, tx, downstreamCountsParams(request, parseRunID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrParseRunReadNotFound
+		}
+		if err != nil {
+			return err
+		}
+		lineage, err := parseRunDownstreamLineageFromDB(lineageRow)
+		if err != nil {
+			return err
+		}
+		rows, err := queries.ListImportParserScrubbedSampleInput(ctx, tx, coredb.ListImportParserScrubbedSampleInputParams{
+			TenantID: parseRunUUID(request.Scope.TenantID), StoreID: parseRunUUID(request.Scope.StoreID), OutletID: parseRunUUID(request.Scope.OutletID),
+			ParseRunID: parseRunUUID(parseRunID), LimitCount: int32(limit),
+		})
+		if err != nil {
+			return err
+		}
+		if len(rows) >= limit {
+			return ErrParseRunHandoffIntegrity
+		}
+		inputs := make([]ParseRunSampleInput, 0, len(rows))
+		for _, row := range rows {
+			input, err := parseRunSampleInputFromDB(row)
+			if err != nil {
+				return err
+			}
+			if input.RowState != RowStateStaged {
+				continue
+			}
+			inputs = append(inputs, input)
+			if len(inputs) == parseRunSampleMaxRows {
+				break
+			}
+		}
+		sample, err = buildScrubbedSample(lineage, inputs)
+		return err
+	})
+	return sample, err
+}
+
+func (store *PostgresParseRunReadStore) HandoffInput(ctx context.Context, request ParseRunReadRequest, parseRunID string, limit int, writer audit.TxWriter, entry audit.Entry) (handoff ParseRunHandoff, err error) {
+	err = store.withTenantAudit(ctx, request, writer, entry, func(ctx context.Context, tx coredb.Tx) error {
+		queries := coredb.New(tx)
+		lineageRow, err := queries.GetImportParserHandoffCounts(ctx, tx, downstreamCountsParams(request, parseRunID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrParseRunReadNotFound
+		}
+		if err != nil {
+			return err
+		}
+		lineage, err := parseRunDownstreamLineageFromDB(lineageRow)
+		if err != nil {
+			return err
+		}
+		rows, err := queries.ListImportParserHandoffRefs(ctx, tx, coredb.ListImportParserHandoffRefsParams{
+			TenantID: parseRunUUID(request.Scope.TenantID), StoreID: parseRunUUID(request.Scope.StoreID), OutletID: parseRunUUID(request.Scope.OutletID),
+			ParseRunID: parseRunUUID(parseRunID), LimitCount: int32(limit),
+		})
+		if err != nil {
+			return err
+		}
+		if len(rows) >= limit {
+			return ErrParseRunHandoffIntegrity
+		}
+		inputs := make([]ParseRunHandoffInput, 0, len(rows))
+		for _, row := range rows {
+			input, err := parseRunHandoffInputFromDB(row)
+			if err != nil {
+				return err
+			}
+			if input.RowState == RowStateStaged {
+				inputs = append(inputs, input)
+			}
+		}
+		lineage.RowRefCount = int32(len(inputs))
+		handoff, err = buildStagedHandoff(lineage, inputs)
+		return err
+	})
+	return handoff, err
+}
+
+func (store *PostgresParseRunReadStore) withTenantAudit(ctx context.Context, request ParseRunReadRequest, writer audit.TxWriter, entry audit.Entry, read func(context.Context, coredb.Tx) error) error {
+	return store.withTenant(ctx, store.runtime, request, func(ctx context.Context, tx coredb.Tx) error {
+		if read == nil {
+			return ErrParseRunReadConfiguration
+		}
+		if err := read(ctx, tx); err != nil {
+			return err
+		}
+		if err := audit.RequiredWriteTx(ctx, writer, tx, entry); err != nil {
+			return ErrParseRunReadAudit
+		}
+		return nil
+	})
+}
+
+func downstreamCountsParams(request ParseRunReadRequest, parseRunID string) coredb.GetImportParserHandoffCountsParams {
+	return coredb.GetImportParserHandoffCountsParams{
+		TenantID: parseRunUUID(request.Scope.TenantID), StoreID: parseRunUUID(request.Scope.StoreID),
+		OutletID: parseRunUUID(request.Scope.OutletID), ParseRunID: parseRunUUID(parseRunID),
+	}
+}
+
+func parseRunDownstreamLineageFromDB(row coredb.GetImportParserHandoffCountsRow) (ParseRunDownstreamLineage, error) {
+	parseRunID, ok := readUUID(row.ParseRunID)
+	if !ok {
+		return ParseRunDownstreamLineage{}, ErrParseRunReadDependency
+	}
+	lineage := ParseRunDownstreamLineage{
+		ParseRunID: parseRunID, UploadSHA256: row.UploadSha256, ParserVersion: row.ParserVersion, SourceFormat: SourceFormat(row.SourceFormat),
+		RowCountTotal: row.RowCountTotal, RowCountStaged: row.RowCountStaged, RowCountError: row.RowCountError, RowRefCount: row.RowRefCount,
+	}
+	if !validDownstreamLineage(lineage) {
+		return ParseRunDownstreamLineage{}, ErrParseRunReadDependency
+	}
+	return lineage, nil
+}
+
+func parseRunSampleInputFromDB(row coredb.ListImportParserScrubbedSampleInputRow) (ParseRunSampleInput, error) {
+	id, ok := readUUID(row.StagedRowID)
+	if !ok {
+		return ParseRunSampleInput{}, ErrParseRunReadDependency
+	}
+	var source []string
+	var normalized map[string]*string
+	var safeErrors []SafeParserError
+	if json.Unmarshal(row.SourceColumnsJson, &source) != nil || json.Unmarshal(row.NormalizedValuesJson, &normalized) != nil || json.Unmarshal(row.ParserErrorsJson, &safeErrors) != nil {
+		return ParseRunSampleInput{}, ErrParseRunReadDependency
+	}
+	return ParseRunSampleInput{
+		StagedRowID: id, SourceSheetName: row.SourceSheetName, SourceRowNumber: row.SourceRowNumber,
+		SourceColumns: source, NormalizedValues: normalized, ParserErrors: safeErrors, RowHash: row.RowHash, RowState: RowState(row.RowState),
+	}, nil
+}
+
+func parseRunHandoffInputFromDB(row coredb.ListImportParserHandoffRefsRow) (ParseRunHandoffInput, error) {
+	id, ok := readUUID(row.StagedRowID)
+	if !ok {
+		return ParseRunHandoffInput{}, ErrParseRunReadDependency
+	}
+	var normalized map[string]*string
+	var safeErrors []SafeParserError
+	if json.Unmarshal(row.NormalizedValuesJson, &normalized) != nil || json.Unmarshal(row.ParserErrorsJson, &safeErrors) != nil {
+		return ParseRunHandoffInput{}, ErrParseRunReadDependency
+	}
+	return ParseRunHandoffInput{StagedRowID: id, NormalizedValues: normalized, ParserErrors: safeErrors, RowHash: row.RowHash, RowState: RowState(row.RowState)}, nil
 }
 
 func (store *PostgresParseRunReadStore) withTenant(ctx context.Context, beginner coredb.Beginner, request ParseRunReadRequest, fn func(context.Context, coredb.Tx) error) error {

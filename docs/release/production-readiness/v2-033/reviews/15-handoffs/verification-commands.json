@@ -1,0 +1,37 @@
+{
+  "schema_version": "v2-033-plan15-verification-v1",
+  "commands": [
+    {
+      "command": "Push-Location services/core; go test ./internal/importparser ./internal/api ./internal/httpserver -run \"Test.*ParseRun.*(Sample|Handoff|Scrub)\" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }",
+      "exit_code": 0,
+      "summary": "importparser 2.145s; api 1.257s; httpserver 2.561s"
+    },
+    {
+      "command": "Push-Location services/core; go test ./cmd/core -run \"Test(ImportParseRun.*(Sample|Handoff)|ProductionParseRunReaderRequiresCursorSecret|ProductionParseRunStarterIsWired)\" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }",
+      "exit_code": 0,
+      "summary": "cmd/core 2.990s; production config, distinct bearer identities, exact tenant/store/outlet scope, existing reader wiring"
+    },
+    {
+      "command": "Push-Location services/core; go mod tidy -diff; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }",
+      "exit_code": 0,
+      "summary": "no module metadata drift"
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0,
+      "summary": "no whitespace errors before evidence staging"
+    }
+  ],
+  "diagnostics": [
+    {
+      "command": "Push-Location services/core; go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.29.0 generate; $code=$LASTEXITCODE; Pop-Location; exit $code",
+      "exit_code": 1,
+      "classification": "inherited_global",
+      "summary": "Unrelated pre-existing ambiguous references in v2_026_auth_step_up.sql, v2_050_api_versioning.sql, and v2_024_catalog.sql prevented full generation. The attempt produced no generated or SQL-source diff; Plan 15 reuses existing V2-033 SQLC methods unchanged."
+    }
+  ],
+  "artifacts": [
+    "docs/release/production-readiness/v2-033/reviews/15-handoffs/red-green.md",
+    "docs/release/production-readiness/v2-033/reviews/15-handoffs/verification-commands.json"
+  ]
+}

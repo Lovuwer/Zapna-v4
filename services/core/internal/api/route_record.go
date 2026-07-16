@@ -498,6 +498,8 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		parseRunCreateRouteRecord(),
 		parseRunSummaryRouteRecord(),
 		parseRunRowsRouteRecord(),
+		parseRunSampleRouteRecord(),
+		parseRunHandoffRouteRecord(),
 		uploadReadinessRouteRecord(KindStockSheetRoute),
 		uploadReadinessRouteRecord(KindProductImageRoute),
 		uploadVariantOriginRouteRecord(false),
@@ -651,6 +653,46 @@ func parseRunReadRouteRecord(record RouteRecord) RouteRecord {
 	record.GeneratedClientTag = "imports"
 	record.PackageExportName = record.OperationID
 	return normalizeRouteRecord(record)
+}
+
+func parseRunSampleRouteRecord() RouteRecord {
+	record := parseRunDownstreamRouteRecord("/v1/internal/imports/parse-runs/{parse_run_id}/sample", "getImportParseRunSample", "import.parser.mapping.sample.read", "ImportParseRunSampleEnvelope", "import.parse_run.sample.read")
+	record.Example = map[string]any{
+		"parse_run_id": "018f0f52-8c17-7a2e-8c2f-67a18d63d033", "upload_sha256": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"parser_version": "v2-033.1", "source_format": "csv", "row_count_staged": 1,
+		"rows": []any{}, "sample_hash": "sha256:1123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "input_snapshot_hash": "sha256:2123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	}
+	return normalizeRouteRecord(record)
+}
+
+func parseRunHandoffRouteRecord() RouteRecord {
+	record := parseRunDownstreamRouteRecord("/v1/internal/imports/parse-runs/{parse_run_id}/handoff", "getImportParseRunHandoff", "import.parser.publish.handoff.read", "ImportParseRunHandoffEnvelope", "import.parse_run.handoff.read")
+	record.Example = map[string]any{
+		"parse_run_id": "018f0f52-8c17-7a2e-8c2f-67a18d63d033", "upload_sha256": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"parser_version": "v2-033.1", "source_format": "csv", "row_count_total": 1, "row_count_staged": 1, "row_count_error": 0,
+		"rows": []any{}, "handoff_hash": "sha256:3123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	}
+	record.ErrorCodes = append(record.ErrorCodes, "import_parser.handoff_integrity_failed")
+	return normalizeRouteRecord(record)
+}
+
+func parseRunDownstreamRouteRecord(path, operationID, capability, responseSchema, auditEvent string) RouteRecord {
+	record := baseRouteRecord(http.MethodGet, path, operationID, capability, AuthClassServiceToken, "internal", true)
+	record.RequestSchema = "ImportParseRunDownstreamRequest"
+	record.ResponseSchema = responseSchema
+	record.AuthAdapter = "ZapnaServiceTokenAdapter"
+	record.TenantSource = TenantSourceWorkerSource
+	record.ObjectPredicate = PredicateServiceTenantScopeRoute
+	record.RateLimitPolicyKey = "catalog.read.default.v1"
+	record.AuditEvent = auditEvent
+	record.ErrorCodes = []string{
+		"api.internal_version_unsupported", "auth.capability_denied", "tenant.required", "tenant.context_ambiguous",
+		"object.not_found", "rate.limit_exceeded", "audit.write_unavailable", "system.dependency_unready", "system.internal",
+	}
+	record.GeneratedClientTag = "internal-imports"
+	record.PackageExportName = operationID
+	record.Hidden = true
+	return record
 }
 
 func uploadFinalizeRouteRecord() RouteRecord {
