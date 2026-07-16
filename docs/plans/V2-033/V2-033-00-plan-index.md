@@ -89,7 +89,7 @@ Plan 02 R1 then returned `BLOCK_SLICE_SCOPE` because its exhaustive evidence sti
 | 05-06 | Streaming CSV and fixture oracles | Encoding/limits/row-evidence review (`high`) | 03 approved |
 | 07-08 | XLSX safety preflight and streaming rows | Workbook/adversarial safety review (`xhigh`) | 03 approved |
 | 09-10 | Parse-start API, V2-029 readiness, enqueue | Auth/idempotency/upstream-boundary review (`xhigh`) | 01, 03, V2-029 contract |
-| 11-12 | Tenant-derived worker and atomic finalization | Retry/partial-write/concurrency review (`xhigh`) | 05, 07, 09 approved |
+| 11-12 | Exact-run tenant-derived River worker, verified-source spooling, and atomic finalization/supersession | Retry/partial-write/concurrency/recovery review (`xhigh`) | 05, 07, 09 approved; V2-004 River schema provisioned externally |
 | 13-14 | Safe summary and staged-row read APIs | Raw-value/support/pagination review (`xhigh`) | 11 approved |
 | 15-16 | Scrubbed sample and staged-ref handoffs | Privacy/authority/service-auth review (`xhigh`) | 11 approved |
 | 17-18 | OpenAPI, generated client, drift/forbidden gates | Contract/source-truth review (`high`) | 09, 13, 15 approved; remaining V2-029 production-readiness completion merged |
@@ -121,7 +121,7 @@ Plan 02 R1 then returned `BLOCK_SLICE_SCOPE` because its exhaustive evidence sti
 | CSV parsing, encodings, headers, blank/error rows, 50 MiB/50,000-row limits | 05-06 |
 | XLSX streaming, hidden sheets, formulas, macros, links, 10-sheet/1,000,000-cell limits | 07-08 |
 | Parse-run creation, V2-029 readiness, scope, audit, idempotency | 09-10 |
-| Worker retry, tenant reload, checkpoints, atomic visibility, crash recovery | 11-12 |
+| Reused River runtime, exact-run tenant reload, transactional idempotency, verified seekable spool, ignored-blank evidence, checkpoints, atomic visibility/supersession, and crash recovery | 11-12 |
 | Summary/rows APIs and authorized safe raw-value access | 13-14 |
 | V2-035 scrubbed sample and V2-025 staged-reference handoff | 15-16 |
 | V2-050 route records, OpenAPI, generated client, source-truth/forbidden gates | 17-18 |
