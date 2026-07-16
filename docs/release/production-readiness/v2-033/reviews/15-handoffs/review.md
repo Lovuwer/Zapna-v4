@@ -17,4 +17,9 @@
 - The privacy rereview kept one P1 open for structural hostname/IP references, abbreviated Indian address/PIN data, ambiguous opaque tokens, and valid UPC-A/PLU handling.
 - R2 repaired only the central classifier. It uses standard URL/IP parsing and DNS-label structure instead of a TLD list, keeps one abbreviated-address/PIN rule and one opaque-token shape, and extends the existing barcode check to PLU and UPC-A.
 
+## R3 Review And Repair
+
+- R3 confirmed the original privacy gaps fixed and retained one P1 for URL authority parsing order, bare/single-label authority forms, colon/dot provider-token separators, and barcode-versus-Aadhaar ordering.
+- R3 again changed only the central classifier. Existing schemes and scheme-relative authorities use standard parsing directly; bare DNS/IP forms use the same host validator; opaque-token separators are normalized; and only field-valid barcodes bypass numeric PII removal.
+
 Independent Terra/Luna rereview is still required. Until it completes, the slice remains `BLOCK_SLICE_SCOPE_PENDING_INDEPENDENT_REREVIEW` and production remains `BLOCK_NOT_PRODUCTION_READY`.

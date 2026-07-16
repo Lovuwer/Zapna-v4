@@ -80,6 +80,31 @@
       "command": "git diff --check",
       "exit_code": 0,
       "summary": "R2 scrub repair diff has no whitespace errors before evidence staging"
+    },
+    {
+      "command": "Push-Location services/core; go test ./internal/importparser -run \"TestParseRunScrub(RejectsStructuralReferencesAddressesAndOpaqueTokens|BarcodeAllowlistPreservesRetailIdentifiers)\" -count=1; $code=$LASTEXITCODE; Pop-Location; exit $code",
+      "exit_code": 0,
+      "summary": "R3: importparser 1.902s; scheme/bare/scheme-relative authorities, provider-token separators, prefix-2 UPC-A, and non-barcode Aadhaar ordering"
+    },
+    {
+      "command": "Push-Location services/core; go test ./internal/importparser ./internal/api ./internal/httpserver -run \"Test.*ParseRun.*(Sample|Handoff|Scrub)\" -count=1; $code=$LASTEXITCODE; Pop-Location; exit $code",
+      "exit_code": 0,
+      "summary": "R3: importparser 2.031s; api 1.284s; httpserver 2.328s"
+    },
+    {
+      "command": "Push-Location services/core; go test ./internal/importparser ./internal/api ./internal/httpserver -run \"Test.*ParseRun.*(Sample|Handoff|Scrub|Authority)\" -count=1; $code=$LASTEXITCODE; Pop-Location; exit $code",
+      "exit_code": 0,
+      "summary": "R3: importparser 2.078s; api 1.298s; httpserver 2.450s"
+    },
+    {
+      "command": "Push-Location services/core; go mod tidy -diff; $code=$LASTEXITCODE; Pop-Location; exit $code",
+      "exit_code": 0,
+      "summary": "R3 scrub repair introduced no module metadata drift"
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0,
+      "summary": "R3 scrub repair diff has no whitespace errors before evidence staging"
     }
   ],
   "diagnostics": [

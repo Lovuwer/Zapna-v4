@@ -3,7 +3,7 @@
   "spec_id": "V2-033",
   "plan_id": "V2-033-16",
   "implementation_base": "1b6d5da",
-  "status": "R2_REPAIR_VERIFIED_PENDING_REREVIEW",
+  "status": "R3_REPAIR_VERIFIED_PENDING_REREVIEW",
   "findings": [
     {
       "id": "PLAN16-DOWNSTREAM-CREDENTIAL-ALIASING",
@@ -16,8 +16,8 @@
       "id": "PLAN16-FIELD-AWARE-PRIVACY-BOUNDARY",
       "severity": "P1",
       "adjudication": "TERRA_CONFIRMED_MATERIAL",
-      "resolution": "r2_repair_verified_pending_rereview",
-      "evidence": "The one parser-owned sample/handoff boundary applies ordered unsafe-value classification and field-specific allowlists. R2 extends that same boundary structurally: standard URL/IP parsing validates arbitrary hostname and scheme-relative IP path shapes without a finite TLD list; common abbreviated address/PIN forms and ambiguous mixed-class opaque tokens fail closed. Hostile fixtures run through sample headers, sample candidates, and handoff candidates. PLU 4/5, UPC-A, and GTIN 8/13/14 accepted identifiers survive their field validator, while invalid checksums and PII numeric shapes remain removed. Public removal hashes remain independent of removed bytes."
+      "resolution": "r3_repair_verified_pending_rereview",
+      "evidence": "The one parser-owned sample/handoff boundary applies ordered unsafe-value classification and field-specific allowlists. Standard URL parsing handles any existing scheme directly, scheme-relative values with any nonempty authority, schemeless DNS/IP paths, and bare DNS/IP authorities without a finite TLD list. Common abbreviated address/PIN forms and ambiguous mixed-class opaque tokens, including colon/dot provider separators, fail closed. Hostile fixtures run through sample headers, sample candidates, and handoff candidates. The field-valid barcode decision is computed before numeric PII classification: PLU 4/5 and checksum-valid UPC-A/GTIN 8/13/14 survive only as CandidateBarcode, while invalid checksums and the same 12-digit Aadhaar-shaped value remain removed outside that field. Public removal hashes remain independent of removed bytes."
     }
   ],
   "open_p0_p2_before_rereview": 1,

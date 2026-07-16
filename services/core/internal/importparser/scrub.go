@@ -243,8 +243,8 @@ func scrubRemovalCode(name, value string, candidate bool) string {
 		return "payment_removed"
 	}
 	validBarcode := candidate && name == string(CandidateBarcode) && validDownstreamBarcode(value)
-	if scrubEmailPattern.MatchString(value) || scrubUPIPattern.MatchString(value) || addressLikeDownstreamValue(value) || scrubAadhaarPattern.MatchString(value) ||
-		(!validBarcode && (scrubPhonePattern.MatchString(value) || scrubCardPattern.MatchString(value))) {
+	if scrubEmailPattern.MatchString(value) || scrubUPIPattern.MatchString(value) || addressLikeDownstreamValue(value) ||
+		(!validBarcode && (scrubPhonePattern.MatchString(value) || scrubAadhaarPattern.MatchString(value) || scrubCardPattern.MatchString(value))) {
 		return "pii_removed"
 	}
 	if !candidate {
@@ -309,15 +309,21 @@ func safeDownstreamText(value string) bool {
 
 func referenceLikeDownstreamValue(value string) bool {
 	normalized := strings.ReplaceAll(strings.TrimSpace(value), `\`, "/")
-	var candidate string
+	if separator := strings.Index(normalized, "://"); separator > 0 {
+		parsed, err := url.Parse(normalized)
+		return err == nil && parsed.Scheme != "" && parsed.Host != ""
+	}
 	if strings.HasPrefix(normalized, "//") {
-		candidate = "https:" + normalized
-	} else if slash := strings.IndexByte(normalized, '/'); slash > 0 {
-		candidate = "https://" + normalized
-	} else {
+		parsed, err := url.Parse(normalized)
+		return err == nil && parsed.Host != ""
+	}
+	if downstreamReferenceHost(normalized) {
+		return true
+	}
+	if strings.IndexByte(normalized, '/') <= 0 {
 		return false
 	}
-	parsed, err := url.Parse(candidate)
+	parsed, err := url.Parse("//" + normalized)
 	return err == nil && parsed.Path != "" && downstreamReferenceHost(parsed.Hostname())
 }
 
@@ -374,7 +380,8 @@ func opaqueTokenLikeDownstreamValue(value string) bool {
 			seenUpper = true
 		case character >= '0' && character <= '9':
 			seenDigit = true
-		case character == '-' || character == '_':
+		case character == '-' || character == '_' || character == '.' || character == ':':
+			continue
 		default:
 			return false
 		}

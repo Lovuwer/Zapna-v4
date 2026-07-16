@@ -161,10 +161,16 @@ func TestParseRunScrubRejectsStructuralReferencesAddressesAndOpaqueTokens(t *tes
 	}
 	for _, unsafe := range []string{
 		"Flat 4B, 12 MG Rd, Pune 411001",
+		"ftp://evil.xyz/secret",
+		"evil.xyz",
 		"evil.xyz/secret",
 		"cdn.example.xyz/secret",
+		"10.0.0.1",
+		"//server/share",
 		"//10.0.0.1/x",
 		"q7N2vK8mR4xT9pL3cF6hJ1sW5yB0dG2u",
+		"dQw4w9WgXcQ:APA91bG7h.K2mN8pQ4rS6tV0xY3zA5cD9eF1gH",
+		"212345678909",
 	} {
 		t.Run(unsafe, func(t *testing.T) {
 			values := map[string]*string{string(CandidateDisplayName): readStringPtr(unsafe)}
@@ -208,6 +214,7 @@ func TestParseRunScrubBarcodeAllowlistPreservesRetailIdentifiers(t *testing.T) {
 		safe  bool
 	}{
 		{name: "UPC-A", value: "036000291452", safe: true},
+		{name: "variable-weight UPC-A", value: "212345678909", safe: true},
 		{name: "four-digit PLU", value: "4011", safe: true},
 		{name: "five-digit PLU", value: "94011", safe: true},
 		{name: "EAN-13", value: "8901234567890", safe: true},
