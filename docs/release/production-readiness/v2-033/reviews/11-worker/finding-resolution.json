@@ -46,6 +46,14 @@
       "severity": "P2",
       "resolution": "confirmed_fixed",
       "evidence": "Migrations run with zapna_test and worker operations with zapna_runtime_test. The runtime login is non-superuser/non-BYPASSRLS, has only zapna_core_runtime membership, receives only RLS-protected idempotency DML plus append-only audit INSERT required by the worker, and cannot directly update parse runs or misuse the resolver."
+    },
+    {
+      "id": "PLAN12-RIVER-RUNTIME-ROLE-PROVISIONING",
+      "severity": "P2",
+      "resolution": "external_prerequisite_plan_21",
+      "evidence": "The exact distinct-role cmd/core integration test applied repository and official River migrations under zapna_test, then production startup under zapna_runtime_test failed closed on river_queue with SQLSTATE 42501. V2-004/release owns official River runtime-role ACL provisioning; the disposable database lacks that external provisioning. V2-033 did not grant River ACL locally or weaken its fail-closed runtime.",
+      "slice_code_status": "verified_fail_closed",
+      "production_readiness_effect": "BLOCK_NOT_PRODUCTION_READY"
     }
   ],
   "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"

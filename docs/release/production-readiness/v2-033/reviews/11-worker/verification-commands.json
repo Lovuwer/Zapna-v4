@@ -121,6 +121,18 @@
       "summary": "No whitespace errors; only Windows line-ending conversion warnings were emitted."
     }
   ],
+  "repair_external_evidence": [
+    {
+      "command": "$env:ZAPNA_TEST_MIGRATOR_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:5432/zapna_test?sslmode=disable'; $env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_runtime_test:zapna_runtime_test@127.0.0.1:5432/zapna_test?sslmode=disable'; go test -tags=integration ./cmd/core -run '^TestProductionImportParseWorkerRuntimeBuildsSharedClientAndStopsBeforeClose$' -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "duration_seconds": 32.9,
+      "summary": "Repository and official River migrations completed under the migrator role, then the runtime-only role failed closed during River startup because V2-004 official River runtime-role ACL provisioning is absent in the disposable database: permission denied for river_queue (SQLSTATE 42501); cmd/core 3.161s. No local ACL was granted and runtime code was not weakened.",
+      "classification": "external_evidence",
+      "owner": "V2-004/release role provisioning",
+      "plan_21_prerequisite": true
+    }
+  ],
   "generation": {
     "full_command": "go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.29.0 generate",
     "full_exit_code": 1,
