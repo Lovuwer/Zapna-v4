@@ -153,6 +153,101 @@ func TestParseRunScrubFailClosedBoundaryProtectsSampleAndHandoff(t *testing.T) {
 	}
 }
 
+func TestParseRunScrubRejectsStructuralReferencesAddressesAndOpaqueTokens(t *testing.T) {
+	lineage := ParseRunDownstreamLineage{
+		ParseRunID: parseTestRunID, UploadSHA256: "sha256:" + parseTestSHA256,
+		ParserVersion: "v2-033-test.1", SourceFormat: SourceFormatCSV,
+		RowCountTotal: 1, RowCountStaged: 1, RowRefCount: 1,
+	}
+	for _, unsafe := range []string{
+		"Flat 4B, 12 MG Rd, Pune 411001",
+		"evil.xyz/secret",
+		"cdn.example.xyz/secret",
+		"//10.0.0.1/x",
+		"q7N2vK8mR4xT9pL3cF6hJ1sW5yB0dG2u",
+	} {
+		t.Run(unsafe, func(t *testing.T) {
+			values := map[string]*string{string(CandidateDisplayName): readStringPtr(unsafe)}
+			rowHash := "sha256:" + strings.Repeat("c", 64)
+			sample, err := buildScrubbedSample(lineage, []ParseRunSampleInput{{
+				StagedRowID: "66666666-6666-4666-8666-666666666661", SourceSheetName: "csv", SourceRowNumber: 2,
+				SourceColumns: []string{unsafe}, NormalizedValues: values, RowHash: rowHash, RowState: RowStateStaged,
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			handoff, err := buildStagedHandoff(lineage, []ParseRunHandoffInput{{
+				StagedRowID: "66666666-6666-4666-8666-666666666661", NormalizedValues: values,
+				RowHash: rowHash, RowState: RowStateStaged,
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sampleJSON, _ := json.Marshal(sample)
+			handoffJSON, _ := json.Marshal(handoff)
+			if strings.Contains(string(sampleJSON), unsafe) || strings.Contains(string(handoffJSON), unsafe) {
+				t.Fatalf("structural privacy fixture leaked:\n%s\n%s", sampleJSON, handoffJSON)
+			}
+			candidate := downstreamValue(sample.Rows[0].Candidates, string(CandidateDisplayName))
+			if candidate == nil || candidate.RemovedCode == "" || candidate.RemovedHash == "" || sample.Rows[0].Headers[0].RemovedCode == "" {
+				t.Fatalf("fixture did not fail closed at both header and candidate boundaries: %#v / %#v", sample.Rows[0].Headers, sample.Rows[0].Candidates)
+			}
+		})
+	}
+}
+
+func TestParseRunScrubBarcodeAllowlistPreservesRetailIdentifiers(t *testing.T) {
+	lineage := ParseRunDownstreamLineage{
+		ParseRunID: parseTestRunID, UploadSHA256: "sha256:" + parseTestSHA256,
+		ParserVersion: "v2-033-test.1", SourceFormat: SourceFormatCSV,
+		RowCountTotal: 1, RowCountStaged: 1, RowRefCount: 1,
+	}
+	for _, test := range []struct {
+		name  string
+		value string
+		safe  bool
+	}{
+		{name: "UPC-A", value: "036000291452", safe: true},
+		{name: "four-digit PLU", value: "4011", safe: true},
+		{name: "five-digit PLU", value: "94011", safe: true},
+		{name: "EAN-13", value: "8901234567890", safe: true},
+		{name: "invalid EAN checksum", value: "8901234567891"},
+		{name: "Aadhaar-shaped digits", value: "234567891234"},
+		{name: "phone-shaped digits", value: "9876543210"},
+		{name: "card-shaped digits", value: "4111111111111111"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			values := map[string]*string{string(CandidateBarcode): readStringPtr(test.value)}
+			rowHash := "sha256:" + strings.Repeat("d", 64)
+			sample, err := buildScrubbedSample(lineage, []ParseRunSampleInput{{
+				StagedRowID: "66666666-6666-4666-8666-666666666661", SourceSheetName: "csv", SourceRowNumber: 2,
+				SourceColumns: []string{"Barcode"}, NormalizedValues: values, RowHash: rowHash, RowState: RowStateStaged,
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			handoff, err := buildStagedHandoff(lineage, []ParseRunHandoffInput{{
+				StagedRowID: "66666666-6666-4666-8666-666666666661", NormalizedValues: values,
+				RowHash: rowHash, RowState: RowStateStaged,
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			left := downstreamValue(sample.Rows[0].Candidates, string(CandidateBarcode))
+			right := downstreamValue(handoff.Rows[0].Candidates, string(CandidateBarcode))
+			if left == nil || right == nil || *left != *right {
+				t.Fatalf("sample/handoff barcode boundary mismatch: %#v / %#v", left, right)
+			}
+			if test.safe && left.Value != test.value {
+				t.Fatalf("safe retail identifier was removed: %#v", left)
+			}
+			if !test.safe && (left.Value != "" || left.RemovedCode == "" || left.RemovedHash == "") {
+				t.Fatalf("unsafe numeric identifier did not fail closed: %#v", left)
+			}
+		})
+	}
+}
+
 func downstreamValue(values []SafeDownstreamValue, name string) *SafeDownstreamValue {
 	for index := range values {
 		if values[index].Name == name {

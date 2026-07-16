@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
+	"net/url"
 	"regexp"
 	"slices"
 	"sort"
@@ -16,25 +18,26 @@ import (
 const parseRunSampleMaxRows = 25
 
 var (
-	errParseRunScrubInput  = errors.New("parse-run scrub input is invalid")
-	scrubEmailPattern      = regexp.MustCompile(`(?i)\b[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}\b`)
-	scrubPhonePattern      = regexp.MustCompile(`(?:\+?91[[:space:]().-]*)?[6-9](?:[[:space:]().-]*[0-9]){9}`)
-	scrubAadhaarPattern    = regexp.MustCompile(`\b[2-9](?:[ -]*[0-9]){11}\b`)
-	scrubUPIPattern        = regexp.MustCompile(`(?i)\b[[:alnum:]._-]{2,}@[[:alpha:]][[:alnum:].-]{1,}\b`)
-	scrubAddressPattern    = regexp.MustCompile(`(?i)\b(address|road|street|lane|nagar|colony|pincode|pin[ -]?code)\b`)
-	scrubReferencePattern  = regexp.MustCompile(`(?i)(https?://|s3://|gs://|file://|x-amz-|signature=|signed_url|object[_ -]?key|bucket[_ -]?key)`)
-	scrubDomainPattern     = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,62}\.)+)(?:com|in|net|org|io|test|cloud|app|dev)(?:[/?#:]|$)`)
-	scrubObjectPattern     = regexp.MustCompile(`(?i)(?:^|[/\\])(?:private|uploads?|objects?|storage|buckets?)(?:[/\\]|$)|\.(?:csv|xlsx|xls|json|parquet)(?:[?#]|$)`)
-	scrubSecretPattern     = regexp.MustCompile(`(?i)(password|passwd|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|bearer[ :]|private[_ -]?key|client[_ -]?secret|otp[ :=])`)
-	scrubBareSecretPattern = regexp.MustCompile(`(?i)^(?:(?:akia|asia)[a-z0-9]{16}|aiza[a-z0-9_-]{20,}|(?:sk|pk)_(?:live|test)_[a-z0-9]{8,}|gh[pousr]_[a-z0-9]{8,}|xox[baprs]-[a-z0-9-]{8,})$`)
-	scrubJWTPattern        = regexp.MustCompile(`^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}$`)
-	scrubPaymentPattern    = regexp.MustCompile(`(?i)^(?:pay|payment|order|txn|card|upi)_[a-z0-9_-]{6,}$`)
-	scrubCardPattern       = regexp.MustCompile(`(?:[0-9][ -]*){13,19}`)
-	scrubCodePattern       = regexp.MustCompile(`^[a-z][a-z0-9_.-]{1,127}$`)
-	scrubIdentifierPattern = regexp.MustCompile(`^[[:alnum:]][[:alnum:].:_-]{0,127}$`)
-	scrubNumericPattern    = regexp.MustCompile(`^-?[0-9]+(?:\.[0-9]+)?$`)
-	scrubPaisePattern      = regexp.MustCompile(`^[0-9]+$`)
-	scrubQuantityPattern   = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)\.[0-9]{3}$`)
+	errParseRunScrubInput   = errors.New("parse-run scrub input is invalid")
+	scrubEmailPattern       = regexp.MustCompile(`(?i)\b[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}\b`)
+	scrubPhonePattern       = regexp.MustCompile(`(?:\+?91[[:space:]().-]*)?[6-9](?:[[:space:]().-]*[0-9]){9}`)
+	scrubAadhaarPattern     = regexp.MustCompile(`\b[2-9](?:[ -]*[0-9]){11}\b`)
+	scrubUPIPattern         = regexp.MustCompile(`(?i)\b[[:alnum:]._-]{2,}@[[:alpha:]][[:alnum:].-]{1,}\b`)
+	scrubAddressPattern     = regexp.MustCompile(`(?i)\b(address|road|rd\.?|street|st\.?|lane|ln\.?|nagar|colony|sector|pincode|pin[ -]?code)\b`)
+	scrubAddressUnitPattern = regexp.MustCompile(`(?i)\b(flat|house|door|plot|floor|block|building|bldg\.?)\b`)
+	scrubPINPattern         = regexp.MustCompile(`\b[1-9][0-9]{5}\b`)
+	scrubReferencePattern   = regexp.MustCompile(`(?i)(https?://|s3://|gs://|file://|x-amz-|signature=|signed_url|object[_ -]?key|bucket[_ -]?key)`)
+	scrubObjectPattern      = regexp.MustCompile(`(?i)(?:^|[/\\])(?:private|uploads?|objects?|storage|buckets?)(?:[/\\]|$)|\.(?:csv|xlsx|xls|json|parquet)(?:[?#]|$)`)
+	scrubSecretPattern      = regexp.MustCompile(`(?i)(password|passwd|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|bearer[ :]|private[_ -]?key|client[_ -]?secret|otp[ :=])`)
+	scrubBareSecretPattern  = regexp.MustCompile(`(?i)^(?:(?:akia|asia)[a-z0-9]{16}|aiza[a-z0-9_-]{20,}|(?:sk|pk)_(?:live|test)_[a-z0-9]{8,}|gh[pousr]_[a-z0-9]{8,}|xox[baprs]-[a-z0-9-]{8,})$`)
+	scrubJWTPattern         = regexp.MustCompile(`^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}$`)
+	scrubPaymentPattern     = regexp.MustCompile(`(?i)^(?:pay|payment|order|txn|card|upi)_[a-z0-9_-]{6,}$`)
+	scrubCardPattern        = regexp.MustCompile(`(?:[0-9][ -]*){13,19}`)
+	scrubCodePattern        = regexp.MustCompile(`^[a-z][a-z0-9_.-]{1,127}$`)
+	scrubIdentifierPattern  = regexp.MustCompile(`^[[:alnum:]][[:alnum:].:_-]{0,127}$`)
+	scrubNumericPattern     = regexp.MustCompile(`^-?[0-9]+(?:\.[0-9]+)?$`)
+	scrubPaisePattern       = regexp.MustCompile(`^[0-9]+$`)
+	scrubQuantityPattern    = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)\.[0-9]{3}$`)
 )
 
 type ParseRunDownstreamLineage struct {
@@ -230,18 +233,18 @@ func scrubRemovalCode(name, value string, candidate bool) string {
 	if formulaLikeDownstreamValue(value) {
 		return "formula_removed"
 	}
-	if scrubReferencePattern.MatchString(value) || scrubDomainPattern.MatchString(value) || scrubObjectPattern.MatchString(value) {
+	if scrubReferencePattern.MatchString(value) || scrubObjectPattern.MatchString(value) || referenceLikeDownstreamValue(value) {
 		return "reference_removed"
 	}
-	if scrubSecretPattern.MatchString(value) || scrubBareSecretPattern.MatchString(value) || scrubJWTPattern.MatchString(value) {
+	if scrubSecretPattern.MatchString(value) || scrubBareSecretPattern.MatchString(value) || scrubJWTPattern.MatchString(value) || opaqueTokenLikeDownstreamValue(value) {
 		return "credential_removed"
 	}
 	if scrubPaymentPattern.MatchString(value) {
 		return "payment_removed"
 	}
-	validBarcode := candidate && name == string(CandidateBarcode) && validDownstreamGTIN(value)
-	if scrubEmailPattern.MatchString(value) || scrubUPIPattern.MatchString(value) || scrubAddressPattern.MatchString(value) ||
-		(!validBarcode && (scrubPhonePattern.MatchString(value) || scrubAadhaarPattern.MatchString(value) || scrubCardPattern.MatchString(value))) {
+	validBarcode := candidate && name == string(CandidateBarcode) && validDownstreamBarcode(value)
+	if scrubEmailPattern.MatchString(value) || scrubUPIPattern.MatchString(value) || addressLikeDownstreamValue(value) || scrubAadhaarPattern.MatchString(value) ||
+		(!validBarcode && (scrubPhonePattern.MatchString(value) || scrubCardPattern.MatchString(value))) {
 		return "pii_removed"
 	}
 	if !candidate {
@@ -304,14 +307,96 @@ func safeDownstreamText(value string) bool {
 	return true
 }
 
-func validDownstreamGTIN(value string) bool {
-	if len(value) != 8 && len(value) != 13 && len(value) != 14 {
+func referenceLikeDownstreamValue(value string) bool {
+	normalized := strings.ReplaceAll(strings.TrimSpace(value), `\`, "/")
+	var candidate string
+	if strings.HasPrefix(normalized, "//") {
+		candidate = "https:" + normalized
+	} else if slash := strings.IndexByte(normalized, '/'); slash > 0 {
+		candidate = "https://" + normalized
+	} else {
 		return false
 	}
-	for _, character := range value {
-		if character < '0' || character > '9' {
+	parsed, err := url.Parse(candidate)
+	return err == nil && parsed.Path != "" && downstreamReferenceHost(parsed.Hostname())
+}
+
+func downstreamReferenceHost(host string) bool {
+	if net.ParseIP(host) != nil {
+		return true
+	}
+	labels := strings.Split(host, ".")
+	if len(labels) < 2 {
+		return false
+	}
+	for index, label := range labels {
+		if label == "" || len(label) > 63 || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
 			return false
 		}
+		for _, character := range label {
+			if (character < 'a' || character > 'z') && (character < 'A' || character > 'Z') &&
+				(character < '0' || character > '9') && character != '-' {
+				return false
+			}
+		}
+		if index == len(labels)-1 {
+			if len(label) < 2 {
+				return false
+			}
+			for _, character := range label {
+				if (character < 'a' || character > 'z') && (character < 'A' || character > 'Z') {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+func addressLikeDownstreamValue(value string) bool {
+	return scrubAddressPattern.MatchString(value) ||
+		(scrubAddressUnitPattern.MatchString(value) && scrubPINPattern.MatchString(value)) ||
+		(scrubPINPattern.MatchString(value) && strings.Contains(value, ","))
+}
+
+func opaqueTokenLikeDownstreamValue(value string) bool {
+	if len(value) < 32 || strings.IndexFunc(value, unicode.IsSpace) >= 0 {
+		return false
+	}
+	classes := 0
+	seenLower, seenUpper, seenDigit := false, false, false
+	distinct := make(map[rune]struct{}, len(value))
+	for _, character := range value {
+		switch {
+		case character >= 'a' && character <= 'z':
+			seenLower = true
+		case character >= 'A' && character <= 'Z':
+			seenUpper = true
+		case character >= '0' && character <= '9':
+			seenDigit = true
+		case character == '-' || character == '_':
+		default:
+			return false
+		}
+		distinct[character] = struct{}{}
+	}
+	for _, present := range []bool{seenLower, seenUpper, seenDigit} {
+		if present {
+			classes++
+		}
+	}
+	return classes == 3 && len(distinct) >= 16
+}
+
+func validDownstreamBarcode(value string) bool {
+	if len(value) == 4 || len(value) == 5 {
+		return digitsOnly(value)
+	}
+	if len(value) != 8 && len(value) != 12 && len(value) != 13 && len(value) != 14 {
+		return false
+	}
+	if !digitsOnly(value) {
+		return false
 	}
 	sum := 0
 	for index, position := len(value)-2, 0; index >= 0; index, position = index-1, position+1 {
@@ -322,6 +407,15 @@ func validDownstreamGTIN(value string) bool {
 		sum += int(value[index]-'0') * multiplier
 	}
 	return int(value[len(value)-1]-'0') == (10-sum%10)%10
+}
+
+func digitsOnly(value string) bool {
+	for _, character := range value {
+		if character < '0' || character > '9' {
+			return false
+		}
+	}
+	return value != ""
 }
 
 func safeParserErrorCodes(values []SafeParserError) []string {

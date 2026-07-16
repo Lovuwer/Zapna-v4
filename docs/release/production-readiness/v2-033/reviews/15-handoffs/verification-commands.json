@@ -55,6 +55,31 @@
       "command": "git diff --check",
       "exit_code": 0,
       "summary": "repair diff has no whitespace errors before evidence staging"
+    },
+    {
+      "command": "Push-Location services/core; go test ./internal/importparser -run \"TestParseRunScrub(RejectsStructuralReferencesAddressesAndOpaqueTokens|BarcodeAllowlistPreservesRetailIdentifiers)\" -count=1; $code=$LASTEXITCODE; Pop-Location; exit $code",
+      "exit_code": 0,
+      "summary": "importparser 1.609s; structural references/address/opaque tokens fail closed across sample and handoff, UPC-A/PLU/GTIN survive, invalid and PII numeric values remain removed"
+    },
+    {
+      "command": "Push-Location services/core; go test ./internal/importparser ./internal/api ./internal/httpserver -run \"Test.*ParseRun.*(Sample|Handoff|Scrub)\" -count=1; $code=$LASTEXITCODE; Pop-Location; exit $code",
+      "exit_code": 0,
+      "summary": "R2: importparser 2.270s; api 1.346s; httpserver 2.230s"
+    },
+    {
+      "command": "Push-Location services/core; go test ./internal/importparser ./internal/api ./internal/httpserver -run \"Test.*ParseRun.*(Sample|Handoff|Scrub|Authority)\" -count=1; $code=$LASTEXITCODE; Pop-Location; exit $code",
+      "exit_code": 0,
+      "summary": "R2: importparser 1.978s; api 1.169s; httpserver 2.305s"
+    },
+    {
+      "command": "Push-Location services/core; go mod tidy -diff; $code=$LASTEXITCODE; Pop-Location; exit $code",
+      "exit_code": 0,
+      "summary": "R2 scrub repair introduced no module metadata drift"
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0,
+      "summary": "R2 scrub repair diff has no whitespace errors before evidence staging"
     }
   ],
   "diagnostics": [
