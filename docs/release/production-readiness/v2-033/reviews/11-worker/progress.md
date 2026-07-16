@@ -1,6 +1,6 @@
 # V2-033 Plan 11 Progress
 
-Implementation is complete for the parse-worker slice. The implementation remains pending the independent Plan 12 review and is not a production-readiness approval.
+Implementation and the independent Plan 12 review are complete for the parse-worker slice. The slice verdict is `APPROVE_SLICE_SCOPE`; the production-readiness verdict remains `BLOCK_NOT_PRODUCTION_READY`.
 
 Implemented:
 
@@ -20,4 +20,6 @@ Focused unit, runtime-construction, and disposable-Postgres integration checks p
 
 The first Plan 12 review found seven material repair items. The bounded repair now uses a migration-owned ACL-gated exact resolver, current SQL-contract manifest evidence, a final emergency checkpoint, path-redacted spool errors, a safe `cancelled` result for a disabled leased XLSX worker, distinct migrator/runtime role evidence, and a real concurrent same-upload test. That test reproduced a production deadlock, so upload-level serialization now begins at the shared Postgres tenant-mutation boundary before either run is mutated. The newest run wins deterministically and both staged-row sets remain intact.
 
-The official River schema remains a V2-004/release prerequisite. V2-033 does not copy River SQL or introduce a second queue. Fresh Plan 12 independent rereview and later review/release gates remain pending.
+Fresh Terra rereview and Luna DB rereview found no P0-P2 issues. Luna runtime initially retained one evidence P2: the exact distinct-role production-runtime check failed closed with SQLSTATE `42501` because the disposable database does not contain the V2-004-owned official River runtime-role ACL provisioning. After that evidence was classified as a Plan 21 external prerequisite without granting local ACL or weakening runtime behavior, final Luna runtime rereview found no unresolved slice-owned P0-P2 issues. All three reviewers returned `APPROVE_SLICE_SCOPE` with `BLOCK_NOT_PRODUCTION_READY`.
+
+The official River schema and runtime-role ACL provisioning remain V2-004/release prerequisites. V2-033 does not copy River SQL or introduce a second queue. Plan 13 is the next authorized implementation plan; later production-readiness gates remain pending.

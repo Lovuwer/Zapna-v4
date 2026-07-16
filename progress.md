@@ -26,12 +26,15 @@ Luna reviews report no remaining P0-P2 findings and record
 `APPROVE_SLICE_SCOPE` with `BLOCK_NOT_PRODUCTION_READY`. Evidence is under
 `reviews/09-parse-start/`.
 
-Plan 11 is the next implementation plan, but its text must first be corrected
-against the accepted repository: River schema/startup ownership is not yet
-provisioned, a parse-run-only job needs an exact server-side tenant resolver,
-blank physical rows must satisfy finalization counts, retry idempotency must be
-transactional, and supersession/failure-state commits need explicit atomic
-database boundaries. These are Plan 11 corrections, not worker-local shortcuts.
+Plans 11-12 are complete and independently review-clean. Plan 11 is implemented
+at `8139f06` and repaired at `f04397d`; the exact distinct-role runtime evidence
+is recorded at `5485c9b`. Fresh Terra, Luna database, and final Luna runtime
+rereviews report no unresolved slice-owned P0-P2 findings and return
+`APPROVE_SLICE_SCOPE` with `BLOCK_NOT_PRODUCTION_READY`. The Luna runtime check
+failed closed with SQLSTATE `42501` because the disposable database lacks the
+V2-004-owned official River runtime-role ACL provisioning; that is recorded as
+a Plan 21 external prerequisite, not bypassed locally. Evidence is under
+`reviews/11-worker/`. Plan 13 is the next authorized implementation plan.
 
 The latest PR #4 GitHub Actions run
 (`https://github.com/Lovuwer/Zapna-v4/actions/runs/29244330599`) did not start

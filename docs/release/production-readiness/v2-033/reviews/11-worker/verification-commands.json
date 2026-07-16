@@ -148,7 +148,8 @@
   "artifact_paths": [
     "docs/release/production-readiness/v2-033/reviews/11-worker/progress.md",
     "docs/release/production-readiness/v2-033/reviews/11-worker/verification-commands.json",
-    "docs/release/production-readiness/v2-033/reviews/11-worker/finding-resolution.json"
+    "docs/release/production-readiness/v2-033/reviews/11-worker/finding-resolution.json",
+    "docs/release/production-readiness/v2-033/reviews/11-worker/review.md"
   ],
   "scope_verdict": "REPAIR_VERIFIED_AWAITING_FRESH_INDEPENDENT_REVIEW",
   "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"

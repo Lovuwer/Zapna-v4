@@ -3,7 +3,7 @@
   "spec_id": "V2-033",
   "plan_id": "V2-033-12",
   "implementation_base": "8139f06",
-  "status": "REPAIR_VERIFIED_AWAITING_FRESH_INDEPENDENT_REVIEW",
+  "status": "APPROVE_SLICE_SCOPE",
   "findings": [
     {
       "id": "PLAN12-XLSX-DISABLE-TERMINAL",
@@ -56,5 +56,25 @@
       "production_readiness_effect": "BLOCK_NOT_PRODUCTION_READY"
     }
   ],
+  "rereviews": {
+    "terra": {
+      "unresolved_p0_p2": [],
+      "slice_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    "luna_database": {
+      "unresolved_p0_p2": [],
+      "slice_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    "luna_runtime": {
+      "initial_evidence_finding": "The exact distinct-role production-runtime run failed closed on river_queue with SQLSTATE 42501 because V2-004 official River runtime-role ACL provisioning was absent in the disposable database.",
+      "classification": "external_prerequisite_plan_21",
+      "unresolved_slice_owned_p0_p2": [],
+      "slice_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    }
+  },
+  "slice_verdict": "APPROVE_SLICE_SCOPE",
   "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
 }
