@@ -1,6 +1,8 @@
 spec_id: V2-066
 title: V2-066: Product Image Sourcing And Autonomous Regeneration
 status: Approved for one-supermarket Phase 1 reset; production disabled by default
+delivery_status: BLOCKED_PLANNING_PROVIDER_CONTRACTS
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 updated_at: 2026-07-11
 
 # V2-066: Product Image Sourcing And Autonomous Regeneration

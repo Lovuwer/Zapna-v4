@@ -1,6 +1,8 @@
 spec_id: V2-012-phonepe
 title: PhonePe Legacy Tombstone
 status: Retired active scope
+delivery_status: RETIRED
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 production_readiness: Not applicable; do not implement
 updated_for: single-supermarket Phase 1 reset
 updated_at: 2026-07-04

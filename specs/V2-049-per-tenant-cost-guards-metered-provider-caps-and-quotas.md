@@ -1,6 +1,8 @@
 spec_id: V2-049
 title: V2-049: Per-Tenant Cost Guards, Metered Provider Caps, and Quotas
 contract_status: Contract repaired but engineering-start gated
+delivery_status: PLANNED_ENGINEERING_START_GATED
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 production_enablement_status: Gated
 source_v2_spec: specs_v2/V2-049-per-tenant-cost-guards-metered-provider-caps-and-quotas.md
 worker_source: not_applicable_existing_ready_spec

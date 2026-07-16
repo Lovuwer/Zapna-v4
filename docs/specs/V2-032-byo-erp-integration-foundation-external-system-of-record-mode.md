@@ -1,6 +1,8 @@
 spec_id: V2-032
 title: V2-032: Phase 1 Source-Of-Truth Guardrail Reference
 status: Rewritten for one-supermarket Phase 1 reset
+delivery_status: IMPLEMENTED_MERGED_REVIEW_REFRESH_REQUIRED
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 updated_at: 2026-07-04
 
 # V2-032: Phase 1 Source-Of-Truth Guardrail Reference

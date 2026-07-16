@@ -1,6 +1,8 @@
 spec_id: V2-045
 title: Recurring Grocery Order Intents
 status: Rich-commerce follow-on contract
+delivery_status: PLANNED_NON_LAUNCH_FOLLOW_ON
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 production_readiness: Not self-approved; recurring reminders require customer-consent and operations review
 updated_for: single-supermarket rich-commerce follow-on
 updated_at: 2026-07-13

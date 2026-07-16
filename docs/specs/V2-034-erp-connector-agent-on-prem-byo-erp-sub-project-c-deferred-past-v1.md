@@ -7,6 +7,7 @@
 | Spec id | V2-034 |
 | Reset status | Rewritten for the single-supermarket Phase 1 reset |
 | Phase 1 disposition | Future reference only; not a Phase 1 blocker |
+| Delivery status | `DEFERRED`; do not dispatch under `docs/specs/00-phase1-workflow-map.md#worktree-execution-contract` |
 | Current implementation authority | None |
 | Production readiness | Not self-approved; requires independent review if reopened |
 

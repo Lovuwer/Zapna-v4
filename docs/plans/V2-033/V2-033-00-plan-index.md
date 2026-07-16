@@ -10,6 +10,23 @@
 
 ---
 
+## Current Delivery Status
+
+- Plans 01-08 are implemented and independently slice-review-clean on
+  `codex/v2-033-parser-staging`; they are not merged into `origin/main` and are
+  not production-ready.
+- The V2-029 merge is resolved locally at `73a69e8`; the clean worktree branch
+  is ahead of `origin/codex/v2-033-parser-staging`. Preserve the completed
+  schema, domain, CSV, and XLSX slices, publish the accepted branch state, then
+  continue with Plans 09-21.
+- Draft PR [#4](https://github.com/Lovuwer/Zapna-v4/pull/4) already owns the
+  V2-033 delivery. Push/update that PR; do not open a duplicate.
+- The old blocker claiming V2-029 readiness is absent is stale: V2-029 Plan 06
+  and its provider-neutral safe byte handle are merged. Pilot CSV/XLSX,
+  role-provisioning proof, staging/rollback evidence, later slice reviews, and
+  the final readiness verdict remain real blockers.
+- Do not create a replacement V2-033 branch or rerun Plans 01-08 as new work.
+
 ## Source Authority And Precedence
 
 1. The active source of truth is `docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md` together with `docs/specs/00-phase1-workflow-map.md` and `docs/agent-guides/v2-foundation-spec-usage.md`.
@@ -25,7 +42,7 @@
 - Auth/capability/audit: V2-026; use existing capability metadata, protected-route guard, support case binding, and audit writers.
 - Route/OpenAPI/generated clients: V2-050; use `RouteRecord`, `/v1`, internal API versioning, OpenAPI snapshots, and the existing TypeScript client.
 - Release evidence/gates: V2-001/V2-004/V2-050 tooling under `scripts/repo`, `scripts/launch`, and `docs/release/production-readiness`.
-- Upload dependency: V2-029 clean `stock_sheet` readiness DTO and safe byte handle. Current `main` does not implement it; Plan 09 blocks rather than creating a substitute.
+- Upload dependency: V2-029 clean `stock_sheet` readiness DTO and safe byte handle. `origin/main` implements this contract, and merge `73a69e8` integrates it into the V2-033 worktree. Plan 09 must reuse it rather than create a substitute.
 - Downstream contract owners: V2-035 receives scrubbed samples only; V2-025 receives staged references and safe candidate values only; V2-024 remains canonical after approved apply.
 - Forbidden/deferred foundation: V2-048 is not a Phase 1 dependency. No new route, auth, flag, upload, event, retention, adapter, or catalog foundation is introduced.
 
@@ -42,8 +59,8 @@
 
 ## Single Draft PR Delivery Workflow
 
-- [ ] Create one isolated worktree from the accepted planning commit on branch `codex/v2-033-parser-staging`.
-- [ ] Plan 01 creates the first verified implementation commit, pushes the branch, and opens one draft PR to `main` titled `feat: implement V2-033 parser staging`.
+- [x] The isolated worktree and branch `codex/v2-033-parser-staging` exist.
+- [x] Plan 01 created the first verified implementation commit and opened draft PR [#4](https://github.com/Lovuwer/Zapna-v4/pull/4) to `main` titled `feat: implement V2-033 parser staging`.
 - [ ] Every implementation, review repair, verification ledger, review artifact, and readiness commit lands on that branch and PR. Do not create per-slice PRs or replacement branches.
 - [ ] Before each slice, verify the worktree branch equals the draft PR head and the PR still targets `main`.
 - [ ] Keep the PR draft while any slice or full-scope verdict is blocked. Mark it ready only after Plan 21 records `APPROVE_PRODUCTION_READY`; do not auto-merge.
@@ -151,5 +168,5 @@ corepack pnpm repo:production-ready -- --spec V2-033 --packet docs/release/produ
 - [ ] Every active spec requirement maps to an implementation/review pair and no supplemental retired scope is planned.
 - [ ] Every slice is independently testable, committable, reviewable, and blocked rather than stubbed when a foundation is absent.
 - [ ] Every paired review uses read-only Terra and Luna reviewers plus the separate adjudication/repair workflow.
-- [ ] One future draft PR contains all V2-033 implementation and review commits.
+- [ ] Existing draft PR #4 contains all V2-033 implementation and review commits; do not create a replacement PR.
 - [ ] Production remains blocked until the pilot fixture, upstream contracts, staging/rollback evidence, all slice verdicts, and Plan 21 approval exist.

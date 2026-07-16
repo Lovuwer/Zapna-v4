@@ -6,7 +6,7 @@
 
 **Architecture:** This packet is a planning and spec-rewrite coordination layer. It does not implement product code. It assigns dispositions to old V2 specs, gives future spec-writing agents strict prompts, and defines a repeatable thought-experiment review loop that must run before any rewritten spec is treated as ready for implementation planning.
 
-**Tech Stack:** Existing Zapna repo, Go `services/core`, Postgres, V2-050 OpenAPI/generated TypeScript clients, Expo apps in `apps/customer-app`, `apps/picker-app`, and `apps/rider-app`, Razorpay as the active prepaid provider direction, and V2-048 feature flags/kill switches through plan 18.
+**Tech Stack:** Existing Zapna repo, Go `services/core`, Postgres, V2-050 OpenAPI/generated TypeScript clients, Expo apps in `apps/customer-app`, `apps/picker-app`, and `apps/rider-app`, Razorpay as the active prepaid provider direction, and domain-owned default-off guards.
 
 ---
 
@@ -14,7 +14,7 @@
 
 1. `AGENTS.md` controls collaboration discipline, non-destructive work, verification evidence, and independent review.
 2. `report.md` and `docs/plans/single-supermarket-phase1-checklist.md` define the current one-supermarket reset.
-3. Completed foundation stays active: `V2-001`, `V2-004`, `V2-050`, `V2-026`, and `V2-048` through plan 18.
+3. Completed foundation stays active: `V2-001`, `V2-004`, `V2-050`, and `V2-026`. V2-048 is partial/non-default and is not a Phase 1 dependency.
 4. `specs/_implementation_order.md` and `specs/_mvp_boundary.md` are historical where they conflict with this reset.
 5. Any old spec that defers customer ordering, Razorpay/manual payment, picker fulfillment, rider delivery, or the operator order board must be rewritten before use.
 

@@ -10,7 +10,7 @@ These are not rewritten for this reset. Future specs consume them.
 | `V2-004` | Keep foundation | Go API, Postgres/RLS, tenant/outlet context, API envelope, idempotency, webhooks/workers. |
 | `V2-050` | Keep foundation | `/v1`, OpenAPI, route lifecycle, generated TypeScript clients, mobile compatibility. |
 | `V2-026` | Keep foundation | Auth, roles, capabilities, step-up, protected actions, audit discipline. |
-| `V2-048` through plan 18 | Keep foundation | Feature flag registry, evaluator, admin APIs, emergency disable, SDK/bootstrap, experiment-contract gates with production experiment logging disabled. |
+| `V2-048` | Partial/non-default; do not consume for Phase 1 | Domain specs own their default-off guards and emergency stops. Do not introduce V2-048 rollout, SDK, experiment, or kill-switch dependencies. |
 
 ## Phase 1 Rewrite Lanes
 

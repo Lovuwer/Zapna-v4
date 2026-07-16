@@ -1,6 +1,8 @@
 spec_id: V2-067
 title: Customer Context, Profile, Address Book, And Bootstrap
 contract_status: approved_direction_pending_implementation
+delivery_status: PLANNED
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 production_enablement_status: BLOCKED_PENDING_IMPLEMENTATION_VERIFICATION_AND_INDEPENDENT_REVIEW
 updated_at: 2026-07-13
 

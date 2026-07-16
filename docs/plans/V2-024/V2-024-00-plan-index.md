@@ -12,7 +12,17 @@
 
 - Coordination branch: `codex/v2-024-pr`
 - Coordination pull request: [Lovuwer/Zapna-v4#1](https://github.com/Lovuwer/Zapna-v4/pull/1)
-- All V2-024 implementation and review agents must work on PR #1 by attaching commits, verification evidence, and review notes there unless the user explicitly requests a separate PR.
+- PR #1 is merged into `origin/main`. Do not create another V2-024 implementation worktree; downstream specs consume the merged provider.
+
+## Current Delivery Status
+
+- Plans 01-07 are implemented and merged through PR #1.
+- Plan 08 ran and recorded `APPROVE_SLICE_SCOPE` with
+  `BLOCK_NOT_PRODUCTION_READY` because the required repository-unit evidence
+  contained inherited V2-032 failures.
+- The declared V2-024 implementation is closed to reimplementation. A fresh
+  current-policy evidence/review pass is separate readiness work and must not
+  reopen the catalog model in a downstream spec.
 
 ## Source Inputs
 
@@ -45,25 +55,25 @@
 
 | Status | Plan | Scope |
 |---|---|---|
-| PLANNED | `V2-024-01-catalog-schema-rls-core-queries.md` | Store, outlet, category, product, listing, stock snapshot, publish ledger, RLS, constraints, sqlc queries, and DB gates. |
-| PLANNED | `V2-024-02-domain-validation-and-guards.md` | Domain value types, state machines, paise and quantity discipline, problem codes, guard evaluator, and validator tests. |
-| PLANNED | `V2-024-03-published-read-apis.md` | Customer/operator read APIs for categories and listings, Postgres-first filtering, feature guard behavior, and no non-authority reads. |
-| PLANNED | `V2-024-04-approved-publish-apply.md` | Internal V2-025 apply lane, idempotency, atomic publish transaction, ledger writes, repair classification, and no direct AI/staged-row publish. |
-| PLANNED | `V2-024-05-checkout-snapshot-authority.md` | Internal checkout snapshot API, emergency pause behavior, stale-version rejection, stock availability, and frozen line snapshot output. |
-| PLANNED | `V2-024-06-operator-visibility-overlay.md` | Operator hide, unhide, and pause overlays for existing listings with capability checks, idempotency, reason codes, and audit. |
-| PLANNED | `V2-024-07-contracts-flags-observability-evidence.md` | OpenAPI and generated client updates, guard registry/gate evidence, observability, release evidence, and reviewer packet. |
-| BLOCKED_REVIEW | `V2-024-08-production-readiness-review.md` | Independent readiness review after all earlier slices have fresh verification and no blocking or material findings remain. |
+| IMPLEMENTED_MERGED | `V2-024-01-catalog-schema-rls-core-queries.md` | Store, outlet, category, product, listing, stock snapshot, publish ledger, RLS, constraints, sqlc queries, and DB gates. |
+| IMPLEMENTED_MERGED | `V2-024-02-domain-validation-and-guards.md` | Domain value types, state machines, paise and quantity discipline, problem codes, guard evaluator, and validator tests. |
+| IMPLEMENTED_MERGED | `V2-024-03-published-read-apis.md` | Customer/operator read APIs for categories and listings, Postgres-first filtering, feature guard behavior, and no non-authority reads. |
+| IMPLEMENTED_MERGED | `V2-024-04-approved-publish-apply.md` | Internal V2-025 apply lane, idempotency, atomic publish transaction, ledger writes, repair classification, and no direct AI/staged-row publish. |
+| IMPLEMENTED_MERGED | `V2-024-05-checkout-snapshot-authority.md` | Internal checkout snapshot API, emergency pause behavior, stale-version rejection, stock availability, and frozen line snapshot output. |
+| IMPLEMENTED_MERGED | `V2-024-06-operator-visibility-overlay.md` | Operator hide, unhide, and pause overlays for existing listings with capability checks, idempotency, reason codes, and audit. |
+| IMPLEMENTED_MERGED | `V2-024-07-contracts-flags-observability-evidence.md` | OpenAPI and generated client updates, guard registry/gate evidence, observability, release evidence, and reviewer packet. |
+| REVIEW_COMPLETE_PRODUCTION_BLOCKED | `V2-024-08-production-readiness-review.md` | Slice scope approved; production remains blocked pending fresh passing repository evidence and current-policy review. |
 
 ## Execution Order
 
-- [ ] Start with `V2-024-01-catalog-schema-rls-core-queries.md`; every later slice needs durable IDs, tenant/outlet scope, constraints, and query names.
-- [ ] Run `V2-024-02-domain-validation-and-guards.md` after plan 01 defines data shapes and before routes expose those states.
-- [ ] Run `V2-024-03-published-read-apis.md` after plan 02 defines problem codes and guard behavior.
-- [ ] Run `V2-024-04-approved-publish-apply.md` after plans 01 and 02 define publishable rows, constraints, and ledger persistence.
-- [ ] Run `V2-024-05-checkout-snapshot-authority.md` after published reads and apply behavior exist, because snapshot tests need published listing and stock fixtures.
-- [ ] Run `V2-024-06-operator-visibility-overlay.md` after snapshot behavior defines which listing states block checkout.
-- [ ] Run `V2-024-07-contracts-flags-observability-evidence.md` after route shapes, guard names, metrics, and audit actions are stable.
-- [ ] Run `V2-024-08-production-readiness-review.md` only after plans 01 through 07 attach fresh verification evidence and independent slice reviews.
+- [x] Start with `V2-024-01-catalog-schema-rls-core-queries.md`; every later slice needs durable IDs, tenant/outlet scope, constraints, and query names.
+- [x] Run `V2-024-02-domain-validation-and-guards.md` after plan 01 defines data shapes and before routes expose those states.
+- [x] Run `V2-024-03-published-read-apis.md` after plan 02 defines problem codes and guard behavior.
+- [x] Run `V2-024-04-approved-publish-apply.md` after plans 01 and 02 define publishable rows, constraints, and ledger persistence.
+- [x] Run `V2-024-05-checkout-snapshot-authority.md` after published reads and apply behavior exist, because snapshot tests need published listing and stock fixtures.
+- [x] Run `V2-024-06-operator-visibility-overlay.md` after snapshot behavior defines which listing states block checkout.
+- [x] Run `V2-024-07-contracts-flags-observability-evidence.md` after route shapes, guard names, metrics, and audit actions are stable.
+- [x] Run `V2-024-08-production-readiness-review.md` after plans 01 through 07 attached evidence. Its recorded production verdict is blocking, not missing.
 
 ## Parallel Agent Split
 

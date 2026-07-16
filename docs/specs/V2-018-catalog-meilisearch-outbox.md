@@ -1,6 +1,8 @@
 spec_id: V2-018
 title: Phase 1 Postgres-First Catalog Search
 status: Phase 1 reset contract with additive rich-search extension
+delivery_status: PLANNED
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 production_readiness: Not self-approved; requires independent review
 updated_for: single-supermarket Phase 1 reset and rich storefront search
 updated_at: 2026-07-13

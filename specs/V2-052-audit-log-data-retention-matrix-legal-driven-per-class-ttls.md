@@ -1,6 +1,8 @@
 spec_id: V2-052
 title: Audit Log and Data Retention Matrix - Legal-Driven Per-Class TTLs
 contract_status: Blocked - implementation-ready subset only
+delivery_status: PLANNED_DISABLED_FOUNDATION_SUBSET
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 production_enablement_status: Blocked - production enforcement disabled
 source_v2_spec: specs_v2/V2-052-audit-log-data-retention-matrix-legal-driven-per-class-ttls.md
 worker_source: blocked_unblock_work/V2-052

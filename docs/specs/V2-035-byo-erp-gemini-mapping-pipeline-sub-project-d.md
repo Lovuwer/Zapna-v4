@@ -1,6 +1,8 @@
 spec_id: V2-035
 title: V2-035: Phase 1 Gemini-Assisted Mapping Suggestions
 status: Rewritten for one-supermarket Phase 1 reset
+delivery_status: PLANNED
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 updated_at: 2026-07-04
 
 # V2-035: Phase 1 Gemini-Assisted Mapping Suggestions

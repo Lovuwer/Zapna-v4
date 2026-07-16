@@ -1,6 +1,8 @@
 spec_id: V2-030
 title: Platform Admin Retired For Phase 1
 status: Merged into V2-013 where useful
+delivery_status: RETIRED
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 production_readiness: Not applicable as a standalone Phase 1 surface
 updated_for: single-supermarket Phase 1 reset
 updated_at: 2026-07-04

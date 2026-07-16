@@ -1,6 +1,8 @@
 spec_id: V2-039
 title: One-Store Promotions, Coupons, And Discount Allocation
 status: Rich-commerce follow-on contract
+delivery_status: PLANNED_NON_LAUNCH_FOLLOW_ON
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 production_readiness: Not self-approved; campaigns require finance/operations approval and independent review
 updated_for: single-supermarket rich-commerce follow-on
 updated_at: 2026-07-13

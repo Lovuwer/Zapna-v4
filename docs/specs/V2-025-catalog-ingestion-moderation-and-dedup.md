@@ -1,6 +1,8 @@
 spec_id: V2-025
 title: V2-025: Phase 1 Validate, Preview, Approve, And Apply Publish Pipeline
 status: Rewritten for one-supermarket Phase 1 reset
+delivery_status: PLANNED
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 updated_at: 2026-07-13
 
 # V2-025: Phase 1 Validate, Preview, Approve, And Apply Publish Pipeline

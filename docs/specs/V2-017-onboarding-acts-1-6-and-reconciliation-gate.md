@@ -7,6 +7,7 @@
 | Spec id | V2-017 |
 | Reset status | Rewritten for the single-supermarket Phase 1 reset |
 | Phase 1 disposition | Active one-store setup checklist |
+| Delivery status | `PLANNED`; use `docs/specs/00-phase1-workflow-map.md#worktree-execution-contract` |
 | Production readiness | Not self-approved; requires independent review before merge/use |
 | Relationship to V2-037 | Conceptually merged with V2-037 around the same one-store onboarding checklist |
 

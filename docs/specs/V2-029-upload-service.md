@@ -1,6 +1,8 @@
 spec_id: V2-029
 title: V2-029: Phase 1 Stock Sheet And Product Image Upload
 status: Rewritten for one-supermarket Phase 1 reset
+delivery_status: IN_PROGRESS_9_OF_13
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 updated_at: 2026-07-13
 
 # V2-029: Phase 1 Stock Sheet And Product Image Upload

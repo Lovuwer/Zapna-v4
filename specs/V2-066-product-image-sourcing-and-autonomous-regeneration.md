@@ -1,6 +1,8 @@
 spec_id: V2-066
 title: V2-066: Product Image Sourcing And Autonomous Regeneration
 contract_status: Approved Phase 1 contract; engineering-start gated
+delivery_status: BLOCKED_PLANNING_PROVIDER_CONTRACTS
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 production_enablement_status: Disabled by default until named gates close
 generated_at: 2026-07-11
 

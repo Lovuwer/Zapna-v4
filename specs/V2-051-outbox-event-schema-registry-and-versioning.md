@@ -1,6 +1,8 @@
 spec_id: V2-051
 title: V2-051: Outbox Event Schema Registry and Versioning
 contract_status: Blocked - MVP payload owner decision required
+delivery_status: BLOCKED_CONTRACT_DECISION
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 production_enablement_status: Blocked
 source_v2_spec: specs_v2/V2-051-outbox-event-schema-registry-and-versioning.md
 worker_source: not_applicable_existing_ready_spec

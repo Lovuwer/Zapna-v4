@@ -1,6 +1,8 @@
 spec_id: V2-068
 title: Server Cart, Checkout Quote, And Order-Bound Stock Commitments
 contract_status: approved_direction_pending_implementation
+delivery_status: PLANNED
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 production_enablement_status: BLOCKED_PENDING_IMPLEMENTATION_VERIFICATION_AND_INDEPENDENT_REVIEW
 updated_at: 2026-07-13
 
@@ -75,6 +77,14 @@ Implementation/merge order is explicit and independently reviewable:
 3. merge V2-003 order/create/release/consume integration and concurrency proof;
 4. enable V2-068 cart/quote routes only after V2-067 and generated-client
    contracts are present.
+
+V2-068 therefore uses one persistent worktree with two sequential delivery
+tranches, not one long-lived PR that is partially merged. Tranche A uses
+`codex/v2-068-stock-core`. After it merges, the same worktree starts Tranche B
+from the accepted integration base on `codex/v2-068-checkout`. V2-025 and
+V2-003 own their caller-side integrations in their own worktrees between those
+tranches. The V2-068 tranches never run concurrently or modify the same files
+from competing branches.
 
 Later V2-039/V2-071/V2-059 integrations remain separate additive worktrees and
 must preserve the shared transaction/lock contract.

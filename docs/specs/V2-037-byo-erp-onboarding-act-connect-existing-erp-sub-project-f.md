@@ -7,6 +7,7 @@
 | Spec id | V2-037 |
 | Reset status | Rewritten for the single-supermarket Phase 1 reset |
 | Phase 1 disposition | Active only as the existing-stock-source step inside one-store setup |
+| Delivery status | `MERGED_INTO_V2_017`; no standalone worktree under `docs/specs/00-phase1-workflow-map.md#worktree-execution-contract` |
 | Production readiness | Not self-approved; requires independent review before merge/use |
 | Relationship to V2-017 | Conceptually merged with V2-017 setup/onboarding readiness |
 

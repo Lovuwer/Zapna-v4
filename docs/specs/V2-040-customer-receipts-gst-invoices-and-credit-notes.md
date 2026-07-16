@@ -1,6 +1,8 @@
 spec_id: V2-040
 title: Customer Receipts, GST Invoices, And Credit Notes
 status: Rich-commerce follow-on contract; tax-document production blocked pending approved legal/tax policy
+delivery_status: PLANNED_NON_LAUNCH_FOLLOW_ON
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 production_readiness: Not self-approved; GST invoice and credit-note issuance disabled until named approvals and evidence exist
 updated_for: single-supermarket rich-commerce follow-on
 updated_at: 2026-07-13

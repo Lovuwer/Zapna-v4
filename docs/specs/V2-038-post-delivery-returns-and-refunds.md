@@ -1,6 +1,8 @@
 spec_id: V2-038
 title: One-Store Post-Delivery Returns And Refunds
 status: Rich-commerce follow-on contract
+delivery_status: PLANNED_NON_LAUNCH_FOLLOW_ON
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 production_readiness: Not self-approved; live refunds require finance, support, payment, and independent readiness approval
 updated_for: single-supermarket rich-commerce follow-on
 updated_at: 2026-07-13

@@ -1,6 +1,8 @@
 spec_id: V2-072
 title: Customer-Safe Live Rider Tracking
 status: Rich-commerce extension contract; local synthetic implementation allowed; production blocked on explicit privacy and retention approval
+delivery_status: PLANNED_NON_LAUNCH_FOLLOW_ON
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 production_readiness: BLOCK_NOT_PRODUCTION_READY
 updated_at: 2026-07-13
 

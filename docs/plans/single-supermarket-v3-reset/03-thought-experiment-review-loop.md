@@ -21,7 +21,7 @@ The loop is deliberately strict: if a thought experiment exposes a contradiction
 
 ## Invariants
 
-- Completed foundation stays active: `V2-001`, `V2-004`, `V2-050`, `V2-026`, and `V2-048` through plan 18.
+- Completed foundation stays active: `V2-001`, `V2-004`, `V2-050`, and `V2-026`. V2-048 remains partial/non-default and is not a Phase 1 dependency.
 - Phase 1 is a one-supermarket vertical slice.
 - Mobile app long-term vision is preserved.
 - Customer, picker, rider, and operator surfaces are Phase 1 surfaces.

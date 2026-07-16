@@ -1,6 +1,8 @@
 spec_id: V2-003
 title: Phase 1 Order Lifecycle
 status: Phase 1 reset contract
+delivery_status: PLANNED
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 production_readiness: Not self-approved; requires independent review before merge/use
 updated_for: single-supermarket Phase 1 reset
 updated_at: 2026-07-13

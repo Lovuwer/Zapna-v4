@@ -1,6 +1,8 @@
 spec_id: V2-022
 title: V2-022 Resolved Spec: AI Gateway and Magic List
 contract_status: Scoped Implementation Behind Disabled Flags Only
+delivery_status: PLANNED_DISABLED_FOUNDATION_ONLY
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 production_enablement_status: Blocked - Disabled by Default
 source_v2_spec: specs_v2/V2-022-ai-gateway-magic-list.md
 worker_source: blocked_unblock_work/V2-022

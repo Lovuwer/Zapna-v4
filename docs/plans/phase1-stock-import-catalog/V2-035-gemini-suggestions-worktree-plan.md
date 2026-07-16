@@ -10,7 +10,8 @@
 
 ## Mandatory Worker Skills
 
-- [ ] Use `superpowers:using-git-worktrees` before implementation; each task below names its branch.
+- [ ] Use `ponytail` in full mode and stop at the smallest deterministic-first mapping implementation that satisfies the spec.
+- [ ] Use `superpowers:using-git-worktrees` before implementation. Create one V2-035 worktree on branch `codex/v2-035-mapping`; execute the tasks below serially on that branch.
 - [ ] Use `superpowers:test-driven-development`.
 - [ ] Use `superpowers:zapna-with-tenant` for mapping runs, suggestions, and profiles.
 - [ ] Use `superpowers:zapna-idempotency-pattern` for mapping-run creation, suggestion decisions, profile creation, and activation.
@@ -22,7 +23,7 @@
 
 ## Task V2-035-01: Mapping Schema, RLS, And Queries
 
-**Worktree:** `.worktrees/v2-035-schema` on branch `codex/v2-035-schema`
+**Worktree:** V2-035 delivery worktree on branch `codex/v2-035-mapping`
 
 **Files:**
 - Create: `services/core/migrations/202607050035_v2_035_mapping_suggestions.sql`
@@ -46,7 +47,7 @@ Expected: exit `0` or a documented missing `ZAPNA_TEST_DATABASE_URL` blocker.
 
 ## Task V2-035-02: Domain Validators And State Machines
 
-**Worktree:** `.worktrees/v2-035-domain` on branch `codex/v2-035-domain`
+**Worktree:** V2-035 delivery worktree on branch `codex/v2-035-mapping`
 
 **Files:**
 - Create: `services/core/internal/mapping/types.go`
@@ -69,7 +70,7 @@ Expected: exit `0`.
 
 ## Task V2-035-03: Deterministic Suggestions
 
-**Worktree:** `.worktrees/v2-035-deterministic` on branch `codex/v2-035-deterministic`
+**Worktree:** V2-035 delivery worktree on branch `codex/v2-035-mapping`
 
 **Files:**
 - Create: `services/core/internal/mapping/deterministic.go`
@@ -91,7 +92,7 @@ Expected: exit `0`.
 
 ## Task V2-035-04: Gemini Provider Boundary And Structured Output
 
-**Worktree:** `.worktrees/v2-035-provider` on branch `codex/v2-035-provider`
+**Worktree:** V2-035 delivery worktree on branch `codex/v2-035-mapping`
 
 **Files:**
 - Create: `services/core/internal/mapping/provider.go`
@@ -116,7 +117,7 @@ Expected: exit `0`; live Gemini credentials are not required because the fake pr
 
 ## Task V2-035-05: Mapping Run And Suggestion Review APIs
 
-**Worktree:** `.worktrees/v2-035-run-review-apis` on branch `codex/v2-035-run-review-apis`
+**Worktree:** V2-035 delivery worktree on branch `codex/v2-035-mapping`
 
 **Files:**
 - Create: `services/core/internal/mapping/handlers.go`
@@ -141,7 +142,7 @@ Expected: exit `0`.
 
 ## Task V2-035-06: Profile Creation, Activation, And V2-025 Read
 
-**Worktree:** `.worktrees/v2-035-profiles` on branch `codex/v2-035-profiles`
+**Worktree:** V2-035 delivery worktree on branch `codex/v2-035-mapping`
 
 **Files:**
 - Create: `services/core/internal/mapping/profile.go`
@@ -164,18 +165,18 @@ Expected: exit `0`.
 
 ## Task V2-035-07: Contracts, Flags, Evidence, And Review
 
-**Worktree:** `.worktrees/v2-035-contracts` on branch `codex/v2-035-contracts`
+**Worktree:** V2-035 delivery worktree on branch `codex/v2-035-mapping`
 
 **Files:**
 - Modify: `packages/api-contracts/openapi/core.v1.json`
 - Modify: `packages/api-client-ts/src/generated/core.ts`
-- Modify: feature flag registry file owned by V2-048; resolve through `docs/plans/V2-048-feature-flags-kill-switches` before editing.
+- Modify: the existing domain-guard registry using the current repository pattern; do not consume V2-048 rollout, experiment, SDK, or kill-switch behavior.
 - Modify: `scripts/repo/api-gate.ts`
 - Modify: `scripts/repo/observability-gate.ts`
 - Create: `docs/release/production-readiness/v2-035/reviewer-packet.md`
 
-- [ ] Add exact V2-035 routes, operation IDs, generated client surface, and feature flags.
-- [ ] Register flags: `mapping.suggestions.enabled`, `mapping.gemini.enabled`, `mapping.profile.activation.enabled`, `mapping.emergency_stop`.
+- [ ] Add exact V2-035 routes, operation IDs, generated client surface, and domain guards.
+- [ ] Register domain guards: `mapping.suggestions.enabled`, `mapping.gemini.enabled`, `mapping.profile.activation.enabled`, `mapping.emergency_stop`.
 - [ ] Add evidence for schema validation, fake provider, Gemini-disabled, prompt injection, malformed JSON, unknown target field, low confidence, profile activation, RLS denial, idempotency replay, and safe logging.
 - [ ] Request independent review using `zapna-slice-review-verdict`.
 

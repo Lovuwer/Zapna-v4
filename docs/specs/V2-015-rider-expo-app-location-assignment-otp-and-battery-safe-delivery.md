@@ -1,6 +1,8 @@
 spec_id: V2-015
 title: Rider Expo App Location, Assignment, OTP, And Battery-Safe Delivery
 contract_status: rewritten_for_single_supermarket_phase1
+delivery_status: PLANNED
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 production_enablement_status: BLOCKED_PENDING_IMPLEMENTATION_VERIFICATION_AND_INDEPENDENT_REVIEW
 last_rewritten_at: 2026-07-04
 

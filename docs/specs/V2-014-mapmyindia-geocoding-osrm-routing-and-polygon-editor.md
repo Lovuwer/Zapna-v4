@@ -1,6 +1,8 @@
 spec_id: V2-014
 title: Phase 1 Simple Serviceability
 status: Phase 1 reset contract
+delivery_status: PLANNED
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 production_readiness: Not self-approved; requires independent review
 updated_for: single-supermarket Phase 1 reset
 updated_at: 2026-07-04

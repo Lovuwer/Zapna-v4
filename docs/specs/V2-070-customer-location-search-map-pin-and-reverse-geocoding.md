@@ -1,6 +1,8 @@
 spec_id: V2-070
 title: Customer Location Search, Map Pin, And Reverse Geocoding
 status: Rich-commerce extension contract; local/fake implementation may begin; live provider production egress gated
+delivery_status: PLANNED_NON_LAUNCH_FOLLOW_ON
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 production_readiness: Not self-approved; requires independent review
 updated_at: 2026-07-13
 

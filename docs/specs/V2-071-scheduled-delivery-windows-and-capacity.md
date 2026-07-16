@@ -1,6 +1,8 @@
 spec_id: V2-071
 title: Scheduled Delivery Windows And Capacity
 status: Rich-commerce extension contract; implementation-ready behind default-off domain guards
+delivery_status: PLANNED_NON_LAUNCH_FOLLOW_ON
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 production_readiness: Not self-approved; requires independent review
 updated_at: 2026-07-13
 

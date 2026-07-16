@@ -77,6 +77,9 @@ These values close underspecified implementation gaps without broadening the nor
 
 ## Mandatory Completion And Review Protocol
 
+- [ ] Use `ponytail` in full mode for every remaining task, repair, review, and
+  evidence change. Preserve completed behavior and stop at the smallest change
+  that closes the named Plan 12, 13, 08, or 09 requirement.
 - [ ] Every implementation slice uses `verification-before-completion` and records each command, exit code, summary, and artifact path.
 - [ ] Before dispatching, reviewing, or closing every slice, read and apply `docs/agent-guides/model-orchestration.md`; record the two-field verdict required by the `zapna-slice-review-verdict` skill. GPT-5.6 owns implementation, Luna owns forensic review, and Terra owns architecture/source authority plus the independent readiness decision. A reviewer never approves its own implementation.
 - [x] Plan 01 established the original V2-029 delivery worktree and PR #3. PR #3 merged to `main` at `ab7847b5c0e9926d768c8d34a4aea689a4a452af`; remaining Plans 12, 13, 08, and 09 continue from that merge on the isolated `codex/v2-029-completion` follow-up branch and one new draft PR.

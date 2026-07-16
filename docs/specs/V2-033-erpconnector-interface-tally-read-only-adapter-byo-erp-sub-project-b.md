@@ -1,6 +1,8 @@
 spec_id: V2-033
 title: V2-033: Phase 1 CSV/XLSX Parser And Staging Boundary
 status: Rewritten for one-supermarket Phase 1 reset
+delivery_status: IN_PROGRESS_PLANS_01_08_LOCAL_AHEAD
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 updated_at: 2026-07-04
 
 # V2-033: Phase 1 CSV/XLSX Parser And Staging Boundary

@@ -1,6 +1,8 @@
 spec_id: V2-024
 title: V2-024: Phase 1 One-Store Catalog, Listing, Price, And Stock Model
 status: Rewritten for one-supermarket Phase 1 reset
+delivery_status: IMPLEMENTED_MERGED_PRODUCTION_EVIDENCE_BLOCKED
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 updated_at: 2026-07-13
 
 # V2-024: Phase 1 One-Store Catalog, Listing, Price, And Stock Model

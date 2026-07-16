@@ -7,6 +7,7 @@
 | Spec id | V2-057 |
 | Reset status | Rewritten for the single-supermarket Phase 1 reset |
 | Phase 1 disposition | Deferred; not a Phase 1 blocker |
+| Delivery status | `DEFERRED`; do not dispatch under `docs/specs/00-phase1-workflow-map.md#worktree-execution-contract` |
 | Later disposition | Manual spot counts, stock adjustment review, and shrinkage attribution |
 | Production readiness | Not self-approved; requires independent review if reopened |
 

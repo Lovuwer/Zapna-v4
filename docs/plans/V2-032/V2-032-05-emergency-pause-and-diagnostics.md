@@ -3,8 +3,8 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Implement V2-032 emergency pause semantics and read-only support diagnostics without weakening security or hiding recovery views.
-**Architecture:** Pause policy composes the V2-032 assertion runtime with V2-048-style safe-disable behavior. The support diagnostics route reads guardrail events and derived state summaries only when the diagnostics flag and case-bound capability allow it.
-**Tech Stack:** Go 1.26.4, Huma v2, V2-026 authz, V2-048-compatible flags, V2-050 route metadata, Prometheus/OpenTelemetry fixtures.
+**Architecture:** Pause policy composes the V2-032 assertion runtime with V2-032-owned safe-disable behavior. The support diagnostics route reads guardrail events and derived state summaries only when the diagnostics guard and case-bound capability allow it.
+**Tech Stack:** Go 1.26.4, Huma v2, V2-026 authz, V2-032 domain guards, V2-050 route metadata, Prometheus/OpenTelemetry fixtures.
 
 ---
 
@@ -14,7 +14,7 @@
 - Prior plans: `V2-032-02-source-truth-assertion-runtime.md` and `V2-032-03-guardrail-event-store.md`
 - Existing auth and audit foundations: `services/core/internal/authz`, `services/core/internal/authstepup`, and `services/core/internal/audit`
 - Existing observability gate: `scripts/repo/observability-gate.ts`
-- Existing feature flag registry ownership: `docs/plans/V2-048-feature-flags-kill-switches`
+- Existing domain-guard registry entries use V2-032 `source_truth.*` names; V2-048 is not a dependency.
 
 ## Mandatory Worker Skills
 
@@ -37,7 +37,7 @@
 - Modify: `services/core/internal/api/openapi.go`
 - Modify: `scripts/repo/observability-gate.ts`
 - Modify: `scripts/repo/observability-gate.test.mjs`
-- Modify: feature flag registry file owned by V2-048; resolve through `docs/plans/V2-048-feature-flags-kill-switches` before editing.
+- Modify: the existing domain-guard registry using the current V2-032 pattern; do not consume V2-048 rollout, SDK, experiment, or kill-switch behavior.
 - Modify: `scripts/repo/source-truth-guardrail-gate.ts`
 - Modify: `packages/api-contracts/openapi/storefront-api.v1.openapi.json`
 

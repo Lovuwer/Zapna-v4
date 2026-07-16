@@ -1,6 +1,8 @@
 spec_id: V2-073
 title: Support Zapna Membership And Voluntary Contributions
 status: Rich-commerce follow-on contract
+delivery_status: PLANNED_NON_LAUNCH_FOLLOW_ON
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 production_readiness: Not self-approved; live purchases require product, finance, tax/legal, payment, and independent readiness approval
 updated_for: single-supermarket rich-commerce follow-on
 updated_at: 2026-07-13

@@ -1,6 +1,8 @@
 spec_id: V2-059
 title: Customer-Approved Equal-Or-Lower Substitutions
 status: Rich-commerce follow-on contract
+delivery_status: PLANNED_NON_LAUNCH_FOLLOW_ON
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 production_readiness: Not self-approved; production substitutions require picker/customer/operator and financial recovery evidence
 updated_for: single-supermarket rich-commerce follow-on
 updated_at: 2026-07-13

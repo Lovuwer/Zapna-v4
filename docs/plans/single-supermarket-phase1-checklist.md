@@ -16,7 +16,7 @@ packet win.
 - Include either a small Razorpay payment path or a manual payment mode for the first operational run.
 - Keep POS read/writeback adapter work in Phase 2.
 - Preserve the long-term customer, picker, and rider app product specs. Phase 1 implements thin slices inside those app specs, not reduced app visions.
-- Treat `V2-001`, `V2-004`, `V2-050`, `V2-026`, and `V2-048` through plan 18 as completed foundation to consume, not product specs to shrink.
+- Treat `V2-001`, `V2-004`, `V2-050`, and `V2-026` as completed foundations to consume, not product specs to shrink. V2-048 is partial/non-default and is not a Phase 1 dependency.
 
 ## Spec Rewrite Disposition
 

@@ -1,6 +1,8 @@
 spec_id: V2-011
 title: Phase 1 Minimal Notifications And Pending Feed
 status: Phase 1 reset contract
+delivery_status: PLANNED
+worktree_contract: docs/specs/00-phase1-workflow-map.md#worktree-execution-contract
 production_readiness: Not self-approved; requires independent review before live sends
 updated_for: single-supermarket Phase 1 reset
 updated_at: 2026-07-13

@@ -3,20 +3,32 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Turn `docs/specs/V2-032-byo-erp-integration-foundation-external-system-of-record-mode.md` into small guardrail implementation slices that keep Phase 1 stock-import-to-publish authority inside Zapna.
-**Architecture:** V2-032 is a guardrail/reference layer, not a BYO ERP platform. The plan creates a tiny source-truth registry, assertion runtime, audit/event record, spec/code gates, safe diagnostics, and independent review evidence on top of the existing V2-004, V2-026, V2-048, and V2-050 foundations.
+**Architecture:** V2-032 is a guardrail/reference layer, not a BYO ERP platform. The plan creates a tiny source-truth registry, assertion runtime, audit/event record, spec/code gates, safe diagnostics, and independent review evidence on top of the existing V2-004, V2-026, and V2-050 foundations. V2-048 is not a Phase 1 dependency.
 **Tech Stack:** Go 1.26.4, Huma v2, pgx v5, goose v3, sqlc, Postgres 16.8, Node.js 22.16.0, pnpm 10.12.1, TypeScript 5.8.3, Redocly CLI, openapi-typescript.
 
 ---
+
+## Current Delivery Status
+
+- Plans 01-07 are implemented and merged into `origin/main` through
+  `d641d40f9a0a`.
+- The historical reviewer artifact records `APPROVE_PRODUCTION_READY`, but it
+  predates the current model-orchestration policy and later shared-gate changes.
+  Treat it as historical evidence until a fresh current-policy gate and review
+  are recorded.
+- Downstream Phase 1 specs consume the merged source-truth guardrails. They do
+  not create another V2-032 implementation worktree or block product delivery
+  on a rewrite of this guardrail provider.
 
 ## Source Inputs
 
 - Primary spec: `docs/specs/V2-032-byo-erp-integration-foundation-external-system-of-record-mode.md`
 - Workflow map: `docs/specs/00-phase1-workflow-map.md`
 - Dependent authority specs: `docs/specs/V2-029-upload-service.md`, `docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md`, `docs/specs/V2-035-byo-erp-gemini-mapping-pipeline-sub-project-d.md`, `docs/specs/V2-025-catalog-ingestion-moderation-and-dedup.md`, and `docs/specs/V2-024-universal-catalog-data-model.md`
-- Foundation plan references: `docs/plans/V2-004`, `docs/plans/V2-026`, `docs/plans/V2-048-feature-flags-kill-switches`, and `docs/plans/V2-050`
+- Foundation plan references: `docs/plans/V2-004`, `docs/plans/V2-026`, and `docs/plans/V2-050`
 - Existing API/runtime roots: `services/core/internal/api`, `services/core/internal/apiversioning`, `services/core/internal/authz`, `services/core/internal/audit`, `services/core/internal/db`, and `services/core/cmd/core`
 - Existing route/server wiring: `services/core/internal/httpserver/server.go`, `services/core/internal/apiversioning/route_scan.go`, `packages/api-contracts/openapi/storefront-api.v1.openapi.json`, and `packages/api-client-ts/src/generated/core.ts`
-- Existing feature flag registry ownership to reconcile with V2-032 names: `docs/plans/V2-048-feature-flags-kill-switches`
+- Existing domain-guard registry entries must use the V2-032 `source_truth.*` names without consuming V2-048 rollout, SDK, experiment, or kill-switch behavior.
 - Existing gates: `scripts/repo/db-gate.ts`, `scripts/repo/api-gate.ts`, `scripts/repo/observability-gate.ts`, `scripts/repo/production-readiness-pack.ts`, and `scripts/repo/production-readiness-gate.ts`
 
 ## Mandatory Completion And Review Protocol
@@ -109,11 +121,15 @@ Expected output:
 - All commands exit `0` in a fully provisioned environment.
 - Commands that require Postgres, generated client artifacts, dashboards, alert exports, or independent reviewer approval identify the exact missing prerequisite when unavailable.
 - No customer checkout authority can be sourced from upload files, staged rows, AI suggestions, POS files, search projections, caches, or support diagnostics.
-- Production rollout remains gated until the independent review returns `APPROVE_PRODUCTION_READY`.
+- Production rollout remains gated until a fresh current-policy independent
+  review covers the merged implementation and later shared-gate changes and
+  returns `APPROVE_PRODUCTION_READY`.
 
 ## Acceptance Criteria
 
 - [ ] Every V2-032 spec section maps to at least one owning plan in the coverage matrix.
 - [ ] Every implementation plan requires fresh verification evidence and independent review discipline.
 - [ ] The plan set creates only guardrail/runtime/diagnostic evidence and does not introduce forbidden Phase 1 ERP/POS platform scope.
-- [ ] Production readiness remains blocked until `V2-032-07-production-readiness-review.md` records `APPROVE_PRODUCTION_READY`.
+- [ ] Historical approval is not reused as current evidence; a fresh
+  current-policy gate and independent review must approve the merged checkout
+  after later V2-032/shared-gate changes.

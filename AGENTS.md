@@ -39,6 +39,19 @@ at the same time.
   vague "handle edge cases" instructions in production-facing work.
 - Do not claim completion until verification has actually run.
 
+## Ponytail Discipline
+
+- Use the `ponytail` skill in full mode for every planning, specification,
+  implementation, review, and refactor task.
+- Understand the affected flow first, then stop at the first solution that
+  works: reuse an existing module or foundation before adding code, tooling,
+  manifests, generators, adapters, or dependencies.
+- Do not introduce speculative seams or scaffolding. A new interface requires
+  real variation, and a new repository mechanism requires a current need that
+  existing foundations do not meet.
+- Ponytail never weakens validation, security, privacy, accessibility, data
+  integrity, failure handling, or any explicit requirement.
+
 ## Long-Term Maintainability
 
 Long term maintainability is a core priority. If you add new functionality,
