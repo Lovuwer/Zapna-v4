@@ -48,6 +48,15 @@ dependency drift, and diff checks pass; evidence is under
 `reviews/13-read-apis/`. Plan 14 independent review remains required, so this
 entry is not slice approval and production remains blocked.
 
+Plan 14 confirmed one P1 configuration finding. The shared runtime validator
+now requires the reused V2-050 cursor secret to be at least 32 bytes whenever
+the upload runtime configures the parse reader; focused red/green, affected
+production, and exact Plan 13 tests pass. Terra adjudicated Luna's safe-row
+staged-state TOCTOU hypothesis as a non-finding because the request linearizes
+at the successful staged authorization read, rows are immutable, and later
+requests recheck state. SQLC and manifest sources remain unchanged. Fresh Plan
+14 rereview is still required.
+
 The latest PR #4 GitHub Actions run
 (`https://github.com/Lovuwer/Zapna-v4/actions/runs/29244330599`) did not start
 repository jobs. GitHub annotated each failure with an account-payment or

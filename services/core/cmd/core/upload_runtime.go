@@ -373,6 +373,9 @@ func openImportParserRawPool(ctx context.Context, dsn string) (*pgxpool.Pool, er
 }
 
 func validateRuntimeImportParserReadConfig(config runtimeConfig) error {
+	if uploadRuntimeConfigured(config) && len(config.CatalogReadCursorSecret) < 32 {
+		return errors.New("ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET must be at least 32 bytes when the V2-033 parse reader is configured")
+	}
 	if strings.TrimSpace(config.ParserRawDatabaseURL) == "" {
 		return nil
 	}

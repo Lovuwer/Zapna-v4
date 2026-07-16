@@ -18,6 +18,15 @@ login is provisioned outside product migrations with only membership in
 superuser, `BYPASSRLS`, `CREATEROLE`, or a member of runtime/maintenance roles.
 
 This is implementation evidence, not Plan 14 approval. Independent Plan 14
-review remains required before the slice can record `APPROVE_SLICE_SCOPE`.
-Production readiness remains `BLOCK_NOT_PRODUCTION_READY` pending all Plan 21
-prerequisites.
+review found one confirmed P1: production configuration allowed the shared
+pagination secret to be missing or shorter than the read service's 32-byte
+minimum when catalog reads were disabled. The existing shared runtime validator
+now fails closed whenever the upload runtime will configure the parse reader,
+and focused red/green plus affected production tests pass.
+
+A Luna staged-state TOCTOU hypothesis was adjudicated as a non-finding by
+Terra: the request linearizes at the successful staged authorization read,
+staged rows are immutable, and later requests recheck state and fail closed.
+No SQLC, generated output, or manifest change was made. Fresh Plan 14 rereview
+remains required before the slice can record `APPROVE_SLICE_SCOPE`. Production
+readiness remains `BLOCK_NOT_PRODUCTION_READY` pending all Plan 21 prerequisites.

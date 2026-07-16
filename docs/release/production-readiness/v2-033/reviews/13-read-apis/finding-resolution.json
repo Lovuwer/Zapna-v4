@@ -1,0 +1,24 @@
+{
+  "schema_version": "finding-resolution.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-14",
+  "implementation_base": "4b85ba6",
+  "status": "REPAIR_VERIFIED_AWAITING_FRESH_REVIEW",
+  "findings": [
+    {
+      "id": "PLAN14-PARSE-READER-CURSOR-SECRET",
+      "severity": "P1",
+      "resolution": "confirmed_fixed",
+      "evidence": "The shared runtime configuration validator now requires the reused V2-050 catalog-read cursor secret to contain at least 32 bytes whenever the established upload runtime will configure the V2-033 parse reader. Focused production configuration tests prove missing and short secrets fail closed while a 32-byte secret succeeds."
+    },
+    {
+      "id": "PLAN14-SAFE-ROWS-STAGED-STATE-TOCTOU",
+      "severity": "P2_HYPOTHESIS",
+      "resolution": "withdrawn_after_terra_adjudication",
+      "evidence": "Terra adjudicated the Luna hypothesis as a non-finding. The read request linearizes at its successful staged-state authorization read; staged rows are immutable, and every later request repeats the staged-state check and fails closed after supersession. Adding a second parent-state predicate would not repair an authorization or data-integrity defect. SQLC source, generated SQLC output, and the current-source manifest were intentionally left unchanged."
+    }
+  ],
+  "remaining_review": "Fresh Plan 14 rereview must confirm the P1 repair and final slice verdict.",
+  "slice_verdict": "REPAIR_VERIFIED_AWAITING_FRESH_REVIEW",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+}

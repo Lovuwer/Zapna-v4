@@ -81,10 +81,68 @@
       "summary": "Initial test fixture used the runtime pool for actor bootstrap and correctly failed with SQLSTATE 42501. The fixture was corrected to seed through migrator authority while all worker and read operations remain runtime/raw scoped."
     }
   ],
+  "repair_red": [
+    {
+      "command": "go test . -run '^TestProductionParseRunReaderRequiresCursorSecretWhenUploadRuntimeIsConfigured$' -count=1",
+      "working_directory": "services/core/cmd/core",
+      "exit_code": 1,
+      "summary": "A fully configured production upload/parse runtime incorrectly accepted both missing and sub-32-byte pagination secrets; the valid 32-byte case already succeeded."
+    }
+  ],
+  "repair_commands": [
+    {
+      "command": "go test . -run '^TestProductionParseRunReaderRequiresCursorSecretWhenUploadRuntimeIsConfigured$' -count=1",
+      "working_directory": "services/core/cmd/core",
+      "exit_code": 0,
+      "summary": "Focused production configuration regression passed: cmd/core 2.351s."
+    },
+    {
+      "command": "go test . -run \"Test.*ImportParse(Read|Worker)|TestProductionParseRun\" -count=1",
+      "working_directory": "services/core/cmd/core",
+      "exit_code": 0,
+      "summary": "Affected production parse-reader, worker, configuration, wiring, and close-order tests passed: cmd/core 2.441s."
+    },
+    {
+      "command": "go test . -run '^TestUploadRuntime(ConfigLoadsProviderNeutralS3Environment|ClamdAndWorkerConfigurationFailsClosed)$' -count=1",
+      "working_directory": "services/core/cmd/core",
+      "exit_code": 0,
+      "summary": "The shared valid upload-runtime test environment remains valid after adding the required reused cursor secret: cmd/core 2.737s."
+    },
+    {
+      "command": "go test ./internal/importparser ./internal/api ./internal/httpserver -run \"Test.*ParseRun.*(Summary|Rows|Raw|Cursor)\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Exact Plan 13 focused packages remain green after the config repair: importparser 1.856s, api 1.074s, httpserver 2.133s."
+    },
+    {
+      "command": "git diff --quiet -- services/core/internal/db services/core/migrations scripts/repo/contracts",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "Terra's non-finding adjudication was preserved: SQLC source/output, migrations, and current-source manifests are unchanged."
+    },
+    {
+      "command": "go mod tidy -diff",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Dependency metadata remains unchanged and tidy."
+    },
+    {
+      "command": "git diff --check",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "No whitespace errors; only Windows line-ending conversion warnings were emitted."
+    }
+  ],
+  "review_adjudication": {
+    "luna_hypothesis": "The safe row query could return immutable rows after a concurrent staged-to-superseded transition that followed the service's successful staged summary read.",
+    "terra_resolution": "non_finding",
+    "reason": "The request linearizes at the successful staged-state authorization read, immutable rows do not change, and subsequent requests recheck state and fail closed. No SQLC or manifest change is warranted."
+  },
   "artifact_paths": [
     "docs/release/production-readiness/v2-033/reviews/13-read-apis/progress.md",
-    "docs/release/production-readiness/v2-033/reviews/13-read-apis/verification-commands.json"
+    "docs/release/production-readiness/v2-033/reviews/13-read-apis/verification-commands.json",
+    "docs/release/production-readiness/v2-033/reviews/13-read-apis/finding-resolution.json"
   ],
-  "scope_verdict": "IMPLEMENTATION_VERIFIED_AWAITING_PLAN_14_REVIEW",
+  "scope_verdict": "REPAIR_VERIFIED_AWAITING_FRESH_PLAN_14_REVIEW",
   "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
 }
