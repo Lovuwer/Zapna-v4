@@ -71,11 +71,14 @@ repair history plus exact bounded command ledger is under
 `reviews/15-handoffs/`. Do not start Plan 17 until refreshed `main` contains the
 remaining V2-029 completion and the combined integration gate authorizes it.
 
-The latest PR #4 GitHub Actions run
-(`https://github.com/Lovuwer/Zapna-v4/actions/runs/29244330599`) did not start
-repository jobs. GitHub annotated each failure with an account-payment or
-spending-limit error, so these are classified as external billing failures,
-not code failures; no repository-wide local substitute was run.
+The latest PR #4 GitHub Actions run for head
+`9106d1af04e421e9063eba1a000a5e600b96f911`
+(`https://github.com/Lovuwer/Zapna-v4/actions/runs/29495673246`) did not start
+the 36 repository jobs that failed. GitHub gave every failed job the same
+account-payment or spending-limit annotation, so they are classified as
+external billing failures, not code failures. The dependent
+`v2-029-final-validation` job was skipped, and no repository-wide local
+substitute was run.
 
 `MODEL-ORCHESTRATION` is active for this worktree at commit `cbf1b54`. The root `AGENTS.md` links `docs/agent-guides/model-orchestration.md`; GPT-5.6 owns implementation, Terra owns architecture/adjudication/readiness, Luna owns forensic review, and GPT-5.4/GPT-5.5 are prohibited.
 
