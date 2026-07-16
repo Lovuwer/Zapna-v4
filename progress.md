@@ -6,7 +6,21 @@
 
 This direction is a required design and review gate for all remaining work. In particular, the SQL-contract verifier must be implemented as a deep reusable module under `tools/gate-runner`, not as more V2-033-local regex or slicing logic in `scripts/repo/db-gate.ts` or `scripts/repo/db-gate.test.mjs`.
 
-## Current Resume Point: Plan 09 Blocked On V2-029 Plan 06
+## Current Resume Point: Plans 09-16 Unblocked By Merged V2-029 Contract
+
+V2-029 PR #3 merged into `main` at
+`ab7847b5c0e9926d768c8d34a4aea689a4a452af`. Its accepted
+`UploadReadinessService.ReadyForParse` DTO and verified
+`ReadyStockSheetSourceService.Open` byte source satisfy the V2-033 Plan 09/11
+dependency without exposing storage authority. Plans 09-16 are authorized on
+draft PR #4. Plan 17 remains blocked until the remaining V2-029
+production-readiness work is complete and merged.
+
+The latest PR #4 GitHub Actions run
+(`https://github.com/Lovuwer/Zapna-v4/actions/runs/29244330599`) did not start
+repository jobs. GitHub annotated each failure with an account-payment or
+spending-limit error, so these are classified as external billing failures,
+not code failures; no repository-wide local substitute was run.
 
 `MODEL-ORCHESTRATION` is active for this worktree at commit `cbf1b54`. The root `AGENTS.md` links `docs/agent-guides/model-orchestration.md`; GPT-5.6 owns implementation, Terra owns architecture/adjudication/readiness, Luna owns forensic review, and GPT-5.4/GPT-5.5 are prohibited.
 
@@ -42,9 +56,9 @@ security, and Luna resource/cleanup R3 reviews found no remaining P0-P2 issues
 and returned `APPROVE_SLICE_SCOPE` with `BLOCK_NOT_PRODUCTION_READY`. Evidence
 is under `reviews/07-xlsx/`. The representative pilot XLSX remains
 `external_evidence`; the only security-gate failure is inherited Gitleaks.
-Plans 01-08 are complete for independent scope. Plan 09 is blocked because the
-remote V2-029 branch still lists Plans 05 and 06 pending and has not published
-the verified readiness DTO/opaque byte-handle contract.
+Plans 01-08 are complete for independent scope. At this historical checkpoint,
+Plan 09 was blocked because the verified V2-029 consumer contract had not yet
+been merged. That blocker is superseded by the current resume point above.
 
 Plan 01G implementation is now committed at `797c090` plus benign-family evidence repair `0bf67d4`. The final exhaustive run reparsed all 23,636 source-changing mutations with zero synthetic attempts in 168.052 seconds, and five benign families were reparsed through the same shared mutation/parser seam. Manifest v2 owns 71 units, 12 SQLC directives, all 10 SQLC v1.29 cardinalities, and nine balanced nonnested Goose blocks. The three forbidden production files remain byte-identical to `7fadb71`. Plan 01H review remains the next gate; this progress statement is not slice approval.
 
@@ -66,7 +80,7 @@ Plan 01D R2 is now unanimously review-clean for slice scope at `5d7ceab`. Read-o
 - Branch position: 10 commits ahead of `origin/main` when this file was created.
 - Draft PR: `https://github.com/Lovuwer/Zapna-v4/pull/4`.
 - The remote branch is pushed through Plan 08 evidence commit `7b7ee59`.
-- Authorized independent implementation scope through Plan 08 is complete. Do not integrate V2-029 or begin Plan 09 until V2-029 Plan 06 is review-clean and pushed.
+- Authorized independent implementation scope through Plan 08 is complete. V2-029 PR #3 is merged and its consumer boundary is integrated; Plans 09-16 may proceed on draft PR #4, while Plan 17 remains upstream-gated.
 
 ## Completed Work
 
@@ -149,7 +163,8 @@ Plan 01C must not start until Plan 01F records `APPROVE_SLICE_SCOPE`. Plan 01B i
 2. Plans 03-04 domain normalization and guards: complete and review-clean.
 3. Plans 05-06 streaming CSV parser: complete and review-clean.
 4. Plans 07-08 XLSX safety and streaming parser: complete and review-clean.
-5. Plan 09+: blocked on the verified V2-029 Plan 06 consumer boundary; no mock or parallel upload contract is permitted.
+5. Plans 09-16: unblocked by the merged V2-029 consumer boundary; no mock or parallel upload contract is permitted.
+6. Plan 17+: blocked until the remaining V2-029 production-readiness completion is merged.
 
 The missing representative pilot CSV/XLSX remains `external_evidence`: Plans 05-08 may receive slice approval with that classification, but full production readiness remains blocked.
 

@@ -1,0 +1,20 @@
+{
+  "schema_version": "ci-external-blocker.v1",
+  "spec_id": "V2-033",
+  "pull_request": 4,
+  "run_id": 29244330599,
+  "run_url": "https://github.com/Lovuwer/Zapna-v4/actions/runs/29244330599",
+  "head_sha": "679e5129a8a4ab2793ff6f9ea30b3d3d2dad6e42",
+  "conclusion": "failure",
+  "classification": "external_billing",
+  "annotation": "The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings",
+  "evidence": {
+    "sample_check": "repo-layout",
+    "sample_check_run_id": 86797506933,
+    "annotations_url": "https://api.github.com/repos/Lovuwer/Zapna-v4/check-runs/86797506933/annotations"
+  },
+  "jobs_started": false,
+  "slice_owned_failures": [],
+  "unexplained_failures": [],
+  "local_full_suite_substitute_run": false
+}

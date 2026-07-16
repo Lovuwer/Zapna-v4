@@ -42,6 +42,9 @@ const (
 	MiddlewareStepUpGuard                   = "step_up_guard"
 	MiddlewareHandler                       = "handler"
 	MiddlewareAuditResponse                 = "audit_response"
+
+	IdempotencyStrategyStoredResponse  = "stored_response"
+	IdempotencyStrategyResourceRefresh = "resource_refresh"
 )
 
 type PaginationMetadata struct {
@@ -69,6 +72,7 @@ type RouteRecord struct {
 	StepUpAction          string
 	StepUpActions         []string
 	IdempotencyScope      string
+	IdempotencyStrategy   string
 	CatalogGuard          string
 	CatalogEmergencyGuard string
 	RateLimitPolicyKey    string
@@ -114,6 +118,12 @@ func ValidateRouteRecord(record RouteRecord) error {
 	if routeRequiresIdempotency(record) && record.IdempotencyScope == "" {
 		return errors.New("mutating route requires idempotency scope")
 	}
+	if record.IdempotencyScope != "" && record.IdempotencyStrategy != IdempotencyStrategyStoredResponse && record.IdempotencyStrategy != IdempotencyStrategyResourceRefresh {
+		return errors.New("route idempotency strategy is not supported")
+	}
+	if record.IdempotencyScope == "" && record.IdempotencyStrategy != "" {
+		return errors.New("route idempotency strategy requires a scope")
+	}
 	if strings.HasPrefix(record.Path, "/v1/webhooks/") && record.AuthClass != AuthClassProviderSignature {
 		return errors.New("provider webhook route requires provider_signature auth")
 	}
@@ -126,7 +136,7 @@ func allowedRoutePath(path string) bool {
 	}
 	for _, prefix := range []string{
 		"/v1/customer/", "/v1/operator/", "/v1/owner/", "/v1/admin/", "/v1/auth/", "/v1/catalog/",
-		"/v1/internal/", "/v1/support/",
+		"/v1/internal/", "/v1/support/", "/v1/uploads/",
 		"/v1/mobile/customer/", "/v1/mobile/picker/", "/v1/mobile/rider/",
 		"/v1/web/", "/v1/webhooks/", "/v1/_meta/",
 	} {
@@ -165,6 +175,7 @@ func OperationFromRouteRecord(record RouteRecord) (huma.Operation, error) {
 		"x-zapna-capabilities":            append([]string(nil), record.Capabilities...),
 		"x-zapna-object-auth":             record.ObjectPredicate,
 		"x-zapna-idempotency-scope":       record.IdempotencyScope,
+		"x-zapna-idempotency-strategy":    record.IdempotencyStrategy,
 		"x-zapna-catalog-guard":           record.CatalogGuard,
 		"x-zapna-catalog-emergency-guard": record.CatalogEmergencyGuard,
 		"x-zapna-rate-limit":              record.RateLimitPolicyKey,
@@ -182,6 +193,8 @@ func OperationFromRouteRecord(record RouteRecord) (huma.Operation, error) {
 		"x-zapna-mobile-impact-required":  record.MobileImpactRequired,
 		"x-zapna-replacement-route":       record.ReplacementRoute,
 		"x-zapna-migration-doc-url":       record.MigrationDocURL,
+		"x-zapna-internal":                record.Internal,
+		"x-zapna-hidden":                  record.Hidden,
 	}
 	if !record.DeprecatedAt.IsZero() {
 		extensions["x-zapna-deprecated-at"] = record.DeprecatedAt.UTC().Format(time.RFC3339)
@@ -345,6 +358,9 @@ func normalizeRouteRecord(record RouteRecord) RouteRecord {
 	if len(record.Capabilities) == 0 && record.Capability != "" {
 		record.Capabilities = []string{record.Capability}
 	}
+	if record.IdempotencyScope != "" && record.IdempotencyStrategy == "" {
+		record.IdempotencyStrategy = IdempotencyStrategyStoredResponse
+	}
 	return record
 }
 
@@ -429,7 +445,7 @@ func inferNamespacePathPrefix(path string) string {
 func isCanonicalNamespace(prefix string) bool {
 	switch prefix {
 	case "/v1/customer", "/v1/operator", "/v1/owner", "/v1/admin", "/v1/auth", "/v1/catalog",
-		"/v1/internal", "/v1/support",
+		"/v1/internal", "/v1/support", "/v1/uploads",
 		"/v1/mobile/customer", "/v1/mobile/picker", "/v1/mobile/rider",
 		"/v1/web/{surface}", "/v1/webhooks/{provider}", "/v1/_meta", "/v1/openapi.json", "/v1/version":
 		return true
@@ -474,6 +490,15 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		catalogPublishRouteRecord(),
 		catalogSnapshotRouteRecord(),
 		catalogVisibilityRouteRecord(),
+		uploadCreateRouteRecord(KindStockSheetRoute),
+		uploadCreateRouteRecord(KindProductImageRoute),
+		uploadFinalizeRouteRecord(),
+		uploadMetadataRouteRecord(),
+		uploadCancelRouteRecord(),
+		uploadReadinessRouteRecord(KindStockSheetRoute),
+		uploadReadinessRouteRecord(KindProductImageRoute),
+		uploadVariantOriginRouteRecord(false),
+		uploadVariantOriginRouteRecord(true),
 		sourceTruthGuardrailCheckRouteRecord(),
 		sourceTruthDiagnosticsRouteRecord(),
 		metaRouteRecord(http.MethodGet, "/v1/_meta/version-policy", "getVersionPolicy"),
@@ -503,6 +528,210 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		adminRouteRecord(http.MethodPatch, "/v1/admin/api-versioning/mobile-policies/{policy_id}", "patchAPIVersioningMobilePolicy", "api.versioning.mobile_policy.write", "api.versioning.mobile_policy.write.v1", "api_version.mobile_policy_activated"),
 		adminRouteRecord(http.MethodGet, "/v1/admin/api-versioning/compatibility", "getAPIVersioningCompatibility", "api.versioning.read", "", "api_version.registry_viewed"),
 		adminRouteRecord(http.MethodPost, "/v1/admin/api-versioning/eas-rollouts/{rollout_id}/decision", "recordAPIVersioningEASRolloutDecision", "api.versioning.eas_rollout.write", "api.versioning.eas_rollout.write.v1", "api_version.eas_rollout_decision"),
+	}
+}
+
+const (
+	KindStockSheetRoute   = "stock_sheet"
+	KindProductImageRoute = "product_image"
+)
+
+func uploadCreateRouteRecord(kind string) RouteRecord {
+	path := "/v1/uploads/stock-sheets"
+	operationID := "createStockSheetUpload"
+	scope := "upload.create.stock_sheet.v1"
+	requestSchema := "CreateStockSheetUploadRequest"
+	if kind == KindProductImageRoute {
+		path = "/v1/uploads/product-images"
+		operationID = "createProductImageUpload"
+		scope = "upload.create.product_image.v1"
+		requestSchema = "CreateProductImageUploadRequest"
+	}
+	record := baseRouteRecord(http.MethodPost, path, operationID, "upload.request", AuthClassBearer, "tenant_member", false)
+	record.RequestSchema = requestSchema
+	record.ResponseSchema = "CreateUploadEnvelope"
+	record.Example = map[string]any{
+		"upload_id": "018f0f52-8c17-7a2e-8c2f-67a18d63d001",
+	}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = PredicateOperatorTenantMembershipRoute
+	record.IdempotencyScope = scope
+	record.IdempotencyStrategy = IdempotencyStrategyResourceRefresh
+	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
+	record.AuditEvent = "upload.create.accepted"
+	record.ErrorCodes = uploadMutationProblemCodes()
+	record.GeneratedClientTag = "uploads"
+	record.PackageExportName = operationID
+	return normalizeRouteRecord(record)
+}
+
+const PredicateOperatorTenantMembershipRoute = "operator_tenant_membership"
+const PredicateServiceTenantScopeRoute = "service_tenant_scope"
+
+func uploadFinalizeRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/uploads/{upload_id}/finalize", "finalizeUpload", "upload.finalize.request", AuthClassBearer, "tenant_member", false)
+	record.RequestSchema = "FinalizeUploadRequest"
+	record.ResponseSchema = "UploadMetadataEnvelope"
+	record.Example = safeUploadMetadataExample("scan_queued")
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = PredicateOperatorTenantMembershipRoute
+	record.IdempotencyScope = "upload.finalize.v1"
+	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
+	record.AuditEvent = "upload.finalize.requested"
+	record.ErrorCodes = uploadMutationProblemCodes()
+	record.GeneratedClientTag = "uploads"
+	record.PackageExportName = "finalizeUpload"
+	return normalizeRouteRecord(record)
+}
+
+func uploadMetadataRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodGet, "/v1/uploads/{upload_id}", "getUploadMetadata", "upload.metadata_read", AuthClassBearer, "tenant_or_support", false)
+	record.RequestSchema = "GetUploadMetadataRequest"
+	record.ResponseSchema = "UploadMetadataEnvelope"
+	record.Example = safeUploadMetadataExample("scan_queued")
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceObjectLookup
+	record.ObjectPredicate = "tenant_upload_scope_or_exact_support_case"
+	record.RateLimitPolicyKey = "catalog.read.default.v1"
+	record.AuditEvent = "upload.metadata.read"
+	record.ErrorCodes = uploadReadProblemCodes()
+	record.GeneratedClientTag = "uploads"
+	record.PackageExportName = "getUploadMetadata"
+	return normalizeRouteRecord(record)
+}
+
+func uploadCancelRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/uploads/{upload_id}/cancel", "cancelUpload", "upload.cancel", AuthClassBearer, "tenant_owner", false)
+	record.RequestSchema = "CancelUploadRequest"
+	record.ResponseSchema = "UploadMetadataEnvelope"
+	record.Example = safeUploadMetadataExample("cancelled")
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "upload_owner_uploader_pending"
+	record.IdempotencyScope = "upload.cancel.v1"
+	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
+	record.AuditEvent = "upload.cancel.accepted"
+	record.ErrorCodes = uploadMutationProblemCodes()
+	record.GeneratedClientTag = "uploads"
+	record.PackageExportName = "cancelUpload"
+	return normalizeRouteRecord(record)
+}
+
+func uploadReadinessRouteRecord(kind string) RouteRecord {
+	path := "/v1/internal/uploads/{upload_id}/ready-for-parse"
+	operationID := "getUploadReadyForParse"
+	capability := "upload.ready_for_parse.read"
+	responseSchema := "StockSheetReadinessEnvelope"
+	auditEvent := "upload.ready_for_parse.read"
+	if kind == KindProductImageRoute {
+		path = "/v1/internal/uploads/{upload_id}/ready-image"
+		operationID = "getUploadReadyImage"
+		capability = "upload.ready_image.read"
+		responseSchema = "ProductImageReadinessEnvelope"
+		auditEvent = "upload.ready_image.read"
+	}
+	record := baseRouteRecord(http.MethodGet, path, operationID, capability, AuthClassServiceToken, "internal", true)
+	record.RequestSchema = "UploadReadinessRequest"
+	record.ResponseSchema = responseSchema
+	record.Example = safeUploadReadinessExample(kind)
+	record.AuthAdapter = "ZapnaServiceTokenAdapter"
+	record.TenantSource = TenantSourceWorkerSource
+	record.ObjectPredicate = PredicateServiceTenantScopeRoute
+	record.RateLimitPolicyKey = "catalog.read.default.v1"
+	record.AuditEvent = auditEvent
+	record.ErrorCodes = append(uploadReadProblemCodes(), "api.internal_version_unsupported", "upload.feature_disabled")
+	record.GeneratedClientTag = "internal-uploads"
+	record.PackageExportName = operationID
+	record.Hidden = true
+	return normalizeRouteRecord(record)
+}
+
+func uploadVariantOriginRouteRecord(authorizeOnly bool) RouteRecord {
+	path := "/v1/internal/uploads/variant-origin/{variant_ref}"
+	operationID := "getUploadVariantOrigin"
+	responseSchema := "UploadVariantOriginBody"
+	if authorizeOnly {
+		path = "/v1/internal/uploads/variant-authorize/{variant_ref}"
+		operationID = "authorizeUploadVariantOrigin"
+		responseSchema = "EmptyResponse"
+	}
+	record := baseRouteRecord(http.MethodGet, path, operationID, "upload.variant_origin.read", AuthClassServiceToken, "internal", true)
+	record.RequestSchema = "UploadVariantOriginRequest"
+	record.ResponseSchema = responseSchema
+	record.Example = map[string]any{"variant_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+	record.AuthAdapter = "ZapnaServiceTokenAdapter"
+	record.TenantSource = TenantSourceWorkerSource
+	record.ObjectPredicate = PredicateServiceTenantScopeRoute
+	record.RateLimitPolicyKey = "catalog.read.default.v1"
+	record.AuditEvent = "upload.variant_origin.read"
+	record.ErrorCodes = []string{
+		"object.not_found", "auth.capability_denied", "api.internal_version_unsupported", "rate.limit_exceeded",
+		"audit.write_unavailable", "system.dependency_unready", "system.internal",
+	}
+	record.GeneratedClientTag = "internal-uploads"
+	record.PackageExportName = operationID
+	record.Hidden = true
+	return normalizeRouteRecord(record)
+}
+
+func safeUploadReadinessExample(kind string) map[string]any {
+	base := map[string]any{
+		"upload_id": "018f0f52-8c17-7a2e-8c2f-67a18d63d001",
+		"tenant_id": "00000000-0000-4000-8000-000000000029",
+		"store_id":  "00000000-0000-4000-8000-000000000039",
+		"outlet_id": "00000000-0000-4000-8000-000000000049",
+		"sha256":    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"ready_at":  "2026-07-12T12:00:00Z",
+	}
+	if kind == KindProductImageRoute {
+		base["variants"] = []any{
+			map[string]any{"name": "thumbnail", "width_pixels": 160, "height_pixels": 120, "safe_public_ref": "/variants/thumbnail"},
+			map[string]any{"name": "listing", "width_pixels": 800, "height_pixels": 600, "safe_public_ref": "/variants/listing"},
+			map[string]any{"name": "detail", "width_pixels": 1600, "height_pixels": 1200, "safe_public_ref": "/variants/detail"},
+		}
+		return base
+	}
+	base["kind"] = KindStockSheetRoute
+	base["detected_content_type"] = "text/csv"
+	base["final_size_bytes"] = 128
+	base["state"] = "ready"
+	return base
+}
+
+func uploadMutationProblemCodes() []string {
+	return []string{
+		"idempotency.key_missing", "idempotency.key_invalid", "idempotency.in_progress", "idempotency.key_reuse",
+		"request.validation_failed", "auth.capability_denied", "tenant.required", "tenant.context_ambiguous",
+		"rate.limit_exceeded", "audit.write_unavailable", "upload.kind_not_allowed", "upload.content_type_not_allowed",
+		"upload.size_limit_exceeded", "upload.checksum_mismatch", "upload.not_finalized", "upload.scan_pending",
+		"upload.quarantined", "upload.deleted", "upload.wrong_store_or_outlet", "upload.feature_disabled",
+		"system.dependency_unready", "system.internal",
+	}
+}
+
+func uploadReadProblemCodes() []string {
+	return []string{
+		"request.validation_failed", "auth.capability_denied", "tenant.required", "tenant.context_ambiguous",
+		"object.not_found", "rate.limit_exceeded", "audit.write_unavailable", "upload.not_finalized",
+		"upload.scan_pending", "upload.quarantined", "upload.deleted", "upload.wrong_store_or_outlet",
+		"system.dependency_unready", "system.internal",
+	}
+}
+
+func safeUploadMetadataExample(state string) map[string]any {
+	return map[string]any{
+		"upload_id":             "018f0f52-8c17-7a2e-8c2f-67a18d63d001",
+		"kind":                  "stock_sheet",
+		"state":                 state,
+		"original_filename":     "stock.csv",
+		"declared_content_type": "text/csv",
+		"detected_content_type": "text/csv",
+		"final_size_bytes":      128,
+		"sha256":                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"scan_state":            "queued",
+		"processing_state":      "not_started",
 	}
 }
 

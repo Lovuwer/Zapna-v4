@@ -3,7 +3,7 @@ title: Phase 1 Operator Control Room
 status: Phase 1 reset contract
 production_readiness: Not self-approved; requires independent review
 updated_for: single-supermarket Phase 1 reset
-updated_at: 2026-07-04
+updated_at: 2026-07-13
 
 # V2-013: Phase 1 Operator Control Room
 
@@ -35,8 +35,8 @@ recover simple payment, stock, picking, and delivery exceptions.
 ## Out Of Scope
 
 - Standalone platform admin, `/v1/admin/*` platform governance, global team
-  management, settlement dashboards, broad support platform, returns/RTO,
-  wallet, loyalty, promotions, GST invoice automation, route optimization, 3PL,
+  management, settlement dashboards, broad support platform, wallet, loyalty,
+  route optimization, 3PL,
   marketplace policy, POS writeback control, and provider finance operations.
 - Final UI polish beyond route/state/data contracts; detailed visual design can
   be handled by the app implementation/design pass.
@@ -86,16 +86,41 @@ Frontend routes:
 
 Backend routes:
 
+V2-003 owns the existing operator order-board/detail contracts. Their rows
+below document the V2-013 frontend consumer and do not create duplicate route
+handlers or transfer order authority.
+
 | Method | Route | Purpose |
 |---|---|---|
 | `GET` | `/v1/operator/bootstrap` | Active scope, capabilities, route/action status, and store/outlet context. |
-| `GET` | `/v1/operator/import-runs` | Upload/import queue. |
-| `GET` | `/v1/operator/import-runs/{id}` | Staged rows and mapping/publish state. |
-| `POST` | `/v1/operator/import-runs/{id}/row-decisions` | Accept/edit/reject staged rows. |
-| `POST` | `/v1/operator/import-runs/{id}/publish` | Publish approved rows. |
 | `GET` | `/v1/operator/orders` | Order board projection. |
-| `POST` | `/v1/operator/orders/{id}/actions` | Legal operator actions routed to owning domain. |
 | `GET` | `/v1/operator/staff` | Store-local staff list and assignment eligibility. |
+
+Import/review/publish modules consume the exact generated routes declared by
+V2-029, V2-033, and V2-025, including V2-025
+`/v1/catalog-import/runs/*`. V2-013 does not register
+`/v1/operator/import-runs/*` aliases or own the import aggregate.
+
+Order mutations use the V2-003 generated client for
+`POST /v1/operator/orders/{order_id}/transitions`; V2-013 does not declare an
+`/actions` alias.
+
+## Rich-Commerce Follow-On Modules
+
+When their owning specs are implemented, the same operator control room adds
+generated-client modules for V2-038 return/refund review, V2-039 promotion
+campaigns/budget, V2-040 receipt/document reconciliation, V2-059 substitution
+recovery, and V2-073 Support Zapna product/payment/term visibility. These modules
+route commands to the owning domains and do not make V2-013 the return, refund,
+pricing, tax, substitution, payment, or membership authority.
+
+Suggested frontend routes are `/operator/returns`, `/operator/promotions`,
+`/operator/documents`, `/operator/substitutions`, and `/operator/support-zapna`.
+Their backend APIs remain the `/v1/operator/*` contracts declared by each owner
+spec. Money-affecting, campaign-activation, tax-document, manual-refund, and
+Support Zapna publication actions require the owning V2-026 capability, step-up,
+expected version, reason, idempotency, and audit. No standalone platform-admin
+or broad finance console is introduced.
 
 All mutating routes require `Idempotency-Key`, expected version, capability,
 object predicate, reason code, and audit.

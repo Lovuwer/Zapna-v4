@@ -9,7 +9,8 @@ const OWNER = "Platform/SRE";
 const AUTHORITY_MATRIX_PATH = "services/core/internal/sourcetruth/fixtures/authority_matrix.json";
 const CHECKOUT_VALID_FIXTURE_PATH = "scripts/repo/fixtures/v2-032/checkout-from-published.valid.json";
 const CHECKOUT_INVALID_FIXTURE_PATH = "scripts/repo/fixtures/v2-032/checkout-from-staged-row.invalid.json";
-const OPENAPI_PATHS = [
+const FULL_SERVICE_OPENAPI_PATH = "packages/api-contracts/openapi/core-service.v1.openapi.json";
+const PUBLIC_OPENAPI_PATHS = [
   "packages/api-contracts/openapi/core.v1.json",
   "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
 ];
@@ -248,6 +249,33 @@ export function checkOpenAPIDocument(path, doc) {
   return checks;
 }
 
+export function checkPublicOpenAPIDocument(path, doc) {
+  const internalPath = "/v1/internal/source-truth/guardrails/check";
+  const internalPathItem = doc?.paths?.[internalPath];
+  const internalSchemas = [
+    "SourceTruthGuardrailCheckEnvelope",
+    "SourceTruthGuardrailCheckRequest",
+    "SourceTruthGuardrailCheckResponse",
+  ].filter((schema) => doc?.components?.schemas?.[schema] !== undefined);
+  const boundaryClean = internalPathItem === undefined && internalSchemas.length === 0;
+
+  const checks = [boundaryClean
+    ? pass(
+      "SOURCE-TRUTH-FLOW-OPENAPI-PUBLIC-BOUNDARY",
+      `${path} excludes the internal source-truth assertion route and its unreachable schemas from the public contract.`,
+      [path],
+    )
+    : fail(
+      "SOURCE-TRUTH-FLOW-OPENAPI-PUBLIC-BOUNDARY",
+      `${path} exposes the internal source-truth assertion contract through a public OpenAPI artifact.`,
+      "Keep the assertion route in the full service contract and regenerate the visibility-filtered public contract.",
+      [path],
+      { internal_route_present: internalPathItem !== undefined, internal_schemas: internalSchemas },
+    )];
+  checks.push(...checkCustomerFacingOpenAPIAuthority(path, doc));
+  return checks;
+}
+
 function sourceTruthAssertionRequestExamples(operation) {
   const examples = [];
   if (operation?.["x-zapna-example"]) {
@@ -482,29 +510,23 @@ export function checkGeneratedClient(path, text) {
   const checks = [];
   const internalRouteBlock = generatedClientRouteBlock(text, "/v1/internal/source-truth/guardrails/check");
   const internalOperationBlock = generatedClientOperationBlock(text, "checkSourceTruthGuardrail");
-  const internalRequestBodyText = generatedClientRequestBodyBlock(internalOperationBlock?.text ?? "");
-  const internalResponseText = generatedClientResponseBlock(internalOperationBlock?.text ?? "");
-  const internalExampleOk = internalRouteBlock?.text.includes('operations["checkSourceTruthGuardrail"]')
-    && internalOperationBlock !== undefined
-    && internalRequestBodyText.includes('"V2-024"')
-    && internalRequestBodyText.includes('"zapna_published_authority"')
-    && internalRequestBodyText.includes('"checkout_authority"')
-    && internalRequestBodyText.includes('"listing:listing-001"')
-    && !forbiddenCheckoutAuthorityText(internalRequestBodyText)
-    && generatedClientExampleTextSafe(internalRequestBodyText)
-    && generatedClientExampleTextSafe(internalResponseText);
-  const hasRoute = internalRouteBlock !== undefined
-    && internalExampleOk
-    && REQUIRED_GUARDRAIL_CODES.every((code) => text.includes(code))
-    && text.includes("source_truth.guardrail_checks.enabled")
+  const internalSchemas = [
+    "SourceTruthGuardrailCheckEnvelope",
+    "SourceTruthGuardrailCheckRequest",
+    "SourceTruthGuardrailCheckResponse",
+  ].filter((schema) => text.includes(schema));
+  const publicBoundaryClean = internalRouteBlock === undefined
+    && internalOperationBlock === undefined
+    && internalSchemas.length === 0
     && !text.includes("byo_erp.");
-  checks.push(hasRoute
-    ? pass("SOURCE-TRUTH-FLOW-GENERATED-CLIENT", `${path} preserves the generated source-truth assertion client contract and canonical source_truth.* namespace.`, [path])
+  checks.push(publicBoundaryClean
+    ? pass("SOURCE-TRUTH-FLOW-GENERATED-CLIENT", `${path} excludes the internal assertion contract and legacy flag namespace from the public generated client.`, [path])
     : fail(
       "SOURCE-TRUTH-FLOW-GENERATED-CLIENT",
-      `${path} is missing the V2-032 assertion client contract or contains legacy flag namespace drift.`,
-      "Regenerate or repair the generated client so it matches the V2-032 OpenAPI contract.",
+      `${path} exposes the internal V2-032 assertion contract or contains legacy flag namespace drift.`,
+      "Regenerate the public client from the visibility-filtered storefront contract.",
       [path],
+      { internal_route_present: internalRouteBlock !== undefined, internal_operation_present: internalOperationBlock !== undefined, internal_schemas: internalSchemas },
     ));
 
   const forbiddenRouteBlocks = generatedClientCustomerRouteBlocks(text).filter((block) => CUSTOMER_CHECKOUT_FORBIDDEN_AUTHORITY.test(block.text));
@@ -576,32 +598,6 @@ function generatedClientOperationBlocks(text) {
     blocks.push({ operationId, text: operationSection.slice(start, end) });
   }
   return blocks;
-}
-
-function generatedClientRequestBodyBlock(operationText) {
-  const requestStart = operationText.indexOf("requestBody:");
-  if (requestStart === -1) {
-    return "";
-  }
-  const responseStart = operationText.indexOf("\n        responses:", requestStart);
-  return operationText.slice(requestStart, responseStart === -1 ? operationText.length : responseStart);
-}
-
-function generatedClientResponseBlock(operationText) {
-  const responseStart = operationText.indexOf("\n        responses:");
-  if (responseStart === -1) {
-    return "";
-  }
-  return operationText.slice(responseStart);
-}
-
-function generatedClientExampleTextSafe(text) {
-  const textWithoutUuid = text.replace(UUID_TEXT_PATTERN, "uuid");
-  if (text.includes("byo_erp.") || rawEvidenceClasses(textWithoutUuid).length > 0) {
-    return false;
-  }
-  return [...text.matchAll(/"safe_ref":\s*"(?<safeRef>[^"]+)"/g)]
-    .every((match) => isSafeRefValueSafe(match.groups?.safeRef ?? ""));
 }
 
 export function checkRouteMetadataSource(path, text) {
@@ -703,8 +699,11 @@ export async function collectSourceTruthFlowChecks(root = process.cwd(), spec = 
     checkedPaths.push(path);
   }
 
-  for (const path of OPENAPI_PATHS) {
-    checks.push(...await readJsonAndCheck(root, path, checkOpenAPIDocument));
+  checks.push(...await readJsonAndCheck(root, FULL_SERVICE_OPENAPI_PATH, checkOpenAPIDocument));
+  checkedPaths.push(FULL_SERVICE_OPENAPI_PATH);
+
+  for (const path of PUBLIC_OPENAPI_PATHS) {
+    checks.push(...await readJsonAndCheck(root, path, checkPublicOpenAPIDocument));
     checkedPaths.push(path);
   }
 

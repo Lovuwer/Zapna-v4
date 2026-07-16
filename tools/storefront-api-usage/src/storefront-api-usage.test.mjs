@@ -130,6 +130,20 @@ test("allows frozen old-client compatibility fixtures to exercise route strings"
   assert.equal(checks[0].status, "pass");
 });
 
+test("V2-050 rejects internal operations in generated or consumer client surfaces", async () => {
+  const root = await fixtureRoot("zapna-storefront-usage-internal-boundary");
+  await mkdir(join(root, "packages/api-client-ts/src/generated"), { recursive: true });
+  await writeFile(join(root, "packages/api-client-ts/src/generated/core.ts"), `export type paths = { getUploadReadyImage: true };\n`);
+  await writeFile(join(root, "apps/customer-web/src/page.ts"), `const operation = "getUploadReadyForParse";\n`);
+  await writeMobileMetadata(root, "1.0.0");
+
+  const checks = await collectStorefrontApiUsageChecks(root, "V2-050");
+
+  assert.equal(checks[0].status, "fail");
+  assert(checks[0].findings.some((finding) => /getUploadReadyImage/.test(finding.message)));
+  assert(checks[0].findings.some((finding) => /getUploadReadyForParse/.test(finding.message)));
+});
+
 test("fails mobile release metadata without bundled API client version", async () => {
   const root = await fixtureRoot("zapna-storefront-usage-mobile-metadata-fail");
   await writeFile(join(root, "apps/customer-web/src/page.ts"), `import { createZapnaApiClient } from "@zapna/api-client-ts";\ncreateZapnaApiClient("/api");\n`);

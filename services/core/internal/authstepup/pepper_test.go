@@ -1,12 +1,41 @@
 package authstepup
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"testing"
 	"time"
 )
+
+func TestDerivedPepperProviderIsDeterministicPurposeBoundAndRejectsEmptySecret(t *testing.T) {
+	if _, err := NewDerivedPepperProvider(" "); !errors.Is(err, ErrPepperUnavailable) {
+		t.Fatalf("empty derived provider error = %v", err)
+	}
+	first, err := NewDerivedPepperProvider("production-reference-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := NewDerivedPepperProvider("production-reference-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetFirst, err := first.ActivePepper(context.Background(), TargetHashPepperPurpose)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetSecond, _ := second.ActivePepper(context.Background(), TargetHashPepperPurpose)
+	nonce, _ := first.ActivePepper(context.Background(), NoncePepperPurpose)
+	if !bytes.Equal(targetFirst.Secret, targetSecond.Secret) || bytes.Equal(targetFirst.Secret, nonce.Secret) || targetFirst.ID != "v2-026" {
+		t.Fatalf("derived peppers are not deterministic and purpose-bound")
+	}
+	targetFirst.Secret[0] ^= 0xff
+	targetAgain, _ := first.ActivePepper(context.Background(), TargetHashPepperPurpose)
+	if bytes.Equal(targetFirst.Secret, targetAgain.Secret) {
+		t.Fatal("derived provider exposed mutable pepper material")
+	}
+}
 
 type StaticPepperProvider struct {
 	Purpose string

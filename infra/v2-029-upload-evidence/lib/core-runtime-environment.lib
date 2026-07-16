@@ -1,0 +1,30 @@
+load_zapna_database_environment() {
+  [ "$#" -eq 1 ] || return 1
+  zapna_database_password=$(read_bounded_file_secret "$1" 32 128) || return 1
+  export ZAPNA_DATABASE_URL="postgres://zapna_v2029_test:${zapna_database_password}@postgres:5432/zapna_v2029_test?sslmode=disable"
+  export ZAPNA_TEST_DATABASE_URL=$ZAPNA_DATABASE_URL
+  unset zapna_database_password
+}
+
+load_zapna_upload_provider_environment() {
+  [ "$#" -eq 1 ] || return 1
+  read_upload_provider_environment "$1" || return 1
+  export ZAPNA_CORE_UPLOAD_S3_BUCKET=$upload_provider_bucket
+  export ZAPNA_CORE_UPLOAD_S3_KMS_KEY_ID=$upload_provider_kms_key_id
+  export ZAPNA_TEST_S3_BUCKET=$upload_provider_bucket
+  export ZAPNA_TEST_S3_KMS_KEY_ID=$upload_provider_kms_key_id
+  unset upload_provider_bucket upload_provider_kms_key_id
+}
+
+load_zapna_variant_origin_identity() {
+  [ "$#" -eq 1 ] || return 1
+  zapna_origin_token=$(read_bounded_file_secret "$1" 32 128) || return 1
+  zapna_origin_token_hash=$(printf '%s' "$zapna_origin_token" | sha256sum)
+  zapna_origin_token_hash=${zapna_origin_token_hash%% *}
+  case "$zapna_origin_token_hash" in
+    *[!a-f0-9]*|"") return 1 ;;
+  esac
+  [ "${#zapna_origin_token_hash}" -eq 64 ] || return 1
+  export ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_SERVICE_TOKEN_SHA256=$zapna_origin_token_hash
+  unset zapna_origin_token zapna_origin_token_hash
+}

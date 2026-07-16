@@ -3,27 +3,34 @@ package authz
 import "slices"
 
 const (
-	PredicateNone                     = "none"
-	PredicateCustomerOwnership        = "customer_ownership"
-	PredicateOperatorTenantMembership = "operator_tenant_membership"
-	PredicatePickerAssignment         = "picker_assignment"
-	PredicateRiderAssignment          = "rider_assignment"
-	PredicateOwnerCapability          = "owner_capability"
-	PredicateSupportCaseAccess        = "support_case_access"
-	PredicatePlatformAdminCase        = "platform_admin_case"
-	PredicateSystemWorkerSource       = "system_worker_source"
-	PredicateProviderServerMapping    = "provider_server_owned_mapping"
+	PredicateNone                                = "none"
+	PredicateCustomerOwnership                   = "customer_ownership"
+	PredicateOperatorTenantMembership            = "operator_tenant_membership"
+	PredicatePickerAssignment                    = "picker_assignment"
+	PredicateRiderAssignment                     = "rider_assignment"
+	PredicateOwnerCapability                     = "owner_capability"
+	PredicateSupportCaseAccess                   = "support_case_access"
+	PredicatePlatformAdminCase                   = "platform_admin_case"
+	PredicateSystemWorkerSource                  = "system_worker_source"
+	PredicateServiceTenantScope                  = "service_tenant_scope"
+	PredicateProviderServerMapping               = "provider_server_owned_mapping"
+	PredicateTenantUploadScopeOrExactSupportCase = "tenant_upload_scope_or_exact_support_case"
+	PredicateUploadOwnerUploaderPending          = "upload_owner_uploader_pending"
 )
 
 type Object struct {
-	ID                 string
-	Type               string
-	TenantID           string
-	OwnerActorID       string
-	AssignedActorID    string
-	ProviderAccountRef string
-	Exists             bool
-	SoftDeleted        bool
+	ID                      string
+	Type                    string
+	TenantID                string
+	StoreID                 string
+	OutletID                string
+	SupportCaseID           string
+	ExactUploadSupportGrant *ExactUploadSupportGrant
+	OwnerActorID            string
+	AssignedActorID         string
+	ProviderAccountRef      string
+	Exists                  bool
+	SoftDeleted             bool
 }
 
 type Decision struct {
@@ -34,6 +41,9 @@ type Decision struct {
 }
 
 func EvaluateObjectPredicate(actor Actor, object Object, capability string, predicate string) Decision {
+	if predicate == PredicateTenantUploadScopeOrExactSupportCase {
+		return evaluateTenantUploadScopeOrExactSupportCase(actor, object, capability)
+	}
 	if err := RequireCapability(actor, capability); err != nil {
 		return deny(err.Error(), "authorization.capability.denied", nil)
 	}
@@ -63,6 +73,11 @@ func EvaluateObjectPredicate(actor Actor, object Object, capability string, pred
 		if actor.HasTenantMembership(object.TenantID) {
 			return allow("authorization.owner.allowed")
 		}
+	case PredicateUploadOwnerUploaderPending:
+		if object.Type == "upload" && object.OwnerActorID == actor.ID && actor.HasTenantMembership(object.TenantID) {
+			return allow("authorization.upload_owner_uploader.allowed")
+		}
+		return hidden(object)
 	case PredicateSupportCaseAccess:
 		if actorHasSupportCaseAccess(actor, object) {
 			return allow("authorization.support_case.allowed")
@@ -74,6 +89,11 @@ func EvaluateObjectPredicate(actor Actor, object Object, capability string, pred
 	case PredicateSystemWorkerSource:
 		if actor.Type == "worker" && actor.HasTenantMembership(object.TenantID) {
 			return allow("authorization.worker_source.allowed")
+		}
+	case PredicateServiceTenantScope:
+		if (actor.Type == "service" || actor.Type == "worker") && actor.HasTenantMembership(object.TenantID) &&
+			object.StoreID != "" && object.OutletID != "" {
+			return allow("authorization.service_tenant_scope.allowed")
 		}
 	case PredicateProviderServerMapping:
 		if actor.Type == "provider" && object.ProviderAccountRef != "" {

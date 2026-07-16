@@ -75,6 +75,7 @@ test("collector requires the Slice 06 scan surface, checklist, and package comma
   for (const requiredPath of [
     "services/core/internal/httpserver/server.go",
     "services/core/migrations/202607050032_v2_032_source_truth_guardrail_event.sql",
+    "packages/api-contracts/openapi/core-service.v1.openapi.json",
     "packages/api-contracts/openapi/core.v1.json",
     "packages/api-client-ts/src/generated/core.ts",
     "scripts/repo/source-truth-guardrail-gate.ts",

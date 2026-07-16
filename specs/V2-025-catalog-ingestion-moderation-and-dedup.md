@@ -30,6 +30,17 @@ V2-025 owns how catalog data enters Zapna, how import evidence is staged, how up
 
 BYO-ERP Phase 1 assisted import is core, but narrowed: manual ERP/POS exports and file uploads are source evidence for Zapna import batches. V2-025 does not enable live BYO external system-of-record mode. After approved import, Zapna canonical backend is the online commerce source of truth.
 
+### V2-066 image-only boundary
+
+V2-025 remains the only approval/apply gate for structured catalog, listing,
+price, stock, tax, category, brand, pack, barcode, and GTIN changes. After an
+approved row has produced a real V2-024 listing, V2-066 may consume the
+committed listing id/version and autonomously attach one technically ready
+generated primary-image reference. That image-only application is not a row
+approval, cannot create a listing, and cannot alter any structured catalog
+field. Product-source lookup, AI regeneration, generated-image lineage, and
+autonomous media attachment belong to V2-066, not V2-025.
+
 ## Problem
 
 The prior V2-025 hardening pass produced a strong ingestion contract, but the readiness matrix still blocks implementation on upstream dependencies, schema gaps, operational gates, and unresolved optional features. The repair resolution is to make the local contracts deterministic and mark unknowable upstream acceptances as explicit blocked decisions:
@@ -45,7 +56,9 @@ The prior V2-025 hardening pass produced a strong ingestion contract, but the re
 - Implement Phase 1 assisted import from manual ERP/POS exports, CSV/XLSX sheets, product images, and manual entries.
 - Require V2-029 finalized and scan-clean uploads before any file-backed parsing, preview, mapping, moderation, or apply.
 - Create immutable import batches, source records, staging rows, scan results, mapping proposals, match candidates, moderation decisions, quarantine records, dedup candidates, and apply ledger rows.
-- Keep AI output proposal-only and require deterministic validation plus human review before canonical writes.
+- Keep AI structured output proposal-only and require deterministic validation
+  plus human review before structured canonical writes. V2-066 owns the sole
+  post-listing generated-image attachment exception.
 - Use V2-024 canonical identities: `master_product`, `master_product_gtin`, `brand`, `category`, `store_listing`, and `store_listing_barcode`.
 - Enforce deterministic duplicate SKU, ERP item code, barcode, GTIN, pack/UOM, MRP, GST/HSN, restricted-category, and cold-chain exclusion rules.
 - Keep tenant listing changes tenant scoped and global product identity changes platform moderated.
@@ -56,7 +69,9 @@ The prior V2-025 hardening pass produced a strong ingestion contract, but the re
 - Building live BYO-ERP external system-of-record mode from V2-032 through V2-037.
 - Direct public ERP transport, on-prem agent transport, live Tally polling, ERP sync scheduling, reconciliation reports, or voucher write-back.
 - Allowing an ERP/POS export to remain online commerce authority after import approval.
-- Letting AI approve mappings, write catalog rows, bypass validation, or bypass human review.
+- Letting AI approve mappings, write structured catalog rows, bypass validation,
+  or bypass human review for structured catalog facts. V2-066 image-only attach
+  is explicitly outside this prohibition after the listing exists.
 - Enabling restricted SKU sale while V2-046 remains disabled.
 - Enabling cold-chain sellable catalog entries while V2-059 gates are not passed.
 - Defining checkout, order, payment, refund, tax invoice, GST re-slab, or inventory reservation behavior.

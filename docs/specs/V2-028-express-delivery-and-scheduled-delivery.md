@@ -13,6 +13,12 @@ V2-028 is rewritten as manual first-party delivery assignment and delivery
 status for the one-supermarket pilot. It no longer defines express delivery,
 scheduled delivery, slot capacity, SLA refunds, route optimization, or 3PL.
 
+The V2-071 extension may attach an immutable confirmed delivery-window snapshot
+to an order. V2-028 consumes that snapshot and its `assignment_not_before`
+instant, but never owns templates, slots, holds, bookings, or capacity. V2-072
+may project customer-safe rider location from an active task; it never owns or
+changes delivery-task state.
+
 ## Purpose
 
 Let an operator assign a packed order to a first-party rider and let the rider
@@ -35,6 +41,9 @@ move the task through pickup, start-delivery, delivered, or failed states.
 - Store pickup can remain a manual fallback if the pilot store supports it.
 - Delivery status is backend-owned and exposed to customer, operator, and rider
   apps.
+- For an order with a confirmed V2-071 booking, delivery-task creation remains
+  V2-028-owned and manual rider assignment is rejected before the frozen
+  `assignment_not_before` instant.
 
 ## Out Of Scope
 
@@ -42,6 +51,9 @@ move the task through pickup, start-delivery, delivered, or failed states.
   premium refunds, route optimization, batching, route sequencing, 3PL provider
   integration, background-location complexity, OTP/proof-of-delivery media,
   returns, RTO, surge pricing, tips, cold-chain, or multi-outlet dispatch.
+- V2-071 owns scheduled-window templates, holds, confirmed bookings, release,
+  and expiry; V2-072 owns optional raw samples and the customer-safe latest
+  point. Neither extension transfers delivery-task authority from V2-028.
 
 ## Dependencies And Foundation
 
@@ -52,13 +64,16 @@ move the task through pickup, start-delivery, delivered, or failed states.
 - V2-016: packed/handoff state from picker flow.
 - V2-026: rider/operator capabilities.
 - V2-050: generated `/v1` clients.
+- V2-071: optional confirmed delivery-window snapshot and assignment timing.
+- V2-072: optional tracking projection consumes task assignment/state without
+  mutating it.
 - Delivery-owned assignment/pause controls.
 
 ## Core Data Model
 
 | Record | Purpose |
 |---|---|
-| `delivery_task` | Order id, store/outlet, customer address snapshot, state, assigned rider, version, and timestamps. |
+| `delivery_task` | Order id, store/outlet, customer address snapshot, optional immutable V2-071 booking/window snapshot, state, assigned rider, version, and timestamps. |
 | `delivery_task_event` | Append-only timeline of assignment, accept, handoff readiness, pickup, start delivery, delivered, failed, and reassignment events. |
 | `rider_availability` | Simple operator-maintained availability status for first-party riders. |
 | `delivery_failure_reason` | Controlled reason code and safe note for failed delivery. |
@@ -88,7 +103,7 @@ All mutations require idempotency, expected version, actor scope, and audit.
 |---|---|
 | Operator | Create delivery task, assign/reassign rider, view failed delivery. |
 | Owner/manager | Same as operator plus rider availability management. |
-| Rider | Read assigned tasks, accept, mark picked up, mark delivered, mark failed. |
+| Rider | Read assigned tasks, accept, mark picked up, start delivery, mark delivered, mark failed. |
 | Customer | Read safe delivery state on own order. |
 | Picker | Read handoff status only where assigned order requires it. |
 
@@ -129,6 +144,8 @@ store_pickup_fallback
 Rules:
 
 - Delivery task can be created only for eligible packed delivery orders.
+- A task with a V2-071 booking cannot be assigned before its frozen
+  `assignment_not_before`; slot fullness or hold state is never recomputed here.
 - Only assigned rider can accept and advance rider states.
 - Picker handoff readiness is allowed only after an operator-created delivery
   task exists and backend assignment rules allow handoff.
@@ -149,6 +166,8 @@ Rules:
 | Rider marks delivered on stale screen after reassignment. | Backend rejects by expected version/assignment predicate. |
 | Address is outside service area. | Delivery task is blocked unless an operator override exists from V2-014. |
 | Customer asks for pickup instead. | Operator can use store pickup fallback only if the flag and store policy allow it. |
+| Scheduled order is packed before its window. | Task may exist, but assignment is rejected until V2-071 `assignment_not_before`; V2-028 does not modify the booking. |
+| Rider tracking is stale or disabled. | Delivery-task state is unchanged; V2-072 returns a safe stale/unavailable projection. |
 
 ## Verification Evidence Required
 
@@ -157,9 +176,15 @@ Rules:
   customer read, and wrong outlet.
 - Idempotency tests for assignment, accept, handoff readiness, pickup,
   start-delivery, delivered, and failed.
+- Capability tests proving the assigned rider can invoke `start-delivery` and
+  unassigned/stale riders cannot.
 - Integration tests with V2-003 packed/out-for-delivery/delivered transitions.
 - Serviceability blocker test with V2-014 decision.
 - Rider stale-version and reassignment conflict tests.
+- V2-071 timing test proving assignment before `assignment_not_before` is
+  rejected without changing booking capacity or task state.
+- V2-072 boundary test proving location freshness or ingestion failure cannot
+  advance, fail, revoke, or complete a delivery task.
 - Redaction tests for address/customer data in logs, metrics, and events.
 - Rollback tests for each delivery flag.
 

@@ -1,6 +1,8 @@
 apis:
   storefront-api@v1:
     root: openapi/storefront-api.v1.openapi.json
+  core-service@v1:
+    root: openapi/core-service.v1.openapi.json
 extends:
   - recommended
 rules:

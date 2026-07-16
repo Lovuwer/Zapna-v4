@@ -22,6 +22,9 @@ at the same time.
 ## Required Work Habits
 
 - Read the relevant spec and plan before implementing. (Zapna-v3-master/specs don't use this spec folder, use this : C:\Users\Joel\Documents\Zapna-v3-master\docs\specs)
+- For V2 work, read `docs/agent-guides/v2-foundation-spec-usage.md`
+  before implementing or reviewing; record the owning foundation spec and any
+  forbidden dependencies in the plan or review evidence.
 - Build on the already accepted foundation before adding new scaffolding:
   search the existing apps, packages, services, routes, specs, and plans first,
   then extend the established foundation instead of creating parallel clients,
@@ -80,6 +83,18 @@ adjudicating findings, or deciding production readiness, read
 - Parallelize independent work, but serialize overlapping edits and
   resource-contended verification.
 - Only material P0-P2 findings restart a repair and fresh-review loop.
+
+## PONYTAIL-FULL: Minimal Implementation Discipline
+
+For coding, refactoring, review, and design work, use the `ponytail` skill at
+`full` level. Reuse existing project logic, the standard library/native
+platform, and installed dependencies before writing the minimum new code.
+Ponytail must not weaken validation, security, privacy, tenant isolation,
+failure handling, or required verification. Implementation agents run focused
+red/green tests and affected-package gates only. The root orchestrator owns the
+one final plan-required full verification run after all prerequisites exist;
+reviewers reuse recorded evidence and run only focused reproductions for
+confirmed material findings.
 
 ## Independent Production Readiness Review
 

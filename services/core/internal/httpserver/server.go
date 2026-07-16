@@ -32,6 +32,7 @@ import (
 	"github.com/zapna/core/internal/pagination"
 	"github.com/zapna/core/internal/ratelimit"
 	"github.com/zapna/core/internal/sourcetruth"
+	"github.com/zapna/core/internal/uploads"
 )
 
 type Options struct {
@@ -70,6 +71,16 @@ type Options struct {
 	CatalogVisibilityDataSource                 catalog.VisibilityDataSource
 	CatalogVisibilityRouteSecurityResolver      RouteSecurityResolver
 	CatalogGuardSnapshot                        catalog.CatalogGuardSnapshot
+	UploadCreator                               *uploads.UploadService
+	UploadFinalizer                             *uploads.UploadFinalizer
+	UploadAccess                                *uploads.UploadAccessService
+	UploadObservability                         uploads.UploadHTTPEventRecorder
+	UploadRouteSecurityResolver                 RouteSecurityResolver
+	UploadReadiness                             *uploads.UploadReadinessService
+	UploadReadyForParseRouteSecurityResolver    RouteSecurityResolver
+	UploadReadyImageRouteSecurityResolver       RouteSecurityResolver
+	UploadVariantOrigin                         uploads.VariantOriginAuthority
+	UploadVariantOriginRouteSecurityResolver    RouteSecurityResolver
 	AdminService                                *apiversioning.AdminService
 	AdminContextResolver                        AdminContextResolver
 	InternalContractBearerTokenSHA256           string
@@ -93,14 +104,16 @@ type RouteSecurityContext struct {
 type adminActorContextKey struct{}
 
 func New(info buildinfo.Info) http.Handler {
-	return NewWithOptions(info, Options{Environment: api.EnvironmentLocal, Listener: api.ListenerInternal})
+	return NewWithOptions(info, Options{Environment: api.EnvironmentLocal})
 }
 
 func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 	if options.Environment == "" {
 		options.Environment = api.EnvironmentLocal
 	}
-	if options.Listener == "" {
+	inventoryListener := options.Listener
+	if inventoryListener == "" {
+		inventoryListener = listenerCombinedCompatibility
 		options.Listener = api.ListenerInternal
 	}
 	if options.Readiness == nil {
@@ -119,9 +132,10 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 	routeLimiter.Now = options.Now
 	metaPolicy, _ := committedRuntimeRateLimitPolicy("public.meta.read.v1")
 
-	router := chi.NewRouter()
+	router := newListenerRouter(inventoryListener, routeRecords)
 	router.Use(correlationMiddleware)
 	router.NotFound(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
 	})
 
@@ -407,6 +421,150 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 		catalogVisibilityRuntimeHandler(w, r)
 	}))
 
+	uploadHandlers := uploads.NewHTTPHandlers(uploads.HTTPHandlerConfig{
+		Creator:        options.UploadCreator,
+		Finalizer:      options.UploadFinalizer,
+		Access:         options.UploadAccess,
+		ResolveRequest: uploadRequestContextFromRouteSecurity,
+		Observability:  options.UploadObservability,
+	})
+	uploadRoutes := []struct {
+		method  string
+		path    string
+		handler http.HandlerFunc
+	}{
+		{method: http.MethodPost, path: "/v1/uploads/stock-sheets", handler: uploadHandlers.CreateStockSheet},
+		{method: http.MethodPost, path: "/v1/uploads/product-images", handler: uploadHandlers.CreateProductImage},
+		{method: http.MethodPost, path: "/v1/uploads/{upload_id}/finalize", handler: uploadHandlers.Finalize},
+		{method: http.MethodGet, path: "/v1/uploads/{upload_id}", handler: uploadHandlers.Metadata},
+		{method: http.MethodPost, path: "/v1/uploads/{upload_id}/cancel", handler: uploadHandlers.Cancel},
+	}
+	for _, uploadRoute := range uploadRoutes {
+		record := routeRecords[routeKey(uploadRoute.method, uploadRoute.path)]
+		idempotencyEvidence := "http_idempotency_middleware"
+		if record.IdempotencyStrategy == api.IdempotencyStrategyResourceRefresh {
+			idempotencyEvidence = "upload_handler_resource_refresh"
+		}
+		evidence := []runtimeRouteControlEvidence{
+			runtimeControlEvidence(runtimeControlTenant, "upload_authenticated_tenant_or_exact_support_scope"),
+			runtimeControlEvidence(runtimeControlObject, record.ObjectPredicate),
+			runtimeControlEvidence(runtimeControlRateLimit, "upload_route_rate_limit_policy"),
+			runtimeControlEvidence(runtimeControlAudit, "upload_transactional_audit"),
+		}
+		if runtimeRouteRequiresIdempotency(record) {
+			evidence = append(evidence, runtimeControlEvidence(runtimeControlIdempotency, idempotencyEvidence))
+		}
+		registerRuntimeRouteControls(controlPlan, record, evidence...)
+		uploadRouteOptions := options
+		if options.UploadRouteSecurityResolver != nil {
+			uploadRouteOptions.RouteSecurityResolver = options.UploadRouteSecurityResolver
+		} else if options.Environment == api.EnvironmentProduction {
+			uploadRouteOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+		}
+		runtimeHandler := withRouteSecurityControls(record, uploadRouteOptions, routeLimiter, func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+			uploadRoute.handler(w, r)
+		})
+		registered := withRouteLifecycle(record, options, func(w http.ResponseWriter, r *http.Request) {
+			if options.Listener != api.ListenerPublic {
+				writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+				return
+			}
+			runtimeHandler(w, r)
+		})
+		switch uploadRoute.method {
+		case http.MethodGet:
+			router.Get(uploadRoute.path, registered)
+		case http.MethodPost:
+			router.Post(uploadRoute.path, registered)
+		}
+	}
+
+	readinessHandlers := uploads.NewReadinessHTTPHandlers(uploads.ReadinessHTTPHandlerConfig{
+		Readiness: options.UploadReadiness, ResolveRequest: uploadRequestContextFromRouteSecurity, Observability: options.UploadObservability,
+	})
+	readinessRoutes := []struct {
+		path     string
+		handler  http.HandlerFunc
+		resolver RouteSecurityResolver
+	}{
+		{path: "/v1/internal/uploads/{upload_id}/ready-for-parse", handler: readinessHandlers.ReadyForParse, resolver: options.UploadReadyForParseRouteSecurityResolver},
+		{path: "/v1/internal/uploads/{upload_id}/ready-image", handler: readinessHandlers.ReadyImage, resolver: options.UploadReadyImageRouteSecurityResolver},
+	}
+	for _, readinessRoute := range readinessRoutes {
+		record := routeRecords[routeKey(http.MethodGet, readinessRoute.path)]
+		registerRuntimeRouteControls(controlPlan, record,
+			runtimeControlEvidence(runtimeControlTenant, "upload_readiness_service_tenant_scope"),
+			runtimeControlEvidence(runtimeControlObject, record.ObjectPredicate),
+			runtimeControlEvidence(runtimeControlRateLimit, "upload_readiness_rate_limit_policy"),
+			runtimeControlEvidence(runtimeControlAudit, "upload_readiness_transactional_audit"),
+		)
+		readinessOptions := options
+		if readinessRoute.resolver != nil {
+			readinessOptions.RouteSecurityResolver = readinessRoute.resolver
+		} else {
+			readinessOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+		}
+		runtimeHandler := withRouteSecurityControls(record, readinessOptions, routeLimiter, func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+			readinessRoute.handler(w, r)
+		})
+		router.Get(readinessRoute.path, withRouteLifecycle(record, options, func(w http.ResponseWriter, r *http.Request) {
+			if options.Listener != api.ListenerInternal {
+				writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+				return
+			}
+			if !internalAPIVersionAllowed(r, options) {
+				writeProblem(w, r, api.NewProblem("api.internal_version_unsupported", requestIDFromResponse(w), nil, map[string]any{"required_internal_api_version": apiversioning.InternalAPIVersion}), nil)
+				return
+			}
+			runtimeHandler(w, r)
+		}))
+	}
+
+	variantOriginHandlers := uploads.NewVariantOriginHTTPHandlers(options.UploadVariantOrigin)
+	variantOriginRoutes := []struct {
+		path    string
+		handler http.HandlerFunc
+	}{
+		{path: "/v1/internal/uploads/variant-origin/{variant_ref}", handler: variantOriginHandlers.Origin},
+		{path: "/v1/internal/uploads/variant-authorize/{variant_ref}", handler: variantOriginHandlers.Authorize},
+	}
+	for _, originRoute := range variantOriginRoutes {
+		record := routeRecords[routeKey(http.MethodGet, originRoute.path)]
+		registerRuntimeRouteControls(controlPlan, record,
+			runtimeControlEvidence(runtimeControlTenant, "upload_variant_origin_fixed_service_scope"),
+			runtimeControlEvidence(runtimeControlObject, record.ObjectPredicate),
+			runtimeControlEvidence(runtimeControlRateLimit, "upload_variant_origin_rate_limit_policy"),
+			runtimeControlEvidence(runtimeControlAudit, "upload_variant_origin_transactional_audit"),
+		)
+		originOptions := options
+		if options.UploadVariantOriginRouteSecurityResolver != nil {
+			originOptions.RouteSecurityResolver = options.UploadVariantOriginRouteSecurityResolver
+		} else {
+			originOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+		}
+		runtimeHandler := withRouteSecurityControls(record, originOptions, routeLimiter, func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+			originRoute.handler(w, r)
+		})
+		lifecycleHandler := withRouteLifecycle(record, options, func(w http.ResponseWriter, r *http.Request) {
+			if options.Listener != api.ListenerInternal {
+				writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+				return
+			}
+			if !internalAPIVersionAllowed(r, options) {
+				writeProblem(w, r, api.NewProblem("api.internal_version_unsupported", requestIDFromResponse(w), nil, map[string]any{"required_internal_api_version": apiversioning.InternalAPIVersion}), nil)
+				return
+			}
+			runtimeHandler(w, r)
+		})
+		router.Get(originRoute.path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			lifecycleHandler(w, r)
+		})
+	}
+
 	sourceTruthGuardrailRecord := routeRecords[routeKey(http.MethodPost, "/v1/internal/source-truth/guardrails/check")]
 	registerRuntimeRouteControls(controlPlan, sourceTruthGuardrailRecord,
 		runtimeControlEvidence(runtimeControlTenant, "worker_source_tenant_context"),
@@ -509,7 +667,7 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 	)
 	router.Get("/v1/_meta/routes", withRouteLifecycle(routesRecord, options, func(w http.ResponseWriter, r *http.Request) {
 		startedAt := time.Now()
-		defer apiversioning.RecordRouteInventoryLatency("/v1/_meta/routes", time.Since(startedAt))
+		defer func() { apiversioning.RecordRouteInventoryLatency("/v1/_meta/routes", time.Since(startedAt)) }()
 		if !enforceRouteRateLimit(w, r, routeLimiter, metaPolicy, clientIP(r.RemoteAddr), routesRecord, options.IdempotencyAuditWriter) {
 			return
 		}
@@ -529,7 +687,7 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 	)
 	router.Get("/v1/_meta/api-namespaces", withRouteLifecycle(apiNamespacesRecord, options, func(w http.ResponseWriter, r *http.Request) {
 		startedAt := time.Now()
-		defer apiversioning.RecordRouteInventoryLatency("/v1/_meta/api-namespaces", time.Since(startedAt))
+		defer func() { apiversioning.RecordRouteInventoryLatency("/v1/_meta/api-namespaces", time.Since(startedAt)) }()
 		if !enforceRouteRateLimit(w, r, routeLimiter, metaPolicy, clientIP(r.RemoteAddr), apiNamespacesRecord, options.IdempotencyAuditWriter) {
 			return
 		}
@@ -820,11 +978,18 @@ func withAdminRouteControls(record api.RouteRecord, options Options, limiter *ra
 
 func withRouteSecurityControls(record api.RouteRecord, options Options, limiter *ratelimit.Limiter, next http.HandlerFunc) http.HandlerFunc {
 	handler := next
+	if runtimeRouteRequiresIdempotency(record) {
+		if record.IdempotencyStrategy == api.IdempotencyStrategyResourceRefresh {
+			handler = requireRouteIdempotencyKey(record, handler)
+		} else {
+			handler = withDurableRouteIdempotency(record, options, handler)
+		}
+	}
+	// Object authorization must execute for every attempt, including stored
+	// response replays. Wrapping idempotency here prevents a completed record
+	// from bypassing current object existence, ownership, or exact-scope checks.
 	if runtimeRouteRequiresObjectAuthorization(record) {
 		handler = withRouteObjectAuthorization(record, options, handler)
-	}
-	if runtimeRouteRequiresIdempotency(record) {
-		handler = withDurableRouteIdempotency(record, options, handler)
 	}
 	if runtimeRouteRequiresRateLimit(record) {
 		handler = withRouteRateLimit(record, options, limiter, func(r *http.Request) string {
@@ -873,6 +1038,26 @@ func catalogReadScopeFromRouteSecurity(r *http.Request) (catalog.PublishedReadSc
 			security.Actor.TenantID,
 			security.Object.TenantID,
 		},
+	}, nil
+}
+
+func uploadRequestContextFromRouteSecurity(r *http.Request) (uploads.UploadRequestContext, error) {
+	security, ok := storefrontRouteSecurityContext(r)
+	if !ok || strings.TrimSpace(security.Actor.ID) == "" || strings.TrimSpace(security.Actor.Type) == "" ||
+		strings.TrimSpace(security.Object.TenantID) == "" || strings.TrimSpace(security.Object.StoreID) == "" ||
+		strings.TrimSpace(security.Object.OutletID) == "" {
+		return uploads.UploadRequestContext{}, errors.New("tenant.required")
+	}
+	return uploads.UploadRequestContext{
+		Scope: uploads.Scope{
+			TenantID: security.Object.TenantID,
+			StoreID:  security.Object.StoreID,
+			OutletID: security.Object.OutletID,
+		},
+		ActorType: security.Actor.Type,
+		ActorID:   security.Actor.ID,
+		RequestID: strings.TrimSpace(r.Header.Get(api.RequestIDHeader)),
+		TraceID:   strings.TrimSpace(r.Header.Get(api.TraceparentHeader)),
 	}, nil
 }
 
@@ -1957,10 +2142,28 @@ func withRouteIdempotency(record api.RouteRecord, options Options, next http.Han
 		TTL:                10 * time.Minute,
 		AuditWriter:        options.IdempotencyAuditWriter,
 		ReplayEvidenceHash: routeReplayEvidenceHash(record),
+		ReplayHeaders:      routeIdempotencyReplayHeaders(record),
 		CanonicalizeBody:   routeIdempotencyBodyCanonicalizer(record),
 		MaxBodyBytes:       routeIdempotencyMaxBodyBytes(record),
 	}, http.HandlerFunc(next))
 	return handler.ServeHTTP
+}
+
+func routeIdempotencyReplayHeaders(record api.RouteRecord) func(idempotency.Record) http.Header {
+	if record.IdempotencyStrategy != api.IdempotencyStrategyStoredResponse ||
+		!strings.HasPrefix(record.Path, "/v1/uploads/") {
+		return nil
+	}
+	return func(stored idempotency.Record) http.Header {
+		contentType := "application/json"
+		if stored.ResponseStatus >= http.StatusBadRequest {
+			contentType = api.ProblemContentType
+		}
+		return http.Header{
+			"Cache-Control": []string{"no-store"},
+			"Content-Type":  []string{contentType},
+		}
+	}
 }
 
 func withDurableRouteIdempotency(record api.RouteRecord, options Options, next http.HandlerFunc) http.HandlerFunc {
@@ -2296,7 +2499,7 @@ func valueOrUnknown(value string, fallback string) string {
 func writeRateLimitAudit(r *http.Request, record api.RouteRecord, policy ratelimit.Policy, writer audit.Writer) error {
 	failClosed := rateLimitAuditFailClosed(record, policy)
 	startedAt := time.Now()
-	defer recordStorefrontAuditDuration("rate_limit", time.Since(startedAt))
+	defer func() { recordStorefrontAuditDuration("rate_limit", time.Since(startedAt)) }()
 	observability.RecordRuntimeTraceSpan(r.Header.Get(api.TraceparentHeader), "api.audit_write", map[string]string{
 		"request_id":  r.Header.Get(api.RequestIDHeader),
 		"audit_event": "rate_limit.exceeded",
@@ -2405,12 +2608,38 @@ func routeReplayEvidenceHash(record api.RouteRecord) func(*http.Request, []byte)
 	}
 	return func(r *http.Request, _ []byte) string {
 		material := idempotencyEvidenceMaterial(r)
+		if objectMaterial := routeReplayObjectEvidenceMaterial(r, record); objectMaterial != "" {
+			material += "\x00route-object\x00" + objectMaterial
+		}
 		if material == "" {
 			return ""
 		}
 		sum := sha256.Sum256([]byte("route-idempotency-evidence-v1\x00" + record.OperationID + "\x00" + material))
 		return "sha256:" + hex.EncodeToString(sum[:])
 	}
+}
+
+func routeReplayObjectEvidenceMaterial(r *http.Request, record api.RouteRecord) string {
+	if !runtimeRouteRequiresObjectAuthorization(record) {
+		return ""
+	}
+	security, ok := storefrontRouteSecurityContext(r)
+	if !ok {
+		return ""
+	}
+	object := security.Object
+	return strings.Join([]string{
+		object.Type,
+		object.ID,
+		object.TenantID,
+		object.StoreID,
+		object.OutletID,
+		object.SupportCaseID,
+		object.OwnerActorID,
+		object.AssignedActorID,
+		strconv.FormatBool(object.Exists),
+		strconv.FormatBool(object.SoftDeleted),
+	}, "\x00")
 }
 
 func routeIdempotencyBodyCanonicalizer(record api.RouteRecord) func([]byte) ([]byte, error) {

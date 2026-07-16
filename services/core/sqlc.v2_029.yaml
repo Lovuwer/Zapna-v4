@@ -1,0 +1,47 @@
+version: "2"
+sql:
+  - engine: postgresql
+    queries:
+      - internal/db/queries/v2_029_uploads.sql
+    schema: migrations
+    gen:
+      go:
+        package: v2029sqlc
+        out: internal/db/v2029sqlc
+        sql_package: pgx/v5
+        emit_interface: true
+        emit_empty_slices: true
+        omit_unused_structs: true
+        rename:
+          content_sha256: ContentSHA256
+          content_sha256s: ContentSHA256s
+          variant_ids: VariantIDs
+        overrides:
+          - db_type: uuid
+            go_type: string
+          - db_type: uuid
+            nullable: true
+            go_type:
+              import: database/sql
+              type: NullString
+          - db_type: timestamptz
+            go_type:
+              import: time
+              type: Time
+          - db_type: timestamptz
+            nullable: true
+            go_type:
+              import: database/sql
+              type: NullTime
+          - db_type: pg_catalog.int8
+            go_type: int64
+          - db_type: pg_catalog.int8
+            nullable: true
+            go_type:
+              import: database/sql
+              type: NullInt64
+          - db_type: text
+            nullable: true
+            go_type:
+              import: database/sql
+              type: NullString

@@ -1,0 +1,72 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+	metrics
+	servers :{$ZAPNA_STORAGE_PORT:8333} {
+		name storage_ingress
+		protocols h1 h2
+		timeouts {
+			read_body {$ZAPNA_STORAGE_REQUEST_BODY_TIMEOUT:15m}
+			read_header 10s
+			write 15m
+			idle 30s
+		}
+	}
+	servers :{$ZAPNA_STORAGE_DRAIN_PORT:9443} {
+		name storage_drain_metrics
+		protocols h1 h2
+		timeouts {
+			read_header 5s
+			write 5s
+			idle 10s
+		}
+	}
+	log {
+		exclude http.log.error
+	}
+	log safe_proxy_errors {
+		output stdout
+		format append {
+			fields {
+				event zapna_storage_upstream_failure
+			}
+			wrap filter {
+				fields {
+					request delete
+					err_trace delete
+				}
+				wrap json
+			}
+		}
+		level ERROR
+		include http.log.error
+	}
+}
+
+https://:{$ZAPNA_STORAGE_PORT:8333} {
+	tls /run/secrets/storage_ingress_tls_cert /run/secrets/storage_ingress_tls_key
+
+	@health path /healthz
+	respond @health 200
+
+	@bucket_key_requested header X-Amz-Server-Side-Encryption-Bucket-Key-Enabled *
+	respond @bucket_key_requested 400
+
+	reverse_proxy https://seaweed:8333 {
+		header_up Host {hostport}
+		transport http {
+			tls_trust_pool file /run/secrets/internal_ca_cert
+			tls_server_name seaweed
+			dial_timeout 5s
+			response_header_timeout 30s
+		}
+	}
+}
+
+https://:{$ZAPNA_STORAGE_DRAIN_PORT:9443} {
+	tls /run/secrets/storage_ingress_tls_cert /run/secrets/storage_ingress_tls_key
+	metrics /internal/storage-drain/metrics
+	@not_drain_metrics not path /internal/storage-drain/metrics
+	respond @not_drain_metrics 404
+}

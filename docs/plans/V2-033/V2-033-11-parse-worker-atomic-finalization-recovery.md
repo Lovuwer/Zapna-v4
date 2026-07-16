@@ -16,6 +16,12 @@
 
 The active V2-033 state machine controls. Supplemental retry/checkpoint mechanics may be adopted only where they use active states and do not introduce old buffers, certifications, events, or adapter concepts.
 
+## Integration Status
+
+The required `ReadyStockSheetSourceService.Open` boundary is present in merged
+`main` at `ab7847b5c0e9926d768c8d34a4aea689a4a452af`. This plan must consume that
+verified source directly and must not expose or recreate its storage authority.
+
 ## Files
 
 - Create: `services/core/internal/importparser/worker.go`

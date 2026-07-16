@@ -16,6 +16,15 @@
 
 The active V2-033 spec controls. Before editing, prove the accepted V2-029 implementation exposes a clean `stock_sheet` readiness DTO with upload ID, tenant/store/outlet, checksum, detected type, final size, safe state, and an internal byte-handle abstraction. If absent, mark this plan blocked; do not create a parallel upload table, object-store client, signed-URL flow, or V2-033 stub that can ship independently.
 
+## Integration Status
+
+PR #3 merged the accepted V2-029 consumer boundary into `main` at
+`ab7847b5c0e9926d768c8d34a4aea689a4a452af`. `UploadReadinessService.ReadyForParse`
+provides the safe `StockSheetReadiness` metadata, and
+`ReadyStockSheetSourceService.Open` provides the verified stock-sheet byte
+source for Plan 11. Plans 09-16 are therefore unblocked; Plan 17 remains gated
+on the remaining V2-029 production-readiness completion.
+
 ## Files
 
 - Create: `services/core/internal/importparser/upload_reader.go`

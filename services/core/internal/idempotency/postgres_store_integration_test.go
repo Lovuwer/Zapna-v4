@@ -3,6 +3,7 @@ package idempotency
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -70,16 +71,18 @@ func TestPostgresIdempotencyStoreAndAuditIntegration(t *testing.T) {
 	var idempotencyRows int
 	var replayAudits int
 	var keyReuseAudits int
+	var storedJSON string
+	var storedBytes []byte
 	err = db.WithTenant(ctx, pool, db.TenantContext{
 		TenantID:  postgresTestTenantID,
 		RequestID: "33333333-3333-4333-8333-333333333334",
 		ActorID:   postgresTestActorID,
 	}, func(ctx context.Context, tx db.Tx) error {
 		if err := tx.QueryRow(ctx, `
-			SELECT count(*)
+			SELECT count(*), max(response_body::text), max(encode(response_body_bytes, 'hex'))
 			FROM idempotency_record
 			WHERE scope = $1 AND key = $2 AND state = 'completed' AND response_status = 201
-		`, scope, key).Scan(&idempotencyRows); err != nil {
+		`, scope, key).Scan(&idempotencyRows, &storedJSON, &storedBytes); err != nil {
 			return err
 		}
 		if err := tx.QueryRow(ctx, `
@@ -102,6 +105,12 @@ func TestPostgresIdempotencyStoreAndAuditIntegration(t *testing.T) {
 	}
 	if idempotencyRows != 1 || replayAudits != 1 || keyReuseAudits != 1 {
 		t.Fatalf("durable evidence rows idempotency=%d replay_audit=%d key_reuse_audit=%d, want 1/1/1", idempotencyRows, replayAudits, keyReuseAudits)
+	}
+	if err := store.CompleteInProgress(ctx, postgresTestTenantID, scope, key, 202, []byte(`{"overwritten":true}`)); !errors.Is(err, ErrRecordNotFound) {
+		t.Fatalf("outer compare-and-set completion error = %v, want ErrRecordNotFound", err)
+	}
+	if storedJSON != `{"created": true}` || string(storedBytes) != "7b2263726561746564223a747275657d" {
+		t.Fatalf("dual-written response json=%q bytes_hex=%q", storedJSON, storedBytes)
 	}
 }
 
@@ -162,6 +171,14 @@ func TestPostgresBeginPreservesExpiredRecordsOnRetentionHold(t *testing.T) {
 	if result.Outcome != BeginKeyReuse || result.Record.RequestHash != oldHash {
 		t.Fatalf("held expired record begin = %#v, want key reuse against preserved old record", result)
 	}
+	historicalReplay, err := NewPostgresStore(pool).Begin(ctx, Record{
+		TenantID: postgresTestTenantID, Scope: scope, Key: key, RequestHash: oldHash,
+		ActorType: "customer", ActorID: postgresTestActorID,
+		RequestID: "33333333-3333-4333-8333-333333333345", ExpiresAt: now.Add(time.Hour),
+	})
+	if err != nil || historicalReplay.Outcome != BeginReplay || !strings.Contains(string(historicalReplay.Record.ResponseBody), `"held"`) {
+		t.Fatalf("historical JSONB fallback = %#v, err=%v", historicalReplay, err)
+	}
 
 	var oldRows, newRows int
 	err = db.WithTenant(ctx, pool, db.TenantContext{
@@ -186,6 +203,91 @@ func TestPostgresBeginPreservesExpiredRecordsOnRetentionHold(t *testing.T) {
 	}
 	if oldRows != 1 || newRows != 0 {
 		t.Fatalf("held idempotency rows old=%d new=%d, want preserved old and no replacement", oldRows, newRows)
+	}
+}
+
+func TestPostgresResourceRefreshCompletionIsTransactionalAndCarriesNoStoredResponse(t *testing.T) {
+	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("ZAPNA_TEST_DATABASE_URL is not set")
+	}
+
+	ctx := context.Background()
+	runPostgresMigrations(t, dsn)
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect test database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+
+	now := time.Now().UTC()
+	record := Record{
+		TenantID:    postgresTestTenantID,
+		Scope:       "upload.create.stock_sheet.v1." + now.Format("20060102T150405.000000000"),
+		Key:         "idem-upload-resource-refresh",
+		RequestHash: "sha256:resource-refresh",
+		ActorType:   "tenant_member",
+		ActorID:     postgresTestActorID,
+		RequestID:   "33333333-3333-4333-8333-333333333351",
+		ExpiresAt:   now.Add(time.Hour),
+	}
+	store := NewPostgresStore(pool)
+	err = db.WithTenant(ctx, pool, db.TenantContext{
+		TenantID:  record.TenantID,
+		RequestID: record.RequestID,
+		ActorID:   record.ActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		result, err := store.BeginTx(ctx, tx, record)
+		if err != nil {
+			return err
+		}
+		if result.Outcome != BeginStarted {
+			t.Fatalf("transactional begin = %#v, want started", result)
+		}
+		return store.CompleteResourceTx(ctx, tx, ResourceCompletion{
+			TenantID:     record.TenantID,
+			Scope:        record.Scope,
+			Key:          record.Key,
+			ResourceType: "upload_object",
+			ResourceID:   "55555555-5555-4555-8555-555555555555",
+		})
+	})
+	if err != nil {
+		t.Fatalf("complete resource transaction: %v", err)
+	}
+
+	replay, err := store.Begin(ctx, record)
+	if err != nil {
+		t.Fatalf("begin resource replay: %v", err)
+	}
+	if replay.Outcome != BeginReplay {
+		t.Fatalf("resource replay outcome = %q, want replay", replay.Outcome)
+	}
+	if replay.Record.ResourceType != "upload_object" || replay.Record.ResourceID != "55555555-5555-4555-8555-555555555555" {
+		t.Fatalf("resource replay = %#v, want exact upload binding", replay.Record)
+	}
+	if replay.Record.ResponseStatus != 0 || len(replay.Record.ResponseBody) != 0 {
+		t.Fatalf("resource replay persisted response bytes: status=%d body=%q", replay.Record.ResponseStatus, replay.Record.ResponseBody)
+	}
+
+	var responseStatus sql.NullInt32
+	var responseBody []byte
+	err = db.WithTenant(ctx, pool, db.TenantContext{
+		TenantID:  record.TenantID,
+		RequestID: "33333333-3333-4333-8333-333333333352",
+		ActorID:   record.ActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT response_status, response_body
+			FROM idempotency_record
+			WHERE tenant_id = $1 AND scope = $2 AND key = $3
+		`, record.TenantID, record.Scope, record.Key).Scan(&responseStatus, &responseBody)
+	})
+	if err != nil {
+		t.Fatalf("inspect resource replay persistence: %v", err)
+	}
+	if responseStatus.Valid || responseBody != nil {
+		t.Fatalf("resource completion stored response payload: status=%#v body=%q", responseStatus, responseBody)
 	}
 }
 

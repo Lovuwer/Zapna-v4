@@ -187,6 +187,41 @@ test("forbidden scanner allows gate requirements, fixtures, and deferred wrapped
   assert.equal(checks.every((check) => check.status !== "fail"), true, JSON.stringify(checks.filter((check) => check.status === "fail"), null, 2));
 });
 
+test("forbidden scanner allows current V2-024 negative test requirements without masking active claims", async () => {
+  const path = "docs/plans/V2-024/V2-024-02-domain-validation-and-guards.md";
+  const text = await readFile(path, "utf8");
+  const currentPlanChecks = gate.checkForbiddenScopeText(path, text);
+
+  assert.equal(
+    currentPlanChecks.some((check) => check.code === "SOURCE-TRUTH-FORBIDDEN-SCOPE" && check.status === "fail"),
+    false,
+    JSON.stringify(currentPlanChecks.filter((check) => check.status === "fail"), null, 2),
+  );
+
+  const root = join(tmpdir(), "zapna-source-truth-guardrail-negative-test-active-claim");
+  await writeV2032Docs(root);
+  const negativeTestRequirement = "- [ ] Add failing tests proving no global dedup, global merge, marketplace moderation, POS/ERP authority, AI direct publish, search authority, order lifecycle, payment, picker, or rider behavior is exposed from `internal/catalog`.";
+  const activeClaimPath = "docs/plans/V2-024/negative-test-active-claim.md";
+  await writeFileAt(root, activeClaimPath, `${negativeTestRequirement} Frappe is in Phase 1 scope.\n`);
+
+  const activeClaimChecks = await gate.collectSourceTruthGuardrailChecks(root, "V2-032");
+  assert.equal(
+    activeClaimChecks.some((check) => check.code === "SOURCE-TRUTH-FORBIDDEN-SCOPE" && check.status === "fail" && check.metadata?.forbidden_class === "frappe_erpnext_posnext" && check.paths.includes(activeClaimPath)),
+    true,
+    JSON.stringify(activeClaimChecks.filter((check) => check.status === "fail"), null, 2),
+  );
+
+  const unsupportedActiveClaimPath = "docs/plans/V2-024/negative-test-unsupported-active-claim.md";
+  await writeFileAt(root, unsupportedActiveClaimPath, `${negativeTestRequirement} Frappe is supported for Phase 1.\n`);
+
+  const unsupportedActiveClaimChecks = await gate.collectSourceTruthGuardrailChecks(root, "V2-032");
+  assert.equal(
+    unsupportedActiveClaimChecks.some((check) => check.code === "SOURCE-TRUTH-FORBIDDEN-SCOPE" && check.status === "fail" && check.metadata?.forbidden_class === "frappe_erpnext_posnext" && check.paths.includes(unsupportedActiveClaimPath)),
+    true,
+    JSON.stringify(unsupportedActiveClaimChecks.filter((check) => check.status === "fail"), null, 2),
+  );
+});
+
 test("forbidden scanner catches active forbidden claims in wrapped prose", () => {
   const cases = [
     ["ai_direct_publish", "Gemini may direct\npublish catalog rows during Phase 1."],

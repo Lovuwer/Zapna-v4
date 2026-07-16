@@ -2,7 +2,6 @@ package authstepup
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
@@ -131,15 +130,9 @@ func (g *ProtectedRouteGuard) GuardProtectedRoute(ctx context.Context, request P
 	if !targetDecision.Allowed {
 		return g.recordProtectedRouteDenial(ctx, request, nil, targetDecision)
 	}
-	matches, err := VerifyTargetHash(ctx, g.PepperProvider, target, diagnostic.Claims.TargetHash)
-	if err != nil {
-		if errors.Is(err, ErrPepperUnavailable) {
-			return g.recordProtectedRouteDenial(ctx, request, nil, TargetHashUnavailableDecision(err))
-		}
-		return g.recordProtectedRouteDenial(ctx, request, nil, targetMismatchDecision("stored_target_hash_invalid"))
-	}
-	if !matches {
-		return g.recordProtectedRouteDenial(ctx, request, nil, targetMismatchDecision("stored_target_hash_mismatch"))
+	targetHashDecision, err := verifyStoredTargetHash(ctx, g.PepperProvider, target, diagnostic.Claims.TargetHash)
+	if err != nil || !targetHashDecision.Allowed {
+		return g.recordProtectedRouteDenial(ctx, request, nil, targetHashDecision)
 	}
 	consumeAttempted = true
 	consumeDecision, err := g.TokenConsumer.ConsumeStepUpToken(ctx, StepUpTokenConsumeRequest{Proof: StepUpProofRequest{
