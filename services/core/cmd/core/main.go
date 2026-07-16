@@ -3605,7 +3605,9 @@ func parseRunDownstreamServicesConfigured(config runtimeConfig) bool {
 		config.ParseHandoffTokenHash, config.ParseHandoffActorID,
 		config.ParseHandoffTenantID, config.ParseHandoffStoreID, config.ParseHandoffOutletID,
 	)
-	return mapping && handoff && config.ParseSampleTokenHash != config.ParseHandoffTokenHash && config.ParseSampleActorID != config.ParseHandoffActorID
+	tokenHashes := append(privilegedServiceTokenHashes(config), config.ParseSampleTokenHash, config.ParseHandoffTokenHash)
+	actorIDs := append(privilegedServiceActorIDs(config), config.ParseSampleActorID, config.ParseHandoffActorID)
+	return mapping && handoff && nonEmptyValuesAreDistinct(tokenHashes...) && nonEmptyValuesAreDistinct(actorIDs...)
 }
 
 func parseRunDownstreamServiceConfigured(tokenHash, actorID, tenantID, storeID, outletID string) bool {

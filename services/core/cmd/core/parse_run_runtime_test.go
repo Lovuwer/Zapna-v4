@@ -160,6 +160,72 @@ func TestImportParseRunSampleHandoffProductionParserRequiresDistinctServices(t *
 	}
 }
 
+func TestImportParseRunSampleHandoffProductionCredentialsRejectPrivilegedIdentityCollisions(t *testing.T) {
+	tokenFields := []struct {
+		name string
+		set  func(*runtimeConfig, string)
+	}{
+		{name: "admin", set: func(config *runtimeConfig, value string) { config.AdminBearerTokenSHA256 = value }},
+		{name: "upload parse readiness", set: func(config *runtimeConfig, value string) { config.UploadReadyForParseTokenHash = value }},
+		{name: "upload image readiness", set: func(config *runtimeConfig, value string) { config.UploadReadyImageTokenHash = value }},
+		{name: "upload variant source", set: func(config *runtimeConfig, value string) { config.UploadVariantOriginTokenHash = value }},
+		{name: "source truth guardrail", set: func(config *runtimeConfig, value string) { config.SourceTruthGuardrailTokenHash = value }},
+		{name: "source truth diagnostics", set: func(config *runtimeConfig, value string) { config.SourceTruthDiagnosticsTokenHash = value }},
+		{name: "catalog read", set: func(config *runtimeConfig, value string) { config.CatalogReadTokenHash = value }},
+		{name: "catalog publish", set: func(config *runtimeConfig, value string) { config.CatalogPublishTokenHash = value }},
+		{name: "catalog snapshot", set: func(config *runtimeConfig, value string) { config.CatalogSnapshotTokenHash = value }},
+	}
+	actorFields := []struct {
+		name string
+		set  func(*runtimeConfig, string)
+	}{
+		{name: "upload parse readiness", set: func(config *runtimeConfig, value string) { config.UploadReadyForParseActorID = value }},
+		{name: "upload image readiness", set: func(config *runtimeConfig, value string) { config.UploadReadyImageActorID = value }},
+		{name: "upload variant source", set: func(config *runtimeConfig, value string) { config.UploadVariantOriginActorID = value }},
+		{name: "source truth diagnostics", set: func(config *runtimeConfig, value string) { config.SourceTruthDiagnosticsActorID = value }},
+		{name: "catalog read", set: func(config *runtimeConfig, value string) { config.CatalogReadActorID = value }},
+		{name: "catalog publish", set: func(config *runtimeConfig, value string) { config.CatalogPublishActorID = value }},
+		{name: "catalog snapshot", set: func(config *runtimeConfig, value string) { config.CatalogSnapshotActorID = value }},
+		{name: "upload finalizer", set: func(config *runtimeConfig, value string) { config.UploadFinalizerActorID = value }},
+	}
+	downstreamTokens := []struct {
+		name  string
+		value func(runtimeConfig) string
+	}{
+		{name: "mapping", value: func(config runtimeConfig) string { return config.ParseSampleTokenHash }},
+		{name: "handoff", value: func(config runtimeConfig) string { return config.ParseHandoffTokenHash }},
+	}
+	downstreamActors := []struct {
+		name  string
+		value func(runtimeConfig) string
+	}{
+		{name: "mapping", value: func(config runtimeConfig) string { return config.ParseSampleActorID }},
+		{name: "handoff", value: func(config runtimeConfig) string { return config.ParseHandoffActorID }},
+	}
+	for _, field := range tokenFields {
+		for _, downstream := range downstreamTokens {
+			t.Run(downstream.name+" token aliases "+field.name, func(t *testing.T) {
+				config := parseRunDownstreamConfigForTest()
+				field.set(&config, downstream.value(config))
+				if parseRunDownstreamServicesConfigured(config) {
+					t.Fatal("privileged token alias was accepted")
+				}
+			})
+		}
+	}
+	for _, field := range actorFields {
+		for _, downstream := range downstreamActors {
+			t.Run(downstream.name+" actor aliases "+field.name, func(t *testing.T) {
+				config := parseRunDownstreamConfigForTest()
+				field.set(&config, downstream.value(config))
+				if parseRunDownstreamServicesConfigured(config) {
+					t.Fatal("privileged actor alias was accepted")
+				}
+			})
+		}
+	}
+}
+
 func validParseRunDownstreamEnvironmentForTest() testEnv {
 	return testEnv{
 		"ZAPNA_CORE_IMPORT_PARSER_MAPPING_SAMPLE_SERVICE_TOKEN_SHA256":  sha256Hex("mapping-token"),

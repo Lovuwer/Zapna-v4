@@ -6,6 +6,8 @@
 - `go test ./internal/api ./internal/httpserver -run "Test.*ParseRun.*(Sample|Handoff|Scrub)" -count=1` exited `1`: both internal route records and their distinct security-resolver options were absent.
 - `go test ./cmd/core -run "Test.*ImportParseRun.*(Sample|Handoff)" -count=1` exited `1`: production token configuration and route-security wiring were absent.
 - `go test ./internal/importparser -run "TestParseRunScrubIsDeterministic" -count=1` exited `1`: a non-canonical `stock_quantity` value reached the safe sample.
+- Repair RED: `go test ./internal/importparser -run "TestParseRunScrubFailClosedBoundaryProtectsSampleAndHandoff" -count=1` exited `1`. Payment IDs, cloud keys, JWTs, schemeless object references, and apostrophe/DDE formulas reached downstream responses, while a valid EAN was misclassified as PII.
+- Repair RED: `go test ./cmd/core -run "TestImportParseRunSampleHandoffProductionCredentialsRejectPrivilegedIdentityCollisions" -count=1` exited `1`. Mapping and handoff token hashes and actor IDs could alias every established privileged runtime identity in the table.
 
 ## GREEN
 
@@ -14,5 +16,8 @@
 - The strict DTO allowlist excludes raw values, object/storage authority, filenames, formulas, image references, unknown fields, approval/apply instructions, and callable tool authority.
 - Removed-value hashes use only row hash, source coordinate, and stable removal code; removed bytes never enter the hash.
 - Handoff fetch is bounded at parser maximum plus one, filters to staged rows, and fails closed unless returned staged references exactly match the frozen staged count.
+- Repair GREEN: one field-aware fail-closed boundary now classifies headers and every sample/handoff candidate. It rejects formatted Indian PII, payment/card IDs, bare credentials, JWT/cloud keys, schemeless object references, formula/DDE variants, oversized values, and image references while preserving checksum-valid EAN/GTIN values.
+- Repair GREEN: the existing `nonEmptyValuesAreDistinct` validator now consumes one shared established-privilege inventory, and both downstream identities are checked against that inventory without adding a parallel validator.
+- Repair GREEN: public removal hashes remain derived only from row hash, coordinate, and stable removal code; hostile-value substitution leaves the removal hash unchanged.
 
 OpenAPI and generated TypeScript client work remains owned by Plan 17.

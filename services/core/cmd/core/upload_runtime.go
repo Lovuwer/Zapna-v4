@@ -490,15 +490,8 @@ func uploadVariantOriginConfigured(config runtimeConfig) bool {
 	return validServiceTokenSHA256(config.UploadVariantOriginTokenHash) &&
 		config.UploadVariantOriginActorID == uploads.VariantOriginActorID && scope.CanonicalUUIDs() &&
 		spool != "" && filepath.IsAbs(spool) && filepath.Clean(spool) == spool &&
-		nonEmptyValuesAreDistinct(
-			config.UploadVariantOriginTokenHash, config.UploadReadyForParseTokenHash, config.UploadReadyImageTokenHash,
-			config.AdminBearerTokenSHA256, config.SourceTruthGuardrailTokenHash, config.SourceTruthDiagnosticsTokenHash,
-			config.CatalogReadTokenHash, config.CatalogPublishTokenHash, config.CatalogSnapshotTokenHash,
-		) && nonEmptyValuesAreDistinct(
-		config.UploadVariantOriginActorID, config.UploadReadyForParseActorID, config.UploadReadyImageActorID,
-		config.SourceTruthDiagnosticsActorID, config.CatalogReadActorID, config.CatalogPublishActorID,
-		config.CatalogSnapshotActorID, config.UploadFinalizerActorID,
-	)
+		nonEmptyValuesAreDistinct(privilegedServiceTokenHashes(config)...) &&
+		nonEmptyValuesAreDistinct(privilegedServiceActorIDs(config)...)
 }
 
 func uploadS3StorageConfig(config runtimeConfig) uploads.S3StorageConfig {
@@ -592,19 +585,28 @@ func uploadS3ForbiddenEnvironmentRequested(lookup envLookup) bool {
 
 func uploadReadinessConsumerAuthConfigured(config runtimeConfig) bool {
 	return uploadReadinessServiceTokenConfigured(config, false) && uploadReadinessServiceTokenConfigured(config, true) &&
-		nonEmptyValuesAreDistinct(
-			config.UploadReadyForParseTokenHash, config.UploadReadyImageTokenHash,
-			config.AdminBearerTokenSHA256, config.SourceTruthGuardrailTokenHash, config.SourceTruthDiagnosticsTokenHash,
-			config.CatalogReadTokenHash, config.CatalogPublishTokenHash, config.CatalogSnapshotTokenHash,
-		) &&
-		nonEmptyValuesAreDistinct(
-			config.UploadReadyForParseActorID, config.UploadReadyImageActorID,
-			config.SourceTruthDiagnosticsActorID, config.CatalogReadActorID, config.CatalogPublishActorID,
-			config.CatalogSnapshotActorID, config.UploadFinalizerActorID,
-		) &&
+		nonEmptyValuesAreDistinct(privilegedServiceTokenHashes(config)...) &&
+		nonEmptyValuesAreDistinct(privilegedServiceActorIDs(config)...) &&
 		config.UploadReadyForParseTenantID == config.UploadReadyImageTenantID &&
 		config.UploadReadyForParseStoreID == config.UploadReadyImageStoreID &&
 		config.UploadReadyForParseOutletID == config.UploadReadyImageOutletID
+}
+
+func privilegedServiceTokenHashes(config runtimeConfig) []string {
+	return []string{
+		config.AdminBearerTokenSHA256,
+		config.UploadReadyForParseTokenHash, config.UploadReadyImageTokenHash, config.UploadVariantOriginTokenHash,
+		config.SourceTruthGuardrailTokenHash, config.SourceTruthDiagnosticsTokenHash,
+		config.CatalogReadTokenHash, config.CatalogPublishTokenHash, config.CatalogSnapshotTokenHash,
+	}
+}
+
+func privilegedServiceActorIDs(config runtimeConfig) []string {
+	return []string{
+		config.UploadReadyForParseActorID, config.UploadReadyImageActorID, config.UploadVariantOriginActorID,
+		config.SourceTruthDiagnosticsActorID, config.CatalogReadActorID, config.CatalogPublishActorID,
+		config.CatalogSnapshotActorID, config.UploadFinalizerActorID,
+	}
 }
 
 func nonEmptyValuesAreDistinct(values ...string) bool {

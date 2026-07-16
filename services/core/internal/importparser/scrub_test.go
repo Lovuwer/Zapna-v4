@@ -72,3 +72,100 @@ func TestParseRunScrubIsDeterministicAndRejectsOversizedOrFormulaCandidates(t *t
 		t.Fatalf("sample is not deterministic and scrubbed:\n%s\n%s", left, right)
 	}
 }
+
+func TestParseRunScrubFailClosedBoundaryProtectsSampleAndHandoff(t *testing.T) {
+	lineage := ParseRunDownstreamLineage{
+		ParseRunID: parseTestRunID, UploadSHA256: "sha256:" + parseTestSHA256,
+		ParserVersion: "v2-033-test.1", SourceFormat: SourceFormatCSV,
+		RowCountTotal: 1, RowCountStaged: 1, RowRefCount: 1,
+	}
+	rowHash := "sha256:" + strings.Repeat("b", 64)
+	values := map[string]*string{
+		string(CandidateItemCode):          readStringPtr("pay_1234567890abcdef"),
+		string(CandidateBarcode):           readStringPtr("8901234567890"),
+		string(CandidateDisplayName):       readStringPtr("+91 (98765) 43210"),
+		string(CandidateBrand):             readStringPtr("2345-6789-1234"),
+		string(CandidateCategory):          readStringPtr("merchant.name@upi"),
+		string(CandidatePackSize):          readStringPtr("buyer@example.test"),
+		string(CandidateUnit):              readStringPtr("221B Baker Street, Bengaluru 560001"),
+		string(CandidateMRPPaise):          readStringPtr("4111 1111 1111 1111"),
+		string(CandidateSellingPricePaise): readStringPtr("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signature"),
+		string(CandidateStockQuantity):     readStringPtr("cmd|'/C calc'!A0"),
+		string(CandidateTaxHints):          readStringPtr("bucket.example.test/private/stock.csv"),
+		string(CandidateActiveMarker):      readStringPtr("AKIAIOSFODNN7EXAMPLE"),
+		string(CandidateImageReference):    readStringPtr("private-bucket/images/item.png"),
+	}
+	headers := []string{
+		"EAN", "+91 (98765) 43210", "2345-6789-1234", "merchant.name@upi", "buyer@example.test",
+		"4111 1111 1111 1111", "AKIAIOSFODNN7EXAMPLE", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signature",
+		"bucket.example.test/private/stock.csv", "'=HYPERLINK(\"//evil.test\")", "cmd|'/C calc'!A0",
+		"221B Baker Street, Bengaluru 560001", strings.Repeat("x", 257),
+	}
+	sample, err := buildScrubbedSample(lineage, []ParseRunSampleInput{{
+		StagedRowID: "66666666-6666-4666-8666-666666666661", SourceSheetName: "csv", SourceRowNumber: 2,
+		SourceColumns: headers, NormalizedValues: values, RowHash: rowHash, RowState: RowStateStaged,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handoff, err := buildStagedHandoff(lineage, []ParseRunHandoffInput{{
+		StagedRowID: "66666666-6666-4666-8666-666666666661", NormalizedValues: values,
+		RowHash: rowHash, RowState: RowStateStaged,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sampleJSON, _ := json.Marshal(sample)
+	handoffJSON, _ := json.Marshal(handoff)
+	for _, forbidden := range []string{
+		"98765", "2345-6789", "merchant.name@upi", "buyer@example", "Baker Street", "4111 1111",
+		"pay_123", "eyJhbGci", "AKIA", "bucket.example", "HYPERLINK", "cmd|", strings.Repeat("x", 257), "image_reference",
+	} {
+		if strings.Contains(string(sampleJSON), forbidden) || strings.Contains(string(handoffJSON), forbidden) {
+			t.Fatalf("downstream response leaked %q:\n%s\n%s", forbidden, sampleJSON, handoffJSON)
+		}
+	}
+	if got := downstreamValue(sample.Rows[0].Candidates, string(CandidateBarcode)); got == nil || got.Value != "8901234567890" {
+		t.Fatalf("valid EAN barcode was removed: %#v", sample.Rows[0].Candidates)
+	}
+	if len(sample.Rows[0].Candidates) != len(handoff.Rows[0].Candidates) {
+		t.Fatalf("sample and handoff used different candidate boundaries: %#v / %#v", sample.Rows[0].Candidates, handoff.Rows[0].Candidates)
+	}
+	for index := range sample.Rows[0].Candidates {
+		left, right := sample.Rows[0].Candidates[index], handoff.Rows[0].Candidates[index]
+		if left != right || (left.Name != string(CandidateBarcode) && (left.RemovedCode == "" || left.RemovedHash == "")) {
+			t.Fatalf("candidate boundary mismatch or fail-open value: %#v / %#v", left, right)
+		}
+	}
+	changed := cloneCandidateValues(values)
+	changed[string(CandidateDisplayName)] = readStringPtr("+91 (99999) 99999")
+	second, err := buildScrubbedSample(lineage, []ParseRunSampleInput{{
+		StagedRowID: "66666666-6666-4666-8666-666666666661", SourceSheetName: "csv", SourceRowNumber: 2,
+		SourceColumns: headers, NormalizedValues: changed, RowHash: rowHash, RowState: RowStateStaged,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstRemoved := downstreamValue(sample.Rows[0].Candidates, string(CandidateDisplayName))
+	secondRemoved := downstreamValue(second.Rows[0].Candidates, string(CandidateDisplayName))
+	if firstRemoved == nil || secondRemoved == nil || firstRemoved.RemovedHash != secondRemoved.RemovedHash {
+		t.Fatalf("removed hash depended on removed bytes: %#v / %#v", firstRemoved, secondRemoved)
+	}
+}
+
+func downstreamValue(values []SafeDownstreamValue, name string) *SafeDownstreamValue {
+	for index := range values {
+		if values[index].Name == name {
+			return &values[index]
+		}
+	}
+	return nil
+}
+
+func cloneCandidateValues(values map[string]*string) map[string]*string {
+	cloned := make(map[string]*string, len(values))
+	for key, value := range values {
+		cloned[key] = value
+	}
+	return cloned
+}

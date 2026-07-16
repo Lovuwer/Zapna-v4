@@ -20,6 +20,41 @@
       "command": "git diff --check",
       "exit_code": 0,
       "summary": "no whitespace errors before evidence staging"
+    },
+    {
+      "command": "Push-Location services/core; go test ./internal/importparser -run \"TestParseRunScrubFailClosedBoundaryProtectsSampleAndHandoff\" -count=1; $code=$LASTEXITCODE; Pop-Location; exit $code",
+      "exit_code": 0,
+      "summary": "importparser 2.215s; hostile headers/candidates, shared sample/handoff output, valid EAN survival, and removed-byte-independent hashes"
+    },
+    {
+      "command": "Push-Location services/core; go test ./cmd/core -run \"TestImportParseRunSampleHandoffProductionCredentialsRejectPrivilegedIdentityCollisions\" -count=1; $code=$LASTEXITCODE; Pop-Location; exit $code",
+      "exit_code": 0,
+      "summary": "cmd/core 3.253s; table-driven mapping/handoff token and actor collisions against established privileged identities all fail closed"
+    },
+    {
+      "command": "Push-Location services/core; go test ./internal/importparser ./internal/api ./internal/httpserver -run \"Test.*ParseRun.*(Sample|Handoff|Scrub)\" -count=1; $code=$LASTEXITCODE; Pop-Location; exit $code",
+      "exit_code": 0,
+      "summary": "importparser 2.097s; api 1.308s; httpserver 2.551s"
+    },
+    {
+      "command": "Push-Location services/core; go test ./internal/importparser ./internal/api ./internal/httpserver -run \"Test.*ParseRun.*(Sample|Handoff|Scrub|Authority)\" -count=1; $code=$LASTEXITCODE; Pop-Location; exit $code",
+      "exit_code": 0,
+      "summary": "importparser 2.236s; api 1.388s; httpserver 2.457s"
+    },
+    {
+      "command": "Push-Location services/core; go test ./cmd/core -run \"Test(ImportParseRun.*(Sample|Handoff)|ProductionParseRunReaderRequiresCursorSecret|ProductionParseRunStarterIsWired)\" -count=1; $code=$LASTEXITCODE; Pop-Location; exit $code",
+      "exit_code": 0,
+      "summary": "cmd/core 2.528s; production credential collision, configuration, route resolver, cursor, and shared runtime wiring checks"
+    },
+    {
+      "command": "Push-Location services/core; go mod tidy -diff; $code=$LASTEXITCODE; Pop-Location; exit $code",
+      "exit_code": 0,
+      "summary": "repair introduced no module metadata drift"
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0,
+      "summary": "repair diff has no whitespace errors before evidence staging"
     }
   ],
   "diagnostics": [
@@ -32,6 +67,8 @@
   ],
   "artifacts": [
     "docs/release/production-readiness/v2-033/reviews/15-handoffs/red-green.md",
-    "docs/release/production-readiness/v2-033/reviews/15-handoffs/verification-commands.json"
+    "docs/release/production-readiness/v2-033/reviews/15-handoffs/verification-commands.json",
+    "docs/release/production-readiness/v2-033/reviews/15-handoffs/finding-resolution.json",
+    "docs/release/production-readiness/v2-033/reviews/15-handoffs/review.md"
   ]
 }

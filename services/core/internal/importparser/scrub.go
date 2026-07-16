@@ -10,23 +10,31 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 const parseRunSampleMaxRows = 25
 
 var (
-	errParseRunScrubInput = errors.New("parse-run scrub input is invalid")
-	scrubEmailPattern     = regexp.MustCompile(`(?i)\b[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}\b`)
-	scrubPhonePattern     = regexp.MustCompile(`(?:\+?91[ -]?)?[6-9][0-9]{9}`)
-	scrubAadhaarPattern   = regexp.MustCompile(`\b[2-9][0-9]{3}[ -]?[0-9]{4}[ -]?[0-9]{4}\b`)
-	scrubUPIPattern       = regexp.MustCompile(`(?i)\b[[:alnum:]._-]{2,}@[[:alpha:]][[:alnum:].-]{1,}\b`)
-	scrubAddressPattern   = regexp.MustCompile(`(?i)\b(address|road|street|lane|nagar|colony|pincode|pin[ -]?code)\b`)
-	scrubReferencePattern = regexp.MustCompile(`(?i)(https?://|s3://|gs://|file://|x-amz-|signature=|signed_url|object[_ -]?key|bucket[_ -]?key)`)
-	scrubSecretPattern    = regexp.MustCompile(`(?i)(password|passwd|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|bearer[ :]|private[_ -]?key|client[_ -]?secret|otp[ :=])`)
-	scrubCodePattern      = regexp.MustCompile(`^[a-z][a-z0-9_.-]{1,127}$`)
-	scrubNumericPattern   = regexp.MustCompile(`^-?[0-9]+(?:\.[0-9]+)?$`)
-	scrubPaisePattern     = regexp.MustCompile(`^[0-9]+$`)
-	scrubQuantityPattern  = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)\.[0-9]{3}$`)
+	errParseRunScrubInput  = errors.New("parse-run scrub input is invalid")
+	scrubEmailPattern      = regexp.MustCompile(`(?i)\b[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}\b`)
+	scrubPhonePattern      = regexp.MustCompile(`(?:\+?91[[:space:]().-]*)?[6-9](?:[[:space:]().-]*[0-9]){9}`)
+	scrubAadhaarPattern    = regexp.MustCompile(`\b[2-9](?:[ -]*[0-9]){11}\b`)
+	scrubUPIPattern        = regexp.MustCompile(`(?i)\b[[:alnum:]._-]{2,}@[[:alpha:]][[:alnum:].-]{1,}\b`)
+	scrubAddressPattern    = regexp.MustCompile(`(?i)\b(address|road|street|lane|nagar|colony|pincode|pin[ -]?code)\b`)
+	scrubReferencePattern  = regexp.MustCompile(`(?i)(https?://|s3://|gs://|file://|x-amz-|signature=|signed_url|object[_ -]?key|bucket[_ -]?key)`)
+	scrubDomainPattern     = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,62}\.)+)(?:com|in|net|org|io|test|cloud|app|dev)(?:[/?#:]|$)`)
+	scrubObjectPattern     = regexp.MustCompile(`(?i)(?:^|[/\\])(?:private|uploads?|objects?|storage|buckets?)(?:[/\\]|$)|\.(?:csv|xlsx|xls|json|parquet)(?:[?#]|$)`)
+	scrubSecretPattern     = regexp.MustCompile(`(?i)(password|passwd|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|bearer[ :]|private[_ -]?key|client[_ -]?secret|otp[ :=])`)
+	scrubBareSecretPattern = regexp.MustCompile(`(?i)^(?:(?:akia|asia)[a-z0-9]{16}|aiza[a-z0-9_-]{20,}|(?:sk|pk)_(?:live|test)_[a-z0-9]{8,}|gh[pousr]_[a-z0-9]{8,}|xox[baprs]-[a-z0-9-]{8,})$`)
+	scrubJWTPattern        = regexp.MustCompile(`^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}$`)
+	scrubPaymentPattern    = regexp.MustCompile(`(?i)^(?:pay|payment|order|txn|card|upi)_[a-z0-9_-]{6,}$`)
+	scrubCardPattern       = regexp.MustCompile(`(?:[0-9][ -]*){13,19}`)
+	scrubCodePattern       = regexp.MustCompile(`^[a-z][a-z0-9_.-]{1,127}$`)
+	scrubIdentifierPattern = regexp.MustCompile(`^[[:alnum:]][[:alnum:].:_-]{0,127}$`)
+	scrubNumericPattern    = regexp.MustCompile(`^-?[0-9]+(?:\.[0-9]+)?$`)
+	scrubPaisePattern      = regexp.MustCompile(`^[0-9]+$`)
+	scrubQuantityPattern   = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)\.[0-9]{3}$`)
 )
 
 type ParseRunDownstreamLineage struct {
@@ -126,7 +134,9 @@ func buildScrubbedSample(lineage ParseRunDownstreamLineage, inputs []ParseRunSam
 		}
 		headers := make([]SafeDownstreamValue, 0, len(input.SourceColumns))
 		for index, header := range input.SourceColumns {
-			headers = append(headers, scrubDownstreamValue("source_header", header, input.RowHash, "header:"+strconv.Itoa(index), false))
+			if value, include := scrubDownstreamValue("source_header", header, input.RowHash, "header:"+strconv.Itoa(index), false); include {
+				headers = append(headers, value)
+			}
 		}
 		rows = append(rows, ScrubbedSampleRow{
 			StagedRowRef: input.StagedRowID, Headers: headers,
@@ -187,56 +197,131 @@ func buildStagedHandoff(lineage ParseRunDownstreamLineage, inputs []ParseRunHand
 func safeCandidates(values map[string]*string, rowHash string) []SafeDownstreamValue {
 	candidates := make([]SafeDownstreamValue, 0, len(values))
 	for _, key := range CandidateKeys() {
-		if key == CandidateImageReference {
-			continue
-		}
 		value, ok := values[string(key)]
 		if !ok || value == nil {
 			continue
 		}
-		candidates = append(candidates, scrubDownstreamValue(string(key), *value, rowHash, "candidate:"+string(key), true))
+		if scrubbed, include := scrubDownstreamValue(string(key), *value, rowHash, "candidate:"+string(key), true); include {
+			candidates = append(candidates, scrubbed)
+		}
 	}
 	return candidates
 }
 
-func scrubDownstreamValue(name, value, rowHash, coordinate string, candidate bool) SafeDownstreamValue {
+func scrubDownstreamValue(name, value, rowHash, coordinate string, candidate bool) (SafeDownstreamValue, bool) {
+	if name == string(CandidateImageReference) {
+		return SafeDownstreamValue{}, false
+	}
 	value = strings.TrimSpace(value)
 	code := scrubRemovalCode(name, value, candidate)
 	if code == "" {
-		return SafeDownstreamValue{Name: name, Value: value}
+		return SafeDownstreamValue{Name: name, Value: value}, true
 	}
-	return SafeDownstreamValue{Name: name, RemovedCode: code, RemovedHash: removedValueHash(rowHash, coordinate, code)}
+	return SafeDownstreamValue{Name: name, RemovedCode: code, RemovedHash: removedValueHash(rowHash, coordinate, code)}, true
 }
 
 func scrubRemovalCode(name, value string, candidate bool) string {
-	if name == string(CandidateImageReference) {
-		return "image_reference_removed"
-	}
 	if value == "" {
 		return "empty_removed"
 	}
 	if len(value) > 256 {
 		return "oversized_removed"
 	}
-	if strings.Contains("=+@", value[:1]) || (strings.HasPrefix(value, "-") && !scrubNumericPattern.MatchString(value)) {
+	if formulaLikeDownstreamValue(value) {
 		return "formula_removed"
 	}
-	if scrubReferencePattern.MatchString(value) {
+	if scrubReferencePattern.MatchString(value) || scrubDomainPattern.MatchString(value) || scrubObjectPattern.MatchString(value) {
 		return "reference_removed"
 	}
-	if scrubSecretPattern.MatchString(value) {
+	if scrubSecretPattern.MatchString(value) || scrubBareSecretPattern.MatchString(value) || scrubJWTPattern.MatchString(value) {
 		return "credential_removed"
 	}
-	if scrubEmailPattern.MatchString(value) || scrubPhonePattern.MatchString(value) || scrubAadhaarPattern.MatchString(value) || scrubUPIPattern.MatchString(value) || scrubAddressPattern.MatchString(value) {
+	if scrubPaymentPattern.MatchString(value) {
+		return "payment_removed"
+	}
+	validBarcode := candidate && name == string(CandidateBarcode) && validDownstreamGTIN(value)
+	if scrubEmailPattern.MatchString(value) || scrubUPIPattern.MatchString(value) || scrubAddressPattern.MatchString(value) ||
+		(!validBarcode && (scrubPhonePattern.MatchString(value) || scrubAadhaarPattern.MatchString(value) || scrubCardPattern.MatchString(value))) {
 		return "pii_removed"
 	}
-	if candidate && (name == string(CandidateMRPPaise) || name == string(CandidateSellingPricePaise)) && !scrubPaisePattern.MatchString(value) {
-		return "invalid_money_removed"
+	if !candidate {
+		if safeDownstreamText(value) {
+			return ""
+		}
+		return "invalid_text_removed"
 	}
-	if candidate && name == string(CandidateStockQuantity) && !scrubQuantityPattern.MatchString(value) {
-		return "invalid_quantity_removed"
+	switch CandidateKey(name) {
+	case CandidateItemCode:
+		if !scrubIdentifierPattern.MatchString(value) {
+			return "invalid_identifier_removed"
+		}
+	case CandidateBarcode:
+		if !validBarcode {
+			return "invalid_identifier_removed"
+		}
+	case CandidateMRPPaise, CandidateSellingPricePaise:
+		if !scrubPaisePattern.MatchString(value) {
+			return "invalid_money_removed"
+		}
+	case CandidateStockQuantity:
+		if !scrubQuantityPattern.MatchString(value) {
+			return "invalid_quantity_removed"
+		}
+	case CandidateDisplayName, CandidateBrand, CandidateCategory, CandidatePackSize, CandidateUnit, CandidateTaxHints, CandidateActiveMarker:
+		if !safeDownstreamText(value) {
+			return "invalid_text_removed"
+		}
+	default:
+		return "unsupported_candidate_removed"
 	}
 	return ""
+}
+
+func formulaLikeDownstreamValue(value string) bool {
+	probe := strings.TrimSpace(strings.TrimPrefix(value, "\ufeff"))
+	if strings.HasPrefix(probe, "'") {
+		probe = strings.TrimSpace(strings.TrimPrefix(probe, "'"))
+	}
+	if probe == "" {
+		return false
+	}
+	if strings.ContainsRune("=+@", rune(probe[0])) || (strings.HasPrefix(probe, "-") && !scrubNumericPattern.MatchString(probe)) {
+		return true
+	}
+	lower := strings.ToLower(probe)
+	return strings.Contains(lower, "hyperlink(") || strings.Contains(lower, "webservice(") ||
+		(strings.Contains(probe, "|") && strings.Contains(probe, "!"))
+}
+
+func safeDownstreamText(value string) bool {
+	for _, character := range value {
+		if unicode.IsLetter(character) || unicode.IsNumber(character) || unicode.IsMark(character) || unicode.IsSpace(character) ||
+			strings.ContainsRune(" .,&'()_-/+%:#", character) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func validDownstreamGTIN(value string) bool {
+	if len(value) != 8 && len(value) != 13 && len(value) != 14 {
+		return false
+	}
+	for _, character := range value {
+		if character < '0' || character > '9' {
+			return false
+		}
+	}
+	sum := 0
+	for index, position := len(value)-2, 0; index >= 0; index, position = index-1, position+1 {
+		multiplier := 1
+		if position%2 == 0 {
+			multiplier = 3
+		}
+		sum += int(value[index]-'0') * multiplier
+	}
+	return int(value[len(value)-1]-'0') == (10-sum%10)%10
 }
 
 func safeParserErrorCodes(values []SafeParserError) []string {
