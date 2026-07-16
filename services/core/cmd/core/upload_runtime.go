@@ -42,8 +42,11 @@ type productionUploadRuntime struct {
 	pool                          *pgxpool.Pool
 	worker                        *jobs.UploadProcessScheduler
 	parseRunStarter               *importparser.ParseRunStarter
+	parseRunReader                *importparser.ParseRunReadService
 	parseRunSource                *uploads.ReadyStockSheetSourceService
 	parseRunRuntime               *jobs.ImportParseRuntime
+	rawReadPool                   *pgxpool.Pool
+	parseRunCursorSecret          []byte
 }
 
 type uploadDecryptKeyJSON struct {
@@ -161,12 +164,13 @@ func buildProductionUploadRuntime(config runtimeConfig, sessionService authstepu
 			ExecutorActorID: config.UploadFinalizerActorID,
 			GuardTelemetry:  uploadObservability,
 		}),
-		access:         access,
-		observability:  uploadObservability,
-		readiness:      uploads.NewUploadReadinessService(store, time.Now, uploadObservability),
-		parseRunSource: uploads.NewReadyStockSheetSourceService(store, storage, time.Now),
-		pool:           pool,
-		worker:         worker,
+		access:               access,
+		observability:        uploadObservability,
+		readiness:            uploads.NewUploadReadinessService(store, time.Now, uploadObservability),
+		parseRunSource:       uploads.NewReadyStockSheetSourceService(store, storage, time.Now),
+		pool:                 pool,
+		worker:               worker,
+		parseRunCursorSecret: []byte(config.CatalogReadCursorSecret),
 	}
 	runtime.securityResolver = productionUploadRouteSecurityResolver(sessionService, access, supportResolver)
 	runtime.readyForParseSecurityResolver = productionUploadReadinessRouteSecurityResolver(config, false)
@@ -201,6 +205,11 @@ func buildProductionUploadRuntime(config runtimeConfig, sessionService authstepu
 			return productionUploadRuntime{}, errors.New("V2-029 upload variant-origin identity unavailable")
 		}
 	}
+	runtime.rawReadPool, err = openImportParserRawPool(context.Background(), config.ParserRawDatabaseURL)
+	if err != nil {
+		pool.Close()
+		return productionUploadRuntime{}, err
+	}
 	return runtime, nil
 }
 
@@ -222,6 +231,10 @@ func (runtime *productionUploadRuntime) ConfigureParseRun(ctx context.Context, p
 	}
 	runtime.parseRunRuntime = workerRuntime
 	runtime.parseRunStarter = starter
+	runtime.parseRunReader = importparser.NewParseRunReadService(importparser.ParseRunReadServiceConfig{
+		Store:       importparser.NewPostgresParseRunReadStore(runtime.pool, runtime.rawReadPool),
+		AuditWriter: audit.NewPostgresWriter(runtime.pool), CursorSecret: runtime.parseRunCursorSecret,
+	})
 	return nil
 }
 
@@ -311,9 +324,65 @@ func closeParseRunBeforeSharedDependencies(stopParseRun, closeShared func()) fun
 }
 
 func (runtime productionUploadRuntime) Close() {
-	if runtime.pool != nil {
-		runtime.pool.Close()
+	closeImportParseReadPools(
+		func() {
+			if runtime.rawReadPool != nil {
+				runtime.rawReadPool.Close()
+			}
+		},
+		func() {
+			if runtime.pool != nil {
+				runtime.pool.Close()
+			}
+		},
+	)
+}
+
+func closeImportParseReadPools(closeRaw, closeCore func()) {
+	if closeRaw != nil {
+		closeRaw()
 	}
+	if closeCore != nil {
+		closeCore()
+	}
+}
+
+func openImportParserRawPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+	if strings.TrimSpace(dsn) == "" {
+		return nil, nil
+	}
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		return nil, errors.New("V2-033 raw executor database configuration unavailable")
+	}
+	var canLogin, superuser, bypassRLS, createRole, replication bool
+	var rawMember, runtimeMember, maintenanceMember bool
+	if err := pool.QueryRow(ctx, `SELECT
+		role.rolcanlogin, role.rolsuper, role.rolbypassrls, role.rolcreaterole, role.rolreplication,
+		pg_has_role(session_user, 'zapna_import_parser_raw_executor', 'MEMBER'),
+		pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER'),
+		pg_has_role(session_user, 'zapna_import_parser_maintenance', 'MEMBER')
+		FROM pg_catalog.pg_roles AS role WHERE role.rolname = current_user`).Scan(
+		&canLogin, &superuser, &bypassRLS, &createRole, &replication,
+		&rawMember, &runtimeMember, &maintenanceMember,
+	); err != nil || !canLogin || superuser || bypassRLS || createRole || replication || !rawMember || runtimeMember || maintenanceMember {
+		pool.Close()
+		return nil, errors.New("V2-033 raw executor database authority unavailable")
+	}
+	return pool, nil
+}
+
+func validateRuntimeImportParserReadConfig(config runtimeConfig) error {
+	if strings.TrimSpace(config.ParserRawDatabaseURL) == "" {
+		return nil
+	}
+	if _, err := pgxpool.ParseConfig(config.ParserRawDatabaseURL); err != nil {
+		return errors.New("ZAPNA_CORE_IMPORT_PARSER_RAW_EXECUTOR_DATABASE_URL must be a valid Postgres URL")
+	}
+	if strings.TrimSpace(config.RegistryDatabaseURL) != "" && config.ParserRawDatabaseURL == config.RegistryDatabaseURL {
+		return errors.New("V2-033 raw executor database identity must be distinct from the core runtime")
+	}
+	return nil
 }
 
 func uploadRuntimeConfigured(config runtimeConfig) bool {

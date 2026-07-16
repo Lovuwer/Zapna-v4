@@ -1,9 +1,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
@@ -261,6 +264,40 @@ func TestParseRunCreateRoutePublishesV2033SecurityAndIdempotencyContract(t *test
 		if !stringSliceContains(record.ErrorCodes, code) {
 			t.Fatalf("parse-run route missing problem code %s in %#v", code, record.ErrorCodes)
 		}
+	}
+}
+
+func TestParseRunSummaryRowsRoutesPublishSafeV2033Contracts(t *testing.T) {
+	records := []RouteRecord{parseRunSummaryRouteRecord(), parseRunRowsRouteRecord()}
+	for _, record := range records {
+		if err := ValidateRouteRecord(record); err != nil {
+			t.Fatalf("%s metadata must validate: %v", record.OperationID, err)
+		}
+		if record.Method != http.MethodGet || record.AuthClass != AuthClassBearer || record.Capability != "import.parser.parse.read" || record.ObjectPredicate != PredicateOperatorTenantMembershipRoute {
+			t.Fatalf("%s security metadata = %#v", record.OperationID, record)
+		}
+		if record.IdempotencyScope != "" || record.AuditEvent != "import.parse_run.read" || record.GeneratedClientTag != "imports" || record.Internal || record.Hidden {
+			t.Fatalf("%s read metadata = %#v", record.OperationID, record)
+		}
+		for _, code := range []string{"request.validation_failed", "auth.capability_denied", "object.not_found", "audit.write_unavailable", "system.dependency_unready"} {
+			if !stringSliceContains(record.ErrorCodes, code) {
+				t.Fatalf("%s missing %q", record.OperationID, code)
+			}
+		}
+	}
+	rows := records[1]
+	if rows.Pagination == nil || rows.Pagination.MaxLimit != 99 || !reflect.DeepEqual(rows.Pagination.CursorFields, []string{"source_sheet_name", "source_row_number", "staged_row_id"}) {
+		t.Fatalf("rows pagination = %#v", rows.Pagination)
+	}
+	if !stringSliceContains(rows.ErrorCodes, "import_parser.feature_disabled") {
+		t.Fatalf("rows errors = %#v", rows.ErrorCodes)
+	}
+	encoded, err := json.Marshal(rows.Example)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(encoded, []byte("raw_values")) {
+		t.Fatalf("route example leaks raw values: %s", encoded)
 	}
 }
 

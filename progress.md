@@ -36,6 +36,18 @@ V2-004-owned official River runtime-role ACL provisioning; that is recorded as
 a Plan 21 external prerequisite, not bypassed locally. Evidence is under
 `reviews/11-worker/`. Plan 13 is the next authorized implementation plan.
 
+Plan 13 is now implemented and locally verified at the commit containing this
+entry. Safe summaries cover every run state; row reads are staged-only, signed,
+scope-bound, capped at 99 public rows with a 100-row database fetch, and omit
+raw values by default. Tenant-member raw access requires both application and
+database capability checks, the default-off guard, exact object scope, and a
+dedicated least-privilege raw-executor pool. Support raw access fails closed
+because V2-026 has not accepted a parse-run-to-case authority contract. The
+exact focused package, distinct-role PostgreSQL/RLS, production wiring,
+dependency drift, and diff checks pass; evidence is under
+`reviews/13-read-apis/`. Plan 14 independent review remains required, so this
+entry is not slice approval and production remains blocked.
+
 The latest PR #4 GitHub Actions run
 (`https://github.com/Lovuwer/Zapna-v4/actions/runs/29244330599`) did not start
 repository jobs. GitHub annotated each failure with an account-payment or

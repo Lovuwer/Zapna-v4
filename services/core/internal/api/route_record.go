@@ -496,6 +496,8 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		uploadMetadataRouteRecord(),
 		uploadCancelRouteRecord(),
 		parseRunCreateRouteRecord(),
+		parseRunSummaryRouteRecord(),
+		parseRunRowsRouteRecord(),
 		uploadReadinessRouteRecord(KindStockSheetRoute),
 		uploadReadinessRouteRecord(KindProductImageRoute),
 		uploadVariantOriginRouteRecord(false),
@@ -599,6 +601,55 @@ func parseRunCreateRouteRecord() RouteRecord {
 	}
 	record.GeneratedClientTag = "imports"
 	record.PackageExportName = "createImportParseRun"
+	return normalizeRouteRecord(record)
+}
+
+func parseRunSummaryRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodGet, "/v1/imports/parse-runs/{parse_run_id}", "getImportParseRun", "import.parser.parse.read", AuthClassBearer, "tenant_member", false)
+	record.RequestSchema = "GetImportParseRunRequest"
+	record.ResponseSchema = "ImportParseRunSummaryEnvelope"
+	record.Example = map[string]any{
+		"parse_run_id": "018f0f52-8c17-7a2e-8c2f-67a18d63d033", "upload_id": "018f0f52-8c17-7a2e-8c2f-67a18d63d029",
+		"upload_sha256":  "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"parser_version": "v2-033.1", "state": "staged", "source_format": "csv",
+		"row_count_total": 2, "row_count_staged": 2, "row_count_error": 0,
+	}
+	return parseRunReadRouteRecord(record)
+}
+
+func parseRunRowsRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodGet, "/v1/imports/parse-runs/{parse_run_id}/rows", "listImportParseRunRows", "import.parser.parse.read", AuthClassBearer, "tenant_member", false)
+	record.RequestSchema = "ListImportParseRunRowsRequest"
+	record.ResponseSchema = "ImportParseRunRowsEnvelope"
+	record.Example = map[string]any{
+		"rows": []map[string]any{{
+			"staged_row_id": "018f0f52-8c17-7a2e-8c2f-67a18d63d034", "source_sheet_name": "csv", "source_row_number": 2,
+			"source_columns": []string{"Item", "MRP"}, "normalized_values": map[string]any{"display_name": "Tea", "mrp_paise": "12500"},
+			"parser_errors": []any{}, "row_hash": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "row_state": "staged",
+		}},
+	}
+	record = parseRunReadRouteRecord(record)
+	record.Pagination = &PaginationMetadata{
+		CursorFields: []string{"source_sheet_name", "source_row_number", "staged_row_id"},
+		DefaultSort:  "source_sheet_name,source_row_number,staged_row_id", MaxLimit: 99,
+		AllowedFilters: []string{"include_raw"},
+	}
+	record.ErrorCodes = append(record.ErrorCodes, "import_parser.feature_disabled")
+	return normalizeRouteRecord(record)
+}
+
+func parseRunReadRouteRecord(record RouteRecord) RouteRecord {
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = PredicateOperatorTenantMembershipRoute
+	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
+	record.AuditEvent = "import.parse_run.read"
+	record.ErrorCodes = []string{
+		"request.validation_failed", "auth.capability_denied", "tenant.required", "tenant.context_ambiguous",
+		"object.not_found", "rate.limit_exceeded", "audit.write_unavailable", "system.dependency_unready", "system.internal",
+	}
+	record.GeneratedClientTag = "imports"
+	record.PackageExportName = record.OperationID
 	return normalizeRouteRecord(record)
 }
 

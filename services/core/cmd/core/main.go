@@ -69,6 +69,7 @@ type runtimeConfig struct {
 	IdleTimeout                       time.Duration
 	ShutdownTimeout                   time.Duration
 	RegistryDatabaseURL               string
+	ParserRawDatabaseURL              string
 	AdminBearerTokenSHA256            string
 	AdminCapabilities                 []string
 	AdminContextHMACSecret            string
@@ -311,6 +312,7 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		IdleTimeout:                       durationFromEnv(lookup, "ZAPNA_CORE_IDLE_TIMEOUT", 60*time.Second),
 		ShutdownTimeout:                   durationFromEnv(lookup, "ZAPNA_CORE_SHUTDOWN_TIMEOUT", 10*time.Second),
 		RegistryDatabaseURL:               stringFromEnv(lookup, "ZAPNA_CORE_ROUTE_REGISTRY_DATABASE_URL", stringFromEnv(lookup, "ZAPNA_DATABASE_URL", "")),
+		ParserRawDatabaseURL:              strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_RAW_EXECUTOR_DATABASE_URL", "")), // #nosec G101 -- environment variable name, not secret material.
 		AdminBearerTokenSHA256:            strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_ADMIN_BEARER_TOKEN_SHA256", ""))),
 		AdminCapabilities:                 setValuesFromCSV(stringFromEnv(lookup, "ZAPNA_CORE_ADMIN_CAPABILITIES", "")),
 		AdminContextHMACSecret:            stringFromEnv(lookup, "ZAPNA_CORE_ADMIN_CONTEXT_HMAC_SECRET", ""),
@@ -441,6 +443,9 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		return runtimeConfig{}, err
 	}
 	if err := validateRuntimeCatalogReadConfig(config); err != nil {
+		return runtimeConfig{}, err
+	}
+	if err := validateRuntimeImportParserReadConfig(config); err != nil {
 		return runtimeConfig{}, err
 	}
 	if err := validateRuntimeCatalogPublishConfig(config); err != nil {
@@ -603,6 +608,7 @@ func productionHTTPOptionsWithUploadRuntime(config runtimeConfig, info buildinfo
 		UploadVariantOriginRouteSecurityResolver:    uploadRuntime.variantOriginSecurityResolver,
 		ParseRunRouteSecurityResolver:               productionParseRunRouteSecurityResolver(sessionService),
 		ParseRunStarter:                             uploadRuntime.parseRunStarter,
+		ParseRunReader:                              uploadRuntime.parseRunReader,
 		InternalContractBearerTokenSHA256:           config.AdminBearerTokenSHA256,
 		PaginationCursorSecret:                      config.AdminContextHMACSecret,
 		CatalogReadPaginationCursorSecret:           config.CatalogReadCursorSecret,
@@ -915,12 +921,16 @@ func productionParseRunRouteSecurityResolver(sessionService authstepup.SessionAP
 		return nil
 	}
 	return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
+		operation := "import_parse_run_create"
+		if r.Method == http.MethodGet {
+			operation = "import_parse_run_read"
+		}
 		response, err := authenticator.RouteAuthContext(r.Context(), authstepup.RouteAuthContextRequest{
 			Method: r.Method, Path: record.Path, RawQuery: r.URL.RawQuery,
 			RequestID: catalogReadRequestID(r), CorrelationID: r.Header.Get("X-Correlation-ID"),
 			ClientOperationID: r.Header.Get("X-Client-Operation-ID"), RawSessionEvidence: catalogReadSessionEvidence(r),
 			DeviceBindingProof: strings.TrimSpace(r.Header.Get("X-Device-Binding-Proof")),
-			ClientSurface:      catalogReadClientSurface(r), Operation: "import_parse_run_create",
+			ClientSurface:      catalogReadClientSurface(r), Operation: operation,
 		})
 		if err != nil {
 			return httpserver.RouteSecurityContext{}, errors.New(authstepup.SessionProblemFromError(err).Code)
@@ -937,11 +947,20 @@ func productionParseRunRouteSecurityResolver(sessionService authstepup.SessionAP
 			ID: actorID, Type: string(authContext.ActorType), TenantID: tenantID,
 			Capabilities: append([]string(nil), authContext.Capabilities.Capabilities...), MembershipTenantIDs: []string{tenantID},
 		}
+		objectID := record.OperationID
+		objectType := "import_parse_run_scope"
+		if r.Method == http.MethodGet {
+			objectID = strings.TrimSpace(chi.URLParam(r, "parse_run_id"))
+			objectType = "import_parse_run"
+			if objectID == "" {
+				return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+			}
+		}
 		return httpserver.RouteSecurityContext{
 			Actor:       actor,
 			TenantInput: authz.TenantResolutionInput{AuthenticatedTenantID: tenantID, ObjectTenantID: tenantID},
 			Object: authz.Object{
-				ID: record.OperationID, Type: "import_parse_run_scope", TenantID: tenantID,
+				ID: objectID, Type: objectType, TenantID: tenantID,
 				StoreID: storeID, OutletID: outletID, Exists: true,
 			},
 		}, nil

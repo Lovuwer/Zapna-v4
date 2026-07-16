@@ -83,6 +83,7 @@ type Options struct {
 	UploadVariantOrigin                         uploads.VariantOriginAuthority
 	UploadVariantOriginRouteSecurityResolver    RouteSecurityResolver
 	ParseRunStarter                             *importparser.ParseRunStarter
+	ParseRunReader                              *importparser.ParseRunReadService
 	ParseRunRouteSecurityResolver               RouteSecurityResolver
 	AdminService                                *apiversioning.AdminService
 	AdminContextResolver                        AdminContextResolver
@@ -511,6 +512,42 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 		}
 		parseRunRuntimeHandler(w, r)
 	}))
+
+	parseRunReadHandlers := importparser.NewParseRunReadHTTPHandlers(importparser.ParseRunReadHTTPHandlerConfig{
+		Service: options.ParseRunReader, ResolveRequest: parseRunReadRequestContextFromRouteSecurity,
+	})
+	for _, readRoute := range []struct {
+		path    string
+		handler http.HandlerFunc
+	}{
+		{path: "/v1/imports/parse-runs/{parse_run_id}", handler: parseRunReadHandlers.Summary},
+		{path: "/v1/imports/parse-runs/{parse_run_id}/rows", handler: parseRunReadHandlers.Rows},
+	} {
+		record := routeRecords[routeKey(http.MethodGet, readRoute.path)]
+		registerRuntimeRouteControls(controlPlan, record,
+			runtimeControlEvidence(runtimeControlTenant, "parse_run_authenticated_tenant_scope"),
+			runtimeControlEvidence(runtimeControlObject, record.ObjectPredicate),
+			runtimeControlEvidence(runtimeControlRateLimit, "parse_run_route_rate_limit_policy"),
+			runtimeControlEvidence(runtimeControlAudit, "parse_run_read_audit"),
+		)
+		readOptions := options
+		if options.ParseRunRouteSecurityResolver != nil {
+			readOptions.RouteSecurityResolver = options.ParseRunRouteSecurityResolver
+		} else if options.Environment == api.EnvironmentProduction {
+			readOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+		}
+		runtimeHandler := withRouteSecurityControls(record, readOptions, routeLimiter, func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+			readRoute.handler(w, r)
+		})
+		router.Get(readRoute.path, withRouteLifecycle(record, options, func(w http.ResponseWriter, r *http.Request) {
+			if options.Listener != api.ListenerPublic {
+				writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+				return
+			}
+			runtimeHandler(w, r)
+		}))
+	}
 
 	readinessHandlers := uploads.NewReadinessHTTPHandlers(uploads.ReadinessHTTPHandlerConfig{
 		Readiness: options.UploadReadiness, ResolveRequest: uploadRequestContextFromRouteSecurity, Observability: options.UploadObservability,
@@ -1090,6 +1127,26 @@ func uploadRequestContextFromRouteSecurity(r *http.Request) (uploads.UploadReque
 		ActorID:   security.Actor.ID,
 		RequestID: strings.TrimSpace(r.Header.Get(api.RequestIDHeader)),
 		TraceID:   strings.TrimSpace(r.Header.Get(api.TraceparentHeader)),
+	}, nil
+}
+
+func parseRunReadRequestContextFromRouteSecurity(r *http.Request) (importparser.ParseRunReadRequest, error) {
+	security, ok := storefrontRouteSecurityContext(r)
+	parseRunID := strings.TrimSpace(chi.URLParam(r, "parse_run_id"))
+	if !ok || security.Actor.Type != string(authstepup.ActorTypeTenantMember) || strings.TrimSpace(security.Actor.ID) == "" ||
+		strings.TrimSpace(security.Object.TenantID) == "" || strings.TrimSpace(security.Object.StoreID) == "" ||
+		strings.TrimSpace(security.Object.OutletID) == "" || parseRunID == "" || security.Object.ID != parseRunID {
+		return importparser.ParseRunReadRequest{}, errors.New("tenant.required")
+	}
+	return importparser.ParseRunReadRequest{
+		Scope: uploads.Scope{
+			TenantID: security.Object.TenantID,
+			StoreID:  security.Object.StoreID,
+			OutletID: security.Object.OutletID,
+		},
+		ActorType: security.Actor.Type, ActorID: security.Actor.ID,
+		RequestID: strings.TrimSpace(r.Header.Get(api.RequestIDHeader)), TraceID: strings.TrimSpace(r.Header.Get(api.TraceparentHeader)),
+		Capabilities: append([]string(nil), security.Actor.Capabilities...),
 	}, nil
 }
 

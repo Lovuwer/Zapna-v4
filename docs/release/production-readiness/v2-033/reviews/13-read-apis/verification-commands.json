@@ -1,0 +1,90 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-13",
+  "base_head": "91cb973",
+  "foundation_ownership": {
+    "parse_summary_staged_rows_and_parser_guards": "V2-033",
+    "tenant_rls_audit_and_runtime_database": "V2-004",
+    "capabilities_and_future_support_case_contract": "V2-026",
+    "upload_readiness_and_verified_bytes": "V2-029",
+    "signed_pagination_route_metadata_and_later_generation": "V2-050"
+  },
+  "forbidden_dependencies_observed": [],
+  "red": [
+    {
+      "command": "go test ./internal/importparser -run \"TestParseRun.*(Summary|Rows|Raw|Cursor)\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "Expected compile failure proved the Plan 13 summary, rows, raw authorization, and cursor contracts were absent."
+    },
+    {
+      "command": "go test ./internal/httpserver -run \"Test.*ParseRun.*(Summary|Rows|Raw|Cursor|Read)\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "Expected compile failure proved the public read routes were not wired into the shared HTTP server."
+    },
+    {
+      "command": "go test . -run \"Test.*ImportParse(Read|Worker)|TestProductionParseRun\" -count=1",
+      "working_directory": "services/core/cmd/core",
+      "exit_code": 1,
+      "summary": "Expected compile failure proved the production raw-executor configuration, reader construction, and close-order seam were absent."
+    }
+  ],
+  "commands": [
+    {
+      "command": "go test ./internal/importparser ./internal/api ./internal/httpserver -run \"Test.*ParseRun.*(Summary|Rows|Raw|Cursor)\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Exact Plan 13 focused command passed: importparser 2.098s, api 1.188s, httpserver 2.296s."
+    },
+    {
+      "command": "$env:ZAPNA_TEST_MIGRATOR_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:5432/zapna_test?sslmode=disable'; $env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_runtime_test:zapna_runtime_test@127.0.0.1:5432/zapna_test?sslmode=disable'; $env:ZAPNA_TEST_RAW_EXECUTOR_DATABASE_URL='postgres://zapna_test_raw_executor:zapna_test_raw_executor@127.0.0.1:5432/zapna_test?sslmode=disable'; go test -tags=integration ./internal/importparser -run \"Test.*ParseRunRead.*RLS\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Distinct-role PostgreSQL 16.8 evidence passed safe summary/rows, tenant/store/outlet hiding, application raw preauthorization, dedicated raw access, direct runtime/raw-table SQLSTATE 42501 denial, and independent guard/capability denial: importparser 2.232s."
+    },
+    {
+      "command": "go test . -run \"Test.*ImportParse(Read|Worker)|TestProductionParseRun\" -count=1",
+      "working_directory": "services/core/cmd/core",
+      "exit_code": 0,
+      "summary": "Focused production configuration, construction, reader wiring, and shutdown-order tests passed: cmd/core 2.441s."
+    },
+    {
+      "command": "go mod tidy -diff",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Dependency metadata is unchanged and tidy."
+    },
+    {
+      "command": "git diff --check",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "No whitespace errors; only Windows line-ending conversion warnings were emitted."
+    }
+  ],
+  "integration_fixture_setup": {
+    "command": "docker exec zapna-v2033-plan11-pg psql -U postgres -d zapna_test -v ON_ERROR_STOP=1 -c \"CREATE ROLE zapna_test_raw_executor LOGIN PASSWORD '[test-only]' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION;\" -c \"GRANT zapna_import_parser_raw_executor TO zapna_test_raw_executor;\"",
+    "exit_code": 0,
+    "summary": "The scoped disposable PostgreSQL superuser provisioned the Plan 01-convention raw test login outside product migrations with one application-group membership. The integration test independently verifies its attributes and membership."
+  },
+  "integration_red": [
+    {
+      "command": "CREATE ROLE through zapna_test migrator login",
+      "exit_code": 1,
+      "summary": "Expected fixture ACL denial confirmed the ordinary migrator login is NOCREATEROLE; disposable cluster-superuser provisioning was used instead and no product migration was changed."
+    },
+    {
+      "command": "go test -tags=integration ./internal/importparser -run \"Test.*ParseRunRead.*RLS\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "Initial test fixture used the runtime pool for actor bootstrap and correctly failed with SQLSTATE 42501. The fixture was corrected to seed through migrator authority while all worker and read operations remain runtime/raw scoped."
+    }
+  ],
+  "artifact_paths": [
+    "docs/release/production-readiness/v2-033/reviews/13-read-apis/progress.md",
+    "docs/release/production-readiness/v2-033/reviews/13-read-apis/verification-commands.json"
+  ],
+  "scope_verdict": "IMPLEMENTATION_VERIFIED_AWAITING_PLAN_14_REVIEW",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+}
