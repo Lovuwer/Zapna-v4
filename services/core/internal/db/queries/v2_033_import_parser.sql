@@ -30,12 +30,22 @@ WHERE parse_record.tenant_id = @tenant_id
 SELECT set_config('app.import_parse_run_id', @parse_run_id::text, true);
 
 -- name: ResolveImportParseRunWorkerScope :one
-SELECT parse_record.tenant_id, parse_record.store_id, parse_record.outlet_id,
-  parse_record.parse_run_id AS result_parse_run_id, parse_record.upload_id,
-  parse_record.upload_sha256, parse_record.parser_version, parse_record.state,
-  parse_record.source_format, parse_record.version
-FROM stock_import_parse_run AS parse_record
-WHERE parse_record.parse_run_id = @parse_run_id;
+SELECT resolved.tenant_id::uuid AS tenant_id,
+  resolved.store_id::uuid AS store_id,
+  resolved.outlet_id::uuid AS outlet_id,
+  resolved.result_parse_run_id::uuid AS result_parse_run_id,
+  resolved.upload_id::uuid AS upload_id,
+  resolved.upload_sha256::text AS upload_sha256,
+  resolved.parser_version::text AS parser_version,
+  resolved.state::text AS state,
+  resolved.source_format::text AS source_format,
+  resolved.version::bigint AS version
+FROM public.resolve_import_parse_run_worker_scope_v1(
+  @parse_run_id::uuid
+) AS resolved(
+  tenant_id, store_id, outlet_id, result_parse_run_id, upload_id,
+  upload_sha256, parser_version, state, source_format, version
+);
 
 -- name: TransitionImportParseRun :one
 SELECT transitioned.tenant_id::uuid AS tenant_id,

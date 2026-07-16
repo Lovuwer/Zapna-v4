@@ -213,6 +213,9 @@ func (worker *ParseRunWorker) runTenant(ctx context.Context, tx ParseRunWorkerTr
 	if parseErr != nil || closeErr != nil {
 		return errors.Join(parseErr, closeErr)
 	}
+	if err := worker.checkpoint(ctx, tx, authority.Scope); err != nil {
+		return err
+	}
 	finalized, err := tx.Finalize(ctx, current, total)
 	if err != nil {
 		return err
@@ -300,6 +303,9 @@ func normalizeWorkerSourceError(err error) error {
 
 func parseRunWorkerTerminalState(err error, attempt, maxAttempts int) (RunState, bool) {
 	if errors.Is(err, errParseRunWorkerEmergencyStop) || errors.Is(err, context.Canceled) {
+		return RunStateCancelled, true
+	}
+	if errors.Is(err, ProblemFeatureDisabled) {
 		return RunStateCancelled, true
 	}
 	if errors.Is(err, ProblemUploadNotReady) || errors.Is(err, ProblemWrongStoreOrOutlet) || errors.Is(err, ProblemFileTooLarge) || errors.Is(err, ProblemUnsupportedFileType) {

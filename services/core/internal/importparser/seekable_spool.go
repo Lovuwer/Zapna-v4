@@ -13,7 +13,24 @@ type seekableSpool struct {
 	closed bool
 }
 
+type redactedSpoolError struct{ cause error }
+
+func (err *redactedSpoolError) Error() string { return "import parser seekable spool failed" }
+func (err *redactedSpoolError) Unwrap() error { return err.cause }
+
+func redactSpoolError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var redacted *redactedSpoolError
+	if errors.As(err, &redacted) {
+		return err
+	}
+	return &redactedSpoolError{cause: err}
+}
+
 func spoolVerifiedSource(ctx context.Context, source io.ReadCloser, maxBytes int64, tempRoot string, checkpoints ...func(context.Context) error) (_ *seekableSpool, returnErr error) {
+	defer func() { returnErr = redactSpoolError(returnErr) }()
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -67,7 +84,7 @@ func (spool *seekableSpool) Close() error {
 	if errors.Is(removeErr, os.ErrNotExist) {
 		removeErr = nil
 	}
-	return errors.Join(closeErr, removeErr)
+	return redactSpoolError(errors.Join(closeErr, removeErr))
 }
 
 type contextReader struct {

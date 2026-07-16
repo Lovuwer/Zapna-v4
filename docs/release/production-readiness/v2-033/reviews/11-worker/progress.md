@@ -18,4 +18,6 @@ Implemented:
 
 Focused unit, runtime-construction, and disposable-Postgres integration checks passed. The first integration attempt correctly failed before migrations because no database was listening on `127.0.0.1:5432`; after the scoped PostgreSQL 16.8 test service was provisioned, the unchanged exact Plan 11 command passed.
 
-The official River schema remains a V2-004/release prerequisite. V2-033 does not copy River SQL or introduce a second queue. Plans 12 and later review/release gates remain pending.
+The first Plan 12 review found seven material repair items. The bounded repair now uses a migration-owned ACL-gated exact resolver, current SQL-contract manifest evidence, a final emergency checkpoint, path-redacted spool errors, a safe `cancelled` result for a disabled leased XLSX worker, distinct migrator/runtime role evidence, and a real concurrent same-upload test. That test reproduced a production deadlock, so upload-level serialization now begins at the shared Postgres tenant-mutation boundary before either run is mutated. The newest run wins deterministically and both staged-row sets remain intact.
+
+The official River schema remains a V2-004/release prerequisite. V2-033 does not copy River SQL or introduce a second queue. Fresh Plan 12 independent rereview and later review/release gates remain pending.

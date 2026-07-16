@@ -71,6 +71,10 @@ func (store *PostgresParseRunWorkerStore) WithParseRunTenant(
 	return coredb.WithTenant(ctx, store.beginner, coredb.TenantContext{
 		TenantID: authority.Scope.TenantID, RequestID: requestID, ActorID: actorID,
 	}, func(ctx context.Context, tx coredb.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text || ':' || $2::text || ':' || $3::text || ':' || $4::text, 0))`,
+			authority.Scope.TenantID, authority.Scope.StoreID, authority.Scope.OutletID, authority.UploadID); err != nil {
+			return err
+		}
 		return fn(ctx, postgresParseRunWorkerTransaction{
 			tx: tx, queries: coredb.New(tx), idempotency: store.idempotency, audit: store.audit,
 		})

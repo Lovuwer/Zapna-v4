@@ -226,6 +226,50 @@ func TestImportParseWorkerGuardsRetryAndTerminalFailureState(t *testing.T) {
 	}
 }
 
+func TestImportParseWorkerXLSXDisableRecoversAsCancelled(t *testing.T) {
+	authority := workerTestAuthority(SourceFormatXLSX)
+	tx := &parseWorkerTxStub{authority: authority, guards: GuardSnapshot{}, begin: idempotency.BeginResult{Outcome: idempotency.BeginStarted}}
+	store := &parseWorkerStoreStub{authority: authority, tx: tx}
+	readiness := workerTestReadiness(authority)
+	worker := NewParseRunWorker(ParseRunWorkerConfig{
+		Store: store, Readiness: &parseWorkerReadinessStub{readiness: readiness},
+		Source: &parseWorkerSourceStub{source: workerTestSource(t, authority)}, TempRoot: t.TempDir(),
+	})
+	if err := worker.Run(context.Background(), ParseRunWorkerJob{ParseRunID: authority.ParseRunID, RequestRef: "r", IdempotencyRef: "i", Attempt: 3, MaxAttempts: 3}); err != nil {
+		t.Fatalf("disabled XLSX recovery: %v", err)
+	}
+	if len(store.terminals) != 1 || store.terminals[0] != RunStateCancelled {
+		t.Fatalf("disabled XLSX terminal states = %v", store.terminals)
+	}
+}
+
+func TestImportParseWorkerEmergencyAfterLastRowPreventsFinalize(t *testing.T) {
+	authority := workerTestAuthority(SourceFormatCSV)
+	tx := &parseWorkerTxStub{
+		authority: authority, guards: GuardSnapshot{}, begin: idempotency.BeginResult{Outcome: idempotency.BeginStarted}, emergencyAfterRows: 3,
+	}
+	store := &parseWorkerStoreStub{authority: authority, tx: tx}
+	source := workerTestSource(t, authority)
+	worker := NewParseRunWorker(ParseRunWorkerConfig{
+		Store: store, Readiness: &parseWorkerReadinessStub{readiness: source.Readiness},
+		Source: &parseWorkerSourceStub{source: source}, TempRoot: t.TempDir(),
+	})
+	if err := worker.Run(context.Background(), ParseRunWorkerJob{ParseRunID: authority.ParseRunID, RequestRef: "r", IdempotencyRef: "i", Attempt: 1, MaxAttempts: 3}); err != nil {
+		t.Fatalf("late emergency recovery: %v", err)
+	}
+	if tx.finalized != 0 || tx.completed || len(store.terminals) != 1 || store.terminals[0] != RunStateCancelled {
+		t.Fatalf("late emergency committed: finalized=%d completed=%t terminals=%v", tx.finalized, tx.completed, store.terminals)
+	}
+}
+
+func TestImportParseWorkerSpoolErrorsRedactFilesystemPaths(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "private-tenant-spool", "missing")
+	_, err := spoolVerifiedSource(context.Background(), &trackingReadCloser{Reader: strings.NewReader("bytes")}, 64, root)
+	if err == nil || strings.Contains(err.Error(), root) || strings.Contains(err.Error(), "zapna-v2-033-parse-") {
+		t.Fatalf("spool error leaked filesystem path: %v", err)
+	}
+}
+
 func TestImportParseWorkerIdempotentReplayDoesNotOpenBytes(t *testing.T) {
 	authority := workerTestAuthority(SourceFormatCSV)
 	tx := &parseWorkerTxStub{authority: authority, begin: idempotency.BeginResult{Outcome: idempotency.BeginReplay}}
@@ -300,13 +344,14 @@ func (store *parseWorkerStoreStub) RecordTerminal(_ context.Context, _ ParseRunW
 }
 
 type parseWorkerTxStub struct {
-	authority ParseRunWorkerAuthority
-	guards    GuardSnapshot
-	begin     idempotency.BeginResult
-	reloads   int
-	rows      []ParsedRow
-	finalized int
-	completed bool
+	authority          ParseRunWorkerAuthority
+	guards             GuardSnapshot
+	begin              idempotency.BeginResult
+	reloads            int
+	rows               []ParsedRow
+	finalized          int
+	completed          bool
+	emergencyAfterRows int
 }
 
 func (tx *parseWorkerTxStub) ReloadParseRun(context.Context, ParseRunWorkerAuthority) (ParseRunWorkerAuthority, error) {
@@ -315,6 +360,9 @@ func (tx *parseWorkerTxStub) ReloadParseRun(context.Context, ParseRunWorkerAutho
 }
 
 func (tx *parseWorkerTxStub) GuardSnapshot(context.Context, uploads.Scope) (GuardSnapshot, error) {
+	if tx.emergencyAfterRows > 0 && len(tx.rows) >= tx.emergencyAfterRows {
+		return GuardSnapshot{GuardEmergencyStop: true}, nil
+	}
 	return tx.guards, nil
 }
 

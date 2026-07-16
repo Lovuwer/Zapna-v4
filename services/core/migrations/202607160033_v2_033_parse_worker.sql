@@ -25,6 +25,57 @@ CREATE POLICY stock_import_parse_run_platform_worker_resolve_select
   );
 
 -- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.resolve_import_parse_run_worker_scope_v1(
+  p_parse_run_id uuid
+) RETURNS TABLE (
+  tenant_id uuid, store_id uuid, outlet_id uuid, result_parse_run_id uuid,
+  upload_id uuid, upload_sha256 text, parser_version text, state text,
+  source_format text, version bigint
+)
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $function$
+DECLARE
+  configured_tenant_id uuid;
+  configured_parse_run_id uuid;
+BEGIN
+  BEGIN
+    configured_tenant_id := NULLIF(current_setting('app.tenant_id', true), '')::uuid;
+    configured_parse_run_id := NULLIF(current_setting('app.import_parse_run_id', true), '')::uuid;
+  EXCEPTION WHEN invalid_text_representation THEN
+    RAISE EXCEPTION 'invalid platform context for import parser worker resolution'
+      USING ERRCODE = '42501';
+  END;
+  IF NOT pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER')
+    OR configured_tenant_id IS DISTINCT FROM
+      '00000000-0000-0000-0000-000000000000'::uuid
+    OR current_setting('app.actor_id', true) IS DISTINCT FROM
+      'service:v2-033-import-parser-worker'
+    OR current_setting('app.platform_action', true) IS DISTINCT FROM
+      'v2_033_import_parse_run_resolve'
+    OR configured_parse_run_id IS DISTINCT FROM p_parse_run_id
+  THEN
+    RAISE EXCEPTION 'exact runtime platform authority required for import parser worker resolution'
+      USING ERRCODE = '42501';
+  END IF;
+
+  RETURN QUERY
+  SELECT run.tenant_id, run.store_id, run.outlet_id, run.parse_run_id,
+    run.upload_id, run.upload_sha256, run.parser_version, run.state,
+    run.source_format, run.version
+  FROM public.stock_import_parse_run AS run
+  WHERE run.parse_run_id = p_parse_run_id;
+END
+$function$;
+-- +goose StatementEnd
+
+REVOKE ALL ON FUNCTION public.resolve_import_parse_run_worker_scope_v1(uuid)
+  FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor,
+  zapna_import_parser_maintenance;
+GRANT EXECUTE ON FUNCTION public.resolve_import_parse_run_worker_scope_v1(uuid)
+  TO zapna_core_runtime;
+
+-- +goose StatementBegin
 CREATE OR REPLACE FUNCTION public.finalize_import_parse_run_v1(
   p_tenant_id uuid, p_store_id uuid, p_outlet_id uuid, p_parse_run_id uuid,
   p_expected_version bigint, p_row_count_total integer
@@ -151,6 +202,10 @@ REVOKE ALL ON FUNCTION public.finalize_import_parse_run_v1(
 GRANT EXECUTE ON FUNCTION public.finalize_import_parse_run_v1(
   uuid, uuid, uuid, uuid, bigint, integer
 ) TO zapna_core_runtime;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.idempotency_record
+  TO zapna_core_runtime;
+GRANT INSERT ON public.api_audit_log TO zapna_core_runtime;
 
 -- +goose Down
 -- Expand-only worker authority and finalization migration. Parse evidence is preserved.

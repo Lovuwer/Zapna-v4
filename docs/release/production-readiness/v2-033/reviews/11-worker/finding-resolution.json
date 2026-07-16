@@ -1,0 +1,52 @@
+{
+  "schema_version": "finding-resolution.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-12",
+  "implementation_base": "8139f06",
+  "status": "REPAIR_VERIFIED_AWAITING_FRESH_INDEPENDENT_REVIEW",
+  "findings": [
+    {
+      "id": "PLAN12-XLSX-DISABLE-TERMINAL",
+      "severity": "P1",
+      "resolution": "confirmed_fixed",
+      "evidence": "A leased XLSX worker disabled at its parser checkpoint now records the existing safe cancelled state instead of exhausting River retries in created."
+    },
+    {
+      "id": "PLAN12-SQL-CONTRACT-MANIFEST",
+      "severity": "P1",
+      "resolution": "confirmed_fixed",
+      "evidence": "The current V2-033 query inventory includes both worker directives and direct manifest verification returns ok=true."
+    },
+    {
+      "id": "PLAN12-EXACT-RESOLVER-AUTHORITY",
+      "severity": "P2",
+      "resolution": "confirmed_fixed",
+      "evidence": "SQLC calls a migration-owned SECURITY DEFINER resolver with exact platform context and parse-run binding; only zapna_core_runtime receives EXECUTE."
+    },
+    {
+      "id": "PLAN12-FINAL-EMERGENCY-CHECKPOINT",
+      "severity": "P2",
+      "resolution": "confirmed_fixed",
+      "evidence": "A final checkpoint after parsing and spool close prevents finalization when emergency stop flips after the final row."
+    },
+    {
+      "id": "PLAN12-SPOOL-PATH-REDACTION",
+      "severity": "P2",
+      "resolution": "confirmed_fixed",
+      "evidence": "All outward spool construction and cleanup errors use one shared redacted wrapper while retaining the cause for errors.Is/errors.As."
+    },
+    {
+      "id": "PLAN12-CONCURRENT-SUPERSESSION",
+      "severity": "P2",
+      "resolution": "confirmed_fixed",
+      "evidence": "The focused PostgreSQL test reproduced SQLSTATE 40P01. The shared tenant mutation boundary now takes the upload advisory lock before any run mutation; simultaneous runs finish without deadlock and deterministically preserve the newest winner and both row sets."
+    },
+    {
+      "id": "PLAN12-DISTINCT-RUNTIME-ROLE",
+      "severity": "P2",
+      "resolution": "confirmed_fixed",
+      "evidence": "Migrations run with zapna_test and worker operations with zapna_runtime_test. The runtime login is non-superuser/non-BYPASSRLS, has only zapna_core_runtime membership, receives only RLS-protected idempotency DML plus append-only audit INSERT required by the worker, and cannot directly update parse runs or misuse the resolver."
+    }
+  ],
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+}

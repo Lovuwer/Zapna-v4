@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +14,112 @@ import (
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/uploads"
 )
+
+func TestImportParseWorkerPostgresExactResolverRuntimeRole(t *testing.T) {
+	ctx, pool := openParseRunIntegrationPool(t)
+	migratorPool := openParseRunIntegrationMigratorPool(t, ctx)
+	var currentUser string
+	var superuser, bypassRLS bool
+	var memberships []string
+	if err := pool.QueryRow(ctx, `
+		SELECT current_user, login.rolsuper, login.rolbypassrls,
+		  ARRAY(SELECT granted.rolname
+		    FROM pg_auth_members AS membership
+		    JOIN pg_roles AS member ON member.oid = membership.member
+		    JOIN pg_roles AS granted ON granted.oid = membership.roleid
+		    WHERE member.rolname = current_user ORDER BY granted.rolname)
+		FROM pg_roles AS login WHERE login.rolname = current_user
+	`).Scan(&currentUser, &superuser, &bypassRLS, &memberships); err != nil {
+		t.Fatalf("inspect runtime login: %v", err)
+	}
+	if currentUser != "zapna_runtime_test" || superuser || bypassRLS || len(memberships) != 1 || memberships[0] != "zapna_core_runtime" {
+		t.Fatalf("runtime authority = %s super=%t bypass=%t memberships=%v", currentUser, superuser, bypassRLS, memberships)
+	}
+
+	fixture := seedParseRunIntegrationFixture(t, ctx, migratorPool)
+	authority := seedImportParseWorkerRun(t, ctx, migratorPool, fixture, time.Now().UTC())
+	store := NewPostgresParseRunWorkerStore(pool)
+	resolved, err := store.ResolveParseRun(ctx, authority.ParseRunID, uuid.NewString(), ParseRunWorkerActor)
+	if err != nil || !resolved.sameIdentity(authority) {
+		t.Fatalf("exact runtime resolver = %#v / %v", resolved, err)
+	}
+
+	directErr := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: fixture.scope.TenantID, RequestID: uuid.NewString(), ActorID: fixture.actorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE stock_import_parse_run SET state = 'cancelled' WHERE parse_run_id = $1::uuid`, authority.ParseRunID)
+		return err
+	})
+	assertImportParseWorkerPermissionDenied(t, directErr, "runtime direct update")
+
+	tenantResolverErr := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: fixture.scope.TenantID, RequestID: uuid.NewString(), ActorID: fixture.actorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		return tx.QueryRow(ctx, `SELECT result_parse_run_id FROM public.resolve_import_parse_run_worker_scope_v1($1::uuid)`, authority.ParseRunID).Scan(new(string))
+	})
+	assertImportParseWorkerPermissionDenied(t, tenantResolverErr, "tenant resolver call")
+
+	wrongID := uuid.NewString()
+	wrongExactErr := coredb.WithPlatformGlobal(ctx, pool, coredb.PlatformContext{
+		TenantID: coredb.PlatformTenantID, Action: parseRunWorkerResolveAction, RequestID: uuid.NewString(), ActorID: ParseRunWorkerActor,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		queries := coredb.New(tx)
+		if err := queries.SetImportParseRunWorkerContext(ctx, tx, authority.ParseRunID); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT result_parse_run_id FROM public.resolve_import_parse_run_worker_scope_v1($1::uuid)`, wrongID).Scan(new(string))
+	})
+	assertImportParseWorkerPermissionDenied(t, wrongExactErr, "mismatched exact resolver")
+}
+
+func TestImportParseWorkerPostgresConcurrentSameUploadSupersession(t *testing.T) {
+	ctx, pool := openParseRunIntegrationPool(t)
+	migratorPool := openParseRunIntegrationMigratorPool(t, ctx)
+	fixture := seedParseRunIntegrationFixture(t, ctx, migratorPool)
+	older := seedImportParseWorkerRun(t, ctx, migratorPool, fixture, time.Now().UTC().Add(-time.Minute))
+	latest := seedImportParseWorkerRun(t, ctx, migratorPool, fixture, time.Now().UTC())
+	base := NewPostgresParseRunWorkerStore(pool)
+	arrived := make(chan struct{}, 2)
+	release := make(chan struct{})
+	store := &barrierParseRunWorkerStore{PostgresParseRunWorkerStore: base, arrived: arrived, release: release}
+
+	errorsByRun := make(chan error, 2)
+	var workers sync.WaitGroup
+	for _, authority := range []ParseRunWorkerAuthority{older, latest} {
+		authority := authority
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			source := workerTestSource(t, authority)
+			worker := NewParseRunWorker(ParseRunWorkerConfig{
+				Store: store, Readiness: &parseWorkerReadinessStub{readiness: source.Readiness},
+				Source: &parseWorkerSourceStub{source: source}, TempRoot: t.TempDir(),
+			})
+			errorsByRun <- worker.Run(ctx, ParseRunWorkerJob{
+				ParseRunID: authority.ParseRunID, RequestRef: "request-ref", IdempotencyRef: "idempotency-ref", Attempt: 1, MaxAttempts: 3,
+			})
+		}()
+	}
+	for count := 0; count < 2; count++ {
+		select {
+		case <-arrived:
+		case err := <-errorsByRun:
+			t.Fatalf("concurrent worker failed before transaction barrier: %v", err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("concurrent workers did not both reach transaction barrier")
+		}
+	}
+	close(release)
+	workers.Wait()
+	close(errorsByRun)
+	for err := range errorsByRun {
+		if err != nil {
+			t.Fatalf("concurrent worker: %v", err)
+		}
+	}
+	assertImportParseWorkerState(t, ctx, pool, older, RunStateSuperseded, 3, 2, 0, 1)
+	assertImportParseWorkerState(t, ctx, pool, latest, RunStateStaged, 3, 2, 0, 1)
+}
 
 func TestImportParseWorkerPostgresAtomicRetryTenantExactRunSupersessionFailureState(t *testing.T) {
 	ctx, pool := openParseRunIntegrationPool(t)
@@ -178,5 +285,34 @@ func assertImportParseWorkerTerminalEvidence(t *testing.T, ctx context.Context, 
 	})
 	if err != nil {
 		t.Fatalf("read terminal evidence: %v", err)
+	}
+}
+
+type barrierParseRunWorkerStore struct {
+	*PostgresParseRunWorkerStore
+	arrived chan<- struct{}
+	release <-chan struct{}
+}
+
+func (store *barrierParseRunWorkerStore) WithParseRunTenant(
+	ctx context.Context,
+	authority ParseRunWorkerAuthority,
+	requestID, actorID string,
+	fn func(context.Context, ParseRunWorkerTransaction) error,
+) error {
+	store.arrived <- struct{}{}
+	select {
+	case <-store.release:
+		return store.PostgresParseRunWorkerStore.WithParseRunTenant(ctx, authority, requestID, actorID, fn)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func assertImportParseWorkerPermissionDenied(t *testing.T, err error, action string) {
+	t.Helper()
+	var pgErr interface{ SQLState() string }
+	if !errors.As(err, &pgErr) || pgErr.SQLState() != "42501" {
+		t.Fatalf("%s error = %v, want SQLSTATE 42501", action, err)
 	}
 }

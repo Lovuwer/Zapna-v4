@@ -19,20 +19,35 @@ import (
 
 func TestProductionImportParseWorkerRuntimeBuildsSharedClientAndStopsBeforeClose(t *testing.T) {
 	dsn := strings.TrimSpace(os.Getenv("ZAPNA_TEST_DATABASE_URL"))
-	if dsn == "" {
-		t.Fatal("ZAPNA_TEST_DATABASE_URL is required for the Plan 11 production runtime test")
+	migratorDSN := strings.TrimSpace(os.Getenv("ZAPNA_TEST_MIGRATOR_DATABASE_URL"))
+	if dsn == "" || migratorDSN == "" || dsn == migratorDSN {
+		t.Fatal("distinct ZAPNA_TEST_MIGRATOR_DATABASE_URL and ZAPNA_TEST_DATABASE_URL are required for the Plan 11 production runtime test")
 	}
 	ctx := context.Background()
 	migrationDir, err := filepath.Abs(filepath.Join("..", "..", "migrations"))
 	if err != nil {
 		t.Fatalf("resolve migration directory: %v", err)
 	}
-	if err := databasemigrate.Up(ctx, dsn, migrationDir); err != nil {
+	if err := databasemigrate.Up(ctx, migratorDSN, migrationDir); err != nil {
 		t.Fatalf("apply repository migrations: %v", err)
 	}
+	migratorPool, err := pgxpool.New(ctx, migratorDSN)
+	if err != nil {
+		t.Fatalf("open migrator database: %v", err)
+	}
+	migrator, err := rivermigrate.New(riverpgxv5.New(migratorPool), nil)
+	if err != nil {
+		migratorPool.Close()
+		t.Fatalf("construct official River migrator: %v", err)
+	}
+	if _, err := migrator.Migrate(ctx, rivermigrate.DirectionUp, nil); err != nil {
+		migratorPool.Close()
+		t.Fatalf("apply official River schema: %v", err)
+	}
+	migratorPool.Close()
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
-		t.Fatalf("open database: %v", err)
+		t.Fatalf("open runtime database: %v", err)
 	}
 	closed := false
 	t.Cleanup(func() {
@@ -40,13 +55,6 @@ func TestProductionImportParseWorkerRuntimeBuildsSharedClientAndStopsBeforeClose
 			pool.Close()
 		}
 	})
-	migrator, err := rivermigrate.New(riverpgxv5.New(pool), nil)
-	if err != nil {
-		t.Fatalf("construct official River migrator: %v", err)
-	}
-	if _, err := migrator.Migrate(ctx, rivermigrate.DirectionUp, nil); err != nil {
-		t.Fatalf("apply official River schema: %v", err)
-	}
 	uploadStore := uploads.NewPostgresUploadStore(pool)
 	runtime := productionUploadRuntime{
 		pool: pool, readiness: uploads.NewUploadReadinessService(uploadStore, time.Now),

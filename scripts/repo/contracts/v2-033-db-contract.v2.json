@@ -106,6 +106,16 @@
           "cardinality": "one"
         },
         {
+          "unit_id": "query.SetImportParseRunWorkerContext",
+          "name": "SetImportParseRunWorkerContext",
+          "cardinality": "exec"
+        },
+        {
+          "unit_id": "query.ResolveImportParseRunWorkerScope",
+          "name": "ResolveImportParseRunWorkerScope",
+          "cardinality": "one"
+        },
+        {
           "unit_id": "query.TransitionImportParseRun",
           "name": "TransitionImportParseRun",
           "cardinality": "one"
@@ -714,6 +724,24 @@
       "token_count": 103,
       "sha256": "df1aad964359ac8b441d7563bfb5e9b24f2aec4b58525f0c94a3becc75754c12",
       "sqlc_name": "GetImportParseRun",
+      "cardinality": "one"
+    },
+    {
+      "id": "query.SetImportParseRunWorkerContext",
+      "source": "query",
+      "stable_code": "DRIFT-DB-V2-033-QUERY-SURFACE",
+      "token_count": 12,
+      "sha256": "f7e133d5d4c9cc3e4ff4f1914d004d6645641b0f3d1ff8968b2133d4533f3b8d",
+      "sqlc_name": "SetImportParseRunWorkerContext",
+      "cardinality": "exec"
+    },
+    {
+      "id": "query.ResolveImportParseRunWorkerScope",
+      "source": "query",
+      "stable_code": "DRIFT-DB-V2-033-QUERY-SURFACE",
+      "token_count": 113,
+      "sha256": "44ac57c901e351332238e3f5748d34176d9f7d8ad1e90a7e21a0b59b4b947d4b",
+      "sqlc_name": "ResolveImportParseRunWorkerScope",
       "cardinality": "one"
     },
     {

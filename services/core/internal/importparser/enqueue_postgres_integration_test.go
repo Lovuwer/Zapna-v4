@@ -112,11 +112,15 @@ func openParseRunIntegrationPool(t *testing.T) (context.Context, *pgxpool.Pool) 
 		t.Fatal("ZAPNA_TEST_DATABASE_URL is required for Plan 09 parse-run integration evidence")
 	}
 	ctx := context.Background()
+	migrationDSN := strings.TrimSpace(os.Getenv("ZAPNA_TEST_MIGRATOR_DATABASE_URL"))
+	if migrationDSN == "" {
+		migrationDSN = dsn
+	}
 	migrationDir, err := filepath.Abs(filepath.Join("..", "..", "migrations"))
 	if err != nil {
 		t.Fatalf("resolve migration directory: %v", err)
 	}
-	if err := databasemigrate.Up(ctx, dsn, migrationDir); err != nil {
+	if err := databasemigrate.Up(ctx, migrationDSN, migrationDir); err != nil {
 		t.Fatalf("migrate parse-run integration database: %v", err)
 	}
 	pool, err := pgxpool.New(ctx, dsn)
@@ -125,6 +129,20 @@ func openParseRunIntegrationPool(t *testing.T) (context.Context, *pgxpool.Pool) 
 	}
 	t.Cleanup(pool.Close)
 	return ctx, pool
+}
+
+func openParseRunIntegrationMigratorPool(t *testing.T, ctx context.Context) *pgxpool.Pool {
+	t.Helper()
+	dsn := strings.TrimSpace(os.Getenv("ZAPNA_TEST_MIGRATOR_DATABASE_URL"))
+	if dsn == "" {
+		t.Fatal("ZAPNA_TEST_MIGRATOR_DATABASE_URL is required for distinct-role integration evidence")
+	}
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("open parse-run migrator database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
 }
 
 func seedParseRunIntegrationFixture(t *testing.T, ctx context.Context, pool *pgxpool.Pool) parseRunIntegrationFixture {
