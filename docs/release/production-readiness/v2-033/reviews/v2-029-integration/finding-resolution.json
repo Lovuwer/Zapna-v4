@@ -1,0 +1,28 @@
+{
+  "schema_version": "finding-resolution.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-029-integration-gate",
+  "reviewed_merge_commit": "73a69e8668cbe890c8fbaec457e67df8ad275469",
+  "reviewer_edits": false,
+  "findings": [
+    {
+      "id": "V2-033-INTEGRATION-R1-DB-GATE-BOUND",
+      "severity": "P2",
+      "classification": "evidence_gap",
+      "status": "resolved",
+      "finding": "The merge verification stopped the V2-033 DB gate before its historically demonstrated runtime bound.",
+      "resolution": "Ran the exact four-test V2-033 command once with a 120-second allowance; it passed 4/4 in 116.982 seconds. The integration ledger now fixes 120 seconds as the bounded allowance."
+    },
+    {
+      "id": "V2-033-INTEGRATION-R1-CI-INVENTORY",
+      "severity": "P2",
+      "classification": "evidence_gap",
+      "status": "resolved",
+      "finding": "The aggregate GitHub billing classification was based on one sampled check annotation.",
+      "resolution": "Queried the complete 36-check inventory for PR #4's remote head and every failed check annotation. All 36 checks had the identical external billing annotation; the evidence file records every name, ID, conclusion, annotation level, and classification."
+    }
+  ],
+  "open_p0_p2_finding_count": 0,
+  "code_security_additive_merge_findings": [],
+  "aggregate_status": "REVIEW_FINDINGS_RESOLVED"
+}

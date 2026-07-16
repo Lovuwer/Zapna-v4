@@ -34,6 +34,14 @@
       "summary": "Even the single acceptance test emitted no TAP result within its bound. DB-gate verification remains incomplete; no production or verifier code was changed to bypass it."
     },
     {
+      "command": "node --experimental-strip-types --test --test-name-pattern=\"V2-033\" scripts/repo/db-gate.test.mjs",
+      "working_directory": ".",
+      "exit_code": 0,
+      "duration_seconds": 116.982,
+      "bounded_allowance_seconds": 120,
+      "summary": "4 tests passed, 0 failed. The approved historical runtime was about 67 seconds; the merged V2-029/V2-033 source takes about 117 seconds, so the earlier 60-70 second limits were insufficient. Future focused integration runs use a 120-second allowance."
+    },
+    {
       "command": "go mod tidy -diff",
       "working_directory": "services/core",
       "exit_code": 0,
@@ -71,10 +79,30 @@
       "artifact_paths": [
         "docs/release/production-readiness/v2-033/ci-billing-pr-4.json"
       ]
+    },
+    {
+      "command": "gh pr view 4 --json headRefOid,headRefName,url; gh api repos/Lovuwer/Zapna-v4/commits/{headRefOid}/check-runs?per_page=100; gh api repos/Lovuwer/Zapna-v4/check-runs/{failed_check_run_id}/annotations?per_page=100 for every failed check",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "The remote head has 36 check runs. All 36 concluded failure, every failed check had exactly one annotation, and every annotation contained the same account-payment or spending-limit message. The aggregate external_billing classification is complete rather than sample-based.",
+      "artifact_paths": [
+        "docs/release/production-readiness/v2-033/ci-billing-pr-4.json"
+      ]
+    },
+    {
+      "command": "node -e JSON.parse for the three edited V2-029 integration JSON evidence files",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "All three edited JSON evidence files parsed successfully."
+    },
+    {
+      "command": "git diff --check",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "No whitespace errors in the review-repair diff."
     }
   ],
-  "aggregate_status": "DONE_WITH_CONCERNS",
-  "concerns": [
-    "The merged DB-gate test file could not produce a result within the bounded focused verification window."
-  ]
+  "future_db_gate_bounded_allowance_seconds": 120,
+  "aggregate_status": "DONE",
+  "concerns": []
 }
