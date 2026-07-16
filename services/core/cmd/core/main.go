@@ -38,6 +38,7 @@ import (
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/httpserver"
 	"github.com/zapna/core/internal/idempotency"
+	"github.com/zapna/core/internal/importparser"
 	"github.com/zapna/core/internal/jobs"
 	"github.com/zapna/core/internal/ratelimit"
 	"github.com/zapna/core/internal/sourcetruth"
@@ -539,11 +540,11 @@ func newProductionHandlerWithUploadRuntime(config runtimeConfig, info buildinfo.
 	return httpserver.NewWithOptions(info, productionHTTPOptionsWithUploadRuntime(config, info, &uploadRuntime))
 }
 
-func productionHTTPOptions(config runtimeConfig, _ buildinfo.Info) httpserver.Options {
-	return productionHTTPOptionsWithUploadRuntime(config, buildinfo.Info{}, nil)
+func productionHTTPOptions(config runtimeConfig, info buildinfo.Info) httpserver.Options {
+	return productionHTTPOptionsWithUploadRuntime(config, info, nil)
 }
 
-func productionHTTPOptionsWithUploadRuntime(config runtimeConfig, _ buildinfo.Info, providedUploadRuntime *productionUploadRuntime) httpserver.Options {
+func productionHTTPOptionsWithUploadRuntime(config runtimeConfig, info buildinfo.Info, providedUploadRuntime *productionUploadRuntime) httpserver.Options {
 	sourceTruthGuardrailEventStore := newProductionSourceTruthGuardrailEventStore(config)
 	sessionService := newProductionSessionService(config)
 	catalogPublishDataSource := newProductionCatalogPublishDataSource(config)
@@ -554,6 +555,9 @@ func productionHTTPOptionsWithUploadRuntime(config runtimeConfig, _ buildinfo.In
 		uploadRuntime = newProductionUploadRuntime(config, sessionService)
 	} else {
 		uploadRuntime = *providedUploadRuntime
+	}
+	if uploadRuntime.parseRunStarter == nil && uploadRuntime.pool != nil && uploadRuntime.readiness != nil {
+		uploadRuntime.parseRunStarter, _ = buildProductionParseRunStarter(uploadRuntime.pool, uploadRuntime.readiness, info.Version)
 	}
 	return httpserver.Options{
 		Environment:                config.Environment,
@@ -589,6 +593,7 @@ func productionHTTPOptionsWithUploadRuntime(config runtimeConfig, _ buildinfo.In
 		UploadVariantOrigin:                         uploadRuntime.variantOrigin,
 		UploadVariantOriginRouteSecurityResolver:    uploadRuntime.variantOriginSecurityResolver,
 		ParseRunRouteSecurityResolver:               productionParseRunRouteSecurityResolver(sessionService),
+		ParseRunStarter:                             uploadRuntime.parseRunStarter,
 		InternalContractBearerTokenSHA256:           config.AdminBearerTokenSHA256,
 		PaginationCursorSecret:                      config.AdminContextHMACSecret,
 		CatalogReadPaginationCursorSecret:           config.CatalogReadCursorSecret,
@@ -599,6 +604,21 @@ func productionHTTPOptionsWithUploadRuntime(config runtimeConfig, _ buildinfo.In
 		IdempotencyStore:                            newProductionIdempotencyStore(config),
 		IdempotencyAuditWriter:                      newProductionAuditWriter(config),
 	}
+}
+
+func buildProductionParseRunStarter(beginner coredb.Beginner, readiness importparser.UploadReadinessReader, parserVersion string) (*importparser.ParseRunStarter, error) {
+	if beginner == nil || readiness == nil || strings.TrimSpace(parserVersion) == "" {
+		return nil, importparser.ErrParseRunConfiguration
+	}
+	enqueuer, err := importparser.NewRiverParseRunEnqueuer()
+	if err != nil {
+		return nil, err
+	}
+	return importparser.NewParseRunStarter(importparser.ParseRunStarterConfig{
+		Readiness:     readiness,
+		Store:         importparser.NewPostgresParseRunStartStore(beginner, enqueuer),
+		ParserVersion: parserVersion,
+	}), nil
 }
 
 func catalogGuardSnapshotFromConfig(config runtimeConfig) catalog.CatalogGuardSnapshot {

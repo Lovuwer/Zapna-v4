@@ -27,10 +27,11 @@ const (
 )
 
 var (
-	ErrParseRunConfiguration    = errors.New("parse-run start configuration is invalid")
-	ErrParseRunDependency       = errors.New("parse-run start dependency is unavailable")
-	ErrParseRunEnqueueFailed    = errors.New("parse-run enqueue failed")
-	ErrParseRunAuditUnavailable = errors.New("parse-run audit write unavailable")
+	ErrParseRunConfiguration     = errors.New("parse-run start configuration is invalid")
+	ErrParseRunRequestValidation = errors.New("parse-run start request is invalid")
+	ErrParseRunDependency        = errors.New("parse-run start dependency is unavailable")
+	ErrParseRunEnqueueFailed     = errors.New("parse-run enqueue failed")
+	ErrParseRunAuditUnavailable  = errors.New("parse-run audit write unavailable")
 )
 
 type ParseRunCreateInput struct {
@@ -188,6 +189,8 @@ func writeParseRunStartError(w http.ResponseWriter, requestID string, err error)
 		writeParseRunProblem(w, requestID, "system.dependency_unready")
 	case errors.Is(err, ErrParseRunConfiguration):
 		writeParseRunProblem(w, requestID, "system.internal")
+	case errors.Is(err, ErrParseRunRequestValidation):
+		writeParseRunProblem(w, requestID, "request.validation_failed")
 	default:
 		writeParseRunProblem(w, requestID, "system.internal")
 	}
@@ -296,7 +299,7 @@ func (starter *ParseRunStarter) validate(command ParseRunStartCommand) error {
 	}
 	for _, value := range []string{
 		command.Request.Scope.TenantID, command.Request.Scope.StoreID, command.Request.Scope.OutletID,
-		command.Request.ActorID, command.Request.RequestID, command.Input.UploadID, command.Input.StoreID, command.Input.OutletID,
+		command.Request.ActorID, command.Request.RequestID,
 	} {
 		if value == "" || value != strings.TrimSpace(value) {
 			return ErrParseRunConfiguration
@@ -307,6 +310,14 @@ func (starter *ParseRunStarter) validate(command ParseRunStartCommand) error {
 	}
 	if strings.TrimSpace(command.Request.ActorType) == "" {
 		return ErrParseRunConfiguration
+	}
+	for _, value := range []string{command.Input.UploadID, command.Input.StoreID, command.Input.OutletID} {
+		if value == "" || value != strings.TrimSpace(value) {
+			return ErrParseRunRequestValidation
+		}
+		if _, err := uuid.Parse(value); err != nil {
+			return ErrParseRunRequestValidation
+		}
 	}
 	return nil
 }

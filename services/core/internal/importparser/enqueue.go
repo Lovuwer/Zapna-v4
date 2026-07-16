@@ -78,15 +78,26 @@ func (transaction postgresParseRunStartTransaction) GuardSnapshot(ctx context.Co
 }
 
 func (transaction postgresParseRunStartTransaction) CreateParseRun(ctx context.Context, record ParseRunRecord) error {
+	uploadSHA256, err := storedParseRunUploadSHA256(record.UploadSHA256)
+	if err != nil {
+		return err
+	}
 	createdID, err := transaction.queries.CreateImportParseRun(ctx, transaction.tx, coredb.CreateImportParseRunParams{
 		TenantID: parseRunUUID(record.Scope.TenantID), StoreID: parseRunUUID(record.Scope.StoreID), OutletID: parseRunUUID(record.Scope.OutletID),
-		ParseRunID: parseRunUUID(record.ParseRunID), UploadID: parseRunUUID(record.UploadID), UploadSha256: record.UploadSHA256,
+		ParseRunID: parseRunUUID(record.ParseRunID), UploadID: parseRunUUID(record.UploadID), UploadSha256: uploadSHA256,
 		ParserVersion: record.ParserVersion, SourceFormat: string(record.SourceFormat), StartedByActorID: record.StartedByActorID,
 	})
 	if err != nil {
 		return err
 	}
 	return requireParseRunUUID(createdID, record.ParseRunID)
+}
+
+func storedParseRunUploadSHA256(value string) (string, error) {
+	if !readinessSHA256Pattern.MatchString(value) {
+		return "", errors.New("parse-run upload checksum is invalid")
+	}
+	return "sha256:" + value, nil
 }
 
 func (transaction postgresParseRunStartTransaction) EnqueueParseRun(ctx context.Context, job ParseRunJob) error {

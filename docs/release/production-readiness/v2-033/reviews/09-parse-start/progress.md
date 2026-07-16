@@ -11,7 +11,10 @@ Implemented:
 - Exact scope, stock-sheet kind, ready state, lowercase SHA-256, CSV/XLSX content type, and 50 MiB validation before side effects.
 - V2-033 parser-enable and emergency-stop guard checks before creation.
 - One tenant-transaction boundary for `created` run insertion, opaque enqueue, safe audit, and V2-004 stored-response completion.
+- Production construction now builds the starter from the live V2-029 readiness service and shared Postgres pool, with official River v0.39 `InsertTx` on the same pgx transaction.
+- The V2-029 lowercase 64-hex readiness checksum is normalized exactly once at the Postgres adapter boundary to the schema-owned `sha256:<64-hex>` form.
+- Missing or malformed client `upload_id`, `store_id`, and `outlet_id` values return the registered `request.validation_failed` problem instead of `system.internal`.
 - Exact replay, key-reuse conflict, and concurrent-duplicate coverage proving one run and one job.
 - Opaque queue payload containing only `parse_run_id` and hashed request/idempotency references; the worker must reload authority from the database.
 
-Verification evidence is recorded in `verification-commands.json`. No V2-048 platform dependency, generated client, upload/storage adapter, raw-byte access, object key, URL, path, checksum-bearing job payload, or River worker registration was added.
+Verification evidence is recorded in `verification-commands.json`. No V2-048 platform dependency, generated client, upload/storage adapter, raw-byte access, object key, URL, path, checksum-bearing job payload, or River worker registration was added. Production enablement still requires the official River v0.39 schema through the V2-004/Plan 11 release path; Plan 09 intentionally does not copy River migrations or create another queue foundation.

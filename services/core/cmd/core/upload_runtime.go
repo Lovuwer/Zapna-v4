@@ -22,6 +22,7 @@ import (
 	"github.com/zapna/core/internal/authz"
 	"github.com/zapna/core/internal/httpserver"
 	"github.com/zapna/core/internal/idempotency"
+	"github.com/zapna/core/internal/importparser"
 	"github.com/zapna/core/internal/jobs"
 	"github.com/zapna/core/internal/safecast"
 	"github.com/zapna/core/internal/uploads"
@@ -40,6 +41,7 @@ type productionUploadRuntime struct {
 	observability                 *uploads.UploadObservability
 	pool                          *pgxpool.Pool
 	worker                        *jobs.UploadProcessScheduler
+	parseRunStarter               *importparser.ParseRunStarter
 }
 
 type uploadDecryptKeyJSON struct {

@@ -17,6 +17,45 @@
     "duration_seconds": 13.4,
     "summary": "Expected compile failure on missing Plan 09 parse-start service, transaction, readiness-reader, and opaque-job symbols."
   },
+  "repair_after_commit_9b5284ffb0390bc982ca919a099760c5f437eee7": {
+    "red": {
+      "command": "Push-Location services/core; go test ./internal/importparser ./cmd/core -run 'Test(ParseRunStartRejectsMalformedClientIDsAsValidation|ProductionParseRunStarterIsWiredFromUploadRuntime)$' -count=1; $code=$LASTEXITCODE; Pop-Location; exit $code",
+      "exit_code": 1,
+      "duration_seconds": 2.4,
+      "summary": "Expected compile failure proved the missing stable request-validation error and missing production parse-run starter construction/wiring."
+    },
+    "commands": [
+      {
+        "command": "Push-Location services/core; go test ./internal/importparser ./internal/api ./internal/httpserver ./cmd/core -run 'Test(.*ParseRun.*(Start|Create|Route)|ProductionParseRunStarterIsWiredFromUploadRuntime)$' -count=1; $code=$LASTEXITCODE; Pop-Location; exit $code",
+        "working_directory": ".",
+        "exit_code": 0,
+        "duration_seconds": 9.9,
+        "summary": "Focused parse-start behavior, stable malformed/missing client-ID validation, route packages, and real production starter constructor/wiring tests passed."
+      },
+      {
+        "command": "$env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:5432/zapna_test?sslmode=disable'; Push-Location services/core; go test -tags=integration ./internal/importparser -run '^TestParseRunPostgresAtomicRiverAndTenantIsolation$' -count=1 -v; $code=$LASTEXITCODE; Pop-Location; exit $code",
+        "working_directory": ".",
+        "exit_code": 0,
+        "duration_seconds": 7.3,
+        "summary": "Disposable PostgreSQL 16.8 verification passed the real V2-029 readiness adapter, sha256 storage normalization, official River v0.39 transactional enqueue, rollback on enqueue failure, forced-RLS tenant denial, and same-key tenant separation."
+      },
+      {
+        "command": "Push-Location services/core; go mod tidy -diff; $code=$LASTEXITCODE; Pop-Location; exit $code",
+        "working_directory": ".",
+        "exit_code": 0,
+        "duration_seconds": 1.2,
+        "summary": "The direct River pgx driver dependency is tidy; no module diff was required."
+      },
+      {
+        "command": "git diff --check",
+        "working_directory": ".",
+        "exit_code": 0,
+        "duration_seconds": 1.1,
+        "summary": "No whitespace errors. Git emitted only the existing Windows line-ending conversion warnings."
+      }
+    ],
+    "release_prerequisite": "The production database must have the official River v0.39 schema provisioned by the V2-004/Plan 11 release path before parse-start traffic is enabled. Plan 09 fails closed if that schema is absent and does not copy River SQL or create a parallel queue."
+  },
   "commands": [
     {
       "command": "Push-Location services/core; go test ./internal/importparser ./internal/api ./internal/httpserver -run \"Test.*ParseRun.*(Start|Create|Route)\" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }",

@@ -183,6 +183,36 @@ func TestParseRunStartRejectsInvalidReadinessBeforeSideEffects(t *testing.T) {
 	}
 }
 
+func TestParseRunStartRejectsMalformedClientIDsAsValidation(t *testing.T) {
+	starter := testParseRunStarter(&parseStartReadinessStub{readiness: readyCSVUpload()}, &parseStartStoreStub{guards: enabledParseGuards()})
+	for _, test := range []struct {
+		name   string
+		mutate func(*ParseRunCreateInput)
+	}{
+		{name: "missing upload", mutate: func(input *ParseRunCreateInput) { input.UploadID = "" }},
+		{name: "malformed upload", mutate: func(input *ParseRunCreateInput) { input.UploadID = "not-a-uuid" }},
+		{name: "missing store", mutate: func(input *ParseRunCreateInput) { input.StoreID = "" }},
+		{name: "malformed store", mutate: func(input *ParseRunCreateInput) { input.StoreID = "not-a-uuid" }},
+		{name: "missing outlet", mutate: func(input *ParseRunCreateInput) { input.OutletID = "" }},
+		{name: "malformed outlet", mutate: func(input *ParseRunCreateInput) { input.OutletID = "not-a-uuid" }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			input := ParseRunCreateInput{UploadID: parseTestUploadID, StoreID: parseTestStoreID, OutletID: parseTestOutletID}
+			test.mutate(&input)
+			command := ParseRunStartCommand{Request: parseStartRequestContext(), Input: input}
+			if _, err := starter.Start(context.Background(), command); !errors.Is(err, ErrParseRunRequestValidation) {
+				t.Fatalf("Start error = %v, want ErrParseRunRequestValidation", err)
+			}
+		})
+	}
+
+	handler, _ := parseRunIdempotencyHarness(t, &parseStartReadinessStub{readiness: readyCSVUpload()})
+	response := serveParseRunRequest(handler, "malformed-client-id", parseRunRequestBody("not-a-uuid"))
+	if response.Code != http.StatusBadRequest || !bytes.Contains(response.Body.Bytes(), []byte(`"code":"request.validation_failed"`)) {
+		t.Fatalf("response = %d %s, want registered client validation problem", response.Code, response.Body.String())
+	}
+}
+
 func TestParseRunStartGuardsAndFailuresRollbackCreate(t *testing.T) {
 	tests := []struct {
 		name     string
