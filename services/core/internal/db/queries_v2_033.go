@@ -843,6 +843,55 @@ func (q *Queries) ListImportStagedRowsSafe(ctx context.Context, db DBTX, arg Lis
 	return items, nil
 }
 
+const resolveImportParseRunWorkerScope = `-- name: ResolveImportParseRunWorkerScope :one
+SELECT parse_record.tenant_id, parse_record.store_id, parse_record.outlet_id,
+  parse_record.parse_run_id AS result_parse_run_id, parse_record.upload_id,
+  parse_record.upload_sha256, parse_record.parser_version, parse_record.state,
+  parse_record.source_format, parse_record.version
+FROM stock_import_parse_run AS parse_record
+WHERE parse_record.parse_run_id = $1
+`
+
+type ResolveImportParseRunWorkerScopeRow struct {
+	TenantID         pgtype.UUID
+	StoreID          pgtype.UUID
+	OutletID         pgtype.UUID
+	ResultParseRunID pgtype.UUID
+	UploadID         pgtype.UUID
+	UploadSha256     string
+	ParserVersion    string
+	State            string
+	SourceFormat     string
+	Version          int64
+}
+
+func (q *Queries) ResolveImportParseRunWorkerScope(ctx context.Context, db DBTX, parseRunID pgtype.UUID) (ResolveImportParseRunWorkerScopeRow, error) {
+	row := db.QueryRow(ctx, resolveImportParseRunWorkerScope, parseRunID)
+	var i ResolveImportParseRunWorkerScopeRow
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.OutletID,
+		&i.ResultParseRunID,
+		&i.UploadID,
+		&i.UploadSha256,
+		&i.ParserVersion,
+		&i.State,
+		&i.SourceFormat,
+		&i.Version,
+	)
+	return i, err
+}
+
+const setImportParseRunWorkerContext = `-- name: SetImportParseRunWorkerContext :exec
+SELECT set_config('app.import_parse_run_id', $1::text, true)
+`
+
+func (q *Queries) SetImportParseRunWorkerContext(ctx context.Context, db DBTX, parseRunID string) error {
+	_, err := db.Exec(ctx, setImportParseRunWorkerContext, parseRunID)
+	return err
+}
+
 const transitionImportParseRun = `-- name: TransitionImportParseRun :one
 SELECT transitioned.tenant_id::uuid AS tenant_id,
   transitioned.store_id::uuid AS store_id,

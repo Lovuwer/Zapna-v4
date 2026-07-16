@@ -33,7 +33,7 @@ func (snapshot GuardSnapshot) parserAvailable() bool {
 
 func (snapshot GuardSnapshot) AllowsParseStart() bool { return snapshot.parserAvailable() }
 
-func (snapshot GuardSnapshot) AllowsWorkerCheckpoint() bool { return snapshot.parserAvailable() }
+func (snapshot GuardSnapshot) AllowsWorkerCheckpoint() bool { return !snapshot.stopped() }
 
 func (snapshot GuardSnapshot) AllowsXLSX() bool {
 	return snapshot.parserAvailable() && snapshot[GuardXLSXEnabled]

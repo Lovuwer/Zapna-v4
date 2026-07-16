@@ -335,14 +335,26 @@ func (assembler recordAssembler) assemble(sheet string, sourceRow uint64, rawVal
 	if len(row.FieldErrors) > 0 {
 		row.RowState = RowStateParserError
 	}
-	rowHash, err := RowHash(RowEvidence{SourceSheet: sheet, SourceRow: sourceRow, OriginalHeaders: row.SourceColumns, RawValues: row.RawValues})
+	return assembler.finishRow(row)
+}
+
+func (assembler recordAssembler) ignoredBlank(sheet string, sourceRow uint64) (ParsedRow, error) {
+	return assembler.finishRow(ParsedRow{
+		SourceSheet: sheet, SourceRow: sourceRow,
+		SourceColumns: slices.Clone(assembler.headers), RawValues: make([]string, len(assembler.headers)),
+		RowState: RowStateIgnoredBlank,
+	})
+}
+
+func (assembler recordAssembler) finishRow(row ParsedRow) (ParsedRow, error) {
+	rowHash, err := RowHash(RowEvidence{SourceSheet: row.SourceSheet, SourceRow: row.SourceRow, OriginalHeaders: row.SourceColumns, RawValues: row.RawValues})
 	if err != nil {
-		return ParsedRow{}, newCSVError(CSVErrorParserContract, ErrorReasonCSVParserContract, sourceRow, 0, 0)
+		return ParsedRow{}, newCSVError(CSVErrorParserContract, ErrorReasonCSVParserContract, row.SourceRow, 0, 0)
 	}
 	row.RowHash = rowHash
 	candidateDigest, err := CandidateDigest(assembler.identity, row.AdvisoryCandidates)
 	if err != nil {
-		return ParsedRow{}, newCSVError(CSVErrorParserContract, ErrorReasonCSVParserContract, sourceRow, 0, 0)
+		return ParsedRow{}, newCSVError(CSVErrorParserContract, ErrorReasonCSVParserContract, row.SourceRow, 0, 0)
 	}
 	row.CandidateDigest = candidateDigest
 	return row, nil

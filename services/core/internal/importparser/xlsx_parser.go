@@ -191,6 +191,13 @@ func parseXLSXSheet(ctx context.Context, workbook *excelize.File, sheet string, 
 			return newParserProblem(ProblemTooManyRows, ErrorReasonTooManyRows)
 		}
 		if recordIsBlank(values) {
+			row, err := assembler.ignoredBlank(sheet, uint64(physicalRow)) // #nosec G115 -- XLSX physical row is positive and bounded by the file format
+			if err != nil {
+				return err
+			}
+			if err := transaction.consume(row); err != nil {
+				return classifyConsumerError(ctx, err, uint64(result.RowCountTotal), physicalRow, 1) // #nosec G115 -- row count is non-negative and capped at 50,000
+			}
 			result.RowCountIgnoredBlank++
 			continue
 		}

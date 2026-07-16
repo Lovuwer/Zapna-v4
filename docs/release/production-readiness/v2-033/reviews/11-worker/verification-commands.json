@@ -1,0 +1,90 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-11",
+  "base_head": "c1988f2",
+  "foundation_ownership": {
+    "parser_worker_and_staging": "V2-033",
+    "tenant_rls_idempotency_audit_and_river_schema": "V2-004",
+    "capability": "V2-026",
+    "clean_readiness_and_verified_bytes": "V2-029",
+    "production_route_runtime": "V2-050"
+  },
+  "forbidden_dependencies_observed": [],
+  "red": [
+    {
+      "command": "go test ./internal/importparser ./internal/jobs -run \"Test.*ImportParse.*Worker\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "Expected compile failure proved the bounded verified-source spool was absent."
+    },
+    {
+      "command": "go test ./internal/importparser -run \"TestImportParseWorkerDatabaseContract\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "Expected contract failure proved the exact forced-RLS resolver and atomic supersession migration were absent."
+    },
+    {
+      "command": "go test ./internal/importparser -run \"TestImportParseWorkerCancellation\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "Expected behavior failure proved cancellation was initially returned to River instead of recording the safe cancelled terminal state after rollback."
+    }
+  ],
+  "commands": [
+    {
+      "command": "go test ./internal/importparser ./internal/jobs -run \"Test.*ImportParse.*Worker\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Focused worker, spool, parser, ignored-blank, retry, terminal metadata, opaque River payload, and schema fail-closed tests passed: importparser 2.292s; jobs 1.895s."
+    },
+    {
+      "command": "$env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:5432/zapna_test?sslmode=disable'; go test -tags=integration ./internal/importparser ./internal/jobs -run \"Test.*ImportParse.*(Atomic|Retry|Tenant|ExactRun|Supersession|FailureState)\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Scoped PostgreSQL 16.8 verification passed exact forced-RLS resolution, tenant isolation, atomic row/count finalization, rollback without stranded idempotency, terminal audit/idempotency recovery, ignored blanks, and deterministic same-upload supersession: importparser 2.730s; jobs 1.798s."
+    },
+    {
+      "command": "$env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:5432/zapna_test?sslmode=disable'; go test -tags=integration ./cmd/core -run '^TestProductionImportParseWorkerRuntimeBuildsSharedClientAndStopsBeforeClose$' -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Production runtime construction passed with repository migrations plus the official River schema; one shared runtime and starter were built, started, and stopped before pool close: cmd/core 2.696s."
+    },
+    {
+      "command": "go test ./cmd/core -run \"Test.*ImportParse.*Worker|TestProductionParseRun\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Focused production wiring and shutdown-order tests passed: cmd/core 3.109s."
+    },
+    {
+      "command": "go mod tidy -diff",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "River worker dependency metadata is tidy after mechanical regeneration."
+    },
+    {
+      "command": "git diff --check",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "No whitespace errors; only Windows line-ending conversion warnings were emitted."
+    }
+  ],
+  "generation": {
+    "full_command": "go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.29.0 generate",
+    "full_exit_code": 1,
+    "full_summary": "The repository-wide generator remains blocked only by pre-existing SQLC ambiguities in V2-026, V2-050, and V2-024; it reported no V2-033 diagnostic.",
+    "isolated_exit_code": 0,
+    "isolated_summary": "The V2-033 query group generated successfully with SQLC v1.29.0; the temporary isolated configuration and output directory were removed after mechanically updating the tracked generated file."
+  },
+  "initial_external_environment_failure": {
+    "command": "$env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:5432/zapna_test?sslmode=disable'; go test -tags=integration ./internal/importparser ./internal/jobs -run \"Test.*ImportParse.*(Atomic|Retry|Tenant|ExactRun|Supersession|FailureState)\" -count=1",
+    "exit_code": 1,
+    "summary": "The first attempt was blocked before migration because TCP 127.0.0.1:5432 actively refused the connection. The unchanged command passed after the scoped disposable database was provisioned."
+  },
+  "artifact_paths": [
+    "docs/release/production-readiness/v2-033/reviews/11-worker/progress.md",
+    "docs/release/production-readiness/v2-033/reviews/11-worker/verification-commands.json"
+  ],
+  "scope_verdict": "IMPLEMENTATION_VERIFIED_AWAITING_INDEPENDENT_REVIEW",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+}

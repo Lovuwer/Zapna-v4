@@ -42,6 +42,8 @@ type productionUploadRuntime struct {
 	pool                          *pgxpool.Pool
 	worker                        *jobs.UploadProcessScheduler
 	parseRunStarter               *importparser.ParseRunStarter
+	parseRunSource                *uploads.ReadyStockSheetSourceService
+	parseRunRuntime               *jobs.ImportParseRuntime
 }
 
 type uploadDecryptKeyJSON struct {
@@ -74,6 +76,10 @@ func buildProductionUploadRuntime(config runtimeConfig, sessionService authstepu
 	pool, err := pgxpool.New(context.Background(), config.RegistryDatabaseURL)
 	if err != nil {
 		return productionUploadRuntime{}, errors.New("V2-029 upload database configuration unavailable")
+	}
+	if err := jobs.RequireImportParseRiverSchema(context.Background(), pool); err != nil {
+		pool.Close()
+		return productionUploadRuntime{}, errors.New("V2-033 parser worker database configuration unavailable")
 	}
 	keyring, err := uploadStorageReferenceKeyring(config)
 	if err != nil {
@@ -155,11 +161,12 @@ func buildProductionUploadRuntime(config runtimeConfig, sessionService authstepu
 			ExecutorActorID: config.UploadFinalizerActorID,
 			GuardTelemetry:  uploadObservability,
 		}),
-		access:        access,
-		observability: uploadObservability,
-		readiness:     uploads.NewUploadReadinessService(store, time.Now, uploadObservability),
-		pool:          pool,
-		worker:        worker,
+		access:         access,
+		observability:  uploadObservability,
+		readiness:      uploads.NewUploadReadinessService(store, time.Now, uploadObservability),
+		parseRunSource: uploads.NewReadyStockSheetSourceService(store, storage, time.Now),
+		pool:           pool,
+		worker:         worker,
 	}
 	runtime.securityResolver = productionUploadRouteSecurityResolver(sessionService, access, supportResolver)
 	runtime.readyForParseSecurityResolver = productionUploadReadinessRouteSecurityResolver(config, false)
@@ -195,6 +202,27 @@ func buildProductionUploadRuntime(config runtimeConfig, sessionService authstepu
 		}
 	}
 	return runtime, nil
+}
+
+func (runtime *productionUploadRuntime) ConfigureParseRun(ctx context.Context, parserVersion string) error {
+	if runtime == nil || runtime.pool == nil || runtime.readiness == nil || runtime.parseRunSource == nil {
+		return importparser.ErrParseRunWorkerConfiguration
+	}
+	worker := importparser.NewParseRunWorker(importparser.ParseRunWorkerConfig{
+		Store: importparser.NewPostgresParseRunWorkerStore(runtime.pool), Readiness: runtime.readiness,
+		Source: runtime.parseRunSource, Limits: importparser.DefaultParserLimits(),
+	})
+	workerRuntime, err := jobs.NewImportParseRuntime(ctx, runtime.pool, worker)
+	if err != nil {
+		return err
+	}
+	starter, err := buildProductionParseRunStarter(runtime.pool, runtime.readiness, workerRuntime.Enqueuer(), parserVersion)
+	if err != nil {
+		return err
+	}
+	runtime.parseRunRuntime = workerRuntime
+	runtime.parseRunStarter = starter
+	return nil
 }
 
 func productionUploadVariantOriginRouteSecurityResolver(config runtimeConfig) httpserver.RouteSecurityResolver {
@@ -252,6 +280,33 @@ func (runtime productionUploadRuntime) StartWorker(ctx context.Context) func() {
 	return func() {
 		cancel()
 		<-done
+	}
+}
+
+func (runtime productionUploadRuntime) StartParseRunWorker(ctx context.Context) (func(), error) {
+	if runtime.parseRunRuntime == nil {
+		return func() {}, nil
+	}
+	if err := runtime.parseRunRuntime.Start(ctx); err != nil {
+		return nil, err
+	}
+	return func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := runtime.parseRunRuntime.Stop(stopCtx); err != nil {
+			log.Printf("V2-033 parser worker shutdown failed")
+		}
+	}, nil
+}
+
+func closeParseRunBeforeSharedDependencies(stopParseRun, closeShared func()) func() {
+	return func() {
+		if stopParseRun != nil {
+			stopParseRun()
+		}
+		if closeShared != nil {
+			closeShared()
+		}
 	}
 }
 

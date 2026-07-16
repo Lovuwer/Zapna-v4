@@ -31,11 +31,18 @@ type RiverParseRunEnqueuer struct {
 }
 
 func NewRiverParseRunEnqueuer() (*RiverParseRunEnqueuer, error) {
-	// InsertTx needs only the caller-owned pgx transaction. Plan 11 may build a
-	// separate worker client with a pool when it registers the consumer.
+	// InsertTx needs only the caller-owned pgx transaction. Production injects
+	// the registered Plan 11 client through NewRiverParseRunEnqueuerWithClient.
 	client, err := river.NewClient(riverpgxv5.New(nil), &river.Config{})
 	if err != nil {
 		return nil, err
+	}
+	return &RiverParseRunEnqueuer{client: client}, nil
+}
+
+func NewRiverParseRunEnqueuerWithClient(client *river.Client[pgx.Tx]) (*RiverParseRunEnqueuer, error) {
+	if client == nil {
+		return nil, ErrParseRunConfiguration
 	}
 	return &RiverParseRunEnqueuer{client: client}, nil
 }

@@ -120,6 +120,13 @@ func ParseCSV(ctx context.Context, input CSVInput, options CSVParseOptions) (res
 			return CSVParseResult{}, newCSVError(CSVErrorCellLimitExceeded, ErrorReasonCellLimitExceeded, logicalRecord, physicalLine, 1)
 		}
 		if recordIsBlank(record) {
+			row, err := assembler.ignoredBlank(csvSourceSheet, uint64(physicalLine)) // #nosec G115 -- encoding/csv reports a positive physical line bounded by the 50,000-row parser limit
+			if err != nil {
+				return CSVParseResult{}, err
+			}
+			if err := transaction.consume(row); err != nil {
+				return CSVParseResult{}, classifyConsumerError(parseContext, err, logicalRecord, physicalLine, 1)
+			}
 			result.RowCountIgnoredBlank++
 			continue
 		}

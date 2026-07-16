@@ -245,6 +245,18 @@ func run(ctx context.Context, args []string, lookup envLookup) error {
 	if err != nil {
 		return err
 	}
+	if uploadRuntime.pool != nil {
+		if err := uploadRuntime.ConfigureParseRun(ctx, info.Version); err != nil {
+			uploadRuntime.Close()
+			return err
+		}
+	}
+	stopParseRunWorker, err := uploadRuntime.StartParseRunWorker(ctx)
+	if err != nil {
+		uploadRuntime.Close()
+		return err
+	}
+	closeUploadRuntime := closeParseRunBeforeSharedDependencies(stopParseRunWorker, uploadRuntime.Close)
 	publicConfig := listenerRuntimeConfig(config, api.ListenerPublic, config.PublicAddr)
 	internalConfig := listenerRuntimeConfig(config, api.ListenerInternal, config.InternalAddr)
 	sharedHTTPOptions := productionHTTPOptionsWithUploadRuntime(config, info, &uploadRuntime)
@@ -264,7 +276,7 @@ func run(ctx context.Context, args []string, lookup envLookup) error {
 				stopJobs()
 			}
 		},
-		uploadRuntime.Close,
+		closeUploadRuntime,
 	)
 }
 
@@ -556,9 +568,6 @@ func productionHTTPOptionsWithUploadRuntime(config runtimeConfig, info buildinfo
 	} else {
 		uploadRuntime = *providedUploadRuntime
 	}
-	if uploadRuntime.parseRunStarter == nil && uploadRuntime.pool != nil && uploadRuntime.readiness != nil {
-		uploadRuntime.parseRunStarter, _ = buildProductionParseRunStarter(uploadRuntime.pool, uploadRuntime.readiness, info.Version)
-	}
 	return httpserver.Options{
 		Environment:                config.Environment,
 		Listener:                   config.Listener,
@@ -606,13 +615,9 @@ func productionHTTPOptionsWithUploadRuntime(config runtimeConfig, info buildinfo
 	}
 }
 
-func buildProductionParseRunStarter(beginner coredb.Beginner, readiness importparser.UploadReadinessReader, parserVersion string) (*importparser.ParseRunStarter, error) {
-	if beginner == nil || readiness == nil || strings.TrimSpace(parserVersion) == "" {
+func buildProductionParseRunStarter(beginner coredb.Beginner, readiness importparser.UploadReadinessReader, enqueuer importparser.ParseRunEnqueuer, parserVersion string) (*importparser.ParseRunStarter, error) {
+	if beginner == nil || readiness == nil || enqueuer == nil || strings.TrimSpace(parserVersion) == "" {
 		return nil, importparser.ErrParseRunConfiguration
-	}
-	enqueuer, err := importparser.NewRiverParseRunEnqueuer()
-	if err != nil {
-		return nil, err
 	}
 	return importparser.NewParseRunStarter(importparser.ParseRunStarterConfig{
 		Readiness:     readiness,

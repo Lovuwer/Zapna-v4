@@ -2,20 +2,27 @@ package main
 
 import (
 	"testing"
-	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zapna/core/internal/buildinfo"
-	"github.com/zapna/core/internal/uploads"
+	"github.com/zapna/core/internal/importparser"
 )
 
 func TestProductionParseRunStarterIsWiredFromUploadRuntime(t *testing.T) {
-	runtime := productionUploadRuntime{
-		pool:      &pgxpool.Pool{},
-		readiness: uploads.NewUploadReadinessService(nil, time.Now),
-	}
+	starter := importparser.NewParseRunStarter(importparser.ParseRunStarterConfig{})
+	runtime := productionUploadRuntime{parseRunStarter: starter}
 	options := productionHTTPOptionsWithUploadRuntime(runtimeConfig{}, buildinfo.Default(), &runtime)
-	if options.ParseRunStarter == nil {
-		t.Fatal("ParseRunStarter is nil despite a production pool and V2-029 readiness service")
+	if options.ParseRunStarter != starter {
+		t.Fatal("ParseRunStarter does not use the worker runtime's shared River client")
+	}
+}
+
+func TestImportParseWorkerStopsBeforeSharedDatabaseCloses(t *testing.T) {
+	order := []string{}
+	closeParseRunBeforeSharedDependencies(
+		func() { order = append(order, "worker") },
+		func() { order = append(order, "database") },
+	)()
+	if len(order) != 2 || order[0] != "worker" || order[1] != "database" {
+		t.Fatalf("shutdown order = %v", order)
 	}
 }
