@@ -28,6 +28,7 @@ import (
 	"github.com/zapna/core/internal/catalog"
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
+	"github.com/zapna/core/internal/importparser"
 	"github.com/zapna/core/internal/observability"
 	"github.com/zapna/core/internal/pagination"
 	"github.com/zapna/core/internal/ratelimit"
@@ -81,6 +82,8 @@ type Options struct {
 	UploadReadyImageRouteSecurityResolver       RouteSecurityResolver
 	UploadVariantOrigin                         uploads.VariantOriginAuthority
 	UploadVariantOriginRouteSecurityResolver    RouteSecurityResolver
+	ParseRunStarter                             *importparser.ParseRunStarter
+	ParseRunRouteSecurityResolver               RouteSecurityResolver
 	AdminService                                *apiversioning.AdminService
 	AdminContextResolver                        AdminContextResolver
 	InternalContractBearerTokenSHA256           string
@@ -479,6 +482,35 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 			router.Post(uploadRoute.path, registered)
 		}
 	}
+
+	parseRunRecord := routeRecords[routeKey(http.MethodPost, "/v1/imports/parse-runs")]
+	registerRuntimeRouteControls(controlPlan, parseRunRecord,
+		runtimeControlEvidence(runtimeControlTenant, "parse_run_authenticated_tenant_scope"),
+		runtimeControlEvidence(runtimeControlObject, parseRunRecord.ObjectPredicate),
+		runtimeControlEvidence(runtimeControlRateLimit, "parse_run_route_rate_limit_policy"),
+		runtimeControlEvidence(runtimeControlIdempotency, "http_idempotency_middleware"),
+		runtimeControlEvidence(runtimeControlAudit, "parse_run_transactional_audit"),
+	)
+	parseRunHandlers := importparser.NewParseRunHTTPHandlers(importparser.ParseRunHTTPHandlerConfig{
+		Starter: options.ParseRunStarter, ResolveRequest: uploadRequestContextFromRouteSecurity,
+	})
+	parseRunOptions := options
+	if options.ParseRunRouteSecurityResolver != nil {
+		parseRunOptions.RouteSecurityResolver = options.ParseRunRouteSecurityResolver
+	} else if options.Environment == api.EnvironmentProduction {
+		parseRunOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+	}
+	parseRunRuntimeHandler := withRouteSecurityControls(parseRunRecord, parseRunOptions, routeLimiter, func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+		parseRunHandlers.Create(w, r)
+	})
+	router.Post("/v1/imports/parse-runs", withRouteLifecycle(parseRunRecord, options, func(w http.ResponseWriter, r *http.Request) {
+		if options.Listener != api.ListenerPublic {
+			writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+			return
+		}
+		parseRunRuntimeHandler(w, r)
+	}))
 
 	readinessHandlers := uploads.NewReadinessHTTPHandlers(uploads.ReadinessHTTPHandlerConfig{
 		Readiness: options.UploadReadiness, ResolveRequest: uploadRequestContextFromRouteSecurity, Observability: options.UploadObservability,
@@ -2150,8 +2182,7 @@ func withRouteIdempotency(record api.RouteRecord, options Options, next http.Han
 }
 
 func routeIdempotencyReplayHeaders(record api.RouteRecord) func(idempotency.Record) http.Header {
-	if record.IdempotencyStrategy != api.IdempotencyStrategyStoredResponse ||
-		!strings.HasPrefix(record.Path, "/v1/uploads/") {
+	if record.IdempotencyStrategy != api.IdempotencyStrategyStoredResponse {
 		return nil
 	}
 	return func(stored idempotency.Record) http.Header {

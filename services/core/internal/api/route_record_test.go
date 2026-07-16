@@ -233,6 +233,37 @@ func TestCatalogRouteRecordsAreReadOnlyTenantScoped(t *testing.T) {
 	}
 }
 
+func TestParseRunCreateRoutePublishesV2033SecurityAndIdempotencyContract(t *testing.T) {
+	record := parseRunCreateRouteRecord()
+	if err := ValidateRouteRecord(record); err != nil {
+		t.Fatalf("parse-run create route metadata must validate: %v", err)
+	}
+	if record.Method != http.MethodPost || record.Path != "/v1/imports/parse-runs" || record.OperationID != "createImportParseRun" {
+		t.Fatalf("route identity = %s %s %s", record.Method, record.Path, record.OperationID)
+	}
+	if record.AuthClass != AuthClassBearer || record.Capability != "import.parser.parse.start" || record.ObjectPredicate != PredicateOperatorTenantMembershipRoute {
+		t.Fatalf("security metadata = auth:%s capability:%s predicate:%s", record.AuthClass, record.Capability, record.ObjectPredicate)
+	}
+	if record.TenantSource != TenantSourceJWTMembership || record.NamespacePathPrefix != "/v1/imports" {
+		t.Fatalf("tenant/namespace = %s/%s", record.TenantSource, record.NamespacePathPrefix)
+	}
+	if record.IdempotencyScope != "import_parser.parse_run.create" || record.IdempotencyStrategy != IdempotencyStrategyStoredResponse {
+		t.Fatalf("idempotency metadata = %s/%s", record.IdempotencyScope, record.IdempotencyStrategy)
+	}
+	if record.AuditEvent != "import.parse_run.created" || record.GeneratedClientTag != "imports" || record.Internal || record.Hidden {
+		t.Fatalf("audit/client/exposure = %s/%s/%t/%t", record.AuditEvent, record.GeneratedClientTag, record.Internal, record.Hidden)
+	}
+	for _, code := range []string{
+		"idempotency.key_missing", "idempotency.key_reuse", "auth.capability_denied", "audit.write_unavailable",
+		"import_parser.upload_not_ready", "import_parser.unsupported_file_type", "import_parser.file_too_large",
+		"import_parser.wrong_store_or_outlet", "import_parser.feature_disabled",
+	} {
+		if !stringSliceContains(record.ErrorCodes, code) {
+			t.Fatalf("parse-run route missing problem code %s in %#v", code, record.ErrorCodes)
+		}
+	}
+}
+
 func TestSourceTruthDiagnosticsRouteIsSupportCaseBoundReadOnly(t *testing.T) {
 	record := sourceTruthDiagnosticsRouteRecord()
 	if err := ValidateRouteRecord(record); err != nil {

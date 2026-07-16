@@ -588,6 +588,7 @@ func productionHTTPOptionsWithUploadRuntime(config runtimeConfig, _ buildinfo.In
 		UploadReadyImageRouteSecurityResolver:       uploadRuntime.readyImageSecurityResolver,
 		UploadVariantOrigin:                         uploadRuntime.variantOrigin,
 		UploadVariantOriginRouteSecurityResolver:    uploadRuntime.variantOriginSecurityResolver,
+		ParseRunRouteSecurityResolver:               productionParseRunRouteSecurityResolver(sessionService),
 		InternalContractBearerTokenSHA256:           config.AdminBearerTokenSHA256,
 		PaginationCursorSecret:                      config.AdminContextHMACSecret,
 		CatalogReadPaginationCursorSecret:           config.CatalogReadCursorSecret,
@@ -878,6 +879,45 @@ func productionCatalogVisibilityRouteSecurityResolver(config runtimeConfig, sess
 				TenantID:           scopeTenantID,
 				ProviderAccountRef: scopeStoreID,
 				Exists:             true,
+			},
+		}, nil
+	}
+}
+
+func productionParseRunRouteSecurityResolver(sessionService authstepup.SessionAPI) httpserver.RouteSecurityResolver {
+	authenticator, ok := sessionService.(routeAuthContextService)
+	if !ok || authenticator == nil {
+		return nil
+	}
+	return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
+		response, err := authenticator.RouteAuthContext(r.Context(), authstepup.RouteAuthContextRequest{
+			Method: r.Method, Path: record.Path, RawQuery: r.URL.RawQuery,
+			RequestID: catalogReadRequestID(r), CorrelationID: r.Header.Get("X-Correlation-ID"),
+			ClientOperationID: r.Header.Get("X-Client-Operation-ID"), RawSessionEvidence: catalogReadSessionEvidence(r),
+			DeviceBindingProof: strings.TrimSpace(r.Header.Get("X-Device-Binding-Proof")),
+			ClientSurface:      catalogReadClientSurface(r), Operation: "import_parse_run_create",
+		})
+		if err != nil {
+			return httpserver.RouteSecurityContext{}, errors.New(authstepup.SessionProblemFromError(err).Code)
+		}
+		authContext := response.Context
+		tenantID := strings.TrimSpace(authContext.TenantID)
+		actorID := strings.TrimSpace(authContext.ActorID)
+		storeID := strings.TrimSpace(r.Header.Get("X-Zapna-Store-ID"))
+		outletID := strings.TrimSpace(r.Header.Get("X-Zapna-Outlet-ID"))
+		if authContext.ActorType != authstepup.ActorTypeTenantMember || tenantID == "" || actorID == "" || storeID == "" || outletID == "" {
+			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		actor := authz.Actor{
+			ID: actorID, Type: string(authContext.ActorType), TenantID: tenantID,
+			Capabilities: append([]string(nil), authContext.Capabilities.Capabilities...), MembershipTenantIDs: []string{tenantID},
+		}
+		return httpserver.RouteSecurityContext{
+			Actor:       actor,
+			TenantInput: authz.TenantResolutionInput{AuthenticatedTenantID: tenantID, ObjectTenantID: tenantID},
+			Object: authz.Object{
+				ID: record.OperationID, Type: "import_parse_run_scope", TenantID: tenantID,
+				StoreID: storeID, OutletID: outletID, Exists: true,
 			},
 		}, nil
 	}

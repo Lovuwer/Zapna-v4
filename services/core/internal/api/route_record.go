@@ -136,7 +136,7 @@ func allowedRoutePath(path string) bool {
 	}
 	for _, prefix := range []string{
 		"/v1/customer/", "/v1/operator/", "/v1/owner/", "/v1/admin/", "/v1/auth/", "/v1/catalog/",
-		"/v1/internal/", "/v1/support/", "/v1/uploads/",
+		"/v1/internal/", "/v1/support/", "/v1/uploads/", "/v1/imports/",
 		"/v1/mobile/customer/", "/v1/mobile/picker/", "/v1/mobile/rider/",
 		"/v1/web/", "/v1/webhooks/", "/v1/_meta/",
 	} {
@@ -445,7 +445,7 @@ func inferNamespacePathPrefix(path string) string {
 func isCanonicalNamespace(prefix string) bool {
 	switch prefix {
 	case "/v1/customer", "/v1/operator", "/v1/owner", "/v1/admin", "/v1/auth", "/v1/catalog",
-		"/v1/internal", "/v1/support", "/v1/uploads",
+		"/v1/internal", "/v1/support", "/v1/uploads", "/v1/imports",
 		"/v1/mobile/customer", "/v1/mobile/picker", "/v1/mobile/rider",
 		"/v1/web/{surface}", "/v1/webhooks/{provider}", "/v1/_meta", "/v1/openapi.json", "/v1/version":
 		return true
@@ -495,6 +495,7 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		uploadFinalizeRouteRecord(),
 		uploadMetadataRouteRecord(),
 		uploadCancelRouteRecord(),
+		parseRunCreateRouteRecord(),
 		uploadReadinessRouteRecord(KindStockSheetRoute),
 		uploadReadinessRouteRecord(KindProductImageRoute),
 		uploadVariantOriginRouteRecord(false),
@@ -568,6 +569,38 @@ func uploadCreateRouteRecord(kind string) RouteRecord {
 
 const PredicateOperatorTenantMembershipRoute = "operator_tenant_membership"
 const PredicateServiceTenantScopeRoute = "service_tenant_scope"
+
+func parseRunCreateRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/imports/parse-runs", "createImportParseRun", "import.parser.parse.start", AuthClassBearer, "tenant_member", false)
+	record.RequestSchema = "CreateImportParseRunRequest"
+	record.ResponseSchema = "CreateImportParseRunEnvelope"
+	record.Example = map[string]any{
+		"parse_run_id":   "018f0f52-8c17-7a2e-8c2f-67a18d63d033",
+		"upload_id":      "018f0f52-8c17-7a2e-8c2f-67a18d63d029",
+		"state":          "created",
+		"source_format":  "csv",
+		"parser_version": "v2-033.1",
+	}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = PredicateOperatorTenantMembershipRoute
+	record.IdempotencyScope = "import_parser.parse_run.create"
+	record.IdempotencyStrategy = IdempotencyStrategyStoredResponse
+	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
+	record.AuditEvent = "import.parse_run.created"
+	record.ErrorCodes = []string{
+		"idempotency.key_missing", "idempotency.key_invalid", "idempotency.in_progress", "idempotency.key_reuse",
+		"request.invalid_json", "request.body_too_large", "request.validation_failed",
+		"auth.capability_denied", "tenant.required", "tenant.context_ambiguous", "object.not_found",
+		"rate.limit_exceeded", "audit.write_unavailable",
+		"import_parser.upload_not_ready", "import_parser.unsupported_file_type", "import_parser.file_too_large",
+		"import_parser.wrong_store_or_outlet", "import_parser.feature_disabled",
+		"system.dependency_unready", "system.internal",
+	}
+	record.GeneratedClientTag = "imports"
+	record.PackageExportName = "createImportParseRun"
+	return normalizeRouteRecord(record)
+}
 
 func uploadFinalizeRouteRecord() RouteRecord {
 	record := baseRouteRecord(http.MethodPost, "/v1/uploads/{upload_id}/finalize", "finalizeUpload", "upload.finalize.request", AuthClassBearer, "tenant_member", false)
