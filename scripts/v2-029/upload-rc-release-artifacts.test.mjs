@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -24,8 +25,11 @@ import {
 import {
   abortNewReleaseProducerSession,
   createReleaseProducerSession,
+  generateReleaseProducerSigningKeyPair,
+  loadReleaseTeardownAuthority,
   recordReleaseProducerArtifact,
   releaseProducerSessionExists,
+  removeReleaseProducerSession,
   verifyReleaseProducerJournal,
 } from "./upload-release-producer-session.ts";
 import {
@@ -34,17 +38,20 @@ import {
   verifyPublishedReleaseCleanupForResume,
 } from "./upload-rc-stack.ts";
 import { seaweedPatchEvidence, verifySeaweedPatchProvenance } from "./upload-rc-seaweed-patch.ts";
+import { uploadRCDeploymentSecretEnvironment } from "./upload-rc-contract.ts";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const cliPath = join(repoRoot, "scripts/v2-029/upload-rc-stack.ts");
 const implementationSHA = "a".repeat(40);
 const window = "v2-029-rc-001";
+const producerSigningKeyPair = generateReleaseProducerSigningKeyPair();
 const stackRunProof = {
   schema_version: "v2-029.stack-run-proof.v1",
   stack_run_id: `run-${"1".repeat(32)}`,
   compose_sha256: "2".repeat(64),
   project_name: "v2_029_release",
   container_name: "v2_029_release-seaweed-1",
+  producer_signing_public_key_base64: producerSigningKeyPair.publicKeyBase64,
   seaweed_runtime_proof: {
     container_id: "3".repeat(64),
     built_image_id: `sha256:${"4".repeat(64)}`,
@@ -231,10 +238,52 @@ test("release binding rejects a secret hidden behind a recursive duplicate JSON 
   }
 });
 
+test("release binding verifies signed producer entries after private-key removal", { skip: process.platform === "win32" }, () => {
+  for (const mutate of [
+    ({ artifactRoot }) => {
+      const path = join(artifactRoot, "rc-stack-cleanup.json");
+      const cleanup = JSON.parse(readFileSync(path, "utf8"));
+      cleanup.producer_journal_sha256 = "8".repeat(64);
+      writeJSON(path, cleanup);
+    },
+    ({ artifactRoot }) => {
+      const path = join(artifactRoot, "rc-stack-cleanup.json");
+      const cleanup = JSON.parse(readFileSync(path, "utf8"));
+      cleanup.producer_entries["backup-create"].signature_base64 = Buffer.alloc(64).toString("base64");
+      cleanup.producer_journal_sha256 = producerEntriesDigest(cleanup.producer_entries);
+      writeJSON(path, cleanup);
+    },
+    ({ artifactRoot }) => {
+      const backupPath = join(artifactRoot, "backup-create.json");
+      writeFileSync(backupPath, ` ${readFileSync(backupPath, "utf8")}`, { mode: 0o600 });
+      const cleanupPath = join(artifactRoot, "rc-stack-cleanup.json");
+      const cleanup = JSON.parse(readFileSync(cleanupPath, "utf8"));
+      cleanup.observed_artifact_sha256["backup-create.json"] =
+        createHash("sha256").update(readFileSync(backupPath)).digest("hex");
+      writeJSON(cleanupPath, cleanup);
+    },
+  ]) {
+    const fixture = releaseFixture();
+    try {
+      assert.equal(releaseProducerSessionExists(fixture.artifactRoot), false);
+      mutate(fixture);
+      assert.notEqual(bindFixture(fixture).status, 0);
+      assert.throws(() => readFileSync(fixture.manifestPath), /ENOENT/);
+    } finally {
+      fixture.cleanup();
+    }
+  }
+});
+
 test("private producer journal rejects copied stale-but-schema-valid backup evidence", { skip: process.platform === "win32" }, () => {
   const fixture = releaseFixture();
   try {
-    createReleaseProducerSession(fixture.artifactRoot, stackRunProof.stack_run_id, stackRunProofSHA256);
+    createReleaseProducerSession(
+      fixture.artifactRoot,
+      stackRunProof.stack_run_id,
+      stackRunProofSHA256,
+      sessionOptions(fixture),
+    );
     recordReleaseProducerArtifact(join(fixture.artifactRoot, "backup-target-report.json"), "backup-target");
     recordReleaseProducerArtifact(join(fixture.artifactRoot, "backup-create.json"), "backup-create");
     recordReleaseProducerArtifact(join(fixture.artifactRoot, "backup-restore-report.json"), "backup-restore");
@@ -259,6 +308,80 @@ test("private producer journal rejects copied stale-but-schema-valid backup evid
   }
 });
 
+test("private session removal retries every atomic tombstone crash stage", { skip: process.platform === "win32" }, () => {
+  const fixture = releaseFixture();
+  const stages = [
+    "session-renamed",
+    "entry-removed:backup-create",
+    "entry-removed:backup-restore",
+    "entry-removed:backup-target",
+    "entries-directory-removed",
+    "authority-removed",
+    "tombstone-removed",
+  ];
+  try {
+    for (const expectedStage of stages) {
+      createReleaseProducerSession(
+        fixture.artifactRoot,
+        stackRunProof.stack_run_id,
+        stackRunProofSHA256,
+        sessionOptions(fixture),
+      );
+      recordReleaseProducerArtifact(join(fixture.artifactRoot, "backup-target-report.json"), "backup-target");
+      recordReleaseProducerArtifact(join(fixture.artifactRoot, "backup-create.json"), "backup-create");
+      recordReleaseProducerArtifact(join(fixture.artifactRoot, "backup-restore-report.json"), "backup-restore");
+      assert.throws(() => removeReleaseProducerSession(fixture.artifactRoot, (stage) => {
+        if (stage === expectedStage) throw new Error(`kill:${stage}`);
+      }), new RegExp(`kill:${escapeRegex(expectedStage)}`));
+      removeReleaseProducerSession(fixture.artifactRoot);
+      assert.equal(releaseProducerSessionExists(fixture.artifactRoot), false);
+      assert.equal(
+        existsSync(join(dirname(fixture.artifactRoot), ".artifacts.v2-029-release-session.removing")),
+        false,
+      );
+    }
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("persisted teardown environment renders Compose after the current secret inventory disappears", { skip: process.platform === "win32" }, () => {
+  const fixture = releaseFixture();
+  const composePath = join(dirname(fixture.artifactRoot), "persisted-compose.yaml");
+  const requiredVariable = Object.values(uploadRCDeploymentSecretEnvironment).sort()[0];
+  try {
+    createReleaseProducerSession(
+      fixture.artifactRoot,
+      stackRunProof.stack_run_id,
+      stackRunProofSHA256,
+      sessionOptions(fixture),
+    );
+    const authority = loadReleaseTeardownAuthority(fixture.artifactRoot);
+    writeFileSync(composePath, [
+      "services:",
+      "  probe:",
+      "    image: busybox:1.36",
+      "    environment:",
+      `      REQUIRED: "\${${requiredVariable}:?required}"`,
+      "",
+    ].join("\n"));
+    const configured = spawnSync("docker", ["compose", "-f", composePath, "config"], {
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        COMPOSE_DISABLE_ENV_FILE: "1",
+        ...authority.environment,
+      },
+    });
+    assert.equal(configured.status, 0, `${configured.stdout}\n${configured.stderr}`);
+    assert.match(configured.stdout, new RegExp(escapeRegex(authority.environment[requiredVariable])));
+    abortNewReleaseProducerSession(fixture.artifactRoot);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
 test("release-up and release-down publication transactions do not strand half-state", { skip: process.platform === "win32" }, () => {
   const fixture = releaseFixture();
   const upPath = join(fixture.artifactRoot, "transaction-up.json");
@@ -269,6 +392,7 @@ test("release-up and release-down publication transactions do not strand half-st
       upPath,
       stackRunProof,
       { schema_version: "test.v1" },
+      sessionOptions(fixture),
       {
         createSession: createReleaseProducerSession,
         writeReport() {
@@ -286,19 +410,26 @@ test("release-up and release-down publication transactions do not strand half-st
       upPath,
       stackRunProof,
       { schema_version: "test.v1" },
+      sessionOptions(fixture),
     ));
     assert.equal(readFileSync(upPath, "utf8"), "preexisting\n");
     assert.equal(releaseProducerSessionExists(fixture.artifactRoot), false);
     rmSync(upPath);
 
-    createReleaseProducerSession(fixture.artifactRoot, stackRunProof.stack_run_id, stackRunProofSHA256);
+    createReleaseProducerSession(
+      fixture.artifactRoot,
+      stackRunProof.stack_run_id,
+      stackRunProofSHA256,
+      sessionOptions(fixture),
+    );
     assert.equal(publishReleaseCleanupTransaction(
       fixture.artifactRoot,
       cleanupPath,
       { schema_version: "test.v1" },
     ), false, "incomplete session removal must fail after publication");
-    assert.throws(() => readFileSync(cleanupPath), /ENOENT/, "only the just-published cleanup report is rolled back");
+    assert.equal(JSON.parse(readFileSync(cleanupPath, "utf8")).schema_version, "test.v1");
     assert.equal(releaseProducerSessionExists(fixture.artifactRoot), true, "private evidence remains retryable");
+    rmSync(cleanupPath);
     abortNewReleaseProducerSession(fixture.artifactRoot);
   } finally {
     fixture.cleanup();
@@ -443,17 +574,24 @@ test("release-down resumes a crash after cleanup publication and before private-
   const marker = join(parent, "resume-docker-argv.txt");
   mkdirSync(binRoot, { mode: 0o700 });
   const fakeDocker = join(binRoot, "docker");
-  writeFileSync(fakeDocker, `#!/usr/bin/env node\nrequire("node:fs").appendFileSync(${JSON.stringify(marker)}, process.argv.slice(2).join(" ") + "\\n");\n`);
+  const persistedVariable = Object.values(uploadRCDeploymentSecretEnvironment).sort()[0];
+  writeFileSync(fakeDocker, `#!/usr/bin/env node\nrequire("node:fs").appendFileSync(${JSON.stringify(marker)}, process.argv.slice(2).join(" ") + "|" + (process.env[${JSON.stringify(persistedVariable)}] || "") + "\\n");\n`);
   chmodSync(fakeDocker, 0o700);
   try {
-    createReleaseProducerSession(fixture.artifactRoot, stackRunProof.stack_run_id, stackRunProofSHA256);
+    createReleaseProducerSession(
+      fixture.artifactRoot,
+      stackRunProof.stack_run_id,
+      stackRunProofSHA256,
+      sessionOptions(fixture),
+    );
     recordReleaseProducerArtifact(join(fixture.artifactRoot, "backup-target-report.json"), "backup-target");
     recordReleaseProducerArtifact(join(fixture.artifactRoot, "backup-create.json"), "backup-create");
     recordReleaseProducerArtifact(join(fixture.artifactRoot, "backup-restore-report.json"), "backup-restore");
     const cleanupPath = join(fixture.artifactRoot, "rc-stack-cleanup.json");
     const cleanup = JSON.parse(readFileSync(cleanupPath, "utf8"));
-    cleanup.producer_journal_sha256 =
-      verifyReleaseProducerJournal(fixture.artifactRoot, stackRunProofSHA256).sha256;
+    const producerJournal = verifyReleaseProducerJournal(fixture.artifactRoot, stackRunProofSHA256);
+    cleanup.producer_journal_sha256 = producerJournal.sha256;
+    cleanup.producer_entries = producerJournal.entries;
     writeJSON(cleanupPath, cleanup);
     assert.equal(
       verifyPublishedReleaseCleanupForResume(fixture.artifactRoot, cleanupPath).report.ok,
@@ -468,6 +606,11 @@ test("release-down resumes a crash after cleanup publication and before private-
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
     assert.equal(JSON.parse(result.stdout).ok, true);
     assert.match(readFileSync(marker, "utf8"), /down --remove-orphans/);
+    assert.match(readFileSync(marker, "utf8"), /--project-name v2_029_release/);
+    assert.match(
+      readFileSync(marker, "utf8"),
+      new RegExp(escapeRegex(sessionOptions(fixture).deploymentEnvironment[persistedVariable])),
+    );
     assert.equal(releaseProducerSessionExists(fixture.artifactRoot), false);
   } finally {
     fixture.cleanup();
@@ -596,6 +739,19 @@ function releaseFixture() {
     });
   }
 
+  const producerFixture = { artifactRoot, secretsRoot };
+  createReleaseProducerSession(
+    artifactRoot,
+    stackRunProof.stack_run_id,
+    stackRunProofSHA256,
+    sessionOptions(producerFixture),
+  );
+  recordReleaseProducerArtifact(join(artifactRoot, "backup-target-report.json"), "backup-target");
+  recordReleaseProducerArtifact(join(artifactRoot, "backup-create.json"), "backup-create");
+  recordReleaseProducerArtifact(join(artifactRoot, "backup-restore-report.json"), "backup-restore");
+  const producerJournal = verifyReleaseProducerJournal(artifactRoot, stackRunProofSHA256);
+  removeReleaseProducerSession(artifactRoot);
+
   const observedArtifactSHA256 = Object.fromEntries(artifactNames
     .filter((name) => name !== "rc-stack-cleanup.json")
     .map((name) => [name, createHash("sha256").update(readFileSync(join(artifactRoot, name))).digest("hex")]));
@@ -608,7 +764,8 @@ function releaseFixture() {
     started_at: "2026-07-18T00:03:00.000Z",
     finished_at: "2026-07-18T00:03:10.000Z",
     stack_run_proof_sha256: stackRunProofSHA256,
-    producer_journal_sha256: "7".repeat(64),
+    producer_journal_sha256: producerJournal.sha256,
+    producer_entries: producerJournal.entries,
     observed_artifact_sha256: observedArtifactSHA256,
   });
 
@@ -625,6 +782,28 @@ function releaseFixture() {
 function writeJSON(path, value) {
   writeFileSync(path, `${JSON.stringify(value)}\n`, { mode: 0o600 });
   chmodSync(path, 0o600);
+}
+
+function sessionOptions({ secretsRoot }) {
+  return {
+    signingKeyPair: producerSigningKeyPair,
+    projectName: stackRunProof.project_name,
+    deploymentEnvironment: Object.fromEntries(
+      Object.entries(uploadRCDeploymentSecretEnvironment)
+        .map(([name, variable]) => [variable, join(secretsRoot, name)]),
+    ),
+  };
+}
+
+function producerEntriesDigest(entries) {
+  const digest = createHash("sha256");
+  for (const kind of Object.keys(entries).sort()) {
+    const entrySHA = createHash("sha256")
+      .update(`${JSON.stringify(entries[kind])}\n`)
+      .digest("hex");
+    digest.update(`${kind}.json\0${entrySHA}\n`);
+  }
+  return digest.digest("hex");
 }
 
 function bindFixture(fixture) {

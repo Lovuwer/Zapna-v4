@@ -3,11 +3,9 @@ import {
   closeSync,
   constants,
   fstatSync,
-  lstatSync,
   openSync,
   readFileSync,
   readdirSync,
-  unlinkSync,
 } from "node:fs";
 import process from "node:process";
 import { basename, dirname, join, resolve } from "node:path";
@@ -40,9 +38,13 @@ import {
 import {
   abortNewReleaseProducerSession,
   createReleaseProducerSession,
+  generateReleaseProducerSigningKeyPair,
+  loadReleaseTeardownAuthority,
   releaseProducerSessionExists,
   removeReleaseProducerSession,
   verifyReleaseProducerJournal,
+  type ReleaseProducerEntries,
+  type ReleaseProducerSessionOptions,
 } from "./upload-release-producer-session.ts";
 import { executeProviderCapabilities, executeSyntheticCapabilities } from "./upload-rc-capabilities.ts";
 import { canonicalExternalReportPath, canonicalExternalRoot, requireDistinctNonAncestorRoots } from "./upload-rc-external-paths.ts";
@@ -671,6 +673,16 @@ function productionReleasePreflight(composePath: string, secretsRoot: string): {
     runProductionPreflight({ command: "start-stack", composePath, repoRoot: repoRoot() }));
 }
 
+function releaseDeploymentPathEnvironment(environment: NodeJS.ProcessEnv): Record<string, string> {
+  return Object.fromEntries(Object.values(uploadRCDeploymentSecretEnvironment).sort().map((variable) => {
+    const value = environment[variable];
+    if (typeof value !== "string" || value.length === 0) {
+      throw new Error("release deployment path environment is incomplete");
+    }
+    return [variable, value];
+  }));
+}
+
 function executeProductionReleaseUp(
   composePath: string,
   reportFile: string,
@@ -686,7 +698,8 @@ function executeProductionReleaseUp(
     exit_code: start.ok ? 0 : 1,
   }];
   if (!start.ok) throw new Error("release stack start failed");
-  const proof = captureStackRunProof(composePath, environment);
+  const signingKeyPair = generateReleaseProducerSigningKeyPair();
+  const proof = captureStackRunProof(composePath, environment, signingKeyPair.publicKeyBase64);
   phases.push({ phase_id: "release.runtime_proof_captured", ok: true, exit_code: 0 });
   const report = {
     schema_version: "v2-029.release-stack.v1",
@@ -699,7 +712,11 @@ function executeProductionReleaseUp(
     stack_run_proof: proof,
     stack_run_proof_sha256: stackProofSHA256(proof),
   };
-  publishReleaseUpTransaction(target.root, target.path, proof, report);
+  publishReleaseUpTransaction(target.root, target.path, proof, report, {
+    signingKeyPair,
+    deploymentEnvironment: releaseDeploymentPathEnvironment(environment),
+    projectName: proof.project_name,
+  });
   return report;
 }
 
@@ -714,13 +731,14 @@ export function publishReleaseUpTransaction(
   reportPath: string,
   proof: StackRunProof,
   report: Record<string, unknown>,
+  sessionOptions: ReleaseProducerSessionOptions,
   dependencies: ReleaseUpTransactionDependencies = {
     createSession: createReleaseProducerSession,
     writeReport: writeRefuseOverwriteJSONReport,
     abortSession: abortNewReleaseProducerSession,
   },
 ): void {
-  dependencies.createSession(reportRoot, proof.stack_run_id, stackProofSHA256(proof));
+  dependencies.createSession(reportRoot, proof.stack_run_id, stackProofSHA256(proof), sessionOptions);
   try {
     dependencies.writeReport(reportPath, report, 32 * 1024);
   } catch (error) {
@@ -808,8 +826,25 @@ function executeProductionReleaseDown(
   let journal: ReturnType<typeof captureReleaseArtifactJournal> | undefined;
   let authority: ReturnType<typeof parseReleaseStackRunProof> | undefined;
   let producerJournalSHA256: string | undefined;
+  let producerEntries: ReleaseProducerEntries | undefined;
+  let teardownEnvironment = environment;
+  let teardownProjectName: string | undefined;
+  let privateTeardown: ReturnType<typeof loadReleaseTeardownAuthority> | undefined;
   let proofOK = false;
   let resumableReport: Record<string, unknown> | undefined;
+  if (target !== undefined) {
+    try {
+      privateTeardown = loadReleaseTeardownAuthority(target.root);
+      const expectedVariables = Object.values(uploadRCDeploymentSecretEnvironment).sort();
+      if (JSON.stringify(Object.keys(privateTeardown.environment).sort()) !== JSON.stringify(expectedVariables)) {
+        throw new Error("release teardown environment inventory is invalid");
+      }
+      teardownEnvironment = sanitizedDeploymentToolEnvironment(process.env, privateTeardown.environment);
+      teardownProjectName = privateTeardown.projectName;
+    } catch {
+      // Continue to the fixed teardown with the sanitized current environment.
+    }
+  }
   if (target !== undefined) {
     try {
       const resumed = verifyPublishedReleaseCleanupForResume(target.root, target.path);
@@ -817,6 +852,8 @@ function executeProductionReleaseDown(
       journal = resumed.journal;
       authority = resumed.authority;
       producerJournalSHA256 = resumed.producerJournalSHA256;
+      producerEntries = resumed.producerEntries;
+      teardownProjectName ??= authority.proof.project_name;
       proofOK = true;
     } catch {
       resumableReport = undefined;
@@ -827,8 +864,17 @@ function executeProductionReleaseDown(
     if (target === undefined) throw new Error("release cleanup report authority is invalid");
     journal = captureReleaseArtifactJournal(target.root);
     authority = parseReleaseStackRunProof(journal.values.get("rc-stack-report.json"));
-    producerJournalSHA256 = verifyReleaseProducerJournal(target.root, authority.proofSHA256).sha256;
-    proofOK = verifyCurrentStackRunProof(composePath, environment, authority.proof);
+    if (privateTeardown === undefined || privateTeardown.stackRunID !== authority.proof.stack_run_id ||
+      privateTeardown.proofSHA256 !== authority.proofSHA256 ||
+      privateTeardown.publicKeyBase64 !== authority.proof.producer_signing_public_key_base64 ||
+      privateTeardown.projectName !== authority.proof.project_name) {
+      throw new Error("release teardown authority is not bound to the stack proof");
+    }
+    const producerJournal = verifyReleaseProducerJournal(target.root, authority.proofSHA256);
+    producerJournalSHA256 = producerJournal.sha256;
+    producerEntries = producerJournal.entries;
+    teardownProjectName ??= authority.proof.project_name;
+    proofOK = verifyCurrentStackRunProof(composePath, teardownEnvironment, authority.proof);
   } catch {
     proofOK = false;
   }
@@ -837,15 +883,14 @@ function executeProductionReleaseDown(
     executable: "docker",
     argv: [...dockerComposePrefix({
       composePath,
+      projectName: teardownProjectName,
     }, ["operator-bootstrap", "verification"]), "down", "--remove-orphans"],
-    environment,
+    environment: teardownEnvironment,
   });
   if (resumableReport !== undefined) {
     if (down.exitCode === 0) {
       try {
-        if (target !== undefined && releaseProducerSessionExists(target.root)) {
-          removeReleaseProducerSession(target.root);
-        }
+        if (target !== undefined) removeReleaseProducerSession(target.root);
         return resumableReport;
       } catch {
         // Keep the published report and private session so the finalization can be retried.
@@ -871,6 +916,7 @@ function executeProductionReleaseDown(
       finished_at: new Date().toISOString(),
       stack_run_proof_sha256: authority?.proofSHA256 ?? "0".repeat(64),
       producer_journal_sha256: producerJournalSHA256 ?? "0".repeat(64),
+      producer_entries: producerEntries ?? {},
       observed_artifact_sha256: journal?.hashes ?? {},
     };
   }
@@ -879,8 +925,8 @@ function executeProductionReleaseDown(
     { phase_id: "release.runtime_proof_verified", ok: proofOK, exit_code: proofOK ? 0 : 1 },
     {
       phase_id: "release.artifact_journal_captured",
-      ok: journal !== undefined && producerJournalSHA256 !== undefined,
-      exit_code: journal === undefined || producerJournalSHA256 === undefined ? 1 : 0,
+      ok: journal !== undefined && producerJournalSHA256 !== undefined && producerEntries !== undefined,
+      exit_code: journal === undefined || producerJournalSHA256 === undefined || producerEntries === undefined ? 1 : 0,
     },
     { phase_id: "release.stack_stopped", ok: down.exitCode === 0, exit_code: down.exitCode },
   ];
@@ -894,6 +940,7 @@ function executeProductionReleaseDown(
     finished_at: new Date().toISOString(),
     stack_run_proof_sha256: authority?.proofSHA256 ?? "0".repeat(64),
     producer_journal_sha256: producerJournalSHA256 ?? "0".repeat(64),
+    producer_entries: producerEntries ?? {},
     observed_artifact_sha256: journal?.hashes ?? {},
   };
   if (phases.every((phase) => phase.ok) && target !== undefined) {
@@ -926,6 +973,7 @@ export function verifyPublishedReleaseCleanupForResume(
   journal: ReturnType<typeof captureReleaseArtifactJournal>;
   authority: ReturnType<typeof parseReleaseStackRunProof>;
   producerJournalSHA256: string;
+  producerEntries: ReleaseProducerEntries;
 } {
   const existing = readBoundedJSONArtifact(reportPath);
   const journal = captureReleaseArtifactJournal(reportRoot, true);
@@ -938,11 +986,13 @@ export function verifyPublishedReleaseCleanupForResume(
   requireReleaseDownReport(
     existing,
     journal.hashes,
-    authority.proofSHA256,
+    authority.proof,
     expectedProducerJournalSHA256,
   );
   if (existing === null || typeof existing !== "object" || Array.isArray(existing) ||
-    typeof (existing as Record<string, unknown>).producer_journal_sha256 !== "string") {
+    typeof (existing as Record<string, unknown>).producer_journal_sha256 !== "string" ||
+    typeof (existing as Record<string, unknown>).producer_entries !== "object" ||
+    (existing as Record<string, unknown>).producer_entries === null) {
     throw new Error("release cleanup report is invalid");
   }
   return {
@@ -950,14 +1000,13 @@ export function verifyPublishedReleaseCleanupForResume(
     journal,
     authority,
     producerJournalSHA256: (existing as Record<string, unknown>).producer_journal_sha256 as string,
+    producerEntries: (existing as Record<string, unknown>).producer_entries as ReleaseProducerEntries,
   };
 }
 
 type ReleaseCleanupTransactionDependencies = {
   writeReport: typeof writeRefuseOverwriteJSONReport;
   removeSession: typeof removeReleaseProducerSession;
-  stat: typeof lstatSync;
-  unlink: typeof unlinkSync;
 };
 
 export function publishReleaseCleanupTransaction(
@@ -967,31 +1016,23 @@ export function publishReleaseCleanupTransaction(
   dependencies: ReleaseCleanupTransactionDependencies = {
     writeReport: writeRefuseOverwriteJSONReport,
     removeSession: removeReleaseProducerSession,
-    stat: lstatSync,
-    unlink: unlinkSync,
   },
 ): boolean {
   dependencies.writeReport(reportPath, report, 32 * 1024);
-  const publishedStat = dependencies.stat(reportPath);
-  const publishedIdentity = releaseStatIdentity(publishedStat);
   try {
     dependencies.removeSession(reportRoot);
     return true;
   } catch {
-    try {
-      const current = dependencies.stat(reportPath);
-      if (!current.isSymbolicLink() && current.isFile() &&
-        releaseStatIdentity(current) === publishedIdentity) {
-        dependencies.unlink(reportPath);
-      }
-    } catch {
-      // Leave any non-owned or concurrently replaced path untouched.
-    }
+    // The signed cleanup report is the durable replay authority for tombstone cleanup.
     return false;
   }
 }
 
-function captureStackRunProof(composePath: string, environment: NodeJS.ProcessEnv): StackRunProof {
+function captureStackRunProof(
+  composePath: string,
+  environment: NodeJS.ProcessEnv,
+  producerSigningPublicKeyBase64: string,
+): StackRunProof {
   const provenance = verifySeaweedPatchProvenance(repoRoot());
   const builtImageID = verifySeaweedPatchImageInspectionOutput(runChecked(
     seaweedPatchImageInspectCommand(environment, "release.seaweed_built_image"),
@@ -1015,6 +1056,7 @@ function captureStackRunProof(composePath: string, environment: NodeJS.ProcessEn
     compose_sha256: createHash("sha256").update(readFileSync(composePath)).digest("hex"),
     project_name: runtime.projectName,
     container_name: runtime.containerName,
+    producer_signing_public_key_base64: producerSigningPublicKeyBase64,
     seaweed_runtime_proof: {
       container_id: runtime.containerID,
       built_image_id: builtImageID,

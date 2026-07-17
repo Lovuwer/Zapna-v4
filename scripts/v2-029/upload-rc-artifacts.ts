@@ -18,6 +18,13 @@ import {
   verifySeaweedPatchProvenance,
 } from "./upload-rc-seaweed-patch.ts";
 import { isSyntheticInstanceID } from "./upload-rc-synthetic-contract.ts";
+import { parseUniqueJSON } from "./upload-unique-json.ts";
+import {
+  validateReleaseProducerPublicKey,
+  verifyEmbeddedReleaseProducerEntries,
+} from "./upload-release-producer-session.ts";
+
+export { parseUniqueJSON } from "./upload-unique-json.ts";
 
 const artifactFiles = ["provider-capabilities.json", "rc-stack-cleanup.json", "rc-stack-report.json"] as const;
 export const releaseArtifactFiles = [
@@ -157,6 +164,7 @@ export type StackRunProof = {
   compose_sha256: string;
   project_name: string;
   container_name: string;
+  producer_signing_public_key_base64: string;
   seaweed_runtime_proof: SeaweedRuntimeProof;
 };
 
@@ -306,100 +314,6 @@ export function readBoundedJSONArtifact(path: string): unknown {
     throw new Error("artifact entry is invalid");
   }
   return parseUniqueJSON(readFileSync(path, "utf8"));
-}
-
-export function parseUniqueJSON(source: string): unknown {
-  let offset = 0;
-  const skipWhitespace = () => {
-    while (offset < source.length && /[\t\n\r ]/.test(source[offset] ?? "")) offset += 1;
-  };
-  const parseString = (): string => {
-    const start = offset;
-    if (source[offset] !== '"') throw new Error("JSON string is invalid");
-    offset += 1;
-    while (offset < source.length) {
-      const character = source[offset];
-      if (character === '"') {
-        offset += 1;
-        return JSON.parse(source.slice(start, offset)) as string;
-      }
-      if (character === "\\") {
-        offset += 2;
-      } else {
-        if (character !== undefined && character.charCodeAt(0) < 0x20) throw new Error("JSON string is invalid");
-        offset += 1;
-      }
-    }
-    throw new Error("JSON string is unterminated");
-  };
-  const parseValue = (): unknown => {
-    skipWhitespace();
-    const character = source[offset];
-    if (character === '"') return parseString();
-    if (character === "{") {
-      offset += 1;
-      skipWhitespace();
-      const value = Object.create(null) as Record<string, unknown>;
-      const keys = new Set<string>();
-      if (source[offset] === "}") {
-        offset += 1;
-        return value;
-      }
-      while (offset < source.length) {
-        skipWhitespace();
-        const key = parseString();
-        if (keys.has(key)) throw new Error("duplicate JSON object key");
-        keys.add(key);
-        skipWhitespace();
-        if (source[offset] !== ":") throw new Error("JSON object is invalid");
-        offset += 1;
-        value[key] = parseValue();
-        skipWhitespace();
-        if (source[offset] === "}") {
-          offset += 1;
-          return value;
-        }
-        if (source[offset] !== ",") throw new Error("JSON object is invalid");
-        offset += 1;
-      }
-      throw new Error("JSON object is unterminated");
-    }
-    if (character === "[") {
-      offset += 1;
-      skipWhitespace();
-      const value: unknown[] = [];
-      if (source[offset] === "]") {
-        offset += 1;
-        return value;
-      }
-      while (offset < source.length) {
-        value.push(parseValue());
-        skipWhitespace();
-        if (source[offset] === "]") {
-          offset += 1;
-          return value;
-        }
-        if (source[offset] !== ",") throw new Error("JSON array is invalid");
-        offset += 1;
-      }
-      throw new Error("JSON array is unterminated");
-    }
-    const literal = source.slice(offset).match(/^(?:true|false|null)(?![A-Za-z0-9_])/);
-    if (literal !== null) {
-      offset += literal[0].length;
-      return literal[0] === "true" ? true : literal[0] === "false" ? false : null;
-    }
-    const number = source.slice(offset).match(/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/);
-    if (number !== null) {
-      offset += number[0].length;
-      return JSON.parse(number[0]) as number;
-    }
-    throw new Error("JSON value is invalid");
-  };
-  const value = parseValue();
-  skipWhitespace();
-  if (offset !== source.length) throw new Error("JSON has trailing content");
-  return value;
 }
 
 export function verifySyntheticArtifactRoot(root: string, repoRoot: string, rejectSecretMaterial: boolean): ArtifactRootReport {
@@ -658,7 +572,7 @@ function requireReleaseArtifactSchemas(
   hashes: Record<string, string>,
 ): string {
   const up = requireReleaseUpReport(parsed.get("rc-stack-report.json"));
-  const down = requireReleaseDownReport(parsed.get("rc-stack-cleanup.json"), hashes, up.proofSHA256);
+  const down = requireReleaseDownReport(parsed.get("rc-stack-cleanup.json"), hashes, up.proof);
   requireProductionProviderReport(parsed.get("provider-capabilities.json"), repoRoot);
   requirePhasedReport(
     parsed.get("variant-origin-report.json"),
@@ -750,12 +664,13 @@ function requireReleaseUpReport(value: unknown): { proof: StackRunProof; proofSH
 export function requireReleaseDownReport(
   value: unknown,
   hashes: Record<string, string>,
-  proofSHA256: string,
+  proof: StackRunProof,
   expectedProducerJournalSHA256?: string,
 ): { finishedAt: string } {
+  const proofSHA256 = requireStackRunProof(proof);
   if (!isObject(value) || !exactKeys(value, [
     "schema_version", "command", "ok", "failed_phase_ids", "phases", "started_at", "finished_at",
-    "stack_run_proof_sha256", "producer_journal_sha256", "observed_artifact_sha256",
+    "stack_run_proof_sha256", "producer_journal_sha256", "producer_entries", "observed_artifact_sha256",
   ]) || value.schema_version !== "v2-029.release-cleanup.v1" || value.command !== "release-down" ||
     value.ok !== true || value.stack_run_proof_sha256 !== proofSHA256 ||
     typeof value.producer_journal_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(value.producer_journal_sha256) ||
@@ -768,6 +683,16 @@ export function requireReleaseDownReport(
     ]) || !validTimestamp(value.started_at) || !validTimestamp(value.finished_at) ||
     new Date(value.finished_at).getTime() < new Date(value.started_at).getTime() ||
     !isObject(value.observed_artifact_sha256)) throw new Error("release down report is invalid");
+  const producerJournal = verifyEmbeddedReleaseProducerEntries(
+    value.producer_entries,
+    proof.stack_run_id,
+    proofSHA256,
+    proof.producer_signing_public_key_base64,
+    hashes,
+  );
+  if (value.producer_journal_sha256 !== producerJournal.sha256) {
+    throw new Error("release producer journal digest is invalid");
+  }
   const expectedNames = releaseArtifactFiles.filter((name) => name !== "rc-stack-cleanup.json");
   if (!sameValues(Object.keys(value.observed_artifact_sha256).sort(), [...expectedNames].sort()) ||
     expectedNames.some((name) => value.observed_artifact_sha256[name] !== hashes[name])) {
@@ -901,14 +826,17 @@ function requireBoundProof(value: unknown, expected: string): void {
 
 function requireStackRunProof(value: unknown): string {
   if (!isObject(value) || !exactKeys(value, [
-    "schema_version", "stack_run_id", "compose_sha256", "project_name", "container_name", "seaweed_runtime_proof",
+    "schema_version", "stack_run_id", "compose_sha256", "project_name", "container_name",
+    "producer_signing_public_key_base64", "seaweed_runtime_proof",
   ]) || value.schema_version !== "v2-029.stack-run-proof.v1" ||
     typeof value.stack_run_id !== "string" || !/^run-[a-f0-9]{32}$/.test(value.stack_run_id) ||
     typeof value.compose_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(value.compose_sha256) ||
     typeof value.project_name !== "string" || !/^[a-z0-9][a-z0-9_.-]{0,127}$/.test(value.project_name) ||
-    typeof value.container_name !== "string" || !/^[a-z0-9][a-z0-9_.-]{0,127}$/.test(value.container_name)) {
+    typeof value.container_name !== "string" || !/^[a-z0-9][a-z0-9_.-]{0,127}$/.test(value.container_name) ||
+    typeof value.producer_signing_public_key_base64 !== "string") {
     throw new Error("release stack proof is invalid");
   }
+  validateReleaseProducerPublicKey(value.producer_signing_public_key_base64);
   requireSeaweedRuntimeProof(value.seaweed_runtime_proof);
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
