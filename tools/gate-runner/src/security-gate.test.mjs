@@ -166,6 +166,22 @@ test("V2-029 collector verifies the shared privacy/runtime, provisioning CLI, pi
   }
 });
 
+test("V2-029 privacy schema covers every retained smoke mode", async () => {
+  const evidenceRoot = join(process.cwd(), "docs", "release", "production-readiness", "v2-029", "evidence");
+  for (const mode of [
+    "upload-provider-contract",
+    "upload-scanner-outage",
+    "upload-rollback",
+    "upload-kms-outage",
+    "upload-backup-restore",
+    "upload-host-recovery",
+  ]) {
+    const path = join(evidenceRoot, `${mode}.fixture.json`);
+    const evidence = JSON.parse(await readFile(path, "utf8"));
+    assert.deepEqual(validateV2029EvidenceArtifact(evidence, `docs/release/production-readiness/v2-029/evidence/${mode}.fixture.json`), [], mode);
+  }
+});
+
 test("V2-029 spec dispatch is explicit and other specs do not inherit upload checks", async () => {
   const uploadChecks = await collectSpecSecurityChecks({ root: process.cwd(), spec: "v2-029" });
   const otherChecks = await collectSpecSecurityChecks({ root: process.cwd(), spec: "V2-026" });
@@ -450,11 +466,11 @@ test("V2-029 Gitleaks exceptions are exact historical hostile-fixture fingerprin
   assert.match(ignore, /V2-029.*hostile.*endpoint.*fixture/i);
 });
 
-test("V2-029 closed schemas accept the synthetic record and all three smoke modes", () => {
+test("V2-029 closed schemas accept the synthetic record and all six smoke modes", () => {
   const syntheticPath = "docs/release/production-readiness/v2-029/evidence/synthetic-upload-verification.fixture.json";
   assert.deepEqual(validateV2029EvidenceArtifact(v2029SyntheticVerification(), syntheticPath), []);
 
-  for (const mode of ["upload-provider-contract", "upload-scanner-outage", "upload-rollback"]) {
+  for (const mode of Object.keys(V2_029_SMOKE_SCENARIOS)) {
     const path = `docs/release/production-readiness/v2-029/evidence/${mode}.fixture.json`;
     assert.deepEqual(validateV2029EvidenceArtifact(v2029UploadSmokeEvidence(mode), path), [], mode);
   }

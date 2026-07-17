@@ -66,6 +66,21 @@ export const V2_029_SMOKE_SCENARIOS = Object.freeze({
     "create_blocked", "finalize_blocked", "readiness_preserved", "quarantine_preserved",
     "audit_idempotency_preserved", "worker_recovery", "published_domains_untouched",
   ],
+  "upload-kms-outage": [
+    "kms_unavailable_fail_closed", "create_finalize_blocked", "worker_ready_transition_blocked",
+    "variant_origin_denied", "kms_recovery_guarded_resume",
+  ],
+  "upload-backup-restore": [
+    "pre_epoch_policy_denied", "active_writes_drained", "source_epoch_consistent",
+    "offsite_snapshot_bound", "clean_room_empty", "postgres_openbao_restored",
+    "objects_resealed", "credentials_rotated", "variant_origin_no_cache",
+    "ephemeral_authority_removed",
+  ],
+  "upload-host-recovery": [
+    "host_loss_detected", "new_host_empty", "backup_restored",
+    "provider_authority_resealed", "runtime_blocked_before_validation",
+    "guarded_resume", "old_host_authority_revoked",
+  ],
 });
 const V2_029_SYNTHETIC_SCENARIOS = [
   "bad_checksum", "oversized_type", "unsupported_type", "scan_pending", "quarantine",
