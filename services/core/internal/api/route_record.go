@@ -673,6 +673,12 @@ func uploadVariantOriginRouteRecord(authorizeOnly bool) RouteRecord {
 	record.GeneratedClientTag = "internal-uploads"
 	record.PackageExportName = operationID
 	record.Hidden = true
+	if authorizeOnly {
+		record.LifecycleStatus = "deprecated"
+		record.DeprecatedAt = time.Date(2026, time.July, 18, 0, 0, 0, 0, time.UTC)
+		record.ReplacementRoute = "/v1/internal/uploads/variant-origin/{variant_ref}"
+		record.MigrationDocURL = "docs/plans/V2-029/V2-029-12-authenticated-variant-cache.md"
+	}
 	return normalizeRouteRecord(record)
 }
 
