@@ -75,7 +75,7 @@ func TestRecoveryPostgresAdapterUsesExactForcedRLSScopeAndAuthenticatesKeyring(t
 	err = coredb.WithTenant(ctx, pool, coredb.TenantContext{
 		TenantID: first.scope.TenantID, RequestID: uuid.NewString(), ActorID: first.actorID,
 	}, func(ctx context.Context, tx coredb.Tx) error {
-		if _, resealErr := coredb.New(tx).ResealV2029RecoveryUploadObject(
+		if _, resealErr := coredb.NewV2029Queries(tx).ResealV2029RecoveryUploadObject(
 			ctx,
 			coredb.ResealV2029RecoveryUploadObjectParams{
 				TenantID:                    first.scope.TenantID,
