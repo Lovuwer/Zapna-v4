@@ -2,20 +2,18 @@
 
 **Slice:** `V2-029-12-authenticated-variant-cache`
 
-**Status:** Task 6 implementation and focused cloud verification are complete
-and ready for exact-commit review. Independent Luna and Terra review remains
-pending. Plan 08 owns the one production-shaped live session; this record does
+**Status:** Task 6 implementation, focused cloud verification, and the first
+independent review repair are complete. Exact-commit Luna/Terra re-review is in
+progress. Plan 08 owns the one production-shaped live session; this record does
 not claim live release evidence.
 
 **Verified at (UTC):** `2026-07-17T19:28:18Z`
 
 **Delivery branch:** `codex/v2-029-completion`
 
-**Verified parent:** `c80f5038657e431908d67ccadeef8674301a8a50`
+**Verified parent:** `714744fc030d0ffd1b742efc6294c70aad82bb73`
 
-**Reviewed implementation:** the verified parent plus the current Plan 12
-working diff. The implementation commit SHA will be recorded after the
-independent review loop.
+**Verified implementation:** `55f9b49b3cb04449ed2ef729fd3b6ccd79de3762`
 
 ## Foundation And Scope
 
@@ -61,7 +59,9 @@ independent review loop.
 - `upload-cache-candidate` remains only as candidate-fixture seeding and is not
   a shared delivery cache.
 - Storefront OpenAPI, generated TypeScript client, and manifest remain
-  unchanged; only the private full-service snapshot removed the retired route.
+  unchanged. The private full-service snapshot retains the deprecated
+  compatibility route until the remaining V2-050 lifecycle transitions are
+  separately authorized.
 
 ## Fresh Cloud Verification
 
@@ -91,7 +91,7 @@ build, or test command was used.
 | `go test ./internal/api ./internal/httpserver ./internal/uploads ./internal/apiversioning -count=1` | `services/core` | 0 | All four packages passed. |
 | `go vet ./internal/api ./internal/httpserver ./internal/uploads ./internal/apiversioning` | `services/core` | 0 | All four affected packages passed vet. |
 | `sudo -n env PATH=$PATH corepack pnpm db:v2-029:sqlc:verify` | repository root | 0 | Four generated sqlc files verified; elevated cleanup was needed only because the remote Docker daemon had created root-owned temporary output. |
-| `corepack pnpm db:v2-029:migration:check` | repository root | 0 | V2-029 migration policy passed, including the additive archived-route migration. |
+| `corepack pnpm db:migration:check --report json --spec V2-029` | repository root | 0 | V2-029 migration policy passed, including the additive deprecated-route lifecycle migration and maintenance migration. |
 | `corepack pnpm v2-029:upload-rc:compose-policy -- --report json` | repository root | 0 | All Compose policy rules passed; shared cache configuration, purge controls, and persistent cache storage are absent. |
 | `corepack pnpm api:generate --spec V2-029` | repository root | 0 | Full-service and filtered artifacts generated deterministically. |
 | `corepack pnpm api:lint --report json --spec V2-029` | repository root | 0 | Gate passed. |
@@ -111,14 +111,25 @@ stopped after the review/repair loop or on any terminal outcome.
 
 ## Independent Review
 
-Pending against the exact implementation commit:
+The first exact-SHA reviews of `714744fc030d0ffd1b742efc6294c70aad82bb73`
+returned material blockers:
 
-- Luna high: variant authority, route lifecycle, Nginx/Compose, provider fault
-  evidence, and failure behavior.
-- Terra xhigh: foundation/source authority and production-readiness boundary.
+- Luna high found that the rate-limit verifier sliced to the removed authorize
+  location and that the retained evidence was not bound to an implementation
+  SHA.
+- Terra xhigh found that the additive route migration skipped the V2-050
+  lifecycle from active directly to archived.
 
-Valid findings must be repaired, the affected cloud gates rerun, and both
-reviews repeated until no blocking or material finding remains.
+The repair keeps the private route at `deprecated`, records its replacement,
+retains it only on the internal listener, removes every Nginx caller, scopes the
+rate-limit verifier to the live variant block, and binds this evidence to
+`55f9b49b3cb04449ed2ef729fd3b6ccd79de3762`. Fresh affected cloud gates passed:
+Nginx 8/8, V2-029 API gate 17/17, the four affected Go packages, migration
+policy, API lint, drift, and compatibility all exited `0`.
+
+Luna high and Terra xhigh re-review are pending against the repaired exact
+implementation. Any new material finding still requires repair and a fresh
+affected-gate rerun.
 
 ## Blockers And Verdict
 
