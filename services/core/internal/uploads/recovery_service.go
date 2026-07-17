@@ -99,6 +99,7 @@ type recoveryRestoreRow struct {
 
 type recoveryInputSource interface {
 	OpenRecoveryObject(context.Context, string) (io.ReadCloser, error)
+	OpenRecoveryArtifact(context.Context, string) (io.ReadCloser, error)
 }
 
 // recoveryStorageAdapter is intentionally separate from UploadStorage. Runtime
@@ -110,6 +111,9 @@ type recoveryStorageAdapter interface {
 	// true. A false value accepts only an exact compatible partial target so
 	// idempotent Restore* calls can close a crash-before-checkpoint gap.
 	ValidateRecoveryTarget(context.Context, Scope, bool) error
+	// RestoreAbsentPending creates fresh target-local sealed authority for the
+	// canonical no-object state without writing provider object bytes.
+	RestoreAbsentPending(context.Context, storageReferenceContext) ([]byte, error)
 	RestorePending(context.Context, storageReferenceContext, PendingRestoreInput) ([]byte, error)
 	RestoreFinalized(context.Context, storageReferenceContext, RecoveryObjectInput) ([]byte, error)
 	RestoreProcessedVariant(context.Context, variantStorageReferenceContext, RecoveryObjectInput) ([]byte, error)
@@ -295,6 +299,7 @@ func (service *RecoveryService) Apply(
 		}
 		row := prepared.rowsByLogicalID[object.LogicalID]
 		var newEnvelope []byte
+		restoredProviderObject := false
 		if object.Present {
 			body, readErr := service.readRecoveryObject(ctx, object)
 			if readErr != nil {
@@ -304,15 +309,27 @@ func (service *RecoveryService) Apply(
 			if err != nil {
 				return RecoveryReport{}, err
 			}
+			restoredProviderObject = true
 		} else if row.Phase != storageReferencePending || row.Identity.Variant != "" {
 			return RecoveryReport{}, ErrRecoveryValidation
+		} else {
+			newEnvelope, err = service.storage.RestoreAbsentPending(ctx, storageReferenceContext{
+				Scope:    row.Identity.Scope,
+				UploadID: row.Identity.UploadID,
+				Kind:     row.Identity.Kind,
+				Phase:    storageReferencePending,
+			})
+			if err != nil || len(newEnvelope) < 64 || len(newEnvelope) > 4096 ||
+				subtle.ConstantTimeCompare(newEnvelope, row.OldStorageReferenceEnvelope) == 1 {
+				return RecoveryReport{}, ErrRecoveryProvider
+			}
 		}
 
 		err = service.withRecoveryTransaction(ctx, request.RecoveryDryRunRequest, func(ctx context.Context, tx recoveryTransaction) error {
 			return tx.ResealRecoveryObject(ctx, authorization, row, object.LogicalID, append([]byte(nil), newEnvelope...))
 		})
 		if err != nil {
-			if len(newEnvelope) != 0 && service.storage.DiscardRestored(ctx, newEnvelope) != nil {
+			if restoredProviderObject && service.storage.DiscardRestored(ctx, newEnvelope) != nil {
 				return RecoveryReport{}, ErrRecoveryCleanup
 			}
 			return RecoveryReport{}, ErrRecoveryReseal
@@ -539,6 +556,21 @@ func (service *RecoveryService) validateRecoveryFiles(
 ) (string, error) {
 	digest := sha256.New()
 	_, _ = digest.Write([]byte(recoveryFileAggregateDomain))
+	for _, artifact := range recoveryManifestArtifacts(manifest) {
+		size, err := service.validateRecoveryArtifact(ctx, artifact)
+		if err != nil {
+			return "", err
+		}
+		for _, field := range []string{
+			artifact.name,
+			artifact.expectedHash,
+			strconv.FormatInt(size, 10),
+		} {
+			if err := writeRecoveryBindingField(digest, field); err != nil {
+				return "", ErrRecoveryValidation
+			}
+		}
+	}
 	for _, object := range manifest.Objects {
 		if err := writeRecoveryBindingField(digest, object.LogicalID); err != nil {
 			return "", ErrRecoveryValidation
@@ -564,6 +596,24 @@ func (service *RecoveryService) validateRecoveryFiles(
 		}
 	}
 	return hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+func (service *RecoveryService) validateRecoveryArtifact(
+	ctx context.Context,
+	artifact recoveryArtifactSpec,
+) (int64, error) {
+	reader, err := service.input.OpenRecoveryArtifact(ctx, artifact.name)
+	if err != nil || reader == nil {
+		return 0, ErrRecoveryValidation
+	}
+	digest := sha256.New()
+	size, copyErr := io.Copy(digest, io.LimitReader(reader, artifact.maximumBytes+1))
+	closeErr := reader.Close()
+	if copyErr != nil || closeErr != nil || size < 2 || size > artifact.maximumBytes ||
+		!recoveryDigestMatches(digest, artifact.expectedHash) {
+		return 0, ErrRecoveryValidation
+	}
+	return size, nil
 }
 
 func (service *RecoveryService) readRecoveryObject(

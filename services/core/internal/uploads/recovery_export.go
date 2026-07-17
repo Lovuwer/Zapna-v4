@@ -2,6 +2,7 @@ package uploads
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +27,10 @@ type RecoveryExportRequest struct {
 	FencingToken               int64
 	OutputRoot                 string
 	DatabaseSnapshotID         string
+	DatabasePath               string
+	OpenBaoPath                string
+	DeploymentInventoryPath    string
+	StorageKeyringEscrowPath   string
 	DatabaseSHA256             string
 	OpenBaoSHA256              string
 	DeploymentInventorySHA256  string
@@ -60,7 +65,7 @@ type recoverySourceMaintenanceValidator interface {
 }
 
 type recoveryExportStore interface {
-	WithRecoveryTenant(context.Context, UploadRequestContext, func(context.Context, recoveryExportTransaction) error) error
+	WithRecoveryExportTenant(context.Context, UploadRequestContext, func(context.Context, recoveryExportTransaction) error) error
 }
 
 type recoveryExportTransaction interface {
@@ -142,7 +147,7 @@ func (exporter *RecoveryExporter) Export(
 		return RecoveryExportResult{}, ErrRecoveryExportFailed
 	}
 	var inventory []recoveryExportInventoryItem
-	err := exporter.source.WithRecoveryTenant(ctx, UploadRequestContext{
+	err := exporter.source.WithRecoveryExportTenant(ctx, UploadRequestContext{
 		Scope:     request.Maintenance.Scope,
 		ActorType: "service",
 		ActorID:   request.Maintenance.ActorID,
@@ -205,6 +210,9 @@ func (exporter *RecoveryExporter) Export(
 	if validateRecoveryManifestInventory(manifest, identities) != nil {
 		return RecoveryExportResult{}, ErrRecoveryExportFailed
 	}
+	if err := exporter.writeArtifacts(request.OutputRoot, request); err != nil {
+		return RecoveryExportResult{}, ErrRecoveryExportFailed
+	}
 	if exporter.maintenance.ValidateSourceMaintenance(ctx, request.Maintenance, request.FencingToken) != nil {
 		return RecoveryExportResult{}, ErrRecoveryExportFailed
 	}
@@ -218,6 +226,68 @@ func (exporter *RecoveryExporter) Export(
 		TotalBytes:         manifest.TotalBytes,
 		Complete:           true,
 	}, nil
+}
+
+func (exporter *RecoveryExporter) writeArtifacts(root string, request RecoveryExportRequest) error {
+	artifacts := recoveryManifestArtifacts(RecoveryManifest{
+		DatabaseSHA256:             request.DatabaseSHA256,
+		OpenBaoSHA256:              request.OpenBaoSHA256,
+		DeploymentInventorySHA256:  request.DeploymentInventorySHA256,
+		StorageKeyringEscrowSHA256: request.StorageKeyringEscrowSHA256,
+	})
+	paths := []string{
+		request.DatabasePath,
+		request.OpenBaoPath,
+		request.DeploymentInventoryPath,
+		request.StorageKeyringEscrowPath,
+	}
+	for index := range artifacts {
+		artifacts[index].sourcePath = paths[index]
+		if err := writeRecoveryArtifact(root, artifacts[index]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeRecoveryArtifact(root string, artifact recoveryArtifactSpec) error {
+	sourceInfo, err := os.Lstat(artifact.sourcePath)
+	if err != nil || !sourceInfo.Mode().IsRegular() || sourceInfo.Mode()&os.ModeSymlink != 0 ||
+		sourceInfo.Size() < 2 || sourceInfo.Size() > artifact.maximumBytes {
+		return ErrRecoveryExportFailed
+	}
+	source, err := os.Open(artifact.sourcePath)
+	if err != nil {
+		return ErrRecoveryExportFailed
+	}
+	openedInfo, err := source.Stat()
+	if err != nil || !os.SameFile(sourceInfo, openedInfo) {
+		_ = source.Close()
+		return ErrRecoveryExportFailed
+	}
+	temporary, err := os.CreateTemp(root, ".recovery-artifact-*")
+	if err != nil {
+		_ = source.Close()
+		return err
+	}
+	temporaryPath := temporary.Name()
+	defer func() { _ = os.Remove(temporaryPath) }()
+	if err := temporary.Chmod(0o600); err != nil {
+		_ = temporary.Close()
+		_ = source.Close()
+		return err
+	}
+	digest := sha256.New()
+	written, copyErr := io.Copy(io.MultiWriter(temporary, digest), io.LimitReader(source, artifact.maximumBytes+1))
+	closeSourceErr := source.Close()
+	syncErr := temporary.Sync()
+	closeTargetErr := temporary.Close()
+	if copyErr != nil || closeSourceErr != nil || syncErr != nil || closeTargetErr != nil ||
+		written < 2 || written > artifact.maximumBytes ||
+		!recoveryDigestMatches(digest, artifact.expectedHash) {
+		return ErrRecoveryExportFailed
+	}
+	return os.Rename(temporaryPath, filepath.Join(root, artifact.name))
 }
 
 func (exporter *RecoveryExporter) plan(
@@ -449,6 +519,10 @@ func validRecoveryExportRequest(exporter *RecoveryExporter, request RecoveryExpo
 		filepath.Clean(request.OutputRoot) != request.OutputRoot ||
 		strings.ContainsRune(request.OutputRoot, '\x00') ||
 		!boundedExact(request.DatabaseSnapshotID, 255) ||
+		!validRecoveryArtifactSource(request.DatabasePath) ||
+		!validRecoveryArtifactSource(request.OpenBaoPath) ||
+		!validRecoveryArtifactSource(request.DeploymentInventoryPath) ||
+		!validRecoveryArtifactSource(request.StorageKeyringEscrowPath) ||
 		!validLowercaseSHA256(request.DatabaseSHA256) ||
 		!validLowercaseSHA256(request.OpenBaoSHA256) ||
 		!validLowercaseSHA256(request.DeploymentInventorySHA256) ||
@@ -456,6 +530,12 @@ func validRecoveryExportRequest(exporter *RecoveryExporter, request RecoveryExpo
 		return false
 	}
 	return true
+}
+
+func validRecoveryArtifactSource(path string) bool {
+	return filepath.IsAbs(path) &&
+		filepath.Clean(path) == path &&
+		!strings.ContainsRune(path, '\x00')
 }
 
 func publishRecoveryManifest(root string, manifest RecoveryManifest) error {

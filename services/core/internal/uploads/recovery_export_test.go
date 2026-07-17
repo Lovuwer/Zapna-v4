@@ -67,7 +67,8 @@ func TestRecoveryExporterPublishesAuthenticatedManifestLast(t *testing.T) {
 		Now: func() time.Time { return time.Date(2026, 7, 18, 10, 0, 0, 0, time.UTC) },
 	})
 	output := filepath.Join(t.TempDir(), "new-export")
-	result, err := exporter.Export(context.Background(), recoveryExportTestRequest(scope, output))
+	request := recoveryExportTestRequest(t, scope, output)
+	result, err := exporter.Export(context.Background(), request)
 	if err != nil {
 		t.Fatalf("Export() error = %v", err)
 	}
@@ -110,6 +111,20 @@ func TestRecoveryExporterPublishesAuthenticatedManifestLast(t *testing.T) {
 			}
 		}
 	}
+	for name, expected := range map[string]string{
+		recoveryDatabaseFilename:             manifest.DatabaseSHA256,
+		recoveryOpenBaoFilename:              manifest.OpenBaoSHA256,
+		recoveryDeploymentInventoryFilename:  manifest.DeploymentInventorySHA256,
+		recoveryStorageKeyringEscrowFilename: manifest.StorageKeyringEscrowSHA256,
+	} {
+		body, readErr := os.ReadFile(filepath.Join(output, name))
+		if readErr != nil {
+			t.Fatalf("read exported artifact %q: %v", name, readErr)
+		}
+		if recoveryExportDigest(body) != expected {
+			t.Fatalf("exported artifact %q does not match manifest", name)
+		}
+	}
 }
 
 func TestRecoveryExporterRemovesPartialRootOnProviderOrAuthorityFailure(t *testing.T) {
@@ -135,7 +150,7 @@ func TestRecoveryExporterRemovesPartialRootOnProviderOrAuthorityFailure(t *testi
 				Storage: storage, Maintenance: &recoveryExportFakeMaintenance{},
 				Now: func() time.Time { return time.Date(2026, 7, 18, 10, 0, 0, 0, time.UTC) },
 			})
-			_, err := exporter.Export(context.Background(), recoveryExportTestRequest(scope, output))
+			_, err := exporter.Export(context.Background(), recoveryExportTestRequest(t, scope, output))
 			if !errors.Is(err, ErrRecoveryExportFailed) {
 				t.Fatalf("Export() error = %v, want scrubbed recovery error", err)
 			}
@@ -159,7 +174,7 @@ func TestRecoveryExporterRejectsExistingRootAndWrongScopeBeforeStorage(t *testin
 	exporter := NewRecoveryExporter(RecoveryExporterConfig{
 		Source: &recoveryExportFakeSource{}, Storage: storage, Maintenance: &recoveryExportFakeMaintenance{},
 	})
-	if _, err := exporter.Export(context.Background(), recoveryExportTestRequest(scope, output)); !errors.Is(err, ErrRecoveryExportOutput) {
+	if _, err := exporter.Export(context.Background(), recoveryExportTestRequest(t, scope, output)); !errors.Is(err, ErrRecoveryExportOutput) {
 		t.Fatalf("existing output error = %v", err)
 	}
 	if storage.opens != 0 {
@@ -182,11 +197,29 @@ func TestRecoveryExporterRejectsExistingRootAndWrongScopeBeforeStorage(t *testin
 		Source:  &recoveryExportFakeSource{items: []recoveryExportInventoryItem{wrong}},
 		Storage: storage, Maintenance: &recoveryExportFakeMaintenance{},
 	})
-	if _, err := exporter.Export(context.Background(), recoveryExportTestRequest(scope, output)); !errors.Is(err, ErrRecoveryExportFailed) {
+	if _, err := exporter.Export(context.Background(), recoveryExportTestRequest(t, scope, output)); !errors.Is(err, ErrRecoveryExportFailed) {
 		t.Fatalf("wrong scope error = %v", err)
 	}
 	if storage.opens != 0 {
 		t.Fatalf("wrong-scope inventory reached storage")
+	}
+}
+
+func TestRecoveryExporterRejectsArtifactHashMismatchAndRemovesPartialRoot(t *testing.T) {
+	scope := recoveryExportTestScope()
+	output := filepath.Join(t.TempDir(), "new-export")
+	request := recoveryExportTestRequest(t, scope, output)
+	request.OpenBaoSHA256 = strings.Repeat("0", 64)
+	exporter := NewRecoveryExporter(RecoveryExporterConfig{
+		Source:      &recoveryExportFakeSource{},
+		Storage:     &recoveryExportFakeStorage{},
+		Maintenance: &recoveryExportFakeMaintenance{},
+	})
+	if _, err := exporter.Export(t.Context(), request); !errors.Is(err, ErrRecoveryExportFailed) {
+		t.Fatalf("Export() error = %v, want scrubbed artifact verification failure", err)
+	}
+	if _, err := os.Stat(output); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("partial root remains: %v", err)
 	}
 }
 
@@ -196,7 +229,7 @@ type recoveryExportFakeSource struct {
 	calls int
 }
 
-func (source *recoveryExportFakeSource) WithRecoveryTenant(
+func (source *recoveryExportFakeSource) WithRecoveryExportTenant(
 	ctx context.Context,
 	request UploadRequestContext,
 	fn func(context.Context, recoveryExportTransaction) error,
@@ -299,7 +332,25 @@ func (storage *recoveryExportFakeStorage) OpenProcessedVariant(
 	}, nil
 }
 
-func recoveryExportTestRequest(scope Scope, output string) RecoveryExportRequest {
+func recoveryExportTestRequest(t *testing.T, scope Scope, output string) RecoveryExportRequest {
+	t.Helper()
+	sourceRoot := t.TempDir()
+	artifacts := map[string][]byte{
+		recoveryDatabaseFilename:             []byte("postgres dump"),
+		recoveryOpenBaoFilename:              []byte("openbao snapshot"),
+		recoveryDeploymentInventoryFilename:  []byte(`{"deployment":"sanitized"}`),
+		recoveryStorageKeyringEscrowFilename: []byte(`{"keyring":"authenticated"}`),
+	}
+	paths := make(map[string]string, len(artifacts))
+	hashes := make(map[string]string, len(artifacts))
+	for name, body := range artifacts {
+		path := filepath.Join(sourceRoot, name)
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			t.Fatalf("write recovery artifact %q: %v", name, err)
+		}
+		paths[name] = path
+		hashes[name] = recoveryExportDigest(body)
+	}
 	return RecoveryExportRequest{
 		Maintenance: UploadMaintenanceRequest{
 			Scope:     scope,
@@ -311,10 +362,14 @@ func recoveryExportTestRequest(scope Scope, output string) RecoveryExportRequest
 		FencingToken:               1,
 		OutputRoot:                 output,
 		DatabaseSnapshotID:         "snapshot-1",
-		DatabaseSHA256:             strings.Repeat("1", 64),
-		OpenBaoSHA256:              strings.Repeat("2", 64),
-		DeploymentInventorySHA256:  strings.Repeat("3", 64),
-		StorageKeyringEscrowSHA256: strings.Repeat("4", 64),
+		DatabasePath:               paths[recoveryDatabaseFilename],
+		OpenBaoPath:                paths[recoveryOpenBaoFilename],
+		DeploymentInventoryPath:    paths[recoveryDeploymentInventoryFilename],
+		StorageKeyringEscrowPath:   paths[recoveryStorageKeyringEscrowFilename],
+		DatabaseSHA256:             hashes[recoveryDatabaseFilename],
+		OpenBaoSHA256:              hashes[recoveryOpenBaoFilename],
+		DeploymentInventorySHA256:  hashes[recoveryDeploymentInventoryFilename],
+		StorageKeyringEscrowSHA256: hashes[recoveryStorageKeyringEscrowFilename],
 	}
 }
 

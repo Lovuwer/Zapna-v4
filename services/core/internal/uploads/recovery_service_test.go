@@ -71,6 +71,18 @@ func TestRecoveryServiceDryRunRejectsChangedHashLeaseEpochAndBytes(t *testing.T)
 		"object bytes": func(fixture *recoveryServiceFixture) {
 			fixture.source.objects[fixture.manifest.Objects[0].BackupPath] = []byte("tampered")
 		},
+		"database artifact bytes": func(fixture *recoveryServiceFixture) {
+			fixture.source.artifacts[recoveryDatabaseFilename] = []byte("tampered")
+		},
+		"openbao artifact bytes": func(fixture *recoveryServiceFixture) {
+			fixture.source.artifacts[recoveryOpenBaoFilename] = []byte("tampered")
+		},
+		"deployment inventory bytes": func(fixture *recoveryServiceFixture) {
+			fixture.source.artifacts[recoveryDeploymentInventoryFilename] = []byte("tampered")
+		},
+		"storage keyring escrow bytes": func(fixture *recoveryServiceFixture) {
+			fixture.source.artifacts[recoveryStorageKeyringEscrowFilename] = []byte("tampered")
+		},
 	}
 	for name, mutate := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -125,8 +137,63 @@ func TestRecoveryServiceApplyConsumesExactApprovalAndResealsEachAuthority(t *tes
 	}
 }
 
-func TestRecoveryServiceApplyClearsNoObjectPendingAuthorityWithoutProviderWrite(t *testing.T) {
+func TestRecoveryServiceApplyReplacesNoObjectPendingAuthorityWithoutProviderBytes(t *testing.T) {
 	fixture := newRecoveryServiceFixture(t)
+	logicalID := makeFirstPendingAbsent(t, fixture)
+
+	dryRun, err := fixture.service.DryRun(context.Background(), fixture.request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dryRunHash, _ := RecoveryReportSHA256(dryRun)
+	_, err = fixture.service.Apply(context.Background(), RecoveryApplyRequest{
+		RecoveryDryRunRequest: fixture.request,
+		ApprovalID:            uuid.NewString(),
+		IdempotencyKey:        uuid.NewString(),
+		ApprovedDryRunSHA256:  dryRunHash,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fixture.storage.pendingCalls != 0 || fixture.storage.restoreCalls != 2 {
+		t.Fatal("no-object pending row wrote provider bytes")
+	}
+	envelope, ok := fixture.store.resealed[logicalID]
+	if !ok || string(envelope) != strings.Repeat("n", 64) || fixture.storage.absentPendingCalls != 1 {
+		t.Fatalf("no-object pending authority was not replaced: envelope=%q calls=%d",
+			envelope, fixture.storage.absentPendingCalls)
+	}
+}
+
+func TestRecoveryServiceApplyRejectsReusedSourceEnvelopeForNoObjectPending(t *testing.T) {
+	fixture := newRecoveryServiceFixture(t)
+	logicalID := makeFirstPendingAbsent(t, fixture)
+	fixture.storage.absentPendingEnvelope = append(
+		[]byte(nil),
+		fixture.rows[0].OldStorageReferenceEnvelope...,
+	)
+	dryRun, err := fixture.service.DryRun(t.Context(), fixture.request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dryRunHash, err := RecoveryReportSHA256(dryRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = fixture.service.Apply(t.Context(), RecoveryApplyRequest{
+		RecoveryDryRunRequest: fixture.request,
+		ApprovalID:            uuid.NewString(),
+		IdempotencyKey:        uuid.NewString(),
+		ApprovedDryRunSHA256:  dryRunHash,
+	})
+	_, resealed := fixture.store.resealed[logicalID]
+	if !errors.Is(err, ErrRecoveryProvider) || resealed {
+		t.Fatalf("reused source envelope reached re-seal: err=%v resealed=%t", err, resealed)
+	}
+}
+
+func makeFirstPendingAbsent(t *testing.T, fixture *recoveryServiceFixture) string {
+	t.Helper()
 	logicalID, err := recoveryLogicalID(fixture.rows[0].Identity)
 	if err != nil {
 		t.Fatal(err)
@@ -153,28 +220,7 @@ func TestRecoveryServiceApplyClearsNoObjectPendingAuthorityWithoutProviderWrite(
 	}
 	manifestHash := sha256.Sum256(fixture.request.Manifest)
 	fixture.request.ManifestSHA256 = hex.EncodeToString(manifestHash[:])
-
-	dryRun, err := fixture.service.DryRun(context.Background(), fixture.request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dryRunHash, _ := RecoveryReportSHA256(dryRun)
-	_, err = fixture.service.Apply(context.Background(), RecoveryApplyRequest{
-		RecoveryDryRunRequest: fixture.request,
-		ApprovalID:            uuid.NewString(),
-		IdempotencyKey:        uuid.NewString(),
-		ApprovedDryRunSHA256:  dryRunHash,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fixture.storage.pendingCalls != 0 {
-		t.Fatal("no-object pending row wrote provider bytes")
-	}
-	envelope, ok := fixture.store.resealed[logicalID]
-	if !ok || envelope != nil {
-		t.Fatalf("no-object pending authority was not cleared: %#v", envelope)
-	}
+	return logicalID
 }
 
 func TestRecoveryServiceApplyRejectsWrongApprovalAndReplaysCommittedResult(t *testing.T) {
@@ -305,7 +351,13 @@ func newRecoveryServiceFixture(t *testing.T) *recoveryServiceFixture {
 	}
 	bodies := [][]byte{[]byte("stock"), []byte("image"), []byte("thumb")}
 	objects := make([]RecoveryObject, 0, len(rows))
-	source := &fakeRecoverySource{objects: map[string][]byte{}}
+	artifacts := map[string][]byte{
+		recoveryDatabaseFilename:             []byte("postgres dump"),
+		recoveryOpenBaoFilename:              []byte("openbao snapshot"),
+		recoveryDeploymentInventoryFilename:  []byte(`{"deployment":"sanitized"}`),
+		recoveryStorageKeyringEscrowFilename: []byte(`{"keyring":"authenticated"}`),
+	}
+	source := &fakeRecoverySource{objects: map[string][]byte{}, artifacts: artifacts}
 	var totalBytes int64
 	for index, row := range rows {
 		logicalID, err := recoveryLogicalID(row.Identity)
@@ -343,10 +395,10 @@ func newRecoveryServiceFixture(t *testing.T) *recoveryServiceFixture {
 		ObjectCount:                len(objects),
 		TotalBytes:                 totalBytes,
 		Objects:                    objects,
-		DatabaseSHA256:             strings.Repeat("1", 64),
-		OpenBaoSHA256:              strings.Repeat("2", 64),
-		DeploymentInventorySHA256:  strings.Repeat("3", 64),
-		StorageKeyringEscrowSHA256: strings.Repeat("4", 64),
+		DatabaseSHA256:             recoveryExportDigest(artifacts[recoveryDatabaseFilename]),
+		OpenBaoSHA256:              recoveryExportDigest(artifacts[recoveryOpenBaoFilename]),
+		DeploymentInventorySHA256:  recoveryExportDigest(artifacts[recoveryDeploymentInventoryFilename]),
+		StorageKeyringEscrowSHA256: recoveryExportDigest(artifacts[recoveryStorageKeyringEscrowFilename]),
 	}
 	manifestBytes, err := json.Marshal(manifest)
 	if err != nil {
@@ -366,7 +418,7 @@ func newRecoveryServiceFixture(t *testing.T) *recoveryServiceFixture {
 		MaintenanceEpoch:   manifest.MaintenanceEpoch,
 		TargetLeaseID:      uuid.NewString(),
 		TargetFencingToken: 1,
-		ActorID:            "service:v2-029-upload-disaster-restore",
+		ActorID:            uuid.NewString(),
 		RequestID:          uuid.NewString(),
 	}
 	return &recoveryServiceFixture{
@@ -409,7 +461,8 @@ func recoveryFixtureRow(
 }
 
 type fakeRecoverySource struct {
-	objects map[string][]byte
+	objects   map[string][]byte
+	artifacts map[string][]byte
 }
 
 func (source *fakeRecoverySource) OpenRecoveryObject(_ context.Context, path string) (io.ReadCloser, error) {
@@ -420,14 +473,35 @@ func (source *fakeRecoverySource) OpenRecoveryObject(_ context.Context, path str
 	return io.NopCloser(bytes.NewReader(body)), nil
 }
 
+func (source *fakeRecoverySource) OpenRecoveryArtifact(_ context.Context, name string) (io.ReadCloser, error) {
+	body, ok := source.artifacts[name]
+	if !ok {
+		return nil, errors.New("missing")
+	}
+	return io.NopCloser(bytes.NewReader(body)), nil
+}
+
 type fakeRecoveryStorage struct {
-	restoreCalls   int
-	pendingCalls   int
-	finalizedCalls int
-	variantCalls   int
-	discardCalls   int
-	targetErr      error
-	requireEmpty   []bool
+	restoreCalls          int
+	pendingCalls          int
+	absentPendingCalls    int
+	absentPendingEnvelope []byte
+	finalizedCalls        int
+	variantCalls          int
+	discardCalls          int
+	targetErr             error
+	requireEmpty          []bool
+}
+
+func (storage *fakeRecoveryStorage) RestoreAbsentPending(
+	_ context.Context,
+	_ storageReferenceContext,
+) ([]byte, error) {
+	storage.absentPendingCalls++
+	if len(storage.absentPendingEnvelope) != 0 {
+		return append([]byte(nil), storage.absentPendingEnvelope...), nil
+	}
+	return []byte(strings.Repeat("n", 64)), nil
 }
 
 func (storage *fakeRecoveryStorage) ValidateRecoveryTarget(_ context.Context, _ Scope, requireEmpty bool) error {
