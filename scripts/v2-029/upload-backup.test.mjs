@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,6 +10,7 @@ import {
   createBackup,
   drillBackup,
   pruneBackup,
+  resumeSourceCleanup,
   runCLI,
   verifyBackupTarget,
 } from "./upload-backup.ts";
@@ -54,13 +56,16 @@ test("verify-target rejects shared failure domains, credentials, privacy fields,
   }
 });
 
-test("create encrypts escrow before fixed restic backup/check and publishes a bounded report", async (t) => {
+test("create binds the exact restic snapshot privately after a unique-tag query", async (t) => {
   const fixture = await makeFixture(t);
   const workdir = join(fixture.root, "staging");
   const reportFile = join(fixture.root, "backup-create.json");
   mkdirSync(workdir);
   writeStagingFixture(workdir);
   const commands = [];
+  const snapshotID = "c".repeat(64);
+  const sessionID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const tag = `zapna-v2-029-upload-recovery-${sessionID}`;
   const run = (command) => {
     commands.push(command);
     if (command.phase_id === "backup.age_version") return { exitCode: 0, stdout: ageVersion };
@@ -74,16 +79,25 @@ test("create encrypts escrow before fixed restic backup/check and publishes a bo
         exitCode: 0,
         stdout: `${JSON.stringify({ message_type: "status", percent_done: 1 })}\n${JSON.stringify({
           message_type: "summary",
-          snapshot_id: "c".repeat(64),
+          snapshot_id: snapshotID,
           total_files_processed: 8,
           total_bytes_processed: 512,
         })}\n`,
       };
     }
+    if (command.phase_id === "backup.snapshot_selected") {
+      return {
+        exitCode: 0,
+        stdout: `${JSON.stringify([{ id: snapshotID, tags: [tag] }])}\n`,
+      };
+    }
     return { exitCode: 0, stdout: "repository path and credential must not escape" };
   };
 
-  const report = createBackup({ workdir, reportFile, repoRoot }, { run });
+  const report = createBackup(
+    { workdir, reportFile, repoRoot },
+    { run, generateSessionID: () => sessionID },
+  );
 
   assert.equal(report.ok, true);
   assert.deepEqual(commands.map(({ phase_id }) => phase_id), [
@@ -91,6 +105,7 @@ test("create encrypts escrow before fixed restic backup/check and publishes a bo
     "backup.restic_version",
     "backup.keyring_escrow_encrypted",
     "backup.snapshot_created",
+    "backup.snapshot_selected",
     "backup.repository_checked",
   ]);
   assert.deepEqual(commands[2].argv, [
@@ -100,11 +115,20 @@ test("create encrypts escrow before fixed restic backup/check and publishes a bo
     join(workdir, "storage-keyring-escrow.json"),
   ]);
   assert.deepEqual(commands[3].argv, [
-    "backup", "--json", "--no-scan", "--tag", "zapna-v2-029-upload-recovery", "--", workdir,
+    "backup", "--json", "--no-scan", "--tag", tag,
+    "--exclude", join(workdir, "storage-keyring-escrow.json"), "--", workdir,
   ]);
-  assert.deepEqual(commands[4].argv, ["check", "--read-data"]);
+  assert.deepEqual(commands[4].argv, ["snapshots", "--json", "--tag", tag]);
+  assert.deepEqual(commands[5].argv, ["check", "--read-data"]);
   assert.equal(existsSync(join(workdir, "storage-keyring-escrow.json")), false);
   assert.equal(existsSync(join(workdir, "storage-keyring-escrow.age")), true);
+  const authority = JSON.parse(readFileSync(snapshotAuthorityPath(reportFile), "utf8"));
+  assert.deepEqual(authority, {
+    schema_version: "v2-029.backup-snapshot-authority.v1",
+    snapshot_id: snapshotID,
+    tag,
+    source_root: workdir,
+  });
   const retained = readFileSync(reportFile, "utf8");
   assert.doesNotMatch(retained, /secret output|repository path|snapshot_id|[a-f0-9]{64}/i);
 });
@@ -188,6 +212,195 @@ test("create requires mechanical pre-epoch policy denial evidence", async (t) =>
   }
 });
 
+test("create retries safely after a pre-journal kill leaves only incomplete ciphertext", async (t) => {
+  const fixture = await makeFixture(t);
+  const workdir = join(fixture.root, "staging");
+  const reportFile = join(fixture.root, "backup-create.json");
+  const plaintext = join(workdir, "storage-keyring-escrow.json");
+  const ciphertext = join(workdir, "storage-keyring-escrow.age");
+  const snapshotID = "f".repeat(64);
+  const sessionID = "99999999-9999-4999-8999-999999999999";
+  const tag = `zapna-v2-029-upload-recovery-${sessionID}`;
+  mkdirSync(workdir);
+  writeStagingFixture(workdir);
+  const run = (failSnapshot) => (command) => {
+    if (command.phase_id === "backup.age_version") return { exitCode: 0, stdout: ageVersion };
+    if (command.phase_id === "backup.restic_version") return { exitCode: 0, stdout: resticVersion };
+    if (command.phase_id === "backup.keyring_escrow_encrypted") {
+      writeFileSync(ciphertext, "encrypted-attempt\n");
+      return { exitCode: 0, stdout: "" };
+    }
+    if (command.phase_id === "backup.snapshot_created") {
+      if (failSnapshot) return { exitCode: 9, stdout: "" };
+      return { exitCode: 0, stdout: `${JSON.stringify({
+        message_type: "summary",
+        snapshot_id: snapshotID,
+        total_files_processed: 1,
+        total_bytes_processed: 1,
+      })}\n` };
+    }
+    if (command.phase_id === "backup.snapshot_selected") {
+      return { exitCode: 0, stdout: `${JSON.stringify([{ id: snapshotID, tags: [tag] }])}\n` };
+    }
+    return { exitCode: 0, stdout: "" };
+  };
+
+  assert.throws(() => createBackup(
+    { workdir, reportFile, repoRoot },
+    { run: run(true), generateSessionID: () => sessionID },
+  ));
+  assert.equal(existsSync(plaintext), true);
+  assert.equal(existsSync(ciphertext), true);
+  assert.equal(existsSync(reportFile), false);
+  assert.equal(existsSync(snapshotAuthorityPath(reportFile)), false);
+
+  createBackup(
+    { workdir, reportFile, repoRoot },
+    { run: run(false), generateSessionID: () => sessionID },
+  );
+
+  assert.equal(existsSync(plaintext), false);
+  assert.equal(existsSync(ciphertext), true);
+  assert.equal(existsSync(reportFile), true);
+  assert.equal(existsSync(snapshotAuthorityPath(reportFile)), true);
+});
+
+test("create emits exact ephemeral source-cleanup evidence from completed backup facts", async (t) => {
+  const fixture = await makeFixture(t);
+  const workdir = join(fixture.root, "staging");
+  const reportFile = join(fixture.root, "backup-create.json");
+  const cleanupFile = join(fixture.root, "source-cleanup.json");
+  const maintenanceEpoch = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const sourceLeaseID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  const sessionID = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+  const snapshotID = "d".repeat(64);
+  const tag = `zapna-v2-029-upload-recovery-${sessionID}`;
+  mkdirSync(workdir);
+  writeStagingFixture(workdir);
+  const databaseBytes = readFileSync(join(workdir, "postgres.dump"));
+  const openBaoBytes = readFileSync(join(workdir, "openbao.snapshot"));
+  const keyringBytes = readFileSync(join(workdir, "storage-keyring-escrow.json"));
+  writeFileSync(join(workdir, "recovery-manifest.json"), `${JSON.stringify({
+    version: 1,
+    maintenance_epoch: maintenanceEpoch,
+    database_sha256: createHash("sha256").update(databaseBytes).digest("hex"),
+    openbao_sha256: createHash("sha256").update(openBaoBytes).digest("hex"),
+    storage_keyring_escrow_sha256: createHash("sha256").update(keyringBytes).digest("hex"),
+  })}\n`);
+  const run = (command) => {
+    if (command.phase_id === "backup.age_version") return { exitCode: 0, stdout: ageVersion };
+    if (command.phase_id === "backup.restic_version") return { exitCode: 0, stdout: resticVersion };
+    if (command.phase_id === "backup.keyring_escrow_encrypted") {
+      writeFileSync(join(workdir, "storage-keyring-escrow.age"), "encrypted\n");
+    }
+    if (command.phase_id === "backup.snapshot_created") {
+      return { exitCode: 0, stdout: `${JSON.stringify({
+        message_type: "summary",
+        snapshot_id: snapshotID,
+        total_files_processed: 1,
+        total_bytes_processed: 1,
+      })}\n` };
+    }
+    if (command.phase_id === "backup.snapshot_selected") {
+      return { exitCode: 0, stdout: `${JSON.stringify([{ id: snapshotID, tags: [tag] }])}\n` };
+    }
+    return { exitCode: 0, stdout: "" };
+  };
+
+  createBackup({
+    workdir,
+    reportFile,
+    repoRoot,
+    maintenanceEpoch,
+    sourceLeaseID,
+    sourceCleanupReport: cleanupFile,
+  }, {
+    run,
+    generateSessionID: () => sessionID,
+    removeFile: (path) => {
+      assert.equal(existsSync(reportFile), true);
+      assert.equal(existsSync(snapshotAuthorityPath(reportFile)), true);
+      rmSync(path);
+    },
+  });
+
+  const manifestBytes = readFileSync(join(workdir, "recovery-manifest.json"));
+  const backupBytes = readFileSync(reportFile);
+  assert.deepEqual(JSON.parse(readFileSync(cleanupFile, "utf8")), {
+    schema_version: "v2-029.source-cleanup.v1",
+    maintenance_epoch: maintenanceEpoch,
+    source_lease_id: sourceLeaseID,
+    manifest_sha256: createHash("sha256").update(manifestBytes).digest("hex"),
+    backup_create_sha256: createHash("sha256").update(backupBytes).digest("hex"),
+    cleanup: [
+      "database_snapshot_work_file_removed",
+      "openbao_snapshot_work_file_removed",
+      "plaintext_storage_keyring_removed",
+    ],
+  });
+  assert.equal(existsSync(join(workdir, "postgres.dump")), false);
+  assert.equal(existsSync(join(workdir, "openbao.snapshot")), false);
+  assert.equal(existsSync(join(workdir, "storage-keyring-escrow.json")), false);
+  assert.equal(existsSync(join(workdir, "storage-keyring-escrow.age")), true);
+});
+
+test("cleanup resume closes a kill after journal publication and partial source-file removal", async (t) => {
+  const fixture = await makeFixture(t);
+  const workdir = join(fixture.root, "staging");
+  const snapshotReport = join(fixture.root, "backup-create.json");
+  const cleanupReport = join(fixture.root, "source-cleanup.json");
+  const maintenanceEpoch = "11111111-1111-4111-8111-111111111111";
+  const sourceLeaseID = "22222222-2222-4222-8222-222222222222";
+  const snapshotID = "e".repeat(64);
+  const tag = "zapna-v2-029-upload-recovery-33333333-3333-4333-8333-333333333333";
+  mkdirSync(workdir);
+  writeStagingFixture(workdir);
+  const databasePath = join(workdir, "postgres.dump");
+  const openBaoPath = join(workdir, "openbao.snapshot");
+  const keyringPath = join(workdir, "storage-keyring-escrow.json");
+  const manifest = {
+    maintenance_epoch: maintenanceEpoch,
+    database_sha256: createHash("sha256").update(readFileSync(databasePath)).digest("hex"),
+    openbao_sha256: createHash("sha256").update(readFileSync(openBaoPath)).digest("hex"),
+    storage_keyring_escrow_sha256: createHash("sha256").update(readFileSync(keyringPath)).digest("hex"),
+  };
+  writeFileSync(join(workdir, "recovery-manifest.json"), `${JSON.stringify(manifest)}\n`);
+  writeFileSync(join(workdir, "storage-keyring-escrow.age"), "encrypted\n");
+  writeFileSync(snapshotReport, `${JSON.stringify(createReport())}\n`);
+  writeSnapshotAuthority(snapshotReport, { snapshotID, tag, sourceRoot: workdir });
+  rmSync(databasePath);
+  rmSync(keyringPath);
+  const commands = [];
+  const options = {
+    workdir,
+    snapshotReport,
+    cleanupReport,
+    maintenanceEpoch,
+    sourceLeaseID,
+    repoRoot,
+  };
+  const dependencies = { run: (command) => {
+    commands.push(command);
+    return {
+      exitCode: 0,
+      stdout: `${JSON.stringify([{ id: snapshotID, tags: [tag] }])}\n`,
+    };
+  } };
+
+  const report = resumeSourceCleanup(options, dependencies);
+  const repeated = resumeSourceCleanup(options, dependencies);
+
+  assert.deepEqual(repeated, report);
+  assert.deepEqual(commands.map(({ phase_id }) => phase_id), [
+    "backup.snapshot_selected",
+    "backup.snapshot_selected",
+  ]);
+  assert.equal(existsSync(databasePath), false);
+  assert.equal(existsSync(openBaoPath), false);
+  assert.equal(existsSync(keyringPath), false);
+  assert.deepEqual(JSON.parse(readFileSync(cleanupReport, "utf8")), report);
+});
+
 test("prune requires exact attended off-primary authorization before fixed retention", async (t) => {
   const fixture = await makeFixture(t);
   const authorizationFile = join(fixture.root, "pruner-authorization.json");
@@ -238,21 +451,44 @@ test("prune rejects production-host, broad, destructive, or secret-bearing autho
   }
 });
 
-test("drill restores into an empty root, validates independent Go recovery evidence, and scrubs output", async (t) => {
+test("drill selects the exact created snapshot and mechanically executes every fixed phase", async (t) => {
   const fixture = await makeFixture(t);
   const cleanRoomRoot = join(fixture.root, "clean-room");
   const snapshotReport = join(fixture.root, "backup-create.json");
-  const recoveryReport = join(fixture.root, "upload-recovery-report.json");
   const reportFile = join(fixture.root, "backup-restore-report.json");
+  const snapshotID = "a".repeat(64);
+  const sessionID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const tag = "zapna-v2-029-upload-recovery-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const sourceRoot = "/recovery/staging";
   mkdirSync(cleanRoomRoot);
   writeFileSync(snapshotReport, `${JSON.stringify(createReport())}\n`);
-  writeFileSync(recoveryReport, `${JSON.stringify(goRecoveryReport())}\n`);
+  writeSnapshotAuthority(snapshotReport, { snapshotID, tag, sourceRoot });
   const commands = [];
-  const report = drillBackup({ cleanRoomRoot, snapshotReport, recoveryReport, reportFile, repoRoot }, { run: (command) => {
+  const report = drillBackup({ cleanRoomRoot, snapshotReport, reportFile, repoRoot }, {
+    generateSessionID: () => sessionID,
+    run: (command) => {
     commands.push(command);
     if (command.phase_id === "backup.age_version") return { exitCode: 0, stdout: ageVersion };
     if (command.phase_id === "backup.restic_version") return { exitCode: 0, stdout: resticVersion };
-    if (command.phase_id === "backup.snapshot_restored") writeFileSync(join(cleanRoomRoot, "restored"), "ok\n");
+    if (command.phase_id === "backup.snapshot_selected") {
+      return { exitCode: 0, stdout: `${JSON.stringify([{ id: snapshotID, tags: [tag] }])}\n` };
+    }
+    if (command.phase_id === "backup.snapshot_restored") {
+      const restored = join(cleanRoomRoot, "recovery", "staging");
+      mkdirSync(restored, { recursive: true });
+      writeFileSync(join(restored, "recovery-manifest.json"), "{}\n");
+    }
+    if (command.phase_id.startsWith("restore.")) {
+      const phase = command.phase_id.slice("restore.".length);
+      const phaseReport = command.argv.at(-1);
+      writeFileSync(phaseReport, `${JSON.stringify({
+        schema_version: "v2-029.recovery-phase.v1",
+        session_id: sessionID,
+        phase_id: phase,
+        ok: true,
+        ...(phase === "cleanup" ? { authority_removed: true } : {}),
+      })}\n`, { mode: 0o600 });
+    }
     return { exitCode: 0, stdout: "raw restore path and token must not escape" };
   } });
 
@@ -261,44 +497,100 @@ test("drill restores into an empty root, validates independent Go recovery evide
     "backup.age_version",
     "backup.restic_version",
     "backup.repository_checked",
+    "backup.snapshot_selected",
     "backup.snapshot_restored",
+    "restore.postgres",
+    "restore.openbao",
+    "restore.go-dry-run",
+    "restore.go-apply",
+    "restore.rotate-credentials",
+    "restore.variant-origin",
+    "restore.cleanup",
   ]);
-  assert.deepEqual(commands[3].argv, ["restore", "latest", "--target", cleanRoomRoot, "--verify"]);
+  assert.deepEqual(commands[3].argv, ["snapshots", "--json", "--tag", tag]);
+  assert.deepEqual(commands[4].argv, ["restore", snapshotID, "--target", cleanRoomRoot, "--verify"]);
+  const restoredRoot = join(cleanRoomRoot, "recovery", "staging");
+  for (const [index, phase] of [
+    "postgres", "openbao", "go-dry-run", "go-apply",
+    "rotate-credentials", "variant-origin", "cleanup",
+  ].entries()) {
+    const command = commands[index + 5];
+    assert.equal(command.executable, "node");
+    assert.deepEqual(command.argv.slice(-8, -1), [
+      "run-phase", phase,
+      "--input", restoredRoot,
+      "--session-id", sessionID,
+      "--report",
+    ]);
+    assert.equal(command.argv.at(-1), join(cleanRoomRoot, `.v2-029-${sessionID}-${phase}.json`));
+  }
+  assert.equal(existsSync(snapshotAuthorityPath(snapshotReport)), false);
   const retained = readFileSync(reportFile, "utf8");
-  assert.doesNotMatch(retained, /raw restore|token|clean-room|upload-recovery-report|sha256/i);
+  assert.doesNotMatch(retained, /raw restore|token|clean-room|snapshot_id|sha256/i);
 });
 
-test("drill rejects non-empty roots, incomplete snapshots, wrong recovery order, retained authority, and command failure", async (t) => {
+test("drill rejects fabricated phase truth, snapshot A/B mismatch, command failure, missing output, and retained authority", async (t) => {
   const fixture = await makeFixture(t);
-  const base = {
-    cleanRoomRoot: join(fixture.root, "clean-room"),
-    snapshotReport: join(fixture.root, "backup-create.json"),
-    recoveryReport: join(fixture.root, "upload-recovery-report.json"),
-    reportFile: join(fixture.root, "backup-restore-report.json"),
-    repoRoot,
+  const snapshotID = "a".repeat(64);
+  const tag = "zapna-v2-029-upload-recovery-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const prepareCase = (name, report = createReport()) => {
+    const root = join(fixture.root, name);
+    const base = {
+      cleanRoomRoot: join(root, "clean-room"),
+      snapshotReport: join(root, "backup-create.json"),
+      reportFile: join(root, "backup-restore-report.json"),
+      repoRoot,
+    };
+    mkdirSync(base.cleanRoomRoot, { recursive: true });
+    writeFileSync(base.snapshotReport, `${JSON.stringify(report)}\n`);
+    writeSnapshotAuthority(base.snapshotReport, { snapshotID, tag, sourceRoot: "/recovery/staging" });
+    return base;
   };
-  mkdirSync(base.cleanRoomRoot);
-  writeFileSync(base.snapshotReport, `${JSON.stringify(createReport())}\n`);
-  writeFileSync(base.recoveryReport, `${JSON.stringify(goRecoveryReport())}\n`);
-  writeFileSync(join(base.cleanRoomRoot, "caller-owned"), "preserve\n");
-  assert.throws(() => drillBackup(base, { run: () => ({ exitCode: 0, stdout: "" }) }));
-  rmSync(join(base.cleanRoomRoot, "caller-owned"));
 
-  writeFileSync(base.snapshotReport, `${JSON.stringify({ ...createReport(), ok: false })}\n`);
-  assert.throws(() => drillBackup(base, { run: () => ({ exitCode: 0, stdout: "" }) }));
-  writeFileSync(base.snapshotReport, `${JSON.stringify(createReport())}\n`);
+  const occupied = prepareCase("occupied");
+  writeFileSync(join(occupied.cleanRoomRoot, "caller-owned"), "preserve\n");
+  assert.throws(() => drillBackup(occupied, { run: () => ({ exitCode: 0, stdout: "" }) }));
 
-  writeFileSync(base.recoveryReport, `${JSON.stringify({ ...goRecoveryReport(), restore_order: ["objects", "postgres"] })}\n`);
-  assert.throws(() => drillBackup(base, { run: () => ({ exitCode: 0, stdout: "" }) }));
-  writeFileSync(base.recoveryReport, `${JSON.stringify({ ...goRecoveryReport(), ephemeral_authority_removed: false })}\n`);
-  assert.throws(() => drillBackup(base, { run: () => ({ exitCode: 0, stdout: "" }) }));
-  writeFileSync(base.recoveryReport, `${JSON.stringify(goRecoveryReport())}\n`);
+  const invalidReport = prepareCase("invalid-report", { ...createReport(), ok: false });
+  assert.throws(() => drillBackup(invalidReport, { run: () => ({ exitCode: 0, stdout: "" }) }));
 
-  assert.throws(() => drillBackup(base, { run: (command) => ({
-    exitCode: command.phase_id === "backup.repository_checked" ? 7 : 0,
-    stdout: command.phase_id === "backup.age_version" ? ageVersion : resticVersion,
+  const fabricated = prepareCase("fabricated");
+  const truth = join(fabricated.cleanRoomRoot, ".v2-029-cccccccc-cccc-4ccc-8ccc-cccccccccccc-postgres.json");
+  writeFileSync(truth, `${JSON.stringify({
+    schema_version: "v2-029.recovery-phase.v1",
+    session_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    phase_id: "postgres",
+    ok: true,
+  })}\n`);
+  assert.throws(() => drillBackup(fabricated, {
+    generateSessionID: () => "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    run: () => ({ exitCode: 0, stdout: "" }),
+  }));
+
+  const mismatch = prepareCase("snapshot-mismatch");
+  assert.throws(() => drillBackup(mismatch, { run: versionedRun({
+    snapshotID: "b".repeat(64), tag, cleanRoomRoot: mismatch.cleanRoomRoot,
   }) }));
-  assert.equal(existsSync(base.reportFile), false);
+
+  const commandFailure = prepareCase("command-failure");
+  assert.throws(() => drillBackup(commandFailure, { run: versionedRun({
+    snapshotID, tag, cleanRoomRoot: commandFailure.cleanRoomRoot, failPhase: "restore.go-apply",
+  }) }));
+
+  const missingOutput = prepareCase("missing-output");
+  assert.throws(() => drillBackup(missingOutput, { run: versionedRun({
+    snapshotID, tag, cleanRoomRoot: missingOutput.cleanRoomRoot, omitPhaseReport: "variant-origin",
+  }) }));
+
+  const retainedAuthority = prepareCase("retained-authority");
+  assert.throws(() => drillBackup(retainedAuthority, { run: versionedRun({
+    snapshotID, tag, cleanRoomRoot: retainedAuthority.cleanRoomRoot, retainAuthority: true,
+  }) }));
+  for (const base of [
+    occupied, invalidReport, fabricated, mismatch, commandFailure, missingOutput, retainedAuthority,
+  ]) {
+    assert.equal(existsSync(base.reportFile), false);
+  }
 });
 
 test("CLI rejects reordered or extended contracts before executing commands", () => {
@@ -311,6 +603,39 @@ test("CLI rejects reordered or extended contracts before executing commands", ()
   } });
   assert.equal(code, 1);
   assert.equal(called, false);
+});
+
+test("CLI accepts only canonical standalone and complete lifecycle create shapes", () => {
+  const output = [];
+  const original = process.stdout.write;
+  process.stdout.write = (chunk) => {
+    output.push(String(chunk));
+    return true;
+  };
+  try {
+    assert.equal(runCLI([
+      "create", "--workdir", "staging", "--report", "backup-create.json",
+    ]), 1);
+    assert.equal(runCLI([
+      "create", "--workdir", "staging",
+      "--maintenance-epoch", "11111111-1111-4111-8111-111111111111",
+      "--source-lease-id", "22222222-2222-4222-8222-222222222222",
+      "--source-cleanup-report", "source-cleanup.json",
+      "--report", "backup-create.json",
+    ]), 1);
+    assert.equal(runCLI([
+      "create", "--workdir", "staging",
+      "--maintenance-epoch", "11111111-1111-4111-8111-111111111111",
+      "--report", "backup-create.json",
+    ]), 1);
+  } finally {
+    process.stdout.write = original;
+  }
+  assert.deepEqual(output.map((line) => JSON.parse(line).failed_rule_ids[0]), [
+    "backup.failed",
+    "backup.failed",
+    "cli.arguments",
+  ]);
 });
 
 function targetEvidence() {
@@ -371,29 +696,52 @@ function createReport() {
   };
 }
 
-function goRecoveryReport() {
-  return {
-    schema_version: "v2-029.upload-recovery-drill.v1",
-    dry_run_ok: true,
-    apply_ok: true,
-    source_epoch_unchanged: true,
-    target_lease_verified: true,
-    empty_targets_verified: true,
-    postgres_restored: true,
-    openbao_restored: true,
-    objects_resealed: true,
-    credentials_rotated: true,
-    variant_origin_no_cache_verified: true,
-    ephemeral_authority_removed: true,
-    restore_order: [
-      "postgres",
-      "openbao",
-      "objects",
-      "re-seal",
-      "rotate-credentials",
-      "variant-origin",
-      "cleanup",
-    ],
+function snapshotAuthorityPath(reportFile) {
+  return join(reportFile.slice(0, -reportFile.split(/[\\/]/).at(-1).length), `.${reportFile.split(/[\\/]/).at(-1)}.snapshot-authority`);
+}
+
+function writeSnapshotAuthority(reportFile, { snapshotID, tag, sourceRoot }) {
+  writeFileSync(snapshotAuthorityPath(reportFile), `${JSON.stringify({
+    schema_version: "v2-029.backup-snapshot-authority.v1",
+    snapshot_id: snapshotID,
+    tag,
+    source_root: sourceRoot,
+  })}\n`, { mode: 0o600 });
+}
+
+function versionedRun({
+  snapshotID,
+  tag,
+  cleanRoomRoot,
+  failPhase,
+  omitPhaseReport,
+  retainAuthority = false,
+}) {
+  return (command) => {
+    if (command.phase_id === "backup.age_version") return { exitCode: 0, stdout: ageVersion };
+    if (command.phase_id === "backup.restic_version") return { exitCode: 0, stdout: resticVersion };
+    if (command.phase_id === "backup.snapshot_selected") {
+      return { exitCode: 0, stdout: `${JSON.stringify([{ id: snapshotID, tags: [tag] }])}\n` };
+    }
+    if (command.phase_id === "backup.snapshot_restored") {
+      const restored = join(cleanRoomRoot, "recovery", "staging");
+      mkdirSync(restored, { recursive: true });
+      writeFileSync(join(restored, "recovery-manifest.json"), "{}\n");
+    }
+    if (command.phase_id === failPhase) return { exitCode: 9, stdout: "" };
+    if (command.phase_id.startsWith("restore.")) {
+      const phase = command.phase_id.slice("restore.".length);
+      if (phase !== omitPhaseReport) {
+        writeFileSync(command.argv.at(-1), `${JSON.stringify({
+          schema_version: "v2-029.recovery-phase.v1",
+          session_id: command.argv[command.argv.indexOf("--session-id") + 1],
+          phase_id: phase,
+          ok: true,
+          ...(phase === "cleanup" && retainAuthority ? { authority_removed: false } : {}),
+        })}\n`, { mode: 0o600 });
+      }
+    }
+    return { exitCode: 0, stdout: "" };
   };
 }
 

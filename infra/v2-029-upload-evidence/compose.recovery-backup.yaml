@@ -75,7 +75,18 @@ services:
     profiles: ["recovery-backup"]
     user: "1000:1000"
     entrypoint: ["node", "--experimental-strip-types", "/workspace/scripts/v2-029/upload-backup.ts"]
-    command: ["create", "--workdir", "/recovery/staging", "--report", "/evidence/backup-create.json"]
+    command:
+      - create
+      - --workdir
+      - /recovery/staging
+      - --maintenance-epoch
+      - ${ZAPNA_V2_029_MAINTENANCE_EPOCH:?maintenance epoch required}
+      - --source-lease-id
+      - ${ZAPNA_V2_029_SOURCE_LEASE_ID:?source lease ID required}
+      - --source-cleanup-report
+      - /evidence/source-cleanup.json
+      - --report
+      - /evidence/backup-create.json
     depends_on:
       source-export:
         condition: service_completed_successfully
@@ -93,6 +104,58 @@ services:
       - offsite_backup_repository_password
       - offsite_backup_ca_cert
       - upload_backup_age_recipients
+    volumes:
+      - type: bind
+        source: ${ZAPNA_V2_029_RECOVERY_ROOT_DIRECTORY:?absolute recovery root directory required}
+        target: /recovery
+      - type: bind
+        source: ${ZAPNA_V2_029_RECOVERY_EVIDENCE_DIRECTORY:?absolute recovery evidence directory required}
+        target: /evidence
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1770,uid=1000,gid=1000
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - backup-egress
+    restart: "no"
+
+  cleanup-resumer:
+    image: zapna/v2-029-recovery-tools:restic-0.18.1-age-1.3.1
+    build:
+      context: ../..
+      dockerfile: infra/v2-029-upload-evidence/recovery-tools.Dockerfile
+    platform: linux/amd64
+    profiles: ["recovery-cleanup-resume"]
+    user: "1000:1000"
+    entrypoint: ["node", "--experimental-strip-types", "/workspace/scripts/v2-029/upload-backup.ts"]
+    command:
+      - resume-cleanup
+      - --workdir
+      - /recovery/staging
+      - --snapshot-report
+      - /evidence/backup-create.json
+      - --maintenance-epoch
+      - ${ZAPNA_V2_029_MAINTENANCE_EPOCH:?maintenance epoch required}
+      - --source-lease-id
+      - ${ZAPNA_V2_029_SOURCE_LEASE_ID:?source lease ID required}
+      - --report
+      - /evidence/source-cleanup.json
+    environment:
+      AWS_SHARED_CREDENTIALS_FILE: /run/secrets/offsite_backup_writer_credentials
+      AWS_PROFILE: backup-writer
+      AWS_EC2_METADATA_DISABLED: "true"
+      RESTIC_REPOSITORY_FILE: /run/secrets/offsite_backup_repository
+      RESTIC_PASSWORD_FILE: /run/secrets/offsite_backup_repository_password
+      AWS_CA_BUNDLE: /run/secrets/offsite_backup_ca_cert
+      SSL_CERT_FILE: /run/secrets/offsite_backup_ca_cert
+    secrets:
+      - offsite_backup_writer_credentials
+      - offsite_backup_repository
+      - offsite_backup_repository_password
+      - offsite_backup_ca_cert
     volumes:
       - type: bind
         source: ${ZAPNA_V2_029_RECOVERY_ROOT_DIRECTORY:?absolute recovery root directory required}

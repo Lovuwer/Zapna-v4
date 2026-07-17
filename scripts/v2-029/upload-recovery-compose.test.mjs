@@ -19,6 +19,9 @@ async function compose(filename) {
 test("pins the recovery tools and verifies both release archives", async () => {
   const source = await readFile(join(infra, "recovery-tools.Dockerfile"), "utf8");
 
+  assert.match(source, /^FROM golang:1\.26\.4-bookworm@sha256:b305420a68d0f229d91eb3b3ed9e519fcf2cf5461da4bef997bf927e8c0bfd2b AS recovery-build$/m);
+  assert.match(source, /^FROM postgres:16\.8-bookworm@sha256:e75c0253ec375a157657c75bbb1705a8bbdd844d5f258973f9e3eb33cfcd9e33 AS postgres-client$/m);
+  assert.match(source, /^FROM quay\.io\/openbao\/openbao:2\.5\.5@sha256:e59b4c73cfce6875363d25548222819433c6ce0af9c6d3ec9ede220e905723f9 AS openbao-client$/m);
   assert.match(source, /^FROM node:22\.16\.0-bookworm-slim@sha256:048ed02c5fd52e86fda6fbd2f6a76cf0d4492fd6c6fee9e2c463ed5108da0e34$/m);
   assert.match(source, /restic_0\.18\.1_linux_amd64\.bz2/);
   assert.match(source, /sha256:680838f19d67151adba227e1570cdd8af12c19cf1735783ed1ba928bc41f363d/);
@@ -26,14 +29,27 @@ test("pins the recovery tools and verifies both release archives", async () => {
   assert.match(source, /sha256:bdc69c09cbdd6cf8b1f333d372a1f58247b3a33146406333e30c0f26e8f51377/);
   assert.match(source, /restic version \| grep -F 'restic 0\.18\.1 '/);
   assert.match(source, /test "\$\(age --version\)" = 'v1\.3\.1'/);
-  assert.doesNotMatch(source, /:latest\b|\bcurl\b|\bwget\b/);
+  assert.match(source, /go build -trimpath -o \/out\/upload-recovery \.\/cmd\/upload-recovery/);
+  assert.match(source, /COPY --from=postgres-client .*\/pg_dump \/usr\/local\/bin\/pg_dump/);
+  assert.match(source, /COPY --from=postgres-client .*\/pg_restore \/usr\/local\/bin\/pg_restore/);
+  assert.match(source, /COPY --from=openbao-client \/bin\/bao \/usr\/local\/bin\/bao/);
+  assert.match(source, /COPY --from=recovery-build \/out\/upload-recovery \/usr\/local\/bin\/upload-recovery/);
+  assert.doesNotMatch(source, /:latest\b|\bwget\b/);
+  assert.doesNotMatch(source, /docker\.sock|TODO|placeholder/i);
 });
 
 test("runs each recovery identity as one isolated fixed-argv job", async () => {
   const expected = {
     "backup-writer": {
       profile: "recovery-backup",
-      command: ["create", "--workdir", "/recovery/staging", "--report", "/evidence/backup-create.json"],
+      command: [
+        "create",
+        "--workdir", "/recovery/staging",
+        "--maintenance-epoch", "${ZAPNA_V2_029_MAINTENANCE_EPOCH:?maintenance epoch required}",
+        "--source-lease-id", "${ZAPNA_V2_029_SOURCE_LEASE_ID:?source lease ID required}",
+        "--source-cleanup-report", "/evidence/source-cleanup.json",
+        "--report", "/evidence/backup-create.json",
+      ],
       credentials: "offsite_backup_writer_credentials",
     },
     "restore-reader": {
@@ -50,7 +66,13 @@ test("runs each recovery identity as one isolated fixed-argv job", async () => {
 
   for (const [name, filename] of Object.entries(jobs)) {
     const model = await compose(filename);
-    assert.deepEqual(Object.keys(model.services), [name]);
+    if (name === "backup-writer") {
+      assert.deepEqual(Object.keys(model.services), [
+        "source-export", "backup-writer", "cleanup-resumer", "source-resume",
+      ]);
+    } else {
+      assert.deepEqual(Object.keys(model.services), [name]);
+    }
     const service = model.services[name];
     assert.deepEqual(service.profiles, [expected[name].profile]);
     assert.deepEqual(service.entrypoint, [
@@ -62,7 +84,10 @@ test("runs each recovery identity as one isolated fixed-argv job", async () => {
     assert.equal(service.restart, "no");
     assert.deepEqual(service.cap_drop, ["ALL"]);
     assert.deepEqual(service.security_opt, ["no-new-privileges:true"]);
-    assert.deepEqual(service.networks, ["backup-egress"]);
+    const expectedNetworks = name === "restore-reader"
+      ? ["backup-egress", "data", "kms", "storage-client", "variant-origin"]
+      : ["backup-egress"];
+    assert.deepEqual(service.networks, expectedNetworks);
     assert.equal(service.ports, undefined);
     assert.equal(service.environment.AWS_SHARED_CREDENTIALS_FILE, `/run/secrets/${expected[name].credentials}`);
     assert.equal(service.environment.AWS_EC2_METADATA_DISABLED, "true");
@@ -70,11 +95,98 @@ test("runs each recovery identity as one isolated fixed-argv job", async () => {
     assert.equal(service.environment.RESTIC_PASSWORD_FILE, "/run/secrets/offsite_backup_repository_password");
     assert.equal(service.environment.AWS_CA_BUNDLE, "/run/secrets/offsite_backup_ca_cert");
     assert.ok(service.secrets.includes(expected[name].credentials));
-    assert.deepEqual(model.networks, { "backup-egress": {} });
+    assert.deepEqual(model.networks["backup-egress"], {});
     for (const secret of service.secrets) {
       assert.match(model.secrets[secret].file, /^\$\{ZAPNA_V2_029_[A-Z0-9_]+:\?[^}]+\}$/);
     }
   }
+});
+
+test("sequences epoch-first snapshots, backup check, and guarded source resume without shell evidence", async () => {
+  const model = await compose("compose.recovery-backup.yaml");
+  const sourceExport = model.services["source-export"];
+  const backupWriter = model.services["backup-writer"];
+  const cleanupResumer = model.services["cleanup-resumer"];
+  const sourceResume = model.services["source-resume"];
+
+  assert.deepEqual(sourceExport.entrypoint, ["/usr/local/bin/upload-recovery"]);
+  assert.deepEqual(sourceExport.command, [
+    "export",
+    "--database-url-file", "/run/secrets/postgres_credentials",
+    "--output", "/recovery/staging",
+    "--authorization-file", "/run/secrets/upload_backup_service_authorization",
+    "--pre-epoch-policy-file", "/run/secrets/upload_pre_epoch_policy",
+    "--maintenance-epoch", "${ZAPNA_V2_029_MAINTENANCE_EPOCH:?maintenance epoch required}",
+    "--source-lease-id", "${ZAPNA_V2_029_SOURCE_LEASE_ID:?source lease ID required}",
+  ]);
+  assert.deepEqual(backupWriter.depends_on, {
+    "source-export": { condition: "service_completed_successfully" },
+  });
+  assert.deepEqual(backupWriter.command, [
+    "create",
+    "--workdir", "/recovery/staging",
+    "--maintenance-epoch", "${ZAPNA_V2_029_MAINTENANCE_EPOCH:?maintenance epoch required}",
+    "--source-lease-id", "${ZAPNA_V2_029_SOURCE_LEASE_ID:?source lease ID required}",
+    "--source-cleanup-report", "/evidence/source-cleanup.json",
+    "--report", "/evidence/backup-create.json",
+  ]);
+  assert.deepEqual(cleanupResumer.profiles, ["recovery-cleanup-resume"]);
+  assert.deepEqual(cleanupResumer.entrypoint, [
+    "node", "--experimental-strip-types", "/workspace/scripts/v2-029/upload-backup.ts",
+  ]);
+  assert.deepEqual(cleanupResumer.command, [
+    "resume-cleanup",
+    "--workdir", "/recovery/staging",
+    "--snapshot-report", "/evidence/backup-create.json",
+    "--maintenance-epoch", "${ZAPNA_V2_029_MAINTENANCE_EPOCH:?maintenance epoch required}",
+    "--source-lease-id", "${ZAPNA_V2_029_SOURCE_LEASE_ID:?source lease ID required}",
+    "--report", "/evidence/source-cleanup.json",
+  ]);
+  assert.deepEqual(cleanupResumer.secrets, [
+    "offsite_backup_writer_credentials",
+    "offsite_backup_repository",
+    "offsite_backup_repository_password",
+    "offsite_backup_ca_cert",
+  ]);
+  assert.deepEqual(cleanupResumer.networks, ["backup-egress"]);
+  assert.equal(cleanupResumer.user, "1000:1000");
+  assert.equal(cleanupResumer.read_only, true);
+  assert.deepEqual(cleanupResumer.cap_drop, ["ALL"]);
+  assert.deepEqual(cleanupResumer.security_opt, ["no-new-privileges:true"]);
+  assert.equal(cleanupResumer.ports, undefined);
+  assert.deepEqual(sourceResume.entrypoint, ["/usr/local/bin/upload-recovery"]);
+  assert.deepEqual(sourceResume.command, [
+    "resume-source",
+    "--database-url-file", "/run/secrets/postgres_credentials",
+    "--authorization-file", "/run/secrets/upload_backup_service_authorization",
+    "--maintenance-epoch", "${ZAPNA_V2_029_MAINTENANCE_EPOCH:?maintenance epoch required}",
+    "--source-lease-id", "${ZAPNA_V2_029_SOURCE_LEASE_ID:?source lease ID required}",
+    "--manifest", "/recovery/staging/recovery-manifest.json",
+    "--backup-create-report", "/evidence/backup-create.json",
+    "--cleanup-evidence-file", "/evidence/source-cleanup.json",
+  ]);
+  assert.equal(sourceResume.depends_on, undefined);
+
+  for (const service of [sourceExport, sourceResume]) {
+    assert.equal(service.image, "zapna/v2-029-recovery-tools:restic-0.18.1-age-1.3.1");
+    assert.deepEqual(service.build, {
+      context: "../..",
+      dockerfile: "infra/v2-029-upload-evidence/recovery-tools.Dockerfile",
+    });
+    assert.equal(service.user, "1000:1000");
+    assert.equal(service.read_only, true);
+    assert.deepEqual(service.cap_drop, ["ALL"]);
+    assert.deepEqual(service.security_opt, ["no-new-privileges:true"]);
+    assert.equal(service.ports, undefined);
+  }
+  assert.deepEqual(sourceExport.profiles, ["recovery-backup"]);
+  assert.deepEqual(sourceResume.profiles, ["recovery-resume"]);
+  assert.ok(sourceExport.secrets.includes("upload_openbao_snapshot_token"));
+  assert.ok(sourceExport.secrets.includes("upload_pre_epoch_policy"));
+  assert.ok(!sourceResume.secrets.includes("upload_openbao_snapshot_token"));
+  assert.ok(!sourceResume.secrets.includes("upload_pre_epoch_policy"));
+  assert.ok(!sourceResume.secrets.includes("offsite_backup_writer_credentials"));
+  assert.doesNotMatch(JSON.stringify(model), /\bsh\b|bash|echo.*source-cleanup|command:.*true/i);
 });
 
 test("never co-mounts writer, reader, and destructive prune authority", async () => {
@@ -90,14 +202,35 @@ test("never co-mounts writer, reader, and destructive prune authority", async ()
   assert.ok(!mounted["backup-writer"].has("offsite_backup_pruner_credentials"));
   assert.ok(!mounted["restore-reader"].has("offsite_backup_writer_credentials"));
   assert.ok(!mounted["restore-reader"].has("offsite_backup_pruner_credentials"));
+  assert.ok(mounted["restore-reader"].has("upload_restore_operator_authorization"));
+  assert.ok(mounted["restore-reader"].has("upload_recovery_postgres_service"));
+  assert.ok(mounted["restore-reader"].has("upload_recovery_variant_origin_curl_config"));
+  assert.ok(mounted["restore-reader"].has("internal_ca_cert"));
   assert.ok(!mounted["backup-pruner"].has("offsite_backup_writer_credentials"));
   assert.ok(!mounted["backup-pruner"].has("offsite_restore_reader_credentials"));
   assert.ok(mounted["backup-pruner"].has("offsite_backup_pruner_authorization"));
 
   for (const model of Object.values(models)) {
-    assert.doesNotMatch(JSON.stringify(model), /unseal|openbao.*root|production.*s3.*credential/i);
+    assert.doesNotMatch(JSON.stringify(model), /unseal|openbao_(?:root|unseal)|production_s3_credentials/i);
   }
 
   const base = await readFile(join(infra, "compose.yaml"), "utf8");
   assert.doesNotMatch(base, /offsite_backup_pruner|offsite_restore_reader|offsite_backup_writer/);
+});
+
+test("restore job mounts only attended clean-room authority and never a Docker control plane", async () => {
+  const model = await compose("compose.recovery-restore.yaml");
+  const service = model.services["restore-reader"];
+  const authority = service.volumes.find(({ target }) => target === "/run/recovery-authority");
+
+  assert.deepEqual(authority, {
+    type: "bind",
+    source: "${ZAPNA_V2_029_RECOVERY_AUTHORITY_DIRECTORY:?absolute attended recovery authority directory required}",
+    target: "/run/recovery-authority",
+  });
+  assert.equal(service.environment.PGSERVICE, "recovery-target");
+  assert.equal(service.environment.PGSERVICEFILE, "/run/secrets/upload_recovery_postgres_service");
+  assert.equal(service.environment.BAO_ADDR, "https://openbao:8200");
+  assert.equal(service.environment.BAO_CACERT, "/run/secrets/internal_ca_cert");
+  assert.doesNotMatch(JSON.stringify(model), /docker\.sock|privileged|offsite_backup_writer_credentials|offsite_backup_pruner_credentials/i);
 });

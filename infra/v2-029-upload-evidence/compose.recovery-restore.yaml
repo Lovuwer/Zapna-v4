@@ -17,11 +17,19 @@ services:
       RESTIC_PASSWORD_FILE: /run/secrets/offsite_backup_repository_password
       AWS_CA_BUNDLE: /run/secrets/offsite_backup_ca_cert
       SSL_CERT_FILE: /run/secrets/offsite_backup_ca_cert
+      PGSERVICE: recovery-target
+      PGSERVICEFILE: /run/secrets/upload_recovery_postgres_service
+      BAO_ADDR: https://openbao:8200
+      BAO_CACERT: /run/secrets/internal_ca_cert
     secrets:
       - offsite_restore_reader_credentials
       - offsite_backup_repository
       - offsite_backup_repository_password
       - offsite_backup_ca_cert
+      - upload_restore_operator_authorization
+      - upload_recovery_postgres_service
+      - upload_recovery_variant_origin_curl_config
+      - internal_ca_cert
     volumes:
       - type: bind
         source: ${ZAPNA_V2_029_RECOVERY_CLEAN_ROOM_DIRECTORY:?absolute clean-room directory required}
@@ -29,6 +37,9 @@ services:
       - type: bind
         source: ${ZAPNA_V2_029_RECOVERY_EVIDENCE_DIRECTORY:?absolute recovery evidence directory required}
         target: /evidence
+      - type: bind
+        source: ${ZAPNA_V2_029_RECOVERY_AUTHORITY_DIRECTORY:?absolute attended recovery authority directory required}
+        target: /run/recovery-authority
     read_only: true
     tmpfs:
       - /tmp:size=16m,mode=1770,uid=1000,gid=1000
@@ -38,6 +49,10 @@ services:
       - no-new-privileges:true
     networks:
       - backup-egress
+      - data
+      - kms
+      - storage-client
+      - variant-origin
     restart: "no"
 
 secrets:
@@ -49,6 +64,22 @@ secrets:
     file: ${ZAPNA_V2_029_OFFSITE_BACKUP_REPOSITORY_PASSWORD_FILE:?absolute repository password path required}
   offsite_backup_ca_cert:
     file: ${ZAPNA_V2_029_OFFSITE_BACKUP_CA_CERT_FILE:?absolute offsite CA certificate path required}
+  upload_restore_operator_authorization:
+    file: ${ZAPNA_V2_029_UPLOAD_RESTORE_OPERATOR_AUTHORIZATION_FILE:?absolute restore operator authorization path required}
+  upload_recovery_postgres_service:
+    file: ${ZAPNA_V2_029_UPLOAD_RECOVERY_POSTGRES_SERVICE_FILE:?absolute target PostgreSQL service file required}
+  upload_recovery_variant_origin_curl_config:
+    file: ${ZAPNA_V2_029_UPLOAD_RECOVERY_VARIANT_ORIGIN_CURL_CONFIG_FILE:?absolute target variant-origin curl config required}
+  internal_ca_cert:
+    file: ${ZAPNA_V2_029_INTERNAL_CA_CERT_FILE:?absolute internal CA certificate path required}
 
 networks:
   backup-egress: {}
+  data:
+    internal: true
+  kms:
+    internal: true
+  storage-client:
+    internal: true
+  variant-origin:
+    internal: true
