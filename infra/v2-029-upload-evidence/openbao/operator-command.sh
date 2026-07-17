@@ -21,6 +21,39 @@ read_operation_id() {
 
 action=${1:-}
 case "$action" in
+  verify-uninitialized)
+    set +e
+    status=$(bao status -format=json 2>/dev/null)
+    code=$?
+    set -e
+    [ "$code" -eq 2 ] || exit 69
+    printf '%s' "$status" | grep -Eq '"initialized"[[:space:]]*:[[:space:]]*false' || exit 69
+    printf '%s' "$status" | grep -Eq '"sealed"[[:space:]]*:[[:space:]]*true' || exit 69
+    ;;
+  initialize)
+    exec bao operator init -key-shares=3 -key-threshold=2 -format=json
+    ;;
+  classify-restore-state)
+    pre_restore_root=$(read_secret)
+    restored_root=$(read_secret)
+    [ "$pre_restore_root" != "$restored_root" ] || exit 78
+    export BAO_TOKEN=$restored_root
+    if bao list -format=json auth/token/accessors >/dev/null 2>&1; then
+      printf '%s\n' RESTORED
+      exit 0
+    fi
+    export BAO_TOKEN=$pre_restore_root
+    if bao list -format=json auth/token/accessors >/dev/null 2>&1; then
+      printf '%s\n' PRE_RESTORE
+      exit 0
+    fi
+    exit 69
+    ;;
+  verify-restored-authority)
+    restored_root=$(read_secret)
+    export BAO_TOKEN=$restored_root
+    exec bao list -format=json auth/token/accessors >/dev/null
+    ;;
   create-provisioner)
     root_token=$(read_secret)
     operation_id=$(read_operation_id)

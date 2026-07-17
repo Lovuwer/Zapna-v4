@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -530,7 +531,7 @@ test("decrypt phase uses the distinct recovery identity and validates exact escr
   assert.equal(output.length, 1);
 });
 
-test("materialize and recover split offsite commands from every target phase", async (t) => {
+test("materialize and recover stop at a durable host-restart checkpoint", async (t) => {
   const fixture = await makeFixture(t);
   const cleanRoomRoot = join(fixture.root, "clean-room");
   const snapshotReport = join(fixture.root, "backup-create.json");
@@ -567,7 +568,7 @@ test("materialize and recover split offsite commands from every target phase", a
         snapshot_binding_sha256: binding,
         phase_id: phase,
         ok: true,
-        ...(phase === "cleanup" ? { authority_removed: true } : {}),
+        ...(phase === "cleanup" ? { authority_revoked: true } : {}),
       })}\n`, { mode: 0o600 });
     }
     return { exitCode: 0, stdout: "raw restore path and token must not escape" };
@@ -586,36 +587,35 @@ test("materialize and recover split offsite commands from every target phase", a
   assert.deepEqual(commands.map(({ phase_id }) => phase_id), materialized.command_exits.map(({ command_id }) => command_id));
   assert.ok(commands.every((command) =>
     command.environment.AWS_SHARED_CREDENTIALS_FILE !== "/run/secrets/upload_recovery_s3_credentials"));
-  const report = recoverBackup(
+  const checkpoint = recoverBackup(
     { cleanRoomRoot, snapshotReport, reportFile, repoRoot },
     dependencies,
   );
 
-  assert.equal(report.ok, true);
+  assert.deepEqual(checkpoint, {
+    schema_version: "v2-029.recovery-restart-required.v1",
+    session_id: sessionID,
+    snapshot_binding_sha256: binding,
+    completed_phase: "openbao-restore",
+    next_phase: "openbao-restart-verified",
+    ok: true,
+  });
   assert.deepEqual(commands.map(({ phase_id }) => phase_id), [
     "backup.age_version",
     "backup.restic_version",
     "backup.repository_checked",
     "backup.snapshot_selected",
     "backup.snapshot_restored",
+    "restore.cleanroom-verified",
     "restore.decrypt-keyring",
     "restore.postgres",
     "restore.openbao-restore",
-    "restore.openbao-restart-verified",
-    "restore.openbao-unseal",
-    "restore.go-dry-run",
-    "restore.go-apply",
-    "restore.reconcile-runtime-credentials",
-    "restore.variant-origin",
-    "restore.cleanup",
   ]);
   assert.deepEqual(commands[3].argv, ["snapshots", "--json", "--tag", tag]);
   assert.deepEqual(commands[4].argv, ["restore", snapshotID, "--target", cleanRoomRoot, "--verify"]);
   const restoredRoot = join(cleanRoomRoot, "recovery", "staging");
   for (const [index, phase] of [
-    "decrypt-keyring", "postgres", "openbao-restore", "openbao-restart-verified",
-    "openbao-unseal", "go-dry-run", "go-apply",
-    "reconcile-runtime-credentials", "variant-origin", "cleanup",
+    "cleanroom-verified", "decrypt-keyring", "postgres", "openbao-restore",
   ].entries()) {
     const command = commands[index + 5];
     assert.equal(command.environment.AWS_SHARED_CREDENTIALS_FILE, "/run/secrets/upload_recovery_s3_credentials");
@@ -629,26 +629,20 @@ test("materialize and recover split offsite commands from every target phase", a
     ]);
     assert.equal(command.argv.at(-1), join(fixture.root, `.backup-restore-report.json.${sessionID}.${phase}.json`));
   }
-  assert.equal(existsSync(snapshotAuthorityPath(snapshotReport)), false);
-  const retained = readFileSync(reportFile, "utf8");
-  assert.doesNotMatch(retained, /raw restore|token|clean-room|snapshot_id|sha256/i);
+  assert.equal(existsSync(snapshotAuthorityPath(snapshotReport)), true);
+  assert.equal(existsSync(reportFile), false);
+  const restartCheckpoint = join(
+    fixture.root,
+    `.backup-restore-report.json.${sessionID}.restart-required.json`,
+  );
+  assert.deepEqual(JSON.parse(readFileSync(restartCheckpoint, "utf8")), checkpoint);
 
-  const interruptedSession = join(fixture.root, ".backup-restore-report.json.session.json");
-  writeFileSync(interruptedSession, `${JSON.stringify({
-    schema_version: "v2-029.recovery-session.v1",
-    session_id: sessionID,
-    snapshot_binding_sha256: binding,
-    snapshot_id: snapshotID,
-    snapshot_tag: tag,
-    source_root: sourceRoot,
-  })}\n`, { mode: 0o600 });
   const resumed = drillBackup({ cleanRoomRoot, snapshotReport, reportFile, repoRoot }, {
     run: () => {
-      throw new Error("completed public evidence must not repeat recovery");
+      throw new Error("checkpointed target phases must not repeat before host restart");
     },
   });
-  assert.deepEqual(resumed, report);
-  assert.equal(existsSync(interruptedSession), false);
+  assert.deepEqual(resumed, checkpoint);
 });
 
 test("drill resumes its exact snapshot-bound journal after a phase kill", async (t) => {
@@ -682,7 +676,7 @@ test("drill resumes its exact snapshot-bound journal after a phase kill", async 
   ));
   assert.equal(existsSync(reportFile), false);
   const second = [];
-  const report = drillBackup(
+  const checkpoint = drillBackup(
     { cleanRoomRoot, snapshotReport, reportFile, repoRoot },
     { run: (command) => {
       second.push(command.phase_id);
@@ -694,14 +688,59 @@ test("drill resumes its exact snapshot-bound journal after a phase kill", async 
       })(command);
     } },
   );
-  assert.equal(report.ok, true);
+  assert.equal(checkpoint.schema_version, "v2-029.recovery-restart-required.v1");
   assert.ok(first.includes("backup.snapshot_restored"));
   assert.ok(first.includes("restore.decrypt-keyring"));
   assert.ok(first.includes("restore.postgres"));
   assert.equal(second.includes("backup.snapshot_restored"), false);
+  assert.equal(second.includes("restore.cleanroom-verified"), false);
   assert.equal(second.includes("restore.decrypt-keyring"), false);
   assert.equal(second.includes("restore.postgres"), false);
   assert.ok(second.includes("restore.openbao-restore"));
+});
+
+test("real OpenBao helper reconciles a kill after snapshot restore from bound authority", async (t) => {
+  if (process.platform === "win32") return t.skip("POSIX operator helper");
+  const fixture = await makeOperatorFixture(t);
+  const preRoot = "fresh-root-token-123456789";
+  const restoredRoot = "source-root-token-123456789";
+
+  writeFileSync(fixture.state, "pre\n");
+  const beforeRestore = runOperatorHelper(
+    fixture,
+    "classify-restore-state",
+    `${preRoot}\n${restoredRoot}\n`,
+  );
+  assert.equal(beforeRestore.status, 0, beforeRestore.stderr);
+  assert.equal(beforeRestore.stdout, "PRE_RESTORE\n");
+
+  writeFileSync(fixture.state, "restored\n");
+  const afterLostResponse = runOperatorHelper(
+    fixture,
+    "classify-restore-state",
+    `${preRoot}\n${restoredRoot}\n`,
+  );
+  assert.equal(afterLostResponse.status, 0, afterLostResponse.stderr);
+  assert.equal(afterLostResponse.stdout, "RESTORED\n");
+});
+
+test("real OpenBao helper reconciles a kill after root revoke without reusing authority", async (t) => {
+  if (process.platform === "win32") return t.skip("POSIX operator helper");
+  const fixture = await makeOperatorFixture(t);
+  const root = "source-root-token-123456789";
+  writeFileSync(fixture.state, "live\n");
+
+  const revoke = runOperatorHelper(fixture, "revoke-self-reconcile", `${root}\n`);
+  assert.equal(revoke.status, 0, revoke.stderr);
+  assert.equal(readFileSync(fixture.state, "utf8"), "revoked\n");
+
+  const resumeAfterLostReport = runOperatorHelper(
+    fixture,
+    "revoke-self-reconcile",
+    `${root}\n`,
+  );
+  assert.equal(resumeAfterLostReport.status, 0, resumeAfterLostReport.stderr);
+  assert.equal(readFileSync(fixture.state, "utf8"), "revoked\n");
 });
 
 test("drill rejects fabricated phase truth, snapshot A/B mismatch, command failure, missing output, and retained authority", async (t) => {
@@ -749,20 +788,15 @@ test("drill rejects fabricated phase truth, snapshot A/B mismatch, command failu
 
   const commandFailure = prepareCase("command-failure");
   assert.throws(() => drillBackup(commandFailure, { run: versionedRun({
-    snapshotID, tag, cleanRoomRoot: commandFailure.cleanRoomRoot, failPhase: "restore.go-apply",
+    snapshotID, tag, cleanRoomRoot: commandFailure.cleanRoomRoot, failPhase: "restore.postgres",
   }) }));
 
   const missingOutput = prepareCase("missing-output");
   assert.throws(() => drillBackup(missingOutput, { run: versionedRun({
-    snapshotID, tag, cleanRoomRoot: missingOutput.cleanRoomRoot, omitPhaseReport: "variant-origin",
-  }) }));
-
-  const retainedAuthority = prepareCase("retained-authority");
-  assert.throws(() => drillBackup(retainedAuthority, { run: versionedRun({
-    snapshotID, tag, cleanRoomRoot: retainedAuthority.cleanRoomRoot, retainAuthority: true,
+    snapshotID, tag, cleanRoomRoot: missingOutput.cleanRoomRoot, omitPhaseReport: "openbao-restore",
   }) }));
   for (const base of [
-    occupied, invalidReport, fabricated, mismatch, commandFailure, missingOutput, retainedAuthority,
+    occupied, invalidReport, fabricated, mismatch, commandFailure, missingOutput,
   ]) {
     assert.equal(existsSync(base.reportFile), false);
   }
@@ -921,7 +955,7 @@ function versionedRun({
           snapshot_binding_sha256: command.argv[command.argv.indexOf("--snapshot-binding-sha256") + 1],
           phase_id: phase,
           ok: true,
-          ...(phase === "cleanup" ? { authority_removed: !retainAuthority } : {}),
+          ...(phase === "cleanup" ? { authority_revoked: !retainAuthority } : {}),
         })}\n`, { mode: 0o600 });
       }
     }
@@ -953,4 +987,55 @@ async function makeFixture(t) {
   const root = await mkdtemp(join(tmpdir(), "v2-029-backup-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return { root };
+}
+
+async function makeOperatorFixture(t) {
+  const fixture = await makeFixture(t);
+  const bin = join(fixture.root, "bin");
+  const state = join(fixture.root, "state");
+  mkdirSync(bin);
+  const bao = join(bin, "bao");
+  writeFileSync(bao, `#!/bin/sh
+set -eu
+state=$(cat "$FAKE_BAO_STATE")
+case "\${1:-} \${2:-}" in
+  "list -format=json")
+    case "$state:$BAO_TOKEN" in
+      pre:fresh-root-token-123456789|restored:source-root-token-123456789) exit 0 ;;
+      *) exit 2 ;;
+    esac
+    ;;
+  "token lookup")
+    [ "$state" = live ] && exit 0
+    exit 2
+    ;;
+  "token revoke")
+    [ "\${3:-}" = "-self" ] || exit 64
+    printf '%s\\n' revoked > "$FAKE_BAO_STATE"
+    ;;
+  "status ")
+    exit 0
+    ;;
+  *) exit 64 ;;
+esac
+`, { mode: 0o700 });
+  chmodSync(bao, 0o700);
+  return { ...fixture, bin, state };
+}
+
+function runOperatorHelper(fixture, action, input) {
+  return spawnSync(
+    "sh",
+    [join(repoRoot, "infra", "v2-029-upload-evidence", "openbao", "operator-command.sh"), action],
+    {
+      cwd: repoRoot,
+      encoding: "utf8",
+      input,
+      env: {
+        ...process.env,
+        PATH: `${fixture.bin}:${process.env.PATH}`,
+        FAKE_BAO_STATE: fixture.state,
+      },
+    },
+  );
 }

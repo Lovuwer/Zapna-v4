@@ -49,6 +49,7 @@ const requiredStagingFiles = [
   "storage-keyring-escrow.json",
 ] as const;
 const expectedRestoreOrder = [
+  "cleanroom-verified",
   "decrypt-keyring",
   "postgres",
   "openbao-restore",
@@ -201,7 +202,7 @@ type RecoveryPhaseReport = {
   snapshot_binding_sha256: string;
   phase_id: string;
   ok: true;
-  authority_removed?: true;
+  authority_revoked?: true;
 };
 
 type RecoverySession = {
@@ -225,6 +226,39 @@ type RecoveryMaterializationReport = {
     { command_id: "backup.snapshot_selected"; exit_code: 0 },
     { command_id: "backup.snapshot_restored"; exit_code: 0 },
   ];
+};
+
+type CleanroomProof = {
+  schema_version: "v2-029.cleanroom-proof.v1";
+  session_id: string;
+  snapshot_binding_sha256: string;
+  compose_project: string;
+  openbao_container_id: string;
+  postgres_container_id: string;
+  openbao_volume_name: string;
+  postgres_volume_name: string;
+  volumes_absent_before: true;
+  openbao_uninitialized_before: true;
+  postgres_upload_schema_absent_before: true;
+};
+
+type OpenBaoCeremony = {
+  schema_version: "v2-029.openbao-restore-ceremony.v2";
+  session_id: string;
+  snapshot_binding_sha256: string;
+  container_id: string;
+  volume_name: string;
+  root_token: string;
+  unseal_shares: string[];
+};
+
+export type RecoveryRestartRequiredReport = {
+  schema_version: "v2-029.recovery-restart-required.v1";
+  session_id: string;
+  snapshot_binding_sha256: string;
+  completed_phase: "openbao-restore";
+  next_phase: "openbao-restart-verified";
+  ok: true;
 };
 
 type OpenBaoRotationState = {
@@ -523,7 +557,7 @@ export function drillBackup(options: {
   snapshotReport: string;
   reportFile: string;
   repoRoot: string;
-}, dependencies: Partial<BackupDependencies> = {}): BackupRestoreReport {
+}, dependencies: Partial<BackupDependencies> = {}): BackupRestoreReport | RecoveryRestartRequiredReport {
   const reportPath = externalReportPath(options.reportFile, options.repoRoot);
   if (!existsSync(reportPath)) materializeBackup(options, dependencies);
   return recoverBackup(options, dependencies);
@@ -634,7 +668,7 @@ export function recoverBackup(options: {
   snapshotReport: string;
   reportFile: string;
   repoRoot: string;
-}, dependencies: Partial<BackupDependencies> = {}): BackupRestoreReport {
+}, dependencies: Partial<BackupDependencies> = {}): BackupRestoreReport | RecoveryRestartRequiredReport {
   const reportPath = externalReportPath(options.reportFile, options.repoRoot);
   const snapshotReport = requireExistingExternalReport(options.snapshotReport, options.repoRoot);
   requireBackupCreateReport(readBoundedJSON(snapshotReport));
@@ -678,6 +712,11 @@ export function recoverBackup(options: {
   const target = canonicalExternalReportPath(reportPath, options.repoRoot);
   const execute = commandExecutor(dependencies);
   execute.exits.push(...materialized.command_exits);
+  const restartRequiredPath = recoveryPhaseJournalPath(
+    reportPath,
+    session.session_id,
+    "restart-required",
+  );
   for (const phase of expectedRestoreOrder) {
     const phaseReport = recoveryPhaseJournalPath(reportPath, session.session_id, phase);
     if (existsSync(phaseReport)) {
@@ -709,12 +748,49 @@ export function recoverBackup(options: {
         snapshotBindingSHA256,
         phase,
       );
-      if (phase === "cleanup" && produced.authority_removed !== true) {
-        throw new Error("recovery authority cleanup is incomplete");
+      if (phase === "cleanup" && produced.authority_revoked !== true) {
+        throw new Error("recovery authority revocation is incomplete");
       }
+    }
+    if (phase === "openbao-restore") {
+      const restartRequired: RecoveryRestartRequiredReport = {
+        schema_version: "v2-029.recovery-restart-required.v1",
+        session_id: session.session_id,
+        snapshot_binding_sha256: snapshotBindingSHA256,
+        completed_phase: "openbao-restore",
+        next_phase: "openbao-restart-verified",
+        ok: true,
+      };
+      if (existsSync(restartRequiredPath)) {
+        requireRecoveryRestartRequiredReport(
+          readBoundedJSON(restartRequiredPath),
+          session.session_id,
+          snapshotBindingSHA256,
+        );
+      } else {
+        writeAtomicReport(restartRequiredPath, restartRequired);
+      }
+      const restartProofPath = join(recoveryPostAuthorityRoot, "openbao-restart-proof.json");
+      if (!existsSync(restartProofPath)) return restartRequired;
+      requireOpenBaoRestartProof(
+        readBoundedJSON(restartProofPath),
+        session.session_id,
+        snapshotBindingSHA256,
+      );
+    }
+    if (phase === "openbao-restart-verified") {
+      requireRecoveryRestartRequiredReport(
+        readBoundedJSON(restartRequiredPath),
+        session.session_id,
+        snapshotBindingSHA256,
+      );
+      unlinkSync(restartRequiredPath);
     }
   }
 
+  if (!finalizeRecoveryAuthority(restoredRoot)) {
+    throw new Error("recovery authority cleanup is incomplete");
+  }
   const report: BackupRestoreReport = {
     schema_version: "v2-029.backup-restore.v1",
     ok: true,
@@ -832,7 +908,7 @@ export function runCLI(args: string[], dependencies: Partial<BackupDependencies>
           repoRoot: repositoryRoot(),
         }, dependencies);
         process.stdout.write(`${JSON.stringify(result)}\n`);
-        return 0;
+        return isRecoveryRestartRequired(result) ? 75 : 0;
       }
       case "materialize":
       case "recover": {
@@ -852,7 +928,7 @@ export function runCLI(args: string[], dependencies: Partial<BackupDependencies>
           ? materializeBackup(options, dependencies)
           : recoverBackup(options, dependencies);
         process.stdout.write(`${JSON.stringify(result)}\n`);
-        return 0;
+        return isRecoveryRestartRequired(result) ? 75 : 0;
       }
       default:
         return writeCLIError(command);
@@ -891,8 +967,33 @@ function runRecoveryPhase(
   }
   requireAbsent(target);
   const execute = commandExecutor(dependencies);
-  let authorityRemoved = false;
+  let authorityRevoked = false;
+  const intentPath = `${target}.intent`;
+  let intentExisted = false;
+  if (phase === "openbao-restore" || phase === "cleanup") {
+    const intent = {
+      schema_version: "v2-029.recovery-phase-intent.v1",
+      session_id: sessionID,
+      snapshot_binding_sha256: snapshotBindingSHA256,
+      phase_id: phase,
+      ok: true,
+    } as const;
+    if (existsSync(intentPath)) {
+      requireRecoveryPhaseIntent(
+        readBoundedJSON(intentPath),
+        sessionID,
+        snapshotBindingSHA256,
+        phase,
+      );
+      intentExisted = true;
+    } else {
+      writeAtomicReport(intentPath, intent);
+    }
+  }
   switch (phase) {
+    case "cleanroom-verified":
+      runCleanroomVerificationPhase(sessionID, snapshotBindingSHA256);
+      break;
     case "decrypt-keyring":
       runKeyringDecryptPhase(inputRoot, execute);
       break;
@@ -900,13 +1001,19 @@ function runRecoveryPhase(
       runPostgresRecoveryPhase(inputRoot, execute);
       break;
     case "openbao-restore":
-      runOpenBaoSnapshotRestorePhase(inputRoot, execute);
+      runOpenBaoSnapshotRestorePhase(
+        inputRoot,
+        sessionID,
+        snapshotBindingSHA256,
+        intentExisted,
+        execute,
+      );
       break;
     case "openbao-restart-verified":
       runOpenBaoRestartVerifiedPhase(sessionID, snapshotBindingSHA256, execute);
       break;
     case "openbao-unseal":
-      runOpenBaoUnsealPhase(execute);
+      runOpenBaoUnsealPhase(sessionID, snapshotBindingSHA256, execute);
       break;
     case "go-dry-run":
       runGoRecoveryPhase(inputRoot, sessionID, "dry-run", execute);
@@ -921,7 +1028,7 @@ function runRecoveryPhase(
       runVariantOriginPhase(inputRoot, execute);
       break;
     case "cleanup":
-      authorityRemoved = runAuthorityCleanupPhase(inputRoot, execute);
+      authorityRevoked = runAuthorityCleanupPhase(sessionID, snapshotBindingSHA256, execute);
       break;
   }
   const report: RecoveryPhaseReport = {
@@ -930,14 +1037,28 @@ function runRecoveryPhase(
     snapshot_binding_sha256: snapshotBindingSHA256,
     phase_id: phase,
     ok: true,
-    ...(phase === "cleanup" ? { authority_removed: authorityRemoved as true } : {}),
+    ...(phase === "cleanup" ? { authority_revoked: authorityRevoked as true } : {}),
   };
-  if (phase === "cleanup" && !authorityRemoved) throw new Error("recovery authority cleanup failed");
+  if (phase === "cleanup" && !authorityRevoked) throw new Error("recovery authority revocation failed");
   writeAtomicReport(target, report);
+  if ((phase === "openbao-restore" || phase === "cleanup") && existsSync(intentPath)) {
+    unlinkSync(intentPath);
+  }
   return report;
 }
 
 type RecoveryExecutor = ReturnType<typeof commandExecutor>;
+
+function runCleanroomVerificationPhase(
+  sessionID: string,
+  snapshotBindingSHA256: string,
+): void {
+  requireCleanroomProof(
+    readBoundedJSON(join(recoveryPreAuthorityRoot, "cleanroom-proof.json")),
+    sessionID,
+    snapshotBindingSHA256,
+  );
+}
 
 function runKeyringDecryptPhase(inputRoot: string, execute: RecoveryExecutor): void {
   const ciphertext = join(inputRoot, "storage-keyring-escrow.age");
@@ -992,19 +1113,72 @@ function runPostgresRecoveryPhase(inputRoot: string, execute: RecoveryExecutor):
   }
 }
 
-function runOpenBaoSnapshotRestorePhase(inputRoot: string, execute: RecoveryExecutor): void {
+function runOpenBaoSnapshotRestorePhase(
+  inputRoot: string,
+  sessionID: string,
+  snapshotBindingSHA256: string,
+  intentExisted: boolean,
+  execute: RecoveryExecutor,
+): void {
   const snapshot = join(inputRoot, "openbao.snapshot");
   requireRegularFile(snapshot, maximumSnapshotBytes);
-  const ceremony = requireOpenBaoCeremony(readBoundedJSON(join(recoveryPreAuthorityRoot, "openbao-ceremony.json")));
+  const cleanroom = requireCleanroomProof(
+    readBoundedJSON(join(recoveryPreAuthorityRoot, "cleanroom-proof.json")),
+    sessionID,
+    snapshotBindingSHA256,
+  );
+  const ceremony = requireOpenBaoCeremony(
+    readBoundedJSON(join(recoveryPreAuthorityRoot, "openbao-ceremony.json")),
+    sessionID,
+    snapshotBindingSHA256,
+  );
+  const postCeremony = requireOpenBaoCeremony(
+    readBoundedJSON(join(recoveryPostAuthorityRoot, "openbao-ceremony.json")),
+    sessionID,
+    snapshotBindingSHA256,
+  );
+  if (ceremony.container_id !== cleanroom.openbao_container_id ||
+      ceremony.volume_name !== cleanroom.openbao_volume_name ||
+      postCeremony.container_id !== cleanroom.openbao_container_id ||
+      postCeremony.volume_name !== cleanroom.openbao_volume_name ||
+      ceremony.root_token === postCeremony.root_token) {
+    throw new Error("OpenBao pre-restore authority identity is invalid");
+  }
+  const helper = "/openbao/config/operator-command.sh";
+  if (intentExisted) {
+    const state = execute({
+      phase_id: "recovery.openbao_restore_reconciled",
+      executable: helper,
+      argv: ["classify-restore-state"],
+      input: `${ceremony.root_token}\n${postCeremony.root_token}\n`,
+      environment: recoveryEnvironment(),
+    }).stdout.trim();
+    if (state === "RESTORED") return;
+    if (state !== "PRE_RESTORE") throw new Error("OpenBao restore reconciliation is invalid");
+  }
   const environment = {
     ...recoveryEnvironment(),
     BAO_TOKEN: ceremony.root_token,
   };
   execute({
+    phase_id: "recovery.openbao_pre_restore_authority_verified",
+    executable: helper,
+    argv: ["list-accessors"],
+    input: `${ceremony.root_token}\n`,
+    environment: recoveryEnvironment(),
+  });
+  execute({
     phase_id: "recovery.openbao_snapshot_restore",
     executable: "bao",
     argv: ["operator", "raft", "snapshot", "restore", "-force", snapshot],
     environment,
+  });
+  execute({
+    phase_id: "recovery.openbao_restored_authority_verified",
+    executable: helper,
+    argv: ["verify-restored-authority"],
+    input: `${postCeremony.root_token}\n`,
+    environment: recoveryEnvironment(),
   });
 }
 
@@ -1013,11 +1187,19 @@ function runOpenBaoRestartVerifiedPhase(
   snapshotBindingSHA256: string,
   execute: RecoveryExecutor,
 ): void {
-  requireOpenBaoRestartProof(
+  const cleanroom = requireCleanroomProof(
+    readBoundedJSON(join(recoveryPreAuthorityRoot, "cleanroom-proof.json")),
+    sessionID,
+    snapshotBindingSHA256,
+  );
+  const restart = requireOpenBaoRestartProof(
     readBoundedJSON(join(recoveryPostAuthorityRoot, "openbao-restart-proof.json")),
     sessionID,
     snapshotBindingSHA256,
   );
+  if (restart.container_id !== cleanroom.openbao_container_id) {
+    throw new Error("OpenBao restart target identity is invalid");
+  }
   execute({
     phase_id: "recovery.openbao_restart_sealed",
     executable: "/openbao/config/operator-command.sh",
@@ -1026,8 +1208,25 @@ function runOpenBaoRestartVerifiedPhase(
   });
 }
 
-function runOpenBaoUnsealPhase(execute: RecoveryExecutor): void {
-  const ceremony = requireOpenBaoCeremony(readBoundedJSON(join(recoveryPostAuthorityRoot, "openbao-ceremony.json")));
+function runOpenBaoUnsealPhase(
+  sessionID: string,
+  snapshotBindingSHA256: string,
+  execute: RecoveryExecutor,
+): void {
+  const cleanroom = requireCleanroomProof(
+    readBoundedJSON(join(recoveryPreAuthorityRoot, "cleanroom-proof.json")),
+    sessionID,
+    snapshotBindingSHA256,
+  );
+  const ceremony = requireOpenBaoCeremony(
+    readBoundedJSON(join(recoveryPostAuthorityRoot, "openbao-ceremony.json")),
+    sessionID,
+    snapshotBindingSHA256,
+  );
+  if (ceremony.container_id !== cleanroom.openbao_container_id ||
+      ceremony.volume_name !== cleanroom.openbao_volume_name) {
+    throw new Error("OpenBao post-restore authority identity is invalid");
+  }
   execute({
     phase_id: "recovery.openbao_unseal_reconciled",
     executable: "/openbao/config/operator-command.sh",
@@ -1080,7 +1279,11 @@ function runCredentialReconciliationPhase(
   snapshotBindingSHA256: string,
   execute: RecoveryExecutor,
 ): void {
-  const ceremony = requireOpenBaoCeremony(readBoundedJSON(join(recoveryPostAuthorityRoot, "openbao-ceremony.json")));
+  const ceremony = requireOpenBaoCeremony(
+    readBoundedJSON(join(recoveryPostAuthorityRoot, "openbao-ceremony.json")),
+    sessionID,
+    snapshotBindingSHA256,
+  );
   const helper = "/openbao/config/operator-command.sh";
   const statePath = join(recoveryPostAuthorityRoot, "openbao-runtime-rotation.json");
   let state: OpenBaoRotationState;
@@ -1203,12 +1406,17 @@ function runVariantOriginPhase(inputRoot: string, execute: RecoveryExecutor): vo
   }
 }
 
-function runAuthorityCleanupPhase(inputRoot: string, execute: RecoveryExecutor): boolean {
-  const preCeremonyPath = join(recoveryPreAuthorityRoot, "openbao-ceremony.json");
+function runAuthorityCleanupPhase(
+  sessionID: string,
+  snapshotBindingSHA256: string,
+  execute: RecoveryExecutor,
+): boolean {
   const postCeremonyPath = join(recoveryPostAuthorityRoot, "openbao-ceremony.json");
-  const restartProofPath = join(recoveryPostAuthorityRoot, "openbao-restart-proof.json");
-  const rotationStatePath = join(recoveryPostAuthorityRoot, "openbao-runtime-rotation.json");
-  const ceremony = requireOpenBaoCeremony(readBoundedJSON(postCeremonyPath));
+  const ceremony = requireOpenBaoCeremony(
+    readBoundedJSON(postCeremonyPath),
+    sessionID,
+    snapshotBindingSHA256,
+  );
   execute({
     phase_id: "recovery.authority_root_revoked",
     executable: "/openbao/config/operator-command.sh",
@@ -1216,19 +1424,25 @@ function runAuthorityCleanupPhase(inputRoot: string, execute: RecoveryExecutor):
     input: `${ceremony.root_token}\n`,
     environment: recoveryEnvironment(),
   });
-  for (const path of [
-    preCeremonyPath,
-    postCeremonyPath,
-    restartProofPath,
-    rotationStatePath,
+  return true;
+}
+
+function finalizeRecoveryAuthority(inputRoot: string): boolean {
+  const ephemeralPaths = [
+    join(recoveryPreAuthorityRoot, "openbao-ceremony.json"),
+    join(recoveryPreAuthorityRoot, "cleanroom-proof.json"),
+    join(recoveryPostAuthorityRoot, "openbao-source-ceremony.json"),
+    join(recoveryPostAuthorityRoot, "openbao-ceremony.json"),
+    join(recoveryPostAuthorityRoot, "openbao-restart-proof.json"),
+    join(recoveryPostAuthorityRoot, "openbao-runtime-rotation.json"),
     join(inputRoot, "storage-keyring-escrow.json"),
     join(inputRoot, ".upload-restore-dry-run.json"),
     join(inputRoot, ".upload-restore-apply.json"),
-  ]) {
+  ];
+  for (const path of ephemeralPaths) {
     if (existsSync(path)) unlinkSync(path);
   }
-  return [preCeremonyPath, postCeremonyPath, restartProofPath, rotationStatePath]
-    .every((path) => !existsSync(path));
+  return ephemeralPaths.every((path) => !existsSync(path));
 }
 
 function requireTargetEvidence(value: unknown): TargetEvidence {
@@ -1543,14 +1757,14 @@ function requireRecoveryPhaseReport(
   phase: string,
 ): RecoveryPhaseReport {
   const expectedKeys = phase === "cleanup"
-    ? ["schema_version", "session_id", "snapshot_binding_sha256", "phase_id", "ok", "authority_removed"]
+    ? ["schema_version", "session_id", "snapshot_binding_sha256", "phase_id", "ok", "authority_revoked"]
     : ["schema_version", "session_id", "snapshot_binding_sha256", "phase_id", "ok"];
   requireExactObject(value, expectedKeys);
   const record = value as Record<string, unknown>;
   if (record.schema_version !== recoveryPhaseSchema || record.session_id !== sessionID ||
       record.snapshot_binding_sha256 !== snapshotBindingSHA256 ||
       record.phase_id !== phase || record.ok !== true ||
-      (phase === "cleanup" && record.authority_removed !== true)) {
+      (phase === "cleanup" && record.authority_revoked !== true)) {
     throw new Error("recovery phase output is invalid");
   }
   return record as unknown as RecoveryPhaseReport;
@@ -1583,10 +1797,97 @@ function requireRecoveryMaterializationReport(
   return record as unknown as RecoveryMaterializationReport;
 }
 
-function requireOpenBaoCeremony(value: unknown): { root_token: string; unseal_shares: string[] } {
-  requireExactObject(value, ["schema_version", "root_token", "unseal_shares"]);
+function requireRecoveryRestartRequiredReport(
+  value: unknown,
+  sessionID: string,
+  snapshotBindingSHA256: string,
+): RecoveryRestartRequiredReport {
+  requireExactObject(value, [
+    "schema_version", "session_id", "snapshot_binding_sha256",
+    "completed_phase", "next_phase", "ok",
+  ]);
   const record = value as Record<string, unknown>;
-  if (record.schema_version !== "v2-029.openbao-restore-ceremony.v1" ||
+  if (record.schema_version !== "v2-029.recovery-restart-required.v1" ||
+      record.session_id !== sessionID ||
+      record.snapshot_binding_sha256 !== snapshotBindingSHA256 ||
+      record.completed_phase !== "openbao-restore" ||
+      record.next_phase !== "openbao-restart-verified" ||
+      record.ok !== true) {
+    throw new Error("recovery restart checkpoint is invalid");
+  }
+  return record as unknown as RecoveryRestartRequiredReport;
+}
+
+function isRecoveryRestartRequired(value: unknown): value is RecoveryRestartRequiredReport {
+  return isObject(value) && value.schema_version === "v2-029.recovery-restart-required.v1";
+}
+
+function requireRecoveryPhaseIntent(
+  value: unknown,
+  sessionID: string,
+  snapshotBindingSHA256: string,
+  phase: "openbao-restore" | "cleanup",
+): void {
+  requireExactObject(value, [
+    "schema_version", "session_id", "snapshot_binding_sha256", "phase_id", "ok",
+  ]);
+  const record = value as Record<string, unknown>;
+  if (record.schema_version !== "v2-029.recovery-phase-intent.v1" ||
+      record.session_id !== sessionID ||
+      record.snapshot_binding_sha256 !== snapshotBindingSHA256 ||
+      record.phase_id !== phase ||
+      record.ok !== true) {
+    throw new Error("recovery phase intent is invalid");
+  }
+}
+
+function requireCleanroomProof(
+  value: unknown,
+  sessionID: string,
+  snapshotBindingSHA256: string,
+): CleanroomProof {
+  requireExactObject(value, [
+    "schema_version", "session_id", "snapshot_binding_sha256", "compose_project",
+    "openbao_container_id", "postgres_container_id", "openbao_volume_name",
+    "postgres_volume_name", "volumes_absent_before", "openbao_uninitialized_before",
+    "postgres_upload_schema_absent_before",
+  ]);
+  const record = value as Record<string, unknown>;
+  const composeProject = `v2-029-recovery-${sessionID}`;
+  if (record.schema_version !== "v2-029.cleanroom-proof.v1" ||
+      record.session_id !== sessionID ||
+      record.snapshot_binding_sha256 !== snapshotBindingSHA256 ||
+      record.compose_project !== composeProject ||
+      typeof record.openbao_container_id !== "string" ||
+      !/^[a-f0-9]{64}$/.test(record.openbao_container_id) ||
+      typeof record.postgres_container_id !== "string" ||
+      !/^[a-f0-9]{64}$/.test(record.postgres_container_id) ||
+      record.openbao_volume_name !== `${composeProject}_recovery-openbao-data` ||
+      record.postgres_volume_name !== `${composeProject}_recovery-postgres-data` ||
+      record.volumes_absent_before !== true ||
+      record.openbao_uninitialized_before !== true ||
+      record.postgres_upload_schema_absent_before !== true) {
+    throw new Error("recovery clean-room proof is invalid");
+  }
+  return record as unknown as CleanroomProof;
+}
+
+function requireOpenBaoCeremony(
+  value: unknown,
+  sessionID: string,
+  snapshotBindingSHA256: string,
+): OpenBaoCeremony {
+  requireExactObject(value, [
+    "schema_version", "session_id", "snapshot_binding_sha256", "container_id",
+    "volume_name", "root_token", "unseal_shares",
+  ]);
+  const record = value as Record<string, unknown>;
+  const composeProject = `v2-029-recovery-${sessionID}`;
+  if (record.schema_version !== "v2-029.openbao-restore-ceremony.v2" ||
+      record.session_id !== sessionID ||
+      record.snapshot_binding_sha256 !== snapshotBindingSHA256 ||
+      typeof record.container_id !== "string" || !/^[a-f0-9]{64}$/.test(record.container_id) ||
+      record.volume_name !== `${composeProject}_recovery-openbao-data` ||
       typeof record.root_token !== "string" || !validSecret(record.root_token) ||
       !Array.isArray(record.unseal_shares) ||
       record.unseal_shares.length < 2 || record.unseal_shares.length > 16 ||
@@ -1594,6 +1895,11 @@ function requireOpenBaoCeremony(value: unknown): { root_token: string; unseal_sh
     throw new Error("OpenBao recovery ceremony input is invalid");
   }
   return {
+    schema_version: "v2-029.openbao-restore-ceremony.v2",
+    session_id: record.session_id as string,
+    snapshot_binding_sha256: record.snapshot_binding_sha256 as string,
+    container_id: record.container_id as string,
+    volume_name: record.volume_name as string,
     root_token: record.root_token,
     unseal_shares: [...record.unseal_shares] as string[],
   };
@@ -1612,7 +1918,7 @@ function requireOpenBaoRestartProof(
   value: unknown,
   sessionID: string,
   snapshotBindingSHA256: string,
-): void {
+): { container_id: string } {
   requireExactObject(value, [
     "schema_version", "session_id", "snapshot_binding_sha256", "compose_service",
     "container_id", "started_at_before", "started_at_after", "sealed",
@@ -1629,6 +1935,7 @@ function requireOpenBaoRestartProof(
       record.sealed !== true) {
     throw new Error("OpenBao restart proof is invalid");
   }
+  return { container_id: record.container_id };
 }
 
 function requireOpenBaoToken(output: string): { token: string; accessor: string } {
@@ -2028,9 +2335,11 @@ function cleanupRecoveryPrivateState(
   session: RecoverySession,
   authorityPath: string,
 ): void {
-  for (const phase of ["materialized", ...expectedRestoreOrder]) {
+  for (const phase of ["materialized", "restart-required", ...expectedRestoreOrder]) {
     const path = recoveryPhaseJournalPath(reportFile, session.session_id, phase);
     if (existsSync(path)) unlinkSync(path);
+    const intentPath = `${path}.intent`;
+    if (existsSync(intentPath)) unlinkSync(intentPath);
   }
   if (existsSync(authorityPath)) unlinkSync(authorityPath);
   const sessionPath = recoverySessionPath(reportFile);

@@ -164,6 +164,22 @@ $plan08Base = Join-Path $env:TEMP "v2-029-plan-08-$plan08RunID"
 $plan08ArtifactRoot = "$plan08Base-artifacts"
 if (Test-Path -LiteralPath $plan08ArtifactRoot) { throw 'fresh Plan 08 artifact root already exists' }
 New-Item -ItemType Directory -Path $plan08ArtifactRoot | Out-Null
+$recoverySourceCeremony = $env:ZAPNA_V2_029_RECOVERY_OPENBAO_SOURCE_CEREMONY_FILE
+if (!$recoverySourceCeremony -or !(Test-Path -LiteralPath $recoverySourceCeremony -PathType Leaf)) {
+  throw 'ZAPNA_V2_029_RECOVERY_OPENBAO_SOURCE_CEREMONY_FILE must name the attended external source ceremony'
+}
+$recoveryPreAuthorityRoot = "$plan08Base-recovery-pre-authority"
+$recoveryPostAuthorityRoot = "$plan08Base-recovery-post-authority"
+$recoveryCleanRoomRoot = "$plan08Base-recovery-clean-room"
+New-Item -ItemType Directory -Path $recoveryPreAuthorityRoot,$recoveryPostAuthorityRoot,$recoveryCleanRoomRoot | Out-Null
+$recoverySourceCopy = Join-Path $recoveryPostAuthorityRoot 'openbao-source-ceremony.json'
+Copy-Item -LiteralPath $recoverySourceCeremony -Destination $recoverySourceCopy
+if ($env:OS -ne 'Windows_NT') { Invoke-CheckedNative { chmod 600 $recoverySourceCopy } }
+$env:ZAPNA_V2_029_RECOVERY_PROJECT = "v2-029-materialize-$plan08RunID"
+$env:ZAPNA_V2_029_RECOVERY_CLEAN_ROOM_DIRECTORY = $recoveryCleanRoomRoot
+$env:ZAPNA_V2_029_RECOVERY_EVIDENCE_DIRECTORY = $plan08ArtifactRoot
+$env:ZAPNA_V2_029_RECOVERY_PRE_AUTHORITY_DIRECTORY = $recoveryPreAuthorityRoot
+$env:ZAPNA_V2_029_RECOVERY_POST_AUTHORITY_DIRECTORY = $recoveryPostAuthorityRoot
 Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts release-preflight --compose infra/v2-029-upload-evidence/compose.yaml --deployment-secrets-root $plan08DeploymentSecretsRoot --report json }
 try {
   Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts release-up --compose infra/v2-029-upload-evidence/compose.yaml --deployment-secrets-root $plan08DeploymentSecretsRoot --report-file (Join-Path $plan08ArtifactRoot 'rc-stack-report.json') }
@@ -171,7 +187,7 @@ try {
   Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts release-variant-origin --require-cache-disabled --compose infra/v2-029-upload-evidence/compose.yaml --deployment-secrets-root $plan08DeploymentSecretsRoot --report-file (Join-Path $plan08ArtifactRoot 'variant-origin-report.json') }
   Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-backup.ts verify-target --require-offsite-evidence docs/release/production-readiness/v2-029/offsite-target-evidence.json --report (Join-Path $plan08ArtifactRoot 'backup-target-report.json') }
   Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-backup.ts create --workdir /recovery/staging --report (Join-Path $plan08ArtifactRoot 'backup-create.json') }
-  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-backup.ts drill --clean-room --snapshot-report (Join-Path $plan08ArtifactRoot 'backup-create.json') --report (Join-Path $plan08ArtifactRoot 'backup-restore-report.json') }
+  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-recovery-openbao-restart.ts orchestrate --evidence-root $plan08ArtifactRoot --pre-authority-root $recoveryPreAuthorityRoot --post-authority-root $recoveryPostAuthorityRoot }
   foreach ($mode in @('upload-provider-contract','upload-scanner-outage','upload-rollback','upload-kms-outage','upload-backup-restore','upload-host-recovery')) {
     $requestID = 'req_v2_029_' + ($mode -replace '-', '_') + '_001'
     $expectedFixture = "docs/release/production-readiness/v2-029/evidence/$mode.fixture.json"

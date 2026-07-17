@@ -625,6 +625,7 @@ function requireReleaseArtifactSchemas(
     "backup.repository_checked",
     "backup.snapshot_selected",
     "backup.snapshot_restored",
+    "restore.cleanroom-verified",
     "restore.decrypt-keyring",
     "restore.postgres",
     "restore.openbao-restore",

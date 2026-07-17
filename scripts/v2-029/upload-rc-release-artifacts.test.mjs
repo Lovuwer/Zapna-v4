@@ -710,7 +710,8 @@ function releaseFixture() {
     ].map((rule_id) => ({ rule_id, ok: true })),
     command_exits: [
       "backup.age_version", "backup.restic_version", "backup.repository_checked", "backup.snapshot_selected",
-      "backup.snapshot_restored", "restore.decrypt-keyring", "restore.postgres", "restore.openbao-restore",
+      "backup.snapshot_restored", "restore.cleanroom-verified", "restore.decrypt-keyring",
+      "restore.postgres", "restore.openbao-restore",
       "restore.openbao-restart-verified", "restore.openbao-unseal", "restore.go-dry-run",
       "restore.go-apply", "restore.reconcile-runtime-credentials", "restore.variant-origin", "restore.cleanup",
     ].map((command_id) => ({ command_id, exit_code: 0 })),
