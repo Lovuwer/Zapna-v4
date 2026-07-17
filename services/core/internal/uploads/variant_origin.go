@@ -15,7 +15,7 @@ import (
 
 const (
 	VariantOriginActorID      = "service:v2-029-upload-variant-origin"
-	VariantOriginCacheControl = "public, max-age=0, s-maxage=3600, must-revalidate"
+	VariantOriginCacheControl = "no-store"
 )
 
 var (
@@ -134,13 +134,6 @@ func (service *VariantOriginService) Open(ctx context.Context, request VariantOr
 		ContentType: object.ContentType, ContentLength: object.ContentLength, SHA256: authorization.referenceContext.SHA256,
 		ETag: object.ETag, CacheControl: VariantOriginCacheControl, Body: spool,
 	}, nil
-}
-
-// Authorize performs the same fixed-scope state, guard, and transactional
-// audit decision as Open without opening provider storage or creating a spool.
-func (service *VariantOriginService) Authorize(ctx context.Context, request VariantOriginRequest) error {
-	_, err := service.authorize(ctx, request, "authorizeVariantOrigin")
-	return err
 }
 
 func (service *VariantOriginService) authorize(ctx context.Context, request VariantOriginRequest, operationID string) (variantOriginAuthorization, error) {

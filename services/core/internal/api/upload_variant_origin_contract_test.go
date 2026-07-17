@@ -9,11 +9,13 @@ import (
 
 func TestVariantOriginRoutesAreExactHiddenInternalServiceContracts(t *testing.T) {
 	want := map[string]string{
-		"/v1/internal/uploads/variant-origin/{variant_ref}":    "getUploadVariantOrigin",
-		"/v1/internal/uploads/variant-authorize/{variant_ref}": "authorizeUploadVariantOrigin",
+		"/v1/internal/uploads/variant-origin/{variant_ref}": "getUploadVariantOrigin",
 	}
 	seen := map[string]bool{}
 	for _, record := range RuntimeRouteRecords(buildinfo.Default()) {
+		if record.Path == "/v1/internal/uploads/variant-authorize/{variant_ref}" {
+			t.Fatalf("retired authorize-only route remains in the runtime registry: %#v", record)
+		}
 		operationID, ok := want[record.Path]
 		if !ok {
 			continue
@@ -23,7 +25,7 @@ func TestVariantOriginRoutesAreExactHiddenInternalServiceContracts(t *testing.T)
 			record.Capability != "upload.variant_origin.read" || record.AuthClass != AuthClassServiceToken ||
 			record.AuthAudience != "internal" || !record.Internal || !record.Hidden ||
 			record.TenantSource != TenantSourceWorkerSource || record.GeneratedClientTag != "internal-uploads" ||
-			record.PackageExportName != operationID {
+			record.RateLimitPolicyKey != "upload.variant_origin.image.v1" || record.PackageExportName != operationID {
 			t.Fatalf("variant-origin route record = %#v", record)
 		}
 	}

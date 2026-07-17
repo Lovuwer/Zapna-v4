@@ -24,13 +24,13 @@ func TestDualListenerInventoriesSeparatePublicAndPrivateRoutes(t *testing.T) {
 			t.Fatalf("private listener registered public route outside allowlist %s", key)
 		}
 	}
-	for _, key := range []string{
-		http.MethodGet + " /v1/internal/uploads/variant-origin/{variant_ref}",
-		http.MethodGet + " /v1/internal/uploads/variant-authorize/{variant_ref}",
-	} {
-		if !internal[key] || public[key] {
-			t.Fatalf("variant-origin listener inventory mismatch for %s: public=%v internal=%v", key, public[key], internal[key])
-		}
+	key := http.MethodGet + " /v1/internal/uploads/variant-origin/{variant_ref}"
+	if !internal[key] || public[key] {
+		t.Fatalf("variant-origin listener inventory mismatch for %s: public=%v internal=%v", key, public[key], internal[key])
+	}
+	retired := http.MethodGet + " /v1/internal/uploads/variant-authorize/{variant_ref}"
+	if internal[retired] || public[retired] {
+		t.Fatalf("retired authorize-only route remains registered: public=%v internal=%v", public[retired], internal[retired])
 	}
 }
 

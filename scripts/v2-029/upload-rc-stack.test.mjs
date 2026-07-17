@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -114,7 +116,7 @@ function validComposeModel() {
       cap_drop: ["ALL"],
       security_opt: ["no-new-privileges:true"],
       environment: { ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL: "https://images.example.test" },
-      volumes: ["v2_029_variant_cache:/var/cache/nginx"],
+      volumes: [],
       tmpfs: ["/etc/nginx/conf.d:size=1m,mode=0700,uid=101,gid=101"],
       secrets: ["internal_ca_cert", "nginx_public_tls_cert", "nginx_public_tls_key", "nginx_origin_client_cert", "nginx_origin_client_key", "upload_variant_origin_token"],
     },
@@ -153,7 +155,7 @@ function validComposeModel() {
     name: "v2-029-test",
     services,
     secrets: Object.fromEntries(Object.keys(uploadRCDeploymentSecretEnvironment).map((name) => [name, { file: activeComposePath }])),
-    volumes: { v2_029_variant_cache: {} },
+    volumes: {},
     networks: { data: { internal: true }, "storage-client": { internal: true }, "storage-origin": { internal: true }, kms: { internal: true }, "storage-bootstrap": { internal: true }, edge: {}, "variant-origin": { internal: true } },
   };
 }
@@ -167,23 +169,24 @@ function validUnresolvedSecretComposeModel() {
   return model;
 }
 
-test("release candidate provides one isolated pinned OSS variant cache", async () => {
+test("release candidate provides one isolated pinned no-cache variant origin gateway", async () => {
   const compose = parse(await readFile(activeComposePath, "utf8"));
-  const cache = compose.services?.["variant-cache"];
+  const gateway = compose.services?.["variant-cache"];
 
-  assert.ok(cache, "variant-cache service is required");
-  assert.match(cache.image, /^nginx:1\.30(?:\.0)?-alpine@sha256:[0-9a-f]{64}$/);
-  const cacheNetworks = Array.isArray(cache.networks) ? cache.networks : Object.keys(cache.networks ?? {});
-  assert.deepEqual(new Set(cacheNetworks), new Set(["edge", "variant-origin"]));
-  assert.deepEqual(cache.ports, ["443:8443"], "only the intended HTTPS edge is host-published");
-  assert.ok(cache.healthcheck?.test, "variant-cache healthcheck is required");
-  assert.match(cache.healthcheck.test.join(" "), /nginx -t -c \/run\/zapna-nginx\/nginx\.conf/);
-  assert.doesNotMatch(cache.healthcheck.test.join(" "), /no-check-certificate|-k\b/);
-  assert.ok(cache.volumes?.some((mount) => /v2_029_variant_cache:\/var\/cache\/nginx/.test(mount)), "bounded cache volume is required");
-  assert.ok(cache.tmpfs?.some((mount) => /^\/etc\/nginx\/conf\.d:/.test(mount)), "runtime config must be generated on tmpfs");
-  assert.equal(cache.environment?.ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL, compose.services.core.environment.ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL);
-  assert.ok(cache.volumes?.some((mount) => /nginx\/render-cache-config\.sh:\/opt\/zapna\/render-cache-config\.sh:ro/.test(mount)), "the shared runtime renderer must be mounted read-only");
-  assert.deepEqual(new Set(cache.secrets ?? []), new Set([
+  assert.ok(gateway, "variant origin gateway service is required");
+  assert.match(gateway.image, /^nginx:1\.30(?:\.0)?-alpine@sha256:[0-9a-f]{64}$/);
+  const gatewayNetworks = Array.isArray(gateway.networks) ? gateway.networks : Object.keys(gateway.networks ?? {});
+  assert.deepEqual(new Set(gatewayNetworks), new Set(["edge", "variant-origin"]));
+  assert.deepEqual(gateway.ports, ["443:8443"], "only the intended HTTPS edge is host-published");
+  assert.ok(gateway.healthcheck?.test, "variant origin gateway healthcheck is required");
+  assert.match(gateway.healthcheck.test.join(" "), /nginx -t -c \/run\/zapna-nginx\/nginx\.conf/);
+  assert.doesNotMatch(gateway.healthcheck.test.join(" "), /no-check-certificate|-k\b/);
+  assert.ok(!gateway.volumes?.some((mount) => /(?:cache-mode-(?:on|off)|\/var\/cache\/nginx)/i.test(String(mount))), "cache modes and persistent cache storage are forbidden");
+  assert.equal(compose.volumes?.v2_029_variant_cache, undefined);
+  assert.ok(gateway.tmpfs?.some((mount) => /^\/etc\/nginx\/conf\.d:/.test(mount)), "runtime config must be generated on tmpfs");
+  assert.equal(gateway.environment?.ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL, compose.services.core.environment.ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL);
+  assert.ok(gateway.volumes?.some((mount) => /nginx\/render-cache-config\.sh:\/opt\/zapna\/render-cache-config\.sh:ro/.test(mount)), "the shared runtime renderer must be mounted read-only");
+  assert.deepEqual(new Set(gateway.secrets ?? []), new Set([
     "internal_ca_cert",
     "nginx_public_tls_cert",
     "nginx_public_tls_key",
@@ -191,7 +194,7 @@ test("release candidate provides one isolated pinned OSS variant cache", async (
     "nginx_origin_client_key",
     "upload_variant_origin_token",
   ]));
-  assert.ok(!cache.secrets.some((name) => /s3|seaweed|object/i.test(name)));
+  assert.ok(!gateway.secrets.some((name) => /s3|seaweed|object/i.test(name)));
   for (const [name, service] of Object.entries(compose.services)) {
     if (name !== "variant-cache") assert.equal(service.ports, undefined, `${name} must not publish a host port`);
   }
@@ -200,7 +203,7 @@ test("release candidate provides one isolated pinned OSS variant cache", async (
   assert.deepEqual(new Set(compose.services.core.networks), new Set(["data", "storage-client", "variant-origin"]));
   for (const name of ["postgres", "clamd", "seaweed", "storage-ingress", "openbao"]) {
     const networks = Array.isArray(compose.services[name].networks) ? compose.services[name].networks : Object.keys(compose.services[name].networks ?? {});
-    assert.ok(!networks.includes("edge") && !networks.includes("variant-origin"), `${name} is isolated from the cache boundary`);
+    assert.ok(!networks.includes("edge") && !networks.includes("variant-origin"), `${name} is isolated from the variant origin boundary`);
   }
 });
 
@@ -516,7 +519,7 @@ test("every service mount exactly matches its executable file-secret consumers",
     seaweed: ["seaweed/render-seaweed-config.sh"],
     "seaweed-bootstrap": [],
     "storage-ingress": ["storage-ingress/Caddyfile"],
-    "variant-cache": ["nginx/nginx.conf", "nginx/render-cache-config.sh", "nginx/origin-proxy-common.conf", "nginx/cache-mode-on.conf", "nginx/cache-mode-off.conf", "nginx/run-cache.sh"],
+    "variant-cache": ["nginx/nginx.conf", "nginx/render-cache-config.sh", "nginx/origin-proxy-common.conf", "nginx/run-cache.sh"],
     clamd: [],
     "database-migrate": ["run-core-migrate.sh", "lib/core-runtime-environment.lib"],
     "upload-cache-candidate": ["run-cache-candidate.sh", "lib/core-runtime-environment.lib"],
@@ -568,6 +571,9 @@ const mutations = [
   ["profile-gated production core", "core.listener_contract", (model) => { model.services.core.profiles = ["verification"]; }],
   ["missing core migration prerequisite", "core.prerequisite_contract", (model) => { delete model.services.core.depends_on["database-migrate"]; }],
   ["variant cache public-base authority drift", "variant_cache.service_contract", (model) => { model.services["variant-cache"].environment.ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL = "https://images.other.test/assets"; }],
+  ["persistent variant cache volume", "variant_cache.service_contract", (model) => { model.services["variant-cache"].volumes.push("variant_cache:/var/cache/nginx"); }],
+  ["runtime cache mode mount", "variant_cache.service_contract", (model) => { model.services["variant-cache"].volumes.push("./cache-mode-on.conf:/opt/zapna/cache-mode-on.conf:ro"); }],
+  ["runtime cache purge command", "variant_cache.service_contract", (model) => { model.services["variant-cache"].command = ["purge"]; }],
   ["additive service without a healthcheck", "service.healthcheck_required", (model) => {
     model.services.sidecar = service("example/sidecar", ["data"]);
     delete model.services.sidecar.healthcheck;
@@ -809,34 +815,34 @@ test("CLI never interpolates or reports caller environment secrets", async (t) =
   assert.doesNotMatch(result.stdout + result.stderr, new RegExp(sentinel, "i"));
 });
 
-const cacheVerificationPhaseIDs = [
-  "cache.preflight_healthy",
-  "cache.miss_verified",
-  "cache.hit_authorized_each_request",
-  "cache.revocation_denied",
-  "cache.origin_outage_denied",
-  "cache.mtls_sni_denied",
-  "cache.public_boundary_denied",
-  "cache.disabled_still_authorized",
+const variantOriginPhaseIDs = [
+  "variant_origin.preflight_healthy",
+  "variant_origin.no_cache_runtime",
+  "variant_origin.first_request_audited",
+  "variant_origin.second_request_audited",
+  "variant_origin.revocation_denied",
+  "variant_origin.state_denied",
+  "variant_origin.origin_outage_denied",
+  "variant_origin.mtls_sni_denied",
+  "variant_origin.public_boundary_denied",
 ];
 
-test("cache verification reuses one bounded ordered live-drill plan", async () => {
+test("variant origin verification reuses one bounded ordered no-cache live-drill plan", async () => {
   const stack = await import("./upload-rc-stack.ts");
-  assert.equal(typeof stack.buildCacheVerificationPlan, "function");
+  assert.equal(typeof stack.buildVariantOriginVerificationPlan, "function");
   const mergedAuthority = "C:/synthetic/secrets/synthetic-compose-merged.snapshot.json";
   const composeEnvironment = { ZAPNA_V2_029_TEST_SECRETS_ROOT: "C:/synthetic/secrets" };
-  const plan = stack.buildCacheVerificationPlan({
+  const plan = stack.buildVariantOriginVerificationPlan({
     composePath: activeComposePath,
     composePaths: [mergedAuthority],
     projectName: "zapna-v2-029-synthetic-0123456789ab",
     composeProfiles: ["synthetic-test"],
     composeEnvironment,
-    reportFile: "C:/evidence/cache-drill.json",
-    requireHitAuthorization: true,
+    reportFile: "C:/evidence/variant-origin-report.json",
   });
-  assert.deepEqual(plan.map((phase) => phase.phase_id), cacheVerificationPhaseIDs);
+  assert.deepEqual(plan.map((phase) => phase.phase_id), variantOriginPhaseIDs);
   const commands = plan.flatMap((phase) => [...phase.commands, ...phase.cleanup]);
-  assert.ok(commands.length > cacheVerificationPhaseIDs.length);
+  assert.ok(commands.length > variantOriginPhaseIDs.length);
   assert.ok(commands.every((command) => command.executable === "docker" && command.argv[0] === "compose"));
   assert.ok(commands.every((command) => command.argv.includes("--project-name") && command.argv.includes("zapna-v2-029-synthetic-0123456789ab")));
   assert.ok(commands.every((command) => command.argv.filter((value) => value === "--profile").length === 2));
@@ -845,127 +851,223 @@ test("cache verification reuses one bounded ordered live-drill plan", async () =
   assert.ok(commands.every((command) => !command.argv.includes(activeComposePath)));
   assert.ok(commands.every((command) => command.environment === composeEnvironment));
   assert.ok(commands.every((command) => !command.argv.join(" ").includes("a".repeat(64))), "public refs are carried over stdin, not argv");
-  const candidatePoll = plan[0].commands.find((command) => command.phase_id === "cache.preflight_candidate");
+  const candidatePoll = plan[0].commands.find((command) => command.phase_id === "variant_origin.preflight_candidate");
   assert.match(candidatePoll.argv.join(" "), /attempt.*-lt 90/);
   assert.match(candidatePoll.argv.join(" "), /sleep 1/);
   assert.match(candidatePoll.argv.join(" "), /candidate unavailable after bounded wait/);
-  assert.deepEqual(plan.find((phase) => phase.phase_id === "cache.revocation_denied").cleanup.map((command) => command.phase_id), ["cache.revocation_restore"]);
-  const revocationSQL = plan.find((phase) => phase.phase_id === "cache.revocation_denied").commands[0].argv.at(-1);
+  assert.deepEqual(plan.find((phase) => phase.phase_id === "variant_origin.revocation_denied").cleanup.map((command) => command.phase_id), ["variant_origin.revocation_restore"]);
+  const revocationSQL = plan.find((phase) => phase.phase_id === "variant_origin.revocation_denied").commands[0].argv.at(-1);
   assert.match(revocationSQL, /^WITH changed AS \(UPDATE /);
   assert.match(revocationSQL, /\) SELECT CASE count\(\*\) WHEN 1 THEN 'disabled'/);
   assert.doesNotMatch(revocationSQL, /RETURNING 'disabled'/);
-  assert.deepEqual(plan.find((phase) => phase.phase_id === "cache.origin_outage_denied").cleanup.map((command) => command.phase_id), ["cache.origin_resume"]);
-  assert.deepEqual(plan.find((phase) => phase.phase_id === "cache.disabled_still_authorized").cleanup.map((command) => command.phase_id), ["cache.disabled_restore"]);
-  for (const command of [
-    plan.find((phase) => phase.phase_id === "cache.disabled_still_authorized").commands[0],
-    plan.find((phase) => phase.phase_id === "cache.disabled_still_authorized").cleanup[0],
-  ]) {
-    assert.deepEqual(command.argv.slice(-3, -1), ["/bin/sh", "/opt/zapna/run-cache.sh"], "bind-mounted launchers run through the pinned shell");
-  }
+  assert.deepEqual(plan.find((phase) => phase.phase_id === "variant_origin.state_denied").cleanup.map((command) => command.phase_id), ["variant_origin.state_restore"]);
+  assert.match(plan.find((phase) => phase.phase_id === "variant_origin.state_denied").commands[0].argv.join(" "), /failed_processing/);
+  assert.deepEqual(plan.find((phase) => phase.phase_id === "variant_origin.origin_outage_denied").cleanup.map((command) => command.phase_id), ["variant_origin.origin_resume"]);
+  assert.doesNotMatch(commands.map((command) => command.argv.join(" ")).join("\n"), /\b(?:cache-on|cache-off|purge)\b|cache-smoke-body/i);
+  const noCacheCommand = plan.find((phase) => phase.phase_id === "variant_origin.no_cache_runtime").commands[0];
+  assert.match(noCacheCommand.argv.join(" "), /nginx -T/);
+  const mtlsCommand = plan.find((phase) => phase.phase_id === "variant_origin.mtls_sni_denied").commands[0];
+  assert.match(mtlsCommand.argv.join(" "), /\/v1\/internal\/uploads\/variant-origin\//);
+  assert.doesNotMatch(mtlsCommand.argv.join(" "), /variant-authorize/);
 });
 
-test("cache verification runner emits only bounded phase evidence and fails closed", async () => {
+test("variant origin verification runner emits only bounded no-cache phase evidence", async () => {
   const stack = await import("./upload-rc-stack.ts");
-  assert.equal(typeof stack.executeCacheVerification, "function");
+  assert.equal(typeof stack.executeVariantOriginVerification, "function");
   const calls = [];
+  const inputs = new Map();
   const reports = [];
   const reference = "a".repeat(64);
+  const contentSHA256 = "d".repeat(64);
   const outputByCommand = new Map([
-    ["cache.preflight_services", "core\nvariant-cache\n"],
-    ["cache.preflight_candidate", `${reference}|40\n`],
-    ["cache.miss_request", "MISS\n"],
-    ["cache.hit_request", "HIT\n"],
-    ["cache.hit_audit", "42\n"],
-    ["cache.revocation_disable", "disabled\n"],
-    ["cache.revocation_request", "DENIED\n"],
-    ["cache.origin_pause", "paused\n"],
-    ["cache.origin_request", "DENIED\n"],
-    ["cache.mtls_sni_request", "DENIED\n"],
-    ["cache.public_boundary_request", "DENIED\n"],
-    ["cache.disabled_off", "disabled\n"],
-    ["cache.disabled_audit_before", "42\n"],
-    ["cache.disabled_request", "BYPASS\n"],
-    ["cache.disabled_audit_after", "43\n"],
+    ["variant_origin.preflight_services", "core\nvariant-cache\n"],
+    ["variant_origin.preflight_candidate", `${reference}|${contentSHA256}\n`],
+    ["variant_origin.no_cache_runtime", "NO_CACHE\n"],
+    ["variant_origin.first_audit_before", "40\n"],
+    ["variant_origin.first_request", "ORIGIN\n"],
+    ["variant_origin.first_audit_after", "41\n"],
+    ["variant_origin.second_audit_before", "41\n"],
+    ["variant_origin.second_request", "ORIGIN\n"],
+    ["variant_origin.second_audit_after", "42\n"],
+    ["variant_origin.revocation_disable", "disabled\n"],
+    ["variant_origin.revocation_request", "DENIED\n"],
+    ["variant_origin.state_disable", "disabled\n"],
+    ["variant_origin.state_request", "DENIED\n"],
+    ["variant_origin.origin_pause", "paused\n"],
+    ["variant_origin.origin_request", "DENIED\n"],
+    ["variant_origin.mtls_sni_request", "DENIED\n"],
+    ["variant_origin.public_boundary_request", "DENIED\n"],
   ]);
-  const report = stack.executeCacheVerification({
+  const report = stack.executeVariantOriginVerification({
     composePath: activeComposePath,
-    reportFile: "C:/evidence/cache-drill.json",
-    requireHitAuthorization: true,
+    reportFile: "C:/evidence/variant-origin-report.json",
   }, {
     run(command) {
       calls.push(command.phase_id);
+      inputs.set(command.phase_id, command.input);
       return { exitCode: 0, stdout: outputByCommand.get(command.phase_id) ?? "", stderr: "sensitive-response-body-must-not-enter-report" };
     },
     writeReport(_path, value) { reports.push(value); },
   });
-  assert.equal(report.schema_version, "v2-029.cache-verification.v1");
+  assert.equal(report.schema_version, "v2-029.variant-origin-report.v1");
   assert.equal(report.ok, true);
   assert.deepEqual(calls, [
-    "cache.preflight_services", "cache.preflight_candidate",
-    "cache.miss_request", "cache.hit_request", "cache.hit_audit",
-    "cache.revocation_disable", "cache.revocation_request", "cache.revocation_restore",
-    "cache.origin_pause", "cache.origin_request", "cache.origin_resume",
-    "cache.mtls_sni_request", "cache.public_boundary_request",
-    "cache.disabled_off", "cache.disabled_audit_before", "cache.disabled_request", "cache.disabled_audit_after", "cache.disabled_restore",
-    "cache.cleanup",
+    "variant_origin.preflight_services", "variant_origin.preflight_candidate",
+    "variant_origin.no_cache_runtime",
+    "variant_origin.first_audit_before", "variant_origin.first_request", "variant_origin.first_audit_after",
+    "variant_origin.second_audit_before", "variant_origin.second_request", "variant_origin.second_audit_after",
+    "variant_origin.revocation_disable", "variant_origin.revocation_request", "variant_origin.revocation_restore",
+    "variant_origin.state_disable", "variant_origin.state_request", "variant_origin.state_restore",
+    "variant_origin.origin_pause", "variant_origin.origin_request", "variant_origin.origin_resume",
+    "variant_origin.mtls_sni_request", "variant_origin.public_boundary_request",
   ]);
-  assert.deepEqual(report.phases.map((phase) => Object.keys(phase).sort()), cacheVerificationPhaseIDs.map(() => ["exit_code", "ok", "phase_id"]));
+  assert.deepEqual(report.phases.map((phase) => Object.keys(phase).sort()), variantOriginPhaseIDs.map(() => ["exit_code", "ok", "phase_id"]));
+  assert.equal(inputs.get("variant_origin.first_request"), `${reference}|${contentSHA256}\n`);
+  assert.equal(inputs.get("variant_origin.second_request"), `${reference}|${contentSHA256}\n`);
   assert.doesNotMatch(JSON.stringify(report), /sensitive-response-body/);
   assert.doesNotMatch(JSON.stringify(report), new RegExp(reference));
   assert.deepEqual(reports, [report]);
 });
 
-test("cache verification restores mutations when a live phase fails", async () => {
+test("each variant origin request requires one fresh audit", async () => {
+  const stack = await import("./upload-rc-stack.ts");
+  const reference = "c".repeat(64);
+  const contentSHA256 = "d".repeat(64);
+  const outputByCommand = new Map([
+    ["variant_origin.preflight_services", "core\nvariant-cache\n"],
+    ["variant_origin.preflight_candidate", `${reference}|${contentSHA256}\n`],
+    ["variant_origin.no_cache_runtime", "NO_CACHE\n"],
+    ["variant_origin.first_audit_before", "40\n"],
+    ["variant_origin.first_request", "ORIGIN\n"],
+    ["variant_origin.first_audit_after", "41\n"],
+    ["variant_origin.second_audit_before", "41\n"],
+    ["variant_origin.second_request", "ORIGIN\n"],
+    ["variant_origin.second_audit_after", "41\n"],
+  ]);
+  const report = stack.executeVariantOriginVerification({
+    composePath: activeComposePath,
+    reportFile: "C:/evidence/variant-origin-report.json",
+  }, {
+    run(command) { return { exitCode: 0, stdout: outputByCommand.get(command.phase_id) ?? "" }; },
+    writeReport() {},
+  });
+  assert.equal(report.ok, false);
+  assert.deepEqual(report.failed_phase_ids, ["variant_origin.second_request_audited"]);
+});
+
+test("variant origin verification restores mutations when a live phase fails", async () => {
   const stack = await import("./upload-rc-stack.ts");
   const calls = [];
   const reference = "b".repeat(64);
-  const report = stack.executeCacheVerification({
+  const contentSHA256 = "d".repeat(64);
+  const report = stack.executeVariantOriginVerification({
     composePath: activeComposePath,
-    reportFile: "C:/evidence/cache-drill.json",
-    requireHitAuthorization: true,
+    reportFile: "C:/evidence/variant-origin-report.json",
   }, {
     run(command) {
       calls.push(command.phase_id);
-      if (command.phase_id === "cache.preflight_services") return { exitCode: 0, stdout: "core\nvariant-cache\n" };
-      if (command.phase_id === "cache.preflight_candidate") return { exitCode: 0, stdout: `${reference}|10\n` };
-      if (command.phase_id === "cache.miss_request") return { exitCode: 0, stdout: "MISS\n" };
-      if (command.phase_id === "cache.hit_request") return { exitCode: 0, stdout: "HIT\n" };
-      if (command.phase_id === "cache.hit_audit") return { exitCode: 0, stdout: "12\n" };
-      if (command.phase_id === "cache.revocation_disable") return { exitCode: 0, stdout: "disabled\n" };
-      if (command.phase_id === "cache.revocation_request") return { exitCode: 1, stdout: "" };
+      if (command.phase_id === "variant_origin.preflight_services") return { exitCode: 0, stdout: "core\nvariant-cache\n" };
+      if (command.phase_id === "variant_origin.preflight_candidate") return { exitCode: 0, stdout: `${reference}|${contentSHA256}\n` };
+      if (command.phase_id === "variant_origin.no_cache_runtime") return { exitCode: 0, stdout: "NO_CACHE\n" };
+      if (command.phase_id === "variant_origin.first_audit_before") return { exitCode: 0, stdout: "10\n" };
+      if (command.phase_id === "variant_origin.first_request") return { exitCode: 0, stdout: "ORIGIN\n" };
+      if (command.phase_id === "variant_origin.first_audit_after") return { exitCode: 0, stdout: "11\n" };
+      if (command.phase_id === "variant_origin.second_audit_before") return { exitCode: 0, stdout: "11\n" };
+      if (command.phase_id === "variant_origin.second_request") return { exitCode: 0, stdout: "ORIGIN\n" };
+      if (command.phase_id === "variant_origin.second_audit_after") return { exitCode: 0, stdout: "12\n" };
+      if (command.phase_id === "variant_origin.revocation_disable") return { exitCode: 0, stdout: "disabled\n" };
+      if (command.phase_id === "variant_origin.revocation_request") return { exitCode: 1, stdout: "" };
       return { exitCode: 0, stdout: "" };
     },
     writeReport() {},
   });
   assert.equal(report.ok, false);
-  assert.deepEqual(calls.slice(-2), ["cache.revocation_restore", "cache.cleanup"]);
-  assert.deepEqual(report.failed_phase_ids, ["cache.revocation_denied"]);
+  assert.equal(calls.at(-1), "variant_origin.revocation_restore");
+  assert.deepEqual(report.failed_phase_ids, ["variant_origin.revocation_denied"]);
 });
 
-test("verify-cache CLI requires the exact synthetic lifecycle authority contract", async () => {
+test("verify-origin CLI requires the exact synthetic lifecycle authority contract", async () => {
   const stack = await import("./upload-rc-stack.ts");
-  assert.equal(typeof stack.parseCacheVerificationArgs, "function");
+  assert.equal(typeof stack.parseVariantOriginVerificationArgs, "function");
   const testComposePath = join(repoRoot, "infra/v2-029-upload-evidence/compose.test.yaml");
   const exact = [
-    "verify-cache", "--require-hit-authorization", "--compose", activeComposePath,
+    "verify-origin", "--compose", activeComposePath,
     "--test-compose", testComposePath, "--secrets-root", "C:/synthetic/secrets",
-    "--report-file", "C:/evidence/cache-drill.json",
+    "--stack-report-file", "C:/evidence/rc-stack-report.json",
+    "--report-file", "C:/evidence/variant-origin-report.json",
   ];
-  assert.deepEqual(stack.parseCacheVerificationArgs(exact), {
+  assert.deepEqual(stack.parseVariantOriginVerificationArgs(exact), {
     composePath: activeComposePath,
     testComposePath,
     secretsRoot: "C:/synthetic/secrets",
-    reportFile: "C:/evidence/cache-drill.json",
-    requireHitAuthorization: true,
+    stackReportFile: "C:/evidence/rc-stack-report.json",
+    reportFile: "C:/evidence/variant-origin-report.json",
   });
   for (const invalid of [
     exact.slice(0, -2),
     [...exact, "--extra"],
-    exact.filter((value) => value !== "--require-hit-authorization"),
     exact.filter((value) => value !== "--test-compose" && value !== testComposePath),
     exact.filter((value) => value !== "--secrets-root" && value !== "C:/synthetic/secrets"),
+    exact.filter((value) => value !== "--stack-report-file" && value !== "C:/evidence/rc-stack-report.json"),
   ]) {
-    assert.throws(() => stack.parseCacheVerificationArgs(invalid), /cache verification arguments are invalid/);
+    assert.throws(() => stack.parseVariantOriginVerificationArgs(invalid), /variant origin verification arguments are invalid/);
+  }
+});
+
+test("variant origin verification rejects coordinated authority replacement before Docker", async () => {
+  const stack = await import("./upload-rc-stack.ts");
+  assert.equal(typeof stack.executeSyntheticVariantOriginVerification, "function");
+  const fixture = await preparedSyntheticVariantOriginStack();
+  let calls = 0;
+  try {
+    coordinatedReplaceVariantOriginAuthority(fixture.secretsRoot, fixture.instanceID);
+    assert.throws(() => stack.executeSyntheticVariantOriginVerification({
+      composePath: activeComposePath,
+      testComposePath: fixture.testComposePath,
+      secretsRoot: fixture.secretsRoot,
+      stackReportFile: fixture.stackReportFile,
+      reportFile: fixture.variantOriginReportFile,
+    }, {
+      run() { calls += 1; return { exitCode: 0, stdout: "" }; },
+      writeReport() {},
+    }), /original proof/);
+    assert.equal(calls, 0);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("variant origin verification rejects fixture or clone drift during every Compose phase and removes the clone", async () => {
+  const stack = await import("./upload-rc-stack.ts");
+  for (const mutation of ["marker", "secret", "clone"]) {
+    const fixture = await preparedSyntheticVariantOriginStack();
+    let materializedPath = "";
+    let calls = 0;
+    try {
+      const report = stack.executeSyntheticVariantOriginVerification({
+        composePath: activeComposePath,
+        testComposePath: fixture.testComposePath,
+        secretsRoot: fixture.secretsRoot,
+        stackReportFile: fixture.stackReportFile,
+        reportFile: fixture.variantOriginReportFile,
+      }, {
+        run(command) {
+          calls += 1;
+          const composeFileIndex = command.argv.indexOf("-f");
+          materializedPath = command.argv[composeFileIndex + 1];
+          assert.notEqual(materializedPath, join(fixture.secretsRoot, "synthetic-compose-merged.snapshot.json"));
+          if (calls === 1) mutateVariantOriginAuthority(fixture.secretsRoot, materializedPath, mutation);
+          return { exitCode: 0, stdout: "core\nvariant-cache\n" };
+        },
+        writeReport() {},
+      });
+      assert.equal(report.ok, false, mutation);
+      assert.deepEqual(report.failed_phase_ids, ["variant_origin.preflight_healthy"], mutation);
+      assert.ok(calls >= 1, mutation);
+      assert.equal(existsSync(materializedPath), false, mutation);
+    } finally {
+      fixture.cleanup();
+    }
   }
 });
 
@@ -992,3 +1094,106 @@ test("CLI rejects image interpolation hidden behind a YAML merge", async (t) => 
   assert.deepEqual(JSON.parse(result.stdout).failed_rule_ids, ["compose.render"]);
   assert.doesNotMatch(result.stdout + result.stderr, /merged-secret|merge-default-secret/i);
 });
+
+async function preparedSyntheticVariantOriginStack() {
+  const synthetic = await import("./upload-rc-synthetic.ts");
+  const seaweedPatch = await import("./upload-rc-seaweed-patch.ts");
+  const testComposePath = join(repoRoot, "infra/v2-029-upload-evidence/compose.test.yaml");
+  const parent = mkdtempSync(join(tmpdir(), "v2-029-variant-origin-authority-"));
+  const secretsRoot = join(parent, "secrets");
+  const artifactRoot = join(parent, "artifacts");
+  const stackReportFile = join(artifactRoot, "rc-stack-report.json");
+  const variantOriginReportFile = join(artifactRoot, "variant-origin-report.json");
+  mkdirSync(secretsRoot, { mode: 0o700 });
+  mkdirSync(artifactRoot, { mode: 0o700 });
+  const provenance = seaweedPatch.verifySeaweedPatchProvenance(repoRoot);
+  const builtImageID = `sha256:${"a".repeat(64)}`;
+  const runningImageID = `sha256:${"b".repeat(64)}`;
+  const containerID = "c".repeat(64);
+  const binarySHA256 = "d".repeat(64);
+  const labels = seaweedPatch.expectedSeaweedPatchImageLabels(provenance);
+  const report = synthetic.executeSyntheticTestUp({
+    composePath: activeComposePath,
+    composePaths: [activeComposePath, testComposePath],
+    secretsRoot,
+    reportFile: stackReportFile,
+    repoRoot,
+  }, {
+    run(command) {
+      if (command.phase_id === "synthetic.openbao_initialized") {
+        return { exitCode: 0, stdout: JSON.stringify({ unseal_keys_b64: ["synthetic-unseal-share"], root_token: "synthetic-root-token" }) };
+      }
+      if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
+        return { exitCode: 0, stdout: `${JSON.stringify({ image_id: builtImageID, architecture: "amd64", os: "linux", labels })}\n` };
+      }
+      if (command.phase_id === "synthetic.seaweed_built_binary_verified" || command.phase_id === "synthetic.seaweed_runtime_binary_verified") {
+        return { exitCode: 0, stdout: `${binarySHA256}  /usr/bin/weed\n` };
+      }
+      if (command.phase_id === "synthetic.seaweed_bootstrap_image_verified") return { exitCode: 0, stdout: `${builtImageID}\n` };
+      if (command.phase_id === "synthetic.seaweed_runtime_container_recorded") {
+        const projectIndex = command.argv.indexOf("--project-name");
+        const project = command.argv[projectIndex + 1];
+        return { exitCode: 0, stdout: `${JSON.stringify({
+          ID: containerID, Project: project, Service: "seaweed", State: "running", Health: "healthy", Name: `${project}-seaweed-1`,
+        })}\n` };
+      }
+      if (command.phase_id === "synthetic.seaweed_runtime_image_verified") {
+        return { exitCode: 0, stdout: `${JSON.stringify({ container_id: containerID, image_id: runningImageID })}\n` };
+      }
+      if (command.phase_id === "synthetic.seaweed_runtime_labels_verified") {
+        return { exitCode: 0, stdout: `${JSON.stringify({ image_id: runningImageID, architecture: "amd64", os: "linux", labels })}\n` };
+      }
+      return { exitCode: 0, stdout: "" };
+    },
+    provisionOpenBao(options) {
+      writeFileSync(options.runtimeTokenPath, "SYNTHETIC_runtime_token_sentinel_value\n", { mode: 0o600 });
+      return {
+        schema_version: "v2-029.operator.v1", command: "provision-openbao", ok: true, failed_phase_ids: [],
+        phases: [{ phase_id: "openbao.runtime_token_written", ok: true, exit_code: 0 }],
+      };
+    },
+  });
+  assert.equal(report.ok, true);
+  return {
+    secretsRoot, artifactRoot, stackReportFile, variantOriginReportFile, testComposePath,
+    instanceID: report.synthetic_instance_id,
+    cleanup: () => rmSync(parent, { recursive: true, force: true }),
+  };
+}
+
+function coordinatedReplaceVariantOriginAuthority(root, instanceID) {
+  const basePath = join(root, "synthetic-compose-base.snapshot.json");
+  const mergedPath = join(root, "synthetic-compose-merged.snapshot.json");
+  const baseSource = reorderedCanonicalJSON(readFileSync(basePath, "utf8"));
+  const mergedSource = reorderedCanonicalJSON(readFileSync(mergedPath, "utf8"));
+  rewritePrivateAuthority(basePath, baseSource);
+  rewritePrivateAuthority(mergedPath, mergedSource);
+  rewritePrivateAuthority(join(root, "synthetic-compose-authority.json"), `${JSON.stringify({
+    schema_version: "v2-029.synthetic-compose-authority.v1",
+    synthetic_instance_id: instanceID,
+    base_sha256: createHash("sha256").update(baseSource).digest("hex"),
+    merged_sha256: createHash("sha256").update(mergedSource).digest("hex"),
+  })}\n`);
+}
+
+function mutateVariantOriginAuthority(root, materializedPath, mutation) {
+  if (mutation === "clone") {
+    rewritePrivateAuthority(materializedPath, `${readFileSync(materializedPath, "utf8")} `);
+    return;
+  }
+  const path = join(root, mutation === "marker" ? "synthetic-fixture.json" : "upload_variant_origin_token");
+  chmodSync(path, 0o600);
+  writeFileSync(path, mutation === "marker"
+    ? `${JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), replaced: true })}\n`
+    : "SYNTHETIC_replaced_origin_authority_value\n");
+}
+
+function rewritePrivateAuthority(path, source) {
+  chmodSync(path, 0o600);
+  writeFileSync(path, source);
+  chmodSync(path, 0o400);
+}
+
+function reorderedCanonicalJSON(source) {
+  return `${JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(source)).reverse()))}\n`;
+}

@@ -497,8 +497,7 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		uploadCancelRouteRecord(),
 		uploadReadinessRouteRecord(KindStockSheetRoute),
 		uploadReadinessRouteRecord(KindProductImageRoute),
-		uploadVariantOriginRouteRecord(false),
-		uploadVariantOriginRouteRecord(true),
+		uploadVariantOriginRouteRecord(),
 		sourceTruthGuardrailCheckRouteRecord(),
 		sourceTruthDiagnosticsRouteRecord(),
 		metaRouteRecord(http.MethodGet, "/v1/_meta/version-policy", "getVersionPolicy"),
@@ -648,23 +647,16 @@ func uploadReadinessRouteRecord(kind string) RouteRecord {
 	return normalizeRouteRecord(record)
 }
 
-func uploadVariantOriginRouteRecord(authorizeOnly bool) RouteRecord {
-	path := "/v1/internal/uploads/variant-origin/{variant_ref}"
-	operationID := "getUploadVariantOrigin"
-	responseSchema := "UploadVariantOriginBody"
-	if authorizeOnly {
-		path = "/v1/internal/uploads/variant-authorize/{variant_ref}"
-		operationID = "authorizeUploadVariantOrigin"
-		responseSchema = "EmptyResponse"
-	}
-	record := baseRouteRecord(http.MethodGet, path, operationID, "upload.variant_origin.read", AuthClassServiceToken, "internal", true)
+func uploadVariantOriginRouteRecord() RouteRecord {
+	const operationID = "getUploadVariantOrigin"
+	record := baseRouteRecord(http.MethodGet, "/v1/internal/uploads/variant-origin/{variant_ref}", operationID, "upload.variant_origin.read", AuthClassServiceToken, "internal", true)
 	record.RequestSchema = "UploadVariantOriginRequest"
-	record.ResponseSchema = responseSchema
+	record.ResponseSchema = "UploadVariantOriginBody"
 	record.Example = map[string]any{"variant_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
 	record.AuthAdapter = "ZapnaServiceTokenAdapter"
 	record.TenantSource = TenantSourceWorkerSource
 	record.ObjectPredicate = PredicateServiceTenantScopeRoute
-	record.RateLimitPolicyKey = "catalog.read.default.v1"
+	record.RateLimitPolicyKey = "upload.variant_origin.image.v1"
 	record.AuditEvent = "upload.variant_origin.read"
 	record.ErrorCodes = []string{
 		"object.not_found", "auth.capability_denied", "api.internal_version_unsupported", "rate.limit_exceeded",

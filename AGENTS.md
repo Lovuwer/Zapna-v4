@@ -21,7 +21,8 @@ at the same time.
 
 ## Required Work Habits
 
-- Read the relevant spec and plan before implementing. (Zapna-v3-master/specs don't use this spec folder, use this : C:\Users\Joel\Documents\Zapna-v3-master\docs\specs)
+- Read the relevant spec and plan before implementing. Use the repository-relative
+  `docs/specs` path unless a deeper `AGENTS.md` overrides it.
 - For V2 work, read `docs/agent-guides/v2-foundation-spec-usage.md`
   before implementing or reviewing; record the owning foundation spec and any
   forbidden dependencies in the plan or review evidence.

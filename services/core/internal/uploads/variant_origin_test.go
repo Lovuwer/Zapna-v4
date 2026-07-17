@@ -33,7 +33,7 @@ func TestVariantOriginReturnsOnlyFullyVerifiedEligibleVariant(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	if result.ContentType != MIMEImagePNG || result.ContentLength != int64(len(body)) || result.SHA256 != candidate.SHA256 ||
-		result.ETag != `"strong-etag"` || result.CacheControl != "public, max-age=0, s-maxage=3600, must-revalidate" || result.Body == nil {
+		result.ETag != `"strong-etag"` || result.CacheControl != "no-store" || result.Body == nil {
 		t.Fatalf("origin result = %#v", result)
 	}
 	if providerBody.closeCount != 1 {

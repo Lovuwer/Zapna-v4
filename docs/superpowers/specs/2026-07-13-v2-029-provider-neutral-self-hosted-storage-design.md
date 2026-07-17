@@ -25,8 +25,10 @@ gates remain the foundation.
   failure availability limitation.
 - Production object encryption is backed by a separately operated self-hosted
   KMS. Key material is not stored in Compose files or application settings.
-- Processed image variants use a caching layer with authenticated private
-  origin access from the first release.
+- The initial one-supermarket release serves processed image variants through
+  the deepest authenticated private origin with shared body caching disabled.
+  Shared caching is deferred until measured origin load or an explicit latency
+  SLO requires it.
 - Disaster-recovery data is written to an independent S3-compatible backup
   target outside the production VPS and provider failure domain.
 - The application contract remains portable across conforming S3-compatible
@@ -57,7 +59,9 @@ gates remain the foundation.
 Selected. SeaweedFS is actively maintained under Apache-2.0, has a supported
 single-node Docker mode, implements the S3 operations V2-029 uses, and supports
 SSE-KMS through OpenBao/Vault. OpenBao is maintained under MPL-2.0 and owns the
-transit encryption keys. Nginx provides an established open-source cache.
+transit encryption keys. Nginx provides the only Internet-public TLS ingress and the authenticated
+variant-origin proxy boundary; its shared body cache remains disabled for the
+initial release.
 
 The comparatively recent SeaweedFS SSE-KMS and lifecycle implementations are
 treated as capabilities that must pass Zapna's hostile integration contract,
@@ -119,16 +123,19 @@ neutral S3 deployment policy. Its interface declares only facts callers need:
 - external KMS key reference;
 - raw and processed prefixes;
 - transfer expiry; and
-- public cache base URL.
+- public processed-variant base URL.
 
 Production configuration requires an explicit HTTPS endpoint, valid TLS trust,
 private networking, and an explicitly selected addressing mode. Query strings,
 userinfo, fragments, loopback public origins, insecure TLS bypass, and implicit
 anonymous access fail closed. HTTP is permitted only in unit-test storage
 adapters. The Docker release candidate requires verified TLS at ingress,
-core-to-S3, S3-to-OpenBao, and Nginx-to-variant-origin. This amendment does not claim
-Postgres/ClamAV TLS; those services remain unexposed on single-host internal
-networks.
+core-to-S3, S3-to-OpenBao, and Nginx-to-variant-origin. Phase 1 operator clients
+reach the private S3 endpoint through a deployment-owned private operator
+network or VPN and submit the presigned POST directly; release evidence proves
+that reachability. Nginx remains the only Internet-public ingress and never
+proxies S3. This amendment does not claim Postgres/ClamAV TLS; those services
+remain unexposed on single-host internal networks.
 
 Provider acceptance is behavioral. A release candidate must prove:
 
@@ -170,7 +177,7 @@ interface it:
    non-deleted/non-quarantined state, and the public-variant guard;
 3. resolves the authoritative immutable variant identity;
 4. opens the exact object version through `UploadStorage`; and
-5. returns bounded content metadata and a stream with safe cache directives.
+5. returns bounded content metadata and a stream with safe response directives.
 
 The HTTP adapter exposes only this module's result to the private origin route.
 Unit and integration tests exercise the module interface rather than copying
@@ -185,15 +192,16 @@ The production-like Compose stack contains pinned image digests for:
 - SeaweedFS single-node object storage;
 - OpenBao with persistent integrated storage;
 - ClamAV `clamd` plus controlled signature updates;
-- Nginx cache and TLS ingress;
+- Nginx TLS ingress and authenticated variant-origin proxying with shared body
+  caching disabled;
 - provisioning/verification jobs; and
 - backup and restore-verification jobs.
 
 One long-running core service owns separate public and private listener
 configurations from the existing runtime composition; it does not duplicate
 workers or domain services. Nginx proxies ordinary API traffic without caching
-to the public listener and uses the private mTLS listener only for variant
-authorization/body routes. `core-test` is verification-only.
+to the public listener and proxies processed variants to the private mTLS origin
+with shared body caching disabled. `core-test` is verification-only.
 
 Only Nginx's TLS ingress is public. Postgres, SeaweedFS, OpenBao, ClamAV, and
 the Zapna variant origin are attached only to internal Docker networks. Admin
@@ -241,38 +249,35 @@ verifies that condition; the removed/obsolete `mlock` control is not used.
 OpenBao unavailability makes encrypted object reads and writes fail closed,
 including both warm- and cold-data-key paths. It
 does not disable unrelated catalog, checkout, or order traffic. Monitoring
-distinguishes object-store, KMS, scanner, cache, and backup failures without
+distinguishes object-store, KMS, scanner, variant-origin, and backup failures without
 logging credentials, key references, object keys, or signed material.
 
 The existing Zapna storage-reference AES-256-GCM keyring remains separate from
 object SSE-KMS. Its current primary/decrypt-only rotation and authenticated
 inventory invariants remain unchanged.
 
-## Cache And Origin Authentication
-
-Nginx caches only processed image variants. Raw uploads, finalized stock
-sheets, rejected objects, quarantine content, and internal readiness payloads
-are never cacheable.
+## Authenticated Variant-Origin Delivery
 
 The existing opaque `safe_public_ref`, including its established
 `/variants/staging/<opaque-token>` path shape and any configured public base
-origin, remains the V2-025/V2-024 consumer contract and stable public cache key.
-Nginx never addresses SeaweedFS directly. Every public request first performs a
-private, authenticated authorization subrequest; only the processed body is
-cached, so a cache HIT still rechecks current guard, quarantine, cancellation,
-deletion, and maintenance state. A cache miss is fetched from the same private
-Zapna variant module over mutually authenticated TLS plus a dedicated,
-statically scoped and rotatable origin service credential. The module uses the
-core's least-privilege S3 credentials. Nginx never receives S3 credentials or
-raw object keys. This origin-authentication design does not add a client-signing
-workflow or change the V2-033, V2-025, or V2-024 DTOs.
+origin, remains the V2-025/V2-024 consumer contract. Nginx never addresses
+SeaweedFS directly and never receives S3 credentials or raw object keys.
 
-Before a cacheable 200 is emitted, the bounded variant is spooled, its exact
-content type, length, and hash are verified, and only then is the verified body
-streamed. Cache purge and emergency disable act on the processed-variant
-namespace only. Disabling the cache falls back to the same authenticated origin
-module and does not create a second serving path; loss of the authorization
-subrequest fails closed rather than serving a stale HIT.
+For the initial one-supermarket candidate, Nginx proxies every processed-variant
+request over mutually authenticated TLS plus a dedicated fixed-scope, rotatable
+origin service credential. The deepest Zapna variant-origin module performs the
+forced-scope upload/variant state and guard decision, resolves the authoritative
+immutable identity, opens the exact storage version, fully spools the bounded
+body, verifies content type, length, and SHA-256, and only then emits safe
+response headers and bytes. Errors are `no-store`; raw uploads, stock sheets,
+rejected/quarantined content, and readiness payloads never enter this path.
+
+Shared Nginx body caching, per-HIT authorization, cache purge/bypass procedures,
+and cache-specific live evidence are deferred until measured origin load or an
+explicit latency SLO requires them. The candidate configuration keeps caching
+disabled and has one serving path through the authenticated origin. The private
+mTLS boundary, exact-version verification, guard enforcement, and unchanged
+V2-033/V2-025/V2-024 DTOs remain required.
 
 ## Backup And Restore
 
@@ -286,6 +291,10 @@ injected only for retention, and cannot permanently delete protected
 noncurrent versions inside the recovery window. Restore uses a separate
 read-only/no-lock identity. None can read production objects or administer
 either object store.
+
+The Phase 1 exporter enumerates only the configured tenant/store/outlet under
+the held maintenance fence and forced RLS. Platform-global discovery is deferred
+until a multi-store backup scope is separately approved.
 
 The backup set contains:
 
@@ -303,7 +312,7 @@ The backup set contains:
 One durable, fenced maintenance epoch is held across object export, the
 consistent Postgres dump, the OpenBao snapshot, manifest finalization, and final
 epoch validation, then released through verified source resume. All upload
-mutations, new browser policy issuance, workers, readiness, and cache origin
+mutations, new browser policy issuance, workers, readiness, and variant origin
 enforce that epoch; snapshot starts only after transfer TTL, skew, bounded
 in-flight request duration, and stable-version drain have elapsed. A future clean-room target restores the captured epoch and acquires
 a new target-local restore lease bound to the manifest; no advisory lease is
@@ -323,53 +332,29 @@ forced Raft snapshot restore, restarts OpenBao, and unseals the restored state
 with original custodian-held shares supplied ephemerally and removed
 immediately; synthetic shares are permitted only in the test override. The
 drill rotates restored service credentials before guarded resume and proves upload/readiness
-state, exact object bytes, version-pinned reads, KMS enforcement, variant
-serving, and fail-closed behavior before its evidence is accepted. Cache data
-is disposable and is never backed up.
+state, exact object bytes, version-pinned reads, KMS enforcement,
+authenticated variant-origin serving with caching disabled, and fail-closed
+behavior before its evidence is accepted. Any future cache data is disposable
+and is never backed up.
 
-## Migration Of The Existing Implementation
-
-The amendment is delivered as reviewable extensions:
-
-1. Amend the normative V2-029 spec, plan index, Plans 04/08/09, runbooks, and
-   evidence language from AWS-specific controls to the approved provider-
-   neutral contract.
-2. Add failing tests for production HTTPS endpoints, addressing mode,
-   provider-neutral KMS key authority, and capability failures.
-3. Refactor the existing S3 adapter configuration and validation without
-   changing the `UploadStorage` calling model.
-4. Replace the MinIO evidence services with pinned SeaweedFS and OpenBao,
-   retaining the existing Postgres, ClamAV, and core integration harness.
-5. Add the variant-origin authorization/body module, private mTLS routes,
-   per-request Nginx authorization, and cache tests through the existing
-   HTTP/auth foundations without changing `safe_public_ref`.
-6. Add backup, restore, monitoring, rotation, and rollback automation plus
-   hostile clean-room evidence.
-7. Run the existing V2-029 full verification set, independent Luna forensic
-   reviews, Terra architecture adjudication, and independent Terra production-
-   readiness review against the frozen commit.
-
-Existing accepted behavior is protected by regression tests throughout. No
-database migration is added merely to rename AWS terminology. A schema change
-is permitted only if the variant-origin or offline restore invariant cannot be
-represented safely by the existing sealed references and variant records; such
-a change must be additive, forced-RLS protected, generated through the existing
-sqlc path, and independently reviewed.
+Delivery follows Plan 00's immutable **Execution Order** and sole cross-plan
+**Slice Evidence And Status Ledger**.
 
 ## Failure Behavior And Rollback
 
 - S3, KMS, scanner, or origin failure keeps affected uploads or variants
   non-ready and retryable under existing fenced worker policy.
-- Cache failure bypasses only to the authenticated origin module when the
-  emergency policy permits it; every HIT still requires live authorization and
-  SeaweedFS is never exposed directly.
+- Variant-origin or private mTLS failure fails affected serving closed;
+  SeaweedFS is never exposed directly and no alternate serving path is used.
 - Credential or key mismatch fails startup or the affected operation closed.
 - Backup failure alerts and blocks release evidence but does not delete primary
   data.
-- Rollback stops new create/finalize work and workers, disables cache ingress,
-  preserves versioned objects and Postgres state, restores the previously
-  pinned images/configuration, validates OpenBao access, and resumes through
-  the existing guarded recovery procedure.
+- Emergency pause and rollback stop new creation, finalization,
+  processing-to-ready transitions, and public-variant publication. They preserve
+  versioned objects, Postgres state, and existing ready stock-sheet
+  metadata/readiness unless the maintenance epoch or an incident-specific read
+  pause is active. Rollback restores the previously pinned images/configuration,
+  validates OpenBao access, and resumes through the guarded recovery procedure.
 - The single-node topology explicitly has no host-level high availability.
   Offsite backup and a rehearsed restore reduce data-loss and recovery risk but
   do not claim zero downtime.
@@ -387,14 +372,20 @@ Required evidence includes exact commands and exit codes for:
   gates;
 - the existing Go unit, integration, RLS, worker, OpenAPI, generated-client,
   observability, privacy, security, and readiness suites;
-- hostile S3 POST/finalize/version/checksum/SSE-KMS tests;
+- hostile S3 POST/finalize/version/checksum/SSE-KMS tests and private
+  operator-to-S3 reachability;
 - private-bucket and least-privilege denial tests;
 - OpenBao sealed, unavailable, rotated-key, and stale-credential behavior;
-- cache authorization on HIT and MISS, post-fill guard/quarantine/delete denial,
-  cache-key isolation, purge, origin mTLS, and forbidden raw-object tests;
+- authenticated origin mTLS, forced-scope guard/state denial, exact-version
+  bounded spool verification, safe headers, disabled shared caching, and
+  forbidden raw-object tests;
 - backup completeness, independent-target isolation, retention, and credential
   separation; and
 - clean-room restore with new provider version IDs and re-sealed references.
+
+Closed frozen-evidence schemas follow Plan 00's fixed named-integrity-field
+policy. Operational recovery manifests remain encrypted backup data rather than
+review evidence.
 
 Local success cannot self-approve production readiness. Luna reviewers examine
 security, privacy, failure paths, concurrency, tests, and evidence. Terra

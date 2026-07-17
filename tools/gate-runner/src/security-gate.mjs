@@ -72,6 +72,13 @@ const V2_029_SYNTHETIC_SCENARIOS = [
   "wrong_scope", "metadata_stripping", "no_storage_leak",
 ];
 
+const pnpmAuditCompatibilityCommand = "corepack pnpm@11.4.0 --pm-on-fail=ignore audit --json";
+export const PNPM_AUDIT_COMPATIBILITY = Object.freeze({
+  version: "11.4.0",
+  command: pnpmAuditCompatibilityCommand,
+  corepackArgs: Object.freeze(pnpmAuditCompatibilityCommand.split(" ").slice(1)),
+});
+
 export const APPROVED_SECURITY_SCANNERS = Object.freeze([
   {
     id: "gitleaks",
@@ -92,7 +99,9 @@ export const APPROVED_SECURITY_SCANNERS = Object.freeze([
     name: "pnpm audit",
     report: "pnpm-audit.json",
     command: process.platform === "win32" ? "cmd.exe" : "corepack",
-    args: () => (process.platform === "win32" ? ["/d", "/s", "/c", "corepack pnpm audit --json"] : ["pnpm", "audit", "--json"]),
+    args: () => (process.platform === "win32"
+      ? ["/d", "/s", "/c", PNPM_AUDIT_COMPATIBILITY.command]
+      : [...PNPM_AUDIT_COMPATIBILITY.corepackArgs]),
     stdoutToReport: true,
   },
   {

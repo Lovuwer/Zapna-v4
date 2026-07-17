@@ -144,12 +144,42 @@ All versions below are exact baseline pins for the first implementation except t
 | Docker services | Docker Engine `27.5.1`, Docker Compose `2.32.4`, Postgres `16.8`, Redis `7.4.2` for fixtures only | `.github/ci/services.lock.json`, `docker-compose.ci.yml` | Platform/SRE | `repo:test:integration` |
 | CI runner | GitHub-hosted `ubuntu-24.04` plus container image `ghcr.io/zapna/ci-go-node:2026.06.15` pinned by digest | `.github/ci/runner-images.lock.json` | Platform/SRE | all GitHub Actions gates |
 | Secret scanning | `gitleaks@8.27.2` with Zapna ruleset | `.gitleaks.toml`, `docs/runbooks/security/secret-rotation.md` | Security owner | `repo:security` |
-| Dependency vulnerability | `osv-scanner@2.0.2`, `pnpm audit` from pnpm `10.12.1` | `security/osv-scanner.toml`, `docs/release/dependency-policy.schema.json` | Security owner | `repo:security` |
+| Dependency vulnerability | `osv-scanner@2.0.2`; audit-only pnpm `11.4.0` compatibility runner authorized below | `security/osv-scanner.toml`, `security/scanner-policy.json`, `docs/release/dependency-policy.schema.json` | Security owner | `repo:security` |
 | License policy | `licensee@9.18.0` plus repository allow/deny policy | `security/license-policy.json` | Security owner | `repo:security` |
 | SBOM and image scan | `syft@1.25.0`, `grype@0.92.0`, `cosign@2.4.3` | `security/sbom.yml`, `security/grype.yml`, `infra/cosign-policy.yml` | Security/SRE | `repo:security`, `repo:release-dry-run` |
 | Observability schema | OpenTelemetry semantic conventions `1.32.0`; Prometheus metric naming | `infra/observability/repo-release-telemetry.schema.json` | Platform/SRE | `repo:observability` |
 
 The runner image lock file must include image name, immutable digest, build date, base image digest, installed tool versions, and owner approval. A tag without digest is non-compliant and must fail `repo:layout`.
+
+### 2026-07-16 pnpm audit-only compatibility amendment
+
+npm retired both legacy audit endpoints used by every pnpm 10.x release. The
+authoritative pnpm blocker is
+[pnpm/pnpm#11265](https://github.com/pnpm/pnpm/issues/11265); pnpm 11 uses npm's
+replacement bulk-advisory endpoint.
+
+V2-001 authorizes exactly this compatibility command:
+
+```text
+corepack pnpm@11.4.0 --pm-on-fail=ignore audit --json
+```
+
+This is an audit-only scanner runner. It may perform no install, lockfile
+update, dependency change, lifecycle script, build, typecheck, workspace
+command, or other mutation. It must not use `--ignore-registry-errors`. Root
+`packageManager`, `pnpm-lock.yaml` authority, installs, scripts, builds,
+typechecks, and every non-audit pnpm invocation remain pnpm `10.12.1`.
+
+Platform/SRE owns the compatibility runner and Security owns its scanner
+approval. They review it at each pnpm baseline update and at least quarterly.
+Remove this exception when an approved V2-001 amendment moves the repository
+package manager to a bulk-advisory-capable version, or when a supported
+pnpm 10.12.1 audit path is restored and verified.
+
+Required compatibility evidence is: the exact command and JSON artifact,
+successful bulk-endpoint execution, unchanged root `packageManager`, unchanged
+workspace manifest and lockfile, an exact scanner-policy/runtime match, and
+tests proving pnpm 11 cannot acquire install or mutation verbs.
 
 ## Package and App Baseline
 

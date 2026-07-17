@@ -19,7 +19,7 @@ const OPENAPI_PATH = "packages/api-contracts/openapi/storefront-api.v1.openapi.j
 const COMPAT_BASELINE_PATH = "packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json";
 const SERVICE_OPENAPI_PATH = "packages/api-contracts/openapi/core-service.v1.openapi.json";
 const SERVICE_COMPAT_BASELINE_PATH = "packages/api-contracts/openapi/core-service.v1.compat-baseline.json";
-const FROZEN_STOREFRONT_COMPAT_BASELINE_SHA256 = "sha256:4a66041a7fee4abda0ccedf15eb0817eab4adca6df423b888e3ebf31b447d2fa";
+const FROZEN_STOREFRONT_COMPAT_BASELINE_SHA256 = "sha256:9382b8ee1112e5e7eef5f7a95ac54eb7991aaea454d38738290e77a3e3ba4c10";
 const FROZEN_SERVICE_COMPAT_BASELINE_SHA256 = "sha256:3f3ae13f5d469f2881234a0d942316bef60dfb77b607a9bf621f8965856071dd";
 const LEGACY_OPENAPI_ALIAS_PATH = "packages/api-contracts/openapi/core.v1.json";
 const LEGACY_COMPAT_ALIAS_PATH = "packages/api-contracts/openapi/core.v1.compat-baseline.json";
@@ -53,7 +53,6 @@ const V2_029_UPLOAD_OPERATIONS = [
   { path: "/v1/internal/uploads/{upload_id}/ready-for-parse", method: "get", operationId: "getUploadReadyForParse", capability: "upload.ready_for_parse.read", authClass: "service_token", internal: true, hidden: true, idempotency: "" },
   { path: "/v1/internal/uploads/{upload_id}/ready-image", method: "get", operationId: "getUploadReadyImage", capability: "upload.ready_image.read", authClass: "service_token", internal: true, hidden: true, idempotency: "" },
   { path: "/v1/internal/uploads/variant-origin/{variant_ref}", method: "get", operationId: "getUploadVariantOrigin", capability: "upload.variant_origin.read", authClass: "service_token", internal: true, hidden: true, idempotency: "" },
-  { path: "/v1/internal/uploads/variant-authorize/{variant_ref}", method: "get", operationId: "authorizeUploadVariantOrigin", capability: "upload.variant_origin.read", authClass: "service_token", internal: true, hidden: true, idempotency: "" },
 ];
 const V2_029_UPLOAD_PROBLEM_CONTRACTS = new Map([
   ["upload.kind_not_allowed", { status: 422, retryable: false }],
@@ -2178,7 +2177,10 @@ function parseV2029RouteMigrationRows(sql) {
       killSwitchAllowed: killSwitchAllowed.toLowerCase() === "true",
     });
   }
-  return rows;
+  const archivedRouteIDs = new Set([...sql.matchAll(
+    /UPDATE\s+api_route_version[\s\S]*?SET[\s\S]*?status\s*=\s*'archived'[\s\S]*?WHERE\s+route_version_id\s*=\s*'([^']+)'[\s\S]*?;/gi,
+  )].map((match) => match[1]));
+  return rows.filter((row) => !archivedRouteIDs.has(row.routeVersionID));
 }
 
 function operationHasRequiredHeader(operation, openapi, name) {

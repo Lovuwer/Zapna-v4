@@ -359,7 +359,7 @@ function variantCacheServiceContractIsExact(service: ComposeService | undefined,
   const corePublicBaseURL = new Map(environmentEntries(core?.environment)).get("ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL");
   return JSON.stringify(service.cap_drop) === JSON.stringify(["ALL"]) &&
     Array.isArray(service.security_opt) && service.security_opt.includes("no-new-privileges:true") &&
-    hasExactVolume(service.volumes, "v2_029_variant_cache", "/var/cache/nginx") &&
+    !/(?:cache-mode-(?:on|off)|\/var\/cache\/nginx|\bpurge\b)/.test(serialized) &&
     Array.isArray(service.tmpfs) && service.tmpfs.some((mount) => String(mount).startsWith("/etc/nginx/conf.d:")) &&
     typeof publicBaseURL === "string" && publicBaseURL.startsWith("https://") && publicBaseURL === corePublicBaseURL &&
     !/(?:seaweed|openbao|postgres|clamd|s3[_-]?(?:credential|key)|object[_-]?key)/.test(serialized);
@@ -369,11 +369,6 @@ function variantCachePublicPortIsExact(value: unknown): boolean {
   if (!Array.isArray(value) || value.length !== 1) return false;
   if (value[0] === "443:8443") return true;
   return isObject(value[0]) && String(value[0].published) === "443" && Number(value[0].target) === 8443 && value[0].protocol === "tcp";
-}
-
-function hasExactVolume(value: unknown, source: string, target: string): boolean {
-  if (!Array.isArray(value)) return false;
-  return value.some((mount) => mount === `${source}:${target}` || (isObject(mount) && mount.source === source && mount.target === target));
 }
 
 function networkNames(value: unknown): string[] {

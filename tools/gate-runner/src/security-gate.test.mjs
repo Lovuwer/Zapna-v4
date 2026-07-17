@@ -9,6 +9,7 @@ import {
   APPROVED_SECURITY_SCANNERS,
   collectSpecSecurityChecks,
   collectV2029SecurityChecks,
+  PNPM_AUDIT_COMPATIBILITY,
   runSecurityScannerChecks,
   validateSuppressionLedger,
   validateV2029EvidenceArtifact,
@@ -29,6 +30,42 @@ test("checked-in scanner policy JSON matches runtime scanner order", async () =>
 		policy.scanners.map((scanner) => scanner.id),
 		APPROVED_SECURITY_SCANNERS.map((scanner) => scanner.id),
 	);
+});
+
+test("pnpm 11.4.0 is the exact audit-only compatibility runner and cannot mutate the workspace", async () => {
+  const scanner = APPROVED_SECURITY_SCANNERS.find((candidate) => candidate.id === "pnpm-audit");
+  const args = scanner.args({});
+  const policy = JSON.parse(await readFile("security/scanner-policy.json", "utf8"));
+  const policyScanner = policy.scanners.find((candidate) => candidate.id === "pnpm-audit");
+  const packageManifest = JSON.parse(await readFile("package.json", "utf8"));
+  const runtimeSource = await readFile("tools/gate-runner/src/security-gate.mjs", "utf8");
+  const sourceSpec = await readFile("specs/V2-001-repo-infrastructure-phase-0-scaffold.md", "utf8");
+  const plan = await readFile("docs/plans/V2-001-03-ci-security-branch-protection.md", "utf8");
+  const runbook = await readFile("docs/runbooks/security/dependency-vulnerability.md", "utf8");
+  const exactCommand = "corepack pnpm@11.4.0 --pm-on-fail=ignore audit --json";
+
+  assert.deepEqual(PNPM_AUDIT_COMPATIBILITY, {
+    version: "11.4.0",
+    command: exactCommand,
+    corepackArgs: ["pnpm@11.4.0", "--pm-on-fail=ignore", "audit", "--json"],
+  });
+  assert.deepEqual(args, process.platform === "win32"
+    ? ["/d", "/s", "/c", exactCommand]
+    : PNPM_AUDIT_COMPATIBILITY.corepackArgs);
+  assert.equal(packageManifest.packageManager, "pnpm@10.12.1");
+  assert.equal(policyScanner.version, "11.4.0");
+  assert.equal(policyScanner.command, exactCommand);
+  assert.equal(policy.scanners.filter((candidate) => candidate.command.includes("pnpm@11")).length, 1);
+  assert.equal(runtimeSource.split("pnpm@11.4.0").length - 1, 1);
+  assert.doesNotMatch(`${exactCommand} ${args.join(" ")}`, /--ignore-registry-errors|\b(?:install|add|update|upgrade|remove|unlink|link|import|rebuild|run|exec|dlx|deploy|publish|pack)\b/);
+  for (const document of [sourceSpec, plan]) {
+    assert.match(document, /pnpm\/pnpm#11265/);
+    assert.match(document, /Platform\/SRE.*Security|Security.*Platform\/SRE/s);
+    assert.match(document, /corepack pnpm@11\.4\.0 --pm-on-fail=ignore audit --json/);
+    assert.match(document, /(?:must not use|or use) `--ignore-registry-errors`/);
+  }
+  assert.match(runbook, /corepack pnpm@11\.4\.0 --pm-on-fail=ignore audit --json/);
+  assert.doesNotMatch(runbook, /`corepack pnpm audit --json`/);
 });
 
 test("syft scanner excludes generated dependency and security artifact directories", () => {
@@ -402,6 +439,7 @@ test("V2-029 Gitleaks exceptions are exact historical hostile-fixture fingerprin
   const fingerprints = [
     "50e15a9cf753a40b24e64fa6fe63adbed573d49e:tools/gate-runner/src/security-gate.test.mjs:aws-access-token:212",
     "f8e9f55759e0b4883dae699b78bda921ebfb1250:services/core/internal/testsupport/providerfixture/fixture_test.go:generic-api-key:56",
+    "14dc376e11311e3fb5fff177aa07dca032814a83:services/core/cmd/core/upload_variant_origin_runtime_test.go:generic-api-key:86",
   ];
   const activeLines = ignore.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
 

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { X509Certificate, createHash, createPrivateKey } from "node:crypto";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { parse as parseYAML, stringify as stringifyYAML } from "yaml";
@@ -57,6 +57,51 @@ function seaweedInspectionFixture(seaweedPatch) {
       labels: seaweedPatch.expectedSeaweedPatchImageLabels(provenance),
     },
   };
+}
+
+function executeSuccessfulSyntheticTestUp(synthetic, seaweedPatch, secretsRoot, reportFile) {
+  const image = seaweedInspectionFixture(seaweedPatch);
+  const runningImageID = `sha256:${"a".repeat(64)}`;
+  const containerID = "c".repeat(64);
+  const binarySHA256 = "d".repeat(64);
+  return synthetic.executeSyntheticTestUp({
+    composePath: compose,
+    composePaths: [compose, testCompose],
+    secretsRoot,
+    reportFile,
+    repoRoot,
+  }, {
+    run(command) {
+      if (command.phase_id === "synthetic.openbao_initialized") {
+        return { exitCode: 0, stdout: JSON.stringify({ unseal_keys_b64: ["synthetic-unseal-share"], root_token: "synthetic-root-token" }) };
+      }
+      if (command.phase_id === "synthetic.seaweed_patch_image_verified") return { exitCode: 0, stdout: `${JSON.stringify(image.inspection)}\n` };
+      if (command.phase_id === "synthetic.seaweed_built_binary_verified" || command.phase_id === "synthetic.seaweed_runtime_binary_verified") {
+        return { exitCode: 0, stdout: `${binarySHA256}  /usr/bin/weed\n` };
+      }
+      if (command.phase_id === "synthetic.seaweed_bootstrap_image_verified") return { exitCode: 0, stdout: `${image.imageID}\n` };
+      if (command.phase_id === "synthetic.seaweed_runtime_container_recorded") {
+        const project = command.argv[command.argv.indexOf("--project-name") + 1];
+        return { exitCode: 0, stdout: `${JSON.stringify({
+          ID: containerID, Project: project, Service: "seaweed", State: "running", Health: "healthy", Name: `${project}-seaweed-1`,
+        })}\n` };
+      }
+      if (command.phase_id === "synthetic.seaweed_runtime_image_verified") {
+        return { exitCode: 0, stdout: `${JSON.stringify({ container_id: containerID, image_id: runningImageID })}\n` };
+      }
+      if (command.phase_id === "synthetic.seaweed_runtime_labels_verified") {
+        return { exitCode: 0, stdout: `${JSON.stringify({ ...image.inspection, image_id: runningImageID })}\n` };
+      }
+      return { exitCode: 0, stdout: "" };
+    },
+    provisionOpenBao(options) {
+      writeFileSync(options.runtimeTokenPath, "SYNTHETIC_runtime_token_sentinel_value\n", { mode: 0o600 });
+      return {
+        schema_version: "v2-029.operator.v1", command: "provision-openbao", ok: true, failed_phase_ids: [],
+        phases: [{ phase_id: "openbao.runtime_token_written", ok: true, exit_code: 0 }],
+      };
+    },
+  });
 }
 
 const driftedOverrideMutations = {
@@ -126,32 +171,106 @@ test("frozen synthetic topology binds every named resource to the path-derived s
   }
 });
 
-test("cache verification loads only the validated frozen synthetic runtime authority", async () => {
+test("original Compose authority rejects coordinated replacement and materializes private exact bytes with cleanup", async () => {
   const synthetic = await import("./upload-rc-synthetic.ts");
   const composePolicy = await import("./upload-rc-synthetic-compose.ts");
   const composeAuthority = await import("./upload-rc-synthetic-authority.ts");
-  const stack = await import("./upload-rc-stack.ts");
-  assert.equal(typeof stack.loadCacheVerificationRuntime, "function");
-  const parent = mkdtempSync(join(tmpdir(), "v2-029-cache-runtime-authority-red-"));
-  const template = join(parent, "template");
+  const parent = mkdtempSync(join(tmpdir(), "v2-029-original-authority-red-"));
+  const secretsRoot = join(parent, "secrets");
+  synthetic.generateSyntheticFixtureRoot(secretsRoot, repoRoot);
+  const marker = JSON.parse(readFileSync(join(secretsRoot, "synthetic-fixture.json"), "utf8"));
   try {
-    synthetic.generateSyntheticFixtureRoot(template, repoRoot);
-    writeFileSync(join(template, "openbao_transit_token"), "SYNTHETIC_cache_runtime_authority_token\n", { mode: 0o600 });
-    const marker = JSON.parse(readFileSync(join(template, "synthetic-fixture.json"), "utf8"));
     const authority = composeAuthority.freezeSyntheticComposeAuthority(
-      template,
+      secretsRoot,
       marker.synthetic_instance_id,
-      composePolicy.renderSyntheticComposeOverride(compose, testCompose, template),
+      composePolicy.renderSyntheticComposeOverride(compose, testCompose, secretsRoot),
       repoRoot,
     );
+    assert.deepEqual(authority.proof, {
+      base_sha256: createHash("sha256").update(authority.baseComposeJSON).digest("hex"),
+      merged_sha256: createHash("sha256").update(authority.mergedComposeJSON).digest("hex"),
+    });
+
+    let materializedPath;
+    assert.equal(composeAuthority.withMaterializedSyntheticComposeAuthority(
+      authority,
+      "merged",
+      secretsRoot,
+      repoRoot,
+      (path) => {
+        materializedPath = path;
+        assert.notEqual(path, authority.mergedPath);
+        assert.equal(readFileSync(path, "utf8"), authority.mergedComposeJSON);
+        return "validated";
+      },
+    ), "validated");
+    assert.equal(existsSync(materializedPath), false);
+
+    let failedMaterializedPath;
+    assert.throws(() => composeAuthority.withMaterializedSyntheticComposeAuthority(
+      authority,
+      "base",
+      secretsRoot,
+      repoRoot,
+      (path) => {
+        failedMaterializedPath = path;
+        throw new Error("callback failure");
+      },
+    ));
+    assert.equal(existsSync(failedMaterializedPath), false);
+
+    let driftedFailedMaterializedPath;
+    assert.throws(() => composeAuthority.withMaterializedSyntheticComposeAuthority(
+      authority,
+      "base",
+      secretsRoot,
+      repoRoot,
+      (path) => {
+        driftedFailedMaterializedPath = path;
+        rewritePrivateAuthority(path, "{}\n");
+        throw new Error("callback failure");
+      },
+    ), /materialized/i);
+    assert.equal(existsSync(driftedFailedMaterializedPath), false);
+
+    coordinatedReplaceAuthority(secretsRoot, marker.synthetic_instance_id);
+    const replacement = composeAuthority.validateSyntheticComposeAuthority(secretsRoot, marker.synthetic_instance_id, repoRoot);
+    assert.notDeepEqual(replacement.proof, authority.proof);
+    assert.throws(() => composeAuthority.validateSyntheticComposeAuthority(
+      secretsRoot,
+      marker.synthetic_instance_id,
+      repoRoot,
+      authority.proof,
+    ), /original|changed|manifest/i);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test("variant-origin verification loads only the validated frozen synthetic runtime authority", async () => {
+  const synthetic = await import("./upload-rc-synthetic.ts");
+  const composeAuthority = await import("./upload-rc-synthetic-authority.ts");
+  const seaweedPatch = await import("./upload-rc-seaweed-patch.ts");
+  const stack = await import("./upload-rc-stack.ts");
+  assert.equal(typeof stack.loadVariantOriginVerificationRuntime, "function");
+  const parent = mkdtempSync(join(tmpdir(), "v2-029-origin-runtime-authority-red-"));
+  const template = join(parent, "template");
+  const artifactRoot = join(parent, "artifacts");
+  const stackReportFile = join(artifactRoot, "rc-stack-report.json");
+  try {
+    mkdirSync(template, { mode: 0o700 });
+    mkdirSync(artifactRoot, { mode: 0o700 });
+    const up = executeSuccessfulSyntheticTestUp(synthetic, seaweedPatch, template, stackReportFile);
+    assert.equal(up.ok, true);
+    const authority = composeAuthority.validateSyntheticComposeAuthority(template, up.synthetic_instance_id, repoRoot);
     const options = {
       composePath: compose,
       testComposePath: testCompose,
       secretsRoot: template,
-      reportFile: join(parent, "cache-verification.json"),
-      requireHitAuthorization: true,
+      stackReportFile,
+      reportFile: join(artifactRoot, "variant-origin-report.json"),
     };
-    const runtime = stack.loadCacheVerificationRuntime(options, repoRoot);
+    const runtime = stack.loadVariantOriginVerificationRuntime(options, repoRoot);
     assert.deepEqual(runtime.composePaths, [authority.mergedPath]);
     assert.equal(runtime.projectName, `zapna-v2-029-synthetic-${createHash("sha256").update(resolve(template)).digest("hex").slice(0, 12)}`);
     assert.deepEqual(runtime.composeProfiles, ["synthetic-test"]);
@@ -160,12 +279,12 @@ test("cache verification loads only the validated frozen synthetic runtime autho
     const missing = join(parent, "missing");
     cpSync(template, missing, { recursive: true });
     for (const filename of ["synthetic-compose-base.snapshot.json", "synthetic-compose-merged.snapshot.json", "synthetic-compose-authority.json"]) rmSync(join(missing, filename));
-    assert.throws(() => stack.loadCacheVerificationRuntime({ ...options, secretsRoot: missing }, repoRoot));
+    assert.throws(() => stack.loadVariantOriginVerificationRuntime({ ...options, secretsRoot: missing }, repoRoot));
 
     const tampered = join(parent, "tampered");
     cpSync(template, tampered, { recursive: true });
     rewritePrivateAuthority(join(tampered, "synthetic-compose-merged.snapshot.json"), `${readFileSync(join(tampered, "synthetic-compose-merged.snapshot.json"), "utf8")} `);
-    assert.throws(() => stack.loadCacheVerificationRuntime({ ...options, secretsRoot: tampered }, repoRoot));
+    assert.throws(() => stack.loadVariantOriginVerificationRuntime({ ...options, secretsRoot: tampered }, repoRoot));
 
     const mismatched = join(parent, "mismatched");
     cpSync(template, mismatched, { recursive: true });
@@ -174,7 +293,7 @@ test("cache verification loads only the validated frozen synthetic runtime autho
       synthetic: true,
       synthetic_instance_id: `syn-${"f".repeat(32)}`,
     })}\n`);
-    assert.throws(() => stack.loadCacheVerificationRuntime({ ...options, secretsRoot: mismatched }, repoRoot));
+    assert.throws(() => stack.loadVariantOriginVerificationRuntime({ ...options, secretsRoot: mismatched }, repoRoot));
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }
@@ -317,6 +436,9 @@ test("test-up and rollback execute the frozen verified topology after the caller
         if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
           return { exitCode: 0, stdout: `${JSON.stringify(seaweedImage.inspection)}\n` };
         }
+        if (command.phase_id === "synthetic.seaweed_built_binary_verified") {
+          return { exitCode: 0, stdout: `${"d".repeat(64)}  /usr/bin/weed\n` };
+        }
         return { exitCode: command.phase_id === "synthetic.openbao_started" ? 17 : 0, stdout: "" };
       },
     });
@@ -326,6 +448,7 @@ test("test-up and rollback execute the frozen verified topology after the caller
     assert.deepEqual(executedAuthorities.map(({ phaseID }) => phaseID), [
       "synthetic.seaweed_patch_built",
       "synthetic.seaweed_patch_image_verified",
+      "synthetic.seaweed_built_binary_verified",
       "synthetic.openbao_started",
       "synthetic.rollback_stack_stopped",
     ]);
@@ -334,12 +457,16 @@ test("test-up and rollback execute the frozen verified topology after the caller
         assert.equal(authority.composeFiles.length, 0);
         continue;
       }
+      if (authority.phaseID === "synthetic.seaweed_built_binary_verified") {
+        assert.equal(authority.composeFiles.length, 0);
+        continue;
+      }
       assert.equal(authority.composeFiles.length, 1, authority.phaseID);
       assert.equal(authority.argv.includes(compose), false, authority.phaseID);
       assert.equal(authority.argv.includes(mutableTestCompose), false, authority.phaseID);
-      const relativeSnapshot = relative(resolve(secretsRoot), resolve(authority.composeFiles[0]));
-      assert.equal(relativeSnapshot.startsWith("..") || isAbsolute(relativeSnapshot), false, authority.phaseID);
+      assert.notEqual(authority.composeFiles[0], join(secretsRoot, "synthetic-compose-merged.snapshot.json"), authority.phaseID);
       assert.equal(authority.sources[0].includes('"privileged":true'), false, authority.phaseID);
+      assert.equal(existsSync(authority.composeFiles[0]), false, authority.phaseID);
     }
     assert.equal(existsSync(secretsRoot), false);
   } finally {
@@ -359,7 +486,7 @@ test("test-down uses only the base Compose topology when the override has drifte
   synthetic.generateSyntheticFixtureRoot(secretsRoot, repoRoot);
   const marker = JSON.parse(readFileSync(join(secretsRoot, "synthetic-fixture.json"), "utf8"));
   const renderedAuthority = composePolicy.renderSyntheticComposeOverride(compose, testCompose, secretsRoot);
-  composeAuthority.freezeSyntheticComposeAuthority(
+  const authority = composeAuthority.freezeSyntheticComposeAuthority(
     secretsRoot,
     marker.synthetic_instance_id,
     renderedAuthority,
@@ -377,7 +504,11 @@ test("test-down uses only the base Compose topology when the override has drifte
       repoRoot,
     }, {
       run(command) {
-        calls.push(command);
+        const composeFileIndex = command.argv.indexOf("-f");
+        calls.push({
+          ...command,
+          composeSource: composeFileIndex === -1 ? undefined : readFileSync(command.argv[composeFileIndex + 1], "utf8"),
+        });
         return { exitCode: 0, stdout: "" };
       },
     });
@@ -387,7 +518,10 @@ test("test-down uses only the base Compose topology when the override has drifte
     assert.equal(calls[0].argv.includes(driftedTestCompose), false);
     const composeFileIndex = calls[0].argv.indexOf("-f");
     assert.notEqual(composeFileIndex, -1);
-    assert.equal(calls[0].argv[composeFileIndex + 1], join(secretsRoot, "synthetic-compose-base.snapshot.json"));
+    const materializedPath = calls[0].argv[composeFileIndex + 1];
+    assert.notEqual(materializedPath, authority.basePath);
+    assert.equal(calls[0].composeSource, authority.baseComposeJSON);
+    assert.equal(existsSync(materializedPath), false);
     assert.equal(existsSync(secretsRoot), false);
   } finally {
     rmSync(parent, { recursive: true, force: true });
@@ -521,6 +655,25 @@ function rewritePrivateAuthority(path, source) {
   chmodSync(path, 0o400);
 }
 
+function coordinatedReplaceAuthority(root, instanceID) {
+  const basePath = join(root, "synthetic-compose-base.snapshot.json");
+  const mergedPath = join(root, "synthetic-compose-merged.snapshot.json");
+  const baseSource = reorderedCanonicalJSON(readFileSync(basePath, "utf8"));
+  const mergedSource = reorderedCanonicalJSON(readFileSync(mergedPath, "utf8"));
+  rewritePrivateAuthority(basePath, baseSource);
+  rewritePrivateAuthority(mergedPath, mergedSource);
+  rewritePrivateAuthority(join(root, "synthetic-compose-authority.json"), `${JSON.stringify({
+    schema_version: "v2-029.synthetic-compose-authority.v1",
+    synthetic_instance_id: instanceID,
+    base_sha256: createHash("sha256").update(baseSource).digest("hex"),
+    merged_sha256: createHash("sha256").update(mergedSource).digest("hex"),
+  })}\n`);
+}
+
+function reorderedCanonicalJSON(source) {
+  return `${JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(source)).reverse()))}\n`;
+}
+
 test("generate-test-secrets creates bounded SAN-correct SYNTHETIC fixtures with a distinct synthetic instance identity", () => {
   const parent = mkdtempSync(join(tmpdir(), "v2-029-synthetic-red-"));
   const root = join(parent, "secrets");
@@ -591,6 +744,9 @@ test("synthetic lifecycle binds exact up/down report schemas to one synthetic in
   const calls = [];
   const secrets = ["synthetic-unseal-share-sentinel-value", "synthetic-root-token-sentinel-value"];
   const seaweedImageID = `sha256:${"b".repeat(64)}`;
+  const seaweedRunningImageID = `sha256:${"a".repeat(64)}`;
+  const seaweedContainerID = "c".repeat(64);
+  const seaweedBinarySHA256 = "d".repeat(64);
   const seaweedProvenance = seaweedPatch.verifySeaweedPatchProvenance(repoRoot);
   const seaweedInspection = JSON.stringify({
     image_id: seaweedImageID,
@@ -607,13 +763,36 @@ test("synthetic lifecycle binds exact up/down report schemas to one synthetic in
       repoRoot,
     }, {
       run(command) {
-        calls.push(command);
+        const composeFileIndex = command.argv.indexOf("-f");
+        calls.push({
+          ...command,
+          composeSource: composeFileIndex === -1 ? undefined : readFileSync(command.argv[composeFileIndex + 1], "utf8"),
+        });
         if (command.phase_id === "synthetic.openbao_initialized") {
           return { exitCode: 0, stdout: JSON.stringify({ unseal_keys_b64: [secrets[0]], root_token: secrets[1] }) };
         }
         if (command.phase_id === "synthetic.seaweed_patch_image_verified") return { exitCode: 0, stdout: `${seaweedInspection}\n` };
-        if (command.phase_id === "synthetic.seaweed_bootstrap_image_verified" || command.phase_id === "synthetic.seaweed_runtime_image_verified") {
+        if (command.phase_id === "synthetic.seaweed_built_binary_verified" || command.phase_id === "synthetic.seaweed_runtime_binary_verified") {
+          return { exitCode: 0, stdout: `${seaweedBinarySHA256}  /usr/bin/weed\n` };
+        }
+        if (command.phase_id === "synthetic.seaweed_bootstrap_image_verified") {
           return { exitCode: 0, stdout: `${seaweedImageID}\n` };
+        }
+        if (command.phase_id === "synthetic.seaweed_runtime_container_recorded") {
+          return { exitCode: 0, stdout: `${JSON.stringify({
+            ID: seaweedContainerID,
+            Project: command.argv[command.argv.indexOf("--project-name") + 1],
+            Service: "seaweed",
+            State: "running",
+            Health: "healthy",
+            Name: `${command.argv[command.argv.indexOf("--project-name") + 1]}-seaweed-1`,
+          })}\n` };
+        }
+        if (command.phase_id === "synthetic.seaweed_runtime_image_verified") {
+          return { exitCode: 0, stdout: `${JSON.stringify({ container_id: seaweedContainerID, image_id: seaweedRunningImageID })}\n` };
+        }
+        if (command.phase_id === "synthetic.seaweed_runtime_labels_verified") {
+          return { exitCode: 0, stdout: `${JSON.stringify({ ...JSON.parse(seaweedInspection), image_id: seaweedRunningImageID })}\n` };
         }
         return { exitCode: 0, stdout: "" };
       },
@@ -643,13 +822,29 @@ test("synthetic lifecycle binds exact up/down report schemas to one synthetic in
     }
     const retainedUp = JSON.parse(readFileSync(upReportPath, "utf8"));
     assert.equal(retainedUp.ok, true);
-    assert.deepEqual(Object.keys(retainedUp).sort(), ["command", "failed_phase_ids", "ok", "phases", "schema_version", "synthetic_instance_id"]);
+    assert.deepEqual(Object.keys(retainedUp).sort(), [
+      "command", "failed_phase_ids", "ok", "phases", "schema_version", "seaweed_runtime_proof",
+      "synthetic_authority_proof", "synthetic_instance_id",
+    ]);
     assert.equal(retainedUp.synthetic_instance_id, fixtureMarker.synthetic_instance_id);
+    assert.deepEqual(retainedUp.synthetic_authority_proof, {
+      base_sha256: composeAuthorityManifest.base_sha256,
+      merged_sha256: composeAuthorityManifest.merged_sha256,
+      fixture_authority_sha256: retainedUp.synthetic_authority_proof.fixture_authority_sha256,
+    });
+    assert.match(retainedUp.synthetic_authority_proof.fixture_authority_sha256, /^[a-f0-9]{64}$/);
+    assert.deepEqual(retainedUp.seaweed_runtime_proof, {
+      container_id: seaweedContainerID,
+      built_image_id: seaweedImageID,
+      running_image_id: seaweedRunningImageID,
+      weed_binary_sha256: seaweedBinarySHA256,
+    });
     assert.doesNotMatch(JSON.stringify(retainedUp), new RegExp(secrets.join("|")));
     assert.equal(JSON.stringify(retainedUp).includes(secretsRoot), false);
     assert.deepEqual(calls.map((call) => call.phase_id), [
       "synthetic.seaweed_patch_built",
       "synthetic.seaweed_patch_image_verified",
+      "synthetic.seaweed_built_binary_verified",
       "synthetic.openbao_started",
       "synthetic.openbao_zero_swap_verified",
       "synthetic.openbao_initialized",
@@ -659,15 +854,37 @@ test("synthetic lifecycle binds exact up/down report schemas to one synthetic in
       "synthetic.storage_bootstrap_stopped",
       "synthetic.storage_bootstrap_removed",
       "synthetic.stack_started",
+      "synthetic.seaweed_runtime_container_recorded",
       "synthetic.seaweed_runtime_image_verified",
+      "synthetic.seaweed_runtime_labels_verified",
+      "synthetic.seaweed_runtime_binary_verified",
     ]);
     const stackStart = calls.find((call) => call.phase_id === "synthetic.stack_started");
     assert.deepEqual(stackStart.argv.slice(stackStart.argv.indexOf("--wait")), [
       "--wait", "openbao", "postgres", "seaweed", "storage-ingress", "clamd", "database-migrate", "upload-cache-candidate", "core", "variant-cache",
-    ], "the isolated lifecycle must leave the complete cache runtime running");
+    ], "the isolated lifecycle must leave the complete variant-origin runtime running");
     for (const command of calls) {
       if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
         assert.deepEqual(command.argv, ["image", "inspect", "--format", seaweedPatch.uploadRCSeaweedImageInspectFormat, seaweedPatch.uploadRCSeaweedPatchedImage]);
+        continue;
+      }
+      if (command.phase_id === "synthetic.seaweed_built_binary_verified") {
+        assert.equal(command.argv[0], "run");
+        assert.equal(command.argv.at(-2), seaweedImageID);
+        continue;
+      }
+      if (command.phase_id === "synthetic.seaweed_runtime_image_verified") {
+        assert.deepEqual(command.argv, [
+          "container", "inspect", "--format", seaweedPatch.uploadRCSeaweedContainerInspectFormat, seaweedContainerID,
+        ]);
+        continue;
+      }
+      if (command.phase_id === "synthetic.seaweed_runtime_labels_verified") {
+        assert.deepEqual(command.argv.slice(-2), [seaweedPatch.uploadRCSeaweedImageInspectFormat, seaweedRunningImageID]);
+        continue;
+      }
+      if (command.phase_id === "synthetic.seaweed_runtime_binary_verified") {
+        assert.deepEqual(command.argv, ["exec", seaweedContainerID, "sha256sum", "/usr/bin/weed"]);
         continue;
       }
       assert.ok(command.argv.includes("--project-name"));
@@ -676,7 +893,10 @@ test("synthetic lifecycle binds exact up/down report schemas to one synthetic in
       assert.equal(command.argv.includes(testCompose), false);
       const composeFileIndex = command.argv.indexOf("-f");
       assert.notEqual(composeFileIndex, -1);
-      assert.equal(command.argv[composeFileIndex + 1], join(secretsRoot, "synthetic-compose-merged.snapshot.json"));
+      const materializedPath = command.argv[composeFileIndex + 1];
+      assert.notEqual(materializedPath, join(secretsRoot, "synthetic-compose-merged.snapshot.json"));
+      assert.equal(command.composeSource, readFileSync(join(secretsRoot, "synthetic-compose-merged.snapshot.json"), "utf8"));
+      assert.equal(existsSync(materializedPath), false);
     }
 
     const downCalls = [];
@@ -690,19 +910,166 @@ test("synthetic lifecycle binds exact up/down report schemas to one synthetic in
       secretsRoot,
       reportFile: downReportPath,
       repoRoot,
-    }, { run(command) { downCalls.push(command); return { exitCode: 0, stdout: "" }; } });
+    }, { run(command) {
+      const composeFileIndex = command.argv.indexOf("-f");
+      downCalls.push({
+        ...command,
+        composeSource: composeFileIndex === -1 ? undefined : readFileSync(command.argv[composeFileIndex + 1], "utf8"),
+      });
+      return { exitCode: 0, stdout: "" };
+    } });
     assert.equal(down.ok, true);
     assert.equal(downCalls.length, 1);
     assert.ok(downCalls[0].argv.includes("synthetic-test"));
     assert.ok(downCalls[0].argv.includes("operator-bootstrap"));
     assert.ok(downCalls[0].argv.includes("verification"));
     assert.deepEqual(downCalls[0].argv.slice(-3), ["down", "--volumes", "--remove-orphans"]);
-    assert.ok(downCalls[0].argv.includes(join(secretsRoot, "synthetic-compose-base.snapshot.json")));
+    const downComposePath = downCalls[0].argv[downCalls[0].argv.indexOf("-f") + 1];
+    assert.notEqual(downComposePath, join(secretsRoot, "synthetic-compose-base.snapshot.json"));
+    assert.equal(downCalls[0].composeSource, JSON.stringify(cleanupModel) + "\n");
+    assert.equal(existsSync(downComposePath), false);
     assert.equal(existsSync(secretsRoot), false);
     const retainedDown = JSON.parse(readFileSync(downReportPath, "utf8"));
     assert.equal(retainedDown.ok, true);
     assert.deepEqual(Object.keys(retainedDown).sort(), ["command", "failed_phase_ids", "ok", "phases", "schema_version", "synthetic_instance_id"]);
     assert.equal(retainedDown.synthetic_instance_id, fixtureMarker.synthetic_instance_id);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test("test-up refuses successful runtime proof when the running image labels or binary differ from the trusted build", async () => {
+  const synthetic = await import("./upload-rc-synthetic.ts");
+  const seaweedPatch = await import("./upload-rc-seaweed-patch.ts");
+  const image = seaweedInspectionFixture(seaweedPatch);
+  const builtImageID = image.inspection.image_id;
+  const containerID = "c".repeat(64);
+  for (const mutation of ["label-mismatch", "binary-mismatch"]) {
+    const parent = mkdtempSync(join(tmpdir(), "v2-029-runtime-proof-red-"));
+    const secretsRoot = join(parent, "secrets");
+    const artifactRoot = join(parent, "artifacts");
+    mkdirSync(secretsRoot);
+    mkdirSync(artifactRoot);
+    try {
+      const report = synthetic.executeSyntheticTestUp({
+        composePath: compose,
+        composePaths: [compose, testCompose],
+        secretsRoot,
+        reportFile: join(artifactRoot, "rc-stack-report.json"),
+        repoRoot,
+      }, {
+        run(command) {
+          if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
+            return { exitCode: 0, stdout: `${JSON.stringify(image.inspection)}\n` };
+          }
+          if (command.phase_id === "synthetic.seaweed_built_binary_verified") {
+            return { exitCode: 0, stdout: `${"d".repeat(64)}  /usr/bin/weed\n` };
+          }
+          if (command.phase_id === "synthetic.openbao_initialized") {
+            return {
+              exitCode: 0,
+              stdout: JSON.stringify({
+                unseal_keys_b64: ["synthetic-unseal-share-sentinel-value"],
+                root_token: "synthetic-root-token-sentinel-value",
+              }),
+            };
+          }
+          if (command.phase_id === "synthetic.seaweed_bootstrap_image_verified") {
+            return { exitCode: 0, stdout: `${builtImageID}\n` };
+          }
+          if (command.phase_id === "synthetic.seaweed_runtime_container_recorded") {
+            const project = command.argv[command.argv.indexOf("--project-name") + 1];
+            return { exitCode: 0, stdout: `${JSON.stringify({
+              ID: containerID,
+              Project: project,
+              Service: "seaweed",
+              State: "running",
+              Health: "healthy",
+              Name: `${project}-seaweed-1`,
+            })}\n` };
+          }
+          if (command.phase_id === "synthetic.seaweed_runtime_image_verified") {
+            return { exitCode: 0, stdout: `${JSON.stringify({
+              container_id: containerID,
+              image_id: `sha256:${"e".repeat(64)}`,
+            })}\n` };
+          }
+          if (command.phase_id === "synthetic.seaweed_runtime_labels_verified") {
+            const inspection = structuredClone(image.inspection);
+            inspection.image_id = `sha256:${"e".repeat(64)}`;
+            if (mutation === "label-mismatch") inspection.labels["org.opencontainers.image.revision"] = "f".repeat(40);
+            return { exitCode: 0, stdout: `${JSON.stringify(inspection)}\n` };
+          }
+          if (command.phase_id === "synthetic.seaweed_runtime_binary_verified") {
+            return { exitCode: 0, stdout: `${mutation === "binary-mismatch" ? "e".repeat(64) : "d".repeat(64)}  /usr/bin/weed\n` };
+          }
+          return { exitCode: 0, stdout: "" };
+        },
+        provisionOpenBao(options) {
+          writeFileSync(options.runtimeTokenPath, "SYNTHETIC_runtime_token_sentinel_value\n", { mode: 0o600 });
+          return {
+            schema_version: "v2-029.operator.v1",
+            command: "provision-openbao",
+            ok: true,
+            failed_phase_ids: [],
+            phases: [{ phase_id: "openbao.runtime_token_written", ok: true, exit_code: 0 }],
+          };
+        },
+      });
+      assert.equal(report.ok, false, `${mutation}: ${JSON.stringify(report)}`);
+      assert.equal("seaweed_runtime_proof" in report, false, mutation);
+      assert.equal("synthetic_authority_proof" in report, false, mutation);
+      assert.ok(report.failed_phase_ids.includes(
+        mutation === "label-mismatch" ? "synthetic.seaweed_runtime_labels_verified" : "synthetic.seaweed_runtime_binary_verified",
+      ), mutation);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  }
+});
+
+test("test-up records a bounded failure when successful command output throws before a phase fails", async () => {
+  const synthetic = await import("./upload-rc-synthetic.ts");
+  const seaweedPatch = await import("./upload-rc-seaweed-patch.ts");
+  const image = seaweedInspectionFixture(seaweedPatch);
+  const parent = mkdtempSync(join(tmpdir(), "v2-029-unrecorded-failure-red-"));
+  const secretsRoot = join(parent, "secrets");
+  const artifactRoot = join(parent, "artifacts");
+  const reportFile = join(artifactRoot, "rc-stack-report.json");
+  const secretSentinel = "SYNTHETIC_parse_secret_must_not_escape";
+  mkdirSync(secretsRoot);
+  mkdirSync(artifactRoot);
+  try {
+    const report = synthetic.executeSyntheticTestUp({
+      composePath: compose,
+      composePaths: [compose, testCompose],
+      secretsRoot,
+      reportFile,
+      repoRoot,
+    }, {
+      run(command) {
+        if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
+          return { exitCode: 0, stdout: `${JSON.stringify(image.inspection)}\n` };
+        }
+        if (command.phase_id === "synthetic.seaweed_built_binary_verified") {
+          return { exitCode: 0, stdout: `${"d".repeat(64)}  /usr/bin/weed\n` };
+        }
+        if (command.phase_id === "synthetic.openbao_initialized") {
+          return { exitCode: 0, stdout: `{"root_token":"${secretSentinel}"` };
+        }
+        return { exitCode: 0, stdout: "" };
+      },
+    });
+    assert.equal(report.ok, false);
+    assert.equal("seaweed_runtime_proof" in report, false);
+    assert.equal("synthetic_authority_proof" in report, false);
+    assert.deepEqual(report.failed_phase_ids, ["synthetic.lifecycle_failed"]);
+    assert.deepEqual(report.phases.slice(-3).map((phase) => phase.phase_id), [
+      "synthetic.lifecycle_failed", "synthetic.rollback_stack_stopped", "synthetic.rollback_secrets_removed",
+    ]);
+    const retained = readFileSync(reportFile, "utf8");
+    assert.equal(retained.includes(secretSentinel), false);
+    assert.equal(JSON.parse(retained).ok, false);
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }
@@ -757,6 +1124,9 @@ test("test-up retains validated retry authority when rollback stack teardown fai
         if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
           return { exitCode: 0, stdout: `${JSON.stringify(seaweedImage.inspection)}\n` };
         }
+        if (command.phase_id === "synthetic.seaweed_built_binary_verified") {
+          return { exitCode: 0, stdout: `${"d".repeat(64)}  /usr/bin/weed\n` };
+        }
         if (command.phase_id === "synthetic.openbao_started") {
           return { exitCode: 17, stdout: `startup failure ${secretSentinel} ${secretsRoot}` };
         }
@@ -780,6 +1150,7 @@ test("test-up retains validated retry authority when rollback stack teardown fai
       ["synthetic.seaweed_patch_source_verified", 0],
       ["synthetic.seaweed_patch_built", 0],
       ["synthetic.seaweed_patch_image_verified", 0],
+      ["synthetic.seaweed_built_binary_verified", 0],
       ["synthetic.openbao_started", 17],
       ["synthetic.rollback_stack_stopped", 29],
       ["synthetic.rollback_secrets_removed", 1],
@@ -1017,6 +1388,7 @@ test("artifact verifier binds exact successful up/cleanup schemas to one synthet
       "synthetic.seaweed_patch_source_verified",
       "synthetic.seaweed_patch_built",
       "synthetic.seaweed_patch_image_verified",
+      "synthetic.seaweed_built_binary_verified",
       "synthetic.openbao_started",
       "synthetic.openbao_zero_swap_verified",
       "synthetic.openbao_initialized",
@@ -1027,8 +1399,22 @@ test("artifact verifier binds exact successful up/cleanup schemas to one synthet
       "synthetic.storage_bootstrap_stopped",
       "synthetic.storage_bootstrap_removed",
       "synthetic.stack_started",
+      "synthetic.seaweed_runtime_container_recorded",
       "synthetic.seaweed_runtime_image_verified",
+      "synthetic.seaweed_runtime_labels_verified",
+      "synthetic.seaweed_runtime_binary_verified",
     ].map((phase_id) => ({ phase_id, ok: true, exit_code: 0 })),
+    seaweed_runtime_proof: {
+      container_id: "b".repeat(64),
+      built_image_id: `sha256:${"c".repeat(64)}`,
+      running_image_id: `sha256:${"d".repeat(64)}`,
+      weed_binary_sha256: "e".repeat(64),
+    },
+    synthetic_authority_proof: {
+      base_sha256: "1".repeat(64),
+      merged_sha256: "2".repeat(64),
+      fixture_authority_sha256: "3".repeat(64),
+    },
   };
   const cleanup = {
     schema_version: "v2-029.operator.v1",
@@ -1045,6 +1431,7 @@ test("artifact verifier binds exact successful up/cleanup schemas to one synthet
   const capabilities = {
     schema_version: "v2-029.provider-capabilities.v1",
     synthetic_instance_id: `syn-${"a".repeat(32)}`,
+    synthetic_authority_proof: { ...up.synthetic_authority_proof },
     started_at: "2026-07-14T00:00:00.000Z",
     finished_at: "2026-07-14T00:01:00.000Z",
     ok: true,
@@ -1073,25 +1460,42 @@ test("artifact verifier binds exact successful up/cleanup schemas to one synthet
       `docker.io/library/postgres:16.8-alpine@sha256:${"a".repeat(64)}`,
     ],
     command_exits: [
-      "provider.seaweed_patch_built",
+      "provider.seaweed_runtime_container_recorded",
+      "provider.seaweed_runtime_image_verified",
       "provider.seaweed_patch_image_verified",
-      "provider.seaweed_rebuilt_binary_verified",
-      "provider.seaweed_runtime_image_recorded",
       "provider.seaweed_runtime_binary_verified",
       "provider.integration_suite",
       "provider.s3_integration_pass_verified",
       "provider.ready_stock_sheet_pass_verified",
       "provider.public_boundary_pass_verified",
+      "provider.post_integration_runtime_container_verified",
+      "provider.post_integration_runtime_image_verified",
+      "provider.post_integration_runtime_labels_verified",
+      "provider.post_integration_runtime_binary_verified",
       "provider.kms_fixture_prepared",
       "provider.openbao_paused",
       "provider.kms_outage_checked",
       "provider.openbao_unpaused",
       "provider.kms_recovery_checked",
+      "provider.post_kms_runtime_container_verified",
+      "provider.post_kms_runtime_image_verified",
+      "provider.post_kms_runtime_labels_verified",
+      "provider.post_kms_runtime_binary_verified",
       "provider.slow_ingress_started",
       "provider.slow_upload_checked",
       "provider.slow_ingress_stopped",
+      "provider.final_runtime_container_verified",
+      "provider.final_runtime_image_verified",
+      "provider.final_runtime_labels_verified",
+      "provider.final_runtime_binary_verified",
     ].map((command_id) => ({ command_id, exit_code: 0 })),
   };
+  capabilities.seaweed_patch = seaweedPatch.seaweedPatchEvidence(
+    seaweedPatch.verifySeaweedPatchProvenance(repoRoot),
+    up.seaweed_runtime_proof.built_image_id,
+    up.seaweed_runtime_proof.running_image_id,
+    up.seaweed_runtime_proof.weed_binary_sha256,
+  );
   try {
     writeFileSync(join(root, "rc-stack-report.json"), JSON.stringify(up));
     writeFileSync(join(root, "provider-capabilities.json"), JSON.stringify(capabilities));
@@ -1104,6 +1508,20 @@ test("artifact verifier binds exact successful up/cleanup schemas to one synthet
     const cliResult = runCLI(["verify-artifact-root", "--root", root, "--reject-secret-material", "--report", "json"]);
     assert.equal(cliResult.status, 0, cliResult.stdout || cliResult.stderr);
     assert.equal(JSON.parse(cliResult.stdout).schema_version, "v2-029.artifact-root.v1");
+
+    for (const reportName of ["rc-stack-report.json", "provider-capabilities.json"]) {
+      for (const field of ["base_sha256", "merged_sha256", "fixture_authority_sha256"]) {
+        const source = reportName === "rc-stack-report.json" ? up : capabilities;
+        writeFileSync(join(root, reportName), JSON.stringify({
+          ...source,
+          synthetic_authority_proof: { ...source.synthetic_authority_proof, [field]: "f".repeat(64) },
+        }));
+        const mismatchedAuthority = artifacts.verifySyntheticArtifactRoot(root, repoRoot, true);
+        assert.equal(mismatchedAuthority.ok, false, `${reportName}:${field}`);
+        assert.ok(mismatchedAuthority.failed_rule_ids.includes("artifact.synthetic_authority_binding"), `${reportName}:${field}`);
+        writeFileSync(join(root, reportName), JSON.stringify(source));
+      }
+    }
 
     writeFileSync(join(root, "rc-stack-cleanup.json"), JSON.stringify({ ...cleanup, synthetic_instance_id: `syn-${"b".repeat(32)}` }));
     const mixedInstances = artifacts.verifySyntheticArtifactRoot(root, repoRoot, true);
@@ -1118,6 +1536,28 @@ test("artifact verifier binds exact successful up/cleanup schemas to one synthet
     const tamperedPatchEvidence = artifacts.verifySyntheticArtifactRoot(root, repoRoot, true);
     assert.ok(tamperedPatchEvidence.failed_rule_ids.includes("artifact.provider_capabilities_required"));
     writeFileSync(join(root, "provider-capabilities.json"), JSON.stringify(capabilities));
+
+    writeFileSync(join(root, "rc-stack-report.json"), JSON.stringify({
+      ...up,
+      seaweed_runtime_proof: { ...up.seaweed_runtime_proof, weed_binary_sha256: "f".repeat(64) },
+    }));
+    const mismatchedRuntimeProof = artifacts.verifySyntheticArtifactRoot(root, repoRoot, true);
+    assert.ok(mismatchedRuntimeProof.failed_rule_ids.includes("artifact.provider_capabilities_required"));
+    writeFileSync(join(root, "rc-stack-report.json"), JSON.stringify(up));
+
+    writeFileSync(join(root, "rc-stack-report.json"), JSON.stringify({
+      ...up,
+      seaweed_runtime_proof: { ...up.seaweed_runtime_proof, unexpected: true },
+    }));
+    const extendedRuntimeProof = artifacts.verifySyntheticArtifactRoot(root, repoRoot, true);
+    assert.ok(extendedRuntimeProof.failed_rule_ids.includes("artifact.test_up_required"));
+    writeFileSync(join(root, "rc-stack-report.json"), JSON.stringify(up));
+
+    const { synthetic_authority_proof: _omittedAuthorityProof, ...upWithoutAuthorityProof } = up;
+    writeFileSync(join(root, "rc-stack-report.json"), JSON.stringify(upWithoutAuthorityProof));
+    const missingAuthorityProof = artifacts.verifySyntheticArtifactRoot(root, repoRoot, true);
+    assert.ok(missingAuthorityProof.failed_rule_ids.includes("artifact.test_up_required"));
+    writeFileSync(join(root, "rc-stack-report.json"), JSON.stringify(up));
 
     writeFileSync(join(root, "unknown.json"), "{}\n");
     const unknown = artifacts.verifySyntheticArtifactRoot(root, repoRoot, true);

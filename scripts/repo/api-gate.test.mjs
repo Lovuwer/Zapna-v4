@@ -542,7 +542,7 @@ test("V2-029 final upload contract gate reconciles service storefront and genera
   assert.deepEqual(checks.filter((check) => check.status !== "pass"), []);
 });
 
-test("V2-029 released internal route migration stays immutable and variant routes use a later additive migration", async () => {
+test("V2-029 keeps released route migrations immutable and archives the unused authorize-only route additively", async () => {
   const repoRoot = process.cwd();
   const releasedPath = join(repoRoot, "services/core/migrations/202607100032_v2_029_internal_route_registry.sql");
   const released = await readFile(releasedPath);
@@ -554,6 +554,13 @@ test("V2-029 released internal route migration stays immutable and variant route
   assert.match(additive, /000000029208[\s\S]*variant-origin/);
   assert.match(additive, /000000029209[\s\S]*variant-authorize/);
   assert.doesNotMatch(additive, /CREATE\s+(?:OR\s+REPLACE\s+)?VIEW|ready-for-parse|ready-image/i);
+
+  const retirementPath = join(repoRoot, "services/core/migrations/202607180029_v2_029_internal_route_registry.sql");
+  const retirement = await readFile(retirementPath, "utf8");
+  assert.match(retirement, /status = 'archived'/);
+  assert.match(retirement, /route_version_id = '00000000-0000-0000-0000-000000029209'/);
+  assert.match(retirement, /2026-07-18[\s\S]*2027-01-14/);
+  assert.doesNotMatch(retirement, /\bDELETE\b/i);
 });
 
 test("V2-029 API gate rejects released migration drift and scans the additive final route state", async () => {
@@ -572,18 +579,17 @@ test("V2-029 API gate rejects released migration drift and scans the additive fi
   assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-CLIENT-BOUNDARY")?.status, "fail");
 });
 
-test("V2-029 full runtime adds both private variant routes without changing storefront clients", async () => {
+test("V2-029 full runtime exposes only the private body origin without changing storefront clients", async () => {
   const repoRoot = process.cwd();
   const service = JSON.parse(await readFile(join(repoRoot, "packages/api-contracts/openapi/core-service.v1.openapi.json"), "utf8"));
   const storefront = JSON.parse(await readFile(join(repoRoot, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
   const generatedClient = await readFile(join(repoRoot, "packages/api-client-ts/src/generated/core.ts"), "utf8");
-  for (const path of [
-    "/v1/internal/uploads/variant-origin/{variant_ref}",
-    "/v1/internal/uploads/variant-authorize/{variant_ref}",
-  ]) {
-    assert.ok(service.paths?.[path]?.get, `full runtime missing ${path}`);
-    assert.equal(storefront.paths?.[path], undefined, `storefront exposed ${path}`);
-  }
+  const originPath = "/v1/internal/uploads/variant-origin/{variant_ref}";
+  const authorizePath = "/v1/internal/uploads/variant-authorize/{variant_ref}";
+  assert.ok(service.paths?.[originPath]?.get, `full runtime missing ${originPath}`);
+  assert.equal(storefront.paths?.[originPath], undefined, `storefront exposed ${originPath}`);
+  assert.equal(service.paths?.[authorizePath], undefined, `full runtime retained ${authorizePath}`);
+  assert.equal(storefront.paths?.[authorizePath], undefined, `storefront exposed ${authorizePath}`);
   assert.doesNotMatch(generatedClient, /getUploadVariantOrigin|authorizeUploadVariantOrigin|variant-(?:origin|authorize)/);
 });
 
@@ -696,6 +702,15 @@ test("V2-029 compatibility requires the full-service baseline", async () => {
   const checks = await apiGate.checkCompatibility(root, "V2-029");
 
   assert.equal(checks.some((check) => check.code === "DRIFT-API-SERVICE-COMPAT-BASELINE" && check.status === "fail"), true);
+});
+
+test("V2-029 drift gate accepts the committed LF storefront baseline", async () => {
+  const checks = await apiGate.checkDrift(process.cwd());
+
+  assert.equal(
+    checks.find((check) => check.code === "DRIFT-OPENAPI-FROZEN-STOREFRONT-BASELINE")?.status,
+    "pass",
+  );
 });
 
 test("V2-029 compatibility rejects a silent full-service baseline refresh", async () => {

@@ -60,41 +60,44 @@ test("fails closed for public bases outside the existing HTTPS origin contract",
     "https://localhost/assets",
     "https://127.0.0.1/assets",
     " https://images.example.test/assets",
+    "https://images.example.test/.",
+    "https://images.example.test/..",
+    "https://images.example.test/assets/.",
+    "https://images.example.test/assets/..",
+    "https://images.example.test/assets/",
     "https://images.example.test/assets/%23stable",
   ]) assert.notEqual(render(invalid).status, 0, invalid);
 });
 
-test("authorizes every cache HIT and MISS before using a bounded locked uri cache", async () => {
+test("proxies each opaque variant request directly to the authenticated origin without shared caching", async () => {
   const config = await source("nginx.conf");
-  const variant = config.slice(config.indexOf("location ~ ^/variants/staging"), config.indexOf("location ~ ^/__v2_029_variant_authorize"));
+  const variant = config.slice(config.indexOf("location ~ ^/variants/staging"), config.indexOf("location /"));
 
   assert.match(variant, /if \(\$args != ""\) \{ return 400; \}/);
-  assert.match(variant, /auth_request \/__v2_029_variant_authorize\/\$1;/);
-  assert.ok(variant.indexOf("auth_request") < variant.indexOf("proxy_cache v2_029_variants"));
-  assert.match(variant, /proxy_cache_key \$uri;/);
-  assert.match(variant, /proxy_cache_lock on;/);
-  assert.match(variant, /proxy_cache_bypass \$zapna_cache_bypass;/);
-  assert.match(variant, /proxy_no_cache \$zapna_cache_bypass;/);
-  assert.match(variant, /add_header X-Zapna-Cache-Status \$upstream_cache_status always;/);
-  assert.match(config, /proxy_cache_path\s+\S+[^;]*max_size=\d+[mMgG][^;]*inactive=\d+[mMhHdD][^;]*;/);
-  assert.doesNotMatch(variant, /proxy_cache_key[^;]*(?:\$args|\$query_string|\$cookie|\$http_authorization)/i);
+  assert.match(variant, /proxy_cache off;/);
+  assert.match(variant, /proxy_pass https:\/\/zapna_variant_origin\/v1\/internal\/uploads\/variant-origin\/\$1;/);
+  assert.doesNotMatch(config, /proxy_cache_path|proxy_cache_key|proxy_cache_lock|proxy_cache_bypass|proxy_no_cache|X-Zapna-Cache-Status/);
+  assert.doesNotMatch(config, /auth_request|variant-authorize|__v2_029_variant_authorize/);
 });
 
-test("uses an internal non-cached bodyless authorization subrequest", async () => {
+test("isolates public variant allowance by the actual client connection", async () => {
   const config = await source("nginx.conf");
-  const authorize = config.slice(config.indexOf("location ~ ^/__v2_029_variant_authorize"), config.indexOf("location /"));
+  const variant = config.slice(config.indexOf("location ~ ^/variants/staging"), config.indexOf("location ~ ^/__v2_029_variant_authorize"));
+  const zone = /limit_req_zone \$binary_remote_addr zone=v2_029_variant_clients:(\d+)m rate=(\d+)r\/s;/.exec(config);
+  const requestLimit = /limit_req zone=v2_029_variant_clients burst=(\d+) nodelay;/.exec(variant);
 
-  assert.match(authorize, /internal;/);
-  assert.match(authorize, /proxy_pass_request_body off;/);
-  assert.match(authorize, /proxy_set_header Content-Length "";/);
-  assert.match(authorize, /proxy_cache off;/);
-  assert.match(authorize, /\/v1\/internal\/uploads\/variant-authorize\/\$1;/);
+  assert.ok(zone, "variant edge limit must key the socket peer address");
+  assert.ok(requestLimit, "variant location must consume the per-client zone");
+  assert.match(variant, /limit_req_status 429;/);
+  assert.doesNotMatch(config, /limit_req_zone \$(?:http_x_forwarded_for|http_x_real_ip|remote_user)/);
+  const hostileClientMinuteAllowance = Number(zone[2]) * 60 + Number(requestLimit[1]);
+  assert.ok(hostileClientMinuteAllowance < 12000, "one client must not exhaust the internal pilot aggregate");
 });
 
 test("centralizes the authenticated origin boundary and strips caller identity", async () => {
   const [config, common] = await Promise.all([source("nginx.conf"), source("origin-proxy-common.conf")]);
 
-  assert.equal((config.match(/include \/etc\/nginx\/conf\.d\/v2-029-origin-proxy-common\.conf;/g) ?? []).length, 2);
+  assert.equal((config.match(/include \/etc\/nginx\/conf\.d\/v2-029-origin-proxy-common\.conf;/g) ?? []).length, 1);
   for (const rule of [
     /proxy_ssl_verify on;/,
     /proxy_ssl_server_name on;/,
@@ -128,7 +131,7 @@ test("keeps ordinary public traffic non-cacheable and cannot address storage", a
   assert.doesNotMatch(config + common, /seaweed|s3[_-]?(?:credential|key)|object[_-]?key|\/raw\/|finali[sz]ed/i);
 });
 
-test("launcher renders the one bearer secret into tmpfs without logging it", async () => {
+test("launcher renders the one bearer secret into tmpfs without cache controls or logging it", async () => {
   const launcher = await source("run-cache.sh");
   assert.match(launcher, /^#!\/bin\/sh\nset -eu/m);
   assert.match(launcher, /read_bounded_file_secret \/run\/secrets\/upload_variant_origin_token 32 512/);
@@ -138,9 +141,7 @@ test("launcher renders the one bearer secret into tmpfs without logging it", asy
   assert.match(launcher, /exec nginx -c \/run\/zapna-nginx\/nginx\.conf -g 'daemon off;'/);
   assert.match(launcher, /render-cache-config\.sh.*ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL.*\/run\/zapna-nginx\/nginx\.conf/);
   assert.doesNotMatch(launcher, /cp \/opt\/zapna\/nginx\.conf \/run\/zapna-nginx\/nginx\.conf/);
-  assert.match(launcher, /cache-on\)/);
-  assert.match(launcher, /cache-off\)/);
-  assert.match(launcher, /find \/var\/cache\/nginx\/v2-029 -type f -delete/);
+  assert.doesNotMatch(launcher, /cache-on|cache-off|set_cache_mode|\/var\/cache\/nginx/);
   assert.doesNotMatch(launcher, /set -x|echo|tee|logger|cat \/run\/secrets/);
   assert.doesNotMatch(launcher, /printf[^\n]*(?:token|ORIGIN_SERVICE_TOKEN)/i);
 });
@@ -161,13 +162,4 @@ test("runtime renderer writes the active prefixed policy and rejects unsafe publ
   const rejected = spawnSync("sh", [shellPath(renderer), "https://images.example.test/assets?token=secret", shellPath(template), shellPath(rejectedTarget)], { encoding: "utf8" });
   assert.notEqual(rejected.status, 0);
   await assert.rejects(readFile(rejectedTarget, "utf8"), { code: "ENOENT" });
-});
-
-test("operational cache modes are fixed checked-in policy and cannot bypass authorization", async () => {
-  const [config, enabled, disabled] = await Promise.all([source("nginx.conf"), source("cache-mode-on.conf"), source("cache-mode-off.conf")]);
-  assert.equal(enabled.trim(), "set $zapna_cache_bypass 0;");
-  assert.equal(disabled.trim(), "set $zapna_cache_bypass 1;");
-  assert.match(config, /include \/run\/zapna-nginx\/cache-mode\.conf;/);
-  const variant = config.slice(config.indexOf("location ~ ^/variants/staging"), config.indexOf("location ~ ^/__v2_029_variant_authorize"));
-  assert.ok(variant.indexOf("auth_request") < variant.indexOf("proxy_cache_bypass"));
 });

@@ -43,7 +43,7 @@ func TestUploadWorkerProcessorConfigurationMatchesDatabaseTimingPolicy(t *testin
 func TestUploadWorkerProcessorPersistsVariantAuthorityAtomically(t *testing.T) {
 	writes := []processedVariantWriteResult{
 		{PublicReference: "/variants/staging/" + strings.Repeat("a", 64), OpaqueReference: strings.Repeat("a", 64), StorageReferenceEnvelope: bytes.Repeat([]byte{0x91}, 96)},
-		{PublicReference: "/variants/staging/" + strings.Repeat("b", 64), OpaqueReference: strings.Repeat("b", 64), StorageReferenceEnvelope: bytes.Repeat([]byte{0x92}, 97)},
+		{PublicReference: "https://images.example.test/assets/variants/staging/" + strings.Repeat("b", 64), OpaqueReference: strings.Repeat("b", 64), StorageReferenceEnvelope: bytes.Repeat([]byte{0x92}, 97)},
 	}
 	references, opaque, sealed, err := processedVariantAuthorityColumns(writes)
 	if err != nil {
@@ -69,6 +69,10 @@ func TestUploadWorkerProcessorRejectsVariantAuthorityMissingAnyAtomicField(t *te
 		mutate func(*processedVariantWriteResult)
 	}{
 		{name: "public reference", mutate: func(value *processedVariantWriteResult) { value.PublicReference = "" }},
+		{name: "relative prefixed pathname", mutate: func(value *processedVariantWriteResult) { value.PublicReference = "/assets/variants/staging/" + value.OpaqueReference }},
+		{name: "dot segment pathname", mutate: func(value *processedVariantWriteResult) { value.PublicReference = "https://images.example.test/assets/../variants/staging/" + value.OpaqueReference }},
+		{name: "wrong pathname", mutate: func(value *processedVariantWriteResult) { value.PublicReference = "https://images.example.test/assets/staging/" + value.OpaqueReference }},
+		{name: "oversized safe reference", mutate: func(value *processedVariantWriteResult) { value.PublicReference = "https://images.example.test/" + strings.Repeat("a", 2000) + "/variants/staging/" + value.OpaqueReference }},
 		{name: "opaque reference", mutate: func(value *processedVariantWriteResult) { value.OpaqueReference = "" }},
 		{name: "sealed envelope", mutate: func(value *processedVariantWriteResult) { value.StorageReferenceEnvelope = nil }},
 	} {

@@ -8,7 +8,10 @@ import (
 	"time"
 )
 
-const uploadTransferTTL = 10 * time.Minute
+const (
+	uploadTransferTTL            = 10 * time.Minute
+	maxSafePublicReferenceBytes = 2048
+)
 
 var errS3StorageConfiguration = errors.New("S3 upload storage configuration is invalid")
 
@@ -82,12 +85,46 @@ func validateS3StorageConfig(config S3StorageConfig) error {
 
 	if config.PublicBaseURL != "" {
 		publicBase, err := parseS3ConfigurationURL(config.PublicBaseURL)
+		finalReference := config.PublicBaseURL + "/variants/staging/" + strings.Repeat("0", 64)
 		if err != nil || publicBase.Scheme != "https" || isUnsafeS3PublicBaseHost(publicBase.Hostname()) ||
-			publicBase.RawPath != "" || strings.Contains(publicBase.EscapedPath(), "%") {
+			publicBase.RawPath != "" || strings.Contains(publicBase.EscapedPath(), "%") ||
+			!validSafePublicBasePath(publicBase.Path) || len(finalReference) > maxSafePublicReferenceBytes {
 			return errS3StorageConfiguration
 		}
 	}
 	return nil
+}
+
+func validSafePublicBasePath(path string) bool {
+	if path == "" {
+		return true
+	}
+	if !strings.HasPrefix(path, "/") || strings.HasSuffix(path, "/") {
+		return false
+	}
+	for _, segment := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func validProcessedVariantPublicReference(reference string, opaqueReference string) bool {
+	if !boundedExact(reference, maxSafePublicReferenceBytes) || !validLowercaseSHA256(opaqueReference) {
+		return false
+	}
+	suffix := "/variants/staging/" + opaqueReference
+	if strings.HasPrefix(reference, "/") {
+		return reference == suffix
+	}
+	publicReference, err := parseS3ConfigurationURL(reference)
+	if err != nil || publicReference.Scheme != "https" || isUnsafeS3PublicBaseHost(publicReference.Hostname()) ||
+		publicReference.RawPath != "" || strings.Contains(publicReference.EscapedPath(), "%") ||
+		!strings.HasSuffix(publicReference.Path, suffix) {
+		return false
+	}
+	return validSafePublicBasePath(strings.TrimSuffix(publicReference.Path, suffix))
 }
 
 func validS3Environment(environment string) bool {

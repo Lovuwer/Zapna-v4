@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -474,8 +473,7 @@ func processedVariantAuthorityColumns(writes []processedVariantWriteResult) ([]s
 	opaqueReferences := make([]string, 0, len(writes))
 	storageReferenceEnvelopes := make([][]byte, 0, len(writes))
 	for _, write := range writes {
-		if !boundedExact(write.PublicReference, 4096) || !validLowercaseSHA256(write.OpaqueReference) ||
-			!strings.HasSuffix(write.PublicReference, "/"+write.OpaqueReference) ||
+		if !validProcessedVariantPublicReference(write.PublicReference, write.OpaqueReference) ||
 			len(write.StorageReferenceEnvelope) < 64 || len(write.StorageReferenceEnvelope) > 4096 {
 			return nil, nil, nil, ErrUploadConfiguration
 		}

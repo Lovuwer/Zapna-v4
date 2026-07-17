@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -508,6 +509,10 @@ func TestS3StorageWritesProcessedVariantThroughPrivateServerBoundary(t *testing.
 	if !strings.HasPrefix(reference.PublicReference, "https://images.example.test/base/variants/") ||
 		!reference.Created || client.putInput == nil {
 		t.Fatalf("reference=%v input=%#v", reference, client.putInput)
+	}
+	parsedReference, err := url.Parse(reference.PublicReference)
+	if err != nil || parsedReference.Path != "/base/variants/staging/"+reference.OpaqueReference || len(reference.PublicReference) > 2048 {
+		t.Fatalf("persisted public reference = %q parsed path = %q error = %v", reference.PublicReference, parsedReference.Path, err)
 	}
 	if client.putInput.ContentLength == nil || *client.putInput.ContentLength != 3 || client.putInput.ChecksumSHA256 == nil ||
 		client.putInput.ServerSideEncryption != types.ServerSideEncryptionAwsKms || aws.ToString(client.putInput.SSEKMSKeyId) != storage.config.KMSKeyID ||

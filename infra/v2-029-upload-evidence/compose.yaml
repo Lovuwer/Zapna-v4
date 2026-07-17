@@ -484,11 +484,8 @@ services:
       - ./nginx/nginx.conf:/opt/zapna/nginx.conf:ro
       - ./nginx/render-cache-config.sh:/opt/zapna/render-cache-config.sh:ro
       - ./nginx/origin-proxy-common.conf:/opt/zapna/origin-proxy-common.conf:ro
-      - ./nginx/cache-mode-on.conf:/opt/zapna/cache-mode-on.conf:ro
-      - ./nginx/cache-mode-off.conf:/opt/zapna/cache-mode-off.conf:ro
       - ./nginx/run-cache.sh:/opt/zapna/run-cache.sh:ro
       - ./lib/file-secret.lib:/opt/zapna/file-secret.lib:ro
-      - v2_029_variant_cache:/var/cache/nginx
     ports:
       - "443:8443"
     healthcheck:
@@ -678,8 +675,6 @@ volumes:
   openbao-audit:
   seaweed-data:
   clamd-signatures:
-  v2_029_variant_cache:
-
 networks:
   data:
     internal: true

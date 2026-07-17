@@ -117,14 +117,83 @@ test("Seaweed patch image inspection binds labels, platform and immutable image 
   assert.equal(module.verifySeaweedImageIDOutput(`${imageID}\n`), imageID);
   assert.equal(module.verifySeaweedImageIDOutput(`${imageID.slice("sha256:".length)}\n`), imageID);
   const project = "zapna-v2-029-synthetic-aaaaaaaaaaaa";
-  assert.equal(module.verifySeaweedRuntimeComposeOutput(`${JSON.stringify({
-    ID: "b".repeat(12), Image: imageID, Project: project, Service: "seaweed", State: "running", Health: "healthy", Name: `${project}-seaweed-1`,
-  })}\n`, project), imageID);
+  const containerID = "b".repeat(64);
+  const containerName = `${project}-seaweed-1`;
+  const runtimeRecord = {
+    ID: containerID, Project: project, Service: "seaweed", State: "running", Health: "healthy", Name: containerName,
+  };
+  assert.equal(module.verifySeaweedRuntimeComposeOutput(`${JSON.stringify(runtimeRecord)}\n`, {
+    projectName: project, containerName,
+  }), containerID);
+  assert.equal(module.verifySeaweedRuntimeComposeOutput(`${JSON.stringify([runtimeRecord])}\n`, {
+    projectName: project, containerName,
+  }), containerID);
+  assert.deepEqual(module.seaweedRuntimeImageInspectCommand({}, "synthetic.seaweed_runtime_image_verified", containerID), {
+    phase_id: "synthetic.seaweed_runtime_image_verified",
+    executable: "docker",
+    argv: ["container", "inspect", "--format", module.uploadRCSeaweedContainerInspectFormat, containerID],
+    environment: {},
+  });
+  assert.equal(module.verifySeaweedRuntimeImageInspectionOutput(`${JSON.stringify({
+    container_id: containerID, image_id: imageID,
+  })}\n`, containerID, imageID), imageID);
+  assert.deepEqual(module.requireSeaweedRuntimeProof({
+    container_id: containerID,
+    built_image_id: imageID,
+    running_image_id: `sha256:${"c".repeat(64)}`,
+    weed_binary_sha256: "d".repeat(64),
+  }), {
+    container_id: containerID,
+    built_image_id: imageID,
+    running_image_id: `sha256:${"c".repeat(64)}`,
+    weed_binary_sha256: "d".repeat(64),
+  });
+  assert.deepEqual(module.seaweedRuntimeBinaryHashCommand({}, "synthetic.seaweed_runtime_binary_verified", containerID), {
+    phase_id: "synthetic.seaweed_runtime_binary_verified",
+    executable: "docker",
+    argv: ["exec", containerID, "sha256sum", "/usr/bin/weed"],
+    environment: {},
+  });
   assert.equal(module.verifyWeedBinarySHA256Output(`${"d".repeat(64)}  /usr/bin/weed\n`), "d".repeat(64));
   assert.throws(() => module.verifySeaweedPatchImageInspection(source.replace(provenance.patch_sha256, "0".repeat(64)), provenance));
   assert.throws(() => module.verifySeaweedPatchImageInspection(source.replace('"amd64"', '"arm64"'), provenance));
   assert.throws(() => module.requireExactSeaweedComposeImageID(`sha256:${"c".repeat(64)}\n`, imageID));
   assert.throws(() => module.requireExactSeaweedComposeImageID(`${imageID}\n${imageID}\n`, imageID));
   assert.throws(() => module.verifyWeedBinarySHA256Output(`${"d".repeat(64)} /usr/bin/weed\n`));
-  assert.throws(() => module.verifySeaweedRuntimeComposeOutput(`${JSON.stringify({ Image: imageID })}\n`, project));
+  assert.throws(() => module.verifySeaweedRuntimeComposeOutput(`${JSON.stringify({ ID: containerID })}\n`, { projectName: project, containerName }));
+  assert.throws(() => module.verifySeaweedRuntimeComposeOutput(`${JSON.stringify({
+    ID: containerID, Project: project, Service: "seaweed", State: "running", Health: "healthy", Name: `${project}-seaweed-2`,
+  })}\n`, { projectName: project, containerName }));
+  assert.throws(() => module.verifySeaweedRuntimeComposeOutput(`${JSON.stringify(runtimeRecord)}\n${JSON.stringify(runtimeRecord)}\n`, {
+    projectName: project, containerName,
+  }));
+  assert.throws(() => module.verifySeaweedRuntimeComposeOutput(`${JSON.stringify([runtimeRecord, runtimeRecord])}\n`, {
+    projectName: project, containerName,
+  }));
+  assert.throws(() => module.verifySeaweedRuntimeComposeOutput(`${JSON.stringify({ ...runtimeRecord, ID: containerID.slice(0, 12) })}\n`, {
+    projectName: project, containerName,
+  }));
+  for (const [field, value] of [
+    ["Project", "wrong-project"], ["Service", "wrong-service"], ["State", "exited"], ["Health", "unhealthy"], ["Name", `${project}-seaweed-2`],
+  ]) {
+    assert.throws(() => module.verifySeaweedRuntimeComposeOutput(`${JSON.stringify({ ...runtimeRecord, [field]: value })}\n`, {
+      projectName: project, containerName,
+    }), field);
+  }
+  assert.throws(() => module.verifySeaweedRuntimeImageInspectionOutput(`${JSON.stringify({
+    container_id: "c".repeat(64), image_id: imageID,
+  })}\n`, containerID, imageID));
+  assert.throws(() => module.verifySeaweedRuntimeImageInspectionOutput(`${JSON.stringify({
+    container_id: containerID, image_id: `sha256:${"c".repeat(64)}`,
+  })}\n`, containerID, imageID));
+  assert.throws(() => module.seaweedRuntimeBinaryHashCommand({}, "phase", "b".repeat(12)));
+});
+
+test("trusted build binary proof runs the inspected immutable image ID", async () => {
+  const module = await import("./upload-rc-seaweed-patch.ts");
+  const imageID = `sha256:${"b".repeat(64)}`;
+  const command = module.seaweedPatchImageBinaryHashCommand({}, "synthetic.seaweed_built_binary_verified", imageID);
+  assert.equal(command.argv.at(-2), imageID);
+  assert.equal(command.argv.includes(module.uploadRCSeaweedPatchedImage), false);
+  assert.throws(() => module.seaweedPatchImageBinaryHashCommand({}, "phase", module.uploadRCSeaweedPatchedImage));
 });

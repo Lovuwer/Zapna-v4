@@ -528,7 +528,6 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 		handler http.HandlerFunc
 	}{
 		{path: "/v1/internal/uploads/variant-origin/{variant_ref}", handler: variantOriginHandlers.Origin},
-		{path: "/v1/internal/uploads/variant-authorize/{variant_ref}", handler: variantOriginHandlers.Authorize},
 	}
 	for _, originRoute := range variantOriginRoutes {
 		record := routeRecords[routeKey(http.MethodGet, originRoute.path)]

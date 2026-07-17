@@ -13,7 +13,6 @@ import (
 
 type VariantOriginAuthority interface {
 	Open(context.Context, VariantOriginRequest) (VariantOriginResult, error)
-	Authorize(context.Context, VariantOriginRequest) error
 }
 
 type VariantOriginHTTPHandlers struct {
@@ -47,20 +46,6 @@ func (handlers *VariantOriginHTTPHandlers) Origin(w http.ResponseWriter, r *http
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, result.Body)
-}
-
-func (handlers *VariantOriginHTTPHandlers) Authorize(w http.ResponseWriter, r *http.Request) {
-	request := variantOriginRequestFromHTTP(r)
-	w.Header().Set("Cache-Control", "no-store")
-	if handlers == nil || handlers.authority == nil {
-		writeUploadProblem(w, request.RequestID, "system.dependency_unready", nil)
-		return
-	}
-	if err := handlers.authority.Authorize(r.Context(), request); err != nil {
-		writeVariantOriginProblem(w, request.RequestID, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 func variantOriginRequestFromHTTP(r *http.Request) VariantOriginRequest {
