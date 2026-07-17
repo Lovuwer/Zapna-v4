@@ -166,6 +166,10 @@ type ArtifactSnapshot = {
   stat: string;
 };
 
+export type VerifyReleaseArtifactDependencies = {
+  afterSnapshot?: () => void;
+};
+
 export function loadReleaseStackRunProof(path: string): {
   proof: StackRunProof;
   proofSHA256: string;
@@ -228,7 +232,7 @@ export function verifyReleaseArtifactRoot(options: {
   expectedVerifiedImplementationSHA?: string;
   rejectSecretMaterial: boolean;
   repoRoot: string;
-}): ArtifactRootReport {
+}, dependencies: VerifyReleaseArtifactDependencies = {}): ArtifactRootReport {
   if (options.expectedVerifiedImplementationSHA !== undefined) {
     requireImplementationSHA(options.expectedVerifiedImplementationSHA);
   }
@@ -241,6 +245,7 @@ export function verifyReleaseArtifactRoot(options: {
   let manifest: CandidateManifest | undefined;
   try {
     snapshot = snapshotArtifacts(roots.artifactRoot, releaseInventory);
+    dependencies.afterSnapshot?.();
     manifest = requireCandidateManifest(snapshot.get("candidate-manifest.json")?.value);
   } catch {
     manifest = undefined;
@@ -276,6 +281,14 @@ export function verifyReleaseArtifactRoot(options: {
   }
   checks.push({ rule_id: "artifact.hashes_immutable", ok: hashesImmutable });
   checks.push({ rule_id: "artifact.manifest_last", ok: manifest !== undefined });
+  let snapshotUnchanged = false;
+  try {
+    requireSnapshotUnchanged(roots.artifactRoot, snapshot, releaseInventory);
+    snapshotUnchanged = true;
+  } catch {
+    snapshotUnchanged = false;
+  }
+  checks.push({ rule_id: "artifact.snapshot_unchanged", ok: snapshotUnchanged });
 
   const failed = checks.filter((check) => !check.ok).map((check) => check.rule_id);
   return {
@@ -292,7 +305,101 @@ export function readBoundedJSONArtifact(path: string): unknown {
   if (stat.isSymbolicLink() || !stat.isFile() || stat.size < 2 || stat.size > maximumArtifactBytes) {
     throw new Error("artifact entry is invalid");
   }
-  return JSON.parse(readFileSync(path, "utf8"));
+  return parseUniqueJSON(readFileSync(path, "utf8"));
+}
+
+export function parseUniqueJSON(source: string): unknown {
+  let offset = 0;
+  const skipWhitespace = () => {
+    while (offset < source.length && /[\t\n\r ]/.test(source[offset] ?? "")) offset += 1;
+  };
+  const parseString = (): string => {
+    const start = offset;
+    if (source[offset] !== '"') throw new Error("JSON string is invalid");
+    offset += 1;
+    while (offset < source.length) {
+      const character = source[offset];
+      if (character === '"') {
+        offset += 1;
+        return JSON.parse(source.slice(start, offset)) as string;
+      }
+      if (character === "\\") {
+        offset += 2;
+      } else {
+        if (character !== undefined && character.charCodeAt(0) < 0x20) throw new Error("JSON string is invalid");
+        offset += 1;
+      }
+    }
+    throw new Error("JSON string is unterminated");
+  };
+  const parseValue = (): unknown => {
+    skipWhitespace();
+    const character = source[offset];
+    if (character === '"') return parseString();
+    if (character === "{") {
+      offset += 1;
+      skipWhitespace();
+      const value = Object.create(null) as Record<string, unknown>;
+      const keys = new Set<string>();
+      if (source[offset] === "}") {
+        offset += 1;
+        return value;
+      }
+      while (offset < source.length) {
+        skipWhitespace();
+        const key = parseString();
+        if (keys.has(key)) throw new Error("duplicate JSON object key");
+        keys.add(key);
+        skipWhitespace();
+        if (source[offset] !== ":") throw new Error("JSON object is invalid");
+        offset += 1;
+        value[key] = parseValue();
+        skipWhitespace();
+        if (source[offset] === "}") {
+          offset += 1;
+          return value;
+        }
+        if (source[offset] !== ",") throw new Error("JSON object is invalid");
+        offset += 1;
+      }
+      throw new Error("JSON object is unterminated");
+    }
+    if (character === "[") {
+      offset += 1;
+      skipWhitespace();
+      const value: unknown[] = [];
+      if (source[offset] === "]") {
+        offset += 1;
+        return value;
+      }
+      while (offset < source.length) {
+        value.push(parseValue());
+        skipWhitespace();
+        if (source[offset] === "]") {
+          offset += 1;
+          return value;
+        }
+        if (source[offset] !== ",") throw new Error("JSON array is invalid");
+        offset += 1;
+      }
+      throw new Error("JSON array is unterminated");
+    }
+    const literal = source.slice(offset).match(/^(?:true|false|null)(?![A-Za-z0-9_])/);
+    if (literal !== null) {
+      offset += literal[0].length;
+      return literal[0] === "true" ? true : literal[0] === "false" ? false : null;
+    }
+    const number = source.slice(offset).match(/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/);
+    if (number !== null) {
+      offset += number[0].length;
+      return JSON.parse(number[0]) as number;
+    }
+    throw new Error("JSON value is invalid");
+  };
+  const value = parseValue();
+  skipWhitespace();
+  if (offset !== source.length) throw new Error("JSON has trailing content");
+  return value;
 }
 
 export function verifySyntheticArtifactRoot(root: string, repoRoot: string, rejectSecretMaterial: boolean): ArtifactRootReport {
@@ -497,7 +604,7 @@ function snapshotArtifacts(root: string, names: readonly string[]): Map<string, 
         throw new Error("release artifact changed while being read");
       }
       snapshot.set(name, {
-        value: JSON.parse(bytes.toString("utf8")),
+        value: parseUniqueJSON(bytes.toString("utf8")),
         sha256: createHash("sha256").update(bytes).digest("hex"),
         stat: statIdentity(before),
       });
@@ -588,12 +695,14 @@ function requireReleaseArtifactSchemas(
     "restore.clean_room_empty",
     "restore.repository_checked",
     "restore.snapshot_restored",
+    "restore.keyring_decrypted",
     "restore.go_dry_run_applied",
     "restore.source_epoch_unchanged",
     "restore.target_lease_verified",
     "restore.targets_restored",
     "restore.objects_resealed",
-    "restore.credentials_rotated",
+    "restore.openbao_restarted",
+    "restore.openbao_runtime_credentials_reconciled",
     "restore.variant_origin_no_cache",
     "restore.ephemeral_authority_removed",
   ], [
@@ -602,11 +711,14 @@ function requireReleaseArtifactSchemas(
     "backup.repository_checked",
     "backup.snapshot_selected",
     "backup.snapshot_restored",
+    "restore.decrypt-keyring",
     "restore.postgres",
-    "restore.openbao",
+    "restore.openbao-restore",
+    "restore.openbao-restart-verified",
+    "restore.openbao-unseal",
     "restore.go-dry-run",
     "restore.go-apply",
-    "restore.rotate-credentials",
+    "restore.reconcile-runtime-credentials",
     "restore.variant-origin",
     "restore.cleanup",
   ]);
@@ -635,16 +747,21 @@ function requireReleaseUpReport(value: unknown): { proof: StackRunProof; proofSH
   return { proof, proofSHA256, startedAt: value.started_at };
 }
 
-function requireReleaseDownReport(
+export function requireReleaseDownReport(
   value: unknown,
   hashes: Record<string, string>,
   proofSHA256: string,
+  expectedProducerJournalSHA256?: string,
 ): { finishedAt: string } {
   if (!isObject(value) || !exactKeys(value, [
     "schema_version", "command", "ok", "failed_phase_ids", "phases", "started_at", "finished_at",
-    "stack_run_proof_sha256", "observed_artifact_sha256",
+    "stack_run_proof_sha256", "producer_journal_sha256", "observed_artifact_sha256",
   ]) || value.schema_version !== "v2-029.release-cleanup.v1" || value.command !== "release-down" ||
     value.ok !== true || value.stack_run_proof_sha256 !== proofSHA256 ||
+    typeof value.producer_journal_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(value.producer_journal_sha256) ||
+    value.producer_journal_sha256 === "0".repeat(64) ||
+    (expectedProducerJournalSHA256 !== undefined &&
+      value.producer_journal_sha256 !== expectedProducerJournalSHA256) ||
     !Array.isArray(value.failed_phase_ids) || value.failed_phase_ids.length !== 0 ||
     !validSuccessPhases(value.phases, [
       "release.runtime_proof_verified", "release.artifact_journal_captured", "release.stack_stopped",

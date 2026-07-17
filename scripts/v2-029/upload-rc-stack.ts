@@ -1,5 +1,14 @@
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, constants, fstatSync, openSync, readFileSync, readdirSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  unlinkSync,
+} from "node:fs";
 import process from "node:process";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,17 +27,31 @@ import { executeSyntheticTestDown, executeSyntheticTestUp, generateSyntheticFixt
 import {
   bindReleaseArtifactRoot,
   loadReleaseStackRunProof,
+  parseUniqueJSON,
   parseReleaseStackRunProof,
   readBoundedJSONArtifact,
   releaseArtifactFiles,
+  requireReleaseDownReport,
   type StackRunProof,
   validSyntheticTestUpReport,
   verifyReleaseArtifactRoot,
   verifySyntheticArtifactRoot,
 } from "./upload-rc-artifacts.ts";
+import {
+  abortNewReleaseProducerSession,
+  createReleaseProducerSession,
+  releaseProducerSessionExists,
+  removeReleaseProducerSession,
+  verifyReleaseProducerJournal,
+} from "./upload-release-producer-session.ts";
 import { executeProviderCapabilities, executeSyntheticCapabilities } from "./upload-rc-capabilities.ts";
 import { canonicalExternalReportPath, canonicalExternalRoot, requireDistinctNonAncestorRoots } from "./upload-rc-external-paths.ts";
-import { runFixedCommand, type FixedCommand, type FixedCommandResult } from "./upload-rc-process.ts";
+import {
+  runFixedCommand,
+  sanitizedDeploymentToolEnvironment,
+  type FixedCommand,
+  type FixedCommandResult,
+} from "./upload-rc-process.ts";
 import { withMaterializedSyntheticComposeCommand } from "./upload-rc-synthetic-authority.ts";
 import {
   requireSeaweedRuntimeProof,
@@ -592,8 +615,21 @@ function runProductionReleaseCLI(args: string[]): number {
           ])
           : false;
   if (!exact || !compose || !secretsRoot) return writeOperatorCLIError(command, "cli.arguments");
+  const composePath = resolve(compose);
+  if (command === "release-down" && reportFile) {
+    let environment = sanitizedDeploymentToolEnvironment(process.env);
+    let preflightOK = false;
+    try {
+      environment = productionReleasePreflight(composePath, secretsRoot).environment;
+      preflightOK = true;
+    } catch {
+      preflightOK = false;
+    }
+    const report = executeProductionReleaseDown(composePath, reportFile, environment, preflightOK);
+    process.stdout.write(`${JSON.stringify(report)}\n`);
+    return report.ok === true ? 0 : 1;
+  }
   try {
-    const composePath = resolve(compose);
     const preflight = productionReleasePreflight(composePath, secretsRoot);
     if (command === "release-preflight") {
       const report = operatorReport(command, [{ phase_id: "release.preflight", ok: true, exit_code: 0 }]);
@@ -612,8 +648,6 @@ function runProductionReleaseCLI(args: string[]): number {
       report = executeProductionReleaseCapabilities(composePath, stackReportFile, reportFile, preflight.environment);
     } else if (command === "release-variant-origin" && reportFile) {
       report = executeProductionReleaseVariantOrigin(composePath, reportFile, preflight.environment);
-    } else if (command === "release-down" && reportFile) {
-      report = executeProductionReleaseDown(composePath, reportFile, preflight.environment);
     } else {
       throw new Error("release command arguments are invalid");
     }
@@ -665,8 +699,34 @@ function executeProductionReleaseUp(
     stack_run_proof: proof,
     stack_run_proof_sha256: stackProofSHA256(proof),
   };
-  writeRefuseOverwriteJSONReport(target.path, report, 32 * 1024);
+  publishReleaseUpTransaction(target.root, target.path, proof, report);
   return report;
+}
+
+type ReleaseUpTransactionDependencies = {
+  createSession: typeof createReleaseProducerSession;
+  writeReport: typeof writeRefuseOverwriteJSONReport;
+  abortSession: typeof abortNewReleaseProducerSession;
+};
+
+export function publishReleaseUpTransaction(
+  reportRoot: string,
+  reportPath: string,
+  proof: StackRunProof,
+  report: Record<string, unknown>,
+  dependencies: ReleaseUpTransactionDependencies = {
+    createSession: createReleaseProducerSession,
+    writeReport: writeRefuseOverwriteJSONReport,
+    abortSession: abortNewReleaseProducerSession,
+  },
+): void {
+  dependencies.createSession(reportRoot, proof.stack_run_id, stackProofSHA256(proof));
+  try {
+    dependencies.writeReport(reportPath, report, 32 * 1024);
+  } catch (error) {
+    dependencies.abortSession(reportRoot);
+    throw error;
+  }
 }
 
 function executeProductionReleaseCapabilities(
@@ -734,16 +794,40 @@ function executeProductionReleaseDown(
   composePath: string,
   reportFile: string,
   environment: NodeJS.ProcessEnv,
+  preflightOK: boolean,
 ): Record<string, unknown> {
-  const target = canonicalExternalReportPath(reportFile, repoRoot());
-  if (basename(target.path) !== "rc-stack-cleanup.json") throw new Error("release cleanup report authority is invalid");
   const startedAt = new Date().toISOString();
+  let target: ReturnType<typeof canonicalExternalReportPath> | undefined;
+  try {
+    const root = canonicalExternalRoot(dirname(reportFile), repoRoot(), { mustExist: true });
+    if (basename(reportFile) !== "rc-stack-cleanup.json") throw new Error("release cleanup report authority is invalid");
+    target = { root, path: join(root, "rc-stack-cleanup.json") };
+  } catch {
+    target = undefined;
+  }
   let journal: ReturnType<typeof captureReleaseArtifactJournal> | undefined;
   let authority: ReturnType<typeof parseReleaseStackRunProof> | undefined;
+  let producerJournalSHA256: string | undefined;
   let proofOK = false;
+  let resumableReport: Record<string, unknown> | undefined;
+  if (target !== undefined) {
+    try {
+      const resumed = verifyPublishedReleaseCleanupForResume(target.root, target.path);
+      resumableReport = resumed.report;
+      journal = resumed.journal;
+      authority = resumed.authority;
+      producerJournalSHA256 = resumed.producerJournalSHA256;
+      proofOK = true;
+    } catch {
+      resumableReport = undefined;
+    }
+  }
   try {
+    if (resumableReport !== undefined) throw new Error("release cleanup is already published");
+    if (target === undefined) throw new Error("release cleanup report authority is invalid");
     journal = captureReleaseArtifactJournal(target.root);
     authority = parseReleaseStackRunProof(journal.values.get("rc-stack-report.json"));
+    producerJournalSHA256 = verifyReleaseProducerJournal(target.root, authority.proofSHA256).sha256;
     proofOK = verifyCurrentStackRunProof(composePath, environment, authority.proof);
   } catch {
     proofOK = false;
@@ -753,16 +837,54 @@ function executeProductionReleaseDown(
     executable: "docker",
     argv: [...dockerComposePrefix({
       composePath,
-      projectName: authority?.proof.project_name,
     }, ["operator-bootstrap", "verification"]), "down", "--remove-orphans"],
     environment,
   });
+  if (resumableReport !== undefined) {
+    if (down.exitCode === 0) {
+      try {
+        if (target !== undefined && releaseProducerSessionExists(target.root)) {
+          removeReleaseProducerSession(target.root);
+        }
+        return resumableReport;
+      } catch {
+        // Keep the published report and private session so the finalization can be retried.
+      }
+    }
+    return {
+      schema_version: "v2-029.release-cleanup.v1",
+      command: "release-down",
+      ok: false,
+      failed_phase_ids: [
+        ...(down.exitCode === 0 ? ["release.artifact_journal_captured"] : ["release.stack_stopped"]),
+      ],
+      phases: [
+        { phase_id: "release.runtime_proof_verified", ok: true, exit_code: 0 },
+        {
+          phase_id: "release.artifact_journal_captured",
+          ok: down.exitCode !== 0,
+          exit_code: down.exitCode !== 0 ? 0 : 1,
+        },
+        { phase_id: "release.stack_stopped", ok: down.exitCode === 0, exit_code: down.exitCode },
+      ],
+      started_at: startedAt,
+      finished_at: new Date().toISOString(),
+      stack_run_proof_sha256: authority?.proofSHA256 ?? "0".repeat(64),
+      producer_journal_sha256: producerJournalSHA256 ?? "0".repeat(64),
+      observed_artifact_sha256: journal?.hashes ?? {},
+    };
+  }
   const phases = [
+    ...(!preflightOK ? [{ phase_id: "release.preflight", ok: false, exit_code: 1 }] : []),
     { phase_id: "release.runtime_proof_verified", ok: proofOK, exit_code: proofOK ? 0 : 1 },
-    { phase_id: "release.artifact_journal_captured", ok: journal !== undefined, exit_code: journal === undefined ? 1 : 0 },
+    {
+      phase_id: "release.artifact_journal_captured",
+      ok: journal !== undefined && producerJournalSHA256 !== undefined,
+      exit_code: journal === undefined || producerJournalSHA256 === undefined ? 1 : 0,
+    },
     { phase_id: "release.stack_stopped", ok: down.exitCode === 0, exit_code: down.exitCode },
   ];
-  const report = {
+  const report: Record<string, unknown> = {
     schema_version: "v2-029.release-cleanup.v1",
     command: "release-down",
     ok: phases.every((phase) => phase.ok),
@@ -771,10 +893,102 @@ function executeProductionReleaseDown(
     started_at: startedAt,
     finished_at: new Date().toISOString(),
     stack_run_proof_sha256: authority?.proofSHA256 ?? "0".repeat(64),
+    producer_journal_sha256: producerJournalSHA256 ?? "0".repeat(64),
     observed_artifact_sha256: journal?.hashes ?? {},
   };
-  writeRefuseOverwriteJSONReport(target.path, report, 32 * 1024);
+  if (phases.every((phase) => phase.ok) && target !== undefined) {
+    try {
+      if (!publishReleaseCleanupTransaction(target.root, target.path, report)) {
+        const phase = phases.find((item) => item.phase_id === "release.artifact_journal_captured");
+        if (phase !== undefined) {
+          phase.ok = false;
+          phase.exit_code = 1;
+        }
+      }
+    } catch {
+      const phase = phases.find((item) => item.phase_id === "release.artifact_journal_captured");
+      if (phase !== undefined) {
+        phase.ok = false;
+        phase.exit_code = 1;
+      }
+    }
+  }
+  report.ok = phases.every((phase) => phase.ok);
+  report.failed_phase_ids = phases.filter((phase) => !phase.ok).map((phase) => phase.phase_id);
   return report;
+}
+
+export function verifyPublishedReleaseCleanupForResume(
+  reportRoot: string,
+  reportPath: string,
+): {
+  report: Record<string, unknown>;
+  journal: ReturnType<typeof captureReleaseArtifactJournal>;
+  authority: ReturnType<typeof parseReleaseStackRunProof>;
+  producerJournalSHA256: string;
+} {
+  const existing = readBoundedJSONArtifact(reportPath);
+  const journal = captureReleaseArtifactJournal(reportRoot, true);
+  const authority = parseReleaseStackRunProof(journal.values.get("rc-stack-report.json"));
+  let expectedProducerJournalSHA256: string | undefined;
+  if (releaseProducerSessionExists(reportRoot)) {
+    expectedProducerJournalSHA256 =
+      verifyReleaseProducerJournal(reportRoot, authority.proofSHA256).sha256;
+  }
+  requireReleaseDownReport(
+    existing,
+    journal.hashes,
+    authority.proofSHA256,
+    expectedProducerJournalSHA256,
+  );
+  if (existing === null || typeof existing !== "object" || Array.isArray(existing) ||
+    typeof (existing as Record<string, unknown>).producer_journal_sha256 !== "string") {
+    throw new Error("release cleanup report is invalid");
+  }
+  return {
+    report: existing as Record<string, unknown>,
+    journal,
+    authority,
+    producerJournalSHA256: (existing as Record<string, unknown>).producer_journal_sha256 as string,
+  };
+}
+
+type ReleaseCleanupTransactionDependencies = {
+  writeReport: typeof writeRefuseOverwriteJSONReport;
+  removeSession: typeof removeReleaseProducerSession;
+  stat: typeof lstatSync;
+  unlink: typeof unlinkSync;
+};
+
+export function publishReleaseCleanupTransaction(
+  reportRoot: string,
+  reportPath: string,
+  report: Record<string, unknown>,
+  dependencies: ReleaseCleanupTransactionDependencies = {
+    writeReport: writeRefuseOverwriteJSONReport,
+    removeSession: removeReleaseProducerSession,
+    stat: lstatSync,
+    unlink: unlinkSync,
+  },
+): boolean {
+  dependencies.writeReport(reportPath, report, 32 * 1024);
+  const publishedStat = dependencies.stat(reportPath);
+  const publishedIdentity = releaseStatIdentity(publishedStat);
+  try {
+    dependencies.removeSession(reportRoot);
+    return true;
+  } catch {
+    try {
+      const current = dependencies.stat(reportPath);
+      if (!current.isSymbolicLink() && current.isFile() &&
+        releaseStatIdentity(current) === publishedIdentity) {
+        dependencies.unlink(reportPath);
+      }
+    } catch {
+      // Leave any non-owned or concurrently replaced path untouched.
+    }
+    return false;
+  }
 }
 
 function captureStackRunProof(composePath: string, environment: NodeJS.ProcessEnv): StackRunProof {
@@ -882,12 +1096,13 @@ function releaseStackAuthority(stackReportFile: string, reportFile: string): {
   return { ...loadReleaseStackRunProof(resolve(stackReportFile)), reportPath: target.path };
 }
 
-function captureReleaseArtifactJournal(root: string): {
+function captureReleaseArtifactJournal(root: string, cleanupPublished = false): {
   hashes: Record<string, string>;
   values: Map<string, unknown>;
 } {
   const names = releaseArtifactFiles.filter((name) => name !== "rc-stack-cleanup.json");
-  if (JSON.stringify(readdirSync(root).sort()) !== JSON.stringify([...names].sort())) {
+  const expectedInventory = cleanupPublished ? [...names, "rc-stack-cleanup.json"] : [...names];
+  if (JSON.stringify(readdirSync(root).sort()) !== JSON.stringify(expectedInventory.sort())) {
     throw new Error("release pre-cleanup inventory is invalid");
   }
   const hashes: Record<string, string> = {};
@@ -907,7 +1122,7 @@ function captureReleaseArtifactJournal(root: string): {
         throw new Error("release artifact changed while journaling");
       }
       hashes[name] = createHash("sha256").update(bytes).digest("hex");
-      values.set(name, JSON.parse(bytes.toString("utf8")));
+      values.set(name, parseUniqueJSON(bytes.toString("utf8")));
     } finally {
       closeSync(descriptor);
     }
