@@ -2,10 +2,10 @@
 
 **Slice:** `V2-029-12-authenticated-variant-cache`
 
-**Status:** Task 6 implementation, focused cloud verification, and the first
-independent review repair are complete. Exact-commit Luna/Terra re-review is in
-progress. Plan 08 owns the one production-shaped live session; this record does
-not claim live release evidence.
+**Status:** Task 6 implementation, focused cloud verification, and the
+independent review/repair loop are complete. Plan 08 owns the one
+production-shaped live session; this record does not claim live release
+evidence.
 
 **Verified at (UTC):** `2026-07-17T19:28:18Z`
 
@@ -13,7 +13,7 @@ not claim live release evidence.
 
 **Verified parent:** `714744fc030d0ffd1b742efc6294c70aad82bb73`
 
-**Verified implementation:** `55f9b49b3cb04449ed2ef729fd3b6ccd79de3762`
+**Verified implementation:** `36a5cd581541e6c0899d015765a617e05f2d669a`
 
 ## Foundation And Scope
 
@@ -66,9 +66,12 @@ not claim live release evidence.
 ## Fresh Cloud Verification
 
 All commands ran on GCP worker `zapna-v2-029-test`, project
-`project-af259118-12be-4c1f-ad9`, from the isolated source snapshot
-`/home/jtkongogle25_gmail_com/zapna-v2-029-plan12-20260718a`. No local Docker,
-build, or test command was used.
+`project-af259118-12be-4c1f-ad9`. The broad gates ran from
+`/home/jtkongogle25_gmail_com/zapna-v2-029-plan12-20260718a`; the final
+runtime/OpenAPI lifecycle repair ran from the clean exact-parent archive at
+`/home/jtkongogle25_gmail_com/zapna-v2-029-plan12-lifecycle-4ede536` with only
+the three `36a5cd5` files overlaid. No local Docker, build, or test command was
+used.
 
 ### RED
 
@@ -123,13 +126,20 @@ returned material blockers:
 The repair keeps the private route at `deprecated`, records its replacement,
 retains it only on the internal listener, removes every Nginx caller, scopes the
 rate-limit verifier to the live variant block, and binds this evidence to
-`55f9b49b3cb04449ed2ef729fd3b6ccd79de3762`. Fresh affected cloud gates passed:
+`36a5cd581541e6c0899d015765a617e05f2d669a`. Fresh affected cloud gates passed:
 Nginx 8/8, V2-029 API gate 17/17, the four affected Go packages, migration
-policy, API lint, drift, and compatibility all exited `0`.
+policy, API lint, drift, and compatibility all exited `0`. After Terra found
+that the additive DB deprecation still conflicted with active runtime/OpenAPI
+metadata, `36a5cd5` marked only the compatibility route deprecated in
+`RouteRecord`, regenerated the private OpenAPI snapshot, and added a contract
+test proving the body origin stays active. The final isolated cloud rerun
+exited `0` for generation, 17/17 V2-029 API tests, all four affected Go
+packages, API lint, drift, and compatibility.
 
-Luna high and Terra xhigh re-review are pending against the repaired exact
-implementation. Any new material finding still requires repair and a fresh
-affected-gate rerun.
+Luna high returned `APPROVE_PLAN12_REVIEW_CLEAN` against exact implementation
+`36a5cd581541e6c0899d015765a617e05f2d669a`. Terra xhigh found no remaining
+runtime or V2-050 lifecycle defect; its final follow-up required only this
+document to bind the fresh gates and review state to that exact implementation.
 
 ## Blockers And Verdict
 
@@ -139,9 +149,10 @@ affected-gate rerun.
 - `user_authority`: Plan 09 still requires the protected GitHub independent
   review environment and working GitHub Actions billing/quota.
 
-`slice_scope_verdict: BLOCK_SLICE_SCOPE`
+`slice_scope_verdict: APPROVE_SLICE_SCOPE`
 
 `production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY`
 
-Plan 12 cannot be marked review-clean until the independent review loop
-finishes. Production readiness is not claimed.
+Plan 12 is review-clean for its declared slice. Overall V2-029 production
+readiness is not claimed because the separately owned Plan 08/09 gates above
+remain unresolved.
