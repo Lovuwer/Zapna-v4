@@ -107,6 +107,9 @@ func ParseRecoveryManifest(reader io.Reader) (RecoveryManifest, error) {
 	if err != nil || len(encoded) > recoveryManifestMaximumBytes {
 		return RecoveryManifest{}, ErrRecoveryManifestInvalid
 	}
+	if rejectRecoveryManifestDuplicateFields(encoded) != nil {
+		return RecoveryManifest{}, fmt.Errorf("%w: duplicate field", ErrRecoveryManifestInvalid)
+	}
 	decoder := json.NewDecoder(bytes.NewReader(encoded))
 	decoder.DisallowUnknownFields()
 	var manifest RecoveryManifest
@@ -121,6 +124,64 @@ func ParseRecoveryManifest(reader io.Reader) (RecoveryManifest, error) {
 		return RecoveryManifest{}, err
 	}
 	return manifest, nil
+}
+
+func rejectRecoveryManifestDuplicateFields(encoded []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	if err := walkRecoveryManifestJSON(decoder); err != nil {
+		return err
+	}
+	var trailing json.RawMessage
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return ErrRecoveryManifestInvalid
+	}
+	return nil
+}
+
+func walkRecoveryManifestJSON(decoder *json.Decoder) error {
+	token, err := decoder.Token()
+	if err != nil {
+		return ErrRecoveryManifestInvalid
+	}
+	delim, ok := token.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := make(map[string]struct{})
+		for decoder.More() {
+			keyToken, err := decoder.Token()
+			key, ok := keyToken.(string)
+			if err != nil || !ok {
+				return ErrRecoveryManifestInvalid
+			}
+			if _, duplicate := seen[key]; duplicate {
+				return ErrRecoveryManifestInvalid
+			}
+			seen[key] = struct{}{}
+			if err := walkRecoveryManifestJSON(decoder); err != nil {
+				return err
+			}
+		}
+		closeToken, err := decoder.Token()
+		if err != nil || closeToken != json.Delim('}') {
+			return ErrRecoveryManifestInvalid
+		}
+	case '[':
+		for decoder.More() {
+			if err := walkRecoveryManifestJSON(decoder); err != nil {
+				return err
+			}
+		}
+		closeToken, err := decoder.Token()
+		if err != nil || closeToken != json.Delim(']') {
+			return ErrRecoveryManifestInvalid
+		}
+	default:
+		return ErrRecoveryManifestInvalid
+	}
+	return nil
 }
 
 func validateRecoveryManifest(manifest RecoveryManifest) error {

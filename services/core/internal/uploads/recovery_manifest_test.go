@@ -119,6 +119,28 @@ func TestRecoveryManifestParsesPendingFinalizedAndAllVariants(t *testing.T) {
 	}
 }
 
+func TestRecoveryManifestRejectsDuplicateFieldsAtEveryObjectDepth(t *testing.T) {
+	manifest, _ := recoveryManifestFixture(t)
+	encoded, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logicalID := manifest.Objects[0].LogicalID
+	validLogicalField := `"logical_id":"` + logicalID + `"`
+	invalidLogicalField := `"logical_id":"` + strings.Repeat("f", 64) + `"`
+	candidates := []string{
+		strings.Replace(string(encoded), `"version":1`, `"version":2,"version":1`, 1),
+		strings.Replace(string(encoded), `"version":1`, `"version":1,"version":2`, 1),
+		strings.Replace(string(encoded), validLogicalField, invalidLogicalField+`,`+validLogicalField, 1),
+		strings.Replace(string(encoded), validLogicalField, validLogicalField+`,`+invalidLogicalField, 1),
+	}
+	for _, candidate := range candidates {
+		if _, err := ParseRecoveryManifest(strings.NewReader(candidate)); err == nil {
+			t.Fatal("ParseRecoveryManifest() accepted duplicate JSON field")
+		}
+	}
+}
+
 func TestRecoveryManifestRejectsInvalidShapeAndAggregates(t *testing.T) {
 	valid, _ := recoveryManifestFixture(t)
 	tests := []struct {
