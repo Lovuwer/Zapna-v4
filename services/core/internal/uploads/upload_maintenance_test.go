@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -91,6 +92,23 @@ func TestUploadMaintenanceCoordinatorRejectsMalformedAuthority(t *testing.T) {
 
 func TestPostgresUploadMaintenanceCoordinatorImplementsContract(t *testing.T) {
 	var _ UploadMaintenanceCoordinator = (*PostgresUploadMaintenanceCoordinator)(nil)
+}
+
+func TestNextUploadMaintenanceLeaseFencesExpiredSameOwner(t *testing.T) {
+	now := time.Date(2026, time.July, 18, 0, 0, 0, 0, time.UTC)
+	existing := UploadMaintenanceLease{
+		LeaseID:        uuid.NewString(),
+		FencingToken:   4,
+		LeaseExpiresAt: now.Add(-time.Second),
+	}
+	token, requireExpired, err := nextUploadMaintenanceLease(existing, existing.LeaseID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token != 5 || !requireExpired {
+		t.Fatalf("expired same-owner takeover = token %d requireExpired %t, want 5 true",
+			token, requireExpired)
+	}
 }
 
 func TestRequireUploadRuntimeAllowedFailsClosed(t *testing.T) {

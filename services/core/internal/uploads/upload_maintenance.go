@@ -165,20 +165,32 @@ func (coordinator *PostgresUploadMaintenanceCoordinator) BeginSourceMaintenance(
 		if existing.EpochID != request.EpochID {
 			return ErrUploadMaintenanceEpochConflict
 		}
-		if existing.LeaseID == request.LeaseID {
-			if !existing.LeaseExpiresAt.After(now) {
-				return ErrUploadMaintenanceLeaseExpired
-			}
-			lease, err = updateSourceMaintenanceLease(ctx, tx, request, existing.FencingToken, false)
-			return err
+		fencingToken, requireExpired, updateErr := nextUploadMaintenanceLease(
+			existing,
+			request.LeaseID,
+			now,
+		)
+		if updateErr != nil {
+			return updateErr
 		}
-		if existing.LeaseExpiresAt.After(now) {
-			return ErrUploadMaintenanceLeaseHeld
-		}
-		lease, err = updateSourceMaintenanceLease(ctx, tx, request, existing.FencingToken+1, true)
+		lease, err = updateSourceMaintenanceLease(ctx, tx, request, fencingToken, requireExpired)
 		return err
 	})
 	return lease, maintenanceDependency(err)
+}
+
+func nextUploadMaintenanceLease(
+	existing UploadMaintenanceLease,
+	requestedLeaseID string,
+	now time.Time,
+) (int64, bool, error) {
+	if existing.LeaseID == requestedLeaseID && existing.LeaseExpiresAt.After(now) {
+		return existing.FencingToken, false, nil
+	}
+	if existing.LeaseID != requestedLeaseID && existing.LeaseExpiresAt.After(now) {
+		return 0, false, ErrUploadMaintenanceLeaseHeld
+	}
+	return existing.FencingToken + 1, true, nil
 }
 
 func (coordinator *PostgresUploadMaintenanceCoordinator) ValidateSourceMaintenance(
@@ -314,17 +326,15 @@ func (coordinator *PostgresUploadMaintenanceCoordinator) BeginTargetRestore(
 		if existing.EpochID != request.EpochID || subtle.ConstantTimeCompare(existingManifest, manifest) != 1 {
 			return ErrUploadRestoreManifestConflict
 		}
-		if existing.LeaseID == request.LeaseID {
-			if !existing.LeaseExpiresAt.After(now) {
-				return ErrUploadMaintenanceLeaseExpired
-			}
-			lease, err = updateTargetRestoreLease(ctx, tx, request, manifest, existing.FencingToken, false)
-			return err
+		fencingToken, requireExpired, updateErr := nextUploadMaintenanceLease(
+			existing,
+			request.LeaseID,
+			now,
+		)
+		if updateErr != nil {
+			return updateErr
 		}
-		if existing.LeaseExpiresAt.After(now) {
-			return ErrUploadMaintenanceLeaseHeld
-		}
-		lease, err = updateTargetRestoreLease(ctx, tx, request, manifest, existing.FencingToken+1, true)
+		lease, err = updateTargetRestoreLease(ctx, tx, request, manifest, fencingToken, requireExpired)
 		return err
 	})
 	return lease, maintenanceDependency(err)

@@ -39,20 +39,35 @@ func TestUploadMaintenanceSourceLeaseCrashRecoveryAndStaleOwnerFencingPostgres(t
 		t.Fatalf("expired source wrong epoch error = %v, want epoch conflict", err)
 	}
 
+	sameOwnerRecovered, err := coordinator.BeginSourceMaintenance(ctx, first)
+	if err != nil {
+		t.Fatalf("recover expired source maintenance with same owner: %v", err)
+	}
+	if sameOwnerRecovered.FencingToken != 2 {
+		t.Fatalf("same-owner recovered source fence = %d, want 2", sameOwnerRecovered.FencingToken)
+	}
+	if err := coordinator.ValidateSourceMaintenance(ctx, first, firstLease.FencingToken); !errors.Is(err, ErrUploadMaintenanceLeaseStale) {
+		t.Fatalf("pre-crash source token error = %v, want stale", err)
+	}
+	if err := coordinator.ValidateSourceMaintenance(ctx, first, sameOwnerRecovered.FencingToken); err != nil {
+		t.Fatalf("validate same-owner recovered source lease: %v", err)
+	}
+
+	expireMaintenanceIntegrationLease(t, ctx, pool, fixture.scope, fixture.actorID, "upload_maintenance_epoch")
 	recovered, err := coordinator.BeginSourceMaintenance(ctx, contender)
 	if err != nil {
 		t.Fatalf("recover source maintenance: %v", err)
 	}
-	if recovered.FencingToken != 2 {
-		t.Fatalf("recovered source fence = %d, want 2", recovered.FencingToken)
+	if recovered.FencingToken != 3 {
+		t.Fatalf("recovered source fence = %d, want 3", recovered.FencingToken)
 	}
-	if err := coordinator.ValidateSourceMaintenance(ctx, first, firstLease.FencingToken); !errors.Is(err, ErrUploadMaintenanceLeaseStale) {
+	if err := coordinator.ValidateSourceMaintenance(ctx, first, sameOwnerRecovered.FencingToken); !errors.Is(err, ErrUploadMaintenanceLeaseStale) {
 		t.Fatalf("stale source validation error = %v", err)
 	}
-	if _, err := coordinator.RenewSourceMaintenance(ctx, first, firstLease.FencingToken); !errors.Is(err, ErrUploadMaintenanceLeaseStale) {
+	if _, err := coordinator.RenewSourceMaintenance(ctx, first, sameOwnerRecovered.FencingToken); !errors.Is(err, ErrUploadMaintenanceLeaseStale) {
 		t.Fatalf("stale source renewal error = %v", err)
 	}
-	if err := coordinator.FinishSourceMaintenance(ctx, first, firstLease.FencingToken); !errors.Is(err, ErrUploadMaintenanceLeaseStale) {
+	if err := coordinator.FinishSourceMaintenance(ctx, first, sameOwnerRecovered.FencingToken); !errors.Is(err, ErrUploadMaintenanceLeaseStale) {
 		t.Fatalf("stale source finish error = %v", err)
 	}
 	if err := coordinator.ValidateSourceMaintenance(ctx, contender, recovered.FencingToken); err != nil {
@@ -99,6 +114,21 @@ func TestUploadMaintenanceTargetRestoreBindsManifestAndBlocksSourceResumePostgre
 	}
 
 	expireMaintenanceIntegrationLease(t, ctx, pool, fixture.scope, fixture.actorID, "upload_restore_lease")
+	sameOwnerRecovered, err := coordinator.BeginTargetRestore(ctx, target)
+	if err != nil {
+		t.Fatalf("recover expired target restore with same owner: %v", err)
+	}
+	if sameOwnerRecovered.FencingToken != 2 {
+		t.Fatalf("same-owner recovered target fence = %d, want 2", sameOwnerRecovered.FencingToken)
+	}
+	if err := coordinator.ValidateTargetRestore(ctx, target, targetLease.FencingToken); !errors.Is(err, ErrUploadMaintenanceLeaseStale) {
+		t.Fatalf("pre-crash target token error = %v, want stale", err)
+	}
+	if err := coordinator.ValidateTargetRestore(ctx, target, sameOwnerRecovered.FencingToken); err != nil {
+		t.Fatalf("validate same-owner recovered target lease: %v", err)
+	}
+
+	expireMaintenanceIntegrationLease(t, ctx, pool, fixture.scope, fixture.actorID, "upload_restore_lease")
 	recovered := target
 	recovered.LeaseID = uuid.NewString()
 	recovered.RequestID = uuid.NewString()
@@ -106,10 +136,10 @@ func TestUploadMaintenanceTargetRestoreBindsManifestAndBlocksSourceResumePostgre
 	if err != nil {
 		t.Fatalf("recover target restore: %v", err)
 	}
-	if recoveredLease.FencingToken != 2 {
-		t.Fatalf("recovered target fence = %d, want 2", recoveredLease.FencingToken)
+	if recoveredLease.FencingToken != 3 {
+		t.Fatalf("recovered target fence = %d, want 3", recoveredLease.FencingToken)
 	}
-	if err := coordinator.ValidateTargetRestore(ctx, target, targetLease.FencingToken); !errors.Is(err, ErrUploadMaintenanceLeaseStale) {
+	if err := coordinator.ValidateTargetRestore(ctx, target, sameOwnerRecovered.FencingToken); !errors.Is(err, ErrUploadMaintenanceLeaseStale) {
 		t.Fatalf("stale target validation error = %v", err)
 	}
 	if _, err := coordinator.RenewTargetRestore(ctx, recovered, recoveredLease.FencingToken); err != nil {

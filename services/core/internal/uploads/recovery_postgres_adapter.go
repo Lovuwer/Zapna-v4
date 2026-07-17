@@ -114,6 +114,9 @@ func (transaction postgresUploadTransaction) RequireTargetRestore(
 	if err != nil || len(manifest) != 32 || fencingToken < 1 {
 		return ErrUploadMaintenanceConfiguration
 	}
+	if err := lockUploadMaintenanceScope(ctx, transaction.tx, request.Scope); err != nil {
+		return err
+	}
 	held, err := transaction.queries.HasV2029RecoveryTargetLease(ctx, coredb.HasV2029RecoveryTargetLeaseParams{
 		TenantID:               request.Scope.TenantID,
 		StoreID:                request.Scope.StoreID,
@@ -538,6 +541,7 @@ func recoveryAuthorizationBindingSHA256(authorization recoveryApplyAuthorization
 		authorization.Scope.StoreID,
 		authorization.Scope.OutletID,
 		authorization.ActorID,
+		authorization.RequestID,
 		authorization.ApprovalID,
 		authorization.DryRunReportSHA256,
 	} {

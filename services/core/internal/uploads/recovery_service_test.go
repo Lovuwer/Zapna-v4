@@ -330,6 +330,87 @@ func TestRecoveryServiceApplyResumesAndCleansProviderWriteOnResealFailure(t *tes
 	}
 }
 
+func TestRecoveryServiceApplyResumesAfterFencedTargetLeaseTakeover(t *testing.T) {
+	fixture := newRecoveryServiceFixture(t)
+	dryRun, err := fixture.service.DryRun(t.Context(), fixture.request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dryRunHash, err := RecoveryReportSHA256(dryRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	completedID, err := recoveryLogicalID(fixture.rows[0].Identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.store.claim = recoveryApplyClaim{
+		Disposition:         recoveryApplyResume,
+		CompletedLogicalIDs: map[string]struct{}{completedID: {}},
+	}
+	fixture.store.withTransactionCalls = 0
+	fixture.store.leaseChecks = 0
+	fixture.request.TargetLeaseID = uuid.NewString()
+	fixture.request.TargetFencingToken++
+
+	report, err := fixture.service.Apply(t.Context(), RecoveryApplyRequest{
+		RecoveryDryRunRequest: fixture.request,
+		ApprovalID:            uuid.NewString(),
+		IdempotencyKey:        uuid.NewString(),
+		ApprovedDryRunSHA256:  dryRunHash,
+	})
+	if err != nil {
+		t.Fatalf("resume after lease takeover: %v", err)
+	}
+	if report.InputBindingSHA256 != dryRun.InputBindingSHA256 {
+		t.Fatalf("takeover changed stable input binding: got %s want %s",
+			report.InputBindingSHA256, dryRun.InputBindingSHA256)
+	}
+	if fixture.storage.restoreCalls != len(fixture.rows)-1 {
+		t.Fatalf("resume restored completed object: restores=%d want=%d",
+			fixture.storage.restoreCalls, len(fixture.rows)-1)
+	}
+	if fixture.store.withTransactionCalls == 0 ||
+		fixture.store.leaseChecks != fixture.store.withTransactionCalls {
+		t.Fatalf("transactions were not fenced by the current target lease: transactions=%d checks=%d",
+			fixture.store.withTransactionCalls, fixture.store.leaseChecks)
+	}
+}
+
+func TestRecoveryInputBindingIsStableAcrossFencedLeaseTakeover(t *testing.T) {
+	fixture := newRecoveryServiceFixture(t)
+	manifestHash := strings.Repeat("a", 64)
+	fileAggregate := strings.Repeat("b", 64)
+	original := recoveryInputBindingSHA256(fixture.request, manifestHash, fileAggregate)
+
+	takeover := fixture.request
+	takeover.TargetLeaseID = uuid.NewString()
+	takeover.TargetFencingToken++
+	if got := recoveryInputBindingSHA256(takeover, manifestHash, fileAggregate); got != original {
+		t.Fatalf("fenced takeover changed stable recovery input binding: got %s want %s", got, original)
+	}
+
+	for name, mutate := range map[string]func(*RecoveryDryRunRequest){
+		"actor": func(request *RecoveryDryRunRequest) {
+			request.ActorID = uuid.NewString()
+		},
+		"request": func(request *RecoveryDryRunRequest) {
+			request.RequestID = uuid.NewString()
+		},
+		"scope": func(request *RecoveryDryRunRequest) {
+			request.Scope.OutletID = uuid.NewString()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			changed := fixture.request
+			mutate(&changed)
+			if got := recoveryInputBindingSHA256(changed, manifestHash, fileAggregate); got == original {
+				t.Fatalf("%s was not bound into recovery input", name)
+			}
+		})
+	}
+}
+
 type recoveryServiceFixture struct {
 	service  *RecoveryService
 	store    *fakeRecoveryStore
@@ -536,18 +617,20 @@ func (storage *fakeRecoveryStorage) DiscardRestored(context.Context, []byte) err
 }
 
 type fakeRecoveryStore struct {
-	rows              []recoveryRestoreRow
-	claim             recoveryApplyClaim
-	committed         *RecoveryReport
-	leaseErr          error
-	beginErr          error
-	resealErrAt       int
-	lookupCalls       int
-	beginCalls        int
-	resealCalls       int
-	completeCalls     int
-	lastAuthorization recoveryApplyAuthorization
-	resealed          map[string][]byte
+	rows                 []recoveryRestoreRow
+	claim                recoveryApplyClaim
+	committed            *RecoveryReport
+	leaseErr             error
+	beginErr             error
+	resealErrAt          int
+	lookupCalls          int
+	beginCalls           int
+	resealCalls          int
+	completeCalls        int
+	withTransactionCalls int
+	leaseChecks          int
+	lastAuthorization    recoveryApplyAuthorization
+	resealed             map[string][]byte
 }
 
 func (store *fakeRecoveryStore) WithRecoveryTenant(
@@ -558,10 +641,12 @@ func (store *fakeRecoveryStore) WithRecoveryTenant(
 	if !request.Scope.CanonicalUUIDs() {
 		return errors.New("scope")
 	}
+	store.withTransactionCalls++
 	return fn(ctx, store)
 }
 
 func (store *fakeRecoveryStore) RequireTargetRestore(context.Context, UploadRestoreLeaseRequest, int64) error {
+	store.leaseChecks++
 	return store.leaseErr
 }
 

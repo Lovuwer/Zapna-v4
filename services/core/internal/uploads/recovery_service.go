@@ -216,7 +216,7 @@ func (service *RecoveryService) Apply(
 		DryRunReportSHA256: request.ApprovedDryRunSHA256,
 	}
 	var committed *RecoveryReport
-	err := service.withRecoveryReplayTransaction(ctx, request.RecoveryDryRunRequest, func(ctx context.Context, tx recoveryTransaction) error {
+	err := service.withRecoveryTransaction(ctx, request.RecoveryDryRunRequest, func(ctx context.Context, tx recoveryTransaction) error {
 		var lookupErr error
 		committed, lookupErr = tx.LookupCommittedRecoveryApply(ctx, replayAuthorization)
 		return lookupErr
@@ -435,26 +435,6 @@ func (service *RecoveryService) withRecoveryTransaction(
 		}
 		if err := tx.RequireTargetRestore(ctx, lease, request.TargetFencingToken); err != nil {
 			return err
-		}
-		return fn(ctx, tx)
-	})
-}
-
-func (service *RecoveryService) withRecoveryReplayTransaction(
-	ctx context.Context,
-	request RecoveryDryRunRequest,
-	fn func(context.Context, recoveryTransaction) error,
-) error {
-	if fn == nil {
-		return ErrRecoveryConfiguration
-	}
-	return service.store.WithRecoveryTenant(ctx, UploadRequestContext{
-		Scope:     request.Scope,
-		ActorID:   request.ActorID,
-		RequestID: request.RequestID,
-	}, func(ctx context.Context, tx recoveryTransaction) error {
-		if tx == nil {
-			return ErrRecoveryValidation
 		}
 		return fn(ctx, tx)
 	})
@@ -706,8 +686,8 @@ func recoveryInputBindingSHA256(
 		manifestHash,
 		fileAggregate,
 		request.MaintenanceEpoch,
-		request.TargetLeaseID,
-		strconv.FormatInt(request.TargetFencingToken, 10),
+		request.ActorID,
+		request.RequestID,
 	} {
 		_ = writeRecoveryBindingField(digest, field)
 	}

@@ -50,6 +50,11 @@ func TestRecoveryCheckpointRoundTripIsCanonicalAndBounded(t *testing.T) {
 	if recoveryAuthorizationRequestHash(otherActor) == recoveryAuthorizationRequestHash(authorization) {
 		t.Fatal("recovery idempotency request hash did not bind the approved actor")
 	}
+	otherRequest := authorization
+	otherRequest.RequestID = "77777777-7777-4777-8777-777777777778"
+	if recoveryAuthorizationRequestHash(otherRequest) == recoveryAuthorizationRequestHash(authorization) {
+		t.Fatal("recovery idempotency request hash did not bind the attended request")
+	}
 	otherStore := authorization
 	otherStore.Scope.StoreID = "88888888-8888-4888-8888-888888888888"
 	if recoveryAuthorizationRequestHash(otherStore) == recoveryAuthorizationRequestHash(authorization) {
