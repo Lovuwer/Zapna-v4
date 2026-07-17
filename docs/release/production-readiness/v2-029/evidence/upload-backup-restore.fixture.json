@@ -1,0 +1,25 @@
+{
+  "schema_version": "v2-029.upload-smoke.v1",
+  "spec_id": "V2-029",
+  "mode": "upload-backup-restore",
+  "window": "local-synthetic-v2-029",
+  "environment": "local",
+  "actor_role": "role:test_harness",
+  "evidence_source": "local_synthetic_fixture",
+  "execution_id": "synthetic-backup-restore",
+  "captured_at": "2026-07-17T00:00:00.000Z",
+  "synthetic": true,
+  "scrubbed": true,
+  "scenarios": [
+    {"scenario": "pre_epoch_policy_denied", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "active_writes_drained", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "source_epoch_consistent", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "offsite_snapshot_bound", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "clean_room_empty", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "postgres_openbao_restored", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "objects_resealed", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "credentials_rotated", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "variant_origin_no_cache", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "ephemeral_authority_removed", "result": "not_run", "artifact": "unavailable"}
+  ]
+}

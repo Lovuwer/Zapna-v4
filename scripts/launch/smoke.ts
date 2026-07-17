@@ -55,7 +55,14 @@ async function runV2029UploadSmoke() {
   const environment = valueAfter("--env") ?? "staging";
   const actorRole = valueAfter("--actor-role") ?? "role:sre_oncall";
   const requestId = valueAfter("--request-id") ?? `fixture-v2-029-${mode}`;
-  const supportedModes = new Set(["upload-provider-contract", "upload-scanner-outage", "upload-rollback"]);
+  const supportedModes = new Set([
+    "upload-provider-contract",
+    "upload-scanner-outage",
+    "upload-rollback",
+    "upload-kms-outage",
+    "upload-backup-restore",
+    "upload-host-recovery",
+  ]);
   const fixturePath = `docs/release/production-readiness/v2-029/evidence/${safePathSegment(mode)}.fixture.json`;
   const artifactPath = `docs/release/production-readiness/v2-029/evidence/${safePathSegment(mode)}.${safePathSegment(window)}.json`;
   const fixture = supportedModes.has(mode) ? await readJsonIfExists(root, fixturePath) : undefined;
@@ -65,7 +72,7 @@ async function runV2029UploadSmoke() {
     supportedModes.has(mode),
     "V2-029-SMOKE-MODE",
     `${mode} is a supported V2-029 staging smoke mode.`,
-    "V2-029 mode must be upload-provider-contract, upload-scanner-outage, or upload-rollback.",
+    "V2-029 mode must be one of the six approved upload recovery smoke modes.",
     ["scripts/launch/smoke.ts"],
   ));
   checks.push(smokeCheck(
@@ -161,6 +168,20 @@ function v2029RequiredSmokeScenarios(smokeMode) {
     "upload-rollback": [
       "create_blocked", "finalize_blocked", "readiness_preserved", "quarantine_preserved",
       "audit_idempotency_preserved", "worker_recovery", "published_domains_untouched",
+    ],
+    "upload-kms-outage": [
+      "kms_unavailable_fail_closed", "create_finalize_blocked", "worker_ready_transition_blocked",
+      "variant_origin_denied", "kms_recovery_guarded_resume",
+    ],
+    "upload-backup-restore": [
+      "pre_epoch_policy_denied", "active_writes_drained", "source_epoch_consistent",
+      "offsite_snapshot_bound", "clean_room_empty", "postgres_openbao_restored",
+      "objects_resealed", "credentials_rotated", "variant_origin_no_cache",
+      "ephemeral_authority_removed",
+    ],
+    "upload-host-recovery": [
+      "host_loss_detected", "new_host_empty", "backup_restored", "provider_authority_resealed",
+      "runtime_blocked_before_validation", "guarded_resume", "old_host_authority_revoked",
     ],
   };
   return scenarios[smokeMode] ?? [];

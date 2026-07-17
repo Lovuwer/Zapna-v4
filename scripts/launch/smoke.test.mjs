@@ -19,8 +19,15 @@ test("V2-029 smoke rejects unknown modes instead of generic success", async () =
   assert.equal(output.checks.find((check) => check.code === "V2-029-SMOKE-MODE")?.status, "fail");
 });
 
-test("V2-029 smoke validates every retained staging scenario for all three modes", async () => {
-  for (const mode of ["upload-provider-contract", "upload-scanner-outage", "upload-rollback"]) {
+test("V2-029 smoke validates every retained staging scenario for all six modes", async () => {
+  for (const mode of [
+    "upload-provider-contract",
+    "upload-scanner-outage",
+    "upload-rollback",
+    "upload-kms-outage",
+    "upload-backup-restore",
+    "upload-host-recovery",
+  ]) {
     const root = await fixtureRoot(`zapna-v2029-${mode}-`);
     await writeV2029SmokeFixture(root, mode);
     const result = runSmoke(root, [
@@ -414,6 +421,20 @@ async function writeV2029SmokeFixture(root, mode) {
     "upload-rollback": [
       "create_blocked", "finalize_blocked", "readiness_preserved", "quarantine_preserved",
       "audit_idempotency_preserved", "worker_recovery", "published_domains_untouched",
+    ],
+    "upload-kms-outage": [
+      "kms_unavailable_fail_closed", "create_finalize_blocked", "worker_ready_transition_blocked",
+      "variant_origin_denied", "kms_recovery_guarded_resume",
+    ],
+    "upload-backup-restore": [
+      "pre_epoch_policy_denied", "active_writes_drained", "source_epoch_consistent",
+      "offsite_snapshot_bound", "clean_room_empty", "postgres_openbao_restored",
+      "objects_resealed", "credentials_rotated", "variant_origin_no_cache",
+      "ephemeral_authority_removed",
+    ],
+    "upload-host-recovery": [
+      "host_loss_detected", "new_host_empty", "backup_restored", "provider_authority_resealed",
+      "runtime_blocked_before_validation", "guarded_resume", "old_host_authority_revoked",
     ],
   }[mode];
   const scenarios = [];
