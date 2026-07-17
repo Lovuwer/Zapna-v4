@@ -16,9 +16,11 @@ import (
 // PostgresUploadStore composes the generated V2-029 queries with the existing
 // tenant transaction, audit, and idempotency foundations. It owns no SQL.
 type PostgresUploadStore struct {
-	beginner    coredb.Beginner
-	idempotency *idempotency.PostgresStore
-	audit       audit.TxWriter
+	beginner         coredb.Beginner
+	idempotency      *idempotency.PostgresStore
+	audit            audit.TxWriter
+	recoveryKeyring  *StorageReferenceKeyring
+	recoveryApproval RecoveryApprovalAuthority
 }
 
 func NewPostgresUploadStore(beginner coredb.Beginner) *PostgresUploadStore {
@@ -152,10 +154,12 @@ func (store *PostgresUploadStore) withTenant(
 		ActorID:   request.ActorID,
 	}, func(ctx context.Context, tx coredb.Tx) error {
 		return fn(ctx, postgresUploadTransaction{
-			tx:          tx,
-			queries:     coredb.NewV2029Queries(tx),
-			idempotency: store.idempotency,
-			audit:       store.audit,
+			tx:               tx,
+			queries:          coredb.NewV2029Queries(tx),
+			idempotency:      store.idempotency,
+			audit:            store.audit,
+			recoveryKeyring:  store.recoveryKeyring,
+			recoveryApproval: store.recoveryApproval,
 		})
 	})
 	if err != nil {
@@ -165,10 +169,13 @@ func (store *PostgresUploadStore) withTenant(
 }
 
 type postgresUploadTransaction struct {
-	tx          coredb.Tx
-	queries     coredb.V2029QueryModule
-	idempotency *idempotency.PostgresStore
-	audit       audit.TxWriter
+	tx               coredb.Tx
+	queries          coredb.V2029QueryModule
+	idempotency      *idempotency.PostgresStore
+	audit            audit.TxWriter
+	recoveryKeyring  *StorageReferenceKeyring
+	recoveryApproval RecoveryApprovalAuthority
+	recoveryScope    Scope
 }
 
 func (transaction postgresUploadTransaction) MaintenanceSnapshot(
