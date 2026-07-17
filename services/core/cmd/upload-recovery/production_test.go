@@ -852,6 +852,10 @@ func TestResumeSourceVerifiesBoundEvidenceBeforeGuardedFinish(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			maintenance := &recordingRecoveryMaintenance{}
 			events := []string{}
+			cleanupEvidenceFile := filepath.Join(t.TempDir(), "source-cleanup.json")
+			if err := os.WriteFile(cleanupEvidenceFile, []byte(`{"verified":true}`), 0o600); err != nil {
+				t.Fatalf("write cleanup evidence: %v", err)
+			}
 			runner := &productionUploadRecoveryRunner{
 				maintenance: maintenance,
 				backup:      validUploadBackupAuthorization(t.TempDir(), uploadRecoveryCommand{}),
@@ -864,9 +868,10 @@ func TestResumeSourceVerifiesBoundEvidenceBeforeGuardedFinish(t *testing.T) {
 			maintenance.onBeginSource = func() { events = append(events, "begin") }
 			maintenance.onFinishSource = func() { events = append(events, "finish") }
 			command := uploadRecoveryCommand{
-				operation:        "resume-source",
-				maintenanceEpoch: runner.backup.MaintenanceEpoch,
-				sourceLeaseID:    runner.backup.SourceLeaseID,
+				operation:           "resume-source",
+				maintenanceEpoch:    runner.backup.MaintenanceEpoch,
+				sourceLeaseID:       runner.backup.SourceLeaseID,
+				cleanupEvidenceFile: cleanupEvidenceFile,
 			}
 			err := runner.ResumeSource(context.Background(), command)
 			if verifyErr == nil {
@@ -877,9 +882,14 @@ func TestResumeSourceVerifiesBoundEvidenceBeforeGuardedFinish(t *testing.T) {
 					maintenance.finishSourceCalls != 1 {
 					t.Fatalf("resume events=%#v maintenance=%#v", events, maintenance)
 				}
+				if _, statErr := os.Lstat(cleanupEvidenceFile); !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatalf("successful resume retained cleanup evidence: %v", statErr)
+				}
 			} else if err == nil || maintenance.finishSourceCalls != 0 ||
 				!slices.Equal(events, []string{"begin", "verify"}) {
 				t.Fatalf("invalid evidence error=%v events=%#v maintenance=%#v", err, events, maintenance)
+			} else if _, statErr := os.Lstat(cleanupEvidenceFile); statErr != nil {
+				t.Fatalf("failed resume removed cleanup evidence: %v", statErr)
 			}
 		})
 	}

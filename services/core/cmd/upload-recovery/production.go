@@ -622,7 +622,8 @@ func (runner *productionUploadRecoveryRunner) ResumeSource(
 	if runner == nil || runner.maintenance == nil || runner.verifySourceResume == nil ||
 		runner.newLeaseTicks == nil || command.operation != "resume-source" ||
 		command.maintenanceEpoch != runner.backup.MaintenanceEpoch ||
-		command.sourceLeaseID != runner.backup.SourceLeaseID {
+		command.sourceLeaseID != runner.backup.SourceLeaseID ||
+		command.cleanupEvidenceFile == "" {
 		return errUploadRecoveryProduction
 	}
 	request := uploads.UploadMaintenanceRequest{
@@ -671,6 +672,9 @@ func (runner *productionUploadRecoveryRunner) ResumeSource(
 				request,
 				lease.FencingToken,
 			); err != nil {
+				return errUploadRecoveryProduction
+			}
+			if err := os.Remove(command.cleanupEvidenceFile); err != nil {
 				return errUploadRecoveryProduction
 			}
 			return nil
