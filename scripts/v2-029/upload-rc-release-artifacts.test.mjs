@@ -1,0 +1,344 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { providerCapabilityCommandIDs, providerCapabilityRuleIDs } from "./upload-rc-artifacts.ts";
+import { seaweedPatchEvidence, verifySeaweedPatchProvenance } from "./upload-rc-seaweed-patch.ts";
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const cliPath = join(repoRoot, "scripts/v2-029/upload-rc-stack.ts");
+const implementationSHA = "a".repeat(40);
+const window = "v2-029-rc-001";
+const smokeModes = [
+  "upload-provider-contract",
+  "upload-scanner-outage",
+  "upload-rollback",
+  "upload-kms-outage",
+  "upload-backup-restore",
+  "upload-host-recovery",
+];
+const artifactNames = [
+  "backup-create.json",
+  "backup-restore-report.json",
+  "backup-target-report.json",
+  "provider-capabilities.json",
+  "rc-stack-cleanup.json",
+  "rc-stack-report.json",
+  ...smokeModes.map((mode) => `smoke-${mode}.json`),
+  "variant-origin-report.json",
+].sort();
+
+test("release artifact CLI binds a manifest last and verifies the immutable exact inventory", () => {
+  const fixture = releaseFixture();
+  try {
+    const bind = runCLI([
+      "bind-artifact-root", "--root", fixture.artifactRoot,
+      "--deployment-secrets-root", fixture.secretsRoot,
+      "--verified-implementation-sha", implementationSHA,
+      "--window", window,
+      "--report-file", fixture.manifestPath,
+    ]);
+    assert.equal(bind.status, 0, bind.stderr || bind.stdout);
+
+    const manifest = JSON.parse(readFileSync(fixture.manifestPath, "utf8"));
+    assert.deepEqual(Object.keys(manifest).sort(), [
+      "artifact_root_external",
+      "artifact_sha256",
+      "deployment_secrets_root_external",
+      "roots_disjoint",
+      "schema_version",
+      "verified_implementation_sha",
+      "window",
+    ]);
+    assert.equal(manifest.schema_version, "v2-029.candidate-manifest.v1");
+    assert.equal(manifest.verified_implementation_sha, implementationSHA);
+    assert.equal(manifest.window, window);
+    assert.equal(manifest.artifact_root_external, true);
+    assert.equal(manifest.deployment_secrets_root_external, true);
+    assert.equal(manifest.roots_disjoint, true);
+    assert.deepEqual(Object.keys(manifest.artifact_sha256), artifactNames);
+    for (const name of artifactNames) {
+      const expected = createHash("sha256").update(readFileSync(join(fixture.artifactRoot, name))).digest("hex");
+      assert.equal(manifest.artifact_sha256[name], expected);
+    }
+    assert.doesNotMatch(JSON.stringify(manifest), new RegExp(escapeRegex(fixture.artifactRoot)));
+    assert.doesNotMatch(JSON.stringify(manifest), new RegExp(escapeRegex(fixture.secretsRoot)));
+
+    const verify = runCLI([
+      "verify-artifact-root", "--root", fixture.artifactRoot,
+      "--deployment-secrets-root", fixture.secretsRoot,
+      "--expected-verified-implementation-sha", implementationSHA,
+      "--reject-secret-material", "--report", "json",
+    ]);
+    assert.equal(verify.status, 0, `${verify.stdout}\n${verify.stderr}`);
+    assert.equal(JSON.parse(verify.stdout).ok, true);
+
+    assert.notEqual(runCLI([
+      "bind-artifact-root", "--root", fixture.artifactRoot,
+      "--deployment-secrets-root", fixture.secretsRoot,
+      "--verified-implementation-sha", implementationSHA,
+      "--window", window,
+      "--report-file", fixture.manifestPath,
+    ]).status, 0, "candidate manifest must refuse overwrite");
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("release artifact binding rejects missing, extra, cross-window, secret-bearing, symlink, and overlapping roots", () => {
+  for (const mutate of [
+    ({ artifactRoot }) => rmSync(join(artifactRoot, "backup-create.json")),
+    ({ artifactRoot }) => writeJSON(join(artifactRoot, "extra.json"), { schema_version: "unexpected.v1", ok: true }),
+    ({ artifactRoot }) => {
+      const name = `smoke-${smokeModes[0]}.json`;
+      const report = JSON.parse(readFileSync(join(artifactRoot, name), "utf8"));
+      writeJSON(join(artifactRoot, name), { ...report, window: "v2-029-rc-000" });
+    },
+    ({ artifactRoot }) => {
+      const path = join(artifactRoot, "backup-target-report.json");
+      writeJSON(path, { schema_version: "v2-029.backup-target.v1", ok: true, secret: "hvs.sensitive-material", checks: [] });
+    },
+    ({ artifactRoot }) => {
+      const path = join(artifactRoot, "backup-create.json");
+      rmSync(path);
+      symlinkSync(join(artifactRoot, "backup-target-report.json"), path);
+    },
+  ]) {
+    const fixture = releaseFixture();
+    try {
+      mutate(fixture);
+      const result = bindFixture(fixture);
+      assert.notEqual(result.status, 0, result.stdout);
+      assert.throws(() => readFileSync(fixture.manifestPath), /ENOENT/, "manifest must be written only after all checks pass");
+    } finally {
+      fixture.cleanup();
+    }
+  }
+
+  const fixture = releaseFixture();
+  try {
+    const result = runCLI([
+      "bind-artifact-root", "--root", fixture.artifactRoot,
+      "--deployment-secrets-root", fixture.artifactRoot,
+      "--verified-implementation-sha", implementationSHA,
+      "--window", window,
+      "--report-file", fixture.manifestPath,
+    ]);
+    assert.notEqual(result.status, 0);
+    assert.notEqual(runCLI([
+      "bind-artifact-root", "--root", repoRoot,
+      "--deployment-secrets-root", fixture.secretsRoot,
+      "--verified-implementation-sha", implementationSHA,
+      "--window", window,
+      "--report-file", fixture.manifestPath,
+    ]).status, 0);
+    assert.notEqual(runCLI([
+      "bind-artifact-root", "--root", fixture.artifactRoot,
+      "--deployment-secrets-root", fixture.secretsRoot,
+      "--verified-implementation-sha", implementationSHA,
+      "--window", window,
+      "--report-file", fixture.manifestPath,
+      "--extra",
+    ]).status, 0);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("release artifact verification rejects stale implementation authority and post-bind mutation", () => {
+  const fixture = releaseFixture();
+  try {
+    assert.equal(bindFixture(fixture).status, 0);
+    const stale = verifyFixture(fixture, "b".repeat(40));
+    assert.notEqual(stale.status, 0);
+    assert.ok(JSON.parse(stale.stdout).failed_rule_ids.includes("artifact.verified_implementation_sha"));
+
+    const mutablePath = join(fixture.artifactRoot, "backup-target-report.json");
+    writeFileSync(mutablePath, `${readFileSync(mutablePath, "utf8")} `);
+    const mutable = verifyFixture(fixture, implementationSHA);
+    assert.notEqual(mutable.status, 0);
+    assert.ok(JSON.parse(mutable.stdout).failed_rule_ids.includes("artifact.hashes_immutable"));
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+function releaseFixture() {
+  const parent = mkdtempSync(join(tmpdir(), "v2-029-release-artifacts-"));
+  const artifactRoot = join(parent, "artifacts");
+  const secretsRoot = join(parent, "deployment-secrets");
+  mkdirSync(artifactRoot, { mode: 0o700 });
+  mkdirSync(secretsRoot, { mode: 0o700 });
+  chmodSync(artifactRoot, 0o700);
+  chmodSync(secretsRoot, 0o700);
+
+  const phase = (phase_id) => ({ phase_id, ok: true, exit_code: 0 });
+  writeJSON(join(artifactRoot, "rc-stack-report.json"), {
+    schema_version: "v2-029.operator.v1",
+    command: "release-up",
+    ok: true,
+    failed_phase_ids: [],
+    phases: [phase("release.stack_started")],
+  });
+  writeJSON(join(artifactRoot, "rc-stack-cleanup.json"), {
+    schema_version: "v2-029.operator.v1",
+    command: "release-down",
+    ok: true,
+    failed_phase_ids: [],
+    phases: [phase("release.stack_stopped")],
+  });
+
+  const provenance = verifySeaweedPatchProvenance(repoRoot);
+  writeJSON(join(artifactRoot, "provider-capabilities.json"), {
+    schema_version: "v2-029.provider-capabilities.v1",
+    started_at: "2026-07-18T00:00:00.000Z",
+    finished_at: "2026-07-18T00:01:00.000Z",
+    ok: true,
+    failed_rule_ids: [],
+    checks: providerCapabilityRuleIDs.map((rule_id) => ({ rule_id, ok: true })),
+    seaweed_patch: seaweedPatchEvidence(
+      provenance,
+      `sha256:${"b".repeat(64)}`,
+      `sha256:${"c".repeat(64)}`,
+      "d".repeat(64),
+    ),
+    image_digests: [`example.invalid/zapna@sha256:${"e".repeat(64)}`],
+    command_exits: providerCapabilityCommandIDs.map((command_id) => ({ command_id, exit_code: 0 })),
+  });
+  const variantPhases = [
+    "variant_origin.preflight_healthy",
+    "variant_origin.no_cache_runtime",
+    "variant_origin.first_request_audited",
+    "variant_origin.second_request_audited",
+    "variant_origin.revocation_denied",
+    "variant_origin.state_denied",
+    "variant_origin.origin_outage_denied",
+    "variant_origin.mtls_sni_denied",
+    "variant_origin.public_boundary_denied",
+  ];
+  writeJSON(join(artifactRoot, "variant-origin-report.json"), {
+    schema_version: "v2-029.variant-origin-report.v1",
+    ok: true,
+    failed_phase_ids: [],
+    phases: variantPhases.map(phase),
+  });
+  writeJSON(join(artifactRoot, "backup-target-report.json"), {
+    schema_version: "v2-029.backup-target.v1",
+    ok: true,
+    checks: [
+      "target.private_tls", "target.versioning", "target.failure_domain_independent", "target.identity_separation",
+      "target.writer_least_privilege", "target.pruner_isolated", "target.protected_versions",
+      "target.restore_reader_least_privilege", "target.cross_store_access_denied", "target.tool_images_pinned",
+    ].map((rule_id) => ({ rule_id, ok: true })),
+  });
+  writeJSON(join(artifactRoot, "backup-create.json"), {
+    schema_version: "v2-029.backup-create.v1",
+    ok: true,
+    tool_versions: { restic: "0.18.1", age: "1.3.1" },
+    checks: [
+      "backup.source_epoch_consistent", "backup.staging_complete", "backup.keyring_escrow_encrypted",
+      "backup.snapshot_complete", "backup.repository_checked",
+    ].map((rule_id) => ({ rule_id, ok: true })),
+    command_exits: [
+      "backup.age_version", "backup.restic_version", "backup.keyring_escrow_encrypted",
+      "backup.snapshot_created", "backup.snapshot_selected", "backup.repository_checked",
+    ].map((command_id) => ({ command_id, exit_code: 0 })),
+  });
+  writeJSON(join(artifactRoot, "backup-restore-report.json"), {
+    schema_version: "v2-029.backup-restore.v1",
+    ok: true,
+    tool_versions: { restic: "0.18.1", age: "1.3.1" },
+    checks: [
+      "restore.clean_room_empty", "restore.repository_checked", "restore.snapshot_restored",
+      "restore.go_dry_run_applied", "restore.source_epoch_unchanged", "restore.target_lease_verified",
+      "restore.targets_restored", "restore.objects_resealed", "restore.credentials_rotated",
+      "restore.variant_origin_no_cache", "restore.ephemeral_authority_removed",
+    ].map((rule_id) => ({ rule_id, ok: true })),
+    command_exits: [
+      "backup.age_version", "backup.restic_version", "backup.repository_checked", "backup.snapshot_selected",
+      "backup.snapshot_restored", "restore.postgres", "restore.openbao", "restore.go-dry-run",
+      "restore.go-apply", "restore.rotate-credentials", "restore.variant-origin", "restore.cleanup",
+    ].map((command_id) => ({ command_id, exit_code: 0 })),
+  });
+  for (const mode of smokeModes) {
+    writeJSON(join(artifactRoot, `smoke-${mode}.json`), {
+      schema_version: "production-smoke-result.v1",
+      spec_id: "V2-029",
+      window,
+      environment: "staging",
+      mode,
+      actor_role: "role:sre_oncall",
+      request_id: `req_v2_029_${mode.replaceAll("-", "_")}_001`,
+      result: "passed",
+      checked_at: "2026-07-18T00:02:00.000Z",
+      artifact_path: `docs/release/production-readiness/v2-029/evidence/${mode}.${window}.json`,
+      artifacts: [`docs/release/production-readiness/v2-029/evidence/${mode}.${window}.json`],
+      checks: [{
+        code: "V2-029-SMOKE-MODE",
+        status: "pass",
+        message: "passed",
+        owner: "Platform/SRE",
+        action: "No action required.",
+        paths: [],
+      }],
+    });
+  }
+
+  const old = new Date("2026-07-18T00:00:00.000Z");
+  for (const name of artifactNames) utimesSync(join(artifactRoot, name), old, old);
+  return {
+    artifactRoot,
+    secretsRoot,
+    manifestPath: join(artifactRoot, "candidate-manifest.json"),
+    cleanup: () => rmSync(parent, { recursive: true, force: true }),
+  };
+}
+
+function writeJSON(path, value) {
+  writeFileSync(path, `${JSON.stringify(value)}\n`, { mode: 0o600 });
+  chmodSync(path, 0o600);
+}
+
+function bindFixture(fixture) {
+  return runCLI([
+    "bind-artifact-root", "--root", fixture.artifactRoot,
+    "--deployment-secrets-root", fixture.secretsRoot,
+    "--verified-implementation-sha", implementationSHA,
+    "--window", window,
+    "--report-file", fixture.manifestPath,
+  ]);
+}
+
+function verifyFixture(fixture, expectedSHA) {
+  return runCLI([
+    "verify-artifact-root", "--root", fixture.artifactRoot,
+    "--deployment-secrets-root", fixture.secretsRoot,
+    "--expected-verified-implementation-sha", expectedSHA,
+    "--reject-secret-material", "--report", "json",
+  ]);
+}
+
+function runCLI(args) {
+  return spawnSync(process.execPath, ["--experimental-strip-types", cliPath, ...args], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  });
+}
+
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}

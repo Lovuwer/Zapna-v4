@@ -1,7 +1,14 @@
+import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import process from "node:process";
+import { basename, join } from "node:path";
 
-import { canonicalExternalRoot } from "./upload-rc-external-paths.ts";
+import {
+  canonicalExternalReportPath,
+  canonicalExternalRoot,
+  requireDistinctNonAncestorRoots,
+} from "./upload-rc-external-paths.ts";
+import { writeRefuseOverwriteJSONReport } from "./upload-rc-report.ts";
 import { requireSyntheticAuthorityProof, type SyntheticAuthorityProof } from "./upload-rc-synthetic-authority.ts";
 import {
   requireSeaweedRuntimeProof,
@@ -13,6 +20,41 @@ import {
 import { isSyntheticInstanceID } from "./upload-rc-synthetic-contract.ts";
 
 const artifactFiles = ["provider-capabilities.json", "rc-stack-cleanup.json", "rc-stack-report.json"] as const;
+export const releaseArtifactFiles = [
+  "backup-create.json",
+  "backup-restore-report.json",
+  "backup-target-report.json",
+  "provider-capabilities.json",
+  "rc-stack-cleanup.json",
+  "rc-stack-report.json",
+  "smoke-upload-backup-restore.json",
+  "smoke-upload-host-recovery.json",
+  "smoke-upload-kms-outage.json",
+  "smoke-upload-provider-contract.json",
+  "smoke-upload-rollback.json",
+  "smoke-upload-scanner-outage.json",
+  "variant-origin-report.json",
+] as const;
+const releaseInventory = ["candidate-manifest.json", ...releaseArtifactFiles].sort();
+const smokeModes = [
+  "upload-provider-contract",
+  "upload-scanner-outage",
+  "upload-rollback",
+  "upload-kms-outage",
+  "upload-backup-restore",
+  "upload-host-recovery",
+] as const;
+const variantOriginPhaseIDs = [
+  "variant_origin.preflight_healthy",
+  "variant_origin.no_cache_runtime",
+  "variant_origin.first_request_audited",
+  "variant_origin.second_request_audited",
+  "variant_origin.revocation_denied",
+  "variant_origin.state_denied",
+  "variant_origin.origin_outage_denied",
+  "variant_origin.mtls_sni_denied",
+  "variant_origin.public_boundary_denied",
+] as const;
 export const testUpPhases = [
   "synthetic.fixtures_prepared",
   "synthetic.test_override_verified",
@@ -96,6 +138,118 @@ export type ArtifactRootReport = {
   file_names: string[];
   checks: ArtifactCheck[];
 };
+
+export type CandidateManifest = {
+  schema_version: "v2-029.candidate-manifest.v1";
+  verified_implementation_sha: string;
+  window: string;
+  artifact_root_external: true;
+  deployment_secrets_root_external: true;
+  roots_disjoint: true;
+  artifact_sha256: Record<typeof releaseArtifactFiles[number], string>;
+};
+
+export function bindReleaseArtifactRoot(options: {
+  root: string;
+  deploymentSecretsRoot: string;
+  verifiedImplementationSHA: string;
+  window: string;
+  reportFile: string;
+  repoRoot: string;
+}): CandidateManifest {
+  requireImplementationSHA(options.verifiedImplementationSHA);
+  requireReleaseWindow(options.window);
+  const roots = canonicalReleaseRoots(options.root, options.deploymentSecretsRoot, options.repoRoot);
+  const report = canonicalExternalReportPath(options.reportFile, options.repoRoot);
+  if (report.root !== roots.artifactRoot || basename(report.path) !== "candidate-manifest.json") {
+    throw new Error("candidate manifest authority is invalid");
+  }
+  requireExactInventory(roots.artifactRoot, [...releaseArtifactFiles]);
+  const parsed = readReleaseArtifacts(roots.artifactRoot);
+  requireReleaseArtifactSchemas(parsed, options.window, options.repoRoot);
+  requireSecretFreeArtifacts(parsed);
+  const artifactSHA256 = Object.fromEntries(releaseArtifactFiles.map((name) => [
+    name,
+    sha256(join(roots.artifactRoot, name)),
+  ])) as CandidateManifest["artifact_sha256"];
+  const manifest: CandidateManifest = {
+    schema_version: "v2-029.candidate-manifest.v1",
+    verified_implementation_sha: options.verifiedImplementationSHA,
+    window: options.window,
+    artifact_root_external: true,
+    deployment_secrets_root_external: true,
+    roots_disjoint: true,
+    artifact_sha256: artifactSHA256,
+  };
+  writeRefuseOverwriteJSONReport(report.path, manifest, maximumArtifactBytes);
+  return manifest;
+}
+
+export function verifyReleaseArtifactRoot(options: {
+  root: string;
+  deploymentSecretsRoot: string;
+  expectedVerifiedImplementationSHA?: string;
+  rejectSecretMaterial: boolean;
+  repoRoot: string;
+}): ArtifactRootReport {
+  if (options.expectedVerifiedImplementationSHA !== undefined) {
+    requireImplementationSHA(options.expectedVerifiedImplementationSHA);
+  }
+  const roots = canonicalReleaseRoots(options.root, options.deploymentSecretsRoot, options.repoRoot);
+  const checks: ArtifactCheck[] = [];
+  const names = readdirSync(roots.artifactRoot).sort();
+  checks.push({ rule_id: "artifact.file_inventory_exact", ok: sameValues(names, releaseInventory) });
+
+  let manifest: CandidateManifest | undefined;
+  try {
+    manifest = requireCandidateManifest(readPrivateJSONArtifact(join(roots.artifactRoot, "candidate-manifest.json")));
+  } catch {
+    manifest = undefined;
+  }
+  checks.push({ rule_id: "artifact.candidate_manifest", ok: manifest !== undefined });
+  checks.push({
+    rule_id: "artifact.verified_implementation_sha",
+    ok: manifest !== undefined && (options.expectedVerifiedImplementationSHA === undefined ||
+      manifest.verified_implementation_sha === options.expectedVerifiedImplementationSHA),
+  });
+
+  let parsed = new Map<string, unknown>();
+  let schemasValid = false;
+  let secretFree = false;
+  try {
+    parsed = readReleaseArtifacts(roots.artifactRoot);
+    if (manifest !== undefined) requireReleaseArtifactSchemas(parsed, manifest.window, options.repoRoot);
+    schemasValid = manifest !== undefined;
+    secretFree = !options.rejectSecretMaterial || [...parsed.values()].every((value) => !containsSecretMaterial(value));
+  } catch {
+    schemasValid = false;
+  }
+  checks.push({ rule_id: "artifact.release_schemas", ok: schemasValid });
+  checks.push({ rule_id: "artifact.secret_material_absent", ok: secretFree });
+
+  let hashesImmutable = manifest !== undefined;
+  if (manifest !== undefined) {
+    for (const name of releaseArtifactFiles) {
+      const path = join(roots.artifactRoot, name);
+      try {
+        hashesImmutable &&= manifest.artifact_sha256[name] === sha256(path);
+      } catch {
+        hashesImmutable = false;
+      }
+    }
+  }
+  checks.push({ rule_id: "artifact.hashes_immutable", ok: hashesImmutable });
+  checks.push({ rule_id: "artifact.manifest_last", ok: manifest !== undefined });
+
+  const failed = checks.filter((check) => !check.ok).map((check) => check.rule_id);
+  return {
+    schema_version: "v2-029.artifact-root.v1",
+    ok: failed.length === 0,
+    failed_rule_ids: failed,
+    file_names: releaseInventory.filter((name) => names.includes(name)),
+    checks,
+  };
+}
 
 export function readBoundedJSONArtifact(path: string): unknown {
   const stat = lstatSync(path);
@@ -261,6 +415,275 @@ function containsSecretMaterial(value: unknown, key = ""): boolean {
   if (Array.isArray(value)) return value.some((item) => containsSecretMaterial(item));
   if (isObject(value)) return Object.entries(value).some(([name, item]) => containsSecretMaterial(item, name));
   return false;
+}
+
+function canonicalReleaseRoots(artifactRoot: string, deploymentSecretsRoot: string, repoRoot: string): {
+  artifactRoot: string;
+  deploymentSecretsRoot: string;
+} {
+  const canonicalArtifactRoot = canonicalExternalRoot(artifactRoot, repoRoot, { mustExist: true });
+  const canonicalDeploymentSecretsRoot = canonicalExternalRoot(deploymentSecretsRoot, repoRoot, { mustExist: true });
+  requireDistinctNonAncestorRoots(canonicalArtifactRoot, canonicalDeploymentSecretsRoot);
+  if (!privateDirectory(canonicalArtifactRoot) || !privateDirectory(canonicalDeploymentSecretsRoot)) {
+    throw new Error("release roots must be private");
+  }
+  return { artifactRoot: canonicalArtifactRoot, deploymentSecretsRoot: canonicalDeploymentSecretsRoot };
+}
+
+function privateDirectory(path: string): boolean {
+  const stat = lstatSync(path);
+  return !stat.isSymbolicLink() && stat.isDirectory() && (process.platform === "win32" || (stat.mode & 0o077) === 0);
+}
+
+function requireExactInventory(root: string, expected: readonly string[]): void {
+  if (!sameValues(readdirSync(root).sort(), [...expected].sort())) throw new Error("release artifact inventory is invalid");
+}
+
+function readReleaseArtifacts(root: string): Map<string, unknown> {
+  const parsed = new Map<string, unknown>();
+  for (const name of releaseArtifactFiles) {
+    parsed.set(name, readPrivateJSONArtifact(join(root, name)));
+  }
+  return parsed;
+}
+
+function readPrivateJSONArtifact(path: string): unknown {
+  const stat = lstatSync(path);
+  if (stat.isSymbolicLink() || !stat.isFile() || (process.platform !== "win32" && (stat.mode & 0o077) !== 0)) {
+    throw new Error("release artifact entry is invalid");
+  }
+  return readBoundedJSONArtifact(path);
+}
+
+function requireReleaseArtifactSchemas(parsed: Map<string, unknown>, window: string, repoRoot: string): void {
+  requireReleaseOperatorReport(parsed.get("rc-stack-report.json"), "release-up");
+  requireReleaseOperatorReport(parsed.get("rc-stack-cleanup.json"), "release-down");
+  requireProductionProviderReport(parsed.get("provider-capabilities.json"), repoRoot);
+  requirePhasedReport(
+    parsed.get("variant-origin-report.json"),
+    "v2-029.variant-origin-report.v1",
+    variantOriginPhaseIDs,
+  );
+  requireChecksReport(parsed.get("backup-target-report.json"), "v2-029.backup-target.v1", [
+    "target.private_tls",
+    "target.versioning",
+    "target.failure_domain_independent",
+    "target.identity_separation",
+    "target.writer_least_privilege",
+    "target.pruner_isolated",
+    "target.protected_versions",
+    "target.restore_reader_least_privilege",
+    "target.cross_store_access_denied",
+    "target.tool_images_pinned",
+  ]);
+  requireBackupReport(parsed.get("backup-create.json"), "v2-029.backup-create.v1", [
+    "backup.source_epoch_consistent",
+    "backup.staging_complete",
+    "backup.keyring_escrow_encrypted",
+    "backup.snapshot_complete",
+    "backup.repository_checked",
+  ], [
+    "backup.age_version",
+    "backup.restic_version",
+    "backup.keyring_escrow_encrypted",
+    "backup.snapshot_created",
+    "backup.snapshot_selected",
+    "backup.repository_checked",
+  ]);
+  requireBackupReport(parsed.get("backup-restore-report.json"), "v2-029.backup-restore.v1", [
+    "restore.clean_room_empty",
+    "restore.repository_checked",
+    "restore.snapshot_restored",
+    "restore.go_dry_run_applied",
+    "restore.source_epoch_unchanged",
+    "restore.target_lease_verified",
+    "restore.targets_restored",
+    "restore.objects_resealed",
+    "restore.credentials_rotated",
+    "restore.variant_origin_no_cache",
+    "restore.ephemeral_authority_removed",
+  ], [
+    "backup.age_version",
+    "backup.restic_version",
+    "backup.repository_checked",
+    "backup.snapshot_selected",
+    "backup.snapshot_restored",
+    "restore.postgres",
+    "restore.openbao",
+    "restore.go-dry-run",
+    "restore.go-apply",
+    "restore.rotate-credentials",
+    "restore.variant-origin",
+    "restore.cleanup",
+  ]);
+  for (const mode of smokeModes) {
+    requireSmokeReport(parsed.get(`smoke-${mode}.json`), mode, window);
+  }
+}
+
+function requireReleaseOperatorReport(value: unknown, command: "release-up" | "release-down"): void {
+  if (!isObject(value) || !exactKeys(value, ["schema_version", "command", "ok", "failed_phase_ids", "phases"]) ||
+    value.schema_version !== "v2-029.operator.v1" || value.command !== command || value.ok !== true ||
+    !Array.isArray(value.failed_phase_ids) || value.failed_phase_ids.length !== 0 || !validSuccessPhases(value.phases)) {
+    throw new Error("release operator report is invalid");
+  }
+}
+
+function requireProductionProviderReport(value: unknown, repoRoot: string): void {
+  if (!isObject(value) || !exactKeys(value, [
+    "schema_version", "started_at", "finished_at", "ok", "failed_rule_ids", "checks",
+    "seaweed_patch", "image_digests", "command_exits",
+  ]) || value.schema_version !== "v2-029.provider-capabilities.v1" || value.ok !== true ||
+    !validTimestamp(value.started_at) || !validTimestamp(value.finished_at) ||
+    new Date(value.finished_at).getTime() < new Date(value.started_at).getTime() ||
+    !Array.isArray(value.failed_rule_ids) || value.failed_rule_ids.length !== 0 ||
+    !validChecks(value.checks, providerCapabilityRuleIDs) ||
+    !validCommandExits(value.command_exits, providerCapabilityCommandIDs) ||
+    !Array.isArray(value.image_digests) || value.image_digests.length < 1 || value.image_digests.length > 16 ||
+    !value.image_digests.every((item, index) => typeof item === "string" &&
+      /^[a-z0-9./:_-]+@sha256:[a-f0-9]{64}$/.test(item) &&
+      (index === 0 || item > value.image_digests[index - 1]))) {
+    throw new Error("production provider report is invalid");
+  }
+  if (!isObject(value.seaweed_patch)) throw new Error("production provider report is invalid");
+  const patch = value.seaweed_patch;
+  if (typeof patch.rebuilt_image_id !== "string" || !/^sha256:[a-f0-9]{64}$/.test(patch.rebuilt_image_id) ||
+    typeof patch.running_image_id !== "string" || !/^sha256:[a-f0-9]{64}$/.test(patch.running_image_id) ||
+    typeof patch.weed_binary_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(patch.weed_binary_sha256)) {
+    throw new Error("production provider report is invalid");
+  }
+  const expected = seaweedPatchEvidence(
+    verifySeaweedPatchProvenance(repoRoot),
+    patch.rebuilt_image_id,
+    patch.running_image_id,
+    patch.weed_binary_sha256,
+  );
+  if (JSON.stringify(patch) !== JSON.stringify(expected)) throw new Error("production provider report is invalid");
+}
+
+function requirePhasedReport(value: unknown, schemaVersion: string, phaseIDs: readonly string[]): void {
+  if (!isObject(value) || !exactKeys(value, ["schema_version", "ok", "failed_phase_ids", "phases"]) ||
+    value.schema_version !== schemaVersion || value.ok !== true ||
+    !Array.isArray(value.failed_phase_ids) || value.failed_phase_ids.length !== 0 ||
+    !validSuccessPhases(value.phases, phaseIDs)) throw new Error("phased report is invalid");
+}
+
+function validSuccessPhases(value: unknown, expected?: readonly string[]): boolean {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 32 ||
+    (expected !== undefined && value.length !== expected.length)) return false;
+  const seen = new Set<string>();
+  return value.every((phase, index) => {
+    if (!isObject(phase) || !exactKeys(phase, ["phase_id", "ok", "exit_code"]) ||
+      typeof phase.phase_id !== "string" || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(phase.phase_id) ||
+      (expected !== undefined && phase.phase_id !== expected[index]) || seen.has(phase.phase_id) ||
+      phase.ok !== true || phase.exit_code !== 0) return false;
+    seen.add(phase.phase_id);
+    return true;
+  });
+}
+
+function requireChecksReport(value: unknown, schemaVersion: string, ruleIDs: readonly string[]): void {
+  if (!isObject(value) || !exactKeys(value, ["schema_version", "ok", "checks"]) ||
+    value.schema_version !== schemaVersion || value.ok !== true || !validChecks(value.checks, ruleIDs)) {
+    throw new Error("checks report is invalid");
+  }
+}
+
+function requireBackupReport(
+  value: unknown,
+  schemaVersion: string,
+  ruleIDs: readonly string[],
+  commandIDs: readonly string[],
+): void {
+  if (!isObject(value) || !exactKeys(value, ["schema_version", "ok", "tool_versions", "checks", "command_exits"]) ||
+    value.schema_version !== schemaVersion || value.ok !== true || !isObject(value.tool_versions) ||
+    !exactKeys(value.tool_versions, ["restic", "age"]) ||
+    value.tool_versions.restic !== "0.18.1" || value.tool_versions.age !== "1.3.1" ||
+    !validChecks(value.checks, ruleIDs) || !validCommandExits(value.command_exits, commandIDs)) {
+    throw new Error("backup report is invalid");
+  }
+}
+
+function validChecks(value: unknown, ruleIDs: readonly string[]): boolean {
+  return Array.isArray(value) && value.length === ruleIDs.length &&
+    value.every((check, index) => isObject(check) && exactKeys(check, ["rule_id", "ok"]) &&
+      check.rule_id === ruleIDs[index] && check.ok === true);
+}
+
+function validCommandExits(value: unknown, commandIDs: readonly string[]): boolean {
+  return Array.isArray(value) && value.length === commandIDs.length &&
+    value.every((entry, index) => isObject(entry) && exactKeys(entry, ["command_id", "exit_code"]) &&
+      entry.command_id === commandIDs[index] && entry.exit_code === 0);
+}
+
+function requireSmokeReport(value: unknown, mode: typeof smokeModes[number], window: string): void {
+  if (!isObject(value) || !exactKeys(value, [
+    "schema_version", "spec_id", "window", "environment", "mode", "actor_role", "request_id",
+    "result", "checked_at", "artifact_path", "artifacts", "checks",
+  ]) || value.schema_version !== "production-smoke-result.v1" || value.spec_id !== "V2-029" ||
+    value.window !== window || value.environment !== "staging" || value.mode !== mode ||
+    value.actor_role !== "role:sre_oncall" ||
+    value.request_id !== `req_v2_029_${mode.replaceAll("-", "_")}_001` ||
+    value.result !== "passed" || !validTimestamp(value.checked_at) ||
+    value.artifact_path !== `docs/release/production-readiness/v2-029/evidence/${mode}.${window}.json` ||
+    !validRelativeArtifactPaths(value.artifacts) || !Array.isArray(value.checks) ||
+    value.checks.length < 1 || value.checks.length > 32 ||
+    !value.checks.every((check) => isObject(check) &&
+      exactKeys(check, ["code", "status", "message", "owner", "action", "paths"]) &&
+      typeof check.code === "string" && /^V2-029-[A-Z0-9-]{1,64}$/.test(check.code) &&
+      check.status === "pass" && check.owner === "Platform/SRE" &&
+      typeof check.message === "string" && check.message.length > 0 && check.message.length <= 512 &&
+      check.action === "No action required." && validRelativeArtifactPaths(check.paths))) {
+    throw new Error("smoke report is invalid");
+  }
+}
+
+function validRelativeArtifactPaths(value: unknown): boolean {
+  return Array.isArray(value) && value.length <= 32 && value.every((path) =>
+    typeof path === "string" && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$/.test(path) &&
+    !deploymentPath.test(path) && !path.split("/").includes(".."));
+}
+
+function requireSecretFreeArtifacts(parsed: Map<string, unknown>): void {
+  if ([...parsed.values()].some((value) => containsSecretMaterial(value))) {
+    throw new Error("release artifacts contain secret material");
+  }
+}
+
+function requireCandidateManifest(value: unknown): CandidateManifest {
+  if (!isObject(value) || !exactKeys(value, [
+    "schema_version", "verified_implementation_sha", "window", "artifact_root_external",
+    "deployment_secrets_root_external", "roots_disjoint", "artifact_sha256",
+  ]) || value.schema_version !== "v2-029.candidate-manifest.v1" ||
+    value.artifact_root_external !== true || value.deployment_secrets_root_external !== true ||
+    value.roots_disjoint !== true || !isObject(value.artifact_sha256) ||
+    !sameValues(Object.keys(value.artifact_sha256).sort(), [...releaseArtifactFiles]) ||
+    !Object.values(value.artifact_sha256).every((hash) => typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash))) {
+    throw new Error("candidate manifest is invalid");
+  }
+  requireImplementationSHA(value.verified_implementation_sha);
+  requireReleaseWindow(value.window);
+  return value as CandidateManifest;
+}
+
+function requireImplementationSHA(value: unknown): asserts value is string {
+  if (typeof value !== "string" || !/^[a-f0-9]{40}$/.test(value)) {
+    throw new Error("verified implementation SHA is invalid");
+  }
+}
+
+function requireReleaseWindow(value: unknown): asserts value is string {
+  if (typeof value !== "string" || !/^v2-029-rc-[0-9]{3}$/.test(value)) {
+    throw new Error("release window is invalid");
+  }
+}
+
+function sha256(path: string): string {
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+function sameValues(left: readonly string[], right: readonly string[]): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
 }
 
 function exactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {

@@ -13,7 +13,13 @@ import { operatorReport, writeRefuseOverwriteJSONReport, type OperatorPhase } fr
 import { readAttendedOpenBaoInput } from "./upload-rc-secrets.ts";
 import { renderSyntheticComposeOverride } from "./upload-rc-synthetic-compose.ts";
 import { executeSyntheticTestDown, executeSyntheticTestUp, generateSyntheticFixtureRoot, loadSyntheticRuntimeContext, validateSyntheticFixtureRoot } from "./upload-rc-synthetic.ts";
-import { readBoundedJSONArtifact, validSyntheticTestUpReport, verifySyntheticArtifactRoot } from "./upload-rc-artifacts.ts";
+import {
+  bindReleaseArtifactRoot,
+  readBoundedJSONArtifact,
+  validSyntheticTestUpReport,
+  verifyReleaseArtifactRoot,
+  verifySyntheticArtifactRoot,
+} from "./upload-rc-artifacts.ts";
 import { executeSyntheticCapabilities } from "./upload-rc-capabilities.ts";
 import { canonicalExternalReportPath, canonicalExternalRoot } from "./upload-rc-external-paths.ts";
 import { runFixedCommand, type FixedCommand, type FixedCommandResult } from "./upload-rc-process.ts";
@@ -518,6 +524,7 @@ function runCLI(args: string[]): number {
   if (args[0] === "generate-test-secrets") return runGenerateTestSecretsCLI(args);
   if (args[0] === "test-up" || args[0] === "test-down") return runSyntheticLifecycleCLI(args);
   if (args[0] === "test-capabilities") return runSyntheticCapabilitiesCLI(args);
+  if (args[0] === "bind-artifact-root") return runBindArtifactRootCLI(args);
   if (args[0] === "verify-artifact-root") return runArtifactRootCLI(args);
   if (args[0] === "verify-origin") return runVariantOriginVerificationCLI(args);
   if (args[0] === "verify-caddy-config") return runCaddyCLI(args);
@@ -591,20 +598,80 @@ function runSyntheticCapabilitiesCLI(args: string[]): number {
   }
 }
 
+function runBindArtifactRootCLI(args: string[]): number {
+  const root = valueAfter(args, "--root");
+  const deploymentSecretsRoot = valueAfter(args, "--deployment-secrets-root");
+  const verifiedImplementationSHA = valueAfter(args, "--verified-implementation-sha");
+  const window = valueAfter(args, "--window");
+  const reportFile = valueAfter(args, "--report-file");
+  if (!root || !deploymentSecretsRoot || !verifiedImplementationSHA || !window || !reportFile ||
+    !matchesExactOperatorArgs(args, [
+      "bind-artifact-root", "--root", root, "--deployment-secrets-root", deploymentSecretsRoot,
+      "--verified-implementation-sha", verifiedImplementationSHA, "--window", window, "--report-file", reportFile,
+    ])) return writeArtifactRootCLIError("cli.arguments");
+  try {
+    const manifest = bindReleaseArtifactRoot({
+      root,
+      deploymentSecretsRoot,
+      verifiedImplementationSHA,
+      window,
+      reportFile,
+      repoRoot: repoRoot(),
+    });
+    process.stdout.write(`${JSON.stringify(manifest)}\n`);
+    return 0;
+  } catch {
+    return writeArtifactRootCLIError("artifact.bind_failed");
+  }
+}
+
 function runArtifactRootCLI(args: string[]): number {
   const root = valueAfter(args, "--root");
+  const deploymentSecretsRoot = valueAfter(args, "--deployment-secrets-root");
+  if (root && deploymentSecretsRoot) {
+    const expectedSHA = valueAfter(args, "--expected-verified-implementation-sha");
+    const exactArgs = expectedSHA === undefined
+      ? ["verify-artifact-root", "--root", root, "--deployment-secrets-root", deploymentSecretsRoot, "--reject-secret-material", "--report", "json"]
+      : [
+        "verify-artifact-root", "--root", root, "--deployment-secrets-root", deploymentSecretsRoot,
+        "--expected-verified-implementation-sha", expectedSHA, "--reject-secret-material", "--report", "json",
+      ];
+    if (!matchesExactOperatorArgs(args, exactArgs)) return writeArtifactRootCLIError("cli.arguments");
+    try {
+      const report = verifyReleaseArtifactRoot({
+        root,
+        deploymentSecretsRoot,
+        expectedVerifiedImplementationSHA: expectedSHA,
+        rejectSecretMaterial: true,
+        repoRoot: repoRoot(),
+      });
+      process.stdout.write(`${JSON.stringify(report)}\n`);
+      return report.ok ? 0 : 1;
+    } catch {
+      return writeArtifactRootCLIError("artifact.root_invalid");
+    }
+  }
   if (!root || !matchesExactOperatorArgs(args, ["verify-artifact-root", "--root", root, "--reject-secret-material", "--report", "json"])) {
-    process.stdout.write(`${JSON.stringify({ schema_version: "v2-029.artifact-root.v1", ok: false, failed_rule_ids: ["cli.arguments"], file_names: [], checks: [] })}\n`);
-    return 1;
+    return writeArtifactRootCLIError("cli.arguments");
   }
   try {
     const report = verifySyntheticArtifactRoot(root, repoRoot(), true);
     process.stdout.write(`${JSON.stringify(report)}\n`);
     return report.ok ? 0 : 1;
   } catch {
-    process.stdout.write(`${JSON.stringify({ schema_version: "v2-029.artifact-root.v1", ok: false, failed_rule_ids: ["artifact.root_invalid"], file_names: [], checks: [] })}\n`);
-    return 1;
+    return writeArtifactRootCLIError("artifact.root_invalid");
   }
+}
+
+function writeArtifactRootCLIError(ruleID: string): number {
+  process.stdout.write(`${JSON.stringify({
+    schema_version: "v2-029.artifact-root.v1",
+    ok: false,
+    failed_rule_ids: [ruleID],
+    file_names: [],
+    checks: [],
+  })}\n`);
+  return 1;
 }
 
 function runSyntheticLifecycleCLI(args: string[]): number {
