@@ -1,8 +1,10 @@
+import { createHash, randomBytes } from "node:crypto";
+import { closeSync, constants, fstatSync, openSync, readFileSync, readdirSync } from "node:fs";
 import process from "node:process";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { renderCompose } from "./upload-rc-compose-render.ts";
+import { renderCompose, renderComposeJSON } from "./upload-rc-compose-render.ts";
 import { dockerComposePrefix, type ComposeTarget } from "./upload-rc-compose.ts";
 import { verifyComposeModel, type ComposePolicyReport } from "./upload-rc-compose-policy.ts";
 import { adaptPinnedCaddyfile, verifyStorageIngressCaddyModel } from "./upload-rc-caddy.ts";
@@ -15,15 +17,30 @@ import { renderSyntheticComposeOverride } from "./upload-rc-synthetic-compose.ts
 import { executeSyntheticTestDown, executeSyntheticTestUp, generateSyntheticFixtureRoot, loadSyntheticRuntimeContext, validateSyntheticFixtureRoot } from "./upload-rc-synthetic.ts";
 import {
   bindReleaseArtifactRoot,
+  loadReleaseStackRunProof,
+  parseReleaseStackRunProof,
   readBoundedJSONArtifact,
+  releaseArtifactFiles,
+  type StackRunProof,
   validSyntheticTestUpReport,
   verifyReleaseArtifactRoot,
   verifySyntheticArtifactRoot,
 } from "./upload-rc-artifacts.ts";
-import { executeSyntheticCapabilities } from "./upload-rc-capabilities.ts";
-import { canonicalExternalReportPath, canonicalExternalRoot } from "./upload-rc-external-paths.ts";
+import { executeProviderCapabilities, executeSyntheticCapabilities } from "./upload-rc-capabilities.ts";
+import { canonicalExternalReportPath, canonicalExternalRoot, requireDistinctNonAncestorRoots } from "./upload-rc-external-paths.ts";
 import { runFixedCommand, type FixedCommand, type FixedCommandResult } from "./upload-rc-process.ts";
 import { withMaterializedSyntheticComposeCommand } from "./upload-rc-synthetic-authority.ts";
+import {
+  requireSeaweedRuntimeProof,
+  seaweedPatchImageInspectCommand,
+  seaweedRuntimeBinaryHashCommand,
+  seaweedRuntimeImageInspectCommand,
+  uploadRCSeaweedPatchedImage,
+  verifySeaweedPatchImageInspectionOutput,
+  verifySeaweedPatchProvenance,
+  verifySeaweedRuntimeImageInspectionOutput,
+  verifyWeedBinarySHA256Output,
+} from "./upload-rc-seaweed-patch.ts";
 
 export { verifyComposeModel } from "./upload-rc-compose-policy.ts";
 
@@ -521,6 +538,7 @@ function writeVariantOriginVerificationReport(path: string, report: VariantOrigi
 }
 
 function runCLI(args: string[]): number {
+  if (args[0]?.startsWith("release-")) return runProductionReleaseCLI(args);
   if (args[0] === "generate-test-secrets") return runGenerateTestSecretsCLI(args);
   if (args[0] === "test-up" || args[0] === "test-down") return runSyntheticLifecycleCLI(args);
   if (args[0] === "test-capabilities") return runSyntheticCapabilitiesCLI(args);
@@ -549,6 +567,399 @@ function runCLI(args: string[]): number {
   } catch {
     process.stdout.write(`${JSON.stringify({ schema_version: "v2-029.compose-policy.v1", ok: false, failed_rule_ids: ["compose.render"] })}\n`);
     return 1;
+  }
+}
+
+function runProductionReleaseCLI(args: string[]): number {
+  const command = args[0] ?? "invalid";
+  const compose = valueAfter(args, "--compose");
+  const secretsRoot = valueAfter(args, "--deployment-secrets-root");
+  const reportFile = valueAfter(args, "--report-file");
+  const stackReportFile = valueAfter(args, "--stack-report-file");
+  const exact = command === "release-preflight"
+    ? compose && secretsRoot && matchesExactOperatorArgs(args, [command, "--compose", compose, "--deployment-secrets-root", secretsRoot, "--report", "json"])
+    : command === "release-up" || command === "release-down"
+      ? compose && secretsRoot && reportFile && matchesExactOperatorArgs(args, [command, "--compose", compose, "--deployment-secrets-root", secretsRoot, "--report-file", reportFile])
+      : command === "release-capabilities"
+        ? compose && secretsRoot && stackReportFile && reportFile && matchesExactOperatorArgs(args, [
+          command, "--compose", compose, "--deployment-secrets-root", secretsRoot,
+          "--stack-report-file", stackReportFile, "--report-file", reportFile,
+        ])
+        : command === "release-variant-origin"
+          ? compose && secretsRoot && reportFile && matchesExactOperatorArgs(args, [
+            command, "--require-cache-disabled", "--compose", compose,
+            "--deployment-secrets-root", secretsRoot, "--report-file", reportFile,
+          ])
+          : false;
+  if (!exact || !compose || !secretsRoot) return writeOperatorCLIError(command, "cli.arguments");
+  try {
+    const composePath = resolve(compose);
+    const preflight = productionReleasePreflight(composePath, secretsRoot);
+    if (command === "release-preflight") {
+      const report = operatorReport(command, [{ phase_id: "release.preflight", ok: true, exit_code: 0 }]);
+      process.stdout.write(`${JSON.stringify(report)}\n`);
+      return 0;
+    }
+    if (reportFile) {
+      const secretAuthority = canonicalExternalRoot(secretsRoot, repoRoot(), { mustExist: true });
+      const reportAuthority = canonicalExternalRoot(dirname(reportFile), repoRoot(), { mustExist: true });
+      requireDistinctNonAncestorRoots(secretAuthority, reportAuthority);
+    }
+    let report: Record<string, unknown>;
+    if (command === "release-up" && reportFile) {
+      report = executeProductionReleaseUp(composePath, reportFile, preflight.environment);
+    } else if (command === "release-capabilities" && stackReportFile && reportFile) {
+      report = executeProductionReleaseCapabilities(composePath, stackReportFile, reportFile, preflight.environment);
+    } else if (command === "release-variant-origin" && reportFile) {
+      report = executeProductionReleaseVariantOrigin(composePath, reportFile, preflight.environment);
+    } else if (command === "release-down" && reportFile) {
+      report = executeProductionReleaseDown(composePath, reportFile, preflight.environment);
+    } else {
+      throw new Error("release command arguments are invalid");
+    }
+    process.stdout.write(`${JSON.stringify(report)}\n`);
+    return report.ok === true ? 0 : 1;
+  } catch {
+    return writeOperatorCLIError(command, "release.preflight");
+  }
+}
+
+function productionReleasePreflight(composePath: string, secretsRoot: string): { environment: NodeJS.ProcessEnv } {
+  const root = canonicalExternalRoot(secretsRoot, repoRoot(), { mustExist: true });
+  if (process.platform === "win32") throw new Error("production ACL proof is unavailable on Windows");
+  const expected = Object.keys(uploadRCDeploymentSecretEnvironment).sort();
+  if (JSON.stringify(readdirSync(root).sort()) !== JSON.stringify(expected)) {
+    throw new Error("deployment secret inventory is invalid");
+  }
+  const overrides = Object.fromEntries(Object.entries(uploadRCDeploymentSecretEnvironment)
+    .map(([name, variable]) => [variable, join(root, name)]));
+  return withProcessEnvironment(overrides, () =>
+    runProductionPreflight({ command: "start-stack", composePath, repoRoot: repoRoot() }));
+}
+
+function executeProductionReleaseUp(
+  composePath: string,
+  reportFile: string,
+  environment: NodeJS.ProcessEnv,
+): Record<string, unknown> {
+  const target = canonicalExternalReportPath(reportFile, repoRoot());
+  if (basename(target.path) !== "rc-stack-report.json") throw new Error("release up report authority is invalid");
+  const startedAt = new Date().toISOString();
+  const start = executeOperatorPlan("start-stack", { composePath, composeEnvironment: environment });
+  const phases = [{
+    phase_id: "release.stack_started",
+    ok: start.ok,
+    exit_code: start.ok ? 0 : 1,
+  }];
+  if (!start.ok) throw new Error("release stack start failed");
+  const proof = captureStackRunProof(composePath, environment);
+  phases.push({ phase_id: "release.runtime_proof_captured", ok: true, exit_code: 0 });
+  const report = {
+    schema_version: "v2-029.release-stack.v1",
+    command: "release-up",
+    ok: true,
+    failed_phase_ids: [],
+    phases,
+    started_at: startedAt,
+    finished_at: new Date().toISOString(),
+    stack_run_proof: proof,
+    stack_run_proof_sha256: stackProofSHA256(proof),
+  };
+  writeRefuseOverwriteJSONReport(target.path, report, 32 * 1024);
+  return report;
+}
+
+function executeProductionReleaseCapabilities(
+  composePath: string,
+  stackReportFile: string,
+  reportFile: string,
+  environment: NodeJS.ProcessEnv,
+): Record<string, unknown> {
+  const authority = releaseStackAuthority(stackReportFile, reportFile);
+  verifyCurrentStackRunProof(composePath, environment, authority.proof);
+  const model = renderComposeJSON(composePath, false, environment, authority.proof.project_name);
+  const result = executeProviderCapabilities({
+    projectName: authority.proof.project_name,
+    containerName: authority.proof.container_name,
+    expectedContainerID: authority.proof.seaweed_runtime_proof.container_id,
+    expectedBuiltImageID: authority.proof.seaweed_runtime_proof.built_image_id,
+    expectedRunningImageID: authority.proof.seaweed_runtime_proof.running_image_id,
+    expectedBinarySHA256: authority.proof.seaweed_runtime_proof.weed_binary_sha256,
+    imageDigests: releasePinnedImageDigests(model),
+    environment,
+    composeCommand: (phaseID, profiles, tail) => ({
+      phase_id: phaseID,
+      executable: "docker",
+      argv: [...dockerComposePrefix({
+        composePath,
+        projectName: authority.proof.project_name,
+      }, profiles), ...tail],
+      environment,
+    }),
+  }, verifySeaweedPatchProvenance(repoRoot()));
+  const report = {
+    schema_version: "v2-029.provider-capabilities.v1",
+    ...result,
+    stack_run_proof_sha256: authority.proofSHA256,
+  };
+  writeRefuseOverwriteJSONReport(authority.reportPath, report, 64 * 1024);
+  return report;
+}
+
+function executeProductionReleaseVariantOrigin(
+  composePath: string,
+  reportFile: string,
+  environment: NodeJS.ProcessEnv,
+): Record<string, unknown> {
+  const target = canonicalExternalReportPath(reportFile, repoRoot());
+  if (basename(target.path) !== "variant-origin-report.json") throw new Error("variant origin report authority is invalid");
+  const stackPath = join(target.root, "rc-stack-report.json");
+  const authority = loadReleaseStackRunProof(stackPath);
+  verifyCurrentStackRunProof(composePath, environment, authority.proof);
+  const result = executeVariantOriginVerification({
+    composePath,
+    projectName: authority.proof.project_name,
+    reportFile: target.path,
+    composeEnvironment: environment,
+  }, {
+    run: runFixedCommand,
+    writeReport() {},
+  });
+  const report = { ...result, stack_run_proof_sha256: authority.proofSHA256 };
+  writeRefuseOverwriteJSONReport(target.path, report, 32 * 1024);
+  return report;
+}
+
+function executeProductionReleaseDown(
+  composePath: string,
+  reportFile: string,
+  environment: NodeJS.ProcessEnv,
+): Record<string, unknown> {
+  const target = canonicalExternalReportPath(reportFile, repoRoot());
+  if (basename(target.path) !== "rc-stack-cleanup.json") throw new Error("release cleanup report authority is invalid");
+  const startedAt = new Date().toISOString();
+  let journal: ReturnType<typeof captureReleaseArtifactJournal> | undefined;
+  let authority: ReturnType<typeof parseReleaseStackRunProof> | undefined;
+  let proofOK = false;
+  try {
+    journal = captureReleaseArtifactJournal(target.root);
+    authority = parseReleaseStackRunProof(journal.values.get("rc-stack-report.json"));
+    proofOK = verifyCurrentStackRunProof(composePath, environment, authority.proof);
+  } catch {
+    proofOK = false;
+  }
+  const down = runFixedCommand({
+    phase_id: "release.stack_stopped",
+    executable: "docker",
+    argv: [...dockerComposePrefix({
+      composePath,
+      projectName: authority?.proof.project_name,
+    }, ["operator-bootstrap", "verification"]), "down", "--remove-orphans"],
+    environment,
+  });
+  const phases = [
+    { phase_id: "release.runtime_proof_verified", ok: proofOK, exit_code: proofOK ? 0 : 1 },
+    { phase_id: "release.artifact_journal_captured", ok: journal !== undefined, exit_code: journal === undefined ? 1 : 0 },
+    { phase_id: "release.stack_stopped", ok: down.exitCode === 0, exit_code: down.exitCode },
+  ];
+  const report = {
+    schema_version: "v2-029.release-cleanup.v1",
+    command: "release-down",
+    ok: phases.every((phase) => phase.ok),
+    failed_phase_ids: phases.filter((phase) => !phase.ok).map((phase) => phase.phase_id),
+    phases,
+    started_at: startedAt,
+    finished_at: new Date().toISOString(),
+    stack_run_proof_sha256: authority?.proofSHA256 ?? "0".repeat(64),
+    observed_artifact_sha256: journal?.hashes ?? {},
+  };
+  writeRefuseOverwriteJSONReport(target.path, report, 32 * 1024);
+  return report;
+}
+
+function captureStackRunProof(composePath: string, environment: NodeJS.ProcessEnv): StackRunProof {
+  const provenance = verifySeaweedPatchProvenance(repoRoot());
+  const builtImageID = verifySeaweedPatchImageInspectionOutput(runChecked(
+    seaweedPatchImageInspectCommand(environment, "release.seaweed_built_image"),
+  ), provenance);
+  const ps = runChecked({
+    phase_id: "release.seaweed_runtime",
+    executable: "docker",
+    argv: [...dockerComposePrefix({ composePath }, ["operator-bootstrap"]), "ps", "--format", "json", "seaweed"],
+    environment,
+  });
+  const runtime = parseReleaseSeaweedRuntime(ps);
+  const runningImageID = verifySeaweedRuntimeImageInspectionOutput(runChecked(
+    seaweedRuntimeImageInspectCommand(environment, "release.seaweed_runtime_image", runtime.containerID),
+  ), runtime.containerID, builtImageID);
+  const binarySHA256 = verifyWeedBinarySHA256Output(runChecked(
+    seaweedRuntimeBinaryHashCommand(environment, "release.seaweed_runtime_binary", runtime.containerID),
+  ));
+  const proof: StackRunProof = {
+    schema_version: "v2-029.stack-run-proof.v1",
+    stack_run_id: `run-${randomBytes(16).toString("hex")}`,
+    compose_sha256: createHash("sha256").update(readFileSync(composePath)).digest("hex"),
+    project_name: runtime.projectName,
+    container_name: runtime.containerName,
+    seaweed_runtime_proof: {
+      container_id: runtime.containerID,
+      built_image_id: builtImageID,
+      running_image_id: runningImageID,
+      weed_binary_sha256: binarySHA256,
+    },
+  };
+  requireSeaweedRuntimeProof(proof.seaweed_runtime_proof);
+  return proof;
+}
+
+function verifyCurrentStackRunProof(
+  composePath: string,
+  environment: NodeJS.ProcessEnv,
+  expected: StackRunProof,
+): true {
+  if (createHash("sha256").update(readFileSync(composePath)).digest("hex") !== expected.compose_sha256) {
+    throw new Error("release Compose authority drifted");
+  }
+  const ps = runChecked({
+    phase_id: "release.seaweed_runtime",
+    executable: "docker",
+    argv: [...dockerComposePrefix({
+      composePath,
+      projectName: expected.project_name,
+    }, ["operator-bootstrap"]), "ps", "--format", "json", "seaweed"],
+    environment,
+  });
+  const runtime = parseReleaseSeaweedRuntime(ps);
+  if (runtime.projectName !== expected.project_name || runtime.containerName !== expected.container_name ||
+    runtime.containerID !== expected.seaweed_runtime_proof.container_id) {
+    throw new Error("release runtime identity drifted");
+  }
+  const runningImageID = verifySeaweedRuntimeImageInspectionOutput(runChecked(
+    seaweedRuntimeImageInspectCommand(environment, "release.seaweed_runtime_image", runtime.containerID),
+  ), runtime.containerID, expected.seaweed_runtime_proof.running_image_id);
+  const binarySHA256 = verifyWeedBinarySHA256Output(runChecked(
+    seaweedRuntimeBinaryHashCommand(environment, "release.seaweed_runtime_binary", runtime.containerID),
+  ));
+  if (runningImageID !== expected.seaweed_runtime_proof.running_image_id ||
+    binarySHA256 !== expected.seaweed_runtime_proof.weed_binary_sha256) {
+    throw new Error("release runtime proof drifted");
+  }
+  return true;
+}
+
+function parseReleaseSeaweedRuntime(source: string): {
+  projectName: string;
+  containerName: string;
+  containerID: string;
+} {
+  if (source.length < 2 || source.length > 32 * 1024 || !source.endsWith("\n") || source.includes("\r")) {
+    throw new Error("release runtime output is invalid");
+  }
+  const parsed: unknown = JSON.parse(source.trim());
+  const value = Array.isArray(parsed) && parsed.length === 1 ? parsed[0] : parsed;
+  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("release runtime output is invalid");
+  const record = value as Record<string, unknown>;
+  if (typeof record.Project !== "string" || !/^[a-z0-9][a-z0-9_.-]{0,127}$/.test(record.Project) ||
+    typeof record.Name !== "string" || !/^[a-z0-9][a-z0-9_.-]{0,127}$/.test(record.Name) ||
+    typeof record.ID !== "string" || !/^[a-f0-9]{64}$/.test(record.ID) ||
+    record.Service !== "seaweed" || record.State !== "running" || record.Health !== "healthy") {
+    throw new Error("release runtime output is invalid");
+  }
+  return { projectName: record.Project, containerName: record.Name, containerID: record.ID };
+}
+
+function releaseStackAuthority(stackReportFile: string, reportFile: string): {
+  proof: StackRunProof;
+  proofSHA256: string;
+  reportPath: string;
+} {
+  const target = canonicalExternalReportPath(reportFile, repoRoot());
+  const root = canonicalExternalRoot(dirname(stackReportFile), repoRoot(), { mustExist: true });
+  if (root !== target.root || basename(stackReportFile) !== "rc-stack-report.json" ||
+    basename(target.path) !== "provider-capabilities.json") {
+    throw new Error("release capability report authority is invalid");
+  }
+  return { ...loadReleaseStackRunProof(resolve(stackReportFile)), reportPath: target.path };
+}
+
+function captureReleaseArtifactJournal(root: string): {
+  hashes: Record<string, string>;
+  values: Map<string, unknown>;
+} {
+  const names = releaseArtifactFiles.filter((name) => name !== "rc-stack-cleanup.json");
+  if (JSON.stringify(readdirSync(root).sort()) !== JSON.stringify([...names].sort())) {
+    throw new Error("release pre-cleanup inventory is invalid");
+  }
+  const hashes: Record<string, string> = {};
+  const values = new Map<string, unknown>();
+  for (const name of names) {
+    const path = join(root, name);
+    const descriptor = openSync(path, constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW));
+    try {
+      const before = fstatSync(descriptor);
+      if (!before.isFile() || before.size < 2 || before.size > 64 * 1024 ||
+        (process.platform !== "win32" && (before.mode & 0o077) !== 0)) {
+        throw new Error("release artifact is invalid");
+      }
+      const bytes = readFileSync(descriptor);
+      const after = fstatSync(descriptor);
+      if (bytes.length !== before.size || releaseStatIdentity(before) !== releaseStatIdentity(after)) {
+        throw new Error("release artifact changed while journaling");
+      }
+      hashes[name] = createHash("sha256").update(bytes).digest("hex");
+      values.set(name, JSON.parse(bytes.toString("utf8")));
+    } finally {
+      closeSync(descriptor);
+    }
+  }
+  return { hashes, values };
+}
+
+function releaseStatIdentity(stat: { dev: number | bigint; ino: number | bigint; mode: number; size: number; mtimeMs: number; ctimeMs: number }): string {
+  return [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
+}
+
+function releasePinnedImageDigests(model: unknown): string[] {
+  if (model === null || typeof model !== "object" || Array.isArray(model) ||
+    !("services" in model) || model.services === null || typeof model.services !== "object" || Array.isArray(model.services)) {
+    throw new Error("release Compose image evidence is invalid");
+  }
+  const images = Object.values(model.services as Record<string, unknown>).flatMap((service) => {
+    if (service === null || typeof service !== "object" || Array.isArray(service) || !("image" in service) ||
+      typeof service.image !== "string" || service.image === uploadRCSeaweedPatchedImage) return [];
+    return [service.image];
+  });
+  const unique = [...new Set(images)].sort();
+  if (unique.length < 1 || unique.length > 16 ||
+    unique.some((image) => !/^[a-z0-9./:_-]+@sha256:[a-f0-9]{64}$/.test(image))) {
+    throw new Error("release Compose image evidence is invalid");
+  }
+  return unique;
+}
+
+function stackProofSHA256(proof: StackRunProof): string {
+  return createHash("sha256").update(JSON.stringify(proof)).digest("hex");
+}
+
+function runChecked(command: FixedCommand): string {
+  const result = runFixedCommand(command);
+  if (result.exitCode !== 0) throw new Error("release command failed");
+  return result.stdout;
+}
+
+function withProcessEnvironment<T>(overrides: NodeJS.ProcessEnv, callback: () => T): T {
+  const previous = new Map<string, string | undefined>();
+  try {
+    for (const [name, value] of Object.entries(overrides)) {
+      previous.set(name, process.env[name]);
+      if (value !== undefined) process.env[name] = value;
+    }
+    return callback();
+  } finally {
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   }
 }
 

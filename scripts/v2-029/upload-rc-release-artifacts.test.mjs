@@ -23,6 +23,20 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const cliPath = join(repoRoot, "scripts/v2-029/upload-rc-stack.ts");
 const implementationSHA = "a".repeat(40);
 const window = "v2-029-rc-001";
+const stackRunProof = {
+  schema_version: "v2-029.stack-run-proof.v1",
+  stack_run_id: `run-${"1".repeat(32)}`,
+  compose_sha256: "2".repeat(64),
+  project_name: "v2_029_release",
+  container_name: "v2_029_release-seaweed-1",
+  seaweed_runtime_proof: {
+    container_id: "3".repeat(64),
+    built_image_id: `sha256:${"4".repeat(64)}`,
+    running_image_id: `sha256:${"5".repeat(64)}`,
+    weed_binary_sha256: "6".repeat(64),
+  },
+};
+const stackRunProofSHA256 = createHash("sha256").update(JSON.stringify(stackRunProof)).digest("hex");
 const smokeModes = [
   "upload-provider-contract",
   "upload-scanner-outage",
@@ -61,12 +75,14 @@ test("release artifact CLI binds a manifest last and verifies the immutable exac
       "deployment_secrets_root_external",
       "roots_disjoint",
       "schema_version",
+      "stack_run_proof_sha256",
       "verified_implementation_sha",
       "window",
     ]);
     assert.equal(manifest.schema_version, "v2-029.candidate-manifest.v1");
     assert.equal(manifest.verified_implementation_sha, implementationSHA);
     assert.equal(manifest.window, window);
+    assert.equal(manifest.stack_run_proof_sha256, stackRunProofSHA256);
     assert.equal(manifest.artifact_root_external, true);
     assert.equal(manifest.deployment_secrets_root_external, true);
     assert.equal(manifest.roots_disjoint, true);
@@ -177,6 +193,86 @@ test("release artifact verification rejects stale implementation authority and p
   }
 });
 
+test("release binding rejects mixed stack proof, stale valid backup bytes, embedded authority, and inexact release phases", () => {
+  for (const mutate of [
+    ({ artifactRoot }) => {
+      const path = join(artifactRoot, "provider-capabilities.json");
+      const report = JSON.parse(readFileSync(path, "utf8"));
+      writeJSON(path, { ...report, stack_run_proof_sha256: "9".repeat(64) });
+    },
+    ({ artifactRoot }) => {
+      const path = join(artifactRoot, "backup-target-report.json");
+      writeFileSync(path, ` ${readFileSync(path, "utf8")}`);
+    },
+    ({ artifactRoot }) => {
+      const path = join(artifactRoot, `smoke-${smokeModes[0]}.json`);
+      const report = JSON.parse(readFileSync(path, "utf8"));
+      writeJSON(path, { ...report, checks: [{ ...report.checks[0], message: "authorization=Bearer eyJhbGciOiJIUzI1NiJ9.payload.signature" }] });
+    },
+    ({ artifactRoot }) => {
+      const path = join(artifactRoot, "rc-stack-report.json");
+      const report = JSON.parse(readFileSync(path, "utf8"));
+      writeJSON(path, { ...report, phases: [...report.phases, { phase_id: "release.untrusted", ok: true, exit_code: 0 }] });
+    },
+  ]) {
+    const fixture = releaseFixture();
+    try {
+      mutate(fixture);
+      assert.notEqual(bindFixture(fixture).status, 0);
+      assert.throws(() => readFileSync(fixture.manifestPath), /ENOENT/);
+    } finally {
+      fixture.cleanup();
+    }
+  }
+
+  for (const secret of [
+    "embedded /run/secrets/upload_password path",
+    "password=swordfish",
+    "passphrase: swordfish",
+    "cookie=session-secret",
+    "Bearer bearer-secret-value",
+    "eyJhbGciOiJIUzI1NiJ9.payload.signature",
+    "https://storage.invalid/object?X-Amz-Signature=abcdef",
+    "Authorization: Basic Zm9vOmJhcg==",
+  ]) {
+    const fixture = releaseFixture();
+    try {
+      const path = join(fixture.artifactRoot, `smoke-${smokeModes[0]}.json`);
+      const report = JSON.parse(readFileSync(path, "utf8"));
+      writeJSON(path, { ...report, checks: [{ ...report.checks[0], message: secret }] });
+      assert.notEqual(bindFixture(fixture).status, 0, secret);
+    } finally {
+      fixture.cleanup();
+    }
+  }
+});
+
+test("exact production release command shapes route to release preflight instead of synthetic/operator fallback", () => {
+  const parent = mkdtempSync(join(tmpdir(), "v2-029-release-cli-"));
+  const secretsRoot = join(parent, "secrets");
+  const artifactRoot = join(parent, "artifacts");
+  mkdirSync(secretsRoot, { mode: 0o700 });
+  mkdirSync(artifactRoot, { mode: 0o700 });
+  try {
+    const commands = [
+      ["release-preflight", "--compose", "infra/v2-029-upload-evidence/compose.yaml", "--deployment-secrets-root", secretsRoot, "--report", "json"],
+      ["release-up", "--compose", "infra/v2-029-upload-evidence/compose.yaml", "--deployment-secrets-root", secretsRoot, "--report-file", join(artifactRoot, "rc-stack-report.json")],
+      ["release-capabilities", "--compose", "infra/v2-029-upload-evidence/compose.yaml", "--deployment-secrets-root", secretsRoot, "--stack-report-file", join(artifactRoot, "rc-stack-report.json"), "--report-file", join(artifactRoot, "provider-capabilities.json")],
+      ["release-variant-origin", "--require-cache-disabled", "--compose", "infra/v2-029-upload-evidence/compose.yaml", "--deployment-secrets-root", secretsRoot, "--report-file", join(artifactRoot, "variant-origin-report.json")],
+      ["release-down", "--compose", "infra/v2-029-upload-evidence/compose.yaml", "--deployment-secrets-root", secretsRoot, "--report-file", join(artifactRoot, "rc-stack-cleanup.json")],
+    ];
+    for (const args of commands) {
+      const result = runCLI(args);
+      assert.equal(result.status, 1);
+      const report = JSON.parse(result.stdout);
+      assert.equal(report.command, args[0]);
+      assert.deepEqual(report.failed_phase_ids, ["release.preflight"]);
+    }
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
 function releaseFixture() {
   const parent = mkdtempSync(join(tmpdir(), "v2-029-release-artifacts-"));
   const artifactRoot = join(parent, "artifacts");
@@ -188,18 +284,15 @@ function releaseFixture() {
 
   const phase = (phase_id) => ({ phase_id, ok: true, exit_code: 0 });
   writeJSON(join(artifactRoot, "rc-stack-report.json"), {
-    schema_version: "v2-029.operator.v1",
+    schema_version: "v2-029.release-stack.v1",
     command: "release-up",
     ok: true,
     failed_phase_ids: [],
-    phases: [phase("release.stack_started")],
-  });
-  writeJSON(join(artifactRoot, "rc-stack-cleanup.json"), {
-    schema_version: "v2-029.operator.v1",
-    command: "release-down",
-    ok: true,
-    failed_phase_ids: [],
-    phases: [phase("release.stack_stopped")],
+    phases: [phase("release.stack_started"), phase("release.runtime_proof_captured")],
+    started_at: "2026-07-18T00:00:00.000Z",
+    finished_at: "2026-07-18T00:00:10.000Z",
+    stack_run_proof: stackRunProof,
+    stack_run_proof_sha256: stackRunProofSHA256,
   });
 
   const provenance = verifySeaweedPatchProvenance(repoRoot);
@@ -218,6 +311,7 @@ function releaseFixture() {
     ),
     image_digests: [`example.invalid/zapna@sha256:${"e".repeat(64)}`],
     command_exits: providerCapabilityCommandIDs.map((command_id) => ({ command_id, exit_code: 0 })),
+    stack_run_proof_sha256: stackRunProofSHA256,
   });
   const variantPhases = [
     "variant_origin.preflight_healthy",
@@ -235,6 +329,7 @@ function releaseFixture() {
     ok: true,
     failed_phase_ids: [],
     phases: variantPhases.map(phase),
+    stack_run_proof_sha256: stackRunProofSHA256,
   });
   writeJSON(join(artifactRoot, "backup-target-report.json"), {
     schema_version: "v2-029.backup-target.v1",
@@ -297,6 +392,21 @@ function releaseFixture() {
       }],
     });
   }
+
+  const observedArtifactSHA256 = Object.fromEntries(artifactNames
+    .filter((name) => name !== "rc-stack-cleanup.json")
+    .map((name) => [name, createHash("sha256").update(readFileSync(join(artifactRoot, name))).digest("hex")]));
+  writeJSON(join(artifactRoot, "rc-stack-cleanup.json"), {
+    schema_version: "v2-029.release-cleanup.v1",
+    command: "release-down",
+    ok: true,
+    failed_phase_ids: [],
+    phases: [phase("release.runtime_proof_verified"), phase("release.artifact_journal_captured"), phase("release.stack_stopped")],
+    started_at: "2026-07-18T00:03:00.000Z",
+    finished_at: "2026-07-18T00:03:10.000Z",
+    stack_run_proof_sha256: stackRunProofSHA256,
+    observed_artifact_sha256: observedArtifactSHA256,
+  });
 
   const old = new Date("2026-07-18T00:00:00.000Z");
   for (const name of artifactNames) utimesSync(join(artifactRoot, name), old, old);

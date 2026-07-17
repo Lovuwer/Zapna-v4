@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, readdirSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync } from "node:fs";
 import process from "node:process";
 import { basename, join } from "node:path";
 
@@ -125,10 +125,11 @@ export const providerCapabilityCommandIDs = [
 ] as const;
 const maximumArtifactBytes = 64 * 1024;
 const maximumArtifactEntries = 32;
-const sensitiveKey = /^(?:accessor|client_token|credential|credentials|initial_root_token|private_key|root_token|secret|secret_key|shamir_shares?|token|unseal_keys?|unseal_shares?)$/i;
+const sensitiveKey = /(?:accessor|address|authorization|bearer|cookie|credential|device[_-]?id|fcm|initial[_-]?root|otp|passphrase|password|payment|private[_-]?key|root[_-]?token|secret|shamir|signed[_-]?url|token|unseal)/i;
 const privateKeyMaterial = /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/;
-const authorityMaterial = /(?:aws_access_key_id|aws_secret_access_key|\b(?:hvs|hvb)\.[A-Za-z0-9._-]{8,})/i;
-const deploymentPath = /^(?:[A-Za-z]:[\\/]|\\\\|\/)/;
+const authorityMaterial = /(?:aws_access_key_id|aws_secret_access_key|\bBearer\s+\S+|\b(?:authorization|bearer|cookie|passphrase|password|secret|signed[_ -]?url|token)\b\s*[:=]\s*\S+|\b(?:hvs|hvb)\.[A-Za-z0-9._-]{8,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}|https?:\/\/\S+[?&](?:X-Amz-Signature|Signature|sig|token)=|https?:\/\/[^/\s:@]+:[^/\s@]+@)/i;
+const deploymentPath = /(?:^|[\s("'=])(?:[A-Za-z]:[\\/]|\\\\|\/(?:etc|home|opt|root|run|tmp|usr|var)\/)/;
+const personalMaterial = /(?:\+91[6-9][0-9]{9}\b|\b(?:pay|order|rfnd)_[A-Za-z0-9]{8,}\b|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/i;
 
 type ArtifactCheck = { rule_id: string; ok: boolean };
 export type ArtifactRootReport = {
@@ -146,8 +147,39 @@ export type CandidateManifest = {
   artifact_root_external: true;
   deployment_secrets_root_external: true;
   roots_disjoint: true;
+  stack_run_proof_sha256: string;
   artifact_sha256: Record<typeof releaseArtifactFiles[number], string>;
 };
+
+export type StackRunProof = {
+  schema_version: "v2-029.stack-run-proof.v1";
+  stack_run_id: string;
+  compose_sha256: string;
+  project_name: string;
+  container_name: string;
+  seaweed_runtime_proof: SeaweedRuntimeProof;
+};
+
+type ArtifactSnapshot = {
+  value: unknown;
+  sha256: string;
+  stat: string;
+};
+
+export function loadReleaseStackRunProof(path: string): {
+  proof: StackRunProof;
+  proofSHA256: string;
+} {
+  return parseReleaseStackRunProof(readBoundedJSONArtifact(path));
+}
+
+export function parseReleaseStackRunProof(value: unknown): {
+  proof: StackRunProof;
+  proofSHA256: string;
+} {
+  const report = requireReleaseUpReport(value);
+  return { proof: report.proof, proofSHA256: report.proofSHA256 };
+}
 
 export function bindReleaseArtifactRoot(options: {
   root: string;
@@ -165,13 +197,17 @@ export function bindReleaseArtifactRoot(options: {
     throw new Error("candidate manifest authority is invalid");
   }
   requireExactInventory(roots.artifactRoot, [...releaseArtifactFiles]);
-  const parsed = readReleaseArtifacts(roots.artifactRoot);
-  requireReleaseArtifactSchemas(parsed, options.window, options.repoRoot);
+  const snapshot = snapshotArtifacts(roots.artifactRoot, releaseArtifactFiles);
+  const parsed = snapshotValues(snapshot);
+  const stackRunProofSHA256 = requireReleaseArtifactSchemas(
+    parsed,
+    options.window,
+    options.repoRoot,
+    snapshotHashes(snapshot),
+  );
   requireSecretFreeArtifacts(parsed);
-  const artifactSHA256 = Object.fromEntries(releaseArtifactFiles.map((name) => [
-    name,
-    sha256(join(roots.artifactRoot, name)),
-  ])) as CandidateManifest["artifact_sha256"];
+  requireSnapshotUnchanged(roots.artifactRoot, snapshot, releaseArtifactFiles);
+  const artifactSHA256 = snapshotHashes(snapshot) as CandidateManifest["artifact_sha256"];
   const manifest: CandidateManifest = {
     schema_version: "v2-029.candidate-manifest.v1",
     verified_implementation_sha: options.verifiedImplementationSHA,
@@ -179,6 +215,7 @@ export function bindReleaseArtifactRoot(options: {
     artifact_root_external: true,
     deployment_secrets_root_external: true,
     roots_disjoint: true,
+    stack_run_proof_sha256: stackRunProofSHA256,
     artifact_sha256: artifactSHA256,
   };
   writeRefuseOverwriteJSONReport(report.path, manifest, maximumArtifactBytes);
@@ -200,9 +237,11 @@ export function verifyReleaseArtifactRoot(options: {
   const names = readdirSync(roots.artifactRoot).sort();
   checks.push({ rule_id: "artifact.file_inventory_exact", ok: sameValues(names, releaseInventory) });
 
+  let snapshot = new Map<string, ArtifactSnapshot>();
   let manifest: CandidateManifest | undefined;
   try {
-    manifest = requireCandidateManifest(readPrivateJSONArtifact(join(roots.artifactRoot, "candidate-manifest.json")));
+    snapshot = snapshotArtifacts(roots.artifactRoot, releaseInventory);
+    manifest = requireCandidateManifest(snapshot.get("candidate-manifest.json")?.value);
   } catch {
     manifest = undefined;
   }
@@ -213,14 +252,16 @@ export function verifyReleaseArtifactRoot(options: {
       manifest.verified_implementation_sha === options.expectedVerifiedImplementationSHA),
   });
 
-  let parsed = new Map<string, unknown>();
   let schemasValid = false;
   let secretFree = false;
   try {
-    parsed = readReleaseArtifacts(roots.artifactRoot);
-    if (manifest !== undefined) requireReleaseArtifactSchemas(parsed, manifest.window, options.repoRoot);
-    schemasValid = manifest !== undefined;
-    secretFree = !options.rejectSecretMaterial || [...parsed.values()].every((value) => !containsSecretMaterial(value));
+    const parsed = snapshotValues(snapshot, releaseArtifactFiles);
+    const proofSHA = manifest === undefined
+      ? undefined
+      : requireReleaseArtifactSchemas(parsed, manifest.window, options.repoRoot, snapshotHashes(snapshot, releaseArtifactFiles));
+    schemasValid = manifest !== undefined && proofSHA === manifest.stack_run_proof_sha256;
+    secretFree = !options.rejectSecretMaterial ||
+      [...parsed.values(), manifest].every((value) => !containsSecretMaterial(value));
   } catch {
     schemasValid = false;
   }
@@ -230,12 +271,7 @@ export function verifyReleaseArtifactRoot(options: {
   let hashesImmutable = manifest !== undefined;
   if (manifest !== undefined) {
     for (const name of releaseArtifactFiles) {
-      const path = join(roots.artifactRoot, name);
-      try {
-        hashesImmutable &&= manifest.artifact_sha256[name] === sha256(path);
-      } catch {
-        hashesImmutable = false;
-      }
+      hashesImmutable &&= manifest.artifact_sha256[name] === snapshot.get(name)?.sha256;
     }
   }
   checks.push({ rule_id: "artifact.hashes_immutable", ok: hashesImmutable });
@@ -410,8 +446,11 @@ function validTimestamp(value: unknown): value is string {
 }
 
 function containsSecretMaterial(value: unknown, key = ""): boolean {
-  if (sensitiveKey.test(key)) return true;
-  if (typeof value === "string") return privateKeyMaterial.test(value) || authorityMaterial.test(value) || deploymentPath.test(value);
+  if (key !== "deployment_secrets_root_external" && sensitiveKey.test(key)) return true;
+  if (typeof value === "string") {
+    return privateKeyMaterial.test(value) || authorityMaterial.test(value) ||
+      deploymentPath.test(value) || personalMaterial.test(value);
+  }
   if (Array.isArray(value)) return value.some((item) => containsSecretMaterial(item));
   if (isObject(value)) return Object.entries(value).some(([name, item]) => containsSecretMaterial(item, name));
   return false;
@@ -421,6 +460,7 @@ function canonicalReleaseRoots(artifactRoot: string, deploymentSecretsRoot: stri
   artifactRoot: string;
   deploymentSecretsRoot: string;
 } {
+  if (process.platform === "win32") throw new Error("production ACL proof is unavailable on Windows");
   const canonicalArtifactRoot = canonicalExternalRoot(artifactRoot, repoRoot, { mustExist: true });
   const canonicalDeploymentSecretsRoot = canonicalExternalRoot(deploymentSecretsRoot, repoRoot, { mustExist: true });
   requireDistinctNonAncestorRoots(canonicalArtifactRoot, canonicalDeploymentSecretsRoot);
@@ -439,25 +479,79 @@ function requireExactInventory(root: string, expected: readonly string[]): void 
   if (!sameValues(readdirSync(root).sort(), [...expected].sort())) throw new Error("release artifact inventory is invalid");
 }
 
-function readReleaseArtifacts(root: string): Map<string, unknown> {
-  const parsed = new Map<string, unknown>();
-  for (const name of releaseArtifactFiles) {
-    parsed.set(name, readPrivateJSONArtifact(join(root, name)));
+function snapshotArtifacts(root: string, names: readonly string[]): Map<string, ArtifactSnapshot> {
+  const snapshot = new Map<string, ArtifactSnapshot>();
+  for (const name of names) {
+    const path = join(root, name);
+    const flags = constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW);
+    const descriptor = openSync(path, flags);
+    try {
+      const before = fstatSync(descriptor);
+      if (!before.isFile() || before.size < 2 || before.size > maximumArtifactBytes ||
+        (process.platform !== "win32" && (before.mode & 0o077) !== 0)) {
+        throw new Error("release artifact entry is invalid");
+      }
+      const bytes = readFileSync(descriptor);
+      const after = fstatSync(descriptor);
+      if (statIdentity(before) !== statIdentity(after) || bytes.length !== before.size) {
+        throw new Error("release artifact changed while being read");
+      }
+      snapshot.set(name, {
+        value: JSON.parse(bytes.toString("utf8")),
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        stat: statIdentity(before),
+      });
+    } finally {
+      closeSync(descriptor);
+    }
   }
-  return parsed;
+  return snapshot;
 }
 
-function readPrivateJSONArtifact(path: string): unknown {
-  const stat = lstatSync(path);
-  if (stat.isSymbolicLink() || !stat.isFile() || (process.platform !== "win32" && (stat.mode & 0o077) !== 0)) {
-    throw new Error("release artifact entry is invalid");
+function requireSnapshotUnchanged(
+  root: string,
+  snapshot: Map<string, ArtifactSnapshot>,
+  names: readonly string[],
+): void {
+  requireExactInventory(root, names);
+  for (const name of names) {
+    const stat = lstatSync(join(root, name));
+    if (stat.isSymbolicLink() || !stat.isFile() || statIdentity(stat) !== snapshot.get(name)?.stat) {
+      throw new Error("release artifact inventory drifted");
+    }
   }
-  return readBoundedJSONArtifact(path);
 }
 
-function requireReleaseArtifactSchemas(parsed: Map<string, unknown>, window: string, repoRoot: string): void {
-  requireReleaseOperatorReport(parsed.get("rc-stack-report.json"), "release-up");
-  requireReleaseOperatorReport(parsed.get("rc-stack-cleanup.json"), "release-down");
+function snapshotValues(
+  snapshot: Map<string, ArtifactSnapshot>,
+  names: readonly string[] = [...snapshot.keys()],
+): Map<string, unknown> {
+  return new Map(names.map((name) => [name, snapshot.get(name)?.value]));
+}
+
+function snapshotHashes(
+  snapshot: Map<string, ArtifactSnapshot>,
+  names: readonly string[] = [...snapshot.keys()],
+): Record<string, string> {
+  return Object.fromEntries(names.map((name) => {
+    const hash = snapshot.get(name)?.sha256;
+    if (hash === undefined) throw new Error("release artifact snapshot is incomplete");
+    return [name, hash];
+  }));
+}
+
+function statIdentity(stat: { dev: number | bigint; ino: number | bigint; mode: number; size: number; mtimeMs: number; ctimeMs: number }): string {
+  return [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
+}
+
+function requireReleaseArtifactSchemas(
+  parsed: Map<string, unknown>,
+  window: string,
+  repoRoot: string,
+  hashes: Record<string, string>,
+): string {
+  const up = requireReleaseUpReport(parsed.get("rc-stack-report.json"));
+  const down = requireReleaseDownReport(parsed.get("rc-stack-cleanup.json"), hashes, up.proofSHA256);
   requireProductionProviderReport(parsed.get("provider-capabilities.json"), repoRoot);
   requirePhasedReport(
     parsed.get("variant-origin-report.json"),
@@ -517,22 +611,58 @@ function requireReleaseArtifactSchemas(parsed: Map<string, unknown>, window: str
     "restore.cleanup",
   ]);
   for (const mode of smokeModes) {
-    requireSmokeReport(parsed.get(`smoke-${mode}.json`), mode, window);
+    requireSmokeReport(parsed.get(`smoke-${mode}.json`), mode, window, up.startedAt, down.finishedAt);
   }
+  requireBoundProof(parsed.get("provider-capabilities.json"), up.proofSHA256);
+  requireBoundProof(parsed.get("variant-origin-report.json"), up.proofSHA256);
+  return up.proofSHA256;
 }
 
-function requireReleaseOperatorReport(value: unknown, command: "release-up" | "release-down"): void {
-  if (!isObject(value) || !exactKeys(value, ["schema_version", "command", "ok", "failed_phase_ids", "phases"]) ||
-    value.schema_version !== "v2-029.operator.v1" || value.command !== command || value.ok !== true ||
-    !Array.isArray(value.failed_phase_ids) || value.failed_phase_ids.length !== 0 || !validSuccessPhases(value.phases)) {
-    throw new Error("release operator report is invalid");
+function requireReleaseUpReport(value: unknown): { proof: StackRunProof; proofSHA256: string; startedAt: string } {
+  if (!isObject(value) || !exactKeys(value, [
+    "schema_version", "command", "ok", "failed_phase_ids", "phases", "started_at", "finished_at",
+    "stack_run_proof", "stack_run_proof_sha256",
+  ]) || value.schema_version !== "v2-029.release-stack.v1" || value.command !== "release-up" || value.ok !== true ||
+    !Array.isArray(value.failed_phase_ids) || value.failed_phase_ids.length !== 0 ||
+    !validSuccessPhases(value.phases, ["release.stack_started", "release.runtime_proof_captured"]) ||
+    !validTimestamp(value.started_at) || !validTimestamp(value.finished_at) ||
+    new Date(value.finished_at).getTime() < new Date(value.started_at).getTime()) {
+    throw new Error("release up report is invalid");
   }
+  const proof = value.stack_run_proof as StackRunProof;
+  const proofSHA256 = requireStackRunProof(proof);
+  if (value.stack_run_proof_sha256 !== proofSHA256) throw new Error("release up proof is invalid");
+  return { proof, proofSHA256, startedAt: value.started_at };
+}
+
+function requireReleaseDownReport(
+  value: unknown,
+  hashes: Record<string, string>,
+  proofSHA256: string,
+): { finishedAt: string } {
+  if (!isObject(value) || !exactKeys(value, [
+    "schema_version", "command", "ok", "failed_phase_ids", "phases", "started_at", "finished_at",
+    "stack_run_proof_sha256", "observed_artifact_sha256",
+  ]) || value.schema_version !== "v2-029.release-cleanup.v1" || value.command !== "release-down" ||
+    value.ok !== true || value.stack_run_proof_sha256 !== proofSHA256 ||
+    !Array.isArray(value.failed_phase_ids) || value.failed_phase_ids.length !== 0 ||
+    !validSuccessPhases(value.phases, [
+      "release.runtime_proof_verified", "release.artifact_journal_captured", "release.stack_stopped",
+    ]) || !validTimestamp(value.started_at) || !validTimestamp(value.finished_at) ||
+    new Date(value.finished_at).getTime() < new Date(value.started_at).getTime() ||
+    !isObject(value.observed_artifact_sha256)) throw new Error("release down report is invalid");
+  const expectedNames = releaseArtifactFiles.filter((name) => name !== "rc-stack-cleanup.json");
+  if (!sameValues(Object.keys(value.observed_artifact_sha256).sort(), [...expectedNames].sort()) ||
+    expectedNames.some((name) => value.observed_artifact_sha256[name] !== hashes[name])) {
+    throw new Error("release artifact journal is invalid");
+  }
+  return { finishedAt: value.finished_at };
 }
 
 function requireProductionProviderReport(value: unknown, repoRoot: string): void {
   if (!isObject(value) || !exactKeys(value, [
     "schema_version", "started_at", "finished_at", "ok", "failed_rule_ids", "checks",
-    "seaweed_patch", "image_digests", "command_exits",
+    "seaweed_patch", "image_digests", "command_exits", "stack_run_proof_sha256",
   ]) || value.schema_version !== "v2-029.provider-capabilities.v1" || value.ok !== true ||
     !validTimestamp(value.started_at) || !validTimestamp(value.finished_at) ||
     new Date(value.finished_at).getTime() < new Date(value.started_at).getTime() ||
@@ -562,7 +692,7 @@ function requireProductionProviderReport(value: unknown, repoRoot: string): void
 }
 
 function requirePhasedReport(value: unknown, schemaVersion: string, phaseIDs: readonly string[]): void {
-  if (!isObject(value) || !exactKeys(value, ["schema_version", "ok", "failed_phase_ids", "phases"]) ||
+  if (!isObject(value) || !exactKeys(value, ["schema_version", "ok", "failed_phase_ids", "phases", "stack_run_proof_sha256"]) ||
     value.schema_version !== schemaVersion || value.ok !== true ||
     !Array.isArray(value.failed_phase_ids) || value.failed_phase_ids.length !== 0 ||
     !validSuccessPhases(value.phases, phaseIDs)) throw new Error("phased report is invalid");
@@ -616,7 +746,13 @@ function validCommandExits(value: unknown, commandIDs: readonly string[]): boole
       entry.command_id === commandIDs[index] && entry.exit_code === 0);
 }
 
-function requireSmokeReport(value: unknown, mode: typeof smokeModes[number], window: string): void {
+function requireSmokeReport(
+  value: unknown,
+  mode: typeof smokeModes[number],
+  window: string,
+  startedAt: string,
+  finishedAt: string,
+): void {
   if (!isObject(value) || !exactKeys(value, [
     "schema_version", "spec_id", "window", "environment", "mode", "actor_role", "request_id",
     "result", "checked_at", "artifact_path", "artifacts", "checks",
@@ -625,6 +761,8 @@ function requireSmokeReport(value: unknown, mode: typeof smokeModes[number], win
     value.actor_role !== "role:sre_oncall" ||
     value.request_id !== `req_v2_029_${mode.replaceAll("-", "_")}_001` ||
     value.result !== "passed" || !validTimestamp(value.checked_at) ||
+    new Date(value.checked_at).getTime() < new Date(startedAt).getTime() ||
+    new Date(value.checked_at).getTime() > new Date(finishedAt).getTime() ||
     value.artifact_path !== `docs/release/production-readiness/v2-029/evidence/${mode}.${window}.json` ||
     !validRelativeArtifactPaths(value.artifacts) || !Array.isArray(value.checks) ||
     value.checks.length < 1 || value.checks.length > 32 ||
@@ -636,6 +774,26 @@ function requireSmokeReport(value: unknown, mode: typeof smokeModes[number], win
       check.action === "No action required." && validRelativeArtifactPaths(check.paths))) {
     throw new Error("smoke report is invalid");
   }
+}
+
+function requireBoundProof(value: unknown, expected: string): void {
+  if (!isObject(value) || value.stack_run_proof_sha256 !== expected) {
+    throw new Error("release report stack proof is invalid");
+  }
+}
+
+function requireStackRunProof(value: unknown): string {
+  if (!isObject(value) || !exactKeys(value, [
+    "schema_version", "stack_run_id", "compose_sha256", "project_name", "container_name", "seaweed_runtime_proof",
+  ]) || value.schema_version !== "v2-029.stack-run-proof.v1" ||
+    typeof value.stack_run_id !== "string" || !/^run-[a-f0-9]{32}$/.test(value.stack_run_id) ||
+    typeof value.compose_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(value.compose_sha256) ||
+    typeof value.project_name !== "string" || !/^[a-z0-9][a-z0-9_.-]{0,127}$/.test(value.project_name) ||
+    typeof value.container_name !== "string" || !/^[a-z0-9][a-z0-9_.-]{0,127}$/.test(value.container_name)) {
+    throw new Error("release stack proof is invalid");
+  }
+  requireSeaweedRuntimeProof(value.seaweed_runtime_proof);
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
 function validRelativeArtifactPaths(value: unknown): boolean {
@@ -653,10 +811,11 @@ function requireSecretFreeArtifacts(parsed: Map<string, unknown>): void {
 function requireCandidateManifest(value: unknown): CandidateManifest {
   if (!isObject(value) || !exactKeys(value, [
     "schema_version", "verified_implementation_sha", "window", "artifact_root_external",
-    "deployment_secrets_root_external", "roots_disjoint", "artifact_sha256",
+    "deployment_secrets_root_external", "roots_disjoint", "stack_run_proof_sha256", "artifact_sha256",
   ]) || value.schema_version !== "v2-029.candidate-manifest.v1" ||
     value.artifact_root_external !== true || value.deployment_secrets_root_external !== true ||
     value.roots_disjoint !== true || !isObject(value.artifact_sha256) ||
+    typeof value.stack_run_proof_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(value.stack_run_proof_sha256) ||
     !sameValues(Object.keys(value.artifact_sha256).sort(), [...releaseArtifactFiles]) ||
     !Object.values(value.artifact_sha256).every((hash) => typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash))) {
     throw new Error("candidate manifest is invalid");
@@ -676,10 +835,6 @@ function requireReleaseWindow(value: unknown): asserts value is string {
   if (typeof value !== "string" || !/^v2-029-rc-[0-9]{3}$/.test(value)) {
     throw new Error("release window is invalid");
   }
-}
-
-function sha256(path: string): string {
-  return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
 function sameValues(left: readonly string[], right: readonly string[]): boolean {
