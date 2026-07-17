@@ -140,6 +140,8 @@ Luna high returned `APPROVE_PLAN12_REVIEW_CLEAN` against exact implementation
 `36a5cd581541e6c0899d015765a617e05f2d669a`. Terra xhigh found no remaining
 runtime or V2-050 lifecycle defect; its final follow-up required only this
 document to bind the fresh gates and review state to that exact implementation.
+After the evidence-only commit `ade95c5836f0d91786fb5baec874d5758bd40fe2`,
+Terra returned `APPROVE_PLAN12_PRODUCTION_READY` for the declared Plan 12 slice.
 
 ## Blockers And Verdict
 
