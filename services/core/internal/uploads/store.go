@@ -256,18 +256,33 @@ func (service *UploadService) Create(ctx context.Context, command CreateUploadCo
 		return CreateUploadResult{}, err
 	}
 
-	target, err := service.storage.SignTransferTarget(
-		ctx,
-		pendingStorageReferenceContext(record.Scope, record.UploadID, record.Kind),
-		record.StorageReferenceEnvelope,
-		uploadTransferConstraints{
-			ContentType: command.Creation.ContentType,
-			SizeBytes:   command.Creation.SizeBytes,
-			SHA256:      command.Creation.SHA256,
-		},
-	)
+	var target signedTransferTarget
+	err = service.transactions.WithTenant(ctx, requestContext, func(ctx context.Context, tx uploadTransaction) error {
+		current, err := tx.GetUploadForTransfer(ctx, command.Creation.Scope, record.UploadID)
+		if err != nil {
+			return ErrUploadNotFound
+		}
+		if current.State != StateRequested || current.Kind != command.Creation.Kind ||
+			!current.Scope.Matches(command.Creation.Scope) {
+			return ErrUploadTransferIneligible
+		}
+		target, err = service.storage.SignTransferTarget(
+			ctx,
+			pendingStorageReferenceContext(current.Scope, current.UploadID, current.Kind),
+			current.StorageReferenceEnvelope,
+			uploadTransferConstraints{
+				ContentType: command.Creation.ContentType,
+				SizeBytes:   command.Creation.SizeBytes,
+				SHA256:      command.Creation.SHA256,
+			},
+		)
+		if err != nil {
+			return fmt.Errorf("%w: sign transfer target", ErrUploadTransferUnavailable)
+		}
+		return nil
+	})
 	if err != nil {
-		return CreateUploadResult{}, fmt.Errorf("%w: sign transfer target", ErrUploadTransferUnavailable)
+		return CreateUploadResult{}, err
 	}
 	return CreateUploadResult{
 		UploadID: record.UploadID,

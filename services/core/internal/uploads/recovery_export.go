@@ -198,6 +198,23 @@ func (exporter *RecoveryExporter) Export(
 			if err != nil {
 				return RecoveryExportResult{}, ErrRecoveryExportFailed
 			}
+			if object.item.Phase == storageReferencePending {
+				referenceContext := storageReferenceContext{
+					Scope: object.item.Identity.Scope, UploadID: object.item.Identity.UploadID,
+					Kind: object.item.Identity.Kind, Phase: storageReferencePending,
+				}
+				observed, err := exporter.storage.ObservePending(
+					ctx, referenceContext, object.item.SealedEnvelope,
+					MaxBytesForKind(object.item.Identity.Kind),
+				)
+				expected := recoveryPendingObservation{
+					Present: true, VersionID: object.versionID, ContentType: object.contentType,
+					SizeBytes: object.sizeBytes, SHA256: object.sha256,
+				}
+				if err != nil || observed != expected {
+					return RecoveryExportResult{}, ErrRecoveryExportFailed
+				}
+			}
 			entry.ContentType = detected.ContentType
 			entry.SizeBytes = detected.SizeBytes
 			entry.SHA256 = detected.SHA256

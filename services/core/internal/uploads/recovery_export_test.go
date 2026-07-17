@@ -164,6 +164,53 @@ func TestRecoveryExporterRemovesPartialRootOnProviderOrAuthorityFailure(t *testi
 	}
 }
 
+func TestRecoveryExporterRejectsUnstablePresentPendingObservation(t *testing.T) {
+	scope := recoveryExportTestScope()
+	body := recoveryExportPNG(t)
+	digest := recoveryExportDigest(body)
+	uploadID := "77777777-7777-4777-8777-777777777777"
+	first := recoveryPendingObservation{
+		Present: true, VersionID: "immutable-version-1", ContentType: MIMEImagePNG,
+		SizeBytes: int64(len(body)), SHA256: digest,
+	}
+	for name, second := range map[string]recoveryPendingObservation{
+		"presence":     {Present: false},
+		"version":      {Present: true, VersionID: "immutable-version-2", ContentType: MIMEImagePNG, SizeBytes: int64(len(body)), SHA256: digest},
+		"content type": {Present: true, VersionID: first.VersionID, ContentType: MIMEImageJPEG, SizeBytes: int64(len(body)), SHA256: digest},
+		"size":         {Present: true, VersionID: first.VersionID, ContentType: MIMEImagePNG, SizeBytes: int64(len(body)) + 1, SHA256: digest},
+		"checksum":     {Present: true, VersionID: first.VersionID, ContentType: MIMEImagePNG, SizeBytes: int64(len(body)), SHA256: strings.Repeat("f", 64)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			output := filepath.Join(t.TempDir(), "new-export")
+			item := recoveryExportInventoryItem{
+				Identity: recoveryObjectIdentity{Scope: scope, UploadID: uploadID, Kind: KindProductImage},
+				State:    StateUploaded, Phase: storageReferencePending,
+				SealedEnvelope: bytes.Repeat([]byte("q"), 64), ContentType: MIMEImagePNG,
+			}
+			storage := &recoveryExportFakeStorage{
+				finalized: map[string][]byte{uploadID: body},
+				pendingSequence: map[string][]recoveryPendingObservation{
+					uploadID: {first, second},
+				},
+			}
+			exporter := NewRecoveryExporter(RecoveryExporterConfig{
+				Source:  &recoveryExportFakeSource{items: []recoveryExportInventoryItem{item}},
+				Storage: storage, Maintenance: &recoveryExportFakeMaintenance{},
+			})
+
+			if _, err := exporter.Export(t.Context(), recoveryExportTestRequest(t, scope, output)); !errors.Is(err, ErrRecoveryExportFailed) {
+				t.Fatalf("Export() error = %v, want unstable observation failure", err)
+			}
+			if storage.pendingCalls[uploadID] != 2 {
+				t.Fatalf("pending observations = %d, want 2", storage.pendingCalls[uploadID])
+			}
+			if _, err := os.Stat(output); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("partial root remains: %v", err)
+			}
+		})
+	}
+}
+
 func TestRecoveryExporterRejectsExistingRootAndWrongScopeBeforeStorage(t *testing.T) {
 	scope := recoveryExportTestScope()
 	output := filepath.Join(t.TempDir(), "existing")
@@ -267,11 +314,13 @@ func (maintenance *recoveryExportFakeMaintenance) ValidateSourceMaintenance(
 }
 
 type recoveryExportFakeStorage struct {
-	finalized map[string][]byte
-	variants  map[string][]byte
-	pending   map[string]recoveryPendingObservation
-	openErr   error
-	opens     int
+	finalized       map[string][]byte
+	variants        map[string][]byte
+	pending         map[string]recoveryPendingObservation
+	pendingSequence map[string][]recoveryPendingObservation
+	pendingCalls    map[string]int
+	openErr         error
+	opens           int
 }
 
 func (storage *recoveryExportFakeStorage) ObservePending(
@@ -282,6 +331,17 @@ func (storage *recoveryExportFakeStorage) ObservePending(
 ) (recoveryPendingObservation, error) {
 	if storage.openErr != nil {
 		return recoveryPendingObservation{}, storage.openErr
+	}
+	if storage.pendingCalls == nil {
+		storage.pendingCalls = make(map[string]int)
+	}
+	call := storage.pendingCalls[referenceContext.UploadID]
+	storage.pendingCalls[referenceContext.UploadID] = call + 1
+	if sequence := storage.pendingSequence[referenceContext.UploadID]; len(sequence) > 0 {
+		if call >= len(sequence) {
+			return sequence[len(sequence)-1], nil
+		}
+		return sequence[call], nil
 	}
 	return storage.pending[referenceContext.UploadID], nil
 }
