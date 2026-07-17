@@ -38,7 +38,7 @@ func TestRecoveryPostgresAdapterUsesExactForcedRLSScopeAndAuthenticatesKeyring(t
 		ActorID: first.actorID, RequestID: uuid.NewString(),
 	}
 	var inventory []recoveryExportInventoryItem
-	err = store.WithRecoveryExportTenant(ctx, request, func(
+	err := store.WithRecoveryExportTenant(ctx, request, func(
 		ctx context.Context,
 		tx recoveryExportTransaction,
 	) error {
