@@ -1,0 +1,551 @@
+package uploads
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+func TestRecoveryServiceDryRunBindsExactPrivateInputsWithoutMutation(t *testing.T) {
+	fixture := newRecoveryServiceFixture(t)
+
+	report, err := fixture.service.DryRun(context.Background(), fixture.request)
+	if err != nil {
+		t.Fatalf("dry run: %v", err)
+	}
+	if report.Schema != recoveryReportSchema || report.Mode != recoveryModeDryRun ||
+		!report.DatabaseRestored || !report.KeyringAuthenticated ||
+		!report.ManifestVerified || !report.InventoryVerified ||
+		!report.TargetLeaseVerified || !report.TargetPrepared ||
+		!report.ProviderInputsVerified || report.ObjectsResealed ||
+		report.ApprovalConsumed || !report.Complete ||
+		!validLowercaseSHA256(report.InputBindingSHA256) {
+		t.Fatalf("unexpected privacy-safe report: %#v", report)
+	}
+	if fixture.store.beginCalls != 0 || fixture.store.resealCalls != 0 ||
+		fixture.storage.restoreCalls != 0 || fixture.storage.discardCalls != 0 {
+		t.Fatal("dry run mutated approval, idempotency, storage, or rows")
+	}
+
+	encoded, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{
+		fixture.scope.TenantID,
+		fixture.scope.StoreID,
+		fixture.scope.OutletID,
+		fixture.request.MaintenanceEpoch,
+		fixture.request.TargetLeaseID,
+		fixture.request.RequestID,
+		fixture.rows[0].Identity.UploadID,
+		string(fixture.rows[0].OldStorageReferenceEnvelope),
+		"objects/",
+	} {
+		if bytes.Contains(encoded, []byte(forbidden)) {
+			t.Fatalf("report exposed private authority %q: %s", forbidden, encoded)
+		}
+	}
+}
+
+func TestRecoveryServiceDryRunRejectsChangedHashLeaseEpochAndBytes(t *testing.T) {
+	tests := map[string]func(*recoveryServiceFixture){
+		"manifest hash": func(fixture *recoveryServiceFixture) {
+			fixture.request.ManifestSHA256 = strings.Repeat("0", 64)
+		},
+		"maintenance epoch": func(fixture *recoveryServiceFixture) {
+			fixture.request.MaintenanceEpoch = uuid.NewString()
+		},
+		"target lease": func(fixture *recoveryServiceFixture) {
+			fixture.store.leaseErr = ErrUploadMaintenanceLeaseStale
+		},
+		"object bytes": func(fixture *recoveryServiceFixture) {
+			fixture.source.objects[fixture.manifest.Objects[0].BackupPath] = []byte("tampered")
+		},
+	}
+	for name, mutate := range tests {
+		t.Run(name, func(t *testing.T) {
+			fixture := newRecoveryServiceFixture(t)
+			mutate(fixture)
+			if _, err := fixture.service.DryRun(context.Background(), fixture.request); !errors.Is(err, ErrRecoveryValidation) {
+				t.Fatalf("got %v, want %v", err, ErrRecoveryValidation)
+			}
+			if fixture.storage.restoreCalls != 0 || fixture.store.beginCalls != 0 {
+				t.Fatal("invalid dry run reached mutation")
+			}
+		})
+	}
+}
+
+func TestRecoveryServiceApplyConsumesExactApprovalAndResealsEachAuthority(t *testing.T) {
+	fixture := newRecoveryServiceFixture(t)
+	dryRun, err := fixture.service.DryRun(context.Background(), fixture.request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dryRunHash, err := RecoveryReportSHA256(dryRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := fixture.service.Apply(context.Background(), RecoveryApplyRequest{
+		RecoveryDryRunRequest: fixture.request,
+		ApprovalID:            uuid.NewString(),
+		IdempotencyKey:        uuid.NewString(),
+		ApprovedDryRunSHA256:  dryRunHash,
+	})
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if report.Mode != recoveryModeApply || !report.ObjectsResealed ||
+		!report.ApprovalConsumed || !report.Complete ||
+		report.InputBindingSHA256 != dryRun.InputBindingSHA256 {
+		t.Fatalf("unexpected apply report: %#v", report)
+	}
+	if fixture.store.beginCalls != 1 || fixture.store.resealCalls != len(fixture.rows) ||
+		fixture.store.completeCalls != 1 {
+		t.Fatalf("unexpected transaction calls: begin=%d reseal=%d complete=%d",
+			fixture.store.beginCalls, fixture.store.resealCalls, fixture.store.completeCalls)
+	}
+	if fixture.storage.pendingCalls != 1 || fixture.storage.finalizedCalls != 1 ||
+		fixture.storage.variantCalls != 1 || fixture.storage.restoreCalls != 3 {
+		t.Fatalf("unexpected storage calls: %#v", fixture.storage)
+	}
+	if len(fixture.store.lastAuthorization.CompletedLogicalIDs) != len(fixture.rows) {
+		t.Fatalf("checkpoint did not cover every row: %#v", fixture.store.lastAuthorization)
+	}
+}
+
+func TestRecoveryServiceApplyClearsNoObjectPendingAuthorityWithoutProviderWrite(t *testing.T) {
+	fixture := newRecoveryServiceFixture(t)
+	logicalID, err := recoveryLogicalID(fixture.rows[0].Identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index := range fixture.manifest.Objects {
+		if fixture.manifest.Objects[index].LogicalID != logicalID {
+			continue
+		}
+		object := &fixture.manifest.Objects[index]
+		fixture.manifest.TotalBytes -= object.SizeBytes
+		delete(fixture.source.objects, object.BackupPath)
+		object.Present = false
+		object.ContentType = ""
+		object.SHA256 = ""
+		object.SizeBytes = 0
+	}
+	fixture.rows[0].Identity.Present = false
+	fixture.rows[0].SHA256 = ""
+	fixture.rows[0].SizeBytes = 0
+	fixture.store.rows = fixture.rows
+	fixture.request.Manifest, err = json.Marshal(fixture.manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestHash := sha256.Sum256(fixture.request.Manifest)
+	fixture.request.ManifestSHA256 = hex.EncodeToString(manifestHash[:])
+
+	dryRun, err := fixture.service.DryRun(context.Background(), fixture.request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dryRunHash, _ := RecoveryReportSHA256(dryRun)
+	_, err = fixture.service.Apply(context.Background(), RecoveryApplyRequest{
+		RecoveryDryRunRequest: fixture.request,
+		ApprovalID:            uuid.NewString(),
+		IdempotencyKey:        uuid.NewString(),
+		ApprovedDryRunSHA256:  dryRunHash,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fixture.storage.pendingCalls != 0 {
+		t.Fatal("no-object pending row wrote provider bytes")
+	}
+	envelope, ok := fixture.store.resealed[logicalID]
+	if !ok || envelope != nil {
+		t.Fatalf("no-object pending authority was not cleared: %#v", envelope)
+	}
+}
+
+func TestRecoveryServiceApplyRejectsWrongApprovalAndReplaysCommittedResult(t *testing.T) {
+	t.Run("wrong approved dry run hash", func(t *testing.T) {
+		fixture := newRecoveryServiceFixture(t)
+		_, err := fixture.service.Apply(context.Background(), RecoveryApplyRequest{
+			RecoveryDryRunRequest: fixture.request,
+			ApprovalID:            uuid.NewString(),
+			IdempotencyKey:        uuid.NewString(),
+			ApprovedDryRunSHA256:  strings.Repeat("0", 64),
+		})
+		if !errors.Is(err, ErrRecoveryApproval) || fixture.store.beginCalls != 0 {
+			t.Fatalf("got err=%v begin=%d", err, fixture.store.beginCalls)
+		}
+	})
+
+	for name, beginErr := range map[string]error{
+		"reused approval":       ErrRecoveryApproval,
+		"concurrent invocation": ErrRecoveryInProgress,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := newRecoveryServiceFixture(t)
+			dryRun, err := fixture.service.DryRun(context.Background(), fixture.request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dryRunHash, _ := RecoveryReportSHA256(dryRun)
+			fixture.store.beginErr = beginErr
+			_, err = fixture.service.Apply(context.Background(), RecoveryApplyRequest{
+				RecoveryDryRunRequest: fixture.request,
+				ApprovalID:            uuid.NewString(),
+				IdempotencyKey:        uuid.NewString(),
+				ApprovedDryRunSHA256:  dryRunHash,
+			})
+			if !errors.Is(err, beginErr) || fixture.storage.restoreCalls != 0 {
+				t.Fatalf("got err=%v restores=%d", err, fixture.storage.restoreCalls)
+			}
+		})
+	}
+
+	t.Run("committed replay", func(t *testing.T) {
+		fixture := newRecoveryServiceFixture(t)
+		dryRun, err := fixture.service.DryRun(context.Background(), fixture.request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dryRunHash, _ := RecoveryReportSHA256(dryRun)
+		stored := recoveryApplyReport(dryRun.InputBindingSHA256)
+		fixture.store.committed = &stored
+		fixture.source.objects = nil
+		report, err := fixture.service.Apply(context.Background(), RecoveryApplyRequest{
+			RecoveryDryRunRequest: fixture.request,
+			ApprovalID:            uuid.NewString(),
+			IdempotencyKey:        uuid.NewString(),
+			ApprovedDryRunSHA256:  dryRunHash,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if report != stored || fixture.store.lookupCalls != 1 || fixture.store.beginCalls != 0 ||
+			fixture.storage.restoreCalls != 0 ||
+			fixture.store.resealCalls != 0 || fixture.store.completeCalls != 0 {
+			t.Fatalf("committed replay mutated: report=%#v lookup=%d begin=%d storage=%d reseal=%d complete=%d",
+				report, fixture.store.lookupCalls, fixture.store.beginCalls, fixture.storage.restoreCalls,
+				fixture.store.resealCalls, fixture.store.completeCalls)
+		}
+	})
+}
+
+func TestRecoveryServiceApplyResumesAndCleansProviderWriteOnResealFailure(t *testing.T) {
+	fixture := newRecoveryServiceFixture(t)
+	dryRun, err := fixture.service.DryRun(context.Background(), fixture.request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dryRunHash, _ := RecoveryReportSHA256(dryRun)
+	completedID, err := recoveryLogicalID(fixture.rows[0].Identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.store.claim = recoveryApplyClaim{
+		Disposition:         recoveryApplyResume,
+		CompletedLogicalIDs: map[string]struct{}{completedID: {}},
+	}
+	fixture.store.resealErrAt = 1
+
+	_, err = fixture.service.Apply(context.Background(), RecoveryApplyRequest{
+		RecoveryDryRunRequest: fixture.request,
+		ApprovalID:            uuid.NewString(),
+		IdempotencyKey:        uuid.NewString(),
+		ApprovedDryRunSHA256:  dryRunHash,
+	})
+	if !errors.Is(err, ErrRecoveryReseal) {
+		t.Fatalf("got %v, want %v", err, ErrRecoveryReseal)
+	}
+	if fixture.storage.restoreCalls != 1 {
+		t.Fatalf("resume did not skip completed object: restores=%d", fixture.storage.restoreCalls)
+	}
+	if fixture.storage.discardCalls != 1 {
+		t.Fatalf("failed optimistic re-seal did not clean provider write: discards=%d", fixture.storage.discardCalls)
+	}
+	if len(fixture.storage.requireEmpty) < 2 || fixture.storage.requireEmpty[len(fixture.storage.requireEmpty)-1] {
+		t.Fatalf("resume required an empty target: %#v", fixture.storage.requireEmpty)
+	}
+	if fixture.store.completeCalls != 0 {
+		t.Fatal("failed apply completed idempotency record")
+	}
+}
+
+type recoveryServiceFixture struct {
+	service  *RecoveryService
+	store    *fakeRecoveryStore
+	storage  *fakeRecoveryStorage
+	source   *fakeRecoverySource
+	scope    Scope
+	rows     []recoveryRestoreRow
+	manifest RecoveryManifest
+	request  RecoveryDryRunRequest
+}
+
+func newRecoveryServiceFixture(t *testing.T) *recoveryServiceFixture {
+	t.Helper()
+	scope := Scope{TenantID: uuid.NewString(), StoreID: uuid.NewString(), OutletID: uuid.NewString()}
+	rows := []recoveryRestoreRow{
+		recoveryFixtureRow(scope, KindStockSheet, "", storageReferencePending, true),
+		recoveryFixtureRow(scope, KindProductImage, "", storageReferenceFinalized, true),
+		recoveryFixtureRow(scope, KindProductImage, VariantThumbnail, "", true),
+	}
+	bodies := [][]byte{[]byte("stock"), []byte("image"), []byte("thumb")}
+	objects := make([]RecoveryObject, 0, len(rows))
+	source := &fakeRecoverySource{objects: map[string][]byte{}}
+	var totalBytes int64
+	for index, row := range rows {
+		logicalID, err := recoveryLogicalID(row.Identity)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path, err := recoveryBackupPath(logicalID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := append([]byte(nil), bodies[index]...)
+		source.objects[path] = body
+		hash := sha256.Sum256(body)
+		rows[index].SHA256 = hex.EncodeToString(hash[:])
+		rows[index].SizeBytes = int64(len(body))
+		objects = append(objects, RecoveryObject{
+			LogicalID:   logicalID,
+			Kind:        string(row.Identity.Kind),
+			Variant:     string(row.Identity.Variant),
+			Present:     true,
+			ContentType: row.DeclaredContentType,
+			SHA256:      rows[index].SHA256,
+			SizeBytes:   int64(len(body)),
+			BackupPath:  path,
+		})
+		totalBytes += int64(len(body))
+	}
+	sortRecoveryObjects(objects)
+	manifest := RecoveryManifest{
+		Version:                    recoveryManifestVersion,
+		CreatedAt:                  recoveryFixtureTime,
+		SourceSpec:                 recoveryManifestSourceSpec,
+		MaintenanceEpoch:           uuid.NewString(),
+		DatabaseSnapshotID:         "snapshot",
+		ObjectCount:                len(objects),
+		TotalBytes:                 totalBytes,
+		Objects:                    objects,
+		DatabaseSHA256:             strings.Repeat("1", 64),
+		OpenBaoSHA256:              strings.Repeat("2", 64),
+		DeploymentInventorySHA256:  strings.Repeat("3", 64),
+		StorageKeyringEscrowSHA256: strings.Repeat("4", 64),
+	}
+	manifestBytes, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestHash := sha256.Sum256(manifestBytes)
+	store := &fakeRecoveryStore{rows: rows, claim: recoveryApplyClaim{Disposition: recoveryApplyStarted}}
+	storage := &fakeRecoveryStorage{}
+	service, err := NewRecoveryService(store, storage, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := RecoveryDryRunRequest{
+		Scope:              scope,
+		Manifest:           manifestBytes,
+		ManifestSHA256:     hex.EncodeToString(manifestHash[:]),
+		MaintenanceEpoch:   manifest.MaintenanceEpoch,
+		TargetLeaseID:      uuid.NewString(),
+		TargetFencingToken: 1,
+		ActorID:            "service:v2-029-upload-disaster-restore",
+		RequestID:          uuid.NewString(),
+	}
+	return &recoveryServiceFixture{
+		service: service, store: store, storage: storage, source: source,
+		scope: scope, rows: rows, manifest: manifest, request: request,
+	}
+}
+
+var recoveryFixtureTime = mustParseRecoveryFixtureTime()
+
+func mustParseRecoveryFixtureTime() time.Time {
+	return time.Date(2026, time.July, 18, 0, 0, 0, 0, time.UTC)
+}
+
+func recoveryFixtureRow(
+	scope Scope,
+	kind UploadKind,
+	variant VariantName,
+	phase storageReferencePhase,
+	present bool,
+) recoveryRestoreRow {
+	contentType := MIMETextCSV
+	if kind == KindProductImage {
+		contentType = MIMEImagePNG
+	}
+	return recoveryRestoreRow{
+		Identity: recoveryObjectIdentity{
+			Scope:    scope,
+			UploadID: uuid.NewString(),
+			Kind:     kind,
+			Variant:  variant,
+			Present:  present,
+		},
+		Phase:                       phase,
+		DeclaredContentType:         contentType,
+		OldStorageReferenceEnvelope: []byte(strings.Repeat("e", 64)),
+		PublicReference:             "https://uploads.invalid/v/" + strings.Repeat("a", 64),
+		OpaqueReference:             strings.Repeat("a", 64),
+	}
+}
+
+type fakeRecoverySource struct {
+	objects map[string][]byte
+}
+
+func (source *fakeRecoverySource) OpenRecoveryObject(_ context.Context, path string) (io.ReadCloser, error) {
+	body, ok := source.objects[path]
+	if !ok {
+		return nil, errors.New("missing")
+	}
+	return io.NopCloser(bytes.NewReader(body)), nil
+}
+
+type fakeRecoveryStorage struct {
+	restoreCalls   int
+	pendingCalls   int
+	finalizedCalls int
+	variantCalls   int
+	discardCalls   int
+	targetErr      error
+	requireEmpty   []bool
+}
+
+func (storage *fakeRecoveryStorage) ValidateRecoveryTarget(_ context.Context, _ Scope, requireEmpty bool) error {
+	storage.requireEmpty = append(storage.requireEmpty, requireEmpty)
+	return storage.targetErr
+}
+
+func (storage *fakeRecoveryStorage) RestorePending(_ context.Context, _ storageReferenceContext, input PendingRestoreInput) ([]byte, error) {
+	storage.restoreCalls++
+	storage.pendingCalls++
+	_, _ = io.Copy(io.Discard, input.Object.Body)
+	return []byte(strings.Repeat("p", 64)), nil
+}
+
+func (storage *fakeRecoveryStorage) RestoreFinalized(_ context.Context, _ storageReferenceContext, input RecoveryObjectInput) ([]byte, error) {
+	storage.restoreCalls++
+	storage.finalizedCalls++
+	_, _ = io.Copy(io.Discard, input.Body)
+	return []byte(strings.Repeat("f", 64)), nil
+}
+
+func (storage *fakeRecoveryStorage) RestoreProcessedVariant(_ context.Context, _ variantStorageReferenceContext, input RecoveryObjectInput) ([]byte, error) {
+	storage.restoreCalls++
+	storage.variantCalls++
+	_, _ = io.Copy(io.Discard, input.Body)
+	return []byte(strings.Repeat("v", 64)), nil
+}
+
+func (storage *fakeRecoveryStorage) DiscardRestored(context.Context, []byte) error {
+	storage.discardCalls++
+	return nil
+}
+
+type fakeRecoveryStore struct {
+	rows              []recoveryRestoreRow
+	claim             recoveryApplyClaim
+	committed         *RecoveryReport
+	leaseErr          error
+	beginErr          error
+	resealErrAt       int
+	lookupCalls       int
+	beginCalls        int
+	resealCalls       int
+	completeCalls     int
+	lastAuthorization recoveryApplyAuthorization
+	resealed          map[string][]byte
+}
+
+func (store *fakeRecoveryStore) WithRecoveryTenant(
+	ctx context.Context,
+	request UploadRequestContext,
+	fn func(context.Context, recoveryTransaction) error,
+) error {
+	if !request.Scope.CanonicalUUIDs() {
+		return errors.New("scope")
+	}
+	return fn(ctx, store)
+}
+
+func (store *fakeRecoveryStore) RequireTargetRestore(context.Context, UploadRestoreLeaseRequest, int64) error {
+	return store.leaseErr
+}
+
+func (store *fakeRecoveryStore) ValidateRestoredDatabase(context.Context, Scope) error {
+	return nil
+}
+
+func (store *fakeRecoveryStore) ValidateStorageKeyringInventory(context.Context, Scope) error {
+	return nil
+}
+
+func (store *fakeRecoveryStore) ListRecoveryRestoreRows(context.Context, Scope) ([]recoveryRestoreRow, error) {
+	return append([]recoveryRestoreRow(nil), store.rows...), nil
+}
+
+func (store *fakeRecoveryStore) LookupCommittedRecoveryApply(
+	_ context.Context,
+	_ recoveryApplyAuthorization,
+) (*RecoveryReport, error) {
+	store.lookupCalls++
+	return store.committed, nil
+}
+
+func (store *fakeRecoveryStore) BeginRecoveryApply(_ context.Context, authorization recoveryApplyAuthorization) (recoveryApplyClaim, error) {
+	store.beginCalls++
+	store.lastAuthorization = authorization
+	return store.claim, store.beginErr
+}
+
+func (store *fakeRecoveryStore) ResealRecoveryObject(
+	_ context.Context,
+	authorization recoveryApplyAuthorization,
+	_ recoveryRestoreRow,
+	logicalID string,
+	newEnvelope []byte,
+) error {
+	store.resealCalls++
+	if store.resealed == nil {
+		store.resealed = map[string][]byte{}
+	}
+	store.resealed[logicalID] = append([]byte(nil), newEnvelope...)
+	if authorization.CompletedLogicalIDs == nil {
+		authorization.CompletedLogicalIDs = map[string]struct{}{}
+	}
+	authorization.CompletedLogicalIDs[logicalID] = struct{}{}
+	store.lastAuthorization = authorization
+	if store.resealErrAt > 0 && store.resealCalls == store.resealErrAt {
+		return errors.New("optimistic predicate")
+	}
+	return nil
+}
+
+func (store *fakeRecoveryStore) CompleteRecoveryApply(
+	_ context.Context,
+	authorization recoveryApplyAuthorization,
+	_ RecoveryReport,
+) error {
+	store.completeCalls++
+	store.lastAuthorization = authorization
+	return nil
+}

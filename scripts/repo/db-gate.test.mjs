@@ -13,6 +13,10 @@ const v2029VariantStorageMigrationSource = await readFile(
   new URL("../../services/core/migrations/202607130001_v2_029_variant_storage_reference.sql", import.meta.url),
   "utf8",
 );
+const v2029MaintenanceMigrationSource = await readFile(
+  new URL("../../services/core/migrations/202607180030_v2_029_upload_maintenance.sql", import.meta.url),
+  "utf8",
+);
 const v2029UploadQueriesSource = await readFile(
   new URL("../../services/core/internal/db/queries/v2_029_uploads.sql", import.meta.url),
   "utf8",
@@ -5147,6 +5151,13 @@ async function writeV2029Migration(root, sql) {
   await writeV2029VariantStorageMigration(
     root,
     v2029VariantStorageMigrationSource,
+  );
+  await writeFile(
+    join(
+      root,
+      "services/core/migrations/202607180030_v2_029_upload_maintenance.sql",
+    ),
+    v2029MaintenanceMigrationSource,
   );
 }
 

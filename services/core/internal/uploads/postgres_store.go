@@ -38,6 +38,9 @@ func (store *PostgresUploadStore) WithTenant(
 		return ErrUploadConfiguration
 	}
 	return store.withTenant(ctx, request, func(ctx context.Context, transaction postgresUploadTransaction) error {
+		if err := requireUploadRuntimeAllowed(ctx, transaction, request.Scope); err != nil {
+			return err
+		}
 		return fn(ctx, transaction)
 	})
 }
@@ -51,6 +54,9 @@ func (store *PostgresUploadStore) WithFinalizeTenant(
 		return ErrUploadConfiguration
 	}
 	return store.withTenant(ctx, request, func(ctx context.Context, transaction postgresUploadTransaction) error {
+		if err := requireUploadRuntimeAllowed(ctx, transaction, request.Scope); err != nil {
+			return err
+		}
 		return fn(ctx, transaction)
 	})
 }
@@ -64,6 +70,9 @@ func (store *PostgresUploadStore) WithAccessTenant(
 		return ErrUploadConfiguration
 	}
 	return store.withTenant(ctx, request, func(ctx context.Context, transaction postgresUploadTransaction) error {
+		if err := requireUploadRuntimeAllowed(ctx, transaction, request.Scope); err != nil {
+			return err
+		}
 		return fn(ctx, transaction)
 	})
 }
@@ -77,6 +86,9 @@ func (store *PostgresUploadStore) WithReadinessTenant(
 		return ErrUploadConfiguration
 	}
 	return store.withTenant(ctx, request, func(ctx context.Context, transaction postgresUploadTransaction) error {
+		if err := requireUploadRuntimeAllowed(ctx, transaction, request.Scope); err != nil {
+			return err
+		}
 		return fn(ctx, transaction)
 	})
 }
@@ -90,6 +102,9 @@ func (store *PostgresUploadStore) WithReadyStockSheetSourceTenant(
 		return ErrUploadConfiguration
 	}
 	return store.withTenant(ctx, request, func(ctx context.Context, transaction postgresUploadTransaction) error {
+		if err := requireUploadRuntimeAllowed(ctx, transaction, request.Scope); err != nil {
+			return err
+		}
 		return fn(ctx, transaction)
 	})
 }
@@ -103,6 +118,9 @@ func (store *PostgresUploadStore) WithVariantOriginTenant(
 		return ErrUploadConfiguration
 	}
 	return store.withTenant(ctx, request, func(ctx context.Context, transaction postgresUploadTransaction) error {
+		if err := requireUploadRuntimeAllowed(ctx, transaction, request.Scope); err != nil {
+			return err
+		}
 		return fn(ctx, transaction)
 	})
 }
@@ -151,6 +169,13 @@ type postgresUploadTransaction struct {
 	queries     coredb.V2029QueryModule
 	idempotency *idempotency.PostgresStore
 	audit       audit.TxWriter
+}
+
+func (transaction postgresUploadTransaction) MaintenanceSnapshot(
+	ctx context.Context,
+	scope Scope,
+) UploadMaintenanceSnapshot {
+	return LoadUploadMaintenanceSnapshot(ctx, transaction.tx, scope)
 }
 
 func (transaction postgresUploadTransaction) GuardSnapshot(ctx context.Context, scope Scope) GuardSnapshot {
@@ -216,6 +241,9 @@ func (transaction postgresUploadTransaction) GetForFinalize(ctx context.Context,
 }
 
 func (transaction postgresUploadTransaction) GetForCancel(ctx context.Context, scope Scope, uploadID string) (uploadRecord, error) {
+	if err := requireUploadRuntimeAllowed(ctx, transaction, scope); err != nil {
+		return uploadRecord{}, err
+	}
 	row, err := transaction.queries.GetV2029UploadForCancel(ctx, coredb.GetV2029UploadForCancelParams{
 		TenantID: scope.TenantID,
 		StoreID:  scope.StoreID,

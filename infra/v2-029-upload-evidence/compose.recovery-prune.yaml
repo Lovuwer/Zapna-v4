@@ -1,0 +1,54 @@
+services:
+  backup-pruner:
+    image: zapna/v2-029-recovery-tools:restic-0.18.1-age-1.3.1
+    build:
+      context: ../..
+      dockerfile: infra/v2-029-upload-evidence/recovery-tools.Dockerfile
+    platform: linux/amd64
+    profiles: ["recovery-prune"]
+    user: "1000:1000"
+    entrypoint: ["node", "--experimental-strip-types", "/workspace/scripts/v2-029/upload-backup.ts"]
+    command: ["prune", "--authorization-file", "/run/secrets/offsite_backup_pruner_authorization", "--report", "/evidence/backup-prune.json"]
+    environment:
+      AWS_SHARED_CREDENTIALS_FILE: /run/secrets/offsite_backup_pruner_credentials
+      AWS_PROFILE: backup-pruner
+      AWS_EC2_METADATA_DISABLED: "true"
+      RESTIC_REPOSITORY_FILE: /run/secrets/offsite_backup_repository
+      RESTIC_PASSWORD_FILE: /run/secrets/offsite_backup_repository_password
+      AWS_CA_BUNDLE: /run/secrets/offsite_backup_ca_cert
+      SSL_CERT_FILE: /run/secrets/offsite_backup_ca_cert
+    secrets:
+      - offsite_backup_pruner_credentials
+      - offsite_backup_pruner_authorization
+      - offsite_backup_repository
+      - offsite_backup_repository_password
+      - offsite_backup_ca_cert
+    volumes:
+      - type: bind
+        source: ${ZAPNA_V2_029_RECOVERY_EVIDENCE_DIRECTORY:?absolute recovery evidence directory required}
+        target: /evidence
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1770,uid=1000,gid=1000
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - backup-egress
+    restart: "no"
+
+secrets:
+  offsite_backup_pruner_credentials:
+    file: ${ZAPNA_V2_029_OFFSITE_BACKUP_PRUNER_CREDENTIALS_FILE:?absolute off-primary pruner credentials path required}
+  offsite_backup_pruner_authorization:
+    file: ${ZAPNA_V2_029_OFFSITE_BACKUP_PRUNER_AUTHORIZATION_FILE:?absolute attended pruner authorization path required}
+  offsite_backup_repository:
+    file: ${ZAPNA_V2_029_OFFSITE_BACKUP_REPOSITORY_FILE:?absolute offsite repository path required}
+  offsite_backup_repository_password:
+    file: ${ZAPNA_V2_029_OFFSITE_BACKUP_REPOSITORY_PASSWORD_FILE:?absolute repository password path required}
+  offsite_backup_ca_cert:
+    file: ${ZAPNA_V2_029_OFFSITE_BACKUP_CA_CERT_FILE:?absolute offsite CA certificate path required}
+
+networks:
+  backup-egress: {}

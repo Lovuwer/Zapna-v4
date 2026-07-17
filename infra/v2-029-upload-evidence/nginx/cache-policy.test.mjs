@@ -82,7 +82,8 @@ test("proxies each opaque variant request directly to the authenticated origin w
 
 test("isolates public variant allowance by the actual client connection", async () => {
   const config = await source("nginx.conf");
-  const variant = config.slice(config.indexOf("location ~ ^/variants/staging"), config.indexOf("location ~ ^/__v2_029_variant_authorize"));
+  const variantStart = config.indexOf("location ~ ^/variants/staging");
+  const variant = config.slice(variantStart, config.indexOf("location /", variantStart));
   const zone = /limit_req_zone \$binary_remote_addr zone=v2_029_variant_clients:(\d+)m rate=(\d+)r\/s;/.exec(config);
   const requestLimit = /limit_req zone=v2_029_variant_clients burst=(\d+) nodelay;/.exec(variant);
 

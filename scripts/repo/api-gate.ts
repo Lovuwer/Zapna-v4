@@ -53,6 +53,7 @@ const V2_029_UPLOAD_OPERATIONS = [
   { path: "/v1/internal/uploads/{upload_id}/ready-for-parse", method: "get", operationId: "getUploadReadyForParse", capability: "upload.ready_for_parse.read", authClass: "service_token", internal: true, hidden: true, idempotency: "" },
   { path: "/v1/internal/uploads/{upload_id}/ready-image", method: "get", operationId: "getUploadReadyImage", capability: "upload.ready_image.read", authClass: "service_token", internal: true, hidden: true, idempotency: "" },
   { path: "/v1/internal/uploads/variant-origin/{variant_ref}", method: "get", operationId: "getUploadVariantOrigin", capability: "upload.variant_origin.read", authClass: "service_token", internal: true, hidden: true, idempotency: "" },
+  { path: "/v1/internal/uploads/variant-authorize/{variant_ref}", method: "get", operationId: "authorizeUploadVariantOrigin", capability: "upload.variant_origin.read", authClass: "service_token", internal: true, hidden: true, idempotency: "" },
 ];
 const V2_029_UPLOAD_PROBLEM_CONTRACTS = new Map([
   ["upload.kind_not_allowed", { status: 422, retryable: false }],
@@ -203,10 +204,12 @@ const V2_026_STEP_UP_ACTIONS = [
   { action_key: "csam_evidence_view", owner_spec_id: "V2-022", capability: "trust_safety.evidence.view", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 60, target_binding: "case", two_person_policy: "required", route_patterns: ["POST /v1/admin/trust-safety/evidence/{case_id}/view-session"], audit_event: "auth.step_up.denied", registry_version: 1 },
   { action_key: "gstn_credential_update", owner_spec_id: "V2-040", capability: "tenant.gstn_credentials.write", allowed_actor_types: ["tenant_member"], proof_policy: "staff_totp_or_webauthn", ttl_seconds: 120, target_binding: "tenant", two_person_policy: "conditional_by_payload", route_patterns: ["PUT /v1/operator/gstn-credentials"], audit_event: "auth.step_up.denied", registry_version: 1 },
   { action_key: "network_policy_change", owner_spec_id: "V2-030", capability: "platform.network_policy.write", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 120, target_binding: "resource", two_person_policy: "required", route_patterns: ["PUT /v1/admin/network-policy/{policy_id}"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "v2_029_upload_disaster_restore", owner_spec_id: "V2-029", capability: "upload.backup", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 120, target_binding: "resource", two_person_policy: "required", route_patterns: ["CLI upload-recovery restore apply"], audit_event: "auth.step_up.consumed", registry_version: 1 },
   { action_key: "v2_029_upload_support_case_bind", owner_spec_id: "V2-029", capability: "upload.metadata_read", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 120, target_binding: "resource", two_person_policy: "required", route_patterns: ["CLI upload-access-provision bind"], audit_event: "auth.step_up.consumed", registry_version: 1 },
 ];
 const V2_026_STEP_UP_ACTION_BY_KEY = new Map(V2_026_STEP_UP_ACTIONS.map((action) => [action.action_key, action]));
 const V2_026_ALLOWED_NON_HTTP_STEP_UP_OPERATIONS = new Map([
+  ["v2_029_upload_disaster_restore", new Set(["CLI upload-recovery restore apply"])],
   ["v2_029_upload_support_case_bind", new Set(["CLI upload-access-provision bind"])],
 ]);
 const V2_026_BLOCKED_STEP_UP_ACTION_KEYS = [
@@ -2177,10 +2180,7 @@ function parseV2029RouteMigrationRows(sql) {
       killSwitchAllowed: killSwitchAllowed.toLowerCase() === "true",
     });
   }
-  const archivedRouteIDs = new Set([...sql.matchAll(
-    /UPDATE\s+api_route_version[\s\S]*?SET[\s\S]*?status\s*=\s*'archived'[\s\S]*?WHERE\s+route_version_id\s*=\s*'([^']+)'[\s\S]*?;/gi,
-  )].map((match) => match[1]));
-  return rows.filter((row) => !archivedRouteIDs.has(row.routeVersionID));
+  return rows;
 }
 
 function operationHasRequiredHeader(operation, openapi, name) {

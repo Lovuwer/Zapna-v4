@@ -37,9 +37,11 @@ independent review loop.
 - The current candidate has no authorization subrequest, shared-cache
   key/lock/TTL/bypass, cache-status header, mode toggle, purge command, or
   persistent cache volume.
-- The private authorize-only HTTP route was removed from the runtime, full
-  service OpenAPI, and HTTP handlers. The released migration remains
-  byte-identical; a later V2-050-compatible migration archives its registry row.
+- The private authorize-only HTTP route remains temporarily as a deprecated
+  V2-050 compatibility route, but Nginx and the RC harness have no path to call
+  it. The released migration remains byte-identical; a later additive migration
+  records the deprecation and replacement route without bypassing V2-050
+  lifecycle transitions.
 - The body origin returns `Cache-Control: no-store` and retains fixed-scope
   service authentication, forced tenant scope, transactional audit, exact
   processed-version authority, and bounded full-body verification.

@@ -51,15 +51,15 @@ test("V2-029 smoke rejects synthetic provenance and raw scanner or storage mater
   assert.equal(output.checks.find((check) => check.code === "V2-029-SMOKE-PRIVACY")?.status, "fail");
 });
 
-test("V2-029 rollback docs preserve clean recovery without promising a readiness freeze", async () => {
+test("V2-029 rollback docs fence readiness while preserving existing safe reads", async () => {
   const incident = await readFile(join(repoRoot, "ops/runbooks/v2-029-upload-incident.md"), "utf8");
   const rollback = await readFile(join(repoRoot, "docs/release/production-readiness/v2-029/rollback-drill.md"), "utf8");
   const docs = `${incident}\n${rollback}`;
 
-  assert.doesNotMatch(docs, /readiness never becomes newly true/i);
-  assert.doesNotMatch(docs, /no non-ready upload becomes ready/i);
-  assert.match(incident, /already-finalized, clean uploads may continue through recovery and become ready/i);
-  assert.match(rollback, /already-finalized, clean uploads may continue through recovery and become ready/i);
+  assert.doesNotMatch(docs, /already-finalized, clean uploads may continue through recovery and become ready/i);
+  assert.match(incident, /processing-to-ready transitions/i);
+  assert.match(rollback, /processing cannot newly transition an upload to ready/i);
+  assert.match(docs, /existing ready stock-sheet metadata(?: and|\/)readiness remains readable unless/i);
   assert.match(docs, /unsafe or uncertain work remains non-ready/i);
   assert.match(docs, /published catalog, checkout, and orders remain unchanged/i);
 });

@@ -548,6 +548,11 @@ type uploadVariantOriginOutput struct {
 	Body          []byte
 }
 
+type uploadVariantAuthorizeOutput struct {
+	Status       int    `status:"204"`
+	CacheControl string `header:"Cache-Control"`
+}
+
 type createUploadOutput struct {
 	Status                   int                  `status:"201"`
 	CacheControl             string               `header:"Cache-Control"`
@@ -1340,7 +1345,7 @@ func registerV2029UploadDocumentationRoutes(app huma.API) {
 			}, Meta: sampleResponseMeta(),
 		}}, nil
 	})
-	originOperation := operationWithProblem(uploadVariantOriginRouteRecord(), "getUploadVariantOrigin")
+	originOperation := operationWithProblem(uploadVariantOriginRouteRecord(false), "getUploadVariantOrigin")
 	if originOperation.Responses == nil {
 		originOperation.Responses = map[string]*huma.Response{}
 	}
@@ -1358,6 +1363,11 @@ func registerV2029UploadDocumentationRoutes(app huma.API) {
 			CacheControl: "no-store",
 			ContentType:  "image/png", ContentLength: int64(len(body)), ETag: `"example-variant-etag"`, Body: body,
 		}, nil
+	})
+	authorizeOperation := operationWithProblem(uploadVariantOriginRouteRecord(true), "authorizeUploadVariantOrigin")
+	authorizeOperation.DefaultStatus = http.StatusNoContent
+	huma.Register(app, authorizeOperation, func(context.Context, *uploadVariantOriginInput) (*uploadVariantAuthorizeOutput, error) {
+		return &uploadVariantAuthorizeOutput{Status: http.StatusNoContent, CacheControl: "no-store"}, nil
 	})
 }
 

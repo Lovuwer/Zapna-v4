@@ -552,6 +552,7 @@ const v2024CatalogTables = [
   "catalog_publish_approval_evidence",
 ];
 const v2029UploadMigrationPath = `${migrationDir}/202607100029_v2_029_uploads.sql`;
+const v2029UploadMaintenanceMigrationPath = `${migrationDir}/202607180030_v2_029_upload_maintenance.sql`;
 const v2029VariantStorageMigrationPath = `${migrationDir}/202607130001_v2_029_variant_storage_reference.sql`;
 const v2029UploadQueriesPath =
   "services/core/internal/db/queries/v2_029_uploads.sql";
@@ -561,6 +562,14 @@ const v2029UploadTables = [
   "product_image_variant",
   "upload_guard_policy",
   "upload_support_case_scope",
+];
+const v2029MaintenanceTables = [
+  "upload_maintenance_epoch",
+  "upload_restore_lease",
+];
+const v2029RepositoryTables = [
+  ...v2029UploadTables,
+  ...v2029MaintenanceTables,
 ];
 const v2029ExpectedFunctionNames = [
   "v2029_current_uuid_setting",
@@ -643,6 +652,18 @@ const v2029ExpectedPolicyNames = new Map([
     ],
   ],
 ]);
+const v2029ExpectedRepositoryPolicyNames = new Map([
+  ...v2029ExpectedPolicyNames,
+  [
+    "upload_maintenance_epoch",
+    ["upload_maintenance_epoch_tenant_isolation"],
+  ],
+  ["upload_restore_lease", ["upload_restore_lease_tenant_isolation"]],
+]);
+const v2029ExpectedActionRegistryKeys = [
+  "v2_029_upload_disaster_restore",
+  "v2_029_upload_support_case_bind",
+];
 const v2029TenantScopedQueryNames = [
   "CreateV2029UploadObject",
   "GetV2029UploadForFinalize",
@@ -755,6 +776,10 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
   const v2029UploadMigrationSQL = await readTextIfExists(
     root,
     v2029UploadMigrationPath,
+  );
+  const v2029UploadMaintenanceMigrationSQL = await readTextIfExists(
+    root,
+    v2029UploadMaintenanceMigrationPath,
   );
   const v2029VariantStorageMigrationSQL = await readTextIfExists(
     root,
@@ -2205,11 +2230,21 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
   const expectedStepUpKeys = v2026StepUpActions.map(
     (action) => action.actionKey,
   );
-  const acceptedAdditiveStepUpKeys = v2029ActionRegistrySeedIsExact(
-    stripSQLComments(stripGooseDownSections(v2029UploadMigrationSQL)),
-  )
-    ? ["v2_029_upload_support_case_bind"]
-    : [];
+  const acceptedAdditiveStepUpKeys = [];
+  if (
+    v2029ActionRegistrySeedIsExact(
+      stripSQLComments(stripGooseDownSections(v2029UploadMigrationSQL)),
+    )
+  ) {
+    acceptedAdditiveStepUpKeys.push("v2_029_upload_support_case_bind");
+  }
+  if (
+    v2029ActionRegistrySeedIsExact(
+      stripSQLComments(stripGooseDownSections(v2029UploadMaintenanceMigrationSQL)),
+    )
+  ) {
+    acceptedAdditiveStepUpKeys.push("v2_029_upload_disaster_restore");
+  }
   const missingStepUpRows = expectedStepUpKeys.filter(
     (key) => !seededStepUpKeys.includes(key),
   );
@@ -3770,16 +3805,21 @@ function v2029UploadDatabaseChecks(
   const expectedRepositoryIndexPairs = [
     ...expectedIndexPairs,
     "product_image_variant:product_image_variant_opaque_reference_unique",
+    "upload_maintenance_epoch:upload_maintenance_epoch_one_active_scope_idx",
+    "upload_restore_lease:upload_restore_lease_one_active_scope_idx",
   ];
   const createdIndexPairs = activeCreateIndexPairs(activeSQL);
   const indexesAreExact =
     exactStringSet(createdIndexPairs, expectedIndexPairs) &&
     requiredIndexes.every((expected) => namedIndexMatches(activeSQL, expected));
-  const actionRegistrySeedIsExact = v2029ActionRegistrySeedIsExact(activeSQL);
+  const actionRegistrySeedIsExact =
+    v2029ActionRegistrySeedIsExact(activeSQL) &&
+    v2029ActionRegistrySeedKey(activeSQL) ===
+      "v2_029_upload_support_case_bind";
   const repositoryFinalStateIsStrict = v2029RepositoryFinalStateIsStrict(
     activeRepositorySQL,
     activeRelatedMigrationsSQL,
-    expectedPolicyNames,
+    v2029ExpectedRepositoryPolicyNames,
     expectedRepositoryIndexPairs,
   );
   const variantStorageMigrationIsExact =
@@ -3901,8 +3941,8 @@ function v2029UploadDatabaseChecks(
     check(
       actionRegistrySeedIsExact,
       "DRIFT-DB-V2-029-ACTION-REGISTRY",
-      "The owned V2-029 migration seeds exactly the disabled-shadow support-case bind action with canonical metadata.",
-      "Seed only v2_029_upload_support_case_bind with the exact V2-026 metadata and deterministic ON CONFLICT synchronization.",
+      "The owned V2-029 migrations seed the disabled-shadow support bind and disaster-restore actions through canonical metadata.",
+      "Seed the exact V2-029 support-bind and disaster-restore actions with V2-026 metadata and deterministic ON CONFLICT synchronization.",
       [v2029UploadMigrationPath],
     ),
   ];
@@ -3940,6 +3980,19 @@ function activeCreateIndexPairs(sql) {
     });
 }
 
+function v2029ActionRegistrySeedKey(sql) {
+  const statements = topLevelSQLStatements(sql).filter((statement) =>
+    /^INSERT\s+INTO\s+auth_step_up_action\b/i.test(statement),
+  );
+  if (statements.length !== 1) {
+    return "";
+  }
+  const seededKeys = Array.from(
+    statements[0].matchAll(/\(\s*['"]([a-z][a-z0-9_]*)['"]\s*,/gi),
+  ).map((match) => match[1] ?? "");
+  return seededKeys.length === 1 ? seededKeys[0] : "";
+}
+
 function v2029ActionRegistrySeedIsExact(sql) {
   const statements = topLevelSQLStatements(sql).filter((statement) =>
     /^INSERT\s+INTO\s+auth_step_up_action\b/i.test(statement),
@@ -3974,17 +4027,37 @@ function v2029ActionRegistrySeedIsExact(sql) {
   const seededKeys = Array.from(
     statement.matchAll(/\(\s*['"]([a-z][a-z0-9_]*)['"]\s*,/gi),
   ).map((match) => match[1] ?? "");
+  const actionKey = seededKeys.length === 1 ? seededKeys[0] : "";
+  const expected = new Map([
+    [
+      "v2_029_upload_support_case_bind",
+      {
+        capability: "upload.metadata_read",
+        operation: "CLI upload-access-provision bind",
+      },
+    ],
+    [
+      "v2_029_upload_disaster_restore",
+      {
+        capability: "upload.backup",
+        operation: "CLI upload-recovery restore apply",
+      },
+    ],
+  ]).get(actionKey);
+  if (!expected) {
+    return false;
+  }
   const tuple = new RegExp(
     [
-      String.raw`\(\s*${sqlLiteralPattern("v2_029_upload_support_case_bind")}`,
+      String.raw`\(\s*${sqlLiteralPattern(actionKey)}`,
       sqlLiteralPattern("V2-029"),
-      sqlLiteralPattern("upload.metadata_read"),
+      sqlLiteralPattern(expected.capability),
       sqlArrayPattern(["platform_member"]),
       sqlLiteralPattern("staff_strong_plus_two_person"),
       String.raw`120`,
       sqlLiteralPattern("resource"),
       sqlLiteralPattern("required"),
-      sqlArrayPattern(["CLI upload-access-provision bind"]),
+      sqlArrayPattern([expected.operation]),
       sqlLiteralPattern("auth.step_up.consumed"),
       String.raw`false`,
       sqlLiteralPattern("shadow"),
@@ -3995,7 +4068,7 @@ function v2029ActionRegistrySeedIsExact(sql) {
   const conflict = /ON\s+CONFLICT\s*\(\s*action_key\s*\)\s+DO\s+UPDATE\s+SET\s+([\s\S]*)$/i.exec(
     statement,
   );
-  if (!exactStringSet(seededKeys, ["v2_029_upload_support_case_bind"]) || !tuple.test(statement) || !conflict) {
+  if (!exactStringSet(seededKeys, [actionKey]) || !tuple.test(statement) || !conflict) {
     return false;
   }
   const assignments = (conflict[1] ?? "")
@@ -4049,9 +4122,10 @@ function v2029RepositoryFinalStateIsStrict(
   const policyNames = expectedPolicyPairs.map((pair) => pair.split(":")[1]);
   const indexNames = expectedIndexPairs.map((pair) => pair.split(":")[1]);
   const ownedIdentifiers = [
-    ...v2029UploadTables,
+    ...v2029RepositoryTables,
     ...policyNames,
     ...indexNames,
+    "v2_029_upload_disaster_restore",
     "v2_029_upload_support_case_bind",
     v2029ApprovalTransitionTrigger,
     ...v2029ExpectedViewNames,
@@ -4064,7 +4138,7 @@ function v2029RepositoryFinalStateIsStrict(
   const ownedPolicyInventory = activeCreatePolicyPairs(sql).filter((pair) => {
     const [table, policyName] = pair.split(":");
     return (
-      v2029UploadTables.includes(table ?? "") ||
+      v2029RepositoryTables.includes(table ?? "") ||
       (v2029ExpectedPolicyNames.has(table ?? "") &&
         /_v2029_upload_/i.test(policyName ?? ""))
     );
@@ -4073,7 +4147,7 @@ function v2029RepositoryFinalStateIsStrict(
   const ownedIndexInventory = activeCreateIndexPairs(sql).filter((pair) => {
     const [table, indexName] = pair.split(":");
     return (
-      v2029UploadTables.includes(table ?? "") ||
+      v2029RepositoryTables.includes(table ?? "") ||
       (table === "auth_two_person_approval" &&
         indexName === "auth_two_person_approval_request_target_v2029_idx")
     );
@@ -4091,7 +4165,7 @@ function v2029RepositoryFinalStateIsStrict(
   );
   const ownedRLSInventory = v2029RLSInventory(statements);
   const relatedRLSInventory = v2029RLSInventory(relatedStatements);
-  const expectedRLSInventory = v2029UploadTables.flatMap((table) => [
+  const expectedRLSInventory = v2029RepositoryTables.flatMap((table) => [
     `${table}:ENABLE`,
     `${table}:FORCE`,
   ]);
@@ -4114,8 +4188,8 @@ function v2029RepositoryFinalStateIsStrict(
     v2029GlobalRegistryDestructiveStatement(statement),
   );
   return (
-    exactStringSet(repositoryTableInventory, v2029UploadTables) &&
-    exactStringSet(relatedTableInventory, v2029UploadTables) &&
+    exactStringSet(repositoryTableInventory, v2029RepositoryTables) &&
+    exactStringSet(relatedTableInventory, v2029RepositoryTables) &&
     exactStringSet(ownedPolicyInventory, expectedPolicyPairs) &&
     exactStringSet(relatedPolicyInventory, expectedPolicyPairs) &&
     exactStringSet(ownedIndexInventory, expectedIndexPairs) &&
@@ -4136,12 +4210,16 @@ function v2029RepositoryFinalStateIsStrict(
     v2029WorkerEligibilityFunctionIsExact(relatedSQL) &&
     exactStringSet(ownedRLSInventory, expectedRLSInventory) &&
     exactStringSet(relatedRLSInventory, expectedRLSInventory) &&
-    relatedRegistryMutations.length === 1 &&
-    v2029ActionRegistrySeedIsExact(relatedRegistryMutations[0] ?? "") &&
-    actionScopedRegistryMutations.length === 1 &&
-    v2029ActionRegistrySeedIsExact(
-      actionScopedRegistryMutations[0] ?? "",
+    exactStringSet(
+      relatedRegistryMutations.map(v2029ActionRegistrySeedKey),
+      v2029ExpectedActionRegistryKeys,
     ) &&
+    relatedRegistryMutations.every(v2029ActionRegistrySeedIsExact) &&
+    exactStringSet(
+      actionScopedRegistryMutations.map(v2029ActionRegistrySeedKey),
+      v2029ExpectedActionRegistryKeys,
+    ) &&
+    actionScopedRegistryMutations.every(v2029ActionRegistrySeedIsExact) &&
     globalRegistryDestructive.length === 0 &&
     repositoryRelevantStatements.every((statement) =>
       v2029RepositoryStatementIsCanonical(
@@ -4325,7 +4403,7 @@ function v2029RLSInventory(statements) {
     )
     .filter(
       (match) =>
-        match && v2029UploadTables.includes((match[1] ?? "").toLowerCase()),
+        match && v2029RepositoryTables.includes((match[1] ?? "").toLowerCase()),
     )
     .map(
       (match) =>
@@ -4335,7 +4413,7 @@ function v2029RLSInventory(statements) {
 
 function v2029TableNameIsCandidate(tableName) {
   return (
-    v2029UploadTables.includes(tableName) ||
+    v2029RepositoryTables.includes(tableName) ||
     /(?:^|_)v2_029(?:_|$)/i.test(tableName)
   );
 }
@@ -4377,6 +4455,7 @@ function v2029ActionScopedRegistryMutation(statement) {
   return (
     v2029RegistryMutationStatement(statement) &&
     sqlMentionsAnyIdentifier(v2029InspectionText(statement), [
+      "v2_029_upload_disaster_restore",
       "v2_029_upload_support_case_bind",
     ])
   );
@@ -4412,7 +4491,7 @@ function v2029RepositoryStatementIsCanonical(
     normalized,
   );
   if (table) {
-    return v2029UploadTables.includes((table[1] ?? "").toLowerCase());
+    return v2029RepositoryTables.includes((table[1] ?? "").toLowerCase());
   }
   const policy = /^CREATE\s+POLICY\s+([A-Za-z_][A-Za-z0-9_]*)\s+ON\s+([A-Za-z_][A-Za-z0-9_]*)\b/i.exec(
     normalized,
@@ -4434,7 +4513,7 @@ function v2029RepositoryStatementIsCanonical(
     normalized,
   );
   if (rls) {
-    return v2029UploadTables.includes((rls[1] ?? "").toLowerCase());
+    return v2029RepositoryTables.includes((rls[1] ?? "").toLowerCase());
   }
   if (/^INSERT\s+INTO\s+auth_step_up_action\b/i.test(normalized)) {
     return v2029ActionRegistrySeedIsExact(statement);

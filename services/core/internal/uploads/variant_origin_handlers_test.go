@@ -12,7 +12,7 @@ import (
 	"github.com/zapna/core/internal/api"
 )
 
-func TestVariantOriginHandlerReturnsVerifiedNonCacheableBody(t *testing.T) {
+func TestVariantOriginHandlersReturnVerifiedBodyAndMetadataFreeDeprecatedAuthorization(t *testing.T) {
 	body := []byte("verified-handler-body")
 	candidate := variantOriginCandidateForTest(body)
 	store := &variantOriginMemoryStore{candidates: []variantOriginCandidate{candidate}, guards: fullyEnabledGuards()}
@@ -23,6 +23,7 @@ func TestVariantOriginHandlerReturnsVerifiedNonCacheableBody(t *testing.T) {
 	handlers := NewVariantOriginHTTPHandlers(mustVariantOriginService(t, store, storage, t.TempDir()))
 	router := chi.NewRouter()
 	router.Get("/v1/internal/uploads/variant-origin/{variant_ref}", handlers.Origin)
+	router.Get("/v1/internal/uploads/variant-authorize/{variant_ref}", handlers.Authorize)
 
 	perform := func(path string) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(http.MethodGet, path, nil)
@@ -36,6 +37,10 @@ func TestVariantOriginHandlerReturnsVerifiedNonCacheableBody(t *testing.T) {
 		origin.Header().Get("Content-Type") != MIMEImagePNG || origin.Header().Get("ETag") != `"handler-etag"` ||
 		!bytes.Equal(origin.Body.Bytes(), body) {
 		t.Fatalf("origin response = status:%d headers:%v body:%q", origin.Code, origin.Header(), origin.Body.Bytes())
+	}
+	authorize := perform("/v1/internal/uploads/variant-authorize/" + candidate.OpaqueReference)
+	if authorize.Code != http.StatusNoContent || authorize.Header().Get("Cache-Control") != "no-store" || authorize.Body.Len() != 0 {
+		t.Fatalf("authorize response = status:%d headers:%v body:%q", authorize.Code, authorize.Header(), authorize.Body.Bytes())
 	}
 
 	if storage.openCount != 1 {

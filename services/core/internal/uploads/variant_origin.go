@@ -136,6 +136,13 @@ func (service *VariantOriginService) Open(ctx context.Context, request VariantOr
 	}, nil
 }
 
+// Authorize retains the deprecated private compatibility route during the
+// V2-050 lifecycle window. The current no-cache Nginx path never calls it.
+func (service *VariantOriginService) Authorize(ctx context.Context, request VariantOriginRequest) error {
+	_, err := service.authorize(ctx, request, "authorizeVariantOrigin")
+	return err
+}
+
 func (service *VariantOriginService) authorize(ctx context.Context, request VariantOriginRequest, operationID string) (variantOriginAuthorization, error) {
 	if !service.valid() || !validVariantOriginRequest(request) {
 		return variantOriginAuthorization{}, ErrVariantOriginDenied

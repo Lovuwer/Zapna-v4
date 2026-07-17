@@ -497,7 +497,8 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		uploadCancelRouteRecord(),
 		uploadReadinessRouteRecord(KindStockSheetRoute),
 		uploadReadinessRouteRecord(KindProductImageRoute),
-		uploadVariantOriginRouteRecord(),
+		uploadVariantOriginRouteRecord(false),
+		uploadVariantOriginRouteRecord(true),
 		sourceTruthGuardrailCheckRouteRecord(),
 		sourceTruthDiagnosticsRouteRecord(),
 		metaRouteRecord(http.MethodGet, "/v1/_meta/version-policy", "getVersionPolicy"),
@@ -647,11 +648,18 @@ func uploadReadinessRouteRecord(kind string) RouteRecord {
 	return normalizeRouteRecord(record)
 }
 
-func uploadVariantOriginRouteRecord() RouteRecord {
-	const operationID = "getUploadVariantOrigin"
-	record := baseRouteRecord(http.MethodGet, "/v1/internal/uploads/variant-origin/{variant_ref}", operationID, "upload.variant_origin.read", AuthClassServiceToken, "internal", true)
+func uploadVariantOriginRouteRecord(authorizeOnly bool) RouteRecord {
+	path := "/v1/internal/uploads/variant-origin/{variant_ref}"
+	operationID := "getUploadVariantOrigin"
+	responseSchema := "UploadVariantOriginBody"
+	if authorizeOnly {
+		path = "/v1/internal/uploads/variant-authorize/{variant_ref}"
+		operationID = "authorizeUploadVariantOrigin"
+		responseSchema = "EmptyResponse"
+	}
+	record := baseRouteRecord(http.MethodGet, path, operationID, "upload.variant_origin.read", AuthClassServiceToken, "internal", true)
 	record.RequestSchema = "UploadVariantOriginRequest"
-	record.ResponseSchema = "UploadVariantOriginBody"
+	record.ResponseSchema = responseSchema
 	record.Example = map[string]any{"variant_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
 	record.AuthAdapter = "ZapnaServiceTokenAdapter"
 	record.TenantSource = TenantSourceWorkerSource

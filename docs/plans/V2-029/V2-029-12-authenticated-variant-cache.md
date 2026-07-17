@@ -196,7 +196,9 @@ preserved:
 - [x] For the current candidate, render and verify `proxy_cache off` and direct
   proxying to the Task 3 body origin. Disable and leave unused every
   authorization subrequest, shared-cache fill/reuse path, cache key/lock/TTL,
-  purge, bypass, and persistent cache volume.
+  purge, bypass, and persistent cache volume. The internal authorize-only route
+  remains temporarily as an unused deprecated V2-050 compatibility route until
+  its lifecycle can advance; Nginx has no path to call it.
 - [x] Replace duplicate combined-plus-individual provider executions with one
   structured JSON normal-state run and one execution per required fault state;
   derive machine-readable proofs from those streams and inspect the already
