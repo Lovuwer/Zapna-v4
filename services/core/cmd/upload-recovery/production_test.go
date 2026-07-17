@@ -42,6 +42,7 @@ func TestUploadBackupAuthorizationStrictlyBindsCommandScopeAndArtifacts(t *testi
 		preEpochPolicyFile: filepath.Join(root, "pre-epoch-policy.json"),
 		outputRoot:         filepath.Join(root, "staging"),
 		maintenanceEpoch:   testMaintenanceEpoch,
+		sourceLeaseID:      testSourceLeaseID,
 	}
 	authorization := validUploadBackupAuthorization(root, command)
 	encoded, err := json.Marshal(authorization)
@@ -54,7 +55,7 @@ func TestUploadBackupAuthorizationStrictlyBindsCommandScopeAndArtifacts(t *testi
 	}
 	if !parsed.scope().Matches(commandRecoveryScope()) ||
 		parsed.ActorID != testRecoveryActorID ||
-		parsed.DatabaseSHA256 != strings.Repeat("1", 64) {
+		parsed.SourceLeaseID != testSourceLeaseID {
 		t.Fatalf("authorization = %#v", parsed)
 	}
 
@@ -65,14 +66,17 @@ func TestUploadBackupAuthorizationStrictlyBindsCommandScopeAndArtifacts(t *testi
 		"wrong epoch": func(value *uploadBackupAuthorization) {
 			value.MaintenanceEpoch = "77777777-7777-4777-8777-777777777777"
 		},
+		"wrong source lease": func(value *uploadBackupAuthorization) {
+			value.SourceLeaseID = testTargetLeaseID
+		},
 		"wrong output": func(value *uploadBackupAuthorization) {
 			value.OutputRoot = filepath.Join(root, "other")
 		},
 		"duplicate source path": func(value *uploadBackupAuthorization) {
 			value.OpenBaoPath = value.DatabasePath
 		},
-		"uppercase hash": func(value *uploadBackupAuthorization) {
-			value.DatabaseSHA256 = strings.Repeat("A", 64)
+		"uppercase inventory hash": func(value *uploadBackupAuthorization) {
+			value.DeploymentInventorySHA256 = strings.Repeat("A", 64)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -272,8 +276,6 @@ func TestExportArtifactsCannotAliasCredentialOrAuthorizationFiles(t *testing.T) 
 		command.databaseURLFile,
 		command.authorizationFile,
 		command.preEpochPolicyFile,
-		authorization.DatabasePath,
-		authorization.OpenBaoPath,
 		authorization.DeploymentInventoryPath,
 		authorization.StorageKeyringEscrowPath,
 	} {
@@ -291,6 +293,86 @@ func TestExportArtifactsCannotAliasCredentialOrAuthorizationFiles(t *testing.T) 
 	authorization.DatabasePath = alias
 	if err := validateUploadRecoveryExportFiles(command, authorization); err == nil {
 		t.Fatal("database credential hardlink accepted as recovery artifact")
+	}
+}
+
+func TestFixedArgvSnapshotProducerCreatesPrivateNoOverwriteSnapshots(t *testing.T) {
+	root := t.TempDir()
+	commands := []uploadRecoveryFixedCommand{}
+	producer := &fixedArgvUploadRecoverySnapshotProducer{
+		databaseURL:    []byte("postgres://mounted-secret"),
+		openBaoToken:   []byte("mounted-token"),
+		openBaoAddress: "https://openbao:8200",
+		openBaoCAFile:  "/run/secrets/internal-ca.pem",
+		run: func(_ context.Context, command uploadRecoveryFixedCommand) error {
+			commands = append(commands, command)
+			return os.WriteFile(command.Arguments[len(command.Arguments)-1], []byte(command.Executable), 0o644)
+		},
+	}
+	request := uploadRecoverySnapshotRequest{
+		DatabasePath: filepath.Join(root, "postgres.dump"),
+		OpenBaoPath:  filepath.Join(root, "openbao.snapshot"),
+	}
+	result, err := producer.Create(context.Background(), request)
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	if len(commands) != 2 ||
+		commands[0].Executable != uploadRecoveryPGDumpExecutable ||
+		!slices.Equal(commands[0].Arguments[:4], []string{"--format=custom", "--no-owner", "--no-acl", "--file"}) ||
+		commands[1].Executable != uploadRecoveryOpenBaoExecutable ||
+		!slices.Equal(commands[1].Arguments[:4], []string{"operator", "raft", "snapshot", "save"}) {
+		t.Fatalf("snapshot commands = %#v", commands)
+	}
+	for _, command := range commands {
+		if strings.Contains(strings.Join(command.Arguments, " "), "mounted-") {
+			t.Fatalf("secret was placed in argv: %#v", command.Arguments)
+		}
+	}
+	for _, path := range []string{request.DatabasePath, request.OpenBaoPath} {
+		info, statErr := os.Stat(path)
+		if statErr != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("snapshot %s mode=%v error=%v", path, info.Mode().Perm(), statErr)
+		}
+	}
+	if !validUploadRecoverySHA256(result.DatabaseSHA256) ||
+		!validUploadRecoverySHA256(result.OpenBaoSHA256) {
+		t.Fatalf("snapshot result = %#v", result)
+	}
+	if _, err := producer.Create(context.Background(), request); err == nil {
+		t.Fatal("snapshot producer overwrote existing outputs")
+	}
+}
+
+func TestFixedArgvSnapshotProducerRemovesPartialOutputOnFailure(t *testing.T) {
+	root := t.TempDir()
+	calls := 0
+	producer := &fixedArgvUploadRecoverySnapshotProducer{
+		databaseURL:    []byte("postgres://mounted-secret"),
+		openBaoToken:   []byte("mounted-token"),
+		openBaoAddress: "https://openbao:8200",
+		run: func(_ context.Context, command uploadRecoveryFixedCommand) error {
+			calls++
+			if err := os.WriteFile(command.Arguments[len(command.Arguments)-1], []byte("partial"), 0o600); err != nil {
+				return err
+			}
+			if calls == 2 {
+				return errors.New("snapshot failed with sensitive provider output")
+			}
+			return nil
+		},
+	}
+	request := uploadRecoverySnapshotRequest{
+		DatabasePath: filepath.Join(root, "postgres.dump"),
+		OpenBaoPath:  filepath.Join(root, "openbao.snapshot"),
+	}
+	if _, err := producer.Create(context.Background(), request); err == nil {
+		t.Fatal("snapshot producer accepted command failure")
+	}
+	for _, path := range []string{request.DatabasePath, request.OpenBaoPath} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("partial snapshot retained at %s: %v", path, err)
+		}
 	}
 }
 
@@ -488,7 +570,12 @@ func TestProductionExportOrdersDenialDrainExportFinalEpochAndReport(t *testing.T
 	runner := &productionUploadRecoveryRunner{
 		maintenance: maintenance,
 		exporter:    orderedRecoveryExporter{events: &events},
-		drain:       orderedRecoveryDrain{events: &events},
+		snapshots:   orderedRecoverySnapshots{events: &events},
+		cleanupSnapshots: func(string, string) error {
+			events = append(events, "cleanup")
+			return nil
+		},
+		drain: orderedRecoveryDrain{events: &events},
 		policyDenial: orderedRecoveryPolicyVerifier{
 			events: &events,
 		},
@@ -508,11 +595,12 @@ func TestProductionExportOrdersDenialDrainExportFinalEpochAndReport(t *testing.T
 		operation:        "export",
 		outputRoot:       runner.backup.OutputRoot,
 		maintenanceEpoch: runner.backup.MaintenanceEpoch,
+		sourceLeaseID:    runner.backup.SourceLeaseID,
 	}
 	if err := runner.Export(context.Background(), command); err != nil {
 		t.Fatalf("Export() error = %v", err)
 	}
-	want := []string{"begin", "wait", "denial", "drain", "export", "validate", "report"}
+	want := []string{"begin", "wait", "denial", "drain", "snapshot", "export", "cleanup", "validate", "report"}
 	if !slices.Equal(events, want) {
 		t.Fatalf("events = %#v, want %#v", events, want)
 	}
@@ -525,7 +613,11 @@ func TestProductionExportFailureNeverPublishesBackupInputReport(t *testing.T) {
 	runner := &productionUploadRecoveryRunner{
 		maintenance: &recordingRecoveryMaintenance{},
 		exporter:    exporter,
-		drain:       fixedRecoveryDrain(0),
+		snapshots:   fixedRecoverySnapshots{},
+		cleanupSnapshots: func(string, string) error {
+			return nil
+		},
+		drain: fixedRecoveryDrain(0),
 		policyDenial: fixedRecoveryPolicyVerifier{
 			err: errors.New("policy was accepted"),
 		},
@@ -542,6 +634,7 @@ func TestProductionExportFailureNeverPublishesBackupInputReport(t *testing.T) {
 		operation:        "export",
 		outputRoot:       runner.backup.OutputRoot,
 		maintenanceEpoch: runner.backup.MaintenanceEpoch,
+		sourceLeaseID:    runner.backup.SourceLeaseID,
 	}); err == nil {
 		t.Fatal("export accepted a non-denied pre-epoch policy")
 	}
@@ -554,8 +647,12 @@ func TestProductionExportFinalEpochFailureNeverPublishesBackupInputReport(t *tes
 	root := t.TempDir()
 	reportCalls := 0
 	runner := &productionUploadRecoveryRunner{
-		maintenance:  &finalValidationFailureMaintenance{},
-		exporter:     &recordingRecoveryExporter{},
+		maintenance: &finalValidationFailureMaintenance{},
+		exporter:    &recordingRecoveryExporter{},
+		snapshots:   fixedRecoverySnapshots{},
+		cleanupSnapshots: func(string, string) error {
+			return nil
+		},
 		drain:        fixedRecoveryDrain(0),
 		policyDenial: fixedRecoveryPolicyVerifier{},
 		preEpochPolicy: uploadRecoveryPreEpochPolicy{
@@ -573,6 +670,7 @@ func TestProductionExportFinalEpochFailureNeverPublishesBackupInputReport(t *tes
 		operation:        "export",
 		outputRoot:       runner.backup.OutputRoot,
 		maintenanceEpoch: runner.backup.MaintenanceEpoch,
+		sourceLeaseID:    runner.backup.SourceLeaseID,
 	}); err == nil {
 		t.Fatal("export accepted failed final epoch validation")
 	}
@@ -620,8 +718,12 @@ func TestProductionExportOwnsLeaseWaitDrainAndLeavesSourceEpochActive(t *testing
 	exporter := &recordingRecoveryExporter{}
 	waited := time.Duration(0)
 	runner := &productionUploadRecoveryRunner{
-		maintenance:  maintenance,
-		exporter:     exporter,
+		maintenance: maintenance,
+		exporter:    exporter,
+		snapshots:   fixedRecoverySnapshots{},
+		cleanupSnapshots: func(string, string) error {
+			return nil
+		},
 		drain:        fixedRecoveryDrain(0),
 		policyDenial: fixedRecoveryPolicyVerifier{},
 		preEpochPolicy: uploadRecoveryPreEpochPolicy{
@@ -639,9 +741,11 @@ func TestProductionExportOwnsLeaseWaitDrainAndLeavesSourceEpochActive(t *testing
 		operation:        "export",
 		outputRoot:       filepath.Join(t.TempDir(), "staging"),
 		maintenanceEpoch: testMaintenanceEpoch,
+		sourceLeaseID:    testSourceLeaseID,
 	}
 	runner.backup.OutputRoot = command.outputRoot
 	runner.backup.MaintenanceEpoch = command.maintenanceEpoch
+	runner.backup.SourceLeaseID = command.sourceLeaseID
 	if err := runner.Export(context.Background(), command); err != nil {
 		t.Fatalf("Export() error = %v", err)
 	}
@@ -650,8 +754,7 @@ func TestProductionExportOwnsLeaseWaitDrainAndLeavesSourceEpochActive(t *testing
 	}
 	if maintenance.beginSourceCalls != 1 ||
 		maintenance.finishSourceCalls != 0 ||
-		maintenance.sourceRequest.LeaseID == "" ||
-		maintenance.sourceRequest.LeaseID == testTargetLeaseID {
+		maintenance.sourceRequest.LeaseID != testSourceLeaseID {
 		t.Fatalf("source maintenance = %#v", maintenance)
 	}
 	if exporter.calls != 1 ||
@@ -669,8 +772,12 @@ func TestProductionExportFailsClosedWithoutZeroDrainSignal(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			exporter := &recordingRecoveryExporter{}
 			runner := &productionUploadRecoveryRunner{
-				maintenance:  &recordingRecoveryMaintenance{},
-				exporter:     exporter,
+				maintenance: &recordingRecoveryMaintenance{},
+				exporter:    exporter,
+				snapshots:   fixedRecoverySnapshots{},
+				cleanupSnapshots: func(string, string) error {
+					return nil
+				},
 				drain:        drain,
 				policyDenial: fixedRecoveryPolicyVerifier{},
 				preEpochPolicy: uploadRecoveryPreEpochPolicy{
@@ -686,12 +793,150 @@ func TestProductionExportFailsClosedWithoutZeroDrainSignal(t *testing.T) {
 			command := uploadRecoveryCommand{
 				operation: "export", outputRoot: runner.backup.OutputRoot,
 				maintenanceEpoch: runner.backup.MaintenanceEpoch,
+				sourceLeaseID:    runner.backup.SourceLeaseID,
 			}
 			if err := runner.Export(context.Background(), command); err == nil {
 				t.Fatal("export accepted unavailable or active drain signal")
 			}
 			if exporter.calls != 0 {
 				t.Fatal("export ran before drain reached zero")
+			}
+		})
+	}
+}
+
+func TestProductionExportSnapshotFailurePublishesNeitherManifestNorReport(t *testing.T) {
+	exporter := &recordingRecoveryExporter{}
+	reportCalls := 0
+	runner := &productionUploadRecoveryRunner{
+		maintenance: &recordingRecoveryMaintenance{},
+		exporter:    exporter,
+		snapshots:   fixedRecoverySnapshots{err: errors.New("pg_dump failed")},
+		cleanupSnapshots: func(string, string) error {
+			return nil
+		},
+		drain:        fixedRecoveryDrain(0),
+		policyDenial: fixedRecoveryPolicyVerifier{},
+		preEpochPolicy: uploadRecoveryPreEpochPolicy{
+			Body: []byte("x"),
+		},
+		backup: validUploadBackupAuthorization(t.TempDir(), uploadRecoveryCommand{}),
+		wait:   func(context.Context, time.Duration) error { return nil },
+		writeBackupInputReport: func(string) error {
+			reportCalls++
+			return nil
+		},
+		newLeaseTicks: idleRecoveryLeaseTicks,
+	}
+	if err := runner.Export(context.Background(), uploadRecoveryCommand{
+		operation:        "export",
+		outputRoot:       runner.backup.OutputRoot,
+		maintenanceEpoch: runner.backup.MaintenanceEpoch,
+		sourceLeaseID:    runner.backup.SourceLeaseID,
+	}); err == nil {
+		t.Fatal("export accepted snapshot failure")
+	}
+	if exporter.calls != 0 || reportCalls != 0 {
+		t.Fatalf("export calls=%d report calls=%d", exporter.calls, reportCalls)
+	}
+	if _, err := os.Stat(filepath.Join(runner.backup.OutputRoot, uploadRecoveryManifestFilename)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("snapshot failure published manifest: %v", err)
+	}
+}
+
+func TestResumeSourceVerifiesBoundEvidenceBeforeGuardedFinish(t *testing.T) {
+	for name, verifyErr := range map[string]error{
+		"verified":       nil,
+		"wrong evidence": errors.New("binding mismatch"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			maintenance := &recordingRecoveryMaintenance{}
+			events := []string{}
+			runner := &productionUploadRecoveryRunner{
+				maintenance: maintenance,
+				backup:      validUploadBackupAuthorization(t.TempDir(), uploadRecoveryCommand{}),
+				verifySourceResume: func() error {
+					events = append(events, "verify")
+					return verifyErr
+				},
+				newLeaseTicks: idleRecoveryLeaseTicks,
+			}
+			maintenance.onBeginSource = func() { events = append(events, "begin") }
+			maintenance.onFinishSource = func() { events = append(events, "finish") }
+			command := uploadRecoveryCommand{
+				operation:        "resume-source",
+				maintenanceEpoch: runner.backup.MaintenanceEpoch,
+				sourceLeaseID:    runner.backup.SourceLeaseID,
+			}
+			err := runner.ResumeSource(context.Background(), command)
+			if verifyErr == nil {
+				if err != nil {
+					t.Fatalf("ResumeSource() error = %v", err)
+				}
+				if !slices.Equal(events, []string{"begin", "verify", "finish"}) ||
+					maintenance.finishSourceCalls != 1 {
+					t.Fatalf("resume events=%#v maintenance=%#v", events, maintenance)
+				}
+			} else if err == nil || maintenance.finishSourceCalls != 0 ||
+				!slices.Equal(events, []string{"begin", "verify"}) {
+				t.Fatalf("invalid evidence error=%v events=%#v maintenance=%#v", err, events, maintenance)
+			}
+		})
+	}
+}
+
+func TestSourceResumeEvidenceBindsExactManifestEpochLeaseAndBackupCreate(t *testing.T) {
+	manifest := validRecoveryManifestJSON(t)
+	manifestDigest := sha256.Sum256(manifest)
+	backupCreate := validBackupCreateReportJSON(t)
+	backupDigest := sha256.Sum256(backupCreate)
+	evidence := uploadRecoverySourceCleanupEvidence{
+		SchemaVersion:      uploadRecoverySourceCleanupSchema,
+		MaintenanceEpoch:   testMaintenanceEpoch,
+		SourceLeaseID:      testSourceLeaseID,
+		ManifestSHA256:     hex.EncodeToString(manifestDigest[:]),
+		BackupCreateSHA256: hex.EncodeToString(backupDigest[:]),
+		Cleanup: []string{
+			uploadRecoveryCleanupDatabaseWork,
+			uploadRecoveryCleanupOpenBaoWork,
+			uploadRecoveryCleanupPlaintextKeyring,
+		},
+	}
+	encoded := mustJSON(t, evidence)
+	if err := verifyUploadRecoverySourceResumeEvidence(
+		manifest,
+		backupCreate,
+		encoded,
+		testMaintenanceEpoch,
+		testSourceLeaseID,
+	); err != nil {
+		t.Fatalf("verifyUploadRecoverySourceResumeEvidence() error = %v", err)
+	}
+	for name, mutate := range map[string]func(*uploadRecoverySourceCleanupEvidence){
+		"wrong epoch": func(value *uploadRecoverySourceCleanupEvidence) {
+			value.MaintenanceEpoch = testTargetLeaseID
+		},
+		"wrong lease": func(value *uploadRecoverySourceCleanupEvidence) {
+			value.SourceLeaseID = testTargetLeaseID
+		},
+		"wrong manifest": func(value *uploadRecoverySourceCleanupEvidence) {
+			value.ManifestSHA256 = strings.Repeat("f", 64)
+		},
+		"wrong backup": func(value *uploadRecoverySourceCleanupEvidence) {
+			value.BackupCreateSHA256 = strings.Repeat("e", 64)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			invalid := evidence
+			mutate(&invalid)
+			if err := verifyUploadRecoverySourceResumeEvidence(
+				manifest,
+				backupCreate,
+				mustJSON(t, invalid),
+				testMaintenanceEpoch,
+				testSourceLeaseID,
+			); err == nil {
+				t.Fatal("invalid source cleanup evidence accepted")
 			}
 		})
 	}
@@ -894,6 +1139,9 @@ func validUploadBackupAuthorization(
 	if command.outputRoot == "" {
 		command.outputRoot = filepath.Join(root, "staging")
 	}
+	if command.sourceLeaseID == "" {
+		command.sourceLeaseID = testSourceLeaseID
+	}
 	return uploadBackupAuthorization{
 		Schema:                     uploadRecoveryBackupAuthorizationSchema,
 		ActorID:                    testRecoveryActorID,
@@ -903,17 +1151,42 @@ func validUploadBackupAuthorization(
 		OutletID:                   scope.OutletID,
 		RequestID:                  testRecoveryRequestID,
 		MaintenanceEpoch:           command.maintenanceEpoch,
+		SourceLeaseID:              command.sourceLeaseID,
 		OutputRoot:                 command.outputRoot,
 		DatabaseSnapshotID:         "snapshot-20260718",
 		DatabasePath:               filepath.Join(root, "postgres.dump"),
-		DatabaseSHA256:             strings.Repeat("1", 64),
 		OpenBaoPath:                filepath.Join(root, "openbao.snapshot"),
-		OpenBaoSHA256:              strings.Repeat("2", 64),
 		DeploymentInventoryPath:    filepath.Join(root, "deployment-inventory.json"),
 		DeploymentInventorySHA256:  strings.Repeat("3", 64),
 		StorageKeyringEscrowPath:   filepath.Join(root, "storage-keyring-escrow.json"),
 		StorageKeyringEscrowSHA256: strings.Repeat("4", 64),
 	}
+}
+
+func validBackupCreateReportJSON(t *testing.T) []byte {
+	t.Helper()
+	return mustJSON(t, uploadRecoveryBackupCreateReport{
+		SchemaVersion: "v2-029.backup-create.v1",
+		OK:            true,
+		ToolVersions: uploadRecoveryBackupToolVersions{
+			Restic: "0.18.1",
+			Age:    "1.3.1",
+		},
+		Checks: []uploadRecoveryBackupCheck{
+			{RuleID: "backup.source_epoch_consistent", OK: true},
+			{RuleID: "backup.staging_complete", OK: true},
+			{RuleID: "backup.keyring_escrow_encrypted", OK: true},
+			{RuleID: "backup.snapshot_complete", OK: true},
+			{RuleID: "backup.repository_checked", OK: true},
+		},
+		CommandExits: []uploadRecoveryBackupCommandExit{
+			{CommandID: "backup.age_version", ExitCode: 0},
+			{CommandID: "backup.restic_version", ExitCode: 0},
+			{CommandID: "backup.keyring_escrow_encrypted", ExitCode: 0},
+			{CommandID: "backup.snapshot_created", ExitCode: 0},
+			{CommandID: "backup.repository_checked", ExitCode: 0},
+		},
+	})
 }
 
 func validPreEpochPolicy(
@@ -1013,6 +1286,35 @@ func (drain orderedRecoveryDrain) ActiveRequests(context.Context) (int64, error)
 
 type orderedRecoveryExporter struct {
 	events *[]string
+}
+
+type orderedRecoverySnapshots struct {
+	events *[]string
+}
+
+func (producer orderedRecoverySnapshots) Create(
+	context.Context,
+	uploadRecoverySnapshotRequest,
+) (uploadRecoverySnapshotResult, error) {
+	*producer.events = append(*producer.events, "snapshot")
+	return uploadRecoverySnapshotResult{
+		DatabaseSHA256: strings.Repeat("1", 64),
+		OpenBaoSHA256:  strings.Repeat("2", 64),
+	}, nil
+}
+
+type fixedRecoverySnapshots struct {
+	err error
+}
+
+func (producer fixedRecoverySnapshots) Create(
+	context.Context,
+	uploadRecoverySnapshotRequest,
+) (uploadRecoverySnapshotResult, error) {
+	return uploadRecoverySnapshotResult{
+		DatabaseSHA256: strings.Repeat("1", 64),
+		OpenBaoSHA256:  strings.Repeat("2", 64),
+	}, producer.err
 }
 
 func (exporter orderedRecoveryExporter) Export(
@@ -1122,6 +1424,8 @@ type recordingRecoveryMaintenance struct {
 	finishTargetCalls int
 	sourceRequest     uploads.UploadMaintenanceRequest
 	targetRequest     uploads.UploadRestoreLeaseRequest
+	onBeginSource     func()
+	onFinishSource    func()
 }
 
 func (maintenance *recordingRecoveryMaintenance) lease(epoch string, leaseID string) uploads.UploadMaintenanceLease {
@@ -1140,6 +1444,9 @@ func (maintenance *recordingRecoveryMaintenance) BeginSourceMaintenance(
 ) (uploads.UploadMaintenanceLease, error) {
 	maintenance.beginSourceCalls++
 	maintenance.sourceRequest = request
+	if maintenance.onBeginSource != nil {
+		maintenance.onBeginSource()
+	}
 	return maintenance.lease(request.EpochID, request.LeaseID), nil
 }
 
@@ -1166,6 +1473,9 @@ func (maintenance *recordingRecoveryMaintenance) FinishSourceMaintenance(
 	int64,
 ) error {
 	maintenance.finishSourceCalls++
+	if maintenance.onFinishSource != nil {
+		maintenance.onFinishSource()
+	}
 	return nil
 }
 

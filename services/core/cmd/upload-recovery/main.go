@@ -34,6 +34,7 @@ type uploadRecoveryCommand struct {
 	outputRoot                         string
 	authorizationFile                  string
 	maintenanceEpoch                   string
+	sourceLeaseID                      string
 	preEpochPolicyFile                 string
 	startedAt                          time.Time
 	inputRoot                          string
@@ -42,18 +43,24 @@ type uploadRecoveryCommand struct {
 	targetLeaseID                      string
 	reportFile                         string
 	approvedDryRunSHA256               string
+	manifestFile                       string
+	backupCreateReportFile             string
+	cleanupEvidenceFile                string
 }
 
 type uploadRecoveryInputs struct {
-	databaseURL    []byte
-	authorization  []byte
-	manifest       []byte
-	preEpochPolicy []byte
+	databaseURL        []byte
+	authorization      []byte
+	manifest           []byte
+	preEpochPolicy     []byte
+	backupCreateReport []byte
+	cleanupEvidence    []byte
 }
 
 type uploadRecoveryRunner interface {
 	Export(context.Context, uploadRecoveryCommand) error
 	Restore(context.Context, uploadRecoveryCommand) (uploads.RecoveryReport, error)
+	ResumeSource(context.Context, uploadRecoveryCommand) error
 }
 
 type uploadRecoveryRunnerFactory func(
@@ -98,6 +105,12 @@ func runUploadRecoveryWithFactory(
 		}
 		return 0
 	}
+	if command.operation == "resume-source" {
+		if runner.ResumeSource(context.Background(), command) != nil {
+			return 1
+		}
+		return 0
+	}
 
 	report, err := runner.Restore(context.Background(), command)
 	if err != nil || report.Mode != command.mode {
@@ -121,6 +134,8 @@ func parseUploadRecoveryCommand(arguments []string) (uploadRecoveryCommand, erro
 		return parseUploadRecoveryExportCommand(arguments[1:])
 	case "restore":
 		return parseUploadRecoveryRestoreCommand(arguments[1:])
+	case "resume-source":
+		return parseUploadRecoveryResumeSourceCommand(arguments[1:])
 	default:
 		return uploadRecoveryCommand{}, errUploadRecoveryUsage
 	}
@@ -134,6 +149,7 @@ func parseUploadRecoveryExportCommand(arguments []string) (uploadRecoveryCommand
 	authorizationFile := flags.String("authorization-file", "", "mounted upload.backup authorization file")
 	preEpochPolicyFile := flags.String("pre-epoch-policy-file", "", "mounted pre-maintenance upload policy")
 	maintenanceEpoch := flags.String("maintenance-epoch", "", "held source maintenance epoch")
+	sourceLeaseID := flags.String("source-lease-id", "", "held source maintenance lease")
 	if flags.Parse(arguments) != nil || flags.NArg() != 0 {
 		return uploadRecoveryCommand{}, errUploadRecoveryUsage
 	}
@@ -142,7 +158,8 @@ func parseUploadRecoveryExportCommand(arguments []string) (uploadRecoveryCommand
 			return uploadRecoveryCommand{}, errUploadRecoveryUsage
 		}
 	}
-	if !canonicalUploadRecoveryUUID(*maintenanceEpoch) {
+	if !canonicalUploadRecoveryUUID(*maintenanceEpoch) ||
+		!canonicalUploadRecoveryUUID(*sourceLeaseID) {
 		return uploadRecoveryCommand{}, errUploadRecoveryUsage
 	}
 	return uploadRecoveryCommand{
@@ -152,6 +169,48 @@ func parseUploadRecoveryExportCommand(arguments []string) (uploadRecoveryCommand
 		authorizationFile:  *authorizationFile,
 		preEpochPolicyFile: *preEpochPolicyFile,
 		maintenanceEpoch:   *maintenanceEpoch,
+		sourceLeaseID:      *sourceLeaseID,
+	}, nil
+}
+
+func parseUploadRecoveryResumeSourceCommand(arguments []string) (uploadRecoveryCommand, error) {
+	flags := flag.NewFlagSet("upload-recovery resume-source", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	databaseURLFile := flags.String("database-url-file", "", "mounted Postgres credential file")
+	authorizationFile := flags.String("authorization-file", "", "mounted upload.backup authorization file")
+	maintenanceEpoch := flags.String("maintenance-epoch", "", "source maintenance epoch")
+	sourceLeaseID := flags.String("source-lease-id", "", "source maintenance lease")
+	manifestFile := flags.String("manifest", "", "finalized recovery manifest")
+	backupCreateReportFile := flags.String("backup-create-report", "", "verified backup-create report")
+	cleanupEvidenceFile := flags.String("cleanup-evidence-file", "", "verified source cleanup evidence")
+	if flags.Parse(arguments) != nil || flags.NArg() != 0 {
+		return uploadRecoveryCommand{}, errUploadRecoveryUsage
+	}
+	for _, path := range []string{
+		*databaseURLFile,
+		*authorizationFile,
+		*manifestFile,
+		*backupCreateReportFile,
+		*cleanupEvidenceFile,
+	} {
+		if !validUploadRecoveryPath(path) {
+			return uploadRecoveryCommand{}, errUploadRecoveryUsage
+		}
+	}
+	if !canonicalUploadRecoveryUUID(*maintenanceEpoch) ||
+		!canonicalUploadRecoveryUUID(*sourceLeaseID) {
+		return uploadRecoveryCommand{}, errUploadRecoveryUsage
+	}
+	return uploadRecoveryCommand{
+		operation:              "resume-source",
+		databaseURLFile:        *databaseURLFile,
+		authorizationFile:      *authorizationFile,
+		outputRoot:             filepath.Dir(*manifestFile),
+		maintenanceEpoch:       *maintenanceEpoch,
+		sourceLeaseID:          *sourceLeaseID,
+		manifestFile:           *manifestFile,
+		backupCreateReportFile: *backupCreateReportFile,
+		cleanupEvidenceFile:    *cleanupEvidenceFile,
 	}, nil
 }
 
@@ -226,9 +285,71 @@ func loadUploadRecoveryInputs(command uploadRecoveryCommand) (uploadRecoveryInpu
 		}, nil
 	case "restore":
 		return loadUploadRecoveryRestoreInputs(command)
+	case "resume-source":
+		return loadUploadRecoveryResumeSourceInputs(command)
 	default:
 		return uploadRecoveryInputs{}, errUploadRecoveryInput
 	}
+}
+
+func loadUploadRecoveryResumeSourceInputs(command uploadRecoveryCommand) (uploadRecoveryInputs, error) {
+	databaseURL, err := safefile.ReadExactLineWithinParent(command.databaseURLFile, 4096)
+	if err != nil {
+		return uploadRecoveryInputs{}, errUploadRecoveryInput
+	}
+	authorization, err := safefile.ReadExactLineWithinParent(command.authorizationFile, 64<<10)
+	if err != nil {
+		clear(databaseURL)
+		return uploadRecoveryInputs{}, errUploadRecoveryInput
+	}
+	manifest, err := readUploadRecoveryBoundedFile(command.manifestFile, uploadRecoveryManifestMaximumBytes)
+	if err != nil {
+		clear(databaseURL)
+		clear(authorization)
+		return uploadRecoveryInputs{}, errUploadRecoveryInput
+	}
+	if _, err := uploads.ParseRecoveryManifest(bytes.NewReader(manifest)); err != nil {
+		clear(databaseURL)
+		clear(authorization)
+		clear(manifest)
+		return uploadRecoveryInputs{}, errUploadRecoveryInput
+	}
+	backupCreateReport, err := safefile.ReadExactLineWithinParent(command.backupCreateReportFile, 64<<10)
+	if err != nil {
+		clear(databaseURL)
+		clear(authorization)
+		clear(manifest)
+		return uploadRecoveryInputs{}, errUploadRecoveryInput
+	}
+	cleanupEvidence, err := safefile.ReadExactLineWithinParent(command.cleanupEvidenceFile, 64<<10)
+	if err != nil {
+		clear(databaseURL)
+		clear(authorization)
+		clear(manifest)
+		clear(backupCreateReport)
+		return uploadRecoveryInputs{}, errUploadRecoveryInput
+	}
+	return uploadRecoveryInputs{
+		databaseURL:        databaseURL,
+		authorization:      authorization,
+		manifest:           manifest,
+		backupCreateReport: backupCreateReport,
+		cleanupEvidence:    cleanupEvidence,
+	}, nil
+}
+
+func readUploadRecoveryBoundedFile(path string, maximum int64) ([]byte, error) {
+	file, err := safefile.OpenWithinParent(path)
+	if err != nil {
+		return nil, errUploadRecoveryInput
+	}
+	data, readErr := io.ReadAll(io.LimitReader(file, maximum+1))
+	closeErr := file.Close()
+	if readErr != nil || closeErr != nil || len(data) == 0 || int64(len(data)) > maximum {
+		clear(data)
+		return nil, errUploadRecoveryInput
+	}
+	return data, nil
 }
 
 func loadUploadRecoveryRestoreInputs(command uploadRecoveryCommand) (uploadRecoveryInputs, error) {
@@ -272,6 +393,8 @@ func (inputs *uploadRecoveryInputs) clear() {
 	clear(inputs.authorization)
 	clear(inputs.manifest)
 	clear(inputs.preEpochPolicy)
+	clear(inputs.backupCreateReport)
+	clear(inputs.cleanupEvidence)
 }
 
 func writeUploadRecoveryReport(path string, report uploads.RecoveryReport) error {

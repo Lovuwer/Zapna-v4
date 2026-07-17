@@ -14,13 +14,14 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zapna/core/internal/audit"
 	"github.com/zapna/core/internal/authstepup"
@@ -38,19 +39,31 @@ const (
 	uploadRecoveryRestoreAction              = "v2_029_upload_disaster_restore"
 	uploadRecoveryRestoreTargetType          = "upload_recovery_dry_run"
 
-	uploadRecoveryDatabaseURLFileEnvironment = "ZAPNA_UPLOAD_RECOVERY_DATABASE_URL_FILE"
-	uploadRecoveryKeyringFileEnvironment     = "ZAPNA_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE"
-	uploadRecoveryPepperFileEnvironment      = "ZAPNA_UPLOAD_RECOVERY_AUTH_REFERENCE_HMAC_SECRET_FILE" // #nosec G101 -- environment variable name only.
-	uploadRecoveryDrainURLFileEnvironment    = "ZAPNA_UPLOAD_RECOVERY_STORAGE_DRAIN_URL_FILE"
-	uploadRecoveryStorageKeyringFilename     = "storage-keyring-escrow.json"
-	uploadRecoveryBackupInputReportFilename  = "backup-input-report.json"
-	uploadRecoveryPreEpochPolicySchema       = "v2-029.pre-epoch-policy.v1"
+	uploadRecoveryDatabaseURLFileEnvironment  = "ZAPNA_UPLOAD_RECOVERY_DATABASE_URL_FILE"
+	uploadRecoveryKeyringFileEnvironment      = "ZAPNA_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE"
+	uploadRecoveryPepperFileEnvironment       = "ZAPNA_UPLOAD_RECOVERY_AUTH_REFERENCE_HMAC_SECRET_FILE" // #nosec G101 -- environment variable name only.
+	uploadRecoveryDrainURLFileEnvironment     = "ZAPNA_UPLOAD_RECOVERY_STORAGE_DRAIN_URL_FILE"
+	uploadRecoveryOpenBaoTokenFileEnvironment = "ZAPNA_UPLOAD_RECOVERY_OPENBAO_TOKEN_FILE"
+	uploadRecoveryOpenBaoAddressEnvironment   = "ZAPNA_UPLOAD_RECOVERY_OPENBAO_ADDRESS"
+	uploadRecoveryOpenBaoCAFileEnvironment    = "ZAPNA_UPLOAD_RECOVERY_OPENBAO_CA_FILE"
+	uploadRecoveryStorageKeyringFilename      = "storage-keyring-escrow.json"
+	uploadRecoveryBackupInputReportFilename   = "backup-input-report.json"
+	uploadRecoveryPreEpochPolicySchema        = "v2-029.pre-epoch-policy.v1"
 
 	uploadRecoveryTransferDrainWait = 30 * time.Minute
 	uploadRecoveryClockSkew         = 5 * time.Minute
 	uploadRecoveryLeaseRenewEvery   = 30 * time.Second
 	uploadRecoveryMetricsMaxBytes   = 1 << 20
 	uploadRecoveryPolicyMaxBody     = 4 << 10
+	uploadRecoverySnapshotMaxBytes  = 64 << 30
+
+	uploadRecoveryPGDumpExecutable  = "/usr/local/bin/pg_dump"
+	uploadRecoveryOpenBaoExecutable = "/usr/local/bin/bao"
+
+	uploadRecoverySourceCleanupSchema     = "v2-029.source-cleanup.v1"
+	uploadRecoveryCleanupDatabaseWork     = "database_snapshot_work_file_removed"
+	uploadRecoveryCleanupOpenBaoWork      = "openbao_snapshot_work_file_removed"
+	uploadRecoveryCleanupPlaintextKeyring = "plaintext_storage_keyring_removed"
 )
 
 var errUploadRecoveryProduction = errors.New("upload recovery production assembly failed")
@@ -64,12 +77,11 @@ type uploadBackupAuthorization struct {
 	OutletID                   string `json:"outlet_id"`
 	RequestID                  string `json:"request_id"`
 	MaintenanceEpoch           string `json:"maintenance_epoch"`
+	SourceLeaseID              string `json:"source_lease_id"`
 	OutputRoot                 string `json:"output_root"`
 	DatabaseSnapshotID         string `json:"database_snapshot_id"`
 	DatabasePath               string `json:"database_path"`
-	DatabaseSHA256             string `json:"database_sha256"`
 	OpenBaoPath                string `json:"openbao_path"`
-	OpenBaoSHA256              string `json:"openbao_sha256"`
 	DeploymentInventoryPath    string `json:"deployment_inventory_path"`
 	DeploymentInventorySHA256  string `json:"deployment_inventory_sha256"`
 	StorageKeyringEscrowPath   string `json:"storage_keyring_escrow_path"`
@@ -159,10 +171,39 @@ type uploadRecoveryPreEpochPolicyVerifier interface {
 	VerifyDenied(context.Context, uploadRecoveryPreEpochPolicy) error
 }
 
+type uploadRecoverySnapshotRequest struct {
+	DatabasePath string
+	OpenBaoPath  string
+}
+
+type uploadRecoverySnapshotResult struct {
+	DatabaseSHA256 string
+	OpenBaoSHA256  string
+}
+
+type uploadRecoverySnapshotProducer interface {
+	Create(context.Context, uploadRecoverySnapshotRequest) (uploadRecoverySnapshotResult, error)
+}
+
+type uploadRecoveryFixedCommand struct {
+	Executable  string
+	Arguments   []string
+	Environment []string
+}
+
+type fixedArgvUploadRecoverySnapshotProducer struct {
+	databaseURL    []byte
+	openBaoToken   []byte
+	openBaoAddress string
+	openBaoCAFile  string
+	run            func(context.Context, uploadRecoveryFixedCommand) error
+}
+
 type productionUploadRecoveryRunner struct {
 	pool                   *pgxpool.Pool
 	maintenance            uploads.UploadMaintenanceCoordinator
 	exporter               uploadRecoveryExportService
+	snapshots              uploadRecoverySnapshotProducer
 	recovery               uploadRecoveryRestoreService
 	drain                  uploadRecoveryDrainVerifier
 	policyDenial           uploadRecoveryPreEpochPolicyVerifier
@@ -172,6 +213,8 @@ type productionUploadRecoveryRunner struct {
 	preEpochPolicy         uploadRecoveryPreEpochPolicy
 	wait                   func(context.Context, time.Duration) error
 	writeBackupInputReport func(string) error
+	cleanupSnapshots       func(string, string) error
+	verifySourceResume     func() error
 	newLeaseTicks          func(time.Duration) (<-chan time.Time, func())
 }
 
@@ -204,6 +247,12 @@ func newProductionUploadRecoveryRunner(
 			return nil, errUploadRecoveryProduction
 		}
 		return assembleProductionUploadRecoveryRestore(ctx, command, inputs, authorization)
+	case "resume-source":
+		authorization, err := parseUploadBackupAuthorization(inputs.authorization, command)
+		if err != nil {
+			return nil, errUploadRecoveryProduction
+		}
+		return assembleProductionUploadRecoveryResume(ctx, command, inputs, authorization)
 	default:
 		return nil, errUploadRecoveryProduction
 	}
@@ -254,19 +303,79 @@ func assembleProductionUploadRecoveryExport(
 		pool.Close()
 		return nil, errUploadRecoveryProduction
 	}
+	openBaoToken, err := safefile.ReadExactLineWithinParent(
+		os.Getenv(uploadRecoveryOpenBaoTokenFileEnvironment),
+		4096,
+	)
+	if err != nil {
+		preEpochPolicy.clear()
+		pool.Close()
+		return nil, errUploadRecoveryProduction
+	}
+	snapshots := &fixedArgvUploadRecoverySnapshotProducer{
+		databaseURL:    append([]byte(nil), inputs.databaseURL...),
+		openBaoToken:   openBaoToken,
+		openBaoAddress: strings.TrimSpace(os.Getenv(uploadRecoveryOpenBaoAddressEnvironment)),
+		openBaoCAFile:  strings.TrimSpace(os.Getenv(uploadRecoveryOpenBaoCAFileEnvironment)),
+		run:            runUploadRecoveryFixedCommand,
+	}
 	return &productionUploadRecoveryRunner{
 		pool:        pool,
 		maintenance: maintenance,
 		exporter: uploads.NewRecoveryExporter(uploads.RecoveryExporterConfig{
 			Source: store, Storage: storage, Maintenance: maintenance,
 		}),
+		snapshots:              snapshots,
 		drain:                  drain,
 		policyDenial:           policyDenial,
 		backup:                 authorization,
 		preEpochPolicy:         preEpochPolicy,
 		wait:                   waitUploadRecoveryDuration,
 		writeBackupInputReport: writeUploadBackupInputReport,
+		cleanupSnapshots:       cleanupUploadRecoverySnapshotWorkFiles,
 		newLeaseTicks:          newUploadRecoveryLeaseTicks,
+	}, nil
+}
+
+func assembleProductionUploadRecoveryResume(
+	ctx context.Context,
+	command uploadRecoveryCommand,
+	inputs uploadRecoveryInputs,
+	authorization uploadBackupAuthorization,
+) (uploadRecoveryRunner, error) {
+	if command.outputRoot != authorization.OutputRoot ||
+		command.manifestFile != filepath.Join(authorization.OutputRoot, uploadRecoveryManifestFilename) {
+		return nil, errUploadRecoveryProduction
+	}
+	pool, err := pgxpool.New(ctx, string(inputs.databaseURL))
+	if err != nil {
+		return nil, errUploadRecoveryProduction
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, errUploadRecoveryProduction
+	}
+	verify := func() error {
+		if err := verifyUploadRecoverySourceResumeEvidence(
+			inputs.manifest,
+			inputs.backupCreateReport,
+			inputs.cleanupEvidence,
+			command.maintenanceEpoch,
+			command.sourceLeaseID,
+		); err != nil {
+			return errUploadRecoveryProduction
+		}
+		if err := verifyUploadRecoverySourceCleanupState(command, authorization); err != nil {
+			return errUploadRecoveryProduction
+		}
+		return nil
+	}
+	return &productionUploadRecoveryRunner{
+		pool:               pool,
+		maintenance:        uploads.NewPostgresUploadMaintenanceCoordinator(pool),
+		backup:             authorization,
+		verifySourceResume: verify,
+		newLeaseTicks:      newUploadRecoveryLeaseTicks,
 	}, nil
 }
 
@@ -380,6 +489,9 @@ func (runner *productionUploadRecoveryRunner) Close() {
 		return
 	}
 	runner.preEpochPolicy.clear()
+	if snapshots, ok := runner.snapshots.(*fixedArgvUploadRecoverySnapshotProducer); ok {
+		snapshots.clear()
+	}
 	if runner.pool != nil {
 		runner.pool.Close()
 	}
@@ -390,17 +502,21 @@ func (runner *productionUploadRecoveryRunner) Export(
 	command uploadRecoveryCommand,
 ) error {
 	if runner == nil || runner.maintenance == nil || runner.exporter == nil ||
+		runner.snapshots == nil || runner.cleanupSnapshots == nil ||
 		runner.drain == nil || runner.policyDenial == nil ||
 		len(runner.preEpochPolicy.Body) == 0 ||
 		runner.wait == nil || runner.writeBackupInputReport == nil ||
 		runner.newLeaseTicks == nil ||
-		command.operation != "export" {
+		command.operation != "export" ||
+		command.maintenanceEpoch != runner.backup.MaintenanceEpoch ||
+		command.sourceLeaseID != runner.backup.SourceLeaseID ||
+		command.outputRoot != runner.backup.OutputRoot {
 		return errUploadRecoveryProduction
 	}
 	request := uploads.UploadMaintenanceRequest{
 		Scope:     runner.backup.scope(),
 		EpochID:   command.maintenanceEpoch,
-		LeaseID:   uuid.NewString(),
+		LeaseID:   command.sourceLeaseID,
 		ActorID:   runner.backup.ActorID,
 		RequestID: runner.backup.RequestID,
 	}
@@ -439,12 +555,27 @@ func (runner *productionUploadRecoveryRunner) Export(
 			if err != nil || active != 0 {
 				return errUploadRecoveryProduction
 			}
+			snapshot, err := runner.snapshots.Create(ctx, uploadRecoverySnapshotRequest{
+				DatabasePath: runner.backup.DatabasePath,
+				OpenBaoPath:  runner.backup.OpenBaoPath,
+			})
+			if err != nil {
+				return errUploadRecoveryProduction
+			}
 			result, err := runner.exporter.Export(ctx, runner.exportRequest(
 				command,
 				request,
 				lease.FencingToken,
+				snapshot,
 			))
 			if err != nil || !result.Complete {
+				_ = runner.cleanupSnapshots(runner.backup.DatabasePath, runner.backup.OpenBaoPath)
+				return errUploadRecoveryProduction
+			}
+			if err := runner.cleanupSnapshots(
+				runner.backup.DatabasePath,
+				runner.backup.OpenBaoPath,
+			); err != nil {
 				return errUploadRecoveryProduction
 			}
 			if err := runner.maintenance.ValidateSourceMaintenance(
@@ -466,6 +597,7 @@ func (runner *productionUploadRecoveryRunner) exportRequest(
 	command uploadRecoveryCommand,
 	maintenance uploads.UploadMaintenanceRequest,
 	fencingToken int64,
+	snapshot uploadRecoverySnapshotResult,
 ) uploads.RecoveryExportRequest {
 	return uploads.RecoveryExportRequest{
 		Maintenance:                maintenance,
@@ -476,11 +608,74 @@ func (runner *productionUploadRecoveryRunner) exportRequest(
 		OpenBaoPath:                runner.backup.OpenBaoPath,
 		DeploymentInventoryPath:    runner.backup.DeploymentInventoryPath,
 		StorageKeyringEscrowPath:   runner.backup.StorageKeyringEscrowPath,
-		DatabaseSHA256:             runner.backup.DatabaseSHA256,
-		OpenBaoSHA256:              runner.backup.OpenBaoSHA256,
+		DatabaseSHA256:             snapshot.DatabaseSHA256,
+		OpenBaoSHA256:              snapshot.OpenBaoSHA256,
 		DeploymentInventorySHA256:  runner.backup.DeploymentInventorySHA256,
 		StorageKeyringEscrowSHA256: runner.backup.StorageKeyringEscrowSHA256,
 	}
+}
+
+func (runner *productionUploadRecoveryRunner) ResumeSource(
+	ctx context.Context,
+	command uploadRecoveryCommand,
+) error {
+	if runner == nil || runner.maintenance == nil || runner.verifySourceResume == nil ||
+		runner.newLeaseTicks == nil || command.operation != "resume-source" ||
+		command.maintenanceEpoch != runner.backup.MaintenanceEpoch ||
+		command.sourceLeaseID != runner.backup.SourceLeaseID {
+		return errUploadRecoveryProduction
+	}
+	request := uploads.UploadMaintenanceRequest{
+		Scope:     runner.backup.scope(),
+		EpochID:   command.maintenanceEpoch,
+		LeaseID:   command.sourceLeaseID,
+		ActorID:   runner.backup.ActorID,
+		RequestID: runner.backup.RequestID,
+	}
+	lease, err := runner.maintenance.BeginSourceMaintenance(ctx, request)
+	if err != nil || lease.FencingToken < 1 ||
+		lease.EpochID != request.EpochID || lease.LeaseID != request.LeaseID {
+		return errUploadRecoveryProduction
+	}
+	ticks, stopTicks := runner.newLeaseTicks(uploadRecoveryLeaseRenewEvery)
+	defer stopTicks()
+	return runWithUploadRecoveryLease(
+		ctx,
+		ticks,
+		func(ctx context.Context) error {
+			renewed, err := runner.maintenance.RenewSourceMaintenance(
+				ctx,
+				request,
+				lease.FencingToken,
+			)
+			if err != nil || renewed.FencingToken != lease.FencingToken ||
+				renewed.EpochID != request.EpochID ||
+				renewed.LeaseID != request.LeaseID {
+				return errUploadRecoveryProduction
+			}
+			return nil
+		},
+		func(ctx context.Context) error {
+			if err := runner.verifySourceResume(); err != nil {
+				return errUploadRecoveryProduction
+			}
+			if err := runner.maintenance.ValidateSourceMaintenance(
+				ctx,
+				request,
+				lease.FencingToken,
+			); err != nil {
+				return errUploadRecoveryProduction
+			}
+			if err := runner.maintenance.FinishSourceMaintenance(
+				ctx,
+				request,
+				lease.FencingToken,
+			); err != nil {
+				return errUploadRecoveryProduction
+			}
+			return nil
+		},
+	)
 }
 
 func (runner *productionUploadRecoveryRunner) Restore(
@@ -597,6 +792,155 @@ func runWithUploadRecoveryLease(
 			return ctx.Err()
 		}
 	}
+}
+
+func (producer *fixedArgvUploadRecoverySnapshotProducer) clear() {
+	if producer == nil {
+		return
+	}
+	clear(producer.databaseURL)
+	clear(producer.openBaoToken)
+	producer.openBaoAddress = ""
+	producer.openBaoCAFile = ""
+}
+
+func (producer *fixedArgvUploadRecoverySnapshotProducer) Create(
+	ctx context.Context,
+	request uploadRecoverySnapshotRequest,
+) (uploadRecoverySnapshotResult, error) {
+	if producer == nil || producer.run == nil ||
+		len(producer.databaseURL) == 0 || len(producer.openBaoToken) == 0 ||
+		!validUploadRecoveryPath(request.DatabasePath) ||
+		!validUploadRecoveryPath(request.OpenBaoPath) ||
+		request.DatabasePath == request.OpenBaoPath {
+		return uploadRecoverySnapshotResult{}, errUploadRecoveryProduction
+	}
+	address, err := url.Parse(producer.openBaoAddress)
+	if err != nil || address.Scheme != "https" || address.Host == "" ||
+		address.User != nil || address.RawQuery != "" || address.Fragment != "" {
+		return uploadRecoverySnapshotResult{}, errUploadRecoveryProduction
+	}
+	databaseSHA256, err := producer.createSnapshot(
+		ctx,
+		request.DatabasePath,
+		uploadRecoveryFixedCommand{
+			Executable: uploadRecoveryPGDumpExecutable,
+			Arguments:  []string{"--format=custom", "--no-owner", "--no-acl", "--file"},
+			Environment: []string{
+				"PGDATABASE=" + string(producer.databaseURL),
+				"PGCONNECT_TIMEOUT=15",
+			},
+		},
+	)
+	if err != nil {
+		return uploadRecoverySnapshotResult{}, errUploadRecoveryProduction
+	}
+	openBaoSHA256, err := producer.createSnapshot(
+		ctx,
+		request.OpenBaoPath,
+		uploadRecoveryFixedCommand{
+			Executable: uploadRecoveryOpenBaoExecutable,
+			Arguments:  []string{"operator", "raft", "snapshot", "save"},
+			Environment: []string{
+				"BAO_ADDR=" + producer.openBaoAddress,
+				"BAO_TOKEN=" + string(producer.openBaoToken),
+				"BAO_CACERT=" + producer.openBaoCAFile,
+			},
+		},
+	)
+	if err != nil {
+		_ = os.Remove(request.DatabasePath)
+		return uploadRecoverySnapshotResult{}, errUploadRecoveryProduction
+	}
+	return uploadRecoverySnapshotResult{
+		DatabaseSHA256: databaseSHA256,
+		OpenBaoSHA256:  openBaoSHA256,
+	}, nil
+}
+
+func (producer *fixedArgvUploadRecoverySnapshotProducer) createSnapshot(
+	ctx context.Context,
+	target string,
+	command uploadRecoveryFixedCommand,
+) (string, error) {
+	parent, err := os.Lstat(filepath.Dir(target))
+	if err != nil || !parent.IsDir() || parent.Mode()&os.ModeSymlink != 0 {
+		return "", errUploadRecoveryProduction
+	}
+	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+		return "", errUploadRecoveryProduction
+	}
+	temporary, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+"-*")
+	if err != nil {
+		return "", errUploadRecoveryProduction
+	}
+	temporaryPath := temporary.Name()
+	if err := temporary.Close(); err != nil {
+		_ = os.Remove(temporaryPath)
+		return "", errUploadRecoveryProduction
+	}
+	if err := os.Remove(temporaryPath); err != nil {
+		return "", errUploadRecoveryProduction
+	}
+	defer func() { _ = os.Remove(temporaryPath) }()
+	command.Arguments = append(command.Arguments, temporaryPath)
+	if err := producer.run(ctx, command); err != nil {
+		return "", errUploadRecoveryProduction
+	}
+	info, err := os.Lstat(temporaryPath)
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 ||
+		info.Size() < 1 || info.Size() > uploadRecoverySnapshotMaxBytes {
+		return "", errUploadRecoveryProduction
+	}
+	if err := os.Chmod(temporaryPath, 0o600); err != nil {
+		return "", errUploadRecoveryProduction
+	}
+	file, err := os.Open(temporaryPath)
+	if err != nil {
+		return "", errUploadRecoveryProduction
+	}
+	digest := sha256.New()
+	_, copyErr := io.Copy(digest, io.LimitReader(file, uploadRecoverySnapshotMaxBytes+1))
+	closeErr := file.Close()
+	if copyErr != nil || closeErr != nil {
+		return "", errUploadRecoveryProduction
+	}
+	if err := os.Link(temporaryPath, target); err != nil {
+		return "", errUploadRecoveryProduction
+	}
+	return hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+func runUploadRecoveryFixedCommand(
+	ctx context.Context,
+	command uploadRecoveryFixedCommand,
+) error {
+	if ctx == nil ||
+		(command.Executable != uploadRecoveryPGDumpExecutable &&
+			command.Executable != uploadRecoveryOpenBaoExecutable) {
+		return errUploadRecoveryProduction
+	}
+	process := exec.CommandContext(ctx, command.Executable, command.Arguments...)
+	process.Env = append([]string{"HOME=/nonexistent"}, command.Environment...)
+	process.Stdout = io.Discard
+	process.Stderr = io.Discard
+	if err := process.Run(); err != nil {
+		return errUploadRecoveryProduction
+	}
+	return nil
+}
+
+func cleanupUploadRecoverySnapshotWorkFiles(databasePath string, openBaoPath string) error {
+	for _, path := range []string{databasePath, openBaoPath} {
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+			return errUploadRecoveryProduction
+		}
+		if err := os.Remove(path); err != nil {
+			return errUploadRecoveryProduction
+		}
+	}
+	return nil
 }
 
 type productionRecoveryApprovalAuthority struct {
@@ -830,6 +1174,125 @@ type uploadBackupInputReport struct {
 	SourceResumePending          bool   `json:"source_resume_pending"`
 }
 
+type uploadRecoverySourceCleanupEvidence struct {
+	SchemaVersion      string   `json:"schema_version"`
+	MaintenanceEpoch   string   `json:"maintenance_epoch"`
+	SourceLeaseID      string   `json:"source_lease_id"`
+	ManifestSHA256     string   `json:"manifest_sha256"`
+	BackupCreateSHA256 string   `json:"backup_create_sha256"`
+	Cleanup            []string `json:"cleanup"`
+}
+
+type uploadRecoveryBackupToolVersions struct {
+	Restic string `json:"restic"`
+	Age    string `json:"age"`
+}
+
+type uploadRecoveryBackupCheck struct {
+	RuleID string `json:"rule_id"`
+	OK     bool   `json:"ok"`
+}
+
+type uploadRecoveryBackupCommandExit struct {
+	CommandID string `json:"command_id"`
+	ExitCode  int    `json:"exit_code"`
+}
+
+type uploadRecoveryBackupCreateReport struct {
+	SchemaVersion string                            `json:"schema_version"`
+	OK            bool                              `json:"ok"`
+	ToolVersions  uploadRecoveryBackupToolVersions  `json:"tool_versions"`
+	Checks        []uploadRecoveryBackupCheck       `json:"checks"`
+	CommandExits  []uploadRecoveryBackupCommandExit `json:"command_exits"`
+}
+
+func verifyUploadRecoverySourceResumeEvidence(
+	manifestBytes []byte,
+	backupCreateBytes []byte,
+	cleanupBytes []byte,
+	maintenanceEpoch string,
+	sourceLeaseID string,
+) error {
+	manifest, err := uploads.ParseRecoveryManifest(bytes.NewReader(manifestBytes))
+	if err != nil || manifest.MaintenanceEpoch != maintenanceEpoch {
+		return errUploadRecoveryProduction
+	}
+	var backup uploadRecoveryBackupCreateReport
+	if decodeStrictUploadRecoveryJSON(backupCreateBytes, &backup) != nil ||
+		!validUploadRecoveryBackupCreateReport(backup) {
+		return errUploadRecoveryProduction
+	}
+	var cleanup uploadRecoverySourceCleanupEvidence
+	if decodeStrictUploadRecoveryJSON(cleanupBytes, &cleanup) != nil {
+		return errUploadRecoveryProduction
+	}
+	manifestDigest := sha256.Sum256(manifestBytes)
+	backupDigest := sha256.Sum256(backupCreateBytes)
+	if cleanup.SchemaVersion != uploadRecoverySourceCleanupSchema ||
+		cleanup.MaintenanceEpoch != maintenanceEpoch ||
+		cleanup.SourceLeaseID != sourceLeaseID ||
+		cleanup.ManifestSHA256 != hex.EncodeToString(manifestDigest[:]) ||
+		cleanup.BackupCreateSHA256 != hex.EncodeToString(backupDigest[:]) ||
+		!slices.Equal(cleanup.Cleanup, []string{
+			uploadRecoveryCleanupDatabaseWork,
+			uploadRecoveryCleanupOpenBaoWork,
+			uploadRecoveryCleanupPlaintextKeyring,
+		}) {
+		return errUploadRecoveryProduction
+	}
+	return nil
+}
+
+func validUploadRecoveryBackupCreateReport(report uploadRecoveryBackupCreateReport) bool {
+	return report.SchemaVersion == "v2-029.backup-create.v1" &&
+		report.OK &&
+		report.ToolVersions == (uploadRecoveryBackupToolVersions{
+			Restic: "0.18.1",
+			Age:    "1.3.1",
+		}) &&
+		slices.Equal(report.Checks, []uploadRecoveryBackupCheck{
+			{RuleID: "backup.source_epoch_consistent", OK: true},
+			{RuleID: "backup.staging_complete", OK: true},
+			{RuleID: "backup.keyring_escrow_encrypted", OK: true},
+			{RuleID: "backup.snapshot_complete", OK: true},
+			{RuleID: "backup.repository_checked", OK: true},
+		}) &&
+		slices.Equal(report.CommandExits, []uploadRecoveryBackupCommandExit{
+			{CommandID: "backup.age_version", ExitCode: 0},
+			{CommandID: "backup.restic_version", ExitCode: 0},
+			{CommandID: "backup.keyring_escrow_encrypted", ExitCode: 0},
+			{CommandID: "backup.snapshot_created", ExitCode: 0},
+			{CommandID: "backup.repository_checked", ExitCode: 0},
+		})
+}
+
+func verifyUploadRecoverySourceCleanupState(
+	command uploadRecoveryCommand,
+	authorization uploadBackupAuthorization,
+) error {
+	for _, path := range []string{
+		authorization.DatabasePath,
+		authorization.OpenBaoPath,
+		filepath.Join(authorization.OutputRoot, uploadRecoveryStorageKeyringFilename),
+	} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			return errUploadRecoveryProduction
+		}
+	}
+	for _, path := range []string{
+		command.manifestFile,
+		command.backupCreateReportFile,
+		command.cleanupEvidenceFile,
+		filepath.Join(authorization.OutputRoot, "storage-keyring-escrow.age"),
+	} {
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+			return errUploadRecoveryProduction
+		}
+	}
+	return nil
+}
+
 func writeUploadBackupInputReport(root string) error {
 	info, err := os.Lstat(root)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
@@ -905,11 +1368,21 @@ func parseUploadBackupAuthorization(
 		authorization.OutputRoot,
 		command.databaseURLFile,
 		command.authorizationFile,
-		command.preEpochPolicyFile,
 		authorization.DatabasePath,
 		authorization.OpenBaoPath,
 		authorization.DeploymentInventoryPath,
 		authorization.StorageKeyringEscrowPath,
+	}
+	if command.operation == "export" {
+		paths = append(paths, command.preEpochPolicyFile)
+	}
+	if command.operation == "resume-source" {
+		paths = append(
+			paths,
+			command.manifestFile,
+			command.backupCreateReportFile,
+			command.cleanupEvidenceFile,
+		)
 	}
 	if authorization.Schema != uploadRecoveryBackupAuthorizationSchema ||
 		authorization.Capability != uploadRecoveryBackupCapability ||
@@ -917,11 +1390,10 @@ func parseUploadBackupAuthorization(
 		!scope.CanonicalUUIDs() ||
 		!canonicalUploadRecoveryUUID(authorization.RequestID) ||
 		authorization.MaintenanceEpoch != command.maintenanceEpoch ||
+		authorization.SourceLeaseID != command.sourceLeaseID ||
 		authorization.OutputRoot != command.outputRoot ||
 		!exactUploadRecoveryValue(authorization.DatabaseSnapshotID, 255) ||
 		!allUploadRecoverySHA256(
-			authorization.DatabaseSHA256,
-			authorization.OpenBaoSHA256,
 			authorization.DeploymentInventorySHA256,
 			authorization.StorageKeyringEscrowSHA256,
 		) ||
@@ -945,17 +1417,17 @@ func validateUploadRecoveryExportFiles(
 	if _, err := os.Lstat(command.outputRoot); !errors.Is(err, os.ErrNotExist) {
 		return errUploadRecoveryProduction
 	}
-	paths := []string{
+	inputPaths := []string{
 		command.databaseURLFile,
 		command.authorizationFile,
-		command.preEpochPolicyFile,
-		authorization.DatabasePath,
-		authorization.OpenBaoPath,
 		authorization.DeploymentInventoryPath,
 		authorization.StorageKeyringEscrowPath,
 	}
-	infos := make([]os.FileInfo, len(paths))
-	for index, path := range paths {
+	if command.operation == "export" {
+		inputPaths = append(inputPaths, command.preEpochPolicyFile)
+	}
+	infos := make([]os.FileInfo, len(inputPaths))
+	for index, path := range inputPaths {
 		info, err := os.Lstat(path)
 		if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
 			return errUploadRecoveryProduction
@@ -967,6 +1439,15 @@ func validateUploadRecoveryExportFiles(
 			if os.SameFile(infos[left], infos[right]) {
 				return errUploadRecoveryProduction
 			}
+		}
+	}
+	for _, path := range []string{authorization.DatabasePath, authorization.OpenBaoPath} {
+		parent, err := os.Lstat(filepath.Dir(path))
+		if err != nil || !parent.IsDir() || parent.Mode()&os.ModeSymlink != 0 {
+			return errUploadRecoveryProduction
+		}
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			return errUploadRecoveryProduction
 		}
 	}
 	return nil

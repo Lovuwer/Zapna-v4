@@ -1,4 +1,71 @@
 services:
+  source-export:
+    image: zapna/v2-029-recovery-tools:restic-0.18.1-age-1.3.1
+    build:
+      context: ../..
+      dockerfile: infra/v2-029-upload-evidence/recovery-tools.Dockerfile
+    platform: linux/amd64
+    profiles: ["recovery-backup"]
+    user: "1000:1000"
+    entrypoint: ["/usr/local/bin/upload-recovery"]
+    command:
+      - export
+      - --database-url-file
+      - /run/secrets/postgres_credentials
+      - --output
+      - /recovery/staging
+      - --authorization-file
+      - /run/secrets/upload_backup_service_authorization
+      - --pre-epoch-policy-file
+      - /run/secrets/upload_pre_epoch_policy
+      - --maintenance-epoch
+      - ${ZAPNA_V2_029_MAINTENANCE_EPOCH:?maintenance epoch required}
+      - --source-lease-id
+      - ${ZAPNA_V2_029_SOURCE_LEASE_ID:?source lease ID required}
+    environment:
+      AWS_SHARED_CREDENTIALS_FILE: /run/secrets/upload_s3_credentials
+      AWS_PROFILE: upload-recovery
+      AWS_EC2_METADATA_DISABLED: "true"
+      ZAPNA_CORE_ENVIRONMENT: ${ZAPNA_V2_029_CORE_ENVIRONMENT:?core environment required}
+      ZAPNA_CORE_UPLOAD_S3_REGION: ${ZAPNA_V2_029_UPLOAD_S3_REGION:?upload S3 region required}
+      ZAPNA_CORE_UPLOAD_S3_BUCKET: ${ZAPNA_V2_029_UPLOAD_S3_BUCKET:?upload S3 bucket required}
+      ZAPNA_CORE_UPLOAD_S3_KMS_KEY_ID: ${ZAPNA_V2_029_UPLOAD_S3_KMS_KEY_ID:?upload KMS key ID required}
+      ZAPNA_CORE_UPLOAD_S3_RAW_PREFIX: raw
+      ZAPNA_CORE_UPLOAD_S3_VARIANT_PREFIX: variants
+      ZAPNA_CORE_UPLOAD_S3_ENDPOINT: ${ZAPNA_V2_029_UPLOAD_S3_ENDPOINT:?upload S3 endpoint required}
+      ZAPNA_CORE_UPLOAD_S3_ADDRESSING_STYLE: ${ZAPNA_V2_029_UPLOAD_S3_ADDRESSING_STYLE:-path}
+      ZAPNA_CORE_UPLOAD_S3_TLS_CA_FILE: /run/secrets/internal_ca_cert
+      ZAPNA_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE: /run/secrets/upload_storage_reference_keyring
+      ZAPNA_UPLOAD_RECOVERY_STORAGE_DRAIN_URL_FILE: /run/secrets/upload_storage_drain_url
+      ZAPNA_UPLOAD_RECOVERY_OPENBAO_TOKEN_FILE: /run/secrets/upload_openbao_snapshot_token
+      ZAPNA_UPLOAD_RECOVERY_OPENBAO_ADDRESS: ${ZAPNA_V2_029_OPENBAO_ADDRESS:?OpenBao address required}
+      ZAPNA_UPLOAD_RECOVERY_OPENBAO_CA_FILE: /run/secrets/internal_ca_cert
+    secrets:
+      - postgres_credentials
+      - upload_backup_service_authorization
+      - upload_pre_epoch_policy
+      - upload_s3_credentials
+      - upload_storage_reference_keyring
+      - upload_storage_drain_url
+      - upload_openbao_snapshot_token
+      - upload_deployment_inventory
+      - internal_ca_cert
+    volumes:
+      - type: bind
+        source: ${ZAPNA_V2_029_RECOVERY_ROOT_DIRECTORY:?absolute recovery root directory required}
+        target: /recovery
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1770,uid=1000,gid=1000
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - data
+      - storage-client
+    restart: "no"
+
   backup-writer:
     image: zapna/v2-029-recovery-tools:restic-0.18.1-age-1.3.1
     build:
@@ -9,6 +76,9 @@ services:
     user: "1000:1000"
     entrypoint: ["node", "--experimental-strip-types", "/workspace/scripts/v2-029/upload-backup.ts"]
     command: ["create", "--workdir", "/recovery/staging", "--report", "/evidence/backup-create.json"]
+    depends_on:
+      source-export:
+        condition: service_completed_successfully
     environment:
       AWS_SHARED_CREDENTIALS_FILE: /run/secrets/offsite_backup_writer_credentials
       AWS_PROFILE: backup-writer
@@ -25,8 +95,8 @@ services:
       - upload_backup_age_recipients
     volumes:
       - type: bind
-        source: ${ZAPNA_V2_029_RECOVERY_STAGING_DIRECTORY:?absolute recovery staging directory required}
-        target: /recovery/staging
+        source: ${ZAPNA_V2_029_RECOVERY_ROOT_DIRECTORY:?absolute recovery root directory required}
+        target: /recovery
       - type: bind
         source: ${ZAPNA_V2_029_RECOVERY_EVIDENCE_DIRECTORY:?absolute recovery evidence directory required}
         target: /evidence
@@ -41,7 +111,71 @@ services:
       - backup-egress
     restart: "no"
 
+  source-resume:
+    image: zapna/v2-029-recovery-tools:restic-0.18.1-age-1.3.1
+    build:
+      context: ../..
+      dockerfile: infra/v2-029-upload-evidence/recovery-tools.Dockerfile
+    platform: linux/amd64
+    profiles: ["recovery-resume"]
+    user: "1000:1000"
+    entrypoint: ["/usr/local/bin/upload-recovery"]
+    command:
+      - resume-source
+      - --database-url-file
+      - /run/secrets/postgres_credentials
+      - --authorization-file
+      - /run/secrets/upload_backup_service_authorization
+      - --maintenance-epoch
+      - ${ZAPNA_V2_029_MAINTENANCE_EPOCH:?maintenance epoch required}
+      - --source-lease-id
+      - ${ZAPNA_V2_029_SOURCE_LEASE_ID:?source lease ID required}
+      - --manifest
+      - /recovery/staging/recovery-manifest.json
+      - --backup-create-report
+      - /evidence/backup-create.json
+      - --cleanup-evidence-file
+      - /evidence/source-cleanup.json
+    secrets:
+      - postgres_credentials
+      - upload_backup_service_authorization
+    volumes:
+      - type: bind
+        source: ${ZAPNA_V2_029_RECOVERY_ROOT_DIRECTORY:?absolute recovery root directory required}
+        target: /recovery
+      - type: bind
+        source: ${ZAPNA_V2_029_RECOVERY_EVIDENCE_DIRECTORY:?absolute recovery evidence directory required}
+        target: /evidence
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1770,uid=1000,gid=1000
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - data
+    restart: "no"
+
 secrets:
+  postgres_credentials:
+    file: ${ZAPNA_V2_029_POSTGRES_CREDENTIALS_FILE:?absolute Postgres credentials path required}
+  upload_backup_service_authorization:
+    file: ${ZAPNA_V2_029_UPLOAD_BACKUP_SERVICE_AUTHORIZATION_FILE:?absolute upload backup authorization path required}
+  upload_pre_epoch_policy:
+    file: ${ZAPNA_V2_029_UPLOAD_PRE_EPOCH_POLICY_FILE:?absolute pre-epoch policy path required}
+  upload_s3_credentials:
+    file: ${ZAPNA_V2_029_UPLOAD_S3_CREDENTIALS_FILE:?absolute upload S3 credentials path required}
+  upload_storage_reference_keyring:
+    file: ${ZAPNA_V2_029_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE:?absolute storage reference keyring path required}
+  upload_storage_drain_url:
+    file: ${ZAPNA_V2_029_UPLOAD_STORAGE_DRAIN_URL_FILE:?absolute storage drain URL path required}
+  upload_openbao_snapshot_token:
+    file: ${ZAPNA_V2_029_UPLOAD_OPENBAO_SNAPSHOT_TOKEN_FILE:?absolute OpenBao snapshot token path required}
+  upload_deployment_inventory:
+    file: ${ZAPNA_V2_029_UPLOAD_DEPLOYMENT_INVENTORY_FILE:?absolute sanitized deployment inventory path required}
+  internal_ca_cert:
+    file: ${ZAPNA_V2_029_INTERNAL_CA_CERT_FILE:?absolute internal CA certificate path required}
   offsite_backup_writer_credentials:
     file: ${ZAPNA_V2_029_OFFSITE_BACKUP_WRITER_CREDENTIALS_FILE:?absolute backup-writer credentials path required}
   offsite_backup_repository:
@@ -55,3 +189,5 @@ secrets:
 
 networks:
   backup-egress: {}
+  data: {}
+  storage-client: {}

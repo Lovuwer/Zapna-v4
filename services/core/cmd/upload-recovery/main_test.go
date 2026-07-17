@@ -17,9 +17,10 @@ import (
 const (
 	testMaintenanceEpoch = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	testTargetLeaseID    = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	testSourceLeaseID    = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 )
 
-func TestParseUploadRecoveryExportAndRestoreCommands(t *testing.T) {
+func TestParseUploadRecoveryExportRestoreAndResumeCommands(t *testing.T) {
 	root := t.TempDir()
 	exportCommand, err := parseUploadRecoveryCommand([]string{
 		"export",
@@ -28,12 +29,14 @@ func TestParseUploadRecoveryExportAndRestoreCommands(t *testing.T) {
 		"--authorization-file", filepath.Join(root, "authorization"),
 		"--pre-epoch-policy-file", filepath.Join(root, "pre-epoch-policy.json"),
 		"--maintenance-epoch", testMaintenanceEpoch,
+		"--source-lease-id", testSourceLeaseID,
 	})
 	if err != nil {
 		t.Fatalf("parseUploadRecoveryCommand(export) error = %v", err)
 	}
 	if exportCommand.operation != "export" || exportCommand.mode != "" ||
 		exportCommand.maintenanceEpoch != testMaintenanceEpoch ||
+		exportCommand.sourceLeaseID != testSourceLeaseID ||
 		exportCommand.preEpochPolicyFile != filepath.Join(root, "pre-epoch-policy.json") {
 		t.Fatalf("unexpected export command: %#v", exportCommand)
 	}
@@ -61,6 +64,25 @@ func TestParseUploadRecoveryExportAndRestoreCommands(t *testing.T) {
 			command.targetLeaseID != testTargetLeaseID {
 			t.Fatalf("unexpected %s command: %#v", mode, command)
 		}
+	}
+
+	resumeCommand, err := parseUploadRecoveryCommand([]string{
+		"resume-source",
+		"--database-url-file", filepath.Join(root, "database"),
+		"--authorization-file", filepath.Join(root, "authorization"),
+		"--maintenance-epoch", testMaintenanceEpoch,
+		"--source-lease-id", testSourceLeaseID,
+		"--manifest", filepath.Join(root, "recovery-manifest.json"),
+		"--backup-create-report", filepath.Join(root, "backup-create.json"),
+		"--cleanup-evidence-file", filepath.Join(root, "source-cleanup.json"),
+	})
+	if err != nil {
+		t.Fatalf("parseUploadRecoveryCommand(resume-source) error = %v", err)
+	}
+	if resumeCommand.operation != "resume-source" ||
+		resumeCommand.maintenanceEpoch != testMaintenanceEpoch ||
+		resumeCommand.sourceLeaseID != testSourceLeaseID {
+		t.Fatalf("unexpected resume-source command: %#v", resumeCommand)
 	}
 }
 
@@ -106,6 +128,23 @@ func TestParseUploadRecoveryCommandRejectsIncompleteOrCrossModeAuthority(t *test
 			"--output", filepath.Join(root, "staging"),
 			"--authorization-file", filepath.Join(root, "authorization"),
 			"--maintenance-epoch", testMaintenanceEpoch,
+		},
+		"export missing source lease": {
+			"export",
+			"--database-url-file", filepath.Join(root, "database"),
+			"--output", filepath.Join(root, "staging"),
+			"--authorization-file", filepath.Join(root, "authorization"),
+			"--pre-epoch-policy-file", filepath.Join(root, "pre-epoch-policy.json"),
+			"--maintenance-epoch", testMaintenanceEpoch,
+		},
+		"resume missing cleanup evidence": {
+			"resume-source",
+			"--database-url-file", filepath.Join(root, "database"),
+			"--authorization-file", filepath.Join(root, "authorization"),
+			"--maintenance-epoch", testMaintenanceEpoch,
+			"--source-lease-id", testSourceLeaseID,
+			"--manifest", filepath.Join(root, "recovery-manifest.json"),
+			"--backup-create-report", filepath.Join(root, "backup-create.json"),
 		},
 		"restore missing mode": restoreBase,
 		"restore missing manifest epoch switch": {
@@ -209,6 +248,7 @@ func TestRunUploadRecoveryUsesInjectedRunnerForExportDryRunAndApply(t *testing.T
 		"--authorization-file", exportAuthorizationFile,
 		"--pre-epoch-policy-file", preEpochPolicyFile,
 		"--maintenance-epoch", testMaintenanceEpoch,
+		"--source-lease-id", testSourceLeaseID,
 	}, exportFactory); exitCode != 0 {
 		t.Fatalf("runUploadRecoveryWithFactory(export) = %d", exitCode)
 	}
@@ -272,6 +312,55 @@ func TestRunUploadRecoveryUsesInjectedRunnerForExportDryRunAndApply(t *testing.T
 		}
 		if !bytes.Equal(got, want) {
 			t.Fatalf("%s report bytes = %q, want canonical %q", mode, got, want)
+		}
+	}
+}
+
+func TestLoadUploadRecoveryResumeInputsSafelyReadsEveryBoundFile(t *testing.T) {
+	root := t.TempDir()
+	command := uploadRecoveryCommand{
+		operation:              "resume-source",
+		databaseURLFile:        filepath.Join(root, "database"),
+		authorizationFile:      filepath.Join(root, "authorization"),
+		manifestFile:           filepath.Join(root, "recovery-manifest.json"),
+		backupCreateReportFile: filepath.Join(root, "backup-create.json"),
+		cleanupEvidenceFile:    filepath.Join(root, "source-cleanup.json"),
+		maintenanceEpoch:       testMaintenanceEpoch,
+		sourceLeaseID:          testSourceLeaseID,
+	}
+	files := map[string][]byte{
+		command.databaseURLFile:        []byte("postgres://mounted-secret"),
+		command.authorizationFile:      []byte(`{"schema":"authorization"}`),
+		command.manifestFile:           validRecoveryManifestJSON(t),
+		command.backupCreateReportFile: []byte(`{"schema_version":"v2-029.backup-create.v1"}`),
+		command.cleanupEvidenceFile:    []byte(`{"schema_version":"v2-029.source-cleanup.v1"}`),
+	}
+	for path, body := range files {
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inputs, err := loadUploadRecoveryInputs(command)
+	if err != nil {
+		t.Fatalf("loadUploadRecoveryInputs(resume-source) error = %v", err)
+	}
+	if len(inputs.databaseURL) == 0 || len(inputs.authorization) == 0 ||
+		len(inputs.manifest) == 0 || len(inputs.backupCreateReport) == 0 ||
+		len(inputs.cleanupEvidence) == 0 {
+		t.Fatalf("resume-source inputs = %#v", inputs)
+	}
+	inputs.clear()
+	for _, data := range [][]byte{
+		inputs.databaseURL,
+		inputs.authorization,
+		inputs.manifest,
+		inputs.backupCreateReport,
+		inputs.cleanupEvidence,
+	} {
+		for _, value := range data {
+			if value != 0 {
+				t.Fatal("resume-source mounted input was not cleared")
+			}
 		}
 	}
 }
@@ -369,7 +458,17 @@ type fixedUploadRecoveryRunner struct {
 	err          error
 	exportCalls  int
 	restoreCalls int
+	resumeCalls  int
 	lastCommand  uploadRecoveryCommand
+}
+
+func (runner *fixedUploadRecoveryRunner) ResumeSource(
+	_ context.Context,
+	command uploadRecoveryCommand,
+) error {
+	runner.resumeCalls++
+	runner.lastCommand = command
+	return runner.err
 }
 
 func (runner *fixedUploadRecoveryRunner) Export(context.Context, uploadRecoveryCommand) error {
