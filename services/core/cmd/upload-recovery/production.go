@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"math"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -40,10 +43,14 @@ const (
 	uploadRecoveryPepperFileEnvironment      = "ZAPNA_UPLOAD_RECOVERY_AUTH_REFERENCE_HMAC_SECRET_FILE" // #nosec G101 -- environment variable name only.
 	uploadRecoveryDrainURLFileEnvironment    = "ZAPNA_UPLOAD_RECOVERY_STORAGE_DRAIN_URL_FILE"
 	uploadRecoveryStorageKeyringFilename     = "storage-keyring-escrow.json"
+	uploadRecoveryBackupInputReportFilename  = "backup-input-report.json"
+	uploadRecoveryPreEpochPolicySchema       = "v2-029.pre-epoch-policy.v1"
 
 	uploadRecoveryTransferDrainWait = 30 * time.Minute
+	uploadRecoveryClockSkew         = 5 * time.Minute
 	uploadRecoveryLeaseRenewEvery   = 30 * time.Second
 	uploadRecoveryMetricsMaxBytes   = 1 << 20
+	uploadRecoveryPolicyMaxBody     = 4 << 10
 )
 
 var errUploadRecoveryProduction = errors.New("upload recovery production assembly failed")
@@ -94,6 +101,39 @@ type uploadRestoreAuthorization struct {
 	ApprovedDryRunSHA256 *string `json:"approved_dry_run_sha256,omitempty"`
 }
 
+type uploadRecoveryPreEpochPolicyDocument struct {
+	Schema     string            `json:"schema"`
+	TenantID   string            `json:"tenant_id"`
+	StoreID    string            `json:"store_id"`
+	OutletID   string            `json:"outlet_id"`
+	UploadID   string            `json:"upload_id"`
+	URL        string            `json:"url"`
+	Fields     map[string]string `json:"fields"`
+	ExpiresAt  time.Time         `json:"expires_at"`
+	BodyBase64 string            `json:"body_base64"`
+	BodySHA256 string            `json:"body_sha256"`
+}
+
+type uploadRecoveryPreEpochPolicy struct {
+	URL       string
+	Fields    map[string]string
+	ExpiresAt time.Time
+	Body      []byte
+}
+
+func (policy *uploadRecoveryPreEpochPolicy) clear() {
+	if policy == nil {
+		return
+	}
+	clear(policy.Body)
+	for key := range policy.Fields {
+		policy.Fields[key] = ""
+		delete(policy.Fields, key)
+	}
+	policy.URL = ""
+	policy.ExpiresAt = time.Time{}
+}
+
 func (authorization uploadRestoreAuthorization) scope() uploads.Scope {
 	return uploads.Scope{
 		TenantID: authorization.TenantID,
@@ -115,17 +155,24 @@ type uploadRecoveryDrainVerifier interface {
 	ActiveRequests(context.Context) (int64, error)
 }
 
+type uploadRecoveryPreEpochPolicyVerifier interface {
+	VerifyDenied(context.Context, uploadRecoveryPreEpochPolicy) error
+}
+
 type productionUploadRecoveryRunner struct {
-	pool          *pgxpool.Pool
-	maintenance   uploads.UploadMaintenanceCoordinator
-	exporter      uploadRecoveryExportService
-	recovery      uploadRecoveryRestoreService
-	drain         uploadRecoveryDrainVerifier
-	backup        uploadBackupAuthorization
-	restore       uploadRestoreAuthorization
-	manifest      []byte
-	wait          func(context.Context, time.Duration) error
-	newLeaseTicks func(time.Duration) (<-chan time.Time, func())
+	pool                   *pgxpool.Pool
+	maintenance            uploads.UploadMaintenanceCoordinator
+	exporter               uploadRecoveryExportService
+	recovery               uploadRecoveryRestoreService
+	drain                  uploadRecoveryDrainVerifier
+	policyDenial           uploadRecoveryPreEpochPolicyVerifier
+	backup                 uploadBackupAuthorization
+	restore                uploadRestoreAuthorization
+	manifest               []byte
+	preEpochPolicy         uploadRecoveryPreEpochPolicy
+	wait                   func(context.Context, time.Duration) error
+	writeBackupInputReport func(string) error
+	newLeaseTicks          func(time.Duration) (<-chan time.Time, func())
 }
 
 func newProductionUploadRecoveryRunner(
@@ -171,6 +218,21 @@ func assembleProductionUploadRecoveryExport(
 	if validateUploadRecoveryExportFiles(command, authorization) != nil {
 		return nil, errUploadRecoveryProduction
 	}
+	storageConfig := uploadRecoveryS3Config()
+	preEpochPolicy, err := parseUploadRecoveryPreEpochPolicy(
+		inputs.preEpochPolicy,
+		authorization.scope(),
+		command.startedAt,
+		storageConfig,
+	)
+	if err != nil {
+		return nil, errUploadRecoveryProduction
+	}
+	policyDenial, err := newHTTPUploadRecoveryPreEpochPolicyVerifier(storageConfig)
+	if err != nil {
+		preEpochPolicy.clear()
+		return nil, errUploadRecoveryProduction
+	}
 	pool, keyring, storage, err := newUploadRecoveryProductionFoundation(
 		ctx,
 		string(inputs.databaseURL),
@@ -178,6 +240,7 @@ func assembleProductionUploadRecoveryExport(
 		false,
 	)
 	if err != nil {
+		preEpochPolicy.clear()
 		return nil, errUploadRecoveryProduction
 	}
 	maintenance := uploads.NewPostgresUploadMaintenanceCoordinator(pool)
@@ -187,6 +250,7 @@ func assembleProductionUploadRecoveryExport(
 		uploadRecoveryS3Config(),
 	)
 	if err != nil {
+		preEpochPolicy.clear()
 		pool.Close()
 		return nil, errUploadRecoveryProduction
 	}
@@ -196,10 +260,13 @@ func assembleProductionUploadRecoveryExport(
 		exporter: uploads.NewRecoveryExporter(uploads.RecoveryExporterConfig{
 			Source: store, Storage: storage, Maintenance: maintenance,
 		}),
-		drain:         drain,
-		backup:        authorization,
-		wait:          waitUploadRecoveryDuration,
-		newLeaseTicks: newUploadRecoveryLeaseTicks,
+		drain:                  drain,
+		policyDenial:           policyDenial,
+		backup:                 authorization,
+		preEpochPolicy:         preEpochPolicy,
+		wait:                   waitUploadRecoveryDuration,
+		writeBackupInputReport: writeUploadBackupInputReport,
+		newLeaseTicks:          newUploadRecoveryLeaseTicks,
 	}, nil
 }
 
@@ -309,7 +376,11 @@ func newUploadRecoveryProductionFoundation(
 }
 
 func (runner *productionUploadRecoveryRunner) Close() {
-	if runner != nil && runner.pool != nil {
+	if runner == nil {
+		return
+	}
+	runner.preEpochPolicy.clear()
+	if runner.pool != nil {
 		runner.pool.Close()
 	}
 }
@@ -319,7 +390,10 @@ func (runner *productionUploadRecoveryRunner) Export(
 	command uploadRecoveryCommand,
 ) error {
 	if runner == nil || runner.maintenance == nil || runner.exporter == nil ||
-		runner.drain == nil || runner.wait == nil || runner.newLeaseTicks == nil ||
+		runner.drain == nil || runner.policyDenial == nil ||
+		len(runner.preEpochPolicy.Body) == 0 ||
+		runner.wait == nil || runner.writeBackupInputReport == nil ||
+		runner.newLeaseTicks == nil ||
 		command.operation != "export" {
 		return errUploadRecoveryProduction
 	}
@@ -331,7 +405,9 @@ func (runner *productionUploadRecoveryRunner) Export(
 		RequestID: runner.backup.RequestID,
 	}
 	lease, err := runner.maintenance.BeginSourceMaintenance(ctx, request)
-	if err != nil || lease.FencingToken < 1 {
+	if err != nil || lease.FencingToken < 1 ||
+		lease.EpochID != request.EpochID ||
+		lease.LeaseID != request.LeaseID {
 		return errUploadRecoveryProduction
 	}
 	ticks, stopTicks := runner.newLeaseTicks(uploadRecoveryLeaseRenewEvery)
@@ -345,13 +421,18 @@ func (runner *productionUploadRecoveryRunner) Export(
 				request,
 				lease.FencingToken,
 			)
-			if err != nil || renewed.FencingToken != lease.FencingToken {
+			if err != nil || renewed.FencingToken != lease.FencingToken ||
+				renewed.EpochID != request.EpochID ||
+				renewed.LeaseID != request.LeaseID {
 				return errUploadRecoveryProduction
 			}
 			return nil
 		},
 		func(ctx context.Context) error {
 			if err := runner.wait(ctx, uploadRecoveryTransferDrainWait); err != nil {
+				return errUploadRecoveryProduction
+			}
+			if err := runner.policyDenial.VerifyDenied(ctx, runner.preEpochPolicy); err != nil {
 				return errUploadRecoveryProduction
 			}
 			active, err := runner.drain.ActiveRequests(ctx)
@@ -364,6 +445,16 @@ func (runner *productionUploadRecoveryRunner) Export(
 				lease.FencingToken,
 			))
 			if err != nil || !result.Complete {
+				return errUploadRecoveryProduction
+			}
+			if err := runner.maintenance.ValidateSourceMaintenance(
+				ctx,
+				request,
+				lease.FencingToken,
+			); err != nil {
+				return errUploadRecoveryProduction
+			}
+			if err := runner.writeBackupInputReport(command.outputRoot); err != nil {
 				return errUploadRecoveryProduction
 			}
 			return nil
@@ -566,6 +657,241 @@ func (authority *productionRecoveryApprovalAuthority) ConsumeRecoveryApprovalTx(
 	return nil
 }
 
+func parseUploadRecoveryPreEpochPolicy(
+	data []byte,
+	expectedScope uploads.Scope,
+	commandStartedAt time.Time,
+	storageConfig uploads.S3StorageConfig,
+) (uploadRecoveryPreEpochPolicy, error) {
+	var document uploadRecoveryPreEpochPolicyDocument
+	if decodeStrictUploadRecoveryJSON(data, &document) != nil ||
+		!expectedScope.CanonicalUUIDs() ||
+		commandStartedAt.IsZero() ||
+		storageConfig.TransferTTL <= 0 ||
+		storageConfig.TransferTTL > uploadRecoveryTransferDrainWait {
+		return uploadRecoveryPreEpochPolicy{}, errUploadRecoveryProduction
+	}
+	scope := uploads.Scope{
+		TenantID: document.TenantID,
+		StoreID:  document.StoreID,
+		OutletID: document.OutletID,
+	}
+	target, targetErr := url.Parse(document.URL)
+	provider, providerErr := url.Parse(storageConfig.Endpoint)
+	body, bodyErr := base64.StdEncoding.Strict().DecodeString(document.BodyBase64)
+	digest := sha256.Sum256(body)
+	checksum := base64.StdEncoding.EncodeToString(digest[:])
+	if document.Schema != uploadRecoveryPreEpochPolicySchema ||
+		!scope.Matches(expectedScope) ||
+		!canonicalUploadRecoveryUUID(document.UploadID) ||
+		targetErr != nil || providerErr != nil ||
+		target.Scheme != "https" || provider.Scheme != "https" ||
+		target.User != nil || provider.User != nil ||
+		target.Host == "" || !strings.EqualFold(target.Host, provider.Host) ||
+		target.RawQuery != "" || target.Fragment != "" ||
+		provider.RawQuery != "" || provider.Fragment != "" ||
+		bodyErr != nil || len(body) == 0 || len(body) > uploadRecoveryPolicyMaxBody ||
+		!validUploadRecoverySHA256(document.BodySHA256) ||
+		document.BodySHA256 != hex.EncodeToString(digest[:]) ||
+		!document.ExpiresAt.After(commandStartedAt) ||
+		document.ExpiresAt.After(commandStartedAt.Add(storageConfig.TransferTTL+uploadRecoveryClockSkew)) ||
+		!validUploadRecoveryPolicyFields(document, expectedScope, checksum) {
+		clear(body)
+		return uploadRecoveryPreEpochPolicy{}, errUploadRecoveryProduction
+	}
+	fields := make(map[string]string, len(document.Fields))
+	for key, value := range document.Fields {
+		fields[key] = value
+	}
+	return uploadRecoveryPreEpochPolicy{
+		URL:       target.String(),
+		Fields:    fields,
+		ExpiresAt: document.ExpiresAt.UTC(),
+		Body:      body,
+	}, nil
+}
+
+func validUploadRecoveryPolicyFields(
+	document uploadRecoveryPreEpochPolicyDocument,
+	expectedScope uploads.Scope,
+	checksum string,
+) bool {
+	if len(document.Fields) == 0 || len(document.Fields) > 64 ||
+		document.Fields["policy"] == "" ||
+		document.Fields["Content-Type"] == "" ||
+		document.Fields["x-amz-checksum-sha256"] != checksum ||
+		document.Fields["x-amz-server-side-encryption"] != "aws:kms" ||
+		document.Fields["x-amz-meta-tenant-id"] != expectedScope.TenantID ||
+		document.Fields["x-amz-meta-store-id"] != expectedScope.StoreID ||
+		document.Fields["x-amz-meta-outlet-id"] != expectedScope.OutletID ||
+		document.Fields["x-amz-meta-upload-id"] != document.UploadID {
+		return false
+	}
+	switch document.Fields["x-amz-meta-kind"] {
+	case string(uploads.KindStockSheet), string(uploads.KindProductImage):
+	default:
+		return false
+	}
+	signaturePresent := false
+	total := 0
+	for key, value := range document.Fields {
+		if key == "" || len(key) > 256 || value == "" || len(value) > 16<<10 ||
+			key != strings.TrimSpace(key) || value != strings.TrimSpace(value) ||
+			strings.ContainsAny(key, "\x00\r\n") ||
+			strings.ContainsAny(value, "\x00\r\n") {
+			return false
+		}
+		total += len(key) + len(value)
+		if strings.EqualFold(key, "x-amz-signature") {
+			signaturePresent = true
+		}
+	}
+	return signaturePresent && total <= 64<<10
+}
+
+func newHTTPUploadRecoveryPreEpochPolicyVerifier(
+	storageConfig uploads.S3StorageConfig,
+) (*httpUploadRecoveryPreEpochPolicyVerifier, error) {
+	client, err := transporttls.NewClient(storageConfig.TLSCAFile)
+	if err != nil {
+		return nil, errUploadRecoveryProduction
+	}
+	client.Timeout = 30 * time.Second
+	client.CheckRedirect = rejectUploadRecoveryRedirect
+	return &httpUploadRecoveryPreEpochPolicyVerifier{client: client}, nil
+}
+
+type httpUploadRecoveryPreEpochPolicyVerifier struct {
+	client *http.Client
+}
+
+func (verifier *httpUploadRecoveryPreEpochPolicyVerifier) VerifyDenied(
+	ctx context.Context,
+	policy uploadRecoveryPreEpochPolicy,
+) error {
+	if verifier == nil || verifier.client == nil ||
+		policy.URL == "" || len(policy.Fields) == 0 || len(policy.Body) == 0 {
+		return errUploadRecoveryProduction
+	}
+	var requestBody bytes.Buffer
+	writer := multipart.NewWriter(&requestBody)
+	keys := make([]string, 0, len(policy.Fields))
+	for key := range policy.Fields {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if err := writer.WriteField(key, policy.Fields[key]); err != nil {
+			return errUploadRecoveryProduction
+		}
+	}
+	file, err := writer.CreateFormFile("file", "pre-epoch-policy.bin")
+	if err != nil {
+		return errUploadRecoveryProduction
+	}
+	if _, err := file.Write(policy.Body); err != nil {
+		return errUploadRecoveryProduction
+	}
+	if err := writer.Close(); err != nil {
+		return errUploadRecoveryProduction
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, policy.URL, &requestBody)
+	if err != nil {
+		return errUploadRecoveryProduction
+	}
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	response, err := verifier.client.Do(request)
+	if err != nil {
+		return errUploadRecoveryProduction
+	}
+	defer response.Body.Close()
+	if response.StatusCode < http.StatusBadRequest ||
+		response.StatusCode >= http.StatusInternalServerError {
+		return errUploadRecoveryProduction
+	}
+	return nil
+}
+
+func rejectUploadRecoveryRedirect(*http.Request, []*http.Request) error {
+	return errUploadRecoveryProduction
+}
+
+type uploadBackupInputReport struct {
+	SchemaVersion                string `json:"schema_version"`
+	SourceEpochConsistent        bool   `json:"source_epoch_consistent"`
+	TransferWindowElapsed        bool   `json:"transfer_window_elapsed"`
+	PreEpochPolicyDenied         bool   `json:"pre_epoch_policy_denied"`
+	ActiveWritesDrained          bool   `json:"active_writes_drained"`
+	PostgresDumpComplete         bool   `json:"postgres_dump_complete"`
+	OpenBaoSnapshotComplete      bool   `json:"openbao_snapshot_complete"`
+	DeploymentInventorySanitized bool   `json:"deployment_inventory_sanitized"`
+	RecoveryManifestFinalized    bool   `json:"recovery_manifest_finalized"`
+	FinalEpochUnchanged          bool   `json:"final_epoch_unchanged"`
+	SourceResumePending          bool   `json:"source_resume_pending"`
+}
+
+func writeUploadBackupInputReport(root string) error {
+	info, err := os.Lstat(root)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errUploadRecoveryProduction
+	}
+	report := uploadBackupInputReport{
+		SchemaVersion:                "v2-029.backup-input.v1",
+		SourceEpochConsistent:        true,
+		TransferWindowElapsed:        true,
+		PreEpochPolicyDenied:         true,
+		ActiveWritesDrained:          true,
+		PostgresDumpComplete:         true,
+		OpenBaoSnapshotComplete:      true,
+		DeploymentInventorySanitized: true,
+		RecoveryManifestFinalized:    true,
+		FinalEpochUnchanged:          true,
+		SourceResumePending:          true,
+	}
+	encoded, err := json.Marshal(report)
+	if err != nil {
+		return errUploadRecoveryProduction
+	}
+	encoded = append(encoded, '\n')
+	temporary, err := os.CreateTemp(root, ".backup-input-report-*.json")
+	if err != nil {
+		return errUploadRecoveryProduction
+	}
+	temporaryPath := temporary.Name()
+	defer func() { _ = os.Remove(temporaryPath) }()
+	if err := temporary.Chmod(0o600); err != nil {
+		_ = temporary.Close()
+		return errUploadRecoveryProduction
+	}
+	if _, err := temporary.Write(encoded); err != nil {
+		_ = temporary.Close()
+		return errUploadRecoveryProduction
+	}
+	if err := temporary.Sync(); err != nil {
+		_ = temporary.Close()
+		return errUploadRecoveryProduction
+	}
+	if err := temporary.Close(); err != nil {
+		return errUploadRecoveryProduction
+	}
+	target := filepath.Join(root, uploadRecoveryBackupInputReportFilename)
+	if err := os.Link(temporaryPath, target); err != nil {
+		return errUploadRecoveryProduction
+	}
+	directory, err := os.Open(root)
+	if err != nil {
+		_ = os.Remove(target)
+		return errUploadRecoveryProduction
+	}
+	syncErr := directory.Sync()
+	closeErr := directory.Close()
+	if syncErr != nil || closeErr != nil {
+		_ = os.Remove(target)
+		return errUploadRecoveryProduction
+	}
+	return nil
+}
+
 func parseUploadBackupAuthorization(
 	data []byte,
 	command uploadRecoveryCommand,
@@ -579,6 +905,7 @@ func parseUploadBackupAuthorization(
 		authorization.OutputRoot,
 		command.databaseURLFile,
 		command.authorizationFile,
+		command.preEpochPolicyFile,
 		authorization.DatabasePath,
 		authorization.OpenBaoPath,
 		authorization.DeploymentInventoryPath,
@@ -608,9 +935,20 @@ func validateUploadRecoveryExportFiles(
 	command uploadRecoveryCommand,
 	authorization uploadBackupAuthorization,
 ) error {
+	if command.outputRoot != authorization.OutputRoot {
+		return errUploadRecoveryProduction
+	}
+	parent, err := os.Lstat(filepath.Dir(command.outputRoot))
+	if err != nil || !parent.IsDir() || parent.Mode()&os.ModeSymlink != 0 {
+		return errUploadRecoveryProduction
+	}
+	if _, err := os.Lstat(command.outputRoot); !errors.Is(err, os.ErrNotExist) {
+		return errUploadRecoveryProduction
+	}
 	paths := []string{
 		command.databaseURLFile,
 		command.authorizationFile,
+		command.preEpochPolicyFile,
 		authorization.DatabasePath,
 		authorization.OpenBaoPath,
 		authorization.DeploymentInventoryPath,
@@ -764,32 +1102,57 @@ func decodeStrictUploadRecoveryJSON(data []byte, target any) error {
 
 func rejectDuplicateUploadRecoveryJSONKeys(data []byte) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
-	open, err := decoder.Token()
-	if err != nil || open != json.Delim('{') {
-		return errUploadRecoveryProduction
-	}
-	seen := make(map[string]struct{})
-	for decoder.More() {
-		token, err := decoder.Token()
-		key, ok := token.(string)
-		if err != nil || !ok {
-			return errUploadRecoveryProduction
-		}
-		if _, duplicate := seen[key]; duplicate {
-			return errUploadRecoveryProduction
-		}
-		seen[key] = struct{}{}
-		var value json.RawMessage
-		if err := decoder.Decode(&value); err != nil {
-			return errUploadRecoveryProduction
-		}
-	}
-	close, err := decoder.Token()
-	if err != nil || close != json.Delim('}') {
+	if rejectDuplicateUploadRecoveryJSONValue(decoder) != nil {
 		return errUploadRecoveryProduction
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return errUploadRecoveryProduction
+	}
+	return nil
+}
+
+func rejectDuplicateUploadRecoveryJSONValue(decoder *json.Decoder) error {
+	token, err := decoder.Token()
+	if err != nil {
+		return errUploadRecoveryProduction
+	}
+	delim, composite := token.(json.Delim)
+	if !composite {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := make(map[string]struct{})
+		for decoder.More() {
+			keyToken, err := decoder.Token()
+			key, ok := keyToken.(string)
+			if err != nil || !ok {
+				return errUploadRecoveryProduction
+			}
+			if _, duplicate := seen[key]; duplicate {
+				return errUploadRecoveryProduction
+			}
+			seen[key] = struct{}{}
+			if rejectDuplicateUploadRecoveryJSONValue(decoder) != nil {
+				return errUploadRecoveryProduction
+			}
+		}
+		close, err := decoder.Token()
+		if err != nil || close != json.Delim('}') {
+			return errUploadRecoveryProduction
+		}
+	case '[':
+		for decoder.More() {
+			if rejectDuplicateUploadRecoveryJSONValue(decoder) != nil {
+				return errUploadRecoveryProduction
+			}
+		}
+		close, err := decoder.Token()
+		if err != nil || close != json.Delim(']') {
+			return errUploadRecoveryProduction
+		}
+	default:
 		return errUploadRecoveryProduction
 	}
 	return nil

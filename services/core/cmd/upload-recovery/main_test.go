@@ -26,13 +26,15 @@ func TestParseUploadRecoveryExportAndRestoreCommands(t *testing.T) {
 		"--database-url-file", filepath.Join(root, "database"),
 		"--output", filepath.Join(root, "staging"),
 		"--authorization-file", filepath.Join(root, "authorization"),
+		"--pre-epoch-policy-file", filepath.Join(root, "pre-epoch-policy.json"),
 		"--maintenance-epoch", testMaintenanceEpoch,
 	})
 	if err != nil {
 		t.Fatalf("parseUploadRecoveryCommand(export) error = %v", err)
 	}
 	if exportCommand.operation != "export" || exportCommand.mode != "" ||
-		exportCommand.maintenanceEpoch != testMaintenanceEpoch {
+		exportCommand.maintenanceEpoch != testMaintenanceEpoch ||
+		exportCommand.preEpochPolicyFile != filepath.Join(root, "pre-epoch-policy.json") {
 		t.Fatalf("unexpected export command: %#v", exportCommand)
 	}
 
@@ -95,7 +97,15 @@ func TestParseUploadRecoveryCommandRejectsIncompleteOrCrossModeAuthority(t *test
 			"--database-url-file", filepath.Join(root, "database"),
 			"--output", filepath.Join(root, "staging"),
 			"--authorization-file", filepath.Join(root, "authorization"),
+			"--pre-epoch-policy-file", filepath.Join(root, "pre-epoch-policy.json"),
 			"--maintenance-epoch", strings.ToUpper(testMaintenanceEpoch),
+		},
+		"export missing pre-epoch policy": {
+			"export",
+			"--database-url-file", filepath.Join(root, "database"),
+			"--output", filepath.Join(root, "staging"),
+			"--authorization-file", filepath.Join(root, "authorization"),
+			"--maintenance-epoch", testMaintenanceEpoch,
 		},
 		"restore missing mode": restoreBase,
 		"restore missing manifest epoch switch": {
@@ -174,17 +184,22 @@ func TestRunUploadRecoveryUsesInjectedRunnerForExportDryRunAndApply(t *testing.T
 	root := t.TempDir()
 	exportRunner := &fixedUploadRecoveryRunner{}
 	exportFactory := func(_ uploadRecoveryCommand, inputs uploadRecoveryInputs) (uploadRecoveryRunner, error) {
-		if len(inputs.databaseURL) == 0 || len(inputs.authorization) == 0 {
+		if len(inputs.databaseURL) == 0 || len(inputs.authorization) == 0 ||
+			len(inputs.preEpochPolicy) == 0 {
 			t.Fatal("export factory did not receive mounted inputs")
 		}
 		return exportRunner, nil
 	}
 	databaseFile := filepath.Join(root, "database")
 	exportAuthorizationFile := filepath.Join(root, "export-authorization")
+	preEpochPolicyFile := filepath.Join(root, "pre-epoch-policy.json")
 	if err := os.WriteFile(databaseFile, []byte("postgres://mounted-secret"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(exportAuthorizationFile, []byte(`{"version":"v1","capability":"upload.backup"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(preEpochPolicyFile, []byte(`{"schema":"v2-029.pre-epoch-policy.v1"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if exitCode := runUploadRecoveryWithFactory([]string{
@@ -192,6 +207,7 @@ func TestRunUploadRecoveryUsesInjectedRunnerForExportDryRunAndApply(t *testing.T
 		"--database-url-file", databaseFile,
 		"--output", filepath.Join(root, "staging"),
 		"--authorization-file", exportAuthorizationFile,
+		"--pre-epoch-policy-file", preEpochPolicyFile,
 		"--maintenance-epoch", testMaintenanceEpoch,
 	}, exportFactory); exitCode != 0 {
 		t.Fatalf("runUploadRecoveryWithFactory(export) = %d", exitCode)
@@ -256,6 +272,53 @@ func TestRunUploadRecoveryUsesInjectedRunnerForExportDryRunAndApply(t *testing.T
 		}
 		if !bytes.Equal(got, want) {
 			t.Fatalf("%s report bytes = %q, want canonical %q", mode, got, want)
+		}
+	}
+}
+
+func TestLoadUploadRecoveryExportInputsSafelyReadsAndClearsPreEpochPolicy(t *testing.T) {
+	root := t.TempDir()
+	databaseFile := filepath.Join(root, "database")
+	authorizationFile := filepath.Join(root, "authorization")
+	policyFile := filepath.Join(root, "pre-epoch-policy.json")
+	for path, body := range map[string]string{
+		databaseFile:      "postgres://mounted-secret",
+		authorizationFile: `{"schema":"authorization"}`,
+		policyFile:        `{"schema":"v2-029.pre-epoch-policy.v1"}`,
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inputs, err := loadUploadRecoveryInputs(uploadRecoveryCommand{
+		operation:          "export",
+		databaseURLFile:    databaseFile,
+		authorizationFile:  authorizationFile,
+		preEpochPolicyFile: policyFile,
+	})
+	if err != nil {
+		t.Fatalf("loadUploadRecoveryInputs() error = %v", err)
+	}
+	if !bytes.Equal(inputs.preEpochPolicy, []byte(`{"schema":"v2-029.pre-epoch-policy.v1"}`)) {
+		t.Fatalf("pre-epoch policy = %q", inputs.preEpochPolicy)
+	}
+	policyBytes := inputs.preEpochPolicy
+	inputs.clear()
+	for _, value := range policyBytes {
+		if value != 0 {
+			t.Fatal("pre-epoch policy bytes were not cleared")
+		}
+	}
+
+	alias := filepath.Join(root, "policy-alias.json")
+	if err := os.Symlink(policyFile, alias); err == nil {
+		if _, err := loadUploadRecoveryInputs(uploadRecoveryCommand{
+			operation:          "export",
+			databaseURLFile:    databaseFile,
+			authorizationFile:  authorizationFile,
+			preEpochPolicyFile: alias,
+		}); !errors.Is(err, errUploadRecoveryInput) {
+			t.Fatalf("symlink policy load error = %v", err)
 		}
 	}
 }

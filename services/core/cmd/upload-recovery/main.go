@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/zapna/core/internal/safefile"
@@ -33,6 +34,8 @@ type uploadRecoveryCommand struct {
 	outputRoot                         string
 	authorizationFile                  string
 	maintenanceEpoch                   string
+	preEpochPolicyFile                 string
+	startedAt                          time.Time
 	inputRoot                          string
 	operatorAuthorizationFile          string
 	sourceMaintenanceEpochFromManifest bool
@@ -42,9 +45,10 @@ type uploadRecoveryCommand struct {
 }
 
 type uploadRecoveryInputs struct {
-	databaseURL   []byte
-	authorization []byte
-	manifest      []byte
+	databaseURL    []byte
+	authorization  []byte
+	manifest       []byte
+	preEpochPolicy []byte
 }
 
 type uploadRecoveryRunner interface {
@@ -69,10 +73,12 @@ func runUploadRecoveryWithFactory(
 	arguments []string,
 	factory uploadRecoveryRunnerFactory,
 ) int {
+	startedAt := time.Now().UTC()
 	command, err := parseUploadRecoveryCommand(arguments)
 	if err != nil || factory == nil {
 		return 2
 	}
+	command.startedAt = startedAt
 	inputs, err := loadUploadRecoveryInputs(command)
 	if err != nil {
 		return 1
@@ -126,11 +132,12 @@ func parseUploadRecoveryExportCommand(arguments []string) (uploadRecoveryCommand
 	databaseURLFile := flags.String("database-url-file", "", "mounted Postgres credential file")
 	outputRoot := flags.String("output", "", "new recovery staging root")
 	authorizationFile := flags.String("authorization-file", "", "mounted upload.backup authorization file")
+	preEpochPolicyFile := flags.String("pre-epoch-policy-file", "", "mounted pre-maintenance upload policy")
 	maintenanceEpoch := flags.String("maintenance-epoch", "", "held source maintenance epoch")
 	if flags.Parse(arguments) != nil || flags.NArg() != 0 {
 		return uploadRecoveryCommand{}, errUploadRecoveryUsage
 	}
-	for _, path := range []string{*databaseURLFile, *outputRoot, *authorizationFile} {
+	for _, path := range []string{*databaseURLFile, *outputRoot, *authorizationFile, *preEpochPolicyFile} {
 		if !validUploadRecoveryPath(path) {
 			return uploadRecoveryCommand{}, errUploadRecoveryUsage
 		}
@@ -139,11 +146,12 @@ func parseUploadRecoveryExportCommand(arguments []string) (uploadRecoveryCommand
 		return uploadRecoveryCommand{}, errUploadRecoveryUsage
 	}
 	return uploadRecoveryCommand{
-		operation:         "export",
-		databaseURLFile:   *databaseURLFile,
-		outputRoot:        *outputRoot,
-		authorizationFile: *authorizationFile,
-		maintenanceEpoch:  *maintenanceEpoch,
+		operation:          "export",
+		databaseURLFile:    *databaseURLFile,
+		outputRoot:         *outputRoot,
+		authorizationFile:  *authorizationFile,
+		preEpochPolicyFile: *preEpochPolicyFile,
+		maintenanceEpoch:   *maintenanceEpoch,
 	}, nil
 }
 
@@ -205,9 +213,16 @@ func loadUploadRecoveryInputs(command uploadRecoveryCommand) (uploadRecoveryInpu
 			clear(databaseURL)
 			return uploadRecoveryInputs{}, errUploadRecoveryInput
 		}
+		preEpochPolicy, err := safefile.ReadExactLineWithinParent(command.preEpochPolicyFile, 64<<10)
+		if err != nil {
+			clear(databaseURL)
+			clear(authorization)
+			return uploadRecoveryInputs{}, errUploadRecoveryInput
+		}
 		return uploadRecoveryInputs{
-			databaseURL:   databaseURL,
-			authorization: authorization,
+			databaseURL:    databaseURL,
+			authorization:  authorization,
+			preEpochPolicy: preEpochPolicy,
 		}, nil
 	case "restore":
 		return loadUploadRecoveryRestoreInputs(command)
@@ -256,6 +271,7 @@ func (inputs *uploadRecoveryInputs) clear() {
 	clear(inputs.databaseURL)
 	clear(inputs.authorization)
 	clear(inputs.manifest)
+	clear(inputs.preEpochPolicy)
 }
 
 func writeUploadRecoveryReport(path string, report uploads.RecoveryReport) error {
