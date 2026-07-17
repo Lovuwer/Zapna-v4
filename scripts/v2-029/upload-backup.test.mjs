@@ -163,6 +163,31 @@ test("create fails closed on wrong versions, malformed restic evidence, missing 
   assert.equal(readFileSync(reportFile, "utf8"), "{}\n");
 });
 
+test("create requires mechanical pre-epoch policy denial evidence", async (t) => {
+  for (const denied of [undefined, false]) {
+    const fixture = await makeFixture(t);
+    const workdir = join(fixture.root, "staging");
+    const reportFile = join(fixture.root, "backup-create.json");
+    mkdirSync(workdir);
+    writeStagingFixture(workdir);
+    const inputPath = join(workdir, "backup-input-report.json");
+    const input = JSON.parse(readFileSync(inputPath, "utf8"));
+    if (denied === undefined) {
+      delete input.pre_epoch_policy_denied;
+    } else {
+      input.pre_epoch_policy_denied = denied;
+    }
+    writeFileSync(inputPath, `${JSON.stringify(input)}\n`);
+    let called = false;
+    assert.throws(() => createBackup({ workdir, reportFile, repoRoot }, { run: () => {
+      called = true;
+      return { exitCode: 0, stdout: "" };
+    } }));
+    assert.equal(called, false);
+    assert.equal(existsSync(reportFile), false);
+  }
+});
+
 test("prune requires exact attended off-primary authorization before fixed retention", async (t) => {
   const fixture = await makeFixture(t);
   const authorizationFile = join(fixture.root, "pruner-authorization.json");
@@ -377,6 +402,7 @@ function writeStagingFixture(workdir) {
     schema_version: "v2-029.backup-input.v1",
     source_epoch_consistent: true,
     transfer_window_elapsed: true,
+    pre_epoch_policy_denied: true,
     active_writes_drained: true,
     postgres_dump_complete: true,
     openbao_snapshot_complete: true,

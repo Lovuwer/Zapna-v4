@@ -113,6 +113,7 @@ type BackupInputEvidence = {
   schema_version: "v2-029.backup-input.v1";
   source_epoch_consistent: true;
   transfer_window_elapsed: true;
+  pre_epoch_policy_denied: true;
   active_writes_drained: true;
   postgres_dump_complete: true;
   openbao_snapshot_complete: true;
@@ -452,7 +453,8 @@ function requireTargetEvidence(value: unknown): TargetEvidence {
 
 function requireBackupInputEvidence(value: unknown): BackupInputEvidence {
   const keys = [
-    "schema_version", "source_epoch_consistent", "transfer_window_elapsed", "active_writes_drained",
+    "schema_version", "source_epoch_consistent", "transfer_window_elapsed", "pre_epoch_policy_denied",
+    "active_writes_drained",
     "postgres_dump_complete", "openbao_snapshot_complete", "deployment_inventory_sanitized",
     "recovery_manifest_finalized", "final_epoch_unchanged", "source_resume_pending",
   ];
