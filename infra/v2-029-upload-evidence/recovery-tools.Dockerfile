@@ -38,10 +38,11 @@ COPY --from=openbao-client /bin/bao /usr/local/bin/bao
 COPY --from=recovery-build /out/upload-recovery /usr/local/bin/upload-recovery
 
 WORKDIR /workspace
-COPY --chown=node:node scripts/v2-029/upload-backup.ts scripts/v2-029/upload-rc-external-paths.ts scripts/v2-029/upload-rc-process.ts /workspace/scripts/v2-029/
+COPY --chown=node:node scripts/v2-029/upload-backup.ts scripts/v2-029/upload-rc-external-paths.ts scripts/v2-029/upload-rc-process.ts scripts/v2-029/upload-release-producer-session.ts scripts/v2-029/upload-unique-json.ts /workspace/scripts/v2-029/
 COPY --chown=node:node infra/v2-029-upload-evidence/openbao/operator-command.sh /openbao/config/operator-command.sh
-COPY --chown=node:node infra/v2-029-upload-evidence/openbao/provision-policy.hcl infra/v2-029-upload-evidence/openbao/transit-policy.hcl /openbao/config/
-RUN chmod 0555 /usr/local/bin/upload-recovery /usr/local/bin/pg_dump /usr/local/bin/pg_restore \
+COPY --chown=node:node infra/v2-029-upload-evidence/openbao/provision-policy.hcl infra/v2-029-upload-evidence/openbao/transit-policy.hcl infra/v2-029-upload-evidence/openbao/recovery-openbao.hcl /openbao/config/
+RUN install -d -o node -g node -m 0700 /openbao/file \
+  && chmod 0555 /usr/local/bin/upload-recovery /usr/local/bin/pg_dump /usr/local/bin/pg_restore \
     /usr/local/bin/psql /usr/local/bin/bao /openbao/config/operator-command.sh \
   && pg_dump --version | grep -F 'pg_dump (PostgreSQL) 16.8' \
   && pg_restore --version | grep -F 'pg_restore (PostgreSQL) 16.8' \

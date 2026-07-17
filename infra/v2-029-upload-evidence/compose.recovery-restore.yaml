@@ -1,14 +1,13 @@
+name: ${ZAPNA_V2_029_RECOVERY_PROJECT:?unique clean-room Compose project required}
+
 services:
   restore-reader:
-    image: zapna/v2-029-recovery-tools:restic-0.18.1-age-1.3.1
-    build:
-      context: ../..
-      dockerfile: infra/v2-029-upload-evidence/recovery-tools.Dockerfile
+    image: ${ZAPNA_V2_029_RECOVERY_TOOLS_IMAGE:?immutable recovery-tools name@sha256 digest required}
     platform: linux/amd64
     profiles: ["recovery-restore"]
     user: "1000:1000"
     entrypoint: ["node", "--experimental-strip-types", "/workspace/scripts/v2-029/upload-backup.ts"]
-    command: ["drill", "--clean-room", "--snapshot-report", "/evidence/backup-create.json", "--report", "/evidence/backup-restore-report.json"]
+    command: ["materialize", "--clean-room", "--snapshot-report", "/evidence/backup-create.json", "--report", "/evidence/backup-restore-report.json"]
     environment:
       AWS_SHARED_CREDENTIALS_FILE: /run/secrets/offsite_restore_reader_credentials
       AWS_PROFILE: restore-reader
@@ -17,19 +16,11 @@ services:
       RESTIC_PASSWORD_FILE: /run/secrets/offsite_backup_repository_password
       AWS_CA_BUNDLE: /run/secrets/offsite_backup_ca_cert
       SSL_CERT_FILE: /run/secrets/offsite_backup_ca_cert
-      PGSERVICE: recovery-target
-      PGSERVICEFILE: /run/secrets/upload_recovery_postgres_service
-      BAO_ADDR: https://openbao:8200
-      BAO_CACERT: /run/secrets/internal_ca_cert
     secrets:
       - offsite_restore_reader_credentials
       - offsite_backup_repository
       - offsite_backup_repository_password
       - offsite_backup_ca_cert
-      - upload_restore_operator_authorization
-      - upload_recovery_postgres_service
-      - upload_recovery_variant_origin_curl_config
-      - internal_ca_cert
     volumes:
       - type: bind
         source: ${ZAPNA_V2_029_RECOVERY_CLEAN_ROOM_DIRECTORY:?absolute clean-room directory required}
@@ -37,9 +28,6 @@ services:
       - type: bind
         source: ${ZAPNA_V2_029_RECOVERY_EVIDENCE_DIRECTORY:?absolute recovery evidence directory required}
         target: /evidence
-      - type: bind
-        source: ${ZAPNA_V2_029_RECOVERY_AUTHORITY_DIRECTORY:?absolute attended recovery authority directory required}
-        target: /run/recovery-authority
     read_only: true
     tmpfs:
       - /tmp:size=16m,mode=1770,uid=1000,gid=1000
@@ -49,10 +37,150 @@ services:
       - no-new-privileges:true
     networks:
       - backup-egress
+    restart: "no"
+
+  recovery-runner:
+    image: ${ZAPNA_V2_029_RECOVERY_TOOLS_IMAGE:?immutable recovery-tools name@sha256 digest required}
+    platform: linux/amd64
+    profiles: ["recovery-restore"]
+    user: "1000:1000"
+    depends_on:
+      restore-reader:
+        condition: service_completed_successfully
+      recovery-openbao:
+        condition: service_healthy
+      recovery-postgres:
+        condition: service_healthy
+    entrypoint: ["node", "--experimental-strip-types", "/workspace/scripts/v2-029/upload-backup.ts"]
+    command: ["recover", "--clean-room", "--snapshot-report", "/evidence/backup-create.json", "--report", "/evidence/backup-restore-report.json"]
+    environment:
+      AWS_SHARED_CREDENTIALS_FILE: /run/secrets/upload_recovery_s3_credentials
+      AWS_PROFILE: recovery-runtime
+      AWS_EC2_METADATA_DISABLED: "true"
+      AWS_CA_BUNDLE: /run/secrets/upload_recovery_internal_ca_cert
+      SSL_CERT_FILE: /run/secrets/upload_recovery_internal_ca_cert
+      PGSERVICE: recovery-target
+      PGSERVICEFILE: /run/secrets/upload_recovery_postgres_service
+      BAO_ADDR: https://recovery-openbao:8200
+      BAO_CACERT: /run/secrets/upload_recovery_internal_ca_cert
+      ZAPNA_UPLOAD_RECOVERY_DATABASE_URL_FILE: /run/secrets/upload_recovery_database_url
+      ZAPNA_UPLOAD_RECOVERY_AUTH_REFERENCE_HMAC_SECRET_FILE: /run/secrets/upload_recovery_auth_reference_hmac_secret
+      ZAPNA_UPLOAD_RECOVERY_STORAGE_DRAIN_URL_FILE: /run/secrets/upload_recovery_storage_drain_url
+      ZAPNA_UPLOAD_RECOVERY_OPENBAO_TOKEN_FILE: /run/secrets/upload_recovery_openbao_token
+      ZAPNA_UPLOAD_RECOVERY_OPENBAO_ADDRESS: https://recovery-openbao:8200
+      ZAPNA_UPLOAD_RECOVERY_OPENBAO_CA_FILE: /run/secrets/upload_recovery_internal_ca_cert
+      ZAPNA_CORE_ENVIRONMENT: production
+      ZAPNA_CORE_UPLOAD_S3_REGION: ${ZAPNA_V2_029_RECOVERY_S3_REGION:?recovery S3 region required}
+      ZAPNA_CORE_UPLOAD_S3_BUCKET: ${ZAPNA_V2_029_RECOVERY_S3_BUCKET:?recovery S3 bucket required}
+      ZAPNA_CORE_UPLOAD_S3_KMS_KEY_ID: ${ZAPNA_V2_029_RECOVERY_S3_KMS_KEY_ID:?recovery S3 KMS key ID required}
+      ZAPNA_CORE_UPLOAD_S3_RAW_PREFIX: raw
+      ZAPNA_CORE_UPLOAD_S3_VARIANT_PREFIX: variants
+      ZAPNA_CORE_UPLOAD_S3_ENDPOINT: ${ZAPNA_V2_029_RECOVERY_S3_ENDPOINT:?recovery S3 endpoint required}
+      ZAPNA_CORE_UPLOAD_S3_ADDRESSING_STYLE: ${ZAPNA_V2_029_RECOVERY_S3_ADDRESSING_STYLE:?recovery S3 addressing style required}
+      ZAPNA_CORE_UPLOAD_S3_TLS_CA_FILE: /run/secrets/upload_recovery_internal_ca_cert
+    secrets:
+      - upload_restore_operator_authorization
+      - upload_recovery_postgres_service
+      - upload_recovery_variant_origin_curl_config
+      - upload_recovery_age_identity
+      - upload_recovery_database_url
+      - upload_recovery_auth_reference_hmac_secret
+      - upload_recovery_storage_drain_url
+      - upload_recovery_s3_credentials
+      - upload_recovery_openbao_token
+      - upload_recovery_internal_ca_cert
+    volumes:
+      - type: bind
+        source: ${ZAPNA_V2_029_RECOVERY_CLEAN_ROOM_DIRECTORY:?absolute clean-room directory required}
+        target: /recovery/clean-room
+      - type: bind
+        source: ${ZAPNA_V2_029_RECOVERY_EVIDENCE_DIRECTORY:?absolute recovery evidence directory required}
+        target: /evidence
+      - type: bind
+        source: ${ZAPNA_V2_029_RECOVERY_PRE_AUTHORITY_DIRECTORY:?absolute pre-restart recovery authority directory required}
+        target: /run/recovery-authority/pre
+      - type: bind
+        source: ${ZAPNA_V2_029_RECOVERY_POST_AUTHORITY_DIRECTORY:?absolute post-restart recovery authority directory required}
+        target: /run/recovery-authority/post
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1770,uid=1000,gid=1000
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
       - data
       - kms
       - storage-client
       - variant-origin
+    restart: "no"
+
+  recovery-openbao:
+    image: ${ZAPNA_V2_029_RECOVERY_TOOLS_IMAGE:?immutable recovery-tools name@sha256 digest required}
+    platform: linux/amd64
+    profiles: ["recovery-restore"]
+    user: "1000:1000"
+    entrypoint: ["bao", "server", "-config=/openbao/config/recovery-openbao.hcl"]
+    environment:
+      BAO_ADDR: https://recovery-openbao:8200
+      BAO_CACERT: /run/secrets/upload_recovery_internal_ca_cert
+    secrets:
+      - upload_recovery_internal_ca_cert
+      - upload_recovery_openbao_tls_cert
+      - upload_recovery_openbao_tls_key
+    volumes:
+      - type: volume
+        source: recovery-openbao-data
+        target: /openbao/file
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1770,uid=1000,gid=1000
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "bao status >/dev/null 2>&1; code=$$?; [ $$code -eq 0 ] || [ $$code -eq 2 ]"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+    networks:
+      - kms
+    restart: "no"
+
+  recovery-postgres:
+    image: postgres:16.8-bookworm@sha256:e75c0253ec375a157657c75bbb1705a8bbdd844d5f258973f9e3eb33cfcd9e33
+    platform: linux/amd64
+    profiles: ["recovery-restore"]
+    user: "999:999"
+    environment:
+      POSTGRES_DB: zapna_recovery
+      POSTGRES_USER: zapna_recovery
+      POSTGRES_PASSWORD_FILE: /run/secrets/upload_recovery_postgres_superuser_password
+    secrets:
+      - upload_recovery_postgres_superuser_password
+    volumes:
+      - type: volume
+        source: recovery-postgres-data
+        target: /var/lib/postgresql/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1770,uid=999,gid=999
+      - /var/run/postgresql:size=4m,mode=0770,uid=999,gid=999
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready --username zapna_recovery --dbname zapna_recovery"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+    networks:
+      - data
     restart: "no"
 
 secrets:
@@ -68,10 +196,28 @@ secrets:
     file: ${ZAPNA_V2_029_UPLOAD_RESTORE_OPERATOR_AUTHORIZATION_FILE:?absolute restore operator authorization path required}
   upload_recovery_postgres_service:
     file: ${ZAPNA_V2_029_UPLOAD_RECOVERY_POSTGRES_SERVICE_FILE:?absolute target PostgreSQL service file required}
+  upload_recovery_postgres_superuser_password:
+    file: ${ZAPNA_V2_029_UPLOAD_RECOVERY_POSTGRES_SUPERUSER_PASSWORD_FILE:?absolute recovery PostgreSQL superuser password path required}
   upload_recovery_variant_origin_curl_config:
     file: ${ZAPNA_V2_029_UPLOAD_RECOVERY_VARIANT_ORIGIN_CURL_CONFIG_FILE:?absolute target variant-origin curl config required}
-  internal_ca_cert:
-    file: ${ZAPNA_V2_029_INTERNAL_CA_CERT_FILE:?absolute internal CA certificate path required}
+  upload_recovery_age_identity:
+    file: ${ZAPNA_V2_029_UPLOAD_RECOVERY_AGE_IDENTITY_FILE:?absolute recovery age identity path required}
+  upload_recovery_database_url:
+    file: ${ZAPNA_V2_029_UPLOAD_RECOVERY_DATABASE_URL_FILE:?absolute recovery database URL path required}
+  upload_recovery_auth_reference_hmac_secret:
+    file: ${ZAPNA_V2_029_UPLOAD_RECOVERY_AUTH_REFERENCE_HMAC_SECRET_FILE:?absolute recovery auth-reference HMAC secret path required}
+  upload_recovery_storage_drain_url:
+    file: ${ZAPNA_V2_029_UPLOAD_RECOVERY_STORAGE_DRAIN_URL_FILE:?absolute recovery storage drain URL path required}
+  upload_recovery_s3_credentials:
+    file: ${ZAPNA_V2_029_UPLOAD_RECOVERY_S3_CREDENTIALS_FILE:?absolute recovery S3 credentials path required}
+  upload_recovery_openbao_token:
+    file: ${ZAPNA_V2_029_UPLOAD_RECOVERY_OPENBAO_TOKEN_FILE:?absolute recovery OpenBao token path required}
+  upload_recovery_internal_ca_cert:
+    file: ${ZAPNA_V2_029_UPLOAD_RECOVERY_INTERNAL_CA_CERT_FILE:?absolute recovery internal CA certificate path required}
+  upload_recovery_openbao_tls_cert:
+    file: ${ZAPNA_V2_029_UPLOAD_RECOVERY_OPENBAO_TLS_CERT_FILE:?absolute recovery OpenBao TLS certificate path required}
+  upload_recovery_openbao_tls_key:
+    file: ${ZAPNA_V2_029_UPLOAD_RECOVERY_OPENBAO_TLS_KEY_FILE:?absolute recovery OpenBao TLS key path required}
 
 networks:
   backup-egress: {}
@@ -80,6 +226,12 @@ networks:
   kms:
     internal: true
   storage-client:
-    internal: true
+    name: ${ZAPNA_V2_029_RECOVERY_STORAGE_CLIENT_NETWORK:?external clean-room storage-client network required}
+    external: true
   variant-origin:
-    internal: true
+    name: ${ZAPNA_V2_029_RECOVERY_VARIANT_ORIGIN_NETWORK:?external clean-room variant-origin network required}
+    external: true
+
+volumes:
+  recovery-openbao-data: {}
+  recovery-postgres-data: {}

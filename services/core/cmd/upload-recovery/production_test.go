@@ -1194,6 +1194,7 @@ func validBackupCreateReportJSON(t *testing.T) []byte {
 			{CommandID: "backup.restic_version", ExitCode: 0},
 			{CommandID: "backup.keyring_escrow_encrypted", ExitCode: 0},
 			{CommandID: "backup.snapshot_created", ExitCode: 0},
+			{CommandID: "backup.snapshot_selected", ExitCode: 0},
 			{CommandID: "backup.repository_checked", ExitCode: 0},
 		},
 	})
