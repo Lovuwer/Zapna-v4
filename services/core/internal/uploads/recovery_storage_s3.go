@@ -169,6 +169,38 @@ func (adapter *S3RecoveryAdapter) RestorePending(
 	return adapter.restoreRaw(ctx, referenceContext, input.Object)
 }
 
+func (adapter *S3RecoveryAdapter) RestoreAbsentPending(
+	ctx context.Context,
+	referenceContext storageReferenceContext,
+) ([]byte, error) {
+	if adapter == nil || adapter.recoveryClient == nil || adapter.keyring == nil ||
+		ctx == nil || referenceContext.Phase != storageReferencePending ||
+		validateStorageReferenceContext(referenceContext) != nil {
+		return nil, ErrRecoveryProvider
+	}
+	objectKey, err := recoveryAbsentPendingObjectKey(adapter.config.RawPrefix, referenceContext)
+	if err != nil {
+		return nil, ErrRecoveryProvider
+	}
+	reference := storageReference{
+		Provider: "s3", Bucket: adapter.config.Bucket, ObjectKey: objectKey,
+	}
+	sealed, err := adapter.keyring.seal(referenceContext, reference)
+	if err != nil {
+		return nil, ErrRecoveryProvider
+	}
+	observation, err := adapter.ObservePending(
+		ctx,
+		referenceContext,
+		sealed,
+		MaxBytesForKind(referenceContext.Kind),
+	)
+	if err != nil || observation.Present {
+		return nil, ErrRecoveryProvider
+	}
+	return sealed, nil
+}
+
 func (adapter *S3RecoveryAdapter) RestoreFinalized(
 	ctx context.Context,
 	referenceContext storageReferenceContext,
@@ -491,6 +523,31 @@ func recoveryRawObjectKey(
 		string(referenceContext.Kind),
 		string(referenceContext.Phase),
 		contentSHA256,
+	} {
+		if err := writeUint32Bytes(digest, []byte(field)); err != nil {
+			return "", ErrRecoveryProvider
+		}
+	}
+	return prefix + "/recovery/" + hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+func recoveryAbsentPendingObjectKey(
+	prefix string,
+	referenceContext storageReferenceContext,
+) (string, error) {
+	if !canonicalObjectPrefix(prefix) ||
+		referenceContext.Phase != storageReferencePending ||
+		validateStorageReferenceContext(referenceContext) != nil {
+		return "", ErrRecoveryProvider
+	}
+	digest := sha256.New()
+	for _, field := range []string{
+		"zapna.upload.recovery-absent-pending.v1",
+		referenceContext.Scope.TenantID,
+		referenceContext.Scope.StoreID,
+		referenceContext.Scope.OutletID,
+		referenceContext.UploadID,
+		string(referenceContext.Kind),
 	} {
 		if err := writeUint32Bytes(digest, []byte(field)); err != nil {
 			return "", ErrRecoveryProvider

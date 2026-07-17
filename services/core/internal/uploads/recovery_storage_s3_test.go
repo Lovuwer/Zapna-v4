@@ -67,6 +67,37 @@ func TestS3RecoveryAdapterRestoresFinalizedWithExactProviderVerification(t *test
 	}
 }
 
+func TestS3RecoveryAdapterResealsAbsentPendingWithoutProviderWrite(t *testing.T) {
+	referenceContext := storageReferenceContext{
+		Scope: recoveryS3TestScope(), UploadID: "44444444-4444-4444-8444-444444444444",
+		Kind: KindStockSheet, Phase: storageReferencePending,
+	}
+	client := &recoveryS3Client{
+		recordingS3ObjectClient: recordingS3ObjectClient{
+			headErr: &smithy.GenericAPIError{Code: "NotFound"},
+		},
+	}
+	adapter, keyring := newRecoveryS3TestAdapter(t, client)
+
+	sealed, err := adapter.RestoreAbsentPending(context.Background(), referenceContext)
+	if err != nil {
+		t.Fatalf("restore absent pending: %v", err)
+	}
+	reference, err := keyring.open(referenceContext, sealed)
+	if err != nil {
+		t.Fatalf("open absent pending reference: %v", err)
+	}
+	if reference.VersionID != "" ||
+		!strings.HasPrefix(reference.ObjectKey, "raw/recovery/") ||
+		len(strings.TrimPrefix(reference.ObjectKey, "raw/recovery/")) != 64 {
+		t.Fatalf("absent pending reference = %#v", reference)
+	}
+	if len(client.headInputs) != 1 || client.putInput != nil || client.deleteInput != nil {
+		t.Fatalf("absent pending touched provider bytes: head=%d put=%#v delete=%#v",
+			len(client.headInputs), client.putInput, client.deleteInput)
+	}
+}
+
 func TestS3RecoveryAdapterDeletesCapturedVersionWhenVerificationFails(t *testing.T) {
 	body := []byte("sku,stock\none,4\n")
 	digest := sha256.Sum256(body)
