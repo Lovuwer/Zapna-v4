@@ -103,6 +103,8 @@ Exact scanned files:
 - `services/core/migrations/202607120029_v2_029_idempotency_response_bytes.sql`
 - `services/core/migrations/202607130001_v2_029_variant_storage_reference.sql`
 - `services/core/migrations/202607140029_v2_029_internal_route_registry.sql`
+- `services/core/migrations/202607180029_v2_029_internal_route_registry.sql`
+- `services/core/migrations/202607180030_v2_029_upload_maintenance.sql`
 
 ## Allowed Historical References
 

@@ -454,10 +454,10 @@ test("V2-029 protected producer and documented final commands require external a
   assert.match(baseline, /--deny-self-hosted-runners/);
   assert.match(baseline, /git rev-parse "\$trusted_workflow_sha:\.github\/workflows\/v2-029-independent-review\.yml"/);
   assert.doesNotMatch(baseline, /reviewer_subject:a\.reviewer_subject/);
-  for (const plan of [plan00, plan09]) {
-    assert.match(plan, /--phase final --mode evaluate[^\n]*--trusted-attestation\s+[^\n]+--trusted-attestation-metadata\s+/);
-    assert.match(plan, /--phase final --mode validate[^\n]*--trusted-attestation\s+[^\n]+--trusted-attestation-metadata\s+/);
-  }
+  assert.match(plan09, /--phase final --mode evaluate[^\n]*--trusted-attestation\s+[^\n]+--trusted-attestation-metadata\s+/);
+  assert.match(plan09, /--phase final --mode validate[^\n]*--trusted-attestation\s+[^\n]+--trusted-attestation-metadata\s+/);
+  assert.match(plan00, /Plan 09 is the sole authority for independent review[\s\S]*final evaluate\/validate commands/i);
+  assert.doesNotMatch(plan00, /--phase final --mode (?:evaluate|validate)/);
   assert.match(plan09, /must first land unchanged on the trusted `main` default branch/i);
   assert.match(plan09, /current V2-029 PR remains draft/i);
   assert.match(plan09, /gh run download \$reviewRunId --name \$artifactName/);
