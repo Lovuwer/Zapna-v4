@@ -39,6 +39,14 @@ at the same time.
   vague "handle edge cases" instructions in production-facing work.
 - Do not claim completion until verification has actually run.
 
+## Long-Term Maintainability
+
+Long term maintainability is a core priority. If you add new functionality,
+first check if there is shared logic that can be extracted to a separate
+module. Duplicate logic across multiple files is a code smell and should be
+avoided. Don't be afraid to change existing code. Don't take shortcuts by just
+adding local logic to solve a problem.
+
 ## Verification Before Completion
 
 Every implementation agent must use the `verification-before-completion`
@@ -55,6 +63,26 @@ For every completed task, record:
 
 If a required verification command cannot run, the task is blocked, not done.
 Agent confidence is not evidence. Previous output is not fresh evidence.
+
+## MODEL-ORCHESTRATION: Agent And Model Workflow
+
+Before selecting models, dispatching implementation or review agents,
+adjudicating findings, or deciding production readiness, read
+[`docs/agent-guides/model-orchestration.md`](docs/agent-guides/model-orchestration.md).
+
+- GPT-5.6 is the default implementation owner.
+- Terra owns architecture, source authority, material-finding adjudication, and
+  independent production-readiness decisions.
+- Luna owns forensic code, security, concurrency, failure-path, test, and
+  evidence review.
+- Never use GPT-5.4 or GPT-5.5 for any repository task.
+- Use deterministic checks without agent review for trivial non-behavioral
+  changes.
+- Reviewer findings must be reproduced or proven before repair.
+- Reviewers cannot approve their own implementation.
+- Parallelize independent work, but serialize overlapping edits and
+  resource-contended verification.
+- Only material P0-P2 findings restart a repair and fresh-review loop.
 
 ## Code Review Model Policy
 

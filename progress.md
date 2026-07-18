@@ -6,15 +6,24 @@
 
 This direction is a required design and review gate for all remaining work. In particular, the SQL-contract verifier must be implemented as a deep reusable module under `tools/gate-runner`, not as more V2-033-local regex or slicing logic in `scripts/repo/db-gate.ts` or `scripts/repo/db-gate.test.mjs`.
 
-## Current Resume Point: Plans 09-16 Complete; Plan 17 Upstream-Gated
+## Current Resume Point: Plans 09-16 Complete; Plans 17-20 Stage-Authorized
+
+On 2026-07-18 the user explicitly overrode the Plan 17 production-certification
+dependency for development and staging preparation only. Local accepted
+`main` commit `209041191e9e4c24a3beb2cba68b4c7d7776205c` contains the completed
+V2-029 implementation and review-clean local/cloud synthetic evidence and was
+merged into this branch at `4a6a16c`. V2-029 remains uncertified for real
+production: Plan 08 live evidence and Plan 09 production review are blocked.
+The override authorizes V2-033 Plans 17-20 only; it does not authorize Plan 21,
+does not permit `APPROVE_PRODUCTION_READY`, and PR #4 remains draft.
 
 V2-029 PR #3 merged into `main` at
 `ab7847b5c0e9926d768c8d34a4aea689a4a452af`. Its accepted
 `UploadReadinessService.ReadyForParse` DTO and verified
 `ReadyStockSheetSourceService.Open` byte source satisfy the V2-033 Plan 09/11
 dependency without exposing storage authority. Plans 09-16 are complete on
-draft PR #4. Stop before Plan 17 until refreshed `main` contains the remaining
-V2-029 production-readiness completion and the integration gate is rerun.
+draft PR #4. The explicit stage-use override above supersedes the former Plan
+17 pause while preserving every production-readiness blocker.
 
 Plans 09-10 are complete and independently review-clean at
 `44ddf7387728e959499ca36265a253e19ba13458`. The production route now uses the
@@ -68,8 +77,8 @@ numeric PII removal outside the barcode field. Luna auth R2, Terra R4, and Luna
 privacy R4 report no unresolved P0-P2 findings and unanimously return
 `APPROVE_SLICE_SCOPE` with `BLOCK_NOT_PRODUCTION_READY`. The full finding and
 repair history plus exact bounded command ledger is under
-`reviews/15-handoffs/`. Do not start Plan 17 until refreshed `main` contains the
-remaining V2-029 completion and the combined integration gate authorizes it.
+`reviews/15-handoffs/`. Plans 17-20 proceed only under the explicit stage-use
+override above; Plan 21 remains blocked.
 
 The latest PR #4 GitHub Actions run for head
 `9106d1af04e421e9063eba1a000a5e600b96f911`

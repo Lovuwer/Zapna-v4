@@ -27,7 +27,7 @@
 - Auth/capability/audit: V2-026; use existing capability metadata, protected-route guard, support case binding, and audit writers.
 - Route/OpenAPI/generated clients: V2-050; use `RouteRecord`, `/v1`, internal API versioning, OpenAPI snapshots, and the existing TypeScript client.
 - Release evidence/gates: V2-001/V2-004/V2-050 tooling under `scripts/repo`, `scripts/launch`, and `docs/release/production-readiness`.
-- Upload dependency: V2-029 clean `stock_sheet` readiness DTO and verified byte source. The ready DTO intentionally carries no internal `scan_state`; parse-start consumes metadata only, and the Plan 11 worker alone drains/checks the byte source. PR #3 merged this contract into `main` at `ab7847b5c0e9926d768c8d34a4aea689a4a452af`, so Plans 09-16 are unblocked. Plan 17 remains blocked until the remaining V2-029 production-readiness work is complete and merged.
+- Upload dependency: V2-029 clean `stock_sheet` readiness DTO and verified byte source. The ready DTO intentionally carries no internal `scan_state`; parse-start consumes metadata only, and the Plan 11 worker alone drains/checks the byte source. PR #3 merged this contract into `main` at `ab7847b5c0e9926d768c8d34a4aea689a4a452af`, so Plans 09-16 are unblocked. On 2026-07-18 the user explicitly authorized a stage-use override for Plans 17-20 against local accepted `main` commit `209041191e9e4c24a3beb2cba68b4c7d7776205c`: V2-029 is implementation-complete and usable for development, synthetic/local integration, and staging preparation, while its Plan 08 live evidence and Plan 09 production certification remain blocked. This override is not production approval, cannot support Plan 21, and keeps PR #4 draft.
 - Downstream contract owners: V2-035 receives scrubbed samples only; V2-025 receives staged references and safe candidate values only; V2-024 remains canonical after approved apply.
 - Forbidden/deferred foundation: V2-048 is not a Phase 1 dependency. No new route, auth, flag, upload, event, retention, adapter, or catalog foundation is introduced.
 
@@ -92,7 +92,7 @@ Plan 02 R1 then returned `BLOCK_SLICE_SCOPE` because its exhaustive evidence sti
 | 11-12 | Exact-run tenant-derived River worker, verified-source spooling, and atomic finalization/supersession | Retry/partial-write/concurrency/recovery review (`xhigh`) | 05, 07, 09 approved; V2-004 River schema provisioned externally |
 | 13-14 | Safe summary and staged-row read APIs | Raw-value/support/pagination review (`xhigh`) | 11 approved |
 | 15-16 | Scrubbed sample and staged-ref handoffs | Privacy/authority/service-auth review (`xhigh`) | 11 approved |
-| 17-18 | OpenAPI, generated client, drift/forbidden gates | Contract/source-truth review (`high`) | 09, 13, 15 approved; remaining V2-029 production-readiness completion merged |
+| 17-18 | OpenAPI, generated client, drift/forbidden gates | Contract/source-truth review (`high`) | 09, 13, 15 approved; user-authorized development/staging override at local `main` `2090411`; V2-029 production certification remains a Plan 21 blocker |
 | 19-20 | Observability, privacy, rollback and evidence | Operational production-risk review (`xhigh`) | 01-18 approved |
 | 21 | Independent full production-readiness review | Final verdict only | 01-20 approved |
 
