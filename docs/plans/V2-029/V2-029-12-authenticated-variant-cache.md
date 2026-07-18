@@ -216,12 +216,12 @@ preserved:
   security, observability, and diff gates only. Do not start the clean final
   stack or run Plan 00's full suite; Plan 08 owns the one live session and Plan
   09 executes Plan 00's sole frozen pre-review block once.
-- [ ] Record detailed commands, exits, reviewed SHA, reviews, and blockers only in
+- [x] Record detailed commands, exits, reviewed SHA, reviews, and blockers only in
   `plan-12-verification.md`; Plan 00's ledger keeps the mutable status/commit
   summary.
-- [ ] Obtain fresh independent Luna and Terra review, repair confirmed material
+- [x] Obtain fresh independent Luna and Terra review, repair confirmed material
   findings test-first, and rerun affected gates.
-- [ ] Mark Plan 12 implementation-complete/review-clean after focused evidence is
+- [x] Mark Plan 12 implementation-complete/review-clean after focused evidence is
   clean. Leave live-evidence status for Plan 08's consolidated session.
 
 ## Acceptance Criteria

@@ -4,7 +4,7 @@ Date: 2026-07-18
 
 ## Scope and authority
 
-- Reviewed implementation SHA (`V0`):
+- Plan 13 reviewed implementation SHA:
   `481ed88e1acd0799f3e4b9706b888cc4ef139e20`.
 - Branch: `codex/v2-029-completion`.
 - Owning plan:

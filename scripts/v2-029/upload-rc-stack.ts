@@ -6,6 +6,7 @@ import {
   openSync,
   readFileSync,
   readdirSync,
+  writeFileSync,
 } from "node:fs";
 import process from "node:process";
 import { basename, dirname, join, resolve } from "node:path";
@@ -29,6 +30,7 @@ import {
   parseReleaseStackRunProof,
   readBoundedJSONArtifact,
   releaseArtifactFiles,
+  requireRollbackDrillReport,
   requireReleaseDownReport,
   type StackRunProof,
   validSyntheticTestUpReport,
@@ -68,6 +70,53 @@ import {
 } from "./upload-rc-seaweed-patch.ts";
 
 export { verifyComposeModel } from "./upload-rc-compose-policy.ts";
+
+const coreContainerInspectFormat = '{"container_id":{{json .Id}},"image_id":{{json .Image}}}';
+const rollbackDrillBinaryPath = "/usr/local/bin/upload-rollback-drill";
+const rollbackDrillContainerReportPath = "/tmp/rollback-drill-report.json";
+
+export const uploadRCRecoveryBackupEnvironmentVariables = [
+  "ZAPNA_V2_029_MAINTENANCE_EPOCH",
+  "ZAPNA_V2_029_OFFSITE_BACKUP_CA_CERT_FILE",
+  "ZAPNA_V2_029_OFFSITE_BACKUP_REPOSITORY_FILE",
+  "ZAPNA_V2_029_OFFSITE_BACKUP_REPOSITORY_PASSWORD_FILE",
+  "ZAPNA_V2_029_OFFSITE_BACKUP_WRITER_CREDENTIALS_FILE",
+  "ZAPNA_V2_029_POSTGRES_CREDENTIALS_FILE",
+  "ZAPNA_V2_029_RECOVERY_EVIDENCE_DIRECTORY",
+  "ZAPNA_V2_029_RECOVERY_ROOT_DIRECTORY",
+  "ZAPNA_V2_029_RECOVERY_TOOLS_IMAGE",
+  "ZAPNA_V2_029_SOURCE_LEASE_ID",
+  "ZAPNA_V2_029_UPLOAD_BACKUP_AGE_RECIPIENTS_FILE",
+  "ZAPNA_V2_029_UPLOAD_BACKUP_SERVICE_AUTHORIZATION_FILE",
+  "ZAPNA_V2_029_UPLOAD_DEPLOYMENT_INVENTORY_FILE",
+  "ZAPNA_V2_029_UPLOAD_OPENBAO_SNAPSHOT_TOKEN_FILE",
+  "ZAPNA_V2_029_UPLOAD_PRE_EPOCH_POLICY_FILE",
+  "ZAPNA_V2_029_UPLOAD_STORAGE_DRAIN_URL_FILE",
+] as const;
+
+const forbiddenRecoveryAuthorityDuplicates = [
+  "ZAPNA_V2_029_CORE_ENVIRONMENT",
+  "ZAPNA_V2_029_OPENBAO_ADDRESS",
+  "ZAPNA_V2_029_UPLOAD_S3_ADDRESSING_STYLE",
+  "ZAPNA_V2_029_UPLOAD_S3_BUCKET",
+  "ZAPNA_V2_029_UPLOAD_S3_ENDPOINT",
+  "ZAPNA_V2_029_UPLOAD_S3_KMS_KEY_ID",
+  "ZAPNA_V2_029_UPLOAD_S3_REGION",
+  "ZAPNA_V2_029_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE",
+] as const;
+
+const canonicalRecoveryRuntimeEnvironment = {
+  ZAPNA_V2_029_CORE_ENVIRONMENT: "local",
+  ZAPNA_V2_029_OPENBAO_ADDRESS: "https://openbao:8200",
+  ZAPNA_V2_029_UPLOAD_S3_ADDRESSING_STYLE: "path",
+  ZAPNA_V2_029_UPLOAD_S3_ENDPOINT: "https://storage-ingress:8333",
+  ZAPNA_V2_029_UPLOAD_S3_REGION: "self-hosted-region",
+} as const;
+
+const exactUploadProviderEnvironmentKeys = [
+  "ZAPNA_TEST_S3_BUCKET",
+  "ZAPNA_TEST_S3_KMS_KEY_ID",
+] as const;
 
 function renderSyntheticCompose(baseComposePath: string, testComposePath: string): ComposePolicyReport {
   const syntheticRoot = resolve(repoRoot(), "..", "v2-029-synthetic-compose-verify");
@@ -598,6 +647,7 @@ function runCLI(args: string[]): number {
 function runProductionReleaseCLI(args: string[]): number {
   const command = args[0] ?? "invalid";
   const compose = valueAfter(args, "--compose");
+  const recoveryCompose = valueAfter(args, "--recovery-compose");
   const secretsRoot = valueAfter(args, "--deployment-secrets-root");
   const reportFile = valueAfter(args, "--report-file");
   const stackReportFile = valueAfter(args, "--stack-report-file");
@@ -610,11 +660,21 @@ function runProductionReleaseCLI(args: string[]): number {
           command, "--compose", compose, "--deployment-secrets-root", secretsRoot,
           "--stack-report-file", stackReportFile, "--report-file", reportFile,
         ])
+        : command === "release-rollback-drill"
+          ? compose && secretsRoot && stackReportFile && reportFile && matchesExactOperatorArgs(args, [
+            command, "--compose", compose, "--deployment-secrets-root", secretsRoot,
+            "--stack-report-file", stackReportFile, "--report-file", reportFile,
+          ])
         : command === "release-variant-origin"
           ? compose && secretsRoot && reportFile && matchesExactOperatorArgs(args, [
             command, "--require-cache-disabled", "--compose", compose,
             "--deployment-secrets-root", secretsRoot, "--report-file", reportFile,
           ])
+          : command === "release-backup"
+            ? compose && recoveryCompose && secretsRoot && matchesExactOperatorArgs(args, [
+              command, "--compose", compose, "--recovery-compose", recoveryCompose,
+              "--deployment-secrets-root", secretsRoot, "--report", "json",
+            ])
           : false;
   if (!exact || !compose || !secretsRoot) return writeOperatorCLIError(command, "cli.arguments");
   const composePath = resolve(compose);
@@ -648,8 +708,17 @@ function runProductionReleaseCLI(args: string[]): number {
       report = executeProductionReleaseUp(composePath, reportFile, preflight.environment);
     } else if (command === "release-capabilities" && stackReportFile && reportFile) {
       report = executeProductionReleaseCapabilities(composePath, stackReportFile, reportFile, preflight.environment);
+    } else if (command === "release-rollback-drill" && stackReportFile && reportFile) {
+      report = executeProductionRollbackDrill(composePath, stackReportFile, reportFile, preflight.environment);
     } else if (command === "release-variant-origin" && reportFile) {
       report = executeProductionReleaseVariantOrigin(composePath, reportFile, preflight.environment);
+    } else if (command === "release-backup" && recoveryCompose) {
+      report = executeProductionRecoveryBackup(
+        composePath,
+        resolve(recoveryCompose),
+        preflight.environment,
+        process.env,
+      );
     } else {
       throw new Error("release command arguments are invalid");
     }
@@ -658,6 +727,178 @@ function runProductionReleaseCLI(args: string[]): number {
   } catch {
     return writeOperatorCLIError(command, "release.preflight");
   }
+}
+
+function executeProductionRollbackDrill(
+  composePath: string,
+  stackReportFile: string,
+  reportFile: string,
+  environment: NodeJS.ProcessEnv,
+): Record<string, unknown> {
+  const target = canonicalExternalReportPath(reportFile, repoRoot());
+  const root = canonicalExternalRoot(dirname(stackReportFile), repoRoot(), { mustExist: true });
+  if (root !== target.root || basename(stackReportFile) !== "rc-stack-report.json" ||
+    basename(target.path) !== "rollback-drill-report.json") {
+    throw new Error("rollback drill report authority is invalid");
+  }
+  const authority = loadReleaseStackRunProof(resolve(stackReportFile));
+  verifyCurrentStackRunProof(composePath, environment, authority.proof);
+  const commandEnvironment = sanitizedDeploymentToolEnvironment(environment);
+  const containerID = authority.proof.core_runtime_proof.container_id;
+  const prepare = runFixedCommand({
+    phase_id: "release.rollback_drill_prepare",
+    executable: "docker",
+    argv: ["exec", containerID, "rm", "-f", rollbackDrillContainerReportPath],
+    environment: commandEnvironment,
+  });
+  if (prepare.exitCode !== 0) throw new Error("rollback drill preparation failed");
+  const result = runFixedCommand({
+    phase_id: "release.rollback_drill",
+    executable: "docker",
+    argv: [
+      "exec", containerID, "/bin/sh", "/usr/local/bin/run-rollback-drill.sh",
+      "--stack-run-proof-sha256", authority.proofSHA256,
+      "--report", rollbackDrillContainerReportPath,
+    ],
+    environment: commandEnvironment,
+  });
+  const read = runFixedCommand({
+    phase_id: "release.rollback_drill_report_read",
+    executable: "docker",
+    argv: ["exec", containerID, "cat", rollbackDrillContainerReportPath],
+    environment: commandEnvironment,
+  });
+  const cleanup = runFixedCommand({
+    phase_id: "release.rollback_drill_cleanup",
+    executable: "docker",
+    argv: ["exec", containerID, "rm", "-f", rollbackDrillContainerReportPath],
+    environment: commandEnvironment,
+  });
+  if (read.exitCode !== 0 || read.stdout.length === 0 || cleanup.exitCode !== 0) {
+    throw new Error("rollback drill report transfer failed");
+  }
+  writeFileSync(target.path, read.stdout, { encoding: "utf8", flag: "wx", mode: 0o600 });
+  verifyCurrentStackRunProof(composePath, environment, authority.proof);
+  const report = readBoundedJSONArtifact(target.path);
+  requireRollbackDrillReport(report, authority.proofSHA256);
+  if (result.exitCode !== 0) throw new Error("rollback drill failed");
+  return report as Record<string, unknown>;
+}
+
+export type ProductionRecoveryBackupCommandOptions = {
+  composePath: string;
+  recoveryComposePath: string;
+  callerEnvironment: NodeJS.ProcessEnv;
+  deploymentEnvironment: NodeJS.ProcessEnv;
+};
+
+export function buildProductionRecoveryBackupCommands(
+  options: ProductionRecoveryBackupCommandOptions,
+): FixedCommand[] {
+  const expectedDeploymentVariables = Object.values(uploadRCDeploymentSecretEnvironment).sort();
+  if (JSON.stringify(Object.keys(options.deploymentEnvironment).sort()) !== JSON.stringify(expectedDeploymentVariables)) {
+    throw new Error("deployment environment inventory is invalid");
+  }
+  const recoveryEnvironment: NodeJS.ProcessEnv = {};
+  for (const name of uploadRCRecoveryBackupEnvironmentVariables) {
+    const value = options.callerEnvironment[name];
+    if (typeof value !== "string" || value.length === 0) {
+      throw new Error("recovery environment is incomplete");
+    }
+    recoveryEnvironment[name] = value;
+  }
+  if (forbiddenRecoveryAuthorityDuplicates.some((name) => options.callerEnvironment[name] !== undefined)) {
+    throw new Error("caller-controlled recovery authority duplicates are forbidden");
+  }
+  const providerEnvironment = readCanonicalUploadProviderEnvironment(
+    options.deploymentEnvironment.ZAPNA_V2_029_UPLOAD_PROVIDER_ENVIRONMENT_FILE,
+  );
+  Object.assign(recoveryEnvironment, canonicalRecoveryRuntimeEnvironment, {
+    ZAPNA_V2_029_UPLOAD_S3_BUCKET: providerEnvironment.ZAPNA_TEST_S3_BUCKET,
+    ZAPNA_V2_029_UPLOAD_S3_KMS_KEY_ID: providerEnvironment.ZAPNA_TEST_S3_KMS_KEY_ID,
+  });
+  if (!/^[^\s@]+@sha256:[a-f0-9]{64}$/.test(recoveryEnvironment.ZAPNA_V2_029_RECOVERY_TOOLS_IMAGE ?? "")) {
+    throw new Error("recovery tools image is not immutable");
+  }
+  const environment = sanitizedDeploymentToolEnvironment(options.callerEnvironment, {
+    ...recoveryEnvironment,
+    ...options.deploymentEnvironment,
+  });
+  const command = (
+    phase_id: string,
+    profile: string,
+    tail: string[],
+  ): FixedCommand => ({
+    phase_id,
+    executable: "docker",
+    argv: [
+      ...dockerComposePrefix({
+        composePath: options.composePath,
+        composePaths: [options.composePath, options.recoveryComposePath],
+      }, [profile]),
+      ...tail,
+    ],
+    environment,
+  });
+  return [
+    command("release.backup_source_export", "recovery-backup", ["run", "--rm", "source-export"]),
+    command("release.backup_writer", "recovery-backup", ["run", "--rm", "--no-deps", "backup-writer"]),
+    command("release.backup_cleanup_resume", "recovery-cleanup-resume", ["run", "--rm", "cleanup-resumer"]),
+    command("release.backup_source_resume", "recovery-resume", ["run", "--rm", "source-resume"]),
+  ];
+}
+
+function readCanonicalUploadProviderEnvironment(path: string | undefined): Record<typeof exactUploadProviderEnvironmentKeys[number], string> {
+  if (typeof path !== "string" || path.length === 0) {
+    throw new Error("canonical upload provider environment path is missing");
+  }
+  const source = readFileSync(path, "utf8");
+  if (Buffer.byteLength(source) > 1024 || !source.endsWith("\n")) {
+    throw new Error("canonical upload provider environment is invalid");
+  }
+  const entries = source.trimEnd().split("\n").map((line) => {
+    const separator = line.indexOf("=");
+    if (separator <= 0) throw new Error("canonical upload provider environment is invalid");
+    return [line.slice(0, separator), line.slice(separator + 1)] as const;
+  });
+  const values = Object.fromEntries(entries);
+  if (entries.length !== exactUploadProviderEnvironmentKeys.length ||
+    JSON.stringify(Object.keys(values).sort()) !== JSON.stringify([...exactUploadProviderEnvironmentKeys].sort()) ||
+    values.ZAPNA_TEST_S3_BUCKET !== "zapna-private-uploads" ||
+    values.ZAPNA_TEST_S3_KMS_KEY_ID !== "zapna-v2-029-upload") {
+    throw new Error("canonical upload provider environment is invalid");
+  }
+  return values as Record<typeof exactUploadProviderEnvironmentKeys[number], string>;
+}
+
+function executeProductionRecoveryBackup(
+  composePath: string,
+  recoveryComposePath: string,
+  deploymentEnvironment: NodeJS.ProcessEnv,
+  callerEnvironment: NodeJS.ProcessEnv,
+): Record<string, unknown> {
+  const expectedRecoveryCompose = join(repoRoot(), "infra/v2-029-upload-evidence/compose.recovery-backup.yaml");
+  if (recoveryComposePath !== expectedRecoveryCompose) throw new Error("recovery Compose authority is invalid");
+  const commands = buildProductionRecoveryBackupCommands({
+    composePath,
+    recoveryComposePath,
+    callerEnvironment,
+    deploymentEnvironment: releaseDeploymentPathEnvironment(deploymentEnvironment),
+  });
+  return executeProductionRecoveryBackupCommands(commands);
+}
+
+export function executeProductionRecoveryBackupCommands(
+  commands: FixedCommand[],
+  run: (command: FixedCommand) => FixedCommandResult = runFixedCommand,
+): Record<string, unknown> {
+  const phases: OperatorPhase[] = [];
+  for (const command of commands) {
+    const result = run(command);
+    phases.push({ phase_id: command.phase_id, ok: result.exitCode === 0, exit_code: result.exitCode });
+    if (result.exitCode !== 0) break;
+  }
+  return operatorReport("release-backup", phases);
 }
 
 function productionReleasePreflight(composePath: string, secretsRoot: string): { environment: NodeJS.ProcessEnv } {
@@ -1040,7 +1281,7 @@ function captureStackRunProof(
   const ps = runChecked({
     phase_id: "release.seaweed_runtime",
     executable: "docker",
-    argv: [...dockerComposePrefix({ composePath }, ["operator-bootstrap"]), "ps", "--format", "json", "seaweed"],
+    argv: [...dockerComposePrefix({ composePath }, ["operator-bootstrap"]), "ps", "--no-trunc", "--format", "json", "seaweed"],
     environment,
   });
   const runtime = parseReleaseSeaweedRuntime(ps);
@@ -1050,8 +1291,9 @@ function captureStackRunProof(
   const binarySHA256 = verifyWeedBinarySHA256Output(runChecked(
     seaweedRuntimeBinaryHashCommand(environment, "release.seaweed_runtime_binary", runtime.containerID),
   ));
+  const coreRuntime = captureCoreRuntimeProof(composePath, environment, runtime.projectName);
   const proof: StackRunProof = {
-    schema_version: "v2-029.stack-run-proof.v1",
+    schema_version: "v2-029.stack-run-proof.v2",
     stack_run_id: `run-${randomBytes(16).toString("hex")}`,
     compose_sha256: createHash("sha256").update(readFileSync(composePath)).digest("hex"),
     project_name: runtime.projectName,
@@ -1063,6 +1305,7 @@ function captureStackRunProof(
       running_image_id: runningImageID,
       weed_binary_sha256: binarySHA256,
     },
+    core_runtime_proof: coreRuntime,
   };
   requireSeaweedRuntimeProof(proof.seaweed_runtime_proof);
   return proof;
@@ -1082,7 +1325,7 @@ function verifyCurrentStackRunProof(
     argv: [...dockerComposePrefix({
       composePath,
       projectName: expected.project_name,
-    }, ["operator-bootstrap"]), "ps", "--format", "json", "seaweed"],
+    }, ["operator-bootstrap"]), "ps", "--no-trunc", "--format", "json", "seaweed"],
     environment,
   });
   const runtime = parseReleaseSeaweedRuntime(ps);
@@ -1100,6 +1343,8 @@ function verifyCurrentStackRunProof(
     binarySHA256 !== expected.seaweed_runtime_proof.weed_binary_sha256) {
     throw new Error("release runtime proof drifted");
   }
+  const observedCore = captureCoreRuntimeProof(composePath, environment, expected.project_name);
+  verifyCoreRuntimeObservation(expected.core_runtime_proof, observedCore);
   return true;
 }
 
@@ -1122,6 +1367,100 @@ function parseReleaseSeaweedRuntime(source: string): {
     throw new Error("release runtime output is invalid");
   }
   return { projectName: record.Project, containerName: record.Name, containerID: record.ID };
+}
+
+function captureCoreRuntimeProof(
+  composePath: string,
+  environment: NodeJS.ProcessEnv,
+  projectName: string,
+): StackRunProof["core_runtime_proof"] {
+  const source = runChecked({
+    phase_id: "release.core_runtime",
+    executable: "docker",
+    argv: [...dockerComposePrefix({ composePath, projectName }), "ps", "--no-trunc", "--format", "json", "core"],
+    environment,
+  });
+  const runtime = parseReleaseServiceRuntime(source, "core");
+  if (runtime.projectName !== projectName) throw new Error("release core project identity drifted");
+  const runningImageID = verifySeaweedRuntimeImageInspectionOutput(runChecked({
+    phase_id: "release.core_runtime_image",
+    executable: "docker",
+    argv: ["container", "inspect", "--format", coreContainerInspectFormat, runtime.containerID],
+    environment,
+  }), runtime.containerID);
+  const rollbackBinarySHA256 = parseRollbackBinarySHA256(runChecked({
+    phase_id: "release.rollback_binary",
+    executable: "docker",
+    argv: ["exec", runtime.containerID, "sha256sum", rollbackDrillBinaryPath],
+    environment,
+  }));
+  const runtimeEnvironment = parseCoreRuntimeEnvironment(runChecked({
+    phase_id: "release.core_environment",
+    executable: "docker",
+    argv: ["exec", runtime.containerID, "printenv", "ZAPNA_CORE_ENVIRONMENT"],
+    environment,
+  }));
+  return {
+    container_id: runtime.containerID,
+    running_image_id: runningImageID,
+    rollback_binary_sha256: rollbackBinarySHA256,
+    environment: runtimeEnvironment,
+  };
+}
+
+function parseReleaseServiceRuntime(source: string, service: string): {
+  projectName: string;
+  containerName: string;
+  containerID: string;
+} {
+  if (!/^[a-z0-9][a-z0-9_.-]{0,127}$/.test(service) ||
+    source.length < 2 || source.length > 32 * 1024 || !source.endsWith("\n") ||
+    source.endsWith("\n\n") || source.includes("\r")) {
+    throw new Error("release service runtime output is invalid");
+  }
+  const parsed: unknown = JSON.parse(source.trim());
+  const value = Array.isArray(parsed) && parsed.length === 1 ? parsed[0] : parsed;
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("release service runtime output is invalid");
+  }
+  const record = value as Record<string, unknown>;
+  if (typeof record.Project !== "string" || !/^[a-z0-9][a-z0-9_.-]{0,127}$/.test(record.Project) ||
+    typeof record.Name !== "string" || !/^[a-z0-9][a-z0-9_.-]{0,127}$/.test(record.Name) ||
+    typeof record.ID !== "string" || !/^[a-f0-9]{64}$/.test(record.ID) ||
+    record.Service !== service || record.State !== "running" || record.Health !== "healthy") {
+    throw new Error("release service runtime output is invalid");
+  }
+  return { projectName: record.Project, containerName: record.Name, containerID: record.ID };
+}
+
+function parseRollbackBinarySHA256(source: string): string {
+  const match = new RegExp(`^([a-f0-9]{64})  ${rollbackDrillBinaryPath}\\n$`).exec(source);
+  if (match === null) throw new Error("rollback drill binary identity is invalid");
+  return match[1];
+}
+
+function parseCoreRuntimeEnvironment(source: string): "staging" {
+  if (source !== "staging\n") throw new Error("release core runtime environment is invalid");
+  return "staging";
+}
+
+export function verifyCoreRuntimeObservation(
+  expected: StackRunProof["core_runtime_proof"],
+  observed: StackRunProof["core_runtime_proof"],
+): true {
+  const valid = (value: StackRunProof["core_runtime_proof"]) =>
+    /^[a-f0-9]{64}$/.test(value.container_id) &&
+    /^sha256:[a-f0-9]{64}$/.test(value.running_image_id) &&
+    /^[a-f0-9]{64}$/.test(value.rollback_binary_sha256) &&
+    value.environment === "staging";
+  if (!valid(expected) || !valid(observed) ||
+    observed.container_id !== expected.container_id ||
+    observed.running_image_id !== expected.running_image_id ||
+    observed.rollback_binary_sha256 !== expected.rollback_binary_sha256 ||
+    observed.environment !== expected.environment) {
+    throw new Error("release core runtime proof drifted");
+  }
+  return true;
 }
 
 function releaseStackAuthority(stackReportFile: string, reportFile: string): {

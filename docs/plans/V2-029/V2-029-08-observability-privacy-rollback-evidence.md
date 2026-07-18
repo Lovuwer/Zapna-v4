@@ -96,6 +96,23 @@ review/evaluate/validate/PR artifact workflow (Plan 09).
 - [ ] Rollback preserves rows, audit, idempotency, quarantine, versioned objects,
   OpenBao state, and backup history; guarded resume requires fresh mechanical
   evidence.
+- [ ] The rollback drill seeds and verifies an exact nonzero V2-024 published
+  commerce sentinel inventory before its preservation snapshot. Empty-before
+  and empty-after state cannot satisfy catalog/checkout preservation, and
+  adversarial mutation of each owned table must fail the check.
+- [ ] The drill seeds an actually due processing item, proves the
+  processing-to-ready transition is blocked while rollback guards are active,
+  restores a known recovery-permitting guard state, and then mechanically
+  observes the real production worker processor recover the item to `ready`.
+  The drill must finally restore and verify the operator's exact pre-drill guard
+  state even when that state was empty or disabled. Raw resume/complete queries,
+  a leased or merely unchanged row, or recovery performed while the effective
+  public-variant guard is still disabled cannot satisfy worker-recovery
+  evidence. Adversarial tests must cover stale fences and every owned
+  category/product/listing/stock/ledger mutation, missing-row, and extra-row
+  case. Recovery work and final operator-guard restoration must use independent
+  bounded cleanup contexts, so a hung or deadline-exhausting worker recovery
+  cannot consume the budget reserved for restoring the exact operator state.
 
 ### Task 3: Mechanical Provider, Scanner, Origin, And Access Evidence
 
@@ -129,6 +146,13 @@ review/evaluate/validate/PR artifact workflow (Plan 09).
   generated secrets and `compose.test.yaml` cannot close release readiness.
 - [ ] Use the smoke-mode and accepted-artifact inventory defined by Plan 13
   Task 6; do not maintain a duplicate list here.
+- [ ] Bind the live stack proof to the actual runtime environment and the exact
+  rollback producer image. Production export accepts only a runtime-proven
+  `staging` environment; `local` authority is confined to the synthetic test
+  override. The base production Compose must also satisfy every staging startup
+  invariant, including a persistent compatibility-telemetry backend; relabeling
+  a local-mode configuration as staging is invalid. Rebuilding or replacing the
+  proven producer after `release-up` invalidates the proof.
 - [ ] Extend security/evidence registries for `--spec V2-029` and reject stale,
   secret-bearing, high-cardinality, or non-allowlisted artifacts.
 
@@ -159,6 +183,17 @@ $plan08DeploymentSecretsRoot = $env:ZAPNA_V2_029_DEPLOYMENT_SECRETS_ROOT
 if (!$plan08DeploymentSecretsRoot -or !(Test-Path -LiteralPath $plan08DeploymentSecretsRoot -PathType Container)) {
   throw 'ZAPNA_V2_029_DEPLOYMENT_SECRETS_ROOT must name the externally provisioned deployment secrets directory'
 }
+$plan08OffsiteTargetEvidence = $env:ZAPNA_V2_029_OFFSITE_TARGET_EVIDENCE_FILE
+if (!$plan08OffsiteTargetEvidence -or !(Test-Path -LiteralPath $plan08OffsiteTargetEvidence -PathType Leaf)) {
+  throw 'ZAPNA_V2_029_OFFSITE_TARGET_EVIDENCE_FILE must name the attended external offsite-target attestation'
+}
+$plan08LiveSmokeFixtureRoot = $env:ZAPNA_V2_029_LIVE_SMOKE_FIXTURE_ROOT
+if (!$plan08LiveSmokeFixtureRoot -or !(Test-Path -LiteralPath $plan08LiveSmokeFixtureRoot -PathType Container)) {
+  throw 'ZAPNA_V2_029_LIVE_SMOKE_FIXTURE_ROOT must name a fresh external private live-smoke export directory'
+}
+if ((Get-ChildItem -LiteralPath $plan08LiveSmokeFixtureRoot -Force | Measure-Object).Count -ne 0) {
+  throw 'ZAPNA_V2_029_LIVE_SMOKE_FIXTURE_ROOT must be empty before the current session'
+}
 $plan08RunID = [guid]::NewGuid().ToString()
 $plan08Base = Join-Path $env:TEMP "v2-029-plan-08-$plan08RunID"
 $plan08ArtifactRoot = "$plan08Base-artifacts"
@@ -171,26 +206,39 @@ if (!$recoverySourceCeremony -or !(Test-Path -LiteralPath $recoverySourceCeremon
 $recoveryPreAuthorityRoot = "$plan08Base-recovery-pre-authority"
 $recoveryPostAuthorityRoot = "$plan08Base-recovery-post-authority"
 $recoveryCleanRoomRoot = "$plan08Base-recovery-clean-room"
-New-Item -ItemType Directory -Path $recoveryPreAuthorityRoot,$recoveryPostAuthorityRoot,$recoveryCleanRoomRoot | Out-Null
+$recoverySourceRoot = "$plan08Base-recovery-source"
+New-Item -ItemType Directory -Path $recoveryPreAuthorityRoot,$recoveryPostAuthorityRoot,$recoveryCleanRoomRoot,$recoverySourceRoot | Out-Null
+$recoveryComplete = $false
+if ($env:OS -ne 'Windows_NT') {
+  Invoke-CheckedNative { chmod 700 $plan08ArtifactRoot $recoveryPreAuthorityRoot $recoveryPostAuthorityRoot $recoveryCleanRoomRoot $recoverySourceRoot }
+}
 $recoverySourceCopy = Join-Path $recoveryPostAuthorityRoot 'openbao-source-ceremony.json'
 Copy-Item -LiteralPath $recoverySourceCeremony -Destination $recoverySourceCopy
 if ($env:OS -ne 'Windows_NT') { Invoke-CheckedNative { chmod 600 $recoverySourceCopy } }
 $env:ZAPNA_V2_029_RECOVERY_PROJECT = "v2-029-materialize-$plan08RunID"
 $env:ZAPNA_V2_029_RECOVERY_CLEAN_ROOM_DIRECTORY = $recoveryCleanRoomRoot
 $env:ZAPNA_V2_029_RECOVERY_EVIDENCE_DIRECTORY = $plan08ArtifactRoot
+$env:ZAPNA_V2_029_RECOVERY_ROOT_DIRECTORY = $recoverySourceRoot
 $env:ZAPNA_V2_029_RECOVERY_PRE_AUTHORITY_DIRECTORY = $recoveryPreAuthorityRoot
 $env:ZAPNA_V2_029_RECOVERY_POST_AUTHORITY_DIRECTORY = $recoveryPostAuthorityRoot
 Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts release-preflight --compose infra/v2-029-upload-evidence/compose.yaml --deployment-secrets-root $plan08DeploymentSecretsRoot --report json }
 try {
   Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts release-up --compose infra/v2-029-upload-evidence/compose.yaml --deployment-secrets-root $plan08DeploymentSecretsRoot --report-file (Join-Path $plan08ArtifactRoot 'rc-stack-report.json') }
   Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts release-capabilities --compose infra/v2-029-upload-evidence/compose.yaml --deployment-secrets-root $plan08DeploymentSecretsRoot --stack-report-file (Join-Path $plan08ArtifactRoot 'rc-stack-report.json') --report-file (Join-Path $plan08ArtifactRoot 'provider-capabilities.json') }
+  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts release-rollback-drill --compose infra/v2-029-upload-evidence/compose.yaml --deployment-secrets-root $plan08DeploymentSecretsRoot --stack-report-file (Join-Path $plan08ArtifactRoot 'rc-stack-report.json') --report-file (Join-Path $plan08ArtifactRoot 'rollback-drill-report.json') }
   Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts release-variant-origin --require-cache-disabled --compose infra/v2-029-upload-evidence/compose.yaml --deployment-secrets-root $plan08DeploymentSecretsRoot --report-file (Join-Path $plan08ArtifactRoot 'variant-origin-report.json') }
-  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-backup.ts verify-target --require-offsite-evidence docs/release/production-readiness/v2-029/offsite-target-evidence.json --report (Join-Path $plan08ArtifactRoot 'backup-target-report.json') }
-  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-backup.ts create --workdir /recovery/staging --report (Join-Path $plan08ArtifactRoot 'backup-create.json') }
+  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-backup.ts verify-target --require-offsite-evidence $plan08OffsiteTargetEvidence --report (Join-Path $plan08ArtifactRoot 'backup-target-report.json') }
+  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts release-backup --compose infra/v2-029-upload-evidence/compose.yaml --recovery-compose infra/v2-029-upload-evidence/compose.recovery-backup.yaml --deployment-secrets-root $plan08DeploymentSecretsRoot --report json }
+  $sourceCleanupEvidence = Join-Path $plan08ArtifactRoot 'source-cleanup.json'
+  if (!(Test-Path -LiteralPath $sourceCleanupEvidence -PathType Leaf)) { throw 'guarded source resume requires source-cleanup evidence' }
+  Remove-Item -LiteralPath $sourceCleanupEvidence -Force
+  if (Test-Path -LiteralPath $sourceCleanupEvidence) { throw 'private source-cleanup evidence removal failed' }
   Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-recovery-openbao-restart.ts orchestrate --evidence-root $plan08ArtifactRoot --pre-authority-root $recoveryPreAuthorityRoot --post-authority-root $recoveryPostAuthorityRoot }
+  $recoveryComplete = $true
+  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-smoke-export.ts --artifact-root $plan08ArtifactRoot --fixture-root $plan08LiveSmokeFixtureRoot --window v2-029-rc-001 --environment staging --actor-role role:sre_oncall --report json }
   foreach ($mode in @('upload-provider-contract','upload-scanner-outage','upload-rollback','upload-kms-outage','upload-backup-restore','upload-host-recovery')) {
     $requestID = 'req_v2_029_' + ($mode -replace '-', '_') + '_001'
-    $expectedFixture = "docs/release/production-readiness/v2-029/evidence/$mode.fixture.json"
+    $expectedFixture = Join-Path $plan08LiveSmokeFixtureRoot "$mode.fixture.json"
     $expectedResult = "docs/release/production-readiness/v2-029/evidence/$mode.v2-029-rc-001.json"
     $externalReport = Join-Path $plan08ArtifactRoot "smoke-$mode.json"
     Invoke-CheckedNative { node --experimental-strip-types scripts/launch/smoke.ts --spec V2-029 --window v2-029-rc-001 --env staging --mode $mode --actor-role role:sre_oncall --request-id $requestID --expected-fixture $expectedFixture --expected-result $expectedResult --report-file $externalReport --forbid-repository-write --report json }
@@ -199,9 +247,13 @@ try {
   try {
     Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts release-down --compose infra/v2-029-upload-evidence/compose.yaml --deployment-secrets-root $plan08DeploymentSecretsRoot --report-file (Join-Path $plan08ArtifactRoot 'rc-stack-cleanup.json') }
   } finally {
-    foreach ($privateRoot in @($recoveryPreAuthorityRoot,$recoveryPostAuthorityRoot,$recoveryCleanRoomRoot)) {
-      if (Test-Path -LiteralPath $privateRoot) { Remove-Item -LiteralPath $privateRoot -Recurse -Force }
-      if (Test-Path -LiteralPath $privateRoot) { throw "Plan 08 private recovery cleanup failed: $privateRoot" }
+    if ($recoveryComplete) {
+      foreach ($privateRoot in @($recoveryPreAuthorityRoot,$recoveryPostAuthorityRoot,$recoveryCleanRoomRoot,$recoverySourceRoot)) {
+        if (Test-Path -LiteralPath $privateRoot) { Remove-Item -LiteralPath $privateRoot -Recurse -Force }
+        if (Test-Path -LiteralPath $privateRoot) { throw "Plan 08 completed recovery cleanup failed: $privateRoot" }
+      }
+    } else {
+      Write-Warning "Plan 08 recovery is incomplete; retain private retry authority: source=$recoverySourceRoot pre=$recoveryPreAuthorityRoot post=$recoveryPostAuthorityRoot cleanroom=$recoveryCleanRoomRoot. Resume only with the attended recovery procedure."
     }
   }
 }

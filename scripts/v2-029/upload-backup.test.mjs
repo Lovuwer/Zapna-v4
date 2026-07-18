@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,12 +33,29 @@ const resticVersion = "restic 0.18.1 compiled with go1.23.4 on linux/amd64\n";
 const ageVersion = "v1.3.1\n";
 const recoveryToolsImage = `registry.example.test/zapna/v2-029-recovery-tools@sha256:${"c".repeat(64)}`;
 process.env.ZAPNA_V2_029_RECOVERY_TOOLS_IMAGE = recoveryToolsImage;
+const targetEvidenceBooleanKeys = [
+  "tls_verified",
+  "private_target",
+  "versioning_enabled",
+  "endpoint_distinct",
+  "host_distinct",
+  "failure_domain_distinct",
+  "credential_sets_distinct",
+  "writer_prefix_scoped",
+  "writer_lock_delete_only",
+  "pruner_attended_off_primary",
+  "pruner_absent_from_production_host",
+  "pruner_protected_versions_preserved",
+  "restore_reader_read_only_no_lock",
+  "production_objects_unreadable",
+  "target_admin_denied",
+];
 
 test("verify-target accepts only privacy-safe independent-target evidence", async (t) => {
   const fixture = await makeFixture(t);
   const evidenceFile = join(fixture.root, "offsite-target-evidence.json");
   const reportFile = join(fixture.root, "backup-target-report.json");
-  writeFileSync(evidenceFile, `${JSON.stringify(targetEvidence())}\n`);
+  writeFileSync(evidenceFile, `${JSON.stringify(targetEvidence())}\n`, { mode: 0o600 });
 
   const report = verifyBackupTarget({ evidenceFile, reportFile, repoRoot });
   const repeated = verifyBackupTarget({ evidenceFile, reportFile, repoRoot });
@@ -42,14 +69,20 @@ test("verify-target accepts only privacy-safe independent-target evidence", asyn
   assert.doesNotMatch(retained, /endpoint|credential|sha256|\/tmp|\\temp/i);
 });
 
-test("verify-target rejects shared failure domains, credentials, privacy fields, and wrong tool identities", async (t) => {
+test("verify-target rejects false for every required offsite-attestation boolean", async (t) => {
+  const fixture = await makeFixture(t);
+  for (const key of targetEvidenceBooleanKeys) {
+    const evidenceFile = join(fixture.root, `${key}.json`);
+    const reportFile = join(fixture.root, `${key}-report.json`);
+    writeFileSync(evidenceFile, `${JSON.stringify({ ...targetEvidence(), [key]: false })}\n`, { mode: 0o600 });
+    assert.throws(() => verifyBackupTarget({ evidenceFile, reportFile, repoRoot }), key);
+    assert.equal(existsSync(reportFile), false, key);
+  }
+});
+
+test("verify-target rejects wrong tool identities and secret-bearing evidence", async (t) => {
   const fixture = await makeFixture(t);
   const cases = [
-    ["endpoint", { endpoint_distinct: false }],
-    ["host", { host_distinct: false }],
-    ["failure-domain", { failure_domain_distinct: false }],
-    ["credentials", { credential_sets_distinct: false }],
-    ["writer-delete", { writer_lock_delete_only: false }],
     ["mutable-image", { recovery_tools_image: "registry.example.test/zapna/v2-029-recovery-tools:latest" }],
     ["image-mismatch", { recovery_tools_image: `registry.example.test/zapna/other@sha256:${"d".repeat(64)}` }],
     ["secret-bearing", { endpoint: "https://backup.example.invalid" }],
@@ -57,13 +90,13 @@ test("verify-target rejects shared failure domains, credentials, privacy fields,
   for (const [name, changes] of cases) {
     const evidenceFile = join(fixture.root, `${name}.json`);
     const reportFile = join(fixture.root, `${name}-report.json`);
-    writeFileSync(evidenceFile, `${JSON.stringify({ ...targetEvidence(), ...changes })}\n`);
+    writeFileSync(evidenceFile, `${JSON.stringify({ ...targetEvidence(), ...changes })}\n`, { mode: 0o600 });
     assert.throws(() => verifyBackupTarget({ evidenceFile, reportFile, repoRoot }));
     assert.equal(existsSync(reportFile), false);
   }
   const evidenceFile = join(fixture.root, "missing-image-authority.json");
   const reportFile = join(fixture.root, "missing-image-authority-report.json");
-  writeFileSync(evidenceFile, `${JSON.stringify(targetEvidence())}\n`);
+  writeFileSync(evidenceFile, `${JSON.stringify(targetEvidence())}\n`, { mode: 0o600 });
   delete process.env.ZAPNA_V2_029_RECOVERY_TOOLS_IMAGE;
   try {
     assert.throws(() => verifyBackupTarget({ evidenceFile, reportFile, repoRoot }));
@@ -71,6 +104,82 @@ test("verify-target rejects shared failure domains, credentials, privacy fields,
     process.env.ZAPNA_V2_029_RECOVERY_TOOLS_IMAGE = recoveryToolsImage;
   }
   assert.equal(existsSync(reportFile), false);
+});
+
+test("verify-target rejects duplicate-key offsite evidence", async (t) => {
+  const fixture = await makeFixture(t);
+  const evidenceFile = join(fixture.root, "duplicate-target-admin.json");
+  const reportFile = join(fixture.root, "duplicate-target-admin-report.json");
+  const source = JSON.stringify(targetEvidence()).replace(
+    '"target_admin_denied":true',
+    '"target_admin_denied":false,"target_admin_denied":true',
+  );
+  writeFileSync(evidenceFile, `${source}\n`, { mode: 0o600 });
+  assert.throws(() => verifyBackupTarget({ evidenceFile, reportFile, repoRoot }), /duplicate/i);
+  assert.equal(existsSync(reportFile), false);
+});
+
+test("verify-target requires a private external no-follow bounded evidence snapshot", async (t) => {
+  const fixture = await makeFixture(t);
+  const reportFor = (name) => join(fixture.root, `${name}-report.json`);
+  const source = `${JSON.stringify(targetEvidence())}\n`;
+
+  const checkoutEvidence = join(repoRoot, `.v2-029-offsite-evidence-${randomUUID()}.json`);
+  writeFileSync(checkoutEvidence, source, { mode: 0o600 });
+  t.after(() => rmSync(checkoutEvidence, { force: true }));
+  assert.throws(() => verifyBackupTarget({
+    evidenceFile: checkoutEvidence,
+    reportFile: reportFor("checkout-local"),
+    repoRoot,
+  }));
+
+  if (process.platform !== "win32") {
+    const worldReadable = join(fixture.root, "world-readable.json");
+    writeFileSync(worldReadable, source, { mode: 0o644 });
+    chmodSync(worldReadable, 0o644);
+    assert.throws(() => verifyBackupTarget({
+      evidenceFile: worldReadable,
+      reportFile: reportFor("world-readable"),
+      repoRoot,
+    }));
+
+    const symlinkTarget = join(fixture.root, "symlink-target.json");
+    const symlinkEvidence = join(fixture.root, "symlink-evidence.json");
+    writeFileSync(symlinkTarget, source, { mode: 0o600 });
+    symlinkSync(symlinkTarget, symlinkEvidence, "file");
+    assert.throws(() => verifyBackupTarget({
+      evidenceFile: symlinkEvidence,
+      reportFile: reportFor("symlink"),
+      repoRoot,
+    }));
+
+    const swappedEvidence = join(fixture.root, "swapped-evidence.json");
+    const replacementEvidence = join(fixture.root, "replacement-evidence.json");
+    writeFileSync(swappedEvidence, source, { mode: 0o600 });
+    writeFileSync(replacementEvidence, source, { mode: 0o600 });
+    assert.throws(() => verifyBackupTarget({
+      evidenceFile: swappedEvidence,
+      reportFile: reportFor("path-swap"),
+      repoRoot,
+    }, {
+      afterEvidenceOpen: () => {
+        unlinkSync(swappedEvidence);
+        renameSync(replacementEvidence, swappedEvidence);
+      },
+    }));
+  }
+
+  const oversizedEvidence = join(fixture.root, "oversized-evidence.json");
+  writeFileSync(oversizedEvidence, "x".repeat((32 * 1024) + 1), { mode: 0o600 });
+  assert.throws(() => verifyBackupTarget({
+    evidenceFile: oversizedEvidence,
+    reportFile: reportFor("oversized"),
+    repoRoot,
+  }));
+
+  for (const name of ["checkout-local", "world-readable", "symlink", "path-swap", "oversized"]) {
+    assert.equal(existsSync(reportFor(name)), false, name);
+  }
 });
 
 test("create binds the exact restic snapshot privately after a unique-tag query", async (t) => {

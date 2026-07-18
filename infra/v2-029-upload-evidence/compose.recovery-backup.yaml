@@ -60,6 +60,7 @@ services:
       - no-new-privileges:true
     networks:
       - data
+      - kms
       - storage-client
     restart: "no"
 
@@ -218,7 +219,7 @@ secrets:
   upload_s3_credentials:
     file: ${ZAPNA_V2_029_UPLOAD_S3_CREDENTIALS_FILE:?absolute upload S3 credentials path required}
   upload_storage_reference_keyring:
-    file: ${ZAPNA_V2_029_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE:?absolute storage reference keyring path required}
+    file: ${ZAPNA_V2_029_UPLOAD_STORAGE_REF_KEYRING_FILE:?absolute canonical storage reference keyring path required}
   upload_storage_drain_url:
     file: ${ZAPNA_V2_029_UPLOAD_STORAGE_DRAIN_URL_FILE:?absolute storage drain URL path required}
   upload_openbao_snapshot_token:
@@ -241,4 +242,5 @@ secrets:
 networks:
   backup-egress: {}
   data: {}
+  kms: {}
   storage-client: {}

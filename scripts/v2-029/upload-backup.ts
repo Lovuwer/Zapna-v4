@@ -1,7 +1,9 @@
 import {
   chmodSync,
   closeSync,
+  constants,
   existsSync,
+  fstatSync,
   fsyncSync,
   linkSync,
   lstatSync,
@@ -14,7 +16,15 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import { basename, dirname, isAbsolute, join, parse, relative, resolve } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  posix as posixPath,
+  resolve,
+  win32 as win32Path,
+} from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
@@ -26,6 +36,7 @@ import {
   type FixedCommandResult,
 } from "./upload-rc-process.ts";
 import { recordReleaseProducerArtifact } from "./upload-release-producer-session.ts";
+import { parseUniqueJSON } from "./upload-unique-json.ts";
 
 const maximumInputBytes = 32 * 1024;
 const maximumReportBytes = 16 * 1024;
@@ -89,6 +100,9 @@ LIMIT 1;
 type Check = { rule_id: string; ok: true };
 type CommandExit = { command_id: string; exit_code: 0 };
 type ToolVersions = { restic: "0.18.1"; age: "1.3.1" };
+type EvidenceSnapshotDependencies = {
+  afterEvidenceOpen?: () => void;
+};
 
 export type BackupDependencies = {
   run: (command: FixedCommand) => FixedCommandResult;
@@ -164,6 +178,27 @@ type TargetEvidence = {
   target_admin_denied: true;
   recovery_tools_image: string;
 };
+type TargetEvidenceBooleanKey = {
+  [Key in keyof TargetEvidence]: TargetEvidence[Key] extends true ? Key : never;
+}[keyof TargetEvidence];
+const targetEvidenceBooleanRequirements = {
+  tls_verified: true,
+  private_target: true,
+  versioning_enabled: true,
+  endpoint_distinct: true,
+  host_distinct: true,
+  failure_domain_distinct: true,
+  credential_sets_distinct: true,
+  writer_prefix_scoped: true,
+  writer_lock_delete_only: true,
+  pruner_attended_off_primary: true,
+  pruner_absent_from_production_host: true,
+  pruner_protected_versions_preserved: true,
+  restore_reader_read_only_no_lock: true,
+  production_objects_unreadable: true,
+  target_admin_denied: true,
+} satisfies Record<TargetEvidenceBooleanKey, true>;
+const targetEvidenceBooleanKeys = Object.keys(targetEvidenceBooleanRequirements) as TargetEvidenceBooleanKey[];
 
 type BackupInputEvidence = {
   schema_version: "v2-029.backup-input.v1";
@@ -297,9 +332,13 @@ export function verifyBackupTarget(options: {
   evidenceFile: string;
   reportFile: string;
   repoRoot: string;
-}): BackupTargetReport {
+}, snapshotDependencies: EvidenceSnapshotDependencies = {}): BackupTargetReport {
   const reportPath = externalReportPath(options.reportFile, options.repoRoot);
-  const evidence = requireTargetEvidence(readBoundedJSON(options.evidenceFile));
+  const evidence = requireTargetEvidence(readPrivateExternalEvidenceJSON(
+    options.evidenceFile,
+    options.repoRoot,
+    snapshotDependencies,
+  ));
   const expectedRecoveryToolsImage = process.env.ZAPNA_V2_029_RECOVERY_TOOLS_IMAGE;
   if (expectedRecoveryToolsImage === undefined ||
       !isImmutableImageReference(expectedRecoveryToolsImage) ||
@@ -1546,16 +1585,14 @@ function finalizeRecoveryAuthority(
 
 function requireTargetEvidence(value: unknown): TargetEvidence {
   const keys = [
-    "schema_version", "tls_verified", "private_target", "versioning_enabled", "endpoint_distinct",
-    "host_distinct", "failure_domain_distinct", "credential_sets_distinct", "writer_prefix_scoped",
-    "writer_lock_delete_only", "pruner_attended_off_primary", "pruner_absent_from_production_host",
-    "pruner_protected_versions_preserved", "restore_reader_read_only_no_lock",
-    "production_objects_unreadable", "target_admin_denied", "recovery_tools_image",
+    "schema_version",
+    ...targetEvidenceBooleanKeys,
+    "recovery_tools_image",
   ];
   requireExactObject(value, keys);
   const record = value as Record<string, unknown>;
   if (record.schema_version !== "v2-029.offsite-target-evidence.v1" ||
-      keys.slice(1, -2).some((key) => record[key] !== true) ||
+      targetEvidenceBooleanKeys.some((key) => record[key] !== targetEvidenceBooleanRequirements[key]) ||
       typeof record.recovery_tools_image !== "string") {
     throw new Error("offsite target evidence is invalid");
   }
@@ -1648,7 +1685,7 @@ function requireSnapshotAuthority(value: unknown): SnapshotAuthority {
       typeof record.snapshot_id !== "string" || !/^[a-f0-9]{64}$/.test(record.snapshot_id) ||
       typeof record.tag !== "string" ||
       !new RegExp(`^${snapshotTagPrefix}[a-f0-9-]{36}$`).test(record.tag) ||
-      typeof record.source_root !== "string" || record.source_root !== resolve(record.source_root)) {
+      typeof record.source_root !== "string" || !isCanonicalPortableAbsolutePath(record.source_root)) {
     throw new Error("backup snapshot authority is invalid");
   }
   return record as unknown as SnapshotAuthority;
@@ -1672,7 +1709,7 @@ function requireRecoverySession(value: unknown): RecoverySession {
   if (!/^[a-f0-9]{64}$/.test(record.snapshot_binding_sha256) ||
       !/^[a-f0-9]{64}$/.test(record.snapshot_id) ||
       !record.snapshot_tag.startsWith(snapshotTagPrefix) ||
-      resolve(record.source_root) !== record.source_root) {
+      !isCanonicalPortableAbsolutePath(record.source_root)) {
     throw new Error("recovery session is invalid");
   }
   return record as unknown as RecoverySession;
@@ -2213,6 +2250,67 @@ function isImmutableImageReference(value: string): boolean {
     !matched[1].endsWith("/") && !matched[1].endsWith(":");
 }
 
+function readPrivateExternalEvidenceJSON(
+  path: string,
+  repoRoot: string,
+  dependencies: EvidenceSnapshotDependencies,
+): unknown {
+  const evidencePath = externalReportPath(path, repoRoot);
+  const parent = lstatSync(dirname(evidencePath));
+  if (parent.isSymbolicLink() || !parent.isDirectory() ||
+      (process.platform !== "win32" && (parent.mode & 0o077) !== 0)) {
+    throw new Error("offsite target evidence parent is not private");
+  }
+  const flags = constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW);
+  let descriptor: number | undefined;
+  let source: string | undefined;
+  try {
+    descriptor = openSync(evidencePath, flags);
+    const before = fstatSync(descriptor);
+    const namedBefore = lstatSync(evidencePath);
+    if (!before.isFile() || before.size < 2 || before.size > maximumInputBytes ||
+        (process.platform !== "win32" && (before.mode & 0o077) !== 0) ||
+        namedBefore.isSymbolicLink() || !namedBefore.isFile() ||
+        evidenceStatIdentity(before) !== evidenceStatIdentity(namedBefore) ||
+        !samePath(realpathSync(evidencePath), evidencePath)) {
+      throw new Error("offsite target evidence file is invalid");
+    }
+    dependencies.afterEvidenceOpen?.();
+    const bytes = readFileSync(descriptor);
+    const after = fstatSync(descriptor);
+    const namedAfter = lstatSync(evidencePath);
+    if (bytes.length !== before.size ||
+        evidenceStatIdentity(before) !== evidenceStatIdentity(after) ||
+        namedAfter.isSymbolicLink() || !namedAfter.isFile() ||
+        evidenceStatIdentity(after) !== evidenceStatIdentity(namedAfter) ||
+        !samePath(realpathSync(evidencePath), evidencePath)) {
+      throw new Error("offsite target evidence changed while being read");
+    }
+    source = bytes.toString("utf8");
+  } finally {
+    if (descriptor !== undefined) closeSync(descriptor);
+  }
+  if (source === undefined) throw new Error("offsite target evidence snapshot is incomplete");
+  try {
+    return parseUniqueJSON(source);
+  } catch {
+    throw new Error("backup JSON evidence is invalid or contains duplicate keys");
+  }
+}
+
+function evidenceStatIdentity(stat: {
+  dev: number | bigint;
+  ino: number | bigint;
+  mode: number;
+  nlink: number;
+  size: number;
+  mtimeMs: number;
+  ctimeMs: number;
+}): string {
+  const stableFields = [stat.ino, stat.mode, stat.nlink, stat.size, stat.mtimeMs, stat.ctimeMs];
+  return (process.platform === "win32" ? stableFields : [stat.dev, ...stableFields]).join(":");
+}
+
 function readBoundedJSON(path: string, maximumBytes = maximumInputBytes): unknown {
   requireRegularFile(path, maximumBytes);
   const source = readFileSync(path, "utf8");
@@ -2493,12 +2591,19 @@ function cleanupRecoveryPrivateState(
 }
 
 function restoredSnapshotRoot(cleanRoom: string, sourceRoot: string): string {
-  const absolute = resolve(sourceRoot);
-  const suffix = relative(parse(absolute).root, absolute);
-  if (!suffix || suffix.startsWith("..") || resolve(parse(absolute).root, suffix) !== absolute) {
+  if (!isCanonicalPortableAbsolutePath(sourceRoot)) throw new Error("backup source root is invalid");
+  const pathAPI = posixPath.isAbsolute(sourceRoot) ? posixPath : win32Path;
+  const suffix = pathAPI.relative(pathAPI.parse(sourceRoot).root, sourceRoot);
+  const segments = suffix.split(/[\\/]+/);
+  if (!suffix || segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
     throw new Error("backup source root is invalid");
   }
-  return join(cleanRoom, suffix);
+  return join(cleanRoom, ...segments);
+}
+
+function isCanonicalPortableAbsolutePath(value: string): boolean {
+  return (posixPath.isAbsolute(value) && posixPath.normalize(value) === value) ||
+    (win32Path.isAbsolute(value) && win32Path.normalize(value) === value);
 }
 
 function requireCanonicalSessionID(value: string): void {

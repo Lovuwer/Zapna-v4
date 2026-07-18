@@ -35,6 +35,12 @@ export function normalizeGeneratedText(value) {
   return value.replace(/\r\n?/g, "\n");
 }
 
+export function dockerUserArgs() {
+  return typeof process.getuid === "function" && typeof process.getgid === "function"
+    ? ["--user", `${process.getuid()}:${process.getgid()}`]
+    : [];
+}
+
 export async function verifyV2029SQLCArchitecture(
   coreRoot,
   { facadeVerifierPath = defaultFacadeVerifierPath } = {},
@@ -171,6 +177,7 @@ async function verifyPinnedGeneration(coreRoot) {
       [
         "run",
         "--rm",
+        ...dockerUserArgs(),
         "-v",
         `${temporaryRoot}:/src`,
         "-w",

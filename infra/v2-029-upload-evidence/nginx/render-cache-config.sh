@@ -38,8 +38,8 @@ esac
 escaped_prefix=$(printf '%s' "$path_prefix" | sed 's/\./\\./g')
 temporary=$(mktemp "${target}.XXXXXX")
 trap 'rm -f "$temporary"' EXIT HUP INT TERM
-awk -v replacement="        location ~ ^${escaped_prefix}/variants/staging/([0-9a-f]{64})$ {" '
-  $0 == "        location ~ ^/variants/staging/([0-9a-f]{64})$ {" {
+awk -v replacement="        location ~ \"^${escaped_prefix}/variants/staging/([0-9a-f]{64})$\" {" '
+  $0 == "        location ~ \"^/variants/staging/([0-9a-f]{64})$\" {" {
     count++
     print replacement
     next

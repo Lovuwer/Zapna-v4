@@ -16,6 +16,19 @@ const requiredProviderIntegrationTests = [
   ["provider.s3_integration_pass_verified", "github.com/zapna/core/internal/uploads", "TestS3StorageIntegration"],
   ["provider.ready_stock_sheet_pass_verified", "github.com/zapna/core/internal/uploads", "TestReadyStockSheetSourcePostgresS3Integration"],
   ["provider.public_boundary_pass_verified", "github.com/zapna/core/cmd/core", "TestUploadPromotedRegressionsCrossPublicHTTPAndPostgres"],
+  ["provider.validation_contract_pass_verified", "github.com/zapna/core/internal/uploads", "TestValidationCreationInputEnforcesKindTypeSizeChecksumFilenameAndScope"],
+  ["provider.reference_key_rotation_pass_verified", "github.com/zapna/core/internal/uploads", "TestStorageReferenceKeyRotationAndConfigurationValidation"],
+  ["provider.clamd_clean_eicar_limit_outage_pass_verified", "github.com/zapna/core/internal/uploads", "TestClamdIntegrationCleanEICARLimitAndOutage"],
+  ["provider.clamd_archive_limit_pass_verified", "github.com/zapna/core/internal/uploads", "TestClamdIntegrationArchiveLimitsFailClosed"],
+  ["provider.clamd_freshness_fault_matrix_pass_verified", "github.com/zapna/core/internal/uploads", "TestClamdSignatureFreshnessRealProviderFaultMatrixIntegration"],
+  ["provider.image_metadata_stripping_pass_verified", "github.com/zapna/core/internal/uploads", "TestImageProcessingCreatesExactBoundedMetadataFreeVariants"],
+  ["provider.metadata_safe_projection_pass_verified", "github.com/zapna/core/internal/uploads", "TestUploadMetadataShapesOnlySafeProjection"],
+  ["provider.worker_lease_recovery_pass_verified", "github.com/zapna/core/internal/uploads", "TestV2029UploadWorkerLeaseAndUploadProcessConcurrent"],
+  ["provider.create_guard_pass_verified", "github.com/zapna/core/internal/uploads", "TestUploadCreateHandlersMapValidationGuardProviderAndKeyReuse"],
+  ["provider.finalize_guard_pass_verified", "github.com/zapna/core/internal/uploads", "TestUploadFinalizeFailsClosedOnGuardOrProviderTruthMismatch"],
+  ["provider.readiness_pause_pass_verified", "github.com/zapna/core/internal/uploads", "TestUploadReadinessPreservesExistingReadyRecoveryDuringEmergencyPause"],
+  ["provider.quarantine_guard_pass_verified", "github.com/zapna/core/internal/uploads", "TestPolicyGuardsCannotBypassFoundationOrQuarantineInvariants"],
+  ["provider.worker_audit_rollback_pass_verified", "github.com/zapna/core/internal/jobs", "TestWorkerUnitRollsBackTenantWorkWhenSuccessAuditFails"],
 ];
 
 const providerFaultTests = new Map([
@@ -109,6 +122,19 @@ test("capability runner derives per-test proof from one JSON run and binds the r
       "provider.s3_integration_pass_verified",
       "provider.ready_stock_sheet_pass_verified",
       "provider.public_boundary_pass_verified",
+      "provider.validation_contract_pass_verified",
+      "provider.reference_key_rotation_pass_verified",
+      "provider.clamd_clean_eicar_limit_outage_pass_verified",
+      "provider.clamd_archive_limit_pass_verified",
+      "provider.clamd_freshness_fault_matrix_pass_verified",
+      "provider.image_metadata_stripping_pass_verified",
+      "provider.metadata_safe_projection_pass_verified",
+      "provider.worker_lease_recovery_pass_verified",
+      "provider.create_guard_pass_verified",
+      "provider.finalize_guard_pass_verified",
+      "provider.readiness_pause_pass_verified",
+      "provider.quarantine_guard_pass_verified",
+      "provider.worker_audit_rollback_pass_verified",
       "provider.post_integration_runtime_container_verified",
       "provider.post_integration_runtime_image_verified",
       "provider.post_integration_runtime_labels_verified",
@@ -150,7 +176,7 @@ test("capability runner derives per-test proof from one JSON run and binds the r
       assert.equal(command.environment.AWS_SECRET_ACCESS_KEY, undefined);
       assert.equal(command.environment.ZAPNA_V2_029_TEST_SECRETS_ROOT, fixture.secretsRoot);
     }
-    assert.deepEqual(calls[0].argv.slice(-4), ["ps", "--format", "json", "seaweed"]);
+    assert.deepEqual(calls[0].argv.slice(-5), ["ps", "--no-trunc", "--format", "json", "seaweed"]);
     assert.deepEqual(calls[1].argv, ["container", "inspect", "--format", seaweedPatch.uploadRCSeaweedContainerInspectFormat, image.containerID]);
     assert.deepEqual(calls[2].argv.slice(-2), [seaweedPatch.uploadRCSeaweedImageInspectFormat, image.runningImageID]);
     assert.deepEqual(calls[3].argv, ["exec", image.containerID, "sha256sum", "/usr/bin/weed"]);
@@ -158,7 +184,7 @@ test("capability runner derives per-test proof from one JSON run and binds the r
     assert.equal(calls.some((command) => command.argv[0] === "run"), false);
     assert.deepEqual(calls[4].argv.slice(-10), [
       "core-test", "./internal/uploads", "./internal/jobs", "./cmd/core", "-run",
-      "TestS3StorageIntegration|TestReadyStockSheetSourcePostgresS3Integration|TestUploadPromotedRegressionsCrossPublicHTTPAndPostgres",
+      requiredProviderIntegrationTests.map(([, , testName]) => testName).join("|"),
       "-count=1", "-timeout=12m", "-failfast", "-json",
     ]);
     assert.equal(calls.filter((command) => command.phase_id === "provider.integration_suite").length, 1);

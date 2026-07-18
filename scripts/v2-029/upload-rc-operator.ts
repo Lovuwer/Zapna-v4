@@ -68,6 +68,7 @@ type StorageProvisionDependencies = {
 
 const defaultOpenBaoDependencies: OpenBaoProvisionDependencies = { run: runFixedCommand, writeSecretAtomic, removeSecret };
 const defaultOpenBaoRotationDependencies: OpenBaoRotationDependencies = { ...defaultOpenBaoDependencies, readRuntimeToken: readOpenBaoRuntimeToken };
+const openBaoOperatorCommand = ["/bin/sh", "/openbao/config/operator-command.sh"] as const;
 const defaultStorageDependencies: StorageProvisionDependencies = {
   run: runFixedCommand,
   generateS3Credential,
@@ -126,7 +127,7 @@ export function executeOpenBaoProvision(options: OpenBaoProvisionOptions, depend
   const provisionerResult = safeRun(run, {
     phase_id: "openbao.provisioner_created",
     executable: "docker",
-    argv: [...prefix, "/openbao/config/operator-command.sh", "create-provisioner"],
+    argv: [...prefix, ...openBaoOperatorCommand, "create-provisioner"],
     input: `${rootToken}\n${operationID}`,
   });
   const provisionerCredential = provisionerResult.exitCode === 0 ? parseOpenBaoCredential(provisionerResult.stdout) : undefined;
@@ -144,7 +145,7 @@ export function executeOpenBaoProvision(options: OpenBaoProvisionOptions, depend
   const runtimeResult = safeRun(run, {
     phase_id: "openbao.runtime_provisioned",
     executable: "docker",
-    argv: [...prefix, "/openbao/config/operator-command.sh", "provision-runtime"],
+    argv: [...prefix, ...openBaoOperatorCommand, "provision-runtime"],
     input: `${provisionerCredential.token}\n${operationID}`,
   });
   const runtimeCredential = runtimeResult.exitCode === 0 ? parseOpenBaoCredential(runtimeResult.stdout) : undefined;
@@ -229,7 +230,7 @@ export function executeOpenBaoRotation(options: OpenBaoRotationOptions, dependen
   const runtimeResult = safeRun(run, {
     phase_id: "openbao.replacement_runtime_provisioned",
     executable: "docker",
-    argv: [...prefix, "/openbao/config/operator-command.sh", "provision-runtime"],
+    argv: [...prefix, ...openBaoOperatorCommand, "provision-runtime"],
     input: `${rootToken}\n${operationID}`,
   });
   const runtimeCredential = runtimeResult.exitCode === 0 ? parseOpenBaoCredential(runtimeResult.stdout) : undefined;
@@ -484,7 +485,7 @@ function openBaoHelper(target: ComposeTarget, phase_id: string, action: "list-ac
   return {
     phase_id,
     executable: "docker",
-    argv: [...dockerComposePrefix(target, ["operator-bootstrap"]), "exec", "-T", "openbao", "/openbao/config/operator-command.sh", action],
+    argv: [...dockerComposePrefix(target, ["operator-bootstrap"]), "exec", "-T", "openbao", ...openBaoOperatorCommand, action],
     input,
   };
 }
@@ -493,7 +494,7 @@ function authenticatedHelper(target: ComposeTarget, phase_id: string, action: "r
   return {
     phase_id,
     executable: "docker",
-    argv: [...dockerComposePrefix(target, ["operator-bootstrap"]), "exec", "-T", "openbao", "/openbao/config/operator-command.sh", action],
+    argv: [...dockerComposePrefix(target, ["operator-bootstrap"]), "exec", "-T", "openbao", ...openBaoOperatorCommand, action],
     input,
   };
 }
@@ -502,7 +503,7 @@ function revokeAccessorHelper(target: ComposeTarget, rootToken: string, accessor
   return {
     phase_id,
     executable: "docker",
-    argv: [...dockerComposePrefix(target, ["operator-bootstrap"]), "exec", "-T", "openbao", "/openbao/config/operator-command.sh", "revoke-accessor"],
+    argv: [...dockerComposePrefix(target, ["operator-bootstrap"]), "exec", "-T", "openbao", ...openBaoOperatorCommand, "revoke-accessor"],
     input: `${rootToken}\n${accessor}`,
   };
 }

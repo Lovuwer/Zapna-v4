@@ -195,6 +195,8 @@ test("sequences epoch-first snapshots, backup check, and guarded source resume w
   }
   assert.deepEqual(sourceExport.profiles, ["recovery-backup"]);
   assert.deepEqual(sourceResume.profiles, ["recovery-resume"]);
+  assert.deepEqual(sourceExport.networks, ["data", "kms", "storage-client"]);
+  assert.deepEqual(model.networks.kms, {});
   assert.ok(sourceExport.secrets.includes("upload_openbao_snapshot_token"));
   assert.ok(sourceExport.secrets.includes("upload_pre_epoch_policy"));
   assert.ok(!sourceResume.secrets.includes("upload_openbao_snapshot_token"));
@@ -271,4 +273,56 @@ test("restore job mounts only attended clean-room authority and never a Docker c
   assert.doesNotMatch(JSON.stringify(materializer), /upload_restore_operator|upload_recovery_|recovery-openbao/);
   assert.doesNotMatch(JSON.stringify(service), /offsite_|RESTIC_REPOSITORY|backup-egress/);
   assert.doesNotMatch(JSON.stringify(model), /docker\.sock|privileged|offsite_backup_writer_credentials|offsite_backup_pruner_credentials/i);
+});
+
+test("Plan 08 invokes the external recovery and live-smoke contracts in fail-closed order", async () => {
+  const plan = await readFile(join(root, "docs/plans/V2-029/V2-029-08-observability-privacy-rollback-evidence.md"), "utf8");
+
+  assert.match(plan, /ZAPNA_V2_029_OFFSITE_TARGET_EVIDENCE_FILE/);
+  assert.doesNotMatch(plan, /docs\/release\/production-readiness\/v2-029\/offsite-target-evidence\.json/);
+  assert.match(plan, /ZAPNA_V2_029_LIVE_SMOKE_FIXTURE_ROOT/);
+  assert.doesNotMatch(plan, /\$expectedFixture\s*=\s*"docs\/release\/production-readiness\/v2-029\/evidence/);
+  const backup = plan.indexOf("upload-rc-stack.ts release-backup");
+  const restore = plan.indexOf("upload-recovery-openbao-restart.ts orchestrate");
+  const exportFixtures = plan.indexOf("upload-smoke-export.ts");
+  const smokeLoop = plan.indexOf("foreach ($mode");
+  assert.ok(backup >= 0, "owned recovery backup adapter is required");
+  assert.ok(backup < restore, "the source backup and resume must precede the clean-room restore drill");
+  assert.ok(restore < exportFixtures, "the completed current-session restore must precede fixture export");
+  assert.ok(exportFixtures < smokeLoop, "first-party current-session fixture export must precede smoke validation");
+  assert.match(plan, /LIVE_SMOKE_FIXTURE_ROOT must be empty before the current session/);
+  assert.doesNotMatch(plan, /docker compose @recoveryCompose/);
+  assert.match(plan, /release-backup --compose infra\/v2-029-upload-evidence\/compose\.yaml --recovery-compose infra\/v2-029-upload-evidence\/compose\.recovery-backup\.yaml --deployment-secrets-root \$plan08DeploymentSecretsRoot --report json/);
+  assert.doesNotMatch(plan, /upload-backup\.ts create --workdir \/recovery\/staging/);
+  assert.match(plan, /\$recoveryComplete = \$false/);
+  assert.match(plan, /\$recoveryComplete = \$true/);
+  assert.match(plan, /chmod 700 \$plan08ArtifactRoot \$recoveryPreAuthorityRoot \$recoveryPostAuthorityRoot \$recoveryCleanRoomRoot \$recoverySourceRoot/);
+  assert.doesNotMatch(
+    plan,
+    /foreach \(\$privateRoot in @\(\$recoveryPreAuthorityRoot,\$recoveryPostAuthorityRoot,\$recoveryCleanRoomRoot\)\)/,
+    "failure cleanup must retain crash-resumable restore authority roots",
+  );
+  assert.match(plan, /if \(\$recoveryComplete\) \{[\s\S]*foreach \(\$privateRoot in @\(\$recoveryPreAuthorityRoot,\$recoveryPostAuthorityRoot,\$recoveryCleanRoomRoot,\$recoverySourceRoot\)\)/);
+  assert.match(plan, /Write-Warning "Plan 08 recovery is incomplete; retain private retry authority:/);
+  assert.match(plan, /if \(\$recoveryComplete\) \{/);
+});
+
+test("Plan 00 and the incident runbook preserve the amended V2-029 authority", async () => {
+  const index = await readFile(join(root, "docs/plans/V2-029/V2-029-00-plan-index.md"), "utf8");
+  const incident = await readFile(join(root, "ops/runbooks/v2-029-upload-incident.md"), "utf8");
+  const plan13Evidence = await readFile(join(root, "docs/release/production-readiness/v2-029/plan-13-verification.md"), "utf8");
+  const plan12Evidence = await readFile(join(root, "docs/release/production-readiness/v2-029/plan-12-verification.md"), "utf8");
+  const plan08Evidence = await readFile(join(root, "docs/release/production-readiness/v2-029/plan-08-verification.md"), "utf8");
+
+  assert.match(index, /\| 12 \| Implementation complete; live evidence pending \|/);
+  assert.match(index, /\| 13 \| Implementation complete; live evidence pending \|/);
+  assert.doesNotMatch(incident, /Block Public Access|bucket-owner-enforced|CloudFront|\bOAC\b|workload identity|CORS/);
+  assert.match(incident, /SeaweedFS/);
+  assert.match(incident, /OpenBao/);
+  assert.match(incident, /authenticated variant origin/i);
+  assert.doesNotMatch(plan13Evidence, /Reviewed implementation SHA \(`V0`\)/);
+  assert.match(plan13Evidence, /Plan 13 reviewed implementation SHA/);
+  assert.doesNotMatch(plan12Evidence, /Plan 13 backup\/restore is not implemented/);
+  assert.match(plan08Evidence, /Superseded Pre-Amendment Blocker Record \(Historical\)/);
+  assert.match(plan08Evidence, /not current V2-029 authority/);
 });

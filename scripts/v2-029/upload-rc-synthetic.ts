@@ -102,8 +102,8 @@ export function generateSyntheticFixtureRoot(out: string, repoRoot: string, depe
     writeSecret(root, "upload_storage_ref_keyring.json", jsonLine({
       schema_version: "v2-029.storage-reference-keyring.v1",
       synthetic: true,
-      primary: { id: "SYNTHETIC-primary", key_base64: randomBytes(32).toString("base64") },
-      decrypt_only: [{ id: "SYNTHETIC-decrypt-only", key_base64: randomBytes(32).toString("base64") }],
+      primary: { id: "synthetic-primary", key_base64: randomBytes(32).toString("base64") },
+      decrypt_only: [{ id: "synthetic-decrypt-only", key_base64: randomBytes(32).toString("base64") }],
     }));
     writeSecret(root, "synthetic-openbao-bootstrap.json", jsonLine({
       schema_version: "v2-029.synthetic-openbao-bootstrap.v1",
@@ -228,6 +228,7 @@ export function executeSyntheticTestUp(options: SyntheticStackOptions, dependenc
       }));
     phases.push({ phase_id: "synthetic.openbao_provisioned", ok: provisioned.ok, exit_code: provisioned.ok ? 0 : 1 });
     if (!provisioned.ok) throw new Error("synthetic OpenBao provisioning failed");
+    if (process.platform !== "win32") chmodSync(runtimeTokenPath, 0o644);
     fixtureAuthoritySHA256 = validateSyntheticFixture(
       canonicalRoot,
       options.repoRoot,
@@ -245,7 +246,7 @@ export function executeSyntheticTestUp(options: SyntheticStackOptions, dependenc
     const runtimeContainerID = runComposeVerified(
       "synthetic.seaweed_runtime_container_recorded",
       [],
-      ["ps", "--format", "json", "seaweed"],
+      ["ps", "--no-trunc", "--format", "json", "seaweed"],
       (stdout) => verifySeaweedRuntimeComposeOutput(stdout, {
         projectName: syntheticComposeProjectName(canonicalRoot),
         containerName: `${syntheticComposeProjectName(canonicalRoot)}-seaweed-1`,
@@ -430,7 +431,10 @@ function validateSyntheticFixture(
     const stat = lstatSync(join(canonical, filename));
     const authorityEntry = authorityFileNames.includes(filename);
     if (stat.isSymbolicLink() || !stat.isFile() || stat.size < 1 || (!authorityEntry && stat.size > maximumSyntheticFixtureBytes)) throw new Error("synthetic fixture entry is invalid");
-    if (process.platform !== "win32" && (stat.mode & 0o077) !== 0) throw new Error("synthetic fixture permissions are unsafe");
+    if (process.platform !== "win32" &&
+      (stat.mode & 0o777) !== (authorityEntry ? 0o400 : 0o644)) {
+      throw new Error("synthetic fixture permissions are unsafe");
+    }
   }
   const instanceID = readSyntheticFixtureInstanceID(canonical);
   const bootstrap = parseJSONFile(join(canonical, "synthetic-openbao-bootstrap.json"));
@@ -641,7 +645,7 @@ function exactAssignment(line: string, name: string): string {
 function validateSyntheticKeyring(value: unknown): void {
   if (!isObject(value) || !exactKeys(value, ["schema_version", "synthetic", "primary", "decrypt_only"]) || value.schema_version !== "v2-029.storage-reference-keyring.v1" || value.synthetic !== true || !isObject(value.primary) || !Array.isArray(value.decrypt_only) || value.decrypt_only.length !== 1 || !isObject(value.decrypt_only[0])) throw new Error("synthetic keyring is invalid");
   for (const key of [value.primary, value.decrypt_only[0]]) {
-    if (!exactKeys(key, ["id", "key_base64"]) || typeof key.id !== "string" || !key.id.startsWith("SYNTHETIC-") || typeof key.key_base64 !== "string" || Buffer.from(key.key_base64, "base64").length !== 32 || Buffer.from(key.key_base64, "base64").toString("base64") !== key.key_base64) throw new Error("synthetic keyring is invalid");
+    if (!exactKeys(key, ["id", "key_base64"]) || typeof key.id !== "string" || !/^synthetic-[a-z0-9_-]{1,53}$/.test(key.id) || typeof key.key_base64 !== "string" || Buffer.from(key.key_base64, "base64").length !== 32 || Buffer.from(key.key_base64, "base64").toString("base64") !== key.key_base64) throw new Error("synthetic keyring is invalid");
   }
   if (value.primary.id === value.decrypt_only[0].id || value.primary.key_base64 === value.decrypt_only[0].key_base64) throw new Error("synthetic keyring is invalid");
 }
@@ -748,8 +752,8 @@ function syntheticSecret(length: number): string {
 
 function writeSecret(root: string, filename: string, value: string): void {
   const path = join(root, filename);
-  writeFileSync(path, value, { encoding: "utf8", flag: "wx", mode: 0o600 });
-  if (process.platform !== "win32") chmodSync(path, 0o600);
+  writeFileSync(path, value, { encoding: "utf8", flag: "wx", mode: 0o644 });
+  if (process.platform !== "win32") chmodSync(path, 0o644);
 }
 
 function jsonLine(value: unknown): string {

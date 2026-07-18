@@ -44,10 +44,11 @@ Verify create and finalize return the canonical feature-disabled problem, proces
 
 ## Storage failure
 
-1. Confirm the private bucket, Block Public Access, bucket-owner-enforced ownership, versioning, SSE-KMS, workload identity, CORS, OAC, and lifecycle controls from the sanitized provisioning evidence.
-2. Do not print presigned fields, storage references, object keys, KMS identifiers, credentials, or provider error bodies.
-3. Verify the storage-reference keyring through safe aggregate counts only: one primary key ID, retained decrypt-only keys, no duplicate ID/material, and every counted envelope authenticated against exact persisted context.
-4. Unknown or corrupt envelopes remain fail closed. Do not introduce an online rewrap or early key retirement under V2-029.
+1. Confirm the private SeaweedFS bucket, denied anonymous access, versioning and lifecycle policy, exact OpenBao-backed SSE-KMS authority, explicit addressing mode, verified private TLS, and least-privilege prefix denials from the sanitized capability evidence.
+2. Confirm Nginx remains the only public ingress and the authenticated variant origin remains private, exact-version, bounded-spool, and cache-disabled. Nginx must have no S3 authority.
+3. Do not print presigned fields, storage references, object keys, KMS identifiers, credentials, endpoints, or provider error bodies.
+4. Verify the storage-reference keyring through safe aggregate counts only: one primary key ID, retained decrypt-only keys, no duplicate ID/material, and every counted envelope authenticated against exact persisted context.
+5. Unknown or corrupt envelopes remain fail closed. Do not introduce an online rewrap or early key retirement under V2-029.
 
 ## Worker and queue recovery
 

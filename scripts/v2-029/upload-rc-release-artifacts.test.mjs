@@ -20,7 +20,9 @@ import { fileURLToPath } from "node:url";
 import {
   providerCapabilityCommandIDs,
   providerCapabilityRuleIDs,
+  rollbackDrillRuleIDs,
   verifyReleaseArtifactRoot,
+  v2029LiveSmokeScenarioAuthority,
 } from "./upload-rc-artifacts.ts";
 import {
   abortNewReleaseProducerSession,
@@ -33,8 +35,12 @@ import {
   verifyReleaseProducerJournal,
 } from "./upload-release-producer-session.ts";
 import {
+  buildProductionRecoveryBackupCommands,
+  executeProductionRecoveryBackupCommands,
   publishReleaseCleanupTransaction,
   publishReleaseUpTransaction,
+  uploadRCRecoveryBackupEnvironmentVariables,
+  verifyCoreRuntimeObservation,
   verifyPublishedReleaseCleanupForResume,
 } from "./upload-rc-stack.ts";
 import { recordValidatedRecoveryReport } from "./upload-recovery-openbao-restart.ts";
@@ -43,11 +49,12 @@ import { uploadRCDeploymentSecretEnvironment } from "./upload-rc-contract.ts";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const cliPath = join(repoRoot, "scripts/v2-029/upload-rc-stack.ts");
+const activeComposePath = join(repoRoot, "infra/v2-029-upload-evidence/compose.yaml");
 const implementationSHA = "a".repeat(40);
 const window = "v2-029-rc-001";
 const producerSigningKeyPair = generateReleaseProducerSigningKeyPair();
 const stackRunProof = {
-  schema_version: "v2-029.stack-run-proof.v1",
+  schema_version: "v2-029.stack-run-proof.v2",
   stack_run_id: `run-${"1".repeat(32)}`,
   compose_sha256: "2".repeat(64),
   project_name: "v2_029_release",
@@ -58,6 +65,12 @@ const stackRunProof = {
     built_image_id: `sha256:${"4".repeat(64)}`,
     running_image_id: `sha256:${"5".repeat(64)}`,
     weed_binary_sha256: "6".repeat(64),
+  },
+  core_runtime_proof: {
+    container_id: "7".repeat(64),
+    running_image_id: `sha256:${"8".repeat(64)}`,
+    rollback_binary_sha256: "9".repeat(64),
+    environment: "staging",
   },
 };
 const stackRunProofSHA256 = createHash("sha256").update(JSON.stringify(stackRunProof)).digest("hex");
@@ -76,9 +89,23 @@ const artifactNames = [
   "provider-capabilities.json",
   "rc-stack-cleanup.json",
   "rc-stack-report.json",
+  "rollback-drill-report.json",
   ...smokeModes.map((mode) => `smoke-${mode}.json`),
   "variant-origin-report.json",
 ].sort();
+
+test("core runtime proof rejects producer image, binary, container, and environment drift", () => {
+  const expected = stackRunProof.core_runtime_proof;
+  assert.equal(verifyCoreRuntimeObservation(expected, { ...expected }), true);
+  for (const observed of [
+    { ...expected, container_id: "a".repeat(64) },
+    { ...expected, running_image_id: `sha256:${"b".repeat(64)}` },
+    { ...expected, rollback_binary_sha256: "c".repeat(64) },
+    { ...expected, environment: "local" },
+  ]) {
+    assert.throws(() => verifyCoreRuntimeObservation(expected, observed), /core runtime proof drifted/);
+  }
+});
 
 test("release artifact CLI binds a manifest last and verifies the immutable exact inventory", () => {
   const fixture = releaseFixture();
@@ -525,7 +552,9 @@ test("exact production release command shapes route to release preflight instead
       ["release-preflight", "--compose", "infra/v2-029-upload-evidence/compose.yaml", "--deployment-secrets-root", secretsRoot, "--report", "json"],
       ["release-up", "--compose", "infra/v2-029-upload-evidence/compose.yaml", "--deployment-secrets-root", secretsRoot, "--report-file", join(artifactRoot, "rc-stack-report.json")],
       ["release-capabilities", "--compose", "infra/v2-029-upload-evidence/compose.yaml", "--deployment-secrets-root", secretsRoot, "--stack-report-file", join(artifactRoot, "rc-stack-report.json"), "--report-file", join(artifactRoot, "provider-capabilities.json")],
+      ["release-rollback-drill", "--compose", "infra/v2-029-upload-evidence/compose.yaml", "--deployment-secrets-root", secretsRoot, "--stack-report-file", join(artifactRoot, "rc-stack-report.json"), "--report-file", join(artifactRoot, "rollback-drill-report.json")],
       ["release-variant-origin", "--require-cache-disabled", "--compose", "infra/v2-029-upload-evidence/compose.yaml", "--deployment-secrets-root", secretsRoot, "--report-file", join(artifactRoot, "variant-origin-report.json")],
+      ["release-backup", "--compose", "infra/v2-029-upload-evidence/compose.yaml", "--recovery-compose", "infra/v2-029-upload-evidence/compose.recovery-backup.yaml", "--deployment-secrets-root", secretsRoot, "--report", "json"],
     ];
     for (const args of commands) {
       const result = runCLI(args);
@@ -534,6 +563,85 @@ test("exact production release command shapes route to release preflight instead
       assert.equal(report.command, args[0]);
       assert.deepEqual(report.failed_phase_ids, ["release.preflight"]);
     }
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test("production recovery backup uses one sanitized exact environment and fixed fail-closed command order", () => {
+  const parent = mkdtempSync(join(tmpdir(), "v2-029-recovery-authority-"));
+  const providerEnvironmentFile = join(parent, "upload_provider_environment");
+  const keyringFile = join(parent, "upload_storage_ref_keyring");
+  writeFileSync(providerEnvironmentFile, "ZAPNA_TEST_S3_BUCKET=zapna-private-uploads\nZAPNA_TEST_S3_KMS_KEY_ID=zapna-v2-029-upload\n", { mode: 0o600 });
+  writeFileSync(keyringFile, "{}\n", { mode: 0o600 });
+  const recoveryEnvironment = Object.fromEntries(
+    uploadRCRecoveryBackupEnvironmentVariables.map((name) => [name, `/external/${name.toLowerCase()}`]),
+  );
+  recoveryEnvironment.ZAPNA_V2_029_RECOVERY_TOOLS_IMAGE =
+    `registry.invalid/zapna-recovery@sha256:${"a".repeat(64)}`;
+  const deploymentEnvironment = Object.fromEntries(
+    Object.entries(uploadRCDeploymentSecretEnvironment)
+      .map(([name, variable]) => [variable, `/deployment/${name}`]),
+  );
+  deploymentEnvironment.ZAPNA_V2_029_UPLOAD_PROVIDER_ENVIRONMENT_FILE = providerEnvironmentFile;
+  deploymentEnvironment.ZAPNA_V2_029_UPLOAD_STORAGE_REF_KEYRING_FILE = keyringFile;
+  try {
+    const commands = buildProductionRecoveryBackupCommands({
+      composePath: activeComposePath,
+      recoveryComposePath: join(repoRoot, "infra/v2-029-upload-evidence/compose.recovery-backup.yaml"),
+      callerEnvironment: {
+        PATH: process.env.PATH,
+        SHOULD_NOT_LEAK: "sentinel",
+        ...recoveryEnvironment,
+      },
+      deploymentEnvironment,
+    });
+
+    assert.deepEqual(commands.map((command) => command.phase_id), [
+      "release.backup_source_export",
+      "release.backup_writer",
+      "release.backup_cleanup_resume",
+      "release.backup_source_resume",
+    ]);
+    assert.deepEqual(commands[0].argv.slice(-3), ["run", "--rm", "source-export"]);
+    assert.deepEqual(commands[1].argv.slice(-4), ["run", "--rm", "--no-deps", "backup-writer"]);
+    assert.deepEqual(commands[2].argv.slice(-3), ["run", "--rm", "cleanup-resumer"]);
+    assert.deepEqual(commands[3].argv.slice(-3), ["run", "--rm", "source-resume"]);
+    assert.ok(commands.every((command) => command.executable === "docker"));
+    assert.ok(commands.every((command) => command.argv.filter((value) => value === "-f").length === 2));
+    assert.ok(commands.every((command) => command.argv.every((value) => !value.includes("sentinel"))));
+    assert.ok(commands.every((command) => command.environment.SHOULD_NOT_LEAK === undefined));
+    assert.ok(commands.every((command) =>
+      Object.entries(deploymentEnvironment).every(([name, value]) => command.environment[name] === value)));
+    assert.ok(commands.every((command) =>
+      Object.entries(recoveryEnvironment).every(([name, value]) => command.environment[name] === value)));
+    assert.ok(commands.every((command) => command.environment.ZAPNA_V2_029_UPLOAD_S3_BUCKET === "zapna-private-uploads"));
+    assert.ok(commands.every((command) => command.environment.ZAPNA_V2_029_UPLOAD_S3_KMS_KEY_ID === "zapna-v2-029-upload"));
+    assert.ok(commands.every((command) => command.environment.ZAPNA_V2_029_UPLOAD_S3_ENDPOINT === "https://storage-ingress:8333"));
+    assert.ok(commands.every((command) => command.environment.ZAPNA_V2_029_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE === undefined));
+    assert.equal(commands[0].environment, commands[1].environment);
+
+    assert.throws(() => buildProductionRecoveryBackupCommands({
+      composePath: activeComposePath,
+      recoveryComposePath: join(repoRoot, "infra/v2-029-upload-evidence/compose.recovery-backup.yaml"),
+      callerEnvironment: { ...recoveryEnvironment, ZAPNA_V2_029_SOURCE_LEASE_ID: undefined },
+      deploymentEnvironment,
+    }), /recovery environment is incomplete/);
+    assert.throws(() => buildProductionRecoveryBackupCommands({
+      composePath: activeComposePath,
+      recoveryComposePath: join(repoRoot, "infra/v2-029-upload-evidence/compose.recovery-backup.yaml"),
+      callerEnvironment: { ...recoveryEnvironment, ZAPNA_V2_029_UPLOAD_S3_BUCKET: "attacker-bucket" },
+      deploymentEnvironment,
+    }), /duplicates are forbidden/);
+
+    const calls = [];
+    const failed = executeProductionRecoveryBackupCommands(commands, (command) => {
+      calls.push(command.phase_id);
+      return { exitCode: command.phase_id === "release.backup_writer" ? 17 : 0, stdout: "" };
+    });
+    assert.deepEqual(calls, ["release.backup_source_export", "release.backup_writer"]);
+    assert.equal(failed.ok, false);
+    assert.deepEqual(failed.failed_phase_ids, ["release.backup_writer"]);
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }
@@ -658,6 +766,15 @@ function releaseFixture() {
     command_exits: providerCapabilityCommandIDs.map((command_id) => ({ command_id, exit_code: 0 })),
     stack_run_proof_sha256: stackRunProofSHA256,
   });
+  writeJSON(join(artifactRoot, "rollback-drill-report.json"), {
+    schema_version: "v2-029.rollback-drill.v1",
+    ok: true,
+    failed_rule_ids: [],
+    stack_run_proof_sha256: stackRunProofSHA256,
+    started_at: "2026-07-18T00:00:20.000Z",
+    finished_at: "2026-07-18T00:00:30.000Z",
+    checks: rollbackDrillRuleIDs.map((rule_id) => ({ rule_id, ok: true })),
+  });
   const variantPhases = [
     "variant_origin.preflight_healthy",
     "variant_origin.no_cache_runtime",
@@ -718,6 +835,28 @@ function releaseFixture() {
     ].map((command_id) => ({ command_id, exit_code: 0 })),
   });
   for (const mode of smokeModes) {
+    const sourceFixture = {
+      schema_version: "v2-029.upload-smoke.v2",
+      spec_id: "V2-029",
+      mode,
+      window,
+      environment: "staging",
+      actor_role: "role:sre_oncall",
+      evidence_source: "staging_execution_export",
+      synthetic: false,
+      scrubbed: true,
+      execution_id: stackRunProof.stack_run_id,
+      captured_at: "2026-07-18T00:01:00.000Z",
+      stack_run_proof_sha256: stackRunProofSHA256,
+      scenarios: Object.entries(v2029LiveSmokeScenarioAuthority[mode]).map(([scenario, authority]) => ({
+        scenario,
+        result: "passed",
+        ...authority,
+        artifact_sha256: createHash("sha256")
+          .update(readFileSync(join(artifactRoot, authority.artifact)))
+          .digest("hex"),
+      })),
+    };
     writeJSON(join(artifactRoot, `smoke-${mode}.json`), {
       schema_version: "production-smoke-result.v1",
       spec_id: "V2-029",
@@ -729,7 +868,10 @@ function releaseFixture() {
       result: "passed",
       checked_at: "2026-07-18T00:02:00.000Z",
       artifact_path: `docs/release/production-readiness/v2-029/evidence/${mode}.${window}.json`,
-      artifacts: [`docs/release/production-readiness/v2-029/evidence/${mode}.${window}.json`],
+      artifacts: [
+        `docs/release/production-readiness/v2-029/evidence/${mode}.${window}.json`,
+        ...new Set(sourceFixture.scenarios.map((scenario) => scenario.artifact)),
+      ],
       checks: [{
         code: "V2-029-SMOKE-MODE",
         status: "pass",
@@ -738,6 +880,8 @@ function releaseFixture() {
         action: "No action required.",
         paths: [],
       }],
+      stack_run_proof_sha256: stackRunProofSHA256,
+      source_fixture: sourceFixture,
     });
   }
 

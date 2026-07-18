@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { parse, stringify } from "yaml";
 
 import { verifyComposeModel } from "./upload-rc-stack.ts";
-import { uploadRCCaddyFailureMarker, uploadRCCoreSyntheticRuntimeEnvironment, uploadRCDeploymentSecretEnvironment, uploadRCImages, uploadRCProductionServices, uploadRCRequiredServices, uploadRCS3Endpoint, uploadRCServiceSecretMounts, uploadRCStorageIngressHealthcheck } from "./upload-rc-contract.ts";
+import { uploadRCCaddyFailureMarker, uploadRCCoreSyntheticRuntimeEnvironment, uploadRCDeploymentSecretEnvironment, uploadRCImages, uploadRCProductionServices, uploadRCRequiredServices, uploadRCS3Endpoint, uploadRCSeaweedHealthcheck, uploadRCServiceSecretMounts, uploadRCStorageIngressHealthcheck } from "./upload-rc-contract.ts";
 import { uploadRCSeaweedPatchedImage } from "./upload-rc-seaweed-patch.ts";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -18,6 +18,7 @@ const cliPath = join(repoRoot, "scripts/v2-029/upload-rc-stack.ts");
 const activeComposePath = join(repoRoot, "infra/v2-029-upload-evidence/compose.yaml");
 const digest = `sha256:${"a".repeat(64)}`;
 const storageIngressHealthcheck = [...uploadRCStorageIngressHealthcheck];
+const seaweedHealthcheck = [...uploadRCSeaweedHealthcheck];
 
 function service(image, networks) {
   return {
@@ -46,6 +47,7 @@ function validComposeModel() {
     },
     seaweed: {
       ...productionService("example/seaweed", ["kms", "storage-origin"]),
+      healthcheck: { test: seaweedHealthcheck },
       image: uploadRCSeaweedPatchedImage,
       build: {
         context: "C:/repo/infra/v2-029-upload-evidence/seaweed-patched",
@@ -55,7 +57,7 @@ function validComposeModel() {
       },
       secrets: ["internal_ca_cert", "openbao_transit_token", "upload_s3_credentials", "upload_provider_environment", "seaweed_tls_cert", "seaweed_tls_key"],
     },
-    "seaweed-bootstrap": { ...service("example/seaweed", ["storage-bootstrap"]), image: uploadRCSeaweedPatchedImage, secrets: ["internal_ca_cert", "seaweed_tls_cert", "seaweed_tls_key"] },
+    "seaweed-bootstrap": { ...service("example/seaweed", ["storage-bootstrap"]), image: uploadRCSeaweedPatchedImage, healthcheck: { test: seaweedHealthcheck }, secrets: ["internal_ca_cert", "seaweed_tls_cert", "seaweed_tls_key"] },
     "storage-ingress": { ...productionService("example/caddy", ["storage-client", "storage-origin"]), healthcheck: { test: storageIngressHealthcheck }, secrets: ["storage_ingress_tls_cert", "storage_ingress_tls_key", "internal_ca_cert"] },
     clamd: { ...productionService("example/clamd", ["data"]), secrets: [] },
     "database-migrate": {
@@ -74,6 +76,7 @@ function validComposeModel() {
       platform: "linux/amd64",
       profiles: ["verification"],
       environment: {
+        ZAPNA_CORE_ENVIRONMENT: "staging",
         ZAPNA_UPLOAD_RC_SYNTHETIC: "true",
         ZAPNA_CORE_UPLOAD_S3_ENDPOINT: uploadRCS3Endpoint,
       },
@@ -90,7 +93,10 @@ function validComposeModel() {
     core: {
       build: { context: ".", dockerfile: "core.Dockerfile" },
       platform: "linux/amd64",
+      command: [],
       environment: {
+        ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND: "persistent_stream",
+        ZAPNA_CORE_ENVIRONMENT: "staging",
         ZAPNA_CORE_PUBLIC_LISTEN_ADDR: ":8080",
         ZAPNA_CORE_INTERNAL_LISTEN_ADDR: ":8443",
         ZAPNA_CORE_INTERNAL_TLS_REQUIRED_SERVER_DNS_NAME: "zapna-variant-origin.internal",
@@ -106,6 +112,23 @@ function validComposeModel() {
         "database-migrate": { condition: "service_completed_successfully" },
         "upload-cache-candidate": { condition: "service_completed_successfully", required: false },
       },
+    },
+    "upload-rollback-drill": {
+      build: { context: ".", dockerfile: "core.Dockerfile" },
+      platform: "linux/amd64",
+      profiles: ["verification"],
+      environment: {
+        AWS_SHARED_CREDENTIALS_FILE: "/run/secrets/upload_s3_credentials",
+        ZAPNA_CORE_ENVIRONMENT: "staging",
+        ZAPNA_CORE_UPLOAD_S3_TLS_CA_FILE: "/run/secrets/internal_ca_cert",
+        ZAPNA_CORE_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE: "/run/secrets/upload_storage_ref_keyring",
+      },
+      healthcheck: { test: ["CMD", "true"] },
+      deploy: { resources: { limits: { cpus: "1", memory: "1G" } } },
+      networks: ["data", "storage-client"],
+      secrets: ["postgres_app_password", "internal_ca_cert", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring"],
+      restart: "no",
+      depends_on: { core: { condition: "service_healthy" } },
     },
     "variant-cache": {
       ...productionService("example/nginx", ["edge", "variant-origin"]),
@@ -269,8 +292,12 @@ test("compose policy centrally enforces the variant cache boundary", () => {
 test("core synthetic runtime authority is denied by production policy and exact in synthetic context", () => {
   const model = validComposeModel();
   model.services.core.environment[uploadRCCoreSyntheticRuntimeEnvironment] = "true";
+  model.services["upload-rollback-drill"].environment[uploadRCCoreSyntheticRuntimeEnvironment] = "true";
   assert.ok(failedRuleIDs(model).includes("core.synthetic_runtime_contract"));
 
+  for (const name of ["upload-cache-candidate", "core", "upload-rollback-drill"]) {
+    model.services[name].environment.ZAPNA_CORE_ENVIRONMENT = "local";
+  }
   const synthetic = verifyComposeModel(model, { syntheticRuntime: true });
   assert.equal(synthetic.ok, true, JSON.stringify(synthetic));
 
@@ -279,6 +306,30 @@ test("core synthetic runtime authority is denied by production policy and exact 
     const report = verifyComposeModel(model, { syntheticRuntime: true });
     assert.ok(report.failed_rule_ids.includes("core.synthetic_runtime_contract"), JSON.stringify(report));
   }
+});
+
+test("production and synthetic Compose bind the actual core runtime environment", () => {
+  const production = validComposeModel();
+  for (const name of ["upload-cache-candidate", "core", "upload-rollback-drill"]) {
+    assert.equal(production.services[name].environment.ZAPNA_CORE_ENVIRONMENT, "staging");
+  }
+  assert.equal(production.services.core.environment.ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND, "persistent_stream");
+  production.services.core.environment.ZAPNA_CORE_ENVIRONMENT = "local";
+  assert.ok(failedRuleIDs(production).includes("core.environment_contract"));
+  production.services.core.environment.ZAPNA_CORE_ENVIRONMENT = "staging";
+  production.services.core.environment.ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND = "transient";
+  assert.ok(failedRuleIDs(production).includes("core.environment_contract"));
+  production.services.core.environment.ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND = "persistent_stream";
+
+  for (const name of ["upload-cache-candidate", "core", "upload-rollback-drill"]) {
+    production.services[name].environment.ZAPNA_CORE_ENVIRONMENT = "local";
+  }
+  production.services.core.environment[uploadRCCoreSyntheticRuntimeEnvironment] = "true";
+  production.services["upload-rollback-drill"].environment[uploadRCCoreSyntheticRuntimeEnvironment] = "true";
+  assert.equal(verifyComposeModel(production, { syntheticRuntime: true }).ok, true);
+
+  production.services["upload-rollback-drill"].environment.ZAPNA_CORE_ENVIRONMENT = "staging";
+  assert.ok(verifyComposeModel(production, { syntheticRuntime: true }).failed_rule_ids.includes("core.environment_contract"));
 });
 
 function failedRuleIDs(model) {
@@ -319,11 +370,14 @@ test("active release-candidate Compose runs core with unexposed public and priva
   const core = compose.services?.core;
   assert.ok(core, "long-running core service is required");
   assert.equal(core.profiles, undefined);
+  assert.deepEqual(core.command, []);
   assert.equal(core.ports, undefined, "core listeners must not be host-published");
   assert.deepEqual((core.expose ?? []).map(String).sort(), ["8080", "8443"]);
   assert.deepEqual(core.networks, ["data", "storage-client", "variant-origin"]);
   assert.equal(core.environment?.ZAPNA_CORE_PUBLIC_LISTEN_ADDR, ":8080");
   assert.equal(core.environment?.ZAPNA_CORE_INTERNAL_LISTEN_ADDR, ":8443");
+  assert.equal(core.environment?.ZAPNA_CORE_ENVIRONMENT, "staging");
+  assert.equal(core.environment?.ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND, "persistent_stream");
   assert.deepEqual(new Set(core.secrets ?? []), new Set([
     "postgres_app_password",
     "internal_ca_cert",
@@ -524,6 +578,7 @@ test("every service mount exactly matches its executable file-secret consumers",
     "database-migrate": ["run-core-migrate.sh", "lib/core-runtime-environment.lib"],
     "upload-cache-candidate": ["run-cache-candidate.sh", "lib/core-runtime-environment.lib"],
     core: ["run-core-service.sh"],
+    "upload-rollback-drill": ["run-rollback-drill.sh", "lib/core-runtime-environment.lib"],
     "core-test": ["run-core-tests.sh"],
     "storage-provision": [],
     "provider-verify": ["run-s3-tests.sh"],
@@ -692,7 +747,7 @@ test("Task 2 source configuration pins TLS-only SeaweedFS, bounded Caddy ingress
   assert.equal(compose.services.postgres.image, uploadRCImages.postgres);
   assert.equal(compose.services.clamd.image, uploadRCImages.clamd);
   assert.equal(compose.services["storage-ingress"].image, uploadRCImages.storageIngress);
-  for (const service of ["postgres", "openbao", "seaweed", "storage-ingress", "clamd", "database-migrate", "upload-cache-candidate", "core", "variant-cache", "core-test", "storage-provision", "provider-verify"]) {
+  for (const service of ["postgres", "openbao", "seaweed", "storage-ingress", "clamd", "database-migrate", "upload-cache-candidate", "core", "variant-cache", "core-test", "storage-provision", "provider-verify", "upload-rollback-drill"]) {
     assert.equal(compose.services[service].platform, "linux/amd64", service);
   }
   const seaweedCommand = compose.services.seaweed.command.join(" ");

@@ -35,6 +35,7 @@ const approvedTenantTableDirectQueryFiles = new Set([
   "services/core/internal/db/v2029sqlc/v2_029_uploads.sql.go",
   "services/core/internal/idempotency/postgres_store.go",
   "services/core/internal/jobs/audit_write_health.go",
+  "services/core/internal/uploadrollback/production.go",
   "services/core/internal/webhooks/receipt_store_postgres.go",
   "services/core/internal/webhooks/security_auditor_postgres.go",
 ]);

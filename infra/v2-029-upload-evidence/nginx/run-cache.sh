@@ -23,5 +23,5 @@ trap - EXIT HUP INT TERM
 
 /bin/sh /opt/zapna/render-cache-config.sh "$ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL" /opt/zapna/nginx.conf /run/zapna-nginx/nginx.conf
 unset ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL
-nginx -t -c /run/zapna-nginx/nginx.conf >/dev/null 2>&1
+nginx -t -c /run/zapna-nginx/nginx.conf
 exec nginx -c /run/zapna-nginx/nginx.conf -g 'daemon off;'

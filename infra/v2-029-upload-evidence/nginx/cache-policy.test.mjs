@@ -43,11 +43,11 @@ test("renders only the exact opaque variant path for root and prefixed public ba
   const prefixed = prefixedResult.config;
   const token = "a".repeat(64);
 
-  assert.match(root, /location ~ \^\/variants\/staging\/\(\[0-9a-f\]\{64\}\)\$\s*\{/);
-  assert.match(prefixed, /location ~ \^\/assets\/variants\/staging\/\(\[0-9a-f\]\{64\}\)\$\s*\{/);
+  assert.match(root, /location ~ "\^\/variants\/staging\/\(\[0-9a-f\]\{64\}\)\$"\s*\{/);
+  assert.match(prefixed, /location ~ "\^\/assets\/variants\/staging\/\(\[0-9a-f\]\{64\}\)\$"\s*\{/);
   assert.doesNotMatch(root, /\[A-F\]|\{1,64\}|\[\^\/\]/);
-  assert.doesNotMatch(prefixed, /location ~ \^\/variants\/staging/);
-  assert.ok(root.includes("location ~ ^/variants/staging/([0-9a-f]{64})$ {"));
+  assert.doesNotMatch(prefixed, /location ~ "\^\/variants\/staging/);
+  assert.ok(root.includes('location ~ "^/variants/staging/([0-9a-f]{64})$" {'));
   assert.ok(!root.includes(token), "configuration must express the token as an exact pattern, not a fixture value");
 });
 
@@ -71,7 +71,7 @@ test("fails closed for public bases outside the existing HTTPS origin contract",
 
 test("proxies each opaque variant request directly to the authenticated origin without shared caching", async () => {
   const config = await source("nginx.conf");
-  const variant = config.slice(config.indexOf("location ~ ^/variants/staging"), config.indexOf("location /"));
+  const variant = config.slice(config.indexOf('location ~ "^/variants/staging'), config.indexOf("location /"));
 
   assert.match(variant, /if \(\$args != ""\) \{ return 400; \}/);
   assert.match(variant, /proxy_cache off;/);
@@ -82,7 +82,7 @@ test("proxies each opaque variant request directly to the authenticated origin w
 
 test("isolates public variant allowance by the actual client connection", async () => {
   const config = await source("nginx.conf");
-  const variantStart = config.indexOf("location ~ ^/variants/staging");
+  const variantStart = config.indexOf('location ~ "^/variants/staging');
   const variant = config.slice(variantStart, config.indexOf("location /", variantStart));
   const zone = /limit_req_zone \$binary_remote_addr zone=v2_029_variant_clients:(\d+)m rate=(\d+)r\/s;/.exec(config);
   const requestLimit = /limit_req zone=v2_029_variant_clients burst=(\d+) nodelay;/.exec(variant);
@@ -129,6 +129,9 @@ test("centralizes the authenticated origin boundary and strips caller identity",
 test("keeps ordinary public traffic non-cacheable and cannot address storage", async () => {
   const [config, common] = await Promise.all([source("nginx.conf"), source("origin-proxy-common.conf")]);
   assert.match(config, /location \/\s*\{[^}]*proxy_cache off;[^}]*proxy_pass http:\/\/zapna_core_public;/s);
+  for (const tempPath of ["client_body_temp_path /tmp/client-body;", "proxy_temp_path /tmp/proxy;", "fastcgi_temp_path /tmp/fastcgi;", "uwsgi_temp_path /tmp/uwsgi;", "scgi_temp_path /tmp/scgi;"]) {
+    assert.ok(config.includes(tempPath), `read-only runtime must redirect ${tempPath.split(" ", 1)[0]} into tmpfs`);
+  }
   assert.doesNotMatch(config + common, /seaweed|s3[_-]?(?:credential|key)|object[_-]?key|\/raw\/|finali[sz]ed/i);
 });
 
@@ -138,7 +141,7 @@ test("launcher renders the one bearer secret into tmpfs without cache controls o
   assert.match(launcher, /read_bounded_file_secret \/run\/secrets\/upload_variant_origin_token 32 512/);
   assert.match(launcher, /envsubst '\$\{ORIGIN_SERVICE_TOKEN\}'/);
   assert.match(launcher, /unset ORIGIN_SERVICE_TOKEN token/);
-  assert.match(launcher, /nginx -t -c \/run\/zapna-nginx\/nginx\.conf >\/dev\/null 2>&1/);
+  assert.match(launcher, /\nnginx -t -c \/run\/zapna-nginx\/nginx\.conf\n/);
   assert.match(launcher, /exec nginx -c \/run\/zapna-nginx\/nginx\.conf -g 'daemon off;'/);
   assert.match(launcher, /render-cache-config\.sh.*ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL.*\/run\/zapna-nginx\/nginx\.conf/);
   assert.doesNotMatch(launcher, /cp \/opt\/zapna\/nginx\.conf \/run\/zapna-nginx\/nginx\.conf/);
@@ -156,8 +159,8 @@ test("runtime renderer writes the active prefixed policy and rejects unsafe publ
   const prefixed = spawnSync("sh", [shellPath(renderer), "https://images.example.test/assets", shellPath(template), shellPath(prefixedTarget)], { encoding: "utf8" });
   assert.equal(prefixed.status, 0, prefixed.stderr);
   const rendered = await readFile(prefixedTarget, "utf8");
-  assert.match(rendered, /location ~ \^\/assets\/variants\/staging\/\(\[0-9a-f\]\{64\}\)\$\s*\{/);
-  assert.doesNotMatch(rendered, /location ~ \^\/variants\/staging/);
+  assert.match(rendered, /location ~ "\^\/assets\/variants\/staging\/\(\[0-9a-f\]\{64\}\)\$"\s*\{/);
+  assert.doesNotMatch(rendered, /location ~ "\^\/variants\/staging/);
 
   const rejectedTarget = join(root, "rejected.conf");
   const rejected = spawnSync("sh", [shellPath(renderer), "https://images.example.test/assets?token=secret", shellPath(template), shellPath(rejectedTarget)], { encoding: "utf8" });

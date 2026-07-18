@@ -145,7 +145,8 @@ Terra returned `APPROVE_PLAN12_PRODUCTION_READY` for the declared Plan 12 slice.
 
 ## Blockers And Verdict
 
-- `future_full_spec_gate`: Plan 13 backup/restore is not implemented.
+- `future_full_spec_gate`: Plan 13 implementation is complete; its attended live
+  backup/restore evidence remains pending in Plan 08.
 - `external_evidence`: Plan 08 still requires deployment-owned secrets, an
   independent offsite target, and the one consolidated live session.
 - `user_authority`: Plan 09 still requires the protected GitHub independent

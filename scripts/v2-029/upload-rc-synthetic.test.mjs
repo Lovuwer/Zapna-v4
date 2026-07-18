@@ -123,8 +123,13 @@ test("compose.test.yaml is an additive secret-source override accepted by the st
   const baseModel = parseYAML(readFileSync(compose, "utf8"));
   const overrideModel = parseYAML(readFileSync(testCompose, "utf8"));
   assert.equal(baseModel.services.core.environment.ZAPNA_CORE_UPLOAD_SYNTHETIC_RUNTIME, undefined);
+  assert.equal(baseModel.services["upload-rollback-drill"].environment.ZAPNA_CORE_UPLOAD_SYNTHETIC_RUNTIME, undefined);
   assert.deepEqual(overrideModel.services, {
-    core: { environment: { ZAPNA_CORE_UPLOAD_SYNTHETIC_RUNTIME: "true" } },
+    "upload-cache-candidate": { environment: { ZAPNA_CORE_ENVIRONMENT: "local" } },
+    core: { environment: { ZAPNA_CORE_ENVIRONMENT: "local", ZAPNA_CORE_UPLOAD_SYNTHETIC_RUNTIME: "true" } },
+    "upload-rollback-drill": {
+      environment: { ZAPNA_CORE_ENVIRONMENT: "local", ZAPNA_CORE_UPLOAD_SYNTHETIC_RUNTIME: "true" },
+    },
   });
   const result = runCLI([
     "verify-compose",
@@ -702,9 +707,9 @@ test("generate-test-secrets creates bounded SAN-correct SYNTHETIC fixtures with 
     assert.deepEqual(bootstrap, { schema_version: "v2-029.synthetic-openbao-bootstrap.v1", synthetic: true, key_shares: 1, key_threshold: 1 });
     const keyring = JSON.parse(readFileSync(join(root, "upload_storage_ref_keyring.json"), "utf8"));
     assert.equal(keyring.synthetic, true);
-    assert.match(keyring.primary.id, /^SYNTHETIC-/);
+    assert.match(keyring.primary.id, /^synthetic-/);
     assert.equal(keyring.decrypt_only.length, 1);
-    assert.match(keyring.decrypt_only[0].id, /^SYNTHETIC-/);
+    assert.match(keyring.decrypt_only[0].id, /^synthetic-/);
     assert.match(readFileSync(join(root, "upload_s3_credentials"), "utf8"), /aws_access_key_id=SYNTHETIC[A-Z0-9]+/);
     assert.match(readFileSync(join(root, "postgres_password"), "utf8"), /^SYNTHETIC_/);
     assert.equal(readdirSync(root).includes("openbao_transit_token"), false);
@@ -722,7 +727,7 @@ test("generate-test-secrets creates bounded SAN-correct SYNTHETIC fixtures with 
     }
     if (process.platform !== "win32") {
       assert.equal(statSync(root).mode & 0o777, 0o700);
-      for (const filename of generatedFixtureFiles) assert.equal(statSync(join(root, filename)).mode & 0o777, 0o600, filename);
+      for (const filename of generatedFixtureFiles) assert.equal(statSync(join(root, filename)).mode & 0o777, 0o644, filename);
     }
   } finally {
     rmSync(parent, { recursive: true, force: true });
@@ -1436,20 +1441,7 @@ test("artifact verifier binds exact successful up/cleanup schemas to one synthet
     finished_at: "2026-07-14T00:01:00.000Z",
     ok: true,
     failed_rule_ids: [],
-    checks: [
-      "provider.stack_instance_bound",
-      "provider.lifecycle_provenance",
-      "provider.seaweed_patch_verified",
-      "provider.presigned_constraints",
-      "provider.anonymous_denied",
-      "provider.prefix_denied",
-      "provider.version_pinned",
-      "provider.checksum_preserved",
-      "provider.sse_kms_authority",
-      "provider.kms_outage_fail_closed",
-      "provider.kms_recovered",
-      "provider.slow_upload_drained",
-    ].map((rule_id) => ({ rule_id, ok: true })),
+    checks: artifacts.providerCapabilityRuleIDs.map((rule_id) => ({ rule_id, ok: true })),
     seaweed_patch: seaweedPatch.seaweedPatchEvidence(
       seaweedPatch.verifySeaweedPatchProvenance(repoRoot),
       `sha256:${"c".repeat(64)}`,
@@ -1459,36 +1451,7 @@ test("artifact verifier binds exact successful up/cleanup schemas to one synthet
     image_digests: [
       `docker.io/library/postgres:16.8-alpine@sha256:${"a".repeat(64)}`,
     ],
-    command_exits: [
-      "provider.seaweed_runtime_container_recorded",
-      "provider.seaweed_runtime_image_verified",
-      "provider.seaweed_patch_image_verified",
-      "provider.seaweed_runtime_binary_verified",
-      "provider.integration_suite",
-      "provider.s3_integration_pass_verified",
-      "provider.ready_stock_sheet_pass_verified",
-      "provider.public_boundary_pass_verified",
-      "provider.post_integration_runtime_container_verified",
-      "provider.post_integration_runtime_image_verified",
-      "provider.post_integration_runtime_labels_verified",
-      "provider.post_integration_runtime_binary_verified",
-      "provider.kms_fixture_prepared",
-      "provider.openbao_paused",
-      "provider.kms_outage_checked",
-      "provider.openbao_unpaused",
-      "provider.kms_recovery_checked",
-      "provider.post_kms_runtime_container_verified",
-      "provider.post_kms_runtime_image_verified",
-      "provider.post_kms_runtime_labels_verified",
-      "provider.post_kms_runtime_binary_verified",
-      "provider.slow_ingress_started",
-      "provider.slow_upload_checked",
-      "provider.slow_ingress_stopped",
-      "provider.final_runtime_container_verified",
-      "provider.final_runtime_image_verified",
-      "provider.final_runtime_labels_verified",
-      "provider.final_runtime_binary_verified",
-    ].map((command_id) => ({ command_id, exit_code: 0 })),
+    command_exits: artifacts.providerCapabilityCommandIDs.map((command_id) => ({ command_id, exit_code: 0 })),
   };
   capabilities.seaweed_patch = seaweedPatch.seaweedPatchEvidence(
     seaweedPatch.verifySeaweedPatchProvenance(repoRoot),

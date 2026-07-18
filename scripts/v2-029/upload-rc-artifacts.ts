@@ -34,6 +34,7 @@ export const releaseArtifactFiles = [
   "provider-capabilities.json",
   "rc-stack-cleanup.json",
   "rc-stack-report.json",
+  "rollback-drill-report.json",
   "smoke-upload-backup-restore.json",
   "smoke-upload-host-recovery.json",
   "smoke-upload-kms-outage.json",
@@ -51,6 +52,177 @@ const smokeModes = [
   "upload-backup-restore",
   "upload-host-recovery",
 ] as const;
+type LiveSmokeEvidenceKind = "check" | "command" | "phase";
+type LiveSmokeScenarioAuthority = {
+  artifact: typeof releaseArtifactFiles[number];
+  evidence_kind: LiveSmokeEvidenceKind;
+  evidence_id: string;
+};
+export const v2029LiveSmokeScenarioAuthority: Record<typeof smokeModes[number], Record<string, LiveSmokeScenarioAuthority>> = {
+  "upload-provider-contract": Object.fromEntries([
+    ["presigned_post_finalize", "provider.presigned_constraints"],
+    ["wrong_type_rejected", "provider.validation_contract_pass_verified"],
+    ["wrong_size_rejected", "provider.validation_contract_pass_verified"],
+    ["wrong_checksum_rejected", "provider.validation_contract_pass_verified"],
+    ["policy_field_injection_rejected", "provider.s3_integration_pass_verified"],
+    ["adversarial_container_rejected", "provider.s3_integration_pass_verified"],
+    ["aead_context_binding", "provider.reference_key_rotation_pass_verified"],
+    ["key_rotation_inventory", "provider.reference_key_rotation_pass_verified"],
+    ["clamd_clean_eicar", "provider.clamd_clean_eicar_limit_outage_pass_verified"],
+    ["clamd_limit_fail_closed", "provider.clamd_archive_limit_pass_verified"],
+    ["metadata_stripping", "provider.image_metadata_stripping_pass_verified"],
+    ["no_storage_leak", "provider.metadata_safe_projection_pass_verified"],
+  ].map(([scenario, evidence_id]) => [scenario, {
+    artifact: "provider-capabilities.json",
+    evidence_kind: evidence_id === "provider.presigned_constraints" ? "check" : "command",
+    evidence_id,
+  }])) as Record<string, LiveSmokeScenarioAuthority>,
+  "upload-scanner-outage": {
+    scanner_down_fail_closed: {
+      artifact: "provider-capabilities.json", evidence_kind: "command",
+      evidence_id: "provider.clamd_clean_eicar_limit_outage_pass_verified",
+    },
+    stale_signature: {
+      artifact: "provider-capabilities.json", evidence_kind: "command",
+      evidence_id: "provider.clamd_freshness_fault_matrix_pass_verified",
+    },
+    malformed_version: {
+      artifact: "provider-capabilities.json", evidence_kind: "command",
+      evidence_id: "provider.clamd_freshness_fault_matrix_pass_verified",
+    },
+    future_signature: {
+      artifact: "provider-capabilities.json", evidence_kind: "command",
+      evidence_id: "provider.clamd_freshness_fault_matrix_pass_verified",
+    },
+    cache_boundary: {
+      artifact: "provider-capabilities.json", evidence_kind: "command",
+      evidence_id: "provider.clamd_freshness_fault_matrix_pass_verified",
+    },
+    deployment_clock_jump: {
+      artifact: "provider-capabilities.json", evidence_kind: "command",
+      evidence_id: "provider.clamd_freshness_fault_matrix_pass_verified",
+    },
+    worker_recovery: {
+      artifact: "provider-capabilities.json", evidence_kind: "command",
+      evidence_id: "provider.worker_lease_recovery_pass_verified",
+    },
+  },
+  "upload-rollback": {
+    create_blocked: {
+      artifact: "rollback-drill-report.json", evidence_kind: "check",
+      evidence_id: "rollback.create_blocked",
+    },
+    finalize_blocked: {
+      artifact: "rollback-drill-report.json", evidence_kind: "check",
+      evidence_id: "rollback.finalize_blocked",
+    },
+    readiness_preserved: {
+      artifact: "rollback-drill-report.json", evidence_kind: "check",
+      evidence_id: "rollback.readiness_preserved",
+    },
+    quarantine_preserved: {
+      artifact: "rollback-drill-report.json", evidence_kind: "check",
+      evidence_id: "rollback.quarantine_preserved",
+    },
+    audit_idempotency_preserved: {
+      artifact: "rollback-drill-report.json", evidence_kind: "check",
+      evidence_id: "rollback.audit_idempotency_preserved",
+    },
+    worker_recovery: {
+      artifact: "rollback-drill-report.json", evidence_kind: "check",
+      evidence_id: "rollback.worker_recovery_preserved",
+    },
+    published_catalog_checkout_state_unchanged: {
+      artifact: "rollback-drill-report.json", evidence_kind: "check",
+      evidence_id: "rollback.published_catalog_checkout_state_unchanged",
+    },
+    guard_state_restored: {
+      artifact: "rollback-drill-report.json", evidence_kind: "check",
+      evidence_id: "rollback.guard_state_restored",
+    },
+  },
+  "upload-kms-outage": {
+    warm_object_read_denied: {
+      artifact: "provider-capabilities.json", evidence_kind: "command", evidence_id: "provider.kms_outage_checked",
+    },
+    cold_sse_kms_write_denied: {
+      artifact: "provider-capabilities.json", evidence_kind: "command", evidence_id: "provider.kms_outage_checked",
+    },
+    cold_object_read_denied: {
+      artifact: "provider-capabilities.json", evidence_kind: "command", evidence_id: "provider.kms_outage_checked",
+    },
+    warm_object_read_recovered: {
+      artifact: "provider-capabilities.json", evidence_kind: "command", evidence_id: "provider.kms_recovery_checked",
+    },
+    cold_sse_kms_write_read_recovered: {
+      artifact: "provider-capabilities.json", evidence_kind: "command", evidence_id: "provider.kms_recovery_checked",
+    },
+  },
+  "upload-backup-restore": {
+    source_epoch_consistent: {
+      artifact: "backup-create.json", evidence_kind: "check", evidence_id: "backup.source_epoch_consistent",
+    },
+    staging_complete: {
+      artifact: "backup-create.json", evidence_kind: "check", evidence_id: "backup.staging_complete",
+    },
+    keyring_escrow_encrypted: {
+      artifact: "backup-create.json", evidence_kind: "check", evidence_id: "backup.keyring_escrow_encrypted",
+    },
+    snapshot_complete: {
+      artifact: "backup-create.json", evidence_kind: "check", evidence_id: "backup.snapshot_complete",
+    },
+    repository_checked: {
+      artifact: "backup-create.json", evidence_kind: "check", evidence_id: "backup.repository_checked",
+    },
+    clean_room_empty: {
+      artifact: "backup-restore-report.json", evidence_kind: "check", evidence_id: "restore.clean_room_empty",
+    },
+    postgres_openbao_restored: {
+      artifact: "backup-restore-report.json", evidence_kind: "check", evidence_id: "restore.openbao_restarted",
+    },
+    objects_resealed: {
+      artifact: "backup-restore-report.json", evidence_kind: "check", evidence_id: "restore.objects_resealed",
+    },
+    credentials_rotated: {
+      artifact: "backup-restore-report.json", evidence_kind: "check", evidence_id: "restore.openbao_runtime_credentials_reconciled",
+    },
+    variant_origin_no_cache: {
+      artifact: "backup-restore-report.json", evidence_kind: "check", evidence_id: "restore.variant_origin_no_cache",
+    },
+    ephemeral_authority_removed: {
+      artifact: "backup-restore-report.json", evidence_kind: "check", evidence_id: "restore.ephemeral_authority_removed",
+    },
+  },
+  "upload-host-recovery": {
+    new_host_empty: {
+      artifact: "backup-restore-report.json", evidence_kind: "check", evidence_id: "restore.clean_room_empty",
+    },
+    backup_restored: {
+      artifact: "backup-restore-report.json", evidence_kind: "check", evidence_id: "restore.snapshot_restored",
+    },
+    source_epoch_unchanged: {
+      artifact: "backup-restore-report.json", evidence_kind: "check", evidence_id: "restore.source_epoch_unchanged",
+    },
+    target_lease_verified: {
+      artifact: "backup-restore-report.json", evidence_kind: "check", evidence_id: "restore.target_lease_verified",
+    },
+    targets_restored: {
+      artifact: "backup-restore-report.json", evidence_kind: "check", evidence_id: "restore.targets_restored",
+    },
+    provider_authority_resealed: {
+      artifact: "backup-restore-report.json", evidence_kind: "check", evidence_id: "restore.objects_resealed",
+    },
+    openbao_restarted: {
+      artifact: "backup-restore-report.json", evidence_kind: "check", evidence_id: "restore.openbao_restarted",
+    },
+    runtime_credentials_reconciled: {
+      artifact: "backup-restore-report.json", evidence_kind: "check", evidence_id: "restore.openbao_runtime_credentials_reconciled",
+    },
+    old_host_authority_revoked: {
+      artifact: "backup-restore-report.json", evidence_kind: "check", evidence_id: "restore.ephemeral_authority_removed",
+    },
+  },
+};
 const variantOriginPhaseIDs = [
   "variant_origin.preflight_healthy",
   "variant_origin.no_cache_runtime",
@@ -109,6 +281,19 @@ export const providerCapabilityCommandIDs = [
   "provider.s3_integration_pass_verified",
   "provider.ready_stock_sheet_pass_verified",
   "provider.public_boundary_pass_verified",
+  "provider.validation_contract_pass_verified",
+  "provider.reference_key_rotation_pass_verified",
+  "provider.clamd_clean_eicar_limit_outage_pass_verified",
+  "provider.clamd_archive_limit_pass_verified",
+  "provider.clamd_freshness_fault_matrix_pass_verified",
+  "provider.image_metadata_stripping_pass_verified",
+  "provider.metadata_safe_projection_pass_verified",
+  "provider.worker_lease_recovery_pass_verified",
+  "provider.create_guard_pass_verified",
+  "provider.finalize_guard_pass_verified",
+  "provider.readiness_pause_pass_verified",
+  "provider.quarantine_guard_pass_verified",
+  "provider.worker_audit_rollback_pass_verified",
   "provider.post_integration_runtime_container_verified",
   "provider.post_integration_runtime_image_verified",
   "provider.post_integration_runtime_labels_verified",
@@ -159,13 +344,19 @@ export type CandidateManifest = {
 };
 
 export type StackRunProof = {
-  schema_version: "v2-029.stack-run-proof.v1";
+  schema_version: "v2-029.stack-run-proof.v2";
   stack_run_id: string;
   compose_sha256: string;
   project_name: string;
   container_name: string;
   producer_signing_public_key_base64: string;
   seaweed_runtime_proof: SeaweedRuntimeProof;
+  core_runtime_proof: {
+    container_id: string;
+    running_image_id: string;
+    rollback_binary_sha256: string;
+    environment: "staging";
+  };
 };
 
 type ArtifactSnapshot = {
@@ -466,6 +657,123 @@ function validTimestamp(value: unknown): value is string {
     new Date(value).toISOString() === value;
 }
 
+export function requireV2029LiveSmokeFixture(
+  value: unknown,
+  expected: {
+    mode: string;
+    window: string;
+    environment: string;
+    actorRole: string;
+    stackRunID: string;
+    stackRunProofSHA256: string;
+    startedAt: string;
+    maximumCapturedAt: string;
+  },
+): asserts value is {
+  captured_at: string;
+  scenarios: Array<{
+    scenario: string;
+    result: "passed";
+    artifact: string;
+    evidence_kind: LiveSmokeEvidenceKind;
+    evidence_id: string;
+    artifact_sha256: string;
+  }>;
+} {
+  const authority = v2029LiveSmokeScenarioAuthority[expected.mode as keyof typeof v2029LiveSmokeScenarioAuthority];
+  if (!authority || !isObject(value) || !exactKeys(value, [
+    "schema_version", "spec_id", "mode", "window", "environment", "actor_role", "evidence_source",
+    "synthetic", "scrubbed", "execution_id", "captured_at", "stack_run_proof_sha256", "scenarios",
+  ]) || value.schema_version !== "v2-029.upload-smoke.v2" || value.spec_id !== "V2-029" ||
+    value.mode !== expected.mode || value.window !== expected.window ||
+    value.environment !== expected.environment || value.actor_role !== expected.actorRole ||
+    value.evidence_source !== "staging_execution_export" || value.synthetic !== false ||
+    value.scrubbed !== true || value.execution_id !== expected.stackRunID ||
+    value.stack_run_proof_sha256 !== expected.stackRunProofSHA256 ||
+    !validTimestamp(value.captured_at) || !validTimestamp(expected.startedAt) ||
+    !validTimestamp(expected.maximumCapturedAt) ||
+    new Date(value.captured_at).getTime() < new Date(expected.startedAt).getTime() ||
+    new Date(value.captured_at).getTime() > new Date(expected.maximumCapturedAt).getTime() ||
+    !Array.isArray(value.scenarios)) {
+    throw new Error("live smoke fixture is invalid");
+  }
+  const expectedScenarios = Object.entries(authority);
+  if (value.scenarios.length !== expectedScenarios.length ||
+    !value.scenarios.every((scenario, index) => {
+      const [scenarioName, expectedAuthority] = expectedScenarios[index];
+      return isObject(scenario) && exactKeys(scenario, [
+        "scenario", "result", "artifact", "evidence_kind", "evidence_id", "artifact_sha256",
+      ]) && scenario.scenario === scenarioName && scenario.result === "passed" &&
+        scenario.artifact === expectedAuthority.artifact &&
+        scenario.evidence_kind === expectedAuthority.evidence_kind &&
+        scenario.evidence_id === expectedAuthority.evidence_id &&
+        typeof scenario.artifact_sha256 === "string" && /^[a-f0-9]{64}$/.test(scenario.artifact_sha256);
+    })) {
+    throw new Error("live smoke scenario inventory is invalid");
+  }
+}
+
+export function requireV2029LiveSmokeArtifact(
+  value: unknown,
+  scenario: {
+    artifact: string;
+    evidence_kind: LiveSmokeEvidenceKind;
+    evidence_id: string;
+  },
+  stackRunProofSHA256: string,
+): void {
+  if (!isObject(value) || value.ok !== true) throw new Error("live smoke artifact is invalid");
+  if (scenario.artifact === "provider-capabilities.json") {
+    if (value.schema_version !== "v2-029.provider-capabilities.v1" ||
+      value.stack_run_proof_sha256 !== stackRunProofSHA256 ||
+      !Array.isArray(value.failed_rule_ids) || value.failed_rule_ids.length !== 0) {
+      throw new Error("live smoke provider artifact is invalid");
+    }
+  } else if (scenario.artifact === "variant-origin-report.json") {
+    if (value.schema_version !== "v2-029.variant-origin-report.v1" ||
+      value.stack_run_proof_sha256 !== stackRunProofSHA256 ||
+      !Array.isArray(value.failed_rule_ids) || value.failed_rule_ids.length !== 0) {
+      throw new Error("live smoke variant artifact is invalid");
+    }
+  } else if (scenario.artifact === "rollback-drill-report.json") {
+    requireRollbackDrillReport(value, stackRunProofSHA256);
+  } else if (scenario.artifact === "backup-create.json") {
+    if (value.schema_version !== "v2-029.backup-create.v1" || !validRecoveryToolVersions(value.tool_versions)) {
+      throw new Error("live smoke backup-create artifact is invalid");
+    }
+  } else if (scenario.artifact === "backup-restore-report.json") {
+    if (value.schema_version !== "v2-029.backup-restore.v1" || !validRecoveryToolVersions(value.tool_versions)) {
+      throw new Error("live smoke backup-restore artifact is invalid");
+    }
+  } else if (scenario.artifact === "backup-target-report.json") {
+    if (value.schema_version !== "v2-029.backup-target.v1") {
+      throw new Error("live smoke backup-target artifact is invalid");
+    }
+  } else {
+    throw new Error("live smoke artifact authority is invalid");
+  }
+  const collection = scenario.evidence_kind === "check"
+    ? value.checks
+    : scenario.evidence_kind === "command"
+      ? value.command_exits
+      : value.phases;
+  const idKey = scenario.evidence_kind === "check"
+    ? "rule_id"
+    : scenario.evidence_kind === "command"
+      ? "command_id"
+      : "phase_id";
+  if (!Array.isArray(collection) || !collection.some((entry) =>
+    isObject(entry) && entry[idKey] === scenario.evidence_id &&
+    (scenario.evidence_kind === "command" ? entry.exit_code === 0 : entry.ok === true))) {
+    throw new Error("live smoke scenario evidence is invalid");
+  }
+}
+
+function validRecoveryToolVersions(value: unknown): boolean {
+  return isObject(value) && exactKeys(value, ["restic", "age"]) &&
+    value.restic === "0.18.1" && value.age === "1.3.1";
+}
+
 function containsSecretMaterial(value: unknown, key = ""): boolean {
   if (key !== "deployment_secrets_root_external" && sensitiveKey.test(key)) return true;
   if (typeof value === "string") {
@@ -574,6 +882,7 @@ function requireReleaseArtifactSchemas(
   const up = requireReleaseUpReport(parsed.get("rc-stack-report.json"));
   const down = requireReleaseDownReport(parsed.get("rc-stack-cleanup.json"), hashes, up.proof);
   requireProductionProviderReport(parsed.get("provider-capabilities.json"), repoRoot);
+  requireRollbackDrillReport(parsed.get("rollback-drill-report.json"), up.proofSHA256);
   requirePhasedReport(
     parsed.get("variant-origin-report.json"),
     "v2-029.variant-origin-report.v1",
@@ -638,11 +947,45 @@ function requireReleaseArtifactSchemas(
     "restore.cleanup",
   ]);
   for (const mode of smokeModes) {
-    requireSmokeReport(parsed.get(`smoke-${mode}.json`), mode, window, up.startedAt, down.finishedAt);
+    requireSmokeReport(
+      parsed.get(`smoke-${mode}.json`),
+      mode,
+      window,
+      up.startedAt,
+      down.finishedAt,
+      up.proof.stack_run_id,
+      up.proofSHA256,
+      hashes,
+    );
   }
   requireBoundProof(parsed.get("provider-capabilities.json"), up.proofSHA256);
   requireBoundProof(parsed.get("variant-origin-report.json"), up.proofSHA256);
   return up.proofSHA256;
+}
+
+export const rollbackDrillRuleIDs = [
+  "rollback.create_blocked",
+  "rollback.finalize_blocked",
+  "rollback.readiness_preserved",
+  "rollback.quarantine_preserved",
+  "rollback.audit_idempotency_preserved",
+  "rollback.worker_recovery_preserved",
+  "rollback.published_catalog_checkout_state_unchanged",
+  "rollback.guard_state_restored",
+] as const;
+
+export function requireRollbackDrillReport(value: unknown, stackRunProofSHA256: string): void {
+  if (!isObject(value) || !exactKeys(value, [
+    "schema_version", "ok", "failed_rule_ids", "stack_run_proof_sha256",
+    "started_at", "finished_at", "checks",
+  ]) || value.schema_version !== "v2-029.rollback-drill.v1" || value.ok !== true ||
+    value.stack_run_proof_sha256 !== stackRunProofSHA256 ||
+    !Array.isArray(value.failed_rule_ids) || value.failed_rule_ids.length !== 0 ||
+    !validTimestamp(value.started_at) || !validTimestamp(value.finished_at) ||
+    new Date(value.finished_at).getTime() < new Date(value.started_at).getTime() ||
+    !validChecks(value.checks, rollbackDrillRuleIDs)) {
+    throw new Error("rollback drill report is invalid");
+  }
 }
 
 function requireReleaseUpReport(value: unknown): { proof: StackRunProof; proofSHA256: string; startedAt: string } {
@@ -795,10 +1138,14 @@ function requireSmokeReport(
   window: string,
   startedAt: string,
   finishedAt: string,
+  stackRunID: string,
+  stackRunProofSHA256: string,
+  hashes: Record<string, string>,
 ): void {
   if (!isObject(value) || !exactKeys(value, [
     "schema_version", "spec_id", "window", "environment", "mode", "actor_role", "request_id",
-    "result", "checked_at", "artifact_path", "artifacts", "checks",
+    "result", "checked_at", "artifact_path", "artifacts", "checks", "stack_run_proof_sha256",
+    "source_fixture",
   ]) || value.schema_version !== "production-smoke-result.v1" || value.spec_id !== "V2-029" ||
     value.window !== window || value.environment !== "staging" || value.mode !== mode ||
     value.actor_role !== "role:sre_oncall" ||
@@ -806,6 +1153,7 @@ function requireSmokeReport(
     value.result !== "passed" || !validTimestamp(value.checked_at) ||
     new Date(value.checked_at).getTime() < new Date(startedAt).getTime() ||
     new Date(value.checked_at).getTime() > new Date(finishedAt).getTime() ||
+    value.stack_run_proof_sha256 !== stackRunProofSHA256 ||
     value.artifact_path !== `docs/release/production-readiness/v2-029/evidence/${mode}.${window}.json` ||
     !validRelativeArtifactPaths(value.artifacts) || !Array.isArray(value.checks) ||
     value.checks.length < 1 || value.checks.length > 32 ||
@@ -816,6 +1164,28 @@ function requireSmokeReport(
       typeof check.message === "string" && check.message.length > 0 && check.message.length <= 512 &&
       check.action === "No action required." && validRelativeArtifactPaths(check.paths))) {
     throw new Error("smoke report is invalid");
+  }
+  requireV2029LiveSmokeFixture(value.source_fixture, {
+    mode,
+    window,
+    environment: "staging",
+    actorRole: "role:sre_oncall",
+    stackRunID,
+    stackRunProofSHA256,
+    startedAt,
+    maximumCapturedAt: finishedAt,
+  });
+  for (const scenario of value.source_fixture.scenarios) {
+    if (hashes[scenario.artifact] !== scenario.artifact_sha256) {
+      throw new Error("smoke report artifact binding is invalid");
+    }
+  }
+  const expectedArtifacts = [
+    value.artifact_path,
+    ...new Set(value.source_fixture.scenarios.map((scenario) => scenario.artifact)),
+  ];
+  if (!sameValues(value.artifacts as string[], expectedArtifacts)) {
+    throw new Error("smoke report artifact inventory is invalid");
   }
 }
 
@@ -828,8 +1198,8 @@ function requireBoundProof(value: unknown, expected: string): void {
 function requireStackRunProof(value: unknown): string {
   if (!isObject(value) || !exactKeys(value, [
     "schema_version", "stack_run_id", "compose_sha256", "project_name", "container_name",
-    "producer_signing_public_key_base64", "seaweed_runtime_proof",
-  ]) || value.schema_version !== "v2-029.stack-run-proof.v1" ||
+    "producer_signing_public_key_base64", "seaweed_runtime_proof", "core_runtime_proof",
+  ]) || value.schema_version !== "v2-029.stack-run-proof.v2" ||
     typeof value.stack_run_id !== "string" || !/^run-[a-f0-9]{32}$/.test(value.stack_run_id) ||
     typeof value.compose_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(value.compose_sha256) ||
     typeof value.project_name !== "string" || !/^[a-z0-9][a-z0-9_.-]{0,127}$/.test(value.project_name) ||
@@ -839,7 +1209,19 @@ function requireStackRunProof(value: unknown): string {
   }
   validateReleaseProducerPublicKey(value.producer_signing_public_key_base64);
   requireSeaweedRuntimeProof(value.seaweed_runtime_proof);
+  requireCoreRuntimeProof(value.core_runtime_proof);
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+function requireCoreRuntimeProof(value: unknown): void {
+  if (!isObject(value) || !exactKeys(value, [
+    "container_id", "running_image_id", "rollback_binary_sha256", "environment",
+  ]) || typeof value.container_id !== "string" || !/^[a-f0-9]{64}$/.test(value.container_id) ||
+    typeof value.running_image_id !== "string" || !/^sha256:[a-f0-9]{64}$/.test(value.running_image_id) ||
+    typeof value.rollback_binary_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(value.rollback_binary_sha256) ||
+    value.environment !== "staging") {
+    throw new Error("release core runtime proof is invalid");
+  }
 }
 
 function validRelativeArtifactPaths(value: unknown): boolean {

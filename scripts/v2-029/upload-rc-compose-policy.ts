@@ -4,6 +4,7 @@ import {
   uploadRCImages,
   uploadRCS3Endpoint,
   uploadRCServiceSecretMounts,
+  uploadRCSeaweedHealthcheck,
   uploadRCStorageIngressHealthcheck,
   uploadRCCoreSyntheticRuntimeEnvironment,
 } from "./upload-rc-contract.ts";
@@ -123,16 +124,39 @@ const rules: Rule[] = [
       : ["storage-ingress"],
   },
   {
+    id: "seaweed.healthcheck_contract",
+    evaluate: ({ services }) => ["seaweed", "seaweed-bootstrap"].filter((name) =>
+      JSON.stringify(objectAt(services[name], "healthcheck")?.test) !== JSON.stringify(uploadRCSeaweedHealthcheck)),
+  },
+  {
     id: "core.listener_contract",
     evaluate: ({ services }) => coreListenerContractIsExact(services.core) ? [] : ["core"],
+  },
+  {
+    id: "core.image_command_suppressed",
+    evaluate: ({ services }) => Array.isArray(services.core?.command) && services.core.command.length === 0 ? [] : ["core"],
   },
   {
     id: "core.synthetic_runtime_contract",
     evaluate: ({ services, serviceNames, syntheticRuntime }) => {
       const configured = serviceNames.filter((name) => new Map(environmentEntries(services[name]?.environment)).has(uploadRCCoreSyntheticRuntimeEnvironment));
       if (!syntheticRuntime) return configured;
-      const coreValue = new Map(environmentEntries(services.core?.environment)).get(uploadRCCoreSyntheticRuntimeEnvironment);
-      return coreValue === "true" && configured.length === 1 && configured[0] === "core" ? [] : [...new Set(["core", ...configured])];
+      const expected = ["core", "upload-rollback-drill"];
+      const exact = JSON.stringify(configured.sort()) === JSON.stringify(expected) && expected.every((name) =>
+        new Map(environmentEntries(services[name]?.environment)).get(uploadRCCoreSyntheticRuntimeEnvironment) === "true");
+      return exact ? [] : [...new Set([...expected, ...configured])];
+    },
+  },
+  {
+    id: "core.environment_contract",
+    evaluate: ({ services, syntheticRuntime }) => {
+      const expected = syntheticRuntime ? "local" : "staging";
+      const invalid = ["upload-cache-candidate", "core", "upload-rollback-drill"].filter((name) =>
+        new Map(environmentEntries(services[name]?.environment)).get("ZAPNA_CORE_ENVIRONMENT") !== expected);
+      if (new Map(environmentEntries(services.core?.environment)).get("ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND") !== "persistent_stream") {
+        invalid.push("core");
+      }
+      return [...new Set(invalid)];
     },
   },
   {
@@ -204,11 +228,11 @@ const rules: Rule[] = [
   },
   {
     id: "network.data_membership",
-    evaluate: ({ services, serviceNames }) => exactNetworkMembershipFailures(services, serviceNames, "data", ["postgres", "clamd", "database-migrate", "upload-cache-candidate", "core", "core-test"]),
+    evaluate: ({ services, serviceNames }) => exactNetworkMembershipFailures(services, serviceNames, "data", ["postgres", "clamd", "database-migrate", "upload-cache-candidate", "core", "core-test", "upload-rollback-drill"]),
   },
   {
     id: "network.storage_client_membership",
-    evaluate: ({ services, serviceNames }) => exactNetworkMembershipFailures(services, serviceNames, "storage-client", ["upload-cache-candidate", "core", "core-test", "provider-verify", "storage-ingress"]),
+    evaluate: ({ services, serviceNames }) => exactNetworkMembershipFailures(services, serviceNames, "storage-client", ["upload-cache-candidate", "core", "core-test", "provider-verify", "storage-ingress", "upload-rollback-drill"]),
   },
   {
     id: "network.storage_origin_membership",
