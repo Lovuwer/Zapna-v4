@@ -423,7 +423,7 @@ func (exporter *RecoveryExporter) writeObject(
 		written != expectedSizeBytes || written > maximum {
 		return DetectedUploadContent{}, ErrRecoveryExportFailed
 	}
-	detectedFile, err := os.Open(temporaryPath)
+	detectedFile, err := os.Open(temporaryPath) // #nosec G304 -- temporaryPath is returned by os.CreateTemp in the validated export directory above.
 	if err != nil {
 		return DetectedUploadContent{}, err
 	}
@@ -584,7 +584,7 @@ func publishRecoveryManifest(root string, manifest RecoveryManifest) error {
 	if err := os.Rename(temporaryPath, filepath.Join(root, recoveryManifestFilename)); err != nil {
 		return fmt.Errorf("publish recovery manifest: %w", err)
 	}
-	directory, err := os.Open(root)
+	directory, err := os.Open(root) // #nosec G304 -- root is the validated private recovery export directory and is opened only for fsync.
 	if err != nil {
 		return err
 	}

@@ -699,7 +699,7 @@ func writeRecoveryBindingField(writer io.Writer, value string) error {
 		return ErrRecoveryValidation
 	}
 	var length [4]byte
-	binary.BigEndian.PutUint32(length[:], uint32(len(value)))
+	binary.BigEndian.PutUint32(length[:], uint32(len(value))) // #nosec G115 -- len(value) is explicitly bounded to uint32 above.
 	if _, err := writer.Write(length[:]); err != nil {
 		return err
 	}

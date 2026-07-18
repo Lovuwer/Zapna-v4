@@ -43,7 +43,7 @@ const (
 	uploadRecoveryKeyringFileEnvironment      = "ZAPNA_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE"
 	uploadRecoveryPepperFileEnvironment       = "ZAPNA_UPLOAD_RECOVERY_AUTH_REFERENCE_HMAC_SECRET_FILE" // #nosec G101 -- environment variable name only.
 	uploadRecoveryDrainURLFileEnvironment     = "ZAPNA_UPLOAD_RECOVERY_STORAGE_DRAIN_URL_FILE"
-	uploadRecoveryOpenBaoTokenFileEnvironment = "ZAPNA_UPLOAD_RECOVERY_OPENBAO_TOKEN_FILE"
+	uploadRecoveryOpenBaoTokenFileEnvironment = "ZAPNA_UPLOAD_RECOVERY_OPENBAO_TOKEN_FILE" // #nosec G101 -- environment variable name only.
 	uploadRecoveryOpenBaoAddressEnvironment   = "ZAPNA_UPLOAD_RECOVERY_OPENBAO_ADDRESS"
 	uploadRecoveryOpenBaoCAFileEnvironment    = "ZAPNA_UPLOAD_RECOVERY_OPENBAO_CA_FILE"
 	uploadRecoveryStorageKeyringFilename      = "storage-keyring-escrow.json"
@@ -899,7 +899,7 @@ func (producer *fixedArgvUploadRecoverySnapshotProducer) createSnapshot(
 	if err := os.Chmod(temporaryPath, 0o600); err != nil {
 		return "", errUploadRecoveryProduction
 	}
-	file, err := os.Open(temporaryPath)
+	file, err := os.Open(temporaryPath) // #nosec G304 -- temporaryPath is reserved with os.CreateTemp in the validated snapshot directory above.
 	if err != nil {
 		return "", errUploadRecoveryProduction
 	}
@@ -924,7 +924,7 @@ func runUploadRecoveryFixedCommand(
 			command.Executable != uploadRecoveryOpenBaoExecutable) {
 		return errUploadRecoveryProduction
 	}
-	process := exec.CommandContext(ctx, command.Executable, command.Arguments...)
+	process := exec.CommandContext(ctx, command.Executable, command.Arguments...) // #nosec G204 -- executable is restricted above to fixed absolute pg_dump/OpenBao paths; callers construct fixed argv plus a reserved temporary output path.
 	process.Env = append([]string{"HOME=/nonexistent"}, command.Environment...)
 	process.Stdout = io.Discard
 	process.Stderr = io.Discard
@@ -1346,7 +1346,7 @@ func writeUploadBackupInputReport(root string) error {
 	if err := os.Link(temporaryPath, target); err != nil {
 		return errUploadRecoveryProduction
 	}
-	directory, err := os.Open(root)
+	directory, err := os.Open(root) // #nosec G304 -- root is the validated private backup directory and is opened only for fsync.
 	if err != nil {
 		_ = os.Remove(target)
 		return errUploadRecoveryProduction
@@ -1468,7 +1468,7 @@ func validateUploadRecoveryKeyringAuthority(
 		(requireExactPath && configuredPath != expectedPath) {
 		return "", errUploadRecoveryProduction
 	}
-	configured, err := os.Lstat(configuredPath)
+	configured, err := os.Lstat(configuredPath) // #nosec G703 -- both paths are bounded canonical absolute paths and must resolve to the same non-symlink regular file below.
 	if err != nil || !configured.Mode().IsRegular() ||
 		configured.Mode()&os.ModeSymlink != 0 {
 		return "", errUploadRecoveryProduction
