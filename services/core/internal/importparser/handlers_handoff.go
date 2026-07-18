@@ -2,9 +2,11 @@ package importparser
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/zapna/core/internal/api"
@@ -18,21 +20,63 @@ const (
 )
 
 func (service *ParseRunReadService) Sample(ctx context.Context, request ParseRunReadRequest, parseRunID string) (ParseRunSample, error) {
+	startedAt := time.Now()
 	writer, err := service.validateDownstream(request, parseRunID, authz.CapabilityImportParserMappingSampleRead)
 	if err != nil {
 		return ParseRunSample{}, err
 	}
 	entry := service.auditEntry(request, parseRunID, parseRunSampleOperationID, authz.CapabilityImportParserMappingSampleRead, "import.parse_run.sample.read", map[string]any{"purpose": "mapping_suggestions"})
-	return service.config.Store.SampleInput(ctx, request, parseRunID, DefaultParserLimits().MaxRows+1, writer, entry)
+	sample, err := service.config.Store.SampleInput(ctx, request, parseRunID, DefaultParserLimits().MaxRows+1, writer, entry)
+	if err != nil {
+		if errors.Is(err, errParseRunScrubInput) {
+			recordParserSecurityOutcome("scrubber_invariant", "failure")
+		}
+		return ParseRunSample{}, err
+	}
+	_ = recordParserSampleScrub("sample_scrubbed", "scrubbed")
+	_ = recordParserTelemetry(parserTelemetry{
+		EventName: "import_parser.sample_scrub", RequestID: request.RequestID,
+		ParseRunRef: "parse_run:" + parseRunID, ParserVersion: sample.ParserVersion,
+		State: RunStateStaged, Code: "sample_scrubbed", Result: "scrubbed",
+		RowCountStaged: uint64(sample.RowCountStaged), // #nosec G115 -- parser row limits are non-negative and bounded
+		Duration:       time.Since(startedAt), DigestPrefix: parserDigestPrefix(sample.UploadSHA256),
+	})
+	return sample, nil
 }
 
 func (service *ParseRunReadService) Handoff(ctx context.Context, request ParseRunReadRequest, parseRunID string) (ParseRunHandoff, error) {
+	startedAt := time.Now()
 	writer, err := service.validateDownstream(request, parseRunID, authz.CapabilityImportParserPublishHandoffRead)
 	if err != nil {
+		recordParserHandoffDenied(request, parseRunID, startedAt, err)
 		return ParseRunHandoff{}, err
 	}
 	entry := service.auditEntry(request, parseRunID, parseRunHandoffOperationID, authz.CapabilityImportParserPublishHandoffRead, "import.parse_run.handoff.read", map[string]any{"purpose": "catalog_import_validation"})
-	return service.config.Store.HandoffInput(ctx, request, parseRunID, DefaultParserLimits().MaxRows+1, writer, entry)
+	handoff, err := service.config.Store.HandoffInput(ctx, request, parseRunID, DefaultParserLimits().MaxRows+1, writer, entry)
+	if err != nil {
+		recordParserHandoffDenied(request, parseRunID, startedAt, err)
+		return ParseRunHandoff{}, err
+	}
+	_ = recordParserTelemetry(parserTelemetry{
+		EventName: "import_parser.handoff", RequestID: request.RequestID,
+		ParseRunRef: "parse_run:" + parseRunID, ParserVersion: handoff.ParserVersion,
+		State: RunStateStaged, Code: "none", Result: "success",
+		RowCountPhysical: uint64(handoff.RowCountTotal), RowCountStaged: uint64(handoff.RowCountStaged), RowCountError: uint64(handoff.RowCountError), // #nosec G115 -- parser row limits are non-negative and bounded
+		Duration: time.Since(startedAt), DigestPrefix: parserDigestPrefix(handoff.UploadSHA256),
+	})
+	return handoff, nil
+}
+
+func recordParserHandoffDenied(request ParseRunReadRequest, parseRunID string, startedAt time.Time, err error) {
+	_ = recordParserHandoffDenial("handoff_denied", "denied")
+	if errors.Is(err, ErrParseRunHandoffIntegrity) {
+		recordParserSecurityOutcome("scrubber_invariant", "failure")
+	}
+	_ = recordParserTelemetry(parserTelemetry{
+		EventName: "import_parser.handoff", RequestID: request.RequestID,
+		ParseRunRef: "parse_run:" + parseRunID, State: RunStateStaged,
+		Code: "handoff_denied", Result: "denied", Duration: time.Since(startedAt),
+	})
 }
 
 func (service *ParseRunReadService) validateDownstream(request ParseRunReadRequest, parseRunID, capability string) (audit.TxWriter, error) {

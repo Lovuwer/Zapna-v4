@@ -23,11 +23,12 @@ const (
 )
 
 var (
-	ErrParseRunWorkerConfiguration = errors.New("import parser worker configuration is invalid")
-	ErrParseRunWorkerAuthority     = errors.New("import parser worker authority mismatch")
-	errParseRunWorkerEmergencyStop = errors.New("import parser emergency stop")
-	errParseRunWorkerInProgress    = errors.New("import parser worker is already in progress")
-	errParseRunWorkerKeyReuse      = errors.New("import parser worker idempotency conflict")
+	ErrParseRunWorkerConfiguration    = errors.New("import parser worker configuration is invalid")
+	ErrParseRunWorkerAuthority        = errors.New("import parser worker authority mismatch")
+	errParseRunWorkerEmergencyStop    = errors.New("import parser emergency stop")
+	errParseRunWorkerInProgress       = errors.New("import parser worker is already in progress")
+	errParseRunWorkerKeyReuse         = errors.New("import parser worker idempotency conflict")
+	errParseRunWorkerChecksumMismatch = errors.New("import parser worker checksum mismatch")
 )
 
 type ParseRunWorkerJob struct {
@@ -88,6 +89,11 @@ type ParseRunWorker struct {
 	now       func() time.Time
 }
 
+type parseRunWorkerOutcome struct {
+	counts parserRowCounts
+	replay bool
+}
+
 func NewParseRunWorker(config ParseRunWorkerConfig) *ParseRunWorker {
 	limits := config.Limits
 	if limits == (ParserLimits{}) {
@@ -101,6 +107,7 @@ func NewParseRunWorker(config ParseRunWorkerConfig) *ParseRunWorker {
 }
 
 func (worker *ParseRunWorker) Run(ctx context.Context, job ParseRunWorkerJob) error {
+	startedAt := time.Now()
 	if worker == nil || worker.store == nil || worker.readiness == nil || worker.source == nil || worker.now == nil ||
 		!canonicalWorkerUUID(job.ParseRunID) || strings.TrimSpace(job.RequestRef) == "" || strings.TrimSpace(job.IdempotencyRef) == "" ||
 		job.Attempt < 1 || job.MaxAttempts < job.Attempt {
@@ -119,14 +126,43 @@ func (worker *ParseRunWorker) Run(ctx context.Context, job ParseRunWorkerJob) er
 		return ErrParseRunWorkerAuthority
 	}
 
+	outcome := parseRunWorkerOutcome{}
 	err = worker.store.WithParseRunTenant(ctx, authority, requestID, ParseRunWorkerActor, func(ctx context.Context, tx ParseRunWorkerTransaction) error {
-		return worker.runTenant(ctx, tx, authority, identity, requestID)
+		return worker.runTenant(ctx, tx, authority, identity, requestID, &outcome)
 	})
 	if err == nil {
+		if outcome.replay {
+			_ = recordParserIdempotency("idempotency_replay", "replay")
+			_ = recordParserTelemetry(parserTelemetry{
+				EventName: "import_parser.idempotency", RequestID: requestID,
+				ParseRunRef: "parse_run:" + authority.ParseRunID, UploadRef: "upload:" + authority.UploadID,
+				ParserVersion: authority.ParserVersion, State: authority.State,
+				Code: "idempotency_replay", Result: "replay", Duration: time.Since(startedAt),
+				DigestPrefix: parserDigestPrefix(authority.UploadSHA256),
+			})
+			return nil
+		}
+		emitParserRunOutcome(authority.SourceFormat, RunStateStaged, "none", "success", parserTelemetry{
+			EventName: "import_parser.worker", RequestID: requestID,
+			ParseRunRef: "parse_run:" + authority.ParseRunID, UploadRef: "upload:" + authority.UploadID,
+			ParserVersion: authority.ParserVersion, Duration: time.Since(startedAt),
+			DigestPrefix: parserDigestPrefix(authority.UploadSHA256),
+		}, &outcome.counts)
 		return nil
 	}
 	terminal, ok := parseRunWorkerTerminalState(err, job.Attempt, job.MaxAttempts)
 	if !ok {
+		code, result := parserTelemetryOutcome(err, job.Attempt, job.MaxAttempts)
+		emitParserRunOutcome(authority.SourceFormat, authority.State, code, result, parserTelemetry{
+			EventName: "import_parser.worker", RequestID: requestID,
+			ParseRunRef: "parse_run:" + authority.ParseRunID, UploadRef: "upload:" + authority.UploadID,
+			ParserVersion: authority.ParserVersion, Duration: time.Since(startedAt),
+			DigestPrefix: parserDigestPrefix(authority.UploadSHA256),
+		}, nil)
+		if code == "idempotency_conflict" {
+			_ = recordParserIdempotency(code, result)
+		}
+		recordParserSecurityOutcome(code, result)
 		return err
 	}
 	terminalCtx, cancelTerminal := context.WithTimeout(context.WithoutCancel(ctx), parseRunTerminalTimeout)
@@ -134,10 +170,21 @@ func (worker *ParseRunWorker) Run(ctx context.Context, job ParseRunWorkerJob) er
 	if terminalErr := worker.store.RecordTerminal(terminalCtx, authority, requestID, ParseRunWorkerActor, terminal); terminalErr != nil {
 		return errors.Join(err, terminalErr)
 	}
+	code, result := parserTelemetryOutcome(err, job.Attempt, job.MaxAttempts)
+	emitParserRunOutcome(authority.SourceFormat, terminal, code, result, parserTelemetry{
+		EventName: "import_parser.worker", RequestID: requestID,
+		ParseRunRef: "parse_run:" + authority.ParseRunID, UploadRef: "upload:" + authority.UploadID,
+		ParserVersion: authority.ParserVersion, Duration: time.Since(startedAt),
+		DigestPrefix: parserDigestPrefix(authority.UploadSHA256),
+	}, nil)
+	if code == "emergency_stop" {
+		_ = recordParserEmergencyCancellation(code, result)
+	}
+	recordParserSecurityOutcome(code, result)
 	return nil
 }
 
-func (worker *ParseRunWorker) runTenant(ctx context.Context, tx ParseRunWorkerTransaction, authority ParseRunWorkerAuthority, identity ParserIdentity, requestID string) error {
+func (worker *ParseRunWorker) runTenant(ctx context.Context, tx ParseRunWorkerTransaction, authority ParseRunWorkerAuthority, identity ParserIdentity, requestID string, outcome *parseRunWorkerOutcome) error {
 	if tx == nil {
 		return ErrParseRunWorkerConfiguration
 	}
@@ -155,6 +202,7 @@ func (worker *ParseRunWorker) runTenant(ctx context.Context, tx ParseRunWorkerTr
 	}
 	switch begin.Outcome {
 	case idempotency.BeginReplay:
+		outcome.replay = true
 		return nil
 	case idempotency.BeginInProgress:
 		return errParseRunWorkerInProgress
@@ -208,7 +256,7 @@ func (worker *ParseRunWorker) runTenant(ctx context.Context, tx ParseRunWorkerTr
 		return normalizeWorkerSourceError(err)
 	}
 	consumer := parseRunRowConsumer{tx: tx, authority: current, checkpoint: checkpoint}
-	total, parseErr := worker.parse(ctx, spool, source.Readiness.FinalSizeBytes, identity, authority.SourceFormat, consumer)
+	counts, parseErr := worker.parse(ctx, spool, source.Readiness.FinalSizeBytes, identity, authority.SourceFormat, consumer)
 	closeErr := spool.Close()
 	if parseErr != nil || closeErr != nil {
 		return errors.Join(parseErr, closeErr)
@@ -216,14 +264,18 @@ func (worker *ParseRunWorker) runTenant(ctx context.Context, tx ParseRunWorkerTr
 	if err := worker.checkpoint(ctx, tx, authority.Scope); err != nil {
 		return err
 	}
-	finalized, err := tx.Finalize(ctx, current, total)
+	finalized, err := tx.Finalize(ctx, current, counts.Physical)
 	if err != nil {
 		return err
 	}
-	if err := tx.WriteAudit(ctx, parseRunWorkerAudit(authority, finalized, requestID, idempotencyKey, total, worker.now().UTC())); err != nil {
+	if err := tx.WriteAudit(ctx, parseRunWorkerAudit(authority, finalized, requestID, idempotencyKey, counts.Physical, worker.now().UTC())); err != nil {
 		return err
 	}
-	return tx.CompleteIdempotency(ctx, authority.Scope.TenantID, ParseRunWorkerIdempotencyScope, idempotencyKey)
+	if err := tx.CompleteIdempotency(ctx, authority.Scope.TenantID, ParseRunWorkerIdempotencyScope, idempotencyKey); err != nil {
+		return err
+	}
+	outcome.counts = counts
+	return nil
 }
 
 func (worker *ParseRunWorker) checkpoint(ctx context.Context, tx ParseRunWorkerTransaction, scope uploads.Scope) error {
@@ -240,16 +292,16 @@ func (worker *ParseRunWorker) checkpoint(ctx context.Context, tx ParseRunWorkerT
 	return nil
 }
 
-func (worker *ParseRunWorker) parse(ctx context.Context, spool *seekableSpool, size int64, identity ParserIdentity, format SourceFormat, consumer ParsedRowConsumer) (int, error) {
+func (worker *ParseRunWorker) parse(ctx context.Context, spool *seekableSpool, size int64, identity ParserIdentity, format SourceFormat, consumer ParsedRowConsumer) (parserRowCounts, error) {
 	switch format {
 	case SourceFormatCSV:
 		result, err := ParseCSV(ctx, CSVInput{Reader: spool, SizeBytes: size}, CSVParseOptions{Identity: identity, Limits: worker.limits, Consumer: consumer})
-		return result.RowCountTotal, err
+		return parserRowCounts{Physical: result.RowCountTotal, Staged: result.RowCountStaged, Error: result.RowCountError}, err
 	case SourceFormatXLSX:
 		result, err := ParseXLSX(ctx, XLSXInput{Reader: spool, SizeBytes: size}, XLSXParseOptions{Identity: identity, Limits: worker.limits, Consumer: consumer})
-		return result.RowCountTotal, err
+		return parserRowCounts{Physical: result.RowCountTotal, Staged: result.RowCountStaged, Error: result.RowCountError}, err
 	default:
-		return 0, ProblemUnsupportedFileType
+		return parserRowCounts{}, ProblemUnsupportedFileType
 	}
 }
 
@@ -288,8 +340,11 @@ func validateWorkerReadiness(readiness uploads.StockSheetReadiness, request uplo
 	if err != nil {
 		return err
 	}
-	if format != authority.SourceFormat || readiness.ContentSHA256 != authority.UploadSHA256 {
+	if format != authority.SourceFormat {
 		return ProblemUploadNotReady
+	}
+	if readiness.ContentSHA256 != authority.UploadSHA256 {
+		return errors.Join(ProblemUploadNotReady, errParseRunWorkerChecksumMismatch)
 	}
 	return nil
 }

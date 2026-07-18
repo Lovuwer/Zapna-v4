@@ -2268,6 +2268,108 @@ test("V2-004 pack-generated reviewer packet satisfies checkout evidence binding"
   assert.equal(byCode.get("V2-004-CURRENT-CHECKOUT-EVIDENCE")?.status, "pass");
 });
 
+test("V2-033 readiness fails closed for every production prerequisite", async () => {
+  const cases = new Map([
+    ["pilot-csv", "V2-033-PILOT-CSV"],
+    ["pilot-xlsx", "V2-033-PILOT-XLSX"],
+    ["v2-029", "V2-033-V2-029-PRODUCTION-READINESS"],
+    ["paired-reviews", "V2-033-PAIRED-REVIEWS"],
+    ["integration", "V2-033-INTEGRATION-EVIDENCE"],
+    ["rls-atomicity", "V2-033-RLS-ATOMICITY"],
+    ["xlsx", "V2-033-XLSX-SAFETY"],
+    ["contracts", "V2-033-API-CONTRACTS"],
+    ["privacy", "V2-033-PRIVACY"],
+    ["rollback", "V2-033-ROLLBACK"],
+    ["forbidden", "V2-033-FORBIDDEN-SCOPE"],
+    ["final-review", "V2-033-FINAL-REVIEW"],
+  ]);
+
+  for (const [missing, expectedCode] of cases) {
+    const root = await mkdtemp(join(tmpdir(), `zapna-v2033-${missing}-`));
+    const fixture = await writeV2033ReadinessFixture(root, { missing });
+    const checks = await readiness.buildV2033EvidenceChecks(root, {
+      packetPath: fixture.packetPath,
+      currentCheckout: fixture.checkout,
+    });
+    assert.equal(checks.find((check) => check.code === expectedCode)?.status, "fail", `${missing} must fail closed`);
+  }
+});
+
+test("V2-033 readiness rejects conditional self-review and stale checkout binding", async () => {
+  const conditionalRoot = await mkdtemp(join(tmpdir(), "zapna-v2033-conditional-"));
+  const conditional = await writeV2033ReadinessFixture(conditionalRoot, { conditionalReview: true });
+  let checks = await readiness.buildV2033EvidenceChecks(conditionalRoot, {
+    packetPath: conditional.packetPath,
+    currentCheckout: conditional.checkout,
+  });
+  assert.equal(checks.find((check) => check.code === "V2-033-FINAL-REVIEW")?.status, "fail");
+
+  const selfRoot = await mkdtemp(join(tmpdir(), "zapna-v2033-self-review-"));
+  const self = await writeV2033ReadinessFixture(selfRoot, { selfReview: true });
+  checks = await readiness.buildV2033EvidenceChecks(selfRoot, {
+    packetPath: self.packetPath,
+    currentCheckout: self.checkout,
+  });
+  assert.equal(checks.find((check) => check.code === "V2-033-FINAL-REVIEW")?.status, "fail");
+
+  const staleRoot = await mkdtemp(join(tmpdir(), "zapna-v2033-stale-checkout-"));
+  const stale = await writeV2033ReadinessFixture(staleRoot);
+  checks = await readiness.buildV2033EvidenceChecks(staleRoot, {
+    packetPath: stale.packetPath,
+    currentCheckout: { ...stale.checkout, commit_sha: "different-head" },
+  });
+  assert.equal(checks.find((check) => check.code === "V2-033-CURRENT-CHECKOUT-EVIDENCE")?.status, "fail");
+});
+
+test("V2-033 readiness accepts a complete checkout-bound trusted evidence set", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2033-complete-"));
+  const fixture = await writeV2033ReadinessFixture(root);
+  const checks = await readiness.buildV2033EvidenceChecks(root, {
+    packetPath: fixture.packetPath,
+    currentCheckout: fixture.checkout,
+  });
+
+  assert.deepEqual(checks.filter((check) => check.status === "fail"), []);
+});
+
+test("V2-033 stage-use override writes a blocked packet instead of certifying production", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2033-stage-override-"));
+  const result = await pack.buildReviewerPacket({ root, spec: "V2-033" });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.packetWritten, true);
+  const packetContent = await readFile(join(root, result.out), "utf8");
+  assert.match(packetContent, /BLOCK_NOT_PRODUCTION_READY/);
+  assert.match(packetContent, /stage-use override/i);
+  assert.match(packetContent, /does not authorize production/i);
+  assert.match(packetContent, /Representative pilot CSV evidence is missing/i);
+  assert.match(packetContent, /stage-use override does not replace independent V2-029 production-readiness proof/i);
+});
+
+test("V2-033 pack command succeeds when it writes an explicit blocked packet", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2033-blocked-pack-command-"));
+  const packetPath = "docs/release/production-readiness/v2-033/reviewer-packet.md";
+  const result = spawnSync(process.execPath, [
+    "--experimental-strip-types",
+    join(process.cwd(), "scripts/repo/production-readiness-pack.ts"),
+    "--spec", "V2-033",
+    "--out", packetPath,
+  ], { cwd: root, encoding: "utf8" });
+
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.equal(JSON.parse(result.stdout).status, "pass");
+  assert.match(await readFile(join(root, packetPath), "utf8"), /BLOCK_NOT_PRODUCTION_READY/);
+});
+
+test("V2-033 packet generation does not require its own future pack and final-gate ledger rows", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2033-pre-review-pack-"));
+  const fixture = await writeV2033ReadinessFixture(root, { prePacketLedger: true });
+  const result = await pack.buildReviewerPacket({ root, spec: "V2-033", out: fixture.packetPath });
+
+  assert.equal(result.ok, true, result.errors.join("\n"));
+  assert.match(await readFile(join(root, fixture.packetPath), "utf8"), /READY_FOR_INDEPENDENT_REVIEW/);
+});
+
 async function writeFixture(root, path, content) {
   await mkdir(join(root, path, ".."), { recursive: true });
   await writeFile(join(root, path), content);
@@ -2275,6 +2377,170 @@ async function writeFixture(root, path, content) {
 
 async function writeJson(root, path, value) {
   await writeFixture(root, path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+async function writeV2033ReadinessFixture(root, options = {}) {
+  const checkout = v2032CheckoutStamp({ commitSha: "v2033-reviewed-head" });
+  const base = "docs/release/production-readiness/v2-033";
+  const packetPath = `${base}/reviewer-packet.md`;
+  const evidenceDir = `${base}/evidence`;
+  const reviewPaths = {
+    "paired-reviews": [
+      `${base}/reviews/01d-raw-privileges/review.md`,
+      `${base}/reviews/01h-sql-contract/review.md`,
+      `${base}/reviews/02b-current-source-verifier/review.md`,
+      `${base}/reviews/03-domain/review.md`,
+      `${base}/reviews/05-csv/review.md`,
+      `${base}/reviews/09-parse-start/review.md`,
+      `${base}/reviews/13-read-apis/review.md`,
+    ],
+    "rls-atomicity": [`${base}/reviews/02-schema-umbrella/review.md`, `${base}/reviews/11-worker/review.md`],
+    xlsx: [`${base}/reviews/07-xlsx/review.md`],
+    contracts: [`${base}/reviews/17-contracts/review.md`],
+    privacy: [`${base}/reviews/15-handoffs/review.md`, `${base}/reviews/19-operations/review.md`],
+  };
+  const packetContent = `# V2-033 Production Readiness Reviewer Packet
+
+Status: BLOCK_NOT_PRODUCTION_READY
+Evidence Checkout: ${v2032CheckoutStampLine(checkout)}
+Stage-use override does not authorize production approval.
+`;
+  await writeFixture(root, packetPath, packetContent);
+  await writeJson(root, `${base}/verification-commands.json`, {
+    schema_version: "verification-command-evidence.v1",
+    spec_id: "V2-033",
+    reviewed_checkout: checkout,
+    commands: readiness.REQUIRED_V2_033_VERIFICATION_COMMANDS
+      .filter((command) => !options.prePacketLedger
+        || (!command.includes("production-readiness:pack -- --spec V2-033")
+          && !command.includes("repo:production-ready -- --spec V2-033")))
+      .map((command, index) => ({
+      command,
+      exit_code: 0,
+      result: "passed",
+      status: "pass",
+      summary: `${command} passed with failed=0`,
+      started_at: `2026-07-19T00:${String(index).padStart(2, "0")}:00.000Z`,
+      ended_at: `2026-07-19T00:${String(index).padStart(2, "0")}:30.000Z`,
+      actor: "codex",
+      tool: "shell",
+      artifacts: [],
+    })),
+  });
+
+  for (const [format, missing] of [["csv", "pilot-csv"], ["xlsx", "pilot-xlsx"]]) {
+    if (options.missing === missing) continue;
+    await writeJson(root, `${evidenceDir}/pilot-${format}.json`, {
+      schema_version: "v2-033.pilot-fixture.v1",
+      spec_id: "V2-033",
+      format,
+      status: "pass",
+      evidence_source: "trusted_pilot_fixture",
+      synthetic: false,
+      fixture_sha256: `sha256:${(format === "csv" ? "a" : "b").repeat(64)}`,
+      oracle_sha256: `sha256:${(format === "csv" ? "c" : "d").repeat(64)}`,
+      reviewed_checkout: checkout,
+    });
+  }
+  if (options.missing !== "v2-029") {
+    await writeJson(root, `${evidenceDir}/v2-029-readiness.json`, {
+      schema_version: "v2-033.upstream-readiness.v1",
+      spec_id: "V2-029",
+      verdict: "APPROVE_PRODUCTION_READY",
+      evidence_source: "trusted_independent_review",
+      synthetic: false,
+      commit_sha: "v2-029-production-ready-head",
+      reviewed_checkout: checkout,
+    });
+  }
+  await writeJson(root, `${evidenceDir}/v2-004-role-provisioning.json`, {
+    schema_version: "v2-033.role-provisioning.v1",
+    spec_id: "V2-004",
+    status: "pass",
+    evidence_source: "trusted_staging_database_catalog",
+    roles: ["zapna_core_runtime", "zapna_import_parser_raw_executor", "zapna_import_parser_maintenance"],
+    reviewed_checkout: checkout,
+  });
+  if (options.missing !== "integration") {
+    await writeJson(root, `${base}/reviews/v2-029-integration/finding-resolution.json`, {
+      schema_version: "finding-resolution.v1",
+      spec_id: "V2-033",
+      plan_id: "V2-029-integration-gate",
+      aggregate_status: "REVIEW_FINDINGS_RESOLVED",
+      open_p0_p2_finding_count: 0,
+      findings: [{ status: "resolved" }],
+      reviewed_checkout: checkout,
+    });
+  }
+  for (const [category, paths] of Object.entries(reviewPaths)) {
+    if (options.missing === category) continue;
+    for (const path of paths) {
+      await writeFixture(root, path, `# V2-033 Slice Review
+
+Historical superseded review: \`BLOCK_SLICE_SCOPE\`.
+
+Final slice verdict: \`APPROVE_SLICE_SCOPE\`.
+`);
+    }
+  }
+  for (const [name, path] of [
+    ["observability", `${evidenceDir}/observability-gate.json`],
+    ["security", `${evidenceDir}/security-gate.json`],
+    ["forbidden", `${evidenceDir}/source-truth-forbidden-scope.json`],
+  ]) {
+    if (options.missing === name) continue;
+    await writeJson(root, path, {
+      schema_version: "gate-output.v1",
+      spec_id: "V2-033",
+      gate: name,
+      status: "pass",
+      result: "passed",
+      summary: { passed: 1, failed: 0 },
+      checks: [{ code: `${name.toUpperCase()}-PASS`, status: "pass" }],
+      reviewed_checkout: checkout,
+    });
+  }
+  if (options.missing !== "rollback") {
+    await writeJson(root, `${evidenceDir}/smoke.req_v2_033_rollback_001.parser-rollback.json`, {
+      schema_version: "production-smoke-result.v1",
+      spec_id: "V2-033",
+      mode: "parser-rollback",
+      environment: "staging",
+      result: "passed",
+      evidence_source: "trusted_staging_parser_rollback",
+      source_system_id: "zapna-staging-smoke-runner",
+      drill_execution_id: "drill_v2_033_parser_rollback_001",
+      executed_at: "2026-07-19T00:00:00.000Z",
+      synthetic: false,
+      self_attested: false,
+      reviewed_checkout: checkout,
+      checks: [{ code: "V2-033-ROLLBACK-TRUSTED-STAGING", status: "pass" }],
+    });
+    await writeFixture(root, `${base}/rollback-drill.md`, [
+      "# V2-033 Parser Rollback Drill",
+      "Trusted staging proves new parse starts blocked and in-flight workers cancelled at checkpoints.",
+      "Partial handoff remains absent; staged evidence and audit remain readable.",
+      "Published V2-024 reads and existing orders continue.",
+      "Controlled recovery was verified.",
+    ].join("\n"));
+  }
+  if (options.missing !== "final-review") {
+    const reviewerActor = options.selfReview ? "implementation-owner:v2-033" : "reviewer:v2-033-independent";
+    await writeFixture(root, `${base}/reviews/21-production-readiness/review.md`, `APPROVE_PRODUCTION_READY
+
+Reviewer: v2-033-independent-production-readiness-review
+Reviewer Actor: ${reviewerActor}
+Implementation Owner: implementation-owner:v2-033
+Reviewed At: 2026-07-19T00:30:00.000Z
+Reviewed Packet SHA256: sha256:${createHash("sha256").update(packetContent).digest("hex")}
+Reviewed Checkout: ${v2032CheckoutStampLine(checkout)}
+Review Source: trusted_independent_review:v2-033
+Independence Attestation: independent reviewer, separate from implementation owner
+
+${options.conditionalReview ? "Approval is conditional on later evidence." : "All declared production prerequisites were reviewed."}
+`);
+  }
+  return { checkout, packetPath };
 }
 
 function v2026VerificationLedger(options = {}) {

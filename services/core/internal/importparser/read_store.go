@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/zapna/core/internal/audit"
 	coredb "github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/safecast"
 )
 
 type PostgresParseRunReadStore struct {
@@ -60,6 +61,10 @@ func (store *PostgresParseRunReadStore) GuardSnapshot(ctx context.Context, reque
 }
 
 func (store *PostgresParseRunReadStore) Rows(ctx context.Context, request ParseRunReadRequest, parseRunID string, after ParseRunRowsCursor, limit int, raw bool) (rows []ParseRunReadRow, err error) {
+	limitCount, conversionErr := safecast.FromInt[int32](limit)
+	if conversionErr != nil || limitCount < 1 {
+		return nil, ErrParseRunReadRequest
+	}
 	beginner := store.runtime
 	if raw {
 		beginner = store.raw
@@ -74,7 +79,7 @@ func (store *PostgresParseRunReadStore) Rows(ctx context.Context, request ParseR
 				TenantID: parseRunUUID(request.Scope.TenantID), StoreID: parseRunUUID(request.Scope.StoreID), OutletID: parseRunUUID(request.Scope.OutletID),
 				ParseRunID: parseRunUUID(parseRunID), ActorID: parseRunUUID(request.ActorID), RequestID: request.RequestID,
 				AfterSourceSheetName: after.SourceSheetName, AfterSourceRowNumber: after.SourceRowNumber,
-				AfterStagedRowID: readAfterUUID(after.StagedRowID), LimitCount: int32(limit),
+				AfterStagedRowID: readAfterUUID(after.StagedRowID), LimitCount: limitCount,
 			})
 			if err != nil {
 				return err
@@ -92,7 +97,7 @@ func (store *PostgresParseRunReadStore) Rows(ctx context.Context, request ParseR
 		dbRows, err := queries.ListImportStagedRowsSafe(ctx, tx, coredb.ListImportStagedRowsSafeParams{
 			TenantID: parseRunUUID(request.Scope.TenantID), StoreID: parseRunUUID(request.Scope.StoreID), OutletID: parseRunUUID(request.Scope.OutletID),
 			ParseRunID: parseRunUUID(parseRunID), AfterSourceSheetName: after.SourceSheetName,
-			AfterSourceRowNumber: after.SourceRowNumber, AfterStagedRowID: readAfterUUID(after.StagedRowID), LimitCount: int32(limit),
+			AfterSourceRowNumber: after.SourceRowNumber, AfterStagedRowID: readAfterUUID(after.StagedRowID), LimitCount: limitCount,
 		})
 		if err != nil {
 			return err
@@ -111,6 +116,10 @@ func (store *PostgresParseRunReadStore) Rows(ctx context.Context, request ParseR
 }
 
 func (store *PostgresParseRunReadStore) SampleInput(ctx context.Context, request ParseRunReadRequest, parseRunID string, limit int, writer audit.TxWriter, entry audit.Entry) (sample ParseRunSample, err error) {
+	limitCount, conversionErr := safecast.FromInt[int32](limit)
+	if conversionErr != nil || limitCount < 1 {
+		return ParseRunSample{}, ErrParseRunReadRequest
+	}
 	err = store.withTenantAudit(ctx, request, writer, entry, func(ctx context.Context, tx coredb.Tx) error {
 		queries := coredb.New(tx)
 		lineageRow, err := queries.GetImportParserHandoffCounts(ctx, tx, downstreamCountsParams(request, parseRunID))
@@ -126,7 +135,7 @@ func (store *PostgresParseRunReadStore) SampleInput(ctx context.Context, request
 		}
 		rows, err := queries.ListImportParserScrubbedSampleInput(ctx, tx, coredb.ListImportParserScrubbedSampleInputParams{
 			TenantID: parseRunUUID(request.Scope.TenantID), StoreID: parseRunUUID(request.Scope.StoreID), OutletID: parseRunUUID(request.Scope.OutletID),
-			ParseRunID: parseRunUUID(parseRunID), LimitCount: int32(limit),
+			ParseRunID: parseRunUUID(parseRunID), LimitCount: limitCount,
 		})
 		if err != nil {
 			return err
@@ -155,6 +164,10 @@ func (store *PostgresParseRunReadStore) SampleInput(ctx context.Context, request
 }
 
 func (store *PostgresParseRunReadStore) HandoffInput(ctx context.Context, request ParseRunReadRequest, parseRunID string, limit int, writer audit.TxWriter, entry audit.Entry) (handoff ParseRunHandoff, err error) {
+	limitCount, conversionErr := safecast.FromInt[int32](limit)
+	if conversionErr != nil || limitCount < 1 {
+		return ParseRunHandoff{}, ErrParseRunReadRequest
+	}
 	err = store.withTenantAudit(ctx, request, writer, entry, func(ctx context.Context, tx coredb.Tx) error {
 		queries := coredb.New(tx)
 		lineageRow, err := queries.GetImportParserHandoffCounts(ctx, tx, downstreamCountsParams(request, parseRunID))
@@ -170,7 +183,7 @@ func (store *PostgresParseRunReadStore) HandoffInput(ctx context.Context, reques
 		}
 		rows, err := queries.ListImportParserHandoffRefs(ctx, tx, coredb.ListImportParserHandoffRefsParams{
 			TenantID: parseRunUUID(request.Scope.TenantID), StoreID: parseRunUUID(request.Scope.StoreID), OutletID: parseRunUUID(request.Scope.OutletID),
-			ParseRunID: parseRunUUID(parseRunID), LimitCount: int32(limit),
+			ParseRunID: parseRunUUID(parseRunID), LimitCount: limitCount,
 		})
 		if err != nil {
 			return err
@@ -188,7 +201,11 @@ func (store *PostgresParseRunReadStore) HandoffInput(ctx context.Context, reques
 				inputs = append(inputs, input)
 			}
 		}
-		lineage.RowRefCount = int32(len(inputs))
+		rowRefCount, conversionErr := safecast.FromInt[int32](len(inputs))
+		if conversionErr != nil {
+			return ErrParseRunHandoffIntegrity
+		}
+		lineage.RowRefCount = rowRefCount
 		handoff, err = buildStagedHandoff(lineage, inputs)
 		return err
 	})

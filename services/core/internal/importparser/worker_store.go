@@ -14,6 +14,7 @@ import (
 	"github.com/zapna/core/internal/audit"
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
+	"github.com/zapna/core/internal/safecast"
 	"github.com/zapna/core/internal/uploads"
 )
 
@@ -203,6 +204,10 @@ func (transaction postgresParseRunWorkerTransaction) Transition(ctx context.Cont
 }
 
 func (transaction postgresParseRunWorkerTransaction) InsertRow(ctx context.Context, authority ParseRunWorkerAuthority, row ParsedRow) error {
+	sourceRowNumber, err := parseRunSourceRowNumber(row.SourceRow)
+	if err != nil {
+		return err
+	}
 	sourceColumns, rawValues, normalizedValues, parserErrors, err := persistedParsedRow(row)
 	if err != nil {
 		return err
@@ -210,7 +215,7 @@ func (transaction postgresParseRunWorkerTransaction) InsertRow(ctx context.Conte
 	inserted, err := transaction.queries.InsertImportStagedRow(ctx, transaction.tx, coredb.InsertImportStagedRowParams{
 		TenantID: parseRunUUID(authority.Scope.TenantID), StoreID: parseRunUUID(authority.Scope.StoreID),
 		OutletID: parseRunUUID(authority.Scope.OutletID), ParseRunID: parseRunUUID(authority.ParseRunID), StagedRowID: parseRunUUID(uuid.NewString()),
-		SourceSheetName: row.SourceSheet, SourceRowNumber: int32(row.SourceRow), SourceColumnsJson: sourceColumns,
+		SourceSheetName: row.SourceSheet, SourceRowNumber: sourceRowNumber, SourceColumnsJson: sourceColumns,
 		RawValuesJson: rawValues, NormalizedValuesJson: normalizedValues, ParserErrorsJson: parserErrors,
 		RowHash: string(row.RowHash), RowState: string(row.RowState),
 	})
@@ -270,7 +275,7 @@ func workerAuthority(tenantID, storeID, outletID, parseRunID, uploadID pgtype.UU
 }
 
 func persistedParsedRow(row ParsedRow) ([]byte, []byte, []byte, []byte, error) {
-	if row.SourceRow == 0 || row.SourceRow > uint64(^uint32(0)>>1) || len(row.RawValues) > len(row.SourceColumns) {
+	if _, err := parseRunSourceRowNumber(row.SourceRow); err != nil || len(row.RawValues) > len(row.SourceColumns) {
 		return nil, nil, nil, nil, ErrParseRunWorkerAuthority
 	}
 	raw := make(map[string]string, len(row.SourceColumns))
@@ -316,4 +321,12 @@ func persistedParsedRow(row ParsedRow) ([]byte, []byte, []byte, []byte, error) {
 		encoded[index] = data
 	}
 	return encoded[0], encoded[1], encoded[2], encoded[3], nil
+}
+
+func parseRunSourceRowNumber(value uint64) (int32, error) {
+	sourceRowNumber, err := safecast.FromUint64[int32](value)
+	if err != nil || sourceRowNumber < 1 {
+		return 0, ErrParseRunWorkerAuthority
+	}
+	return sourceRowNumber, nil
 }

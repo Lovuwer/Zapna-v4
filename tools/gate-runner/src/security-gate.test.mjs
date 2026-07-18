@@ -192,6 +192,10 @@ test("V2-029 spec dispatch is explicit and other specs do not inherit upload che
   const cli = await readFile("tools/gate-runner/src/security-cli.mjs", "utf8");
   assert.match(cli, /valueAfter\("--spec"\)/);
   assert.match(cli, /collectSpecSecurityChecks\(\{\s*root,\s*spec\s*\}\)/);
+  assert.match(cli, /valueAfter\("--out"\)/);
+  assert.match(cli, /writeOutputIfRequested\(output\)/);
+  assert.match(cli, /spec === "V2-033"[\s\S]*spec_id: spec/);
+  assert.match(cli, /V2-033"[\s\S]*docs\/release\/production-readiness\/v2-033\/evidence\/security-gate\.json/);
 });
 
 test("V2-029 collector blocks unpinned evidence images", async () => {

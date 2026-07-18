@@ -543,6 +543,48 @@ const V2_029_ALLOWED_LABEL_VALUES = new Map([
     "system.dependency_unready",
   ])],
 ]);
+const V2_033_RUNTIME_DESCRIPTOR_PATH = "services/core/internal/observability/metrics.go";
+const V2_033_RUNTIME_SOURCE_ROOT = "services/core/internal/importparser";
+const V2_033_OBSERVABILITY_SOURCE_PATH = "services/core/internal/importparser/observability.go";
+const V2_033_DASHBOARD_ROOT = "infra/observability";
+const V2_033_RUNBOOK_PATH = "ops/runbooks/v2-033-parser-staging.md";
+const V2_033_REQUIRED_METRICS = new Map([
+  ["import_parser_runs_total", ["format", "state", "code", "result"]],
+  ["import_parser_duration_seconds_bucket", ["format", "result"]],
+  ["import_parser_rows_total", ["result"]],
+  ["import_parser_security_events_total", ["code", "result"]],
+  ["import_parser_idempotency_total", ["code", "result"]],
+  ["import_parser_emergency_cancellations_total", ["code", "result"]],
+  ["import_parser_sample_scrubs_total", ["code", "result"]],
+  ["import_parser_handoff_denials_total", ["code", "result"]],
+]);
+const V2_033_ALLOWED_METRIC_LABELS = new Set(["format", "state", "code", "result", "le"]);
+const V2_033_ALLOWED_LABEL_VALUES = new Map([
+  ["format", new Set(["csv", "xlsx", "unknown"])],
+  ["state", new Set([
+    "created", "upload_verified", "parsing", "staged", "failed_upload_not_ready",
+    "failed_unsafe_file", "failed_parser_error", "cancelled", "superseded",
+  ])],
+  ["code", new Set([
+    "none", "parser_failure", "unsafe_file", "rls_denied", "checksum_mismatch", "worker_retry",
+    "timeout", "resource_limit", "raw_value_invariant", "scrubber_invariant", "idempotency_replay",
+    "idempotency_conflict", "emergency_stop", "sample_scrubbed", "handoff_denied",
+  ])],
+  ["result", new Set([
+    "accepted", "success", "failure", "blocked", "replay", "conflict", "cancelled",
+    "physical", "staged", "error", "scrubbed", "denied", "retry",
+  ])],
+]);
+const V2_033_REQUIRED_ALERTS = new Map([
+  ["ImportParserSustainedFailures", ["import_parser_runs_total", "failure", "parser_failure"]],
+  ["ImportParserUnsafeFileSpike", ["import_parser_security_events_total", "unsafe_file"]],
+  ["ImportParserRLSAccessDenied", ["import_parser_security_events_total", "rls_denied"]],
+  ["ImportParserChecksumMismatch", ["import_parser_security_events_total", "checksum_mismatch"]],
+  ["ImportParserWorkerRetrying", ["import_parser_runs_total", "worker_retry", "retry"]],
+  ["ImportParserTimeoutOrResourceLimit", ["import_parser_security_events_total", "timeout", "resource_limit"]],
+  ["ImportParserRawValueInvariantFailed", ["import_parser_security_events_total", "raw_value_invariant", "scrubber_invariant"]],
+]);
+const V2_033_PRIVATE_FIELD_PATTERN = /\b(?:raw_headers?|raw_values?|normalized_product_text|object_keys?|signed_urls?|file_paths?|formulas?|customer_email|phone_number|bearer_token|secret)\b/i;
 
 export async function collectObservabilityChecks(root = process.cwd(), spec = "V2-001") {
   const normalizedSpec = spec.toUpperCase();
@@ -554,6 +596,9 @@ export async function collectObservabilityChecks(root = process.cwd(), spec = "V
   }
   if (normalizedSpec === "V2-029") {
     return collectV2029ObservabilityChecks(root);
+  }
+  if (normalizedSpec === "V2-033") {
+    return collectV2033ObservabilityChecks(root);
   }
   if (normalizedSpec === "V2-026") {
     return collectV2026ObservabilityChecks(root);
@@ -699,8 +744,8 @@ export async function collectV2029ObservabilityChecks(root = process.cwd()) {
   const productionRecordings = astAnalysis.recordings;
   const recordingAnalyses = productionRecordings.map((recording) =>
     analyzeV2029Recording(recording, centralRuntimeProof));
-  const dashboards = await v2029DashboardSources(root);
-  const alertSources = await v2029AlertSources(root);
+  const dashboards = await observabilityDashboardSources(root);
+  const alertSources = await observabilityAlertSources(root);
   const dashboardMetricExpressions = dashboards
     .flatMap(({ parsed }) => dashboardTargetExpressions(parsed))
     .filter(v2029ExpressionReferencesUploadMetric);
@@ -803,11 +848,172 @@ export async function collectV2029ObservabilityChecks(root = process.cwd()) {
   return checks;
 }
 
+export async function collectV2033ObservabilityChecks(root = process.cwd()) {
+  const descriptorSource = await readTextIfExists(root, V2_033_RUNTIME_DESCRIPTOR_PATH);
+  const runtimeSource = await v2033ProductionRuntimeSource(root);
+  const observabilitySource = await readTextIfExists(root, V2_033_OBSERVABILITY_SOURCE_PATH);
+  const dashboards = await observabilityDashboardSources(root);
+  const alertSources = await observabilityAlertSources(root);
+  const dashboardExpressions = dashboards
+    .flatMap(({ parsed }) => dashboardTargetExpressions(parsed))
+    .filter(v2033ExpressionReferencesParserMetric);
+  const alertSections = alertSources.flatMap(({ path, text }) =>
+    alertRuleSections(text).map((section) => ({ path, section, name: /^\s*-\s*alert:\s*(\S+)/.exec(section)?.[1] ?? "", expression: alertRuleExpression(section) })));
+  const parserAlertSections = alertSections.filter(({ name }) => V2_033_REQUIRED_ALERTS.has(name));
+  const parserExpressions = parserAlertSections.map(({ expression }) => expression).filter(Boolean);
+  const checks = [];
+
+  for (const [metric, labels] of V2_033_REQUIRED_METRICS) {
+    const metricType = metric.endsWith("_bucket") ? "histogram" : "counter";
+    checks.push(check(
+      metricDescriptorDeclared(descriptorSource, metric, labels, metricType),
+      "OBS-V2-033-DESCRIPTOR",
+      `${metric} has its exact bounded central ${metricType} descriptor.`,
+      `${V2_033_RUNTIME_DESCRIPTOR_PATH} must declare ${metric} as a ${metricType} with labels ${labels.join(", ")}.`,
+      [V2_033_RUNTIME_DESCRIPTOR_PATH],
+    ));
+    checks.push(check(
+      new RegExp(`\\bRecordStorefront(?:Metric(?:Count)?|Histogram)\\s*\\(\\s*["']${escapeRegExp(metric)}["']`).test(runtimeSource),
+      "OBS-V2-033-RUNTIME-CALLSITE",
+      `${metric} has a non-test import-parser runtime recording callsite.`,
+      `${metric} must be recorded from non-test code under ${V2_033_RUNTIME_SOURCE_ROOT}; descriptor-only telemetry is insufficient.`,
+      [V2_033_RUNTIME_SOURCE_ROOT, V2_033_RUNTIME_DESCRIPTOR_PATH],
+    ));
+    checks.push(check(
+      dashboardExpressions.some((expression) => prometheusMetricReferenced(expression, metric)),
+      "OBS-V2-033-DASHBOARD-METRIC",
+      `${metric} is queried by a parser dashboard panel.`,
+      `A Grafana dashboard under ${V2_033_DASHBOARD_ROOT} must query ${metric}.`,
+      dashboards.map(({ path }) => path),
+    ));
+  }
+
+  const runExpressions = dashboardExpressions.filter((expression) => prometheusMetricReferenced(expression, "import_parser_runs_total"));
+  const runStates = v2033PositiveMatcherValues(runExpressions, "state");
+  const runResults = v2033PositiveMatcherValues(runExpressions, "result");
+  const requiredRunStates = ["created", "staged", "failed_parser_error", "cancelled"];
+  const requiredRunResults = ["accepted", "success", "failure", "cancelled"];
+  checks.push(check(
+    requiredRunStates.every((value) => runStates.has(value)) && requiredRunResults.every((value) => runResults.has(value)),
+    "OBS-V2-033-RUN-LIFECYCLE",
+    "V2-033 parser dashboards expose bounded parse starts and terminal outcomes.",
+    "V2-033 parser dashboards must cover created starts plus staged, failed, and cancelled outcomes with bounded results.",
+    dashboards.map(({ path }) => path),
+  ));
+
+  const rowResults = v2033PositiveMatcherValues(
+    dashboardExpressions.filter((expression) => prometheusMetricReferenced(expression, "import_parser_rows_total")),
+    "result",
+  );
+  checks.push(check(
+    ["physical", "staged", "error"].every((value) => rowResults.has(value)),
+    "OBS-V2-033-ROW-RESULTS",
+    "V2-033 parser dashboards expose physical, staged, and error row counts.",
+    "V2-033 parser dashboards must explicitly query physical, staged, and error row results.",
+    dashboards.map(({ path }) => path),
+  ));
+
+  const missingAlerts = [...V2_033_REQUIRED_ALERTS].filter(([name, tokens]) => {
+    const alert = parserAlertSections.find((candidate) => candidate.name === name);
+    return !alert || tokens.some((token) => !alert.expression.includes(token));
+  }).map(([name]) => name);
+  checks.push(check(
+    missingAlerts.length === 0,
+    "OBS-V2-033-ALERT-COVERAGE",
+    "V2-033 parser alerts cover sustained failures, unsafe files, RLS, checksum drift, retries, resource limits, and raw-data invariants.",
+    `V2-033 parser alert coverage is missing or incomplete: ${missingAlerts.join(", ")}.`,
+    alertSources.map(({ path }) => path),
+  ));
+
+  const unlinkedAlerts = parserAlertSections
+    .filter(({ section }) => !section.includes(V2_033_RUNBOOK_PATH))
+    .map(({ name }) => name);
+  checks.push(check(
+    unlinkedAlerts.length === 0 && parserAlertSections.length === V2_033_REQUIRED_ALERTS.size,
+    "OBS-V2-033-ALERT-RUNBOOK",
+    "Every required V2-033 parser alert links the parser staging runbook.",
+    `Every V2-033 parser alert must link ${V2_033_RUNBOOK_PATH}; unlinked or missing: ${unlinkedAlerts.join(", ") || missingAlerts.join(", ")}.`,
+    [...alertSources.map(({ path }) => path), V2_033_RUNBOOK_PATH],
+  ));
+
+  const expressions = [...dashboardExpressions, ...parserExpressions];
+  const unsafeLabels = [...new Set(expressions
+    .flatMap(prometheusExpressionLabels)
+    .filter((label) => !V2_033_ALLOWED_METRIC_LABELS.has(label)))].sort();
+  checks.push(check(
+    unsafeLabels.length === 0,
+    "OBS-V2-033-BOUNDED-LABELS",
+    "V2-033 parser queries use only bounded format/state/code/result labels.",
+    `V2-033 parser queries must reject tenant/store/outlet/upload/run/row/actor IDs, headers, values, filenames, checksums, sheets, cursors, and other unbounded labels; found: ${unsafeLabels.join(", ")}.`,
+    [...dashboards.map(({ path }) => path), ...alertSources.map(({ path }) => path)],
+  ));
+
+  const unsafeValues = expressions
+    .flatMap(prometheusExpressionLabelMatchers)
+    .filter(({ label, operator, value }) => !v2033MetricLabelValueAllowed(label, operator, value));
+  checks.push(check(
+    unsafeValues.length === 0,
+    "OBS-V2-033-BOUNDED-LABEL-VALUES",
+    "V2-033 parser query label values are finite and private-safe.",
+    `V2-033 parser query labels must use finite allowlisted values; found: ${formatLabelMatchers(unsafeValues)}.`,
+    [...dashboards.map(({ path }) => path), ...alertSources.map(({ path }) => path)],
+  ));
+
+  checks.push(check(
+    !V2_033_PRIVATE_FIELD_PATTERN.test(observabilitySource),
+    "OBS-V2-033-PRIVACY",
+    "V2-033 parser observability code excludes private content, storage authority, formulas, PII, and secrets.",
+    "V2-033 parser observability code must not emit raw headers/values, normalized product text, object keys, signed URLs, paths, formulas, PII, or secrets.",
+    [V2_033_OBSERVABILITY_SOURCE_PATH],
+  ));
+
+  checks.push(check(
+    await pathExists(join(root, V2_033_RUNBOOK_PATH)),
+    "OBS-V2-033-RUNBOOK",
+    `${V2_033_RUNBOOK_PATH} exists.`,
+    `${V2_033_RUNBOOK_PATH} must exist before parser alerts can be operated.`,
+    [V2_033_RUNBOOK_PATH],
+  ));
+
+  return checks;
+}
+
+async function v2033ProductionRuntimeSource(root) {
+  const files = (await listFiles(root, V2_033_RUNTIME_SOURCE_ROOT))
+    .filter((path) => path.endsWith(".go") && !path.endsWith("_test.go"));
+  const contents = await Promise.all(files.map((path) => readTextIfExists(root, path)));
+  return contents.join("\n");
+}
+
+function v2033ExpressionReferencesParserMetric(expression) {
+  return [...V2_033_REQUIRED_METRICS.keys()].some((metric) => prometheusMetricReferenced(expression, metric));
+}
+
+function v2033MetricLabelValueAllowed(label, operator, value) {
+  if (label === "le") return true;
+  const allowed = V2_033_ALLOWED_LABEL_VALUES.get(label);
+  if (!allowed) return false;
+  if (value === `$${label}`) return true;
+  const values = operator.includes("~") ? value.split("|") : [value];
+  return values.length > 0 && values.every((candidate) => allowed.has(candidate));
+}
+
+function v2033PositiveMatcherValues(expressions, label) {
+  const values = new Set();
+  for (const matcher of expressions.flatMap(prometheusExpressionLabelMatchers)) {
+    if (matcher.label !== label || matcher.operator.startsWith("!")) continue;
+    for (const value of matcher.operator.includes("~") ? matcher.value.split("|") : [matcher.value]) {
+      values.add(value);
+    }
+  }
+  return values;
+}
+
 function v2029ExpressionReferencesUploadMetric(expression) {
   return [...V2_029_REQUIRED_METRICS.keys()].some((metric) => prometheusMetricReferenced(expression, metric));
 }
 
-async function v2029DashboardSources(root) {
+async function observabilityDashboardSources(root) {
   const files = (await listFiles(root, V2_029_DASHBOARD_ROOT)).filter((path) => path.endsWith(".grafana.json"));
   const sources = [];
   for (const path of files) {
@@ -817,7 +1023,7 @@ async function v2029DashboardSources(root) {
   return sources;
 }
 
-async function v2029AlertSources(root) {
+async function observabilityAlertSources(root) {
   const files = (await listFiles(root, V2_029_ALERT_ROOT)).filter((path) => /\.ya?ml$/.test(path));
   return Promise.all(files.map(async (path) => ({ path, text: await readTextIfExists(root, path) })));
 }
@@ -2391,8 +2597,11 @@ function valueAfter(name) {
   return index === -1 ? undefined : process.argv[index + 1];
 }
 
-async function writeOutputIfRequested(output) {
-  const outPath = valueAfter("--out");
+async function writeOutputIfRequested(output, spec) {
+  const outPath = valueAfter("--out")
+    ?? (spec.toUpperCase() === "V2-033"
+      ? "docs/release/production-readiness/v2-033/evidence/observability-gate.json"
+      : undefined);
   if (!outPath) {
     return;
   }
@@ -2402,7 +2611,14 @@ async function writeOutputIfRequested(output) {
 }
 
 async function addSpecEvidenceMetadata(output, spec) {
-  if (spec.toUpperCase() !== "V2-004") {
+  const normalizedSpec = spec.toUpperCase();
+  if (normalizedSpec === "V2-033") {
+    return {
+      ...output,
+      spec_id: normalizedSpec,
+    };
+  }
+  if (normalizedSpec !== "V2-004") {
     return output;
   }
   const reviewedCheckout = await currentV2004ReviewedCheckout(process.cwd());
@@ -2420,14 +2636,14 @@ async function main() {
   const normalizedSpec = spec.toUpperCase();
   const artifacts = normalizedSpec === "V2-024"
     ? [{ path: V2_024_OBSERVABILITY_FIXTURE_PATH, privacy_classification: "internal_operational" }]
-    : ["V2-004", "V2-026", "V2-029", "V2-050"].includes(normalizedSpec)
+    : ["V2-004", "V2-026", "V2-029", "V2-033", "V2-050"].includes(normalizedSpec)
       ? [{ path: "infra/observability", privacy_classification: "internal_operational" }]
       : [];
   const output = await addSpecEvidenceMetadata(formatGateOutput("repo:observability", checks, {
     owner: "Platform/SRE",
     artifacts,
   }), spec);
-  await writeOutputIfRequested(output);
+  await writeOutputIfRequested(output, spec);
   console.log(JSON.stringify(output, null, 2));
   process.exitCode = output.status === "fail" ? 1 : 0;
 }

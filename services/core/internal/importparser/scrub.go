@@ -164,7 +164,7 @@ func buildScrubbedSample(lineage ParseRunDownstreamLineage, inputs []ParseRunSam
 }
 
 func buildStagedHandoff(lineage ParseRunDownstreamLineage, inputs []ParseRunHandoffInput) (ParseRunHandoff, error) {
-	if !validDownstreamLineage(lineage) || lineage.RowCountStaged != int32(len(inputs)) || lineage.RowRefCount != lineage.RowCountStaged {
+	if !validDownstreamLineage(lineage) || int64(lineage.RowCountStaged) != int64(len(inputs)) || lineage.RowRefCount != lineage.RowCountStaged {
 		return ParseRunHandoff{}, ErrParseRunHandoffIntegrity
 	}
 	ordered := append([]ParseRunHandoffInput(nil), inputs...)

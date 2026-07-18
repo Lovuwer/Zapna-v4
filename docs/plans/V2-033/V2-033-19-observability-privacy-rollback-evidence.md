@@ -20,8 +20,9 @@ The active V2-033 spec defines guard behavior and verification evidence. Supplem
 
 - Create: `services/core/internal/importparser/observability.go`
 - Create: `services/core/internal/importparser/observability_test.go`
-- Modify: `services/core/internal/observability/registry.go`
-- Modify: `services/core/internal/observability/registry_test.go`
+- Modify: `services/core/internal/observability/metrics.go`
+- Modify: `services/core/internal/observability/storefront_runtime.go`
+- Modify: `services/core/internal/observability/observability_test.go`
 - Modify: `scripts/repo/observability-gate.ts`
 - Modify: `scripts/repo/observability-gate.test.mjs`
 - Modify: `scripts/repo/production-readiness-pack.ts`
@@ -35,6 +36,10 @@ The active V2-033 spec defines guard behavior and verification evidence. Supplem
 ## Mandatory Skills And PR Continuity
 
 - [ ] Use `test-driven-development`, `zapna-with-tenant`, `zapna-pii-scrubber-india`, `zapna-paise-discipline`, `systematic-debugging`, `verification-before-completion`, and `requesting-code-review`; use the existing draft PR.
+- [ ] The repository's accepted metric descriptor registry is
+  `services/core/internal/observability/metrics.go`, with runtime recording in
+  `storefront_runtime.go`; the earlier `registry.go` paths did not exist. Extend
+  those shared modules instead of creating a parallel V2-033 registry.
 
 ## Tasks
 

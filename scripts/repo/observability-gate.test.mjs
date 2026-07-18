@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFile } from "node:child_process";
@@ -29,6 +29,16 @@ const V2_029_UPLOAD_GAUGES = new Set([
   "upload_scanner_up",
   "upload_scanner_signature_age_seconds",
   "upload_scanner_signatures_fresh",
+]);
+const V2_033_PARSER_METRICS = new Map([
+  ["import_parser_runs_total", ["format", "state", "code", "result"]],
+  ["import_parser_duration_seconds_bucket", ["format", "result"]],
+  ["import_parser_rows_total", ["result"]],
+  ["import_parser_security_events_total", ["code", "result"]],
+  ["import_parser_idempotency_total", ["code", "result"]],
+  ["import_parser_emergency_cancellations_total", ["code", "result"]],
+  ["import_parser_sample_scrubs_total", ["code", "result"]],
+  ["import_parser_handoff_denials_total", ["code", "result"]],
 ]);
 
 test("V2-032 observability gate accepts bounded source-truth guardrail metrics", async () => {
@@ -266,6 +276,75 @@ test("V2-029 observability gate rejects active bindings that shadow the canonica
   await writeV2029ObservabilityFixture(closedRoot, { runtimeShadowMode: "nested_closed" });
   const closedChecks = await observabilityGate.collectObservabilityChecks(closedRoot, "V2-029");
   assert.equal(closedChecks.every((check) => check.status !== "fail"), true, JSON.stringify(closedChecks.filter((check) => check.status === "fail"), null, 2));
+});
+
+test("V2-033 observability gate requires bounded parser runtime dashboard alerts and runbook links", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-observability-v2-033-pass-"));
+  await writeV2033ObservabilityFixture(root);
+
+  const checks = await observabilityGate.collectObservabilityChecks(root, "V2-033");
+
+  assert.equal(checks.every((check) => check.status !== "fail"), true, JSON.stringify(checks.filter((check) => check.status === "fail"), null, 2));
+  for (const metric of V2_033_PARSER_METRICS.keys()) {
+    assert.equal(checks.some((check) => check.code === "OBS-V2-033-DESCRIPTOR" && check.status === "pass" && check.message.includes(metric)), true, metric);
+    assert.equal(checks.some((check) => check.code === "OBS-V2-033-RUNTIME-CALLSITE" && check.status === "pass" && check.message.includes(metric)), true, metric);
+    assert.equal(checks.some((check) => check.code === "OBS-V2-033-DASHBOARD-METRIC" && check.status === "pass" && check.message.includes(metric)), true, metric);
+  }
+  assert.equal(checks.some((check) => check.code === "OBS-V2-033-ALERT-COVERAGE" && check.status === "pass"), true);
+  assert.equal(checks.some((check) => check.code === "OBS-V2-033-RUN-LIFECYCLE" && check.status === "pass"), true);
+  assert.equal(checks.some((check) => check.code === "OBS-V2-033-ROW-RESULTS" && check.status === "pass"), true);
+  assert.equal(checks.some((check) => check.code === "OBS-V2-033-BOUNDED-LABELS" && check.status === "pass"), true);
+  assert.equal(checks.some((check) => check.code === "OBS-V2-033-BOUNDED-LABEL-VALUES" && check.status === "pass"), true);
+  assert.equal(checks.some((check) => check.code === "OBS-V2-033-RUNBOOK" && check.status === "pass"), true);
+  const cli = await readFile(resolve("scripts/repo/observability-gate.ts"), "utf8");
+  assert.match(cli, /normalizedSpec === "V2-033"[\s\S]*spec_id: normalizedSpec/);
+  assert.match(cli, /V2-033"[\s\S]*docs\/release\/production-readiness\/v2-033\/evidence\/observability-gate\.json/);
+});
+
+test("V2-033 observability gate rejects missing telemetry and unlinked alerts", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-observability-v2-033-incomplete-"));
+  await writeV2033ObservabilityFixture(root, {
+    omitDescriptor: "import_parser_runs_total",
+    omitCallsite: "import_parser_rows_total",
+    omitDashboard: "import_parser_sample_scrubs_total",
+    omitAlert: "ImportParserRLSAccessDenied",
+    omitRunbook: true,
+    omitLifecycleCoverage: true,
+    omitRowCoverage: true,
+  });
+
+  const checks = await observabilityGate.collectObservabilityChecks(root, "V2-033");
+
+  assert.equal(checks.some((check) => check.code === "OBS-V2-033-DESCRIPTOR" && check.status === "fail" && check.message.includes("import_parser_runs_total")), true);
+  assert.equal(checks.some((check) => check.code === "OBS-V2-033-RUNTIME-CALLSITE" && check.status === "fail" && check.message.includes("import_parser_rows_total")), true);
+  assert.equal(checks.some((check) => check.code === "OBS-V2-033-DASHBOARD-METRIC" && check.status === "fail" && check.message.includes("import_parser_sample_scrubs_total")), true);
+  assert.equal(checks.some((check) => check.code === "OBS-V2-033-ALERT-COVERAGE" && check.status === "fail" && check.message.includes("ImportParserRLSAccessDenied")), true);
+  assert.equal(checks.some((check) => check.code === "OBS-V2-033-RUN-LIFECYCLE" && check.status === "fail"), true);
+  assert.equal(checks.some((check) => check.code === "OBS-V2-033-ROW-RESULTS" && check.status === "fail"), true);
+  assert.equal(checks.some((check) => check.code === "OBS-V2-033-RUNBOOK" && check.status === "fail"), true);
+});
+
+test("V2-033 observability gate rejects identifying labels unbounded values and private parser data", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-observability-v2-033-privacy-"));
+  await writeV2033ObservabilityFixture(root, { unsafeTelemetry: true });
+
+  const checks = await observabilityGate.collectObservabilityChecks(root, "V2-033");
+
+  assert.equal(checks.some((check) => check.code === "OBS-V2-033-BOUNDED-LABELS" && check.status === "fail"), true);
+  assert.equal(checks.some((check) => check.code === "OBS-V2-033-BOUNDED-LABEL-VALUES" && check.status === "fail"), true);
+  assert.equal(checks.some((check) => check.code === "OBS-V2-033-PRIVACY" && check.status === "fail"), true);
+});
+
+test("V2-033 observability gate requires every parser alert to link the runbook", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-observability-v2-033-alert-link-"));
+  await writeV2033ObservabilityFixture(root, { unlinkedAlert: "ImportParserWorkerRetrying" });
+
+  const checks = await observabilityGate.collectObservabilityChecks(root, "V2-033");
+
+  assert.equal(checks.some((check) =>
+    check.code === "OBS-V2-033-ALERT-RUNBOOK"
+    && check.status === "fail"
+    && check.message.includes("ImportParserWorkerRetrying")), true);
 });
 
 test("V2-004 observability gate rejects descriptor-only runtime telemetry", async () => {
@@ -521,6 +600,82 @@ test("V2-050 smoke rejects local-only pass fixtures without staging export proof
   assert.equal(result.result, "failed");
   assert.equal(result.checks.some((check) => check.code === "V2-050-SMOKE-STAGING-EXPORT" && check.status === "fail"), true);
 });
+
+async function writeV2033ObservabilityFixture(root, options = {}) {
+  const descriptors = [...V2_033_PARSER_METRICS]
+    .filter(([name]) => name !== options.omitDescriptor)
+    .map(([name, labels]) => `{Name: "${name}", Type: "${name.endsWith("_bucket") ? "histogram" : "counter"}", Labels: []string{${labels.map((label) => `"${label}"`).join(", ")}}}`);
+  await writeFileAt(root, "services/core/internal/observability/metrics.go", `package observability
+
+var requiredMetrics = []MetricDescriptor{
+  ${descriptors.join(",\n  ")},
+}
+`);
+
+  const values = { format: "csv", state: "created", code: "none", result: "accepted" };
+  const calls = [...V2_033_PARSER_METRICS]
+    .filter(([name]) => name !== options.omitCallsite)
+    .map(([name, labels]) => {
+      const recorder = name.endsWith("_bucket") ? "RecordStorefrontHistogram" : "RecordStorefrontMetric";
+      const labelEntries = labels.map((label) => `"${label}": "${values[label]}"`);
+      if (options.unsafeTelemetry && name === "import_parser_runs_total") {
+        labelEntries.push('"upload_id": "11111111-1111-4111-8111-111111111111"');
+      }
+      const labelMap = `map[string]string{${labelEntries.join(", ")}}`;
+      return name.endsWith("_bucket")
+        ? `  _ = observability.${recorder}("${name}", ${labelMap}, 0.1)`
+        : `  _ = observability.${recorder}("${name}", ${labelMap})`;
+    }).join("\n");
+  await writeFileAt(root, "services/core/internal/importparser/observability.go", `package importparser
+
+import "github.com/zapna/core/internal/observability"
+
+func recordParserTelemetry() {
+${calls}
+  ${options.unsafeTelemetry ? 'privateLog := map[string]string{"raw_value": "customer@example.com", "signed_url": "https://example.invalid/private"}\n  _ = privateLog' : ""}
+}
+`);
+
+  await writeJson(root, "infra/observability/import-parser-dashboard.grafana.json", {
+    title: "V2-033 Import Parser",
+    panels: [...V2_033_PARSER_METRICS]
+      .filter(([name]) => name !== options.omitDashboard)
+      .map(([name, labels]) => panel(
+        name,
+        name === "import_parser_runs_total" && options.unsafeTelemetry
+          ? `${name}{code="customer@example.com"} by (format, state, code, result, tenant_id, upload_id, filename, checksum)`
+          : name === "import_parser_runs_total" && !options.omitLifecycleCoverage
+            ? `sum(${name}{state=~"created|staged|failed_parser_error|cancelled",result=~"accepted|success|failure|cancelled"}) by (format, state, code, result)`
+          : name === "import_parser_rows_total" && !options.omitRowCoverage
+            ? `sum(${name}{result=~"physical|staged|error"}) by (result)`
+          : `sum(${name})${labels.length > 0 ? ` by (${labels.join(", ")})` : ""}`,
+      )),
+  });
+
+  const alerts = [
+    ["ImportParserSustainedFailures", 'sum(rate(import_parser_runs_total{result="failure",code="parser_failure"}[10m])) > 0'],
+    ["ImportParserUnsafeFileSpike", 'sum(rate(import_parser_security_events_total{code="unsafe_file",result="blocked"}[10m])) > 0'],
+    ["ImportParserRLSAccessDenied", 'sum(increase(import_parser_security_events_total{code="rls_denied",result="denied"}[5m])) > 0'],
+    ["ImportParserChecksumMismatch", 'sum(increase(import_parser_security_events_total{code="checksum_mismatch",result="blocked"}[5m])) > 0'],
+    ["ImportParserWorkerRetrying", 'sum(rate(import_parser_runs_total{code="worker_retry",result="retry"}[10m])) > 0'],
+    ["ImportParserTimeoutOrResourceLimit", 'sum(rate(import_parser_security_events_total{code=~"timeout|resource_limit",result="blocked"}[10m])) > 0'],
+    ["ImportParserRawValueInvariantFailed", 'sum(increase(import_parser_security_events_total{code=~"raw_value_invariant|scrubber_invariant",result="blocked"}[5m])) > 0'],
+  ].filter(([name]) => name !== options.omitAlert);
+  await writeFileAt(root, "infra/observability/alerts/import-parser-alerts.yml", `groups:
+  - name: import-parser.v2-033
+    rules:
+${alerts.map(([name, expression]) => `      - alert: ${name}
+        expr: ${expression}
+        for: 5m
+        labels: { severity: P1, spec: V2-033 }
+        annotations:
+          summary: "${name}"
+${name === options.unlinkedAlert ? "" : "          runbook_url: ops/runbooks/v2-033-parser-staging.md\n"}`).join("")}`);
+
+  if (!options.omitRunbook) {
+    await writeFileAt(root, "ops/runbooks/v2-033-parser-staging.md", "# V2-033 parser staging\n");
+  }
+}
 
 async function writeV2029ObservabilityFixture(root, options = {}) {
   const descriptors = [...V2_029_UPLOAD_METRICS]

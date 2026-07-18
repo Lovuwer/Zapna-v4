@@ -57,6 +57,10 @@ if (spec.toUpperCase() === "V2-050") {
   const result = await runV2029UploadSmoke();
   console.log(JSON.stringify(result, null, 2));
   process.exitCode = result.result === "passed" ? 0 : 1;
+} else if (spec.toUpperCase() === "V2-033") {
+  const result = await runV2033ParserRollbackSmoke();
+  console.log(JSON.stringify(result, null, 2));
+  process.exitCode = result.result === "passed" ? 0 : 1;
 } else {
   const result = {
     schema_version: "production-smoke-result.v1",
@@ -733,6 +737,93 @@ async function runV2004Smoke() {
   await mkdir(dirname(join(root, artifactPath)), { recursive: true });
   await writeFile(join(root, artifactPath), `${JSON.stringify(output, null, 2)}\n`);
   return output;
+}
+
+async function runV2033ParserRollbackSmoke() {
+  const root = process.cwd();
+  const window = valueAfter("--window") ?? "v2-033-staging-candidate-001";
+  const environment = valueAfter("--env") ?? "staging";
+  const actorRole = valueAfter("--actor-role") ?? "role:sre_oncall";
+  const requestId = valueAfter("--request-id") ?? "req_v2_033_rollback_001";
+  const evidencePath = "docs/release/production-readiness/v2-033/evidence/parser-rollback.staging.json";
+  const artifactPath = `docs/release/production-readiness/v2-033/evidence/smoke.${safePathSegment(requestId)}.${safePathSegment(mode)}.json`;
+  const evidence = await readJsonIfExists(root, evidencePath);
+  const checks = [
+    smokeCheck(mode === "parser-rollback", "V2-033-ROLLBACK-MODE", "Parser rollback mode selected.", "V2-033 smoke supports only parser-rollback mode.", [evidencePath]),
+    smokeCheck(v2033RollbackEvidenceTrusted(evidence, { window, environment, actorRole }), "V2-033-ROLLBACK-TRUSTED-STAGING", "Trusted staging parser rollback evidence parsed.", "Parser rollback requires non-synthetic, non-self-attested trusted staging evidence.", [evidencePath]),
+    smokeCheck(v2033RollbackEvidencePrivacySafe(evidence), "V2-033-ROLLBACK-PRIVACY", "Parser rollback evidence contains safe operational metadata only.", "Parser rollback evidence contains raw, secret, storage-authority, or high-cardinality material.", [evidencePath]),
+  ];
+  const assertions = new Map((evidence?.assertions ?? []).map((item) => [item.assertion, item]));
+  for (const assertion of v2033RollbackAssertions()) {
+    const row = assertions.get(assertion);
+    checks.push(smokeCheck(
+      row?.status === "pass" && isTrustedStagingEvidenceSource(row.source) && isValidISODate(row.observed_at),
+      "V2-033-ROLLBACK-INVARIANT",
+      `${assertion} staging proof passed.`,
+      `${assertion} trusted staging proof is missing or failed.`,
+      [evidencePath],
+    ));
+  }
+  const output = {
+    schema_version: "production-smoke-result.v1",
+    spec_id: "V2-033",
+    window,
+    environment,
+    mode,
+    actor_role: actorRole,
+    request_id: requestId,
+    result: checks.some((check) => check.status === "fail") ? "failed" : "passed",
+    checked_at: new Date().toISOString(),
+    evidence_source: evidence?.evidence_source,
+    source_system_id: evidence?.source_system_id,
+    drill_execution_id: evidence?.drill_execution_id,
+    executed_at: evidence?.executed_at,
+    synthetic: evidence?.synthetic,
+    self_attested: evidence?.self_attested,
+    reviewed_checkout: evidence?.reviewed_checkout,
+    privacy_classification: "internal_operational",
+    artifact_path: artifactPath,
+    artifacts: [artifactPath, evidencePath],
+    checks,
+  };
+  await mkdir(dirname(join(root, artifactPath)), { recursive: true });
+  await writeFile(join(root, artifactPath), `${JSON.stringify(output, null, 2)}\n`);
+  return output;
+}
+
+function v2033RollbackEvidenceTrusted(evidence, { window, environment, actorRole }) {
+  return evidence?.schema_version === "v2-033.parser-rollback.v1"
+    && evidence.spec_id === "V2-033"
+    && evidence.window === window
+    && evidence.environment === environment
+    && evidence.actor_role === actorRole
+    && evidence.evidence_source === "trusted_staging_parser_rollback"
+    && evidence.synthetic === false
+    && evidence.self_attested === false
+    && evidence.privacy_classification === "internal_operational"
+    && isNonEmptyString(evidence.source_system_id)
+    && isNonEmptyString(evidence.drill_execution_id)
+    && isValidISODate(evidence.executed_at)
+    && !referencesFixtureEvidence(evidence);
+}
+
+function v2033RollbackEvidencePrivacySafe(evidence) {
+  if (!evidence) return true;
+  const serialized = JSON.stringify(evidence);
+  return !/(?:raw_(?:value|values|row|rows|header|headers)|object_key|signed_url|storage_reference|file_path|formula|secret|authorization|bearer|customer@|\+?91[6-9]\d{9})/i.test(serialized);
+}
+
+function v2033RollbackAssertions() {
+  return [
+    "new_parse_starts_blocked",
+    "in_flight_cancelled_at_checkpoint",
+    "partial_handoff_absent",
+    "staged_evidence_readable",
+    "audit_readable",
+    "published_v2_024_reads_available",
+    "existing_orders_available",
+    "controlled_recovery_verified",
+  ];
 }
 
 function v2004StagingSmokeExportValid(smoke, window, environment) {

@@ -218,6 +218,7 @@ func NewParseRunStarter(config ParseRunStarterConfig) *ParseRunStarter {
 }
 
 func (starter *ParseRunStarter) Start(ctx context.Context, command ParseRunStartCommand) (ParseRunCreateResult, error) {
+	startedAt := time.Now()
 	if err := starter.validate(command); err != nil {
 		return ParseRunCreateResult{}, err
 	}
@@ -287,6 +288,15 @@ func (starter *ParseRunStarter) Start(ctx context.Context, command ParseRunStart
 	if err != nil {
 		return ParseRunCreateResult{}, err
 	}
+	emitParserRunOutcome(sourceFormat, RunStateCreated, "none", "accepted", parserTelemetry{
+		EventName:     "import_parser.run",
+		RequestID:     command.Request.RequestID,
+		ParseRunRef:   "parse_run:" + result.ParseRunID,
+		UploadRef:     "upload:" + result.UploadID,
+		ParserVersion: result.ParserVersion,
+		Duration:      time.Since(startedAt),
+		DigestPrefix:  parserDigestPrefix(readiness.ContentSHA256),
+	}, nil)
 	return result, nil
 }
 

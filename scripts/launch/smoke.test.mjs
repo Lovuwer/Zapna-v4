@@ -580,6 +580,48 @@ test("V2-004 smoke rejects local-only pass fixtures without staging export proof
   assert.equal(output.checks.find((check) => check.code === "V2-004-SMOKE-STAGING-EXPORT")?.status, "fail");
 });
 
+test("V2-033 parser rollback smoke rejects missing and synthetic evidence", async () => {
+  const root = await fixtureRoot("zapna-v2033-smoke-blocked-");
+  const args = [
+    "--spec", "V2-033",
+    "--window", "v2-033-staging-candidate-001",
+    "--env", "staging",
+    "--mode", "parser-rollback",
+    "--actor-role", "role:sre_oncall",
+    "--request-id", "req_v2_033_rollback_001",
+  ];
+
+  const missing = runSmoke(root, args);
+  assert.equal(missing.status, 1, missing.stderr);
+  assert.equal(JSON.parse(missing.stdout).checks.find((check) => check.code === "V2-033-ROLLBACK-TRUSTED-STAGING")?.status, "fail");
+
+  await writeV2033RollbackEvidence(root, { evidence_source: "local_fixture", synthetic: true });
+  const synthetic = runSmoke(root, args);
+  assert.equal(synthetic.status, 1, synthetic.stderr);
+  assert.equal(JSON.parse(synthetic.stdout).checks.find((check) => check.code === "V2-033-ROLLBACK-TRUSTED-STAGING")?.status, "fail");
+});
+
+test("V2-033 parser rollback smoke accepts only complete trusted staging proof", async () => {
+  const root = await fixtureRoot("zapna-v2033-smoke-trusted-");
+  await writeV2033RollbackEvidence(root);
+
+  const result = runSmoke(root, [
+    "--spec", "V2-033",
+    "--window", "v2-033-staging-candidate-001",
+    "--env", "staging",
+    "--mode", "parser-rollback",
+    "--actor-role", "role:sre_oncall",
+    "--request-id", "req_v2_033_rollback_001",
+  ]);
+
+  assert.equal(result.status, 0, result.stderr);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.result, "passed");
+  assert.equal(output.source_system_id, "zapna-staging-smoke-runner");
+  assert.equal(output.drill_execution_id, "drill_v2_033_parser_rollback_001");
+  assert.equal(output.checks.filter((check) => check.status === "fail").length, 0);
+});
+
 function runSmoke(root, args) {
   return spawnSync(process.execPath, ["--experimental-strip-types", smokeScript, ...args], {
     cwd: root,
@@ -589,6 +631,42 @@ function runSmoke(root, args) {
 
 async function fixtureRoot(prefix) {
   return await mkdtemp(join(tmpdir(), prefix));
+}
+
+async function writeV2033RollbackEvidence(root, overrides = {}) {
+  const path = join(root, "docs/release/production-readiness/v2-033/evidence/parser-rollback.staging.json");
+  const assertions = [
+    "new_parse_starts_blocked",
+    "in_flight_cancelled_at_checkpoint",
+    "partial_handoff_absent",
+    "staged_evidence_readable",
+    "audit_readable",
+    "published_v2_024_reads_available",
+    "existing_orders_available",
+    "controlled_recovery_verified",
+  ].map((assertion) => ({
+    assertion,
+    status: "pass",
+    source: "staging_database_and_api_probe",
+    observed_at: "2026-07-19T00:00:00.000Z",
+  }));
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, `${JSON.stringify({
+    schema_version: "v2-033.parser-rollback.v1",
+    spec_id: "V2-033",
+    window: "v2-033-staging-candidate-001",
+    environment: "staging",
+    actor_role: "role:sre_oncall",
+    evidence_source: "trusted_staging_parser_rollback",
+    source_system_id: "zapna-staging-smoke-runner",
+    drill_execution_id: "drill_v2_033_parser_rollback_001",
+    executed_at: "2026-07-19T00:00:00.000Z",
+    synthetic: false,
+    self_attested: false,
+    privacy_classification: "internal_operational",
+    assertions,
+    ...overrides,
+  }, null, 2)}\n`);
 }
 
 async function writeV2029ExternalSmokeFixture(reportRoot, mode) {
