@@ -110,13 +110,22 @@ checkout was frozen.
 
 Independent `gpt-5.6 Luna` review covered the recovery orchestration, crash
 reconciliation, release producer, sensitive cleanup, namespace correction,
-scanner boundaries, and snapshot race repair.
+scanner boundaries, and snapshot race repair. Independent Terra review covered
+architecture, dependency and ownership boundaries, source authority, forbidden
+scope, and production readiness.
 
 - Exact reviewed SHA: `481ed88e1acd0799f3e4b9706b888cc4ef139e20`
+- Terra-reviewed evidence descendant:
+  `2dc23548fe1838d620ab7126c62de89b1b257b18`
 - P0-P2 findings after repair: none
 - Prior snapshot-path P1: closed
+- Terra architecture/source-authority findings: none
 - Slice verdict: `APPROVE_SLICE_SCOPE`
 - Production verdict: `BLOCK_NOT_PRODUCTION_READY`
+
+The evidence descendant above is Plan 13 focused evidence only. It is not Plan
+08's canonical `S0` and must not be used as live release evidence. Plan 08 still
+owns the final `V0 -> S0` binding and Plan 09 owns the frozen evaluation.
 
 ## Residual external blockers
 
