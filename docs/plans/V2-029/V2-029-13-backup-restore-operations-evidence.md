@@ -65,19 +65,19 @@ verified guarded resume.
 
 ## Mandatory Worker Skills
 
-- [ ] Use `using-git-worktrees`, `test-driven-development`,
+- [x] Use `using-git-worktrees`, `test-driven-development`,
   `zapna-with-tenant`, `zapna-idempotency-pattern`,
   `zapna-pii-scrubber-india`, `systematic-debugging`,
   `verification-before-completion`, and `requesting-code-review`.
-- [ ] Apply `docs/agent-guides/model-orchestration.md` and
+- [x] Apply `docs/agent-guides/model-orchestration.md` and
   `zapna-slice-review-verdict`; use Luna xhigh for transaction/storage/privacy
   review and Terra for architecture/source authority.
 
 ## Verification Cadence
 
-- [ ] Use focused tests while implementing and affected-package/contract gates at
+- [x] Use focused tests while implementing and affected-package/contract gates at
   the Plan 13 review checkpoint.
-- [ ] A development stack may be reused for debugging, but its output is not
+- [x] A development stack may be reused for debugging, but its output is not
   release evidence. Do not create a separate clean Plan 13 release-candidate
   session or run Plan 00's full repository suite.
 - [ ] Plan 08 owns the one clean base-Compose session with deployment-owned
@@ -126,20 +126,20 @@ release target is SeaweedFS 4.29.
 
 ### Task 0: Register Recovery Authorization And Shared Maintenance Fencing
 
-- [ ] Add `upload.backup` and canonical protected action
+- [x] Add `upload.backup` and canonical protected action
   `v2_029_upload_disaster_restore` through existing V2-026 authorities; seed the
   protected action disabled/shadow and activate only for an attended drill.
-- [ ] Add the durable source maintenance epoch, exclusive advisory lease, shared
+- [x] Add the durable source maintenance epoch, exclusive advisory lease, shared
   uploads maintenance module, and target-local restore lease. `cmd/core` and the
   recovery CLI use the same module.
-- [ ] Make creation/finalization/cancel, policy issuance, workers, readiness, and
+- [x] Make creation/finalization/cancel, policy issuance, workers, readiness, and
   variant origin enforce the maintenance epoch at their deepest seams. Ordinary
   emergency pause semantics remain distinct.
-- [ ] Before export, stop policy issuance, wait transfer TTL plus skew and the
+- [x] Before export, stop policy issuance, wait transfer TTL plus skew and the
   provider-verified maximum request duration, prove a pre-epoch policy is
   expired/denied, drain active writes, and require stable exact-version
   observations for every present pending object.
-- [ ] Test exact dry-run hash binding, double consume, stale owner/lease fencing,
+- [x] Test exact dry-run hash binding, double consume, stale owner/lease fencing,
   ordinary-runtime denial, crash recovery, and audit rollback.
 
 ### Task 1: Implement The Canonical Encrypted Recovery Manifest
@@ -174,18 +174,18 @@ type RecoveryObject struct {
 }
 ```
 
-- [ ] Use one shared `recoveryLogicalID` helper for export and restore. It
+- [x] Use one shared `recoveryLogicalID` helper for export and restore. It
   computes lowercase SHA-256 over the domain
   `zapna.upload.recovery-logical-id.v1` plus canonical length-delimited tenant,
   store, outlet, upload, kind, and optional variant name, in that order. Derive
   paths only as `objects/<first-two-hex>/<logical-id>`; both directions reject
   logical-ID collisions and duplicate inventory entries.
-- [ ] Keep raw tenant/store/outlet/upload IDs, filenames, public refs, object
+- [x] Keep raw tenant/store/outlet/upload IDs, filenames, public refs, object
   keys, provider versions, and credentials out of operator reports and frozen
   evidence. The encrypted manifest may carry only the schema above.
-- [ ] Reject duplicates, unknown kinds, traversal, unsorted entries, trailing
+- [x] Reject duplicates, unknown kinds, traversal, unsorted entries, trailing
   JSON, count/byte mismatch, wrong hashes/sizes, missing DB rows, and extra rows.
-- [ ] Test pending no-object/present-object authority, finalized objects, and all
+- [x] Test pending no-object/present-object authority, finalized objects, and all
   processed variants.
 
 Focused command:
@@ -200,15 +200,15 @@ exit $code
 
 ### Task 2: Export The Configured Phase 1 Scope
 
-- [ ] Enumerate exactly the configured tenant/store/outlet under the held epoch;
+- [x] Enumerate exactly the configured tenant/store/outlet under the held epoch;
   enter `db.WithTenant` for every load. Do not use `WithPlatformGlobal`,
   BYPASSRLS, SECURITY DEFINER, or platform-wide discovery.
-- [ ] Authenticate each finalized/variant reference against persisted context and
+- [x] Authenticate each finalized/variant reference against persisted context and
   read the exact version. For pending authority, record the valid no-object state
   or capture the current bounded version as untrusted pending bytes.
-- [ ] Recompute type/size/SHA-256 for every present object, write only into a new
+- [x] Recompute type/size/SHA-256 for every present object, write only into a new
   empty output root, and publish no partial manifest on failure.
-- [ ] Expose only the non-HTTP command below, constrained to its configured root
+- [x] Expose only the non-HTTP command below, constrained to its configured root
   and exact service identity/maintenance epoch:
 
 ```powershell
@@ -216,7 +216,7 @@ $maintenanceEpoch = [guid]::NewGuid().ToString()
 go run ./cmd/upload-recovery export --database-url-file /run/secrets/postgres_credentials --output /recovery/staging --authorization-file /run/secrets/upload_backup_service_authorization --maintenance-epoch $maintenanceEpoch
 ```
 
-- [ ] Run forced-RLS integration, tampered/missing authority, provider failure,
+- [x] Run forced-RLS integration, tampered/missing authority, provider failure,
   non-empty output, wrong scope/epoch, and privacy tests.
 
 ### Task 3: Restore And Re-Seal New Provider Versions
@@ -243,14 +243,14 @@ The private recovery storage adapter supplies `RestorePending`,
 `RestoreFinalized`, and `RestoreProcessedVariant`, each returning the new sealed
 reference after exact SSE-KMS/version/type/size/checksum verification.
 
-- [ ] Dry-run validates the restored DB, authenticated keyring inventory,
+- [x] Dry-run validates the restored DB, authenticated keyring inventory,
   manifest/file aggregate, one-to-one logical inventory, target lease, and all
   provider inputs without mutation or approval consumption.
-- [ ] Apply consumes the exact approved V2-026 request once, writes to the empty
+- [x] Apply consumes the exact approved V2-026 request once, writes to the empty
   target, obtains the new provider version, verifies exact HEAD/GET/SSE-KMS, and
   atomically re-seals one forced-RLS row under an optimistic old-envelope
   predicate plus bounded audit.
-- [ ] Pending fields come only from the authenticated DB row, manifest bytes, and
+- [x] Pending fields come only from the authenticated DB row, manifest bytes, and
   existing kind policy. A no-object pending row remains no-object until normal
   create replay re-mints a valid policy.
 
@@ -263,7 +263,7 @@ $dryRunHash = (Get-FileHash -LiteralPath $dryRunReport -Algorithm SHA256).Hash.T
 go run ./cmd/upload-recovery restore --mode apply --input /recovery/restored --operator-authorization-file /run/secrets/upload_restore_operator_authorization --source-maintenance-epoch-from-manifest --target-lease-id $targetLeaseID --approved-dry-run-sha256 $dryRunHash
 ```
 
-- [ ] Test changed input/hash/lease/epoch, reused or wrong approval, concurrent
+- [x] Test changed input/hash/lease/epoch, reused or wrong approval, concurrent
   invocation, committed retry, wrong old envelope, partial provider cleanup,
   audit rollback, crash resume, and guarded post-restore readiness/finalization.
 
@@ -278,12 +278,12 @@ node --experimental-strip-types scripts/v2-029/upload-backup.ts prune --authoriz
 node --experimental-strip-types scripts/v2-029/upload-backup.ts drill --clean-room --snapshot-report /evidence/backup-create.json --report /evidence/backup-restore-report.json
 ```
 
-- [ ] Use fixed argv arrays, bounded scrubbed output, pinned restic/age images,
+- [x] Use fixed argv arrays, bounded scrubbed output, pinned restic/age images,
   and atomic report publication after all required checks succeed.
 - [ ] Verify target TLS/privacy/versioning/failure-domain independence,
   least-privilege identities, retention/protected noncurrent versions, and that
   the production host never receives prune authority.
-- [ ] Keep one source epoch across export, Postgres dump, OpenBao snapshot,
+- [x] Keep one source epoch across export, Postgres dump, OpenBao snapshot,
   sanitized deployment/certificate inventory, encrypted keyring escrow,
   manifest finalization, restic backup/check, and final unchanged-epoch
   validation; verified cleanup alone resumes the source.
@@ -291,31 +291,31 @@ node --experimental-strip-types scripts/v2-029/upload-backup.ts drill --clean-ro
   OpenBao snapshot/unseal ceremony, rotate restored service credentials, re-seal
   object authority, verify authenticated variant-origin serving with caching
   disabled, and remove ephemeral root/unseal material before success.
-- [ ] Test same-host/endpoint/credential/failure-domain rejection, missing or
+- [x] Test same-host/endpoint/credential/failure-domain rejection, missing or
   retained secrets, wrong restore order, incomplete backup, destructive routine
   writer, protected-version deletion, and source/target lease failure.
 
 ### Task 5: Add Recovery Operations Inputs
 
-- [ ] Add bounded monitoring/report inputs for object-store/KMS/variant-origin
+- [x] Add bounded monitoring/report inputs for object-store/KMS/variant-origin
   failure, backup age/failure, restore-drill age/failure, credential rotation,
   lifecycle drift, disk pressure, and single-node host outage. Labels exclude
   identifiers, endpoints, credentials, keys, hashes, provider replies, and paths.
-- [ ] Supply recovery runbook inputs for KMS recovery, credential rotation,
+- [x] Supply recovery runbook inputs for KMS recovery, credential rotation,
   backup failure, host replacement, clean-room restore, exact validation, and
   guarded resume. Plan 08 owns live evidence obligations; do not duplicate the
   design's recovery algorithm here or in Plan 08.
-- [ ] Ensure emergency pause/rollback evidence stops creation, finalization,
+- [x] Ensure emergency pause/rollback evidence stops creation, finalization,
   processing-to-ready transitions, and public-variant publication while
   preserving existing ready stock-sheet metadata/readiness unless maintenance or
   an incident read pause is active.
 
 ### Task 6: Add Shared Artifact-Verifier Hooks And Focused Evidence
 
-- [ ] Reuse the existing RC lifecycle/capability/origin modules through one
+- [x] Reuse the existing RC lifecycle/capability/origin modules through one
   release adapter. It uses base Compose, pre-existing deployment-owned secrets
   outside the checkout, and no generated/test-override identities.
-- [ ] Keep current smoke modes limited to `upload-provider-contract`,
+- [x] Keep current smoke modes limited to `upload-provider-contract`,
   `upload-scanner-outage`, `upload-rollback`, `upload-kms-outage`,
   `upload-backup-restore`, and `upload-host-recovery`. A future cache-specific
   mode is outside the candidate.
@@ -332,13 +332,13 @@ node --experimental-strip-types scripts/v2-029/upload-backup.ts drill --clean-ro
 - [ ] Verify artifact-root/deployment-secret-root externality, disjointness,
   permissions, immutable hashes, and no tracked-tree mutation before Plan 00
   packet production. Frozen Plan 00/09 verification never reruns Docker.
-- [ ] Extend only the narrow `S0` evidence/status allowlist needed for Plan 08,
+- [x] Extend only the narrow `S0` evidence/status allowlist needed for Plan 08,
   Plan 12/13 verification files, and Plan 00's ledger. Every implementation,
   fixture, runbook, and canonical result must already exist in `V0`.
-- [ ] Record Plan 13 focused commands/exits, report schemas, reviewed SHA, reviews,
+- [x] Record Plan 13 focused commands/exits, report schemas, reviewed SHA, reviews,
   and residual blockers in `plan-13-verification.md`. Plan 08 alone updates live
   session/status; Plan 09 alone creates review artifacts.
-- [ ] Obtain independent Luna/Terra review, repair confirmed material findings
+- [x] Obtain independent Luna/Terra review, repair confirmed material findings
   test-first, rerun affected gates, and mark Plan 13
   implementation-complete/review-clean without self-closing live evidence.
 
@@ -347,15 +347,15 @@ node --experimental-strip-types scripts/v2-029/upload-backup.ts drill --clean-ro
 - [ ] The design's independent-target, maintenance-fence, Postgres/OpenBao,
   keyring escrow, clean-room restore, credential separation, hostile-test, and
   re-sealing invariants are implemented without deviation.
-- [ ] Export is limited to the configured one-supermarket tenant/store/outlet and
+- [x] Export is limited to the configured one-supermarket tenant/store/outlet and
   every row/object operation is forced-RLS and exact-version bound.
 - [ ] Restore cannot mutate while runtime surfaces are enabled and cannot resume
   until exact provider authority, SSE-KMS, references, readiness, and private
   variant-origin delivery are verified.
-- [ ] Backup and recovery reports expose no raw authority, PII, arbitrary hashes,
+- [x] Backup and recovery reports expose no raw authority, PII, arbitrary hashes,
   or high-cardinality identifiers; frozen evidence follows Plan 00's fixed
   named-integrity-field policy.
-- [ ] Plan 13 produces focused evidence and verifier hooks only; Plan 08 owns the
+- [x] Plan 13 produces focused evidence and verifier hooks only; Plan 08 owns the
   consolidated live session/status and Plan 09 owns readiness review.
-- [ ] The single-node deployment makes no zero-downtime or high-availability
+- [x] The single-node deployment makes no zero-downtime or high-availability
   claim.
