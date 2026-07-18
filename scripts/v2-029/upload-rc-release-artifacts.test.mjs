@@ -37,6 +37,7 @@ import {
   publishReleaseUpTransaction,
   verifyPublishedReleaseCleanupForResume,
 } from "./upload-rc-stack.ts";
+import { recordValidatedRecoveryReport } from "./upload-recovery-openbao-restart.ts";
 import { seaweedPatchEvidence, verifySeaweedPatchProvenance } from "./upload-rc-seaweed-patch.ts";
 import { uploadRCDeploymentSecretEnvironment } from "./upload-rc-contract.ts";
 
@@ -586,7 +587,7 @@ test("release-down resumes a crash after cleanup publication and before private-
     );
     recordReleaseProducerArtifact(join(fixture.artifactRoot, "backup-target-report.json"), "backup-target");
     recordReleaseProducerArtifact(join(fixture.artifactRoot, "backup-create.json"), "backup-create");
-    recordReleaseProducerArtifact(join(fixture.artifactRoot, "backup-restore-report.json"), "backup-restore");
+    recordValidatedRecoveryReport(join(fixture.artifactRoot, "backup-restore-report.json"));
     const cleanupPath = join(fixture.artifactRoot, "rc-stack-cleanup.json");
     const cleanup = JSON.parse(readFileSync(cleanupPath, "utf8"));
     const producerJournal = verifyReleaseProducerJournal(fixture.artifactRoot, stackRunProofSHA256);

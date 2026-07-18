@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -699,6 +699,55 @@ test("drill resumes its exact snapshot-bound journal after a phase kill", async 
   assert.ok(second.includes("restore.openbao-restore"));
 });
 
+test("completed recovery removes the restored sensitive snapshot tree before publishing", async (t) => {
+  const fixture = await makeFixture(t);
+  const recovery = prepareCompletedRecovery(fixture.root);
+  writeFileSync(join(recovery.restoredRoot, "postgres.dump"), "restored database secret\n");
+  writeFileSync(join(recovery.restoredRoot, "openbao.snapshot"), "restored OpenBao secret\n");
+
+  const report = recoverBackup(recovery.options, {
+    run: () => {
+      throw new Error("completed recovery phases must not repeat during privacy cleanup");
+    },
+  });
+
+  assert.equal(report.schema_version, "v2-029.backup-restore.v1");
+  assert.equal(existsSync(recovery.restoredRoot), false);
+  assert.equal(existsSync(join(recovery.restoredRoot, "postgres.dump")), false);
+  assert.equal(existsSync(join(recovery.restoredRoot, "openbao.snapshot")), false);
+});
+
+test("recovery resumes from a bound intent after a crash partially removed the sensitive tree", async (t) => {
+  const fixture = await makeFixture(t);
+  const recovery = prepareCompletedRecovery(fixture.root);
+  writeFileSync(join(recovery.restoredRoot, "postgres.dump"), "restored database secret\n");
+  writeFileSync(join(recovery.restoredRoot, "openbao.snapshot"), "restored OpenBao secret\n");
+  unlinkSync(join(recovery.restoredRoot, "recovery-manifest.json"));
+  writeFileSync(
+    join(
+      fixture.root,
+      `.backup-restore-report.json.${recovery.sessionID}.sensitive-cleanup.json.intent`,
+    ),
+    `${JSON.stringify({
+      schema_version: "v2-029.recovery-sensitive-cleanup-intent.v1",
+      session_id: recovery.sessionID,
+      snapshot_binding_sha256: recovery.binding,
+      cleanup_started: true,
+    })}\n`,
+    { mode: 0o600 },
+  );
+
+  const report = recoverBackup(recovery.options, {
+    run: () => {
+      throw new Error("durably completed recovery phases must not repeat after cleanup crash");
+    },
+  });
+
+  assert.equal(report.schema_version, "v2-029.backup-restore.v1");
+  assert.equal(existsSync(recovery.options.reportFile), true);
+  assert.equal(existsSync(recovery.restoredRoot), false);
+});
+
 test("real OpenBao helper reconciles a kill after snapshot restore from bound authority", async (t) => {
   if (process.platform === "win32") return t.skip("POSIX operator helper");
   const fixture = await makeOperatorFixture(t);
@@ -960,6 +1009,56 @@ function versionedRun({
       }
     }
     return { exitCode: 0, stdout: "" };
+  };
+}
+
+function prepareCompletedRecovery(root) {
+  const cleanRoomRoot = join(root, "clean-room");
+  const snapshotReport = join(root, "backup-create.json");
+  const reportFile = join(root, "backup-restore-report.json");
+  const snapshotID = "a".repeat(64);
+  const sessionID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  const tag = "zapna-v2-029-upload-recovery-dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  mkdirSync(cleanRoomRoot);
+  writeFileSync(snapshotReport, `${JSON.stringify(createReport())}\n`);
+  writeSnapshotAuthority(snapshotReport, { snapshotID, tag, sourceRoot: "/recovery/staging" });
+  const binding = snapshotBinding(snapshotReport);
+  const options = { cleanRoomRoot, snapshotReport, reportFile, repoRoot };
+  materializeBackup(options, {
+    generateSessionID: () => sessionID,
+    run: versionedRun({ snapshotID, tag, cleanRoomRoot, snapshotBinding: binding }),
+  });
+  for (const phase of [
+    "cleanroom-verified",
+    "decrypt-keyring",
+    "postgres",
+    "openbao-restore",
+    "openbao-restart-verified",
+    "openbao-unseal",
+    "go-dry-run",
+    "go-apply",
+    "reconcile-runtime-credentials",
+    "variant-origin",
+    "cleanup",
+  ]) {
+    writeFileSync(
+      join(root, `.backup-restore-report.json.${sessionID}.${phase}.json`),
+      `${JSON.stringify({
+        schema_version: "v2-029.recovery-phase.v1",
+        session_id: sessionID,
+        snapshot_binding_sha256: binding,
+        phase_id: phase,
+        ok: true,
+        ...(phase === "cleanup" ? { authority_revoked: true } : {}),
+      })}\n`,
+      { mode: 0o600 },
+    );
+  }
+  return {
+    binding,
+    options,
+    restoredRoot: join(cleanRoomRoot, "recovery", "staging"),
+    sessionID,
   };
 }
 

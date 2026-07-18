@@ -9,6 +9,7 @@ import {
   readFileSync,
   readSync,
   realpathSync,
+  rmSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -226,6 +227,21 @@ type RecoveryMaterializationReport = {
     { command_id: "backup.snapshot_selected"; exit_code: 0 },
     { command_id: "backup.snapshot_restored"; exit_code: 0 },
   ];
+};
+
+type RecoverySensitiveCleanupReport = {
+  schema_version: "v2-029.recovery-sensitive-cleanup.v1";
+  session_id: string;
+  snapshot_binding_sha256: string;
+  restored_root_removed: true;
+  ephemeral_authority_removed: true;
+};
+
+type RecoverySensitiveCleanupIntent = {
+  schema_version: "v2-029.recovery-sensitive-cleanup-intent.v1";
+  session_id: string;
+  snapshot_binding_sha256: string;
+  cleanup_started: true;
 };
 
 type CleanroomProof = {
@@ -703,12 +719,34 @@ export function recoverBackup(options: {
   requireRecoverySessionBinding(session, authority, snapshotBindingSHA256);
   const cleanRoom = canonicalExternalRoot(options.cleanRoomRoot, options.repoRoot, { mustExist: true });
   const restoredRoot = restoredSnapshotRoot(cleanRoom, authority.source_root);
-  requireRegularFile(join(restoredRoot, "recovery-manifest.json"), maximumInputBytes * 1024);
   const materialized = requireRecoveryMaterializationReport(
     readBoundedJSON(recoveryPhaseJournalPath(reportPath, session.session_id, "materialized")),
     session.session_id,
     snapshotBindingSHA256,
   );
+  const cleanupPhasePath = recoveryPhaseJournalPath(reportPath, session.session_id, "cleanup");
+  const sensitiveCleanupIntentPath = `${recoveryPhaseJournalPath(
+    reportPath,
+    session.session_id,
+    "sensitive-cleanup",
+  )}.intent`;
+  if (existsSync(sensitiveCleanupIntentPath)) {
+    requireRecoverySensitiveCleanupIntent(
+      readBoundedJSON(sensitiveCleanupIntentPath),
+      session.session_id,
+      snapshotBindingSHA256,
+    );
+    requireRecoveryPhaseReport(
+      readBoundedJSON(cleanupPhasePath),
+      session.session_id,
+      snapshotBindingSHA256,
+      "cleanup",
+    );
+  } else if (existsSync(restoredRoot)) {
+    requireRegularFile(join(restoredRoot, "recovery-manifest.json"), maximumInputBytes * 1024);
+  } else {
+    throw new Error("recovery sensitive cleanup intent is missing");
+  }
   const target = canonicalExternalReportPath(reportPath, options.repoRoot);
   const execute = commandExecutor(dependencies);
   execute.exits.push(...materialized.command_exits);
@@ -719,7 +757,8 @@ export function recoverBackup(options: {
   );
   for (const phase of expectedRestoreOrder) {
     const phaseReport = recoveryPhaseJournalPath(reportPath, session.session_id, phase);
-    if (existsSync(phaseReport)) {
+    const phaseWasComplete = existsSync(phaseReport);
+    if (phaseWasComplete) {
       requireRecoveryPhaseReport(
         readBoundedJSON(phaseReport),
         session.session_id,
@@ -753,6 +792,20 @@ export function recoverBackup(options: {
       }
     }
     if (phase === "openbao-restore") {
+      const restartVerifiedPath = recoveryPhaseJournalPath(
+        reportPath,
+        session.session_id,
+        "openbao-restart-verified",
+      );
+      if (existsSync(restartVerifiedPath)) {
+        requireRecoveryPhaseReport(
+          readBoundedJSON(restartVerifiedPath),
+          session.session_id,
+          snapshotBindingSHA256,
+          "openbao-restart-verified",
+        );
+        continue;
+      }
       const restartRequired: RecoveryRestartRequiredReport = {
         schema_version: "v2-029.recovery-restart-required.v1",
         session_id: session.session_id,
@@ -779,16 +832,25 @@ export function recoverBackup(options: {
       );
     }
     if (phase === "openbao-restart-verified") {
-      requireRecoveryRestartRequiredReport(
-        readBoundedJSON(restartRequiredPath),
-        session.session_id,
-        snapshotBindingSHA256,
-      );
-      unlinkSync(restartRequiredPath);
+      if (existsSync(restartRequiredPath)) {
+        requireRecoveryRestartRequiredReport(
+          readBoundedJSON(restartRequiredPath),
+          session.session_id,
+          snapshotBindingSHA256,
+        );
+        unlinkSync(restartRequiredPath);
+      } else if (!phaseWasComplete) {
+        throw new Error("recovery restart checkpoint is missing");
+      }
     }
   }
 
-  if (!finalizeRecoveryAuthority(restoredRoot)) {
+  if (!finalizeRecoveryAuthority(
+    restoredRoot,
+    reportPath,
+    session.session_id,
+    snapshotBindingSHA256,
+  )) {
     throw new Error("recovery authority cleanup is incomplete");
   }
   const report: BackupRestoreReport = {
@@ -1427,7 +1489,28 @@ function runAuthorityCleanupPhase(
   return true;
 }
 
-function finalizeRecoveryAuthority(inputRoot: string): boolean {
+function finalizeRecoveryAuthority(
+  inputRoot: string,
+  reportFile: string,
+  sessionID: string,
+  snapshotBindingSHA256: string,
+): boolean {
+  const tombstonePath = recoveryPhaseJournalPath(reportFile, sessionID, "sensitive-cleanup");
+  const intentPath = `${tombstonePath}.intent`;
+  if (existsSync(intentPath)) {
+    requireRecoverySensitiveCleanupIntent(
+      readBoundedJSON(intentPath),
+      sessionID,
+      snapshotBindingSHA256,
+    );
+  } else {
+    writeAtomicReport(intentPath, {
+      schema_version: "v2-029.recovery-sensitive-cleanup-intent.v1",
+      session_id: sessionID,
+      snapshot_binding_sha256: snapshotBindingSHA256,
+      cleanup_started: true,
+    } satisfies RecoverySensitiveCleanupIntent);
+  }
   const ephemeralPaths = [
     join(recoveryPreAuthorityRoot, "openbao-ceremony.json"),
     join(recoveryPreAuthorityRoot, "cleanroom-proof.json"),
@@ -1435,14 +1518,30 @@ function finalizeRecoveryAuthority(inputRoot: string): boolean {
     join(recoveryPostAuthorityRoot, "openbao-ceremony.json"),
     join(recoveryPostAuthorityRoot, "openbao-restart-proof.json"),
     join(recoveryPostAuthorityRoot, "openbao-runtime-rotation.json"),
-    join(inputRoot, "storage-keyring-escrow.json"),
-    join(inputRoot, ".upload-restore-dry-run.json"),
-    join(inputRoot, ".upload-restore-apply.json"),
+    join(recoveryPostAuthorityRoot, "openbao-runtime-token.next"),
   ];
   for (const path of ephemeralPaths) {
     if (existsSync(path)) unlinkSync(path);
   }
-  return ephemeralPaths.every((path) => !existsSync(path));
+  if (existsSync(inputRoot)) rmSync(inputRoot, { recursive: true });
+  const removed = !existsSync(inputRoot) && ephemeralPaths.every((path) => !existsSync(path));
+  if (!removed) return false;
+  if (existsSync(tombstonePath)) {
+    requireRecoverySensitiveCleanupReport(
+      readBoundedJSON(tombstonePath),
+      sessionID,
+      snapshotBindingSHA256,
+    );
+  } else {
+    writeAtomicReport(tombstonePath, {
+      schema_version: "v2-029.recovery-sensitive-cleanup.v1",
+      session_id: sessionID,
+      snapshot_binding_sha256: snapshotBindingSHA256,
+      restored_root_removed: true,
+      ephemeral_authority_removed: true,
+    } satisfies RecoverySensitiveCleanupReport);
+  }
+  return true;
 }
 
 function requireTargetEvidence(value: unknown): TargetEvidence {
@@ -1795,6 +1894,50 @@ function requireRecoveryMaterializationReport(
     "backup.snapshot_restored",
   ]);
   return record as unknown as RecoveryMaterializationReport;
+}
+
+function requireRecoverySensitiveCleanupReport(
+  value: unknown,
+  sessionID: string,
+  snapshotBindingSHA256: string,
+): RecoverySensitiveCleanupReport {
+  requireExactObject(value, [
+    "schema_version",
+    "session_id",
+    "snapshot_binding_sha256",
+    "restored_root_removed",
+    "ephemeral_authority_removed",
+  ]);
+  const record = value as Record<string, unknown>;
+  if (record.schema_version !== "v2-029.recovery-sensitive-cleanup.v1" ||
+      record.session_id !== sessionID ||
+      record.snapshot_binding_sha256 !== snapshotBindingSHA256 ||
+      record.restored_root_removed !== true ||
+      record.ephemeral_authority_removed !== true) {
+    throw new Error("recovery sensitive cleanup evidence is invalid");
+  }
+  return record as unknown as RecoverySensitiveCleanupReport;
+}
+
+function requireRecoverySensitiveCleanupIntent(
+  value: unknown,
+  sessionID: string,
+  snapshotBindingSHA256: string,
+): RecoverySensitiveCleanupIntent {
+  requireExactObject(value, [
+    "schema_version",
+    "session_id",
+    "snapshot_binding_sha256",
+    "cleanup_started",
+  ]);
+  const record = value as Record<string, unknown>;
+  if (record.schema_version !== "v2-029.recovery-sensitive-cleanup-intent.v1" ||
+      record.session_id !== sessionID ||
+      record.snapshot_binding_sha256 !== snapshotBindingSHA256 ||
+      record.cleanup_started !== true) {
+    throw new Error("recovery sensitive cleanup intent is invalid");
+  }
+  return record as unknown as RecoverySensitiveCleanupIntent;
 }
 
 function requireRecoveryRestartRequiredReport(
@@ -2335,7 +2478,7 @@ function cleanupRecoveryPrivateState(
   session: RecoverySession,
   authorityPath: string,
 ): void {
-  for (const phase of ["materialized", "restart-required", ...expectedRestoreOrder]) {
+  for (const phase of ["materialized", "restart-required", "sensitive-cleanup", ...expectedRestoreOrder]) {
     const path = recoveryPhaseJournalPath(reportFile, session.session_id, phase);
     if (existsSync(path)) unlinkSync(path);
     const intentPath = `${path}.intent`;

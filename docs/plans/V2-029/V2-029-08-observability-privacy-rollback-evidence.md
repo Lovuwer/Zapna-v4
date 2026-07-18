@@ -196,7 +196,14 @@ try {
     Invoke-CheckedNative { node --experimental-strip-types scripts/launch/smoke.ts --spec V2-029 --window v2-029-rc-001 --env staging --mode $mode --actor-role role:sre_oncall --request-id $requestID --expected-fixture $expectedFixture --expected-result $expectedResult --report-file $externalReport --forbid-repository-write --report json }
   }
 } finally {
-  Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts release-down --compose infra/v2-029-upload-evidence/compose.yaml --deployment-secrets-root $plan08DeploymentSecretsRoot --report-file (Join-Path $plan08ArtifactRoot 'rc-stack-cleanup.json') }
+  try {
+    Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts release-down --compose infra/v2-029-upload-evidence/compose.yaml --deployment-secrets-root $plan08DeploymentSecretsRoot --report-file (Join-Path $plan08ArtifactRoot 'rc-stack-cleanup.json') }
+  } finally {
+    foreach ($privateRoot in @($recoveryPreAuthorityRoot,$recoveryPostAuthorityRoot,$recoveryCleanRoomRoot)) {
+      if (Test-Path -LiteralPath $privateRoot) { Remove-Item -LiteralPath $privateRoot -Recurse -Force }
+      if (Test-Path -LiteralPath $privateRoot) { throw "Plan 08 private recovery cleanup failed: $privateRoot" }
+    }
+  }
 }
 Invoke-CheckedNative { corepack pnpm repo:security -- --spec V2-029 --report json }
 Invoke-CheckedNative { node --experimental-strip-types scripts/v2-029/upload-rc-stack.ts bind-artifact-root --root $plan08ArtifactRoot --deployment-secrets-root $plan08DeploymentSecretsRoot --verified-implementation-sha $verifiedImplementationSha --window v2-029-rc-001 --report-file (Join-Path $plan08ArtifactRoot 'candidate-manifest.json') }

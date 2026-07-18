@@ -25,6 +25,7 @@ import {
   type FixedCommand,
   type FixedCommandResult,
 } from "./upload-rc-process.ts";
+import { recordReleaseProducerArtifact } from "./upload-release-producer-session.ts";
 
 const compose = [
   "compose",
@@ -134,6 +135,27 @@ type CleanroomProof = {
   postgres_upload_schema_absent_before: true;
 };
 
+type CleanroomIntent = {
+  schema_version: "v2-029.cleanroom-intent.v1";
+  session_id: string;
+  snapshot_binding_sha256: string;
+  compose_project: string;
+  openbao_volume_name: string;
+  postgres_volume_name: string;
+  volumes_absent_before: true;
+};
+
+type CleanroomResetIntent = {
+  schema_version: "v2-029.cleanroom-reset-intent.v1";
+  session_id: string;
+  snapshot_binding_sha256: string;
+  compose_project: string;
+  openbao_container_id: string;
+  postgres_container_id: string;
+  openbao_volume_name: string;
+  postgres_volume_name: string;
+};
+
 type Roots = {
   evidence: string;
   pre: string;
@@ -155,7 +177,7 @@ export function main(argv = process.argv.slice(2)): void {
     requireSourceCeremony(readPrivateJSON(join(roots.post, "openbao-source-ceremony.json")));
   }
   if (existsSync(join(roots.evidence, reportName)) && !existsSync(hostStatePath)) {
-    requirePublicReport(readBoundedJSON(join(roots.evidence, reportName)));
+    validateAndRecordPublicReport(roots);
     requireEphemeralAuthorityRemoved(roots);
     return;
   }
@@ -193,7 +215,7 @@ export function main(argv = process.argv.slice(2)): void {
     throw new Error("recovery host state identity is invalid");
   }
   if (existsSync(join(roots.evidence, reportName))) {
-    requirePublicReport(readBoundedJSON(join(roots.evidence, reportName)));
+    validateAndRecordPublicReport(roots);
     requireEphemeralAuthorityRemoved(roots);
     runCompose(["down", "--volumes", "--remove-orphans"], environment);
     unlinkSync(hostStatePath);
@@ -203,7 +225,7 @@ export function main(argv = process.argv.slice(2)): void {
   let cleanroom = prepareCleanroom(roots, session, environment);
   let freshCeremony = prepareCeremonies(roots, session, cleanroom, environment);
   if (freshCeremony === null) {
-    resetUnstartedCleanroom(roots, environment);
+    resetUnstartedCleanroom(roots, session, cleanroom, environment);
     cleanroom = prepareCleanroom(roots, session, environment);
     freshCeremony = prepareCeremonies(roots, session, cleanroom, environment);
     if (freshCeremony === null) throw new Error("OpenBao initialization could not be reconciled");
@@ -234,7 +256,7 @@ export function main(argv = process.argv.slice(2)): void {
     0,
     "recovery runner resume failed",
   );
-  requirePublicReport(readBoundedJSON(join(roots.evidence, reportName)));
+  validateAndRecordPublicReport(roots);
   requireEphemeralAuthorityRemoved(roots);
   runCompose(["down", "--volumes", "--remove-orphans"], environment);
   unlinkSync(hostStatePath);
@@ -325,22 +347,40 @@ function prepareCleanroom(
   environment: NodeJS.ProcessEnv,
 ): CleanroomProof {
   const proofPath = join(roots.pre, "cleanroom-proof.json");
+  const intentPath = join(roots.pre, "cleanroom-intent.json");
+  const resetIntentPath = join(roots.pre, "cleanroom-reset-intent.json");
+  if (existsSync(resetIntentPath)) {
+    completeCleanroomReset(
+      roots,
+      requireCleanroomResetIntent(readBoundedJSON(resetIntentPath), session),
+      environment,
+    );
+  }
   if (existsSync(proofPath)) {
     const proof = requireCleanroomProof(readBoundedJSON(proofPath), session);
+    if (existsSync(intentPath)) {
+      requireCleanroomIntent(readBoundedJSON(intentPath), session);
+      unlinkSync(intentPath);
+    }
     requireLiveCleanroomIdentity(proof, environment);
     return proof;
   }
-  if (readdirSync(roots.pre).length !== 0 ||
-      JSON.stringify(readdirSync(roots.post).sort()) !==
-        JSON.stringify(["openbao-source-ceremony.json"])) {
-    throw new Error("fresh recovery authority roots are invalid");
-  }
-  requireSourceCeremony(readPrivateJSON(join(roots.post, "openbao-source-ceremony.json")));
   const project = `v2-029-recovery-${session.session_id}`;
   const openbaoVolume = `${project}_recovery-openbao-data`;
   const postgresVolume = `${project}_recovery-postgres-data`;
-  requireVolumeAbsent(openbaoVolume, environment);
-  requireVolumeAbsent(postgresVolume, environment);
+  if (existsSync(intentPath)) {
+    requireCleanroomIntent(readBoundedJSON(intentPath), session);
+  } else {
+    if (readdirSync(roots.pre).length !== 0 ||
+        JSON.stringify(readdirSync(roots.post).sort()) !==
+          JSON.stringify(["openbao-source-ceremony.json"])) {
+      throw new Error("fresh recovery authority roots are invalid");
+    }
+    requireSourceCeremony(readPrivateJSON(join(roots.post, "openbao-source-ceremony.json")));
+    requireVolumeAbsent(openbaoVolume, environment);
+    requireVolumeAbsent(postgresVolume, environment);
+    writeExclusiveJSON(intentPath, cleanroomIntentFor(session));
+  }
   runCompose(["up", "-d", "--wait", "--no-deps", "recovery-openbao", "recovery-postgres"], environment);
   const proof: CleanroomProof = {
     schema_version: "v2-029.cleanroom-proof.v1",
@@ -371,6 +411,7 @@ function prepareCleanroom(
     throw new Error("recovery PostgreSQL already contains upload schema");
   }
   writeExclusiveJSON(proofPath, proof);
+  unlinkSync(intentPath);
   return proof;
 }
 
@@ -467,14 +508,52 @@ function prepareCeremonies(
   return pre;
 }
 
-function resetUnstartedCleanroom(roots: Roots, environment: NodeJS.ProcessEnv): void {
+function resetUnstartedCleanroom(
+  roots: Roots,
+  session: RecoverySession,
+  proof: CleanroomProof,
+  environment: NodeJS.ProcessEnv,
+): void {
+  const resetIntentPath = join(roots.pre, "cleanroom-reset-intent.json");
+  if (existsSync(resetIntentPath)) {
+    requireCleanroomResetIntent(readBoundedJSON(resetIntentPath), session);
+  } else {
+    writeExclusiveJSON(resetIntentPath, {
+      schema_version: "v2-029.cleanroom-reset-intent.v1",
+      session_id: session.session_id,
+      snapshot_binding_sha256: session.snapshot_binding_sha256,
+      compose_project: proof.compose_project,
+      openbao_container_id: proof.openbao_container_id,
+      postgres_container_id: proof.postgres_container_id,
+      openbao_volume_name: proof.openbao_volume_name,
+      postgres_volume_name: proof.postgres_volume_name,
+    } satisfies CleanroomResetIntent);
+  }
+  completeCleanroomReset(roots, proof, environment);
+}
+
+function completeCleanroomReset(
+  roots: Roots,
+  identity: CleanroomProof | CleanroomResetIntent,
+  environment: NodeJS.ProcessEnv,
+): void {
+  if (environment.ZAPNA_V2_029_RECOVERY_PROJECT !== identity.compose_project) {
+    throw new Error("recovery clean-room reset identity is invalid");
+  }
   runCompose(["down", "--volumes", "--remove-orphans"], environment);
   for (const path of [
     join(roots.pre, "cleanroom-proof.json"),
+    join(roots.pre, "cleanroom-intent.json"),
     join(roots.pre, "openbao-init-intent.json"),
+    join(roots.pre, "openbao-ceremony.json"),
+    join(roots.post, "openbao-ceremony.json"),
+    join(roots.post, "openbao-restart-proof.json"),
+    join(roots.post, "openbao-restart-intent.json"),
   ]) {
     if (existsSync(path)) unlinkSync(path);
   }
+  const resetIntentPath = join(roots.pre, "cleanroom-reset-intent.json");
+  if (existsSync(resetIntentPath)) unlinkSync(resetIntentPath);
 }
 
 function reconcileRestart(
@@ -825,6 +904,57 @@ function requireCleanroomProof(value: unknown, session: RecoverySession): Cleanr
   return record as unknown as CleanroomProof;
 }
 
+function cleanroomIntentFor(session: RecoverySession): CleanroomIntent {
+  const project = `v2-029-recovery-${session.session_id}`;
+  return {
+    schema_version: "v2-029.cleanroom-intent.v1",
+    session_id: session.session_id,
+    snapshot_binding_sha256: session.snapshot_binding_sha256,
+    compose_project: project,
+    openbao_volume_name: `${project}_recovery-openbao-data`,
+    postgres_volume_name: `${project}_recovery-postgres-data`,
+    volumes_absent_before: true,
+  };
+}
+
+function requireCleanroomIntent(value: unknown, session: RecoverySession): CleanroomIntent {
+  requireExactObject(value, [
+    "schema_version", "session_id", "snapshot_binding_sha256", "compose_project",
+    "openbao_volume_name", "postgres_volume_name", "volumes_absent_before",
+  ]);
+  const expected = cleanroomIntentFor(session);
+  if (JSON.stringify(value) !== JSON.stringify(expected)) {
+    throw new Error("recovery clean-room intent is invalid");
+  }
+  return expected;
+}
+
+function requireCleanroomResetIntent(
+  value: unknown,
+  session: RecoverySession,
+): CleanroomResetIntent {
+  requireExactObject(value, [
+    "schema_version", "session_id", "snapshot_binding_sha256", "compose_project",
+    "openbao_container_id", "postgres_container_id", "openbao_volume_name",
+    "postgres_volume_name",
+  ]);
+  const record = value as Record<string, unknown>;
+  const project = `v2-029-recovery-${session.session_id}`;
+  if (record.schema_version !== "v2-029.cleanroom-reset-intent.v1" ||
+      record.session_id !== session.session_id ||
+      record.snapshot_binding_sha256 !== session.snapshot_binding_sha256 ||
+      record.compose_project !== project ||
+      typeof record.openbao_container_id !== "string" ||
+      !sha256Pattern.test(record.openbao_container_id) ||
+      typeof record.postgres_container_id !== "string" ||
+      !sha256Pattern.test(record.postgres_container_id) ||
+      record.openbao_volume_name !== `${project}_recovery-openbao-data` ||
+      record.postgres_volume_name !== `${project}_recovery-postgres-data`) {
+    throw new Error("recovery clean-room reset intent is invalid");
+  }
+  return record as unknown as CleanroomResetIntent;
+}
+
 function requireBoundCeremony(
   value: unknown,
   session: RecoverySession,
@@ -905,9 +1035,20 @@ function requirePublicReport(value: unknown): void {
   }
 }
 
+function validateAndRecordPublicReport(roots: Roots): void {
+  recordValidatedRecoveryReport(join(roots.evidence, reportName));
+}
+
+export function recordValidatedRecoveryReport(reportPath: string): void {
+  requirePublicReport(readBoundedJSON(reportPath));
+  recordReleaseProducerArtifact(reportPath, "backup-restore");
+}
+
 function requireEphemeralAuthorityRemoved(roots: Roots): void {
   for (const path of [
     join(roots.pre, "cleanroom-proof.json"),
+    join(roots.pre, "cleanroom-intent.json"),
+    join(roots.pre, "cleanroom-reset-intent.json"),
     join(roots.pre, "openbao-ceremony.json"),
     join(roots.pre, "openbao-init-intent.json"),
     join(roots.post, "openbao-source-ceremony.json"),
@@ -915,6 +1056,7 @@ function requireEphemeralAuthorityRemoved(roots: Roots): void {
     join(roots.post, "openbao-restart-proof.json"),
     join(roots.post, "openbao-restart-intent.json"),
     join(roots.post, "openbao-runtime-rotation.json"),
+    join(roots.post, "openbao-runtime-token.next"),
   ]) {
     if (existsSync(path)) throw new Error("recovery ephemeral authority cleanup is incomplete");
   }
