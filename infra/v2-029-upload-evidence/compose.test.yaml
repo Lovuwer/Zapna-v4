@@ -1,6 +1,14 @@
 services:
+  upload-cache-candidate:
+    environment:
+      ZAPNA_CORE_ENVIRONMENT: local
   core:
     environment:
+      ZAPNA_CORE_ENVIRONMENT: local
+      ZAPNA_CORE_UPLOAD_SYNTHETIC_RUNTIME: "true"
+  upload-rollback-drill:
+    environment:
+      ZAPNA_CORE_ENVIRONMENT: local
       ZAPNA_CORE_UPLOAD_SYNTHETIC_RUNTIME: "true"
 
 secrets:

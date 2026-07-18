@@ -1,6 +1,7 @@
 package uploads
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -113,6 +114,13 @@ func TestS3StorageConfigPreservesCoreAndPublicBaseURLPolicy(t *testing.T) {
 		{name: "public base empty query delimiter", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://images.example.test?" }},
 		{name: "public base fragment", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://images.example.test#variant" }},
 		{name: "public base empty fragment delimiter", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://images.example.test#" }},
+		{name: "public base root dot segment", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://images.example.test/." }},
+		{name: "public base root parent segment", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://images.example.test/.." }},
+		{name: "public base terminal dot segment", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://images.example.test/assets/." }},
+		{name: "public base terminal parent segment", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://images.example.test/assets/.." }},
+		{name: "public base empty interior segment", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://images.example.test/assets//catalog" }},
+		{name: "public base empty terminal segment", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://images.example.test/assets/" }},
+		{name: "public base exceeds safe ref", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://images.example.test/" + strings.Repeat("a", 2048) }},
 		{name: "public base localhost", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://localhost/images" }},
 		{name: "public base IPv4 loopback", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://127.0.0.1/images" }},
 		{name: "public base IPv6 loopback", mutate: func(config *S3StorageConfig) { config.PublicBaseURL = "https://[::1]/images" }},

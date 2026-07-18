@@ -4,6 +4,7 @@ import {
   uploadRCImages,
   uploadRCS3Endpoint,
   uploadRCServiceSecretMounts,
+  uploadRCSeaweedHealthcheck,
   uploadRCStorageIngressHealthcheck,
   uploadRCCoreSyntheticRuntimeEnvironment,
 } from "./upload-rc-contract.ts";
@@ -123,16 +124,39 @@ const rules: Rule[] = [
       : ["storage-ingress"],
   },
   {
+    id: "seaweed.healthcheck_contract",
+    evaluate: ({ services }) => ["seaweed", "seaweed-bootstrap"].filter((name) =>
+      JSON.stringify(objectAt(services[name], "healthcheck")?.test) !== JSON.stringify(uploadRCSeaweedHealthcheck)),
+  },
+  {
     id: "core.listener_contract",
     evaluate: ({ services }) => coreListenerContractIsExact(services.core) ? [] : ["core"],
+  },
+  {
+    id: "core.image_command_suppressed",
+    evaluate: ({ services }) => Array.isArray(services.core?.command) && services.core.command.length === 0 ? [] : ["core"],
   },
   {
     id: "core.synthetic_runtime_contract",
     evaluate: ({ services, serviceNames, syntheticRuntime }) => {
       const configured = serviceNames.filter((name) => new Map(environmentEntries(services[name]?.environment)).has(uploadRCCoreSyntheticRuntimeEnvironment));
       if (!syntheticRuntime) return configured;
-      const coreValue = new Map(environmentEntries(services.core?.environment)).get(uploadRCCoreSyntheticRuntimeEnvironment);
-      return coreValue === "true" && configured.length === 1 && configured[0] === "core" ? [] : [...new Set(["core", ...configured])];
+      const expected = ["core", "upload-rollback-drill"];
+      const exact = JSON.stringify(configured.sort()) === JSON.stringify(expected) && expected.every((name) =>
+        new Map(environmentEntries(services[name]?.environment)).get(uploadRCCoreSyntheticRuntimeEnvironment) === "true");
+      return exact ? [] : [...new Set([...expected, ...configured])];
+    },
+  },
+  {
+    id: "core.environment_contract",
+    evaluate: ({ services, syntheticRuntime }) => {
+      const expected = syntheticRuntime ? "local" : "staging";
+      const invalid = ["upload-cache-candidate", "core", "upload-rollback-drill"].filter((name) =>
+        new Map(environmentEntries(services[name]?.environment)).get("ZAPNA_CORE_ENVIRONMENT") !== expected);
+      if (new Map(environmentEntries(services.core?.environment)).get("ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND") !== "persistent_stream") {
+        invalid.push("core");
+      }
+      return [...new Set(invalid)];
     },
   },
   {
@@ -204,11 +228,11 @@ const rules: Rule[] = [
   },
   {
     id: "network.data_membership",
-    evaluate: ({ services, serviceNames }) => exactNetworkMembershipFailures(services, serviceNames, "data", ["postgres", "clamd", "database-migrate", "upload-cache-candidate", "core", "core-test"]),
+    evaluate: ({ services, serviceNames }) => exactNetworkMembershipFailures(services, serviceNames, "data", ["postgres", "clamd", "database-migrate", "upload-cache-candidate", "core", "core-test", "upload-rollback-drill"]),
   },
   {
     id: "network.storage_client_membership",
-    evaluate: ({ services, serviceNames }) => exactNetworkMembershipFailures(services, serviceNames, "storage-client", ["upload-cache-candidate", "core", "core-test", "provider-verify", "storage-ingress"]),
+    evaluate: ({ services, serviceNames }) => exactNetworkMembershipFailures(services, serviceNames, "storage-client", ["upload-cache-candidate", "core", "core-test", "provider-verify", "storage-ingress", "upload-rollback-drill"]),
   },
   {
     id: "network.storage_origin_membership",
@@ -359,7 +383,7 @@ function variantCacheServiceContractIsExact(service: ComposeService | undefined,
   const corePublicBaseURL = new Map(environmentEntries(core?.environment)).get("ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL");
   return JSON.stringify(service.cap_drop) === JSON.stringify(["ALL"]) &&
     Array.isArray(service.security_opt) && service.security_opt.includes("no-new-privileges:true") &&
-    hasExactVolume(service.volumes, "v2_029_variant_cache", "/var/cache/nginx") &&
+    !/(?:cache-mode-(?:on|off)|\/var\/cache\/nginx|\bpurge\b)/.test(serialized) &&
     Array.isArray(service.tmpfs) && service.tmpfs.some((mount) => String(mount).startsWith("/etc/nginx/conf.d:")) &&
     typeof publicBaseURL === "string" && publicBaseURL.startsWith("https://") && publicBaseURL === corePublicBaseURL &&
     !/(?:seaweed|openbao|postgres|clamd|s3[_-]?(?:credential|key)|object[_-]?key)/.test(serialized);
@@ -369,11 +393,6 @@ function variantCachePublicPortIsExact(value: unknown): boolean {
   if (!Array.isArray(value) || value.length !== 1) return false;
   if (value[0] === "443:8443") return true;
   return isObject(value[0]) && String(value[0].published) === "443" && Number(value[0].target) === 8443 && value[0].protocol === "tcp";
-}
-
-function hasExactVolume(value: unknown, source: string, target: string): boolean {
-  if (!Array.isArray(value)) return false;
-  return value.some((mount) => mount === `${source}:${target}` || (isObject(mount) && mount.source === source && mount.target === target));
 }
 
 function networkNames(value: unknown): string[] {

@@ -19,7 +19,7 @@ const OPENAPI_PATH = "packages/api-contracts/openapi/storefront-api.v1.openapi.j
 const COMPAT_BASELINE_PATH = "packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json";
 const SERVICE_OPENAPI_PATH = "packages/api-contracts/openapi/core-service.v1.openapi.json";
 const SERVICE_COMPAT_BASELINE_PATH = "packages/api-contracts/openapi/core-service.v1.compat-baseline.json";
-const FROZEN_STOREFRONT_COMPAT_BASELINE_SHA256 = "sha256:4a66041a7fee4abda0ccedf15eb0817eab4adca6df423b888e3ebf31b447d2fa";
+const FROZEN_STOREFRONT_COMPAT_BASELINE_SHA256 = "sha256:9382b8ee1112e5e7eef5f7a95ac54eb7991aaea454d38738290e77a3e3ba4c10";
 const FROZEN_SERVICE_COMPAT_BASELINE_SHA256 = "sha256:3f3ae13f5d469f2881234a0d942316bef60dfb77b607a9bf621f8965856071dd";
 const LEGACY_OPENAPI_ALIAS_PATH = "packages/api-contracts/openapi/core.v1.json";
 const LEGACY_COMPAT_ALIAS_PATH = "packages/api-contracts/openapi/core.v1.compat-baseline.json";
@@ -204,10 +204,12 @@ const V2_026_STEP_UP_ACTIONS = [
   { action_key: "csam_evidence_view", owner_spec_id: "V2-022", capability: "trust_safety.evidence.view", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 60, target_binding: "case", two_person_policy: "required", route_patterns: ["POST /v1/admin/trust-safety/evidence/{case_id}/view-session"], audit_event: "auth.step_up.denied", registry_version: 1 },
   { action_key: "gstn_credential_update", owner_spec_id: "V2-040", capability: "tenant.gstn_credentials.write", allowed_actor_types: ["tenant_member"], proof_policy: "staff_totp_or_webauthn", ttl_seconds: 120, target_binding: "tenant", two_person_policy: "conditional_by_payload", route_patterns: ["PUT /v1/operator/gstn-credentials"], audit_event: "auth.step_up.denied", registry_version: 1 },
   { action_key: "network_policy_change", owner_spec_id: "V2-030", capability: "platform.network_policy.write", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 120, target_binding: "resource", two_person_policy: "required", route_patterns: ["PUT /v1/admin/network-policy/{policy_id}"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "v2_029_upload_disaster_restore", owner_spec_id: "V2-029", capability: "upload.backup", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 120, target_binding: "resource", two_person_policy: "required", route_patterns: ["CLI upload-recovery restore apply"], audit_event: "auth.step_up.consumed", registry_version: 1 },
   { action_key: "v2_029_upload_support_case_bind", owner_spec_id: "V2-029", capability: "upload.metadata_read", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 120, target_binding: "resource", two_person_policy: "required", route_patterns: ["CLI upload-access-provision bind"], audit_event: "auth.step_up.consumed", registry_version: 1 },
 ];
 const V2_026_STEP_UP_ACTION_BY_KEY = new Map(V2_026_STEP_UP_ACTIONS.map((action) => [action.action_key, action]));
 const V2_026_ALLOWED_NON_HTTP_STEP_UP_OPERATIONS = new Map([
+  ["v2_029_upload_disaster_restore", new Set(["CLI upload-recovery restore apply"])],
   ["v2_029_upload_support_case_bind", new Set(["CLI upload-access-provision bind"])],
 ]);
 const V2_026_BLOCKED_STEP_UP_ACTION_KEYS = [

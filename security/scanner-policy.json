@@ -19,9 +19,9 @@
     },
     {
       "id": "pnpm-audit",
-      "version": "10.12.1",
+      "version": "11.4.0",
       "purpose": "JavaScript package advisory audit",
-      "command": "corepack pnpm audit --json",
+      "command": "corepack pnpm@11.4.0 --pm-on-fail=ignore audit --json",
       "evidence": "artifacts/security/pnpm-audit.json"
     },
     {

@@ -44,6 +44,7 @@ const (
 	CapabilityUploadVariantOriginRead     = "upload.variant_origin.read"
 	CapabilityUploadQuarantineResolve     = "upload.quarantine_resolve"
 	CapabilityUploadVariantOriginActivate = "upload.variant_origin.activate"
+	CapabilityUploadBackup                = "upload.backup"
 )
 
 type UploadCapabilitySubject string
@@ -57,6 +58,7 @@ const (
 	UploadSubjectWorkerIdentity            UploadCapabilitySubject = "upload_worker_identity"
 	UploadSubjectVariantOriginIdentity     UploadCapabilitySubject = "upload_variant_origin_identity"
 	UploadSubjectVariantActivationIdentity UploadCapabilitySubject = "upload_variant_activation_identity"
+	UploadSubjectBackupIdentity            UploadCapabilitySubject = "upload_backup_identity"
 	UploadSubjectSupportExactCase          UploadCapabilitySubject = "support_exact_case"
 	UploadSubjectSecurityAdminBreakGlass   UploadCapabilitySubject = "security_admin_break_glass"
 )
@@ -92,6 +94,7 @@ var uploadCapabilities = [...]string{
 	CapabilityUploadWorkerProcess,
 	CapabilityUploadVariantOriginRead,
 	CapabilityUploadVariantOriginActivate,
+	CapabilityUploadBackup,
 	CapabilityUploadQuarantineResolve,
 }
 
@@ -144,6 +147,11 @@ var uploadCapabilityProvisioningMatrix = [...]UploadCapabilityProvision{
 		Subject:      UploadSubjectVariantActivationIdentity,
 		Kind:         UploadSubjectKindService,
 		Capabilities: []string{CapabilityUploadVariantOriginActivate},
+	},
+	{
+		Subject:      UploadSubjectBackupIdentity,
+		Kind:         UploadSubjectKindService,
+		Capabilities: []string{CapabilityUploadBackup},
 	},
 	{
 		Subject:       UploadSubjectSupportExactCase,

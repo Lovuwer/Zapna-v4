@@ -4,7 +4,7 @@
 
 **Goal:** Independently determine whether V2-029 is production ready for its declared one-supermarket stock-sheet and product-image upload scope.
 
-**Architecture:** This is a review/evidence slice, not feature implementation. Independent Luna reviewers provide forensic security/failure/evidence input, while an independent Terra reviewer evaluates source authority, the original slices plus self-hosted amendment Plans 10–13, the frozen implementation SHA, verification ledger, release-candidate drills, rollback/restore, dependency contracts, and prohibited scope before recording exactly one production-readiness verdict. Pre-review runs only after Plans 01–08 and 10–13 are frozen. A SHA-bound final evaluation is then recorded in an allowlisted status commit and a second validation pass checks that exact commit.
+**Architecture:** This is a review/evidence slice, not feature implementation. Independent Luna reviewers provide forensic security/failure/evidence input, while an independent Terra reviewer evaluates source authority, the original slices plus self-hosted amendment Plans 10-13, verified implementation `V0`, reviewed evidence commit `S0`, Plan 00's single pre-review output set, exact-version no-cache variant-origin evidence, rollback/restore, dependency contracts, and prohibited scope before recording exactly one production-readiness verdict. Pre-review runs only after Plans 01-08 and 10-13 are frozen. Plan 09 then owns the SHA-bound final evaluation and exact-commit validation passes.
 
 **Tech Stack:** Existing production-readiness tooling, repository gates, independent GPT-5.6 Luna forensic reviews, independent Terra production-readiness review, and `zapna-slice-review-verdict`.
 
@@ -38,58 +38,123 @@
 - Create: `docs/release/production-readiness/v2-029/plan-09-verification.md`
 - Create: `docs/release/production-readiness/v2-029/final-gate-evaluation.json`
 
-## Draft PR Continuity
+## Follow-Up PR Continuity
 
-- [ ] Review the same V2-029 draft PR created by Plan 01; do not create a review-only PR.
-- [ ] Keep it draft if the verdict is `BLOCK_NOT_PRODUCTION_READY`. Convert it to ready only after the independent verdict is `APPROVE_PRODUCTION_READY`.
+- [ ] Review the follow-up V2-029 draft PR created from merged `main`; do not
+  create a review-only PR. Original PR #3 is merged historical evidence.
+- [ ] Convert the follow-up PR from draft to ready only after an
+  `APPROVE_PRODUCTION_READY` verdict, zero final evaluation, retained exact-S2
+  validation, the status-only `S3`, and exact-S3 validation all succeed. A
+  verdict alone is insufficient; otherwise keep it draft with exact blockers.
 
 ## Tasks
 
-- [ ] After Plans 01–08 and all implementation/evidence/status files are committed with a clean tree, fetch configured PR target `origin/main` before running any candidate verification and freeze its tip as `T0`. The candidate `S0` must contain `T0`; require `git merge-base --is-ancestor T0 S0` and `B0=merge-base(T0,S0)=T0`. If the branch diverges or target advanced, first incorporate T0 through the normal branch workflow, resolve conflicts, rerun every affected slice command plus Plan 00's full pre-review suite, recommit any refreshed evidence/status, and only then choose a new S0. Record all three SHAs. Any later implementation change, force-push/lineage change, or fetched target drift invalidates the packet and restarts Plan 09.
-- [ ] Generate the packet and verification ledger atomically with explicit `--target-sha T0 --base-sha B0 --reviewed-sha S0 --out <packet> --ledger-out <ledger>`. The packer must read exact Git trees, reject `B0!=T0`, a non-ancestor/divergent target, or a different/dirty head, and include a complete independently verified `T0..S0` manifest with add/modify/delete/rename status, old/new path, mode, Git blob OID, and SHA-256 content identity for every extant side. It must also bind the governing spec, plans, and evidence hashes; write `T0`/`B0=T0`/`S0` into both artifacts; embed the completed ledger SHA-256 in the packet; and publish neither on partial failure. Exactly that unchanged pair remains the only allowed uncommitted delta before pre-review.
-- [ ] Run `repo:production-ready --phase pre-review --target-sha T0 --base-sha B0 --reviewed-sha S0` against the bound packet/ledger pair and atomically retain `pre-review-output.json`. It must require all technical, staging, security, privacy, observability, rollback, capability, guard, and slice evidence from S0; independently reconstruct and compare the complete `T0..S0` manifest; verify `T0` ancestry, `B0=T0`, both artifact hashes, and current target lineage; allow only the packet, ledger, and its own output; and not require a verdict. Omitted files, divergent/non-ancestor target, `B0!=T0`, rename/delete mismatch, stale packet, target drift, or failure is a blocker, never a reason to skip ahead.
-- [ ] Confirm Plan 01 has fresh test-first evidence that the aggregate V2-032 baseline repair passes and still rejects active forbidden claims.
-- [ ] Confirm schema/storage evidence proves the two permitted kinds, tenant/store/outlet scope, forced RLS, exact constrained states, guard defaults, image-variant lineage, context/phase-bound AEAD envelopes, and primary/decrypt-only key rotation.
-- [ ] Confirm API/security evidence proves creation/finalization/read/cancel and readiness contracts, idempotency, capability enforcement, canonical V2-026 registration/generated parity for the exact non-HTTP support-bind operation, atomic single-use approval consumption with binding/audit/rollback/retry/revocation tests, durable exact-case/upload binding plus canonical-header production resolver/hidden denials, central problem status/retryability, version-pinned full-container MIME validation and adversarial spoof/polyglot rejection, authenticated AEAD key-ID inventory, internal route versioning, safe examples, the separate full-service contract, preserved V2-050 storefront aliases, visibility-signal consistency, and V2-024/V2-050 generated-client regression checks.
-- [ ] Confirm worker evidence proves tenant is reloaded from source; scanner outage and stale/malformed/excessively-future-skewed signatures fail closed; sanitized effective clamd `StreamMaxLength`/scan-size/file-size/recursion/file-count/`AlertExceedsMax` plus container resources match the pinned contract; real limit/partial-scan fixtures remain failed-validation/non-ready and never clean; infected objects quarantine; unsafe sheets do not enter parsing; image metadata is stripped; and retries preserve idempotency/audit semantics.
-- [ ] Confirm readiness evidence proves V2-033, V2-025, and V2-024 receive only safe clean DTOs and cannot use V2-029 to approve, publish, or establish checkout authority.
-- [ ] Confirm observability and privacy evidence proves no raw objects, rows, scanner/version responses, transfer URLs, key material, EXIF, customer data, or high-cardinality upload labels appear in logs, metrics, traces, fixtures, runbooks, or review artifacts, while bounded signature freshness and key-rotation evidence is present.
-- [ ] Confirm emergency-pause and rollback evidence preserves recovery/audit/quarantine metadata while stopping new unsafe creation/finalization/public-variant behavior.
-- [ ] Confirm no generic file manager, public raw bucket, customer upload, external stock authority, live POS/ERP integration, local-agent path, or unapproved AI-originated publishing behavior was added.
-- [ ] Re-run only Plan 00's **Pre-Review Verification For The Plan Set** at the frozen SHA, or attach a fresh artifact for every pre-review command in the same review cycle. Do not run Plan 00's post-review final gate before the independent verdict exists.
-- [ ] Have independent Luna xhigh reviewers examine the frozen implementation's separable security/failure/evidence surfaces and record confirmed material findings. After all confirmed P0-P2 findings are repaired and freshly rereviewed, have an independent Terra reviewer evaluate the exact `T0..S0` manifest, packet, ledger, retained pre-review output, Luna reports, source authority, and production-shaped Docker evidence. Record `independent-review.md` and verdict JSON with `target_sha=T0`, `base_sha=B0`, `reviewed_implementation_sha=S0`, exact packet/ledger/pre-review-output SHA-256 values, and exactly one `APPROVE_PRODUCTION_READY` or `BLOCK_NOT_PRODUCTION_READY`. Any hash/lineage mismatch or missing scanner, object-store, KMS, cache-origin, backup/restore, RLS, review, ownership, rollback, or evidence prerequisite requires the blocking verdict.
-- [ ] Commit only the unchanged bound reviewer packet, verification ledger, pre-review output, independent review, verdict, and Plan 09 evidence through the verdict as review-artifact commit `S1`. The gate must prove all recorded hashes, require the fetched PR target to remain `T0`, re-prove `B0=T0`, reconstruct `T0..S0`, confirm `T0 -> S0 -> S1` ancestry, and require `S0..S1` to contain only those allowlisted review/evidence files.
-- [ ] Run `--phase final --mode evaluate` at `S1`. It must rerun pre-review, verify `T0` ancestry and `B0=T0`, then verify the verdict/reviewer binding to `T0`, `B0`, `S0`, packet, ledger, and pre-review hashes plus the allowlisted post-freeze diff, and atomically write `final-gate-evaluation.json` even when a blocking verdict makes the command nonzero. Record the exact command, exit, artifact hash, evaluated `S1`, `T0`, `B0`, `S0`, and result in Plan 09 evidence.
-- [ ] Commit only `final-gate-evaluation.json`, the recorded Plan 09 evidence, and Plan 00/Plan 09 review-procedure status as `S2`. Leave the distinct V2-029 production-ready row unchecked for both verdicts at this point. A valid blocking verdict may still mark the Plan 09 review procedure complete.
-- [ ] Run `--phase final --mode validate` against `S2`. It must refetch the PR target, require its tip to remain `T0`, re-prove `T0` is an ancestor of `S0` and `B0=T0`, reconstruct the complete `T0..S0` manifest, prove `T0 -> S0 -> S1 -> S2` ancestry, require `S1..S2` to contain only the evaluation/evidence/status allowlist, and verify the committed evaluation is hash-valid and bound to `S1`, `T0`, `B0`, `S0`, packet, ledger, pre-review output, and unchanged verdict. Production readiness remains unchecked and every pre-review gate still passes. The required PR check retains `v2-029-final-gate-validation-<S2>` outside the reviewed tree with command/exit metadata.
-- [ ] Only after verdict `APPROVE_PRODUCTION_READY`, zero evaluation, and the exact-S2 retained validation check all succeed, create `S3` changing only Plan 00's production-ready checkbox/status and a pointer to the immutable S2 validation artifact. Rerun the required validation check for exact `S3`; it must verify the S2 artifact and reject any other `S2..S3` change. With a blocking verdict or any failed check, do not create S3.
-- [ ] Convert PR #3 from draft to ready only when the required validation check for exact `S3` exits zero. With `BLOCK_NOT_PRODUCTION_READY`, keep the PR draft, record exact blockers, and leave the Plan 00 production-ready row unchecked. Performing a valid blocking review may complete the review task, but it does not complete V2-029 production readiness.
+- [ ] After Plans 01-08 and 10-13 are committed with a clean tree, fetch the
+  configured PR target and freeze its tip as `T0`. If the target advanced or is
+  not already an ancestor of the candidate, first incorporate it through the
+  normal branch workflow, resolve conflicts, choose a new clean `V0`, run every
+  affected verification command, rerun Plan 08 only when the candidate or bound
+  runtime evidence changed, and create a new evidence/status `S0`. Do not require
+  `S0`-bound verification before that new `S0` exists.
+- [ ] At the final clean `S0`, derive `V0=parent(S0)`, require the candidate
+  manifest to bind `V0`, require `S0^..S0` to contain only the Plan 08
+  evidence/status allowlist, and require `T0` ancestry with
+  `B0=merge-base(T0,S0)=T0`. Any later implementation, lineage, force-push, or
+  fetched-target drift invalidates the boundary and restarts Plan 09.
+- [ ] Execute Plan 00's sole **Pre-Review Verification For The Plan Set** block
+  exactly once at that `S0`. Do not maintain a second packet/pre-review command
+  sequence here, restart Docker, or repeat provider/KMS/origin/backup/restore/
+  smoke work.
+- [ ] Verify the outputs produced by that one Plan 00 block: the atomic packet and
+  ledger bind `T0`, `B0`, `V0`, `S0`, the complete independently checked
+  add/modify/delete/rename manifest, governing documents, candidate manifest,
+  external artifact root, and ledger hash; retained `pre-review-output.json`
+  binds the same lineage and all required technical/evidence gates. Missing,
+  stale, partial, divergent, dirty, or mismatched outputs block review rather
+  than triggering a second execution.
+- [ ] Confirm the frozen evidence proves only `stock_sheet` and `product_image`;
+  tenant/store/outlet forced RLS; exact states/guards; authenticated AEAD storage
+  authority and rotation; exact-version full-container MIME checks; scanner
+  fail-closed behavior; safe V2-033/V2-025/V2-024 DTOs; and central problem,
+  idempotency, audit, support-bind, worker, and quarantine controls.
+- [ ] Confirm the production-shaped evidence proves the approved design's upload
+  network boundary, private/versioned S3, exact SSE-KMS, bounded scanner freshness
+  and limits, authenticated exact-version variant origin with full bounded spool
+  and shared caching disabled, independent backup, maintenance fencing,
+  Postgres/OpenBao clean-room restore, re-sealing, credential separation,
+  rollback, and no raw storage exposure.
+- [ ] Confirm emergency pause/rollback stop creation, finalization,
+  processing-to-ready transitions, and public-variant publication while existing
+  ready stock-sheet metadata/readiness remains readable unless maintenance or an
+  incident-specific read pause is active.
+- [ ] Confirm no generic file manager, public raw bucket, customer upload,
+  provider/generated materialization route, source/lineage field, service
+  capability/guard, external stock authority, live POS/ERP integration,
+  local-agent path, or unapproved AI-originated publishing behavior entered the
+  candidate. V2-066 remains a production-disabled future seam under its own
+  plan/gates.
+- [ ] Confirm closed frozen-evidence schemas comply with Plan 00's fixed
+  named-integrity-field policy and reject every non-allowlisted identifier/hash.
+- [ ] Have independent Luna xhigh reviewers examine separable security, failure,
+  privacy, and evidence surfaces. Repair and freshly rereview every confirmed
+  P0-P2 finding before Terra evaluates the exact frozen implementation and
+  artifacts.
+- [ ] Record `independent-review.md` and exactly one Terra verdict
+  `APPROVE_PRODUCTION_READY` or `BLOCK_NOT_PRODUCTION_READY`, bound to `T0`,
+  `B0`, `V0`, `S0`, and the exact candidate-manifest/packet/ledger/pre-review
+  hashes. Any lineage/hash mismatch or missing scanner, object-store, KMS,
+  origin, backup/restore, RLS, review, ownership, rollback, or evidence
+  prerequisite requires the blocking verdict.
+- [ ] Commit only the unchanged bound packet, ledger, pre-review output,
+  independent review, verdict, and Plan 09 evidence through the verdict as `S1`;
+  prove `T0 -> S0 -> S1` and the review-artifact allowlist.
+- [ ] Run Plan 09's authoritative `--phase final --mode evaluate` at `S1`, record
+  its exact exit/artifact/hash/bindings, and commit only the evaluation, Plan 09
+  evidence, and Plan 00/09 review-procedure status as `S2`. Production readiness
+  remains unchecked for both verdicts.
+- [ ] Run Plan 09's authoritative `--phase final --mode validate` against exact
+  `S2`; refetch and require unchanged `T0`, reconstruct `T0..S0`, prove
+  `T0 -> S0 -> S1 -> S2`, verify all bindings, and retain
+  `v2-029-final-gate-validation-<S2>` outside the reviewed tree.
+- [ ] Only after an approving verdict, zero evaluation, and exact-S2 retained
+  validation succeed, create `S3` changing only Plan 00's production-ready
+  status/pointer and validate exact S3 against the immutable S2 artifact.
+  Otherwise keep the PR draft and production readiness unchecked.
 
-## Verification Commands
+## Frozen Boundary Command Authority
 
-```powershell
-function Invoke-CheckedNative { param([scriptblock]$Command) & $Command; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
-$dirty = @(git status --porcelain); if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; if ($dirty.Count -ne 0) { throw 'S0 must be clean before packet generation' }
-Invoke-CheckedNative { git fetch --no-tags origin main }
-$reviewedSha = (git rev-parse HEAD).Trim(); if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-$targetSha = (git rev-parse origin/main).Trim(); if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-Invoke-CheckedNative { git merge-base --is-ancestor $targetSha $reviewedSha }
-$baseSha = (git merge-base $targetSha $reviewedSha).Trim(); if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-if ($baseSha -ne $targetSha) { throw 'reviewed head must contain the fetched PR target; B0 must equal T0' }
-Invoke-CheckedNative { corepack pnpm production-readiness:pack -- --spec V2-029 --target-sha $targetSha --base-sha $baseSha --reviewed-sha $reviewedSha --out docs/release/production-readiness/v2-029/reviewer-packet.md --ledger-out docs/release/production-readiness/v2-029/verification-commands.json }
-Invoke-CheckedNative { corepack pnpm repo:production-ready -- --spec V2-029 --phase pre-review --target-sha $targetSha --base-sha $baseSha --reviewed-sha $reviewedSha --packet docs/release/production-readiness/v2-029/reviewer-packet.md --out docs/release/production-readiness/v2-029/pre-review-output.json --report json }
-```
+Plan 00 contains the sole pre-review command sequence. Plan 09 executes that
+block once at `S0` and records its exact exits/artifacts; it does not maintain or
+run a second local copy.
 
-The protected producer workflow must first land unchanged on the trusted `main` default branch and the external `v2-029-independent-review` environment must have at least one required reviewer. Until that bootstrap is merged and configured, Plan 09 is blocked and the current V2-029 PR remains draft. After independent review records `reviewed_implementation_sha`, dispatch the trusted-main `.github/workflows/v2-029-independent-review.yml` with the exact PR and GitHub review IDs. Missing or unprotected environment configuration, a non-main workflow ref, a changed workflow blob, or a signer mismatch blocks readiness.
+The protected producer workflow must first land unchanged on the trusted `main` default branch and the external `v2-029-independent-review` environment must
+have at least one required reviewer. Until that bootstrap is merged and
+configured, Plan 09 is blocked and the follow-up V2-029 PR remains draft. After
+independent review records `reviewed_implementation_sha`, dispatch the
+trusted-main `.github/workflows/v2-029-independent-review.yml` with the exact
+follow-up PR and GitHub review IDs. Missing or unprotected environment
+configuration, a non-main workflow ref, a changed workflow blob, or a signer
+mismatch blocks readiness.
+
+In the gate's canonical wording, the current V2-029 PR remains draft; here that
+means the follow-up PR, never merged PR #3.
 
 Before creating `S1`, download and verify the exact producer artifact and create the external `trusted-review-metadata.json`. Set `$reviewRunId` to the completed protected workflow run and `$reviewId` to the exact GitHub PR review; no local JSON substitute is permitted:
 
 ```powershell
 function Invoke-CheckedNative { param([scriptblock]$Command) & $Command; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
-$repository = "Lovuwer/Zapna-v4"; $prNumber = 3; $workflowPath = ".github/workflows/v2-029-independent-review.yml"
+$repository = "Lovuwer/Zapna-v4"; $workflowPath = ".github/workflows/v2-029-independent-review.yml"
+$prNumber = [int](gh pr view --repo $repository --json number --jq '.number')
+if ($LASTEXITCODE -ne 0 -or $prNumber -le 0) { throw 'current follow-up branch has no open pull request' }
 $authorityRoot = Join-Path $env:TEMP "v2-029-trusted-review"; $apiRoot = Join-Path $authorityRoot "github-api"
 New-Item -ItemType Directory -Force $authorityRoot, $apiRoot | Out-Null
-$reviewedSha = (git rev-parse HEAD).Trim(); $artifactName = "v2-029-independent-review-$reviewedSha"
+$verificationCommands = Get-Content -LiteralPath "docs/release/production-readiness/v2-029/verification-commands.json" -Raw | ConvertFrom-Json
+$targetSha = [string]$verificationCommands.target_sha
+$reviewedSha = [string]$verificationCommands.reviewed_implementation_sha
+if ($targetSha -notmatch '^[0-9A-Fa-f]{40}$' -or $reviewedSha -notmatch '^[0-9A-Fa-f]{40}$') { throw 'frozen T0 and S0 must be 40-hex Git SHAs' }
+$currentHead = (git rev-parse HEAD).Trim(); if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($currentHead -ne $reviewedSha) { throw 'current HEAD must equal frozen S0 from verification-commands.json' }
+$artifactName = "v2-029-independent-review-$reviewedSha"
 Invoke-CheckedNative { gh api "repos/$repository/actions/runs/$reviewRunId" > (Join-Path $apiRoot "workflow-run.json") }
 $artifactId = (gh api "repos/$repository/actions/runs/$reviewRunId/artifacts" --jq ".artifacts[] | select(.name == `"$artifactName`") | .id").Trim(); if ($LASTEXITCODE -ne 0 -or !$artifactId) { throw 'exact producer artifact not found' }
 Invoke-CheckedNative { gh api "repos/$repository/actions/artifacts/$artifactId" > (Join-Path $apiRoot "artifact.json") }
@@ -110,6 +175,7 @@ Invoke-CheckedNative { gh attestation verify (Join-Path $authorityRoot "trusted-
 $mergeBaseSha = (git merge-base $targetSha $reviewedSha).Trim()
 Invoke-CheckedNative { node --experimental-strip-types scripts/repo/v2-029-independent-review.ts verify --repository-json (Join-Path $apiRoot "repository.json") --pull-request-json (Join-Path $apiRoot "pull-request.json") --review-json (Join-Path $apiRoot "review.json") --actor-json (Join-Path $apiRoot "actor.json") --environment-json (Join-Path $apiRoot "environment.json") --workflow-run-json (Join-Path $apiRoot "workflow-run.json") --artifact-json (Join-Path $apiRoot "artifact.json") --merge-base-sha $mergeBaseSha --attestation (Join-Path $authorityRoot "trusted-review-attestation.json") --api-metadata (Join-Path $authorityRoot "trusted-review-api-metadata.json") --trusted-default-branch main --trusted-workflow-ref refs/heads/main --trusted-workflow-sha $trustedWorkflowSha --trusted-workflow-blob-oid $trustedWorkflowBlobOid --trusted-workflow-content-sha256 $trustedWorkflowContentSha256 --out-dir $authorityRoot }
 Copy-Item -LiteralPath (Join-Path $authorityRoot "independent-review.md") -Destination docs/release/production-readiness/v2-029/independent-review.md
+Copy-Item -LiteralPath (Join-Path $authorityRoot "production-readiness-verdict.json") -Destination docs/release/production-readiness/v2-029/production-readiness-verdict.json
 ```
 
 Commit the exact review artifacts as `S1`, then evaluate:
@@ -132,18 +198,32 @@ Invoke-CheckedNative { corepack pnpm repo:production-ready -- --spec V2-029 --ph
 
 For an approved exact-S2 result, create only the status-confirmation `S3` and run the same validation command through the required PR workflow against exact S3. The workflow must retrieve and verify `v2-029-final-gate-validation-<S2>`; a fresh local file is not sufficient.
 
-## Slice Completion Record
+## Evidence Recording
 
-**Execution status (2026-07-13):** Blocked before candidate freeze because reopened Plan 08 and amendment Plans 10–13 are incomplete. The protected independent-review producer prerequisites also remain mandatory. See `docs/release/production-readiness/v2-029/plan-09-verification.md`. No packet or verdict may be generated until the amended implementation/evidence is frozen.
+Plan 00's ledger is the sole mutable status/commit/blocker authority. Plan 09's
+verification file records the immutable procedure outputs below without
+maintaining a competing status history.
 
-- [ ] Record fetched PR-target tip `T0`, `B0`, `S0`, `S1`, the complete-manifest verification result, every fresh command/exit code through evaluation, packet/ledger/pre-review/verdict/evaluation hash and path, reviewer identity, verdict, both allowlisted diffs, and the final-evaluation result in `docs/release/production-readiness/v2-029/plan-09-verification.md`; identify the exact-S2 required check/artifact name that will retain the post-recording validation result.
-- [ ] Update Plan 00's ledger and Plan 09 review-procedure boxes only in the allowlisted `S2` status commit. A blocking verdict may mark review procedure tasks complete but must leave production-ready acceptance/status unchecked and PR #3 draft. The separate production-ready row changes only in S3 after exact-S2 approval and is authoritative only after exact-S3 validation.
+- [ ] Record fetched PR-target tip `T0`, `B0`, `V0`, `S0`, `S1`, the candidate
+  manifest/root hashes, complete Git-manifest verification result, every fresh
+  command/exit code through evaluation, packet/ledger/pre-review/verdict/
+  evaluation hash and path, reviewer identity, verdict, both allowlisted diffs,
+  and the final-evaluation result in
+  `docs/release/production-readiness/v2-029/plan-09-verification.md`; identify the
+  exact-S2 required check/artifact name that retains the post-recording
+  validation result.
+- [ ] Update Plan 00's ledger and Plan 09 review-procedure boxes only in the
+  allowlisted `S2` status commit. A blocking verdict may mark review procedure
+  tasks complete but must leave production-ready acceptance/status unchecked
+  and the follow-up PR draft. The separate production-ready row changes only in
+  S3 after exact-S2 approval and is authoritative only after exact-S3
+  validation.
 
 ## Acceptance Criteria
 
 - [ ] The final reviewer is independent from the implementation agent.
-- [ ] The review covers security, privacy, tenant isolation, idempotency, ownership, failure behavior, operations, rollback, and forbidden scope.
+- [ ] The review covers security, privacy, tenant isolation, idempotency, exact-version no-cache origin delivery, recovery, ownership, failure behavior, operations, rollback, and forbidden scope.
 - [ ] The verdict is one of the two permitted values and contains exact blockers when it is not approved.
-- [ ] Production readiness is assessed only for the declared V2-029 Phase 1 upload scope.
+- [ ] Production readiness is assessed only for the declared V2-029 Phase 1 upload scope; V2-066 provider/generated behavior and shared caching are excluded.
 - [ ] The reviewer packet and verdict bind the fetched PR-target tip, trusted merge-base, reviewed tree, complete base-to-reviewed change manifest, ledger, and pre-review output; omission, target/lineage/base drift, stale artifacts, or force-push fails closed.
 - [ ] Final evaluation, exact-S2 validation, and (for approval) exact-S3 status confirmation prove the reviewer evaluated the frozen implementation, only allowlisted review/evidence/status files changed afterward, and the required PR check ran against the commit whose production status is displayed.

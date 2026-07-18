@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	activationCredentialFileEnvironment = "ZAPNA_UPLOAD_VARIANT_ACTIVATION_TOKEN_FILE"
+	activationCredentialFileEnvironment = "ZAPNA_UPLOAD_VARIANT_ACTIVATION_TOKEN_FILE" // #nosec G101 -- environment variable name, not credential material.
 	activationDatabaseFileEnvironment   = "ZAPNA_UPLOAD_VARIANT_ACTIVATION_DATABASE_URL_FILE"
 	activationKeyringFileEnvironment    = "ZAPNA_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE"
 )

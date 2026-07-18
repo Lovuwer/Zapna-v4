@@ -138,7 +138,7 @@ services:
       - ./lib/provider-environment.lib:/opt/zapna/provider-environment.lib:ro
       - seaweed-data:/data
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:9333/cluster/status"]
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:9333/cluster/status >/dev/null && nc -z 127.0.0.1 8333"]
       interval: 5s
       timeout: 3s
       retries: 60
@@ -197,7 +197,7 @@ services:
       - ./seaweed/prepare-data.sh:/opt/zapna/prepare-seaweed-data.sh:ro
       - seaweed-data:/data
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:9333/cluster/status"]
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:9333/cluster/status >/dev/null && nc -z 127.0.0.1 8333"]
       interval: 5s
       timeout: 3s
       retries: 60
@@ -343,7 +343,7 @@ services:
       AWS_SHARED_CREDENTIALS_FILE: /run/secrets/upload_s3_credentials
       AWS_EC2_METADATA_DISABLED: "true"
       ZAPNA_UPLOAD_RC_SYNTHETIC: "true"
-      ZAPNA_CORE_ENVIRONMENT: local
+      ZAPNA_CORE_ENVIRONMENT: staging
       ZAPNA_CORE_UPLOAD_S3_REGION: self-hosted-region
       ZAPNA_CORE_UPLOAD_S3_RAW_PREFIX: raw
       ZAPNA_CORE_UPLOAD_S3_VARIANT_PREFIX: variants
@@ -385,6 +385,7 @@ services:
     build: *core-build
     platform: linux/amd64
     user: "1000:1000"
+    command: []
     depends_on:
       postgres:
         condition: service_healthy
@@ -401,7 +402,8 @@ services:
     environment:
       AWS_SHARED_CREDENTIALS_FILE: /run/secrets/upload_s3_credentials
       AWS_EC2_METADATA_DISABLED: "true"
-      ZAPNA_CORE_ENVIRONMENT: local
+      ZAPNA_CORE_ENVIRONMENT: staging
+      ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND: persistent_stream
       ZAPNA_CORE_PUBLIC_LISTEN_ADDR: :8080
       ZAPNA_CORE_INTERNAL_LISTEN_ADDR: :8443
       ZAPNA_CORE_INTERNAL_TLS_CERT_FILE: /run/secrets/core_internal_tls_cert
@@ -463,6 +465,58 @@ services:
       - variant-origin
     restart: unless-stopped
 
+  upload-rollback-drill:
+    build: *core-build
+    platform: linux/amd64
+    user: "1000:1000"
+    profiles: ["verification"]
+    depends_on:
+      core:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/usr/local/bin/run-rollback-drill.sh"]
+    environment:
+      AWS_SHARED_CREDENTIALS_FILE: /run/secrets/upload_s3_credentials
+      AWS_EC2_METADATA_DISABLED: "true"
+      ZAPNA_CORE_ENVIRONMENT: staging
+      ZAPNA_CORE_UPLOAD_S3_REGION: self-hosted-region
+      ZAPNA_CORE_UPLOAD_S3_RAW_PREFIX: raw
+      ZAPNA_CORE_UPLOAD_S3_VARIANT_PREFIX: variants
+      ZAPNA_CORE_UPLOAD_S3_ENDPOINT: https://storage-ingress:8333
+      ZAPNA_CORE_UPLOAD_S3_ADDRESSING_STYLE: path
+      ZAPNA_CORE_UPLOAD_S3_TLS_CA_FILE: /run/secrets/internal_ca_cert
+      ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL: *zapna-upload-public-base-url
+      ZAPNA_CORE_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE: /run/secrets/upload_storage_ref_keyring
+      ZAPNA_CORE_UPLOAD_FINALIZER_ACTOR_ID: 44444444-4444-4444-8444-444444444444
+      ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_SPOOL_DIRECTORY: /run/variant-origin-spool
+    secrets:
+      - postgres_app_password
+      - internal_ca_cert
+      - upload_provider_environment
+      - upload_s3_credentials
+      - upload_storage_ref_keyring
+    healthcheck:
+      test: ["CMD", "go", "version"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m,mode=1770,uid=1000,gid=1000
+      - /run/variant-origin-spool:size=8m,mode=0700,uid=1000,gid=1000
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - data
+      - storage-client
+    restart: "no"
+
   variant-cache:
     image: nginx:1.30.0-alpine@sha256:0272e4604ed93c1792f03695a033a6e8546840f86e0de20a884bb17d2c924883
     platform: linux/amd64
@@ -484,11 +538,8 @@ services:
       - ./nginx/nginx.conf:/opt/zapna/nginx.conf:ro
       - ./nginx/render-cache-config.sh:/opt/zapna/render-cache-config.sh:ro
       - ./nginx/origin-proxy-common.conf:/opt/zapna/origin-proxy-common.conf:ro
-      - ./nginx/cache-mode-on.conf:/opt/zapna/cache-mode-on.conf:ro
-      - ./nginx/cache-mode-off.conf:/opt/zapna/cache-mode-off.conf:ro
       - ./nginx/run-cache.sh:/opt/zapna/run-cache.sh:ro
       - ./lib/file-secret.lib:/opt/zapna/file-secret.lib:ro
-      - v2_029_variant_cache:/var/cache/nginx
     ports:
       - "443:8443"
     healthcheck:
@@ -678,8 +729,6 @@ volumes:
   openbao-audit:
   seaweed-data:
   clamd-signatures:
-  v2_029_variant_cache:
-
 networks:
   data:
     internal: true

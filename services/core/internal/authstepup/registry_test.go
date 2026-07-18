@@ -10,7 +10,7 @@ import (
 
 func TestRegistryRowsMatchCanonicalGeneratedMetadata(t *testing.T) {
 	rows := expectedStepUpRegistryRows()
-	if got, want := len(rows), 22; got != want {
+	if got, want := len(rows), 23; got != want {
 		t.Fatalf("registry row count = %d, want %d", got, want)
 	}
 
@@ -231,21 +231,38 @@ func registryRowByKey(t *testing.T, key string) StepUpAction {
 
 func expectedStepUpRegistryRows() []StepUpAction {
 	rows := expectedV2026BaseStepUpRegistryRows()
-	return append(rows, StepUpAction{
-		ActionKey:         StepUpActionV2029UploadSupportCaseBind,
-		OwnerSpecID:       "V2-029",
-		Capability:        "upload.metadata_read",
-		AllowedActorTypes: []ActorType{ActorTypePlatformMember},
-		ProofPolicy:       ProofPolicyStaffStrongPlusTwoPerson,
-		TTLSeconds:        120,
-		TargetBinding:     TargetBindingResource,
-		TwoPersonPolicy:   TwoPersonPolicyRequired,
-		RoutePatterns:     []string{"CLI upload-access-provision bind"},
-		AuditEvent:        string(EventAuthStepUpConsumed),
-		Enabled:           false,
-		EnforcementMode:   EnforcementModeShadow,
-		RegistryVersion:   1,
-	})
+	return append(rows,
+		StepUpAction{
+			ActionKey:         StepUpActionV2029UploadSupportCaseBind,
+			OwnerSpecID:       "V2-029",
+			Capability:        "upload.metadata_read",
+			AllowedActorTypes: []ActorType{ActorTypePlatformMember},
+			ProofPolicy:       ProofPolicyStaffStrongPlusTwoPerson,
+			TTLSeconds:        120,
+			TargetBinding:     TargetBindingResource,
+			TwoPersonPolicy:   TwoPersonPolicyRequired,
+			RoutePatterns:     []string{"CLI upload-access-provision bind"},
+			AuditEvent:        string(EventAuthStepUpConsumed),
+			Enabled:           false,
+			EnforcementMode:   EnforcementModeShadow,
+			RegistryVersion:   1,
+		},
+		StepUpAction{
+			ActionKey:         StepUpActionV2029UploadDisasterRestore,
+			OwnerSpecID:       "V2-029",
+			Capability:        "upload.backup",
+			AllowedActorTypes: []ActorType{ActorTypePlatformMember},
+			ProofPolicy:       ProofPolicyStaffStrongPlusTwoPerson,
+			TTLSeconds:        120,
+			TargetBinding:     TargetBindingResource,
+			TwoPersonPolicy:   TwoPersonPolicyRequired,
+			RoutePatterns:     []string{"CLI upload-recovery restore apply"},
+			AuditEvent:        string(EventAuthStepUpConsumed),
+			Enabled:           false,
+			EnforcementMode:   EnforcementModeShadow,
+			RegistryVersion:   1,
+		},
+	)
 }
 
 func expectedV2026BaseStepUpRegistryRows() []StepUpAction {

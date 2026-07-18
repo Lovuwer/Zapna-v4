@@ -23,8 +23,18 @@ func TestVariantOriginRoutesAreExactHiddenInternalServiceContracts(t *testing.T)
 			record.Capability != "upload.variant_origin.read" || record.AuthClass != AuthClassServiceToken ||
 			record.AuthAudience != "internal" || !record.Internal || !record.Hidden ||
 			record.TenantSource != TenantSourceWorkerSource || record.GeneratedClientTag != "internal-uploads" ||
-			record.PackageExportName != operationID {
+			record.RateLimitPolicyKey != "upload.variant_origin.image.v1" || record.PackageExportName != operationID {
 			t.Fatalf("variant-origin route record = %#v", record)
+		}
+		if record.Path == "/v1/internal/uploads/variant-origin/{variant_ref}" &&
+			record.LifecycleStatus != "active" {
+			t.Fatalf("body origin lifecycle = %s, want active", record.LifecycleStatus)
+		}
+		if record.Path == "/v1/internal/uploads/variant-authorize/{variant_ref}" &&
+			(record.LifecycleStatus != "deprecated" || record.DeprecatedAt.IsZero() ||
+				record.ReplacementRoute != "/v1/internal/uploads/variant-origin/{variant_ref}" ||
+				record.MigrationDocURL == "") {
+			t.Fatalf("authorize compatibility lifecycle = %#v", record)
 		}
 	}
 	for path := range want {

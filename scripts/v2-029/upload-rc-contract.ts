@@ -14,6 +14,7 @@ export const uploadRCRequiredServices = [
   "core-test",
   "storage-provision",
   "provider-verify",
+  "upload-rollback-drill",
 ] as const;
 
 export const uploadRCDeploymentSecretEnvironment = {
@@ -49,6 +50,11 @@ export const uploadRCStorageIngressHealthcheck = [
   "SSL_CERT_FILE=/run/secrets/internal_ca_cert exec wget -q --spider https://storage-ingress:8333/healthz",
 ] as const;
 
+export const uploadRCSeaweedHealthcheck = [
+  "CMD-SHELL",
+  "wget -q -O - http://127.0.0.1:9333/cluster/status >/dev/null && nc -z 127.0.0.1 8333",
+] as const;
+
 export const uploadRCCaddyFailureMarker = "zapna_storage_upstream_failure";
 
 export const uploadRCProductionServices = ["postgres", "openbao", "seaweed", "storage-ingress", "clamd", "core", "variant-cache"] as const;
@@ -67,6 +73,7 @@ export const uploadRCServiceSecretMounts: Readonly<Record<string, readonly Uploa
   "core-test": ["postgres_app_password", "internal_ca_cert", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring"],
   "storage-provision": ["internal_ca_cert", "upload_provider_environment"],
   "provider-verify": ["internal_ca_cert", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring"],
+  "upload-rollback-drill": ["postgres_app_password", "internal_ca_cert", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring"],
 };
 
 export const uploadRCStartStackServices = ["postgres", "seaweed", "storage-ingress", "clamd", "core", "variant-cache"] as const;

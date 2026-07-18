@@ -369,6 +369,23 @@
       "registry_version": 1
     },
     {
+      "action_key": "v2_029_upload_disaster_restore",
+      "owner_spec_id": "V2-029",
+      "capability": "upload.backup",
+      "allowed_actor_types": [
+        "platform_member"
+      ],
+      "proof_policy": "staff_strong_plus_two_person",
+      "ttl_seconds": 120,
+      "target_binding": "resource",
+      "two_person_policy": "required",
+      "route_patterns": [
+        "CLI upload-recovery restore apply"
+      ],
+      "audit_event": "auth.step_up.consumed",
+      "registry_version": 1
+    },
+    {
       "action_key": "v2_029_upload_support_case_bind",
       "owner_spec_id": "V2-029",
       "capability": "upload.metadata_read",

@@ -12,7 +12,7 @@ import (
 	"github.com/zapna/core/internal/api"
 )
 
-func TestVariantOriginHandlersReturnVerifiedBodyAndMetadataFreeAuthorization(t *testing.T) {
+func TestVariantOriginHandlersReturnVerifiedBodyAndMetadataFreeDeprecatedAuthorization(t *testing.T) {
 	body := []byte("verified-handler-body")
 	candidate := variantOriginCandidateForTest(body)
 	store := &variantOriginMemoryStore{candidates: []variantOriginCandidate{candidate}, guards: fullyEnabledGuards()}
@@ -33,23 +33,18 @@ func TestVariantOriginHandlersReturnVerifiedBodyAndMetadataFreeAuthorization(t *
 		return response
 	}
 	origin := perform("/v1/internal/uploads/variant-origin/" + candidate.OpaqueReference)
-	if origin.Code != http.StatusOK || origin.Header().Get("Cache-Control") != VariantOriginCacheControl ||
+	if origin.Code != http.StatusOK || origin.Header().Get("Cache-Control") != "no-store" ||
 		origin.Header().Get("Content-Type") != MIMEImagePNG || origin.Header().Get("ETag") != `"handler-etag"` ||
 		!bytes.Equal(origin.Body.Bytes(), body) {
 		t.Fatalf("origin response = status:%d headers:%v body:%q", origin.Code, origin.Header(), origin.Body.Bytes())
 	}
-
 	authorize := perform("/v1/internal/uploads/variant-authorize/" + candidate.OpaqueReference)
 	if authorize.Code != http.StatusNoContent || authorize.Header().Get("Cache-Control") != "no-store" || authorize.Body.Len() != 0 {
 		t.Fatalf("authorize response = status:%d headers:%v body:%q", authorize.Code, authorize.Header(), authorize.Body.Bytes())
 	}
-	for _, forbidden := range []string{"etag", "content-length", "content-type", "sha256", "storage", "variant"} {
-		if strings.Contains(strings.ToLower(authorize.Body.String()), forbidden) {
-			t.Fatalf("authorize response leaked %q: %s", forbidden, authorize.Body.String())
-		}
-	}
+
 	if storage.openCount != 1 {
-		t.Fatalf("origin plus authorize storage opens = %d, want 1", storage.openCount)
+		t.Fatalf("origin storage opens = %d, want 1", storage.openCount)
 	}
 }
 

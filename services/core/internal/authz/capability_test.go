@@ -46,6 +46,7 @@ func TestUploadCapabilityContractMatchesExactV2029Vocabulary(t *testing.T) {
 		CapabilityUploadWorkerProcess,
 		CapabilityUploadVariantOriginRead,
 		CapabilityUploadVariantOriginActivate,
+		CapabilityUploadBackup,
 		CapabilityUploadQuarantineResolve,
 	}
 	wantWireValues := []string{
@@ -59,6 +60,7 @@ func TestUploadCapabilityContractMatchesExactV2029Vocabulary(t *testing.T) {
 		"upload.worker.process",
 		"upload.variant_origin.read",
 		"upload.variant_origin.activate",
+		"upload.backup",
 		"upload.quarantine_resolve",
 	}
 
@@ -126,6 +128,11 @@ func TestUploadCapabilityProvisioningMatrixIsExactLeastPrivilegeContract(t *test
 			Subject:      UploadSubjectVariantActivationIdentity,
 			Kind:         UploadSubjectKindService,
 			Capabilities: []string{CapabilityUploadVariantOriginActivate},
+		},
+		{
+			Subject:      UploadSubjectBackupIdentity,
+			Kind:         UploadSubjectKindService,
+			Capabilities: []string{CapabilityUploadBackup},
 		},
 		{
 			Subject:       UploadSubjectSupportExactCase,

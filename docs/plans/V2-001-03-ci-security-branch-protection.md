@@ -6,6 +6,20 @@
 **Architecture:** GitHub Actions calls local gate wrappers. Gate wrappers normalize command results into JSON, affected-change detection chooses a safe subset or full-run fallback, security scanners use pinned config, and branch protection is verified against `.github/rulesets/v2-001-branch-protection.json`.
 **Tech Stack:** GitHub Actions, pnpm 10.12.1, Node.js 22.16.0, JSON Schema, Gitleaks 8.27.2, OSV Scanner 2.0.2, pnpm audit, Licensee 9.18.0, Syft 1.25.0, Grype 0.92.0, Cosign 2.4.3, actionlint, gosec.
 
+**2026-07-16 audit compatibility amendment:** npm retired the legacy audit
+endpoints used by pnpm 10.x; the authoritative blocker is
+[pnpm/pnpm#11265](https://github.com/pnpm/pnpm/issues/11265). Only
+`corepack pnpm@11.4.0 --pm-on-fail=ignore audit --json` may use pnpm 11. It
+must not install, update the lockfile, run scripts/build/typecheck/workspace
+commands, mutate the workspace, or use `--ignore-registry-errors`. Root
+`packageManager`, lockfile authority, installs, and all non-audit commands
+remain pnpm 10.12.1. Platform/SRE and Security jointly own quarterly and
+toolchain-update review; remove the exception when the repository package
+manager is approved on a bulk-advisory-capable release or a supported 10.12.1
+audit path is restored. Required evidence is the exact JSON audit command,
+successful endpoint execution, unchanged package/workspace/lock files, and
+tests enforcing the sole-use and non-mutation contract.
+
 ---
 
 ## Mandatory Worker Skills
@@ -83,6 +97,9 @@
 
 - [ ] Add security scanner configs and suppression validation.
   - Pin and invoke Gitleaks, OSV Scanner, `pnpm audit`, Licensee, Syft, Grype, and Cosign according to V2-001.
+  - Enforce the dated V2-001 audit-only amendment: the exact pnpm 11.4.0
+    compatibility command is the sole pnpm 11 use, package-manager authority
+    remains 10.12.1, and install/mutation verbs are rejected.
   - Suppressions require scanner, finding ID, artifact/package, owner, reason, compensating control, UTC expiry, issue link, and approver.
   - Expired suppressions fail.
   - Post-merge high-confidence secret findings cannot be suppressed.

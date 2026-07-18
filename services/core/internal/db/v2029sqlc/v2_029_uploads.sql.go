@@ -242,6 +242,40 @@ func (q *Queries) CancelV2029PendingUpload(ctx context.Context, arg CancelV2029P
 	return i, err
 }
 
+const checkpointV2029RecoveryApply = `-- name: CheckpointV2029RecoveryApply :one
+UPDATE idempotency_record
+SET response_body = convert_from($1::bytea, 'UTF8')::jsonb,
+    response_body_bytes = $1::bytea,
+    updated_at = statement_timestamp()
+WHERE tenant_id = $2::uuid
+  AND scope = $3::text
+  AND key = $4::text
+  AND request_hash = $5::text
+  AND state = 'in_progress'
+RETURNING state::text
+`
+
+type CheckpointV2029RecoveryApplyParams struct {
+	Checkpoint  []byte
+	TenantID    string
+	Scope       string
+	Key         string
+	RequestHash string
+}
+
+func (q *Queries) CheckpointV2029RecoveryApply(ctx context.Context, arg CheckpointV2029RecoveryApplyParams) (string, error) {
+	row := q.db.QueryRow(ctx, checkpointV2029RecoveryApply,
+		arg.Checkpoint,
+		arg.TenantID,
+		arg.Scope,
+		arg.Key,
+		arg.RequestHash,
+	)
+	var state string
+	err := row.Scan(&state)
+	return state, err
+}
+
 const claimV2029BlockedImageWork = `-- name: ClaimV2029BlockedImageWork :one
 WITH candidate AS (
   SELECT candidate_upload.tenant_id, candidate_upload.store_id,
@@ -527,6 +561,42 @@ func (q *Queries) ClaimV2029ScanWork(ctx context.Context, arg ClaimV2029ScanWork
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const completeV2029RecoveryApply = `-- name: CompleteV2029RecoveryApply :one
+UPDATE idempotency_record
+SET state = 'completed',
+    response_status = 200,
+    response_body = convert_from($1::bytea, 'UTF8')::jsonb,
+    response_body_bytes = $1::bytea,
+    updated_at = statement_timestamp()
+WHERE tenant_id = $2::uuid
+  AND scope = $3::text
+  AND key = $4::text
+  AND request_hash = $5::text
+  AND state = 'in_progress'
+RETURNING state::text
+`
+
+type CompleteV2029RecoveryApplyParams struct {
+	Checkpoint  []byte
+	TenantID    string
+	Scope       string
+	Key         string
+	RequestHash string
+}
+
+func (q *Queries) CompleteV2029RecoveryApply(ctx context.Context, arg CompleteV2029RecoveryApplyParams) (string, error) {
+	row := q.db.QueryRow(ctx, completeV2029RecoveryApply,
+		arg.Checkpoint,
+		arg.TenantID,
+		arg.Scope,
+		arg.Key,
+		arg.RequestHash,
+	)
+	var state string
+	err := row.Scan(&state)
+	return state, err
 }
 
 const completeV2029UploadProcessing = `-- name: CompleteV2029UploadProcessing :one
@@ -1289,6 +1359,37 @@ func (q *Queries) GetV2029ReadyStockSheetSourceCandidate(ctx context.Context, ar
 	return i, err
 }
 
+const getV2029RecoveryIdempotencyForUpdate = `-- name: GetV2029RecoveryIdempotencyForUpdate :one
+SELECT request_hash::text AS request_hash,
+       state::text AS state,
+       COALESCE(response_body_bytes, convert_to(response_body::text, 'UTF8'), ''::bytea)::bytea AS checkpoint
+FROM idempotency_record
+WHERE tenant_id = $1::uuid
+  AND scope = $2::text
+  AND key = $3::text
+  AND expires_at > statement_timestamp()
+FOR UPDATE
+`
+
+type GetV2029RecoveryIdempotencyForUpdateParams struct {
+	TenantID string
+	Scope    string
+	Key      string
+}
+
+type GetV2029RecoveryIdempotencyForUpdateRow struct {
+	RequestHash string
+	State       string
+	Checkpoint  []byte
+}
+
+func (q *Queries) GetV2029RecoveryIdempotencyForUpdate(ctx context.Context, arg GetV2029RecoveryIdempotencyForUpdateParams) (GetV2029RecoveryIdempotencyForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getV2029RecoveryIdempotencyForUpdate, arg.TenantID, arg.Scope, arg.Key)
+	var i GetV2029RecoveryIdempotencyForUpdateRow
+	err := row.Scan(&i.RequestHash, &i.State, &i.Checkpoint)
+	return i, err
+}
+
 const getV2029UploadAuthorizationProjection = `-- name: GetV2029UploadAuthorizationProjection :one
 SELECT uploaded_by_actor_id, state
 FROM upload_object
@@ -1485,6 +1586,70 @@ func (q *Queries) GetV2029UploadSafeMetadata(ctx context.Context, arg GetV2029Up
 		&i.ReadyAt,
 	)
 	return i, err
+}
+
+const hasV2029RecoveryScopeLineage = `-- name: HasV2029RecoveryScopeLineage :one
+SELECT EXISTS (
+  SELECT 1
+  FROM outlet
+  WHERE tenant_id = $1::uuid
+    AND store_id = $2::uuid
+    AND outlet_id = $3::uuid
+) AS exact_scope_present
+`
+
+type HasV2029RecoveryScopeLineageParams struct {
+	TenantID string
+	StoreID  string
+	OutletID string
+}
+
+func (q *Queries) HasV2029RecoveryScopeLineage(ctx context.Context, arg HasV2029RecoveryScopeLineageParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasV2029RecoveryScopeLineage, arg.TenantID, arg.StoreID, arg.OutletID)
+	var exact_scope_present bool
+	err := row.Scan(&exact_scope_present)
+	return exact_scope_present, err
+}
+
+const hasV2029RecoveryTargetLease = `-- name: HasV2029RecoveryTargetLease :one
+SELECT EXISTS (
+  SELECT 1
+  FROM upload_restore_lease
+  WHERE tenant_id = $1::uuid
+    AND store_id = $2::uuid
+    AND outlet_id = $3::uuid
+    AND source_maintenance_epoch = $4::uuid
+    AND manifest_sha256 = $5::bytea
+    AND lease_id = $6::uuid
+    AND fencing_token = $7::bigint
+    AND released_at IS NULL
+    AND lease_expires_at > statement_timestamp()
+) AS exact_lease_held
+`
+
+type HasV2029RecoveryTargetLeaseParams struct {
+	TenantID               string
+	StoreID                string
+	OutletID               string
+	SourceMaintenanceEpoch string
+	ManifestSHA256         []byte
+	LeaseID                string
+	FencingToken           int64
+}
+
+func (q *Queries) HasV2029RecoveryTargetLease(ctx context.Context, arg HasV2029RecoveryTargetLeaseParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasV2029RecoveryTargetLease,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.SourceMaintenanceEpoch,
+		arg.ManifestSHA256,
+		arg.LeaseID,
+		arg.FencingToken,
+	)
+	var exact_lease_held bool
+	err := row.Scan(&exact_lease_held)
+	return exact_lease_held, err
 }
 
 const insertV2029ProductImageVariantSet = `-- name: InsertV2029ProductImageVariantSet :many
@@ -1804,6 +1969,118 @@ func (q *Queries) ListV2029ProductImageVariants(ctx context.Context, arg ListV20
 			&i.HeightPixels,
 			&i.PublicReference,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listV2029RecoveryInventory = `-- name: ListV2029RecoveryInventory :many
+WITH recovery_inventory AS (
+  SELECT
+    upload.upload_id::text AS upload_id,
+    upload.kind::text AS kind,
+    upload.state::text AS state,
+    CASE
+      WHEN upload.detected_content_type IS NULL THEN 'pending'
+      ELSE 'finalized'
+    END::text AS phase,
+    ''::text AS variant_name,
+    upload.storage_reference_envelope::bytea AS storage_reference_envelope,
+    CASE
+      WHEN upload.detected_content_type IS NULL THEN upload.declared_content_type
+      ELSE upload.detected_content_type
+    END::text AS content_type,
+    COALESCE(upload.final_size_bytes, 0)::bigint AS size_bytes,
+    COALESCE(encode(upload.content_sha256, 'hex'), '')::text AS sha256,
+    ''::text AS public_reference,
+    ''::text AS opaque_reference
+  FROM upload_object upload
+  WHERE upload.tenant_id = $1::uuid
+    AND upload.store_id = $2::uuid
+    AND upload.outlet_id = $3::uuid
+    AND upload.state <> 'deleted'
+    AND upload.deleted_at IS NULL
+
+  UNION ALL
+
+  SELECT
+    variant.parent_upload_id::text AS upload_id,
+    'product_image'::text AS kind,
+    parent.state::text AS state,
+    ''::text AS phase,
+    variant.variant_name::text AS variant_name,
+    variant.storage_reference_envelope::bytea AS storage_reference_envelope,
+    ''::text AS content_type,
+    0::bigint AS size_bytes,
+    encode(variant.content_sha256, 'hex')::text AS sha256,
+    variant.public_reference::text AS public_reference,
+    variant.opaque_reference::text AS opaque_reference
+  FROM product_image_variant variant
+  JOIN upload_object parent
+    ON parent.tenant_id = variant.tenant_id
+   AND parent.store_id = variant.store_id
+   AND parent.outlet_id = variant.outlet_id
+   AND parent.upload_id = variant.parent_upload_id
+  WHERE variant.tenant_id = $1::uuid
+    AND variant.store_id = $2::uuid
+    AND variant.outlet_id = $3::uuid
+    AND parent.state <> 'deleted'
+    AND parent.deleted_at IS NULL
+)
+SELECT upload_id, kind, state, phase, variant_name,
+       storage_reference_envelope, content_type, size_bytes, sha256,
+       public_reference, opaque_reference
+FROM recovery_inventory
+ORDER BY upload_id, variant_name
+`
+
+type ListV2029RecoveryInventoryParams struct {
+	TenantID string
+	StoreID  string
+	OutletID string
+}
+
+type ListV2029RecoveryInventoryRow struct {
+	UploadID                 string
+	Kind                     string
+	State                    string
+	Phase                    string
+	VariantName              string
+	StorageReferenceEnvelope []byte
+	ContentType              string
+	SizeBytes                int64
+	SHA256                   string
+	PublicReference          string
+	OpaqueReference          string
+}
+
+func (q *Queries) ListV2029RecoveryInventory(ctx context.Context, arg ListV2029RecoveryInventoryParams) ([]ListV2029RecoveryInventoryRow, error) {
+	rows, err := q.db.Query(ctx, listV2029RecoveryInventory, arg.TenantID, arg.StoreID, arg.OutletID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListV2029RecoveryInventoryRow{}
+	for rows.Next() {
+		var i ListV2029RecoveryInventoryRow
+		if err := rows.Scan(
+			&i.UploadID,
+			&i.Kind,
+			&i.State,
+			&i.Phase,
+			&i.VariantName,
+			&i.StorageReferenceEnvelope,
+			&i.ContentType,
+			&i.SizeBytes,
+			&i.SHA256,
+			&i.PublicReference,
+			&i.OpaqueReference,
 		); err != nil {
 			return nil, err
 		}
@@ -2712,6 +2989,106 @@ func (q *Queries) RequeueV2029ScannerTimeout(ctx context.Context, arg RequeueV20
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const resealV2029RecoveryProductImageVariant = `-- name: ResealV2029RecoveryProductImageVariant :one
+UPDATE product_image_variant
+SET storage_reference_envelope = $1::bytea
+WHERE tenant_id = $2::uuid
+  AND store_id = $3::uuid
+  AND outlet_id = $4::uuid
+  AND parent_upload_id = $5::uuid
+  AND variant_name = $6::text
+  AND content_sha256 = decode($7::text, 'hex')
+  AND public_reference = $8::text
+  AND opaque_reference = $9::text
+  AND storage_reference_envelope = $10::bytea
+RETURNING parent_upload_id::text
+`
+
+type ResealV2029RecoveryProductImageVariantParams struct {
+	NewStorageReferenceEnvelope []byte
+	TenantID                    string
+	StoreID                     string
+	OutletID                    string
+	UploadID                    string
+	VariantName                 string
+	SHA256                      string
+	PublicReference             string
+	OpaqueReference             string
+	OldStorageReferenceEnvelope []byte
+}
+
+func (q *Queries) ResealV2029RecoveryProductImageVariant(ctx context.Context, arg ResealV2029RecoveryProductImageVariantParams) (string, error) {
+	row := q.db.QueryRow(ctx, resealV2029RecoveryProductImageVariant,
+		arg.NewStorageReferenceEnvelope,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.UploadID,
+		arg.VariantName,
+		arg.SHA256,
+		arg.PublicReference,
+		arg.OpaqueReference,
+		arg.OldStorageReferenceEnvelope,
+	)
+	var parent_upload_id string
+	err := row.Scan(&parent_upload_id)
+	return parent_upload_id, err
+}
+
+const resealV2029RecoveryUploadObject = `-- name: ResealV2029RecoveryUploadObject :one
+UPDATE upload_object
+SET storage_reference_envelope = $1::bytea,
+    updated_at = statement_timestamp()
+WHERE tenant_id = $2::uuid
+  AND store_id = $3::uuid
+  AND outlet_id = $4::uuid
+  AND upload_id = $5::uuid
+  AND kind = $6::text
+  AND storage_reference_envelope = $7::bytea
+  AND (
+    (
+      $8::text = 'pending'
+      AND detected_content_type IS NULL
+      AND final_size_bytes IS NULL
+      AND content_sha256 IS NULL
+    )
+    OR (
+      $8::text = 'finalized'
+      AND detected_content_type IS NOT NULL
+      AND final_size_bytes IS NOT NULL
+      AND content_sha256 IS NOT NULL
+    )
+  )
+RETURNING upload_id::text
+`
+
+type ResealV2029RecoveryUploadObjectParams struct {
+	NewStorageReferenceEnvelope []byte
+	TenantID                    string
+	StoreID                     string
+	OutletID                    string
+	UploadID                    string
+	Kind                        string
+	OldStorageReferenceEnvelope []byte
+	Phase                       string
+}
+
+func (q *Queries) ResealV2029RecoveryUploadObject(ctx context.Context, arg ResealV2029RecoveryUploadObjectParams) (string, error) {
+	row := q.db.QueryRow(ctx, resealV2029RecoveryUploadObject,
+		arg.NewStorageReferenceEnvelope,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.UploadID,
+		arg.Kind,
+		arg.OldStorageReferenceEnvelope,
+		arg.Phase,
+	)
+	var upload_id string
+	err := row.Scan(&upload_id)
+	return upload_id, err
 }
 
 const resolveV2029UploadSupportCase = `-- name: ResolveV2029UploadSupportCase :one

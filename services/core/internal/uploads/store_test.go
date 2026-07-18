@@ -65,6 +65,23 @@ func TestUploadCreateSignerFailureRetriesCommittedResourceWithoutSecondInsert(t 
 	}
 }
 
+func TestUploadCreateSignsWhileTenantTransactionFenceIsHeld(t *testing.T) {
+	transactions := newMemoryUploadTransactions(healthyCreateGuards())
+	storage := &recordingUploadStorage{
+		signHook: func() error {
+			if !transactions.inTransaction {
+				return errors.New("maintenance fence released before signing")
+			}
+			return nil
+		},
+	}
+	service := newUploadServiceForTest(t, transactions, storage)
+
+	if _, err := service.Create(context.Background(), validCreateUploadCommand()); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+}
+
 func TestUploadCreateTransactionalFailureNeverSignsAndRollsBackResourceLink(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -191,6 +208,7 @@ type memoryUploadTransactions struct {
 	audits        []audit.Entry
 	forcedOutcome string
 	failAt        string
+	inTransaction bool
 	createCalls   int
 	completeCalls int
 }
@@ -206,7 +224,9 @@ func (m *memoryUploadTransactions) WithTenant(_ context.Context, _ UploadRequest
 		beforeUploads[key] = value
 	}
 	beforeAudits := append([]audit.Entry(nil), m.audits...)
+	m.inTransaction = true
 	err := fn(context.Background(), m)
+	m.inTransaction = false
 	if err != nil {
 		m.idempotency = beforeID
 		m.uploads = beforeUploads
@@ -276,6 +296,7 @@ type recordingUploadStorage struct {
 	pendingCalls int
 	signCalls    int
 	signErrors   []error
+	signHook     func() error
 }
 
 func (s *recordingUploadStorage) CreatePendingReference(context.Context, storageReferenceContext) ([]byte, error) {
@@ -285,6 +306,11 @@ func (s *recordingUploadStorage) CreatePendingReference(context.Context, storage
 
 func (s *recordingUploadStorage) SignTransferTarget(_ context.Context, _ storageReferenceContext, _ []byte, _ uploadTransferConstraints) (signedTransferTarget, error) {
 	s.signCalls++
+	if s.signHook != nil {
+		if err := s.signHook(); err != nil {
+			return signedTransferTarget{}, err
+		}
+	}
 	if len(s.signErrors) > 0 {
 		err := s.signErrors[0]
 		s.signErrors = s.signErrors[1:]

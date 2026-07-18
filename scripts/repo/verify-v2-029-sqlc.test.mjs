@@ -10,6 +10,12 @@ test("V2-029 SQLC architecture resolves owners structurally and validates the fa
   assert.equal(typeof verifier.verifyV2029SQLCArchitecture, "function");
   assert.equal(typeof verifier.normalizeGeneratedText, "function");
   assert.equal(verifier.normalizeGeneratedText("package db\r\n\r\n"), "package db\n\n");
+  assert.deepEqual(
+    verifier.dockerUserArgs(),
+    typeof process.getuid === "function"
+      ? ["--user", `${process.getuid()}:${process.getgid()}`]
+      : [],
+  );
 
   const coreRoot = await mkdtemp(join(tmpdir(), "zapna-v2-029-sqlc-architecture-"));
   t.after(() => rm(coreRoot, { recursive: true, force: true }));

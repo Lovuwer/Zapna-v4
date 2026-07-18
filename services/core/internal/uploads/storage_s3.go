@@ -542,6 +542,7 @@ func (storage *s3Storage) headAndSealProcessedVariantAuthority(
 ) (processedVariantWriteResult, error) {
 	if storage == nil || storage.client == nil || storage.keyring == nil ||
 		validateVariantStorageReferenceContext(referenceContext) != nil ||
+		!validProcessedVariantPublicReference(referenceContext.PublicRef, referenceContext.OpaqueRef) ||
 		objectKey != storage.config.VariantPrefix+"/staging/"+referenceContext.OpaqueRef ||
 		(versionID != "" && !validImmutableProviderVersion(versionID)) {
 		return processedVariantWriteResult{}, errStorageReferenceInvalid

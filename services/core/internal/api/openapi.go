@@ -1360,7 +1360,7 @@ func registerV2029UploadDocumentationRoutes(app huma.API) {
 	huma.Register(app, originOperation, func(context.Context, *uploadVariantOriginInput) (*uploadVariantOriginOutput, error) {
 		body := []byte("verified-processed-variant")
 		return &uploadVariantOriginOutput{
-			CacheControl: "public, max-age=0, s-maxage=3600, must-revalidate",
+			CacheControl: "no-store",
 			ContentType:  "image/png", ContentLength: int64(len(body)), ETag: `"example-variant-etag"`, Body: body,
 		}, nil
 	})

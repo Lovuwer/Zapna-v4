@@ -207,7 +207,7 @@ func isPublicInventoryStatus(status RouteLifecycleStatus) bool {
 }
 
 func isUnversionedExternalException(path string) bool {
-	return path == "/health" || path == "/readiness" || path == "/metrics"
+	return path == "/health" || path == "/readiness" || path == "/metrics" || path == "/v1/version"
 }
 
 func publicAuthClass(authClass string) string {

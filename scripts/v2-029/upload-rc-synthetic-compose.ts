@@ -149,7 +149,7 @@ function renderedSyntheticInvariants(base: ComposeObject, merged: ComposeObject,
         resolve(definition.file) === resolve(syntheticRoot, uploadRCSyntheticSecretFiles[name as keyof typeof uploadRCSyntheticSecretFiles]);
     });
   return {
-    additiveOnly: servicesOnlyAddSyntheticRuntime(base.services, merged.services) &&
+    additiveOnly: servicesOnlyAddSyntheticAuthority(base.services, merged.services) &&
       JSON.stringify(base.networks) === JSON.stringify(merged.networks) &&
       JSON.stringify(base.volumes) === JSON.stringify(merged.volumes),
     mergedSecretRootOnly,
@@ -158,19 +158,39 @@ function renderedSyntheticInvariants(base: ComposeObject, merged: ComposeObject,
 }
 
 function syntheticRuntimeOverrideIsExact(services: ComposeObject): boolean {
-  if (!exactObjectKeys(services, ["core"]) || !isObject(services.core) || !exactObjectKeys(services.core, ["environment"]) || !isObject(services.core.environment)) return false;
-  return exactObjectKeys(services.core.environment, [uploadRCCoreSyntheticRuntimeEnvironment]) &&
-    services.core.environment[uploadRCCoreSyntheticRuntimeEnvironment] === "true";
+  const serviceNames = ["upload-cache-candidate", "core", "upload-rollback-drill"];
+  return exactObjectKeys(services, serviceNames) && serviceNames.every((name) => {
+    const service = services[name];
+    const expectedEnvironment = name === "upload-cache-candidate"
+      ? ["ZAPNA_CORE_ENVIRONMENT"]
+      : ["ZAPNA_CORE_ENVIRONMENT", uploadRCCoreSyntheticRuntimeEnvironment];
+    return isObject(service) && exactObjectKeys(service, ["environment"]) && isObject(service.environment) &&
+      exactObjectKeys(service.environment, expectedEnvironment) &&
+      service.environment.ZAPNA_CORE_ENVIRONMENT === "local" &&
+      (name === "upload-cache-candidate" ||
+        service.environment[uploadRCCoreSyntheticRuntimeEnvironment] === "true");
+  });
 }
 
-function servicesOnlyAddSyntheticRuntime(baseServices: unknown, mergedServices: unknown): boolean {
-  if (!isObject(baseServices) || !isObject(mergedServices) || !isObject(baseServices.core) || !isObject(mergedServices.core) ||
-    !isObject(baseServices.core.environment) || !isObject(mergedServices.core.environment) ||
-    baseServices.core.environment[uploadRCCoreSyntheticRuntimeEnvironment] !== undefined ||
-    mergedServices.core.environment[uploadRCCoreSyntheticRuntimeEnvironment] !== "true") return false;
+function servicesOnlyAddSyntheticAuthority(baseServices: unknown, mergedServices: unknown): boolean {
+  const serviceNames = ["upload-cache-candidate", "core", "upload-rollback-drill"];
+  if (!isObject(baseServices) || !isObject(mergedServices) || !serviceNames.every((name) => {
+    const base = baseServices[name];
+    const merged = mergedServices[name];
+    return isObject(base) && isObject(merged) && isObject(base.environment) && isObject(merged.environment) &&
+      base.environment.ZAPNA_CORE_ENVIRONMENT === "staging" &&
+      merged.environment.ZAPNA_CORE_ENVIRONMENT === "local" &&
+      (name === "upload-cache-candidate" ||
+        (base.environment[uploadRCCoreSyntheticRuntimeEnvironment] === undefined &&
+          merged.environment[uploadRCCoreSyntheticRuntimeEnvironment] === "true"));
+  })) return false;
   const normalizedMerged = JSON.parse(JSON.stringify(mergedServices)) as ComposeObject;
-  if (!isObject(normalizedMerged.core) || !isObject(normalizedMerged.core.environment)) return false;
-  delete normalizedMerged.core.environment[uploadRCCoreSyntheticRuntimeEnvironment];
+  for (const name of serviceNames) {
+    const service = normalizedMerged[name];
+    if (!isObject(service) || !isObject(service.environment)) return false;
+    service.environment.ZAPNA_CORE_ENVIRONMENT = "staging";
+    delete service.environment[uploadRCCoreSyntheticRuntimeEnvironment];
+  }
   return JSON.stringify(baseServices) === JSON.stringify(normalizedMerged);
 }
 
@@ -212,7 +232,7 @@ function cleanupSafeBaseModel(model: ComposeObject, repoRoot: string): boolean {
 
 function commandShapeIsSafe(value: unknown): boolean {
   return value === undefined || value === null ||
-    (Array.isArray(value) && value.length > 0 && value.length <= 128 && value.every((item) => typeof item === "string" && item.length > 0 && item.length <= 4096));
+    (Array.isArray(value) && value.length <= 128 && value.every((item) => typeof item === "string" && item.length > 0 && item.length <= 4096));
 }
 
 function pathIsWithin(parent: string, candidate: string): boolean {
