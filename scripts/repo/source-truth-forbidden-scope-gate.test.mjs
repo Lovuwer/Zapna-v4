@@ -434,6 +434,8 @@ test("V2-033 checker does not let unrelated negative clauses hide active scope",
     "The parser does not open network connections and may support live ERP.",
     "The parser does not open network connections and it supports live ERP.",
     "The parser does not support live ERP and it supports live POS.",
+    "The gate rejects live ERP and the parser supports live POS.",
+    "A negative fixture proves live ERP is rejected and the parser supports live POS.",
   ]) {
     const checks = gate.checkV2033ForbiddenScopeText(
       "docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md",

@@ -1,5 +1,5 @@
 {
-  "schema_version": "v2-033-plan17-verification-v5",
+  "schema_version": "v2-033-plan17-verification-v6",
   "spec_id": "V2-033",
   "plan_id": "V2-033-17",
   "execution_environment": {
@@ -9,9 +9,9 @@
     "guest_cpus": 8,
     "memory_mb": 8192,
     "source_base": "5f5fa9e33a860a18b9ccc42872f29e0776a96b5e",
-    "reviewed_repair_base": "ba611db",
+    "reviewed_repair_base": "2a38662",
     "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r4",
-    "latest_repair_evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r5"
+    "latest_repair_evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r6"
   },
   "commands": [
     {
@@ -122,6 +122,24 @@
       "exit_code": 0,
       "summary": "The complete R5 review-repair diff has no whitespace errors.",
       "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r5/05-diff-check.log"
+    },
+    {
+      "command": "node --experimental-strip-types --test --test-name-pattern V2-033 scripts/repo/source-truth-forbidden-scope-gate.test.mjs",
+      "exit_code": 0,
+      "summary": "7 V2-033 forbidden-scope tests passed after binding verifier and fixture exemptions to each target clause.",
+      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r6/01-forbidden-unit.log"
+    },
+    {
+      "command": "corepack pnpm source-truth:forbidden-scope -- --spec V2-033 --report json",
+      "exit_code": 0,
+      "summary": "All 75 active V2-033 forbidden-scope checks passed with no unit-wide verifier-context bypass.",
+      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r6/02-forbidden-gate.log"
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0,
+      "summary": "The complete R6 review-repair diff has no whitespace errors.",
+      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r6/03-diff-check.log"
     }
   ],
   "diagnostics": [
@@ -159,6 +177,11 @@
       "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r5",
       "classification": "fresh_review_repair_verification",
       "summary": "Five focused repair commands passed after fail-closing absent or unresolvable success-envelope data schemas and evaluating every same-class forbidden occurrence. The worker remained e2-highcpu-8 with 8 GiB; no 32 GiB capacity was requested."
+    },
+    {
+      "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r6",
+      "classification": "fresh_review_repair_verification",
+      "summary": "Three focused repair commands passed after binding verifier and fixture exemptions to the current target clause. The worker remained e2-highcpu-8 with 8 GiB; no 32 GiB capacity was requested."
     }
   ],
   "production_readiness": {

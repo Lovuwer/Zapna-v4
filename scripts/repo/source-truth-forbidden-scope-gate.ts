@@ -332,8 +332,6 @@ function v2033PatternMatches(text, pattern) {
 function v2033NegativeOrVerifierContext(unit, match) {
   const text = unit.text;
   if (/\bsourceTruthPolicyMarkerPattern\b/.test(text)
-      || /\b(?:negative fixtures?|tests? (?:for|proving|that)|gate (?:catches|rejects|blocks))\b/i.test(text)
-      || /^\s*(?:[-*]\s*)?forbidden(?:\s+or\s+deferred)?(?:\s+dependencies?)?\s*:/i.test(text)
       || /\b(?:out of scope|non-goals?|forbidden scope)\b/i.test(unit.sectionHeading ?? "")) {
     return true;
   }
@@ -342,7 +340,9 @@ function v2033NegativeOrVerifierContext(unit, match) {
   }
   const before = v2033TargetClausePrefix(text, match.index);
   const after = text.slice(match.index + match[0].length);
-  return /\b(?:must not|cannot|can not|do not|does not|never|no|reject(?:s|ed)?)\b[\s\S]*$/i.test(before)
+  return /\b(?:negative fixtures?|tests? (?:for|proving|that)|gate (?:catches|rejects|blocks))\b/i.test(before)
+    || /^\s*(?:[-*]\s*)?forbidden(?:\s+or\s+deferred)?(?:\s+dependencies?)?\s*:/i.test(before)
+    || /\b(?:must not|cannot|can not|do not|does not|never|no|reject(?:s|ed)?)\b[\s\S]*$/i.test(before)
     || /\b(?:is|are)\s+not\s+(?:an?\s+)?$/i.test(before)
     || /\bwithout\s+(?:\w+\s+){0,2}$/i.test(before)
     || /^[^.;:!?]{0,120}\b(?:is|are|remains?|remain)?\s*(?:out of scope|deferred|forbidden|disabled|not supported|not implemented|not (?:a\s+)?phase\s+1 dependency)\b/i.test(after);
