@@ -218,7 +218,7 @@ const V2_033_OWNED_PATHS = [
   "services/core/migrations",
 ];
 
-export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001", out, evidencePath } = {}) {
+export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001", out, evidencePath, v2033Authority } = {}) {
   const normalizedSpec = spec.toUpperCase();
   out ??= defaultOutForSpec(normalizedSpec);
   evidencePath ??= defaultEvidenceForSpec(normalizedSpec);
@@ -228,7 +228,11 @@ export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001
       return writeV2024BlockedPacket({ root, out, evidencePath, evidence: [], errors: evidenceResult.errors });
     }
     if (normalizedSpec === "V2-033") {
-      const evidenceChecks = await buildV2033EvidenceChecks(root, { packetPath: out, allowMissingPacket: true });
+      const evidenceChecks = await buildV2033EvidenceChecks(root, {
+        packetPath: out,
+        allowMissingPacket: true,
+        ...v2033Authority,
+      });
       const errors = [...new Set([
         `${evidencePath} is missing or invalid; a commands array is required.`,
         ...evidenceChecks.filter((check) => check.status !== "pass").map((check) => check.message),
@@ -294,7 +298,11 @@ export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001
     }
   }
   if (normalizedSpec === "V2-033") {
-    const evidenceChecks = await buildV2033EvidenceChecks(root, { packetPath: out, allowMissingPacket: true });
+    const evidenceChecks = await buildV2033EvidenceChecks(root, {
+      packetPath: out,
+      allowMissingPacket: true,
+      ...v2033Authority,
+    });
     const failedEvidenceChecks = evidenceChecks.filter((check) => check.status !== "pass");
     const errors = [...new Set([...validationErrors, ...failedEvidenceChecks.map((check) => check.message)])];
     return writeV2033Packet({
@@ -413,12 +421,11 @@ The documented stage-use override authorizes development and trusted staging pre
 - Spec: docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md
 - Plan index: docs/plans/V2-033/V2-033-00-plan-index.md
 - Verification ledger: ${evidencePath}
-- Pilot CSV/XLSX fixture and oracle digests: docs/release/production-readiness/v2-033/evidence/pilot-csv.json and pilot-xlsx.json
-- V2-029 and V2-004 prerequisites: docs/release/production-readiness/v2-033/evidence/v2-029-readiness.json and v2-004-role-provisioning.json
+- Pilot CSV/XLSX, V2-029, V2-004 role, and rollback authority: protected external signed manifest supplied by the execution environment
 - RLS, atomicity, XLSX, API, privacy, forbidden-scope, and paired review evidence: docs/release/production-readiness/v2-033/reviews
-- Observability, security, forbidden-scope, and rollback reports: docs/release/production-readiness/v2-033/evidence
+- Observability, security, and forbidden-scope reports: exact SHA-256 bindings in ${evidencePath}
 - Rollback drill: docs/release/production-readiness/v2-033/rollback-drill.md
-- Final independent review: docs/release/production-readiness/v2-033/reviews/21-production-readiness/review.md
+- Final independent review: repository review plus separate protected signed attestation from the review environment
 
 ## Git Status
 

@@ -168,6 +168,7 @@ func (worker *ParseRunWorker) Run(ctx context.Context, job ParseRunWorkerJob) er
 	terminalCtx, cancelTerminal := context.WithTimeout(context.WithoutCancel(ctx), parseRunTerminalTimeout)
 	defer cancelTerminal()
 	if terminalErr := worker.store.RecordTerminal(terminalCtx, authority, requestID, ParseRunWorkerActor, terminal); terminalErr != nil {
+		recordParserSecurityError(terminalErr)
 		return errors.Join(err, terminalErr)
 	}
 	code, result := parserTelemetryOutcome(err, job.Attempt, job.MaxAttempts)

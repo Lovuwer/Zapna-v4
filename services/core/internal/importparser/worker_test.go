@@ -323,10 +323,11 @@ func cancelledContext() context.Context {
 }
 
 type parseWorkerStoreStub struct {
-	authority  ParseRunWorkerAuthority
-	tx         *parseWorkerTxStub
-	resolvedID string
-	terminals  []RunState
+	authority   ParseRunWorkerAuthority
+	tx          *parseWorkerTxStub
+	resolvedID  string
+	terminals   []RunState
+	terminalErr error
 }
 
 func (store *parseWorkerStoreStub) ResolveParseRun(_ context.Context, parseRunID, _, _ string) (ParseRunWorkerAuthority, error) {
@@ -340,7 +341,7 @@ func (store *parseWorkerStoreStub) WithParseRunTenant(ctx context.Context, _ Par
 
 func (store *parseWorkerStoreStub) RecordTerminal(_ context.Context, _ ParseRunWorkerAuthority, _, _ string, state RunState) error {
 	store.terminals = append(store.terminals, state)
-	return nil
+	return store.terminalErr
 }
 
 type parseWorkerTxStub struct {
@@ -352,6 +353,7 @@ type parseWorkerTxStub struct {
 	finalized          int
 	completed          bool
 	emergencyAfterRows int
+	finalizeErr        error
 }
 
 func (tx *parseWorkerTxStub) ReloadParseRun(context.Context, ParseRunWorkerAuthority) (ParseRunWorkerAuthority, error) {
@@ -382,6 +384,9 @@ func (tx *parseWorkerTxStub) InsertRow(_ context.Context, _ ParseRunWorkerAuthor
 }
 
 func (tx *parseWorkerTxStub) Finalize(_ context.Context, _ ParseRunWorkerAuthority, total int) (ParseRunWorkerAuthority, error) {
+	if tx.finalizeErr != nil {
+		return ParseRunWorkerAuthority{}, tx.finalizeErr
+	}
 	tx.finalized = total
 	tx.authority.State = RunStateStaged
 	tx.authority.Version++

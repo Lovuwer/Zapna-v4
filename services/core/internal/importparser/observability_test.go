@@ -350,6 +350,147 @@ func TestV2033ObservabilityNormalizesSecurityOutcomesForAlerting(t *testing.T) {
 	}, 1)
 }
 
+func TestV2033ObservabilityRecordsRLSDenialOnceAtDatabaseBoundaries(t *testing.T) {
+	t.Run("parse start", func(t *testing.T) {
+		resetParserTelemetry(t)
+		ctx := idempotency.ContextWithStoredResponseExecution(
+			context.Background(),
+			parseTestTenantID,
+			ParseRunCreateIdempotencyScope,
+			"parse-observability-rls",
+		)
+		_, err := testParseRunStarter(
+			&parseStartReadinessStub{readiness: readyCSVUpload()},
+			&parseStartStoreStub{guards: enabledParseGuards(), enqueueErr: parserSQLStateTestError{}},
+		).Start(ctx, ParseRunStartCommand{
+			Request: parseStartRequestContext(),
+			Input: ParseRunCreateInput{
+				UploadID: parseTestUploadID,
+				StoreID:  parseTestStoreID,
+				OutletID: parseTestOutletID,
+			},
+		})
+		if err == nil {
+			t.Fatal("parse start RLS fixture unexpectedly succeeded")
+		}
+		assertParserRLSDenialCount(t, 1)
+	})
+
+	for _, test := range []struct {
+		name       string
+		capability string
+		run        func(*ParseRunReadService, ParseRunReadRequest) error
+	}{
+		{
+			name:       "sample",
+			capability: authz.CapabilityImportParserMappingSampleRead,
+			run: func(service *ParseRunReadService, request ParseRunReadRequest) error {
+				_, err := service.Sample(context.Background(), request, parseTestRunID)
+				return err
+			},
+		},
+		{
+			name:       "handoff",
+			capability: authz.CapabilityImportParserPublishHandoffRead,
+			run: func(service *ParseRunReadService, request ParseRunReadRequest) error {
+				_, err := service.Handoff(context.Background(), request, parseTestRunID)
+				return err
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			resetParserTelemetry(t)
+			service := NewParseRunReadService(ParseRunReadServiceConfig{
+				Store:        &parseRunDownstreamStoreStub{err: parserSQLStateTestError{}},
+				AuditWriter:  &audit.MemoryWriter{},
+				CursorSecret: []byte(strings.Repeat("s", 32)),
+			})
+			if err := test.run(service, downstreamRequest(test.capability)); err == nil {
+				t.Fatalf("%s RLS fixture unexpectedly succeeded", test.name)
+			}
+			assertParserRLSDenialCount(t, 1)
+		})
+	}
+
+	t.Run("worker finalization", func(t *testing.T) {
+		resetParserTelemetry(t)
+		authority := workerTestAuthority(SourceFormatCSV)
+		tx := &parseWorkerTxStub{
+			authority:   authority,
+			begin:       idempotency.BeginResult{Outcome: idempotency.BeginStarted},
+			finalizeErr: parserSQLStateTestError{},
+		}
+		store := &parseWorkerStoreStub{authority: authority, tx: tx}
+		source := &parseWorkerSourceStub{source: workerTestSource(t, authority)}
+		worker := NewParseRunWorker(ParseRunWorkerConfig{
+			Store: store, Readiness: &parseWorkerReadinessStub{readiness: source.source.Readiness},
+			Source: source, TempRoot: t.TempDir(),
+		})
+		if err := worker.Run(context.Background(), ParseRunWorkerJob{
+			ParseRunID: authority.ParseRunID, RequestRef: "request-ref", IdempotencyRef: "idempotency-ref", Attempt: 1, MaxAttempts: 3,
+		}); err == nil {
+			t.Fatal("worker finalization RLS fixture unexpectedly succeeded")
+		}
+		assertParserRLSDenialCount(t, 1)
+	})
+
+	t.Run("worker terminal", func(t *testing.T) {
+		resetParserTelemetry(t)
+		authority := workerTestAuthority(SourceFormatCSV)
+		tx := &parseWorkerTxStub{
+			authority: authority,
+			guards:    GuardSnapshot{GuardEmergencyStop: true},
+			begin:     idempotency.BeginResult{Outcome: idempotency.BeginStarted},
+		}
+		store := &parseWorkerStoreStub{
+			authority:   authority,
+			tx:          tx,
+			terminalErr: parserSQLStateTestError{},
+		}
+		readiness := workerTestReadiness(authority)
+		worker := NewParseRunWorker(ParseRunWorkerConfig{
+			Store: store, Readiness: &parseWorkerReadinessStub{readiness: readiness},
+			Source: &parseWorkerSourceStub{source: workerTestSource(t, authority)}, TempRoot: t.TempDir(),
+		})
+		if err := worker.Run(context.Background(), ParseRunWorkerJob{
+			ParseRunID: authority.ParseRunID, RequestRef: "request-ref", IdempotencyRef: "idempotency-ref", Attempt: 1, MaxAttempts: 3,
+		}); err == nil {
+			t.Fatal("worker terminal RLS fixture unexpectedly succeeded")
+		}
+		assertParserRLSDenialCount(t, 1)
+	})
+}
+
+func TestV2033ObservabilityRecordsRawValueInvariantAtRedactionBoundary(t *testing.T) {
+	resetParserTelemetry(t)
+	store := &parseRunReadStoreStub{
+		summary: readSummary(RunStateStaged),
+		rows: []ParseRunReadRow{
+			readRow("66666666-6666-4666-8666-666666666661", 1, map[string]string{"Item": "private"}),
+		},
+	}
+	service := NewParseRunReadService(ParseRunReadServiceConfig{
+		Store:        store,
+		AuditWriter:  &audit.MemoryWriter{},
+		CursorSecret: []byte(strings.Repeat("s", 32)),
+	})
+	result, err := service.Rows(
+		context.Background(),
+		downstreamRequest(authz.CapabilityImportParserParseRead),
+		parseTestRunID,
+		ParseRunRowsOptions{},
+	)
+	if err != nil {
+		t.Fatalf("safe rows read: %v", err)
+	}
+	if len(result.Rows) != 1 || result.Rows[0].RawValues != nil {
+		t.Fatalf("raw values crossed redaction boundary: %#v", result.Rows)
+	}
+	assertParserMetricCount(t, "import_parser_security_events_total", map[string]string{
+		"code": "raw_value_invariant", "result": "blocked",
+	}, 1)
+}
+
 type parserSQLStateTestError struct{}
 
 func (parserSQLStateTestError) Error() string    { return "permission denied" }
@@ -376,6 +517,13 @@ func assertParserMetricCount(t *testing.T, name string, labels map[string]string
 	if want != 0 {
 		t.Fatalf("missing metric %s with labels %#v", name, labels)
 	}
+}
+
+func assertParserRLSDenialCount(t *testing.T, want uint64) {
+	t.Helper()
+	assertParserMetricCount(t, "import_parser_security_events_total", map[string]string{
+		"code": "rls_denied", "result": "denied",
+	}, want)
 }
 
 func sameParserLabels(left, right map[string]string) bool {

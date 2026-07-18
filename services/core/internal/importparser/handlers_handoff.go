@@ -28,6 +28,7 @@ func (service *ParseRunReadService) Sample(ctx context.Context, request ParseRun
 	entry := service.auditEntry(request, parseRunID, parseRunSampleOperationID, authz.CapabilityImportParserMappingSampleRead, "import.parse_run.sample.read", map[string]any{"purpose": "mapping_suggestions"})
 	sample, err := service.config.Store.SampleInput(ctx, request, parseRunID, DefaultParserLimits().MaxRows+1, writer, entry)
 	if err != nil {
+		recordParserSecurityError(err)
 		if errors.Is(err, errParseRunScrubInput) {
 			recordParserSecurityOutcome("scrubber_invariant", "failure")
 		}
@@ -69,6 +70,7 @@ func (service *ParseRunReadService) Handoff(ctx context.Context, request ParseRu
 
 func recordParserHandoffDenied(request ParseRunReadRequest, parseRunID string, startedAt time.Time, err error) {
 	_ = recordParserHandoffDenial("handoff_denied", "denied")
+	recordParserSecurityError(err)
 	if errors.Is(err, ErrParseRunHandoffIntegrity) {
 		recordParserSecurityOutcome("scrubber_invariant", "failure")
 	}

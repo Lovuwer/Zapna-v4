@@ -249,9 +249,11 @@ func (starter *ParseRunStarter) Start(ctx context.Context, command ParseRunStart
 	if err != nil {
 		return ParseRunCreateResult{}, ErrParseRunConfiguration
 	}
+	var transactionErr error
 	err = starter.store.WithParseRunTenant(ctx, command.Request, func(ctx context.Context, tx ParseRunStartTransaction) error {
 		guards, err := tx.GuardSnapshot(ctx, command.Request.Scope)
 		if err != nil {
+			transactionErr = err
 			return fmt.Errorf("%w: guard snapshot", ErrParseRunDependency)
 		}
 		if !guards.AllowsParseStart() {
@@ -267,6 +269,7 @@ func (starter *ParseRunStarter) Start(ctx context.Context, command ParseRunStart
 			State: RunStateCreated, SourceFormat: sourceFormat, StartedByActorID: command.Request.ActorID,
 		}
 		if err := tx.CreateParseRun(ctx, record); err != nil {
+			transactionErr = err
 			return fmt.Errorf("%w: create", ErrParseRunDependency)
 		}
 		job := ParseRunJob{
@@ -275,17 +278,21 @@ func (starter *ParseRunStarter) Start(ctx context.Context, command ParseRunStart
 			IdempotencyRef: audit.SafeIdempotencyReference(completion.Key),
 		}
 		if err := tx.EnqueueParseRun(ctx, job); err != nil {
+			transactionErr = err
 			return fmt.Errorf("%w: enqueue", ErrParseRunEnqueueFailed)
 		}
 		if err := tx.WriteAudit(ctx, parseRunCreatedAudit(command.Request, record, completion.Key, starter.now().UTC())); err != nil {
+			transactionErr = err
 			return fmt.Errorf("%w: write audit", ErrParseRunAuditUnavailable)
 		}
 		if err := tx.CompleteStoredResponse(ctx, completion); err != nil {
+			transactionErr = err
 			return fmt.Errorf("%w: complete idempotency", ErrParseRunDependency)
 		}
 		return idempotency.PrepareStoredResponseCompletion(ctx, completion)
 	})
 	if err != nil {
+		recordParserSecurityError(errors.Join(err, transactionErr))
 		return ParseRunCreateResult{}, err
 	}
 	emitParserRunOutcome(sourceFormat, RunStateCreated, "none", "accepted", parserTelemetry{

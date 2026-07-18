@@ -6,6 +6,7 @@ import process from "node:process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { formatGateOutput } from "../../tools/gate-runner/src/lib.mjs";
+import { exactObjectKeys, verifyDetachedEd25519Manifest } from "../../tools/gate-runner/src/trusted-evidence.mjs";
 import { REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_024_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_029_VERIFICATION_COMMANDS, REQUIRED_V2_032_VERIFICATION_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, formatEvidenceMarkdown, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
 
 const execFileAsync = promisify(execFile);
@@ -1772,7 +1773,13 @@ function collectV2024SensitiveEvidenceProblems(value, path, problems) {
   }
 }
 
-export async function buildV2033EvidenceChecks(root, { packetPath, allowMissingPacket = false, currentCheckout } = {}) {
+export async function buildV2033EvidenceChecks(root, {
+  packetPath,
+  allowMissingPacket = false,
+  currentCheckout,
+  externalEvidenceAuthority,
+  finalReviewAuthority,
+} = {}) {
   const verification = await readJsonIfExists(root, V2_033_VERIFICATION_PATH);
   const verificationEntries = Array.isArray(verification) ? verification : verification?.commands;
   const requiredCommands = v2033RequiredCommands(allowMissingPacket);
@@ -1782,14 +1789,17 @@ export async function buildV2033EvidenceChecks(root, { packetPath, allowMissingP
   const packetContent = packetPath ? await readTextIfExists(root, packetPath) : "";
   const expectedCheckout = currentCheckout ?? await currentV2033ReviewedCheckout(root);
   const stamp = verification?.reviewed_checkout;
-  const pilotCSVPath = `${V2_033_EVIDENCE_DIR}/pilot-csv.json`;
-  const pilotXLSXPath = `${V2_033_EVIDENCE_DIR}/pilot-xlsx.json`;
-  const upstreamPath = `${V2_033_EVIDENCE_DIR}/v2-029-readiness.json`;
-  const rolesPath = `${V2_033_EVIDENCE_DIR}/v2-004-role-provisioning.json`;
-  const pilotCSV = await readJsonIfExists(root, pilotCSVPath);
-  const pilotXLSX = await readJsonIfExists(root, pilotXLSXPath);
-  const upstream = await readJsonIfExists(root, upstreamPath);
-  const roles = await readJsonIfExists(root, rolesPath);
+  const protectedEvidencePath = "protected:v2-033-external-evidence-manifest";
+  const protectedReviewPath = "protected:v2-033-final-review-attestation";
+  const externalAuthority = v2033VerifyExternalEvidenceAuthority(
+    root,
+    externalEvidenceAuthority ?? v2033ExternalEvidenceAuthorityFromEnvironment(),
+  );
+  const pilotCSV = externalAuthority?.artifacts.get("pilot_csv")?.value;
+  const pilotXLSX = externalAuthority?.artifacts.get("pilot_xlsx")?.value;
+  const upstream = externalAuthority?.artifacts.get("v2_029_readiness")?.value;
+  const roles = externalAuthority?.artifacts.get("v2_004_role_provisioning")?.value;
+  const rollbackEvidence = externalAuthority?.artifacts.get("rollback")?.value;
   const observability = await readJsonIfExists(root, V2_033_GATE_EVIDENCE.observability);
   const security = await readJsonIfExists(root, V2_033_GATE_EVIDENCE.security);
   const forbidden = await readJsonIfExists(root, V2_033_GATE_EVIDENCE.forbidden);
@@ -1797,6 +1807,13 @@ export async function buildV2033EvidenceChecks(root, { packetPath, allowMissingP
   const integrationEvidence = await readJsonIfExists(root, V2_033_INTEGRATION_EVIDENCE_PATH);
   const rollbackDrill = await readTextIfExists(root, V2_033_ROLLBACK_DRILL_PATH);
   const finalReview = await readTextIfExists(root, V2_033_FINAL_REVIEW_PATH);
+  const reviewAuthority = allowMissingPacket
+    ? undefined
+    : v2033VerifyFinalReviewAuthority(
+      root,
+      packetPath,
+      finalReviewAuthority ?? v2033FinalReviewAuthorityFromEnvironment(),
+    );
   const reviewGroups: Record<string, string[]> = {};
   for (const [group, paths] of Object.entries(V2_033_REVIEW_GROUPS)) {
     reviewGroups[group] = await Promise.all(paths.map((path) => readTextIfExists(root, path)));
@@ -1804,10 +1821,11 @@ export async function buildV2033EvidenceChecks(root, { packetPath, allowMissingP
   const sliceReviews = await Promise.all(V2_033_REQUIRED_SLICE_REVIEWS.map((path) => readTextIfExists(root, path)));
   const materialArtifacts = [
     { path: V2_033_VERIFICATION_PATH, value: verification },
-    { path: pilotCSVPath, value: pilotCSV },
-    { path: pilotXLSXPath, value: pilotXLSX },
-    { path: upstreamPath, value: upstream },
-    { path: rolesPath, value: roles },
+    { path: `${protectedEvidencePath}:pilot_csv`, value: pilotCSV },
+    { path: `${protectedEvidencePath}:pilot_xlsx`, value: pilotXLSX },
+    { path: `${protectedEvidencePath}:v2_029_readiness`, value: upstream },
+    { path: `${protectedEvidencePath}:v2_004_role_provisioning`, value: roles },
+    { path: `${protectedEvidencePath}:rollback`, value: rollbackEvidence },
     { path: V2_033_GATE_EVIDENCE.observability, value: observability },
     { path: V2_033_GATE_EVIDENCE.security, value: security },
     { path: V2_033_GATE_EVIDENCE.forbidden, value: forbidden },
@@ -1821,28 +1839,33 @@ export async function buildV2033EvidenceChecks(root, { packetPath, allowMissingP
     localArtifactPath: v2033LocalEvidenceArtifactPath,
     sensitiveOptions: { allowLoopbackIp: true },
   });
+  const repositoryEvidenceDigestProblems = await v2033RepositoryEvidenceDigestProblems(
+    root,
+    verificationEntries,
+  );
   const checks = [
     check(Array.isArray(verificationEntries) && verificationEntries.length > 0, "V2-033-VERIFICATION-COMMANDS", "V2-033 verification ledger parsed.", "V2-033 verification ledger is missing or invalid.", [V2_033_VERIFICATION_PATH]),
     check(verificationValidation.ok, "V2-033-VERIFICATION-COMMANDS-COVERAGE", "V2-033 verification ledger covers every required command.", `V2-033 verification ledger is missing ${verificationValidation.missing_commands.length} commands or has ${verificationValidation.invalid_entries.length} invalid entries.`, [V2_033_VERIFICATION_PATH]),
     check(v2033CheckoutEvidenceTrusted({ stamp, expectedCheckout, packetContent, materialArtifacts, packetRequired: !allowMissingPacket }), "V2-033-CURRENT-CHECKOUT-EVIDENCE", "V2-033 evidence is bound to the reviewed checkout.", "V2-033 ledger, packet, and material evidence must bind to the current reviewed checkout.", materialArtifacts.map((artifact) => artifact.path)),
-    check(v2033PilotEvidenceTrusted(pilotCSV, "csv", stamp), "V2-033-PILOT-CSV", "Trusted representative pilot CSV evidence passed.", "Representative pilot CSV evidence is missing, synthetic, stale, or lacks fixture and oracle digests.", [pilotCSVPath]),
-    check(v2033PilotEvidenceTrusted(pilotXLSX, "xlsx", stamp), "V2-033-PILOT-XLSX", "Trusted representative pilot XLSX evidence passed.", "Representative pilot XLSX evidence is missing, synthetic, stale, or lacks fixture and oracle digests.", [pilotXLSXPath]),
-    check(v2033UpstreamReadinessTrusted(upstream), "V2-033-V2-029-PRODUCTION-READINESS", "V2-029 production-readiness proof is present.", "The stage-use override does not replace independent V2-029 production-readiness proof.", [upstreamPath]),
-    check(v2033RoleProvisioningTrusted(roles), "V2-033-V2-004-ROLE-PROVISIONING", "V2-004 trusted staging role provisioning is present.", "Trusted staging evidence must prove the three required V2-004 database roles.", [rolesPath]),
+    check(Boolean(externalAuthority) && v2033PilotEvidenceTrusted(pilotCSV, "csv", stamp), "V2-033-PILOT-CSV", "Protected signed representative pilot CSV evidence passed.", "Representative pilot CSV evidence requires the protected signed external manifest, exact fixture/oracle digests, and current checkout.", [protectedEvidencePath]),
+    check(Boolean(externalAuthority) && v2033PilotEvidenceTrusted(pilotXLSX, "xlsx", stamp), "V2-033-PILOT-XLSX", "Protected signed representative pilot XLSX evidence passed.", "Representative pilot XLSX evidence requires the protected signed external manifest, exact fixture/oracle digests, and current checkout.", [protectedEvidencePath]),
+    check(Boolean(externalAuthority) && v2033UpstreamReadinessTrusted(upstream, stamp), "V2-033-V2-029-PRODUCTION-READINESS", "Protected signed V2-029 production-readiness proof is present.", "The stage-use override does not replace protected signed independent V2-029 production-readiness proof.", [protectedEvidencePath]),
+    check(Boolean(externalAuthority) && v2033RoleProvisioningTrusted(roles, stamp), "V2-033-V2-004-ROLE-PROVISIONING", "Protected signed V2-004 staging role provisioning is present.", "Protected signed staging evidence must prove the exact three required V2-004 database roles.", [protectedEvidencePath]),
     check(v2033SliceReviewGroupApproved(sliceReviews), "V2-033-PAIRED-REVIEWS", "Every required implementation/review pair approved slice scope.", "One or more required paired slice reviews are missing or do not end in APPROVE_SLICE_SCOPE.", V2_033_REQUIRED_SLICE_REVIEWS),
     check(v2033IntegrationEvidenceTrusted(integrationEvidence), "V2-033-INTEGRATION-EVIDENCE", "V2-029 integration findings are resolved.", "V2-029 integration evidence is missing or retains material findings.", [V2_033_INTEGRATION_EVIDENCE_PATH]),
     check(v2033SliceReviewGroupApproved(reviewGroups["RLS-ATOMICITY"]), "V2-033-RLS-ATOMICITY", "RLS and worker atomicity slice reviews approved.", "RLS and worker atomicity slice approval evidence is missing or blocked.", V2_033_REVIEW_GROUPS["RLS-ATOMICITY"]),
     check(v2033SliceReviewGroupApproved(reviewGroups["XLSX-SAFETY"]), "V2-033-XLSX-SAFETY", "XLSX safety slice review approved.", "XLSX safety slice approval evidence is missing or blocked.", V2_033_REVIEW_GROUPS["XLSX-SAFETY"]),
     check(v2033SliceReviewGroupApproved(reviewGroups["API-CONTRACTS"]), "V2-033-API-CONTRACTS", "API contract slice review approved.", "API contract slice approval evidence is missing or blocked.", V2_033_REVIEW_GROUPS["API-CONTRACTS"]),
     check(v2033SliceReviewGroupApproved(reviewGroups.PRIVACY) && v2033GateEvidencePassed(observability) && v2033GateEvidencePassed(security) && privacyProblems.length === 0, "V2-033-PRIVACY", "Privacy, observability, and security evidence passed.", privacyProblems.length > 0 ? `Privacy evidence is unsafe: ${privacyProblems.slice(0, 3).join("; ")}` : "Privacy slice reviews or observability/security evidence are missing or failed.", [...V2_033_REVIEW_GROUPS.PRIVACY, V2_033_GATE_EVIDENCE.observability, V2_033_GATE_EVIDENCE.security]),
-    check(v2033RollbackTrusted(rollbackSmoke, rollbackDrill, stamp), "V2-033-ROLLBACK", "Trusted staging rollback and controlled recovery evidence passed.", "Rollback must be trusted staging evidence proving stop, cancellation, no partial handoff, evidence preservation, commerce continuity, and recovery.", [V2_033_ROLLBACK_SMOKE_PATH, V2_033_ROLLBACK_DRILL_PATH]),
+    check(repositoryEvidenceDigestProblems.length === 0, "V2-033-REPOSITORY-EVIDENCE-DIGESTS", "Repository gate evidence matches exact verification-ledger SHA-256 bindings.", `Repository gate evidence digest binding failed: ${repositoryEvidenceDigestProblems.join("; ")}`, [V2_033_VERIFICATION_PATH, ...Object.values(V2_033_GATE_EVIDENCE)]),
+    check(Boolean(externalAuthority) && v2033RollbackTrusted(rollbackSmoke, rollbackEvidence, rollbackDrill, stamp, externalAuthority), "V2-033-ROLLBACK", "Protected signed staging rollback and controlled recovery evidence passed.", "Rollback requires the protected signed external evidence proving stop, cancellation, no partial handoff, evidence preservation, commerce continuity, and recovery.", [protectedEvidencePath, V2_033_ROLLBACK_SMOKE_PATH, V2_033_ROLLBACK_DRILL_PATH]),
     check(v2033GateEvidencePassed(forbidden), "V2-033-FORBIDDEN-SCOPE", "V2-033 forbidden-scope gate evidence passed.", "V2-033 forbidden-scope evidence is missing or failed.", [V2_033_GATE_EVIDENCE.forbidden]),
   ];
   if (packetPath) {
     checks.unshift(check(allowMissingPacket || await pathExists(join(root, packetPath)), "V2-033-REVIEWER-PACKET", "V2-033 reviewer packet exists.", "V2-033 reviewer packet is missing.", [packetPath]));
   }
   if (!allowMissingPacket) {
-    checks.push(check(v2033FinalReviewApproved(finalReview, packetContent, stamp), "V2-033-FINAL-REVIEW", "Independent V2-033 production-readiness review approved.", "Final review is missing, conditional, self-approved, stale, or blocking.", [V2_033_FINAL_REVIEW_PATH, packetPath].filter(Boolean)));
+    checks.push(check(v2033FinalReviewApproved(finalReview, packetContent, stamp, externalAuthority, reviewAuthority), "V2-033-FINAL-REVIEW", "Protected independently signed V2-033 production-readiness review approved.", "Final review requires a separate protected signature bound to the exact review, packet, checkout, reviewer, and implementation owner.", [V2_033_FINAL_REVIEW_PATH, packetPath, protectedReviewPath].filter(Boolean)));
   }
   return checks;
 }
@@ -1866,33 +1889,46 @@ function v2033CheckoutEvidenceTrusted({ stamp, expectedCheckout, packetContent, 
 }
 
 function v2033PilotEvidenceTrusted(value, format, stamp) {
-  return value?.schema_version === "v2-033.pilot-fixture.v1"
+  return exactObjectKeys(value, [
+    "schema_version", "spec_id", "format", "status", "evidence_source",
+    "fixture_sha256", "oracle_sha256", "reviewed_checkout",
+  ])
+    && value.schema_version === "v2-033.pilot-fixture.v1"
     && value.spec_id === "V2-033"
     && value.format === format
     && value.status === "pass"
     && value.evidence_source === "trusted_pilot_fixture"
-    && value.synthetic === false
     && /^sha256:[a-f0-9]{64}$/i.test(value.fixture_sha256 ?? "")
     && /^sha256:[a-f0-9]{64}$/i.test(value.oracle_sha256 ?? "")
     && v2032CheckoutStampMatches(value.reviewed_checkout, stamp);
 }
 
-function v2033UpstreamReadinessTrusted(value) {
-  return value?.schema_version === "v2-033.upstream-readiness.v1"
+function v2033UpstreamReadinessTrusted(value, stamp) {
+  return exactObjectKeys(value, [
+    "schema_version", "spec_id", "verdict", "evidence_source", "commit_sha", "reviewed_checkout",
+  ])
+    && value.schema_version === "v2-033.upstream-readiness.v1"
     && value.spec_id === "V2-029"
     && value.verdict === "APPROVE_PRODUCTION_READY"
     && value.evidence_source === "trusted_independent_review"
-    && value.synthetic === false
-    && nonEmptyString(value.commit_sha);
+    && nonEmptyString(value.commit_sha)
+    && v2032CheckoutStampMatches(value.reviewed_checkout, stamp);
 }
 
-function v2033RoleProvisioningTrusted(value) {
+function v2033RoleProvisioningTrusted(value, stamp) {
   const roles = new Set(value?.roles ?? []);
-  return value?.schema_version === "v2-033.role-provisioning.v1"
+  return exactObjectKeys(value, [
+    "schema_version", "spec_id", "status", "evidence_source", "roles", "reviewed_checkout",
+  ])
+    && value.schema_version === "v2-033.role-provisioning.v1"
     && value.spec_id === "V2-004"
     && value.status === "pass"
     && value.evidence_source === "trusted_staging_database_catalog"
-    && ["zapna_core_runtime", "zapna_import_parser_raw_executor", "zapna_import_parser_maintenance"].every((role) => roles.has(role));
+    && Array.isArray(value.roles)
+    && value.roles.length === 3
+    && roles.size === 3
+    && ["zapna_core_runtime", "zapna_import_parser_raw_executor", "zapna_import_parser_maintenance"].every((role) => roles.has(role))
+    && v2032CheckoutStampMatches(value.reviewed_checkout, stamp);
 }
 
 function v2033IntegrationEvidenceTrusted(value) {
@@ -1923,7 +1959,7 @@ function v2033GateEvidencePassed(value) {
     && value.checks.every((item) => item.status === "pass");
 }
 
-function v2033RollbackTrusted(smoke, drill, stamp) {
+function v2033RollbackTrusted(smoke, evidence, drill, stamp, authority) {
   const required = [
     /new parse starts blocked/i,
     /in-flight workers cancelled at checkpoints/i,
@@ -1932,37 +1968,183 @@ function v2033RollbackTrusted(smoke, drill, stamp) {
     /published V2-024 reads and existing orders continue/i,
     /controlled recovery was verified/i,
   ];
-  return smoke?.spec_id === "V2-033"
+  const assertions = new Map((evidence?.assertions ?? []).map((item) => [item.assertion, item]));
+  const assertionNames = [
+    "new_parse_starts_blocked",
+    "in_flight_cancelled_at_checkpoint",
+    "partial_handoff_absent",
+    "staged_evidence_readable",
+    "audit_readable",
+    "published_v2_024_reads_available",
+    "existing_orders_available",
+    "controlled_recovery_verified",
+  ];
+  return v2033RollbackEvidenceTrusted(evidence, stamp)
+    && assertionNames.every((name) => {
+      const row = assertions.get(name);
+      return exactObjectKeys(row, ["assertion", "status", "source", "observed_at"])
+        && row.status === "pass"
+        && row.source === "staging_database_and_api_probe"
+        && validISOTimestamp(row.observed_at);
+    })
+    && smoke?.spec_id === "V2-033"
     && smoke.mode === "parser-rollback"
     && smoke.environment === "staging"
     && smoke.result === "passed"
-    && smoke.evidence_source === "trusted_staging_parser_rollback"
+    && smoke.evidence_source === "protected_signed_external_manifest"
     && nonEmptyString(smoke.source_system_id)
     && nonEmptyString(smoke.drill_execution_id)
     && validISOTimestamp(smoke.executed_at)
-    && smoke.synthetic === false
-    && smoke.self_attested === false
     && v2032CheckoutStampMatches(smoke.reviewed_checkout, stamp)
+    && smoke.external_manifest_sha256 === authority.manifestSHA256
+    && smoke.external_rollback_sha256 === authority.artifacts.get("rollback")?.sha256
+    && smoke.external_trust_root_sha256 === authority.trustRootSHA256
     && Array.isArray(smoke.checks)
     && smoke.checks.length > 0
     && smoke.checks.every((item) => item.status === "pass")
     && required.every((pattern) => pattern.test(drill));
 }
 
-function v2033FinalReviewApproved(content, packetContent, stamp) {
+function v2033FinalReviewApproved(content, packetContent, stamp, externalAuthority, reviewAuthority) {
   const reviewer = "v2-033-independent-production-readiness-review";
   const parsed = parseReviewVerdict(content, { spec: "V2-033", reviewer });
   const fields = reviewAttestationFields(content);
-  const actor = fields.get("Reviewer Actor");
-  const implementationOwner = fields.get("Implementation Owner");
+  const attestation = reviewAuthority?.manifest;
+  const actor = attestation?.reviewer_subject;
+  const implementationOwner = attestation?.implementation_owner_subject;
   const expectedPacketSHA = `sha256:${createHash("sha256").update(packetContent).digest("hex")}`;
   return parsed.verdict === "APPROVE_PRODUCTION_READY"
-    && v2032TrustedReviewAttestationProblems(content, reviewer).length === 0
+    && Boolean(reviewAuthority)
+    && reviewAuthority.trustRootSHA256 !== externalAuthority?.trustRootSHA256
+    && attestation.verdict === "APPROVE_PRODUCTION_READY"
+    && v2032CheckoutStampMatches(attestation.checkout, stamp)
     && nonEmptyString(actor)
     && nonEmptyString(implementationOwner)
     && actor !== implementationOwner
+    && fields.get("Reviewer Actor") === actor
+    && fields.get("Implementation Owner") === implementationOwner
     && fields.get("Reviewed Packet SHA256") === expectedPacketSHA
     && fields.get("Reviewed Checkout") === v2032CheckoutStampLine(stamp);
+}
+
+function v2033VerifyExternalEvidenceAuthority(root, config) {
+  if (!config?.manifestPath || !config?.signaturePath || !config?.publicKeyBase64) return undefined;
+  try {
+    return verifyDetachedEd25519Manifest({
+      repoRoot: root,
+      manifestPath: config.manifestPath,
+      signaturePath: config.signaturePath,
+      publicKeyBase64: config.publicKeyBase64,
+      schemaVersion: "zapna.trusted-evidence-manifest.v1",
+      specId: "V2-033",
+      purpose: "production_evidence",
+      artifactKinds: [
+        "pilot_csv",
+        "pilot_xlsx",
+        "v2_029_readiness",
+        "v2_004_role_provisioning",
+        "rollback",
+      ],
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+function v2033VerifyFinalReviewAuthority(root, packetPath, config) {
+  if (!packetPath || !config?.manifestPath || !config?.signaturePath || !config?.publicKeyBase64) {
+    return undefined;
+  }
+  try {
+    return verifyDetachedEd25519Manifest({
+      repoRoot: root,
+      manifestPath: config.manifestPath,
+      signaturePath: config.signaturePath,
+      publicKeyBase64: config.publicKeyBase64,
+      schemaVersion: "zapna.trusted-review-attestation.v1",
+      specId: "V2-033",
+      purpose: "independent_final_review",
+      artifactKinds: ["review", "packet"],
+      additionalManifestKeys: [
+        "reviewer_subject",
+        "implementation_owner_subject",
+        "verdict",
+      ],
+      artifactsMustBeExternal: false,
+      parseArtifactsAsJSON: false,
+      expectedArtifactPaths: {
+        review: join(root, V2_033_FINAL_REVIEW_PATH),
+        packet: join(root, packetPath),
+      },
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+function v2033ExternalEvidenceAuthorityFromEnvironment() {
+  return {
+    manifestPath: process.env.ZAPNA_V2_033_EXTERNAL_EVIDENCE_MANIFEST,
+    signaturePath: process.env.ZAPNA_V2_033_EXTERNAL_EVIDENCE_SIGNATURE,
+    publicKeyBase64: process.env.ZAPNA_V2_033_EXTERNAL_EVIDENCE_PUBLIC_KEY,
+  };
+}
+
+function v2033FinalReviewAuthorityFromEnvironment() {
+  return {
+    manifestPath: process.env.ZAPNA_V2_033_FINAL_REVIEW_MANIFEST,
+    signaturePath: process.env.ZAPNA_V2_033_FINAL_REVIEW_SIGNATURE,
+    publicKeyBase64: process.env.ZAPNA_V2_033_FINAL_REVIEW_PUBLIC_KEY,
+  };
+}
+
+async function v2033RepositoryEvidenceDigestProblems(root, verificationEntries) {
+  const bindings = [
+    ["corepack pnpm repo:observability -- --spec V2-033 --report json", V2_033_GATE_EVIDENCE.observability],
+    ["corepack pnpm repo:security -- --spec V2-033 --report json", V2_033_GATE_EVIDENCE.security],
+    ["corepack pnpm source-truth:forbidden-scope -- --spec V2-033 --report json", V2_033_GATE_EVIDENCE.forbidden],
+  ];
+  const problems = [];
+  for (const [command, path] of bindings) {
+    const entry = verificationEntries?.find((candidate) => candidate?.command === command);
+    if (!entry
+      || !Array.isArray(entry.artifacts)
+      || entry.artifacts.length !== 1
+      || typeof entry.artifacts[0] !== "string"
+      || normalizeGitPath(entry.artifacts[0]) !== path
+      || !/^sha256:[a-f0-9]{64}$/.test(entry.artifact_sha256 ?? "")) {
+      problems.push(`${path} lacks one exact verification-ledger digest`);
+      continue;
+    }
+    try {
+      const actual = `sha256:${createHash("sha256").update(await readFile(join(root, path))).digest("hex")}`;
+      if (actual !== entry.artifact_sha256) problems.push(`${path} digest changed`);
+    } catch {
+      problems.push(`${path} is missing`);
+    }
+  }
+  return problems;
+}
+
+function v2033RollbackEvidenceTrusted(value, stamp) {
+  return exactObjectKeys(value, [
+    "schema_version", "spec_id", "window", "environment", "actor_role",
+    "evidence_source", "source_system_id", "drill_execution_id", "executed_at",
+    "privacy_classification", "reviewed_checkout", "assertions",
+  ])
+    && value.schema_version === "v2-033.parser-rollback.v1"
+    && value.spec_id === "V2-033"
+    && value.window === "v2-033-staging-candidate-001"
+    && value.environment === "staging"
+    && value.actor_role === "role:sre_oncall"
+    && value.evidence_source === "trusted_staging_parser_rollback"
+    && value.privacy_classification === "internal_operational"
+    && nonEmptyString(value.source_system_id)
+    && nonEmptyString(value.drill_execution_id)
+    && validISOTimestamp(value.executed_at)
+    && v2032CheckoutStampMatches(value.reviewed_checkout, stamp)
+    && Array.isArray(value.assertions)
+    && value.assertions.length === 8;
 }
 
 function v2033LocalEvidenceArtifactPath(value) {

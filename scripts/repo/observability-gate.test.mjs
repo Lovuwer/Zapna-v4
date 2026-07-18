@@ -347,6 +347,17 @@ test("V2-033 observability gate requires every parser alert to link the runbook"
     && check.message.includes("ImportParserWorkerRetrying")), true);
 });
 
+test("V2-033 observability gate rejects raw-invariant emitters confined to the observability wrapper", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-observability-v2-033-wrapper-only-invariant-"));
+  await writeV2033ObservabilityFixture(root, { wrapperOnlyRawInvariant: true });
+
+  const checks = await observabilityGate.collectObservabilityChecks(root, "V2-033");
+
+  assert.equal(checks.some((check) =>
+    check.code === "OBS-V2-033-RAW-INVARIANT-CALLSITE"
+    && check.status === "fail"), true);
+});
+
 test("V2-004 observability gate rejects descriptor-only runtime telemetry", async () => {
   const root = join(tmpdir(), "zapna-observability-v2-004-runtime-gap");
   await writeV2004ObservabilityFixture(root, { descriptorOnlyRuntime: true });
@@ -632,9 +643,18 @@ import "github.com/zapna/core/internal/observability"
 
 func recordParserTelemetry() {
 ${calls}
+  ${options.wrapperOnlyRawInvariant ? '_ = observability.RecordStorefrontMetric("import_parser_security_events_total", map[string]string{"code": "raw_value_invariant", "result": "blocked"})' : ""}
   ${options.unsafeTelemetry ? 'privateLog := map[string]string{"raw_value": "customer@example.com", "signed_url": "https://example.invalid/private"}\n  _ = privateLog' : ""}
 }
 `);
+  if (!options.wrapperOnlyRawInvariant) {
+    await writeFileAt(root, "services/core/internal/importparser/handlers_read.go", `package importparser
+
+func enforceRawValueBoundary() {
+  recordParserSecurityOutcome("raw_value_invariant", "blocked")
+}
+`);
+  }
 
   await writeJson(root, "infra/observability/import-parser-dashboard.grafana.json", {
     title: "V2-033 Import Parser",

@@ -851,6 +851,7 @@ export async function collectV2029ObservabilityChecks(root = process.cwd()) {
 export async function collectV2033ObservabilityChecks(root = process.cwd()) {
   const descriptorSource = await readTextIfExists(root, V2_033_RUNTIME_DESCRIPTOR_PATH);
   const runtimeSource = await v2033ProductionRuntimeSource(root);
+  const runtimeBoundarySource = await v2033ProductionRuntimeSource(root, true);
   const observabilitySource = await readTextIfExists(root, V2_033_OBSERVABILITY_SOURCE_PATH);
   const dashboards = await observabilityDashboardSources(root);
   const alertSources = await observabilityAlertSources(root);
@@ -887,6 +888,14 @@ export async function collectV2033ObservabilityChecks(root = process.cwd()) {
       dashboards.map(({ path }) => path),
     ));
   }
+
+  checks.push(check(
+    /\brecordParserSecurityOutcome\s*\(\s*["']raw_value_invariant["']/.test(runtimeBoundarySource),
+    "OBS-V2-033-RAW-INVARIANT-CALLSITE",
+    "V2-033 emits raw-value invariant telemetry from a production parser boundary.",
+    `${V2_033_RUNTIME_SOURCE_ROOT} must emit raw_value_invariant outside the observability wrapper when the production redaction or scrub boundary detects private data.`,
+    [V2_033_RUNTIME_SOURCE_ROOT, V2_033_OBSERVABILITY_SOURCE_PATH],
+  ));
 
   const runExpressions = dashboardExpressions.filter((expression) => prometheusMetricReferenced(expression, "import_parser_runs_total"));
   const runStates = v2033PositiveMatcherValues(runExpressions, "state");
@@ -978,9 +987,12 @@ export async function collectV2033ObservabilityChecks(root = process.cwd()) {
   return checks;
 }
 
-async function v2033ProductionRuntimeSource(root) {
+async function v2033ProductionRuntimeSource(root, excludeObservabilityWrapper = false) {
   const files = (await listFiles(root, V2_033_RUNTIME_SOURCE_ROOT))
-    .filter((path) => path.endsWith(".go") && !path.endsWith("_test.go"));
+    .filter((path) =>
+      path.endsWith(".go")
+      && !path.endsWith("_test.go")
+      && (!excludeObservabilityWrapper || path !== V2_033_OBSERVABILITY_SOURCE_PATH));
   const contents = await Promise.all(files.map((path) => readTextIfExists(root, path)));
   return contents.join("\n");
 }

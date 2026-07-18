@@ -172,8 +172,13 @@ func (service *ParseRunReadService) Rows(ctx context.Context, request ParseRunRe
 		return ParseRunRowsResult{}, err
 	}
 	if !options.IncludeRaw {
+		rawValueInvariant := false
 		for index := range rows {
+			rawValueInvariant = rawValueInvariant || rows[index].RawValues != nil
 			rows[index].RawValues = nil
+		}
+		if rawValueInvariant {
+			recordParserSecurityOutcome("raw_value_invariant", "blocked")
 		}
 	}
 	hasMore := len(rows) > limit

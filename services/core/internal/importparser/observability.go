@@ -176,10 +176,41 @@ func recordParserSecurityOutcome(code, result string) {
 	}
 }
 
-func parserTelemetryOutcome(err error, attempt, maxAttempts int) (code, result string) {
+func recordParserSecurityError(err error) {
+	if code, result, ok := parserSecurityOutcome(err); ok {
+		recordParserSecurityOutcome(code, result)
+	}
+}
+
+func parserSecurityOutcome(err error) (code, result string, ok bool) {
 	var sqlState interface{ SQLState() string }
 	if errors.As(err, &sqlState) && sqlState.SQLState() == "42501" {
-		return "rls_denied", "denied"
+		return "rls_denied", "denied", true
+	}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout", "failure", true
+	case errors.Is(err, errParseRunWorkerChecksumMismatch):
+		return "checksum_mismatch", "blocked", true
+	case errors.Is(err, ProblemUnsafeXLSXFeatures):
+		return "unsafe_file", "blocked", true
+	case errors.Is(err, ProblemFileTooLarge), errors.Is(err, ProblemTooManyRows):
+		return "resource_limit", "blocked", true
+	}
+	if csvCode, exists := CSVErrorCodeOf(err); exists {
+		switch csvCode {
+		case CSVErrorTimeout:
+			return "timeout", "failure", true
+		case CSVErrorCellLimitExceeded:
+			return "resource_limit", "blocked", true
+		}
+	}
+	return "", "", false
+}
+
+func parserTelemetryOutcome(err error, attempt, maxAttempts int) (code, result string) {
+	if code, result, ok := parserSecurityOutcome(err); ok {
+		return code, result
 	}
 	switch {
 	case err == nil:
@@ -188,26 +219,10 @@ func parserTelemetryOutcome(err error, attempt, maxAttempts int) (code, result s
 		return "emergency_stop", "cancelled"
 	case errors.Is(err, context.Canceled):
 		return "parser_failure", "cancelled"
-	case errors.Is(err, context.DeadlineExceeded):
-		return "timeout", "failure"
-	case errors.Is(err, errParseRunWorkerChecksumMismatch):
-		return "checksum_mismatch", "blocked"
-	case errors.Is(err, ProblemUnsafeXLSXFeatures):
-		return "unsafe_file", "blocked"
-	case errors.Is(err, ProblemFileTooLarge), errors.Is(err, ProblemTooManyRows):
-		return "resource_limit", "blocked"
 	case errors.Is(err, errParseRunWorkerKeyReuse):
 		return "idempotency_conflict", "conflict"
 	case errors.Is(err, errParseRunWorkerInProgress):
 		return "worker_retry", "retry"
-	}
-	if csvCode, ok := CSVErrorCodeOf(err); ok {
-		switch csvCode {
-		case CSVErrorTimeout:
-			return "timeout", "failure"
-		case CSVErrorCellLimitExceeded:
-			return "resource_limit", "blocked"
-		}
 	}
 	if attempt > 0 && attempt < maxAttempts && parserExecutionError(err) {
 		return "worker_retry", "retry"
