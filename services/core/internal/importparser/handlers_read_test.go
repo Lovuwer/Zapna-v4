@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,6 +22,9 @@ type parseRunReadStoreStub struct {
 	rows       []ParseRunReadRow
 	guards     GuardSnapshot
 	err        error
+	summaryErr error
+	guardErr   error
+	rowsErr    error
 	requests   []ParseRunReadRequest
 	lastAfter  ParseRunRowsCursor
 	lastLimit  int
@@ -32,13 +36,13 @@ type parseRunReadStoreStub struct {
 
 func (store *parseRunReadStoreStub) Summary(_ context.Context, request ParseRunReadRequest, _ string) (ParseRunSummary, error) {
 	store.requests = append(store.requests, request)
-	return store.summary, store.err
+	return store.summary, errors.Join(store.err, store.summaryErr)
 }
 
 func (store *parseRunReadStoreStub) GuardSnapshot(_ context.Context, request ParseRunReadRequest) (GuardSnapshot, error) {
 	store.requests = append(store.requests, request)
 	store.guardCalls++
-	return store.guards, store.err
+	return store.guards, errors.Join(store.err, store.guardErr)
 }
 
 func (store *parseRunReadStoreStub) Rows(_ context.Context, request ParseRunReadRequest, _ string, after ParseRunRowsCursor, limit int, raw bool) ([]ParseRunReadRow, error) {
@@ -49,7 +53,7 @@ func (store *parseRunReadStoreStub) Rows(_ context.Context, request ParseRunRead
 	} else {
 		store.safeCalls++
 	}
-	return append([]ParseRunReadRow(nil), store.rows...), store.err
+	return append([]ParseRunReadRow(nil), store.rows...), errors.Join(store.err, store.rowsErr)
 }
 
 func (store *parseRunReadStoreStub) SampleInput(context.Context, ParseRunReadRequest, string, int, audit.TxWriter, audit.Entry) (ParseRunSample, error) {

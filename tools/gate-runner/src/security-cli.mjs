@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { bindGateOutputToGitCommit } from "./git-evidence.mjs";
 import { formatGateOutput, readJson } from "./lib.mjs";
 import { APPROVED_SECURITY_SCANNERS, collectSpecSecurityChecks, runSecurityScannerChecks, validateSuppressionLedger } from "./security-gate.mjs";
 
@@ -80,7 +81,7 @@ const scannerArtifacts = APPROVED_SECURITY_SCANNERS.map((scanner) => ({
   path: `artifacts/security/${scanner.report}`,
   privacy_classification: "confidential_security",
 }));
-const output = {
+const formatted = {
   ...formatGateOutput("repo:security", checks, {
     owner: "Security",
     failure_exit_code: 50,
@@ -89,6 +90,9 @@ const output = {
   }),
   ...(spec === "V2-033" ? { spec_id: spec } : {}),
 };
+const output = spec === "V2-033"
+  ? await bindGateOutputToGitCommit(formatted, root)
+  : formatted;
 await writeOutputIfRequested(output);
 console.log(JSON.stringify(output, null, 2));
 process.exitCode = output.status === "fail" ? 1 : 0;

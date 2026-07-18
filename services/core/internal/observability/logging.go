@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"sort"
 	"strings"
@@ -368,6 +369,7 @@ func RecordImportParserLogFields(fields map[string]string) error {
 		return err
 	}
 	appendRuntimeLog(&runtimeImportParserLogs, fields)
+	slog.Info("import_parser_event", sortedSlogArgs(fields)...)
 	return nil
 }
 

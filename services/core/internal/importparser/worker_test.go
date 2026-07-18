@@ -326,13 +326,14 @@ type parseWorkerStoreStub struct {
 	authority   ParseRunWorkerAuthority
 	tx          *parseWorkerTxStub
 	resolvedID  string
+	resolveErr  error
 	terminals   []RunState
 	terminalErr error
 }
 
 func (store *parseWorkerStoreStub) ResolveParseRun(_ context.Context, parseRunID, _, _ string) (ParseRunWorkerAuthority, error) {
 	store.resolvedID = parseRunID
-	return store.authority, nil
+	return store.authority, store.resolveErr
 }
 
 func (store *parseWorkerStoreStub) WithParseRunTenant(ctx context.Context, _ ParseRunWorkerAuthority, _, _ string, fn func(context.Context, ParseRunWorkerTransaction) error) error {

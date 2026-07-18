@@ -130,9 +130,11 @@ func (service *ParseRunReadService) Summary(ctx context.Context, request ParseRu
 	}
 	summary, err := service.config.Store.Summary(ctx, request, parseRunID)
 	if err != nil {
+		recordParserSecurityError(err)
 		return ParseRunSummary{}, err
 	}
 	if err := service.writeAudit(ctx, request, parseRunID, parseRunSummaryOperationID, authz.CapabilityImportParserParseRead, "import.parse_run.summary.read", map[string]any{"state": string(summary.State)}); err != nil {
+		recordParserSecurityError(err)
 		return ParseRunSummary{}, err
 	}
 	return summary, nil
@@ -147,6 +149,7 @@ func (service *ParseRunReadService) Rows(ctx context.Context, request ParseRunRe
 	}
 	summary, err := service.config.Store.Summary(ctx, request, parseRunID)
 	if err != nil {
+		recordParserSecurityError(err)
 		return ParseRunRowsResult{}, err
 	}
 	if summary.State != RunStateStaged {
@@ -155,6 +158,7 @@ func (service *ParseRunReadService) Rows(ctx context.Context, request ParseRunRe
 	if options.IncludeRaw {
 		guards, err := service.config.Store.GuardSnapshot(ctx, request)
 		if err != nil {
+			recordParserSecurityError(err)
 			return ParseRunRowsResult{}, ErrParseRunReadDependency
 		}
 		if !guards.AllowsSafeRawValues() {
@@ -169,6 +173,7 @@ func (service *ParseRunReadService) Rows(ctx context.Context, request ParseRunRe
 	limit := pagination.NormalizeLimit(options.Limit, parseRunReadDefaultLimit, parseRunReadMaxLimit)
 	rows, err := service.config.Store.Rows(ctx, request, parseRunID, after, parseRunReadMaxLimit+1, options.IncludeRaw)
 	if err != nil {
+		recordParserSecurityError(err)
 		return ParseRunRowsResult{}, err
 	}
 	if !options.IncludeRaw {
@@ -199,6 +204,7 @@ func (service *ParseRunReadService) Rows(ctx context.Context, request ParseRunRe
 		action = "import.parse_run.raw_values.read"
 	}
 	if err := service.writeAudit(ctx, request, parseRunID, parseRunRowsOperationID, capability, action, map[string]any{"include_raw": options.IncludeRaw, "returned_count": len(rows)}); err != nil {
+		recordParserSecurityError(err)
 		return ParseRunRowsResult{}, err
 	}
 	return ParseRunRowsResult{Rows: rows, Page: api.PageMetadata{Limit: limit, NextCursor: nextCursor, HasMore: hasMore, Sort: "source_sheet_name,source_row_number,staged_row_id"}}, nil

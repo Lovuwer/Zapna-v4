@@ -116,6 +116,7 @@ func (worker *ParseRunWorker) Run(ctx context.Context, job ParseRunWorkerJob) er
 	requestID := uuid.NewString()
 	authority, err := worker.store.ResolveParseRun(ctx, job.ParseRunID, requestID, ParseRunWorkerActor)
 	if err != nil {
+		recordParserSecurityError(err)
 		return err
 	}
 	if !authority.validFor(job.ParseRunID) {

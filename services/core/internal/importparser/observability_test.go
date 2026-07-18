@@ -412,6 +412,84 @@ func TestV2033ObservabilityRecordsRLSDenialOnceAtDatabaseBoundaries(t *testing.T
 		})
 	}
 
+	for _, test := range []struct {
+		name    string
+		store   *parseRunReadStoreStub
+		options ParseRunRowsOptions
+		run     func(*ParseRunReadService, ParseRunReadRequest, ParseRunRowsOptions) error
+	}{
+		{
+			name:  "summary",
+			store: &parseRunReadStoreStub{summaryErr: parserSQLStateTestError{}},
+			run: func(service *ParseRunReadService, request ParseRunReadRequest, _ ParseRunRowsOptions) error {
+				_, err := service.Summary(context.Background(), request, parseTestRunID)
+				return err
+			},
+		},
+		{
+			name:  "rows summary",
+			store: &parseRunReadStoreStub{summaryErr: parserSQLStateTestError{}},
+			run: func(service *ParseRunReadService, request ParseRunReadRequest, options ParseRunRowsOptions) error {
+				_, err := service.Rows(context.Background(), request, parseTestRunID, options)
+				return err
+			},
+		},
+		{
+			name: "rows guard",
+			store: &parseRunReadStoreStub{
+				summary:  readSummary(RunStateStaged),
+				guardErr: parserSQLStateTestError{},
+			},
+			options: ParseRunRowsOptions{IncludeRaw: true},
+			run: func(service *ParseRunReadService, request ParseRunReadRequest, options ParseRunRowsOptions) error {
+				request.ActorType = "tenant_member"
+				request.Capabilities = append(request.Capabilities, authz.CapabilityImportParserRawValuesRead)
+				_, err := service.Rows(context.Background(), request, parseTestRunID, options)
+				return err
+			},
+		},
+		{
+			name: "rows query",
+			store: &parseRunReadStoreStub{
+				summary: readSummary(RunStateStaged),
+				rowsErr: parserSQLStateTestError{},
+			},
+			run: func(service *ParseRunReadService, request ParseRunReadRequest, options ParseRunRowsOptions) error {
+				_, err := service.Rows(context.Background(), request, parseTestRunID, options)
+				return err
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			resetParserTelemetry(t)
+			service := NewParseRunReadService(ParseRunReadServiceConfig{
+				Store:        test.store,
+				AuditWriter:  &audit.MemoryWriter{},
+				CursorSecret: []byte(strings.Repeat("s", 32)),
+			})
+			if err := test.run(service, downstreamRequest(authz.CapabilityImportParserParseRead), test.options); err == nil {
+				t.Fatalf("%s RLS fixture unexpectedly succeeded", test.name)
+			}
+			assertParserRLSDenialCount(t, 1)
+		})
+	}
+
+	t.Run("worker resolve", func(t *testing.T) {
+		resetParserTelemetry(t)
+		authority := workerTestAuthority(SourceFormatCSV)
+		store := &parseWorkerStoreStub{authority: authority, resolveErr: parserSQLStateTestError{}}
+		worker := NewParseRunWorker(ParseRunWorkerConfig{
+			Store: store, Readiness: &parseWorkerReadinessStub{},
+			Source: &parseWorkerSourceStub{}, TempRoot: t.TempDir(),
+		})
+		if err := worker.Run(context.Background(), ParseRunWorkerJob{
+			ParseRunID: authority.ParseRunID, RequestRef: "request-ref", IdempotencyRef: "idempotency-ref", Attempt: 1, MaxAttempts: 3,
+		}); err == nil {
+			t.Fatal("worker resolve RLS fixture unexpectedly succeeded")
+		}
+		assertParserRLSDenialCount(t, 1)
+	})
+
 	t.Run("worker finalization", func(t *testing.T) {
 		resetParserTelemetry(t)
 		authority := workerTestAuthority(SourceFormatCSV)

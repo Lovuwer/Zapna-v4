@@ -320,6 +320,48 @@ const V2_033_GATE_EVIDENCE = {
   security: `${V2_033_EVIDENCE_DIR}/security-gate.json`,
   forbidden: `${V2_033_EVIDENCE_DIR}/source-truth-forbidden-scope.json`,
 };
+export const V2_033_GATE_PROFILES = {
+  observability: {
+    gate: "repo:observability",
+    owner: "Platform/SRE",
+    commandParts: ["observability-gate.ts", "--spec V2-033", "--report json"],
+    checkCounts: {
+      "OBS-V2-033-ALERT-COVERAGE": 1,
+      "OBS-V2-033-ALERT-RUNBOOK": 1,
+      "OBS-V2-033-BOUNDED-LABELS": 1,
+      "OBS-V2-033-BOUNDED-LABEL-VALUES": 1,
+      "OBS-V2-033-DASHBOARD-METRIC": 8,
+      "OBS-V2-033-DESCRIPTOR": 8,
+      "OBS-V2-033-PRIVACY": 1,
+      "OBS-V2-033-RAW-INVARIANT-CALLSITE": 1,
+      "OBS-V2-033-ROW-RESULTS": 1,
+      "OBS-V2-033-RUNBOOK": 1,
+      "OBS-V2-033-RUN-LIFECYCLE": 1,
+      "OBS-V2-033-RUNTIME-CALLSITE": 8,
+    },
+  },
+  security: {
+    gate: "repo:security",
+    owner: "Security",
+    commandParts: ["security-cli.mjs", "--spec V2-033", "--report json"],
+    checkCounts: {
+      "V2-001-POLICY-ARTIFACT-SCRUBBER": 1,
+      "V2-001-POLICY-SECURITY-CONFIG": 19,
+      "V2-001-POLICY-SECURITY-SCANNER": 10,
+      "V2-001-POLICY-SUPPRESSION-SCHEMA": 5,
+    },
+  },
+  forbidden: {
+    gate: "source-truth:forbidden-scope",
+    owner: "Platform/SRE",
+    commandParts: ["source-truth-forbidden-scope-gate.ts", "--spec V2-033", "--report json"],
+    checkCounts: {
+      "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE": 74,
+      "SOURCE-TRUTH-V2-033-INVALID-FIXTURE": 1,
+      "SOURCE-TRUTH-V2-033-SCAN-SURFACE": 1,
+    },
+  },
+};
 const V2_033_INTEGRATION_EVIDENCE_PATH = `${V2_033_DIR}/reviews/v2-029-integration/finding-resolution.json`;
 const V2_033_REQUIRED_SLICE_REVIEWS = [
   `${V2_033_DIR}/reviews/01d-raw-privileges/review.md`,
@@ -1843,6 +1885,9 @@ export async function buildV2033EvidenceChecks(root, {
     root,
     verificationEntries,
   );
+  const observabilityGateProblems = v2033GateEvidenceProblems(observability, V2_033_GATE_PROFILES.observability, stamp);
+  const securityGateProblems = v2033GateEvidenceProblems(security, V2_033_GATE_PROFILES.security, stamp);
+  const forbiddenGateProblems = v2033GateEvidenceProblems(forbidden, V2_033_GATE_PROFILES.forbidden, stamp);
   const checks = [
     check(Array.isArray(verificationEntries) && verificationEntries.length > 0, "V2-033-VERIFICATION-COMMANDS", "V2-033 verification ledger parsed.", "V2-033 verification ledger is missing or invalid.", [V2_033_VERIFICATION_PATH]),
     check(verificationValidation.ok, "V2-033-VERIFICATION-COMMANDS-COVERAGE", "V2-033 verification ledger covers every required command.", `V2-033 verification ledger is missing ${verificationValidation.missing_commands.length} commands or has ${verificationValidation.invalid_entries.length} invalid entries.`, [V2_033_VERIFICATION_PATH]),
@@ -1856,10 +1901,10 @@ export async function buildV2033EvidenceChecks(root, {
     check(v2033SliceReviewGroupApproved(reviewGroups["RLS-ATOMICITY"]), "V2-033-RLS-ATOMICITY", "RLS and worker atomicity slice reviews approved.", "RLS and worker atomicity slice approval evidence is missing or blocked.", V2_033_REVIEW_GROUPS["RLS-ATOMICITY"]),
     check(v2033SliceReviewGroupApproved(reviewGroups["XLSX-SAFETY"]), "V2-033-XLSX-SAFETY", "XLSX safety slice review approved.", "XLSX safety slice approval evidence is missing or blocked.", V2_033_REVIEW_GROUPS["XLSX-SAFETY"]),
     check(v2033SliceReviewGroupApproved(reviewGroups["API-CONTRACTS"]), "V2-033-API-CONTRACTS", "API contract slice review approved.", "API contract slice approval evidence is missing or blocked.", V2_033_REVIEW_GROUPS["API-CONTRACTS"]),
-    check(v2033SliceReviewGroupApproved(reviewGroups.PRIVACY) && v2033GateEvidencePassed(observability) && v2033GateEvidencePassed(security) && privacyProblems.length === 0, "V2-033-PRIVACY", "Privacy, observability, and security evidence passed.", privacyProblems.length > 0 ? `Privacy evidence is unsafe: ${privacyProblems.slice(0, 3).join("; ")}` : "Privacy slice reviews or observability/security evidence are missing or failed.", [...V2_033_REVIEW_GROUPS.PRIVACY, V2_033_GATE_EVIDENCE.observability, V2_033_GATE_EVIDENCE.security]),
+    check(v2033SliceReviewGroupApproved(reviewGroups.PRIVACY) && observabilityGateProblems.length === 0 && securityGateProblems.length === 0 && privacyProblems.length === 0, "V2-033-PRIVACY", "Privacy, observability, and security evidence passed.", privacyProblems.length > 0 ? `Privacy evidence is unsafe: ${privacyProblems.slice(0, 3).join("; ")}` : `Privacy slice review or gate evidence failed: ${[...observabilityGateProblems, ...securityGateProblems].slice(0, 3).join("; ") || "paired privacy review missing"}.`, [...V2_033_REVIEW_GROUPS.PRIVACY, V2_033_GATE_EVIDENCE.observability, V2_033_GATE_EVIDENCE.security]),
     check(repositoryEvidenceDigestProblems.length === 0, "V2-033-REPOSITORY-EVIDENCE-DIGESTS", "Repository gate evidence matches exact verification-ledger SHA-256 bindings.", `Repository gate evidence digest binding failed: ${repositoryEvidenceDigestProblems.join("; ")}`, [V2_033_VERIFICATION_PATH, ...Object.values(V2_033_GATE_EVIDENCE)]),
     check(Boolean(externalAuthority) && v2033RollbackTrusted(rollbackSmoke, rollbackEvidence, rollbackDrill, stamp, externalAuthority), "V2-033-ROLLBACK", "Protected signed staging rollback and controlled recovery evidence passed.", "Rollback requires the protected signed external evidence proving stop, cancellation, no partial handoff, evidence preservation, commerce continuity, and recovery.", [protectedEvidencePath, V2_033_ROLLBACK_SMOKE_PATH, V2_033_ROLLBACK_DRILL_PATH]),
-    check(v2033GateEvidencePassed(forbidden), "V2-033-FORBIDDEN-SCOPE", "V2-033 forbidden-scope gate evidence passed.", "V2-033 forbidden-scope evidence is missing or failed.", [V2_033_GATE_EVIDENCE.forbidden]),
+    check(forbiddenGateProblems.length === 0, "V2-033-FORBIDDEN-SCOPE", "V2-033 forbidden-scope gate evidence passed.", `V2-033 forbidden-scope evidence failed: ${forbiddenGateProblems.slice(0, 3).join("; ")}.`, [V2_033_GATE_EVIDENCE.forbidden]),
   ];
   if (packetPath) {
     checks.unshift(check(allowMissingPacket || await pathExists(join(root, packetPath)), "V2-033-REVIEWER-PACKET", "V2-033 reviewer packet exists.", "V2-033 reviewer packet is missing.", [packetPath]));
@@ -1949,14 +1994,50 @@ function v2033SliceReviewGroupApproved(contents) {
     });
 }
 
-function v2033GateEvidencePassed(value) {
-  return value?.spec_id === "V2-033"
-    && value.status === "pass"
-    && value.result === "passed"
-    && Number(value?.summary?.failed ?? 0) === 0
-    && Array.isArray(value.checks)
-    && value.checks.length > 0
-    && value.checks.every((item) => item.status === "pass");
+function v2033GateEvidenceProblems(value, profile, stamp) {
+  const problems = [];
+  if (value?.spec_id !== "V2-033") problems.push("spec_id mismatch");
+  if (value?.schema_version !== "gate-output.v1") problems.push("schema_version mismatch");
+  if (value?.gate !== profile.gate) problems.push("gate mismatch");
+  if (value?.gate_id !== profile.gate.replaceAll(":", "-")) problems.push("gate_id mismatch");
+  if (value?.status_check_name !== profile.gate.replaceAll(":", "-")) problems.push("status_check_name mismatch");
+  if (value?.exit_code !== 0 || value?.result !== "passed" || value?.mode !== "blocking" || value?.status !== "pass") {
+    problems.push("gate result is not a blocking pass");
+  }
+  if (value?.commit_sha !== stamp?.commit_sha) problems.push("gate commit is stale");
+  if (value?.owner !== profile.owner) problems.push("gate owner mismatch");
+  if (!profile.commandParts.every((part) => String(value?.command ?? "").includes(part))) problems.push("gate command mismatch");
+  if (!validISOTimestamp(value?.generated_at) || !validISOTimestamp(value?.started_at) || !validISOTimestamp(value?.ended_at)) {
+    problems.push("gate timestamps are invalid");
+  }
+  if (!Number.isSafeInteger(value?.duration_ms) || value.duration_ms < 0) problems.push("gate duration is invalid");
+  if (!Array.isArray(value?.errors) || value.errors.length !== 0) problems.push("gate errors are present");
+  if (!Array.isArray(value?.checks) || value.checks.length === 0) {
+    problems.push("gate checks are missing");
+    return problems;
+  }
+  const actualCounts = new Map();
+  for (const item of value.checks) {
+    if (item?.status !== "pass"
+      || !nonEmptyString(item.code)
+      || !nonEmptyString(item.message)
+      || !nonEmptyString(item.owner)
+      || !nonEmptyString(item.action)
+      || !Array.isArray(item.paths)
+      || item.paths.length === 0
+      || item.paths.some((path) => !nonEmptyString(path))) {
+      problems.push("gate check shape is invalid");
+      break;
+    }
+    actualCounts.set(item.code, (actualCounts.get(item.code) ?? 0) + 1);
+  }
+  const expectedCounts = Object.entries(profile.checkCounts).sort(([left], [right]) => left.localeCompare(right));
+  const observedCounts = [...actualCounts.entries()].sort(([left], [right]) => left.localeCompare(right));
+  if (JSON.stringify(observedCounts) !== JSON.stringify(expectedCounts)) problems.push("gate check inventory mismatch");
+  if (value.summary?.passed !== value.checks.length || value.summary?.failed !== 0 || value.summary?.warnings !== 0) {
+    problems.push("gate summary mismatch");
+  }
+  return problems;
 }
 
 function v2033RollbackTrusted(smoke, evidence, drill, stamp, authority) {
@@ -3748,7 +3829,8 @@ function normalizeCheckoutStampCarrierContent(content) {
   return content
     .replace(/("dirty_tree_sha256"\s*:\s*")sha256:[a-f0-9]{64}(")/gi, "$1sha256:<dirty-tree>$2")
     .replace(/dirty_tree_sha256=sha256:[a-f0-9]{64}/gi, "dirty_tree_sha256=sha256:<dirty-tree>")
-    .replace(/(Reviewed Checkout:\s*commit_sha=\S+ dirty=(?:true|false) dirty_paths_sha256=sha256:[a-f0-9]{64} dirty_tree_sha256=)sha256:[a-f0-9]{64}( dirty_path_count=\d+)/gi, "$1sha256:<dirty-tree>$2");
+    .replace(/(Reviewed Checkout:\s*commit_sha=\S+ dirty=(?:true|false) dirty_paths_sha256=sha256:[a-f0-9]{64} dirty_tree_sha256=)sha256:[a-f0-9]{64}( dirty_path_count=\d+)/gi, "$1sha256:<dirty-tree>$2")
+    .replace(/(Reviewed Packet SHA256:\s*)sha256:[a-f0-9]{64}/gi, "$1sha256:<packet>");
 }
 
 function untrackedStatusPath(line) {

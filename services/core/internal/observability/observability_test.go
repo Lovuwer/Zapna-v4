@@ -1,7 +1,9 @@
 package observability
 
 import (
+	"bytes"
 	"fmt"
+	"log/slog"
 	"math"
 	"slices"
 	"strings"
@@ -275,6 +277,42 @@ func TestV2033ObservabilityStructuredLogFieldsAreBounded(t *testing.T) {
 	recorded[0]["event_name"] = "mutated"
 	if RuntimeImportParserLogFields()[0]["event_name"] != "import_parser.run" {
 		t.Fatal("runtime V2-033 log reader returned mutable storage")
+	}
+}
+
+func TestV2033ObservabilityStructuredLogsReachOperationalLogger(t *testing.T) {
+	var output bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	fields := map[string]string{
+		"event_name":         "import_parser.run",
+		"request_id":         "11111111-1111-4111-8111-111111111111",
+		"parse_run_ref":      "parse_run:22222222-2222-4222-8222-222222222222",
+		"upload_ref":         "upload:33333333-3333-4333-8333-333333333333",
+		"parser_version":     "v2-033-parser-v1",
+		"state":              "staged",
+		"code":               "none",
+		"result":             "success",
+		"row_count_physical": "3",
+		"row_count_staged":   "2",
+		"row_count_error":    "1",
+		"duration_ms":        "250",
+		"digest_prefix":      "sha256:abcdef1234567890",
+	}
+	if err := RecordImportParserLogFields(fields); err != nil {
+		t.Fatalf("record V2-033 operational log: %v", err)
+	}
+	logged := output.String()
+	for _, required := range []string{
+		`"msg":"import_parser_event"`,
+		`"event_name":"import_parser.run"`,
+		`"parse_run_ref":"parse_run:22222222-2222-4222-8222-222222222222"`,
+	} {
+		if !strings.Contains(logged, required) {
+			t.Fatalf("operational V2-033 log missing %s: %s", required, logged)
+		}
 	}
 }
 

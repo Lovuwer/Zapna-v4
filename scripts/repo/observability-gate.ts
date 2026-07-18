@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import process from "node:process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { bindGateOutputToGitCommit } from "../../tools/gate-runner/src/git-evidence.mjs";
 import { formatGateOutput } from "../../tools/gate-runner/src/lib.mjs";
 import { currentV2004ReviewedCheckout } from "./production-readiness-gate.ts";
 
@@ -2625,10 +2626,10 @@ async function writeOutputIfRequested(output, spec) {
 async function addSpecEvidenceMetadata(output, spec) {
   const normalizedSpec = spec.toUpperCase();
   if (normalizedSpec === "V2-033") {
-    return {
+    return bindGateOutputToGitCommit({
       ...output,
       spec_id: normalizedSpec,
-    };
+    }, process.cwd());
   }
   if (normalizedSpec !== "V2-004") {
     return output;

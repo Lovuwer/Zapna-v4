@@ -78,6 +78,17 @@ the reviewed checkout.
 corepack pnpm launch:smoke -- --spec V2-033 --window v2-033-staging-candidate-001 --env staging --mode parser-rollback --actor-role role:sre_oncall --request-id req_v2_033_rollback_001
 ```
 
-The command intentionally fails when
-`docs/release/production-readiness/v2-033/evidence/parser-rollback.staging.json`
-is missing, synthetic, self-attested, incomplete, or unsafe.
+The command intentionally fails unless the protected staging environment
+supplies all three inputs below:
+
+- `ZAPNA_V2_033_EXTERNAL_EVIDENCE_MANIFEST`: absolute path to the canonical
+  external evidence manifest.
+- `ZAPNA_V2_033_EXTERNAL_EVIDENCE_SIGNATURE`: absolute path to its detached
+  Ed25519 signature.
+- `ZAPNA_V2_033_EXTERNAL_EVIDENCE_PUBLIC_KEY`: protected-environment Ed25519
+  SPKI public key encoded as canonical base64.
+
+The manifest and signature must remain outside the repository with private
+permissions. Repository-authored JSON, evidence-supplied keys, unknown fields,
+PII, stale or mismatched digests, and incomplete rollback assertions fail
+closed.

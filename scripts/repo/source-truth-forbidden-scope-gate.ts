@@ -2,6 +2,7 @@ import { access, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, extname, join, relative } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { bindGateOutputToGitCommit } from "../../tools/gate-runner/src/git-evidence.mjs";
 import { formatGateOutput } from "../../tools/gate-runner/src/lib.mjs";
 
 const OWNER = "Platform/SRE";
@@ -1071,7 +1072,7 @@ async function main() {
   const spec = valueAfter("--spec") ?? "V2-032";
   const checks = await collectSourceTruthForbiddenScopeChecks(process.cwd(), spec);
   const v2033 = spec.toUpperCase() === "V2-033";
-  const output = {
+  const formatted = {
     ...formatGateOutput("source-truth:forbidden-scope", checks, {
       owner: OWNER,
       artifacts: v2033 ? [
@@ -1084,6 +1085,9 @@ async function main() {
     }),
     ...(v2033 ? { spec_id: "V2-033" } : {}),
   };
+  const output = v2033
+    ? await bindGateOutputToGitCommit(formatted, process.cwd())
+    : formatted;
   await writeOutputIfRequested(output, spec);
   console.log(JSON.stringify(output, null, 2));
   process.exitCode = output.status === "fail" ? 1 : 0;
