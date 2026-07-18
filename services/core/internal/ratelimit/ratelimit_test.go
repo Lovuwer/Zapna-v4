@@ -143,6 +143,24 @@ func TestRateLimitPolicyConfigIncludesV2026AuthBuckets(t *testing.T) {
 	}
 }
 
+func TestRateLimitPolicyConfigIncludesV2029VariantOriginImageCapacity(t *testing.T) {
+	config, err := LoadConfig(filepath.Join("..", "..", "config", "api_rate_limit_policy.v1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, ok := config.ByKey("upload.variant_origin.image.v1")
+	if !ok {
+		t.Fatal("missing upload.variant_origin.image.v1 policy")
+	}
+	const pilotPublicImageRequestsPerMinute = 6000
+	if policy.RoutePattern != "/v1/internal/uploads/variant-*/{variant_ref}" ||
+		policy.Method != http.MethodGet || policy.BucketKeyTemplate != "actor:route" ||
+		policy.Limit < 2*pilotPublicImageRequestsPerMinute || policy.WindowSeconds != 60 ||
+		policy.Scope != "v2_029_variant_origin_image" || policy.ProblemCode != "rate.limit_exceeded" {
+		t.Fatalf("variant-origin image policy = %#v", policy)
+	}
+}
+
 func TestRateLimitPolicyConfigIncludesV2032SupportDiagnosticsBucket(t *testing.T) {
 	config, err := LoadConfig(filepath.Join("..", "..", "config", "api_rate_limit_policy.v1.json"))
 	if err != nil {

@@ -281,6 +281,32 @@ func TestTwoPersonIntegrationRequestApproveAndConsumeLifecycle(t *testing.T) {
 	}
 
 	mutationCalls := 0
+	shadowTwoPersonStepUpAction(t, ctx, pool, action.ActionKey)
+	shadowDecision, err := store.ConsumeApprovedTwoPersonApproval(ctx, TwoPersonApprovalConsumeRequest{
+		RequestID:             approvalID,
+		ActionKey:             action.ActionKey,
+		TargetHash:            targetHash,
+		RequesterActorID:      requesterID,
+		TenantID:              storeTestTenantA,
+		RequestContextID:      integrationUUID(runID, 1728),
+		RequestContextActorID: requesterID,
+		ExecutedAt:            now.Add(150 * time.Second),
+	}, func(context.Context, db.Tx) error {
+		mutationCalls++
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("shadow registry consume returned error: %v", err)
+	}
+	if shadowDecision.Allowed || shadowDecision.Code != CodeStepUpActionDisabled {
+		t.Fatalf("shadow registry decision = %#v, want %s", shadowDecision, CodeStepUpActionDisabled)
+	}
+	if mutationCalls != 0 {
+		t.Fatalf("shadow registry consume mutation calls = %d, want 0", mutationCalls)
+	}
+	assertTwoPersonApprovalStatus(t, ctx, pool, approvalID, storeTestTenantA, TwoPersonApprovalStatusApproved)
+	enableTwoPersonStepUpAction(t, ctx, pool, action.ActionKey, action.RegistryVersion)
+
 	failingDecision, err := store.ConsumeApprovedTwoPersonApproval(ctx, TwoPersonApprovalConsumeRequest{
 		RequestID:             approvalID,
 		ActionKey:             action.ActionKey,
@@ -302,18 +328,27 @@ func TestTwoPersonIntegrationRequestApproveAndConsumeLifecycle(t *testing.T) {
 	}
 	assertTwoPersonApprovalStatus(t, ctx, pool, approvalID, storeTestTenantA, TwoPersonApprovalStatusApproved)
 
-	successDecision, err := store.ConsumeApprovedTwoPersonApproval(ctx, TwoPersonApprovalConsumeRequest{
-		RequestID:             approvalID,
-		ActionKey:             action.ActionKey,
-		TargetHash:            targetHash,
-		RequesterActorID:      requesterID,
-		TenantID:              storeTestTenantA,
-		RequestContextID:      integrationUUID(runID, 1712),
-		RequestContextActorID: requesterID,
-		ExecutedAt:            now.Add(4 * time.Minute),
-	}, func(context.Context, db.Tx) error {
-		mutationCalls++
-		return nil
+	var successDecision AuthorizationDecision
+	err = db.WithTenant(ctx, pool, db.TenantContext{
+		TenantID:  storeTestTenantA,
+		RequestID: integrationUUID(runID, 1712),
+		ActorID:   requesterID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		var consumeErr error
+		successDecision, consumeErr = store.ConsumeApprovedTwoPersonApprovalTx(ctx, tx, TwoPersonApprovalConsumeRequest{
+			RequestID:             approvalID,
+			ActionKey:             action.ActionKey,
+			TargetHash:            targetHash,
+			RequesterActorID:      requesterID,
+			TenantID:              storeTestTenantA,
+			RequestContextID:      integrationUUID(runID, 1712),
+			RequestContextActorID: requesterID,
+			ExecutedAt:            now.Add(4 * time.Minute),
+		}, func(context.Context, db.Tx) error {
+			mutationCalls++
+			return nil
+		})
+		return consumeErr
 	})
 	if err != nil || !successDecision.Allowed {
 		t.Fatalf("successful consume decision=%#v err=%v", successDecision, err)
@@ -617,20 +652,21 @@ func TestTwoPersonIntegrationCaseApprovalRLSRequiresSupportCaseCapability(t *tes
 }
 
 func twoPersonTenantAction() StepUpAction {
+	metadata := GeneratedStepUpActions[StepUpActionPayoutConfigChange]
 	return StepUpAction{
-		ActionKey:         StepUpActionPayoutConfigChange,
-		OwnerSpecID:       "V2-030",
-		Capability:        "tenant.payout_config.write",
-		AllowedActorTypes: []ActorType{ActorTypeTenantMember, ActorTypePlatformMember},
-		ProofPolicy:       ProofPolicyStaffTOTPOrWebAuthn,
-		TTLSeconds:        120,
-		TargetBinding:     TargetBindingTenant,
-		TwoPersonPolicy:   TwoPersonPolicyConditionalByPayload,
-		RoutePatterns:     []string{"PUT /v1/tenants/{tenant_id}/payout-config"},
-		AuditEvent:        string(EventAuthStepUpDenied),
+		ActionKey:         metadata.ActionKey,
+		OwnerSpecID:       metadata.OwnerSpecID,
+		Capability:        metadata.Capability,
+		AllowedActorTypes: append([]ActorType(nil), metadata.AllowedActorTypes...),
+		ProofPolicy:       metadata.ProofPolicy,
+		TTLSeconds:        metadata.TTLSeconds,
+		TargetBinding:     metadata.TargetBinding,
+		TwoPersonPolicy:   metadata.TwoPersonPolicy,
+		RoutePatterns:     append([]string(nil), metadata.RoutePatterns...),
+		AuditEvent:        metadata.AuditEvent,
 		Enabled:           true,
 		EnforcementMode:   EnforcementModeEnforce,
-		RegistryVersion:   7,
+		RegistryVersion:   metadata.RegistryVersion,
 	}
 }
 
@@ -751,6 +787,36 @@ func enableTwoPersonStepUpAction(t *testing.T, ctx context.Context, pool db.Begi
 	})
 	if err != nil {
 		t.Fatalf("enable two-person step-up action %s: %v", actionKey, err)
+	}
+}
+
+func shadowTwoPersonStepUpAction(t *testing.T, ctx context.Context, pool db.Beginner, actionKey string) {
+	t.Helper()
+	err := db.WithPlatformGlobal(ctx, pool, db.PlatformContext{
+		TenantID:  db.PlatformTenantID,
+		Action:    "auth.two_person.registry_fixture",
+		RequestID: storeTestRequest,
+		ActorID:   "service:two-person-test",
+	}, func(ctx context.Context, tx db.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE auth_step_up_action
+			SET enabled = false,
+			    enforcement_mode = 'shadow',
+			    disabled_at = NULL,
+			    disabled_reason = NULL,
+			    disabled_by_actor_id = NULL
+			WHERE action_key = $1
+		`, actionKey)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("step-up action %s not found", actionKey)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("shadow two-person step-up action %s: %v", actionKey, err)
 	}
 }
 

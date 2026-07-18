@@ -1,6 +1,7 @@
 package idempotency
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -424,6 +425,195 @@ func TestMiddlewareDoesNotExposeSuccessWhenDurableCompleteFails(t *testing.T) {
 	if strings.Contains(rec.Body.String(), `"created":true`) {
 		t.Fatalf("durable completion failure exposed success body: %s", rec.Body.String())
 	}
+}
+
+func TestMiddlewareCarriesStartedStoredResponseIdentityIntoHandlerContext(t *testing.T) {
+	var captured StoredResponseCompletion
+	handler := Middleware(MiddlewareConfig{
+		Store: NewMemoryStore(), Scope: "upload.cancel.v1", OperationID: "cancelUpload",
+		TenantID: "tenant-a", ActorID: "actor-a", ActorType: "tenant_member", TTL: time.Hour,
+	}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var ok bool
+		captured, ok = StoredResponseCompletionFromContext(r.Context(), http.StatusOK, []byte(`{"ok":true}`))
+		if !ok {
+			t.Fatal("started request was missing stored-response execution identity")
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+
+	request := httptest.NewRequest(http.MethodPost, "/v1/uploads/upload-id/cancel", nil)
+	request.Header.Set(Header, "cancel-key")
+	request.Header.Set(api.RequestIDHeader, "33333333-3333-4333-8333-333333333348")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK || captured.TenantID != "tenant-a" || captured.Scope != "upload.cancel.v1" || captured.Key != "cancel-key" {
+		t.Fatalf("response/completion = %d/%#v", response.Code, captured)
+	}
+}
+
+func TestMiddlewarePreservesDomainCommittedStoredResponseWithoutOuterOverwrite(t *testing.T) {
+	store := &countingCompleteStore{Store: NewMemoryStore()}
+	wantBody := []byte(`{"data":{"state":"cancelled"},"meta":{"served_at":"fixed"}}` + "\n")
+	handler := Middleware(MiddlewareConfig{
+		Store: store, Scope: "upload.cancel.v1", OperationID: "cancelUpload",
+		TenantID: "tenant-a", ActorID: "actor-a", ActorType: "tenant_member", TTL: time.Hour,
+	}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		completion, ok := StoredResponseCompletionFromContext(r.Context(), http.StatusOK, wantBody)
+		if !ok {
+			t.Fatal("missing stored-response execution context")
+		}
+		if err := store.Complete(r.Context(), completion.TenantID, completion.Scope, completion.Key, completion.ResponseStatus, completion.ResponseBody); err != nil {
+			t.Fatalf("domain completion: %v", err)
+		}
+		if err := PrepareStoredResponseCompletion(r.Context(), completion); err != nil {
+			t.Fatalf("prepare committed response: %v", err)
+		}
+		if err := CommitStoredResponseCompletion(r.Context()); err != nil {
+			t.Fatalf("commit stored response: %v", err)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(wantBody)
+	}))
+
+	request := httptest.NewRequest(http.MethodPost, "/v1/uploads/upload-id/cancel", nil)
+	request.Header.Set(Header, "atomic-cancel-key")
+	request.Header.Set(api.RequestIDHeader, "33333333-3333-4333-8333-333333333349")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK || !bytes.Equal(response.Body.Bytes(), wantBody) {
+		t.Fatalf("response = %d/%q", response.Code, response.Body.Bytes())
+	}
+	if store.completeCalls.Load() != 1 {
+		t.Fatalf("Complete calls = %d, want domain completion only", store.completeCalls.Load())
+	}
+}
+
+func TestMiddlewareFailsClosedOnCommittedStoredResponseMismatch(t *testing.T) {
+	store := NewMemoryStore()
+	writer := &audit.MemoryWriter{}
+	handler := Middleware(MiddlewareConfig{
+		Store: store, Scope: "upload.cancel.v1", OperationID: "cancelUpload",
+		TenantID: "tenant-a", ActorID: "actor-a", ActorType: "tenant_member", TTL: time.Hour,
+		AuditWriter: writer,
+	}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		completion, ok := StoredResponseCompletionFromContext(r.Context(), http.StatusOK, []byte(`{"stored":true}`))
+		if !ok {
+			t.Fatal("missing stored-response execution context")
+		}
+		if err := store.Complete(r.Context(), completion.TenantID, completion.Scope, completion.Key, completion.ResponseStatus, completion.ResponseBody); err != nil {
+			t.Fatalf("domain completion: %v", err)
+		}
+		if err := PrepareStoredResponseCompletion(r.Context(), completion); err != nil {
+			t.Fatalf("prepare stored response: %v", err)
+		}
+		if err := CommitStoredResponseCompletion(r.Context()); err != nil {
+			t.Fatalf("commit stored response: %v", err)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"different":true}`))
+	}))
+
+	request := httptest.NewRequest(http.MethodPost, "/v1/uploads/upload-id/cancel", nil)
+	request.Header.Set(Header, "atomic-mismatch-key")
+	request.Header.Set(api.RequestIDHeader, "33333333-3333-4333-8333-333333333350")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusInternalServerError || strings.Contains(response.Body.String(), "different") {
+		t.Fatalf("mismatched response = %d/%q, want closed 500", response.Code, response.Body.String())
+	}
+	retry := httptest.NewRequest(http.MethodPost, "/v1/uploads/upload-id/cancel", nil)
+	retry.Header = request.Header.Clone()
+	replayed := httptest.NewRecorder()
+	handler.ServeHTTP(replayed, retry)
+	if replayed.Code != http.StatusOK || replayed.Body.String() != `{"stored":true}` {
+		t.Fatalf("durable artifact was overwritten: replay=%d/%q", replayed.Code, replayed.Body.String())
+	}
+}
+
+func TestMiddlewareFailsClosedWhenPreparedStoredResponseDidNotCommit(t *testing.T) {
+	store := NewMemoryStore()
+	writer := &audit.MemoryWriter{}
+	handler := Middleware(MiddlewareConfig{
+		Store: store, Scope: "upload.cancel.v1", OperationID: "cancelUpload",
+		TenantID: "tenant-a", ActorID: "actor-a", ActorType: "tenant_member", TTL: time.Hour,
+		AuditWriter: writer,
+	}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		completion, ok := StoredResponseCompletionFromContext(r.Context(), http.StatusOK, []byte(`{"must_not_escape":true}`))
+		if !ok {
+			t.Fatal("missing stored-response execution context")
+		}
+		if err := PrepareStoredResponseCompletion(r.Context(), completion); err != nil {
+			t.Fatalf("prepare stored response: %v", err)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(completion.ResponseBody)
+	}))
+
+	request := httptest.NewRequest(http.MethodPost, "/v1/uploads/upload-id/cancel", nil)
+	request.Header.Set(Header, "atomic-rollback-key")
+	request.Header.Set(api.RequestIDHeader, "33333333-3333-4333-8333-333333333351")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusInternalServerError || strings.Contains(response.Body.String(), "must_not_escape") {
+		t.Fatalf("uncommitted prepared response = %d/%q, want closed 500", response.Code, response.Body.String())
+	}
+	retry := httptest.NewRequest(http.MethodPost, "/v1/uploads/upload-id/cancel", nil)
+	retry.Header = request.Header.Clone()
+	replayed := httptest.NewRecorder()
+	handler.ServeHTTP(replayed, retry)
+	if replayed.Code != http.StatusConflict || replayed.Header().Get("Retry-After") != "1" {
+		t.Fatalf("uncommitted artifact became replayable: replay=%d/%q", replayed.Code, replayed.Body.String())
+	}
+}
+
+func TestMiddlewareOuterCompletionCannotOverwriteAlreadyCompletedRecord(t *testing.T) {
+	store := NewMemoryStore()
+	handler := Middleware(MiddlewareConfig{
+		Store: store, Scope: "upload.cancel.v1", OperationID: "cancelUpload",
+		TenantID: "tenant-a", ActorID: "actor-a", ActorType: "tenant_member", TTL: time.Hour,
+		AuditWriter: &audit.MemoryWriter{},
+	}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		completion, ok := StoredResponseCompletionFromContext(r.Context(), http.StatusOK, []byte(`{"canonical":true}`))
+		if !ok {
+			t.Fatal("missing stored-response execution context")
+		}
+		if err := store.Complete(r.Context(), completion.TenantID, completion.Scope, completion.Key, completion.ResponseStatus, completion.ResponseBody); err != nil {
+			t.Fatalf("concurrent domain completion: %v", err)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"outer":true}`))
+	}))
+
+	request := httptest.NewRequest(http.MethodPost, "/v1/uploads/upload-id/cancel", nil)
+	request.Header.Set(Header, "outer-cas-key")
+	request.Header.Set(api.RequestIDHeader, "33333333-3333-4333-8333-333333333352")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusInternalServerError || strings.Contains(response.Body.String(), "outer") {
+		t.Fatalf("outer overwrite response = %d/%q", response.Code, response.Body.String())
+	}
+	retry := httptest.NewRequest(http.MethodPost, "/v1/uploads/upload-id/cancel", nil)
+	retry.Header = request.Header.Clone()
+	replay := httptest.NewRecorder()
+	handler.ServeHTTP(replay, retry)
+	if replay.Code != http.StatusOK || replay.Body.String() != `{"canonical":true}` {
+		t.Fatalf("canonical completion was overwritten: replay=%d/%q", replay.Code, replay.Body.String())
+	}
+}
+
+type countingCompleteStore struct {
+	Store
+	completeCalls atomic.Int32
+}
+
+func (store *countingCompleteStore) Complete(ctx context.Context, tenantID string, scope string, key string, status int, body []byte) error {
+	store.completeCalls.Add(1)
+	return store.Store.Complete(ctx, tenantID, scope, key, status, body)
 }
 
 type completeFailingStore struct {

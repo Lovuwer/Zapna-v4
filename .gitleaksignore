@@ -1,2 +1,11 @@
 7c302a844aa8b5dff4b1eb27a3b0bad642e1ce8d:docs/plans/V2-032/V2-032-05-emergency-pause-and-diagnostics.md:generic-api-key:7
 6321e3fb632a930509a5649527c14a3a0ef9147e:docs/plans/V2-032/V2-032-05-emergency-pause-and-diagnostics.md:generic-api-key:7
+# V2-029 synthetic hostile fixture history only; exact fingerprint avoids suppressing any current or future AWS finding.
+50e15a9cf753a40b24e64fa6fe63adbed573d49e:tools/gate-runner/src/security-gate.test.mjs:aws-access-token:212
+# Historical GitHub ruleset test fixtures removed by 775d83d; exact fingerprints only.
+775d83d9b747034c22caa37bb769a4a3e9695c5f:tools/github-rulesets-verify/src/cli.test.mjs:generic-api-key:42
+775d83d9b747034c22caa37bb769a4a3e9695c5f:tools/github-rulesets-verify/src/cli.test.mjs:generic-api-key:43
+# V2-029 hostile endpoint fixture history only; exact fingerprint does not suppress current or future findings.
+f8e9f55759e0b4883dae699b78bda921ebfb1250:services/core/internal/testsupport/providerfixture/fixture_test.go:generic-api-key:56
+# V2-029 rotated-origin JWT denial fixture history only; exact fingerprint does not suppress current or future findings.
+14dc376e11311e3fb5fff177aa07dca032814a83:services/core/cmd/core/upload_variant_origin_runtime_test.go:generic-api-key:86

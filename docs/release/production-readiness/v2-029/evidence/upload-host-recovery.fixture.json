@@ -1,0 +1,22 @@
+{
+  "schema_version": "v2-029.upload-smoke.v1",
+  "spec_id": "V2-029",
+  "mode": "upload-host-recovery",
+  "window": "local-synthetic-v2-029",
+  "environment": "local",
+  "actor_role": "role:test_harness",
+  "evidence_source": "local_synthetic_fixture",
+  "execution_id": "synthetic-host-recovery",
+  "captured_at": "2026-07-17T00:00:00.000Z",
+  "synthetic": true,
+  "scrubbed": true,
+  "scenarios": [
+    {"scenario": "host_loss_detected", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "new_host_empty", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "backup_restored", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "provider_authority_resealed", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "runtime_blocked_before_validation", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "guarded_resume", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "old_host_authority_revoked", "result": "not_run", "artifact": "unavailable"}
+  ]
+}

@@ -21,40 +21,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/metrics": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Internal metrics */
-        get: operations["getInternalMetrics"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/readiness": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Readiness check */
-        get: operations["getReadiness"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/_meta/api-namespaces": {
         parameters: {
             query?: never;
@@ -466,7 +432,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/internal/source-truth/guardrails/check": {
+    "/v1/catalog/categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** listCatalogCategories */
+        get: operations["listCatalogCategories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/catalog/listings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** listCatalogListings */
+        get: operations["listCatalogListings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/catalog/listings/{listing_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** getCatalogListing */
+        get: operations["getCatalogListing"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/operator/catalog/listings/{listing_id}/visibility": {
         parameters: {
             query?: never;
             header?: never;
@@ -475,25 +492,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** checkSourceTruthGuardrail */
-        post: operations["checkSourceTruthGuardrail"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/openapi.json": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** OpenAPI */
-        get: operations["getOpenAPI"];
-        put?: never;
-        post?: never;
+        /** updateCatalogListingVisibility */
+        post: operations["updateCatalogListingVisibility"];
         delete?: never;
         options?: never;
         head?: never;
@@ -511,6 +511,91 @@ export interface paths {
         get: operations["getSourceTruthDiagnostics"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/uploads/{upload_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** getUploadMetadata */
+        get: operations["getUploadMetadata"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/uploads/{upload_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** cancelUpload */
+        post: operations["cancelUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/uploads/{upload_id}/finalize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** finalizeUpload */
+        post: operations["finalizeUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/uploads/product-images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** createProductImageUpload */
+        post: operations["createProductImageUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/uploads/stock-sheets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** createStockSheetUpload */
+        post: operations["createStockSheetUpload"];
         delete?: never;
         options?: never;
         head?: never;
@@ -769,47 +854,208 @@ export interface components {
             support_code: string;
             support_url: string;
         };
-        DependencyStatus: {
-            detail?: string;
-            name: string;
-            ready: boolean;
-        };
-        ErrorDetail: {
-            /** @description Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id' */
-            location?: string;
-            /** @description Error message text */
-            message?: string;
-            /** @description The value at the given location */
-            value?: unknown;
-        };
-        ErrorModel: {
+        CatalogCategoryListEnvelope: {
             /**
              * Format: uri
              * @description A URL to the JSON Schema for this object.
              */
             readonly $schema?: string;
-            /** @description A human-readable explanation specific to this occurrence of the problem. */
-            detail?: string;
-            /** @description Optional list of individual error details */
-            errors?: components["schemas"]["ErrorDetail"][] | null;
+            data: components["schemas"]["CatalogCategoryListResponse"];
+            meta: components["schemas"]["ResponseMeta"];
+        };
+        CatalogCategoryListResponse: {
+            categories: components["schemas"]["CatalogCategoryResponse"][];
+            page: components["schemas"]["CatalogCategoryPageMetadata"];
+        };
+        CatalogCategoryPageMetadata: {
+            has_more: boolean;
+            /** Format: int64 */
+            limit: number;
+            next_cursor: string;
+            sort: string;
+        };
+        CatalogCategoryResponse: {
+            category_id: string;
+            display_name: string;
+            parent_category_id?: string;
+            /** Format: int32 */
+            sort_order: number;
+        };
+        CatalogListingCategoryResponse: {
+            category_id: string;
+            display_name: string;
+        };
+        CatalogListingDetail: {
+            category: components["schemas"]["CatalogListingCategoryResponse"];
+            is_orderable: boolean;
+            listing_id: string;
+            /** Format: int64 */
+            listing_version: number;
+            price: components["schemas"]["CatalogListingPriceResponse"];
+            product: components["schemas"]["CatalogListingProductResponse"];
+            /** @description Safe source import run references only. */
+            source_refs: components["schemas"]["CatalogSourceRef"][];
+            stock: components["schemas"]["CatalogListingStockResponse"];
+        };
+        CatalogListingDetailEnvelope: {
             /**
              * Format: uri
-             * @description A URI reference that identifies the specific occurrence of the problem.
+             * @description A URL to the JSON Schema for this object.
              */
-            instance?: string;
+            readonly $schema?: string;
+            data: components["schemas"]["CatalogListingDetailResponse"];
+            meta: components["schemas"]["ResponseMeta"];
+        };
+        CatalogListingDetailResponse: {
+            listing: components["schemas"]["CatalogListingDetail"];
+        };
+        CatalogListingListEnvelope: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             */
+            readonly $schema?: string;
+            data: components["schemas"]["CatalogListingListResponse"];
+            meta: components["schemas"]["ResponseMeta"];
+        };
+        CatalogListingListResponse: {
+            listings: components["schemas"]["CatalogListingSummary"][];
+            page: components["schemas"]["CatalogPageMetadata"];
+        };
+        CatalogListingPriceResponse: {
+            /**
+             * Format: int32
+             * @description Integer paise. Never rupees or floats.
+             */
+            mrp_paise: number | null;
+            /**
+             * Format: int32
+             * @description Integer paise. Never rupees or floats.
+             */
+            selling_price_paise: number | null;
+        };
+        CatalogListingProductResponse: {
+            brand?: string;
+            display_name: string;
+            /** @description Upload reference ID only; no object keys or signed URLs. */
+            image_upload_id?: string;
+            pack_size: string;
+            product_id: string;
+            unit_of_measure: string;
+        };
+        CatalogListingStockResponse: {
+            /** Format: date-time */
+            freshness_at: string | null;
+            /** @description Fixed-scale decimal quantity string. */
+            quantity_available: string | null;
+            state: string;
+            /** Format: int64 */
+            version: number | null;
+        };
+        CatalogListingSummary: {
+            category: components["schemas"]["CatalogListingCategoryResponse"];
+            is_orderable: boolean;
+            listing_id: string;
+            /** Format: int64 */
+            listing_version: number;
+            price: components["schemas"]["CatalogListingPriceResponse"];
+            product: components["schemas"]["CatalogListingProductResponse"];
+            stock: components["schemas"]["CatalogListingStockResponse"];
+        };
+        CatalogPageMetadata: {
+            has_more: boolean;
+            /** Format: int64 */
+            limit: number;
+            next_cursor: string;
+            sort: string;
+        };
+        CatalogSourceRef: {
+            id: string;
+            kind: string;
+        };
+        CatalogVisibilityEnvelope: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             */
+            readonly $schema?: string;
+            data: components["schemas"]["CatalogVisibilityResponse"];
+            meta: components["schemas"]["ResponseMeta"];
+        };
+        CatalogVisibilityListingResponse: {
+            is_orderable: boolean;
+            listing_id: string;
+            /** @enum {string} */
+            previous_status: "published" | "hidden";
+            source_import_run_id: string;
+            /** @enum {string} */
+            status: "published" | "hidden";
+            /** Format: int64 */
+            version: number;
+        };
+        CatalogVisibilityRequest: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             */
+            readonly $schema?: string;
+            /**
+             * @description Narrow post-publish visibility action; it cannot change product, price, stock, image, or import facts.
+             * @enum {string}
+             */
+            action: "hide" | "unhide" | "pause";
             /**
              * Format: int64
-             * @description HTTP status code
+             * @description Required optimistic-lock version for the current listing.
              */
-            status?: number;
-            /** @description A short, human-readable summary of the problem type. This value should not change between occurrences of the error. */
-            title?: string;
+            expected_listing_version: number;
+            /** @description Optional echo of Idempotency-Key hash; when sent it must match the request header and does not affect replay identity. */
+            idempotency_key_hash?: string;
+            listing_id: string;
+            outlet_id: string;
+            /**
+             * @description Closed operational reason code only; free-form operator text is not accepted.
+             * @enum {string}
+             */
+            reason_code: "inventory_review" | "incident_response" | "stock_unavailable" | "quality_hold" | "compliance_hold" | "catalog_correction" | "seasonal_pause" | "operator_review";
+            store_id: string;
+        };
+        CatalogVisibilityResponse: {
+            audit_event_ref: string;
+            listing: components["schemas"]["CatalogVisibilityListingResponse"];
+        };
+        CreateUploadEnvelope: {
             /**
              * Format: uri
-             * @description A URI reference to human-readable documentation for the error.
-             * @default about:blank
+             * @description A URL to the JSON Schema for this object.
              */
-            type: string;
+            readonly $schema?: string;
+            data: components["schemas"]["CreateUploadResponse"];
+            meta: components["schemas"]["ResponseMeta"];
+        };
+        CreateUploadRequest: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             */
+            readonly $schema?: string;
+            content_type: string;
+            original_filename: string;
+            sha256: string;
+            /** Format: int64 */
+            size_bytes: number;
+        };
+        CreateUploadResponse: {
+            transfer: components["schemas"]["TransferTarget"];
+            /** Format: uuid */
+            upload_id: string;
+        };
+        EmptyUploadMutationRequest: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             */
+            readonly $schema?: string;
         };
         HealthResponse: {
             /**
@@ -896,7 +1142,7 @@ export interface components {
         };
         ProblemEnvelope: {
             /** @enum {string} */
-            code: "request.invalid_json" | "request.body_too_large" | "request.validation_failed" | "request.precondition_required" | "tenant.required" | "tenant.context_ambiguous" | "tenant.scope_mismatch" | "permission.denied" | "object.not_found" | "object.version_conflict" | "api.expected_version_conflict" | "state.invalid_transition" | "idempotency.key_missing" | "idempotency.key_invalid" | "idempotency.in_progress" | "idempotency.key_reuse" | "rate.limit_exceeded" | "webhook.signature_invalid" | "webhook.tenant_unresolved" | "provider.unavailable" | "system.dependency_unready" | "system.internal" | "api.invalid_version_policy_request" | "api.invalid_blocked_client_support_request" | "api.invalid_eas_rollout_decision" | "api.eas_rollout_active_conflict" | "api.eas_rollout_missing_evidence" | "api.mobile_policy_active_conflict" | "audit.write_unavailable" | "source_truth.diagnostics.disabled" | "mobile.force_upgrade_required" | "mobile.runtime_blocked" | "mobile.unsupported_api_client" | "mobile.kill_switch_blocked" | "web.build_stale" | "api.internal_version_unsupported" | "api.route_sunset" | "auth.rate_limited" | "auth.provider_unavailable_fail_closed" | "auth.device_risk_locked" | "auth.invalid_phone_format" | "auth.unsupported_client_version" | "auth.otp_invalid" | "auth.otp_expired" | "auth.otp_max_attempts" | "auth.otp_risk_denied" | "auth.device_binding_failed" | "auth.audit_unavailable" | "auth.identity_session_invalid" | "auth.identity_adapter_unavailable" | "auth.identity_reauthentication_required" | "auth.step_up_required" | "auth.step_up_action_not_registered" | "auth.step_up_action_disabled" | "auth.capability_denied" | "auth.step_up_target_not_owned" | "auth.step_up_target_mismatch" | "auth.step_up_fresh_proof_required" | "auth.step_up_fresh_proof_unavailable" | "auth.step_up_nonce_mismatch" | "auth.step_up_proof_invalid" | "auth.step_up_token_consumed" | "auth.step_up_token_expired" | "auth.step_up_unavailable" | "auth.sim_swap_risk" | "auth.recycled_number_risk" | "auth.case_required" | "auth.two_person_required" | "auth.two_person_same_actor_denied" | "auth.support_recovery_not_approved";
+            code: "request.invalid_json" | "request.body_too_large" | "request.validation_failed" | "request.precondition_required" | "tenant.required" | "tenant.context_ambiguous" | "tenant.scope_mismatch" | "permission.denied" | "object.not_found" | "object.version_conflict" | "api.expected_version_conflict" | "state.invalid_transition" | "idempotency.key_missing" | "idempotency.key_invalid" | "idempotency.in_progress" | "idempotency.key_reuse" | "rate.limit_exceeded" | "webhook.signature_invalid" | "webhook.tenant_unresolved" | "provider.unavailable" | "system.dependency_unready" | "system.internal" | "api.invalid_version_policy_request" | "api.invalid_blocked_client_support_request" | "api.invalid_eas_rollout_decision" | "api.eas_rollout_active_conflict" | "api.eas_rollout_missing_evidence" | "api.mobile_policy_active_conflict" | "audit.write_unavailable" | "source_truth.diagnostics.disabled" | "mobile.force_upgrade_required" | "mobile.runtime_blocked" | "mobile.unsupported_api_client" | "mobile.kill_switch_blocked" | "web.build_stale" | "api.internal_version_unsupported" | "api.route_sunset" | "catalog.listing_not_found" | "catalog.listing_not_published" | "catalog.price_above_mrp" | "catalog.stock_unavailable" | "catalog.stock_unknown" | "catalog.stale_version" | "catalog.wrong_store_or_outlet" | "catalog.publish_not_approved" | "catalog.feature_disabled" | "upload.kind_not_allowed" | "upload.content_type_not_allowed" | "upload.size_limit_exceeded" | "upload.checksum_mismatch" | "upload.not_finalized" | "upload.scan_pending" | "upload.quarantined" | "upload.deleted" | "upload.wrong_store_or_outlet" | "upload.feature_disabled" | "auth.rate_limited" | "auth.provider_unavailable_fail_closed" | "auth.device_risk_locked" | "auth.invalid_phone_format" | "auth.unsupported_client_version" | "auth.otp_invalid" | "auth.otp_expired" | "auth.otp_max_attempts" | "auth.otp_risk_denied" | "auth.device_binding_failed" | "auth.audit_unavailable" | "auth.identity_session_invalid" | "auth.identity_adapter_unavailable" | "auth.identity_reauthentication_required" | "auth.step_up_required" | "auth.step_up_action_not_registered" | "auth.step_up_action_disabled" | "auth.capability_denied" | "auth.step_up_target_not_owned" | "auth.step_up_target_mismatch" | "auth.step_up_fresh_proof_required" | "auth.step_up_fresh_proof_unavailable" | "auth.step_up_nonce_mismatch" | "auth.step_up_proof_invalid" | "auth.step_up_token_consumed" | "auth.step_up_token_expired" | "auth.step_up_unavailable" | "auth.sim_swap_risk" | "auth.recycled_number_risk" | "auth.case_required" | "auth.two_person_required" | "auth.two_person_same_actor_denied" | "auth.support_recovery_not_approved";
             detail: string;
             fields: {
                 [key: string]: unknown;
@@ -932,20 +1178,6 @@ export interface components {
             schema_version: string;
             status: string;
         };
-        ReadinessResponse: {
-            /**
-             * Format: uri
-             * @description A URL to the JSON Schema for this object.
-             */
-            readonly $schema?: string;
-            checked_at: string;
-            dependencies?: {
-                [key: string]: components["schemas"]["DependencyStatus"];
-            };
-            service: string;
-            status: string;
-            version: string;
-        };
         ResponseMeta: {
             api_version: string;
             filter_hash?: string;
@@ -964,6 +1196,35 @@ export interface components {
             readonly $schema?: string;
             data: components["schemas"]["RouteInventoryData"];
             meta: components["schemas"]["ResponseMeta"];
+        };
+        SafeMetadata: {
+            /** Format: date-time */
+            created_at: string;
+            declared_content_type: string;
+            detected_content_type?: string;
+            /** Format: int64 */
+            final_size_bytes: number;
+            /** @enum {string} */
+            kind: "stock_sheet" | "product_image";
+            original_filename: string;
+            processing_state: string;
+            /** Format: date-time */
+            ready_at?: string;
+            scan_state: string;
+            scope: components["schemas"]["Scope"];
+            sha256?: string;
+            state: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: uuid */
+            upload_id: string;
+            /** Format: uuid */
+            uploaded_by_actor_id: string;
+        };
+        Scope: {
+            outlet_id: string;
+            store_id: string;
+            tenant_id: string;
         };
         SourceTruthDiagnosticsEnvelope: {
             /**
@@ -997,87 +1258,6 @@ export interface components {
             pause_status: "active" | "inactive";
             store_id: string;
         };
-        SourceTruthGuardrailCheckEnvelope: {
-            /**
-             * Format: uri
-             * @description A URL to the JSON Schema for this object.
-             */
-            readonly $schema?: string;
-            data: components["schemas"]["SourceTruthGuardrailCheckResponse"];
-            meta: components["schemas"]["ResponseMeta"];
-        };
-        SourceTruthGuardrailCheckRequest: {
-            /**
-             * Format: uri
-             * @description A URL to the JSON Schema for this object.
-             */
-            readonly $schema?: string;
-            /**
-             * @description Current V2-032 authority state.
-             * @enum {string}
-             */
-            current_state: "source_evidence_uploaded" | "source_evidence_staged" | "mapping_suggested" | "publish_review_pending" | "publish_approved_not_applied" | "zapna_published_authority" | "import_paused";
-            /**
-             * @description UUID outlet reference for tenant-scoped worker assertions.
-             * @example 22222222-2222-4222-8222-222222222222
-             */
-            outlet_id: string;
-            /**
-             * @description Proposed action to check against V2-032 authority rules.
-             * @enum {string}
-             */
-            proposed_action: "checkout_authority" | "upload_source_evidence" | "parse_source_evidence" | "suggest_mapping" | "approve_publish" | "publish_apply" | "phase2_pos_writeback_failure" | "feature_flag_update";
-            /** @description Bounded context keys only: approval_ref, change_intent, effect, flag_key, flag_value, reason_code, requested_value. Values must be opaque safe refs or compact tokens; raw rows, prompts, provider payloads, URLs, and object keys are forbidden. */
-            request_context?: {
-                /** @example approval:approval-001 */
-                approval_ref?: string;
-                /** @example preserve_guardrails */
-                change_intent?: string;
-                /** @example preserve_guardrails */
-                effect?: string;
-                /** @example source_truth.guardrail_checks.enabled */
-                flag_key?: string;
-                /** @example enabled */
-                flag_value?: string;
-                /** @example guardrail_review */
-                reason_code?: string;
-                /** @example enabled */
-                requested_value?: string;
-            };
-            /**
-             * @description Opaque safe reference such as upload:<id>, import_run:<id>, listing:<id>, order:<id>, or flag:source_truth.<key>.
-             * @example listing:listing-001
-             */
-            safe_ref: string;
-            /**
-             * @description V2 source spec being asserted.
-             * @enum {string}
-             */
-            source_spec: "V2-029" | "V2-033" | "V2-035" | "V2-025" | "V2-024";
-            /**
-             * @description UUID store reference for tenant-scoped worker assertions.
-             * @example 11111111-1111-4111-8111-111111111111
-             */
-            store_id: string;
-        };
-        SourceTruthGuardrailCheckResponse: {
-            /** @example 44444444-4444-4444-8444-444444444444 */
-            evidence_ref: string;
-            /**
-             * @example guardrail.source_file_not_checkout_authority
-             * @enum {string}
-             */
-            guardrail_code: "guardrail.source_file_not_checkout_authority" | "guardrail.staged_row_not_checkout_authority" | "guardrail.ai_not_publish_authority" | "guardrail.approval_required_before_apply" | "guardrail.published_catalog_required_for_checkout" | "guardrail.pending_import_invisible_to_customer" | "guardrail.phase2_pos_not_phase1_blocker" | "guardrail.domain_guard_cannot_weaken_security";
-            /** @example Uploaded source evidence is not checkout authority. */
-            message: string;
-            /**
-             * @example blocked
-             * @enum {string}
-             */
-            result: "passed" | "warned" | "blocked";
-            /** @example listing:listing-001 */
-            safe_ref: string;
-        };
         StepUpJWK: {
             alg: string;
             crv: string;
@@ -1103,6 +1283,24 @@ export interface components {
             data: {
                 [key: string]: unknown;
             };
+            meta: components["schemas"]["ResponseMeta"];
+        };
+        TransferTarget: {
+            /** Format: date-time */
+            expires_at: string;
+            fields: {
+                [key: string]: string;
+            };
+            /** Format: uri */
+            url: string;
+        };
+        UploadMetadataEnvelope: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             */
+            readonly $schema?: string;
+            data: components["schemas"]["SafeMetadata"];
             meta: components["schemas"]["ResponseMeta"];
         };
         VersionData: {
@@ -1214,314 +1412,6 @@ export interface operations {
                      *       "version": "example"
                      *     } */
                     "application/json": components["schemas"]["HealthResponse"];
-                };
-            };
-            /** @description Shared problem envelope. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /** @example {
-                     *       "code": "rate.limit_exceeded",
-                     *       "detail": "The request exceeded its rate limit.",
-                     *       "fields": [],
-                     *       "meta": {},
-                     *       "request_id": "req_example_0000000000000000",
-                     *       "retryable": true,
-                     *       "status": 400,
-                     *       "title": "Rate limit exceeded",
-                     *       "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
-                     *     } */
-                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
-                };
-            };
-            /** @description Shared problem envelope. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /** @example {
-                     *       "code": "rate.limit_exceeded",
-                     *       "detail": "The request exceeded its rate limit.",
-                     *       "fields": [],
-                     *       "meta": {},
-                     *       "request_id": "req_example_0000000000000000",
-                     *       "retryable": true,
-                     *       "status": 401,
-                     *       "title": "Rate limit exceeded",
-                     *       "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
-                     *     } */
-                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
-                };
-            };
-            /** @description Shared problem envelope. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /** @example {
-                     *       "code": "rate.limit_exceeded",
-                     *       "detail": "The request exceeded its rate limit.",
-                     *       "fields": [],
-                     *       "meta": {},
-                     *       "request_id": "req_example_0000000000000000",
-                     *       "retryable": true,
-                     *       "status": 403,
-                     *       "title": "Rate limit exceeded",
-                     *       "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
-                     *     } */
-                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
-                };
-            };
-            /** @description Shared problem envelope. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /** @example {
-                     *       "code": "rate.limit_exceeded",
-                     *       "detail": "The request exceeded its rate limit.",
-                     *       "fields": [],
-                     *       "meta": {},
-                     *       "request_id": "req_example_0000000000000000",
-                     *       "retryable": true,
-                     *       "status": 404,
-                     *       "title": "Rate limit exceeded",
-                     *       "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
-                     *     } */
-                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
-                };
-            };
-            /** @description Shared problem envelope. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /** @example {
-                     *       "code": "system.internal",
-                     *       "detail": "An internal system error occurred.",
-                     *       "fields": [],
-                     *       "meta": {},
-                     *       "request_id": "req_example_0000000000000000",
-                     *       "retryable": false,
-                     *       "status": 500,
-                     *       "title": "Internal error",
-                     *       "type": "https://api.zapna.invalid/problems/system.internal"
-                     *     } */
-                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
-                };
-            };
-            /** @description Shared problem envelope. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /** @example {
-                     *       "code": "system.internal",
-                     *       "detail": "An internal system error occurred.",
-                     *       "fields": [],
-                     *       "meta": {},
-                     *       "request_id": "req_example_0000000000000000",
-                     *       "retryable": false,
-                     *       "status": 500,
-                     *       "title": "Internal error",
-                     *       "type": "https://api.zapna.invalid/problems/system.internal"
-                     *     } */
-                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
-                };
-            };
-        };
-    };
-    getInternalMetrics: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /** @example storefront_api_http_requests_total 0
-                     *      */
-                    "text/plain": string;
-                };
-            };
-            /** @description Shared problem envelope. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /** @example {
-                     *       "code": "rate.limit_exceeded",
-                     *       "detail": "The request exceeded its rate limit.",
-                     *       "fields": [],
-                     *       "meta": {},
-                     *       "request_id": "req_example_0000000000000000",
-                     *       "retryable": true,
-                     *       "status": 400,
-                     *       "title": "Rate limit exceeded",
-                     *       "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
-                     *     } */
-                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
-                };
-            };
-            /** @description Shared problem envelope. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /** @example {
-                     *       "code": "rate.limit_exceeded",
-                     *       "detail": "The request exceeded its rate limit.",
-                     *       "fields": [],
-                     *       "meta": {},
-                     *       "request_id": "req_example_0000000000000000",
-                     *       "retryable": true,
-                     *       "status": 401,
-                     *       "title": "Rate limit exceeded",
-                     *       "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
-                     *     } */
-                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
-                };
-            };
-            /** @description Shared problem envelope. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /** @example {
-                     *       "code": "rate.limit_exceeded",
-                     *       "detail": "The request exceeded its rate limit.",
-                     *       "fields": [],
-                     *       "meta": {},
-                     *       "request_id": "req_example_0000000000000000",
-                     *       "retryable": true,
-                     *       "status": 403,
-                     *       "title": "Rate limit exceeded",
-                     *       "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
-                     *     } */
-                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
-                };
-            };
-            /** @description Shared problem envelope. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /** @example {
-                     *       "code": "rate.limit_exceeded",
-                     *       "detail": "The request exceeded its rate limit.",
-                     *       "fields": [],
-                     *       "meta": {},
-                     *       "request_id": "req_example_0000000000000000",
-                     *       "retryable": true,
-                     *       "status": 404,
-                     *       "title": "Rate limit exceeded",
-                     *       "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
-                     *     } */
-                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
-                };
-            };
-            /** @description Shared problem envelope. */
-            426: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /** @example {
-                     *       "code": "rate.limit_exceeded",
-                     *       "detail": "The request exceeded its rate limit.",
-                     *       "fields": [],
-                     *       "meta": {},
-                     *       "request_id": "req_example_0000000000000000",
-                     *       "retryable": true,
-                     *       "status": 426,
-                     *       "title": "Rate limit exceeded",
-                     *       "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
-                     *     } */
-                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
-                };
-            };
-            /** @description Shared problem envelope. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /** @example {
-                     *       "code": "system.internal",
-                     *       "detail": "An internal system error occurred.",
-                     *       "fields": [],
-                     *       "meta": {},
-                     *       "request_id": "req_example_0000000000000000",
-                     *       "retryable": false,
-                     *       "status": 500,
-                     *       "title": "Internal error",
-                     *       "type": "https://api.zapna.invalid/problems/system.internal"
-                     *     } */
-                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
-                };
-            };
-            /** @description Shared problem envelope. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /** @example {
-                     *       "code": "system.internal",
-                     *       "detail": "An internal system error occurred.",
-                     *       "fields": [],
-                     *       "meta": {},
-                     *       "request_id": "req_example_0000000000000000",
-                     *       "retryable": false,
-                     *       "status": 500,
-                     *       "title": "Internal error",
-                     *       "type": "https://api.zapna.invalid/problems/system.internal"
-                     *     } */
-                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
-                };
-            };
-        };
-    };
-    getReadiness: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /** @example {
-                     *       "checked_at": "example",
-                     *       "service": "example",
-                     *       "status": "example",
-                     *       "version": "example"
-                     *     } */
-                    "application/json": components["schemas"]["ReadinessResponse"];
                 };
             };
             /** @description Shared problem envelope. */
@@ -7664,27 +7554,729 @@ export interface operations {
             };
         };
     };
-    checkSourceTruthGuardrail: {
+    listCatalogCategories: {
+        parameters: {
+            query?: {
+                /** @description Opaque signed cursor from the previous page. */
+                cursor?: string;
+                /** @description Page size. Defaults to 100. */
+                limit?: number;
+            };
+            header: {
+                /** @description Outlet scope resolved with the authenticated tenant context. */
+                "X-Zapna-Outlet-ID": string;
+                /** @description Store scope resolved with the authenticated tenant context. */
+                "X-Zapna-Store-ID": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "data": {
+                     *         "categories": [],
+                     *         "page": {
+                     *           "has_more": false,
+                     *           "limit": 1,
+                     *           "next_cursor": "example",
+                     *           "sort": "example"
+                     *         }
+                     *       },
+                     *       "meta": {
+                     *         "api_version": "example",
+                     *         "request_id": "example",
+                     *         "served_at": "example"
+                     *       }
+                     *     } */
+                    "application/json": components["schemas"]["CatalogCategoryListEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "request.validation_failed",
+                     *       "detail": "The request did not pass validation.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 400,
+                     *       "title": "Validation failed",
+                     *       "type": "https://api.zapna.invalid/problems/request.validation_failed"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "request.validation_failed",
+                     *       "detail": "The request did not pass validation.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 401,
+                     *       "title": "Validation failed",
+                     *       "type": "https://api.zapna.invalid/problems/request.validation_failed"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "auth.capability_denied",
+                     *       "detail": "The actor lacks the required capability.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 403,
+                     *       "title": "Capability denied",
+                     *       "type": "https://api.zapna.invalid/problems/auth.capability_denied"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "catalog.feature_disabled",
+                     *       "detail": "Published catalog reads are disabled.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 404,
+                     *       "title": "Not found",
+                     *       "type": "https://api.zapna.invalid/problems/catalog.feature_disabled"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "request.validation_failed",
+                     *       "detail": "The request did not pass validation.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 422,
+                     *       "title": "Validation failed",
+                     *       "type": "https://api.zapna.invalid/problems/request.validation_failed"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "rate.limit_exceeded",
+                     *       "detail": "The request exceeded its rate limit.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": true,
+                     *       "status": 429,
+                     *       "title": "Rate limit exceeded",
+                     *       "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "system.internal",
+                     *       "detail": "An internal system error occurred.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 500,
+                     *       "title": "Internal error",
+                     *       "type": "https://api.zapna.invalid/problems/system.internal"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "system.dependency_unready",
+                     *       "detail": "A required dependency is not ready.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": true,
+                     *       "status": 503,
+                     *       "title": "Dependency unready",
+                     *       "type": "https://api.zapna.invalid/problems/system.dependency_unready"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "system.internal",
+                     *       "detail": "An internal system error occurred.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 500,
+                     *       "title": "Internal error",
+                     *       "type": "https://api.zapna.invalid/problems/system.internal"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+        };
+    };
+    listCatalogListings: {
+        parameters: {
+            query?: {
+                /** @description Optional category UUID filter. */
+                category_id?: string;
+                /** @description Opaque signed cursor from the previous page. */
+                cursor?: string;
+                /** @description Page size. Defaults to 25. */
+                limit?: number;
+                /** @description Optional product search text. Matching is bounded to published catalog identity fields. */
+                search?: string;
+            };
+            header: {
+                /** @description Outlet scope resolved with the authenticated tenant context. */
+                "X-Zapna-Outlet-ID": string;
+                /** @description Store scope resolved with the authenticated tenant context. */
+                "X-Zapna-Store-ID": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "data": {
+                     *         "listings": [],
+                     *         "page": {
+                     *           "has_more": false,
+                     *           "limit": 1,
+                     *           "next_cursor": "example",
+                     *           "sort": "example"
+                     *         }
+                     *       },
+                     *       "meta": {
+                     *         "api_version": "example",
+                     *         "request_id": "example",
+                     *         "served_at": "example"
+                     *       }
+                     *     } */
+                    "application/json": components["schemas"]["CatalogListingListEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "request.validation_failed",
+                     *       "detail": "The request did not pass validation.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 400,
+                     *       "title": "Validation failed",
+                     *       "type": "https://api.zapna.invalid/problems/request.validation_failed"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "request.validation_failed",
+                     *       "detail": "The request did not pass validation.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 401,
+                     *       "title": "Validation failed",
+                     *       "type": "https://api.zapna.invalid/problems/request.validation_failed"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "auth.capability_denied",
+                     *       "detail": "The actor lacks the required capability.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 403,
+                     *       "title": "Capability denied",
+                     *       "type": "https://api.zapna.invalid/problems/auth.capability_denied"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "catalog.feature_disabled",
+                     *       "detail": "Published catalog reads are disabled.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 404,
+                     *       "title": "Not found",
+                     *       "type": "https://api.zapna.invalid/problems/catalog.feature_disabled"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "request.validation_failed",
+                     *       "detail": "The request did not pass validation.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 422,
+                     *       "title": "Validation failed",
+                     *       "type": "https://api.zapna.invalid/problems/request.validation_failed"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "rate.limit_exceeded",
+                     *       "detail": "The request exceeded its rate limit.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": true,
+                     *       "status": 429,
+                     *       "title": "Rate limit exceeded",
+                     *       "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "system.internal",
+                     *       "detail": "An internal system error occurred.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 500,
+                     *       "title": "Internal error",
+                     *       "type": "https://api.zapna.invalid/problems/system.internal"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "system.dependency_unready",
+                     *       "detail": "A required dependency is not ready.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": true,
+                     *       "status": 503,
+                     *       "title": "Dependency unready",
+                     *       "type": "https://api.zapna.invalid/problems/system.dependency_unready"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "system.internal",
+                     *       "detail": "An internal system error occurred.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 500,
+                     *       "title": "Internal error",
+                     *       "type": "https://api.zapna.invalid/problems/system.internal"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+        };
+    };
+    getCatalogListing: {
         parameters: {
             query?: never;
             header: {
-                /** @description Unique key for safe replay of this source-truth guardrail assertion. */
+                /** @description Outlet scope resolved with the authenticated tenant context. */
+                "X-Zapna-Outlet-ID": string;
+                /** @description Store scope resolved with the authenticated tenant context. */
+                "X-Zapna-Store-ID": string;
+            };
+            path: {
+                /** @description Opaque listing UUID. */
+                listing_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "data": {
+                     *         "listing": {
+                     *           "category": {
+                     *             "category_id": "example",
+                     *             "display_name": "example"
+                     *           },
+                     *           "is_orderable": false,
+                     *           "listing_id": "example",
+                     *           "listing_version": 1,
+                     *           "price": {
+                     *             "mrp_paise": 1,
+                     *             "selling_price_paise": 1
+                     *           },
+                     *           "product": {
+                     *             "display_name": "example",
+                     *             "pack_size": "example",
+                     *             "product_id": "example",
+                     *             "unit_of_measure": "example"
+                     *           },
+                     *           "source_refs": [],
+                     *           "stock": {
+                     *             "freshness_at": "1970-01-01T00:00:00Z",
+                     *             "quantity_available": "4.000",
+                     *             "state": "example",
+                     *             "version": 1
+                     *           }
+                     *         }
+                     *       },
+                     *       "meta": {
+                     *         "api_version": "example",
+                     *         "request_id": "example",
+                     *         "served_at": "example"
+                     *       }
+                     *     } */
+                    "application/json": components["schemas"]["CatalogListingDetailEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "request.validation_failed",
+                     *       "detail": "The request did not pass validation.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 400,
+                     *       "title": "Validation failed",
+                     *       "type": "https://api.zapna.invalid/problems/request.validation_failed"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "request.validation_failed",
+                     *       "detail": "The request did not pass validation.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 401,
+                     *       "title": "Validation failed",
+                     *       "type": "https://api.zapna.invalid/problems/request.validation_failed"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "auth.capability_denied",
+                     *       "detail": "The actor lacks the required capability.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 403,
+                     *       "title": "Capability denied",
+                     *       "type": "https://api.zapna.invalid/problems/auth.capability_denied"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "catalog.feature_disabled",
+                     *       "detail": "Published catalog reads are disabled.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 404,
+                     *       "title": "Not found",
+                     *       "type": "https://api.zapna.invalid/problems/catalog.feature_disabled"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "request.validation_failed",
+                     *       "detail": "The request did not pass validation.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 422,
+                     *       "title": "Validation failed",
+                     *       "type": "https://api.zapna.invalid/problems/request.validation_failed"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "rate.limit_exceeded",
+                     *       "detail": "The request exceeded its rate limit.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": true,
+                     *       "status": 429,
+                     *       "title": "Rate limit exceeded",
+                     *       "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "system.internal",
+                     *       "detail": "An internal system error occurred.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 500,
+                     *       "title": "Internal error",
+                     *       "type": "https://api.zapna.invalid/problems/system.internal"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "system.dependency_unready",
+                     *       "detail": "A required dependency is not ready.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": true,
+                     *       "status": 503,
+                     *       "title": "Dependency unready",
+                     *       "type": "https://api.zapna.invalid/problems/system.dependency_unready"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "system.internal",
+                     *       "detail": "An internal system error occurred.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 500,
+                     *       "title": "Internal error",
+                     *       "type": "https://api.zapna.invalid/problems/system.internal"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+        };
+    };
+    updateCatalogListingVisibility: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Unique key for safe replay of this visibility overlay request. */
                 "Idempotency-Key": string;
             };
-            path?: never;
+            path: {
+                /** @description Opaque listing UUID for the existing published catalog row. */
+                listing_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
             content: {
                 /** @example {
-                 *       "current_state": "zapna_published_authority",
-                 *       "outlet_id": "22222222-2222-4222-8222-222222222222",
-                 *       "proposed_action": "checkout_authority",
-                 *       "safe_ref": "listing:listing-001",
-                 *       "source_spec": "V2-024",
-                 *       "store_id": "11111111-1111-4111-8111-111111111111"
+                 *       "action": "hide",
+                 *       "expected_listing_version": 1,
+                 *       "listing_id": "example",
+                 *       "outlet_id": "example",
+                 *       "reason_code": "inventory_review",
+                 *       "store_id": "example"
                  *     } */
-                "application/json": components["schemas"]["SourceTruthGuardrailCheckRequest"];
+                "application/json": components["schemas"]["CatalogVisibilityRequest"];
             };
         };
         responses: {
@@ -7698,11 +8290,15 @@ export interface operations {
                 content: {
                     /** @example {
                      *       "data": {
-                     *         "evidence_ref": "44444444-4444-4444-8444-444444444444",
-                     *         "guardrail_code": "guardrail.source_file_not_checkout_authority",
-                     *         "message": "Uploaded source evidence is not checkout authority.",
-                     *         "result": "blocked",
-                     *         "safe_ref": "listing:listing-001"
+                     *         "audit_event_ref": "example",
+                     *         "listing": {
+                     *           "is_orderable": false,
+                     *           "listing_id": "example",
+                     *           "previous_status": "published",
+                     *           "source_import_run_id": "example",
+                     *           "status": "published",
+                     *           "version": 1
+                     *         }
                      *       },
                      *       "meta": {
                      *         "api_version": "example",
@@ -7710,7 +8306,7 @@ export interface operations {
                      *         "served_at": "example"
                      *       }
                      *     } */
-                    "application/json": components["schemas"]["SourceTruthGuardrailCheckEnvelope"];
+                    "application/json": components["schemas"]["CatalogVisibilityEnvelope"];
                 };
             };
             /** @description Shared problem envelope. */
@@ -7780,15 +8376,15 @@ export interface operations {
                 };
                 content: {
                     /** @example {
-                     *       "code": "idempotency.key_missing",
-                     *       "detail": "An idempotency key is required.",
+                     *       "code": "catalog.feature_disabled",
+                     *       "detail": "Published catalog reads are disabled.",
                      *       "fields": [],
                      *       "meta": {},
                      *       "request_id": "req_example_0000000000000000",
                      *       "retryable": false,
                      *       "status": 404,
-                     *       "title": "Idempotency key missing",
-                     *       "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                     *       "title": "Not found",
+                     *       "type": "https://api.zapna.invalid/problems/catalog.feature_disabled"
                      *     } */
                     "application/problem+json": components["schemas"]["ProblemEnvelope"];
                 };
@@ -7809,6 +8405,26 @@ export interface operations {
                      *       "status": 409,
                      *       "title": "Idempotency in progress",
                      *       "type": "https://api.zapna.invalid/problems/idempotency.in_progress"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "request.body_too_large",
+                     *       "detail": "The request body exceeds the maximum allowed size.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 413,
+                     *       "title": "Request body too large",
+                     *       "type": "https://api.zapna.invalid/problems/request.body_too_large"
                      *     } */
                     "application/problem+json": components["schemas"]["ProblemEnvelope"];
                 };
@@ -7889,171 +8505,6 @@ export interface operations {
                      *       "status": 503,
                      *       "title": "Audit unavailable",
                      *       "type": "https://api.zapna.invalid/problems/audit.write_unavailable"
-                     *     } */
-                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
-                };
-            };
-            /** @description Shared problem envelope. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /** @example {
-                     *       "code": "system.internal",
-                     *       "detail": "An internal system error occurred.",
-                     *       "fields": [],
-                     *       "meta": {},
-                     *       "request_id": "req_example_0000000000000000",
-                     *       "retryable": false,
-                     *       "status": 500,
-                     *       "title": "Internal error",
-                     *       "type": "https://api.zapna.invalid/problems/system.internal"
-                     *     } */
-                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
-                };
-            };
-        };
-    };
-    getOpenAPI: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /** @example {
-                     *       "example": "redacted"
-                     *     } */
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Shared problem envelope. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /** @example {
-                     *       "code": "rate.limit_exceeded",
-                     *       "detail": "The request exceeded its rate limit.",
-                     *       "fields": [],
-                     *       "meta": {},
-                     *       "request_id": "req_example_0000000000000000",
-                     *       "retryable": true,
-                     *       "status": 400,
-                     *       "title": "Rate limit exceeded",
-                     *       "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
-                     *     } */
-                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
-                };
-            };
-            /** @description Shared problem envelope. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /** @example {
-                     *       "code": "rate.limit_exceeded",
-                     *       "detail": "The request exceeded its rate limit.",
-                     *       "fields": [],
-                     *       "meta": {},
-                     *       "request_id": "req_example_0000000000000000",
-                     *       "retryable": true,
-                     *       "status": 401,
-                     *       "title": "Rate limit exceeded",
-                     *       "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
-                     *     } */
-                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
-                };
-            };
-            /** @description Shared problem envelope. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /** @example {
-                     *       "code": "rate.limit_exceeded",
-                     *       "detail": "The request exceeded its rate limit.",
-                     *       "fields": [],
-                     *       "meta": {},
-                     *       "request_id": "req_example_0000000000000000",
-                     *       "retryable": true,
-                     *       "status": 403,
-                     *       "title": "Rate limit exceeded",
-                     *       "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
-                     *     } */
-                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
-                };
-            };
-            /** @description Shared problem envelope. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /** @example {
-                     *       "code": "rate.limit_exceeded",
-                     *       "detail": "The request exceeded its rate limit.",
-                     *       "fields": [],
-                     *       "meta": {},
-                     *       "request_id": "req_example_0000000000000000",
-                     *       "retryable": true,
-                     *       "status": 404,
-                     *       "title": "Rate limit exceeded",
-                     *       "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
-                     *     } */
-                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
-                };
-            };
-            /** @description Shared problem envelope. */
-            426: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /** @example {
-                     *       "code": "rate.limit_exceeded",
-                     *       "detail": "The request exceeded its rate limit.",
-                     *       "fields": [],
-                     *       "meta": {},
-                     *       "request_id": "req_example_0000000000000000",
-                     *       "retryable": true,
-                     *       "status": 426,
-                     *       "title": "Rate limit exceeded",
-                     *       "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
-                     *     } */
-                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
-                };
-            };
-            /** @description Shared problem envelope. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /** @example {
-                     *       "code": "system.internal",
-                     *       "detail": "An internal system error occurred.",
-                     *       "fields": [],
-                     *       "meta": {},
-                     *       "request_id": "req_example_0000000000000000",
-                     *       "retryable": false,
-                     *       "status": 500,
-                     *       "title": "Internal error",
-                     *       "type": "https://api.zapna.invalid/problems/system.internal"
                      *     } */
                     "application/problem+json": components["schemas"]["ProblemEnvelope"];
                 };
@@ -8218,6 +8669,1441 @@ export interface operations {
                      *       "status": 422,
                      *       "title": "Validation failed",
                      *       "type": "https://api.zapna.invalid/problems/request.validation_failed"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "rate.limit_exceeded",
+                     *       "detail": "The request exceeded its rate limit.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": true,
+                     *       "status": 429,
+                     *       "title": "Rate limit exceeded",
+                     *       "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "system.internal",
+                     *       "detail": "An internal system error occurred.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 500,
+                     *       "title": "Internal error",
+                     *       "type": "https://api.zapna.invalid/problems/system.internal"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "audit.write_unavailable",
+                     *       "detail": "The immutable audit write could not be persisted.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": true,
+                     *       "status": 503,
+                     *       "title": "Audit unavailable",
+                     *       "type": "https://api.zapna.invalid/problems/audit.write_unavailable"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "system.internal",
+                     *       "detail": "An internal system error occurred.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 500,
+                     *       "title": "Internal error",
+                     *       "type": "https://api.zapna.invalid/problems/system.internal"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+        };
+    };
+    getUploadMetadata: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Tenant-member outlet scope. Exact support-case access derives scope server-side and omits this header. */
+                "X-Zapna-Outlet-ID"?: string;
+                /** @description Tenant-member store scope. Exact support-case access derives scope server-side and omits this header. */
+                "X-Zapna-Store-ID"?: string;
+                /** @description Untrusted exact-case lookup key accepted only for server-classified support or security actors. */
+                "X-Zapna-Support-Case-ID"?: string;
+            };
+            path: {
+                upload_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "data": {
+                     *         "created_at": "1970-01-01T00:00:00Z",
+                     *         "declared_content_type": "example",
+                     *         "final_size_bytes": 1,
+                     *         "kind": "stock_sheet",
+                     *         "original_filename": "example",
+                     *         "processing_state": "example",
+                     *         "scan_state": "example",
+                     *         "scope": {
+                     *           "outlet_id": "example",
+                     *           "store_id": "example",
+                     *           "tenant_id": "example"
+                     *         },
+                     *         "state": "example",
+                     *         "updated_at": "1970-01-01T00:00:00Z",
+                     *         "upload_id": "00000000-0000-4000-8000-000000000000",
+                     *         "uploaded_by_actor_id": "00000000-0000-4000-8000-000000000000"
+                     *       },
+                     *       "meta": {
+                     *         "api_version": "example",
+                     *         "request_id": "example",
+                     *         "served_at": "example"
+                     *       }
+                     *     } */
+                    "application/json": components["schemas"]["UploadMetadataEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "request.validation_failed",
+                     *       "detail": "The request did not pass validation.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 400,
+                     *       "title": "Validation failed",
+                     *       "type": "https://api.zapna.invalid/problems/request.validation_failed"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "request.validation_failed",
+                     *       "detail": "The request did not pass validation.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 401,
+                     *       "title": "Validation failed",
+                     *       "type": "https://api.zapna.invalid/problems/request.validation_failed"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "auth.capability_denied",
+                     *       "detail": "The actor lacks the required capability.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 403,
+                     *       "title": "Capability denied",
+                     *       "type": "https://api.zapna.invalid/problems/auth.capability_denied"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "object.not_found",
+                     *       "detail": "The requested object was not found.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 404,
+                     *       "title": "Not found",
+                     *       "type": "https://api.zapna.invalid/problems/object.not_found"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "upload.not_finalized",
+                     *       "detail": "The upload has not been finalized.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": true,
+                     *       "status": 409,
+                     *       "title": "Upload not finalized",
+                     *       "type": "https://api.zapna.invalid/problems/upload.not_finalized"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "request.validation_failed",
+                     *       "detail": "The request did not pass validation.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 422,
+                     *       "title": "Validation failed",
+                     *       "type": "https://api.zapna.invalid/problems/request.validation_failed"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "rate.limit_exceeded",
+                     *       "detail": "The request exceeded its rate limit.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": true,
+                     *       "status": 429,
+                     *       "title": "Rate limit exceeded",
+                     *       "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "system.internal",
+                     *       "detail": "An internal system error occurred.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 500,
+                     *       "title": "Internal error",
+                     *       "type": "https://api.zapna.invalid/problems/system.internal"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "audit.write_unavailable",
+                     *       "detail": "The immutable audit write could not be persisted.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": true,
+                     *       "status": 503,
+                     *       "title": "Audit unavailable",
+                     *       "type": "https://api.zapna.invalid/problems/audit.write_unavailable"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "system.internal",
+                     *       "detail": "An internal system error occurred.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 500,
+                     *       "title": "Internal error",
+                     *       "type": "https://api.zapna.invalid/problems/system.internal"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+        };
+    };
+    cancelUpload: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                upload_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /** @example {
+                 *       "$schema": "https://example.invalid/resource"
+                 *     } */
+                "application/json": components["schemas"]["EmptyUploadMutationRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "data": {
+                     *         "created_at": "1970-01-01T00:00:00Z",
+                     *         "declared_content_type": "example",
+                     *         "final_size_bytes": 1,
+                     *         "kind": "stock_sheet",
+                     *         "original_filename": "example",
+                     *         "processing_state": "example",
+                     *         "scan_state": "example",
+                     *         "scope": {
+                     *           "outlet_id": "example",
+                     *           "store_id": "example",
+                     *           "tenant_id": "example"
+                     *         },
+                     *         "state": "example",
+                     *         "updated_at": "1970-01-01T00:00:00Z",
+                     *         "upload_id": "00000000-0000-4000-8000-000000000000",
+                     *         "uploaded_by_actor_id": "00000000-0000-4000-8000-000000000000"
+                     *       },
+                     *       "meta": {
+                     *         "api_version": "example",
+                     *         "request_id": "example",
+                     *         "served_at": "example"
+                     *       }
+                     *     } */
+                    "application/json": components["schemas"]["UploadMetadataEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "idempotency.key_missing",
+                     *       "detail": "An idempotency key is required.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 400,
+                     *       "title": "Idempotency key missing",
+                     *       "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "idempotency.key_missing",
+                     *       "detail": "An idempotency key is required.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 401,
+                     *       "title": "Idempotency key missing",
+                     *       "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "auth.capability_denied",
+                     *       "detail": "The actor lacks the required capability.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 403,
+                     *       "title": "Capability denied",
+                     *       "type": "https://api.zapna.invalid/problems/auth.capability_denied"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "upload.deleted",
+                     *       "detail": "The requested upload was not found.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 404,
+                     *       "title": "Not found",
+                     *       "type": "https://api.zapna.invalid/problems/upload.deleted"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "idempotency.in_progress",
+                     *       "detail": "The same request is still in progress.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": true,
+                     *       "status": 409,
+                     *       "title": "Idempotency in progress",
+                     *       "type": "https://api.zapna.invalid/problems/idempotency.in_progress"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "upload.size_limit_exceeded",
+                     *       "detail": "The upload exceeds the allowed size.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 413,
+                     *       "title": "Upload size limit exceeded",
+                     *       "type": "https://api.zapna.invalid/problems/upload.size_limit_exceeded"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "upload.content_type_not_allowed",
+                     *       "detail": "The upload content type is not allowed.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 415,
+                     *       "title": "Upload content type not allowed",
+                     *       "type": "https://api.zapna.invalid/problems/upload.content_type_not_allowed"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "upload.kind_not_allowed",
+                     *       "detail": "The upload kind is not allowed.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 422,
+                     *       "title": "Upload kind not allowed",
+                     *       "type": "https://api.zapna.invalid/problems/upload.kind_not_allowed"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "rate.limit_exceeded",
+                     *       "detail": "The request exceeded its rate limit.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": true,
+                     *       "status": 429,
+                     *       "title": "Rate limit exceeded",
+                     *       "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "system.internal",
+                     *       "detail": "An internal system error occurred.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 500,
+                     *       "title": "Internal error",
+                     *       "type": "https://api.zapna.invalid/problems/system.internal"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "audit.write_unavailable",
+                     *       "detail": "The immutable audit write could not be persisted.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": true,
+                     *       "status": 503,
+                     *       "title": "Audit unavailable",
+                     *       "type": "https://api.zapna.invalid/problems/audit.write_unavailable"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "system.internal",
+                     *       "detail": "An internal system error occurred.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 500,
+                     *       "title": "Internal error",
+                     *       "type": "https://api.zapna.invalid/problems/system.internal"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+        };
+    };
+    finalizeUpload: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                upload_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /** @example {
+                 *       "$schema": "https://example.invalid/resource"
+                 *     } */
+                "application/json": components["schemas"]["EmptyUploadMutationRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "data": {
+                     *         "created_at": "1970-01-01T00:00:00Z",
+                     *         "declared_content_type": "example",
+                     *         "final_size_bytes": 1,
+                     *         "kind": "stock_sheet",
+                     *         "original_filename": "example",
+                     *         "processing_state": "example",
+                     *         "scan_state": "example",
+                     *         "scope": {
+                     *           "outlet_id": "example",
+                     *           "store_id": "example",
+                     *           "tenant_id": "example"
+                     *         },
+                     *         "state": "example",
+                     *         "updated_at": "1970-01-01T00:00:00Z",
+                     *         "upload_id": "00000000-0000-4000-8000-000000000000",
+                     *         "uploaded_by_actor_id": "00000000-0000-4000-8000-000000000000"
+                     *       },
+                     *       "meta": {
+                     *         "api_version": "example",
+                     *         "request_id": "example",
+                     *         "served_at": "example"
+                     *       }
+                     *     } */
+                    "application/json": components["schemas"]["UploadMetadataEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "idempotency.key_missing",
+                     *       "detail": "An idempotency key is required.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 400,
+                     *       "title": "Idempotency key missing",
+                     *       "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "idempotency.key_missing",
+                     *       "detail": "An idempotency key is required.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 401,
+                     *       "title": "Idempotency key missing",
+                     *       "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "auth.capability_denied",
+                     *       "detail": "The actor lacks the required capability.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 403,
+                     *       "title": "Capability denied",
+                     *       "type": "https://api.zapna.invalid/problems/auth.capability_denied"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "upload.deleted",
+                     *       "detail": "The requested upload was not found.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 404,
+                     *       "title": "Not found",
+                     *       "type": "https://api.zapna.invalid/problems/upload.deleted"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "idempotency.in_progress",
+                     *       "detail": "The same request is still in progress.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": true,
+                     *       "status": 409,
+                     *       "title": "Idempotency in progress",
+                     *       "type": "https://api.zapna.invalid/problems/idempotency.in_progress"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "upload.size_limit_exceeded",
+                     *       "detail": "The upload exceeds the allowed size.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 413,
+                     *       "title": "Upload size limit exceeded",
+                     *       "type": "https://api.zapna.invalid/problems/upload.size_limit_exceeded"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "upload.content_type_not_allowed",
+                     *       "detail": "The upload content type is not allowed.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 415,
+                     *       "title": "Upload content type not allowed",
+                     *       "type": "https://api.zapna.invalid/problems/upload.content_type_not_allowed"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "upload.kind_not_allowed",
+                     *       "detail": "The upload kind is not allowed.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 422,
+                     *       "title": "Upload kind not allowed",
+                     *       "type": "https://api.zapna.invalid/problems/upload.kind_not_allowed"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "rate.limit_exceeded",
+                     *       "detail": "The request exceeded its rate limit.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": true,
+                     *       "status": 429,
+                     *       "title": "Rate limit exceeded",
+                     *       "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "system.internal",
+                     *       "detail": "An internal system error occurred.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 500,
+                     *       "title": "Internal error",
+                     *       "type": "https://api.zapna.invalid/problems/system.internal"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "audit.write_unavailable",
+                     *       "detail": "The immutable audit write could not be persisted.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": true,
+                     *       "status": 503,
+                     *       "title": "Audit unavailable",
+                     *       "type": "https://api.zapna.invalid/problems/audit.write_unavailable"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "system.internal",
+                     *       "detail": "An internal system error occurred.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 500,
+                     *       "title": "Internal error",
+                     *       "type": "https://api.zapna.invalid/problems/system.internal"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+        };
+    };
+    createProductImageUpload: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Unique key whose exact replay reuses the upload identity and refreshes only the short-lived transfer target. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /** @example {
+                 *       "content_type": "example",
+                 *       "original_filename": "example",
+                 *       "sha256": "example",
+                 *       "size_bytes": 1
+                 *     } */
+                "application/json": components["schemas"]["CreateUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    "Cache-Control"?: string;
+                    "Idempotency-Replayed"?: string;
+                    "X-Zapna-Idempotency-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "data": {
+                     *         "transfer": {
+                     *           "expires_at": "1970-01-01T00:00:00Z",
+                     *           "fields": {
+                     *             "example": "redacted"
+                     *           },
+                     *           "url": "https://example.invalid/resource"
+                     *         },
+                     *         "upload_id": "00000000-0000-4000-8000-000000000000"
+                     *       },
+                     *       "meta": {
+                     *         "api_version": "example",
+                     *         "request_id": "example",
+                     *         "served_at": "example"
+                     *       }
+                     *     } */
+                    "application/json": components["schemas"]["CreateUploadEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "idempotency.key_missing",
+                     *       "detail": "An idempotency key is required.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 400,
+                     *       "title": "Idempotency key missing",
+                     *       "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "idempotency.key_missing",
+                     *       "detail": "An idempotency key is required.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 401,
+                     *       "title": "Idempotency key missing",
+                     *       "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "auth.capability_denied",
+                     *       "detail": "The actor lacks the required capability.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 403,
+                     *       "title": "Capability denied",
+                     *       "type": "https://api.zapna.invalid/problems/auth.capability_denied"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "upload.deleted",
+                     *       "detail": "The requested upload was not found.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 404,
+                     *       "title": "Not found",
+                     *       "type": "https://api.zapna.invalid/problems/upload.deleted"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "idempotency.in_progress",
+                     *       "detail": "The same request is still in progress.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": true,
+                     *       "status": 409,
+                     *       "title": "Idempotency in progress",
+                     *       "type": "https://api.zapna.invalid/problems/idempotency.in_progress"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "upload.size_limit_exceeded",
+                     *       "detail": "The upload exceeds the allowed size.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 413,
+                     *       "title": "Upload size limit exceeded",
+                     *       "type": "https://api.zapna.invalid/problems/upload.size_limit_exceeded"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "upload.content_type_not_allowed",
+                     *       "detail": "The upload content type is not allowed.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 415,
+                     *       "title": "Upload content type not allowed",
+                     *       "type": "https://api.zapna.invalid/problems/upload.content_type_not_allowed"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "upload.kind_not_allowed",
+                     *       "detail": "The upload kind is not allowed.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 422,
+                     *       "title": "Upload kind not allowed",
+                     *       "type": "https://api.zapna.invalid/problems/upload.kind_not_allowed"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "rate.limit_exceeded",
+                     *       "detail": "The request exceeded its rate limit.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": true,
+                     *       "status": 429,
+                     *       "title": "Rate limit exceeded",
+                     *       "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "system.internal",
+                     *       "detail": "An internal system error occurred.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 500,
+                     *       "title": "Internal error",
+                     *       "type": "https://api.zapna.invalid/problems/system.internal"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "audit.write_unavailable",
+                     *       "detail": "The immutable audit write could not be persisted.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": true,
+                     *       "status": 503,
+                     *       "title": "Audit unavailable",
+                     *       "type": "https://api.zapna.invalid/problems/audit.write_unavailable"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "system.internal",
+                     *       "detail": "An internal system error occurred.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 500,
+                     *       "title": "Internal error",
+                     *       "type": "https://api.zapna.invalid/problems/system.internal"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+        };
+    };
+    createStockSheetUpload: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Unique key whose exact replay reuses the upload identity and refreshes only the short-lived transfer target. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /** @example {
+                 *       "content_type": "example",
+                 *       "original_filename": "example",
+                 *       "sha256": "example",
+                 *       "size_bytes": 1
+                 *     } */
+                "application/json": components["schemas"]["CreateUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    "Cache-Control"?: string;
+                    "Idempotency-Replayed"?: string;
+                    "X-Zapna-Idempotency-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "data": {
+                     *         "transfer": {
+                     *           "expires_at": "1970-01-01T00:00:00Z",
+                     *           "fields": {
+                     *             "example": "redacted"
+                     *           },
+                     *           "url": "https://example.invalid/resource"
+                     *         },
+                     *         "upload_id": "00000000-0000-4000-8000-000000000000"
+                     *       },
+                     *       "meta": {
+                     *         "api_version": "example",
+                     *         "request_id": "example",
+                     *         "served_at": "example"
+                     *       }
+                     *     } */
+                    "application/json": components["schemas"]["CreateUploadEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "idempotency.key_missing",
+                     *       "detail": "An idempotency key is required.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 400,
+                     *       "title": "Idempotency key missing",
+                     *       "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "idempotency.key_missing",
+                     *       "detail": "An idempotency key is required.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 401,
+                     *       "title": "Idempotency key missing",
+                     *       "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "auth.capability_denied",
+                     *       "detail": "The actor lacks the required capability.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 403,
+                     *       "title": "Capability denied",
+                     *       "type": "https://api.zapna.invalid/problems/auth.capability_denied"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "upload.deleted",
+                     *       "detail": "The requested upload was not found.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 404,
+                     *       "title": "Not found",
+                     *       "type": "https://api.zapna.invalid/problems/upload.deleted"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "idempotency.in_progress",
+                     *       "detail": "The same request is still in progress.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": true,
+                     *       "status": 409,
+                     *       "title": "Idempotency in progress",
+                     *       "type": "https://api.zapna.invalid/problems/idempotency.in_progress"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "upload.size_limit_exceeded",
+                     *       "detail": "The upload exceeds the allowed size.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 413,
+                     *       "title": "Upload size limit exceeded",
+                     *       "type": "https://api.zapna.invalid/problems/upload.size_limit_exceeded"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "upload.content_type_not_allowed",
+                     *       "detail": "The upload content type is not allowed.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 415,
+                     *       "title": "Upload content type not allowed",
+                     *       "type": "https://api.zapna.invalid/problems/upload.content_type_not_allowed"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "upload.kind_not_allowed",
+                     *       "detail": "The upload kind is not allowed.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 422,
+                     *       "title": "Upload kind not allowed",
+                     *       "type": "https://api.zapna.invalid/problems/upload.kind_not_allowed"
                      *     } */
                     "application/problem+json": components["schemas"]["ProblemEnvelope"];
                 };

@@ -1,7 +1,7 @@
 spec_id: V2-024
 title: V2-024: Phase 1 One-Store Catalog, Listing, Price, And Stock Model
 status: Rewritten for one-supermarket Phase 1 reset
-updated_at: 2026-07-04
+updated_at: 2026-07-13
 
 # V2-024: Phase 1 One-Store Catalog, Listing, Price, And Stock Model
 
@@ -237,12 +237,48 @@ Implementation must record:
 - Evidence that storefront and search read only published visible records.
 - Rollback/repair smoke showing publish ledger can identify changed rows and block half-applied imports.
 
+## Narrow V2-068 Transactional Availability Amendment
+
+This amendment does not reopen or rebuild the completed product, category,
+listing, price, or stock model.
+
+- V2-025 remains the only owner allowed to import-publish an on-hand base,
+  source import reference, or other source facts.
+- When the later V2-068 stock-account slice is implemented, its typed
+  in-process domain command may update only
+  `stock_snapshot.quantity_available`, derived `stock_state`, and the visible
+  stock `version` for order commitment, release, consumption, substitution
+  transfer, or V2-025 rebase.
+- That V2-068 write must participate in the same database transaction as its
+  owning order/rebase command, preserve V2-025 source facts, use the shared
+  deterministic listing lock order, and leave no partially updated projection.
+- V2-024 remains the canonical customer-visible stock read projection; V2-068
+  owns transactional order-admission accounting, not a second catalog or stock
+  read model.
+- Until V2-068 is implemented, verified, and enabled, the existing V2-025-only
+  update behavior remains unchanged.
+
+Required evidence adds V2-025-rebase/order/substitution concurrency, projection
+parity, source-fact immutability, exact-once release/consume, and rollback tests.
+
+## Foundation Usage Evidence
+
+- Owning slice remains V2-024 catalog; the only additive consumer is V2-068
+  transactional availability.
+- V2-004 owns transaction/RLS/idempotency primitives, V2-026 owns protected
+  actions/audit, V2-050 owns generated contracts, and V2-001 owns release gates.
+- V2-048, live POS/ERP, PhonePe, automatic reconciliation, and a parallel stock
+  foundation remain forbidden/deferred.
+- New foundation introduced: No.
+
 ## Definition Of Done
 
 - Store, outlet, product, category, listing, price, stock, and publish ledger records exist with `store_id` and `outlet_id`.
-- Only V2-025 approved apply can import-publish or update customer-visible
-  product, price, and stock records; operator visibility overlays may hide,
-  unhide, or pause already-published listings under audit.
+- Only V2-025 approved apply can import-publish product, price, stock-base, or
+  source facts. After the narrow amendment is enabled, V2-068 may update only
+  the current transactional quantity/state/version projection defined above;
+  operator visibility overlays may hide, unhide, or pause published listings
+  under audit.
 - Checkout snapshots are created from published Zapna records only.
 - Money, MRP, quantity, duplicate identity, visibility, and tenant/outlet checks are enforced.
 - Pending imports, AI suggestions, source files, search projections, and client caches are non-authoritative.

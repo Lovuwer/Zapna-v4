@@ -118,25 +118,99 @@ var forbiddenAuthStepUpLogKeys = map[string]struct{}{
 }
 
 var (
-	phonePattern           = regexp.MustCompile(`(?i)(?:\+?91[- ]?)?[6-9][0-9]{9}\b`)
-	bearerPattern          = regexp.MustCompile(`(?i)\bbearer\s+[a-z0-9._~+/=-]{8,}`)
-	otpPattern             = regexp.MustCompile(`(?i)\botp(?:\s|=|:|-)*[0-9]{4,8}\b`)
-	emailPattern           = regexp.MustCompile(`(?i)\b[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}\b`)
-	rawIPPattern           = regexp.MustCompile(`\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b`)
-	secretPattern          = regexp.MustCompile(`(?i)\b(?:secret|token|api[_-]?key|password)\s*[=:]\s*[^,\s]+`)
-	paymentIDPattern       = regexp.MustCompile(`(?i)\b(?:pay|payment|order|card|vpa|upi)_[a-z0-9]{8,}\b`)
-	rawProviderPattern     = regexp.MustCompile(`(?i)\b(?:raw_body|request_body|response_body|provider_secret|webhook_secret|install_id|device_id|account_id|tenant_name|order_id|raw_ip|ip_address|address)\b`)
-	unsafeValuePattern     = regexp.MustCompile(`(?i)\b(?:raw_body|request_body|response_body|provider_secret|webhook_secret)\b`)
-	privateKeyPattern      = regexp.MustCompile(`(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----`)
-	fullAddressPattern     = regexp.MustCompile(`(?i)\b[0-9]{1,6}\s+[a-z0-9 .'-]+(?:street|st\.|road|rd\.|avenue|ave\.|layout|nagar|bengaluru|bangalore|mumbai|delhi|pune|chennai|hyderabad)\b`)
-	concreteRoutePattern   = regexp.MustCompile(`(?i)/(?:[a-z]+_[a-z0-9]{3,}|[0-9]{4,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:/|$)`)
-	safeHashValuePattern   = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-	safeScopedRefPattern   = regexp.MustCompile(`^(?:tenant|actor|session|device):sha256:[0-9a-f]{8,64}$`)
-	safePrefixPattern      = regexp.MustCompile(`^(?:sha256|hmac-sha256):[0-9a-f]{8,64}$`)
-	safeTargetPattern      = regexp.MustCompile(`^(?:target:sha256:[0-9a-f]{8,64}|v[0-9]+:[a-z0-9_-]+:[a-z0-9_-]+|sha256:[0-9a-f]{64}|hmac-sha256:[0-9a-f]{8,64}|unavailable)$`)
-	safeSymbolPattern      = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,96}$`)
-	safeTraceparentPattern = regexp.MustCompile(`^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$`)
+	phonePattern                = regexp.MustCompile(`(?i)(?:\+?91[- ]?)?[6-9][0-9]{9}\b`)
+	bearerPattern               = regexp.MustCompile(`(?i)\bbearer\s+[a-z0-9._~+/=-]{8,}`)
+	otpPattern                  = regexp.MustCompile(`(?i)\botp(?:\s|=|:|-)*[0-9]{4,8}\b`)
+	emailPattern                = regexp.MustCompile(`(?i)\b[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}\b`)
+	rawIPPattern                = regexp.MustCompile(`\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b`)
+	secretPattern               = regexp.MustCompile(`(?i)\b(?:secret|token|api[_-]?key|password)\s*[=:]\s*[^,\s]+`)
+	paymentIDPattern            = regexp.MustCompile(`(?i)\b(?:pay|payment|order|card|vpa|upi)_[a-z0-9]{8,}\b`)
+	rawProviderPattern          = regexp.MustCompile(`(?i)\b(?:raw_body|request_body|response_body|provider_secret|webhook_secret|install_id|device_id|account_id|tenant_name|order_id|raw_ip|ip_address|address)\b`)
+	unsafeValuePattern          = regexp.MustCompile(`(?i)\b(?:raw_body|request_body|response_body|provider_secret|webhook_secret)\b`)
+	privateKeyPattern           = regexp.MustCompile(`(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----`)
+	fullAddressPattern          = regexp.MustCompile(`(?i)\b[0-9]{1,6}\s+[a-z0-9 .'-]+(?:street|st\.|road|rd\.|avenue|ave\.|layout|nagar|bengaluru|bangalore|mumbai|delhi|pune|chennai|hyderabad)\b`)
+	concreteRoutePattern        = regexp.MustCompile(`(?i)/(?:[a-z]+_[a-z0-9]{3,}|[0-9]{4,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:/|$)`)
+	safeHashValuePattern        = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	safeScopedRefPattern        = regexp.MustCompile(`^(?:tenant|actor|session|device):sha256:[0-9a-f]{8,64}$`)
+	safePrefixPattern           = regexp.MustCompile(`^(?:sha256|hmac-sha256):[0-9a-f]{8,64}$`)
+	safeTargetPattern           = regexp.MustCompile(`^(?:target:sha256:[0-9a-f]{8,64}|v[0-9]+:[a-z0-9_-]+:[a-z0-9_-]+|sha256:[0-9a-f]{64}|hmac-sha256:[0-9a-f]{8,64}|unavailable)$`)
+	safeSymbolPattern           = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,96}$`)
+	safeTraceparentPattern      = regexp.MustCompile(`^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$`)
+	safeRequestIDPattern        = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+	uploadSensitiveKeyPattern   = regexp.MustCompile(`(?i)(?:storage|object|bucket|key|url|policy|form|aws|credential|signature|token|filename|checksum|sha(?:256)?|row|cell|scanner|provider|threat|exif|xmp|iptc|actor|session|tenant|store|outlet|upload_id)`)
+	uploadSensitiveValuePattern = regexp.MustCompile(`(?i)(?:https?://|x-amz-|\bAKIA[0-9A-Z]{16}\b|\b[0-9a-f]{64}\b|\bClamAV\s|\bFOUND\b|Eicar|GPSLatitude|<\?xml|PK\x03\x04)`)
 )
+
+var uploadTelemetryFields = setOf("event_name", "kind", "state", "result", "problem_code", "env", "request_id", "traceparent", "alert")
+var uploadTelemetryEvents = setOf("upload.create", "upload.finalize", "upload.readiness", "upload.cancel", "upload.scan", "upload.process", "upload.quarantine")
+
+func ValidateUploadTelemetryFields(fields map[string]string) error {
+	if len(fields) == 0 {
+		return errors.New("upload telemetry fields are required")
+	}
+	for key, value := range fields {
+		key = strings.TrimSpace(key)
+		value = strings.TrimSpace(value)
+		if _, allowed := uploadTelemetryFields[key]; !allowed || uploadSensitiveKeyPattern.MatchString(key) {
+			return fmt.Errorf("upload telemetry field %q is forbidden", key)
+		}
+		if value == "" || ContainsUnsafeTelemetryValue(value) || uploadSensitiveValuePattern.MatchString(value) {
+			return fmt.Errorf("upload telemetry field %q contains private or unbounded data", key)
+		}
+		if !uploadTelemetryFieldValueAllowed(key, value) {
+			return fmt.Errorf("upload telemetry field %q is unbounded", key)
+		}
+	}
+	if _, ok := fields["event_name"]; !ok {
+		return errors.New("upload telemetry event_name is required")
+	}
+	return nil
+}
+
+func ScrubUploadLogFields(fields map[string]string) map[string]string {
+	scrubbed := make(map[string]string, len(fields))
+	for key, value := range fields {
+		if _, allowed := uploadTelemetryFields[key]; !allowed || uploadSensitiveKeyPattern.MatchString(key) ||
+			ContainsUnsafeTelemetryValue(value) || uploadSensitiveValuePattern.MatchString(value) ||
+			!uploadTelemetryFieldValueAllowed(key, strings.TrimSpace(value)) {
+			scrubbed[key] = "[redacted_upload_data]"
+			continue
+		}
+		scrubbed[key] = strings.TrimSpace(value)
+	}
+	return scrubbed
+}
+
+func uploadTelemetryFieldValueAllowed(key string, value string) bool {
+	switch key {
+	case "event_name":
+		_, ok := uploadTelemetryEvents[value]
+		return ok
+	case "kind":
+		_, ok := uploadMetricKinds[value]
+		return ok
+	case "state":
+		_, ok := uploadMetricStates[value]
+		return ok
+	case "result":
+		_, ok := uploadMetricResults[value]
+		return ok
+	case "problem_code":
+		_, ok := uploadMetricProblemCodes[value]
+		return ok
+	case "env":
+		_, ok := uploadMetricEnvironments[value]
+		return ok
+	case "request_id":
+		return safeRequestIDPattern.MatchString(value) || value == "unavailable"
+	case "traceparent":
+		return safeTraceparentPattern.MatchString(value)
+	case "alert":
+		return value == "true" || value == "false"
+	default:
+		return false
+	}
+}
 
 func CompleteRequestLogFields() map[string]string {
 	return map[string]string{

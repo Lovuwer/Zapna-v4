@@ -83,6 +83,136 @@ func TestMetricDescriptorsUseExactNamesAndLowCardinalityLabels(t *testing.T) {
 	}
 }
 
+func TestV2029UploadMetricDescriptorsAreCompleteAndBounded(t *testing.T) {
+	descriptors := RequiredMetricDescriptors()
+	byName := map[string]MetricDescriptor{}
+	for _, descriptor := range descriptors {
+		byName[descriptor.Name] = descriptor
+	}
+	required := map[string][]string{
+		"upload_requests_total":                {"kind", "result", "problem_code", "env"},
+		"upload_finalize_rejections_total":     {"kind", "problem_code", "env"},
+		"upload_scan_transitions_total":        {"kind", "state", "result", "env"},
+		"upload_processing_failures_total":     {"kind", "state", "problem_code", "env"},
+		"upload_ready_checks_total":            {"kind", "result", "problem_code", "env"},
+		"upload_emergency_pause_active":        {"env"},
+		"upload_storage_operations_total":      {"kind", "result", "problem_code", "env"},
+		"upload_scan_queue_oldest_age_seconds": {"kind", "env"},
+		"upload_scanner_up":                    {"env"},
+		"upload_scanner_signature_age_seconds": {"env"},
+		"upload_scanner_signatures_fresh":      {"env"},
+		"upload_worker_lease_reclaims_total":   {"kind", "result", "env"},
+	}
+	for name, labels := range required {
+		descriptor, ok := byName[name]
+		if !ok {
+			t.Fatalf("missing V2-029 upload metric descriptor %s", name)
+		}
+		if !sameStringSet(descriptor.Labels, labels) {
+			t.Fatalf("%s labels = %v, want %v", name, descriptor.Labels, labels)
+		}
+	}
+	for _, descriptor := range descriptors {
+		if !strings.HasPrefix(descriptor.Name, "upload_") {
+			continue
+		}
+		for _, label := range descriptor.Labels {
+			for _, forbidden := range []string{"upload_id", "store_id", "outlet_id", "actor_id", "filename", "checksum", "variant_ref", "key", "url"} {
+				if label == forbidden {
+					t.Fatalf("%s uses forbidden upload label %s", descriptor.Name, label)
+				}
+			}
+		}
+	}
+}
+
+func TestV2029UploadMetricRecorderRejectsUnsafeOrUnboundedLabels(t *testing.T) {
+	ResetStorefrontRuntimeTelemetryForTest()
+	t.Cleanup(ResetStorefrontRuntimeTelemetryForTest)
+	if err := RecordUploadMetric("upload_requests_total", map[string]string{
+		"kind": "stock_sheet", "result": "accepted", "problem_code": "none", "env": "test",
+	}); err != nil {
+		t.Fatalf("RecordUploadMetric valid labels: %v", err)
+	}
+	if err := RecordUploadMetric("upload_requests_total", map[string]string{
+		"kind": "stock_sheet", "result": "accepted", "problem_code": "none", "env": "test",
+		"upload_id": "11111111-1111-4111-8111-111111111111",
+	}); err == nil {
+		t.Fatal("upload_id label accepted")
+	}
+	if err := RecordUploadMetric("upload_requests_total", map[string]string{
+		"kind": "stock_sheet", "result": "accepted", "problem_code": "none", "env": "tenant-11111111-1111-4111-8111-111111111111",
+	}); err == nil {
+		t.Fatal("unbounded environment accepted")
+	}
+	if err := RecordUploadMetric("upload_scan_transitions_total", map[string]string{
+		"kind": "stock_sheet", "state": "customer-controlled-state", "result": "clean", "env": "test",
+	}); err == nil {
+		t.Fatal("unbounded state accepted")
+	}
+	if err := RecordUploadMetric("upload_finalize_rejections_total", map[string]string{
+		"kind": "stock_sheet", "problem_code": "upload.customer_supplied_code", "env": "test",
+	}); err == nil {
+		t.Fatal("unbounded problem code accepted")
+	}
+	samples := StorefrontMetricSamples()
+	if len(samples) != 1 || samples[0].Name != "upload_requests_total" {
+		t.Fatalf("upload metric samples = %#v", samples)
+	}
+}
+
+func TestV2029UploadGaugeRecorderRejectsInvalidValues(t *testing.T) {
+	ResetStorefrontRuntimeTelemetryForTest()
+	t.Cleanup(ResetStorefrontRuntimeTelemetryForTest)
+	if err := RecordUploadGauge("upload_emergency_pause_active", map[string]string{"env": "test"}, 1); err != nil {
+		t.Fatalf("RecordUploadGauge valid value: %v", err)
+	}
+	if err := RecordUploadGauge("upload_emergency_pause_active", map[string]string{"env": "test"}, 2); err == nil {
+		t.Fatal("binary upload gauge accepted value above one")
+	}
+	if err := RecordUploadGauge("upload_scan_queue_oldest_age_seconds", map[string]string{"kind": "stock_sheet", "env": "test"}, -1); err == nil {
+		t.Fatal("upload age gauge accepted negative value")
+	}
+	if err := RecordUploadGauge("upload_requests_total", map[string]string{
+		"kind": "stock_sheet", "result": "accepted", "problem_code": "none", "env": "test",
+	}, 1); err == nil {
+		t.Fatal("counter accepted through upload gauge recorder")
+	}
+}
+
+func TestV2029UploadTelemetryScrubberRejectsPrivateProviderAndContentData(t *testing.T) {
+	valid := map[string]string{
+		"event_name": "upload.scan", "kind": "stock_sheet", "state": "scanning",
+		"result": "clean", "problem_code": "none", "env": "test",
+		"request_id":  "11111111-1111-4111-8111-111111111111",
+		"traceparent": "00-11111111111111111111111111111111-1111111111111111-01",
+	}
+	if err := ValidateUploadTelemetryFields(valid); err != nil {
+		t.Fatalf("valid upload telemetry rejected: %v", err)
+	}
+	for name, fields := range map[string]map[string]string{
+		"signed URL":       {"event_name": "upload.scan", "url": "https://bucket.example.test/object?X-Amz-Signature=secret"},
+		"AWS credential":   {"event_name": "upload.scan", "provider_output": "AKIA1111111111111111"},
+		"content checksum": {"event_name": "upload.scan", "sha256": strings.Repeat("a", 64)},
+		"sheet row":        {"event_name": "upload.scan", "sheet_row": "customer@example.com,9999999999,42"},
+		"scanner reply":    {"event_name": "upload.scan", "scanner_output": "ClamAV 1.4.3/27650 Eicar-Test-Signature FOUND"},
+		"image metadata":   {"event_name": "upload.scan", "exif": "GPSLatitude=19.07"},
+		"actor identifier": {"event_name": "upload.scan", "actor_id": "11111111-1111-4111-8111-111111111111"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := ValidateUploadTelemetryFields(fields); err == nil {
+				t.Fatalf("unsafe upload telemetry accepted: %#v", fields)
+			}
+			scrubbed := ScrubUploadLogFields(fields)
+			for key, value := range scrubbed {
+				if key != "event_name" && value != "[redacted_upload_data]" {
+					t.Fatalf("unsafe field was not redacted: %#v", scrubbed)
+				}
+			}
+		})
+	}
+}
+
 func TestStorefrontMetricDescriptorsCoverOperationalAlertSupportSignals(t *testing.T) {
 	descriptors := RequiredStorefrontMetricDescriptors()
 	byName := map[string]MetricDescriptor{}
@@ -91,7 +221,16 @@ func TestStorefrontMetricDescriptorsCoverOperationalAlertSupportSignals(t *testi
 	}
 
 	required := map[string][]string{
+		"catalog_checkout_snapshot_rejections_total":         {"reason_code"},
+		"catalog_import_apply_failures_total":                {"reason_code"},
+		"catalog_mrp_violation_total":                        {"reason_code"},
+		"catalog_quantity_precision_rejections_total":        {"reason_code"},
+		"catalog_rls_denied_total":                           {"reason_code"},
+		"catalog_visibility_actions_total":                   {"action", "outcome", "reason_code"},
+		"catalog_visibility_audit_failures_total":            {"reason_code"},
 		"storefront_api_rls_force_enabled":                   {"table"},
+		"storefront_api_catalog_snapshot_total":              {"outcome", "reason_code"},
+		"storefront_api_catalog_visibility_total":            {"outcome", "action", "reason_code"},
 		"storefront_api_webhook_receipt_age_seconds":         {"provider", "state", "error_code", "resolution_state", "duplicate", "route_class"},
 		"storefront_api_idempotency_in_progress_age_seconds": {"scope"},
 		"storefront_api_rate_limit_dependency_up":            {"traffic_class"},
@@ -162,15 +301,25 @@ func TestRuntimeStorefrontMetricRecorderCoversDeclaredDescriptorsAndRejectsUndec
 	if err := RecordStorefrontMetric("auth_step_up_denied_total", map[string]string{"action_key": "account_delete", "reason_code": "target_mismatch"}); err == nil {
 		t.Fatalf("non-Storefront metric descriptor must be rejected by Storefront recorder")
 	}
+	if err := RecordStorefrontMetric("catalog_checkout_snapshot_rejections_total", map[string]string{"reason_code": "unbounded_runtime_value"}); err == nil {
+		t.Fatalf("catalog metric recorder must reject unbounded reason codes")
+	}
+	if err := RecordStorefrontMetric("catalog_visibility_actions_total", map[string]string{"action": "unbounded_action", "outcome": "success", "reason_code": "updated"}); err == nil {
+		t.Fatalf("catalog metric recorder must reject unbounded actions")
+	}
+	if err := RecordStorefrontMetric("catalog_visibility_actions_total", map[string]string{"action": "hide", "outcome": "success", "reason_code": "none"}); err != nil {
+		t.Fatalf("catalog visibility success metric must accept bounded none reason: %v", err)
+	}
 }
 
 func TestRuntimeStorefrontMetricRecorderStoresSamplesAndExportsPrometheus(t *testing.T) {
 	ResetStorefrontRuntimeTelemetryForTest()
 
-	for _, name := range []string{
+	counterNames := []string{
 		"storefront_api_http_requests_total",
 		"storefront_api_idempotency_replays_total",
 		"storefront_api_idempotency_conflicts_total",
+		"storefront_api_catalog_snapshot_total",
 		"storefront_api_rls_denials_total",
 		"storefront_api_authz_denials_total",
 		"storefront_api_rate_limited_total",
@@ -179,15 +328,17 @@ func TestRuntimeStorefrontMetricRecorderStoresSamplesAndExportsPrometheus(t *tes
 		"storefront_api_generated_client_contract_drift_total",
 		"storefront_api_rate_limit_policy_sync_total",
 		"storefront_api_openapi_access_total",
-	} {
+	}
+	for _, name := range counterNames {
 		if err := RecordStorefrontMetric(name, storefrontMetricLabelsForTest(name)); err != nil {
 			t.Fatalf("RecordStorefrontMetric(%s) returned error: %v", name, err)
 		}
 	}
-	for _, name := range []string{
+	histogramNames := []string{
 		"storefront_api_http_request_duration_seconds_bucket",
 		"storefront_api_webhook_tenant_resolution_seconds_bucket",
-	} {
+	}
+	for _, name := range histogramNames {
 		if err := RecordStorefrontHistogram(name, storefrontMetricLabelsForTest(name), 0.12); err != nil {
 			t.Fatalf("RecordStorefrontHistogram(%s) returned error: %v", name, err)
 		}
@@ -204,8 +355,9 @@ func TestRuntimeStorefrontMetricRecorderStoresSamplesAndExportsPrometheus(t *tes
 	}
 
 	samples := StorefrontMetricSamples()
-	if len(samples) != 13 {
-		t.Fatalf("StorefrontMetricSamples len = %d, want 13: %#v", len(samples), samples)
+	expectedSamples := len(counterNames) + len(histogramNames)
+	if len(samples) != expectedSamples {
+		t.Fatalf("StorefrontMetricSamples len = %d, want %d: %#v", len(samples), expectedSamples, samples)
 	}
 	text := StorefrontPrometheusMetricText()
 	for _, required := range []string{
@@ -581,6 +733,24 @@ func storefrontMetricLabelsForTest(name string) map[string]string {
 		return map[string]string{"scope": "auth.otp.verify.v1", "outcome": "replayed"}
 	case "storefront_api_idempotency_conflicts_total":
 		return map[string]string{"scope": "auth.otp.verify.v1", "reason": "key_reuse"}
+	case "storefront_api_catalog_snapshot_total":
+		return map[string]string{"outcome": "success", "reason_code": "none"}
+	case "storefront_api_catalog_visibility_total":
+		return map[string]string{"outcome": "success", "action": "hide", "reason_code": "none"}
+	case "catalog_checkout_snapshot_rejections_total":
+		return map[string]string{"reason_code": "stock_unavailable"}
+	case "catalog_import_apply_failures_total":
+		return map[string]string{"reason_code": "publish_not_approved"}
+	case "catalog_mrp_violation_total":
+		return map[string]string{"reason_code": "price_above_mrp"}
+	case "catalog_quantity_precision_rejections_total":
+		return map[string]string{"reason_code": "fixed_scale_required"}
+	case "catalog_rls_denied_total":
+		return map[string]string{"reason_code": "tenant_context_denied"}
+	case "catalog_visibility_actions_total":
+		return map[string]string{"action": "hide", "outcome": "success", "reason_code": "updated"}
+	case "catalog_visibility_audit_failures_total":
+		return map[string]string{"reason_code": "audit_write_failed"}
 	case "storefront_api_rls_denials_total":
 		return map[string]string{"table": "api_audit_log", "operation": "select"}
 	case "storefront_api_authz_denials_total":

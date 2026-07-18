@@ -3,7 +3,7 @@ title = "Zapna secret scanning configuration"
 [extend]
 useDefault = true
 
-[allowlist]
+[[allowlists]]
 description = "False positives for documented placeholders, test fixtures, and generated scanner evidence."
 regexTarget = "line"
 paths = [
@@ -22,4 +22,15 @@ regexes = [
   '''credentials, city/SLA/commercial terms''',
   '''direct provider APIs, web/RAG/vector retrieval''',
   '''API compatibility, internal/closed testing until OQ-010 resolved''',
+]
+
+[[allowlists]]
+description = "Historical V2-024 test-only idempotency fixture false positive."
+condition = "AND"
+regexTarget = "line"
+paths = [
+  '''^services/core/internal/catalog/publish_test\.go$''',
+]
+regexes = [
+  '''publishIdempotencyKey\s*=\s*"publish-route-idempotency-key-001"''',
 ]

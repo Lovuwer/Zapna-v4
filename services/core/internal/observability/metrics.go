@@ -19,6 +19,15 @@ var requiredMetrics = []MetricDescriptor{
 	{Name: "storefront_api_http_request_duration_seconds_bucket", Type: "histogram", Description: "Storefront API request duration histogram.", Labels: []string{"route", "method", "audience"}, Owner: "SRE"},
 	{Name: "storefront_api_idempotency_replays_total", Type: "counter", Description: "Idempotency replay outcomes by scope.", Labels: []string{"scope", "outcome"}, Owner: "Commerce Platform"},
 	{Name: "storefront_api_idempotency_conflicts_total", Type: "counter", Description: "Idempotency conflicts by scope and reason.", Labels: []string{"scope", "reason"}, Owner: "Commerce Platform"},
+	{Name: "storefront_api_catalog_snapshot_total", Type: "counter", Description: "V2-024 checkout snapshot outcomes by bounded outcome and reason code.", Labels: []string{"outcome", "reason_code"}, Owner: "Commerce Platform"},
+	{Name: "storefront_api_catalog_visibility_total", Type: "counter", Description: "V2-024 operator visibility outcomes by bounded action, outcome, and reason code.", Labels: []string{"outcome", "action", "reason_code"}, Owner: "Commerce Platform"},
+	{Name: "catalog_checkout_snapshot_rejections_total", Type: "counter", Description: "V2-024 checkout snapshot rejections by bounded reason code.", Labels: []string{"reason_code"}, Owner: "Commerce Platform"},
+	{Name: "catalog_import_apply_failures_total", Type: "counter", Description: "V2-024 approved catalog publish failures by bounded reason code.", Labels: []string{"reason_code"}, Owner: "Commerce Platform"},
+	{Name: "catalog_mrp_violation_total", Type: "counter", Description: "V2-024 MRP validation rejections by bounded reason code.", Labels: []string{"reason_code"}, Owner: "Commerce Platform"},
+	{Name: "catalog_quantity_precision_rejections_total", Type: "counter", Description: "V2-024 fixed-scale quantity rejections by bounded reason code.", Labels: []string{"reason_code"}, Owner: "Commerce Platform"},
+	{Name: "catalog_rls_denied_total", Type: "counter", Description: "V2-024 tenant-context and RLS denials by bounded reason code.", Labels: []string{"reason_code"}, Owner: "Security"},
+	{Name: "catalog_visibility_actions_total", Type: "counter", Description: "V2-024 visibility actions by bounded action, outcome, and reason code.", Labels: []string{"action", "outcome", "reason_code"}, Owner: "Commerce Platform"},
+	{Name: "catalog_visibility_audit_failures_total", Type: "counter", Description: "V2-024 visibility audit failures by bounded reason code.", Labels: []string{"reason_code"}, Owner: "Security"},
 	{Name: "storefront_api_rls_denials_total", Type: "counter", Description: "Postgres RLS denial count by controlled table and operation.", Labels: []string{"table", "operation"}, Owner: "Security"},
 	{Name: "storefront_api_authz_denials_total", Type: "counter", Description: "Authorization denials by route capability and stable reason.", Labels: []string{"route", "capability", "reason"}, Owner: "Security"},
 	{Name: "storefront_api_rate_limited_total", Type: "counter", Description: "Rate-limit rejections by route and policy key.", Labels: []string{"route", "policy"}, Owner: "SRE"},
@@ -38,6 +47,18 @@ var requiredMetrics = []MetricDescriptor{
 	{Name: "source_truth_guardrail_block_total", Type: "counter", Description: "V2-032 source-truth guardrail assertions blocked by bounded guardrail, result, source spec, and environment labels.", Labels: []string{"guardrail_code", "result", "source_spec", "env"}, Owner: "Security"},
 	{Name: "source_truth_import_pause_active", Type: "gauge", Description: "V2-032 source-truth import emergency pause state as a bounded environment gauge.", Labels: []string{"env"}, Owner: "Security"},
 	{Name: "source_truth_diagnostics_read_total", Type: "counter", Description: "V2-032 case-bound source-truth diagnostics reads by bounded result and environment labels.", Labels: []string{"result", "env"}, Owner: "Support/Security"},
+	{Name: "upload_requests_total", Type: "counter", Description: "V2-029 upload request outcomes by bounded kind, result, problem code, and environment.", Labels: []string{"kind", "result", "problem_code", "env"}, Owner: "Backend/SRE"},
+	{Name: "upload_finalize_rejections_total", Type: "counter", Description: "V2-029 finalize rejections by bounded kind, problem code, and environment.", Labels: []string{"kind", "problem_code", "env"}, Owner: "Backend/SRE"},
+	{Name: "upload_scan_transitions_total", Type: "counter", Description: "V2-029 scanner transitions by bounded kind, state, result, and environment.", Labels: []string{"kind", "state", "result", "env"}, Owner: "Backend/SRE"},
+	{Name: "upload_processing_failures_total", Type: "counter", Description: "V2-029 processing failures by bounded kind, state, problem code, and environment.", Labels: []string{"kind", "state", "problem_code", "env"}, Owner: "Backend/SRE"},
+	{Name: "upload_ready_checks_total", Type: "counter", Description: "V2-029 readiness checks by bounded kind, result, problem code, and environment.", Labels: []string{"kind", "result", "problem_code", "env"}, Owner: "Backend/SRE"},
+	{Name: "upload_emergency_pause_active", Type: "gauge", Description: "V2-029 upload-domain emergency-pause state by environment.", Labels: []string{"env"}, Owner: "SRE"},
+	{Name: "upload_storage_operations_total", Type: "counter", Description: "V2-029 object-storage operations by bounded kind, result, problem code, and environment.", Labels: []string{"kind", "result", "problem_code", "env"}, Owner: "Backend/SRE"},
+	{Name: "upload_scan_queue_oldest_age_seconds", Type: "gauge", Description: "V2-029 oldest queued scan age by bounded kind and environment.", Labels: []string{"kind", "env"}, Owner: "SRE"},
+	{Name: "upload_scanner_up", Type: "gauge", Description: "V2-029 private scanner availability by environment.", Labels: []string{"env"}, Owner: "SRE"},
+	{Name: "upload_scanner_signature_age_seconds", Type: "gauge", Description: "V2-029 scanner signature age in seconds by environment without raw version strings.", Labels: []string{"env"}, Owner: "Security/SRE"},
+	{Name: "upload_scanner_signatures_fresh", Type: "gauge", Description: "V2-029 scanner signature freshness state by environment.", Labels: []string{"env"}, Owner: "Security/SRE"},
+	{Name: "upload_worker_lease_reclaims_total", Type: "counter", Description: "V2-029 expired worker lease reclaim outcomes by bounded kind, result, and environment.", Labels: []string{"kind", "result", "env"}, Owner: "Backend/SRE"},
 	{Name: "api_version_route_requests_total", Type: "counter", Description: "V2-050 route traffic by lifecycle state, client surface, and outcome.", Labels: []string{"route_pattern", "method", "api_major", "route_status", "client_surface", "outcome"}, Owner: "SRE/API Platform"},
 	{Name: "api_version_deprecation_headers_total", Type: "counter", Description: "Deprecated route responses where V2-050 deprecation headers were attached.", Labels: []string{"route_pattern", "method", "api_major"}, Owner: "SRE/API Platform"},
 	{Name: "api_version_sunset_responses_total", Type: "counter", Description: "V2-050 410 sunset responses by route and client surface.", Labels: []string{"route_pattern", "method", "client_surface"}, Owner: "SRE/API Platform"},
@@ -93,6 +114,15 @@ var forbiddenMetricLabels = map[string]struct{}{
 	"bearer_token":    {},
 	"token":           {},
 	"payment_id":      {},
+	"upload_id":       {},
+	"store_id":        {},
+	"outlet_id":       {},
+	"filename":        {},
+	"checksum":        {},
+	"variant_ref":     {},
+	"storage_ref":     {},
+	"object_key":      {},
+	"url":             {},
 }
 
 var authMetricNames = map[string]struct{}{
@@ -240,7 +270,7 @@ func RequiredMetricDescriptors() []MetricDescriptor {
 func RequiredStorefrontMetricDescriptors() []MetricDescriptor {
 	descriptors := []MetricDescriptor{}
 	for _, descriptor := range requiredMetrics {
-		if !strings.HasPrefix(descriptor.Name, "storefront_api_") {
+		if !strings.HasPrefix(descriptor.Name, "storefront_api_") && !strings.HasPrefix(descriptor.Name, "catalog_") {
 			continue
 		}
 		descriptor.Labels = append([]string(nil), descriptor.Labels...)

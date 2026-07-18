@@ -10,6 +10,7 @@ import (
 	"github.com/zapna/core/internal/api"
 	"github.com/zapna/core/internal/audit"
 	"github.com/zapna/core/internal/authz"
+	"github.com/zapna/core/internal/catalog"
 	coredb "github.com/zapna/core/internal/db"
 )
 
@@ -44,7 +45,7 @@ func withRouteTenantAuthorization(record api.RouteRecord, options Options, next 
 			writeProblem(w, r, api.NewProblem(routeAuthorizationProblemCode(err), requestIDFromResponse(w), nil, nil), nil)
 			return
 		}
-		if err := authz.RequireCapability(security.Actor, record.Capability); err != nil {
+		if err := authz.RequireCapability(security.Actor, record.Capability); err != nil && !exactUploadSupportCapabilityDeferred(record, security) {
 			code := routeAuthorizationProblemCode(err)
 			if auditErr := writeAuthorizationDeniedAudit(r, requestIDFromResponse(w), record, security, "authorization.route.denied", code, map[string]any{"authz_outcome": "deny"}, options); auditErr != nil {
 				writeProblem(w, r, api.NewProblem("audit.write_unavailable", requestIDFromResponse(w), nil, nil), nil)
@@ -53,8 +54,31 @@ func withRouteTenantAuthorization(record api.RouteRecord, options Options, next 
 			writeProblem(w, r, api.NewProblem(routeAuthorizationProblemCode(err), requestIDFromResponse(w), nil, nil), nil)
 			return
 		}
+		if required := routeActionCapability(r, record); required != "" && !security.Actor.HasCapability(required) {
+			code := "auth.capability_denied"
+			if auditErr := writeAuthorizationDeniedAudit(r, requestIDFromResponse(w), record, security, "authorization.route.denied", code, map[string]any{"authz_outcome": "deny", "required_capability": required}, options); auditErr != nil {
+				writeProblem(w, r, api.NewProblem("audit.write_unavailable", requestIDFromResponse(w), nil, nil), nil)
+				return
+			}
+			writeProblem(w, r, api.NewProblem(code, requestIDFromResponse(w), nil, nil), nil)
+			return
+		}
 		next(w, r)
 	}
+}
+
+func exactUploadSupportCapabilityDeferred(record api.RouteRecord, security RouteSecurityContext) bool {
+	return record.ObjectPredicate == authz.PredicateTenantUploadScopeOrExactSupportCase &&
+		security.Actor.Type == "platform_member" &&
+		security.Object.ExactUploadSupportGrant != nil
+}
+
+func routeActionCapability(r *http.Request, record api.RouteRecord) string {
+	if record.OperationID != "updateCatalogListingVisibility" || record.Path != "/v1/operator/catalog/listings/{listing_id}/visibility" {
+		return ""
+	}
+	action := catalog.VisibilityAction(strings.TrimSpace(requestJSONFields(r, "action")["action"]))
+	return catalog.VisibilityActionCapability(action)
 }
 
 func withRouteObjectAuthorization(record api.RouteRecord, options Options, next http.HandlerFunc) http.HandlerFunc {
@@ -159,6 +183,9 @@ func defaultLocalRouteSecurityContext(r *http.Request, record api.RouteRecord) R
 	if strings.Trim(authMaterial, "\x00") != "" {
 		actorID = audit.HashValue("route_security_actor", authMaterial)
 	}
+	if strings.HasPrefix(record.Path, "/v1/uploads/") {
+		actorID = "00000000-0000-4000-8000-000000000059"
+	}
 	actor := authz.Actor{
 		ID:                   actorID,
 		Type:                 valueOrUnknown(record.AuthAudience, "actor"),
@@ -174,6 +201,11 @@ func defaultLocalRouteSecurityContext(r *http.Request, record api.RouteRecord) R
 		TenantID:     tenantID,
 		OwnerActorID: actorID,
 		Exists:       true,
+	}
+	if strings.HasPrefix(record.Path, "/v1/uploads/") {
+		object.Type = "upload"
+		object.StoreID = valueOrUnknown(strings.TrimSpace(r.Header.Get("X-Zapna-Store-ID")), "00000000-0000-4000-8000-000000000039")
+		object.OutletID = valueOrUnknown(strings.TrimSpace(r.Header.Get("X-Zapna-Outlet-ID")), "00000000-0000-4000-8000-000000000049")
 	}
 	return RouteSecurityContext{
 		Actor: actor,
@@ -214,7 +246,7 @@ func routeSecurityObjectID(r *http.Request, record api.RouteRecord) string {
 			return value
 		}
 	}
-	for _, name := range []string{"case_id", "challenge_id", "session_id", "target_id"} {
+	for _, name := range []string{"upload_id", "case_id", "challenge_id", "session_id", "target_id"} {
 		if value := strings.TrimSpace(chi.URLParam(r, name)); value != "" {
 			return value
 		}
@@ -241,6 +273,8 @@ func routeSecurityObjectType(record api.RouteRecord) string {
 		return "support_case"
 	case "zapna_local_session_or_case_actor_target":
 		return "auth_session"
+	case authz.PredicateTenantUploadScopeOrExactSupportCase, authz.PredicateUploadOwnerUploaderPending:
+		return "upload"
 	default:
 		return valueOrUnknown(predicate, "api_object")
 	}

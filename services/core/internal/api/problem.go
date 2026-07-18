@@ -1,6 +1,10 @@
 package api
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/zapna/core/internal/uploadcontract"
+)
 
 const ProblemContentType = "application/problem+json"
 
@@ -121,12 +125,20 @@ func V2026AuthProblemCodeSpecs() []ProblemCodeSpec {
 }
 
 func ProblemCodeSpecs() []ProblemCodeSpec {
-	return appendUniqueProblemSpecs(BaseProblemCodeSpecs(), V2026AuthProblemCodeSpecs())
+	return mergeProblemSpecGroups(
+		BaseProblemCodeSpecs(),
+		catalogProblemCodeSpecs(),
+		uploadProblemCodeSpecs(),
+		V2026AuthProblemCodeSpecs(),
+	)
 }
 
 func ProblemEnvelopeCodeSpecs() []ProblemCodeSpec {
-	return appendUniqueProblemSpecs(
-		appendUniqueProblemSpecs(nonV2026AuthProblemSpecs(BaseProblemCodeSpecs()), internalAPIProblemCodeSpecs()),
+	return mergeProblemSpecGroups(
+		nonV2026AuthProblemSpecs(BaseProblemCodeSpecs()),
+		internalAPIProblemCodeSpecs(),
+		catalogProblemCodeSpecs(),
+		uploadProblemCodeSpecs(),
 		V2026AuthProblemCodeSpecs(),
 	)
 }
@@ -188,19 +200,53 @@ func internalAPIProblemCodeSpecs() []ProblemCodeSpec {
 	}
 }
 
-func appendUniqueProblemSpecs(primary []ProblemCodeSpec, additional []ProblemCodeSpec) []ProblemCodeSpec {
-	seen := make(map[string]struct{}, len(primary)+len(additional))
-	merged := make([]ProblemCodeSpec, 0, len(primary)+len(additional))
-	for _, spec := range primary {
-		seen[spec.Code] = struct{}{}
-		merged = append(merged, spec)
+func catalogProblemCodeSpecs() []ProblemCodeSpec {
+	return []ProblemCodeSpec{
+		{Code: "catalog.listing_not_found", Title: "Not found", Status: 404, Detail: "The requested catalog listing was not found."},
+		{Code: "catalog.listing_not_published", Title: "Not found", Status: 404, Detail: "The requested catalog listing is not published."},
+		{Code: "catalog.price_above_mrp", Title: "Invalid catalog price", Status: 409, Detail: "The catalog selling price cannot exceed MRP."},
+		{Code: "catalog.stock_unavailable", Title: "Stock unavailable", Status: 409, Detail: "Requested stock is unavailable."},
+		{Code: "catalog.stock_unknown", Title: "Stock unknown", Status: 409, Retryable: true, Detail: "Current stock state is unknown."},
+		{Code: "catalog.stale_version", Title: "Stale catalog version", Status: 409, Retryable: true, Detail: "The catalog version is stale."},
+		{Code: "catalog.wrong_store_or_outlet", Title: "Not found", Status: 404, Detail: "The requested catalog listing is not in this store or outlet scope."},
+		{Code: "catalog.publish_not_approved", Title: "Publish not approved", Status: 409, Detail: "Catalog publish approval has not been recorded."},
+		{Code: "catalog.feature_disabled", Title: "Not found", Status: 404, Detail: "Published catalog reads are disabled."},
 	}
-	for _, spec := range additional {
-		if _, exists := seen[spec.Code]; exists {
-			continue
+}
+
+func uploadProblemCodeSpecs() []ProblemCodeSpec {
+	uploadSpecs := uploadcontract.ProblemSpecs()
+	specs := make([]ProblemCodeSpec, 0, len(uploadSpecs))
+	for _, spec := range uploadSpecs {
+		specs = append(specs, ProblemCodeSpec{
+			Code:      string(spec.Code),
+			Title:     spec.Title,
+			Status:    spec.Status,
+			Retryable: spec.Retryable,
+			Detail:    spec.Detail,
+		})
+	}
+	return specs
+}
+
+func mergeProblemSpecGroups(groups ...[]ProblemCodeSpec) []ProblemCodeSpec {
+	total := 0
+	for _, group := range groups {
+		total += len(group)
+	}
+	seen := make(map[string]ProblemCodeSpec, total)
+	merged := make([]ProblemCodeSpec, 0, total)
+	for _, group := range groups {
+		for _, spec := range group {
+			if existing, exists := seen[spec.Code]; exists {
+				if existing != spec {
+					panic(fmt.Sprintf("conflicting problem specification for %q", spec.Code))
+				}
+				continue
+			}
+			seen[spec.Code] = spec
+			merged = append(merged, spec)
 		}
-		seen[spec.Code] = struct{}{}
-		merged = append(merged, spec)
 	}
 	return merged
 }

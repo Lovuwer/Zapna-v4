@@ -39,17 +39,28 @@ func (g TargetHashGuard) VerifyConsumedTargetHash(ctx context.Context, request T
 	if err != nil || !decision.Allowed {
 		return Target{}, decision, err
 	}
-	matches, err := VerifyTargetHash(ctx, g.peppers, target, storedTargetHash)
+	decision, err = verifyStoredTargetHash(ctx, g.peppers, target, storedTargetHash)
+	if err != nil || !decision.Allowed {
+		return Target{}, decision, err
+	}
+	return target, decision, nil
+}
+
+// verifyStoredTargetHash is the single policy owner for persisted target-hash
+// verification. Malformed or mismatched stored hashes are authorization
+// mismatches; only a pepper dependency outage is operationally unavailable.
+func verifyStoredTargetHash(ctx context.Context, peppers PepperProvider, target Target, storedTargetHash string) (AuthorizationDecision, error) {
+	matches, err := VerifyTargetHash(ctx, peppers, target, storedTargetHash)
 	if err != nil {
 		if errors.Is(err, ErrPepperUnavailable) {
-			return Target{}, TargetHashUnavailableDecision(err), err
+			return TargetHashUnavailableDecision(err), err
 		}
-		return Target{}, targetMismatchDecision("stored_target_hash_invalid"), nil
+		return targetMismatchDecision("stored_target_hash_invalid"), nil
 	}
 	if !matches {
-		return Target{}, targetMismatchDecision("stored_target_hash_mismatch"), nil
+		return targetMismatchDecision("stored_target_hash_mismatch"), nil
 	}
-	return target, allowAuthorization(string(EventAuthStepUpConsumed), map[string]any{
+	return allowAuthorization(string(EventAuthStepUpConsumed), map[string]any{
 		"target_binding": target.Binding,
 		"target_hash":    "verified",
 	}), nil

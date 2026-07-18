@@ -1,0 +1,765 @@
+import { createHash, createPrivateKey, randomBytes, X509Certificate } from "node:crypto";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import process from "node:process";
+import { createRequire } from "node:module";
+
+import { dockerComposePrefix, type ComposeTarget } from "./upload-rc-compose.ts";
+import { uploadRCDeploymentSecretEnvironment, uploadRCSyntheticStartStackServices } from "./upload-rc-contract.ts";
+import { renderSyntheticComposeOverride, requireCanonicalSyntheticBaseComposePath, requireCanonicalSyntheticTestComposePath, type SyntheticOverrideReport } from "./upload-rc-synthetic-compose.ts";
+import {
+  freezeSyntheticComposeAuthority,
+  requireSyntheticAuthorityProof,
+  type FrozenSyntheticComposeAuthority,
+  type SyntheticAuthorityProof,
+  type SyntheticComposeAuthorityProof,
+  validateSyntheticComposeAuthority,
+  withMaterializedSyntheticComposeAuthority,
+} from "./upload-rc-synthetic-authority.ts";
+import { generateSyntheticInstanceID, requireSyntheticInstanceID, syntheticComposeProjectName, uploadRCSyntheticAuthorityFiles, uploadRCSyntheticGeneratedFiles, uploadRCSyntheticSecretFiles } from "./upload-rc-synthetic-contract.ts";
+import { canonicalExternalReportPath, canonicalExternalRoot, requireDistinctNonAncestorRoots } from "./upload-rc-external-paths.ts";
+import { executeOpenBaoProvision } from "./upload-rc-operator.ts";
+import { type FixedCommand, type FixedCommandResult, runFixedCommand, sanitizedDeploymentToolEnvironment } from "./upload-rc-process.ts";
+import { operatorReport, type OperatorPhase, type OperatorReport, writeOperatorReportFile } from "./upload-rc-report.ts";
+import { parseAttendedOpenBaoInput } from "./upload-rc-secrets.ts";
+import {
+  requireSeaweedRuntimeProof,
+  requireExactSeaweedComposeImageID,
+  seaweedPatchImageBinaryHashCommand,
+  seaweedPatchImageInspectCommand,
+  seaweedRuntimeBinaryHashCommand,
+  seaweedRuntimeImageInspectCommand,
+  type SeaweedRuntimeProof,
+  verifySeaweedRuntimeComposeOutput,
+  verifySeaweedRuntimeImageInspectionOutput,
+  verifyWeedBinarySHA256Output,
+  verifySeaweedPatchImageInspectionOutput,
+  verifySeaweedPatchProvenance,
+} from "./upload-rc-seaweed-patch.ts";
+
+const forge = createRequire(import.meta.url)("node-forge");
+const maximumSyntheticFixtureBytes = 64 * 1024;
+const exactSyntheticProviderEnvironment = "ZAPNA_TEST_S3_BUCKET=zapna-private-uploads\nZAPNA_TEST_S3_KMS_KEY_ID=zapna-v2-029-upload\n";
+const syntheticCASubject = "CN=SYNTHETIC Zapna V2-029 Test CA\nO=SYNTHETIC TEST ONLY";
+
+export { uploadRCSyntheticGeneratedFiles, uploadRCSyntheticSecretFiles } from "./upload-rc-synthetic-contract.ts";
+
+type SyntheticFixtureDependencies = {
+  generatePKI?: typeof generateSyntheticPKI;
+};
+
+export type SyntheticStackOptions = ComposeTarget & {
+  secretsRoot: string;
+  reportFile: string;
+  repoRoot: string;
+};
+
+export type SyntheticRuntimeContext = {
+  root: string;
+  instanceID: string;
+  authority: FrozenSyntheticComposeAuthority;
+  target: ComposeTarget & { composeProfiles: readonly string[]; projectName: string };
+  environment: NodeJS.ProcessEnv;
+};
+
+type SyntheticStackDependencies = {
+  run: (command: FixedCommand) => FixedCommandResult;
+  provisionOpenBao: typeof executeOpenBaoProvision;
+  removeRoot: (path: string) => void;
+  verifyComposeOverride: (baseComposePath: string, testComposePath: string, syntheticRoot: string) => SyntheticOverrideReport;
+};
+
+const defaultSyntheticStackDependencies: SyntheticStackDependencies = {
+  run: runFixedCommand,
+  provisionOpenBao: executeOpenBaoProvision,
+  removeRoot: (path) => rmSync(path, { recursive: true }),
+  verifyComposeOverride: renderSyntheticComposeOverride,
+};
+
+export function generateSyntheticFixtureRoot(out: string, repoRoot: string, dependencies: SyntheticFixtureDependencies = {}): string {
+  const root = canonicalExternalRoot(out, repoRoot, { mustExist: false, requireEmpty: true });
+  let accepted = false;
+  try {
+    mkdirSync(root, { recursive: false, mode: 0o700 });
+    accepted = true;
+  } catch (error) {
+    if (!isAlreadyExists(error)) throw error;
+    accepted = true;
+  }
+  try {
+    if (process.platform !== "win32") chmodSync(root, 0o700);
+    const pki = (dependencies.generatePKI ?? generateSyntheticPKI)();
+    writeSecret(root, "internal_ca_cert.pem", pki.caCertificate);
+    for (const service of ["seaweed", "storage_ingress", "openbao", "core_internal", "nginx_public", "nginx_origin_client"] as const) {
+      writeSecret(root, `${service}_tls_cert.pem`, pki.services[service].certificate);
+      writeSecret(root, `${service}_tls_key.pem`, pki.services[service].privateKey);
+    }
+    writeSecret(root, "postgres_password", `${syntheticSecret(48)}\n`);
+    writeSecret(root, "postgres_app_password", `${syntheticSecret(48)}\n`);
+    writeSecret(root, "upload_variant_origin_token", `${syntheticSecret(48)}\n`);
+    writeSecret(root, "upload_s3_credentials", `[default]\naws_access_key_id=${syntheticAccessKey()}\naws_secret_access_key=${syntheticSecret(64)}\n`);
+    writeSecret(root, "upload_provider_environment", "ZAPNA_TEST_S3_BUCKET=zapna-private-uploads\nZAPNA_TEST_S3_KMS_KEY_ID=zapna-v2-029-upload\n");
+    writeSecret(root, "upload_storage_ref_keyring.json", jsonLine({
+      schema_version: "v2-029.storage-reference-keyring.v1",
+      synthetic: true,
+      primary: { id: "synthetic-primary", key_base64: randomBytes(32).toString("base64") },
+      decrypt_only: [{ id: "synthetic-decrypt-only", key_base64: randomBytes(32).toString("base64") }],
+    }));
+    writeSecret(root, "synthetic-openbao-bootstrap.json", jsonLine({
+      schema_version: "v2-029.synthetic-openbao-bootstrap.v1",
+      synthetic: true,
+      key_shares: 1,
+      key_threshold: 1,
+    }));
+    writeSecret(root, "synthetic-fixture.json", jsonLine({
+      schema_version: "v2-029.synthetic-fixture.v1",
+      synthetic: true,
+      synthetic_instance_id: generateSyntheticInstanceID(),
+    }));
+    return root;
+  } catch (error) {
+    if (accepted) rmSync(root, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export function executeSyntheticTestUp(options: SyntheticStackOptions, dependencies: Partial<SyntheticStackDependencies> = {}): OperatorReport {
+  const active = { ...defaultSyntheticStackDependencies, ...dependencies };
+  const reportTarget = canonicalExternalReportPath(options.reportFile, options.repoRoot);
+  const canonicalRoot = canonicalExternalRoot(options.secretsRoot, options.repoRoot, { mustExist: true });
+  requireDistinctNonAncestorRoots(canonicalRoot, reportTarget.root);
+  const [baseComposePath, testComposePath] = exactSyntheticComposePaths(options);
+  const environment = syntheticComposeEnvironment(canonicalRoot);
+  const phases: OperatorPhase[] = [];
+  if (readdirSync(canonicalRoot).length === 0) generateSyntheticFixtureRoot(canonicalRoot, options.repoRoot);
+  const fixture = validateSyntheticFixture(canonicalRoot, options.repoRoot, false);
+  const syntheticInstanceID = fixture.instanceID;
+  phases.push(successPhase("synthetic.fixtures_prepared"));
+
+  let overrideReport: SyntheticOverrideReport;
+  try {
+    requireCanonicalSyntheticBaseComposePath(baseComposePath, options.repoRoot);
+    overrideReport = active.verifyComposeOverride(baseComposePath, testComposePath, canonicalRoot);
+  } catch {
+    overrideReport = {
+      schema_version: "v2-029.compose-policy.v1",
+      ok: false,
+      service_names: [],
+      image_refs: [],
+      failed_rule_ids: ["compose.render"],
+      checks: [],
+      baseComposeJSON: "",
+      mergedComposeJSON: "",
+    };
+  }
+  phases.push({ phase_id: "synthetic.test_override_verified", ok: overrideReport.ok, exit_code: overrideReport.ok ? 0 : 1 });
+  if (!overrideReport.ok) {
+    const report = syntheticOperatorReport("test-up", phases, syntheticInstanceID);
+    writeOperatorReportFile(reportTarget.path, report);
+    return report;
+  }
+
+  let authority: FrozenSyntheticComposeAuthority;
+  try {
+    authority = freezeSyntheticComposeAuthority(canonicalRoot, syntheticInstanceID, overrideReport, options.repoRoot);
+    phases.push(successPhase("synthetic.compose_authority_frozen"));
+  } catch {
+    phases.push({ phase_id: "synthetic.compose_authority_frozen", ok: false, exit_code: 1 });
+    const report = syntheticOperatorReport("test-up", phases, syntheticInstanceID);
+    writeOperatorReportFile(reportTarget.path, report);
+    return report;
+  }
+  const withMergedAuthority = <T>(
+    callback: (target: ComposeTarget & { composeProfiles: readonly string[]; projectName: string }) => T,
+  ): T => withMaterializedSyntheticComposeAuthority(
+    authority,
+    "merged",
+    canonicalRoot,
+    options.repoRoot,
+    (path) => callback(syntheticComposeTarget(options, canonicalRoot, [path])),
+  );
+  const runComposeRequired = (phaseID: string, profiles: readonly string[], tail: string[]): FixedCommandResult =>
+    withMergedAuthority((target) => runRequired(
+      active.run,
+      phases,
+      syntheticComposeCommand(target, environment, phaseID, profiles, tail),
+    ));
+  const runComposeVerified = <T>(
+    phaseID: string,
+    profiles: readonly string[],
+    tail: string[],
+    verify: (stdout: string) => T,
+  ): T => withMergedAuthority((target) => runVerifiedPhase(
+    active.run,
+    phases,
+    syntheticComposeCommand(target, environment, phaseID, profiles, tail),
+    verify,
+  ));
+  let fixtureAuthoritySHA256: string | undefined;
+
+  try {
+    let seaweedProvenance: ReturnType<typeof verifySeaweedPatchProvenance>;
+    try {
+      seaweedProvenance = verifySeaweedPatchProvenance(options.repoRoot);
+      phases.push(successPhase("synthetic.seaweed_patch_source_verified"));
+    } catch {
+      phases.push({ phase_id: "synthetic.seaweed_patch_source_verified", ok: false, exit_code: 1 });
+      throw new Error("synthetic Seaweed patch source is invalid");
+    }
+    runComposeRequired("synthetic.seaweed_patch_built", [], ["build", "--pull=false", "seaweed"]);
+    const seaweedImageID = runVerifiedPhase(active.run, phases, seaweedPatchImageInspectCommand(environment, "synthetic.seaweed_patch_image_verified"), (stdout) =>
+      verifySeaweedPatchImageInspectionOutput(stdout, seaweedProvenance));
+    const builtBinarySHA256 = runVerifiedPhase(
+      active.run,
+      phases,
+      seaweedPatchImageBinaryHashCommand(environment, "synthetic.seaweed_built_binary_verified", seaweedImageID),
+      verifyWeedBinarySHA256Output,
+    );
+    runComposeRequired("synthetic.openbao_started", ["operator-bootstrap"], ["up", "-d", "--wait", "openbao"]);
+    runComposeRequired("synthetic.openbao_zero_swap_verified", ["operator-bootstrap"], ["exec", "-T", "openbao", "/bin/sh", "-ec", 'test "$(cat /sys/fs/cgroup/memory.swap.current)" = 0 && test "$(cat /sys/fs/cgroup/memory.swap.max)" = 0']);
+    const initialized = runComposeRequired("synthetic.openbao_initialized", ["operator-bootstrap"], ["exec", "-T", "openbao", "bao", "operator", "init", "-key-shares=1", "-key-threshold=1", "-format=json"]);
+    const attendedInput = parseSyntheticOpenBaoInit(initialized.stdout);
+    const runtimeTokenPath = join(canonicalRoot, uploadRCSyntheticSecretFiles.openbao_transit_token);
+    const provisioned = withMergedAuthority((target) => active.provisionOpenBao({
+        ...target,
+        composeEnvironment: environment,
+        runtimeTokenPath,
+        attendedInput,
+      }));
+    phases.push({ phase_id: "synthetic.openbao_provisioned", ok: provisioned.ok, exit_code: provisioned.ok ? 0 : 1 });
+    if (!provisioned.ok) throw new Error("synthetic OpenBao provisioning failed");
+    if (process.platform !== "win32") chmodSync(runtimeTokenPath, 0o644);
+    fixtureAuthoritySHA256 = validateSyntheticFixture(
+      canonicalRoot,
+      options.repoRoot,
+      true,
+      authority.proof,
+    ).fixtureAuthoritySHA256;
+
+    runComposeRequired("synthetic.storage_bootstrap_started", ["operator-bootstrap"], ["up", "-d", "--wait", "seaweed-bootstrap"]);
+    runComposeVerified("synthetic.seaweed_bootstrap_image_verified", ["operator-bootstrap"], ["images", "-q", "seaweed-bootstrap"], (stdout) =>
+      requireExactSeaweedComposeImageID(stdout, seaweedImageID));
+    runComposeRequired("synthetic.storage_policy_applied", ["operator-bootstrap"], ["run", "--no-deps", "--rm", "storage-provision"]);
+    runComposeRequired("synthetic.storage_bootstrap_stopped", ["operator-bootstrap"], ["stop", "seaweed-bootstrap"]);
+    runComposeRequired("synthetic.storage_bootstrap_removed", ["operator-bootstrap"], ["rm", "-f", "seaweed-bootstrap"]);
+    runComposeRequired("synthetic.stack_started", ["verification"], ["up", "-d", "--wait", "openbao", ...uploadRCSyntheticStartStackServices]);
+    const runtimeContainerID = runComposeVerified(
+      "synthetic.seaweed_runtime_container_recorded",
+      [],
+      ["ps", "--no-trunc", "--format", "json", "seaweed"],
+      (stdout) => verifySeaweedRuntimeComposeOutput(stdout, {
+        projectName: syntheticComposeProjectName(canonicalRoot),
+        containerName: `${syntheticComposeProjectName(canonicalRoot)}-seaweed-1`,
+      }),
+    );
+    const runtimeImageID = runVerifiedPhase(
+      active.run,
+      phases,
+      seaweedRuntimeImageInspectCommand(environment, "synthetic.seaweed_runtime_image_verified", runtimeContainerID),
+      (stdout) => verifySeaweedRuntimeImageInspectionOutput(stdout, runtimeContainerID),
+    );
+    const runtimeInspectionCommand = seaweedPatchImageInspectCommand(environment, "synthetic.seaweed_runtime_labels_verified");
+    runtimeInspectionCommand.argv[runtimeInspectionCommand.argv.length - 1] = runtimeImageID;
+    runVerifiedPhase(
+      active.run,
+      phases,
+      runtimeInspectionCommand,
+      (stdout) => {
+        const value = verifySeaweedPatchImageInspectionOutput(stdout, seaweedProvenance);
+        if (value !== runtimeImageID) throw new Error("synthetic Seaweed runtime labels are invalid");
+        return value;
+      },
+    );
+    const runtimeBinarySHA256 = runVerifiedPhase(
+      active.run,
+      phases,
+      seaweedRuntimeBinaryHashCommand(environment, "synthetic.seaweed_runtime_binary_verified", runtimeContainerID),
+      (stdout) => {
+        const value = verifyWeedBinarySHA256Output(stdout);
+        if (value !== builtBinarySHA256) throw new Error("synthetic Seaweed runtime binary differs from trusted build");
+        return value;
+      },
+    );
+    const seaweedRuntimeProof = requireSeaweedRuntimeProof({
+      container_id: runtimeContainerID,
+      built_image_id: seaweedImageID,
+      running_image_id: runtimeImageID,
+      weed_binary_sha256: runtimeBinarySHA256,
+    });
+    const finalFixture = validateSyntheticFixture(canonicalRoot, options.repoRoot, true, authority.proof);
+    if (fixtureAuthoritySHA256 === undefined || finalFixture.fixtureAuthoritySHA256 !== fixtureAuthoritySHA256) {
+      throw new Error("synthetic fixture authority changed during stack-up");
+    }
+    const syntheticAuthorityProof = requireSyntheticAuthorityProof({
+      ...authority.proof,
+      fixture_authority_sha256: fixtureAuthoritySHA256,
+    });
+    const report = syntheticOperatorReport(
+      "test-up",
+      phases,
+      syntheticInstanceID,
+      seaweedRuntimeProof,
+      syntheticAuthorityProof,
+    );
+    writeOperatorReportFile(reportTarget.path, report);
+    return report;
+  } catch {
+    if (phases.every((phase) => phase.ok)) phases.push(resultPhase("synthetic.lifecycle_failed", 1));
+    let stopped: FixedCommandResult;
+    try {
+      stopped = withMergedAuthority((target) => safeRun(
+        active.run,
+        syntheticComposeCommand(target, environment, "synthetic.rollback_stack_stopped", ["operator-bootstrap", "verification"], ["down", "--volumes", "--remove-orphans"]),
+      ));
+    } catch {
+      stopped = { exitCode: 1, stdout: "" };
+    }
+    phases.push(resultPhase("synthetic.rollback_stack_stopped", stopped.exitCode));
+    const removed = stopped.exitCode === 0 && removeValidatedFixtureRoot(canonicalRoot, options.repoRoot, active.removeRoot);
+    phases.push({ phase_id: "synthetic.rollback_secrets_removed", ok: removed, exit_code: removed ? 0 : 1 });
+    const report = syntheticOperatorReport("test-up", phases, syntheticInstanceID);
+    writeOperatorReportFile(reportTarget.path, report);
+    return report;
+  }
+}
+
+export function executeSyntheticTestDown(options: SyntheticStackOptions, dependencies: Partial<SyntheticStackDependencies> = {}): OperatorReport {
+  const active = { ...defaultSyntheticStackDependencies, ...dependencies };
+  const reportTarget = canonicalExternalReportPath(options.reportFile, options.repoRoot);
+  const canonicalRoot = canonicalExternalRoot(options.secretsRoot, options.repoRoot, { mustExist: true });
+  requireDistinctNonAncestorRoots(canonicalRoot, reportTarget.root);
+  const environment = syntheticComposeEnvironment(canonicalRoot);
+  const phases: OperatorPhase[] = [];
+  const markerInstanceID = tryReadSyntheticFixtureInstanceID(canonicalRoot);
+  const fixture = tryValidateSyntheticFixtureForCleanup(canonicalRoot, options.repoRoot);
+  const authorityVerified = fixture?.authority !== undefined;
+  phases.push({ phase_id: "synthetic.cleanup_authority_verified", ok: authorityVerified, exit_code: authorityVerified ? 0 : 1 });
+  if (!authorityVerified || fixture === undefined || fixture.authority === undefined) {
+    const report = syntheticOperatorReport("test-down", phases, fixture?.instanceID ?? markerInstanceID);
+    writeOperatorReportFile(reportTarget.path, report);
+    return report;
+  }
+  let stopped: FixedCommandResult;
+  try {
+    stopped = withMaterializedSyntheticComposeAuthority(
+      fixture.authority,
+      "base",
+      canonicalRoot,
+      options.repoRoot,
+      (path) => safeRun(
+        active.run,
+        syntheticComposeCommand(
+          syntheticComposeTarget(options, canonicalRoot, [path]),
+          environment,
+          "synthetic.stack_stopped",
+          ["operator-bootstrap", "verification"],
+          ["down", "--volumes", "--remove-orphans"],
+        ),
+      ),
+    );
+  } catch {
+    stopped = { exitCode: 1, stdout: "" };
+  }
+  phases.push(resultPhase("synthetic.stack_stopped", stopped.exitCode));
+  const removed = stopped.exitCode === 0 && removeValidatedFixtureRoot(canonicalRoot, options.repoRoot, active.removeRoot);
+  phases.push({ phase_id: "synthetic.secrets_removed", ok: removed, exit_code: removed ? 0 : 1 });
+  const report = syntheticOperatorReport("test-down", phases, fixture?.instanceID ?? markerInstanceID);
+  writeOperatorReportFile(reportTarget.path, report);
+  return report;
+}
+
+export function validateSyntheticFixtureRoot(
+  root: string,
+  repoRoot: string,
+  runtimeTokenRequired: boolean,
+  expectedProof?: SyntheticAuthorityProof,
+): string {
+  const expected = expectedProof === undefined ? undefined : requireSyntheticAuthorityProof(expectedProof);
+  return validateSyntheticFixture(root, repoRoot, runtimeTokenRequired, expected, expected?.fixture_authority_sha256).root;
+}
+
+export function loadSyntheticRuntimeContext(
+  options: SyntheticStackOptions,
+  expectedProof?: SyntheticAuthorityProof,
+): SyntheticRuntimeContext {
+  const canonicalRoot = canonicalExternalRoot(options.secretsRoot, options.repoRoot, { mustExist: true });
+  const [baseComposePath, testComposePath] = exactSyntheticComposePaths(options);
+  requireCanonicalSyntheticBaseComposePath(baseComposePath, options.repoRoot);
+  requireCanonicalSyntheticTestComposePath(testComposePath, options.repoRoot);
+  const expected = expectedProof === undefined ? undefined : requireSyntheticAuthorityProof(expectedProof);
+  const fixture = validateSyntheticFixture(canonicalRoot, options.repoRoot, true, expected, expected?.fixture_authority_sha256);
+  if (fixture.authority === undefined) throw new Error("synthetic Compose authority is unavailable");
+  return {
+    root: canonicalRoot,
+    instanceID: fixture.instanceID,
+    authority: fixture.authority,
+    target: syntheticComposeTarget(options, canonicalRoot, [fixture.authority.mergedPath]),
+    environment: syntheticComposeEnvironment(canonicalRoot),
+  };
+}
+
+type ValidatedSyntheticFixture = {
+  root: string;
+  instanceID: string;
+  fixtureAuthoritySHA256: string;
+  authority?: FrozenSyntheticComposeAuthority;
+};
+
+function validateSyntheticFixture(
+  root: string,
+  repoRoot: string,
+  runtimeTokenRequired: boolean,
+  expectedComposeProof?: SyntheticComposeAuthorityProof,
+  expectedFixtureAuthoritySHA256?: string,
+): ValidatedSyntheticFixture {
+  const canonical = canonicalExternalRoot(root, repoRoot, { mustExist: true });
+  const inventory = readdirSync(canonical).sort();
+  const authorityFileNames = Object.values(uploadRCSyntheticAuthorityFiles).sort();
+  const authorityEntryCount = authorityFileNames.filter((name) => inventory.includes(name)).length;
+  if (authorityEntryCount !== 0 && authorityEntryCount !== authorityFileNames.length) throw new Error("synthetic fixture inventory is invalid");
+  const fixtureFileNames = [
+    ...uploadRCSyntheticGeneratedFiles,
+    ...(runtimeTokenRequired ? [uploadRCSyntheticSecretFiles.openbao_transit_token] : []),
+  ].sort();
+  const expected = [
+    ...fixtureFileNames,
+    ...(authorityEntryCount === authorityFileNames.length ? authorityFileNames : []),
+  ].sort();
+  if (JSON.stringify(inventory) !== JSON.stringify(expected)) throw new Error("synthetic fixture inventory is invalid");
+  if (process.platform !== "win32" && (lstatSync(canonical).mode & 0o077) !== 0) throw new Error("synthetic fixture root permissions are unsafe");
+  for (const filename of expected) {
+    const stat = lstatSync(join(canonical, filename));
+    const authorityEntry = authorityFileNames.includes(filename);
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.size < 1 || (!authorityEntry && stat.size > maximumSyntheticFixtureBytes)) throw new Error("synthetic fixture entry is invalid");
+    if (process.platform !== "win32" &&
+      (stat.mode & 0o777) !== (authorityEntry ? 0o400 : 0o644)) {
+      throw new Error("synthetic fixture permissions are unsafe");
+    }
+  }
+  const instanceID = readSyntheticFixtureInstanceID(canonical);
+  const bootstrap = parseJSONFile(join(canonical, "synthetic-openbao-bootstrap.json"));
+  if (!isObject(bootstrap) || bootstrap.schema_version !== "v2-029.synthetic-openbao-bootstrap.v1" || bootstrap.synthetic !== true || bootstrap.key_shares !== 1 || bootstrap.key_threshold !== 1 || Object.keys(bootstrap).length !== 4) throw new Error("synthetic bootstrap fixture is invalid");
+  const keyring = parseJSONFile(join(canonical, "upload_storage_ref_keyring.json"));
+  validateSyntheticKeyring(keyring);
+  validateSyntheticFileSecret(readFileSync(join(canonical, "postgres_password"), "utf8"), "synthetic Postgres secret");
+  validateSyntheticFileSecret(readFileSync(join(canonical, "postgres_app_password"), "utf8"), "synthetic Postgres app secret");
+  validateSyntheticFileSecret(readFileSync(join(canonical, "upload_variant_origin_token"), "utf8"), "synthetic variant-origin token");
+  validateSyntheticS3Credentials(readFileSync(join(canonical, "upload_s3_credentials"), "utf8"));
+  if (readFileSync(join(canonical, "upload_provider_environment"), "utf8") !== exactSyntheticProviderEnvironment) throw new Error("synthetic provider environment is invalid");
+  const ca = new X509Certificate(readFileSync(join(canonical, "internal_ca_cert.pem")));
+  if (!ca.ca || ca.subject !== syntheticCASubject || ca.issuer !== syntheticCASubject || !ca.verify(ca.publicKey)) throw new Error("synthetic certificate authority is invalid");
+  for (const [name, host] of [["seaweed", "seaweed"], ["storage_ingress", "storage-ingress"], ["openbao", "openbao"], ["core_internal", "zapna-variant-origin.internal"], ["nginx_public", "images.example.test"], ["nginx_origin_client", "nginx-origin.internal"]]) {
+    const certificate = new X509Certificate(readFileSync(join(canonical, `${name}_tls_cert.pem`)));
+    const privateKey = createPrivateKey(readFileSync(join(canonical, `${name}_tls_key.pem`)));
+    if (!certificate.subject.includes("O=SYNTHETIC TEST ONLY") || !certificate.checkHost(host) || !certificate.verify(ca.publicKey) || !certificate.checkPrivateKey(privateKey)) throw new Error("synthetic service certificate is invalid");
+  }
+  if (runtimeTokenRequired) validateSyntheticRuntimeToken(readFileSync(join(canonical, uploadRCSyntheticSecretFiles.openbao_transit_token), "utf8"));
+  const fixtureAuthoritySHA256 = syntheticFixtureAuthoritySHA256(canonical, fixtureFileNames);
+  if (expectedFixtureAuthoritySHA256 !== undefined &&
+    (!/^[a-f0-9]{64}$/.test(expectedFixtureAuthoritySHA256) || fixtureAuthoritySHA256 !== expectedFixtureAuthoritySHA256)) {
+    throw new Error("synthetic fixture authority changed from original proof");
+  }
+  const composeProof = expectedComposeProof === undefined ? undefined : {
+    base_sha256: expectedComposeProof.base_sha256,
+    merged_sha256: expectedComposeProof.merged_sha256,
+  };
+  const authority = authorityEntryCount === authorityFileNames.length
+    ? validateSyntheticComposeAuthority(canonical, instanceID, repoRoot, composeProof)
+    : undefined;
+  return authority === undefined
+    ? { root: canonical, instanceID, fixtureAuthoritySHA256 }
+    : { root: canonical, instanceID, fixtureAuthoritySHA256, authority };
+}
+
+export function exactSyntheticComposePaths(options: SyntheticStackOptions): [string, string] {
+  const composePaths = options.composePaths ?? [];
+  if (composePaths.length !== 2 || composePaths[0] !== options.composePath || composePaths[0] === composePaths[1]) {
+    throw new Error("synthetic Compose path contract is invalid");
+  }
+  return [composePaths[0], composePaths[1]];
+}
+
+export function syntheticComposeTarget(options: SyntheticStackOptions, canonicalRoot: string, composePaths: readonly string[]): ComposeTarget & { composeProfiles: readonly string[]; projectName: string } {
+  return {
+    composePath: options.composePath,
+    composePaths,
+    composeProfiles: ["synthetic-test"],
+    projectName: syntheticComposeProjectName(canonicalRoot),
+  };
+}
+
+export function syntheticComposeEnvironment(canonicalRoot: string): NodeJS.ProcessEnv {
+  const overrides: NodeJS.ProcessEnv = { ZAPNA_V2_029_TEST_SECRETS_ROOT: canonicalRoot };
+  for (const [name, variable] of Object.entries(uploadRCDeploymentSecretEnvironment)) {
+    overrides[variable] = join(canonicalRoot, uploadRCSyntheticSecretFiles[name as keyof typeof uploadRCSyntheticSecretFiles]);
+  }
+  return sanitizedDeploymentToolEnvironment(process.env, overrides);
+}
+
+export function syntheticComposeCommand(target: ComposeTarget, environment: NodeJS.ProcessEnv, phase_id: string, profiles: readonly string[], tail: string[]): FixedCommand {
+  return {
+    phase_id,
+    executable: "docker",
+    argv: [...dockerComposePrefix(target, profiles), ...tail],
+    environment,
+  };
+}
+
+function runRequired(run: SyntheticStackDependencies["run"], phases: OperatorPhase[], step: FixedCommand): FixedCommandResult {
+  const result = safeRun(run, step);
+  phases.push(resultPhase(step.phase_id, result.exitCode));
+  if (result.exitCode !== 0) throw new Error("synthetic phase failed");
+  return result;
+}
+
+function safeRun(run: SyntheticStackDependencies["run"], step: FixedCommand): FixedCommandResult {
+  try {
+    return run(step);
+  } catch {
+    return { exitCode: 1, stdout: "" };
+  }
+}
+
+function runVerifiedPhase<T>(run: SyntheticStackDependencies["run"], phases: OperatorPhase[], step: FixedCommand, verify: (stdout: string) => T): T {
+  const result = safeRun(run, step);
+  try {
+    if (result.exitCode !== 0) throw new Error("synthetic phase failed");
+    const value = verify(result.stdout);
+    phases.push(successPhase(step.phase_id));
+    return value;
+  } catch {
+    phases.push({ phase_id: step.phase_id, ok: false, exit_code: result.exitCode === 0 ? 1 : result.exitCode });
+    throw new Error("synthetic phase failed");
+  }
+}
+
+function successPhase(phase_id: string): OperatorPhase {
+  return { phase_id, ok: true, exit_code: 0 };
+}
+
+function syntheticOperatorReport(
+  command: "test-up" | "test-down",
+  phases: OperatorPhase[],
+  syntheticInstanceID: string | undefined,
+  seaweedRuntimeProof?: SeaweedRuntimeProof,
+  syntheticAuthorityProof?: SyntheticAuthorityProof,
+): OperatorReport & {
+  seaweed_runtime_proof?: SeaweedRuntimeProof;
+  synthetic_authority_proof?: SyntheticAuthorityProof;
+} {
+  const report = operatorReport(command, phases, syntheticInstanceID === undefined ? {} : { syntheticInstanceID });
+  if (seaweedRuntimeProof === undefined || syntheticAuthorityProof === undefined) return report;
+  return {
+    ...report,
+    seaweed_runtime_proof: requireSeaweedRuntimeProof(seaweedRuntimeProof),
+    synthetic_authority_proof: requireSyntheticAuthorityProof(syntheticAuthorityProof),
+  };
+}
+
+function resultPhase(phase_id: string, exitCode: number): OperatorPhase {
+  return { phase_id, ok: exitCode === 0, exit_code: exitCode };
+}
+
+function parseSyntheticOpenBaoInit(source: string) {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(source);
+  } catch {
+    throw new Error("synthetic OpenBao initialization response is invalid");
+  }
+  if (!isObject(parsed) || !Array.isArray(parsed.unseal_keys_b64) || parsed.unseal_keys_b64.length !== 1 || typeof parsed.root_token !== "string") {
+    throw new Error("synthetic OpenBao initialization response is invalid");
+  }
+  return parseAttendedOpenBaoInput(JSON.stringify({ unseal_shares: parsed.unseal_keys_b64, initial_root_token: parsed.root_token }));
+}
+
+function tryValidateSyntheticFixtureForCleanup(root: string, repoRoot: string): ValidatedSyntheticFixture | undefined {
+  try {
+    const runtimeTokenRequired = readdirSync(root).includes(uploadRCSyntheticSecretFiles.openbao_transit_token);
+    return validateSyntheticFixture(root, repoRoot, runtimeTokenRequired);
+  } catch {
+    return undefined;
+  }
+}
+
+function tryReadSyntheticFixtureInstanceID(root: string): string | undefined {
+  try {
+    return readSyntheticFixtureInstanceID(root);
+  } catch {
+    return undefined;
+  }
+}
+
+function readSyntheticFixtureInstanceID(root: string): string {
+  const marker = parseJSONFile(join(root, "synthetic-fixture.json"));
+  if (!isObject(marker) || !exactKeys(marker, ["schema_version", "synthetic", "synthetic_instance_id"]) ||
+    marker.schema_version !== "v2-029.synthetic-fixture.v1" || marker.synthetic !== true) {
+    throw new Error("synthetic fixture marker is invalid");
+  }
+  return requireSyntheticInstanceID(marker.synthetic_instance_id);
+}
+
+function removeValidatedFixtureRoot(root: string, repoRoot: string, removeRoot: (path: string) => void): boolean {
+  try {
+    const inventory = readdirSync(root);
+    const runtimeTokenPresent = inventory.includes(uploadRCSyntheticSecretFiles.openbao_transit_token);
+    validateSyntheticFixtureRoot(root, repoRoot, runtimeTokenPresent);
+    removeRoot(root);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function validateSyntheticRuntimeToken(value: string): void {
+  if (!/^SYNTHETIC_[A-Za-z0-9._-]{16,4096}\n$/.test(value) && !/^[A-Za-z0-9._-]{16,4096}\n$/.test(value)) throw new Error("synthetic runtime token is invalid");
+}
+
+function validateSyntheticFileSecret(source: string, label: string): void {
+  const value = singleLineValue(source);
+  if (value.length < 32 || value.length > 128 || !value.startsWith("SYNTHETIC_") || !/^[A-Za-z0-9._-]+$/.test(value)) throw new Error(`${label} is invalid`);
+}
+
+function validateSyntheticS3Credentials(source: string): void {
+  const normalized = source.endsWith("\n") ? source.slice(0, -1) : source;
+  const lines = normalized.split("\n");
+  if (lines.length !== 3 || lines[0] !== "[default]") throw new Error("synthetic S3 credentials are invalid");
+  const accessKey = exactAssignment(lines[1], "aws_access_key_id");
+  const secretKey = exactAssignment(lines[2], "aws_secret_access_key");
+  if (!accessKey.startsWith("SYNTHETIC") || !/^[A-Z0-9]{20,64}$/.test(accessKey) ||
+    !secretKey.startsWith("SYNTHETIC_") || !/^[A-Za-z0-9_-]{32,128}$/.test(secretKey)) throw new Error("synthetic S3 credentials are invalid");
+}
+
+function singleLineValue(source: string): string {
+  const value = source.endsWith("\n") ? source.slice(0, -1) : source;
+  if (value.includes("\n") || value.includes("\r")) throw new Error("synthetic file secret is invalid");
+  return value;
+}
+
+function exactAssignment(line: string, name: string): string {
+  const prefix = `${name}=`;
+  if (!line.startsWith(prefix) || line.indexOf("=", prefix.length) !== -1) throw new Error("synthetic assignment is invalid");
+  return line.slice(prefix.length);
+}
+
+function validateSyntheticKeyring(value: unknown): void {
+  if (!isObject(value) || !exactKeys(value, ["schema_version", "synthetic", "primary", "decrypt_only"]) || value.schema_version !== "v2-029.storage-reference-keyring.v1" || value.synthetic !== true || !isObject(value.primary) || !Array.isArray(value.decrypt_only) || value.decrypt_only.length !== 1 || !isObject(value.decrypt_only[0])) throw new Error("synthetic keyring is invalid");
+  for (const key of [value.primary, value.decrypt_only[0]]) {
+    if (!exactKeys(key, ["id", "key_base64"]) || typeof key.id !== "string" || !/^synthetic-[a-z0-9_-]{1,53}$/.test(key.id) || typeof key.key_base64 !== "string" || Buffer.from(key.key_base64, "base64").length !== 32 || Buffer.from(key.key_base64, "base64").toString("base64") !== key.key_base64) throw new Error("synthetic keyring is invalid");
+  }
+  if (value.primary.id === value.decrypt_only[0].id || value.primary.key_base64 === value.decrypt_only[0].key_base64) throw new Error("synthetic keyring is invalid");
+}
+
+function syntheticFixtureAuthoritySHA256(root: string, filenames: readonly string[]): string {
+  const hash = createHash("sha256").update("v2-029.synthetic-fixture-authority.v1\0");
+  for (const filename of filenames) {
+    const source = readFileSync(join(root, filename));
+    hash.update(`${Buffer.byteLength(filename, "utf8")}\0${filename}\0${source.length}\0`);
+    hash.update(source);
+  }
+  return hash.digest("hex");
+}
+
+function parseJSONFile(path: string): unknown {
+  const source = readFileSync(path, "utf8");
+  if (Buffer.byteLength(source, "utf8") > maximumSyntheticFixtureBytes) throw new Error("synthetic fixture is too large");
+  return JSON.parse(source);
+}
+
+function exactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
+  return JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...expected].sort());
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function generateSyntheticPKI() {
+  const caKeys = forge.pki.rsa.generateKeyPair(2048);
+  const ca = forge.pki.createCertificate();
+  ca.publicKey = caKeys.publicKey;
+  ca.serialNumber = certificateSerial();
+  setValidity(ca);
+  const caSubject = [
+    { name: "commonName", value: "SYNTHETIC Zapna V2-029 Test CA" },
+    { name: "organizationName", value: "SYNTHETIC TEST ONLY" },
+  ];
+  ca.setSubject(caSubject);
+  ca.setIssuer(caSubject);
+  ca.setExtensions([
+    { name: "basicConstraints", cA: true, critical: true },
+    { name: "keyUsage", keyCertSign: true, cRLSign: true, critical: true },
+    { name: "subjectKeyIdentifier" },
+  ]);
+  ca.sign(caKeys.privateKey, forge.md.sha256.create());
+
+  const services = {};
+  const identities = [
+    ["seaweed", "seaweed", true, false],
+    ["storage_ingress", "storage-ingress", true, false],
+    ["openbao", "openbao", true, false],
+    ["core_internal", "zapna-variant-origin.internal", true, false],
+    ["nginx_public", "images.example.test", true, false],
+    ["nginx_origin_client", "nginx-origin.internal", false, true],
+  ];
+  for (const [name, host, serverAuth, clientAuth] of identities) {
+    const keys = forge.pki.rsa.generateKeyPair(2048);
+    const certificate = forge.pki.createCertificate();
+    certificate.publicKey = keys.publicKey;
+    certificate.serialNumber = certificateSerial();
+    setValidity(certificate);
+    certificate.setSubject([
+      { name: "commonName", value: host },
+      { name: "organizationName", value: "SYNTHETIC TEST ONLY" },
+    ]);
+    certificate.setIssuer(ca.subject.attributes);
+    certificate.setExtensions([
+      { name: "basicConstraints", cA: false, critical: true },
+      { name: "keyUsage", digitalSignature: true, keyEncipherment: true, critical: true },
+      { name: "extKeyUsage", serverAuth, clientAuth },
+      { name: "subjectAltName", altNames: [{ type: 2, value: host }] },
+      { name: "subjectKeyIdentifier" },
+    ]);
+    certificate.sign(caKeys.privateKey, forge.md.sha256.create());
+    services[name] = {
+      certificate: forge.pki.certificateToPem(certificate),
+      privateKey: forge.pki.privateKeyToPem(keys.privateKey),
+    };
+  }
+  return { caCertificate: forge.pki.certificateToPem(ca), services };
+}
+
+function setValidity(certificate) {
+  const now = Date.now();
+  certificate.validity.notBefore = new Date(now - 5 * 60 * 1000);
+  certificate.validity.notAfter = new Date(now + 7 * 24 * 60 * 60 * 1000);
+}
+
+function certificateSerial(): string {
+  const serial = randomBytes(16);
+  serial[0] &= 0x7f;
+  serial[0] |= 0x01;
+  return serial.toString("hex");
+}
+
+function syntheticAccessKey(): string {
+  return `SYNTHETIC${randomBytes(12).toString("hex").toUpperCase()}`;
+}
+
+function syntheticSecret(length: number): string {
+  return `SYNTHETIC_${randomBytes(length).toString("base64url")}`.slice(0, length);
+}
+
+function writeSecret(root: string, filename: string, value: string): void {
+  const path = join(root, filename);
+  writeFileSync(path, value, { encoding: "utf8", flag: "wx", mode: 0o644 });
+  if (process.platform !== "win32") chmodSync(path, 0o644);
+}
+
+function jsonLine(value: unknown): string {
+  return `${JSON.stringify(value)}\n`;
+}
+
+function isAlreadyExists(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown }).code === "EEXIST";
+}

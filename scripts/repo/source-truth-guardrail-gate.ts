@@ -230,6 +230,7 @@ const ACTIVE_LEGACY_BYO_ERP_STATUS_PATTERN = /\|\s*(?:phase1_default_off_impleme
 const TOMBSTONED_LEGACY_BYO_ERP_PATTERN = /\b(?:tombstoned|legacy name|must not be read|migration_rejection_only|reserved_no_implementation_until_future_spec|no activation allowed)\b/i;
 
 const SAFE_REQUIREMENT_CONTEXT = /\b(?:make the gate fail|fail the gate|fixtures?|negative evidence|matrix tests?|lint|scan|assertion|repro)\b/i;
+const SAFE_V2_024_CATALOG_NEGATIVE_TEST_REQUIREMENT = /(?:[-*]\s+)?(?:\[[ x]\]\s+)?add\s+(?:failing\s+)?tests?\s+proving\s+no\s+global\s+dedup,\s+global\s+merge,\s+marketplace\s+moderation,\s+pos\/erp\s+authority,\s+ai\s+direct\s+publish,\s+search\s+authority,\s+order\s+lifecycle,\s+payment,\s+picker,\s+or\s+rider\s+behavior\s+is\s+exposed\s+from\s+\x60?internal\/catalog\x60?\.?/i;
 const SAFE_DEFERRED_CONTEXT = /\b(?:out of scope|outside phase 1|phase 1 excludes|excludes|must not|cannot|can not|never|forbidden|deferred|non-blocking|not implement|do not|reserved|disabled|tombstoned|reject|blocked|without enabling|without it|no activation|not current|not define|does not|no live|migration cleanup|not used to block|not a blocker|not a phase 1 blocker|not a phase 1 app dependency|not a phase 1 dependency|phase 2|later|future|before launch|cannot block|not pending|off the phase 1 critical path|preserve future|no writeback|historical comparison|related platform)\b/i;
 const ACTIVE_FORBIDDEN_NOUN = String.raw`(?:live\s+(?:pos|erp)\s+checkout(?:\s+(?:authority|source|route|dependency))?|ai\s+direct\s+publish|ai\s+publish\s+authority|local-agent\s+integration|local\s+agent\s+integration|on-prem\s+agent|connector\s+marketplace|adapter\s+marketplace|adapter\s+registry|source\s+certification\s+platform|public\s+erp\s+(?:endpoints?|access|exposure)|pos\s+writeback|tally\s+writeback|voucher\s+push|erp\s+stock\s+mutation|frappe|erpnext|posnext|live\s+tally|odbc)`;
 const ACTIVE_FORBIDDEN_ACTION = String.raw`(?:use|query|depend|install|enable|implement|support|activate|ship|include|push|mutate|publish|write)`;
@@ -566,6 +567,12 @@ function forbiddenScopeFindings(path, text) {
 function safeForbiddenContext(text, sectionIsSafe = false) {
   if (ACTIVE_FORBIDDEN_AUTHORITY_CLAIM.test(text)) {
     return false;
+  }
+  const negativeTestRequirement = SAFE_V2_024_CATALOG_NEGATIVE_TEST_REQUIREMENT.exec(text);
+  if (negativeTestRequirement) {
+    const residualText = `${text.slice(0, negativeTestRequirement.index)} ${text.slice(negativeTestRequirement.index + negativeTestRequirement[0].length)}`.trim();
+    const residualHasForbiddenScope = FORBIDDEN_SCOPE_CLASSES.some((entry) => entry.pattern.test(residualText));
+    return residualText === "" || !residualHasForbiddenScope || safeForbiddenContext(residualText, sectionIsSafe);
   }
   if (SAFE_REQUIREMENT_CONTEXT.test(text)) {
     return true;

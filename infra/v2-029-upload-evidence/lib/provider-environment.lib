@@ -1,0 +1,29 @@
+read_upload_provider_environment() {
+  [ "$#" -eq 1 ] || return 1
+  provider_environment_path=$1
+  upload_provider_bucket=
+  upload_provider_kms_key_id=
+  provider_bucket_seen=false
+  provider_kms_seen=false
+
+  while IFS='=' read -r provider_name provider_value || [ -n "$provider_name$provider_value" ]; do
+    case "$provider_value" in
+      ""|*[!A-Za-z0-9._/-]*) return 1 ;;
+    esac
+    case "$provider_name" in
+      ZAPNA_TEST_S3_BUCKET)
+        [ "$provider_bucket_seen" = false ] || return 1
+        provider_bucket_seen=true
+        upload_provider_bucket=$provider_value
+        ;;
+      ZAPNA_TEST_S3_KMS_KEY_ID)
+        [ "$provider_kms_seen" = false ] || return 1
+        provider_kms_seen=true
+        upload_provider_kms_key_id=$provider_value
+        ;;
+      *) return 1 ;;
+    esac
+  done < "$provider_environment_path" || return 1
+
+  [ "$provider_bucket_seen" = true ] && [ "$provider_kms_seen" = true ] || return 1
+}

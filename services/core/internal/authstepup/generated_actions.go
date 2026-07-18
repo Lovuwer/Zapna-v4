@@ -36,6 +36,8 @@ const (
 	StepUpActionTeamMemberSuspend          = "team_member_suspend"
 	StepUpActionTenantDataExportDownload   = "tenant_data_export_download"
 	StepUpActionTwoPersonApprove           = "two_person_approve"
+	StepUpActionV2029UploadDisasterRestore = "v2_029_upload_disaster_restore"
+	StepUpActionV2029UploadSupportCaseBind = "v2_029_upload_support_case_bind"
 )
 
 var generatedStepUpActionKeys = []string{
@@ -60,6 +62,8 @@ var generatedStepUpActionKeys = []string{
 	StepUpActionTeamMemberSuspend,
 	StepUpActionTenantDataExportDownload,
 	StepUpActionTwoPersonApprove,
+	StepUpActionV2029UploadDisasterRestore,
+	StepUpActionV2029UploadSupportCaseBind,
 }
 
 var GeneratedStepUpActions = map[string]GeneratedStepUpActionMetadata{
@@ -334,6 +338,32 @@ var GeneratedStepUpActions = map[string]GeneratedStepUpActionMetadata{
 		TwoPersonPolicy:   TwoPersonPolicyRequired,
 		RoutePatterns:     []string{"PUT /v1/admin/network-policy/{policy_id}"},
 		AuditEvent:        string(EventAuthStepUpDenied),
+		RegistryVersion:   1,
+	},
+	StepUpActionV2029UploadSupportCaseBind: {
+		ActionKey:         StepUpActionV2029UploadSupportCaseBind,
+		OwnerSpecID:       "V2-029",
+		Capability:        "upload.metadata_read",
+		AllowedActorTypes: []ActorType{ActorTypePlatformMember},
+		ProofPolicy:       ProofPolicyStaffStrongPlusTwoPerson,
+		TTLSeconds:        120,
+		TargetBinding:     TargetBindingResource,
+		TwoPersonPolicy:   TwoPersonPolicyRequired,
+		RoutePatterns:     []string{"CLI upload-access-provision bind"},
+		AuditEvent:        string(EventAuthStepUpConsumed),
+		RegistryVersion:   1,
+	},
+	StepUpActionV2029UploadDisasterRestore: {
+		ActionKey:         StepUpActionV2029UploadDisasterRestore,
+		OwnerSpecID:       "V2-029",
+		Capability:        "upload.backup",
+		AllowedActorTypes: []ActorType{ActorTypePlatformMember},
+		ProofPolicy:       ProofPolicyStaffStrongPlusTwoPerson,
+		TTLSeconds:        120,
+		TargetBinding:     TargetBindingResource,
+		TwoPersonPolicy:   TwoPersonPolicyRequired,
+		RoutePatterns:     []string{"CLI upload-recovery restore apply"},
+		AuditEvent:        string(EventAuthStepUpConsumed),
 		RegistryVersion:   1,
 	},
 }

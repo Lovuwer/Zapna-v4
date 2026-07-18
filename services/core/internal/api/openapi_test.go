@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -119,6 +120,37 @@ func TestOpenAPISnapshotIncludesV2004RouteMetadataAndProblemRefs(t *testing.T) {
 	}
 	if _, ok := schemas["ErrorEnvelope"]; ok {
 		t.Fatalf("legacy ErrorEnvelope schema must not be emitted")
+	}
+}
+
+func TestOpenAPIProblemEnvelopeIncludesV2029UploadTaxonomyAndExamples(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	components := doc["components"].(map[string]any)
+	schemas := components["schemas"].(map[string]any)
+	problemSchema := schemas["ProblemEnvelope"].(map[string]any)
+	properties := problemSchema["properties"].(map[string]any)
+	codeSchema := properties["code"].(map[string]any)
+	codeValues, ok := codeSchema["enum"].([]any)
+	if !ok {
+		t.Fatalf("ProblemEnvelope.code enum = %#v, want array", codeSchema["enum"])
+	}
+
+	for _, want := range v2029UploadProblemExpectations() {
+		if !containsAnyString(codeValues, want.code) {
+			t.Errorf("ProblemEnvelope.code enum is missing %q", want.code)
+		}
+
+		record := RouteRecord{ErrorCodes: []string{want.code}}
+		if !containsInt(problemStatusesForRoute(record), want.status) {
+			t.Errorf("route status discovery omitted %d for %s", want.status, want.code)
+		}
+		example := openAPIProblemExample(strconv.Itoa(want.status), record, true)
+		if example["code"] != want.code || example["status"] != want.status || example["retryable"] != want.retryable || example["detail"] != want.detail {
+			t.Errorf("OpenAPI example for %s = %#v", want.code, example)
+		}
 	}
 }
 
@@ -508,6 +540,268 @@ func TestOpenAPIRouteKeysTrackEmittedOperations(t *testing.T) {
 	if _, ok := byKey["GET /v1/support/source-truth/diagnostics/{store_id}/{outlet_id}"]; !ok {
 		t.Fatalf("OpenAPIRouteKeys missing source truth diagnostics route: %v", keys)
 	}
+	for _, key := range []string{"GET /v1/catalog/categories", "GET /v1/catalog/listings", "GET /v1/catalog/listings/{listing_id}"} {
+		if _, ok := byKey[key]; !ok {
+			t.Fatalf("OpenAPIRouteKeys missing catalog route %s: %v", key, keys)
+		}
+	}
+	if _, ok := byKey["POST /v1/internal/catalog/publish"]; !ok {
+		t.Fatalf("OpenAPIRouteKeys missing catalog publish route: %v", keys)
+	}
+}
+
+func TestOpenAPICatalogReadContract(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	paths := doc["paths"].(map[string]any)
+	for _, tc := range []struct {
+		path        string
+		method      string
+		operationID string
+	}{
+		{path: "/v1/catalog/categories", method: "get", operationID: "listCatalogCategories"},
+		{path: "/v1/catalog/listings", method: "get", operationID: "listCatalogListings"},
+		{path: "/v1/catalog/listings/{listing_id}", method: "get", operationID: "getCatalogListing"},
+	} {
+		operation := openAPIOperationByMethod(t, paths, tc.path, tc.method)
+		if operation["operationId"] != tc.operationID {
+			t.Fatalf("%s operationId = %v", tc.path, operation["operationId"])
+		}
+		if operation["x-zapna-auth-class"] != AuthClassBearer ||
+			operation["x-zapna-tenant-source"] != TenantSourceJWTMembership ||
+			operation["x-zapna-object-auth"] != "none" ||
+			operation["x-zapna-capability"] != "catalog.read" ||
+			operation["x-zapna-auth-audience"] != "customer_or_staff_or_service" ||
+			operation["x-zapna-rate-limit"] != "catalog.read.default.v1" ||
+			operation["x-zapna-idempotency-scope"] != "" {
+			t.Fatalf("%s auth metadata = class:%v tenant:%v object:%v capability:%v audience:%v rate_limit:%v idempotency:%v", tc.path, operation["x-zapna-auth-class"], operation["x-zapna-tenant-source"], operation["x-zapna-object-auth"], operation["x-zapna-capability"], operation["x-zapna-auth-audience"], operation["x-zapna-rate-limit"], operation["x-zapna-idempotency-scope"])
+		}
+		if !openAPIOperationHasRequiredHeader(operation, "X-Zapna-Store-ID") ||
+			!openAPIOperationHasRequiredHeader(operation, "X-Zapna-Outlet-ID") {
+			t.Fatalf("%s missing required store/outlet headers: %#v", tc.path, operation["parameters"])
+		}
+		errorCodes := stringSliceExtension(t, operation, "x-zapna-error-codes")
+		for _, code := range []string{"auth.capability_denied", "tenant.required", "tenant.context_ambiguous", "catalog.feature_disabled", "system.dependency_unready"} {
+			if !containsString(errorCodes, code) {
+				t.Fatalf("%s missing error code %s in %#v", tc.path, code, errorCodes)
+			}
+		}
+		if tc.operationID == "getCatalogListing" && !containsString(errorCodes, "request.validation_failed") {
+			t.Fatalf("%s missing request.validation_failed in %#v", tc.path, errorCodes)
+		}
+	}
+	categoryOperation := openAPIOperationByMethod(t, paths, "/v1/catalog/categories", "get")
+	categoryPagination := categoryOperation["x-zapna-pagination"].(map[string]any)
+	if categoryPagination["MaxLimit"] != float64(200) {
+		t.Fatalf("catalog category pagination metadata = %#v", categoryPagination)
+	}
+	listOperation := openAPIOperationByMethod(t, paths, "/v1/catalog/listings", "get")
+	listPagination := listOperation["x-zapna-pagination"].(map[string]any)
+	if listPagination["MaxLimit"] != float64(100) {
+		t.Fatalf("catalog listing pagination metadata = %#v", listPagination)
+	}
+	components := doc["components"].(map[string]any)
+	schemas := components["schemas"].(map[string]any)
+	categoryList := schemas["CatalogCategoryListResponse"].(map[string]any)
+	categoryListProps := categoryList["properties"].(map[string]any)
+	if _, ok := categoryListProps["page"]; !ok {
+		t.Fatalf("catalog category list schema missing page metadata: %#v", categoryListProps)
+	}
+	categoryPage := schemas["CatalogCategoryPageMetadata"].(map[string]any)
+	categoryPageProps := categoryPage["properties"].(map[string]any)
+	categoryPageLimit := categoryPageProps["limit"].(map[string]any)
+	if categoryPageLimit["maximum"] != float64(200) {
+		t.Fatalf("catalog category page limit maximum = %v, want 200", categoryPageLimit["maximum"])
+	}
+	product := schemas["CatalogListingProductResponse"].(map[string]any)
+	productProps := product["properties"].(map[string]any)
+	for _, forbidden := range []string{"barcode", "local_sku", "object_key", "signed_url"} {
+		if _, ok := productProps[forbidden]; ok {
+			t.Fatalf("catalog product schema leaked forbidden field %s in %#v", forbidden, productProps)
+		}
+	}
+	price := schemas["CatalogListingPriceResponse"].(map[string]any)
+	priceProps := price["properties"].(map[string]any)
+	if _, ok := priceProps["mrp_paise"]; !ok {
+		t.Fatalf("catalog price schema missing mrp_paise: %#v", priceProps)
+	}
+	if _, ok := priceProps["selling_price_paise"]; !ok {
+		t.Fatalf("catalog price schema missing selling_price_paise: %#v", priceProps)
+	}
+	stock := schemas["CatalogListingStockResponse"].(map[string]any)
+	stockProps := stock["properties"].(map[string]any)
+	quantity := stockProps["quantity_available"].(map[string]any)
+	if quantity["pattern"] != "^[0-9]+\\.[0-9]{3}$" {
+		t.Fatalf("quantity_available pattern = %v", quantity["pattern"])
+	}
+	detail := schemas["CatalogListingDetail"].(map[string]any)
+	detailProps := detail["properties"].(map[string]any)
+	if _, ok := detailProps["source_refs"]; !ok {
+		t.Fatalf("catalog detail schema missing source_refs: %#v", detailProps)
+	}
+}
+
+func TestOpenAPICatalogPublishContract(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	paths := doc["paths"].(map[string]any)
+	operation := openAPIOperationByMethod(t, paths, "/v1/internal/catalog/publish", "post")
+	if operation["operationId"] != "publishCatalog" {
+		t.Fatalf("operationId = %v", operation["operationId"])
+	}
+	if operation["x-zapna-auth-class"] != AuthClassServiceToken ||
+		operation["x-zapna-tenant-source"] != TenantSourceWorkerSource ||
+		operation["x-zapna-object-auth"] != "none" ||
+		operation["x-zapna-capability"] != "catalog.publish.apply" ||
+		operation["x-zapna-auth-audience"] != "internal" ||
+		operation["x-zapna-rate-limit"] != "admin.high_risk.default.v1" ||
+		operation["x-zapna-idempotency-scope"] != "catalog.publish.apply.v1" {
+		t.Fatalf("catalog publish auth metadata = class:%v tenant:%v object:%v capability:%v audience:%v rate_limit:%v idempotency:%v", operation["x-zapna-auth-class"], operation["x-zapna-tenant-source"], operation["x-zapna-object-auth"], operation["x-zapna-capability"], operation["x-zapna-auth-audience"], operation["x-zapna-rate-limit"], operation["x-zapna-idempotency-scope"])
+	}
+	if !openAPIOperationHasRequiredHeader(operation, "Idempotency-Key") {
+		t.Fatalf("catalog publish operation missing required Idempotency-Key header: %#v", operation["parameters"])
+	}
+	errorCodes := stringSliceExtension(t, operation, "x-zapna-error-codes")
+	for _, code := range []string{"idempotency.key_missing", "request.validation_failed", "auth.capability_denied", "tenant.required", "audit.write_unavailable", "catalog.publish_not_approved", "catalog.price_above_mrp", "catalog.stock_unavailable"} {
+		if !containsString(errorCodes, code) {
+			t.Fatalf("catalog publish operation missing error code %s in %#v", code, errorCodes)
+		}
+	}
+	responses := operation["responses"].(map[string]any)
+	if _, ok := responses["202"]; !ok {
+		t.Fatalf("catalog publish operation missing 202 response: %#v", responses)
+	}
+	components := doc["components"].(map[string]any)
+	schemas := components["schemas"].(map[string]any)
+	requestSchema := schemas["CatalogPublishApplyRequest"].(map[string]any)
+	requestProperties := requestSchema["properties"].(map[string]any)
+	for _, field := range []string{"store_id", "outlet_id", "source_import_run_id", "approved", "approved_evidence_ref", "approved_evidence_hash", "approved_by_actor_id", "approved_at", "rows"} {
+		if _, ok := requestProperties[field]; !ok {
+			t.Fatalf("catalog publish request missing %s in %#v", field, requestProperties)
+		}
+	}
+	rowsProperty := requestProperties["rows"].(map[string]any)
+	if !schemaTypeIncludes(rowsProperty["type"], "array") || schemaTypeIncludes(rowsProperty["type"], "null") {
+		t.Fatalf("catalog publish rows schema type = %#v, want non-null array", rowsProperty["type"])
+	}
+	listing := schemas["CatalogPublishListingInput"].(map[string]any)
+	listingProps := listing["properties"].(map[string]any)
+	if listingProps["mrp_paise"].(map[string]any)["maximum"] != float64(2147483647) ||
+		listingProps["selling_price_paise"].(map[string]any)["maximum"] != float64(2147483647) {
+		t.Fatalf("catalog publish paise schema must be bounded int32 storage: %#v", listingProps)
+	}
+	for _, tc := range []struct {
+		schema string
+		field  string
+	}{
+		{schema: "CatalogPublishCategoryInput", field: "status"},
+		{schema: "CatalogPublishProductInput", field: "status"},
+		{schema: "CatalogPublishListingInput", field: "status"},
+		{schema: "CatalogPublishStockInput", field: "stock_state"},
+		{schema: "CatalogPublishApplyResponse", field: "classification"},
+		{schema: "CatalogPublishApplyWarning", field: "code"},
+		{schema: "CatalogSnapshotRequest", field: "source_authority"},
+		{schema: "CatalogVisibilityRequest", field: "action"},
+		{schema: "CatalogVisibilityListingResponse", field: "previous_status"},
+		{schema: "CatalogVisibilityListingResponse", field: "status"},
+	} {
+		schema := schemas[tc.schema].(map[string]any)
+		properties := schema["properties"].(map[string]any)
+		property := properties[tc.field].(map[string]any)
+		if property["x-zapna-enum-mode"] != "closed" {
+			t.Fatalf("%s.%s x-zapna-enum-mode = %v, want closed", tc.schema, tc.field, property["x-zapna-enum-mode"])
+		}
+	}
+	stock := schemas["CatalogPublishStockInput"].(map[string]any)
+	stockProps := stock["properties"].(map[string]any)
+	if stockProps["quantity_available"].(map[string]any)["pattern"] != "^[0-9]+\\.[0-9]{3}$" {
+		t.Fatalf("catalog publish quantity pattern = %#v", stockProps["quantity_available"])
+	}
+	responseSchema := schemas["CatalogPublishApplyResponse"].(map[string]any)
+	responseProps := responseSchema["properties"].(map[string]any)
+	if _, ok := responseProps["row_counts"]; !ok {
+		t.Fatalf("catalog publish response missing row_counts: %#v", responseProps)
+	}
+	if _, ok := responseProps["mutation_counts"]; !ok {
+		t.Fatalf("catalog publish response missing mutation_counts: %#v", responseProps)
+	}
+}
+
+func TestOpenAPICatalogSnapshotContract(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	paths := doc["paths"].(map[string]any)
+	operation := openAPIOperationByMethod(t, paths, "/v1/internal/catalog/listings/{listing_id}/snapshot", "post")
+	if operation["operationId"] != "createCatalogListingSnapshot" {
+		t.Fatalf("operationId = %v", operation["operationId"])
+	}
+	if operation["x-zapna-auth-class"] != AuthClassServiceToken ||
+		operation["x-zapna-tenant-source"] != TenantSourceWorkerSource ||
+		operation["x-zapna-object-auth"] != "none" ||
+		operation["x-zapna-capability"] != "catalog.checkout.snapshot" ||
+		operation["x-zapna-auth-audience"] != "internal" ||
+		operation["x-zapna-rate-limit"] != "admin.high_risk.default.v1" ||
+		operation["x-zapna-idempotency-scope"] != "catalog.checkout.snapshot.v1" {
+		t.Fatalf("catalog snapshot auth metadata = class:%v tenant:%v object:%v capability:%v audience:%v rate_limit:%v idempotency:%v", operation["x-zapna-auth-class"], operation["x-zapna-tenant-source"], operation["x-zapna-object-auth"], operation["x-zapna-capability"], operation["x-zapna-auth-audience"], operation["x-zapna-rate-limit"], operation["x-zapna-idempotency-scope"])
+	}
+	if !openAPIOperationHasRequiredHeader(operation, "Idempotency-Key") {
+		t.Fatalf("catalog snapshot operation missing required Idempotency-Key header: %#v", operation["parameters"])
+	}
+	if !openAPIOperationHasRequiredHeader(operation, "X-Internal-API-Version") {
+		t.Fatalf("catalog snapshot operation missing required X-Internal-API-Version header: %#v", operation["parameters"])
+	}
+	if !openAPIOperationHeaderSchemaHasEnumMode(operation, "X-Internal-API-Version", "closed") {
+		t.Fatalf("catalog snapshot X-Internal-API-Version header missing closed enum mode: %#v", operation["parameters"])
+	}
+	errorCodes := stringSliceExtension(t, operation, "x-zapna-error-codes")
+	for _, code := range []string{"api.internal_version_unsupported", "idempotency.key_missing", "audit.write_unavailable", "catalog.listing_not_published", "catalog.stock_unavailable", "catalog.stale_version"} {
+		if !containsString(errorCodes, code) {
+			t.Fatalf("catalog snapshot operation missing error code %s in %#v", code, errorCodes)
+		}
+	}
+}
+
+func TestOpenAPICatalogVisibilityContract(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	paths := doc["paths"].(map[string]any)
+	operation := openAPIOperationByMethod(t, paths, "/v1/operator/catalog/listings/{listing_id}/visibility", "post")
+	if operation["operationId"] != "updateCatalogListingVisibility" ||
+		operation["x-zapna-auth-class"] != AuthClassBearer ||
+		operation["x-zapna-tenant-source"] != TenantSourceJWTMembership ||
+		operation["x-zapna-capability"] != "catalog.visibility.write" ||
+		operation["x-zapna-auth-audience"] != "operator" ||
+		operation["x-zapna-idempotency-scope"] != "catalog.operator_visibility.v1" {
+		t.Fatalf("catalog visibility metadata = %#v", operation)
+	}
+	if !openAPIOperationHasRequiredHeader(operation, "Idempotency-Key") {
+		t.Fatalf("catalog visibility operation missing required Idempotency-Key header: %#v", operation["parameters"])
+	}
+	components := doc["components"].(map[string]any)
+	schemas := components["schemas"].(map[string]any)
+	requestSchema := schemas["CatalogVisibilityRequest"].(map[string]any)
+	requestProperties := requestSchema["properties"].(map[string]any)
+	if _, ok := requestProperties["idempotency_key_hash"]; !ok {
+		t.Fatalf("catalog visibility request must retain the compatible idempotency hash echo: %#v", requestProperties)
+	}
+	reasonCode := requestProperties["reason_code"].(map[string]any)
+	if enumValues, ok := reasonCode["enum"].([]any); !ok || len(enumValues) == 0 || reasonCode["x-zapna-enum-mode"] != "closed" {
+		t.Fatalf("catalog visibility reason code must be a closed enum: %#v", reasonCode)
+	}
+	errorCodes := stringSliceExtension(t, operation, "x-zapna-error-codes")
+	for _, code := range []string{"auth.capability_denied", "audit.write_unavailable", "catalog.feature_disabled", "catalog.listing_not_found", "catalog.stale_version"} {
+		if !containsString(errorCodes, code) {
+			t.Fatalf("catalog visibility operation missing error code %s in %#v", code, errorCodes)
+		}
+	}
 }
 
 func TestOpenAPISourceTruthDiagnosticsContract(t *testing.T) {
@@ -754,6 +1048,22 @@ func openAPIOperationHasRequiredHeader(operation map[string]any, name string) bo
 	return false
 }
 
+func openAPIOperationHeaderSchemaHasEnumMode(operation map[string]any, name string, mode string) bool {
+	parameters, ok := operation["parameters"].([]any)
+	if !ok {
+		return false
+	}
+	for _, parameter := range parameters {
+		item, _ := parameter.(map[string]any)
+		if item["name"] != name || item["in"] != "header" {
+			continue
+		}
+		schema, _ := item["schema"].(map[string]any)
+		return schema["x-zapna-enum-mode"] == mode
+	}
+	return false
+}
+
 func openAPIOperation(t *testing.T, paths map[string]any, path string) map[string]any {
 	t.Helper()
 	return openAPIOperationByMethod(t, paths, path, "get")
@@ -781,6 +1091,17 @@ func containsAnyString(values []any, want string) bool {
 	return false
 }
 
+func schemaTypeIncludes(value any, want string) bool {
+	switch typed := value.(type) {
+	case string:
+		return typed == want
+	case []any:
+		return containsAnyString(typed, want)
+	default:
+		return false
+	}
+}
+
 func stringSliceExtension(t *testing.T, operation map[string]any, key string) []string {
 	t.Helper()
 	values, ok := operation[key].([]any)
@@ -799,6 +1120,15 @@ func stringSliceExtension(t *testing.T, operation map[string]any, key string) []
 }
 
 func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+func containsInt(values []int, want int) bool {
 	for _, value := range values {
 		if value == want {
 			return true

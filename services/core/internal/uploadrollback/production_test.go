@@ -1,0 +1,139 @@
+package uploadrollback
+
+import (
+	"testing"
+)
+
+func TestCatalogPreservationRejectsMutationMissingAndExtraAtEveryGraphPosition(t *testing.T) {
+	tables := []string{"category", "product", "listing", "stock", "ledger"}
+	for index, table := range tables {
+		index := index
+		table := table
+		t.Run(table, func(t *testing.T) {
+			tests := []struct {
+				name   string
+				mutate func(*preservationSnapshot)
+			}{
+				{
+					name: "mutation",
+					mutate: func(snapshot *preservationSnapshot) {
+						snapshot.catalog.Hashes[index] = "mutated-" + table
+					},
+				},
+				{
+					name: "missing row",
+					mutate: func(snapshot *preservationSnapshot) {
+						setCatalogInventoryCount(&snapshot.catalogInventory, index, 0)
+						snapshot.catalog.Hashes = append(
+							snapshot.catalog.Hashes[:index:index],
+							snapshot.catalog.Hashes[index+1:]...,
+						)
+						snapshot.catalog.Count--
+					},
+				},
+				{
+					name: "extra row",
+					mutate: func(snapshot *preservationSnapshot) {
+						setCatalogInventoryCount(&snapshot.catalogInventory, index, 2)
+						hashes := make([]string, 0, len(snapshot.catalog.Hashes)+1)
+						hashes = append(hashes, snapshot.catalog.Hashes[:index+1]...)
+						hashes = append(hashes, "extra-"+table)
+						hashes = append(hashes, snapshot.catalog.Hashes[index+1:]...)
+						snapshot.catalog.Hashes = hashes
+						snapshot.catalog.Count++
+					},
+				},
+			}
+			for _, test := range tests {
+				t.Run(test.name, func(t *testing.T) {
+					before := exactCatalogPreservationSnapshot()
+					after := exactCatalogPreservationSnapshot()
+					test.mutate(&after)
+					if comparePreservationSnapshots(before, after).PublishedCatalogUnchanged {
+						t.Fatalf("%s %s unexpectedly passed preservation", table, test.name)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestCatalogPreservationAcceptsExactUnchangedGraph(t *testing.T) {
+	snapshot := exactCatalogPreservationSnapshot()
+	if !comparePreservationSnapshots(snapshot, snapshot).PublishedCatalogUnchanged {
+		t.Fatal("exact unchanged catalog graph did not pass preservation")
+	}
+}
+
+func exactCatalogPreservationSnapshot() preservationSnapshot {
+	return preservationSnapshot{
+		catalogInventory: catalogInventory{
+			Categories: 1,
+			Products:   1,
+			Listings:   1,
+			Stocks:     1,
+			Ledgers:    1,
+		},
+		catalog: rowSnapshot{
+			Count:  5,
+			Hashes: []string{"category", "product", "listing", "stock", "ledger"},
+		},
+	}
+}
+
+func setCatalogInventoryCount(inventory *catalogInventory, index int, count int64) {
+	switch index {
+	case 0:
+		inventory.Categories = count
+	case 1:
+		inventory.Products = count
+	case 2:
+		inventory.Listings = count
+	case 3:
+		inventory.Stocks = count
+	case 4:
+		inventory.Ledgers = count
+	default:
+		panic("unexpected catalog inventory index")
+	}
+}
+
+func TestLoadProductionConfigSelectsSyntheticKeyringOnlyForExactLocalAuthority(t *testing.T) {
+	values := map[string]string{
+		"ZAPNA_DATABASE_URL": "postgres://app:secret@postgres/db",
+		"ZAPNA_CORE_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE": "/run/secrets/upload_storage_ref_keyring",
+		"ZAPNA_CORE_UPLOAD_FINALIZER_ACTOR_ID":             "44444444-4444-4444-8444-444444444444",
+		"ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_SPOOL_DIRECTORY": "/run/variant-origin-spool",
+		"ZAPNA_CORE_UPLOAD_S3_REGION":                      "self-hosted-region",
+		"ZAPNA_CORE_UPLOAD_S3_BUCKET":                      "uploads",
+		"ZAPNA_CORE_UPLOAD_S3_KMS_KEY_ID":                  "transit/key",
+		"ZAPNA_CORE_UPLOAD_S3_RAW_PREFIX":                  "raw",
+		"ZAPNA_CORE_UPLOAD_S3_VARIANT_PREFIX":              "variants",
+		"ZAPNA_CORE_ENVIRONMENT":                           "local",
+		"ZAPNA_CORE_UPLOAD_S3_ENDPOINT":                    "https://storage-ingress:8333",
+		"ZAPNA_CORE_UPLOAD_S3_ADDRESSING_STYLE":            "path",
+		"ZAPNA_CORE_UPLOAD_S3_TLS_CA_FILE":                 "/run/secrets/internal_ca_cert",
+		"ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL":                "https://images.example.test",
+		"ZAPNA_CORE_UPLOAD_SYNTHETIC_RUNTIME":              "true",
+		"ZAPNA_UPLOAD_RC_SYNTHETIC":                        "true",
+	}
+	config, err := LoadProductionConfig(func(name string) string { return values[name] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.DatabaseURL != values["ZAPNA_DATABASE_URL"] || config.Storage.Environment != "local" {
+		t.Fatalf("unexpected config: %#v", config)
+	}
+	if !config.SyntheticRuntime {
+		t.Fatal("exact synthetic runtime authority was not retained")
+	}
+	values["ZAPNA_CORE_UPLOAD_SYNTHETIC_RUNTIME"] = "TRUE"
+	if _, err := LoadProductionConfig(func(name string) string { return values[name] }); err == nil {
+		t.Fatal("noncanonical synthetic runtime authority unexpectedly accepted")
+	}
+	values["ZAPNA_CORE_UPLOAD_SYNTHETIC_RUNTIME"] = "true"
+	values["ZAPNA_CORE_ENVIRONMENT"] = "production"
+	if _, err := LoadProductionConfig(func(name string) string { return values[name] }); err == nil {
+		t.Fatal("production environment unexpectedly accepted synthetic runtime authority")
+	}
+}

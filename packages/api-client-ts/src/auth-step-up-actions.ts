@@ -7,6 +7,11 @@ export type ZapnaStepUpProofPolicy =
   | "customer_or_staff_strong";
 export type ZapnaStepUpTargetBinding = "none" | "actor" | "tenant" | "resource" | "case";
 export type ZapnaStepUpTwoPersonPolicy = "not_required" | "required" | "conditional_by_payload";
+export type ZapnaStepUpRegistryAuditEvent =
+  | "auth.step_up.challenge_created"
+  | "auth.step_up.proof_verified"
+  | "auth.step_up.denied"
+  | "auth.step_up.consumed";
 
 type ZapnaStepUpActionMetadataShape = {
   action_key: string;
@@ -18,7 +23,7 @@ type ZapnaStepUpActionMetadataShape = {
   target_binding: ZapnaStepUpTargetBinding;
   two_person_policy: ZapnaStepUpTwoPersonPolicy;
   route_patterns: readonly string[];
-  audit_event: "auth.step_up.denied";
+  audit_event: ZapnaStepUpRegistryAuditEvent;
   registry_version: 1;
 };
 
@@ -300,6 +305,32 @@ export const ZAPNA_STEP_UP_ACTIONS = [
     two_person_policy: "required",
     route_patterns: [zapnaRoutePattern("PUT", "/admin/network-policy/{policy_id}")],
     audit_event: "auth.step_up.denied",
+    registry_version: 1
+  },
+  {
+    action_key: "v2_029_upload_disaster_restore",
+    owner_spec_id: "V2-029",
+    capability: "upload.backup",
+    allowed_actor_types: ["platform_member"],
+    proof_policy: "staff_strong_plus_two_person",
+    ttl_seconds: 120,
+    target_binding: "resource",
+    two_person_policy: "required",
+    route_patterns: ["CLI upload-recovery restore apply"],
+    audit_event: "auth.step_up.consumed",
+    registry_version: 1
+  },
+  {
+    action_key: "v2_029_upload_support_case_bind",
+    owner_spec_id: "V2-029",
+    capability: "upload.metadata_read",
+    allowed_actor_types: ["platform_member"],
+    proof_policy: "staff_strong_plus_two_person",
+    ttl_seconds: 120,
+    target_binding: "resource",
+    two_person_policy: "required",
+    route_patterns: ["CLI upload-access-provision bind"],
+    audit_event: "auth.step_up.consumed",
     registry_version: 1
   }
 ] as const satisfies readonly ZapnaStepUpActionMetadataShape[];

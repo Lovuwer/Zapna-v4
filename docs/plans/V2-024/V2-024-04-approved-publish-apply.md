@@ -8,6 +8,12 @@
 
 ---
 
+## Pull Request Coordination
+
+- Coordination branch: `codex/v2-024-pr`
+- Coordination pull request: [Lovuwer/Zapna-v4#1](https://github.com/Lovuwer/Zapna-v4/pull/1)
+- All V2-024 implementation and review agents must work on PR #1 by attaching commits, verification evidence, and review notes there unless the user explicitly requests a separate PR.
+
 ## Source Inputs
 
 - Primary spec: `docs/specs/V2-024-universal-catalog-data-model.md`
@@ -77,3 +83,36 @@ Expected output:
 - [ ] Publish applies category, product, listing, price, and stock updates atomically and records `catalog_publish_ledger`.
 - [ ] Source files, staged rows, AI suggestions, POS files, search projections, and caches cannot publish directly.
 - [ ] Half-applied imports are blocked from customer reads or recorded as repair-required evidence with safe hashes and counts.
+
+## Production Review Evidence - 2026-07-09
+
+- Owning foundation spec: V2-024 universal catalog data model. Dependencies used: V2-004 tenant/RLS/idempotency/audit foundations, V2-026 internal capability/service-token authorization foundation, V2-050 route/OpenAPI registry foundation, and V2-025 approved apply evidence as the upstream publish authority. Forbidden dependencies checked: no V2-048 rollout/flag dependency and no live POS/ERP/POSNext/Frappe/runtime adapter scope.
+- Production review findings fixed in this slice: publish worker self-approval rejection; apply-time approval race recheck; repair ledger hash evidence; non-null `rows` API contract; durable created/updated mutation counts; same-scope publish serialization; repair ledger constraints for partial repair rows; lineage-only version churn; approval evidence dependency failure classification; repair ledger durability when audit append fails; DB gate coverage for publish mutation counts and approval evidence RLS/index/table invariants; DB-backed RLS fixture consistency with applied-ledger mutation counts and a bounded category page; route-specific publish batch body limit alignment across idempotency middleware and request decode.
+- Verification artifacts are under `artifacts/V2-024-04/production-review-20260709/`.
+
+Fresh verification after final fixes:
+
+| Command | Exit | Summary | Artifact |
+| --- | ---: | --- | --- |
+| `Push-Location services/core; go test ./internal/catalog ./internal/httpserver -run "TestCatalogPublish(RejectsBodyAbovePublishBatchLimit\|InternalRouteAcceptsBatchAboveDefaultBodyLimit)" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }` | 0 | Publish-specific body cap rejects over-limit bodies and accepts a 108083-byte batch above the default idempotency limit. | `artifacts/V2-024-04/production-review-20260709/final-body-limit-regression-after-fix.txt` |
+| `Push-Location services/core; go test ./internal/catalog ./internal/idempotency ./internal/audit -run "TestPublish\|TestCatalogPublish\|TestIdempotency" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }` | 0 | `internal/catalog`, `internal/idempotency`, and `internal/audit` passed. | `artifacts/V2-024-04/production-review-20260709/final-go-test-publish-after-body-limit-fix.txt` |
+| `Push-Location services/core; go test ./internal/catalog ./internal/httpserver ./internal/api ./internal/db ./cmd/core -run "TestCatalogPublish\|TestOpenAPICatalogPublish\|TestProductionCatalogPublish\|TestV2024CatalogVisibleVersions" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }` | 0 | Focused publish route, API contract, DB query, and core wiring regressions passed. | `artifacts/V2-024-04/production-review-20260709/final-focused-regression-after-body-limit-fix.txt` |
+| `$dbName = 'zapna_v2024_04_' + (Get-Date -Format 'yyyyMMddHHmmss'); docker exec zapna-v2-slice-rls-20260705141230 createdb -U postgres -O zapna_test $dbName; $env:ZAPNA_TEST_DATABASE_URL="postgres://zapna_test:zapna_test@127.0.0.1:61218/${dbName}?sslmode=disable"; Push-Location services/core; go test ./internal/db -run TestV2024CatalogRLS -count=1 -v; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }` | 0 | Fresh Postgres 16.8 DB migrated through `202607090024`; `TestV2024CatalogRLS` passed using non-superuser/non-BYPASSRLS `zapna_test`. | `artifacts/V2-024-04/production-review-20260709/final-live-postgres-rls-after-body-limit-fix-rerun.txt` |
+| `node --experimental-strip-types --test scripts/repo/db-gate.test.mjs` | 0 | 119 tests passed, including publish-ledger mutation-count and approval-evidence RLS regressions. | `artifacts/V2-024-04/production-review-20260709/final-db-gate-unit-after-body-limit-fix.txt` |
+| `corepack pnpm db:migration:check --report json --spec V2-024` | 0 | 56 passed, 0 failed, 0 warnings. | `artifacts/V2-024-04/production-review-20260709/final-db-migration-check-after-body-limit-fix.txt` |
+| `corepack pnpm api:lint --report json --spec V2-024` | 0 | 988 passed, 0 failed, 0 warnings. | `artifacts/V2-024-04/production-review-20260709/final-api-lint-after-body-limit-fix.txt` |
+| `corepack pnpm api:check-drift --report json --spec V2-024` | 0 | 5 passed, 0 failed, 0 warnings. | `artifacts/V2-024-04/production-review-20260709/final-api-check-drift-after-body-limit-fix.txt` |
+| `corepack pnpm api:compat --report json --spec V2-024` | 0 | 2 passed, 0 failed, 0 warnings. | `artifacts/V2-024-04/production-review-20260709/final-api-compat-after-body-limit-fix.txt` |
+
+Independent review loop outcome:
+
+- Poincare/GPT-5.4 found same-actor approval risks; fixed and covered by tests.
+- Carver/GPT-5.4 found approval race and repair hash risks; fixed and covered by tests.
+- Franklin/GPT-5.4 found `rows: null` contract drift and missing durable mutation counts; fixed and covered by OpenAPI/client/ledger tests.
+- Lagrange/GPT-5.4 found missing same-scope publish serialization; fixed with scope locking and concurrent lineage tests.
+- Laplace/Mill/GPT-5.4 found repair-count constraint, lineage-only versioning, and approval dependency classification issues; fixed and covered by DB/query/service tests.
+- Boole/GPT-5.4 found repair ledger durability risk when audit append failed; fixed and covered by repair ledger survival tests.
+- Goodall/GPT-5.4 found DB gate/RLS fixture gaps for the latest ledger/evidence invariants; fixed by tightening `db:migration:check` and the DB-backed RLS fixture.
+- Darwin/GPT-5.4 found missing live Postgres RLS evidence; fixed the RLS fixture category page limit and captured fresh passing Postgres evidence.
+- Mencius/GPT-5.4 found publish request-size contract drift; fixed the route-specific body cap in idempotency middleware and request decode and covered it with batch-size regressions.
+- Final GPT-5.4/xhigh rerun review outcome: Darwin and Mencius found no remaining blocking/material findings for V2-024-04 slice scope. Overall V2-024 production readiness remains a separate independent verdict.

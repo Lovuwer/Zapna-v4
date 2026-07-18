@@ -1,0 +1,153 @@
+groups:
+  - name: upload-service.v2-029
+    interval: 30s
+    rules:
+      - alert: UploadRequestRejectionRateP1
+        expr: sum(rate(upload_requests_total{result="rejected"}[5m])) by (env,kind,problem_code) / clamp_min(sum(rate(upload_requests_total[5m])) by (env,kind), 1) > 0.10
+        for: 10m
+        labels: {severity: P1, owner: SRE, service: core, spec: V2-029}
+        annotations: {summary: Upload request rejection rate exceeds 10 percent., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadFinalizeRejectionsP1
+        expr: sum(increase(upload_finalize_rejections_total[10m])) by (env,kind,problem_code) > 5
+        for: 5m
+        labels: {severity: P1, owner: Backend, service: core, spec: V2-029}
+        annotations: {summary: Upload finalization rejections exceed the bounded threshold., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadQuarantineOrLimitDetectedP0
+        expr: sum(increase(upload_scan_transitions_total{result=~"infected|limit_exceeded"}[5m])) by (env,kind,result) > 0
+        for: 0m
+        labels: {severity: P0, owner: Security, service: core, spec: V2-029}
+        annotations: {summary: A quarantined or scanner-limit upload was detected., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadProcessingFailuresP1
+        expr: sum(increase(upload_processing_failures_total[10m])) by (env,kind,state,problem_code) > 3
+        for: 5m
+        labels: {severity: P1, owner: Backend, service: core, spec: V2-029}
+        annotations: {summary: Upload processing failures exceed the retry threshold., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadReadinessNotReadySpikeP1
+        expr: sum(rate(upload_ready_checks_total{result="not_ready"}[10m])) by (env,kind,problem_code) > 0.2
+        for: 10m
+        labels: {severity: P1, owner: Backend, service: core, spec: V2-029}
+        annotations: {summary: Upload consumers are repeatedly observing non-ready state., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadEmergencyPauseActiveP0
+        expr: max(upload_emergency_pause_active) by (env) > 0
+        for: 0m
+        labels: {severity: P0, owner: SRE, service: core, spec: V2-029}
+        annotations: {summary: The V2-029 create/finalize emergency pause is active., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadStorageErrorRateP1
+        expr: sum(rate(upload_storage_operations_total{result="failure"}[5m])) by (env,kind,problem_code) / clamp_min(sum(rate(upload_storage_operations_total[5m])) by (env,kind), 1) > 0.01
+        for: 5m
+        labels: {severity: P1, owner: SRE, service: core, spec: V2-029}
+        annotations: {summary: Private object-storage operations exceed one percent errors., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadScanQueueOldestAgeP1
+        expr: max(upload_scan_queue_oldest_age_seconds) by (env,kind) > 300
+        for: 5m
+        labels: {severity: P1, owner: SRE, service: core, spec: V2-029}
+        annotations: {summary: The oldest queued upload has exceeded five minutes., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadScannerDownP0
+        expr: min(upload_scanner_up) by (env) == 0
+        for: 2m
+        labels: {severity: P0, owner: SRE, service: core, spec: V2-029}
+        annotations: {summary: The private upload scanner is unavailable; work remains non-ready., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadScannerSignatureAgeWarningP1
+        expr: max(upload_scanner_signature_age_seconds) by (env) > 43200
+        for: 5m
+        labels: {severity: P1, owner: Security, service: core, spec: V2-029}
+        annotations: {summary: Scanner signatures are older than 12 hours., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadScannerSignaturesStaleP0
+        expr: min(upload_scanner_signatures_fresh) by (env) == 0
+        for: 0m
+        labels: {severity: P0, owner: Security, service: core, spec: V2-029}
+        annotations: {summary: Scanner signatures failed the 24-hour freshness boundary., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadWorkerLeaseReclaimsP1
+        expr: sum(increase(upload_worker_lease_reclaims_total[15m])) by (env,kind,result) > 3
+        for: 5m
+        labels: {severity: P1, owner: Backend, service: core, spec: V2-029}
+        annotations: {summary: Upload worker lease reclaims indicate stalled or repeatedly interrupted work., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadClamdConfigurationDriftP0
+        expr: min(clamd_config_contract_up{service="v2-029-upload"}) == 0
+        for: 0m
+        labels: {severity: P0, owner: Security, service: core, spec: V2-029}
+        annotations: {summary: Effective clamd limits no longer match the pinned contract., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadClamdContainerResourcePressureP1
+        expr: max(container_memory_working_set_bytes{container="clamd"} / clamp_min(kube_pod_container_resource_limits{container="clamd",resource="memory"}, 1)) > 0.90 or increase(kube_pod_container_status_restarts_total{container="clamd"}[15m]) > 0
+        for: 5m
+        labels: {severity: P1, owner: SRE, service: core, spec: V2-029}
+        annotations: {summary: clamd is near its memory limit or has restarted., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadObjectStoreUnavailableP0
+        expr: min(zapna_v2_029_object_store_up) by (env) == 0
+        for: 2m
+        labels: {severity: P0, owner: SRE, service: core, spec: V2-029}
+        annotations: {summary: The private object store is unavailable; affected upload work is fail closed., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadKMSUnavailableP0
+        expr: min(zapna_v2_029_kms_up) by (env) == 0
+        for: 2m
+        labels: {severity: P0, owner: Security, service: core, spec: V2-029}
+        annotations: {summary: The upload KMS is unavailable; encrypted object access is fail closed., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadVariantOriginUnavailableP1
+        expr: min(zapna_v2_029_variant_origin_up) by (env) == 0
+        for: 2m
+        labels: {severity: P1, owner: SRE, service: core, spec: V2-029}
+        annotations: {summary: The authenticated variant origin is unavailable; affected serving is fail closed., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadBackupFailedP0
+        expr: sum(increase(zapna_v2_029_backup_failures_total[15m])) by (env) > 0
+        for: 0m
+        labels: {severity: P0, owner: SRE, service: core, spec: V2-029}
+        annotations: {summary: The independent upload backup failed; primary data is preserved and release evidence is blocked., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadBackupStaleP0
+        expr: max(zapna_v2_029_backup_age_seconds) by (env) > max(zapna_v2_029_backup_max_age_seconds) by (env)
+        for: 5m
+        labels: {severity: P0, owner: SRE, service: core, spec: V2-029}
+        annotations: {summary: The last verified independent upload backup exceeds deployment policy., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadRestoreDrillFailedP0
+        expr: sum(increase(zapna_v2_029_restore_drill_failures_total[15m])) by (env) > 0
+        for: 0m
+        labels: {severity: P0, owner: SRE, service: core, spec: V2-029}
+        annotations: {summary: The clean-room upload restore drill failed and guarded resume remains blocked., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadRestoreDrillStaleP0
+        expr: max(zapna_v2_029_restore_drill_age_seconds) by (env) > max(zapna_v2_029_restore_drill_max_age_seconds) by (env)
+        for: 5m
+        labels: {severity: P0, owner: SRE, service: core, spec: V2-029}
+        annotations: {summary: The last successful clean-room restore drill exceeds deployment policy., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadCredentialRotationOverdueP0
+        expr: max(zapna_v2_029_credential_age_seconds) by (env) > max(zapna_v2_029_credential_max_age_seconds) by (env)
+        for: 5m
+        labels: {severity: P0, owner: Security, service: core, spec: V2-029}
+        annotations: {summary: At least one required upload or recovery credential exceeds deployment rotation policy., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadObjectLifecycleDriftP0
+        expr: min(zapna_v2_029_lifecycle_contract_up) by (env) == 0
+        for: 5m
+        labels: {severity: P0, owner: SRE, service: core, spec: V2-029}
+        annotations: {summary: Private object-store lifecycle state differs from the reviewed contract., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadPersistentDiskPressureP0
+        expr: max(zapna_v2_029_disk_pressure) by (env) > 0
+        for: 5m
+        labels: {severity: P0, owner: SRE, service: core, spec: V2-029}
+        annotations: {summary: The single-node upload host has persistent-volume disk pressure., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}
+
+      - alert: UploadSingleNodeHostOutageP0
+        expr: min(zapna_v2_029_single_node_host_up) by (env) == 0
+        for: 2m
+        labels: {severity: P0, owner: SRE, service: core, spec: V2-029}
+        annotations: {summary: The single upload host is unavailable; no high-availability failover is claimed., runbook: ops/runbooks/v2-029-upload-incident.md, dashboard: infra/observability/upload-service-dashboard.grafana.json}

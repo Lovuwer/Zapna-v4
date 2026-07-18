@@ -220,6 +220,20 @@ func TestTwoPersonApproverValidationRequiresApprovalProofBinding(t *testing.T) {
 		t.Fatalf("valid approver proof rejected: %#v", decision)
 	}
 
+	combinedScope := request
+	combinedScope.Approver.TenantID = "33333333-3333-4333-8333-333333333333"
+	combinedScope.Approver.Capabilities.TenantID = combinedScope.Approver.TenantID
+	combinedScope.Approver.Capabilities.CaseID = "44444444-4444-4444-8444-444444444444"
+	combinedScope.ApproverStepUpProof.TenantID = combinedScope.Approver.TenantID
+	combinedScope.ApproverStepUpProof.CaseID = combinedScope.Approver.Capabilities.CaseID
+	if decision := ValidateTwoPersonApprovalApproveRequest(combinedScope); decision.Allowed || decision.Code != CodeStepUpProofInvalid {
+		t.Fatalf("combined scope without expected action decision = %#v, want %s", decision, CodeStepUpProofInvalid)
+	}
+	combinedScope.ExpectedActionKey = V2029UploadSupportBindAction
+	if decision := ValidateTwoPersonApprovalApproveRequest(combinedScope); !decision.Allowed {
+		t.Fatalf("combined scope with expected action rejected: %#v", decision)
+	}
+
 	wrongAction := request
 	wrongAction.ApproverStepUpProof.ActionKey = StepUpActionSessionLogoutAll
 	if decision := ValidateTwoPersonApprovalApproveRequest(wrongAction); decision.Allowed || decision.Code != CodeStepUpProofInvalid {

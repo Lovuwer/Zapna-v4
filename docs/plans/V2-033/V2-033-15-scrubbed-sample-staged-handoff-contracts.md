@@ -53,4 +53,4 @@ Push-Location services/core; go test ./internal/importparser ./internal/api ./in
 - [ ] V2-035 receives only deterministic scrubbed samples from staged runs.
 - [ ] V2-025 receives only staged refs, safe candidates, lineage counts, and hashes.
 - [ ] Both routes enforce internal version, service identity, scope, purpose audit, and state.
-- [ ] No raw upload authority, AI direct publish, approval, apply, or checkout behavior is exposed.
+- [ ] No raw upload authority, AI-owned publication authority, approval, apply, or checkout behavior is exposed.

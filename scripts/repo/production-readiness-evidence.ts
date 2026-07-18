@@ -1,3 +1,5 @@
+import { validateV2029EvidenceArtifact } from "../../tools/gate-runner/src/security-gate.mjs";
+
 export const REQUIRED_V2_001_VERIFICATION_COMMANDS = [
   "corepack enable",
   "corepack pnpm install --frozen-lockfile",
@@ -40,6 +42,22 @@ export const REQUIRED_V2_004_VERIFICATION_COMMANDS = [
   "corepack pnpm launch:smoke -- --spec V2-004 --window v2-004-staging-candidate-001 --env staging --mode dashboard --actor-role role:sre_oncall --request-id req_v2_004_dashboard_001",
   "corepack pnpm launch:smoke -- --spec V2-004 --window v2-004-staging-candidate-001 --env staging --mode rollback --actor-role role:sre_oncall --request-id req_v2_004_rollback_001",
   "corepack pnpm repo:release-dry-run -- --spec V2-004 --candidate v2-004-staging-candidate-001 --env staging --report json",
+];
+
+export const REQUIRED_V2_024_VERIFICATION_COMMANDS = [
+  'node --experimental-strip-types --test scripts/repo/api-gate.test.mjs --test-name-pattern "V2-024"',
+  'node --experimental-strip-types --test scripts/repo/db-gate.test.mjs --test-name-pattern "V2-024"',
+  'node --experimental-strip-types --test scripts/repo/observability-gate.test.mjs --test-name-pattern "V2-024"',
+  "corepack pnpm api:generate --report json --spec V2-024",
+  "corepack pnpm api:lint --report json --spec V2-024",
+  "corepack pnpm api:check-drift --report json --spec V2-024",
+  "corepack pnpm api:compat --report json --spec V2-024",
+  "corepack pnpm db:migration:check --report json --spec V2-024",
+  "corepack pnpm repo:observability -- --spec V2-024 --report json",
+  "corepack pnpm repo:security -- --spec V2-024 --report json",
+  "corepack pnpm repo:test:unit --report json",
+  "corepack pnpm repo:typecheck --report json",
+  "corepack pnpm production-readiness:pack -- --spec V2-024 --out docs/release/production-readiness/v2-024/reviewer-packet.md",
 ];
 
 export const REQUIRED_V2_050_VERIFICATION_COMMANDS = [
@@ -106,6 +124,28 @@ export const REQUIRED_V2_032_VERIFICATION_COMMANDS = [
   "corepack pnpm repo:production-ready -- --spec V2-032 --packet docs/release/production-readiness/v2-032/reviewer-packet.md --report json",
 ];
 
+export const REQUIRED_V2_029_VERIFICATION_COMMANDS = [
+  'node --experimental-strip-types --test --test-name-pattern "V2-029" scripts/repo/observability-gate.test.mjs',
+  'node --experimental-strip-types --test --test-name-pattern "V2-029" scripts/launch/smoke.test.mjs',
+  'node --experimental-strip-types --test --test-name-pattern "V2-029" scripts/repo/production-readiness.test.mjs',
+  'node --test --test-name-pattern "V2-029" tools/gate-runner/src/security-gate.test.mjs',
+  'Push-Location services/core; go test ./internal/uploads ./internal/jobs ./internal/observability ./cmd/core ./cmd/upload-access-provision -run "Test.*Upload|Test.*Observability|Test.*Scrub|Test.*Metric|Test.*Trace|Test.*Provision" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }',
+  'Push-Location services/core; go test ./... -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }',
+  "corepack pnpm repo:observability -- --spec V2-029 --report json",
+  "corepack pnpm repo:security -- --spec V2-029 --report json",
+  "docker compose -f infra/v2-029-upload-evidence/compose.yaml config --quiet",
+  "docker compose -f infra/v2-029-upload-evidence/compose.yaml build",
+  "docker compose -f infra/v2-029-upload-evidence/compose.yaml run --rm core-test go test -tags=integration ./internal/uploads ./internal/jobs -count=1",
+  "corepack pnpm launch:smoke -- --spec V2-029 --window v2-029-staging-candidate-001 --env staging --mode upload-provider-contract --actor-role role:sre_oncall --request-id req_v2_029_provider_001",
+  "corepack pnpm launch:smoke -- --spec V2-029 --window v2-029-staging-candidate-001 --env staging --mode upload-scanner-outage --actor-role role:sre_oncall --request-id req_v2_029_scanner_outage_001",
+  "corepack pnpm launch:smoke -- --spec V2-029 --window v2-029-staging-candidate-001 --env staging --mode upload-rollback --actor-role role:sre_oncall --request-id req_v2_029_rollback_001",
+];
+
+const V2_029_COMMAND_EVIDENCE_KEYS = new Set([
+  "command", "exit_code", "result", "status", "summary", "started_at", "ended_at",
+  "actor", "tool", "artifacts", "artifact_sha256", "reviewed_implementation_sha",
+]);
+
 const V2_026_SENSITIVE_KEY_PATTERN = /(?:^|_)(?:raw_)?(?:otp|phone|token|refresh_token|bearer_token|cookie|cookies|kratos_session_id|raw_kratos_session|webauthn_payload|totp_secret|provider_secret|private_key|payment_identifier|payment_id|razorpay_payment_id|upi_id|vpa|full_address|address_line1|address_line2|provider_payload|request_body|response_body)(?:$|_)/i;
 const V2_026_SENSITIVE_VALUE_PATTERNS = [
   { label: "raw phone", pattern: /\+91[- ]?[6-9][0-9]{9}\b/i },
@@ -119,12 +159,15 @@ const V2_026_SENSITIVE_VALUE_PATTERNS = [
 ];
 
 export function validateVerificationEvidence(entries, requiredCommands = REQUIRED_V2_001_VERIFICATION_COMMANDS) {
-  const validateSensitiveEvidence = requiredCommands === REQUIRED_V2_026_VERIFICATION_COMMANDS
-    || requiredCommands === REQUIRED_V2_032_VERIFICATION_COMMANDS;
+  const validateSensitiveEvidence = requiredCommands === REQUIRED_V2_024_VERIFICATION_COMMANDS
+    || requiredCommands === REQUIRED_V2_026_VERIFICATION_COMMANDS
+    || requiredCommands === REQUIRED_V2_032_VERIFICATION_COMMANDS
+    || requiredCommands === REQUIRED_V2_029_VERIFICATION_COMMANDS;
+  const validateV2029Evidence = requiredCommands === REQUIRED_V2_029_VERIFICATION_COMMANDS;
   const evidenceByCommand = new Map(entries.map((entry) => [entry.command, entry]));
   const missing_commands = requiredCommands.filter((command) => !evidenceByCommand.has(command));
   const invalid_entries = entries
-    .map((entry, index) => ({ entry, index, problems: invalidEvidenceProblems(entry, { validateSensitiveEvidence }) }))
+    .map((entry, index) => ({ entry, index, problems: invalidEvidenceProblems(entry, { validateSensitiveEvidence, validateV2029Evidence }) }))
     .filter((item) => item.problems.length > 0)
     .map((item) => ({
       index: item.index,
@@ -146,11 +189,11 @@ export function entriesForRequiredCommands(entries, requiredCommands) {
 
 export function formatEvidenceMarkdown(entries) {
   const lines = [
-    "| Command | Exit | Result | Summary | Artifacts |",
-    "| --- | ---: | --- | --- | --- |",
+    "| Command | Exit | Result | Summary | Artifacts | Artifact SHA-256 |",
+    "| --- | ---: | --- | --- | --- | --- |",
   ];
   for (const entry of entries) {
-    lines.push(`| \`${escapeTable(entry.command)}\` | ${entry.exit_code} | ${escapeTable(entry.result ?? "")} | ${escapeTable(entry.summary)} | ${escapeTable((entry.artifacts ?? []).join(", ") || "none")} |`);
+    lines.push(`| \`${escapeTable(entry.command)}\` | ${entry.exit_code} | ${escapeTable(entry.result ?? "")} | ${escapeTable(entry.summary)} | ${escapeTable((entry.artifacts ?? []).join(", ") || "none")} | ${escapeTable(entry.artifact_sha256 ?? "none")} |`);
   }
   return lines.join("\n");
 }
@@ -163,10 +206,19 @@ export function validateNoV2026SensitiveEvidence(value, path = "evidence", optio
   return problems;
 }
 
-function invalidEvidenceProblems(entry, { validateSensitiveEvidence = false } = {}) {
+export function validateV2029VerificationArtifact(value, path = "evidence") {
+  return validateV2029EvidenceArtifact(value, path);
+}
+
+function invalidEvidenceProblems(entry, { validateSensitiveEvidence = false, validateV2029Evidence = false } = {}) {
   const problems = [];
   if (!entry || typeof entry !== "object") {
     return ["entry must be an object"];
+  }
+  if (validateV2029Evidence) {
+    for (const key of Object.keys(entry)) {
+      if (!V2_029_COMMAND_EVIDENCE_KEYS.has(key)) problems.push(`unknown V2-029 command-evidence key: ${key}`);
+    }
   }
   if (typeof entry.command !== "string" || entry.command.length === 0) {
     problems.push("command must be a non-empty string");

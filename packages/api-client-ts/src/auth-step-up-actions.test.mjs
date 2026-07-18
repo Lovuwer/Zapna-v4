@@ -46,6 +46,48 @@ test("V2-026 generated step-up actions match the contract fixture", async () => 
   assert.equal(ZAPNA_STEP_UP_ACTIONS.every((action) => action.route_patterns.length > 0 && action.registry_version === 1), true);
 });
 
+test("V2-029 support bind is an exact non-HTTP additive step-up action", async () => {
+  const fixture = await readJsonFixture("packages/api-contracts/fixtures/v2-026-step-up-actions.valid.json");
+  const action = fixture.actions.find((candidate) => candidate.action_key === "v2_029_upload_support_case_bind");
+
+  assert.deepEqual(action, {
+    action_key: "v2_029_upload_support_case_bind",
+    owner_spec_id: "V2-029",
+    capability: "upload.metadata_read",
+    allowed_actor_types: ["platform_member"],
+    proof_policy: "staff_strong_plus_two_person",
+    ttl_seconds: 120,
+    target_binding: "resource",
+    two_person_policy: "required",
+    route_patterns: ["CLI upload-access-provision bind"],
+    audit_event: "auth.step_up.consumed",
+    registry_version: 1
+  });
+  assert.deepEqual(ZAPNA_STEP_UP_ACTIONS_BY_KEY.v2_029_upload_support_case_bind, action);
+  assert.equal(action.route_patterns.some((operation) => /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|TRACE)\s+\//.test(operation)), false);
+});
+
+test("V2-029 disaster restore is an exact non-HTTP additive step-up action", async () => {
+  const fixture = await readJsonFixture("packages/api-contracts/fixtures/v2-026-step-up-actions.valid.json");
+  const action = fixture.actions.find((candidate) => candidate.action_key === "v2_029_upload_disaster_restore");
+
+  assert.deepEqual(action, {
+    action_key: "v2_029_upload_disaster_restore",
+    owner_spec_id: "V2-029",
+    capability: "upload.backup",
+    allowed_actor_types: ["platform_member"],
+    proof_policy: "staff_strong_plus_two_person",
+    ttl_seconds: 120,
+    target_binding: "resource",
+    two_person_policy: "required",
+    route_patterns: ["CLI upload-recovery restore apply"],
+    audit_event: "auth.step_up.consumed",
+    registry_version: 1
+  });
+  assert.deepEqual(ZAPNA_STEP_UP_ACTIONS_BY_KEY.v2_029_upload_disaster_restore, action);
+  assert.equal(action.route_patterns.some((operation) => /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|TRACE)\s+\//.test(operation)), false);
+});
+
 test("V2-026 client security rejects raw auth analytics values recursively", () => {
   assert.deepEqual(validateZapnaAuthClientAnalyticsPayload({ properties: { phone_number: "invalid-fixture-phone-value" } }), { allowed: false, error: "raw_phone_disallowed" });
   assert.deepEqual(validateZapnaAuthClientAnalyticsPayload({ step_up_token: "invalid-fixture-step-up-token" }), { allowed: false, error: "raw_step_up_token_disallowed" });

@@ -175,6 +175,23 @@ func TestRequiredWriteAbortsHighRiskAuditFailure(t *testing.T) {
 	}
 }
 
+func TestRequiredWriteTxFailsClosedWithoutTransactionWriter(t *testing.T) {
+	entry := Entry{
+		TenantID:          "11111111-1111-4111-8111-111111111111",
+		RequestID:         "22222222-2222-4222-8222-222222222222",
+		ActorID:           "33333333-3333-4333-8333-333333333333",
+		TargetID:          "44444444-4444-4444-8444-444444444444",
+		Action:            "catalog.visibility.updated",
+		Decision:          "allow",
+		Reason:            "updated",
+		RetentionClass:    RetentionClassOperationalAudit,
+		HighRiskAbortable: true,
+	}
+	if err := RequiredWriteTx(context.Background(), nil, nil, entry); err == nil || !errors.Is(err, ErrAuditWriteFailed) {
+		t.Fatalf("RequiredWriteTx missing writer/transaction error = %v, want audit write failure", err)
+	}
+}
+
 func TestRequiredSecurityEventWriteAlwaysFailsClosed(t *testing.T) {
 	writer := &MemorySecurityEventWriter{Err: errors.New("db down")}
 	event := SecurityEvent{

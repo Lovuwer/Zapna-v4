@@ -38,6 +38,54 @@ func TestEvaluateObjectPredicateAllowsPositiveCustomerOwner(t *testing.T) {
 	}
 }
 
+func TestUploadOwnerUploaderPredicateAllowsExactUploaderAndHidesGuessedUpload(t *testing.T) {
+	actor := Actor{
+		ID: "11111111-1111-4111-8111-111111111111", Type: "tenant_member",
+		TenantID:     "22222222-2222-4222-8222-222222222222",
+		Capabilities: []string{CapabilityUploadCancel}, MembershipTenantIDs: []string{"22222222-2222-4222-8222-222222222222"},
+	}
+	object := Object{
+		ID: "33333333-3333-4333-8333-333333333333", Type: "upload",
+		TenantID: actor.TenantID, OwnerActorID: actor.ID, Exists: true,
+	}
+	decision := EvaluateObjectPredicate(actor, object, CapabilityUploadCancel, PredicateUploadOwnerUploaderPending)
+	if !decision.Allowed {
+		t.Fatalf("exact uploader decision = %#v, want allow", decision)
+	}
+
+	object.OwnerActorID = "44444444-4444-4444-8444-444444444444"
+	decision = EvaluateObjectPredicate(actor, object, CapabilityUploadCancel, PredicateUploadOwnerUploaderPending)
+	if decision.Allowed || decision.Code != "object.not_found" || decision.AuditEvent != "authorization.object_hidden.denied" {
+		t.Fatalf("guessed upload decision = %#v, want hidden", decision)
+	}
+}
+
+func TestServiceTenantScopeRequiresExactServiceScopeAndCapability(t *testing.T) {
+	actor := Actor{
+		ID: "service:v2-033-parser", Type: "service", TenantID: uploadPredicateTenantID,
+		Capabilities: []string{CapabilityUploadReadyForParseRead}, MembershipTenantIDs: []string{uploadPredicateTenantID},
+	}
+	object := Object{
+		ID: uploadPredicateUploadID, Type: "upload_readiness", TenantID: uploadPredicateTenantID,
+		StoreID: uploadPredicateStoreID, OutletID: uploadPredicateOutletID, Exists: true,
+	}
+	if decision := EvaluateObjectPredicate(actor, object, CapabilityUploadReadyForParseRead, PredicateServiceTenantScope); !decision.Allowed {
+		t.Fatalf("exact service scope denied: %#v", decision)
+	}
+	for _, mutate := range []func(*Actor, *Object){
+		func(actor *Actor, _ *Object) { actor.Capabilities = []string{CapabilityUploadReadyImageRead} },
+		func(_ *Actor, object *Object) { object.StoreID = "" },
+		func(_ *Actor, object *Object) { object.OutletID = "" },
+		func(actor *Actor, _ *Object) { actor.Type = "tenant_member" },
+	} {
+		candidateActor, candidateObject := actor, object
+		mutate(&candidateActor, &candidateObject)
+		if decision := EvaluateObjectPredicate(candidateActor, candidateObject, CapabilityUploadReadyForParseRead, PredicateServiceTenantScope); decision.Allowed {
+			t.Fatalf("incomplete service scope allowed: actor=%#v object=%#v", candidateActor, candidateObject)
+		}
+	}
+}
+
 func TestEvaluateObjectPredicateHidesCrossTenantObject(t *testing.T) {
 	decision := EvaluateObjectPredicate(
 		Actor{ID: "customer-1", TenantID: "tenant-a", Capabilities: []string{"customer.orders.read"}},

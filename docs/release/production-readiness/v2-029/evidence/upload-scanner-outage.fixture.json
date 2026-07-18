@@ -1,0 +1,22 @@
+{
+  "schema_version": "v2-029.upload-smoke.v1",
+  "spec_id": "V2-029",
+  "mode": "upload-scanner-outage",
+  "window": "local-synthetic-v2-029",
+  "environment": "local",
+  "actor_role": "role:test_harness",
+  "evidence_source": "local_synthetic_fixture",
+  "execution_id": "synthetic-scanner-outage",
+  "captured_at": "2026-07-12T00:00:00.000Z",
+  "synthetic": true,
+  "scrubbed": true,
+  "scenarios": [
+    {"scenario": "scanner_down_fail_closed", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "stale_signature", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "malformed_version", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "future_signature", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "cache_boundary", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "deployment_clock_jump", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "worker_recovery", "result": "not_run", "artifact": "unavailable"}
+  ]
+}

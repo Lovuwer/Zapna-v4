@@ -172,6 +172,7 @@ func TestRouteRecordV2050MetadataAndCanonicalRoots(t *testing.T) {
 		{name: "owner", path: "/v1/owner/stores", namespace: "/v1/owner"},
 		{name: "admin", path: "/v1/admin/api-versioning/routes", namespace: "/v1/admin"},
 		{name: "auth", path: "/v1/auth/logout", namespace: "/v1/auth"},
+		{name: "catalog", path: "/v1/catalog/listings", namespace: "/v1/catalog"},
 		{name: "mobile customer", path: "/v1/mobile/customer/bootstrap", namespace: "/v1/mobile/customer"},
 		{name: "mobile picker", path: "/v1/mobile/picker/bootstrap", namespace: "/v1/mobile/picker"},
 		{name: "mobile rider", path: "/v1/mobile/rider/bootstrap", namespace: "/v1/mobile/rider"},
@@ -197,6 +198,38 @@ func TestRouteRecordV2050MetadataAndCanonicalRoots(t *testing.T) {
 				t.Fatalf("ValidateRouteRecord(%s) returned error: %v", tc.path, err)
 			}
 		})
+	}
+}
+
+func TestCatalogRouteRecordsAreReadOnlyTenantScoped(t *testing.T) {
+	for _, record := range []RouteRecord{
+		catalogCategoriesRouteRecord(),
+		catalogListingsRouteRecord(),
+		catalogListingDetailRouteRecord(),
+	} {
+		if err := ValidateRouteRecord(record); err != nil {
+			t.Fatalf("%s route metadata must validate: %v", record.OperationID, err)
+		}
+		if record.Method != http.MethodGet || record.IdempotencyScope != "" {
+			t.Fatalf("%s must be read-only without idempotency, got method:%s idempotency:%q", record.OperationID, record.Method, record.IdempotencyScope)
+		}
+		if record.AuthAudience != "customer_or_staff_or_service" || record.AuthClass != AuthClassBearer || record.AuthAdapter != "ZapnaAuthAdapter" {
+			t.Fatalf("%s auth metadata = audience:%s class:%s adapter:%s", record.OperationID, record.AuthAudience, record.AuthClass, record.AuthAdapter)
+		}
+		if record.TenantSource != TenantSourceJWTMembership || record.ObjectPredicate != "none" || record.Capability != "catalog.read" {
+			t.Fatalf("%s tenant/object/capability = %s/%s/%s", record.OperationID, record.TenantSource, record.ObjectPredicate, record.Capability)
+		}
+		if record.RateLimitPolicyKey != "catalog.read.default.v1" {
+			t.Fatalf("%s rate-limit policy = %s, want catalog.read.default.v1", record.OperationID, record.RateLimitPolicyKey)
+		}
+		for _, code := range []string{"auth.capability_denied", "tenant.required", "tenant.context_ambiguous", "catalog.feature_disabled", "system.dependency_unready"} {
+			if !stringSliceContains(record.ErrorCodes, code) {
+				t.Fatalf("%s missing problem code %s in %#v", record.OperationID, code, record.ErrorCodes)
+			}
+		}
+		if record.OperationID == "getCatalogListing" && !stringSliceContains(record.ErrorCodes, "request.validation_failed") {
+			t.Fatalf("getCatalogListing must publish request.validation_failed for malformed listing_id: %#v", record.ErrorCodes)
+		}
 	}
 }
 

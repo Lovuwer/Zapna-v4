@@ -42,6 +42,16 @@ const mobileAppRoots = [
 ];
 
 const sourceExtensions = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".mts"]);
+const v2029ForbiddenStorefrontOperationIDs = [
+  "getInternalMetrics",
+  "getReadiness",
+  "createCatalogListingSnapshot",
+  "publishCatalog",
+  "checkSourceTruthGuardrail",
+  "getUploadReadyForParse",
+  "getUploadReadyImage",
+  "getOpenAPI",
+];
 const v2026StepUpActionKeys = [
   "account_delete",
   "payment_method_remove",
@@ -151,6 +161,16 @@ async function walk(path, root, findings, spec) {
     const skipGenericUsageCheck = allowedPathPrefixes.some((prefix) => rel.startsWith(prefix));
     const skipV2026LiteralCheck = v2026GeneratedMetadataPathPrefixes.some((prefix) => rel.startsWith(prefix));
     const text = await readFile(fullPath, "utf8");
+    if (spec === "V2-050" && !rel.startsWith("packages/api-contracts/")) {
+      for (const operationID of v2029ForbiddenStorefrontOperationIDs) {
+        if (new RegExp(`\\b${operationID}\\b`).test(text)) {
+          findings.push({ path: rel, message: `Internal-only operation ${operationID} crossed the Storefront API client boundary.` });
+        }
+      }
+      if (/\/v1\/internal\/|["'`]\/(?:readiness|metrics)["'`]|["'`]\/v1\/openapi\.json["'`]/.test(text)) {
+        findings.push({ path: rel, message: "Internal-only route crossed the Storefront API client boundary." });
+      }
+    }
     if (!skipGenericUsageCheck && hasHandwrittenApiUsage(text, rel)) {
       findings.push({ path: rel, message: "Handwritten Storefront API /v1/ route/type or direct fetch usage detected." });
     }

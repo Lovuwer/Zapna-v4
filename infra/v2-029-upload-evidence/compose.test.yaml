@@ -1,0 +1,54 @@
+services:
+  upload-cache-candidate:
+    environment:
+      ZAPNA_CORE_ENVIRONMENT: local
+  core:
+    environment:
+      ZAPNA_CORE_ENVIRONMENT: local
+      ZAPNA_CORE_UPLOAD_SYNTHETIC_RUNTIME: "true"
+  upload-rollback-drill:
+    environment:
+      ZAPNA_CORE_ENVIRONMENT: local
+      ZAPNA_CORE_UPLOAD_SYNTHETIC_RUNTIME: "true"
+
+secrets:
+  upload_s3_credentials:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/upload_s3_credentials
+  upload_provider_environment:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/upload_provider_environment
+  seaweed_tls_cert:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/seaweed_tls_cert.pem
+  seaweed_tls_key:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/seaweed_tls_key.pem
+  storage_ingress_tls_cert:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/storage_ingress_tls_cert.pem
+  storage_ingress_tls_key:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/storage_ingress_tls_key.pem
+  internal_ca_cert:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/internal_ca_cert.pem
+  core_internal_tls_cert:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/core_internal_tls_cert.pem
+  core_internal_tls_key:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/core_internal_tls_key.pem
+  openbao_tls_cert:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/openbao_tls_cert.pem
+  openbao_tls_key:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/openbao_tls_key.pem
+  openbao_transit_token:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/openbao_transit_token
+  upload_storage_ref_keyring:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/upload_storage_ref_keyring.json
+  postgres_password:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/postgres_password
+  postgres_app_password:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/postgres_app_password
+  upload_variant_origin_token:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/upload_variant_origin_token
+  nginx_public_tls_cert:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/nginx_public_tls_cert.pem
+  nginx_public_tls_key:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/nginx_public_tls_key.pem
+  nginx_origin_client_cert:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/nginx_origin_client_tls_cert.pem
+  nginx_origin_client_key:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/nginx_origin_client_tls_key.pem

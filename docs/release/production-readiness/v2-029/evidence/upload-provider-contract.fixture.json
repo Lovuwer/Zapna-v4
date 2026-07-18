@@ -1,0 +1,27 @@
+{
+  "schema_version": "v2-029.upload-smoke.v1",
+  "spec_id": "V2-029",
+  "mode": "upload-provider-contract",
+  "window": "local-synthetic-v2-029",
+  "environment": "local",
+  "actor_role": "role:test_harness",
+  "evidence_source": "local_synthetic_fixture",
+  "execution_id": "synthetic-provider-contract",
+  "captured_at": "2026-07-12T00:00:00.000Z",
+  "synthetic": true,
+  "scrubbed": true,
+  "scenarios": [
+    {"scenario": "presigned_post_finalize", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "wrong_type_rejected", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "wrong_size_rejected", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "wrong_checksum_rejected", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "policy_field_injection_rejected", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "adversarial_container_rejected", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "aead_context_binding", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "key_rotation_inventory", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "clamd_clean_eicar", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "clamd_limit_fail_closed", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "metadata_stripping", "result": "not_run", "artifact": "unavailable"},
+    {"scenario": "no_storage_leak", "result": "not_run", "artifact": "unavailable"}
+  ]
+}

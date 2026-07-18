@@ -8,6 +8,12 @@
 
 ---
 
+## Pull Request Coordination
+
+- Coordination branch: `codex/v2-024-pr`
+- Coordination pull request: [Lovuwer/Zapna-v4#1](https://github.com/Lovuwer/Zapna-v4/pull/1)
+- All V2-024 implementation and review agents must work on PR #1 by attaching commits, verification evidence, and review notes there unless the user explicitly requests a separate PR.
+
 ## Source Inputs
 
 - Primary spec: `docs/specs/V2-024-universal-catalog-data-model.md`

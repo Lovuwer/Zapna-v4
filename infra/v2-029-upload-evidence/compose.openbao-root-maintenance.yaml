@@ -1,0 +1,8 @@
+services:
+  openbao:
+    command: ["bao", "server", "-config=/openbao-maintenance/openbao.hcl"]
+    volumes:
+      - type: bind
+        source: ${ZAPNA_V2_029_OPENBAO_MAINTENANCE_CONFIG_FILE:?OpenBao maintenance config path required}
+        target: /openbao-maintenance/openbao.hcl
+        read_only: true

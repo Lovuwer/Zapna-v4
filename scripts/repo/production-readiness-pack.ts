@@ -1,14 +1,19 @@
 import { spawnSync } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { createHash } from "node:crypto";
+import { access, link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { formatGateOutput } from "../../tools/gate-runner/src/lib.mjs";
-import { REQUIRED_V2_001_VERIFICATION_COMMANDS, REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_032_VERIFICATION_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, formatEvidenceMarkdown, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
-import { buildV2026EvidenceChecks, buildV2032EvidenceChecks } from "./production-readiness-gate.ts";
+import { REQUIRED_V2_001_VERIFICATION_COMMANDS, REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_024_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_029_VERIFICATION_COMMANDS, REQUIRED_V2_032_VERIFICATION_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, formatEvidenceMarkdown, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
+import { buildV2024EvidenceChecks, buildV2026EvidenceChecks, buildV2032EvidenceChecks } from "./production-readiness-gate.ts";
 
 const DEFAULT_OUT = "docs/release/production-readiness/v2-001/reviewer-packet.md";
 const DEFAULT_EVIDENCE = "docs/release/production-readiness/v2-001/evidence/verification-commands.json";
+const V2_029_SPEC_PATH = "docs/specs/V2-029-upload-service.md";
+const V2_029_PLAN_PREFIX = "docs/plans/V2-029/";
+const V2_029_EVIDENCE_PREFIX = "docs/release/production-readiness/v2-029/";
+const V2_029_COMMAND_EVIDENCE_SOURCE = "docs/release/production-readiness/v2-029/evidence/verification-commands.json";
 
 const V2_004_OWNED_PATHS = [
   "docs/plans/V2-004",
@@ -58,6 +63,32 @@ const V2_004_CANDIDATE_EVIDENCE = {
 const V2_004_BLOCKING_PACKET_EVIDENCE_COMMANDS = new Set(
   REQUIRED_V2_004_VERIFICATION_COMMANDS.filter((command) => command.includes("corepack pnpm launch:smoke")),
 );
+
+const V2_024_OWNED_PATHS = [
+  ".gitleaks.toml",
+  "docs/plans/V2-024",
+  "docs/release/production-readiness/v2-024",
+  "docs/specs/V2-024-universal-catalog-data-model.md",
+  "packages/api-contracts/openapi",
+  "packages/api-client-ts/src/generated/core.ts",
+  "packages/api-client-ts/openapi-client-manifest.json",
+  "scripts/repo/api-gate.ts",
+  "scripts/repo/api-gate.test.mjs",
+  "scripts/repo/db-gate.ts",
+  "scripts/repo/db-gate.test.mjs",
+  "scripts/repo/observability-gate.ts",
+  "scripts/repo/observability-gate.test.mjs",
+  "scripts/repo/fixtures/v2-024",
+  "scripts/repo/production-readiness-evidence.ts",
+  "scripts/repo/production-readiness-gate.ts",
+  "scripts/repo/production-readiness-pack.ts",
+  "scripts/repo/production-readiness.test.mjs",
+  "services/core/internal/api",
+  "services/core/internal/catalog",
+  "services/core/internal/db",
+  "services/core/internal/observability",
+  "services/core/migrations/202607090024_v2_024_catalog_core.sql",
+];
 
 const V2_050_OWNED_PATHS = [
   ".github/workflows/repo-baseline.yml",
@@ -172,6 +203,9 @@ export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001
   evidencePath ??= defaultEvidenceForSpec(normalizedSpec);
   const evidenceResult = await loadVerificationEvidence(root, evidencePath);
   if (!evidenceResult.ok) {
+    if (normalizedSpec === "V2-024") {
+      return writeV2024BlockedPacket({ root, out, evidencePath, evidence: [], errors: evidenceResult.errors });
+    }
     return {
       ok: false,
       out,
@@ -184,16 +218,19 @@ export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001
   const packetRequiredCommands = requiredCommandsForPacketValidation(normalizedSpec, requiredCommands);
   const entriesForValidation = entriesForPacketValidation(normalizedSpec, evidenceResult.entries, packetRequiredCommands);
   const validation = validateVerificationEvidence(entriesForValidation, packetRequiredCommands);
+  const validationErrors = validation.ok ? [] : [
+    ...validation.missing_commands.map((command) => `Missing verification evidence for: ${command}`),
+    ...validation.invalid_entries.map((entry) => `Invalid verification evidence for ${entry.command}: ${entry.problems.join("; ")}`),
+  ];
   if (!validation.ok) {
-    return {
-      ok: false,
-      out,
-      evidencePath,
-      errors: [
-        ...validation.missing_commands.map((command) => `Missing verification evidence for: ${command}`),
-        ...validation.invalid_entries.map((entry) => `Invalid verification evidence for ${entry.command}: ${entry.problems.join("; ")}`),
-      ],
-    };
+    if (normalizedSpec !== "V2-024") {
+      return {
+        ok: false,
+        out,
+        evidencePath,
+        errors: validationErrors,
+      };
+    }
   }
   if (normalizedSpec === "V2-026") {
     const evidenceChecks = await buildV2026EvidenceChecks(root);
@@ -205,6 +242,14 @@ export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001
         evidencePath,
         errors: failedEvidenceChecks.map((check) => check.message),
       };
+    }
+  }
+  if (normalizedSpec === "V2-024") {
+    const evidenceChecks = await buildV2024EvidenceChecks(root, { packetPath: out, allowMissingPacket: true });
+    const failedEvidenceChecks = evidenceChecks.filter((check) => check.status !== "pass");
+    const errors = [...new Set([...validationErrors, ...failedEvidenceChecks.map((check) => check.message)])];
+    if (errors.length > 0) {
+      return writeV2024BlockedPacket({ root, out, evidencePath, evidence: evidenceResult.entries, reviewedCheckout: evidenceResult.metadata?.reviewed_checkout, errors });
     }
   }
   if (normalizedSpec === "V2-032") {
@@ -220,27 +265,21 @@ export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001
     }
   }
 
-  const status = run(root, "git", ["status", "--short", "--branch"]);
-  const ownedPaths = ownedPathsForSpec(normalizedSpec);
-  const changed = ownedPaths
-    ? run(root, "git", ["ls-files", "--others", "--modified", "--exclude-standard", "--", ...ownedPaths])
-    : run(root, "git", ["ls-files", "--others", "--modified", "--exclude-standard"]);
-  const diffStat = ownedPaths
-    ? run(root, "git", ["diff", "--stat", "--", ...ownedPaths])
-    : run(root, "git", ["diff", "--stat"]);
-  const commit = run(root, "git", ["rev-parse", "HEAD"]);
-  const packetGit = gitOutputsForPacket(normalizedSpec, { status, changed, diffStat });
+  const reviewedCheckout = evidenceResult.metadata?.reviewed_checkout;
+  const packetInputs = normalizedSpec === "V2-024"
+    ? v2024StablePacketInputs(reviewedCheckout)
+    : currentPacketInputs(root, normalizedSpec);
   const packet = renderPacket({
     spec: normalizedSpec,
-    status: packetGit.status,
-    changed: packetGit.changed,
-    diffStat: packetGit.diffStat,
+    status: packetInputs.status,
+    changed: packetInputs.changed,
+    diffStat: packetInputs.diffStat,
     evidencePath,
     evidence: evidenceForPacket(normalizedSpec, evidenceResult.entries),
-    commitSha: commit.stdout.trim(),
-    reviewedCheckout: evidenceResult.metadata?.reviewed_checkout,
+    commitSha: packetInputs.commitSha,
+    reviewedCheckout,
   });
-  if (normalizedSpec === "V2-026" || normalizedSpec === "V2-032") {
+  if (normalizedSpec === "V2-024" || normalizedSpec === "V2-026" || normalizedSpec === "V2-032") {
     const privacyProblems = validateNoV2026SensitiveEvidence(packet, out, { rejectSensitiveKeys: false });
     if (privacyProblems.length > 0) {
       return {
@@ -257,9 +296,61 @@ export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001
   return { ok: true, out, evidencePath, errors: [] };
 }
 
+async function writeV2024BlockedPacket({ root, out, evidencePath, evidence, reviewedCheckout, errors }) {
+  const packetInputs = v2024StablePacketInputs(reviewedCheckout);
+  const packet = renderV2024Packet({
+    status: packetInputs.status,
+    changed: packetInputs.changed,
+    diffStat: packetInputs.diffStat,
+    evidencePath,
+    evidence: evidenceForPacket("V2-024", evidence),
+    commitSha: packetInputs.commitSha,
+    reviewedCheckout,
+    blockers: errors,
+  });
+  const privacyProblems = validateNoV2026SensitiveEvidence(packet, out, { rejectSensitiveKeys: false });
+  if (privacyProblems.length > 0) {
+    return {
+      ok: false,
+      out,
+      evidencePath,
+      errors: [...errors, ...privacyProblems.map((problem) => `V2-024 reviewer packet contains sensitive evidence: ${problem}`)],
+    };
+  }
+  await mkdir(dirname(join(root, out)), { recursive: true });
+  await writeFile(join(root, out), packet);
+  return { ok: false, packetWritten: true, out, evidencePath, errors };
+}
+
+function currentPacketInputs(root, spec) {
+  const status = run(root, "git", ["status", "--short", "--branch"]);
+  const ownedPaths = ownedPathsForSpec(spec);
+  const changed = ownedPaths
+    ? run(root, "git", ["ls-files", "--others", "--modified", "--exclude-standard", "--", ...ownedPaths])
+    : run(root, "git", ["ls-files", "--others", "--modified", "--exclude-standard"]);
+  const diffStat = ownedPaths
+    ? run(root, "git", ["diff", "--stat", "--", ...ownedPaths])
+    : run(root, "git", ["diff", "--stat"]);
+  const commit = run(root, "git", ["rev-parse", "HEAD"]);
+  const packetGit = gitOutputsForPacket(spec, { status, changed, diffStat });
+  return { ...packetGit, commitSha: commit.stdout.trim() };
+}
+
+function v2024StablePacketInputs(reviewedCheckout) {
+  return {
+    status: { stdout: "" },
+    changed: { stdout: "Changed-path evidence is bound to the reviewed checkout and verification ledger." },
+    diffStat: { stdout: "Diff evidence is bound to the reviewed checkout and verification ledger." },
+    commitSha: reviewedCheckout?.commit_sha ?? "unknown",
+  };
+}
+
 function renderPacket({ spec, status, changed, diffStat, evidencePath, evidence, commitSha, reviewedCheckout }) {
   if (spec === "V2-050") {
     return renderV2050Packet({ status, changed, diffStat, evidencePath, evidence, commitSha });
+  }
+  if (spec === "V2-024") {
+    return renderV2024Packet({ status, changed, diffStat, evidencePath, evidence, commitSha, reviewedCheckout });
   }
   if (spec === "V2-026") {
     return renderV2026Packet({ status, changed, diffStat, evidencePath, evidence, commitSha, reviewedCheckout });
@@ -274,18 +365,18 @@ function renderPacket({ spec, status, changed, diffStat, evidencePath, evidence,
 }
 
 function requiredCommandsForPacketValidation(spec, requiredCommands) {
-  if (spec !== "V2-032") {
+  if (spec !== "V2-024" && spec !== "V2-032") {
     return requiredCommands;
   }
   return requiredCommands.filter((command) =>
-    !command.includes("production-readiness:pack -- --spec V2-032")
-    && !command.includes("repo:production-ready -- --spec V2-032"));
+    !command.includes(`production-readiness:pack -- --spec ${spec}`)
+    && !command.includes(`repo:production-ready -- --spec ${spec}`));
 }
 
 function entriesForPacketValidation(spec, entries, requiredCommands) {
   const scopedEntries = spec === "V2-004"
     ? entriesForRequiredCommands(entries, requiredCommands)
-    : spec === "V2-032"
+    : spec === "V2-024" || spec === "V2-032"
       ? entriesForRequiredCommands(entries, requiredCommands)
       : entries;
   if (spec !== "V2-004") {
@@ -509,6 +600,71 @@ Reviewer instruction: Your only requirement is production readiness for the decl
 
 - Implementation agents cannot self-approve production readiness.
 - V2-004 remains production-enable gated until independent review artifacts exist under docs/release/production-readiness/v2-004/reviews and the production-readiness gate approves them.
+`;
+}
+
+function renderV2024Packet({ status, changed, diffStat, evidencePath, evidence, commitSha, reviewedCheckout, blockers = [] }) {
+  return `# V2-024 Production Readiness Reviewer Packet
+
+Commit SHA: ${commitSha || reviewedCheckout?.commit_sha || "unknown"}
+Evidence Checkout: ${formatReviewedCheckout(reviewedCheckout)}
+
+## Declared Scope
+
+- Phase 1 one-store canonical catalog contract and evidence only: published read, approved publish, checkout snapshot, and operator visibility routes.
+- Owning foundations: V2-004 tenant/RLS/idempotency/audit controls, V2-026 capability enforcement, and V2-050 route and generated-client tooling.
+- The checkout authority remains Zapna published V2-024 records only. Uploads, staged rows, AI suggestions, POS files, search projections, and client caches are not authority.
+
+## Explicitly Out Of Scope
+
+- Global catalog or dedup platform, V2-048 rollout/experiment dependencies, live POS/ERP, local agent, Frappe/ERPNext/POSNext, Tally, ODBC, search authority, AI direct publish, order lifecycle, payments, picker/rider assignment, route optimization, and automatic reconciliation.
+
+## Default-Off Safe Disable
+
+- catalog.published_reads.enabled, catalog.publish_apply.enabled, catalog.ordering.enabled, catalog.operator_visibility.enabled, and catalog.emergency_pause_new_orders remain default-off contract guards.
+- Incident rollback disables catalog mutation/snapshot guards, preserves published records and catalog_publish_ledger, and blocks new publish, snapshot, and visibility mutations while repair evidence is collected.
+
+## Required Fixture Evidence
+
+- Publish, ledger, repair, and rollback smoke: services/core/internal/catalog/publish_test.go
+- Checkout snapshot rejection and authoritative-record fixtures: services/core/internal/catalog/snapshot_test.go
+- Operator visibility action, capability, idempotency, and audit fixtures: services/core/internal/catalog/visibility_test.go
+- Published-read and non-authority boundary fixtures: services/core/internal/catalog/read_handlers_test.go
+- No non-authority source may become catalog or checkout authority.
+- Route/contract, DB, observability, and security evidence is recorded in ${evidencePath}.
+
+## Privacy And Security
+
+- Evidence contains only safe IDs, hashes, counts, enums, reason codes, and artifact paths. It excludes source rows, object keys, signed URLs, prompts, support text, addresses, phone numbers, payment data, and idempotency keys.
+- The required foundation usage guide path docs/agent-guides/v2-foundation-spec-usage.md is absent in this checkout. Foundation ownership and forbidden dependencies are recorded here from AGENTS.md and the V2-024 plan instead of inventing a substitute dependency.
+
+## Verification Ledger
+
+${formatEvidenceMarkdown(evidence)}
+
+## V2-024 Changed Files
+
+${changed.stdout.trim() || "No V2-024 owned paths are currently dirty."}
+
+## V2-024 Diff Stat
+
+${diffStat.stdout.trim() || "No tracked V2-024 owned-path diff stat is available."}
+
+## Reviewed Checkout
+
+- Commit: ${commitSha || "unknown"}
+
+## Independent Reviewer Verdict
+
+BLOCK_NOT_PRODUCTION_READY
+
+The V2-024-07 packet is intentionally initialized as blocked. Only the independent V2-024-08 reviewer may record APPROVE_PRODUCTION_READY after fresh evidence is complete. Conditional approval is blocking.
+
+## Current Verification Blockers
+
+${blockers.length === 0 ? "- Awaiting independent V2-024-08 review evidence." : blockers.map((blocker) => `- ${blocker}`).join("\n")}
+
+Expected reviewer artifact: docs/release/production-readiness/v2-024/reviews/v2-024-independent-production-readiness-review.md
 `;
 }
 
@@ -789,6 +945,7 @@ export function requiredCommandsForSpec(spec) {
   if (spec === "V2-050") return REQUIRED_V2_050_VERIFICATION_COMMANDS;
   if (spec === "V2-032") return REQUIRED_V2_032_VERIFICATION_COMMANDS;
   if (spec === "V2-026") return REQUIRED_V2_026_VERIFICATION_COMMANDS;
+  if (spec === "V2-024") return REQUIRED_V2_024_VERIFICATION_COMMANDS;
   if (spec === "V2-004") return REQUIRED_V2_004_VERIFICATION_COMMANDS;
   return REQUIRED_V2_001_VERIFICATION_COMMANDS;
 }
@@ -797,6 +954,7 @@ function defaultOutForSpec(spec) {
   if (spec === "V2-050") return "docs/release/production-readiness/v2-050/reviewer-packet.md";
   if (spec === "V2-032") return "docs/release/production-readiness/v2-032/reviewer-packet.md";
   if (spec === "V2-026") return "docs/release/production-readiness/v2-026/reviewer-packet.md";
+  if (spec === "V2-024") return "docs/release/production-readiness/v2-024/reviewer-packet.md";
   if (spec === "V2-004") return "docs/release/production-readiness/v2-004/reviewer-packet.md";
   return DEFAULT_OUT;
 }
@@ -805,6 +963,7 @@ function defaultEvidenceForSpec(spec) {
   if (spec === "V2-050") return "docs/release/production-readiness/v2-050/evidence/verification-commands.json";
   if (spec === "V2-032") return "docs/release/production-readiness/v2-032/evidence/verification-commands.json";
   if (spec === "V2-026") return "docs/release/production-readiness/v2-026/evidence/verification-commands.json";
+  if (spec === "V2-024") return "docs/release/production-readiness/v2-024/evidence/verification-commands.json";
   if (spec === "V2-004") return "docs/release/production-readiness/v2-004/evidence/verification-commands.json";
   return DEFAULT_EVIDENCE;
 }
@@ -813,6 +972,7 @@ function ownedPathsForSpec(spec) {
   if (spec === "V2-050") return V2_050_OWNED_PATHS;
   if (spec === "V2-032") return V2_032_OWNED_PATHS;
   if (spec === "V2-026") return V2_026_OWNED_PATHS;
+  if (spec === "V2-024") return V2_024_OWNED_PATHS;
   if (spec === "V2-004") return V2_004_OWNED_PATHS;
   return undefined;
 }
@@ -837,19 +997,372 @@ function formatReviewedCheckout(reviewedCheckout) {
   return `commit_sha=${reviewedCheckout.commit_sha ?? "unknown"} dirty=${Boolean(reviewedCheckout.dirty)} dirty_paths_sha256=${reviewedCheckout.dirty_paths_sha256 ?? "unknown"} dirty_tree_sha256=${reviewedCheckout.dirty_tree_sha256 ?? "unknown"} dirty_path_count=${Number(reviewedCheckout.dirty_path_count ?? 0)}`;
 }
 
+export function sha256CanonicalJson(value) {
+  return `sha256:${createHash("sha256").update(canonicalJson(value)).digest("hex")}`;
+}
+
+export async function createV2029ImmutableArtifacts(options) {
+  const context = await v2029GitContext(options);
+  const manifest = await v2029Manifest(context.root, context.targetSha, context.reviewedSha);
+  const governingInputs = await v2029GoverningInputs(context.root, context.reviewedSha, options);
+  const verificationCommands = await v2029VerificationCommands(context, options);
+  const generationId = sha256CanonicalJson({
+    target_sha: context.targetSha, base_sha: context.baseSha, reviewed_implementation_sha: context.reviewedSha,
+    manifest, governing_inputs: governingInputs, verification_evidence_source: verificationCommands.source,
+  });
+  const ledger = {
+    schema_version: "v2-029-immutable-ledger.v1",
+    spec_id: "V2-029",
+    target_sha: context.targetSha,
+    base_sha: context.baseSha,
+    reviewed_implementation_sha: context.reviewedSha,
+    manifest,
+    governing_inputs: governingInputs,
+    verification_commands: verificationCommands,
+    verification_evidence_source: verificationCommands.source,
+    generation_id: generationId,
+  };
+  const packet = {
+    schema_version: "v2-029-production-readiness-packet.v1",
+    spec_id: "V2-029",
+    target_sha: context.targetSha,
+    base_sha: context.baseSha,
+    reviewed_implementation_sha: context.reviewedSha,
+    generation_id: generationId,
+    ledger_sha256: sha256CanonicalJson(ledger),
+    manifest_entry_count: manifest.length,
+    governing_inputs: governingInputs,
+  };
+  return { packet, ledger };
+}
+
+async function v2029VerificationCommands(context, options) {
+  const sourcePath = options.evidencePath ?? V2_029_COMMAND_EVIDENCE_SOURCE;
+  let source;
+  try {
+    source = JSON.parse(v2029GitText(context.root, ["show", `${context.reviewedSha}:${sourcePath}`]));
+  } catch (error) {
+    throw new Error(`V2-029 committed verification evidence source is missing from exact S0: ${error.message}`);
+  }
+  if (source?.schema_version !== "verification-command-evidence.v1" || source?.spec_id !== "V2-029" || !Array.isArray(source?.commands)) {
+    throw new Error("V2-029 committed verification evidence source has an invalid schema/spec binding.");
+  }
+  const entries = source.commands;
+  const parents = v2029GitText(context.root, ["rev-list", "--parents", "-n", "1", context.reviewedSha]).trim().split(/\s+/).slice(1);
+  if (parents.length !== 1) throw new Error("V2-029 exact S0 must have one verified implementation parent for command evidence.");
+  const verifiedCommitSha = parents[0];
+  const evidenceDelta = v2029GitText(context.root, ["diff", "--name-only", "-z", verifiedCommitSha, context.reviewedSha])
+    .split("\0").filter(Boolean).sort();
+  const allowedEvidenceDelta = new Set([
+    sourcePath,
+    "docs/release/production-readiness/v2-029/plan-08-verification.md",
+    "docs/plans/V2-029/V2-029-00-plan-index.md",
+    "docs/plans/V2-029/V2-029-08-observability-privacy-rollback-evidence.md",
+  ]);
+  const disallowed = evidenceDelta.filter((path) => !allowedEvidenceDelta.has(path));
+  if (!evidenceDelta.includes(sourcePath) || disallowed.length > 0) {
+    throw new Error(`V2-029 S0 verification-evidence commit has an invalid delta: ${disallowed.join(", ") || "source missing"}`);
+  }
+  const scoped = entriesForRequiredCommands(entries ?? [], REQUIRED_V2_029_VERIFICATION_COMMANDS);
+  const validation = validateVerificationEvidence(scoped, REQUIRED_V2_029_VERIFICATION_COMMANDS);
+  if (!validation.ok) {
+    const problems = [
+      ...validation.missing_commands.map((command) => `missing command: ${command}`),
+      ...validation.invalid_entries.flatMap((entry) => entry.problems.map((problem) => `${entry.command}: ${problem}`)),
+    ];
+    throw new Error(`V2-029 verification command evidence is invalid: ${problems.join("; ")}`);
+  }
+  for (const entry of scoped) {
+    if (entry.reviewed_implementation_sha !== verifiedCommitSha) {
+      throw new Error(`V2-029 verification command evidence is stale for reviewed implementation: ${entry.command}`);
+    }
+  }
+  const byCommand = new Map(scoped.map((entry) => [entry.command, entry]));
+  const sourceOid = v2029GitText(context.root, ["rev-parse", `${context.reviewedSha}:${sourcePath}`]).trim();
+  const sourceContent = v2029GitBuffer(context.root, ["show", `${context.reviewedSha}:${sourcePath}`]);
+  const commands = REQUIRED_V2_029_VERIFICATION_COMMANDS.map((command) => byCommand.get(command));
+  commands.source = {
+    path: sourcePath,
+    git_blob_oid: sourceOid,
+    sha256: `sha256:${createHash("sha256").update(sourceContent).digest("hex")}`,
+    verified_commit_sha: verifiedCommitSha,
+  };
+  return commands;
+}
+
+export async function verifyV2029ImmutableArtifacts(options, artifacts) {
+  try {
+    const expected = await createV2029ImmutableArtifacts(options);
+    const errors = [];
+    if (canonicalJson(artifacts?.ledger) !== canonicalJson(expected.ledger)) {
+      errors.push("immutable ledger does not match the exact Git trees");
+    }
+    if (canonicalJson(artifacts?.packet) !== canonicalJson(expected.packet)) {
+      errors.push("reviewer packet does not match the independently reconstructed ledger");
+    }
+    if (artifacts?.packet?.ledger_sha256 !== sha256CanonicalJson(artifacts?.ledger)) {
+      errors.push("packet ledger SHA-256 binding is stale");
+    }
+    return { ok: errors.length === 0, errors };
+  } catch (error) {
+    return { ok: false, errors: [error.message] };
+  }
+}
+
+export async function writeV2029ImmutablePack(options) {
+  const context = await v2029GitContext(options);
+  const out = v2029OutputPath(context.root, options.out, "--out");
+  const ledgerOut = v2029OutputPath(context.root, options.ledgerOut, "--ledger-out");
+  if (out.absolute === ledgerOut.absolute) throw new Error("--out and --ledger-out must be different paths.");
+  const artifacts = await createV2029ImmutableArtifacts(options);
+  await v2029RecoverIncompletePair({ out, ledgerOut, artifacts });
+  for (const output of [out, ledgerOut]) if (await v2029PathExists(output.absolute)) {
+    throw new Error(`V2-029 immutable pack refuses to overwrite pre-existing output: ${output.relative}`);
+  }
+  const head = v2029GitText(context.root, ["rev-parse", "HEAD"]).trim();
+  if (head !== context.reviewedSha) throw new Error("reviewed SHA must be the exact current HEAD.");
+  const dirtyBefore = v2029StatusPaths(context.root);
+  if (dirtyBefore.length > 0) {
+    throw new Error(`V2-029 immutable pack requires a clean pre-existing worktree; found: ${dirtyBefore.join(", ")}`);
+  }
+
+  const verified = await verifyV2029ImmutableArtifacts(options, artifacts);
+  if (!verified.ok) throw new Error(`Independent manifest verification failed: ${verified.errors.join("; ")}`);
+
+  const suffix = `.v2-029-stage-${process.pid}-${Date.now()}`;
+  const stagedPacket = `${out.absolute}${suffix}`;
+  const stagedLedger = `${ledgerOut.absolute}${suffix}`;
+  const published = [];
+  try {
+    await mkdir(dirname(out.absolute), { recursive: true });
+    await mkdir(dirname(ledgerOut.absolute), { recursive: true });
+    await writeFile(stagedLedger, canonicalJson(artifacts.ledger), { flag: "wx" });
+    await writeFile(stagedPacket, canonicalJson(artifacts.packet), { flag: "wx" });
+    const stagedLedgerValue = JSON.parse(await readFile(stagedLedger, "utf8"));
+    const stagedPacketValue = JSON.parse(await readFile(stagedPacket, "utf8"));
+    const stagedVerification = await verifyV2029ImmutableArtifacts(options, { packet: stagedPacketValue, ledger: stagedLedgerValue });
+    if (!stagedVerification.ok) throw new Error(`Staged immutable pair failed verification: ${stagedVerification.errors.join("; ")}`);
+    await link(stagedLedger, ledgerOut.absolute);
+    published.push(ledgerOut.absolute);
+    if (options.simulateCrashAfterFirstPublish === true) {
+      const error = new Error("simulated process crash after first V2-029 output publication");
+      error.code = "V2_029_SIMULATED_CRASH";
+      throw error;
+    }
+    await link(stagedPacket, out.absolute);
+    published.push(out.absolute);
+    await rm(stagedLedger, { force: true });
+    await rm(stagedPacket, { force: true });
+    const delta = v2029StatusPaths(context.root);
+    const expectedDelta = [out.relative, ledgerOut.relative].sort();
+    if (canonicalJson(delta) !== canonicalJson(expectedDelta)) {
+      throw new Error(`Post-freeze worktree delta must contain only the output pair; found: ${delta.join(", ")}`);
+    }
+    return { ...artifacts, out: out.relative, ledgerOut: ledgerOut.relative };
+  } catch (error) {
+    if (error?.code === "V2_029_SIMULATED_CRASH") {
+      await Promise.allSettled([rm(stagedPacket, { force: true }), rm(stagedLedger, { force: true })]);
+      throw error;
+    }
+    await Promise.allSettled([
+      rm(stagedPacket, { force: true }),
+      rm(stagedLedger, { force: true }),
+      ...published.map((path) => rm(path, { force: true })),
+    ]);
+    throw error;
+  }
+}
+
+async function v2029RecoverIncompletePair({ out, ledgerOut, artifacts }) {
+  const packetExists = await v2029PathExists(out.absolute);
+  const ledgerExists = await v2029PathExists(ledgerOut.absolute);
+  if (packetExists === ledgerExists) return;
+  const orphan = packetExists ? out : ledgerOut;
+  const expected = packetExists ? artifacts.packet : artifacts.ledger;
+  let observed;
+  try {
+    observed = JSON.parse(await readFile(orphan.absolute, "utf8"));
+  } catch {
+    throw new Error(`V2-029 incomplete output pair contains an arbitrary pre-existing file and cannot be recovered: ${orphan.relative}`);
+  }
+  if (observed?.generation_id !== artifacts.packet.generation_id || canonicalJson(observed) !== canonicalJson(expected)) {
+    throw new Error(`V2-029 incomplete output pair is not the exact recoverable generated artifact: ${orphan.relative}`);
+  }
+  await rm(orphan.absolute);
+}
+
+async function v2029PathExists(path) {
+  try {
+    await access(path);
+    return true;
+  } catch (error) {
+    if (error?.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+export async function loadV2029ImmutablePair({ root = process.cwd(), out, ledgerOut }) {
+  const packetPath = v2029OutputPath(root, out, "--out");
+  const ledgerPath = v2029OutputPath(root, ledgerOut, "--ledger-out");
+  if (!(await v2029PathExists(packetPath.absolute)) || !(await v2029PathExists(ledgerPath.absolute))) {
+    throw new Error("V2-029 immutable packet/ledger pair is incomplete.");
+  }
+  return {
+    packet: JSON.parse(await readFile(packetPath.absolute, "utf8")),
+    ledger: JSON.parse(await readFile(ledgerPath.absolute, "utf8")),
+  };
+}
+
+async function v2029GitContext({ root = process.cwd(), targetSha, baseSha, reviewedSha } = {}) {
+  for (const [name, value] of [["target", targetSha], ["base", baseSha], ["reviewed", reviewedSha]]) {
+    if (!/^[a-f0-9]{40,64}$/.test(value ?? "")) throw new Error(`${name} SHA must be a full lowercase Git object ID.`);
+    const resolved = v2029GitText(root, ["rev-parse", "--verify", `${value}^{commit}`]).trim();
+    if (resolved !== value) throw new Error(`${name} SHA must resolve exactly to the supplied commit.`);
+  }
+  if (baseSha !== targetSha) throw new Error("V2-029 base SHA must equal the target SHA.");
+  const ancestor = spawnSync("git", ["merge-base", "--is-ancestor", targetSha, reviewedSha], { cwd: root, encoding: "utf8" });
+  if (ancestor.status !== 0) throw new Error("V2-029 target must be an ancestor of the reviewed implementation SHA.");
+  const mergeBase = v2029GitText(root, ["merge-base", targetSha, reviewedSha]).trim();
+  if (mergeBase !== targetSha) throw new Error("V2-029 merge base must equal the target SHA.");
+  return { root, targetSha, baseSha, reviewedSha };
+}
+
+async function v2029Manifest(root, targetSha, reviewedSha) {
+  const raw = v2029GitText(root, ["diff-tree", "-r", "-M", "--no-commit-id", "--raw", "-z", targetSha, reviewedSha]);
+  const fields = raw.split("\0");
+  const entries = [];
+  for (let index = 0; index < fields.length - 1;) {
+    const header = fields[index++];
+    const match = /^:(\d{6}) (\d{6}) ([a-f0-9]+) ([a-f0-9]+) ([A-Z]\d*)$/.exec(header);
+    if (!match) throw new Error(`Unable to parse V2-029 diff-tree manifest header: ${header}`);
+    const [, oldMode, newMode, oldOid, newOid, status] = match;
+    const renamed = status.startsWith("R") || status.startsWith("C");
+    const oldPath = fields[index++];
+    const newPath = renamed ? fields[index++] : oldPath;
+    const oldSide = oldMode === "000000" ? null : await v2029BlobIdentity(root, oldMode, oldOid);
+    const newSide = newMode === "000000" ? null : await v2029BlobIdentity(root, newMode, newOid);
+    entries.push({
+      status,
+      old_path: oldSide ? oldPath : null,
+      new_path: newSide ? newPath : null,
+      old: oldSide,
+      new: newSide,
+    });
+  }
+  return entries.sort((left, right) => `${left.new_path ?? left.old_path}\0${left.status}`.localeCompare(`${right.new_path ?? right.old_path}\0${right.status}`));
+}
+
+async function v2029BlobIdentity(root, mode, oid) {
+  const content = v2029GitBuffer(root, ["cat-file", "blob", oid]);
+  return {
+    mode,
+    git_blob_oid: oid,
+    sha256: `sha256:${createHash("sha256").update(content).digest("hex")}`,
+  };
+}
+
+async function v2029GoverningInputs(root, reviewedSha, options) {
+  const excluded = new Set([options.out, options.ledgerOut].filter(Boolean).map(v2029NormalizePath));
+  const paths = v2029GitText(root, ["ls-tree", "-r", "--name-only", reviewedSha])
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .filter((path) => path === V2_029_SPEC_PATH || path.startsWith(V2_029_PLAN_PREFIX) || (path.startsWith(V2_029_EVIDENCE_PREFIX) && !excluded.has(path)))
+    .sort();
+  if (!paths.includes(V2_029_SPEC_PATH)) throw new Error(`Governing V2-029 spec is missing from ${reviewedSha}.`);
+  if (!paths.some((path) => path.startsWith(V2_029_PLAN_PREFIX))) throw new Error(`V2-029 plans are missing from ${reviewedSha}.`);
+  const inputs = [];
+  for (const path of paths) {
+    const oid = v2029GitText(root, ["rev-parse", `${reviewedSha}:${path}`]).trim();
+    const content = v2029GitBuffer(root, ["show", `${reviewedSha}:${path}`]);
+    inputs.push({ path, git_blob_oid: oid, sha256: `sha256:${createHash("sha256").update(content).digest("hex")}` });
+  }
+  return inputs;
+}
+
+function canonicalJson(value) {
+  return JSON.stringify(v2029SortJson(value));
+}
+
+function v2029SortJson(value) {
+  if (Array.isArray(value)) return value.map(v2029SortJson);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.keys(value).sort().map((key) => [key, v2029SortJson(value[key])]));
+}
+
+function v2029OutputPath(root, path, flag) {
+  const normalized = v2029NormalizePath(path ?? "");
+  if (!normalized || isAbsolute(path ?? "") || normalized === ".." || normalized.startsWith("../")) {
+    throw new Error(`${flag} must be a repository-relative path.`);
+  }
+  const absolute = resolve(root, normalized);
+  const relativePath = v2029NormalizePath(relative(root, absolute));
+  if (relativePath.startsWith("../") || isAbsolute(relativePath)) throw new Error(`${flag} escapes the repository.`);
+  return { absolute, relative: relativePath };
+}
+
+function v2029StatusPaths(root) {
+  return v2029GitText(root, ["status", "--porcelain", "-z", "--untracked-files=all"])
+    .split("\0")
+    .filter(Boolean)
+    .map((entry) => v2029NormalizePath(entry.slice(3)))
+    .sort();
+}
+
+function v2029NormalizePath(path) {
+  return String(path).replace(/\\/g, "/").replace(/^\.\//, "");
+}
+
+function v2029GitText(root, args) {
+  const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  if (result.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${String(result.stderr).trim()}`);
+  return result.stdout;
+}
+
+function v2029GitBuffer(root, args) {
+  const result = spawnSync("git", args, { cwd: root, encoding: "buffer", maxBuffer: 256 * 1024 * 1024 });
+  if (result.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${String(result.stderr).trim()}`);
+  return result.stdout;
+}
+
 async function main() {
   const spec = (valueAfter("--spec") ?? "V2-001").toUpperCase();
+  if (spec === "V2-029") {
+    const result = await writeV2029ImmutablePack({
+      root: process.cwd(),
+      targetSha: valueAfter("--target-sha"),
+      baseSha: valueAfter("--base-sha"),
+      reviewedSha: valueAfter("--reviewed-sha"),
+      out: valueAfter("--out"),
+      ledgerOut: valueAfter("--ledger-out"),
+    });
+    const output = formatGateOutput("production-readiness:pack", [{
+      code: "EVIDENCE-V2-029-IMMUTABLE-PACKET",
+      status: "pass",
+      message: "V2-029 immutable packet and ledger were generated from exact Git trees and independently verified.",
+      owner: "Release",
+      action: "Run pre-review, obtain the independent bound verdict, then commit only the Plan 09 S1 review-artifact allowlist.",
+      paths: [result.out, result.ledgerOut],
+    }], { owner: "Release", artifacts: [
+      { path: result.out, privacy_classification: "internal_operational" },
+      { path: result.ledgerOut, privacy_classification: "internal_operational" },
+    ] });
+    console.log(JSON.stringify(output, null, 2));
+    return;
+  }
   const out = valueAfter("--out") ?? defaultOutForSpec(spec);
   const evidencePath = valueAfter("--evidence") ?? defaultEvidenceForSpec(spec);
   const result = await buildReviewerPacket({ root: process.cwd(), spec, out, evidencePath });
-  const checks = result.ok
+  const blockedV2024PacketWritten = spec === "V2-024" && result.packetWritten === true;
+  const checks = result.ok || blockedV2024PacketWritten
     ? [
         {
           code: "EVIDENCE-PRODUCTION-READINESS-PACKET",
           status: "pass",
-          message: "Production readiness packet generated with command evidence.",
+          message: result.ok
+            ? "Production readiness packet generated with command evidence."
+            : "Blocked V2-024 production readiness packet generated with recorded blockers.",
           owner: "Release",
-          action: "No action required.",
+          action: result.ok ? "No action required." : "Resolve recorded blockers before requesting production readiness approval.",
           paths: [out, evidencePath],
         },
       ]

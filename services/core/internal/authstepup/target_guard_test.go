@@ -127,6 +127,22 @@ func TestTargetHashGuardRejectsConsumeTargetMismatch(t *testing.T) {
 	}
 }
 
+func TestVerifyStoredTargetHashClassifiesMalformedHashAsMismatch(t *testing.T) {
+	decision, err := verifyStoredTargetHash(context.Background(), targetHashTestPepperProvider(), Target{
+		ActionKey:  StepUpActionAccountDelete,
+		ActorID:    "11111111-1111-4111-8111-111111111111",
+		Binding:    TargetBindingActor,
+		TargetID:   "11111111-1111-4111-8111-111111111111",
+		TargetType: "actor",
+	}, "malformed")
+	if err != nil {
+		t.Fatalf("verifyStoredTargetHash returned operational error for malformed stored data: %v", err)
+	}
+	if decision.Allowed || decision.Code != CodeStepUpTargetMismatch {
+		t.Fatalf("decision = %#v, want target mismatch", decision)
+	}
+}
+
 func targetGuardActorSources(actorIDs ...string) TargetSources {
 	actors := make(map[string]ActorTarget, len(actorIDs))
 	for _, actorID := range actorIDs {

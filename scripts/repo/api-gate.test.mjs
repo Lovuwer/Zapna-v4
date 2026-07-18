@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -401,6 +402,16 @@ test("V2-050 API lint allows canonical meta roots and rejects forbidden aliases"
   assert.equal(apiGate.isAllowedAPIPath("/v1/webhooks/{provider}/{event_family}", "V2-050"), false);
   assert.equal(apiGate.isAllowedAPIPath("/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}", "V2-032"), true);
   assert.equal(apiGate.isAllowedAPIPath("/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}", "V2-050"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/catalog/categories", "V2-024"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/uploads/stock-sheets", "V2-024"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/catalog/categories", "V2-050"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/catalog/listings", "V2-024"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/catalog/listings/{listing_id}", "V2-024"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/internal/catalog/publish", "V2-024"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/internal/catalog/listings/{listing_id}/snapshot", "V2-024"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/internal/catalog/publish/debug", "V2-024"), false);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/internal/catalog/listings/{listing_id}/snapshot/debug", "V2-024"), false);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/catalog/search/projections", "V2-024"), false);
   assert.equal(apiGate.isAllowedAPIPath("/v1/support/source-truth/diagnostics/{store_id}", "V2-032"), false);
   assert.equal(apiGate.isAllowedAPIPath("/v1/support/source-truth/export/{store_id}/{outlet_id}", "V2-032"), false);
   assert.equal(apiGate.isAllowedAPIPath("/v1/internal/source-truth/guardrails/check", "V2-032"), true);
@@ -413,6 +424,424 @@ test("V2-050 API lint allows canonical meta roots and rejects forbidden aliases"
   assert.equal(apiGate.isAllowedAPIPath("/v1/auth/step-up/challenges/{id}/verify", "V2-026"), false);
   assert.equal(apiGate.isAllowedAPIPath("/v1/auth/step-up/challenges/{challenge_id}/verify/", "V2-026"), false);
   assert.equal(apiGate.isAllowedAPIPath("/v1/auth/step-up/challenges/{challenge_id}/verify/complete", "V2-026"), false);
+});
+
+test("V2-029 API gate dispatches to its canonical upload and shared internal roots", async () => {
+  assert.equal(apiGate.isAllowedAPIPath("/v1/uploads/stock-sheets", "V2-029"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/uploads/product-images", "V2-029"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/uploads/{upload_id}/finalize", "V2-029"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/internal/uploads/{upload_id}/ready-for-parse", "V2-029"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/internal/uploads/{upload_id}/ready-image", "V2-029"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/internal/uploads/variant-origin/{variant_ref}", "V2-029"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/internal/uploads/variant-authorize/{variant_ref}", "V2-029"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/catalog/categories", "V2-029"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/operator/catalog/listings/{listing_id}/visibility", "V2-029"), true);
+
+  assert.equal(apiGate.isAllowedAPIPath("/v1/uploads/stock-sheets", "V2-004"), false);
+  for (const path of [
+    "/v1/upload/stock-sheets",
+    "/v1/uploadsx/stock-sheets",
+    "/v1/internality/uploads/{upload_id}/ready-for-parse",
+    "/v1/inventory/uploads",
+    "/v1/public/catalog",
+    "/v1/system/jobs",
+    "/v1/version",
+  ]) {
+    assert.equal(apiGate.isAllowedAPIPath(path, "V2-029"), false, path);
+  }
+
+  const originalArgv = [...process.argv];
+  try {
+    process.argv.push("--spec", "V2-029");
+    const root = join(tmpdir(), `zapna-api-lint-v2-029-route-root-${process.pid}-${Date.now()}`);
+    await writeLintFixture(root, {
+      method: "post",
+      path: "/v1/uploads/stock-sheets",
+      operation: {
+        ...validLintOperation(),
+        operationId: "createStockSheetUpload",
+        "x-zapna-package-export": "createStockSheetUpload",
+      },
+    });
+
+    const checks = await apiGate.lintOpenAPI(root);
+    const routeRoot = checks.find((check) => check.code === "API-LINT-V2-029-ROUTE-ROOT");
+    assert.equal(routeRoot?.status, "pass");
+    assert.equal(checks.some((check) => check.code === "API-LINT-V2-004-ROUTE-ROOT"), false);
+  } finally {
+    process.argv.splice(0, process.argv.length, ...originalArgv);
+  }
+});
+
+test("V2-029 storefront filter fails contradictory visibility and prunes internal reachability", () => {
+  const service = {
+    openapi: "3.1.0",
+    info: { title: "test", version: "1" },
+    paths: {
+      "/v1/uploads/{upload_id}": {
+        get: {
+          operationId: "getUploadMetadata",
+          "x-zapna-auth-class": "bearer",
+          "x-zapna-auth-audience": "tenant_or_support",
+          "x-zapna-internal": false,
+          "x-zapna-hidden": false,
+          security: [{ BearerAuth: [] }],
+          responses: { 200: { content: { "application/json": { schema: { $ref: "#/components/schemas/PublicUpload" } } } } },
+        },
+      },
+      "/v1/internal/uploads/{upload_id}/ready-image": {
+        get: {
+          operationId: "getUploadReadyImage",
+          "x-zapna-auth-class": "service_token",
+          "x-zapna-auth-audience": "internal",
+          "x-zapna-internal": true,
+          "x-zapna-hidden": true,
+          security: [{ ServiceTokenAuth: [] }],
+          responses: { 200: { content: { "application/json": { schema: { $ref: "#/components/schemas/InternalUpload" } } } } },
+        },
+      },
+      "/v1/internal/contradiction": {
+        get: {
+          operationId: "badVisibility",
+          "x-zapna-auth-class": "service_token",
+          "x-zapna-auth-audience": "internal",
+          "x-zapna-internal": false,
+          "x-zapna-hidden": true,
+          responses: {},
+        },
+      },
+    },
+    components: {
+      schemas: { PublicUpload: { type: "object" }, InternalUpload: { type: "object" }, Unused: { type: "object" } },
+      securitySchemes: { BearerAuth: { type: "http", scheme: "bearer" }, ServiceTokenAuth: { type: "http", scheme: "bearer" } },
+    },
+  };
+
+  assert.throws(() => apiGate.filterStorefrontOpenAPI(service), /visibility matrix is inconsistent/);
+  delete service.paths["/v1/internal/contradiction"];
+  const storefront = apiGate.filterStorefrontOpenAPI(service);
+
+  assert.deepEqual(Object.keys(storefront.paths), ["/v1/uploads/{upload_id}"]);
+  assert.deepEqual(Object.keys(storefront.components.schemas), ["PublicUpload"]);
+  assert.deepEqual(Object.keys(storefront.components.securitySchemes), ["BearerAuth"]);
+});
+
+test("V2-029 final upload contract gate reconciles service storefront and generated boundaries", async () => {
+  const repoRoot = process.cwd();
+  const storefront = JSON.parse(await readFile(join(repoRoot, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
+  const checks = await apiGate.collectV2029UploadContractChecks(repoRoot, storefront);
+
+  assert.deepEqual(checks.map((check) => check.code), [
+    "DRIFT-API-V2-029-RELEASED-MIGRATION-IMMUTABLE",
+    "API-LINT-V2-029-ROUTES",
+    "API-LINT-V2-029-PROBLEMS",
+    "API-LINT-V2-029-SAFE-SCHEMAS",
+    "API-LINT-V2-029-SUPPORT-BOUNDARY",
+    "API-LINT-V2-029-CLIENT-BOUNDARY",
+  ]);
+  assert.deepEqual(checks.filter((check) => check.status !== "pass"), []);
+});
+
+test("V2-029 keeps released route migrations immutable and deprecates the unused authorize-only route additively", async () => {
+  const repoRoot = process.cwd();
+  const releasedPath = join(repoRoot, "services/core/migrations/202607100032_v2_029_internal_route_registry.sql");
+  const released = await readFile(releasedPath);
+  assert.equal(createHash("sha256").update(released).digest("hex"), "39cbbe8cc8624774366d5d0ad0632b280f588bd52cc55cedfa19968fed410860");
+  assert.doesNotMatch(released.toString("utf8"), /00000002920[89]|variant-(?:origin|authorize)/);
+
+  const additivePath = join(repoRoot, "services/core/migrations/202607140029_v2_029_internal_route_registry.sql");
+  const additive = await readFile(additivePath, "utf8");
+  assert.match(additive, /000000029208[\s\S]*variant-origin/);
+  assert.match(additive, /000000029209[\s\S]*variant-authorize/);
+  assert.doesNotMatch(additive, /CREATE\s+(?:OR\s+REPLACE\s+)?VIEW|ready-for-parse|ready-image/i);
+
+  const retirementPath = join(repoRoot, "services/core/migrations/202607180029_v2_029_internal_route_registry.sql");
+  const retirement = await readFile(retirementPath, "utf8");
+  assert.match(retirement, /status = 'deprecated'/);
+  assert.match(retirement, /route_version_id = '00000000-0000-0000-0000-000000029209'/);
+  assert.match(retirement, /deprecated_at[\s\S]*2026-07-18/);
+  assert.match(retirement, /replacement_route[\s\S]*variant-origin/);
+  assert.doesNotMatch(retirement, /status = '(?:sunset|archived)'/);
+  assert.doesNotMatch(retirement, /\bDELETE\b/i);
+});
+
+test("V2-029 API gate rejects released migration drift and scans the additive final route state", async () => {
+  const root = await createV2029ContractFixtureRoot("zapna-v2-029-released-migration");
+  const storefront = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
+  const releasedPath = join(root, "services/core/migrations/202607100032_v2_029_internal_route_registry.sql");
+  let checks = await apiGate.collectV2029UploadContractChecks(root, storefront);
+  assert.equal(checks.find((check) => check.code === "DRIFT-API-V2-029-RELEASED-MIGRATION-IMMUTABLE")?.status, "pass");
+
+  await writeFile(releasedPath, `${await readFile(releasedPath, "utf8")}\n-- forbidden released migration drift\n`);
+  checks = await apiGate.collectV2029UploadContractChecks(root, storefront);
+  assert.equal(checks.find((check) => check.code === "DRIFT-API-V2-029-RELEASED-MIGRATION-IMMUTABLE")?.status, "fail");
+
+  await rm(join(root, "services/core/migrations/202607140029_v2_029_internal_route_registry.sql"));
+  checks = await apiGate.collectV2029UploadContractChecks(root, storefront);
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-CLIENT-BOUNDARY")?.status, "fail");
+});
+
+test("V2-029 full runtime keeps the deprecated private compatibility route out of storefront clients", async () => {
+  const repoRoot = process.cwd();
+  const service = JSON.parse(await readFile(join(repoRoot, "packages/api-contracts/openapi/core-service.v1.openapi.json"), "utf8"));
+  const storefront = JSON.parse(await readFile(join(repoRoot, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
+  const generatedClient = await readFile(join(repoRoot, "packages/api-client-ts/src/generated/core.ts"), "utf8");
+  const originPath = "/v1/internal/uploads/variant-origin/{variant_ref}";
+  const authorizePath = "/v1/internal/uploads/variant-authorize/{variant_ref}";
+  assert.ok(service.paths?.[originPath]?.get, `full runtime missing ${originPath}`);
+  assert.equal(storefront.paths?.[originPath], undefined, `storefront exposed ${originPath}`);
+  assert.ok(service.paths?.[authorizePath]?.get, `full runtime missing deprecated ${authorizePath}`);
+  assert.equal(storefront.paths?.[authorizePath], undefined, `storefront exposed ${authorizePath}`);
+  assert.doesNotMatch(generatedClient, /getUploadVariantOrigin|authorizeUploadVariantOrigin|variant-(?:origin|authorize)/);
+});
+
+test("V2-029 contract gate rejects reachable private fields and misplaced support or transfer inputs", async () => {
+  const root = await createV2029ContractFixtureRoot("zapna-v2-029-private-surface");
+  const servicePath = join(root, "packages/api-contracts/openapi/core-service.v1.openapi.json");
+  const service = JSON.parse(await readFile(servicePath, "utf8"));
+  service.components.schemas.SafeMetadata.properties.storage_reference = { type: "string" };
+  service.paths["/v1/uploads/stock-sheets"].post.parameters.push({
+    name: "X-Zapna-Support-Case-ID",
+    in: "query",
+    required: false,
+    schema: { type: "string", format: "uuid" },
+  });
+  service.paths["/v1/uploads/{upload_id}/finalize"].post.parameters.push({
+    name: "signed_url",
+    in: "query",
+    required: false,
+    schema: { type: "string", format: "uri" },
+  });
+  service.paths["/v1/uploads/{upload_id}/finalize"].post["x-zapna-example"] = {
+    signed_url: "https://signed.invalid/secret",
+    support_case_id: "11111111-1111-4111-8111-111111111111",
+  };
+  await writeFile(servicePath, JSON.stringify(service));
+  const storefront = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
+
+  const checks = await apiGate.collectV2029UploadContractChecks(root, storefront);
+
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-SAFE-SCHEMAS")?.status, "fail");
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-SUPPORT-BOUNDARY")?.status, "fail");
+});
+
+test("V2-029 contract gate rejects support or transfer material in operation examples", async () => {
+  const root = await createV2029ContractFixtureRoot("zapna-v2-029-operation-example");
+  const servicePath = join(root, "packages/api-contracts/openapi/core-service.v1.openapi.json");
+  const service = JSON.parse(await readFile(servicePath, "utf8"));
+  service.paths["/v1/uploads/{upload_id}/finalize"].post["x-zapna-example"] = {
+    signed_url: "https://signed.invalid/secret",
+    support_case_id: "11111111-1111-4111-8111-111111111111",
+  };
+  await writeFile(servicePath, JSON.stringify(service));
+  const storefront = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
+
+  const checks = await apiGate.collectV2029UploadContractChecks(root, storefront);
+
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-SAFE-SCHEMAS")?.status, "fail");
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-SUPPORT-BOUNDARY")?.status, "fail");
+});
+
+test("V2-029 contract gate keeps transfer material out of create operation examples", async () => {
+  const root = await createV2029ContractFixtureRoot("zapna-v2-029-create-operation-example");
+  const servicePath = join(root, "packages/api-contracts/openapi/core-service.v1.openapi.json");
+  const service = JSON.parse(await readFile(servicePath, "utf8"));
+  service.paths["/v1/uploads/stock-sheets"].post["x-zapna-example"] = {
+    upload_id: "00000000-0000-4000-8000-000000000000",
+    signed_url: "https://signed.invalid/secret",
+  };
+  await writeFile(servicePath, JSON.stringify(service));
+  const storefront = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
+
+  const checks = await apiGate.collectV2029UploadContractChecks(root, storefront);
+
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-SAFE-SCHEMAS")?.status, "fail");
+});
+
+test("V2-029 contract gate rejects route problem substitution and DB route metadata drift", async () => {
+  const root = await createV2029ContractFixtureRoot("zapna-v2-029-route-reconcile");
+  const servicePath = join(root, "packages/api-contracts/openapi/core-service.v1.openapi.json");
+  const service = JSON.parse(await readFile(servicePath, "utf8"));
+  const create = service.paths["/v1/uploads/stock-sheets"].post;
+  create["x-zapna-error-codes"] = create["x-zapna-error-codes"].filter((code) => code !== "upload.checksum_mismatch");
+  await writeFile(servicePath, JSON.stringify(service));
+  const migrationRoot = join(root, "services/core/migrations");
+  const routeMigration = (await readdir(migrationRoot)).find((name) => name.includes("v2_029_public_route_registry"));
+  assert.ok(routeMigration);
+  const migrationPath = join(migrationRoot, routeMigration);
+  const migration = await readFile(migrationPath, "utf8");
+  await writeFile(migrationPath, migration.replace(
+    "'/v1/uploads/stock-sheets', 'POST', 1, '1.0.0', 'active', 'bearer', true",
+    "'/v1/uploads/stock-sheets', 'GET', 1, '1.0.0', 'active', 'none', false",
+  ));
+  const storefront = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
+
+  const checks = await apiGate.collectV2029UploadContractChecks(root, storefront);
+
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-PROBLEMS")?.status, "fail");
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-CLIENT-BOUNDARY")?.status, "fail");
+});
+
+test("V2-029 contract gate rejects unexpected tenth DB route rows", async () => {
+  const root = await createV2029ContractFixtureRoot("zapna-v2-029-extra-route-row");
+  const migrationRoot = join(root, "services/core/migrations");
+  const routeMigration = (await readdir(migrationRoot)).find((name) => name.includes("v2_029_public_route_registry"));
+  assert.ok(routeMigration);
+  const migrationPath = join(migrationRoot, routeMigration);
+  const migration = await readFile(migrationPath, "utf8");
+  const extraRow = ",\n  ('00000000-0000-0000-0000-000000029299', '00000000-0000-0000-0000-000000029101', '/v1/catalog/unexpected-v2-029-row', 'GET', 1, '1.0.0', 'active', 'bearer', false, false, false, '{}'::jsonb, '{}'::jsonb)";
+  await writeFile(migrationPath, migration.replace("\nON CONFLICT (route_pattern, method, api_major)", `${extraRow}\nON CONFLICT (route_pattern, method, api_major)`));
+  const storefront = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
+
+  const checks = await apiGate.collectV2029UploadContractChecks(root, storefront);
+
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-CLIENT-BOUNDARY")?.status, "fail");
+});
+
+test("V2-029 compatibility requires the full-service baseline", async () => {
+  const root = await createV2029ContractFixtureRoot("zapna-v2-029-service-baseline");
+  await rm(join(root, "packages/api-contracts/openapi/core-service.v1.compat-baseline.json"));
+  const checks = await apiGate.checkCompatibility(root, "V2-029");
+
+  assert.equal(checks.some((check) => check.code === "DRIFT-API-SERVICE-COMPAT-BASELINE" && check.status === "fail"), true);
+});
+
+test("V2-029 drift gate accepts the committed LF storefront baseline", async () => {
+  const checks = await apiGate.checkDrift(process.cwd());
+
+  assert.equal(
+    checks.find((check) => check.code === "DRIFT-OPENAPI-FROZEN-STOREFRONT-BASELINE")?.status,
+    "pass",
+  );
+});
+
+test("V2-029 compatibility rejects a silent full-service baseline refresh", async () => {
+  const root = await createV2029ContractFixtureRoot("zapna-v2-029-service-rebaseline");
+  const baselinePath = join(root, "packages/api-contracts/openapi/core-service.v1.compat-baseline.json");
+  const baseline = JSON.parse(await readFile(baselinePath, "utf8"));
+  baseline.info.description = "silently refreshed";
+  await writeFile(baselinePath, JSON.stringify(baseline));
+
+  const checks = await apiGate.checkCompatibility(root, "V2-029");
+
+  assert.equal(checks[0].status, "fail");
+  assert.match(checks[0].message, /full-service compatibility baseline was refreshed/);
+});
+
+test("V2-029 boundary correction requires baseline signals service retention and zero client usage", () => {
+  const internalOperation = {
+    openapi: "3.1.0",
+    info: { title: "test", version: "1" },
+    paths: {
+      "/v1/internal/uploads/{upload_id}/ready-image": {
+        get: {
+          operationId: "getUploadReadyImage",
+          "x-zapna-auth-class": "service_token",
+          "x-zapna-auth-audience": "internal",
+          "x-zapna-internal": true,
+          "x-zapna-hidden": true,
+          responses: { 200: { content: { "application/json": { schema: { type: "object" } } } } },
+        },
+      },
+    },
+  };
+  const empty = { openapi: "3.1.0", info: { title: "test", version: "1" }, paths: {} };
+  const approved = apiGate.classifyOpenAPIChange(internalOperation, empty, "V2-029", {
+    serviceCurrent: internalOperation,
+    usedOperationIDs: new Set(),
+  });
+  assert.equal(approved.changes[0].compatibility_exempt, true);
+
+  const publicBaseline = structuredClone(internalOperation);
+  const operation = publicBaseline.paths["/v1/internal/uploads/{upload_id}/ready-image"].get;
+  operation["x-zapna-auth-class"] = "bearer";
+  operation["x-zapna-auth-audience"] = "tenant_member";
+  operation["x-zapna-internal"] = false;
+  operation["x-zapna-hidden"] = false;
+  publicBaseline.paths["/v1/uploads/{upload_id}"] = publicBaseline.paths["/v1/internal/uploads/{upload_id}/ready-image"];
+  delete publicBaseline.paths["/v1/internal/uploads/{upload_id}/ready-image"];
+  assert.equal(apiGate.classifyOpenAPIChange(publicBaseline, empty, "V2-029", {
+    serviceCurrent: publicBaseline,
+    usedOperationIDs: new Set(),
+  }).changes[0].compatibility_exempt, false);
+  assert.equal(apiGate.classifyOpenAPIChange(internalOperation, empty, "V2-029", {
+    serviceCurrent: empty,
+    usedOperationIDs: new Set(),
+  }).changes[0].compatibility_exempt, false);
+  assert.equal(apiGate.classifyOpenAPIChange(internalOperation, empty, "V2-029", {
+    serviceCurrent: internalOperation,
+    usedOperationIDs: new Set(["getUploadReadyImage"]),
+  }).changes[0].compatibility_exempt, false);
+
+  const publicized = structuredClone(internalOperation);
+  const publicizedOperation = publicized.paths["/v1/internal/uploads/{upload_id}/ready-image"].get;
+  publicizedOperation["x-zapna-auth-audience"] = "tenant_member";
+  publicizedOperation["x-zapna-internal"] = false;
+  publicizedOperation["x-zapna-hidden"] = false;
+  const visibilityChange = apiGate.classifyOpenAPIChange(internalOperation, publicized, "V2-029");
+  assert.equal(visibilityChange.change_class, "breaking");
+  assert.equal(visibilityChange.changes.filter((change) => change.change_class === "breaking").length, 3);
+});
+
+test("V2-024 contract gate enforces exact catalog routes, stable problems, idempotency, paise, quantity, and guards", async () => {
+  const root = process.cwd();
+  const openapi = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/core-service.v1.openapi.json"), "utf8"));
+
+  const contractChecks = await apiGate.collectV2024CatalogContractChecks(root, openapi);
+  const guardChecks = await apiGate.collectV2024CatalogGuardChecks(root);
+
+  assert.equal(apiGate.isAllowedAPIPath("/v1/operator/catalog/listings/{listing_id}/visibility", "V2-024"), true);
+  assert.equal(contractChecks.every((check) => check.status === "pass"), true, JSON.stringify(contractChecks, null, 2));
+  assert.equal(guardChecks.every((check) => check.status === "pass"), true, JSON.stringify(guardChecks, null, 2));
+
+  const drifted = structuredClone(openapi);
+  delete drifted.paths["/v1/operator/catalog/listings/{listing_id}/visibility"];
+  drifted.paths["/v1/internal/catalog/publish"].post.parameters = [];
+  drifted.components.schemas.CatalogPublishListingInput.properties.selling_price_paise.type = "number";
+  drifted.components.schemas.CatalogPublishStockInput.properties.quantity_available.type = "number";
+	 drifted.paths["/v1/internal/catalog/publish"].post["x-zapna-example"] = { selling_price_paise: 99.5, quantity_available: "1.0" };
+
+  const driftChecks = await apiGate.collectV2024CatalogContractChecks(root, drifted);
+  assert.equal(driftChecks.some((check) => check.code === "API-LINT-V2-024-ROUTES" && check.status === "fail"), true);
+  assert.equal(driftChecks.some((check) => check.code === "API-LINT-V2-024-IDEMPOTENCY" && check.status === "fail"), true);
+  assert.equal(driftChecks.some((check) => check.code === "API-LINT-V2-024-PAISE-QUANTITY" && check.status === "fail"), true);
+});
+
+test("V2-024 catalog guard gate rejects legacy flags and V2-048 dependencies", async () => {
+  const root = join(tmpdir(), `zapna-api-gate-v2-024-guard-drift-${process.pid}-${Date.now()}`);
+  const catalogDir = join(root, "services/core/internal/catalog");
+  await mkdir(catalogDir, { recursive: true });
+  await writeFile(
+    join(catalogDir, "guards.go"),
+    `package catalog\n\nconst (\n  GuardPublishedReadsEnabled GuardName = \"catalog.published_reads.enabled\"\n  GuardPublishApplyEnabled GuardName = \"catalog.publish_apply.enabled\"\n  GuardOrderingEnabled GuardName = \"catalog.ordering.enabled\"\n  GuardOperatorVisibilityEnabled GuardName = \"catalog.operator_visibility.enabled\"\n  GuardEmergencyPauseNewOrders GuardName = \"catalog.emergency_pause_new_orders\"\n)\n\nfunc DefaultCatalogGuardSnapshot() CatalogGuardSnapshot { return CatalogGuardSnapshot{} }\n`,
+  );
+  await writeFile(join(catalogDir, "legacy.go"), "const legacyGuard = \"catalog.global_merge_enabled\"\n");
+
+  const checks = await apiGate.collectV2024CatalogGuardChecks(root);
+
+  assert.equal(checks.some((check) => check.code === "API-LINT-V2-024-LEGACY-GUARD-REFERENCE" && check.status === "fail"), true);
+
+  const contractDir = join(root, "packages/api-contracts/openapi");
+  await mkdir(contractDir, { recursive: true });
+  await writeFile(join(contractDir, "storefront-api.v1.openapi.json"), "{\"forbidden_dependency\":\"V2-048\"}\n");
+  const contractChecks = await apiGate.collectV2024CatalogGuardChecks(root);
+  assert.equal(contractChecks.some((check) => check.code === "API-LINT-V2-024-FORBIDDEN-SCOPE" && check.status === "fail"), true);
+
+  await writeFile(join(contractDir, "storefront-api.v1.openapi.json"), "{\"forbidden_dependency\":\"search authority\"}\n");
+  const searchAuthorityChecks = await apiGate.collectV2024CatalogGuardChecks(root);
+  assert.equal(searchAuthorityChecks.some((check) => check.code === "API-LINT-V2-024-FORBIDDEN-SCOPE" && check.status === "fail"), true);
+
+  for (const forbiddenDependency of ["global catalog", "connector marketplace", "PhonePe active payments", "order lifecycle", "picker rider assignment", "route optimization", "3PL", "automatic reconciliation", "search-engine authority"]) {
+    await writeFile(join(contractDir, "storefront-api.v1.openapi.json"), JSON.stringify({ forbidden_dependency: forbiddenDependency }));
+    const forbiddenScopeChecks = await apiGate.collectV2024CatalogGuardChecks(root);
+    assert.equal(forbiddenScopeChecks.some((check) => check.code === "API-LINT-V2-024-FORBIDDEN-SCOPE" && check.status === "fail"), true, forbiddenDependency);
+  }
+
+  const httpServerDir = join(root, "services/core/internal/httpserver");
+  await mkdir(httpServerDir, { recursive: true });
+  await writeFile(join(httpServerDir, "catalog_runtime.go"), "package httpserver\n// live erp checkout authority\n");
+  const lowercaseExternalScopeChecks = await apiGate.collectV2024CatalogGuardChecks(root);
+  assert.equal(lowercaseExternalScopeChecks.some((check) => check.code === "API-LINT-V2-024-FORBIDDEN-SCOPE" && check.status === "fail"), true);
 });
 
 test("V2-050 API lint allows only exact retired version compatibility alias", async () => {
@@ -768,6 +1197,77 @@ test("V2-026 auth surface checks accept committed generated registry fixtures", 
   const checks = await apiGate.collectV2026AuthSurfaceChecks(root, minimalV2026AuthOpenAPI());
 
   assert.deepEqual(checks.filter((check) => check.status === "fail"), []);
+});
+
+test("V2-029 support bind stays additive and absent from HTTP route inventory", async () => {
+  const fixture = JSON.parse(await readFixture("packages/api-contracts/fixtures/v2-026-step-up-actions.valid.json"));
+  const action = fixture.actions.find((candidate) => candidate.action_key === "v2_029_upload_support_case_bind");
+
+  assert.equal(action?.audit_event, "auth.step_up.consumed");
+  assert.deepEqual(action?.route_patterns, ["CLI upload-access-provision bind"]);
+  assert.equal(fixture.route_inventory.some((route) => route.action_key === "v2_029_upload_support_case_bind"), false);
+});
+
+test("V2-029 disaster restore stays additive and absent from HTTP route inventory", async () => {
+  const fixture = JSON.parse(await readFixture("packages/api-contracts/fixtures/v2-026-step-up-actions.valid.json"));
+  const action = fixture.actions.find((candidate) => candidate.action_key === "v2_029_upload_disaster_restore");
+
+  assert.equal(action?.audit_event, "auth.step_up.consumed");
+  assert.deepEqual(action?.route_patterns, ["CLI upload-recovery restore apply"]);
+  assert.equal(fixture.route_inventory.some((route) => route.action_key === "v2_029_upload_disaster_restore"), false);
+});
+
+test("V2-026 route-pattern validation only exempts exact registered non-HTTP operations", () => {
+  assert.equal(typeof apiGate.collectV2026StepUpRoutePatternFindings, "function");
+
+  const validActions = [
+    { action_key: "account_delete", route_patterns: ["DELETE /v1/users/me"] },
+    { action_key: "v2_029_upload_disaster_restore", route_patterns: ["CLI upload-recovery restore apply"] },
+    { action_key: "v2_029_upload_support_case_bind", route_patterns: ["CLI upload-access-provision bind"] },
+  ];
+  assert.deepEqual(apiGate.collectV2026StepUpRoutePatternFindings(validActions), []);
+
+  const findings = apiGate.collectV2026StepUpRoutePatternFindings([
+    { action_key: "v2_029_upload_disaster_restore", route_patterns: ["CLI upload-recovery restore dry-run"] },
+    { action_key: "v2_029_upload_support_case_bind", route_patterns: ["CLI upload-access-provision revoke"] },
+    { action_key: "future_non_http_action", route_patterns: ["CLI upload-access-provision bind"] },
+    { action_key: "malformed_http_action", route_patterns: ["POTS /v1/uploads"] },
+    { action_key: "empty_http_action", route_patterns: [] },
+    { action_key: "zero_major_http_action", route_patterns: ["GET /v0/uploads"] },
+    { action_key: "uppercase_http_action", route_patterns: ["GET /v1/Uploads"] },
+    { action_key: "double_slash_http_action", route_patterns: ["GET /v1/uploads//items"] },
+    { action_key: "query_http_action", route_patterns: ["GET /v1/uploads?state=ready"] },
+    { action_key: "fragment_http_action", route_patterns: ["GET /v1/uploads#ready"] },
+    { action_key: "malformed_template_http_action", route_patterns: ["GET /v1/uploads/{upload_id"] },
+  ]);
+
+  assert.deepEqual(findings.map((finding) => finding.action_key), [
+    "v2_029_upload_disaster_restore",
+    "v2_029_upload_support_case_bind",
+    "future_non_http_action",
+    "malformed_http_action",
+    "empty_http_action",
+    "zero_major_http_action",
+    "uppercase_http_action",
+    "double_slash_http_action",
+    "query_http_action",
+    "fragment_http_action",
+    "malformed_template_http_action",
+  ]);
+  assert(findings.every((finding) => /valid HTTP route pattern/.test(finding.message)));
+
+  assert.equal(apiGate.isAllowedAPIPath("/v1/_meta/routes", "V2-050"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/auth/.well-known/jwks.json", "V2-050"), true);
+  for (const malformedPath of [
+    "/v0/uploads",
+    "/v1/Uploads",
+    "/v1/uploads//items",
+    "/v1/uploads?state=ready",
+    "/v1/uploads#ready",
+    "/v1/uploads/{upload_id",
+  ]) {
+    assert.equal(apiGate.isAllowedAPIPath(malformedPath, "V2-050"), false, malformedPath);
+  }
 });
 
 test("V2-026 auth problem-code fixture matches the stable spec table", async () => {
@@ -2139,6 +2639,26 @@ async function createGitFixture(prefix) {
   await writeFile(join(root, "README.md"), "base\n");
   git(root, ["add", "README.md"]);
   git(root, ["commit", "-m", "base"]);
+  return root;
+}
+
+async function createV2029ContractFixtureRoot(prefix) {
+  const sourceRoot = process.cwd();
+  const root = join(tmpdir(), `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  const files = [
+    "packages/api-contracts/openapi/core-service.v1.openapi.json",
+    "packages/api-contracts/openapi/core-service.v1.compat-baseline.json",
+    "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+    "packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json",
+    "packages/api-contracts/openapi/core.v1.json",
+    "packages/api-client-ts/src/generated/core.ts",
+    "packages/api-client-ts/openapi-client-manifest.json",
+  ];
+  for (const path of files) {
+    await mkdir(join(root, path, ".."), { recursive: true });
+    await cp(join(sourceRoot, path), join(root, path));
+  }
+  await cp(join(sourceRoot, "services/core/migrations"), join(root, "services/core/migrations"), { recursive: true });
   return root;
 }
 

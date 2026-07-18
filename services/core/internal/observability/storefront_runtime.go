@@ -55,6 +55,15 @@ var storefrontMetricNames = setOf(
 	"storefront_api_http_request_duration_seconds_bucket",
 	"storefront_api_idempotency_replays_total",
 	"storefront_api_idempotency_conflicts_total",
+	"storefront_api_catalog_snapshot_total",
+	"storefront_api_catalog_visibility_total",
+	"catalog_checkout_snapshot_rejections_total",
+	"catalog_import_apply_failures_total",
+	"catalog_mrp_violation_total",
+	"catalog_quantity_precision_rejections_total",
+	"catalog_rls_denied_total",
+	"catalog_visibility_actions_total",
+	"catalog_visibility_audit_failures_total",
 	"storefront_api_rls_denials_total",
 	"storefront_api_authz_denials_total",
 	"storefront_api_rate_limited_total",
@@ -75,6 +84,121 @@ var storefrontMetricNames = setOf(
 	"source_truth_import_pause_active",
 	"source_truth_diagnostics_read_total",
 )
+
+var catalogMetricReasonCodes = setOf(
+	"none", "other", "audit_write_failed", "feature_disabled", "fixed_scale_required", "invalid_request", "invalid_listing_id", "invalid_reason_code", "expected_listing_version_required", "not_found", "not_published", "price_above_mrp", "publish_not_approved", "request_rejected", "request_scope_mismatch", "rls_denied", "scope_invalid", "stale_version", "stock_unavailable", "stock_unknown", "tenant_context_denied", "updated", "wrong_store_or_outlet", "emergency_pause_new_orders", "guard_disabled", "guard_snapshot_unavailable", "security_boundary_invariant_failed", "checkout_revalidation_required", "ordering_disabled", "snapshot_unavailable", "security_boundary_weakened", "checkout_revalidation_disabled", "invalid_visibility_scope", "path_body_listing_mismatch", "unsupported_action", "idempotency_hash_mismatch", "capability_denied", "datasource_missing", "datasource_error", "unhide_published_dependencies_required",
+)
+
+var catalogVisibilityActions = setOf("hide", "unhide", "pause", "unknown")
+var catalogVisibilityOutcomes = setOf("attempted", "success", "denied", "error", "audit_failed")
+var uploadMetricEnvironments = setOf("test", "local", "ci", "staging", "production", "development")
+var uploadMetricKinds = setOf("stock_sheet", "product_image")
+var uploadMetricResults = setOf("accepted", "rejected", "success", "failure", "retry", "ready", "not_ready", "clean", "infected", "limit_exceeded", "reclaimed", "blocked")
+var uploadMetricStates = setOf(
+	"requested", "uploaded", "finalize_pending", "scan_queued", "scanning", "processing",
+	"ready", "cancelled", "failed_validation", "failed_processing", "quarantined", "deleted",
+	"not_required", "queued", "clean", "infected", "failed", "not_started", "in_progress",
+	"blocked_by_policy", "complete", "scan", "sheet_safety", "image_processing", "variant_policy",
+)
+var uploadMetricProblemCodes = setOf(
+	"none", "upload.kind_not_allowed", "upload.content_type_not_allowed", "upload.size_limit_exceeded",
+	"upload.checksum_mismatch", "upload.not_finalized", "upload.scan_pending", "upload.quarantined",
+	"upload.deleted", "upload.wrong_store_or_outlet", "upload.feature_disabled", "request.validation_failed",
+	"state.invalid_transition", "permission.denied", "object.not_found", "idempotency.key_missing",
+	"idempotency.key_reuse", "idempotency.in_progress", "audit.write_unavailable", "system.internal",
+	"system.dependency_unready",
+)
+var uploadBinaryGaugeNames = setOf(
+	"upload_emergency_pause_active", "upload_scanner_up", "upload_scanner_signatures_fresh",
+)
+
+func RecordUploadMetric(name string, labels map[string]string) error {
+	descriptor, ok := requiredMetricDescriptor(name)
+	if !ok || !strings.HasPrefix(name, "upload_") {
+		return fmt.Errorf("unknown V2-029 upload metric %s", name)
+	}
+	if descriptor.Type != "counter" {
+		return fmt.Errorf("upload metric %s is not a counter", name)
+	}
+	safeLabels, values, err := safeUploadMetricLabels(name, descriptor, labels)
+	if err != nil {
+		return err
+	}
+	counter := storefrontMetricCounterFor(name, descriptor.Type, descriptor.Labels, values, nil)
+	counter.mu.Lock()
+	counter.count++
+	counter.mu.Unlock()
+	return recordStorefrontOTelCounter(name, descriptor, safeLabels)
+}
+
+func RecordUploadGauge(name string, labels map[string]string, value float64) error {
+	descriptor, ok := requiredMetricDescriptor(name)
+	if !ok || !strings.HasPrefix(name, "upload_") {
+		return fmt.Errorf("unknown V2-029 upload metric %s", name)
+	}
+	if descriptor.Type != "gauge" {
+		return fmt.Errorf("upload metric %s is not a gauge", name)
+	}
+	if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
+		return fmt.Errorf("upload metric %s gauge value is invalid", name)
+	}
+	if _, binary := uploadBinaryGaugeNames[name]; binary && value != 0 && value != 1 {
+		return fmt.Errorf("upload metric %s gauge value must be zero or one", name)
+	}
+	safeLabels, values, err := safeUploadMetricLabels(name, descriptor, labels)
+	if err != nil {
+		return err
+	}
+	counter := storefrontMetricCounterFor(name, descriptor.Type, descriptor.Labels, values, nil)
+	counter.mu.Lock()
+	counter.sum = value
+	counter.mu.Unlock()
+	return recordStorefrontOTelGauge(name, descriptor, safeLabels, value)
+}
+
+func safeUploadMetricLabels(name string, descriptor MetricDescriptor, labels map[string]string) (map[string]string, []string, error) {
+	for key, value := range labels {
+		if _, forbidden := forbiddenMetricLabels[key]; forbidden {
+			return nil, nil, fmt.Errorf("metric %s uses high-cardinality or unsafe label %s", name, key)
+		}
+		if !slices.Contains(descriptor.Labels, key) || strings.TrimSpace(value) == "" || ContainsUnsafeTelemetryValue(value) {
+			return nil, nil, fmt.Errorf("metric %s label %s is undeclared or unsafe", name, key)
+		}
+	}
+	safe := make(map[string]string, len(descriptor.Labels))
+	values := make([]string, 0, len(descriptor.Labels))
+	for _, label := range descriptor.Labels {
+		value := strings.TrimSpace(labels[label])
+		if value == "" || !uploadMetricLabelValueAllowed(label, value) {
+			return nil, nil, fmt.Errorf("metric %s label %s is missing or unbounded", name, label)
+		}
+		safe[label] = value
+		values = append(values, value)
+	}
+	return safe, values, nil
+}
+
+func uploadMetricLabelValueAllowed(label string, value string) bool {
+	switch label {
+	case "env":
+		_, ok := uploadMetricEnvironments[value]
+		return ok
+	case "kind":
+		_, ok := uploadMetricKinds[value]
+		return ok
+	case "result":
+		_, ok := uploadMetricResults[value]
+		return ok
+	case "problem_code":
+		_, ok := uploadMetricProblemCodes[value]
+		return ok
+	case "state":
+		_, ok := uploadMetricStates[value]
+		return ok
+	default:
+		return false
+	}
+}
 
 func RecordStorefrontMetric(name string, labels map[string]string) error {
 	descriptor, ok := requiredMetricDescriptor(name)
@@ -255,6 +379,9 @@ func safeStorefrontMetricLabels(name string, descriptor MetricDescriptor, labels
 		if strings.TrimSpace(value) == "" || ContainsUnsafeTelemetryValue(value) {
 			return nil, nil, fmt.Errorf("metric %s label %s contains unsafe telemetry", name, key)
 		}
+		if !catalogMetricLabelValueAllowed(name, key, strings.TrimSpace(value)) {
+			return nil, nil, fmt.Errorf("metric %s label %s is not a bounded catalog value", name, key)
+		}
 	}
 	for _, label := range descriptor.Labels {
 		value := strings.TrimSpace(labels[label])
@@ -265,6 +392,25 @@ func safeStorefrontMetricLabels(name string, descriptor MetricDescriptor, labels
 		values = append(values, value)
 	}
 	return safeLabels, values, nil
+}
+
+func catalogMetricLabelValueAllowed(name string, key string, value string) bool {
+	if !strings.HasPrefix(name, "catalog_") {
+		return true
+	}
+	switch key {
+	case "reason_code":
+		_, ok := catalogMetricReasonCodes[value]
+		return ok
+	case "action":
+		_, ok := catalogVisibilityActions[value]
+		return ok
+	case "outcome":
+		_, ok := catalogVisibilityOutcomes[value]
+		return ok
+	default:
+		return false
+	}
 }
 
 func storefrontMetricCounterFor(name string, typ string, labels []string, values []string, bounds []string) *storefrontMetricCounter {
