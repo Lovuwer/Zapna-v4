@@ -154,6 +154,85 @@ func TestOpenAPIProblemEnvelopeIncludesV2029UploadTaxonomyAndExamples(t *testing
 	}
 }
 
+func TestOpenAPIV2033RoutesPublishExactOperations(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	paths := doc["paths"].(map[string]any)
+	tests := []struct {
+		method      string
+		path        string
+		operationID string
+	}{
+		{method: "post", path: "/v1/imports/parse-runs", operationID: "createImportParseRun"},
+		{method: "get", path: "/v1/imports/parse-runs/{parse_run_id}", operationID: "getImportParseRun"},
+		{method: "get", path: "/v1/imports/parse-runs/{parse_run_id}/rows", operationID: "listImportParseRunRows"},
+		{method: "get", path: "/v1/internal/imports/parse-runs/{parse_run_id}/sample", operationID: "getImportParseRunSample"},
+		{method: "get", path: "/v1/internal/imports/parse-runs/{parse_run_id}/handoff", operationID: "getImportParseRunHandoff"},
+	}
+	for _, test := range tests {
+		t.Run(test.operationID, func(t *testing.T) {
+			operation := openAPIOperationByMethod(t, paths, test.path, test.method)
+			if operation["operationId"] != test.operationID {
+				t.Fatalf("%s operationId = %v, want %s", test.path, operation["operationId"], test.operationID)
+			}
+		})
+	}
+
+	create := openAPIOperationByMethod(t, paths, "/v1/imports/parse-runs", "post")
+	if !openAPIOperationHasRequiredHeader(create, "Idempotency-Key") {
+		t.Fatalf("parse-run create is missing required Idempotency-Key: %#v", create["parameters"])
+	}
+	for _, path := range []string{
+		"/v1/internal/imports/parse-runs/{parse_run_id}/sample",
+		"/v1/internal/imports/parse-runs/{parse_run_id}/handoff",
+	} {
+		operation := openAPIOperationByMethod(t, paths, path, "get")
+		if !openAPIOperationHasRequiredHeader(operation, "X-Internal-API-Version") ||
+			!openAPIOperationHeaderSchemaHasEnumMode(operation, "X-Internal-API-Version", "closed") {
+			t.Fatalf("%s internal version header is not required and closed: %#v", path, operation["parameters"])
+		}
+	}
+}
+
+func TestOpenAPIV2033RouteSchemasStayWithinSafeParserBoundary(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	components := doc["components"].(map[string]any)
+	schemas := components["schemas"].(map[string]any)
+	for _, name := range []string{
+		"CreateImportParseRunRequest",
+		"CreateImportParseRunEnvelope",
+		"ImportParseRunSummaryEnvelope",
+		"ImportParseRunRowsEnvelope",
+		"ImportParseRunSampleEnvelope",
+		"ImportParseRunHandoffEnvelope",
+	} {
+		if _, ok := schemas[name]; !ok {
+			t.Fatalf("OpenAPI components are missing V2-033 schema %s", name)
+		}
+	}
+	encoded, err := json.Marshal(schemas)
+	if err != nil {
+		t.Fatalf("marshal schemas: %v", err)
+	}
+	for _, forbidden := range []string{
+		`"object_key"`,
+		`"signed_url"`,
+		`"filename"`,
+		`"prompt"`,
+		`"provider_payload"`,
+		`"publication_authority"`,
+	} {
+		if bytes.Contains(encoded, []byte(forbidden)) {
+			t.Fatalf("V2-033 OpenAPI schemas leaked forbidden field %s", forbidden)
+		}
+	}
+}
+
 func TestBaseProblemCodeSpecsIncludeV2004AuthTaxonomy(t *testing.T) {
 	tests := []struct {
 		code   string

@@ -4,9 +4,37 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestV2033RouteRegistrySeedMatchesRuntimeContract(t *testing.T) {
+	seedPath := filepath.Join("..", "..", "migrations", "202607180031_v2_033_route_registry_seed.sql")
+	seed, err := os.ReadFile(seedPath)
+	if err != nil {
+		t.Fatalf("read V2-033 route registry seed: %v", err)
+	}
+	sql := string(seed)
+	want := []string{
+		"'/v1/imports/parse-runs', 'POST'",
+		"'/v1/imports/parse-runs/{parse_run_id}', 'GET'",
+		"'/v1/imports/parse-runs/{parse_run_id}/rows', 'GET'",
+		"'/v1/internal/imports/parse-runs/{parse_run_id}/sample', 'GET'",
+		"'/v1/internal/imports/parse-runs/{parse_run_id}/handoff', 'GET'",
+	}
+	for _, route := range want {
+		if strings.Count(sql, route) != 1 {
+			t.Fatalf("V2-033 route seed must contain %q exactly once", route)
+		}
+	}
+	for _, forbidden := range []string{"erp_import", "/erp", "tally", "posnext", "frappe"} {
+		if strings.Contains(strings.ToLower(sql), forbidden) {
+			t.Fatalf("V2-033 route seed contains forbidden legacy scope %q", forbidden)
+		}
+	}
+}
 
 func TestRouteInventoryRejectsUnregisteredExternalRoutesAndBoundaryDrift(t *testing.T) {
 	routes := []RuntimeRoute{

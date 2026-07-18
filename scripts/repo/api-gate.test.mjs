@@ -473,6 +473,30 @@ test("V2-029 API gate dispatches to its canonical upload and shared internal roo
   }
 });
 
+test("V2-033 API gate uses current route roots and bounds parser staging routes", () => {
+  for (const path of [
+    "/v1/imports/parse-runs",
+    "/v1/imports/parse-runs/{parse_run_id}",
+    "/v1/imports/parse-runs/{parse_run_id}/rows",
+    "/v1/internal/imports/parse-runs/{parse_run_id}/sample",
+    "/v1/internal/imports/parse-runs/{parse_run_id}/handoff",
+    "/v1/catalog/categories",
+    "/v1/uploads/stock-sheets",
+  ]) {
+    assert.equal(apiGate.isAllowedAPIPath(path, "V2-033"), true, path);
+  }
+  assert.equal(apiGate.isAllowedAPIPath("/v1/imports/parse-runs", "V2-004"), false);
+  for (const path of [
+    "/v1/imports",
+    "/v1/imports/parse-runs/{id}",
+    "/v1/imports/parse-runs/{parse_run_id}/publish",
+    "/v1/imports/erp-runs",
+    "/v1/version",
+  ]) {
+    assert.equal(apiGate.isAllowedAPIPath(path, "V2-033"), false, path);
+  }
+});
+
 test("V2-029 storefront filter fails contradictory visibility and prunes internal reachability", () => {
   const service = {
     openapi: "3.1.0",

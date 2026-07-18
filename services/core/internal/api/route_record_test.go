@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -238,7 +239,7 @@ func TestCatalogRouteRecordsAreReadOnlyTenantScoped(t *testing.T) {
 	}
 }
 
-func TestParseRunCreateRoutePublishesV2033SecurityAndIdempotencyContract(t *testing.T) {
+func TestV2033CreateRoutePublishesSecurityAndIdempotencyContract(t *testing.T) {
 	record := parseRunCreateRouteRecord()
 	if err := ValidateRouteRecord(record); err != nil {
 		t.Fatalf("parse-run create route metadata must validate: %v", err)
@@ -261,7 +262,8 @@ func TestParseRunCreateRoutePublishesV2033SecurityAndIdempotencyContract(t *test
 	for _, code := range []string{
 		"idempotency.key_missing", "idempotency.key_reuse", "auth.capability_denied", "audit.write_unavailable",
 		"import_parser.upload_not_ready", "import_parser.unsupported_file_type", "import_parser.file_too_large",
-		"import_parser.wrong_store_or_outlet", "import_parser.feature_disabled",
+		"import_parser.too_many_rows", "import_parser.unsafe_xlsx_features", "import_parser.duplicate_headers",
+		"import_parser.no_data_rows", "import_parser.wrong_store_or_outlet", "import_parser.feature_disabled",
 	} {
 		if !stringSliceContains(record.ErrorCodes, code) {
 			t.Fatalf("parse-run route missing problem code %s in %#v", code, record.ErrorCodes)
@@ -269,7 +271,7 @@ func TestParseRunCreateRoutePublishesV2033SecurityAndIdempotencyContract(t *test
 	}
 }
 
-func TestParseRunSummaryRowsRoutesPublishSafeV2033Contracts(t *testing.T) {
+func TestV2033SummaryRowsRoutesPublishSafeContracts(t *testing.T) {
 	records := []RouteRecord{parseRunSummaryRouteRecord(), parseRunRowsRouteRecord()}
 	for _, record := range records {
 		if err := ValidateRouteRecord(record); err != nil {
@@ -303,7 +305,7 @@ func TestParseRunSummaryRowsRoutesPublishSafeV2033Contracts(t *testing.T) {
 	}
 }
 
-func TestParseRunSampleHandoffRoutesAreHiddenPurposeBoundServiceContracts(t *testing.T) {
+func TestV2033SampleHandoffRoutesAreHiddenPurposeBoundServiceContracts(t *testing.T) {
 	want := map[string]string{
 		"/v1/internal/imports/parse-runs/{parse_run_id}/sample":  "import.parser.mapping.sample.read",
 		"/v1/internal/imports/parse-runs/{parse_run_id}/handoff": "import.parser.publish.handoff.read",
@@ -328,6 +330,25 @@ func TestParseRunSampleHandoffRoutesAreHiddenPurposeBoundServiceContracts(t *tes
 				t.Fatalf("%s missing %s: %#v", path, code, found.ErrorCodes)
 			}
 		}
+	}
+}
+
+func TestV2033RuntimeRouteInventoryHasExactlyThreePublicAndTwoInternalRoutes(t *testing.T) {
+	want := map[string]string{
+		"POST /v1/imports/parse-runs":                               "createImportParseRun",
+		"GET /v1/imports/parse-runs/{parse_run_id}":                  "getImportParseRun",
+		"GET /v1/imports/parse-runs/{parse_run_id}/rows":             "listImportParseRunRows",
+		"GET /v1/internal/imports/parse-runs/{parse_run_id}/sample":  "getImportParseRunSample",
+		"GET /v1/internal/imports/parse-runs/{parse_run_id}/handoff": "getImportParseRunHandoff",
+	}
+	got := map[string]string{}
+	for _, record := range RuntimeRouteRecords(buildinfo.Info{Service: "core", Version: "test"}) {
+		if strings.Contains(record.Path, "/imports/parse-runs") {
+			got[record.Method+" "+record.Path] = record.OperationID
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("V2-033 runtime routes = %#v, want %#v", got, want)
 	}
 }
 

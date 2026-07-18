@@ -21,7 +21,7 @@ The route paths, methods, errors, guards, states, and DTO ownership come only fr
 - Modify: `services/core/internal/api/route_record.go`
 - Modify: `services/core/internal/api/route_record_test.go`
 - Modify: `services/core/internal/apiversioning/route_scan_test.go`
-- Create: `services/core/migrations/202607110035_v2_033_route_registry_seed.sql`
+- Create: `services/core/migrations/202607180031_v2_033_route_registry_seed.sql`
 - Modify: `packages/api-contracts/openapi/storefront-api.v1.openapi.json`
 - Modify/generated: `packages/api-client-ts/src/generated/core.ts`
 - Modify: `packages/api-client-ts/src/index.ts`

@@ -79,6 +79,60 @@ const GROUP_BY_EXACT_PATH = new Map([
 
 const REQUIRED_SCAN_GROUPS = ["docs", "routes", "migrations", "openapi", "generated_clients", "fixtures", "scripts", "release_evidence"];
 
+const V2_033_REQUIRED_ACTIVE_FILES = [
+  "docs/plans/V2-033/V2-033-00-plan-index.md",
+  "docs/plans/V2-033/V2-033-17-openapi-generated-client-forbidden-scope-gates.md",
+  "services/core/internal/importparser/types.go",
+  "services/core/internal/importparser/handlers_start.go",
+  "services/core/internal/importparser/handlers_read.go",
+  "services/core/internal/importparser/handlers_handoff.go",
+  "services/core/internal/importparser/worker.go",
+  "services/core/cmd/core/main.go",
+  "services/core/internal/httpserver/server.go",
+  "services/core/internal/api/openapi.go",
+  "services/core/internal/db/queries/v2_033_import_parser.sql",
+  "services/core/internal/db/queries_v2_033.go",
+  "services/core/migrations/202607110033_v2_033_import_parser.sql",
+  "services/core/migrations/202607110034_v2_033_parse_route_seed.sql",
+  "services/core/migrations/202607160033_v2_033_parse_worker.sql",
+  "services/core/migrations/202607180031_v2_033_route_registry_seed.sql",
+  "packages/api-contracts/openapi/core-service.v1.openapi.json",
+  "packages/api-contracts/openapi/core.v1.json",
+  "packages/api-client-ts/src/generated/core.ts",
+];
+const V2_033_REQUIRED_SCAN_GROUPS = ["active_plans", "implementation", "runtime_config", "migrations", "route_records", "openapi", "generated_clients"];
+const V2_033_WALK_ROOTS = [
+  { group: "active_plans", root: "docs/plans/V2-033", extensions: [".md"] },
+  { group: "implementation", root: "services/core/internal/importparser", extensions: [".go"] },
+];
+const V2_033_GROUP_BY_EXACT_PATH = new Map([
+  ["services/core/cmd/core/main.go", "runtime_config"],
+  ["services/core/internal/httpserver/server.go", "route_records"],
+  ["services/core/internal/api/openapi.go", "route_records"],
+  ["services/core/internal/db/queries/v2_033_import_parser.sql", "implementation"],
+  ["services/core/internal/db/queries_v2_033.go", "implementation"],
+  ["services/core/migrations/202607110033_v2_033_import_parser.sql", "migrations"],
+  ["services/core/migrations/202607110034_v2_033_parse_route_seed.sql", "route_records"],
+  ["services/core/migrations/202607160033_v2_033_parse_worker.sql", "migrations"],
+  ["services/core/migrations/202607180031_v2_033_route_registry_seed.sql", "route_records"],
+  ["packages/api-contracts/openapi/core-service.v1.openapi.json", "openapi"],
+  ["packages/api-contracts/openapi/core.v1.json", "openapi"],
+  ["packages/api-client-ts/src/generated/core.ts", "generated_clients"],
+]);
+const V2_033_FORBIDDEN_SCOPE_CLASSES = [
+  { label: "adapter_registry_or_certification", pattern: /\b(?:adapter|source)\s+(?:registry|certification(?:\s+platform)?)\b/i },
+  { label: "legacy_erp_import_contract", pattern: /\berp_import\.[A-Za-z0-9_.-]+\b/i },
+  { label: "v2_048_dependency", pattern: /\bV2-048\b/i },
+  { label: "live_erp_pos_tally", pattern: /\blive\s+(?:tally|pos|erp)\b/i },
+  { label: "odbc", pattern: /\bODBC\b/i },
+  { label: "local_agent", pattern: /\b(?:local[- ]agent|on[- ]prem(?:ises)?\s+agent)\b/i },
+  { label: "writeback", pattern: /\b(?:writeback|write[- ]back|voucher\s+push)\b/i },
+  { label: "frappe_family", pattern: /\b(?:Frappe|ERPNext|POSNext)\b/i },
+  { label: "forbidden_parser_format", pattern: /\b(?:(?:parse|parser|parsing|import|ingest|accept|support)(?:s|ed|ing)?\s+(?:the\s+)?(?:TSV|XLS|XML|JSON|ZIP)|(?:TSV|XLS|XML|JSON|ZIP)\s+(?:parser|parsing|import|ingestion|upload))\b/i },
+  { label: "ai_direct_publish", pattern: /\b(?:AI|Gemini)\s+(?:may\s+|can\s+|will\s+)?direct(?:ly)?\s+publish\b|\bAI\s+direct\s+publish\b/i },
+  { label: "canonical_catalog_or_stock_write", pattern: /\b(?:write|apply|publish|mutate)(?:s|d|ing)?\s+(?:to\s+)?(?:the\s+)?canonical\s+(?:catalog|stock)\b|\bcanonical\s+(?:catalog|stock)\s+(?:write|apply|publish|mutation)\b/i },
+];
+
 const FORBIDDEN_SCOPE_CLASSES = [
   {
     label: "live_pos_checkout_authority",
@@ -160,6 +214,9 @@ function withEmbeddedGate(metadata) {
 }
 
 export async function collectSourceTruthForbiddenScopeChecks(root = process.cwd(), spec = "V2-032") {
+  if (spec.toUpperCase() === "V2-033") {
+    return collectV2033ForbiddenScopeChecks(root);
+  }
   if (spec.toUpperCase() !== "V2-032") {
     return [notApplicable("SOURCE-TRUTH-FORBIDDEN-SPEC-SCOPE", `source-truth forbidden-scope gate is scoped to V2-032, not ${spec}.`)];
   }
@@ -189,6 +246,83 @@ export async function collectSourceTruthForbiddenScopeChecks(root = process.cwd(
   }
 
   return checks;
+}
+
+async function collectV2033ForbiddenScopeChecks(root) {
+  const surface = await collectV2033ScanSurface(root);
+  const checks = [...checkV2033ScanSurface(surface)];
+  for (const path of surface.paths) {
+    const text = await readTextIfExists(root, path);
+    if (text !== undefined) {
+      checks.push(...checkV2033ForbiddenScopeText(path, textForActiveScopeScan(path, text)));
+    }
+  }
+  return checks;
+}
+
+export function checkV2033ForbiddenScopeText(path, text) {
+  if (isV2033ExcludedPath(path)) {
+    return [pass("SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE", `${path} is historical or explicit negative evidence outside the active V2-033 scan surface.`, [path])];
+  }
+  const findings = [];
+  for (const unit of logicalScanUnits(path, text)) {
+    for (const entry of V2_033_FORBIDDEN_SCOPE_CLASSES) {
+      if (entry.pattern.test(unit.text) && !v2033NegativeOrVerifierContext(unit.text)) {
+        findings.push({ label: entry.label, line: unit.line });
+      }
+    }
+  }
+  const unique = dedupeFindings(findings);
+  if (unique.length === 0) {
+    return [pass("SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE", `${path} contains no active forbidden V2-033 parser scope.`, [path], {
+      forbidden_phrase_classes: V2_033_FORBIDDEN_SCOPE_CLASSES.map((entry) => entry.label),
+    })];
+  }
+  return unique.map((finding) => fail(
+    "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+    `${path} introduces active forbidden V2-033 scope class ${finding.label} near line ${finding.line}.`,
+    "Remove the active parser contract; prohibitions belong only in explicit negative requirements or fixtures.",
+    [path],
+    { forbidden_class: finding.label, line: finding.line },
+  ));
+}
+
+function v2033NegativeOrVerifierContext(text) {
+  return NEGATIVE_CONTEXT_PATTERN.test(text)
+    || /\bsourceTruthPolicyMarkerPattern\b/.test(text)
+    || /\b(?:out of scope|deferred|forbidden|historical|supplemental spec|must not authorize|does not authorize|negative fixtures?|tests? (?:for|proving|that)|gate (?:catches|rejects|blocks)|absence|without)\b/i.test(text);
+}
+
+function isV2033ExcludedPath(path) {
+  return path.startsWith("docs/specs/")
+    || path.startsWith("docs/plans/phase1-stock-import-catalog/")
+    || /\.invalid\.(?:md|json|prom|txt|ya?ml)$/i.test(path);
+}
+
+function checkV2033ScanSurface(surface) {
+  const groups = new Set(surface.entries.map((entry) => entry.group));
+  const missingGroups = V2_033_REQUIRED_SCAN_GROUPS.filter((group) => !groups.has(group));
+  const missingFiles = V2_033_REQUIRED_ACTIVE_FILES.filter((path) => !surface.paths.includes(path));
+  return [missingGroups.length === 0 && missingFiles.length === 0
+    ? pass("SOURCE-TRUTH-V2-033-SCAN-SURFACE", `V2-033 forbidden-scope scanned ${surface.paths.length} exact active files across ${V2_033_REQUIRED_SCAN_GROUPS.length} groups.`, surface.paths, { scan_groups: [...groups].sort() })
+    : fail("SOURCE-TRUTH-V2-033-SCAN-SURFACE", "V2-033 forbidden-scope scan surface is incomplete.", "Restore every exact active plan, implementation, runtime config, migration, route record, OpenAPI, and generated-client path.", surface.paths, { scan_groups: [...groups].sort(), missing_groups: missingGroups, missing_files: missingFiles })];
+}
+
+async function collectV2033ScanSurface(root) {
+  const entries = [];
+  for (const path of V2_033_REQUIRED_ACTIVE_FILES) {
+    if (await pathExists(join(root, path))) {
+      entries.push({ path, group: V2_033_GROUP_BY_EXACT_PATH.get(path) ?? (path.startsWith("docs/plans/") ? "active_plans" : "implementation") });
+    }
+  }
+  for (const item of V2_033_WALK_ROOTS) {
+    for (const path of await filesWithExtensions(root, item.root, item.extensions)) {
+      entries.push({ path, group: item.group });
+    }
+  }
+  const seen = new Map(entries.map((entry) => [entry.path, entry]));
+  const deduped = [...seen.values()].sort((a, b) => a.path.localeCompare(b.path));
+  return { entries: deduped, paths: deduped.map((entry) => entry.path) };
 }
 
 export function checkForbiddenScopeText(path, text) {
@@ -816,9 +950,13 @@ async function writeOutputIfRequested(output) {
 async function main() {
   const spec = valueAfter("--spec") ?? "V2-032";
   const checks = await collectSourceTruthForbiddenScopeChecks(process.cwd(), spec);
+  const v2033 = spec.toUpperCase() === "V2-033";
   const output = formatGateOutput("source-truth:forbidden-scope", checks, {
     owner: OWNER,
-    artifacts: [
+    artifacts: v2033 ? [
+      { path: "docs/plans/V2-033", privacy_classification: "internal_operational" },
+      { path: "services/core/internal/importparser", privacy_classification: "internal_operational" },
+    ] : [
       { path: "docs/release/production-readiness/v2-032/forbidden-scope-checklist.md", privacy_classification: "internal_operational" },
       { path: "scripts/repo/fixtures/v2-032", privacy_classification: "internal_operational" },
     ],

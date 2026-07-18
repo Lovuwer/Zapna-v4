@@ -105,7 +105,25 @@ const REQUIRED_V2_050_META_ROUTES = [
   "/v1/openapi.json",
   "/v1/_meta/support/blocked-client",
 ];
-const CURRENT_API_ROUTE_ROOT_SPEC_IDS = new Set(["V2-026", "V2-029", "V2-050"]);
+const CURRENT_API_ROUTE_ROOT_SPEC_IDS = new Set(["V2-026", "V2-029", "V2-033", "V2-050"]);
+const V2_033_IMPORT_PARSER_ROUTES = [
+  { path: "/v1/imports/parse-runs", method: "post", operationId: "createImportParseRun", responseSchema: "CreateImportParseRunEnvelope", capability: "import.parser.parse.start", authClass: "bearer", tenantSource: "jwt_membership", objectAuth: "operator_tenant_membership", auditEvent: "import.parse_run.created", internal: false },
+  { path: "/v1/imports/parse-runs/{parse_run_id}", method: "get", operationId: "getImportParseRun", responseSchema: "ImportParseRunSummaryEnvelope", capability: "import.parser.parse.read", authClass: "bearer", tenantSource: "jwt_membership", objectAuth: "operator_tenant_membership", auditEvent: "import.parse_run.read", internal: false },
+  { path: "/v1/imports/parse-runs/{parse_run_id}/rows", method: "get", operationId: "listImportParseRunRows", responseSchema: "ImportParseRunRowsEnvelope", capability: "import.parser.parse.read", authClass: "bearer", tenantSource: "jwt_membership", objectAuth: "operator_tenant_membership", auditEvent: "import.parse_run.read", internal: false },
+  { path: "/v1/internal/imports/parse-runs/{parse_run_id}/sample", method: "get", operationId: "getImportParseRunSample", responseSchema: "ImportParseRunSampleEnvelope", capability: "import.parser.mapping.sample.read", authClass: "service_token", tenantSource: "worker_source", objectAuth: "service_tenant_scope", auditEvent: "import.parse_run.sample.read", internal: true },
+  { path: "/v1/internal/imports/parse-runs/{parse_run_id}/handoff", method: "get", operationId: "getImportParseRunHandoff", responseSchema: "ImportParseRunHandoffEnvelope", capability: "import.parser.publish.handoff.read", authClass: "service_token", tenantSource: "worker_source", objectAuth: "service_tenant_scope", auditEvent: "import.parse_run.handoff.read", internal: true },
+];
+const V2_033_IMPORT_PARSER_PROBLEM_CODES = [
+  "import_parser.upload_not_ready",
+  "import_parser.unsupported_file_type",
+  "import_parser.file_too_large",
+  "import_parser.too_many_rows",
+  "import_parser.unsafe_xlsx_features",
+  "import_parser.duplicate_headers",
+  "import_parser.no_data_rows",
+  "import_parser.wrong_store_or_outlet",
+  "import_parser.feature_disabled",
+];
 const V2_024_CATALOG_ROUTES = [
   { path: "/v1/catalog/categories", method: "get", operationId: "listCatalogCategories", guard: "catalog.published_reads.enabled", idempotencyScope: "" },
   { path: "/v1/catalog/listings", method: "get", operationId: "listCatalogListings", guard: "catalog.published_reads.enabled", idempotencyScope: "" },
@@ -503,6 +521,9 @@ export async function lintOpenAPI(root) {
   if (spec === "V2-029") {
     checks.push(...await collectV2029UploadContractChecks(root, openapi));
   }
+  if (spec === "V2-033") {
+    checks.push(...await collectV2033ImportParserContractChecks(root, openapi));
+  }
 
   for (const [path, item] of Object.entries(openapi.paths ?? {})) {
     const { code: routeRootCode, label: routeRootLabel } = apiRouteRootGateMetadata(spec);
@@ -578,7 +599,11 @@ export async function lintOpenAPI(root) {
       const requiresIdempotency = (["post", "put", "patch", "delete"].includes(method.toLowerCase()) || path.startsWith("/v1/webhooks/")) &&
         !(spec === "V2-026" && method.toLowerCase() === "post" && path === "/v1/auth/session/context");
       if (requiresIdempotency) {
-        checks.push(check(isValidIdempotencyScope(operation["x-zapna-idempotency-scope"]), "API-LINT-V2-004-IDEMPOTENCY", `${opPath} has a versioned idempotency scope.`, `${opPath} must define x-zapna-idempotency-scope as a stable versioned scope ending in .v<major>.`, [OPENAPI_PATH]));
+        const v2033StableScope = spec === "V2-033" &&
+          method.toLowerCase() === "post" &&
+          path === "/v1/imports/parse-runs" &&
+          operation["x-zapna-idempotency-scope"] === "import_parser.parse_run.create";
+        checks.push(check(isValidIdempotencyScope(operation["x-zapna-idempotency-scope"]) || v2033StableScope, "API-LINT-V2-004-IDEMPOTENCY", `${opPath} has a stable idempotency scope.`, `${opPath} must define the stable scope owned by its foundation contract.`, [OPENAPI_PATH]));
         const usesProviderEventKey = operation["x-zapna-auth-class"] === "provider_signature";
         if (!usesProviderEventKey) {
           checks.push(check(hasRequiredIdempotencyKeyParameter(operation, openapi), "API-LINT-V2-004-IDEMPOTENCY-KEY", `${opPath} exposes required Idempotency-Key header.`, `${opPath} must expose Idempotency-Key as a required header parameter for mutating HTTP idempotency.`, [OPENAPI_PATH]));
@@ -673,6 +698,9 @@ export async function checkDrift(root) {
   if (requestedSpec() === "V2-026") {
     checks.push(...await collectV2026GeneratedArtifactChecks(root));
   }
+  if (requestedSpec() === "V2-033") {
+    checks.push(...await collectV2033ImportParserContractChecks(root, JSON.parse(committed)));
+  }
   return checks;
 }
 
@@ -762,7 +790,10 @@ export async function checkCompatibility(root, spec = requestedSpec()) {
   };
   const trailerCheck = apiChangeTrailerCheck(root, classification.change_class, trailerBreakingAllowed);
   const oldClientCheck = await checkOldClientCompatibilityFixtures(root);
-  return [compatCheck, trailerCheck, oldClientCheck];
+  const v2033Checks = spec === "V2-033"
+    ? await collectV2033ImportParserContractChecks(root, current)
+    : [];
+  return [compatCheck, trailerCheck, oldClientCheck, ...v2033Checks];
 }
 
 async function emitOpenAPIToTemp(root) {
@@ -1633,6 +1664,7 @@ function isAllowedCurrentAPIPath(path) {
     /^\/v1\/owner\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))?$/,
     /^\/v1\/admin\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))?$/,
     /^\/v1\/uploads\/(?:[^/{}]+|\{[^/{}]+\})(?:\/(?:[^/{}]+|\{[^/{}]+\}))*$/,
+    /^\/v1\/imports\/parse-runs(?:\/\{parse_run_id\}(?:\/rows)?)?$/,
     /^\/v1\/internal\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))*$/,
     /^\/v1\/support\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))*$/,
     /^\/v1\/mobile\/(?:customer|picker|rider)\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))?$/,
@@ -1649,6 +1681,9 @@ function apiRouteRootGateMetadata(spec) {
     return { code: "API-LINT-V2-029-ROUTE-ROOT", label: "V2-029" };
   }
   if (usesCurrentAPIRouteRoots(spec)) {
+    if (spec === "V2-033") {
+      return { code: "API-LINT-V2-033-ROUTE-ROOT", label: "V2-033" };
+    }
     return { code: "API-LINT-V2-050-ROUTE-ROOT", label: "V2-050" };
   }
   return { code: "API-LINT-V2-004-ROUTE-ROOT", label: "V2-004" };
@@ -1898,6 +1933,115 @@ async function readTextIfExists(root, path) {
   } catch {
     return "";
   }
+}
+
+export async function collectV2033ImportParserContractChecks(root, storefront) {
+  const servicePath = join(root, SERVICE_OPENAPI_PATH);
+  const service = await fileExists(servicePath) ? await readJson(servicePath) : storefront;
+  const findings = [];
+  const serviceOperations = collectOperationDetails(service)
+    .filter((operation) => operation.path.includes("/imports/parse-runs"));
+  const storefrontOperations = collectOperationDetails(storefront)
+    .filter((operation) => operation.path.includes("/imports/parse-runs"));
+
+  if (serviceOperations.length !== V2_033_IMPORT_PARSER_ROUTES.length) {
+    findings.push({ location: SERVICE_OPENAPI_PATH, message: `expected exactly five V2-033 service routes, found ${serviceOperations.length}` });
+  }
+  if (storefrontOperations.length !== 3 || storefrontOperations.some((operation) => operation.internal || operation.path.startsWith("/v1/internal/"))) {
+    findings.push({ location: OPENAPI_PATH, message: "the storefront contract must expose exactly the three public V2-033 routes" });
+  }
+
+  for (const expected of V2_033_IMPORT_PARSER_ROUTES) {
+    const operation = service.paths?.[expected.path]?.[expected.method];
+    if (!operation) {
+      findings.push({ location: `${expected.method.toUpperCase()} ${expected.path}`, message: "missing V2-033 route" });
+      continue;
+    }
+    for (const [extension, value] of [
+      ["operationId", expected.operationId],
+      ["x-zapna-capability", expected.capability],
+      ["x-zapna-auth-class", expected.authClass],
+      ["x-zapna-tenant-source", expected.tenantSource],
+      ["x-zapna-object-auth", expected.objectAuth],
+      ["x-zapna-audit-event", expected.auditEvent],
+      ["x-zapna-internal", expected.internal],
+    ]) {
+      if (operation[extension] !== value) {
+        findings.push({ location: `${expected.method.toUpperCase()} ${expected.path}`, message: `${extension} must equal ${JSON.stringify(value)}` });
+      }
+    }
+    if (!JSON.stringify(operation.responses).includes(expected.responseSchema)) {
+      findings.push({ location: `${expected.method.toUpperCase()} ${expected.path}`, message: `success response must use ${expected.responseSchema}` });
+    }
+    if (expected.internal) {
+      if (!operationHasRequiredHeader(operation, service, "X-Internal-API-Version") || operation["x-zapna-hidden"] !== true) {
+        findings.push({ location: `${expected.method.toUpperCase()} ${expected.path}`, message: "internal parser routes must be hidden and require X-Internal-API-Version" });
+      }
+    }
+  }
+
+  const create = service.paths?.["/v1/imports/parse-runs"]?.post;
+  if (create) {
+    const missingProblems = V2_033_IMPORT_PARSER_PROBLEM_CODES.filter((code) => !create["x-zapna-error-codes"]?.includes(code));
+    if (missingProblems.length > 0) {
+      findings.push({ location: "POST /v1/imports/parse-runs", message: `missing stable problem codes: ${missingProblems.join(", ")}` });
+    }
+    if (!hasRequiredIdempotencyKeyParameter(create, service) || create["x-zapna-idempotency-scope"] !== "import_parser.parse_run.create") {
+      findings.push({ location: "POST /v1/imports/parse-runs", message: "create must require Idempotency-Key and the stable parse-run scope" });
+    }
+    if (!JSON.stringify(create.requestBody).includes("CreateImportParseRunRequest")) {
+      findings.push({ location: "POST /v1/imports/parse-runs", message: "create request must use CreateImportParseRunRequest" });
+    }
+  }
+
+  const rows = service.paths?.["/v1/imports/parse-runs/{parse_run_id}/rows"]?.get;
+  if (rows && !isValidPaginationMetadata(rows["x-zapna-pagination"])) {
+    findings.push({ location: "GET /v1/imports/parse-runs/{parse_run_id}/rows", message: "rows must publish valid cursor pagination metadata" });
+  }
+  if (rows) {
+    const cursorFields = rows["x-zapna-pagination"]?.cursor_fields ??
+      rows["x-zapna-pagination"]?.cursorFields ??
+      rows["x-zapna-pagination"]?.CursorFields;
+    if (JSON.stringify(cursorFields) !== JSON.stringify(["source_sheet_name", "source_row_number", "staged_row_id"])) {
+      findings.push({ location: "GET /v1/imports/parse-runs/{parse_run_id}/rows", message: "rows cursor fields must preserve deterministic source order" });
+    }
+  }
+
+  const parserContract = JSON.stringify(
+    Object.fromEntries(V2_033_IMPORT_PARSER_ROUTES.map(({ path }) => [path, service.paths?.[path]])),
+  ).toLowerCase();
+  for (const forbidden of ["object_key", "signed_url", "filename", "provider_payload", "prompt"]) {
+    if (parserContract.includes(forbidden)) {
+      findings.push({ location: SERVICE_OPENAPI_PATH, message: `V2-033 parser contract exposes forbidden field ${forbidden}` });
+    }
+  }
+
+  if (await fileExists(join(root, GENERATED_PATH))) {
+    const client = await readFile(join(root, GENERATED_PATH), "utf8");
+    for (const expected of V2_033_IMPORT_PARSER_ROUTES) {
+      const present = client.includes(expected.operationId);
+      if ((!expected.internal && !present) || (expected.internal && present)) {
+        findings.push({
+          location: GENERATED_PATH,
+          message: expected.internal
+            ? `generated storefront client must exclude ${expected.operationId}`
+            : `generated storefront client must include ${expected.operationId}`,
+        });
+      }
+    }
+  }
+
+  return [{
+    code: "API-LINT-V2-033-IMPORT-PARSER-CONTRACT",
+    status: findings.length === 0 ? "pass" : "fail",
+    message: findings.length === 0
+      ? "V2-033 publishes exactly three public and two internal parser/staging routes with stable metadata."
+      : `V2-033 parser/staging contract violations: ${findings.map((finding) => `${finding.location}: ${finding.message}`).join("; ")}`,
+    owner: "Backend",
+    action: findings.length === 0 ? "No action required." : "Restore the bounded V2-033 route, metadata, schema, and generated-client contract.",
+    paths: [OPENAPI_PATH, SERVICE_OPENAPI_PATH, GENERATED_PATH],
+    findings,
+  }];
 }
 
 export async function collectV2029UploadContractChecks(root, storefront) {

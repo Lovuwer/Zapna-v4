@@ -359,6 +359,83 @@ test("CLI emits JSON gate output for V2-032", async () => {
   assert.equal(output.summary.failed, 0);
 });
 
+test("V2-033 checker rejects every forbidden parser scope class", () => {
+  const cases = [
+    ["adapter_registry_or_certification", "The parser implements an adapter registry and source certification platform."],
+    ["legacy_erp_import_contract", "const flag = \"erp_import.parser.enabled\";"],
+    ["v2_048_dependency", "V2-033 depends on V2-048 for runtime rollout."],
+    ["live_erp_pos_tally", "The parser imports from live Tally."],
+    ["odbc", "The parser connects through ODBC."],
+    ["local_agent", "The parser supports a local-agent integration."],
+    ["writeback", "The parser performs POS writeback."],
+    ["frappe_family", "The parser installs ERPNext runtime."],
+    ["forbidden_parser_format", "The parser accepts TSV imports."],
+    ["forbidden_parser_format", "The service supports ZIP parsing."],
+    ["ai_direct_publish", "AI may direct publish staged rows."],
+    ["canonical_catalog_or_stock_write", "The parser writes to canonical stock."],
+  ];
+
+  for (const [expected, text] of cases) {
+    const checks = gate.checkV2033ForbiddenScopeText("services/core/internal/importparser/probe.go", text);
+    assert.equal(
+      checks.some((check) => check.status === "fail" && check.metadata?.forbidden_class === expected),
+      true,
+      `${expected}: ${JSON.stringify(checks, null, 2)}`,
+    );
+  }
+});
+
+test("V2-033 checker is path-aware and keeps negative requirements non-authorizing", () => {
+  for (const path of [
+    "docs/specs/V2-033-supplemental.md",
+    "docs/plans/phase1-stock-import-catalog/historical.md",
+    "scripts/repo/fixtures/v2-033/live-erp.invalid.md",
+  ]) {
+    const checks = gate.checkV2033ForbiddenScopeText(path, "V2-033 implements live ERP, ODBC, POS writeback, and ZIP parsing.");
+    assert.equal(checks.every((check) => check.status !== "fail"), true, `${path}: ${JSON.stringify(checks, null, 2)}`);
+  }
+
+  const negative = gate.checkV2033ForbiddenScopeText(
+    "docs/plans/V2-033/V2-033-17-openapi-generated-client-forbidden-scope-gates.md",
+    "V2-048 and live ERP are forbidden. The active plan must not authorize ODBC, local agents, writeback, or ZIP parsing.",
+  );
+  assert.equal(negative.every((check) => check.status !== "fail"), true, JSON.stringify(negative, null, 2));
+
+  const active = gate.checkV2033ForbiddenScopeText(
+    "docs/plans/V2-033/V2-033-17-openapi-generated-client-forbidden-scope-gates.md",
+    "## Tasks\nThe parser supports live ERP through ODBC.",
+  );
+  assert.equal(active.some((check) => check.status === "fail" && check.metadata?.forbidden_class === "live_erp_pos_tally"), true, JSON.stringify(active, null, 2));
+  assert.equal(active.some((check) => check.status === "fail" && check.metadata?.forbidden_class === "odbc"), true, JSON.stringify(active, null, 2));
+
+  const verifier = gate.checkV2033ForbiddenScopeText(
+    "services/core/internal/api/openapi.go",
+    "const sourceTruthPolicyMarkerPattern = `(?:pos[_.-]writeback|direct[_.-]erp[_.-]access)`",
+  );
+  assert.equal(verifier.every((check) => check.status !== "fail"), true, JSON.stringify(verifier, null, 2));
+});
+
+test("V2-033 collector scans exact active paths and excludes supplemental specs", async () => {
+  const checks = await gate.collectSourceTruthForbiddenScopeChecks(process.cwd(), "V2-033");
+  const surface = checks.find((check) => check.code === "SOURCE-TRUTH-V2-033-SCAN-SURFACE");
+
+  assert.equal(surface?.status, "pass", JSON.stringify(checks.filter((check) => check.status === "fail"), null, 2));
+  for (const path of [
+    "docs/plans/V2-033/V2-033-17-openapi-generated-client-forbidden-scope-gates.md",
+    "services/core/internal/importparser/worker.go",
+    "services/core/cmd/core/main.go",
+    "services/core/internal/httpserver/server.go",
+    "services/core/migrations/202607110034_v2_033_parse_route_seed.sql",
+    "services/core/migrations/202607180031_v2_033_route_registry_seed.sql",
+    "packages/api-contracts/openapi/core-service.v1.openapi.json",
+    "packages/api-client-ts/src/generated/core.ts",
+  ]) {
+    assert.equal(surface.paths.includes(path), true, path);
+  }
+  assert.equal(surface.paths.some((path) => path.startsWith("docs/specs/")), false);
+  assert.equal(surface.paths.some((path) => /\.invalid\./.test(path)), false);
+});
+
 async function writeMinimalSlice06Repo(root) {
   await writeFileAt(root, "package.json", JSON.stringify({
     scripts: {

@@ -598,7 +598,8 @@ func parseRunCreateRouteRecord() RouteRecord {
 		"auth.capability_denied", "tenant.required", "tenant.context_ambiguous", "object.not_found",
 		"rate.limit_exceeded", "audit.write_unavailable",
 		"import_parser.upload_not_ready", "import_parser.unsupported_file_type", "import_parser.file_too_large",
-		"import_parser.wrong_store_or_outlet", "import_parser.feature_disabled",
+		"import_parser.too_many_rows", "import_parser.unsafe_xlsx_features", "import_parser.duplicate_headers",
+		"import_parser.no_data_rows", "import_parser.wrong_store_or_outlet", "import_parser.feature_disabled",
 		"system.dependency_unready", "system.internal",
 	}
 	record.GeneratedClientTag = "imports"
@@ -624,11 +625,11 @@ func parseRunRowsRouteRecord() RouteRecord {
 	record.RequestSchema = "ListImportParseRunRowsRequest"
 	record.ResponseSchema = "ImportParseRunRowsEnvelope"
 	record.Example = map[string]any{
-		"rows": []map[string]any{{
-			"staged_row_id": "018f0f52-8c17-7a2e-8c2f-67a18d63d034", "source_sheet_name": "csv", "source_row_number": 2,
-			"source_columns": []string{"Item", "MRP"}, "normalized_values": map[string]any{"display_name": "Tea", "mrp_paise": "12500"},
-			"parser_errors": []any{}, "row_hash": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "row_state": "staged",
-		}},
+		"rows": []any{},
+		"page": map[string]any{
+			"limit": 25, "next_cursor": "", "has_more": false,
+			"sort": "source_sheet_name,source_row_number,staged_row_id",
+		},
 	}
 	record = parseRunReadRouteRecord(record)
 	record.Pagination = &PaginationMetadata{
