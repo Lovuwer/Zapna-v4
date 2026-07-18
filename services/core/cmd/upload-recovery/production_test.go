@@ -298,6 +298,9 @@ func TestExportArtifactsCannotAliasCredentialOrAuthorizationFiles(t *testing.T) 
 
 func TestFixedArgvSnapshotProducerCreatesPrivateNoOverwriteSnapshots(t *testing.T) {
 	root := t.TempDir()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	commands := []uploadRecoveryFixedCommand{}
 	producer := &fixedArgvUploadRecoverySnapshotProducer{
 		databaseURL:    []byte("postgres://mounted-secret"),
@@ -306,7 +309,22 @@ func TestFixedArgvSnapshotProducerCreatesPrivateNoOverwriteSnapshots(t *testing.
 		openBaoCAFile:  "/run/secrets/internal-ca.pem",
 		run: func(_ context.Context, command uploadRecoveryFixedCommand) error {
 			commands = append(commands, command)
-			return os.WriteFile(command.Arguments[len(command.Arguments)-1], []byte(command.Executable), 0o644)
+			outputPath := command.Arguments[len(command.Arguments)-1]
+			outputParent := filepath.Dir(outputPath)
+			if outputParent == root {
+				t.Fatal("provider output path was not isolated in a private staging directory")
+			}
+			parentInfo, err := os.Stat(outputParent)
+			if err != nil {
+				t.Fatalf("stat provider output parent: %v", err)
+			}
+			if !parentInfo.IsDir() || parentInfo.Mode().Perm() != 0o700 {
+				t.Fatalf("provider output parent mode=%v", parentInfo.Mode())
+			}
+			if _, err := os.Lstat(outputPath); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("provider output path must start absent: %v", err)
+			}
+			return os.WriteFile(outputPath, []byte(command.Executable), 0o644)
 		},
 	}
 	request := uploadRecoverySnapshotRequest{
@@ -315,7 +333,9 @@ func TestFixedArgvSnapshotProducerCreatesPrivateNoOverwriteSnapshots(t *testing.
 	}
 	result, err := producer.Create(context.Background(), request)
 	if err != nil {
-		t.Fatalf("Create() error = %v", err)
+		entries, _ := os.ReadDir(root)
+		rootInfo, _ := os.Stat(root)
+		t.Fatalf("Create() error = %v; commands=%#v; root mode=%v; root entries=%#v", err, commands, rootInfo.Mode(), entries)
 	}
 	if len(commands) != 2 ||
 		commands[0].Executable != uploadRecoveryPGDumpExecutable ||
@@ -339,6 +359,13 @@ func TestFixedArgvSnapshotProducerCreatesPrivateNoOverwriteSnapshots(t *testing.
 		!validUploadRecoverySHA256(result.OpenBaoSHA256) {
 		t.Fatalf("snapshot result = %#v", result)
 	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("private snapshot staging directories were not removed: %#v", entries)
+	}
 	if _, err := producer.Create(context.Background(), request); err == nil {
 		t.Fatal("snapshot producer overwrote existing outputs")
 	}
@@ -346,6 +373,9 @@ func TestFixedArgvSnapshotProducerCreatesPrivateNoOverwriteSnapshots(t *testing.
 
 func TestFixedArgvSnapshotProducerRemovesPartialOutputOnFailure(t *testing.T) {
 	root := t.TempDir()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	calls := 0
 	producer := &fixedArgvUploadRecoverySnapshotProducer{
 		databaseURL:    []byte("postgres://mounted-secret"),
@@ -373,6 +403,38 @@ func TestFixedArgvSnapshotProducerRemovesPartialOutputOnFailure(t *testing.T) {
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("partial snapshot retained at %s: %v", path, err)
 		}
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("failed snapshot retained private staging data: %#v", entries)
+	}
+}
+
+func TestFixedArgvSnapshotProducerRejectsSharedWritableParent(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
+	called := false
+	producer := &fixedArgvUploadRecoverySnapshotProducer{
+		databaseURL:    []byte("postgres://mounted-secret"),
+		openBaoToken:   []byte("mounted-token"),
+		openBaoAddress: "https://openbao:8200",
+		run: func(context.Context, uploadRecoveryFixedCommand) error {
+			called = true
+			return nil
+		},
+	}
+	_, err := producer.Create(context.Background(), uploadRecoverySnapshotRequest{
+		DatabasePath: filepath.Join(root, "postgres.dump"),
+		OpenBaoPath:  filepath.Join(root, "openbao.snapshot"),
+	})
+	if err == nil || called {
+		t.Fatalf("shared-writable parent accepted: error=%v called=%t", err, called)
 	}
 }
 

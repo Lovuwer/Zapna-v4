@@ -868,25 +868,29 @@ func (producer *fixedArgvUploadRecoverySnapshotProducer) createSnapshot(
 	command uploadRecoveryFixedCommand,
 ) (string, error) {
 	parent, err := os.Lstat(filepath.Dir(target))
-	if err != nil || !parent.IsDir() || parent.Mode()&os.ModeSymlink != 0 {
+	if err != nil || !parent.IsDir() || parent.Mode()&os.ModeSymlink != 0 ||
+		parent.Mode().Perm()&0o022 != 0 {
 		return "", errUploadRecoveryProduction
 	}
 	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
 		return "", errUploadRecoveryProduction
 	}
-	temporary, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+"-*")
+	temporaryDirectory, err := os.MkdirTemp(filepath.Dir(target), "."+filepath.Base(target)+"-staging-*")
 	if err != nil {
 		return "", errUploadRecoveryProduction
 	}
-	temporaryPath := temporary.Name()
-	if err := temporary.Close(); err != nil {
+	temporaryDirectoryInfo, err := os.Lstat(temporaryDirectory)
+	if err != nil || !temporaryDirectoryInfo.IsDir() ||
+		temporaryDirectoryInfo.Mode()&os.ModeSymlink != 0 ||
+		temporaryDirectoryInfo.Mode().Perm() != 0o700 {
+		_ = os.Remove(temporaryDirectory)
+		return "", errUploadRecoveryProduction
+	}
+	temporaryPath := filepath.Join(temporaryDirectory, "snapshot")
+	defer func() {
 		_ = os.Remove(temporaryPath)
-		return "", errUploadRecoveryProduction
-	}
-	if err := os.Remove(temporaryPath); err != nil {
-		return "", errUploadRecoveryProduction
-	}
-	defer func() { _ = os.Remove(temporaryPath) }()
+		_ = os.Remove(temporaryDirectory)
+	}()
 	command.Arguments = append(command.Arguments, temporaryPath)
 	if err := producer.run(ctx, command); err != nil {
 		return "", errUploadRecoveryProduction
@@ -899,17 +903,29 @@ func (producer *fixedArgvUploadRecoverySnapshotProducer) createSnapshot(
 	if err := os.Chmod(temporaryPath, 0o600); err != nil {
 		return "", errUploadRecoveryProduction
 	}
-	file, err := os.Open(temporaryPath) // #nosec G304 -- temporaryPath is reserved with os.CreateTemp in the validated snapshot directory above.
+	file, err := os.Open(temporaryPath) // #nosec G304 -- temporaryPath is confined to the private 0700 staging directory created above and inode identity is checked before publication.
 	if err != nil {
+		return "", errUploadRecoveryProduction
+	}
+	openedInfo, err := file.Stat()
+	if err != nil || !os.SameFile(info, openedInfo) {
+		_ = file.Close()
 		return "", errUploadRecoveryProduction
 	}
 	digest := sha256.New()
 	_, copyErr := io.Copy(digest, io.LimitReader(file, uploadRecoverySnapshotMaxBytes+1))
-	closeErr := file.Close()
-	if copyErr != nil || closeErr != nil {
+	if copyErr != nil {
+		_ = file.Close()
 		return "", errUploadRecoveryProduction
 	}
 	if err := os.Link(temporaryPath, target); err != nil {
+		_ = file.Close()
+		return "", errUploadRecoveryProduction
+	}
+	targetInfo, statErr := os.Lstat(target)
+	closeErr := file.Close()
+	if statErr != nil || closeErr != nil || !os.SameFile(openedInfo, targetInfo) {
+		_ = os.Remove(target)
 		return "", errUploadRecoveryProduction
 	}
 	return hex.EncodeToString(digest.Sum(nil)), nil
@@ -924,7 +940,7 @@ func runUploadRecoveryFixedCommand(
 			command.Executable != uploadRecoveryOpenBaoExecutable) {
 		return errUploadRecoveryProduction
 	}
-	process := exec.CommandContext(ctx, command.Executable, command.Arguments...) // #nosec G204 -- executable is restricted above to fixed absolute pg_dump/OpenBao paths; callers construct fixed argv plus a reserved temporary output path.
+	process := exec.CommandContext(ctx, command.Executable, command.Arguments...) // #nosec G204 -- executable is restricted above to fixed absolute pg_dump/OpenBao paths; callers construct fixed argv plus an output path confined to a private 0700 staging directory.
 	process.Env = append([]string{"HOME=/nonexistent"}, command.Environment...)
 	process.Stdout = io.Discard
 	process.Stderr = io.Discard
