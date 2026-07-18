@@ -153,6 +153,33 @@ If findings exist, route them to a separate Terra adjudicator for a minimal TDD 
 
 Final verification is ineligible to support Plan 03 or later work until review artifacts for Plans 01H, 01D, and 02B record `APPROVE_SLICE_SCOPE` and Plan 02 records its umbrella `APPROVE_SLICE_SCOPE`. Plans 01B, 01F, and Plan 02 R1 remain historical `BLOCK_SLICE_SCOPE`. The Plan 01C production-readiness classification remains `external_evidence` blocked until the deployment environment proves that V2-004 provisions the three required database roles before the V2-033 migration runs.
 
+### External Evidence Authority Invariant
+
+Plans 19-21 must not treat repository-authored JSON flags, dummy digests, actor
+names, `synthetic: false`, or `self_attested: false` as trusted evidence.
+
+- Pilot CSV/XLSX, V2-029 readiness, V2-004 role provisioning, and staging
+  rollback evidence require one closed-schema detached signature manifest
+  outside the repository. The manifest must bind the exact artifact paths and
+  SHA-256 digests and verify against an Ed25519 public trust root supplied by
+  the protected execution environment, never by the evidence itself.
+- The rollback smoke must read trusted input outside the repository, reject
+  unknown fields and private data, and bind every assertion to the signed
+  manifest. The documented command fails closed when that external input or
+  trust root is absent.
+- Repository-generated observability, security, and forbidden-scope artifacts
+  require exact SHA-256 bindings in the verification ledger. Mutating an
+  artifact without updating its bound digest must fail readiness even when the
+  evidence directory is an allowed checkout-stamp carrier.
+- Production approval requires a separate detached signed review attestation
+  bound to the exact review, reviewer packet, checkout, reviewer subject, and
+  implementation-owner subject. Its public trust root must be independent of
+  the implementation evidence and supplied by the protected review
+  environment.
+- Focused hostile tests must prove locally fabricated evidence, unknown
+  fields, PII, altered artifacts, self-review, wrong keys, and stale or
+  mismatched digests fail closed.
+
 ```powershell
 corepack enable
 corepack pnpm install --frozen-lockfile

@@ -49,9 +49,12 @@ The active V2-033 spec defines guard behavior and verification evidence. Supplem
 - [ ] Add safe alerts for sustained parser failures, unsafe-file spikes, RLS denials, checksum mismatches, worker retries, timeout/resource breaches, and any production raw-value/scrubber invariant failure. Link every alert to the runbook.
 - [ ] Document enablement order: foundations/V2-029 ready, pilot fixture passes, CSV guard, internal tenant, XLSX safety fixtures then XLSX guard, safe-raw guard last if approved. All guards remain default off.
 - [ ] Add a rollback drill that sets emergency stop, proves new starts fail, in-flight work cancels at checkpoints, partial rows do not hand off, staged evidence/audit remains readable, published V2-024 reads and existing orders continue, then verifies controlled recovery.
-- [ ] Extend launch smoke with a V2-033 parser-rollback mode requiring trusted staging evidence; synthetic/self-attested output cannot satisfy production readiness.
+- [ ] Extend launch smoke with a V2-033 parser-rollback mode requiring closed-schema evidence outside the repository plus a detached Ed25519 signature manifest verified against a protected-environment trust root. Repository JSON, evidence-supplied keys, unknown fields, synthetic/self-attested output, PII, and mismatched digests cannot satisfy production readiness.
 - [ ] Extend readiness packet/gate for source files, changed files, exact commands/exit codes, fixture checksums/oracles, RLS/idempotency/API/forbidden/observability/security reports, pilot CSV/XLSX evidence, rollback drill, all paired review verdicts, and final independent verdict.
+- [ ] Require the detached signed external-evidence manifest to bind pilot CSV/XLSX, V2-029 readiness, V2-004 role provisioning, and rollback artifacts. Bind repository-generated observability, security, and forbidden-scope artifacts to exact SHA-256 values in the verification ledger.
+- [ ] Require a separate detached signed final-review attestation, using an independent protected-review trust root, that binds the exact review content, packet, checkout, reviewer subject, and implementation-owner subject.
 - [ ] Add readiness-negative tests for missing pilot fixture, missing V2-029 proof, missing RLS/atomicity/XLSX/contract/privacy/rollback evidence, conditional/self approval, stale checkout binding, and any forbidden scope.
+- [ ] Add hostile verifier tests for locally fabricated trust flags, dummy hashes, wrong or evidence-supplied keys, unknown/free-form fields, PII, altered gate artifacts, stale digests, and unsigned or self-authored review claims.
 
 ## Verification
 
