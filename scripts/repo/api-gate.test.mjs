@@ -592,6 +592,19 @@ test("V2-033 API gate rejects status, scope, scalar, enum, and example drift", a
         service.paths["/v1/imports/parse-runs"].post["x-zapna-example"].parse_run_id = "example";
       },
     },
+    {
+      name: "missing required route-record example field",
+      mutate(service) {
+        delete service.paths["/v1/imports/parse-runs/{parse_run_id}"].get["x-zapna-example"].created_at;
+      },
+    },
+    {
+      name: "response envelope data schema drift",
+      mutate(service) {
+        service.components.schemas.CreateImportParseRunEnvelope.properties.data.$ref =
+          "#/components/schemas/ImportParseRunSample";
+      },
+    },
   ];
 
   for (const testCase of cases) {

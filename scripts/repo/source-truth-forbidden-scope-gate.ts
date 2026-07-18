@@ -103,9 +103,11 @@ const V2_033_REQUIRED_ACTIVE_FILES = [
   "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
   "packages/api-client-ts/src/generated/core.ts",
   "packages/api-client-ts/openapi-client-manifest.json",
+  "package.json",
+  "services/core/go.mod",
   "scripts/repo/fixtures/v2-033/forbidden-parser-authority.invalid.md",
 ];
-const V2_033_REQUIRED_SCAN_GROUPS = ["active_spec", "active_plans", "implementation", "runtime_config", "migrations", "route_records", "openapi", "generated_clients", "fixtures"];
+const V2_033_REQUIRED_SCAN_GROUPS = ["active_spec", "active_plans", "implementation", "runtime_config", "migrations", "route_records", "openapi", "generated_clients", "dependency_manifests", "fixtures"];
 const V2_033_WALK_ROOTS = [
   { group: "active_plans", root: "docs/plans/V2-033", extensions: [".md"] },
   { group: "implementation", root: "services/core/internal/importparser", extensions: [".go"] },
@@ -127,8 +129,22 @@ const V2_033_GROUP_BY_EXACT_PATH = new Map([
   ["packages/api-contracts/openapi/storefront-api.v1.openapi.json", "openapi"],
   ["packages/api-client-ts/src/generated/core.ts", "generated_clients"],
   ["packages/api-client-ts/openapi-client-manifest.json", "generated_clients"],
+  ["package.json", "dependency_manifests"],
+  ["services/core/go.mod", "dependency_manifests"],
   ["scripts/repo/fixtures/v2-033/forbidden-parser-authority.invalid.md", "fixtures"],
 ]);
+const V2_024_CANONICAL_WRITE_OPERATIONS = [
+  "UpsertCatalogCategory",
+  "UpsertCatalogProduct",
+  "UpsertCatalogListing",
+  "UpsertStockSnapshot",
+  "UpdateListingVisibility",
+  "InsertCatalogPublishLedger",
+];
+const V2_024_CANONICAL_WRITE_OPERATION_PATTERN = new RegExp(
+  String.raw`\b(?:${V2_024_CANONICAL_WRITE_OPERATIONS.join("|")})\b`,
+  "i",
+);
 const V2_033_FORBIDDEN_SCOPE_CLASSES = [
   { label: "adapter_registry_or_certification", pattern: /\b(?:adapter|source)\s+(?:registry|certification(?:\s+platform)?)\b/i },
   { label: "legacy_erp_import_contract", pattern: /\berp_import\.[A-Za-z0-9_.-]+\b|\/v1\/erp\/imports?\b|\bcreateERPImport\b/i },
@@ -140,7 +156,7 @@ const V2_033_FORBIDDEN_SCOPE_CLASSES = [
   { label: "frappe_family", pattern: /\b(?:Frappe|ERPNext|POSNext)\b/i },
   { label: "forbidden_parser_format", pattern: /\b(?:(?:parse|parser|parsing|import|ingest|accept|support)(?:s|ed|ing)?\s+(?:the\s+)?(?:TSV|XLS|XML|JSON|ZIP)|(?:TSV|XLS|XML|JSON|ZIP)\s+(?:parser|parsing|import|ingestion|upload))\b|\bSourceFormat(?:TSV|XLS|XML|JSON|ZIP)\b|["']source_format["']\s*:\s*\{[^{}]{0,500}["']enum["']\s*:\s*\[[^\]]*["'](?:tsv|xls|xml|json|zip)["']|source_format[^\n;]{0,120}["'](?:tsv|xls|xml|json|zip)["']/i },
   { label: "ai_direct_publish", pattern: /\b(?:AI|Gemini)\s+(?:may\s+|can\s+|will\s+)?direct(?:ly)?\s+publish\b|\bAI\s+direct\s+publish\b/i },
-  { label: "canonical_catalog_or_stock_write", pattern: /\b(?:write|apply|publish|mutate)(?:s|d|ing)?\s+(?:to\s+)?(?:the\s+)?canonical\s+(?:catalog|stock)\b|\bcanonical\s+(?:catalog|stock)\s+(?:write|apply|publish|mutation)\b|\b(?:Upsert|Insert|Update|Delete|Publish|Apply)(?:Canonical)?(?:Catalog|Stock)(?:Product|Item|Record|Level|Entry)\b|\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:(?:canonical_)?(?:catalog_(?:product|item)|stock_(?:ledger|level|record|item))|product|stock_snapshot)\b|["'][^"'\n]*\/(?:catalog|stock)(?:writer|write|mutation|publish)[^"'\n]*["']/i },
+  { label: "canonical_catalog_or_stock_write", pattern: new RegExp(String.raw`\b(?:write|apply|publish|mutate)(?:s|d|ing)?\s+(?:to\s+)?(?:the\s+)?canonical\s+(?:catalog|stock)\b|\bcanonical\s+(?:catalog|stock)\s+(?:write|apply|publish|mutation)\b|${V2_024_CANONICAL_WRITE_OPERATION_PATTERN.source}|\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:(?:canonical_)?(?:catalog_(?:product|item)|stock_(?:ledger|level|record|item))|product|stock_snapshot)\b|["'][^"'\n]*\/(?:catalog|stock)(?:writer|write|mutation|publish)[^"'\n]*["']`, "i") },
 ];
 const V2_033_REQUIRED_INVALID_FIXTURE = {
   path: "scripts/repo/fixtures/v2-033/forbidden-parser-authority.invalid.md",
@@ -317,7 +333,7 @@ function v2033NegativeOrVerifierContext(unit, entry) {
   if (!match || match.index === undefined) {
     return false;
   }
-  const before = text.slice(v2033ClauseStart(text, match.index), match.index);
+  const before = v2033TargetClausePrefix(text, match.index);
   const after = text.slice(match.index + match[0].length);
   return /\b(?:must not|cannot|can not|do not|does not|never|no|reject(?:s|ed)?)\b[\s\S]*$/i.test(before)
     || /\b(?:is|are)\s+not\s+(?:an?\s+)?$/i.test(before)
@@ -325,19 +341,24 @@ function v2033NegativeOrVerifierContext(unit, entry) {
     || /^[^.;:!?]{0,120}\b(?:is|are|remains?|remain)?\s*(?:out of scope|deferred|forbidden|disabled|not supported|not implemented|not (?:a\s+)?phase\s+1 dependency)\b/i.test(after);
 }
 
-function v2033ClauseStart(text, matchIndex) {
+function v2033TargetClausePrefix(text, matchIndex) {
   const prefix = text.slice(0, matchIndex);
   const conjunctions = [...prefix.matchAll(/\b(?:and|but|however|yet|then)\b/gi)];
-  let conjunction = -1;
-  if (conjunctions.length > 0) {
-    const candidate = conjunctions.at(-1);
+  for (const candidate of conjunctions.reverse()) {
     const candidateEnd = candidate.index + candidate[0].length;
-    const startsIndependentClause = /^(?:\s*,?\s*)?(?:cannot|can not|must not|does not|do not|never|no\b|(?:supports?|accepts?|uses?|connects?|depends?|writes?|publishes?|installs?|exposes?|enables?|allows?|provides?|performs?|embeds?|operates?)\b)/i.test(prefix.slice(candidateEnd));
-    if (candidate[0].toLowerCase() !== "and" || startsIndependentClause) {
-      conjunction = candidateEnd;
+    if (candidate[0].toLowerCase() !== "and" || v2033StartsIndependentClause(prefix.slice(candidateEnd))) {
+      return prefix.slice(candidateEnd);
     }
   }
-  return Math.max(0, conjunction);
+  return prefix;
+}
+
+function v2033StartsIndependentClause(text) {
+  const predicate = String.raw`(?:may|can|could|must|should|will|would|is|are|was|were|does|do|did|has|have|had|supports?|accepts?|uses?|connects?|depends?|writes?|publishes?|installs?|exposes?|enables?|allows?|provides?|performs?|embeds?|operates?)`;
+  return new RegExp(
+    String.raw`^\s*,?\s*(?:${predicate}\b|(?:i|we|you|he|she|it|they|this|that|these|those)\s+${predicate}\b|(?:(?:the|a|an)\s+)?[a-z][a-z0-9_-]*(?:\s+[a-z][a-z0-9_-]*){0,2}\s+${predicate}\b)`,
+    "i",
+  ).test(text);
 }
 
 function isV2033ExcludedPath(path) {

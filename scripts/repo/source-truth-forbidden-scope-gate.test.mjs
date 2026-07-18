@@ -431,6 +431,8 @@ test("V2-033 checker does not let unrelated negative clauses hide active scope",
   for (const text of [
     "The parser supports live ERP without ODBC.",
     "The parser does not open network connections and supports live ERP.",
+    "The parser does not open network connections and may support live ERP.",
+    "The parser does not open network connections and it supports live ERP.",
   ]) {
     const checks = gate.checkV2033ForbiddenScopeText(
       "docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md",
@@ -458,6 +460,17 @@ test("V2-033 checker rejects artifact-shaped forbidden scope", () => {
       "func (store Store) UpsertCatalogProduct() {}",
       "canonical_catalog_or_stock_write",
     ],
+    ...[
+      "UpsertCatalogCategory",
+      "UpsertCatalogListing",
+      "UpsertStockSnapshot",
+      "UpdateListingVisibility",
+      "InsertCatalogPublishLedger",
+    ].map((operation) => [
+      "services/core/internal/importparser/store.go",
+      `func (store Store) ${operation}() {}`,
+      "canonical_catalog_or_stock_write",
+    ]),
     [
       "services/core/internal/db/queries/v2_033_import_parser.sql",
       "INSERT INTO catalog_product (product_id) VALUES ($1);",
@@ -557,6 +570,8 @@ test("V2-033 collector scans exact active paths and named negative evidence", as
     "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
     "packages/api-client-ts/src/generated/core.ts",
     "packages/api-client-ts/openapi-client-manifest.json",
+    "package.json",
+    "services/core/go.mod",
     "services/core/internal/api/route_record.go",
     "docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md",
     "scripts/repo/fixtures/v2-033/forbidden-parser-authority.invalid.md",
@@ -565,6 +580,33 @@ test("V2-033 collector scans exact active paths and named negative evidence", as
   }
   assert.equal(surface.paths.includes("docs/specs/V2-033-supplemental.md"), false);
   assert.equal(checks.some((check) => check.code === "SOURCE-TRUTH-V2-033-INVALID-FIXTURE" && check.status === "pass"), true, JSON.stringify(checks, null, 2));
+});
+
+test("V2-033 collector rejects forbidden dependencies in shared manifests", async () => {
+  const root = join(tmpdir(), `zapna-v2-033-manifest-surface-${process.pid}`);
+  await writeFileAt(root, "package.json", JSON.stringify({
+    dependencies: { "zapna-v2_048-client": "1.0.0" },
+  }));
+  await writeFileAt(root, "services/core/go.mod", [
+    "module zapna.test/services/core",
+    "",
+    "go 1.24.0",
+    "",
+    "require zapna.test/v2_048 v0.0.0",
+    "",
+  ].join("\n"));
+
+  const checks = await gate.collectSourceTruthForbiddenScopeChecks(root, "V2-033");
+  for (const path of ["package.json", "services/core/go.mod"]) {
+    assert.equal(
+      checks.some((check) =>
+        check.status === "fail" &&
+        check.paths?.includes(path) &&
+        check.metadata?.forbidden_class === "v2_048_dependency"),
+      true,
+      `${path}: ${JSON.stringify(checks, null, 2)}`,
+    );
+  }
 });
 
 async function writeMinimalSlice06Repo(root) {

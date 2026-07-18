@@ -107,11 +107,11 @@ const REQUIRED_V2_050_META_ROUTES = [
 ];
 const CURRENT_API_ROUTE_ROOT_SPEC_IDS = new Set(["V2-026", "V2-029", "V2-033", "V2-050"]);
 const V2_033_IMPORT_PARSER_ROUTES = [
-  { path: "/v1/imports/parse-runs", method: "post", operationId: "createImportParseRun", responseSchema: "CreateImportParseRunEnvelope", exampleSchema: "ImportParseRunCreated", capability: "import.parser.parse.start", authClass: "bearer", tenantSource: "jwt_membership", objectAuth: "operator_tenant_membership", auditEvent: "import.parse_run.created", internal: false },
-  { path: "/v1/imports/parse-runs/{parse_run_id}", method: "get", operationId: "getImportParseRun", responseSchema: "ImportParseRunSummaryEnvelope", exampleSchema: "ImportParseRunSummary", capability: "import.parser.parse.read", authClass: "bearer", tenantSource: "jwt_membership", objectAuth: "operator_tenant_membership", auditEvent: "import.parse_run.read", internal: false },
-  { path: "/v1/imports/parse-runs/{parse_run_id}/rows", method: "get", operationId: "listImportParseRunRows", responseSchema: "ImportParseRunRowsEnvelope", exampleSchema: "ImportParseRunRowsData", capability: "import.parser.parse.read", authClass: "bearer", tenantSource: "jwt_membership", objectAuth: "operator_tenant_membership", auditEvent: "import.parse_run.read", internal: false },
-  { path: "/v1/internal/imports/parse-runs/{parse_run_id}/sample", method: "get", operationId: "getImportParseRunSample", responseSchema: "ImportParseRunSampleEnvelope", exampleSchema: "ImportParseRunSample", capability: "import.parser.mapping.sample.read", authClass: "service_token", tenantSource: "worker_source", objectAuth: "service_tenant_scope", auditEvent: "import.parse_run.sample.read", internal: true },
-  { path: "/v1/internal/imports/parse-runs/{parse_run_id}/handoff", method: "get", operationId: "getImportParseRunHandoff", responseSchema: "ImportParseRunHandoffEnvelope", exampleSchema: "ImportParseRunHandoff", capability: "import.parser.publish.handoff.read", authClass: "service_token", tenantSource: "worker_source", objectAuth: "service_tenant_scope", auditEvent: "import.parse_run.handoff.read", internal: true },
+  { path: "/v1/imports/parse-runs", method: "post", operationId: "createImportParseRun", responseSchema: "CreateImportParseRunEnvelope", capability: "import.parser.parse.start", authClass: "bearer", tenantSource: "jwt_membership", objectAuth: "operator_tenant_membership", auditEvent: "import.parse_run.created", internal: false },
+  { path: "/v1/imports/parse-runs/{parse_run_id}", method: "get", operationId: "getImportParseRun", responseSchema: "ImportParseRunSummaryEnvelope", capability: "import.parser.parse.read", authClass: "bearer", tenantSource: "jwt_membership", objectAuth: "operator_tenant_membership", auditEvent: "import.parse_run.read", internal: false },
+  { path: "/v1/imports/parse-runs/{parse_run_id}/rows", method: "get", operationId: "listImportParseRunRows", responseSchema: "ImportParseRunRowsEnvelope", capability: "import.parser.parse.read", authClass: "bearer", tenantSource: "jwt_membership", objectAuth: "operator_tenant_membership", auditEvent: "import.parse_run.read", internal: false },
+  { path: "/v1/internal/imports/parse-runs/{parse_run_id}/sample", method: "get", operationId: "getImportParseRunSample", responseSchema: "ImportParseRunSampleEnvelope", capability: "import.parser.mapping.sample.read", authClass: "service_token", tenantSource: "worker_source", objectAuth: "service_tenant_scope", auditEvent: "import.parse_run.sample.read", internal: true },
+  { path: "/v1/internal/imports/parse-runs/{parse_run_id}/handoff", method: "get", operationId: "getImportParseRunHandoff", responseSchema: "ImportParseRunHandoffEnvelope", capability: "import.parser.publish.handoff.read", authClass: "service_token", tenantSource: "worker_source", objectAuth: "service_tenant_scope", auditEvent: "import.parse_run.handoff.read", internal: true },
 ];
 const V2_033_IMPORT_PARSER_PROBLEM_CODES = [
   "import_parser.upload_not_ready",
@@ -2136,7 +2136,7 @@ function collectV2033ExampleConstraintFindings(service, findings) {
     if (!operation) continue;
     const bodies = [{
       example: operation["x-zapna-example"],
-      schema: { $ref: `#/components/schemas/${expected.exampleSchema}` },
+      schema: v2033SuccessResponseDataSchema(operation, service),
       location: `${expected.method.toUpperCase()} ${expected.path} x-zapna-example`,
     }];
     for (const [mediaType, media] of Object.entries(operation.requestBody?.content ?? {})) {
@@ -2182,11 +2182,21 @@ function visitV2033Example(value, rawSchema, openapi, location, findings) {
     return;
   }
   if (!value || typeof value !== "object") return;
+  for (const field of schema.required ?? []) {
+    if (!Object.hasOwn(value, field)) {
+      findings.push({ location, message: `example is missing required field ${field}` });
+    }
+  }
   for (const [field, child] of Object.entries(value)) {
     if (schema.properties?.[field]) {
       visitV2033Example(child, schema.properties[field], openapi, `${location}.${field}`, findings);
     }
   }
+}
+
+function v2033SuccessResponseDataSchema(operation, openapi) {
+  const envelope = resolveV2033Schema(firstSuccessJSONSchema(operation.responses), openapi);
+  return envelope?.properties?.data;
 }
 
 function v2033SchemaProperty(openapi, schemaName, field) {

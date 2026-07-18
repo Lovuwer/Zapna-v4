@@ -77,10 +77,11 @@ The following are now mandatory executable invariants, not reviewer-only checks:
 - [ ] Bind negation to the same clause as the forbidden phrase; unrelated
       statements such as “does not open network connections” must not suppress
       a later live-ERP claim.
-- [ ] Derive canonical-write mutations from V2-024's actual `product` and
-      `stock_snapshot` authority tables, and reject native Go source-format
-      constants, `/v1/erp/imports` route/operation shapes, and `v2_048` import
-      paths.
+- [ ] Inventory V2-024's actual canonical-write SQLC operations and authority
+      tables, and reject those operations, native Go source-format constants,
+      `/v1/erp/imports` route/operation shapes, and `v2_048` import paths.
+- [ ] Scan the shared `package.json` and `services/core/go.mod` manifests for
+      forbidden dependencies in addition to parser implementation imports.
 - [ ] Keep a persistent invalid fixture for every Plan 17 forbidden class, and
       prove deleting or neutralizing any one class fails the fixture check.
 - [ ] Inspect forbidden legacy OpenAPI routes and dependencies before narrowing
@@ -89,7 +90,8 @@ The following are now mandatory executable invariants, not reviewer-only checks:
       database and query the five reconciled V2-033 rows; source parsing alone
       is not migration evidence.
 - [ ] Validate every V2-033 `x-zapna-example` against the same response-data
-      schema used by its operation, including UUID, digest, and closed-enum
+      schema derived from its operation's success envelope, including every
+      recursively required property plus UUID, digest, and closed-enum
       constraints.
 - [ ] Compare the generated OpenAPI run-state, source-format, and row-state
       enums with the exported runtime `importparser` inventories in a focused Go
