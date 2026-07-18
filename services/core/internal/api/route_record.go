@@ -574,13 +574,18 @@ func uploadCreateRouteRecord(kind string) RouteRecord {
 const PredicateOperatorTenantMembershipRoute = "operator_tenant_membership"
 const PredicateServiceTenantScopeRoute = "service_tenant_scope"
 
+const (
+	sampleImportParserParseRunID = "33333333-3333-4333-8333-333333333333"
+	sampleImportParserUploadID   = "22222222-2222-4222-8222-222222222222"
+)
+
 func parseRunCreateRouteRecord() RouteRecord {
 	record := baseRouteRecord(http.MethodPost, "/v1/imports/parse-runs", "createImportParseRun", "import.parser.parse.start", AuthClassBearer, "tenant_member", false)
 	record.RequestSchema = "CreateImportParseRunRequest"
 	record.ResponseSchema = "CreateImportParseRunEnvelope"
 	record.Example = map[string]any{
-		"parse_run_id":   "018f0f52-8c17-7a2e-8c2f-67a18d63d033",
-		"upload_id":      "018f0f52-8c17-7a2e-8c2f-67a18d63d029",
+		"parse_run_id":   sampleImportParserParseRunID,
+		"upload_id":      sampleImportParserUploadID,
 		"state":          "created",
 		"source_format":  "csv",
 		"parser_version": "v2-033.1",
@@ -612,7 +617,7 @@ func parseRunSummaryRouteRecord() RouteRecord {
 	record.RequestSchema = "GetImportParseRunRequest"
 	record.ResponseSchema = "ImportParseRunSummaryEnvelope"
 	record.Example = map[string]any{
-		"parse_run_id": "018f0f52-8c17-7a2e-8c2f-67a18d63d033", "upload_id": "018f0f52-8c17-7a2e-8c2f-67a18d63d029",
+		"parse_run_id": sampleImportParserParseRunID, "upload_id": sampleImportParserUploadID,
 		"upload_sha256":  "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 		"parser_version": "v2-033.1", "state": "staged", "source_format": "csv",
 		"row_count_total": 2, "row_count_staged": 2, "row_count_error": 0,
@@ -659,7 +664,7 @@ func parseRunReadRouteRecord(record RouteRecord) RouteRecord {
 func parseRunSampleRouteRecord() RouteRecord {
 	record := parseRunDownstreamRouteRecord("/v1/internal/imports/parse-runs/{parse_run_id}/sample", "getImportParseRunSample", "import.parser.mapping.sample.read", "ImportParseRunSampleEnvelope", "import.parse_run.sample.read")
 	record.Example = map[string]any{
-		"parse_run_id": "018f0f52-8c17-7a2e-8c2f-67a18d63d033", "upload_sha256": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"parse_run_id": sampleImportParserParseRunID, "upload_sha256": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 		"parser_version": "v2-033.1", "source_format": "csv", "row_count_staged": 1,
 		"rows": []any{}, "sample_hash": "sha256:1123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "input_snapshot_hash": "sha256:2123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 	}
@@ -669,7 +674,7 @@ func parseRunSampleRouteRecord() RouteRecord {
 func parseRunHandoffRouteRecord() RouteRecord {
 	record := parseRunDownstreamRouteRecord("/v1/internal/imports/parse-runs/{parse_run_id}/handoff", "getImportParseRunHandoff", "import.parser.publish.handoff.read", "ImportParseRunHandoffEnvelope", "import.parse_run.handoff.read")
 	record.Example = map[string]any{
-		"parse_run_id": "018f0f52-8c17-7a2e-8c2f-67a18d63d033", "upload_sha256": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"parse_run_id": sampleImportParserParseRunID, "upload_sha256": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 		"parser_version": "v2-033.1", "source_format": "csv", "row_count_total": 1, "row_count_staged": 1, "row_count_error": 0,
 		"rows": []any{}, "handoff_hash": "sha256:3123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 	}

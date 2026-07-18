@@ -129,23 +129,23 @@ const V2_033_GROUP_BY_EXACT_PATH = new Map([
   ["packages/api-client-ts/openapi-client-manifest.json", "generated_clients"],
   ["scripts/repo/fixtures/v2-033/forbidden-parser-authority.invalid.md", "fixtures"],
 ]);
-const V2_033_REQUIRED_INVALID_FIXTURE = {
-  path: "scripts/repo/fixtures/v2-033/forbidden-parser-authority.invalid.md",
-  expectedFailures: ["live_erp_pos_tally", "v2_048_dependency", "forbidden_parser_format", "canonical_catalog_or_stock_write"],
-};
 const V2_033_FORBIDDEN_SCOPE_CLASSES = [
   { label: "adapter_registry_or_certification", pattern: /\b(?:adapter|source)\s+(?:registry|certification(?:\s+platform)?)\b/i },
-  { label: "legacy_erp_import_contract", pattern: /\berp_import\.[A-Za-z0-9_.-]+\b/i },
-  { label: "v2_048_dependency", pattern: /\bV2-048\b/i },
+  { label: "legacy_erp_import_contract", pattern: /\berp_import\.[A-Za-z0-9_.-]+\b|\/v1\/erp\/imports?\b|\bcreateERPImport\b/i },
+  { label: "v2_048_dependency", pattern: /\bv2[-_]0?48\b/i },
   { label: "live_erp_pos_tally", pattern: /\blive\s+(?:tally|pos|erp)\b/i },
   { label: "odbc", pattern: /\bODBC\b/i },
   { label: "local_agent", pattern: /\b(?:local[- ]agent|on[- ]prem(?:ises)?\s+agent)\b/i },
   { label: "writeback", pattern: /\b(?:writeback|write[- ]back|voucher\s+push)\b/i },
   { label: "frappe_family", pattern: /\b(?:Frappe|ERPNext|POSNext)\b/i },
-  { label: "forbidden_parser_format", pattern: /\b(?:(?:parse|parser|parsing|import|ingest|accept|support)(?:s|ed|ing)?\s+(?:the\s+)?(?:TSV|XLS|XML|JSON|ZIP)|(?:TSV|XLS|XML|JSON|ZIP)\s+(?:parser|parsing|import|ingestion|upload))\b|["']source_format["']\s*:\s*\{[^{}]{0,500}["']enum["']\s*:\s*\[[^\]]*["'](?:tsv|xls|xml|json|zip)["']|source_format[^\n;]{0,120}["'](?:tsv|xls|xml|json|zip)["']/i },
+  { label: "forbidden_parser_format", pattern: /\b(?:(?:parse|parser|parsing|import|ingest|accept|support)(?:s|ed|ing)?\s+(?:the\s+)?(?:TSV|XLS|XML|JSON|ZIP)|(?:TSV|XLS|XML|JSON|ZIP)\s+(?:parser|parsing|import|ingestion|upload))\b|\bSourceFormat(?:TSV|XLS|XML|JSON|ZIP)\b|["']source_format["']\s*:\s*\{[^{}]{0,500}["']enum["']\s*:\s*\[[^\]]*["'](?:tsv|xls|xml|json|zip)["']|source_format[^\n;]{0,120}["'](?:tsv|xls|xml|json|zip)["']/i },
   { label: "ai_direct_publish", pattern: /\b(?:AI|Gemini)\s+(?:may\s+|can\s+|will\s+)?direct(?:ly)?\s+publish\b|\bAI\s+direct\s+publish\b/i },
-  { label: "canonical_catalog_or_stock_write", pattern: /\b(?:write|apply|publish|mutate)(?:s|d|ing)?\s+(?:to\s+)?(?:the\s+)?canonical\s+(?:catalog|stock)\b|\bcanonical\s+(?:catalog|stock)\s+(?:write|apply|publish|mutation)\b|\b(?:Upsert|Insert|Update|Delete|Publish|Apply)(?:Canonical)?(?:Catalog|Stock)(?:Product|Item|Record|Level|Entry)\b|\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:canonical_)?(?:catalog_(?:product|item)|stock_(?:ledger|level|record|item))\b|["'][^"'\n]*\/(?:catalog|stock)(?:writer|write|mutation|publish)[^"'\n]*["']/i },
+  { label: "canonical_catalog_or_stock_write", pattern: /\b(?:write|apply|publish|mutate)(?:s|d|ing)?\s+(?:to\s+)?(?:the\s+)?canonical\s+(?:catalog|stock)\b|\bcanonical\s+(?:catalog|stock)\s+(?:write|apply|publish|mutation)\b|\b(?:Upsert|Insert|Update|Delete|Publish|Apply)(?:Canonical)?(?:Catalog|Stock)(?:Product|Item|Record|Level|Entry)\b|\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:(?:canonical_)?(?:catalog_(?:product|item)|stock_(?:ledger|level|record|item))|product|stock_snapshot)\b|["'][^"'\n]*\/(?:catalog|stock)(?:writer|write|mutation|publish)[^"'\n]*["']/i },
 ];
+const V2_033_REQUIRED_INVALID_FIXTURE = {
+  path: "scripts/repo/fixtures/v2-033/forbidden-parser-authority.invalid.md",
+  expectedFailures: V2_033_FORBIDDEN_SCOPE_CLASSES.map((entry) => entry.label),
+};
 
 const FORBIDDEN_SCOPE_CLASSES = [
   {
@@ -317,12 +317,27 @@ function v2033NegativeOrVerifierContext(unit, entry) {
   if (!match || match.index === undefined) {
     return false;
   }
-  const before = text.slice(0, match.index);
+  const before = text.slice(v2033ClauseStart(text, match.index), match.index);
   const after = text.slice(match.index + match[0].length);
-  return /\b(?:must not|cannot|can not|do not|does not|never|no)\b[\s\S]{0,600}$/i.test(before)
+  return /\b(?:must not|cannot|can not|do not|does not|never|no|reject(?:s|ed)?)\b[\s\S]*$/i.test(before)
     || /\b(?:is|are)\s+not\s+(?:an?\s+)?$/i.test(before)
     || /\bwithout\s+(?:\w+\s+){0,2}$/i.test(before)
     || /^[^.;:!?]{0,120}\b(?:is|are|remains?|remain)?\s*(?:out of scope|deferred|forbidden|disabled|not supported|not implemented|not (?:a\s+)?phase\s+1 dependency)\b/i.test(after);
+}
+
+function v2033ClauseStart(text, matchIndex) {
+  const prefix = text.slice(0, matchIndex);
+  const conjunctions = [...prefix.matchAll(/\b(?:and|but|however|yet|then)\b/gi)];
+  let conjunction = -1;
+  if (conjunctions.length > 0) {
+    const candidate = conjunctions.at(-1);
+    const candidateEnd = candidate.index + candidate[0].length;
+    const startsIndependentClause = /^(?:\s*,?\s*)?(?:cannot|can not|must not|does not|do not|never|no\b|(?:supports?|accepts?|uses?|connects?|depends?|writes?|publishes?|installs?|exposes?|enables?|allows?|provides?|performs?|embeds?|operates?)\b)/i.test(prefix.slice(candidateEnd));
+    if (candidate[0].toLowerCase() !== "and" || startsIndependentClause) {
+      conjunction = candidateEnd;
+    }
+  }
+  return Math.max(0, conjunction);
 }
 
 function isV2033ExcludedPath(path) {
@@ -932,7 +947,11 @@ function textForV2033ActiveScopeScan(path, text) {
   }
   try {
     const parsed = JSON.parse(stripUtf8Bom(text));
-    const paths = Object.fromEntries(Object.entries(parsed?.paths ?? {}).filter(([route]) => route.includes("/imports/parse-runs")));
+    const paths = Object.fromEntries(Object.entries(parsed?.paths ?? {}).filter(([route, pathItem]) =>
+      route.includes("/imports/parse-runs")
+      || /\/(?:erp|tally|odbc)(?:\/|$)/i.test(route)
+      || /\b(?:erp_import|createERPImport|V2-048|v2_048)\b/i.test(JSON.stringify(pathItem)),
+    ));
     const schemas = Object.fromEntries(Object.entries(parsed?.components?.schemas ?? {}).filter(([name]) => /^(?:Create)?ImportParseRun/.test(name)));
     return JSON.stringify({ paths, components: { schemas } }, null, 2);
   } catch {

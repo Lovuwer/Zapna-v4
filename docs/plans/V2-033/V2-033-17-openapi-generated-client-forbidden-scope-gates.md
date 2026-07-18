@@ -74,6 +74,26 @@ The following are now mandatory executable invariants, not reviewer-only checks:
       or SQL, legacy route records/dependencies, and active claims containing
       generic words such as `without`. Negative-context suppression must be
       clause-specific and must not suppress an active forbidden claim.
+- [ ] Bind negation to the same clause as the forbidden phrase; unrelated
+      statements such as “does not open network connections” must not suppress
+      a later live-ERP claim.
+- [ ] Derive canonical-write mutations from V2-024's actual `product` and
+      `stock_snapshot` authority tables, and reject native Go source-format
+      constants, `/v1/erp/imports` route/operation shapes, and `v2_048` import
+      paths.
+- [ ] Keep a persistent invalid fixture for every Plan 17 forbidden class, and
+      prove deleting or neutralizing any one class fails the fixture check.
+- [ ] Inspect forbidden legacy OpenAPI routes and dependencies before narrowing
+      the allowed schema scan to V2-033 parse-run contracts.
+- [ ] Apply the route-registry migrations to a clean disposable PostgreSQL
+      database and query the five reconciled V2-033 rows; source parsing alone
+      is not migration evidence.
+- [ ] Validate every V2-033 `x-zapna-example` against the same response-data
+      schema used by its operation, including UUID, digest, and closed-enum
+      constraints.
+- [ ] Compare the generated OpenAPI run-state, source-format, and row-state
+      enums with the exported runtime `importparser` inventories in a focused Go
+      test.
 
 ## Verification
 

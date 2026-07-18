@@ -1,5 +1,5 @@
 {
-  "schema_version": "v2-033-plan17-verification-v2",
+  "schema_version": "v2-033-plan17-verification-v3",
   "spec_id": "V2-033",
   "plan_id": "V2-033-17",
   "execution_environment": {
@@ -10,32 +10,32 @@
     "memory_mb": 8192,
     "source_base": "5f5fa9e33a860a18b9ccc42872f29e0776a96b5e",
     "reviewed_repair_base": "0790c75",
-    "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r2"
+    "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r3"
   },
   "commands": [
     {
-      "command": "cd services/core && go test ./internal/api ./internal/apiversioning -run \"Test.*V2033.*(Route|OpenAPI|Contract)\" -count=1",
+      "command": "cd services/core && GOMAXPROCS=8 go test -p=8 ./internal/api ./internal/apiversioning -run \"Test.*V2033.*(Route|OpenAPI|Contract|Enums)\" -count=1",
       "exit_code": 0,
-      "duration_seconds": 0,
-      "summary": "Focused V2-033 runtime, registry-seed, Huma OpenAPI, status, scope-header, scalar, enum, and example contract tests passed."
+      "duration_seconds": 7,
+      "summary": "Focused V2-033 runtime, registry-seed, Huma OpenAPI, status, scope-header, scalar, enum, route-example, and runtime-enum parity tests passed."
     },
     {
       "command": "corepack pnpm api:generate --report json --spec V2-033",
       "exit_code": 0,
-      "duration_seconds": 7,
+      "duration_seconds": 9,
       "summary": "Combined service/storefront OpenAPI snapshots, generated TypeScript client, and manifest regenerated from the V2-050 source."
     },
     {
       "command": "node --experimental-strip-types --test --test-name-pattern V2-033 scripts/repo/api-gate.test.mjs",
       "exit_code": 0,
-      "duration_seconds": 2,
-      "summary": "23 V2-033 API gate and artifact-shaped mutation tests passed."
+      "duration_seconds": 1,
+      "summary": "24 V2-033 API gate and artifact-shaped mutation tests passed, including x-zapna-example constraint drift."
     },
     {
       "command": "node --experimental-strip-types --test --test-name-pattern V2-033 scripts/repo/source-truth-forbidden-scope-gate.test.mjs",
       "exit_code": 0,
       "duration_seconds": 0,
-      "summary": "6 V2-033 path-aware forbidden-scope and persistent negative-fixture tests passed."
+      "summary": "6 V2-033 path-aware forbidden-scope and persistent negative-fixture tests passed, including dotted identifiers and clause-bound negation."
     },
     {
       "command": "corepack pnpm source-truth:forbidden-scope -- --spec V2-033 --report json",
@@ -70,8 +70,15 @@
     {
       "command": "git diff --check",
       "exit_code": 0,
-      "duration_seconds": 1,
+      "duration_seconds": 0,
       "summary": "The complete repaired Plan 17 diff has no whitespace errors."
+    },
+    {
+      "command": "docker run --detach --name <unique> --env POSTGRES_PASSWORD=zapna_route_test --env POSTGRES_DB=zapna_route_test --publish 127.0.0.1:56134:5432 postgres:16.8-alpine; go run github.com/pressly/goose/v3/cmd/goose@v3.27.1 -dir <temporary ordered 202606280001,202606280050,202607100030,202607110034,202607180031 migration set> postgres <disposable-dsn> up; docker exec -i <container> psql --set ON_ERROR_STOP=1 <exact-five-route-reconciliation>; docker rm --force <container>",
+      "exit_code": 0,
+      "duration_seconds": 3,
+      "summary": "A clean Postgres 16.8 database applied the owning V2-004/V2-050/V2-029/V2-033 route migration chain. The query and assertion reconciled exactly five active V2-033 rows with the expected namespace, method, path, auth class, idempotency flag, API major, schema version, and status; the disposable container was removed.",
+      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r3/11-route-migration.log"
     }
   ],
   "diagnostics": [
@@ -94,6 +101,11 @@
       "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r2",
       "classification": "fresh_repair_verification",
       "summary": "The final bounded cloud run passed all ten focused commands on e2-highcpu-8 with 8 GiB. No 32 GiB capacity was requested."
+    },
+    {
+      "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r3",
+      "classification": "fresh_review_repair_verification",
+      "summary": "The bounded R3 run closed all Plan 18 findings: valid UUID examples, x-zapna-example mutation coverage, runtime-to-OpenAPI enum parity, clause-specific forbidden-scope behavior across the active repository, and a clean disposable Postgres route-registry migration/reconciliation proof. The worker remained e2-highcpu-8 with 8 GiB; no 32 GiB capacity was requested."
     }
   ],
   "production_readiness": {
