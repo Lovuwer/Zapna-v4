@@ -1071,16 +1071,19 @@ async function main() {
   const spec = valueAfter("--spec") ?? "V2-032";
   const checks = await collectSourceTruthForbiddenScopeChecks(process.cwd(), spec);
   const v2033 = spec.toUpperCase() === "V2-033";
-  const output = formatGateOutput("source-truth:forbidden-scope", checks, {
-    owner: OWNER,
-    artifacts: v2033 ? [
-      { path: "docs/plans/V2-033", privacy_classification: "internal_operational" },
-      { path: "services/core/internal/importparser", privacy_classification: "internal_operational" },
-    ] : [
-      { path: "docs/release/production-readiness/v2-032/forbidden-scope-checklist.md", privacy_classification: "internal_operational" },
-      { path: "scripts/repo/fixtures/v2-032", privacy_classification: "internal_operational" },
-    ],
-  });
+  const output = {
+    ...formatGateOutput("source-truth:forbidden-scope", checks, {
+      owner: OWNER,
+      artifacts: v2033 ? [
+        { path: "docs/plans/V2-033", privacy_classification: "internal_operational" },
+        { path: "services/core/internal/importparser", privacy_classification: "internal_operational" },
+      ] : [
+        { path: "docs/release/production-readiness/v2-032/forbidden-scope-checklist.md", privacy_classification: "internal_operational" },
+        { path: "scripts/repo/fixtures/v2-032", privacy_classification: "internal_operational" },
+      ],
+    }),
+    ...(v2033 ? { spec_id: "V2-033" } : {}),
+  };
   await writeOutputIfRequested(output, spec);
   console.log(JSON.stringify(output, null, 2));
   process.exitCode = output.status === "fail" ? 1 : 0;

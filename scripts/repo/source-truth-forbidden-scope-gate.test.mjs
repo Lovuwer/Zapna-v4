@@ -367,6 +367,21 @@ test("V2-033 CLI defaults to the production-readiness forbidden-scope artifact",
   assert.equal(gate.defaultOutputPathForSpec("V2-032"), undefined);
 });
 
+test("V2-033 CLI binds persisted gate evidence to the spec", async () => {
+  const { stdout } = await execFileAsync(process.execPath, [
+    "--experimental-strip-types",
+    gateCliPath,
+    "--spec",
+    "V2-033",
+    "--report",
+    "json",
+  ]);
+  const output = JSON.parse(stdout);
+
+  assert.equal(output.spec_id, "V2-033");
+  assert.equal(output.status, "pass");
+});
+
 test("V2-033 checker rejects every forbidden parser scope class", () => {
   const cases = [
     ["adapter_registry_or_certification", "The parser implements an adapter registry and source certification platform."],
