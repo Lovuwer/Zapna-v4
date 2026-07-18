@@ -605,6 +605,26 @@ test("V2-033 API gate rejects status, scope, scalar, enum, and example drift", a
           "#/components/schemas/ImportParseRunSample";
       },
     },
+    {
+      name: "response envelope missing data schema",
+      mutate(service) {
+        delete service.components.schemas.CreateImportParseRunEnvelope.properties.data;
+      },
+    },
+    {
+      name: "response envelope unresolvable data schema",
+      mutate(service) {
+        service.components.schemas.CreateImportParseRunEnvelope.properties.data.$ref =
+          "#/components/schemas/MissingImportParseRunData";
+      },
+    },
+    {
+      name: "response envelope data is not required",
+      mutate(service) {
+        const envelope = service.components.schemas.CreateImportParseRunEnvelope;
+        envelope.required = envelope.required.filter((field) => field !== "data");
+      },
+    },
   ];
 
   for (const testCase of cases) {

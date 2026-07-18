@@ -433,6 +433,7 @@ test("V2-033 checker does not let unrelated negative clauses hide active scope",
     "The parser does not open network connections and supports live ERP.",
     "The parser does not open network connections and may support live ERP.",
     "The parser does not open network connections and it supports live ERP.",
+    "The parser does not support live ERP and it supports live POS.",
   ]) {
     const checks = gate.checkV2033ForbiddenScopeText(
       "docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md",
@@ -443,7 +444,7 @@ test("V2-033 checker does not let unrelated negative clauses hide active scope",
 
   const coordinatedNegative = gate.checkV2033ForbiddenScopeText(
     "docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md",
-    "The parser does not support live ERP and ODBC.",
+    "The parser does not support live ERP and live POS.",
   );
   assert.equal(coordinatedNegative.every((check) => check.status !== "fail"), true, JSON.stringify(coordinatedNegative, null, 2));
 });

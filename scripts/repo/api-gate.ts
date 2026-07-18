@@ -2134,10 +2134,18 @@ function collectV2033ExampleConstraintFindings(service, findings) {
   for (const expected of V2_033_IMPORT_PARSER_ROUTES) {
     const operation = service.paths?.[expected.path]?.[expected.method];
     if (!operation) continue;
+    const routeLocation = `${expected.method.toUpperCase()} ${expected.path}`;
+    const responseDataSchema = v2033SuccessResponseDataSchema(operation, service);
+    if (!responseDataSchema) {
+      findings.push({
+        location: routeLocation,
+        message: "success response must resolve an envelope with required data schema",
+      });
+    }
     const bodies = [{
       example: operation["x-zapna-example"],
-      schema: v2033SuccessResponseDataSchema(operation, service),
-      location: `${expected.method.toUpperCase()} ${expected.path} x-zapna-example`,
+      schema: responseDataSchema,
+      location: `${routeLocation} x-zapna-example`,
     }];
     for (const [mediaType, media] of Object.entries(operation.requestBody?.content ?? {})) {
       for (const example of mediaExampleValues(media)) {
@@ -2196,7 +2204,8 @@ function visitV2033Example(value, rawSchema, openapi, location, findings) {
 
 function v2033SuccessResponseDataSchema(operation, openapi) {
   const envelope = resolveV2033Schema(firstSuccessJSONSchema(operation.responses), openapi);
-  return envelope?.properties?.data;
+  if (!envelope || !envelope.required?.includes("data")) return undefined;
+  return resolveV2033Schema(envelope.properties?.data, openapi);
 }
 
 function v2033SchemaProperty(openapi, schemaName, field) {

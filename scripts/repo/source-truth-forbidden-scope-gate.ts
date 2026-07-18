@@ -301,8 +301,11 @@ export function checkV2033ForbiddenScopeText(path, text) {
   const findings = [];
   for (const unit of logicalScanUnits(path, text)) {
     for (const entry of V2_033_FORBIDDEN_SCOPE_CLASSES) {
-      if (entry.pattern.test(unit.text) && !v2033NegativeOrVerifierContext(unit, entry)) {
-        findings.push({ label: entry.label, line: unit.line });
+      for (const match of v2033PatternMatches(unit.text, entry.pattern)) {
+        if (!v2033NegativeOrVerifierContext(unit, match)) {
+          findings.push({ label: entry.label, line: unit.line });
+          break;
+        }
       }
     }
   }
@@ -321,7 +324,12 @@ export function checkV2033ForbiddenScopeText(path, text) {
   ));
 }
 
-function v2033NegativeOrVerifierContext(unit, entry) {
+function v2033PatternMatches(text, pattern) {
+  const flags = pattern.flags.replaceAll("y", "");
+  return text.matchAll(new RegExp(pattern.source, flags.includes("g") ? flags : `${flags}g`));
+}
+
+function v2033NegativeOrVerifierContext(unit, match) {
   const text = unit.text;
   if (/\bsourceTruthPolicyMarkerPattern\b/.test(text)
       || /\b(?:negative fixtures?|tests? (?:for|proving|that)|gate (?:catches|rejects|blocks))\b/i.test(text)
@@ -329,7 +337,6 @@ function v2033NegativeOrVerifierContext(unit, entry) {
       || /\b(?:out of scope|non-goals?|forbidden scope)\b/i.test(unit.sectionHeading ?? "")) {
     return true;
   }
-  const match = text.match(entry.pattern);
   if (!match || match.index === undefined) {
     return false;
   }

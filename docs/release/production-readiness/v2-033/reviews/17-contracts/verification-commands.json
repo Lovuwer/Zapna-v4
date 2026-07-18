@@ -1,5 +1,5 @@
 {
-  "schema_version": "v2-033-plan17-verification-v4",
+  "schema_version": "v2-033-plan17-verification-v5",
   "spec_id": "V2-033",
   "plan_id": "V2-033-17",
   "execution_environment": {
@@ -9,8 +9,9 @@
     "guest_cpus": 8,
     "memory_mb": 8192,
     "source_base": "5f5fa9e33a860a18b9ccc42872f29e0776a96b5e",
-    "reviewed_repair_base": "4df5198",
-    "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r4"
+    "reviewed_repair_base": "ba611db",
+    "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r4",
+    "latest_repair_evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r5"
   },
   "commands": [
     {
@@ -91,6 +92,38 @@
       "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r4/11-route-migrations.log"
     }
   ],
+  "review_repair_commands": [
+    {
+      "command": "node --experimental-strip-types --test --test-name-pattern V2-033 scripts/repo/api-gate.test.mjs",
+      "exit_code": 0,
+      "summary": "29 V2-033 API checks passed, including missing, unresolvable, and non-required success-envelope data schemas.",
+      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r5/01-api-unit.log"
+    },
+    {
+      "command": "node --experimental-strip-types --test --test-name-pattern V2-033 scripts/repo/source-truth-forbidden-scope-gate.test.mjs",
+      "exit_code": 0,
+      "summary": "7 V2-033 forbidden-scope tests passed, including coordinated-negative and later-active same-class occurrence coverage.",
+      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r5/02-forbidden-unit.log"
+    },
+    {
+      "command": "corepack pnpm source-truth:forbidden-scope -- --spec V2-033 --report json",
+      "exit_code": 0,
+      "summary": "All 75 active V2-033 forbidden-scope checks passed after evaluating every occurrence of each forbidden class.",
+      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r5/03-forbidden-gate.log"
+    },
+    {
+      "command": "corepack pnpm api:lint --report json --spec V2-033",
+      "exit_code": 0,
+      "summary": "The V2-033 API contract gate passed with fail-closed response-envelope data-schema resolution.",
+      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r5/04-api-lint.log"
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0,
+      "summary": "The complete R5 review-repair diff has no whitespace errors.",
+      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r5/05-diff-check.log"
+    }
+  ],
   "diagnostics": [
     {
       "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan17-red-5f5fa9e-r1",
@@ -121,6 +154,11 @@
       "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r4",
       "classification": "fresh_review_repair_verification",
       "summary": "All eleven bounded commands passed after binding route examples to their actual success-envelope data schemas, enforcing required properties recursively, scanning shared manifests, inventorying every V2-024 writer, making negation target-bound, and committing the exact route-migration proof command and SQL. The worker remained e2-highcpu-8 with 8 GiB; no 32 GiB capacity was requested."
+    },
+    {
+      "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r5",
+      "classification": "fresh_review_repair_verification",
+      "summary": "Five focused repair commands passed after fail-closing absent or unresolvable success-envelope data schemas and evaluating every same-class forbidden occurrence. The worker remained e2-highcpu-8 with 8 GiB; no 32 GiB capacity was requested."
     }
   ],
   "production_readiness": {

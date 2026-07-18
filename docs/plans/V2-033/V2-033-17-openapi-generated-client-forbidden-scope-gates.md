@@ -84,6 +84,9 @@ The following are now mandatory executable invariants, not reviewer-only checks:
       forbidden dependencies in addition to parser implementation imports.
 - [ ] Keep a persistent invalid fixture for every Plan 17 forbidden class, and
       prove deleting or neutralizing any one class fails the fixture check.
+- [ ] Evaluate target-bound negative context for every occurrence of a
+      forbidden class so an earlier prohibition cannot hide a later active
+      claim of the same class.
 - [ ] Inspect forbidden legacy OpenAPI routes and dependencies before narrowing
       the allowed schema scan to V2-033 parse-run contracts.
 - [ ] Apply the route-registry migrations to a clean disposable PostgreSQL
@@ -93,6 +96,8 @@ The following are now mandatory executable invariants, not reviewer-only checks:
       schema derived from its operation's success envelope, including every
       recursively required property plus UUID, digest, and closed-enum
       constraints.
+- [ ] Fail closed when a success response, envelope, required `data` property,
+      or referenced response-data schema is absent or cannot be resolved.
 - [ ] Compare the generated OpenAPI run-state, source-format, and row-state
       enums with the exported runtime `importparser` inventories in a focused Go
       test.
