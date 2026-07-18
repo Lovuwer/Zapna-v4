@@ -6,7 +6,7 @@
 
 This direction is a required design and review gate for all remaining work. In particular, the SQL-contract verifier must be implemented as a deep reusable module under `tools/gate-runner`, not as more V2-033-local regex or slicing logic in `scripts/repo/db-gate.ts` or `scripts/repo/db-gate.test.mjs`.
 
-## Current Resume Point: Plans 09-16 Complete; Plans 17-20 Stage-Authorized
+## Current Resume Point: Plans 09-18 Complete; Plan 19 Stage-Authorized
 
 On 2026-07-18 the user explicitly overrode the Plan 17 production-certification
 dependency for development and staging preparation only. Local accepted
@@ -80,6 +80,18 @@ repair history plus exact bounded command ledger is under
 `reviews/15-handoffs/`. Plans 17-20 proceed only under the explicit stage-use
 override above; Plan 21 remains blocked.
 
+Plans 17-18 are complete and independently review-clean at reviewed head
+`5ca3269`. The five parser routes now flow through the existing V2-050
+route/OpenAPI/generated-client lifecycle, examples fail closed against their
+actual success-envelope data schemas, and the forbidden-scope gate checks exact
+active files, shared manifests, every V2-024 writer, and target-bound context
+for every match. A committed secret-free command proves the five route records
+against disposable PostgreSQL 16.8. Luna API R5, Terra R6, and Luna forbidden
+R6 report no unresolved P0-P2 findings and return `APPROVE_SLICE_SCOPE` with
+`BLOCK_NOT_PRODUCTION_READY`. Evidence is under `reviews/17-contracts/`.
+Plan 19 is authorized by the documented stage-use override; Plan 21 remains
+blocked.
+
 The latest PR #4 GitHub Actions run for head
 `9106d1af04e421e9063eba1a000a5e600b96f911`
 (`https://github.com/Lovuwer/Zapna-v4/actions/runs/29495673246`) did not start
@@ -146,8 +158,8 @@ Plan 01D R2 is now unanimously review-clean for slice scope at `5d7ceab`. Read-o
 - Planning base before this progress commit: `82f1778af583d7f24551f9c2dca297b18fec8aa2`
 - Branch position: 10 commits ahead of `origin/main` when this file was created.
 - Draft PR: `https://github.com/Lovuwer/Zapna-v4/pull/4`.
-- The remote branch is pushed through Plan 14 evidence commit `a0c866b`; the local Plan 15/16 commits and review evidence remain unpushed at this checkpoint.
-- Authorized implementation scope through Plan 16 is complete and review-clean. V2-029 PR #3 is merged and its consumer boundary is integrated; Plan 17 remains upstream-gated.
+- The local branch contains review-clean implementation through Plan 18; the draft PR remains the delivery surface.
+- Authorized implementation scope through Plan 18 is complete and review-clean. V2-029 PR #3 is merged and its consumer boundary is integrated; Plan 19 is next under the stage-use override.
 
 ## Completed Work
 
@@ -231,7 +243,9 @@ Plan 01C must not start until Plan 01F records `APPROVE_SLICE_SCOPE`. Plan 01B i
 3. Plans 05-06 streaming CSV parser: complete and review-clean.
 4. Plans 07-08 XLSX safety and streaming parser: complete and review-clean.
 5. Plans 09-16: complete and independently review-clean against the merged V2-029 consumer boundary; no mock or parallel upload contract was introduced.
-6. Plan 17+: blocked until the remaining V2-029 production-readiness completion is merged.
+6. Plans 17-18 combined contracts/generated-client/forbidden-scope work: complete and independently review-clean under the stage-use override.
+7. Plans 19-20 observability/privacy/rollback/readiness evidence: Plan 19 is next.
+8. Plan 21 production readiness: blocked on the recorded external and trusted-staging prerequisites.
 
 The missing representative pilot CSV/XLSX remains `external_evidence`: Plans 05-08 may receive slice approval with that classification, but full production readiness remains blocked.
 
@@ -251,6 +265,10 @@ The missing representative pilot CSV/XLSX remains `external_evidence`: Plans 05-
 - `zapna-with-tenant`
 - `zapna-pii-scrubber-india`
 - `zapna-paise-discipline` for Plan 03 and later parser normalization work
+- `zapna-cloud-worker`
+- `golang-how-to`, with focused Go testing, security, database, refactoring,
+  code-style, and observability skills selected per slice
+- `ponytail` at full level
 
 ## Guardrails
 

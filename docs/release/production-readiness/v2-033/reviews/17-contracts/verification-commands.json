@@ -9,7 +9,7 @@
     "guest_cpus": 8,
     "memory_mb": 8192,
     "source_base": "5f5fa9e33a860a18b9ccc42872f29e0776a96b5e",
-    "reviewed_repair_base": "2a38662",
+    "reviewed_repair_base": "5ca3269",
     "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r4",
     "latest_repair_evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r6"
   },
@@ -186,7 +186,9 @@
   ],
   "production_readiness": {
     "stage_use_override": true,
-    "slice_verdict_pending_plan18": true,
+    "slice_verdict_pending_plan18": false,
+    "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+    "plan19_authorized": true,
     "plan21_authorized": false,
     "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
   }
