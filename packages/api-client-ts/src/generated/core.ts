@@ -1090,8 +1090,11 @@ export interface components {
              * @description A URL to the JSON Schema for this object.
              */
             readonly $schema?: string;
+            /** Format: uuid */
             outlet_id: string;
+            /** Format: uuid */
             store_id: string;
+            /** Format: uuid */
             upload_id: string;
         };
         CreateUploadEnvelope: {
@@ -1139,10 +1142,14 @@ export interface components {
             version: string;
         };
         ImportParseRunCreated: {
+            /** Format: uuid */
             parse_run_id: string;
             parser_version: string;
-            source_format: string;
-            state: string;
+            /** @enum {string} */
+            source_format: "csv" | "xlsx";
+            /** @enum {string} */
+            state: "created" | "upload_verified" | "parsing" | "staged" | "failed_upload_not_ready" | "failed_unsafe_file" | "failed_parser_error" | "cancelled" | "superseded";
+            /** Format: uuid */
             upload_id: string;
         };
         ImportParseRunRow: {
@@ -1156,11 +1163,13 @@ export interface components {
                 [key: string]: string;
             };
             row_hash: string;
-            row_state: string;
+            /** @enum {string} */
+            row_state: "staged" | "parser_error" | "ignored_blank";
             source_columns: string[];
             /** Format: int32 */
             source_row_number: number;
             source_sheet_name: string;
+            /** Format: uuid */
             staged_row_id: string;
         };
         ImportParseRunRowsData: {
@@ -1185,6 +1194,7 @@ export interface components {
             completed_at?: string;
             /** Format: date-time */
             created_at: string;
+            /** Format: uuid */
             parse_run_id: string;
             parser_version: string;
             /** Format: int32 */
@@ -1193,12 +1203,15 @@ export interface components {
             row_count_staged: number;
             /** Format: int32 */
             row_count_total: number;
-            source_format: string;
+            /** @enum {string} */
+            source_format: "csv" | "xlsx";
             /** Format: date-time */
             started_at?: string;
-            state: string;
+            /** @enum {string} */
+            state: "created" | "upload_verified" | "parsing" | "staged" | "failed_upload_not_ready" | "failed_unsafe_file" | "failed_parser_error" | "cancelled" | "superseded";
             /** Format: date-time */
             updated_at: string;
+            /** Format: uuid */
             upload_id: string;
             upload_sha256: string;
         };
@@ -8401,6 +8414,10 @@ export interface operations {
             query?: never;
             header: {
                 "Idempotency-Key": string;
+                /** @description Authoritative outlet scope within the authenticated tenant membership. */
+                "X-Zapna-Outlet-ID": string;
+                /** @description Authoritative store scope within the authenticated tenant membership. */
+                "X-Zapna-Store-ID": string;
             };
             path?: never;
             cookie?: never;
@@ -8408,27 +8425,27 @@ export interface operations {
         requestBody: {
             content: {
                 /** @example {
-                 *       "outlet_id": "example",
-                 *       "store_id": "example",
-                 *       "upload_id": "example"
+                 *       "outlet_id": "00000000-0000-4000-8000-000000000000",
+                 *       "store_id": "00000000-0000-4000-8000-000000000000",
+                 *       "upload_id": "00000000-0000-4000-8000-000000000000"
                  *     } */
                 "application/json": components["schemas"]["CreateImportParseRunRequest"];
             };
         };
         responses: {
-            /** @description Accepted */
-            202: {
+            /** @description Created */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     /** @example {
                      *       "data": {
-                     *         "parse_run_id": "example",
+                     *         "parse_run_id": "00000000-0000-4000-8000-000000000000",
                      *         "parser_version": "example",
-                     *         "source_format": "example",
-                     *         "state": "example",
-                     *         "upload_id": "example"
+                     *         "source_format": "csv",
+                     *         "state": "created",
+                     *         "upload_id": "00000000-0000-4000-8000-000000000000"
                      *       },
                      *       "meta": {
                      *         "api_version": "example",
@@ -8684,7 +8701,12 @@ export interface operations {
     getImportParseRun: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description Authoritative outlet scope within the authenticated tenant membership. */
+                "X-Zapna-Outlet-ID": string;
+                /** @description Authoritative store scope within the authenticated tenant membership. */
+                "X-Zapna-Store-ID": string;
+            };
             path: {
                 parse_run_id: string;
             };
@@ -8701,16 +8723,16 @@ export interface operations {
                     /** @example {
                      *       "data": {
                      *         "created_at": "1970-01-01T00:00:00Z",
-                     *         "parse_run_id": "example",
+                     *         "parse_run_id": "00000000-0000-4000-8000-000000000000",
                      *         "parser_version": "example",
                      *         "row_count_error": 1,
                      *         "row_count_staged": 1,
                      *         "row_count_total": 1,
-                     *         "source_format": "example",
-                     *         "state": "example",
+                     *         "source_format": "csv",
+                     *         "state": "created",
                      *         "updated_at": "1970-01-01T00:00:00Z",
-                     *         "upload_id": "example",
-                     *         "upload_sha256": "example"
+                     *         "upload_id": "00000000-0000-4000-8000-000000000000",
+                     *         "upload_sha256": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
                      *       },
                      *       "meta": {
                      *         "api_version": "example",
@@ -8913,7 +8935,12 @@ export interface operations {
                 /** @description Page size. Defaults to 25. */
                 limit?: number;
             };
-            header?: never;
+            header: {
+                /** @description Authoritative outlet scope within the authenticated tenant membership. */
+                "X-Zapna-Outlet-ID": string;
+                /** @description Authoritative store scope within the authenticated tenant membership. */
+                "X-Zapna-Store-ID": string;
+            };
             path: {
                 parse_run_id: string;
             };
@@ -9899,7 +9926,7 @@ export interface operations {
         requestBody: {
             content: {
                 /** @example {
-                 *       "$schema": "https://example.invalid/resource"
+                 *       "$schema": "https://api.zapna.invalid/schemas/EmptyUploadMutationRequest.json"
                  *     } */
                 "application/json": components["schemas"]["EmptyUploadMutationRequest"];
             };
@@ -10196,7 +10223,7 @@ export interface operations {
         requestBody: {
             content: {
                 /** @example {
-                 *       "$schema": "https://example.invalid/resource"
+                 *       "$schema": "https://api.zapna.invalid/schemas/EmptyUploadMutationRequest.json"
                  *     } */
                 "application/json": components["schemas"]["EmptyUploadMutationRequest"];
             };

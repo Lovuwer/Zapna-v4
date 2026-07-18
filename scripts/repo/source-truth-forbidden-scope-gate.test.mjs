@@ -415,7 +415,69 @@ test("V2-033 checker is path-aware and keeps negative requirements non-authorizi
   assert.equal(verifier.every((check) => check.status !== "fail"), true, JSON.stringify(verifier, null, 2));
 });
 
-test("V2-033 collector scans exact active paths and excludes supplemental specs", async () => {
+test("V2-033 checker does not let unrelated negative clauses hide active scope", () => {
+  const checks = gate.checkV2033ForbiddenScopeText(
+    "docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md",
+    "The parser supports live ERP without ODBC.",
+  );
+  assert.equal(checks.some((check) => check.status === "fail" && check.metadata?.forbidden_class === "live_erp_pos_tally"), true, JSON.stringify(checks, null, 2));
+});
+
+test("V2-033 checker rejects artifact-shaped forbidden scope", () => {
+  const cases = [
+    [
+      "packages/api-contracts/openapi/core-service.v1.openapi.json",
+      JSON.stringify({ components: { schemas: { ParseRun: { properties: { source_format: { enum: ["csv", "xlsx", "tsv"] } } } } } }),
+      "forbidden_parser_format",
+    ],
+    [
+      "services/core/internal/importparser/store.go",
+      "func (store Store) UpsertCatalogProduct() {}",
+      "canonical_catalog_or_stock_write",
+    ],
+    [
+      "services/core/internal/db/queries/v2_033_import_parser.sql",
+      "INSERT INTO catalog_product (product_id) VALUES ($1);",
+      "canonical_catalog_or_stock_write",
+    ],
+    [
+      "services/core/internal/importparser/store.go",
+      "import \"zapna.test/services/core/internal/catalogwriter\"",
+      "canonical_catalog_or_stock_write",
+    ],
+    [
+      "services/core/internal/api/route_record.go",
+      "DependsOnSpecIDs: []string{\"V2-048\"},",
+      "v2_048_dependency",
+    ],
+    [
+      "services/core/internal/api/route_record.go",
+      "FeatureFlag: \"erp_import.parser.enabled\",",
+      "legacy_erp_import_contract",
+    ],
+  ];
+
+  for (const [path, text, expected] of cases) {
+    const checks = gate.checkV2033ForbiddenScopeText(path, text);
+    assert.equal(
+      checks.some((check) => check.status === "fail" && check.metadata?.forbidden_class === expected),
+      true,
+      `${path}: ${JSON.stringify(checks, null, 2)}`,
+    );
+  }
+});
+
+test("V2-033 required negative fixture fails closed on deletion or neutralization", () => {
+  for (const text of [undefined, "The parser accepts only CSV and XLSX uploads."]) {
+    const checks = gate.checkV2033RequiredInvalidFixture(
+      "scripts/repo/fixtures/v2-033/forbidden-parser-authority.invalid.md",
+      text,
+    );
+    assert.equal(checks.some((check) => check.status === "fail"), true, JSON.stringify(checks, null, 2));
+  }
+});
+
+test("V2-033 collector scans exact active paths and named negative evidence", async () => {
   const checks = await gate.collectSourceTruthForbiddenScopeChecks(process.cwd(), "V2-033");
   const surface = checks.find((check) => check.code === "SOURCE-TRUTH-V2-033-SCAN-SURFACE");
 
@@ -428,12 +490,17 @@ test("V2-033 collector scans exact active paths and excludes supplemental specs"
     "services/core/migrations/202607110034_v2_033_parse_route_seed.sql",
     "services/core/migrations/202607180031_v2_033_route_registry_seed.sql",
     "packages/api-contracts/openapi/core-service.v1.openapi.json",
+    "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
     "packages/api-client-ts/src/generated/core.ts",
+    "packages/api-client-ts/openapi-client-manifest.json",
+    "services/core/internal/api/route_record.go",
+    "docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md",
+    "scripts/repo/fixtures/v2-033/forbidden-parser-authority.invalid.md",
   ]) {
     assert.equal(surface.paths.includes(path), true, path);
   }
-  assert.equal(surface.paths.some((path) => path.startsWith("docs/specs/")), false);
-  assert.equal(surface.paths.some((path) => /\.invalid\./.test(path)), false);
+  assert.equal(surface.paths.includes("docs/specs/V2-033-supplemental.md"), false);
+  assert.equal(checks.some((check) => check.code === "SOURCE-TRUTH-V2-033-INVALID-FIXTURE" && check.status === "pass"), true, JSON.stringify(checks, null, 2));
 });
 
 async function writeMinimalSlice06Repo(root) {

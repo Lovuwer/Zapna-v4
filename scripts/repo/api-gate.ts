@@ -124,6 +124,21 @@ const V2_033_IMPORT_PARSER_PROBLEM_CODES = [
   "import_parser.wrong_store_or_outlet",
   "import_parser.feature_disabled",
 ];
+const V2_033_RUN_STATES = [
+  "created",
+  "upload_verified",
+  "parsing",
+  "staged",
+  "failed_upload_not_ready",
+  "failed_unsafe_file",
+  "failed_parser_error",
+  "cancelled",
+  "superseded",
+];
+const V2_033_SOURCE_FORMATS = ["csv", "xlsx"];
+const V2_033_ROW_STATES = ["staged", "parser_error", "ignored_blank"];
+const V2_033_UUID_PATTERN = "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
+const V2_033_DIGEST_PATTERN = "^sha256:[0-9a-f]{64}$";
 const V2_024_CATALOG_ROUTES = [
   { path: "/v1/catalog/categories", method: "get", operationId: "listCatalogCategories", guard: "catalog.published_reads.enabled", idempotencyScope: "" },
   { path: "/v1/catalog/listings", method: "get", operationId: "listCatalogListings", guard: "catalog.published_reads.enabled", idempotencyScope: "" },
@@ -1978,6 +1993,14 @@ export async function collectV2033ImportParserContractChecks(root, storefront) {
         findings.push({ location: `${expected.method.toUpperCase()} ${expected.path}`, message: "internal parser routes must be hidden and require X-Internal-API-Version" });
       }
     }
+    const scopeHeaders = expected.internal
+      ? ["X-Zapna-Tenant-ID", "X-Zapna-Store-ID", "X-Zapna-Outlet-ID"]
+      : ["X-Zapna-Store-ID", "X-Zapna-Outlet-ID"];
+    for (const header of scopeHeaders) {
+      if (!operationHasRequiredHeader(operation, service, header)) {
+        findings.push({ location: `${expected.method.toUpperCase()} ${expected.path}`, message: `missing required ${header}` });
+      }
+    }
   }
 
   const create = service.paths?.["/v1/imports/parse-runs"]?.post;
@@ -1991,6 +2014,10 @@ export async function collectV2033ImportParserContractChecks(root, storefront) {
     }
     if (!JSON.stringify(create.requestBody).includes("CreateImportParseRunRequest")) {
       findings.push({ location: "POST /v1/imports/parse-runs", message: "create request must use CreateImportParseRunRequest" });
+    }
+    const successStatuses = Object.keys(create.responses ?? {}).filter((status) => /^2\d\d$/.test(status));
+    if (JSON.stringify(successStatuses) !== JSON.stringify(["201"])) {
+      findings.push({ location: "POST /v1/imports/parse-runs", message: "create success response must be exactly 201 Created" });
     }
   }
 
@@ -2015,6 +2042,9 @@ export async function collectV2033ImportParserContractChecks(root, storefront) {
       findings.push({ location: SERVICE_OPENAPI_PATH, message: `V2-033 parser contract exposes forbidden field ${forbidden}` });
     }
   }
+
+  collectV2033ScalarAndEnumFindings(service, findings);
+  collectV2033ExampleConstraintFindings(service, findings);
 
   if (await fileExists(join(root, GENERATED_PATH))) {
     const client = await readFile(join(root, GENERATED_PATH), "utf8");
@@ -2042,6 +2072,137 @@ export async function collectV2033ImportParserContractChecks(root, storefront) {
     paths: [OPENAPI_PATH, SERVICE_OPENAPI_PATH, GENERATED_PATH],
     findings,
   }];
+}
+
+function collectV2033ScalarAndEnumFindings(service, findings) {
+  for (const [schemaName, field] of [
+    ["CreateImportParseRunRequest", "upload_id"],
+    ["CreateImportParseRunRequest", "store_id"],
+    ["CreateImportParseRunRequest", "outlet_id"],
+    ["ImportParseRunCreated", "parse_run_id"],
+    ["ImportParseRunCreated", "upload_id"],
+    ["ImportParseRunSummary", "parse_run_id"],
+    ["ImportParseRunSummary", "upload_id"],
+    ["ImportParseRunRow", "staged_row_id"],
+    ["ImportParseRunSample", "parse_run_id"],
+    ["ImportParseRunSampleRow", "staged_row_ref"],
+    ["ImportParseRunHandoff", "parse_run_id"],
+    ["ImportParseRunHandoffRow", "staged_row_ref"],
+  ]) {
+    const schema = v2033SchemaProperty(service, schemaName, field);
+    if (!schema || (schema.format !== "uuid" && schema.pattern !== V2_033_UUID_PATTERN)) {
+      findings.push({ location: `${schemaName}.${field}`, message: "must publish a canonical UUID constraint" });
+    }
+  }
+
+  for (const [schemaName, field] of [
+    ["ImportParseRunSummary", "upload_sha256"],
+    ["ImportParseRunRow", "row_hash"],
+    ["ImportParseRunSafeValue", "removed_hash"],
+    ["ImportParseRunSample", "upload_sha256"],
+    ["ImportParseRunSample", "sample_hash"],
+    ["ImportParseRunSample", "input_snapshot_hash"],
+    ["ImportParseRunSampleRow", "row_hash"],
+    ["ImportParseRunHandoff", "upload_sha256"],
+    ["ImportParseRunHandoff", "handoff_hash"],
+    ["ImportParseRunHandoffRow", "row_hash"],
+  ]) {
+    const schema = v2033SchemaProperty(service, schemaName, field);
+    if (schema?.pattern !== V2_033_DIGEST_PATTERN || schema.minLength !== 71 || schema.maxLength !== 71) {
+      findings.push({ location: `${schemaName}.${field}`, message: "must publish the bounded sha256 digest constraint" });
+    }
+  }
+
+  for (const [schemaName, field, values] of [
+    ["ImportParseRunCreated", "state", V2_033_RUN_STATES],
+    ["ImportParseRunSummary", "state", V2_033_RUN_STATES],
+    ["ImportParseRunCreated", "source_format", V2_033_SOURCE_FORMATS],
+    ["ImportParseRunSummary", "source_format", V2_033_SOURCE_FORMATS],
+    ["ImportParseRunSample", "source_format", V2_033_SOURCE_FORMATS],
+    ["ImportParseRunHandoff", "source_format", V2_033_SOURCE_FORMATS],
+    ["ImportParseRunRow", "row_state", V2_033_ROW_STATES],
+    ["ImportParseRunHandoffRow", "row_state", V2_033_ROW_STATES],
+  ]) {
+    const schema = v2033SchemaProperty(service, schemaName, field);
+    if (!sameStrings(schema?.enum, values) || schema?.["x-zapna-enum-mode"] !== "closed") {
+      findings.push({ location: `${schemaName}.${field}`, message: `enum must equal ${values.join(" | ")}` });
+    }
+  }
+}
+
+function collectV2033ExampleConstraintFindings(service, findings) {
+  for (const expected of V2_033_IMPORT_PARSER_ROUTES) {
+    const operation = service.paths?.[expected.path]?.[expected.method];
+    if (!operation) continue;
+    const bodies = [];
+    for (const [mediaType, media] of Object.entries(operation.requestBody?.content ?? {})) {
+      for (const example of mediaExampleValues(media)) {
+        bodies.push({ example, schema: media.schema, location: `${expected.method.toUpperCase()} ${expected.path} request ${mediaType}` });
+      }
+    }
+    for (const [status, response] of Object.entries(operation.responses ?? {})) {
+      if (!/^2\d\d$/.test(status)) continue;
+      for (const [mediaType, media] of Object.entries(response?.content ?? {})) {
+        for (const example of mediaExampleValues(media)) {
+          bodies.push({ example, schema: media.schema, location: `${expected.method.toUpperCase()} ${expected.path} response ${status} ${mediaType}` });
+        }
+      }
+    }
+    for (const body of bodies) {
+      visitV2033Example(body.example, body.schema, service, body.location, findings);
+    }
+  }
+}
+
+function visitV2033Example(value, rawSchema, openapi, location, findings) {
+  const schema = resolveV2033Schema(rawSchema, openapi);
+  if (!schema) return;
+  if (typeof value === "string") {
+    if (Array.isArray(schema.enum) && !schema.enum.includes(value)) {
+      findings.push({ location, message: `example ${JSON.stringify(value)} is outside the closed enum` });
+    }
+    if (schema.format === "uuid" && !new RegExp(V2_033_UUID_PATTERN).test(value)) {
+      findings.push({ location, message: `example ${JSON.stringify(value)} is not a canonical UUID` });
+    }
+    if (schema.pattern && !new RegExp(schema.pattern).test(value)) {
+      findings.push({ location, message: `example ${JSON.stringify(value)} does not match its schema pattern` });
+    }
+    if (typeof schema.minLength === "number" && value.length < schema.minLength ||
+        typeof schema.maxLength === "number" && value.length > schema.maxLength) {
+      findings.push({ location, message: `example ${JSON.stringify(value)} violates its length bounds` });
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => visitV2033Example(item, schema.items, openapi, `${location}[${index}]`, findings));
+    return;
+  }
+  if (!value || typeof value !== "object") return;
+  for (const [field, child] of Object.entries(value)) {
+    if (schema.properties?.[field]) {
+      visitV2033Example(child, schema.properties[field], openapi, `${location}.${field}`, findings);
+    }
+  }
+}
+
+function v2033SchemaProperty(openapi, schemaName, field) {
+  const schema = resolveV2033Schema(openapi.components?.schemas?.[schemaName], openapi);
+  return resolveV2033Schema(schema?.properties?.[field], openapi);
+}
+
+function resolveV2033Schema(schema, openapi) {
+  const seen = new Set();
+  while (schema?.$ref && !seen.has(schema.$ref)) {
+    seen.add(schema.$ref);
+    schema = openapi.components?.schemas?.[schema.$ref.split("/").at(-1)];
+  }
+  return schema;
+}
+
+function sameStrings(actual, expected) {
+  return Array.isArray(actual) &&
+    actual.length === expected.length &&
+    expected.every((value) => actual.includes(value));
 }
 
 export async function collectV2029UploadContractChecks(root, storefront) {

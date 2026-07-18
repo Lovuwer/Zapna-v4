@@ -80,6 +80,7 @@ const GROUP_BY_EXACT_PATH = new Map([
 const REQUIRED_SCAN_GROUPS = ["docs", "routes", "migrations", "openapi", "generated_clients", "fixtures", "scripts", "release_evidence"];
 
 const V2_033_REQUIRED_ACTIVE_FILES = [
+  "docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md",
   "docs/plans/V2-033/V2-033-00-plan-index.md",
   "docs/plans/V2-033/V2-033-17-openapi-generated-client-forbidden-scope-gates.md",
   "services/core/internal/importparser/types.go",
@@ -90,6 +91,7 @@ const V2_033_REQUIRED_ACTIVE_FILES = [
   "services/core/cmd/core/main.go",
   "services/core/internal/httpserver/server.go",
   "services/core/internal/api/openapi.go",
+  "services/core/internal/api/route_record.go",
   "services/core/internal/db/queries/v2_033_import_parser.sql",
   "services/core/internal/db/queries_v2_033.go",
   "services/core/migrations/202607110033_v2_033_import_parser.sql",
@@ -98,17 +100,22 @@ const V2_033_REQUIRED_ACTIVE_FILES = [
   "services/core/migrations/202607180031_v2_033_route_registry_seed.sql",
   "packages/api-contracts/openapi/core-service.v1.openapi.json",
   "packages/api-contracts/openapi/core.v1.json",
+  "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
   "packages/api-client-ts/src/generated/core.ts",
+  "packages/api-client-ts/openapi-client-manifest.json",
+  "scripts/repo/fixtures/v2-033/forbidden-parser-authority.invalid.md",
 ];
-const V2_033_REQUIRED_SCAN_GROUPS = ["active_plans", "implementation", "runtime_config", "migrations", "route_records", "openapi", "generated_clients"];
+const V2_033_REQUIRED_SCAN_GROUPS = ["active_spec", "active_plans", "implementation", "runtime_config", "migrations", "route_records", "openapi", "generated_clients", "fixtures"];
 const V2_033_WALK_ROOTS = [
   { group: "active_plans", root: "docs/plans/V2-033", extensions: [".md"] },
   { group: "implementation", root: "services/core/internal/importparser", extensions: [".go"] },
 ];
 const V2_033_GROUP_BY_EXACT_PATH = new Map([
+  ["docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md", "active_spec"],
   ["services/core/cmd/core/main.go", "runtime_config"],
   ["services/core/internal/httpserver/server.go", "route_records"],
   ["services/core/internal/api/openapi.go", "route_records"],
+  ["services/core/internal/api/route_record.go", "route_records"],
   ["services/core/internal/db/queries/v2_033_import_parser.sql", "implementation"],
   ["services/core/internal/db/queries_v2_033.go", "implementation"],
   ["services/core/migrations/202607110033_v2_033_import_parser.sql", "migrations"],
@@ -117,8 +124,15 @@ const V2_033_GROUP_BY_EXACT_PATH = new Map([
   ["services/core/migrations/202607180031_v2_033_route_registry_seed.sql", "route_records"],
   ["packages/api-contracts/openapi/core-service.v1.openapi.json", "openapi"],
   ["packages/api-contracts/openapi/core.v1.json", "openapi"],
+  ["packages/api-contracts/openapi/storefront-api.v1.openapi.json", "openapi"],
   ["packages/api-client-ts/src/generated/core.ts", "generated_clients"],
+  ["packages/api-client-ts/openapi-client-manifest.json", "generated_clients"],
+  ["scripts/repo/fixtures/v2-033/forbidden-parser-authority.invalid.md", "fixtures"],
 ]);
+const V2_033_REQUIRED_INVALID_FIXTURE = {
+  path: "scripts/repo/fixtures/v2-033/forbidden-parser-authority.invalid.md",
+  expectedFailures: ["live_erp_pos_tally", "v2_048_dependency", "forbidden_parser_format", "canonical_catalog_or_stock_write"],
+};
 const V2_033_FORBIDDEN_SCOPE_CLASSES = [
   { label: "adapter_registry_or_certification", pattern: /\b(?:adapter|source)\s+(?:registry|certification(?:\s+platform)?)\b/i },
   { label: "legacy_erp_import_contract", pattern: /\berp_import\.[A-Za-z0-9_.-]+\b/i },
@@ -128,9 +142,9 @@ const V2_033_FORBIDDEN_SCOPE_CLASSES = [
   { label: "local_agent", pattern: /\b(?:local[- ]agent|on[- ]prem(?:ises)?\s+agent)\b/i },
   { label: "writeback", pattern: /\b(?:writeback|write[- ]back|voucher\s+push)\b/i },
   { label: "frappe_family", pattern: /\b(?:Frappe|ERPNext|POSNext)\b/i },
-  { label: "forbidden_parser_format", pattern: /\b(?:(?:parse|parser|parsing|import|ingest|accept|support)(?:s|ed|ing)?\s+(?:the\s+)?(?:TSV|XLS|XML|JSON|ZIP)|(?:TSV|XLS|XML|JSON|ZIP)\s+(?:parser|parsing|import|ingestion|upload))\b/i },
+  { label: "forbidden_parser_format", pattern: /\b(?:(?:parse|parser|parsing|import|ingest|accept|support)(?:s|ed|ing)?\s+(?:the\s+)?(?:TSV|XLS|XML|JSON|ZIP)|(?:TSV|XLS|XML|JSON|ZIP)\s+(?:parser|parsing|import|ingestion|upload))\b|["']source_format["']\s*:\s*\{[^{}]{0,500}["']enum["']\s*:\s*\[[^\]]*["'](?:tsv|xls|xml|json|zip)["']|source_format[^\n;]{0,120}["'](?:tsv|xls|xml|json|zip)["']/i },
   { label: "ai_direct_publish", pattern: /\b(?:AI|Gemini)\s+(?:may\s+|can\s+|will\s+)?direct(?:ly)?\s+publish\b|\bAI\s+direct\s+publish\b/i },
-  { label: "canonical_catalog_or_stock_write", pattern: /\b(?:write|apply|publish|mutate)(?:s|d|ing)?\s+(?:to\s+)?(?:the\s+)?canonical\s+(?:catalog|stock)\b|\bcanonical\s+(?:catalog|stock)\s+(?:write|apply|publish|mutation)\b/i },
+  { label: "canonical_catalog_or_stock_write", pattern: /\b(?:write|apply|publish|mutate)(?:s|d|ing)?\s+(?:to\s+)?(?:the\s+)?canonical\s+(?:catalog|stock)\b|\bcanonical\s+(?:catalog|stock)\s+(?:write|apply|publish|mutation)\b|\b(?:Upsert|Insert|Update|Delete|Publish|Apply)(?:Canonical)?(?:Catalog|Stock)(?:Product|Item|Record|Level|Entry)\b|\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:canonical_)?(?:catalog_(?:product|item)|stock_(?:ledger|level|record|item))\b|["'][^"'\n]*\/(?:catalog|stock)(?:writer|write|mutation|publish)[^"'\n]*["']/i },
 ];
 
 const FORBIDDEN_SCOPE_CLASSES = [
@@ -254,9 +268,13 @@ async function collectV2033ForbiddenScopeChecks(root) {
   for (const path of surface.paths) {
     const text = await readTextIfExists(root, path);
     if (text !== undefined) {
-      checks.push(...checkV2033ForbiddenScopeText(path, textForActiveScopeScan(path, text)));
+      checks.push(...checkV2033ForbiddenScopeText(path, textForV2033ActiveScopeScan(path, text)));
     }
   }
+  checks.push(...checkV2033RequiredInvalidFixture(
+    V2_033_REQUIRED_INVALID_FIXTURE.path,
+    await readTextIfExists(root, V2_033_REQUIRED_INVALID_FIXTURE.path),
+  ));
   return checks;
 }
 
@@ -267,7 +285,7 @@ export function checkV2033ForbiddenScopeText(path, text) {
   const findings = [];
   for (const unit of logicalScanUnits(path, text)) {
     for (const entry of V2_033_FORBIDDEN_SCOPE_CLASSES) {
-      if (entry.pattern.test(unit.text) && !v2033NegativeOrVerifierContext(unit.text)) {
+      if (entry.pattern.test(unit.text) && !v2033NegativeOrVerifierContext(unit, entry)) {
         findings.push({ label: entry.label, line: unit.line });
       }
     }
@@ -287,16 +305,49 @@ export function checkV2033ForbiddenScopeText(path, text) {
   ));
 }
 
-function v2033NegativeOrVerifierContext(text) {
-  return NEGATIVE_CONTEXT_PATTERN.test(text)
-    || /\bsourceTruthPolicyMarkerPattern\b/.test(text)
-    || /\b(?:out of scope|deferred|forbidden|historical|supplemental spec|must not authorize|does not authorize|negative fixtures?|tests? (?:for|proving|that)|gate (?:catches|rejects|blocks)|absence|without)\b/i.test(text);
+function v2033NegativeOrVerifierContext(unit, entry) {
+  const text = unit.text;
+  if (/\bsourceTruthPolicyMarkerPattern\b/.test(text)
+      || /\b(?:negative fixtures?|tests? (?:for|proving|that)|gate (?:catches|rejects|blocks))\b/i.test(text)
+      || /^\s*(?:[-*]\s*)?forbidden(?:\s+or\s+deferred)?(?:\s+dependencies?)?\s*:/i.test(text)
+      || /\b(?:out of scope|non-goals?|forbidden scope)\b/i.test(unit.sectionHeading ?? "")) {
+    return true;
+  }
+  const match = text.match(entry.pattern);
+  if (!match || match.index === undefined) {
+    return false;
+  }
+  const before = text.slice(0, match.index);
+  const after = text.slice(match.index + match[0].length);
+  return /\b(?:must not|cannot|can not|do not|does not|never|no)\b[\s\S]{0,600}$/i.test(before)
+    || /\b(?:is|are)\s+not\s+(?:an?\s+)?$/i.test(before)
+    || /\bwithout\s+(?:\w+\s+){0,2}$/i.test(before)
+    || /^[^.;:!?]{0,120}\b(?:is|are|remains?|remain)?\s*(?:out of scope|deferred|forbidden|disabled|not supported|not implemented|not (?:a\s+)?phase\s+1 dependency)\b/i.test(after);
 }
 
 function isV2033ExcludedPath(path) {
-  return path.startsWith("docs/specs/")
+  return path === "docs/specs/V2-033-supplemental.md"
     || path.startsWith("docs/plans/phase1-stock-import-catalog/")
     || /\.invalid\.(?:md|json|prom|txt|ya?ml)$/i.test(path);
+}
+
+export function checkV2033RequiredInvalidFixture(path, text) {
+  if (text === undefined) {
+    return [fail(
+      "SOURCE-TRUTH-V2-033-INVALID-FIXTURE",
+      `${path} is required V2-033 forbidden-scope evidence but is missing.`,
+      "Restore the persistent invalid fixture.",
+      [path],
+    )];
+  }
+  const found = new Set(checkV2033ForbiddenScopeText(
+    "scripts/repo/fixtures/v2-033/required-invalid-fixture-probe.md",
+    text,
+  ).filter((check) => check.status === "fail").map((check) => check.metadata?.forbidden_class));
+  const missing = V2_033_REQUIRED_INVALID_FIXTURE.expectedFailures.filter((label) => !found.has(label));
+  return [missing.length === 0
+    ? pass("SOURCE-TRUTH-V2-033-INVALID-FIXTURE", `${path} proves required forbidden parser authority is rejected.`, [path], { forbidden_classes: [...found].sort() })
+    : fail("SOURCE-TRUTH-V2-033-INVALID-FIXTURE", `${path} no longer proves all required forbidden parser authority.`, "Restore active invalid claims for every required class.", [path], { missing_forbidden_classes: missing })];
 }
 
 function checkV2033ScanSurface(surface) {
@@ -663,6 +714,7 @@ function logicalScanUnits(path, text) {
   const lines = text.split(/\r?\n/);
   const units = [];
   let safeSection = false;
+  let sectionHeading = "";
   const scriptLike = isScriptPath(path);
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
@@ -671,20 +723,21 @@ function logicalScanUnits(path, text) {
     }
     const heading = line.trim();
     if (/^#{1,6}\s+/.test(heading)) {
+      sectionHeading = heading;
       safeSection = SAFE_SECTION_HEADING_PATTERN.test(heading);
-      units.push({ line: index + 1, text: line, safeSection });
+      units.push({ line: index + 1, text: line, safeSection, sectionHeading });
       continue;
     }
     let unit = line;
     let end = index;
-    if (!scriptLike && (/^\s*[-*]\s+/.test(line) || isParagraphLine(line))) {
+    if (!scriptLike && (/^\s*(?:[-*]|\d+[.)])\s+/.test(line) || isParagraphLine(line))) {
       while (end + 1 < lines.length && isContinuationLine(lines[end + 1])) {
         end += 1;
         unit += ` ${lines[end].trim()}`;
       }
     }
     for (const sentence of splitLogicalUnit(unit)) {
-      units.push({ line: index + 1, text: sentence, safeSection });
+      units.push({ line: index + 1, text: sentence, safeSection, sectionHeading });
     }
     index = end;
   }
@@ -693,7 +746,7 @@ function logicalScanUnits(path, text) {
 
 function splitLogicalUnit(text) {
   return text
-    .split(/(?<=[.!?])\s+/)
+    .split(/(?<=[.!?;])\s+/)
     .flatMap((item) => item.split(/\b(?:but|however|yet)\b/i))
     .map((item) => item.trim())
     .filter(Boolean);
@@ -706,7 +759,7 @@ function isParagraphLine(line) {
 
 function isContinuationLine(line) {
   const trimmed = line.trim();
-  return trimmed !== "" && !/^#{1,6}\s+/.test(trimmed) && !/^\s*[-*]\s+/.test(line) && !/^\s*\|/.test(trimmed) && !/^\s*```/.test(trimmed);
+  return trimmed !== "" && !/^#{1,6}\s+/.test(trimmed) && !/^\s*(?:[-*]|\d+[.)])\s+/.test(line) && !/^\s*\|/.test(trimmed) && !/^\s*```/.test(trimmed);
 }
 
 function safeContext(text, sectionIsSafe = false) {
@@ -871,6 +924,20 @@ function textForActiveScopeScan(path, text) {
     return text;
   }
   return text;
+}
+
+function textForV2033ActiveScopeScan(path, text) {
+  if (!path.startsWith("packages/api-contracts/openapi/")) {
+    return textForActiveScopeScan(path, text);
+  }
+  try {
+    const parsed = JSON.parse(stripUtf8Bom(text));
+    const paths = Object.fromEntries(Object.entries(parsed?.paths ?? {}).filter(([route]) => route.includes("/imports/parse-runs")));
+    const schemas = Object.fromEntries(Object.entries(parsed?.components?.schemas ?? {}).filter(([name]) => /^(?:Create)?ImportParseRun/.test(name)));
+    return JSON.stringify({ paths, components: { schemas } }, null, 2);
+  } catch {
+    return text;
+  }
 }
 
 function stripUtf8Bom(text) {

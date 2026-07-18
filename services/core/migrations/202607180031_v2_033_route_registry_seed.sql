@@ -23,12 +23,12 @@ VALUES
   ),
   (
     '00000000-0000-0000-0000-000000033204', '00000000-0000-0000-0000-000000029102',
-    '/v1/internal/imports/parse-runs/{parse_run_id}/sample', 'GET', 1, '1.0.0', 'active', 'service_token', false, false, false,
+    '/v1/internal/imports/parse-runs/{parse_run_id}/sample', 'GET', 1, '1.0.0', 'active', 'service', false, false, false,
     '{}'::jsonb, '{}'::jsonb
   ),
   (
     '00000000-0000-0000-0000-000000033205', '00000000-0000-0000-0000-000000029102',
-    '/v1/internal/imports/parse-runs/{parse_run_id}/handoff', 'GET', 1, '1.0.0', 'active', 'service_token', false, false, false,
+    '/v1/internal/imports/parse-runs/{parse_run_id}/handoff', 'GET', 1, '1.0.0', 'active', 'service', false, false, false,
     '{}'::jsonb, '{}'::jsonb
   )
 ON CONFLICT (route_pattern, method, api_major) DO UPDATE

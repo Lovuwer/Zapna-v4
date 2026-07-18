@@ -2177,18 +2177,30 @@
             "type": "string"
           },
           "outlet_id": {
+            "examples": [
+              "00000000-0000-4000-8000-000000000000"
+            ],
+            "format": "uuid",
             "maxLength": 36,
             "minLength": 36,
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
             "type": "string"
           },
           "store_id": {
+            "examples": [
+              "00000000-0000-4000-8000-000000000000"
+            ],
+            "format": "uuid",
             "maxLength": 36,
             "minLength": 36,
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
             "type": "string"
           },
           "upload_id": {
+            "examples": [
+              "00000000-0000-4000-8000-000000000000"
+            ],
+            "format": "uuid",
             "maxLength": 36,
             "minLength": 36,
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
@@ -2475,18 +2487,49 @@
         "additionalProperties": false,
         "properties": {
           "parse_run_id": {
+            "examples": [
+              "00000000-0000-4000-8000-000000000000"
+            ],
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
             "type": "string"
           },
           "parser_version": {
             "type": "string"
           },
           "source_format": {
-            "type": "string"
+            "enum": [
+              "csv",
+              "xlsx"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
           },
           "state": {
-            "type": "string"
+            "enum": [
+              "created",
+              "upload_verified",
+              "parsing",
+              "staged",
+              "failed_upload_not_ready",
+              "failed_unsafe_file",
+              "failed_parser_error",
+              "cancelled",
+              "superseded"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
           },
           "upload_id": {
+            "examples": [
+              "00000000-0000-4000-8000-000000000000"
+            ],
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
             "type": "string"
           }
         },
@@ -2503,9 +2546,22 @@
         "additionalProperties": false,
         "properties": {
           "handoff_hash": {
+            "examples": [
+              "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            ],
+            "maxLength": 71,
+            "minLength": 71,
+            "pattern": "^sha256:[0-9a-f]{64}$",
             "type": "string"
           },
           "parse_run_id": {
+            "examples": [
+              "00000000-0000-4000-8000-000000000000"
+            ],
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
             "type": "string"
           },
           "parser_version": {
@@ -2530,9 +2586,20 @@
             "type": "array"
           },
           "source_format": {
-            "type": "string"
+            "enum": [
+              "csv",
+              "xlsx"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
           },
           "upload_sha256": {
+            "examples": [
+              "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            ],
+            "maxLength": 71,
+            "minLength": 71,
+            "pattern": "^sha256:[0-9a-f]{64}$",
             "type": "string"
           }
         },
@@ -2590,12 +2657,31 @@
             "type": "array"
           },
           "row_hash": {
+            "examples": [
+              "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            ],
+            "maxLength": 71,
+            "minLength": 71,
+            "pattern": "^sha256:[0-9a-f]{64}$",
             "type": "string"
           },
           "row_state": {
-            "type": "string"
+            "enum": [
+              "staged",
+              "parser_error",
+              "ignored_blank"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
           },
           "staged_row_ref": {
+            "examples": [
+              "00000000-0000-4000-8000-000000000000"
+            ],
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
             "type": "string"
           }
         },
@@ -2637,10 +2723,22 @@
             "type": "object"
           },
           "row_hash": {
+            "examples": [
+              "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            ],
+            "maxLength": 71,
+            "minLength": 71,
+            "pattern": "^sha256:[0-9a-f]{64}$",
             "type": "string"
           },
           "row_state": {
-            "type": "string"
+            "enum": [
+              "staged",
+              "parser_error",
+              "ignored_blank"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
           },
           "source_columns": {
             "items": {
@@ -2656,6 +2754,13 @@
             "type": "string"
           },
           "staged_row_id": {
+            "examples": [
+              "00000000-0000-4000-8000-000000000000"
+            ],
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
             "type": "string"
           }
         },
@@ -2742,6 +2847,12 @@
             "type": "string"
           },
           "removed_hash": {
+            "examples": [
+              "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            ],
+            "maxLength": 71,
+            "minLength": 71,
+            "pattern": "^sha256:[0-9a-f]{64}$",
             "type": "string"
           },
           "value": {
@@ -2757,9 +2868,22 @@
         "additionalProperties": false,
         "properties": {
           "input_snapshot_hash": {
+            "examples": [
+              "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            ],
+            "maxLength": 71,
+            "minLength": 71,
+            "pattern": "^sha256:[0-9a-f]{64}$",
             "type": "string"
           },
           "parse_run_id": {
+            "examples": [
+              "00000000-0000-4000-8000-000000000000"
+            ],
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
             "type": "string"
           },
           "parser_version": {
@@ -2776,12 +2900,29 @@
             "type": "array"
           },
           "sample_hash": {
+            "examples": [
+              "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            ],
+            "maxLength": 71,
+            "minLength": 71,
+            "pattern": "^sha256:[0-9a-f]{64}$",
             "type": "string"
           },
           "source_format": {
-            "type": "string"
+            "enum": [
+              "csv",
+              "xlsx"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
           },
           "upload_sha256": {
+            "examples": [
+              "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            ],
+            "maxLength": 71,
+            "minLength": 71,
+            "pattern": "^sha256:[0-9a-f]{64}$",
             "type": "string"
           }
         },
@@ -2844,9 +2985,22 @@
             "type": "array"
           },
           "row_hash": {
+            "examples": [
+              "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            ],
+            "maxLength": 71,
+            "minLength": 71,
+            "pattern": "^sha256:[0-9a-f]{64}$",
             "type": "string"
           },
           "staged_row_ref": {
+            "examples": [
+              "00000000-0000-4000-8000-000000000000"
+            ],
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
             "type": "string"
           }
         },
@@ -2871,6 +3025,13 @@
             "type": "string"
           },
           "parse_run_id": {
+            "examples": [
+              "00000000-0000-4000-8000-000000000000"
+            ],
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
             "type": "string"
           },
           "parser_version": {
@@ -2889,23 +3050,53 @@
             "type": "integer"
           },
           "source_format": {
-            "type": "string"
+            "enum": [
+              "csv",
+              "xlsx"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
           },
           "started_at": {
             "format": "date-time",
             "type": "string"
           },
           "state": {
-            "type": "string"
+            "enum": [
+              "created",
+              "upload_verified",
+              "parsing",
+              "staged",
+              "failed_upload_not_ready",
+              "failed_unsafe_file",
+              "failed_parser_error",
+              "cancelled",
+              "superseded"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
           },
           "updated_at": {
             "format": "date-time",
             "type": "string"
           },
           "upload_id": {
+            "examples": [
+              "00000000-0000-4000-8000-000000000000"
+            ],
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
             "type": "string"
           },
           "upload_sha256": {
+            "examples": [
+              "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            ],
+            "maxLength": 71,
+            "minLength": 71,
+            "pattern": "^sha256:[0-9a-f]{64}$",
             "type": "string"
           }
         },
@@ -14711,6 +14902,32 @@
         "operationId": "createImportParseRun",
         "parameters": [
           {
+            "description": "Authoritative store scope within the authenticated tenant membership.",
+            "in": "header",
+            "name": "X-Zapna-Store-ID",
+            "required": true,
+            "schema": {
+              "description": "Authoritative store scope within the authenticated tenant membership.",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Authoritative outlet scope within the authenticated tenant membership.",
+            "in": "header",
+            "name": "X-Zapna-Outlet-ID",
+            "required": true,
+            "schema": {
+              "description": "Authoritative outlet scope within the authenticated tenant membership.",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
@@ -14725,9 +14942,9 @@
           "content": {
             "application/json": {
               "example": {
-                "outlet_id": "example",
-                "store_id": "example",
-                "upload_id": "example"
+                "outlet_id": "00000000-0000-4000-8000-000000000000",
+                "store_id": "00000000-0000-4000-8000-000000000000",
+                "upload_id": "00000000-0000-4000-8000-000000000000"
               },
               "schema": {
                 "$ref": "#/components/schemas/CreateImportParseRunRequest"
@@ -14737,16 +14954,16 @@
           "required": true
         },
         "responses": {
-          "202": {
+          "201": {
             "content": {
               "application/json": {
                 "example": {
                   "data": {
-                    "parse_run_id": "example",
+                    "parse_run_id": "00000000-0000-4000-8000-000000000000",
                     "parser_version": "example",
-                    "source_format": "example",
-                    "state": "example",
-                    "upload_id": "example"
+                    "source_format": "csv",
+                    "state": "created",
+                    "upload_id": "00000000-0000-4000-8000-000000000000"
                   },
                   "meta": {
                     "api_version": "example",
@@ -14759,7 +14976,7 @@
                 }
               }
             },
-            "description": "Accepted"
+            "description": "Created"
           },
           "400": {
             "content": {
@@ -15092,10 +15309,43 @@
         "operationId": "getImportParseRun",
         "parameters": [
           {
+            "description": "Authoritative store scope within the authenticated tenant membership.",
+            "in": "header",
+            "name": "X-Zapna-Store-ID",
+            "required": true,
+            "schema": {
+              "description": "Authoritative store scope within the authenticated tenant membership.",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Authoritative outlet scope within the authenticated tenant membership.",
+            "in": "header",
+            "name": "X-Zapna-Outlet-ID",
+            "required": true,
+            "schema": {
+              "description": "Authoritative outlet scope within the authenticated tenant membership.",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
             "in": "path",
             "name": "parse_run_id",
             "required": true,
             "schema": {
+              "examples": [
+                "00000000-0000-4000-8000-000000000000"
+              ],
+              "format": "uuid",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
               "type": "string"
             }
           }
@@ -15107,16 +15357,16 @@
                 "example": {
                   "data": {
                     "created_at": "1970-01-01T00:00:00Z",
-                    "parse_run_id": "example",
+                    "parse_run_id": "00000000-0000-4000-8000-000000000000",
                     "parser_version": "example",
                     "row_count_error": 1,
                     "row_count_staged": 1,
                     "row_count_total": 1,
-                    "source_format": "example",
-                    "state": "example",
+                    "source_format": "csv",
+                    "state": "created",
                     "updated_at": "1970-01-01T00:00:00Z",
-                    "upload_id": "example",
-                    "upload_sha256": "example"
+                    "upload_id": "00000000-0000-4000-8000-000000000000",
+                    "upload_sha256": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
                   },
                   "meta": {
                     "api_version": "example",
@@ -15388,10 +15638,43 @@
         "operationId": "listImportParseRunRows",
         "parameters": [
           {
+            "description": "Authoritative store scope within the authenticated tenant membership.",
+            "in": "header",
+            "name": "X-Zapna-Store-ID",
+            "required": true,
+            "schema": {
+              "description": "Authoritative store scope within the authenticated tenant membership.",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Authoritative outlet scope within the authenticated tenant membership.",
+            "in": "header",
+            "name": "X-Zapna-Outlet-ID",
+            "required": true,
+            "schema": {
+              "description": "Authoritative outlet scope within the authenticated tenant membership.",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
             "in": "path",
             "name": "parse_run_id",
             "required": true,
             "schema": {
+              "examples": [
+                "00000000-0000-4000-8000-000000000000"
+              ],
+              "format": "uuid",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
               "type": "string"
             }
           },
@@ -16573,10 +16856,50 @@
         "operationId": "getImportParseRunHandoff",
         "parameters": [
           {
+            "description": "Exact tenant scope bound to the service token.",
+            "in": "header",
+            "name": "X-Zapna-Tenant-ID",
+            "required": true,
+            "schema": {
+              "description": "Exact tenant scope bound to the service token.",
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact store scope bound to the service token.",
+            "in": "header",
+            "name": "X-Zapna-Store-ID",
+            "required": true,
+            "schema": {
+              "description": "Exact store scope bound to the service token.",
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact outlet scope bound to the service token.",
+            "in": "header",
+            "name": "X-Zapna-Outlet-ID",
+            "required": true,
+            "schema": {
+              "description": "Exact outlet scope bound to the service token.",
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
             "in": "path",
             "name": "parse_run_id",
             "required": true,
             "schema": {
+              "examples": [
+                "00000000-0000-4000-8000-000000000000"
+              ],
+              "format": "uuid",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
               "type": "string"
             }
           },
@@ -16601,15 +16924,15 @@
               "application/json": {
                 "example": {
                   "data": {
-                    "handoff_hash": "example",
-                    "parse_run_id": "example",
+                    "handoff_hash": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                    "parse_run_id": "00000000-0000-4000-8000-000000000000",
                     "parser_version": "example",
                     "row_count_error": 1,
                     "row_count_staged": 1,
                     "row_count_total": 1,
                     "rows": [],
-                    "source_format": "example",
-                    "upload_sha256": "example"
+                    "source_format": "csv",
+                    "upload_sha256": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
                   },
                   "meta": {
                     "api_version": "example",
@@ -16903,10 +17226,50 @@
         "operationId": "getImportParseRunSample",
         "parameters": [
           {
+            "description": "Exact tenant scope bound to the service token.",
+            "in": "header",
+            "name": "X-Zapna-Tenant-ID",
+            "required": true,
+            "schema": {
+              "description": "Exact tenant scope bound to the service token.",
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact store scope bound to the service token.",
+            "in": "header",
+            "name": "X-Zapna-Store-ID",
+            "required": true,
+            "schema": {
+              "description": "Exact store scope bound to the service token.",
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact outlet scope bound to the service token.",
+            "in": "header",
+            "name": "X-Zapna-Outlet-ID",
+            "required": true,
+            "schema": {
+              "description": "Exact outlet scope bound to the service token.",
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
             "in": "path",
             "name": "parse_run_id",
             "required": true,
             "schema": {
+              "examples": [
+                "00000000-0000-4000-8000-000000000000"
+              ],
+              "format": "uuid",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
               "type": "string"
             }
           },
@@ -16931,14 +17294,14 @@
               "application/json": {
                 "example": {
                   "data": {
-                    "input_snapshot_hash": "example",
-                    "parse_run_id": "example",
+                    "input_snapshot_hash": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                    "parse_run_id": "00000000-0000-4000-8000-000000000000",
                     "parser_version": "example",
                     "row_count_staged": 1,
                     "rows": [],
-                    "sample_hash": "example",
-                    "source_format": "example",
-                    "upload_sha256": "example"
+                    "sample_hash": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                    "source_format": "csv",
+                    "upload_sha256": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
                   },
                   "meta": {
                     "api_version": "example",
@@ -18226,29 +18589,6 @@
         "operationId": "getUploadReadyForParse",
         "parameters": [
           {
-            "in": "path",
-            "name": "upload_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          },
-          {
-            "description": "Closed internal upload-readiness contract version.",
-            "in": "header",
-            "name": "X-Internal-API-Version",
-            "required": true,
-            "schema": {
-              "description": "Closed internal upload-readiness contract version.",
-              "enum": [
-                "1"
-              ],
-              "type": "string",
-              "x-zapna-enum-mode": "closed"
-            }
-          },
-          {
             "description": "Exact tenant scope bound to the service token.",
             "in": "header",
             "name": "X-Zapna-Tenant-ID",
@@ -18279,6 +18619,29 @@
               "description": "Exact outlet scope bound to the service token.",
               "format": "uuid",
               "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Closed internal upload-readiness contract version.",
+            "in": "header",
+            "name": "X-Internal-API-Version",
+            "required": true,
+            "schema": {
+              "description": "Closed internal upload-readiness contract version.",
+              "enum": [
+                "1"
+              ],
+              "type": "string",
+              "x-zapna-enum-mode": "closed"
             }
           }
         ],
@@ -18626,29 +18989,6 @@
         "operationId": "getUploadReadyImage",
         "parameters": [
           {
-            "in": "path",
-            "name": "upload_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          },
-          {
-            "description": "Closed internal upload-readiness contract version.",
-            "in": "header",
-            "name": "X-Internal-API-Version",
-            "required": true,
-            "schema": {
-              "description": "Closed internal upload-readiness contract version.",
-              "enum": [
-                "1"
-              ],
-              "type": "string",
-              "x-zapna-enum-mode": "closed"
-            }
-          },
-          {
             "description": "Exact tenant scope bound to the service token.",
             "in": "header",
             "name": "X-Zapna-Tenant-ID",
@@ -18679,6 +19019,29 @@
               "description": "Exact outlet scope bound to the service token.",
               "format": "uuid",
               "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Closed internal upload-readiness contract version.",
+            "in": "header",
+            "name": "X-Internal-API-Version",
+            "required": true,
+            "schema": {
+              "description": "Closed internal upload-readiness contract version.",
+              "enum": [
+                "1"
+              ],
+              "type": "string",
+              "x-zapna-enum-mode": "closed"
             }
           }
         ],
@@ -21158,7 +21521,7 @@
           "content": {
             "application/json": {
               "example": {
-                "$schema": "https://example.invalid/resource"
+                "$schema": "https://api.zapna.invalid/schemas/EmptyUploadMutationRequest.json"
               },
               "schema": {
                 "$ref": "#/components/schemas/EmptyUploadMutationRequest"
@@ -21567,7 +21930,7 @@
           "content": {
             "application/json": {
               "example": {
-                "$schema": "https://example.invalid/resource"
+                "$schema": "https://api.zapna.invalid/schemas/EmptyUploadMutationRequest.json"
               },
               "schema": {
                 "$ref": "#/components/schemas/EmptyUploadMutationRequest"

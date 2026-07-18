@@ -1,5 +1,5 @@
 {
-  "schema_version": "v2-033-plan17-verification-v1",
+  "schema_version": "v2-033-plan17-verification-v2",
   "spec_id": "V2-033",
   "plan_id": "V2-033-17",
   "execution_environment": {
@@ -9,38 +9,39 @@
     "guest_cpus": 8,
     "memory_mb": 8192,
     "source_base": "5f5fa9e33a860a18b9ccc42872f29e0776a96b5e",
-    "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan17-green-precommit-r2"
+    "reviewed_repair_base": "0790c75",
+    "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r2"
   },
   "commands": [
     {
-      "command": "node --experimental-strip-types --test --test-name-pattern='V2-033' scripts/repo/api-gate.test.mjs",
-      "exit_code": 0,
-      "duration_seconds": 1,
-      "summary": "1 V2-033 API-gate regression test passed."
-    },
-    {
-      "command": "node --experimental-strip-types --test --test-name-pattern='V2-033' scripts/repo/source-truth-forbidden-scope-gate.test.mjs",
+      "command": "cd services/core && go test ./internal/api ./internal/apiversioning -run \"Test.*V2033.*(Route|OpenAPI|Contract)\" -count=1",
       "exit_code": 0,
       "duration_seconds": 0,
-      "summary": "3 V2-033 path-aware forbidden-scope tests passed."
-    },
-    {
-      "command": "cd services/core && GOMAXPROCS=8 go test -p=4 ./internal/api ./internal/apiversioning -run \"Test.*V2033.*Route\" -count=1 -timeout=120s",
-      "exit_code": 0,
-      "duration_seconds": 2,
-      "summary": "V2-033 runtime, Huma OpenAPI, metadata, and registry-seed route tests passed in both packages."
+      "summary": "Focused V2-033 runtime, registry-seed, Huma OpenAPI, status, scope-header, scalar, enum, and example contract tests passed."
     },
     {
       "command": "corepack pnpm api:generate --report json --spec V2-033",
       "exit_code": 0,
-      "duration_seconds": 8,
+      "duration_seconds": 7,
       "summary": "Combined service/storefront OpenAPI snapshots, generated TypeScript client, and manifest regenerated from the V2-050 source."
+    },
+    {
+      "command": "node --experimental-strip-types --test --test-name-pattern V2-033 scripts/repo/api-gate.test.mjs",
+      "exit_code": 0,
+      "duration_seconds": 2,
+      "summary": "23 V2-033 API gate and artifact-shaped mutation tests passed."
+    },
+    {
+      "command": "node --experimental-strip-types --test --test-name-pattern V2-033 scripts/repo/source-truth-forbidden-scope-gate.test.mjs",
+      "exit_code": 0,
+      "duration_seconds": 0,
+      "summary": "6 V2-033 path-aware forbidden-scope and persistent negative-fixture tests passed."
     },
     {
       "command": "corepack pnpm source-truth:forbidden-scope -- --spec V2-033 --report json",
       "exit_code": 0,
-      "duration_seconds": 0,
-      "summary": "Active V2-033 implementation and contract surfaces contain no forbidden dependency or parser scope."
+      "duration_seconds": 1,
+      "summary": "The active spec, implementation, plans, route records, migrations, both OpenAPI surfaces, generated client/manifest, and required invalid fixture passed the V2-033 forbidden-scope gate."
     },
     {
       "command": "corepack pnpm api:lint --report json --spec V2-033",
@@ -59,6 +60,18 @@
       "exit_code": 0,
       "duration_seconds": 1,
       "summary": "V2-033 contract and existing old-client compatibility checks passed."
+    },
+    {
+      "command": "cd services/core && go mod tidy -diff",
+      "exit_code": 0,
+      "duration_seconds": 0,
+      "summary": "Go dependency metadata has no drift."
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0,
+      "duration_seconds": 1,
+      "summary": "The complete repaired Plan 17 diff has no whitespace errors."
     }
   ],
   "diagnostics": [
@@ -71,6 +84,16 @@
       "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan17-green-precommit-r1",
       "classification": "confirmed_repaired",
       "summary": "The first repair run exposed missing Huma documentation registration and one unrelated V2-032 verifier false positive; both were corrected before the successful R2 run."
+    },
+    {
+      "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r1",
+      "classification": "confirmed_review_repair",
+      "summary": "Independent Terra and Luna review confirmed invalid service_token seed values, 202/201 drift, missing scope headers, open parser scalars/enums, invalid examples, and forbidden-scope false negatives. The first repair run passed every focused gate except compatibility, which correctly caught missing enum-mode declarations and an unintended change to existing upload documentation."
+    },
+    {
+      "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r2",
+      "classification": "fresh_repair_verification",
+      "summary": "The final bounded cloud run passed all ten focused commands on e2-highcpu-8 with 8 GiB. No 32 GiB capacity was requested."
     }
   ],
   "production_readiness": {

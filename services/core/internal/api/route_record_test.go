@@ -6,8 +6,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -271,6 +275,124 @@ func TestV2033CreateRoutePublishesSecurityAndIdempotencyContract(t *testing.T) {
 	}
 }
 
+type v2033RouteRegistrySeed struct {
+	namespaceID         string
+	path                string
+	method              string
+	apiMajor            string
+	schemaVersion       string
+	status              string
+	authClass           string
+	idempotencyRequired bool
+}
+
+func TestV2033RouteRegistrySeedMatchesRuntimeContract(t *testing.T) {
+	migrationDir := filepath.Join("..", "..", "migrations")
+	seed := readTestFile(t, filepath.Join(migrationDir, "202607180031_v2_033_route_registry_seed.sql"))
+	foundation := readTestFile(t, filepath.Join(migrationDir, "202606280050_v2_050_api_versioning.sql"))
+
+	tuplePattern := regexp.MustCompile(`(?s)\(\s*'[^']+'\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*(\d+)\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*(true|false)\s*,\s*(true|false)\s*,\s*(true|false)\s*,\s*'\{\}'::jsonb\s*,\s*'\{\}'::jsonb\s*\)`)
+	matches := tuplePattern.FindAllStringSubmatch(seed, -1)
+	if len(matches) != 5 {
+		t.Fatalf("V2-033 route seed rows = %d, want exactly 5 well-formed rows", len(matches))
+	}
+
+	allowedAuthClasses := sqlCheckValues(t, foundation, "api_route_version_auth_class_check", "auth_class")
+	seeds := make(map[string]v2033RouteRegistrySeed, len(matches))
+	for _, match := range matches {
+		row := v2033RouteRegistrySeed{
+			namespaceID:         match[1],
+			path:                match[2],
+			method:              match[3],
+			apiMajor:            match[4],
+			schemaVersion:       match[5],
+			status:              match[6],
+			authClass:           match[7],
+			idempotencyRequired: match[8] == "true",
+		}
+		if !allowedAuthClasses[row.authClass] {
+			t.Fatalf("%s %s auth class %q violates V2-050", row.method, row.path, row.authClass)
+		}
+		key := row.method + " " + row.path
+		if _, exists := seeds[key]; exists {
+			t.Fatalf("duplicate V2-033 route seed %s", key)
+		}
+		seeds[key] = row
+	}
+
+	wantCapabilities := map[string]string{
+		"POST /v1/imports/parse-runs":                                "import.parser.parse.start",
+		"GET /v1/imports/parse-runs/{parse_run_id}":                  "import.parser.parse.read",
+		"GET /v1/imports/parse-runs/{parse_run_id}/rows":             "import.parser.parse.read",
+		"GET /v1/internal/imports/parse-runs/{parse_run_id}/sample":  "import.parser.mapping.sample.read",
+		"GET /v1/internal/imports/parse-runs/{parse_run_id}/handoff": "import.parser.publish.handoff.read",
+	}
+	namespaceIDs := map[string]string{
+		"/v1/imports":  "00000000-0000-0000-0000-000000033101",
+		"/v1/internal": "00000000-0000-0000-0000-000000029102",
+	}
+	seen := make(map[string]bool, len(wantCapabilities))
+	for _, record := range RuntimeRouteRecords(buildinfo.Info{Service: "core", Version: "test"}) {
+		key := record.Method + " " + record.Path
+		wantCapability, ok := wantCapabilities[key]
+		if !ok {
+			continue
+		}
+		row, ok := seeds[key]
+		if !ok {
+			t.Fatalf("runtime route %s is absent from V2-033 route seed", key)
+		}
+		if record.Capability != wantCapability {
+			t.Fatalf("%s capability = %q, want %q", key, record.Capability, wantCapability)
+		}
+		wantAuthClass := record.AuthClass
+		if wantAuthClass == AuthClassServiceToken {
+			wantAuthClass = "service"
+		}
+		if row.namespaceID != namespaceIDs[record.NamespacePathPrefix] ||
+			row.authClass != wantAuthClass ||
+			row.idempotencyRequired != (record.IdempotencyScope != "") ||
+			row.apiMajor != strconv.Itoa(record.APIMajor) ||
+			row.schemaVersion != record.SchemaVersion ||
+			row.status != record.LifecycleStatus {
+			t.Fatalf("seed/runtime metadata drift for %s: seed=%#v runtime=%#v", key, row, record)
+		}
+		seen[key] = true
+	}
+	if len(seen) != len(wantCapabilities) || len(seeds) != len(wantCapabilities) {
+		t.Fatalf("V2-033 seed/runtime coverage = %d/%d, want %d exact routes", len(seeds), len(seen), len(wantCapabilities))
+	}
+}
+
+func readTestFile(t *testing.T, path string) string {
+	t.Helper()
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return string(content)
+}
+
+func sqlCheckValues(t *testing.T, migration, constraint, column string) map[string]bool {
+	t.Helper()
+	constraintPattern := regexp.MustCompile(
+		`CONSTRAINT\s+` + regexp.QuoteMeta(constraint) + `\s+CHECK\s+\(` +
+			regexp.QuoteMeta(column) + `\s+IN\s+\(([^)]*)\)\)`,
+	)
+	match := constraintPattern.FindStringSubmatch(migration)
+	if len(match) != 2 {
+		t.Fatalf("V2-050 constraint %s is missing or malformed", constraint)
+	}
+	values := map[string]bool{}
+	for _, value := range regexp.MustCompile(`'([^']+)'`).FindAllStringSubmatch(match[1], -1) {
+		values[value[1]] = true
+	}
+	if len(values) == 0 {
+		t.Fatalf("V2-050 constraint %s has no accepted values", constraint)
+	}
+	return values
+}
+
 func TestV2033SummaryRowsRoutesPublishSafeContracts(t *testing.T) {
 	records := []RouteRecord{parseRunSummaryRouteRecord(), parseRunRowsRouteRecord()}
 	for _, record := range records {
@@ -335,7 +457,7 @@ func TestV2033SampleHandoffRoutesAreHiddenPurposeBoundServiceContracts(t *testin
 
 func TestV2033RuntimeRouteInventoryHasExactlyThreePublicAndTwoInternalRoutes(t *testing.T) {
 	want := map[string]string{
-		"POST /v1/imports/parse-runs":                               "createImportParseRun",
+		"POST /v1/imports/parse-runs":                                "createImportParseRun",
 		"GET /v1/imports/parse-runs/{parse_run_id}":                  "getImportParseRun",
 		"GET /v1/imports/parse-runs/{parse_run_id}/rows":             "listImportParseRunRows",
 		"GET /v1/internal/imports/parse-runs/{parse_run_id}/sample":  "getImportParseRunSample",
