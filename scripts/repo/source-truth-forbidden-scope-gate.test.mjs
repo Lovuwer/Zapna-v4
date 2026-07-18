@@ -359,6 +359,14 @@ test("CLI emits JSON gate output for V2-032", async () => {
   assert.equal(output.summary.failed, 0);
 });
 
+test("V2-033 CLI defaults to the production-readiness forbidden-scope artifact", () => {
+  assert.equal(
+    gate.defaultOutputPathForSpec("V2-033"),
+    "docs/release/production-readiness/v2-033/evidence/source-truth-forbidden-scope.json",
+  );
+  assert.equal(gate.defaultOutputPathForSpec("V2-032"), undefined);
+});
+
 test("V2-033 checker rejects every forbidden parser scope class", () => {
   const cases = [
     ["adapter_registry_or_certification", "The parser implements an adapter registry and source certification platform."],

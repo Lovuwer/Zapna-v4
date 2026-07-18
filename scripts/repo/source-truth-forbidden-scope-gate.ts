@@ -1051,8 +1051,14 @@ function valueAfter(name) {
   return index === -1 ? undefined : process.argv[index + 1];
 }
 
-async function writeOutputIfRequested(output) {
-  const outPath = valueAfter("--out");
+export function defaultOutputPathForSpec(spec) {
+  return spec.toUpperCase() === "V2-033"
+    ? "docs/release/production-readiness/v2-033/evidence/source-truth-forbidden-scope.json"
+    : undefined;
+}
+
+async function writeOutputIfRequested(output, spec) {
+  const outPath = valueAfter("--out") ?? defaultOutputPathForSpec(spec);
   if (!outPath) {
     return;
   }
@@ -1075,7 +1081,7 @@ async function main() {
       { path: "scripts/repo/fixtures/v2-032", privacy_classification: "internal_operational" },
     ],
   });
-  await writeOutputIfRequested(output);
+  await writeOutputIfRequested(output, spec);
   console.log(JSON.stringify(output, null, 2));
   process.exitCode = output.status === "fail" ? 1 : 0;
 }
