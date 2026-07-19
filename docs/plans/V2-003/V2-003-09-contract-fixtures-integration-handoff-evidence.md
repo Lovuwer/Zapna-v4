@@ -6,7 +6,7 @@
 
 **Architecture:** Cross-slice fixtures exercise the focused public decision/projection functions only. An AST import test enforces the pure-module seam. A handoff manifest publishes route, capability, problem, fact, and effect mappings for later V2-068/V2-050 integration.
 
-**Tech Stack:** Go 1.26.4 standard library (`go/ast`, `go/parser`, `go/token`, `encoding/json`, `testing`), JSON fixtures.
+**Tech Stack:** Go 1.26.4 standard library (`errors`, `fmt`, `sort`, `strings`, `time`, `go/ast`, `go/parser`, `go/token`, `encoding/json`, `testing`), JSON fixtures.
 
 ---
 
@@ -63,7 +63,9 @@ func TestOrderLifecycleHasNoRuntimeAuthorityImports(t *testing.T) {
 	t.Parallel()
 	allowed := map[string]bool{
 		"errors": true,
+		"fmt":    true,
 		"sort":   true,
+		"strings": true,
 		"time":   true,
 	}
 	fset := token.NewFileSet()
