@@ -41,7 +41,7 @@ func ProjectCustomer(order OrderFacts, guards Guards) CustomerProjection {
 		OrderID:      order.OrderID,
 		Version:      order.Version,
 		Status:       customerOrderStatus(order.State),
-		RefundStatus: customerRefundStatus(order.RefundState),
+		RefundStatus: customerRefundStatus(order),
 		Actions: CustomerActions{
 			CanCancel:  guards.CustomerCancelEnabled && !order.State.Terminal() && order.FirstPickedAt == nil,
 			CanReorder: guards.ReorderEnabled,
@@ -105,8 +105,14 @@ func customerOrderStatus(state OrderState) string {
 	}
 }
 
-func customerRefundStatus(state RefundState) string {
-	switch state {
+func customerRefundStatus(order OrderFacts) string {
+	if order.AllocatedRefundPaise > 0 {
+		if order.RefundedPaise == order.AllocatedRefundPaise {
+			return "Refunded"
+		}
+		return "Refund pending"
+	}
+	switch order.RefundState {
 	case RefundStatePending, RefundStateFailed:
 		return "Refund pending"
 	case RefundStateRefunded:

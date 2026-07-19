@@ -141,7 +141,7 @@ func TestDecidePaymentFailureAndRefundFacts(t *testing.T) {
 		{
 			name:       "refund succeeded",
 			order:      capturedPaymentTestOrder(),
-			fact:       PaymentFact{Kind: PaymentRefundSucceeded, AmountPaise: 1250},
+			fact:       PaymentFact{Kind: PaymentRefundSucceeded, AmountPaise: 1250, RefundedPaise: 1250},
 			wantRefund: RefundStateRefunded,
 		},
 		{
@@ -172,10 +172,12 @@ func TestDecidePaymentFailureAndRefundFacts(t *testing.T) {
 				wantNext.PaymentState = PaymentStateFailed
 			case PaymentRefundPending, PaymentRefundSucceeded, PaymentRefundFailed:
 				wantDecision.Effects = []Effect{{
-					Kind:        EffectSetRefundState,
-					RefundState: tt.wantRefund,
+					Kind:          EffectSetRefundState,
+					RefundState:   tt.wantRefund,
+					RefundedPaise: tt.fact.RefundedPaise,
 				}}
 				wantNext.RefundState = tt.wantRefund
+				wantNext.RefundedPaise = tt.fact.RefundedPaise
 			}
 			if !reflect.DeepEqual(got, wantDecision) {
 				t.Fatalf("DecidePayment() = %#v, want %#v", got, wantDecision)
@@ -211,6 +213,88 @@ func TestDecidePaymentRejectsWrongProducer(t *testing.T) {
 	}
 }
 
+func TestDecidePaymentExpiryProducerMatrix(t *testing.T) {
+	t.Parallel()
+	expiresAt := time.Date(2026, 7, 19, 12, 10, 0, 0, time.UTC)
+	order := paymentTestOrder(expiresAt)
+
+	tests := []struct {
+		name     string
+		producer string
+		accepted bool
+	}{
+		{name: "v2-068", producer: "v2-068", accepted: true},
+		{name: "v2-012", producer: "v2-012"},
+		{name: "unrelated", producer: "v2-016"},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			meta := paymentTestMeta(order, expiresAt, false)
+			meta.Producer = tt.producer
+			got := DecidePayment(order, PaymentCommand{Kind: PaymentExpire, Meta: meta})
+			if got.Accepted != tt.accepted {
+				t.Fatalf("DecidePayment() = %#v, accepted want %v", got, tt.accepted)
+			}
+			if !tt.accepted && (got.RejectionCode != ProblemRequestValidationFailed ||
+				got.NextState != "" || len(got.Timeline) != 0 || len(got.Effects) != 0) {
+				t.Fatalf("DecidePayment() = %#v, want validation rejection without effects", got)
+			}
+		})
+	}
+}
+
+func TestDecidePaymentSequentialRefundObligations(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 7, 19, 12, 5, 0, 0, time.UTC)
+	order := capturedPaymentTestOrder()
+	order.AllocatedRefundPaise = 1000
+
+	apply := func(fact PaymentFact, want Decision) {
+		t.Helper()
+		got := DecidePayment(order, PaymentCommand{
+			Kind: PaymentApplyFact,
+			Meta: paymentTestMeta(order, now, true),
+			Fact: &fact,
+		})
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("DecidePayment(%#v) = %#v, want %#v", fact, got, want)
+		}
+		order = applyPaymentTestDecision(order, got)
+	}
+
+	apply(PaymentFact{Kind: PaymentRefundPending, AmountPaise: 1000, RefundedPaise: 0}, Decision{
+		Accepted: true,
+		Effects: []Effect{{
+			Kind: EffectSetRefundState, RefundState: RefundStatePending, RefundedPaise: 0,
+		}},
+	})
+	apply(PaymentFact{Kind: PaymentRefundSucceeded, AmountPaise: 1000, RefundedPaise: 1000}, Decision{
+		Accepted: true,
+		Effects: []Effect{{
+			Kind: EffectSetRefundState, RefundState: RefundStateRefunded, RefundedPaise: 1000,
+		}},
+	})
+
+	order.AllocatedRefundPaise = 2000
+	apply(PaymentFact{Kind: PaymentRefundPending, AmountPaise: 1000, RefundedPaise: 1000}, Decision{
+		Accepted: true,
+		Effects: []Effect{{
+			Kind: EffectSetRefundState, RefundState: RefundStatePending, RefundedPaise: 1000,
+		}},
+	})
+	apply(PaymentFact{Kind: PaymentRefundSucceeded, AmountPaise: 1000, RefundedPaise: 2000}, Decision{
+		Accepted: true,
+		Effects: []Effect{{
+			Kind: EffectSetRefundState, RefundState: RefundStateRefunded, RefundedPaise: 2000,
+		}},
+	})
+	apply(PaymentFact{Kind: PaymentRefundSucceeded, AmountPaise: 1000, RefundedPaise: 2000}, Decision{
+		Accepted: true,
+	})
+}
+
 func TestDecidePaymentValidation(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 7, 19, 12, 5, 0, 0, time.UTC)
@@ -233,7 +317,7 @@ func TestDecidePaymentValidation(t *testing.T) {
 			order: valid,
 			command: PaymentCommand{
 				Kind: PaymentExpire,
-				Meta: paymentTestMeta(valid, now, false),
+				Meta: paymentExpiryTestMeta(valid, now),
 				Fact: &PaymentFact{Kind: PaymentCaptureFailed},
 			},
 			code: ProblemRequestValidationFailed,
@@ -382,6 +466,30 @@ func TestDecidePaymentProjectionValidation(t *testing.T) {
 			order: captured,
 			fact:  PaymentFact{Kind: PaymentRefundPending, AmountPaise: captured.AllocatedRefundPaise + 1},
 		},
+		{
+			name:  "pending cannot change completed aggregate",
+			order: captured,
+			fact:  PaymentFact{Kind: PaymentRefundPending, AmountPaise: 1, RefundedPaise: 1},
+		},
+		{
+			name:  "failed cannot change completed aggregate",
+			order: captured,
+			fact:  PaymentFact{Kind: PaymentRefundFailed, AmountPaise: 1, RefundedPaise: 1},
+		},
+		{
+			name:  "succeeded aggregate cannot skip obligation amount",
+			order: captured,
+			fact:  PaymentFact{Kind: PaymentRefundSucceeded, AmountPaise: 100, RefundedPaise: 101},
+		},
+		{
+			name:  "succeeded aggregate cannot exceed allocation",
+			order: captured,
+			fact: PaymentFact{
+				Kind:          PaymentRefundSucceeded,
+				AmountPaise:   captured.AllocatedRefundPaise,
+				RefundedPaise: captured.AllocatedRefundPaise + 1,
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -444,7 +552,7 @@ func TestDecidePaymentExpiry(t *testing.T) {
 
 	before := DecidePayment(order, PaymentCommand{
 		Kind: PaymentExpire,
-		Meta: paymentTestMeta(order, expiresAt.Add(-time.Nanosecond), false),
+		Meta: paymentExpiryTestMeta(order, expiresAt.Add(-time.Nanosecond)),
 	})
 	if before.RejectionCode != ProblemStateInvalidTransition || len(before.Effects) != 0 {
 		t.Fatalf("before expiry = %#v", before)
@@ -453,7 +561,7 @@ func TestDecidePaymentExpiry(t *testing.T) {
 	for _, occurredAt := range []time.Time{expiresAt, expiresAt.Add(time.Minute)} {
 		got := DecidePayment(order, PaymentCommand{
 			Kind: PaymentExpire,
-			Meta: paymentTestMeta(order, occurredAt, false),
+			Meta: paymentExpiryTestMeta(order, occurredAt),
 		})
 		wantEffects := []Effect{
 			{Kind: EffectReleaseAllStock},
@@ -547,7 +655,7 @@ func TestDecidePaymentExpiryRejectsImpossibleProjection(t *testing.T) {
 			before := tt.order
 			got := DecidePayment(tt.order, PaymentCommand{
 				Kind: PaymentExpire,
-				Meta: paymentTestMeta(tt.order, expiresAt, false),
+				Meta: paymentExpiryTestMeta(tt.order, expiresAt),
 			})
 			if got.Accepted || got.RejectionCode != ProblemRequestValidationFailed ||
 				got.NextState != "" || len(got.Timeline) != 0 || len(got.Effects) != 0 {
@@ -568,11 +676,7 @@ func TestDecidePaymentExpiryAcceptsFailedCaptureProjection(t *testing.T) {
 
 	got := DecidePayment(order, PaymentCommand{
 		Kind: PaymentExpire,
-		Meta: func() FactMetadata {
-			meta := paymentTestMeta(order, expiresAt, false)
-			meta.Producer = "v2-068"
-			return meta
-		}(),
+		Meta: paymentExpiryTestMeta(order, expiresAt),
 	})
 	if !got.Accepted || got.NextState != StatePaymentExpired {
 		t.Fatalf("DecidePayment() = %#v, want accepted payment_expired", got)
@@ -585,8 +689,8 @@ func TestPaymentCancellationSequences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 3 {
-		t.Fatalf("fixture count = %d, want 3", len(files))
+	if len(files) != 4 {
+		t.Fatalf("fixture count = %d, want 4", len(files))
 	}
 	for _, path := range files {
 		path := path
@@ -609,8 +713,10 @@ type paymentSequenceFixture struct {
 	Name                        string                `json:"name"`
 	InitialState                OrderState            `json:"initial_state"`
 	InitialPayment              PaymentState          `json:"initial_payment_state"`
+	InitialRefund               RefundState           `json:"initial_refund_state"`
 	InitialCapturedPaise        int64                 `json:"initial_captured_paise"`
 	InitialAllocatedRefundPaise int64                 `json:"initial_allocated_refund_paise"`
+	InitialRefundedPaise        int64                 `json:"initial_refunded_paise"`
 	ExpiresAt                   time.Time             `json:"expires_at"`
 	DefersLaterPickedToPlan05   bool                  `json:"defers_later_picked_to_plan_05"`
 	Steps                       []paymentSequenceStep `json:"steps"`
@@ -624,6 +730,8 @@ type paymentSequenceStep struct {
 	NextState     OrderState              `json:"next_state"`
 	EffectKinds   []EffectKind            `json:"effect_kinds"`
 	RefundTrigger string                  `json:"refund_trigger"`
+	AmountPaise   int64                   `json:"amount_paise"`
+	RefundedPaise int64                   `json:"refunded_paise"`
 	Snapshot      paymentSequenceSnapshot `json:"snapshot"`
 }
 
@@ -634,6 +742,7 @@ type paymentSequenceSnapshot struct {
 	RefundState          RefundState  `json:"refund_state"`
 	CapturedPaise        int64        `json:"captured_paise"`
 	AllocatedRefundPaise int64        `json:"allocated_refund_paise"`
+	RefundedPaise        int64        `json:"refunded_paise"`
 	AmountDuePaise       int64        `json:"amount_due_paise"`
 	WindowBooked         bool         `json:"window_booked"`
 	PickerTaskExists     bool         `json:"picker_task_exists"`
@@ -644,8 +753,12 @@ func runPaymentSequenceFixture(t *testing.T, fixture paymentSequenceFixture) {
 	order := paymentTestOrder(fixture.ExpiresAt)
 	order.State = fixture.InitialState
 	order.PaymentState = fixture.InitialPayment
+	if fixture.InitialRefund != "" {
+		order.RefundState = fixture.InitialRefund
+	}
 	order.CapturedPaise = fixture.InitialCapturedPaise
 	order.AllocatedRefundPaise = fixture.InitialAllocatedRefundPaise
+	order.RefundedPaise = fixture.InitialRefundedPaise
 	if order.State != StateAwaitingPayment {
 		order.ExpiresAt = nil
 	}
@@ -666,12 +779,32 @@ func runPaymentSequenceFixture(t *testing.T, fixture paymentSequenceFixture) {
 		case "expire":
 			decision = DecidePayment(order, PaymentCommand{
 				Kind: PaymentExpire,
-				Meta: paymentTestMeta(order, step.OccurredAt, false),
+				Meta: paymentExpiryTestMeta(order, step.OccurredAt),
 			})
 		case "cancel":
 			decision = DecideCancellation(order, CancellationCommand{
 				Meta:   paymentTestMeta(order, step.OccurredAt, false),
 				Guards: Guards{CustomerCancelEnabled: true},
+			})
+		case "refund_pending":
+			decision = DecidePayment(order, PaymentCommand{
+				Kind: PaymentApplyFact,
+				Meta: paymentTestMeta(order, step.OccurredAt, true),
+				Fact: &PaymentFact{
+					Kind:          PaymentRefundPending,
+					AmountPaise:   step.AmountPaise,
+					RefundedPaise: step.RefundedPaise,
+				},
+			})
+		case "refund_succeeded":
+			decision = DecidePayment(order, PaymentCommand{
+				Kind: PaymentApplyFact,
+				Meta: paymentTestMeta(order, step.OccurredAt, true),
+				Fact: &PaymentFact{
+					Kind:          PaymentRefundSucceeded,
+					AmountPaise:   step.AmountPaise,
+					RefundedPaise: step.RefundedPaise,
+				},
 			})
 		default:
 			t.Fatalf("unknown fixture step %q", step.Kind)
@@ -709,6 +842,7 @@ func assertPaymentSequenceSnapshot(t *testing.T, before, got OrderFacts, want pa
 	expected.RefundState = want.RefundState
 	expected.CapturedPaise = want.CapturedPaise
 	expected.AllocatedRefundPaise = want.AllocatedRefundPaise
+	expected.RefundedPaise = want.RefundedPaise
 	expected.AmountDuePaise = want.AmountDuePaise
 	expected.WindowBooked = want.WindowBooked
 	expected.PickerTaskExists = want.PickerTaskExists
@@ -777,6 +911,12 @@ func paymentTestMeta(order OrderFacts, occurredAt time.Time, verified bool) Fact
 	return meta
 }
 
+func paymentExpiryTestMeta(order OrderFacts, occurredAt time.Time) FactMetadata {
+	meta := paymentTestMeta(order, occurredAt, false)
+	meta.Producer = "v2-068"
+	return meta
+}
+
 func applyPaymentTestDecision(order OrderFacts, decision Decision) OrderFacts {
 	if decision.NextState != "" {
 		order.State = decision.NextState
@@ -787,6 +927,7 @@ func applyPaymentTestDecision(order OrderFacts, decision Decision) OrderFacts {
 			order.PaymentState = effect.PaymentState
 		case EffectSetRefundState:
 			order.RefundState = effect.RefundState
+			order.RefundedPaise = effect.RefundedPaise
 		case EffectSetCapturedPaise:
 			order.CapturedPaise = effect.AmountPaise
 		case EffectDecreaseAmountDue:

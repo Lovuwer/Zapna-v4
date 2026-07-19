@@ -100,8 +100,15 @@ func TestCustomerProjectionActionsAndRefunds(t *testing.T) {
 		t.Fatalf("terminal CanCancel = true")
 	}
 	order.RefundState = RefundStateRefunded
+	order.CapturedPaise = order.FrozenTotalPaise
+	order.AllocatedRefundPaise = 1000
+	order.RefundedPaise = 1000
 	if got := ProjectCustomer(order, Guards{}); got.RefundStatus != "Refunded" || got.Status != "Delivered" {
 		t.Fatalf("orthogonal statuses = %#v", got)
+	}
+	order.AllocatedRefundPaise = 2000
+	if got := ProjectCustomer(order, Guards{}); got.RefundStatus != "Refund pending" {
+		t.Fatalf("new allocation after prior success refund label = %q", got.RefundStatus)
 	}
 	order.RefundState = RefundStateFailed
 	if got := ProjectCustomer(order, Guards{}); got.RefundStatus != "Refund pending" {

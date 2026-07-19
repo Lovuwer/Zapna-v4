@@ -44,6 +44,7 @@ type OrderFacts struct {
 	AmountDuePaise          int64
 	CapturedPaise           int64
 	AllocatedRefundPaise    int64
+	RefundedPaise           int64
 	Lines                   []LineFacts
 	Timeline                []StatusEventFacts
 }
@@ -64,6 +65,10 @@ func (f OrderFacts) Validate() error {
 		return errors.New("allocated refund paise cannot be negative")
 	case f.AllocatedRefundPaise > f.CapturedPaise:
 		return errors.New("allocated refund paise exceeds captured paise")
+	case f.RefundedPaise < 0:
+		return errors.New("refunded paise cannot be negative")
+	case f.RefundedPaise > f.AllocatedRefundPaise:
+		return errors.New("refunded paise exceeds allocated refund paise")
 	case f.State == StateAwaitingPayment && (f.ExpiresAt == nil || f.ExpiresAt.IsZero()):
 		return errors.New("awaiting payment expiry is required")
 	}

@@ -56,12 +56,18 @@ func TestOrderFactsValidateRejectsInvalidMoney(t *testing.T) {
 		{"negative amount due", func(f *OrderFacts) { f.AmountDuePaise = -1 }, "amount due"},
 		{"negative captured", func(f *OrderFacts) { f.CapturedPaise = -1 }, "captured"},
 		{"negative allocated refund", func(f *OrderFacts) { f.AllocatedRefundPaise = -1 }, "allocated refund"},
+		{"negative refunded", func(f *OrderFacts) { f.RefundedPaise = -1 }, "refunded"},
 		{"negative unit price", func(f *OrderFacts) { f.Lines[0].FrozenUnitPricePaise = -1 }, "unit price"},
 		{"negative line total", func(f *OrderFacts) { f.Lines[0].FrozenLineTotalPaise = -1 }, "line total"},
 		{"overallocated refund", func(f *OrderFacts) {
 			f.CapturedPaise = 10_000
 			f.AllocatedRefundPaise = 10_001
 		}, "exceeds captured"},
+		{"refunded above allocation", func(f *OrderFacts) {
+			f.CapturedPaise = 10_000
+			f.AllocatedRefundPaise = 5_000
+			f.RefundedPaise = 5_001
+		}, "refunded"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

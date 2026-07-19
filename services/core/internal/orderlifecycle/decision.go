@@ -36,6 +36,7 @@ type Effect struct {
 	LineState      LineState
 	PaymentState   PaymentState
 	RefundState    RefundState
+	RefundedPaise  int64
 	OccurredAt     time.Time
 	CompletionKind string
 }
@@ -71,6 +72,9 @@ func (d Decision) Validate() error {
 	for i, effect := range d.Effects {
 		if effect.AmountPaise < 0 {
 			return fmt.Errorf("effect %d contains negative paise", i)
+		}
+		if effect.RefundedPaise < 0 {
+			return fmt.Errorf("effect %d contains negative refunded paise", i)
 		}
 		if effect.Kind == EffectDecreaseAmountDue && effect.AmountPaise == 0 {
 			return fmt.Errorf("effect %d requires a positive decrement", i)

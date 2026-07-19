@@ -4,6 +4,7 @@
   "initial_payment_state": "awaiting_capture",
   "initial_captured_paise": 0,
   "initial_allocated_refund_paise": 0,
+  "initial_refunded_paise": 0,
   "expires_at": "2026-07-19T12:10:00Z",
   "defers_later_picked_to_plan_05": true,
   "steps": [
@@ -20,6 +21,7 @@
         "refund_state": "none",
         "captured_paise": 0,
         "allocated_refund_paise": 0,
+        "refunded_paise": 0,
         "amount_due_paise": 2500,
         "window_booked": false,
         "picker_task_exists": false
@@ -38,6 +40,7 @@
         "refund_state": "none",
         "captured_paise": 2500,
         "allocated_refund_paise": 0,
+        "refunded_paise": 0,
         "amount_due_paise": 2500,
         "window_booked": false,
         "picker_task_exists": false

@@ -18,8 +18,9 @@ const (
 )
 
 type PaymentFact struct {
-	Kind        PaymentFactKind
-	AmountPaise int64
+	Kind          PaymentFactKind
+	AmountPaise   int64
+	RefundedPaise int64
 }
 
 type PaymentCommand struct {
@@ -55,6 +56,9 @@ func DecidePayment(order OrderFacts, command PaymentCommand) Decision {
 		if command.Fact != nil {
 			return reject(ProblemRequestValidationFailed)
 		}
+		if command.Meta.Producer != "v2-068" {
+			return reject(ProblemRequestValidationFailed)
+		}
 		return decidePaymentExpiry(order, command)
 	default:
 		return reject(ProblemRequestValidationFailed)
@@ -81,11 +85,11 @@ func decidePaymentFact(order OrderFacts, command PaymentCommand) Decision {
 		}
 		return accept("", nil, Effect{Kind: EffectSetPaymentState, PaymentState: PaymentStateFailed})
 	case PaymentRefundPending:
-		return decideRefundFact(order, command.Fact.AmountPaise, RefundStatePending)
+		return decideRefundFact(order, *command.Fact)
 	case PaymentRefundSucceeded:
-		return decideRefundFact(order, command.Fact.AmountPaise, RefundStateRefunded)
+		return decideRefundFact(order, *command.Fact)
 	case PaymentRefundFailed:
-		return decideRefundFact(order, command.Fact.AmountPaise, RefundStateFailed)
+		return decideRefundFact(order, *command.Fact)
 	default:
 		return reject(ProblemRequestValidationFailed)
 	}
@@ -135,15 +139,21 @@ func decideCaptureVerified(order OrderFacts, command PaymentCommand) Decision {
 	}
 }
 
-func decideRefundFact(order OrderFacts, amountPaise int64, next RefundState) Decision {
-	if amountPaise <= 0 || amountPaise > order.CapturedPaise {
-		return reject(ProblemRequestValidationFailed)
+func decideRefundFact(order OrderFacts, fact PaymentFact) Decision {
+	next := RefundStatePending
+	if fact.RefundedPaise == order.AllocatedRefundPaise {
+		next = RefundStateRefunded
+	} else if fact.Kind == PaymentRefundFailed {
+		next = RefundStateFailed
 	}
-	if order.PaymentState != PaymentStateCaptured || order.RefundState == next ||
-		order.RefundState == RefundStateRefunded {
-		return reject(ProblemStateInvalidTransition)
+	if order.RefundState == next && order.RefundedPaise == fact.RefundedPaise {
+		return accept("", nil)
 	}
-	return accept("", nil, Effect{Kind: EffectSetRefundState, RefundState: next})
+	return accept("", nil, Effect{
+		Kind:          EffectSetRefundState,
+		RefundState:   next,
+		RefundedPaise: fact.RefundedPaise,
+	})
 }
 
 func decidePaymentExpiry(order OrderFacts, command PaymentCommand) Decision {
@@ -185,6 +195,7 @@ func validPaymentProjection(order OrderFacts, fact *PaymentFact) bool {
 		return order.PaymentState == PaymentStateNotRequired &&
 			order.CapturedPaise == 0 &&
 			order.AllocatedRefundPaise == 0 &&
+			order.RefundedPaise == 0 &&
 			order.RefundState == RefundStateNone
 	case PaymentModeRazorpay:
 	default:
@@ -194,7 +205,7 @@ func validPaymentProjection(order OrderFacts, fact *PaymentFact) bool {
 	switch order.PaymentState {
 	case PaymentStateAwaitingCapture, PaymentStateFailed:
 		if order.CapturedPaise != 0 || order.AllocatedRefundPaise != 0 ||
-			order.RefundState != RefundStateNone {
+			order.RefundedPaise != 0 || order.RefundState != RefundStateNone {
 			return false
 		}
 	case PaymentStateCaptured:
@@ -213,16 +224,26 @@ func validPaymentProjection(order OrderFacts, fact *PaymentFact) bool {
 
 	switch fact.Kind {
 	case PaymentCaptureFailed:
-		return order.PaymentState == PaymentStateAwaitingCapture
+		return order.PaymentState == PaymentStateAwaitingCapture && fact.RefundedPaise == 0
 	case PaymentCaptureVerified:
 		return order.CapturedPaise == 0 &&
+			fact.RefundedPaise == 0 &&
 			(order.PaymentState == PaymentStateAwaitingCapture || order.PaymentState == PaymentStateFailed)
 	case PaymentRefundPending, PaymentRefundSucceeded, PaymentRefundFailed:
-		return order.PaymentState == PaymentStateCaptured &&
-			order.CapturedPaise > 0 &&
-			order.AllocatedRefundPaise > 0 &&
-			fact.AmountPaise > 0 &&
-			fact.AmountPaise <= order.AllocatedRefundPaise
+		if order.PaymentState != PaymentStateCaptured ||
+			order.CapturedPaise <= 0 ||
+			order.AllocatedRefundPaise <= 0 ||
+			fact.AmountPaise <= 0 ||
+			fact.AmountPaise > order.AllocatedRefundPaise ||
+			fact.RefundedPaise < order.RefundedPaise ||
+			fact.RefundedPaise > order.AllocatedRefundPaise {
+			return false
+		}
+		if fact.Kind != PaymentRefundSucceeded {
+			return fact.RefundedPaise == order.RefundedPaise
+		}
+		increase := fact.RefundedPaise - order.RefundedPaise
+		return increase == 0 || increase == fact.AmountPaise
 	default:
 		return true
 	}
