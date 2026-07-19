@@ -792,6 +792,85 @@
         "guards":{"CustomerCancelEnabled":false,"ReorderEnabled":true},
         "expected":{"Allowed":true,"RejectionCode":"","SourceOrderID":"order-refund-projection"}
       }
+    },
+    {
+      "name":"sequential refund obligations compose through immutable snapshots",
+      "initial":{
+        "OrderID":"order-sequential-refunds","Version":1,"State":"cancelled","PaymentMode":"razorpay","PaymentState":"captured","RefundState":"none","FulfilmentMode":"delivery",
+        "ExpiresAt":null,"FirstPickedAt":null,"CODCollectedAt":null,"PickupPaymentReceivedAt":null,"PickingReleaseAt":"2026-07-19T16:00:00Z",
+        "PickerTaskExists":false,"WindowBooked":false,"FrozenTotalPaise":2500,"FrozenDeliveryFeePaise":500,"AmountDuePaise":2500,"CapturedPaise":2500,"AllocatedRefundPaise":1000,"RefundedPaise":0,
+        "Lines":[{"LineID":"line-1","ProductName":"Rice","Revision":1,"State":"pending","Quantity":1,"FrozenUnitPricePaise":2000,"FrozenLineTotalPaise":2000}],"Timeline":[]
+      },
+      "operations":[
+        {
+          "operation":"payment",
+          "payment":{"Kind":"apply_fact","Meta":{"FactID":"refund-1-pending","Producer":"v2-012","SourceAggregateID":"refund-1","SourceVersion":1,"ExpectedOrderVersion":1,"OccurredAt":"2026-07-19T16:01:00Z","VerifiedAt":"2026-07-19T16:01:00Z"},"Fact":{"Kind":"refund_pending","AmountPaise":1000,"RefundedPaise":0}},
+          "expected":{"Accepted":true,"Effects":[{"Kind":"set_refund_state","RefundState":"refund_pending","RefundedPaise":0}]},
+          "snapshot":{
+            "OrderID":"order-sequential-refunds","Version":2,"State":"cancelled","PaymentMode":"razorpay","PaymentState":"captured","RefundState":"refund_pending","FulfilmentMode":"delivery",
+            "ExpiresAt":null,"FirstPickedAt":null,"CODCollectedAt":null,"PickupPaymentReceivedAt":null,"PickingReleaseAt":"2026-07-19T16:00:00Z",
+            "PickerTaskExists":false,"WindowBooked":false,"FrozenTotalPaise":2500,"FrozenDeliveryFeePaise":500,"AmountDuePaise":2500,"CapturedPaise":2500,"AllocatedRefundPaise":1000,"RefundedPaise":0,
+            "Lines":[{"LineID":"line-1","ProductName":"Rice","Revision":1,"State":"pending","Quantity":1,"FrozenUnitPricePaise":2000,"FrozenLineTotalPaise":2000}],"Timeline":[]
+          }
+        },
+        {
+          "operation":"payment",
+          "payment":{"Kind":"apply_fact","Meta":{"FactID":"refund-1-succeeded","Producer":"v2-012","SourceAggregateID":"refund-1","SourceVersion":2,"ExpectedOrderVersion":2,"OccurredAt":"2026-07-19T16:02:00Z","VerifiedAt":"2026-07-19T16:02:00Z"},"Fact":{"Kind":"refund_succeeded","AmountPaise":1000,"RefundedPaise":1000}},
+          "expected":{"Accepted":true,"Effects":[{"Kind":"set_refund_state","RefundState":"refunded","RefundedPaise":1000}]},
+          "snapshot":{
+            "OrderID":"order-sequential-refunds","Version":3,"State":"cancelled","PaymentMode":"razorpay","PaymentState":"captured","RefundState":"refunded","FulfilmentMode":"delivery",
+            "ExpiresAt":null,"FirstPickedAt":null,"CODCollectedAt":null,"PickupPaymentReceivedAt":null,"PickingReleaseAt":"2026-07-19T16:00:00Z",
+            "PickerTaskExists":false,"WindowBooked":false,"FrozenTotalPaise":2500,"FrozenDeliveryFeePaise":500,"AmountDuePaise":2500,"CapturedPaise":2500,"AllocatedRefundPaise":1000,"RefundedPaise":1000,
+            "Lines":[{"LineID":"line-1","ProductName":"Rice","Revision":1,"State":"pending","Quantity":1,"FrozenUnitPricePaise":2000,"FrozenLineTotalPaise":2000}],"Timeline":[]
+          }
+        },
+        {
+          "operation":"payment",
+          "input_snapshot":{
+            "OrderID":"order-sequential-refunds","Version":4,"State":"cancelled","PaymentMode":"razorpay","PaymentState":"captured","RefundState":"refunded","FulfilmentMode":"delivery",
+            "ExpiresAt":null,"FirstPickedAt":null,"CODCollectedAt":null,"PickupPaymentReceivedAt":null,"PickingReleaseAt":"2026-07-19T16:00:00Z",
+            "PickerTaskExists":false,"WindowBooked":false,"FrozenTotalPaise":2500,"FrozenDeliveryFeePaise":500,"AmountDuePaise":2500,"CapturedPaise":2500,"AllocatedRefundPaise":2000,"RefundedPaise":1000,
+            "Lines":[{"LineID":"line-1","ProductName":"Rice","Revision":1,"State":"pending","Quantity":1,"FrozenUnitPricePaise":2000,"FrozenLineTotalPaise":2000}],"Timeline":[]
+          },
+          "payment":{"Kind":"apply_fact","Meta":{"FactID":"refund-2-pending","Producer":"v2-012","SourceAggregateID":"refund-2","SourceVersion":1,"ExpectedOrderVersion":4,"OccurredAt":"2026-07-19T16:03:00Z","VerifiedAt":"2026-07-19T16:03:00Z"},"Fact":{"Kind":"refund_pending","AmountPaise":1000,"RefundedPaise":1000}},
+          "expected":{"Accepted":true,"Effects":[{"Kind":"set_refund_state","RefundState":"refund_pending","RefundedPaise":1000}]},
+          "snapshot":{
+            "OrderID":"order-sequential-refunds","Version":5,"State":"cancelled","PaymentMode":"razorpay","PaymentState":"captured","RefundState":"refund_pending","FulfilmentMode":"delivery",
+            "ExpiresAt":null,"FirstPickedAt":null,"CODCollectedAt":null,"PickupPaymentReceivedAt":null,"PickingReleaseAt":"2026-07-19T16:00:00Z",
+            "PickerTaskExists":false,"WindowBooked":false,"FrozenTotalPaise":2500,"FrozenDeliveryFeePaise":500,"AmountDuePaise":2500,"CapturedPaise":2500,"AllocatedRefundPaise":2000,"RefundedPaise":1000,
+            "Lines":[{"LineID":"line-1","ProductName":"Rice","Revision":1,"State":"pending","Quantity":1,"FrozenUnitPricePaise":2000,"FrozenLineTotalPaise":2000}],"Timeline":[]
+          },
+          "customer_projection":{
+            "guards":{"CustomerCancelEnabled":true,"ReorderEnabled":true},
+            "expected":{
+              "OrderID":"order-sequential-refunds","Version":5,"Status":"Cancelled","RefundStatus":"Refund pending",
+              "Actions":{"CanCancel":false,"CanReorder":true},
+              "Lines":[{"ProductName":"Rice","Quantity":1,"UnitPricePaise":2000,"LineTotalPaise":2000,"Status":"Pending"}],
+              "Timeline":[]
+            }
+          }
+        },
+        {
+          "operation":"payment",
+          "payment":{"Kind":"apply_fact","Meta":{"FactID":"refund-2-succeeded","Producer":"v2-012","SourceAggregateID":"refund-2","SourceVersion":2,"ExpectedOrderVersion":5,"OccurredAt":"2026-07-19T16:04:00Z","VerifiedAt":"2026-07-19T16:04:00Z"},"Fact":{"Kind":"refund_succeeded","AmountPaise":1000,"RefundedPaise":2000}},
+          "expected":{"Accepted":true,"Effects":[{"Kind":"set_refund_state","RefundState":"refunded","RefundedPaise":2000}]},
+          "snapshot":{
+            "OrderID":"order-sequential-refunds","Version":6,"State":"cancelled","PaymentMode":"razorpay","PaymentState":"captured","RefundState":"refunded","FulfilmentMode":"delivery",
+            "ExpiresAt":null,"FirstPickedAt":null,"CODCollectedAt":null,"PickupPaymentReceivedAt":null,"PickingReleaseAt":"2026-07-19T16:00:00Z",
+            "PickerTaskExists":false,"WindowBooked":false,"FrozenTotalPaise":2500,"FrozenDeliveryFeePaise":500,"AmountDuePaise":2500,"CapturedPaise":2500,"AllocatedRefundPaise":2000,"RefundedPaise":2000,
+            "Lines":[{"LineID":"line-1","ProductName":"Rice","Revision":1,"State":"pending","Quantity":1,"FrozenUnitPricePaise":2000,"FrozenLineTotalPaise":2000}],"Timeline":[]
+          },
+          "customer_projection":{
+            "guards":{"CustomerCancelEnabled":true,"ReorderEnabled":true},
+            "expected":{
+              "OrderID":"order-sequential-refunds","Version":6,"Status":"Cancelled","RefundStatus":"Refunded",
+              "Actions":{"CanCancel":false,"CanReorder":true},
+              "Lines":[{"ProductName":"Rice","Quantity":1,"UnitPricePaise":2000,"LineTotalPaise":2000,"Status":"Pending"}],
+              "Timeline":[]
+            }
+          }
+        }
+      ]
     }
   ]
 }

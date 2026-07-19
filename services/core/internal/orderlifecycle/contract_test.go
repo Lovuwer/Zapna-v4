@@ -34,13 +34,15 @@ type contractReorderCheck struct {
 }
 
 type contractStep struct {
-	Operation    string                  `json:"operation"`
-	Payment      *ol.PaymentCommand      `json:"payment,omitempty"`
-	Cancellation *ol.CancellationCommand `json:"cancellation,omitempty"`
-	Picking      *ol.PickingCommand      `json:"picking,omitempty"`
-	Fulfilment   *ol.FulfilmentCommand   `json:"fulfilment,omitempty"`
-	Expected     ol.Decision             `json:"expected"`
-	Snapshot     ol.OrderFacts           `json:"snapshot"`
+	Operation          string                   `json:"operation"`
+	InputSnapshot      *ol.OrderFacts           `json:"input_snapshot,omitempty"`
+	Payment            *ol.PaymentCommand       `json:"payment,omitempty"`
+	Cancellation       *ol.CancellationCommand  `json:"cancellation,omitempty"`
+	Picking            *ol.PickingCommand       `json:"picking,omitempty"`
+	Fulfilment         *ol.FulfilmentCommand    `json:"fulfilment,omitempty"`
+	Expected           ol.Decision              `json:"expected"`
+	Snapshot           ol.OrderFacts            `json:"snapshot"`
+	CustomerProjection *contractProjectionCheck `json:"customer_projection,omitempty"`
 }
 
 func TestCrossSliceContractFixtures(t *testing.T) {
@@ -85,21 +87,80 @@ func TestCrossSliceContractFixtures(t *testing.T) {
 		"razorpay_delivery_completion",
 		"capture_failed",
 		"refund_pending_projection",
+		"aggregate_refund_pending_projection",
+		"aggregate_refund_complete_projection",
+		"sequential_refund_handoff",
 		"project_customer",
 		"evaluate_reorder",
+		"payment_order:capture_before_expiry",
+		"payment_order:expiry_before_capture",
+		"cancellation_order:cancel_before_first_picked",
+		"cancellation_order:first_picked_before_cancel",
+		"refund_trigger:late_capture_after_closed_order",
+		"refund_trigger:customer_cancel_before_first_picked",
+		"refund_trigger:picker_line_unavailable",
+		"refund_trigger:all_lines_unavailable",
 	})
 }
 
 func runContractScenario(t *testing.T, scenario contractScenario, coverage map[string]bool) {
 	t.Helper()
 	order := scenario.Initial
+	var sequence struct {
+		captureBeforeExpiry bool
+		expiryBeforeCapture bool
+		cancelBeforePicked  bool
+		firstPicked         bool
+		refundPending       int
+		refundSucceeded     int
+		allocationSnapshot  bool
+	}
 	for i, step := range scenario.Operations {
+		if step.InputSnapshot != nil {
+			order = acceptAllocationSnapshot(t, order, *step.InputSnapshot)
+			sequence.allocationSnapshot = true
+		}
 		before := order
 		got := decideContractStep(t, order, step)
 		if !reflect.DeepEqual(got, step.Expected) {
 			t.Fatalf("step %d decision = %#v, want %#v", i, got, step.Expected)
 		}
 		recordContractCoverage(coverage, before, step, got)
+		switch {
+		case step.Payment != nil && step.Payment.Kind == ol.PaymentExpire &&
+			sequence.captureBeforeExpiry && !got.Accepted:
+			coverage["payment_order:capture_before_expiry"] = true
+		case step.Payment != nil && step.Payment.Fact != nil &&
+			step.Payment.Fact.Kind == ol.PaymentCaptureVerified:
+			if got.Accepted && before.State == ol.StateAwaitingPayment && got.NextState == ol.StateScheduled {
+				sequence.captureBeforeExpiry = true
+			}
+			if got.Accepted && sequence.expiryBeforeCapture && before.State == ol.StatePaymentExpired {
+				coverage["payment_order:expiry_before_capture"] = true
+			}
+		case step.Payment != nil && step.Payment.Kind == ol.PaymentExpire &&
+			got.Accepted && got.NextState == ol.StatePaymentExpired:
+			sequence.expiryBeforeCapture = true
+		case step.Cancellation != nil && got.Accepted && got.NextState == ol.StateCancelled:
+			sequence.cancelBeforePicked = true
+		case step.Cancellation != nil && sequence.firstPicked && !got.Accepted &&
+			got.RejectionCode == ol.ProblemCancellationWindowClosed:
+			coverage["cancellation_order:first_picked_before_cancel"] = true
+		case step.Picking != nil && step.Picking.Fact.Kind == ol.PickingPickerClaimed &&
+			sequence.cancelBeforePicked && !got.Accepted:
+			coverage["cancellation_order:cancel_before_first_picked"] = true
+		case step.Picking != nil && step.Picking.Fact.Kind == ol.PickingLinePicked &&
+			got.Accepted && before.FirstPickedAt == nil:
+			sequence.firstPicked = true
+		}
+		if step.Payment != nil && step.Payment.Fact != nil && got.Accepted {
+			switch step.Payment.Fact.Kind {
+			case ol.PaymentRefundPending:
+				sequence.refundPending++
+			case ol.PaymentRefundSucceeded:
+				sequence.refundSucceeded++
+			}
+		}
 		if got.Accepted {
 			order = applyContractDecision(order, got, step)
 			order.Version++
@@ -110,17 +171,16 @@ func runContractScenario(t *testing.T, scenario contractScenario, coverage map[s
 		if !got.Accepted && !reflect.DeepEqual(order, before) {
 			t.Fatalf("step %d rejected operation mutated snapshot", i)
 		}
+		if step.CustomerProjection != nil {
+			checkContractProjection(t, order, *step.CustomerProjection, coverage)
+		}
+	}
+	if sequence.allocationSnapshot && sequence.refundPending == 2 && sequence.refundSucceeded == 2 {
+		coverage["sequential_refund_handoff"] = true
 	}
 	before := order
 	if scenario.CustomerProjection != nil {
-		got := ol.ProjectCustomer(order, scenario.CustomerProjection.Guards)
-		if !reflect.DeepEqual(got, scenario.CustomerProjection.Expected) {
-			t.Fatalf("customer projection = %#v, want %#v", got, scenario.CustomerProjection.Expected)
-		}
-		coverage["project_customer"] = true
-		if got.RefundStatus == "Refund pending" {
-			coverage["refund_pending_projection"] = true
-		}
+		checkContractProjection(t, order, *scenario.CustomerProjection, coverage)
 	}
 	if scenario.Reorder != nil {
 		got := ol.EvaluateReorder(order, scenario.Reorder.Guards)
@@ -134,9 +194,45 @@ func runContractScenario(t *testing.T, scenario contractScenario, coverage map[s
 	}
 }
 
+func acceptAllocationSnapshot(t *testing.T, current, next ol.OrderFacts) ol.OrderFacts {
+	t.Helper()
+	want := current
+	want.Version++
+	want.AllocatedRefundPaise = next.AllocatedRefundPaise
+	if next.AllocatedRefundPaise <= current.AllocatedRefundPaise ||
+		!reflect.DeepEqual(next, want) {
+		t.Fatalf("allocation handoff snapshot = %#v, want only version and allocated refund paise to advance from %#v", next, current)
+	}
+	return next
+}
+
+func checkContractProjection(t *testing.T, order ol.OrderFacts, check contractProjectionCheck, coverage map[string]bool) {
+	t.Helper()
+	got := ol.ProjectCustomer(order, check.Guards)
+	if !reflect.DeepEqual(got, check.Expected) {
+		t.Fatalf("customer projection = %#v, want %#v", got, check.Expected)
+	}
+	coverage["project_customer"] = true
+	if got.RefundStatus == "Refund pending" {
+		coverage["refund_pending_projection"] = true
+		if order.AllocatedRefundPaise > order.RefundedPaise {
+			coverage["aggregate_refund_pending_projection"] = true
+		}
+	}
+	if got.RefundStatus == "Refunded" && order.AllocatedRefundPaise > 0 &&
+		order.AllocatedRefundPaise == order.RefundedPaise {
+		coverage["aggregate_refund_complete_projection"] = true
+	}
+}
+
 func recordContractCoverage(coverage map[string]bool, before ol.OrderFacts, step contractStep, got ol.Decision) {
 	if !got.Accepted {
 		return
+	}
+	for _, effect := range got.Effects {
+		if effect.Kind == ol.EffectRequestRefundIntent {
+			coverage["refund_trigger:"+effect.RefundTrigger] = true
+		}
 	}
 	if step.Payment != nil && step.Payment.Fact != nil &&
 		step.Payment.Fact.Kind == ol.PaymentCaptureFailed {
@@ -233,6 +329,7 @@ func applyContractDecision(order ol.OrderFacts, decision ol.Decision, step contr
 			order.PaymentState = effect.PaymentState
 		case ol.EffectSetRefundState:
 			order.RefundState = effect.RefundState
+			order.RefundedPaise = effect.RefundedPaise
 		case ol.EffectSetCapturedPaise:
 			order.CapturedPaise = effect.AmountPaise
 		case ol.EffectSetFirstPickedAt:
