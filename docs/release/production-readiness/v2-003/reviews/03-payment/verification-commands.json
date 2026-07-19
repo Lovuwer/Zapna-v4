@@ -2,7 +2,7 @@
   "schema_version": "verification-commands.v1",
   "spec_id": "V2-003",
   "plan": "V2-003-03-payment-refund-expiry-cancellation-decisions",
-  "generated_at": "2026-07-19T18:09:08Z",
+  "generated_at": "2026-07-19T18:32:38Z",
   "execution": {
     "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
     "project": "project-af259118-12be-4c1f-ad9",
@@ -11,54 +11,44 @@
     "machine_type": "e2-standard-2",
     "remote_repo": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387",
     "remote_git_base_sha": "371c38784ee0fd36a605e6d319a556f275f8c4a2",
-    "local_head_sha_before_commit": "04b3d1db79da0e59f5d3ebb15795080827b9cbce",
-    "source_manifest_sha256": "45910e6f089ea8080c458cc237adeb3b0350f0b7b13f281465b34002bcbcea67",
-    "source_manifest_note": "The manifest identifies the exact seven owned source and fixture files committed with this evidence; embedding the resulting commit SHA in the same commit would be self-referential.",
+    "reviewed_head_sha": "981011329545b076b2678774f84739776c6c9b93",
+    "source_manifest_sha256": "67b4c7c74bc882084b136b4c15c5da60fa5021b7ecc349332d0d8ee5936d0af9",
     "cache_state": {
       "gomodcache": "/home/jtkongogle25_gmail_com/go/pkg/mod",
       "gomodcache_size": "7.1G",
       "gocache": "/home/jtkongogle25_gmail_com/.cache/go-build",
       "gocache_size": "7.8G",
-      "observation": "Default retained Go module and build caches stayed enabled. No cache clean, cache disablement, dependency reinstall, or local build/test command ran."
+      "observation": "Default retained Go caches stayed enabled. No cache clean, cache disablement, dependency reinstall, or local build/test command ran."
     }
   },
   "commands": [
     {
-      "phase": "preflight",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387 && git rev-parse HEAD && git status --short && cd services/core && go env GOMODCACHE GOCACHE",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "The retained snapshot was present at base 371c38784ee0fd36a605e6d319a556f275f8c4a2; the existing untracked orderlifecycle package was the Plan 01 handoff.",
-      "artifacts": []
-    },
-    {
-      "phase": "red",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && /usr/bin/time -f \"ELAPSED=%e EXIT=%x\" go test ./internal/orderlifecycle -run \"TestDecidePayment|TestDecideCustomerCancellation|TestPaymentCancellationSequences\"",
+      "phase": "review_red",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && /usr/bin/time -f \"ELAPSED=%e EXIT=%x\" go test ./internal/orderlifecycle -run \"TestDecidePaymentCaptureAtOrAfterExpiry|TestDecidePaymentProjectionValidation|TestPaymentCancellationSequences\"",
       "exit_code": 1,
       "result": "expected_failure",
-      "summary": "Compilation failed because DecidePayment, DecideCancellation, and their command/fact types did not exist; elapsed 1.50s.",
+      "summary": "Elapsed 0.81s. Exact-deadline and after-deadline verified capture returned state.invalid_transition; malformed capture and refund projections were accepted. Strengthened replay fixtures already enforced zero effects and unchanged full snapshots.",
       "artifacts": [
         "services/core/internal/orderlifecycle/payment_test.go",
+        "services/core/internal/orderlifecycle/testdata/payment"
+      ]
+    },
+    {
+      "phase": "review_red",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && /usr/bin/time -f \"ELAPSED=%e EXIT=%x\" go test ./internal/orderlifecycle -run \"TestDecideCustomerCancellationRejects/invalid_manual_payment_projection\"",
+      "exit_code": 1,
+      "result": "expected_failure",
+      "summary": "Elapsed 1.00s. Customer cancellation accepted an impossible manual-payment projection before the shared validator was applied.",
+      "artifacts": [
         "services/core/internal/orderlifecycle/cancellation_test.go"
       ]
     },
     {
-      "phase": "green",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387 && gofmt -w services/core/internal/orderlifecycle/payment.go services/core/internal/orderlifecycle/payment_test.go services/core/internal/orderlifecycle/cancellation.go services/core/internal/orderlifecycle/cancellation_test.go && cd services/core && /usr/bin/time -f \"ELAPSED=%e EXIT=%x\" go test ./internal/orderlifecycle -run \"TestDecidePayment|TestDecideCustomerCancellation|TestPaymentCancellationSequences\"",
-      "exit_code": 1,
-      "result": "expected_repair",
-      "summary": "All production-focused cases passed, while the cancellation sequence exposed a fixture-loader setup error: initial payment_state captured did not seed CapturedPaise. Elapsed 1.55s.",
-      "artifacts": [
-        "services/core/internal/orderlifecycle/testdata/payment/cancel_before_first_picked.json",
-        "services/core/internal/orderlifecycle/payment_test.go"
-      ]
-    },
-    {
-      "phase": "green",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387 && gofmt -w services/core/internal/orderlifecycle/payment_test.go && cd services/core && /usr/bin/time -f \"ELAPSED=%e EXIT=%x\" go test ./internal/orderlifecycle -run \"TestDecidePayment|TestDecideCustomerCancellation|TestPaymentCancellationSequences\"",
+      "phase": "repair_green",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387 && gofmt -w services/core/internal/orderlifecycle/payment.go && cd services/core && /usr/bin/time -f \"ELAPSED=%e EXIT=%x\" go test ./internal/orderlifecycle -run \"TestDecidePayment|TestDecideCustomerCancellation|TestPaymentCancellationSequences\"",
       "exit_code": 0,
       "result": "passed",
-      "summary": "All focused payment, refund, expiry, cancellation, validation, snapshot, and sequence tests passed; package 0.006s, elapsed 0.76s.",
+      "summary": "Final-source focused payment, expiry, cancellation, projection validation, full-snapshot fixture, and replay tests passed; package 0.009s, elapsed 0.90s.",
       "artifacts": []
     },
     {
@@ -66,47 +56,23 @@
       "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && /usr/bin/time -f \"ELAPSED=%e EXIT=%x\" go test ./internal/orderlifecycle -run \"TestDecidePayment|TestDecideCustomerCancellation|TestPaymentCancellationSequences\"",
       "exit_code": 0,
       "result": "passed",
-      "summary": "The identical focused command reported (cached), package cached, elapsed 0.17s.",
-      "artifacts": []
-    },
-    {
-      "phase": "cache_observation",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && modcache=$(go env GOMODCACHE); gocache=$(go env GOCACHE); printf \"GOMODCACHE=%s\\nGOCACHE=%s\\n\" \"$modcache\" \"$gocache\"; du -sh \"$modcache\" \"$gocache\"",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "Retained caches were present: GOMODCACHE 7.1G and GOCACHE 7.8G.",
+      "summary": "The identical final-source focused command reported (cached), elapsed 0.17s.",
       "artifacts": []
     },
     {
       "phase": "final",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && files=$(gofmt -l internal/orderlifecycle/*.go); test -z \"$files\" || { printf \"%s\\n\" \"$files\"; exit 1; }",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && modcache=$(go env GOMODCACHE); gocache=$(go env GOCACHE); printf \"GOMODCACHE=%s\\nGOCACHE=%s\\n\" \"$modcache\" \"$gocache\"; du -sh \"$modcache\" \"$gocache\"; files=$(gofmt -l internal/orderlifecycle/*.go); test -z \"$files\" || { printf \"%s\\n\" \"$files\"; exit 1; }; /usr/bin/time -f \"TEST_ELAPSED=%e USER=%U SYS=%S MAXRSS_KB=%M EXIT=%x\" go test ./internal/orderlifecycle -count=1; /usr/bin/time -f \"VET_ELAPSED=%e USER=%U SYS=%S MAXRSS_KB=%M EXIT=%x\" go vet ./internal/orderlifecycle",
       "exit_code": 0,
       "result": "passed",
-      "summary": "gofmt reported no unformatted Go files in the package.",
-      "artifacts": []
-    },
-    {
-      "phase": "final",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && /usr/bin/time -f \"ELAPSED=%e USER=%U SYS=%S MAXRSS_KB=%M EXIT=%x\" go test ./internal/orderlifecycle -count=1",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "Fresh full orderlifecycle package tests passed; package 0.006s, elapsed 0.39s, max RSS 83852 KiB.",
-      "artifacts": []
-    },
-    {
-      "phase": "final",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && /usr/bin/time -f \"ELAPSED=%e USER=%U SYS=%S MAXRSS_KB=%M EXIT=%x\" go vet ./internal/orderlifecycle",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "go vet completed with no findings; elapsed 0.29s, max RSS 22920 KiB.",
+      "summary": "GOMODCACHE was 7.1G and GOCACHE 7.8G; gofmt reported no files; fresh package tests passed in package 0.007s / elapsed 0.39s / max RSS 83808 KiB; go vet had no findings in 0.22s / max RSS 22304 KiB.",
       "artifacts": []
     },
     {
       "phase": "integrity",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387 && { printf \"%s\\0\" services/core/internal/orderlifecycle/payment.go services/core/internal/orderlifecycle/payment_test.go services/core/internal/orderlifecycle/cancellation.go services/core/internal/orderlifecycle/cancellation_test.go; find services/core/internal/orderlifecycle/testdata/payment -type f -print0 | sort -z; } | xargs -0 sha256sum | tee /tmp/v2-003-plan03-source-manifest.sha256 | sha256sum",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387 && { printf \"%s\\0\" services/core/internal/orderlifecycle/payment.go services/core/internal/orderlifecycle/payment_test.go services/core/internal/orderlifecycle/cancellation.go services/core/internal/orderlifecycle/cancellation_test.go; find services/core/internal/orderlifecycle/testdata/payment -type f -print0 | sort -z; } | xargs -0 sha256sum | tee /tmp/v2-003-plan03-repair-source-manifest.sha256 | sha256sum",
       "exit_code": 0,
       "result": "passed",
-      "summary": "The exact owned-source manifest SHA-256 was 45910e6f089ea8080c458cc237adeb3b0350f0b7b13f281465b34002bcbcea67; local and remote per-file SHA-256 values matched.",
+      "summary": "The exact seven-file source manifest SHA-256 was 67b4c7c74bc882084b136b4c15c5da60fa5021b7ecc349332d0d8ee5936d0af9; every local per-file SHA-256 matched the worker manifest.",
       "artifacts": [
         "services/core/internal/orderlifecycle/payment.go",
         "services/core/internal/orderlifecycle/payment_test.go",
@@ -114,6 +80,15 @@
         "services/core/internal/orderlifecycle/cancellation_test.go",
         "services/core/internal/orderlifecycle/testdata/payment"
       ]
+    },
+    {
+      "phase": "binding",
+      "command": "git diff --check",
+      "execution": "local_git_only",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "No whitespace errors were reported before the evidence-binding commit.",
+      "artifacts": []
     }
   ]
 }
