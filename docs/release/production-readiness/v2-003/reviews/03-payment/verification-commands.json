@@ -2,280 +2,30 @@
   "schema_version": "verification-commands.v1",
   "spec_id": "V2-003",
   "plan": "V2-003-03-payment-refund-expiry-cancellation-decisions",
-  "generated_at": "2026-07-19T21:41:01Z",
+  "generated_at": "2026-07-19T22:00:32.014881858Z",
   "execution": {
     "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
-    "project": "project-af259118-12be-4c1f-ad9",
-    "zone": "asia-south1-a",
     "instance": "zapna-v2-029-test",
     "machine_type": "e2-standard-2",
     "remote_repo": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387",
-    "remote_git_base_sha": "371c38784ee0fd36a605e6d319a556f275f8c4a2",
-    "reviewed_head_sha": "db5907e8e5d7459af9538eb2a763ccd05c14793d",
-    "source_manifest_sha256": "04e02bd5810ea96339175c2fa657f30cc20027d023a64c29e986608685a563b8",
-    "cache_state": {
-      "gomodcache": "/home/jtkongogle25_gmail_com/go/pkg/mod",
-      "gomodcache_size": "7.1G",
-      "gocache": "/home/jtkongogle25_gmail_com/.cache/go-build",
-      "gocache_size": "7.9G",
-      "observation": "Default retained Go caches stayed enabled. No cache clean, cache disablement, dependency reinstall, or local build/test command ran."
-    }
+    "reviewed_head_sha": "cf6905dfcebd6ef6e83a6db4222b968e906b5db1",
+    "cache_state": "retained GOMODCACHE and GOCACHE enabled; no cache clean",
+    "typescript_execution": "not_invoked"
   },
   "commands": [
     {
-      "phase": "review_red",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && /usr/bin/time -f \"ELAPSED=%e EXIT=%x\" go test ./internal/orderlifecycle -run \"TestDecidePaymentCaptureAtOrAfterExpiry|TestDecidePaymentProjectionValidation|TestPaymentCancellationSequences\"",
-      "exit_code": 1,
-      "result": "expected_failure",
-      "summary": "Elapsed 0.81s. Exact-deadline and after-deadline verified capture returned state.invalid_transition; malformed capture and refund projections were accepted. Strengthened replay fixtures already enforced zero effects and unchanged full snapshots.",
-      "artifacts": [
-        "services/core/internal/orderlifecycle/payment_test.go",
-        "services/core/internal/orderlifecycle/testdata/payment"
-      ]
-    },
-    {
-      "phase": "review_red",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && /usr/bin/time -f \"ELAPSED=%e EXIT=%x\" go test ./internal/orderlifecycle -run \"TestDecideCustomerCancellationRejects/invalid_manual_payment_projection\"",
-      "exit_code": 1,
-      "result": "expected_failure",
-      "summary": "Elapsed 1.00s. Customer cancellation accepted an impossible manual-payment projection before the shared validator was applied.",
-      "artifacts": [
-        "services/core/internal/orderlifecycle/cancellation_test.go"
-      ]
-    },
-    {
-      "phase": "repair_green",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387 && gofmt -w services/core/internal/orderlifecycle/payment.go && cd services/core && /usr/bin/time -f \"ELAPSED=%e EXIT=%x\" go test ./internal/orderlifecycle -run \"TestDecidePayment|TestDecideCustomerCancellation|TestPaymentCancellationSequences\"",
+      "phase": "fresh_slice",
+      "command": "go test ./internal/orderlifecycle -run \"TestDecidePayment|TestValidPaymentProjection|TestPaymentCancellationSequences|TestDecideCustomerCancellation\" -count=1",
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core",
+      "started_at": "2026-07-19T22:00:31.597015498Z",
+      "completed_at": "2026-07-19T22:00:32.014881858Z",
       "exit_code": 0,
-      "result": "passed",
-      "summary": "Final-source focused payment, expiry, cancellation, projection validation, full-snapshot fixture, and replay tests passed; package 0.009s, elapsed 0.90s.",
-      "artifacts": []
-    },
-    {
-      "phase": "cache_confirmation",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && /usr/bin/time -f \"ELAPSED=%e EXIT=%x\" go test ./internal/orderlifecycle -run \"TestDecidePayment|TestDecideCustomerCancellation|TestPaymentCancellationSequences\"",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "The identical final-source focused command reported (cached), elapsed 0.17s.",
-      "artifacts": []
-    },
-    {
-      "phase": "final",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && modcache=$(go env GOMODCACHE); gocache=$(go env GOCACHE); printf \"GOMODCACHE=%s\\nGOCACHE=%s\\n\" \"$modcache\" \"$gocache\"; du -sh \"$modcache\" \"$gocache\"; files=$(gofmt -l internal/orderlifecycle/*.go); test -z \"$files\" || { printf \"%s\\n\" \"$files\"; exit 1; }; /usr/bin/time -f \"TEST_ELAPSED=%e USER=%U SYS=%S MAXRSS_KB=%M EXIT=%x\" go test ./internal/orderlifecycle -count=1; /usr/bin/time -f \"VET_ELAPSED=%e USER=%U SYS=%S MAXRSS_KB=%M EXIT=%x\" go vet ./internal/orderlifecycle",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "GOMODCACHE was 7.1G and GOCACHE 7.8G; gofmt reported no files; fresh package tests passed in package 0.007s / elapsed 0.39s / max RSS 83808 KiB; go vet had no findings in 0.22s / max RSS 22304 KiB.",
-      "artifacts": []
-    },
-    {
-      "phase": "integrity",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387 && { printf \"%s\\0\" services/core/internal/orderlifecycle/payment.go services/core/internal/orderlifecycle/payment_test.go services/core/internal/orderlifecycle/cancellation.go services/core/internal/orderlifecycle/cancellation_test.go; find services/core/internal/orderlifecycle/testdata/payment -type f -print0 | sort -z; } | xargs -0 sha256sum | tee /tmp/v2-003-plan03-repair-source-manifest.sha256 | sha256sum",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "The exact seven-file source manifest SHA-256 was 67b4c7c74bc882084b136b4c15c5da60fa5021b7ecc349332d0d8ee5936d0af9; every local per-file SHA-256 matched the worker manifest.",
+      "summary": "Fresh capture, expiry, refund aggregation, replay, projection, cancellation, and ordering tests passed; package time 0.010s.",
       "artifacts": [
         "services/core/internal/orderlifecycle/payment.go",
-        "services/core/internal/orderlifecycle/payment_test.go",
         "services/core/internal/orderlifecycle/cancellation.go",
-        "services/core/internal/orderlifecycle/cancellation_test.go",
         "services/core/internal/orderlifecycle/testdata/payment"
       ]
-    },
-    {
-      "phase": "expiry_review_red",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && /usr/bin/time -f \"ELAPSED=%e EXIT=%x\" go test ./internal/orderlifecycle -run \"TestValidPaymentProjectionRejectsImpossibleCapturedOrRefundSnapshots|TestDecidePaymentExpiryRejectsImpossibleProjection|TestDecidePaymentExpiryAcceptsFailedCaptureProjection\"",
-      "exit_code": 1,
-      "result": "expected_failure",
-      "summary": "Elapsed 0.88s. COD, pay-at-pickup, and already-captured Razorpay expiry emitted release effects; captured paise below the frozen total and a refund state without allocated liability also passed projection validation. The failed-capture expiry control passed.",
-      "artifacts": [
-        "services/core/internal/orderlifecycle/payment_test.go"
-      ]
-    },
-    {
-      "phase": "expiry_repair_regression",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && /usr/bin/time -f \"ELAPSED=%e EXIT=%x\" go test ./internal/orderlifecycle",
-      "exit_code": 1,
-      "result": "expected_repair",
-      "summary": "Elapsed 0.37s. The first repair returned request.validation_failed for an existing terminal expiry replay that must remain state.invalid_transition; no release effects were emitted.",
-      "artifacts": [
-        "services/core/internal/orderlifecycle/testdata/payment/capture_before_expiry.json"
-      ]
-    },
-    {
-      "phase": "expiry_repair_green",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387 && gofmt -w services/core/internal/orderlifecycle/payment.go && cd services/core && /usr/bin/time -f \"ELAPSED=%e EXIT=%x\" go test ./internal/orderlifecycle",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "Final-source full package tests passed after placing the expiry projection check after terminal-state rejection and before any release; package 0.007s, elapsed 0.84s.",
-      "artifacts": []
-    },
-    {
-      "phase": "expiry_cache_confirmation",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && /usr/bin/time -f \"ELAPSED=%e EXIT=%x\" go test ./internal/orderlifecycle",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "The identical final-source full package command reported (cached), elapsed 0.18s.",
-      "artifacts": []
-    },
-    {
-      "phase": "expiry_final",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && modcache=$(go env GOMODCACHE); gocache=$(go env GOCACHE); printf \"GOMODCACHE=%s\\nGOCACHE=%s\\n\" \"$modcache\" \"$gocache\"; du -sh \"$modcache\" \"$gocache\"; files=$(gofmt -l internal/orderlifecycle/*.go); test -z \"$files\" || { printf \"%s\\n\" \"$files\"; exit 1; }; /usr/bin/time -f \"TEST_ELAPSED=%e USER=%U SYS=%S MAXRSS_KB=%M EXIT=%x\" go test ./internal/orderlifecycle -count=1; /usr/bin/time -f \"VET_ELAPSED=%e USER=%U SYS=%S MAXRSS_KB=%M EXIT=%x\" go vet ./internal/orderlifecycle",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "GOMODCACHE was 7.1G and GOCACHE 7.8G; gofmt reported no files; fresh package tests passed in package 0.007s / elapsed 0.38s / max RSS 83872 KiB; go vet had no findings in 0.20s / max RSS 23400 KiB.",
-      "artifacts": []
-    },
-    {
-      "phase": "expiry_integrity",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387 && { printf \"%s\\0\" services/core/internal/orderlifecycle/payment.go services/core/internal/orderlifecycle/payment_test.go services/core/internal/orderlifecycle/cancellation.go services/core/internal/orderlifecycle/cancellation_test.go; find services/core/internal/orderlifecycle/testdata/payment -type f -print0 | sort -z; } | xargs -0 sha256sum | tee /tmp/v2-003-plan03-expiry-source-manifest.sha256 | sha256sum",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "The exact seven-file source manifest SHA-256 was ca33fa0d824dc4229d98da3d0d28c7db1a986205e153d17ebb74bfa4f2abe4eb; every local per-file SHA-256 matched the worker manifest.",
-      "artifacts": [
-        "services/core/internal/orderlifecycle/payment.go",
-        "services/core/internal/orderlifecycle/payment_test.go",
-        "services/core/internal/orderlifecycle/cancellation.go",
-        "services/core/internal/orderlifecycle/cancellation_test.go",
-        "services/core/internal/orderlifecycle/testdata/payment"
-      ]
-    },
-    {
-      "phase": "producer_review_red",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && /usr/bin/time -f \"ELAPSED=%e EXIT=%x\" go test ./internal/orderlifecycle -run \"TestDecidePaymentRejectsWrongProducer|TestDecidePaymentCapture$|TestDecidePaymentFailureAndRefundFacts|TestDecidePaymentExpiryAcceptsFailedCaptureProjection\"",
-      "exit_code": 1,
-      "result": "expected_failure",
-      "summary": "Elapsed 0.87s. Only the verified-looking capture with producer v2-068 failed because it was accepted; exact Decision/full OrderFacts capture, failure, and refund assertions passed, and PaymentExpire accepted its V2-068 producer control.",
-      "artifacts": [
-        "services/core/internal/orderlifecycle/payment_test.go"
-      ]
-    },
-    {
-      "phase": "producer_repair_green",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387 && gofmt -w services/core/internal/orderlifecycle/payment.go services/core/internal/orderlifecycle/payment_test.go && cd services/core && /usr/bin/time -f \"ELAPSED=%e EXIT=%x\" go test ./internal/orderlifecycle -run \"TestDecidePaymentRejectsWrongProducer|TestDecidePaymentCapture$|TestDecidePaymentFailureAndRefundFacts|TestDecidePaymentExpiryAcceptsFailedCaptureProjection\"",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "Focused producer authentication plus exact decision and full immutable-snapshot tests passed; package 0.006s, elapsed 0.81s.",
-      "artifacts": []
-    },
-    {
-      "phase": "producer_cache_confirmation",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && /usr/bin/time -f \"ELAPSED=%e EXIT=%x\" go test ./internal/orderlifecycle -run \"TestDecidePaymentRejectsWrongProducer|TestDecidePaymentCapture$|TestDecidePaymentFailureAndRefundFacts|TestDecidePaymentExpiryAcceptsFailedCaptureProjection\"",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "The identical focused command reported (cached), elapsed 0.16s.",
-      "artifacts": []
-    },
-    {
-      "phase": "producer_final",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && modcache=$(go env GOMODCACHE); gocache=$(go env GOCACHE); printf \"GOMODCACHE=%s\\nGOCACHE=%s\\n\" \"$modcache\" \"$gocache\"; du -sh \"$modcache\" \"$gocache\"; files=$(gofmt -l internal/orderlifecycle/*.go); test -z \"$files\" || { printf \"%s\\n\" \"$files\"; exit 1; }; /usr/bin/time -f \"TEST_ELAPSED=%e USER=%U SYS=%S MAXRSS_KB=%M EXIT=%x\" go test ./internal/orderlifecycle -count=1; /usr/bin/time -f \"VET_ELAPSED=%e USER=%U SYS=%S MAXRSS_KB=%M EXIT=%x\" go vet ./internal/orderlifecycle",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "GOMODCACHE was 7.1G and GOCACHE 7.8G; gofmt reported no files; fresh package tests passed in package 0.007s / elapsed 0.37s / max RSS 83836 KiB; go vet had no findings in 0.20s / max RSS 23056 KiB.",
-      "artifacts": []
-    },
-    {
-      "phase": "producer_integrity",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387 && { printf \"%s\\0\" services/core/internal/orderlifecycle/payment.go services/core/internal/orderlifecycle/payment_test.go services/core/internal/orderlifecycle/cancellation.go services/core/internal/orderlifecycle/cancellation_test.go; find services/core/internal/orderlifecycle/testdata/payment -type f -print0 | sort -z; } | xargs -0 sha256sum | tee /tmp/v2-003-plan03-producer-source-manifest.sha256 | sha256sum",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "The exact seven-file source manifest SHA-256 was 1d907ef940c25448148cae4651cbebf618e2e5c49132850b16b5973a606cabe9.",
-      "artifacts": [
-        "services/core/internal/orderlifecycle/payment.go",
-        "services/core/internal/orderlifecycle/payment_test.go",
-        "services/core/internal/orderlifecycle/cancellation.go",
-        "services/core/internal/orderlifecycle/cancellation_test.go",
-        "services/core/internal/orderlifecycle/testdata/payment"
-      ]
-    },
-    {
-      "phase": "binding",
-      "command": "git diff --check",
-      "execution": "local_git_only",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "No whitespace errors were reported before the evidence-binding commit.",
-      "artifacts": []
-    },
-    {
-      "phase": "plan11_payment_red",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestOrderFactsValidateRejectsInvalidMoney|TestDecidePaymentExpiryProducerMatrix|TestDecidePaymentSequentialRefundObligations|TestDecidePaymentProjectionValidation|TestCustomerProjectionActionsAndRefunds|TestPaymentCancellationSequences\"",
-      "exit_code": 1,
-      "result": "expected_failure",
-      "summary": "Elapsed 1.05s. Tests failed because OrderFacts, PaymentFact, and Effect did not expose the immutable RefundedPaise aggregate required to represent sequential refund obligations; the expiry producer restriction was not yet implemented.",
-      "artifacts": [
-        "services/core/internal/orderlifecycle/facts_test.go",
-        "services/core/internal/orderlifecycle/payment_test.go",
-        "services/core/internal/orderlifecycle/projection_test.go",
-        "services/core/internal/orderlifecycle/testdata/payment/sequential_refund_obligations.json"
-      ]
-    },
-    {
-      "phase": "plan11_payment_green_regression",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestOrderFactsValidateRejectsInvalidMoney|TestDecidePaymentExpiryProducerMatrix|TestDecidePaymentSequentialRefundObligations|TestDecidePaymentFailureAndRefundFacts|TestDecidePaymentProjectionValidation|TestCustomerProjectionActionsAndRefunds|TestPaymentCancellationSequences\"",
-      "exit_code": 1,
-      "result": "expected_repair",
-      "summary": "The first implementation correctly rejected V2-012 expiry commands, exposing two legacy expiry fixtures whose test adapter still published producer v2-012. The fixture adapter was corrected to publish the V2-068 expiry authority.",
-      "artifacts": [
-        "services/core/internal/orderlifecycle/payment_test.go"
-      ]
-    },
-    {
-      "phase": "plan11_payment_green",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestOrderFactsValidateRejectsInvalidMoney|TestDecidePaymentExpiryProducerMatrix|TestDecidePaymentSequentialRefundObligations|TestDecidePaymentFailureAndRefundFacts|TestDecidePaymentProjectionValidation|TestCustomerProjectionActionsAndRefunds|TestPaymentCancellationSequences\"",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "Focused expiry-producer, immutable refund aggregate, sequential-obligation, exact-decision, full-snapshot, customer-label, validation, and payment fixture tests passed; package 0.015s, elapsed 1.35s.",
-      "artifacts": []
-    },
-    {
-      "phase": "plan11_payment_cache_confirmation",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestOrderFactsValidateRejectsInvalidMoney|TestDecidePaymentExpiryProducerMatrix|TestDecidePaymentSequentialRefundObligations|TestDecidePaymentFailureAndRefundFacts|TestDecidePaymentProjectionValidation|TestCustomerProjectionActionsAndRefunds|TestPaymentCancellationSequences\"",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "The identical focused command reported (cached), elapsed 0.17s.",
-      "artifacts": []
-    },
-    {
-      "phase": "plan11_payment_compatibility",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "The complete lifecycle package passed with the aggregate contract before the one fresh final gate; package 0.023s, elapsed 0.41s.",
-      "artifacts": []
-    },
-    {
-      "phase": "plan11_payment_final",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && modcache=$(go env GOMODCACHE); gocache=$(go env GOCACHE); du -sh \"$modcache\" \"$gocache\"; files=$(gofmt -l internal/orderlifecycle/*.go); test -z \"$files\"; go test ./internal/orderlifecycle -count=1; go vet ./internal/orderlifecycle",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "GOMODCACHE was 7.1G and GOCACHE 7.9G; gofmt reported no files; fresh package tests passed in package 0.016s / elapsed 0.40s / max RSS 85220 KiB; go vet had no findings in 0.32s / max RSS 24148 KiB. No TypeScript lane applies to this Go-only repair.",
-      "artifacts": []
-    },
-    {
-      "phase": "plan11_payment_integrity",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387 && { printf \"%s\\0\" services/core/internal/orderlifecycle/facts.go services/core/internal/orderlifecycle/facts_test.go services/core/internal/orderlifecycle/decision.go services/core/internal/orderlifecycle/payment.go services/core/internal/orderlifecycle/payment_test.go services/core/internal/orderlifecycle/projection.go services/core/internal/orderlifecycle/projection_test.go; find services/core/internal/orderlifecycle/testdata/payment -type f -print0 | sort -z; } | xargs -0 sha256sum | tee /tmp/v2-003-plan11-payment-source-manifest.sha256 | sha256sum",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "The exact eleven-file source manifest SHA-256 was 04e02bd5810ea96339175c2fa657f30cc20027d023a64c29e986608685a563b8; every local per-file SHA-256 matched the cloud worker manifest.",
-      "artifacts": [
-        "services/core/internal/orderlifecycle/facts.go",
-        "services/core/internal/orderlifecycle/facts_test.go",
-        "services/core/internal/orderlifecycle/decision.go",
-        "services/core/internal/orderlifecycle/payment.go",
-        "services/core/internal/orderlifecycle/payment_test.go",
-        "services/core/internal/orderlifecycle/projection.go",
-        "services/core/internal/orderlifecycle/projection_test.go",
-        "services/core/internal/orderlifecycle/testdata/payment"
-      ]
-    },
-    {
-      "phase": "plan11_payment_binding",
-      "command": "git diff --check && git commit -m \"fix(v2-003): aggregate sequential refunds\"",
-      "execution": "local_git_only",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "Whitespace validation passed and source commit db5907e8e5d7459af9538eb2a763ccd05c14793d was created from the exact verified source.",
-      "artifacts": []
     }
   ]
 }

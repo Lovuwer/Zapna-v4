@@ -2,220 +2,31 @@
   "schema_version": "verification-commands.v1",
   "spec_id": "V2-003",
   "plan": "V2-003-01-lifecycle-facts-states-transition-contract",
-  "generated_at": "2026-07-19T17:34:46Z",
+  "generated_at": "2026-07-19T22:00:31.594600630Z",
   "execution": {
     "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
-    "project": "project-af259118-12be-4c1f-ad9",
-    "zone": "asia-south1-a",
     "instance": "zapna-v2-029-test",
     "machine_type": "e2-standard-2",
     "remote_repo": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387",
-    "remote_git_base_sha": "371c38784ee0fd36a605e6d319a556f275f8c4a2",
-    "reviewed_head_sha": "c3edebcd7cf4c9aeb678707d56b1184cdcb56728",
-    "reviewed_source_sha256": "8a923290551cdce54757fc467cb7be877979c6ba7152daa0a52c8b118084d789",
-    "cache_state": {
-      "gomodcache": "/home/jtkongogle25_gmail_com/go/pkg/mod",
-      "gomodcache_size": "7.1G",
-      "gocache": "/home/jtkongogle25_gmail_com/.cache/go-build",
-      "gocache_size": "7.8G",
-      "observation": "Default retained caches were enabled and preserved; no clean or cache-disabling command ran."
-    }
+    "reviewed_head_sha": "cf6905dfcebd6ef6e83a6db4222b968e906b5db1",
+    "cache_state": "retained GOMODCACHE and GOCACHE enabled; no cache clean",
+    "typescript_execution": "not_invoked"
   },
   "commands": [
     {
-      "phase": "preflight",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387 && git rev-parse HEAD && git status --short && mkdir -p services/core/internal/orderlifecycle",
+      "phase": "fresh_slice",
+      "command": "go test ./internal/orderlifecycle -run \"TestOrderStateTerminality|TestCanonicalValueVocabularies|TestOrderFacts|TestFactMetadataValidate|TestDecideAdmission|TestDecisionValidate|TestContractProblemCodesAndGuards|TestSharedContract\" -count=1",
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core",
+      "started_at": "2026-07-19T22:00:31.176411730Z",
+      "completed_at": "2026-07-19T22:00:31.594600630Z",
       "exit_code": 0,
-      "result": "passed",
-      "summary": "The retained worker snapshot matched the required base SHA and was clean.",
-      "artifacts": []
-    },
-    {
-      "phase": "red",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run TestOrderStateTerminality -count=1",
-      "exit_code": 1,
-      "result": "expected_failure",
-      "summary": "Compilation failed because OrderState and the canonical state constants did not exist.",
-      "artifacts": [
-        "services/core/internal/orderlifecycle/states_test.go"
-      ]
-    },
-    {
-      "phase": "green",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestOrderStateTerminality|TestCanonicalValueVocabularies\" -count=1",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "Canonical state terminality and all enum value tests passed.",
+      "summary": "Fresh lifecycle facts, states, metadata, admission, decision, problem, guard, and interface tests passed; package time 0.013s.",
       "artifacts": [
         "services/core/internal/orderlifecycle/states.go",
-        "services/core/internal/orderlifecycle/states_test.go"
-      ]
-    },
-    {
-      "phase": "red",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run TestOrderFacts -count=1",
-      "exit_code": 1,
-      "result": "expected_failure",
-      "summary": "Compilation failed because OrderFacts, LineFacts, and StatusEventFacts did not exist.",
-      "artifacts": [
-        "services/core/internal/orderlifecycle/facts_test.go"
-      ]
-    },
-    {
-      "phase": "green",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run TestOrderFacts -count=1",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "Immutable fact validation, paise bounds, line identity/quantity, expiry, refund allocation, and raw-PII field checks passed.",
-      "artifacts": [
         "services/core/internal/orderlifecycle/facts.go",
-        "services/core/internal/orderlifecycle/facts_test.go"
-      ]
-    },
-    {
-      "phase": "red",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestFactMetadata|TestDecideAdmission|TestDecisionValidate|TestContractProblemCodesAndGuards\" -count=1",
-      "exit_code": 1,
-      "result": "expected_failure",
-      "summary": "Compilation failed because fact metadata, admission, decisions, effects, problems, and guards did not exist.",
-      "artifacts": [
-        "services/core/internal/orderlifecycle/decision_test.go"
-      ]
-    },
-    {
-      "phase": "green",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestFactMetadata|TestDecideAdmission|TestDecisionValidate|TestContractProblemCodesAndGuards|TestSharedContract\" -count=1",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "Metadata validation, all admission modes, decision invariants, problem codes, guards, and forbidden field checks passed.",
-      "artifacts": [
         "services/core/internal/orderlifecycle/decision.go",
-        "services/core/internal/orderlifecycle/decision_test.go",
         "services/core/internal/orderlifecycle/problems.go",
         "services/core/internal/orderlifecycle/guards.go"
-      ]
-    },
-    {
-      "phase": "final",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && files=$(gofmt -l internal/orderlifecycle/*.go); test -z \"$files\" || { printf \"%s\\n\" \"$files\"; exit 1; }",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "gofmt reported no unformatted Go files in the package.",
-      "artifacts": []
-    },
-    {
-      "phase": "final",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -count=1",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "The full orderlifecycle package test suite passed in 0.005 seconds.",
-      "artifacts": []
-    },
-    {
-      "phase": "final",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go vet ./internal/orderlifecycle",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "go vet completed with no findings.",
-      "artifacts": []
-    },
-    {
-      "phase": "integrity",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387 && find services/core/internal/orderlifecycle -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "The reviewed package source manifest SHA-256 was ebf1e1dd0bc760e225882d783c94ae7b8eb017b9e7eb30cc84f5847cf1a85786.",
-      "artifacts": [
-        "services/core/internal/orderlifecycle"
-      ]
-    },
-    {
-      "phase": "repair_red",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && set +e; /usr/bin/time -f \"elapsed=%e user=%U sys=%S maxrss_kb=%M\" go test -v ./internal/orderlifecycle -run \"TestDecisionValidate$\"; code=$?; echo RED_INNER_EXIT=$code; test $code -ne 0",
-      "exit_code": 0,
-      "observed_test_exit_code": 1,
-      "result": "expected_failure",
-      "summary": "TestDecisionValidate failed only the new accepted-state-without-timeline and zero-decrement cases; elapsed 0.34s.",
-      "artifacts": [
-        "services/core/internal/orderlifecycle/decision_test.go"
-      ]
-    },
-    {
-      "phase": "repair_red",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && set +e; /usr/bin/time -f \"elapsed=%e user=%U sys=%S maxrss_kb=%M\" go test -v ./internal/orderlifecycle -run \"TestOrderFactsValidateRejectsInvalidShapes$\"; code=$?; echo RED_INNER_EXIT=$code; test $code -ne 0",
-      "exit_code": 0,
-      "observed_test_exit_code": 1,
-      "result": "expected_failure",
-      "summary": "All nine new malformed fact-shape subtests failed before implementation; elapsed 0.35s.",
-      "artifacts": [
-        "services/core/internal/orderlifecycle/facts_test.go"
-      ]
-    },
-    {
-      "phase": "repair_green",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && /usr/bin/time -f \"elapsed=%e user=%U sys=%S maxrss_kb=%M\" go test -v ./internal/orderlifecycle -run \"TestDecisionValidate$\"",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "All 14 decision invariant subtests passed; elapsed 0.59s, max RSS 82660 KiB.",
-      "artifacts": []
-    },
-    {
-      "phase": "repair_green",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && /usr/bin/time -f \"elapsed=%e user=%U sys=%S maxrss_kb=%M\" go test -v ./internal/orderlifecycle -run \"TestOrderFactsValidateRejectsInvalidShapes$\"",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "All nine malformed fact-shape subtests passed; elapsed 0.41s, max RSS 81392 KiB.",
-      "artifacts": []
-    },
-    {
-      "phase": "cache_observation",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && modcache=$(go env GOMODCACHE); gocache=$(go env GOCACHE); printf \"GOMODCACHE=%s\\nGOCACHE=%s\\n\" \"$modcache\" \"$gocache\"; du -sh \"$modcache\" \"$gocache\"",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "Retained default caches were present: GOMODCACHE 7.1G and GOCACHE 7.8G.",
-      "artifacts": []
-    },
-    {
-      "phase": "repair_final",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && files=$(gofmt -l internal/orderlifecycle/*.go); test -z \"$files\" || { printf \"%s\\n\" \"$files\"; exit 1; }",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "gofmt reported no unformatted package files after the repair.",
-      "artifacts": []
-    },
-    {
-      "phase": "repair_final",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && /usr/bin/time -f \"elapsed=%e user=%U sys=%S maxrss_kb=%M\" go test ./internal/orderlifecycle -count=1",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "Fresh full package tests passed in 0.005s; command elapsed 0.40s, max RSS 82104 KiB.",
-      "artifacts": []
-    },
-    {
-      "phase": "repair_final",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && /usr/bin/time -f \"elapsed=%e user=%U sys=%S maxrss_kb=%M\" go vet ./internal/orderlifecycle",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "go vet completed with no findings; elapsed 0.18s, max RSS 22464 KiB.",
-      "artifacts": []
-    },
-    {
-      "phase": "repair_final",
-      "command": "git diff --check",
-      "execution": "local_git_only",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "No whitespace errors were reported before the code repair commit.",
-      "artifacts": []
-    },
-    {
-      "phase": "repair_integrity",
-      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387 && find services/core/internal/orderlifecycle -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum",
-      "exit_code": 0,
-      "result": "passed",
-      "summary": "The repaired package source manifest SHA-256 was 8a923290551cdce54757fc467cb7be877979c6ba7152daa0a52c8b118084d789.",
-      "artifacts": [
-        "services/core/internal/orderlifecycle"
       ]
     }
   ]
