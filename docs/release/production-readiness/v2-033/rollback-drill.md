@@ -25,10 +25,27 @@ file paths, sheet names, cursors, personal data, or secrets.
 
 ## Current Result
 
-No trusted staging parser-rollback export is committed. The repository smoke
-therefore fails closed, and the production-readiness packet must retain
-`BLOCK_NOT_PRODUCTION_READY`. Synthetic/local evidence cannot change this
-result.
+On 2026-07-19 the fixed 8-vCPU cloud worker exercised the parser rollback,
+cancellation, transaction, and scrub fail-closed invariants against the exact
+source commit `7327aa87569f3cb2dae31327464fc4173702e2f2`. The focused Go command
+passed. A disposable PostgreSQL 16.8 instance with separate migrator, runtime,
+raw-executor, and maintenance identities also passed the complete V2-033
+integration test prefix.
+
+The repository staging smoke was then executed exactly as documented below. It
+exited `1` and failed closed because the worker had neither a staging endpoint
+nor the protected detached external-evidence manifest. This is the expected
+safe behavior, not a trusted staging drill result.
+
+No trusted staging parser-rollback export is committed. The
+production-readiness packet must therefore retain
+`BLOCK_NOT_PRODUCTION_READY`. Disposable/synthetic evidence cannot replace the
+SRE-controlled signed staging proof.
+
+Privacy-safe command results and SHA-256 bindings are recorded in
+`evidence/7327aa8/cloud-worker-summary.json`. The failed smoke result is
+recorded in
+`evidence/smoke.req_v2_033_rollback_001.parser-rollback.json`.
 
 ## Exact Command
 

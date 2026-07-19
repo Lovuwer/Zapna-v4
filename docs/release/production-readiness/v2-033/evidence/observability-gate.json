@@ -1,0 +1,555 @@
+{
+  "schema_version": "gate-output.v1",
+  "gate": "repo:observability",
+  "gate_id": "repo-observability",
+  "status_check_name": "repo-observability",
+  "command": "/usr/local/bin/node <repo>/scripts/repo/observability-gate.ts -- --spec V2-033 --report json",
+  "exit_code": 0,
+  "result": "passed",
+  "mode": "blocking",
+  "status": "pass",
+  "generated_at": "2026-07-19T03:34:32.111Z",
+  "started_at": "2026-07-19T03:34:32.111Z",
+  "ended_at": "2026-07-19T03:34:32.111Z",
+  "duration_ms": 0,
+  "commit_sha": "7327aa87569f3cb2dae31327464fc4173702e2f2",
+  "branch": "local",
+  "ci_run_id": "local",
+  "correlation_id": "local-repo:observability",
+  "owner": "Platform/SRE",
+  "artifacts": [
+    {
+      "path": "infra/observability",
+      "privacy_classification": "internal_operational"
+    }
+  ],
+  "errors": [],
+  "privacy_classification": "internal_operational",
+  "owner_resolution_pending": false,
+  "summary": {
+    "passed": 33,
+    "failed": 0,
+    "warnings": 0
+  },
+  "checks": [
+    {
+      "code": "OBS-V2-033-DESCRIPTOR",
+      "status": "pass",
+      "message": "import_parser_runs_total has its exact bounded central counter descriptor.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-RUNTIME-CALLSITE",
+      "status": "pass",
+      "message": "import_parser_runs_total has a non-test import-parser runtime recording callsite.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser",
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "import_parser_runs_total is queried by a parser dashboard panel.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/api-versioning-dashboard.grafana.json",
+        "infra/observability/auth-step-up-dashboard.grafana.json",
+        "infra/observability/import-parser-dashboard.grafana.json",
+        "infra/observability/mobile-release-dashboard.grafana.json",
+        "infra/observability/release-candidates-dashboard.grafana.json",
+        "infra/observability/repo-release-dashboard.grafana.json",
+        "infra/observability/storefront-api-audit-dashboard.grafana.json",
+        "infra/observability/storefront-api-generated-client-dashboard.grafana.json",
+        "infra/observability/storefront-api-health-dashboard.grafana.json",
+        "infra/observability/storefront-api-idempotency-dashboard.grafana.json",
+        "infra/observability/storefront-api-rate-limits-dashboard.grafana.json",
+        "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json",
+        "infra/observability/storefront-api-webhooks-dashboard.grafana.json",
+        "infra/observability/upload-service-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-DESCRIPTOR",
+      "status": "pass",
+      "message": "import_parser_duration_seconds_bucket has its exact bounded central histogram descriptor.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-RUNTIME-CALLSITE",
+      "status": "pass",
+      "message": "import_parser_duration_seconds_bucket has a non-test import-parser runtime recording callsite.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser",
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "import_parser_duration_seconds_bucket is queried by a parser dashboard panel.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/api-versioning-dashboard.grafana.json",
+        "infra/observability/auth-step-up-dashboard.grafana.json",
+        "infra/observability/import-parser-dashboard.grafana.json",
+        "infra/observability/mobile-release-dashboard.grafana.json",
+        "infra/observability/release-candidates-dashboard.grafana.json",
+        "infra/observability/repo-release-dashboard.grafana.json",
+        "infra/observability/storefront-api-audit-dashboard.grafana.json",
+        "infra/observability/storefront-api-generated-client-dashboard.grafana.json",
+        "infra/observability/storefront-api-health-dashboard.grafana.json",
+        "infra/observability/storefront-api-idempotency-dashboard.grafana.json",
+        "infra/observability/storefront-api-rate-limits-dashboard.grafana.json",
+        "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json",
+        "infra/observability/storefront-api-webhooks-dashboard.grafana.json",
+        "infra/observability/upload-service-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-DESCRIPTOR",
+      "status": "pass",
+      "message": "import_parser_rows_total has its exact bounded central counter descriptor.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-RUNTIME-CALLSITE",
+      "status": "pass",
+      "message": "import_parser_rows_total has a non-test import-parser runtime recording callsite.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser",
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "import_parser_rows_total is queried by a parser dashboard panel.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/api-versioning-dashboard.grafana.json",
+        "infra/observability/auth-step-up-dashboard.grafana.json",
+        "infra/observability/import-parser-dashboard.grafana.json",
+        "infra/observability/mobile-release-dashboard.grafana.json",
+        "infra/observability/release-candidates-dashboard.grafana.json",
+        "infra/observability/repo-release-dashboard.grafana.json",
+        "infra/observability/storefront-api-audit-dashboard.grafana.json",
+        "infra/observability/storefront-api-generated-client-dashboard.grafana.json",
+        "infra/observability/storefront-api-health-dashboard.grafana.json",
+        "infra/observability/storefront-api-idempotency-dashboard.grafana.json",
+        "infra/observability/storefront-api-rate-limits-dashboard.grafana.json",
+        "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json",
+        "infra/observability/storefront-api-webhooks-dashboard.grafana.json",
+        "infra/observability/upload-service-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-DESCRIPTOR",
+      "status": "pass",
+      "message": "import_parser_security_events_total has its exact bounded central counter descriptor.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-RUNTIME-CALLSITE",
+      "status": "pass",
+      "message": "import_parser_security_events_total has a non-test import-parser runtime recording callsite.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser",
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "import_parser_security_events_total is queried by a parser dashboard panel.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/api-versioning-dashboard.grafana.json",
+        "infra/observability/auth-step-up-dashboard.grafana.json",
+        "infra/observability/import-parser-dashboard.grafana.json",
+        "infra/observability/mobile-release-dashboard.grafana.json",
+        "infra/observability/release-candidates-dashboard.grafana.json",
+        "infra/observability/repo-release-dashboard.grafana.json",
+        "infra/observability/storefront-api-audit-dashboard.grafana.json",
+        "infra/observability/storefront-api-generated-client-dashboard.grafana.json",
+        "infra/observability/storefront-api-health-dashboard.grafana.json",
+        "infra/observability/storefront-api-idempotency-dashboard.grafana.json",
+        "infra/observability/storefront-api-rate-limits-dashboard.grafana.json",
+        "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json",
+        "infra/observability/storefront-api-webhooks-dashboard.grafana.json",
+        "infra/observability/upload-service-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-DESCRIPTOR",
+      "status": "pass",
+      "message": "import_parser_idempotency_total has its exact bounded central counter descriptor.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-RUNTIME-CALLSITE",
+      "status": "pass",
+      "message": "import_parser_idempotency_total has a non-test import-parser runtime recording callsite.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser",
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "import_parser_idempotency_total is queried by a parser dashboard panel.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/api-versioning-dashboard.grafana.json",
+        "infra/observability/auth-step-up-dashboard.grafana.json",
+        "infra/observability/import-parser-dashboard.grafana.json",
+        "infra/observability/mobile-release-dashboard.grafana.json",
+        "infra/observability/release-candidates-dashboard.grafana.json",
+        "infra/observability/repo-release-dashboard.grafana.json",
+        "infra/observability/storefront-api-audit-dashboard.grafana.json",
+        "infra/observability/storefront-api-generated-client-dashboard.grafana.json",
+        "infra/observability/storefront-api-health-dashboard.grafana.json",
+        "infra/observability/storefront-api-idempotency-dashboard.grafana.json",
+        "infra/observability/storefront-api-rate-limits-dashboard.grafana.json",
+        "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json",
+        "infra/observability/storefront-api-webhooks-dashboard.grafana.json",
+        "infra/observability/upload-service-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-DESCRIPTOR",
+      "status": "pass",
+      "message": "import_parser_emergency_cancellations_total has its exact bounded central counter descriptor.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-RUNTIME-CALLSITE",
+      "status": "pass",
+      "message": "import_parser_emergency_cancellations_total has a non-test import-parser runtime recording callsite.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser",
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "import_parser_emergency_cancellations_total is queried by a parser dashboard panel.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/api-versioning-dashboard.grafana.json",
+        "infra/observability/auth-step-up-dashboard.grafana.json",
+        "infra/observability/import-parser-dashboard.grafana.json",
+        "infra/observability/mobile-release-dashboard.grafana.json",
+        "infra/observability/release-candidates-dashboard.grafana.json",
+        "infra/observability/repo-release-dashboard.grafana.json",
+        "infra/observability/storefront-api-audit-dashboard.grafana.json",
+        "infra/observability/storefront-api-generated-client-dashboard.grafana.json",
+        "infra/observability/storefront-api-health-dashboard.grafana.json",
+        "infra/observability/storefront-api-idempotency-dashboard.grafana.json",
+        "infra/observability/storefront-api-rate-limits-dashboard.grafana.json",
+        "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json",
+        "infra/observability/storefront-api-webhooks-dashboard.grafana.json",
+        "infra/observability/upload-service-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-DESCRIPTOR",
+      "status": "pass",
+      "message": "import_parser_sample_scrubs_total has its exact bounded central counter descriptor.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-RUNTIME-CALLSITE",
+      "status": "pass",
+      "message": "import_parser_sample_scrubs_total has a non-test import-parser runtime recording callsite.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser",
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "import_parser_sample_scrubs_total is queried by a parser dashboard panel.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/api-versioning-dashboard.grafana.json",
+        "infra/observability/auth-step-up-dashboard.grafana.json",
+        "infra/observability/import-parser-dashboard.grafana.json",
+        "infra/observability/mobile-release-dashboard.grafana.json",
+        "infra/observability/release-candidates-dashboard.grafana.json",
+        "infra/observability/repo-release-dashboard.grafana.json",
+        "infra/observability/storefront-api-audit-dashboard.grafana.json",
+        "infra/observability/storefront-api-generated-client-dashboard.grafana.json",
+        "infra/observability/storefront-api-health-dashboard.grafana.json",
+        "infra/observability/storefront-api-idempotency-dashboard.grafana.json",
+        "infra/observability/storefront-api-rate-limits-dashboard.grafana.json",
+        "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json",
+        "infra/observability/storefront-api-webhooks-dashboard.grafana.json",
+        "infra/observability/upload-service-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-DESCRIPTOR",
+      "status": "pass",
+      "message": "import_parser_handoff_denials_total has its exact bounded central counter descriptor.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-RUNTIME-CALLSITE",
+      "status": "pass",
+      "message": "import_parser_handoff_denials_total has a non-test import-parser runtime recording callsite.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser",
+        "services/core/internal/observability/metrics.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-DASHBOARD-METRIC",
+      "status": "pass",
+      "message": "import_parser_handoff_denials_total is queried by a parser dashboard panel.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/api-versioning-dashboard.grafana.json",
+        "infra/observability/auth-step-up-dashboard.grafana.json",
+        "infra/observability/import-parser-dashboard.grafana.json",
+        "infra/observability/mobile-release-dashboard.grafana.json",
+        "infra/observability/release-candidates-dashboard.grafana.json",
+        "infra/observability/repo-release-dashboard.grafana.json",
+        "infra/observability/storefront-api-audit-dashboard.grafana.json",
+        "infra/observability/storefront-api-generated-client-dashboard.grafana.json",
+        "infra/observability/storefront-api-health-dashboard.grafana.json",
+        "infra/observability/storefront-api-idempotency-dashboard.grafana.json",
+        "infra/observability/storefront-api-rate-limits-dashboard.grafana.json",
+        "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json",
+        "infra/observability/storefront-api-webhooks-dashboard.grafana.json",
+        "infra/observability/upload-service-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-RAW-INVARIANT-CALLSITE",
+      "status": "pass",
+      "message": "V2-033 emits raw-value invariant telemetry from a production parser boundary.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser",
+        "services/core/internal/importparser/observability.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-RUN-LIFECYCLE",
+      "status": "pass",
+      "message": "V2-033 parser dashboards expose bounded parse starts and terminal outcomes.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/api-versioning-dashboard.grafana.json",
+        "infra/observability/auth-step-up-dashboard.grafana.json",
+        "infra/observability/import-parser-dashboard.grafana.json",
+        "infra/observability/mobile-release-dashboard.grafana.json",
+        "infra/observability/release-candidates-dashboard.grafana.json",
+        "infra/observability/repo-release-dashboard.grafana.json",
+        "infra/observability/storefront-api-audit-dashboard.grafana.json",
+        "infra/observability/storefront-api-generated-client-dashboard.grafana.json",
+        "infra/observability/storefront-api-health-dashboard.grafana.json",
+        "infra/observability/storefront-api-idempotency-dashboard.grafana.json",
+        "infra/observability/storefront-api-rate-limits-dashboard.grafana.json",
+        "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json",
+        "infra/observability/storefront-api-webhooks-dashboard.grafana.json",
+        "infra/observability/upload-service-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-ROW-RESULTS",
+      "status": "pass",
+      "message": "V2-033 parser dashboards expose physical, staged, and error row counts.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/api-versioning-dashboard.grafana.json",
+        "infra/observability/auth-step-up-dashboard.grafana.json",
+        "infra/observability/import-parser-dashboard.grafana.json",
+        "infra/observability/mobile-release-dashboard.grafana.json",
+        "infra/observability/release-candidates-dashboard.grafana.json",
+        "infra/observability/repo-release-dashboard.grafana.json",
+        "infra/observability/storefront-api-audit-dashboard.grafana.json",
+        "infra/observability/storefront-api-generated-client-dashboard.grafana.json",
+        "infra/observability/storefront-api-health-dashboard.grafana.json",
+        "infra/observability/storefront-api-idempotency-dashboard.grafana.json",
+        "infra/observability/storefront-api-rate-limits-dashboard.grafana.json",
+        "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json",
+        "infra/observability/storefront-api-webhooks-dashboard.grafana.json",
+        "infra/observability/upload-service-dashboard.grafana.json"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-ALERT-COVERAGE",
+      "status": "pass",
+      "message": "V2-033 parser alerts cover sustained failures, unsafe files, RLS, checksum drift, retries, resource limits, and raw-data invariants.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/api-versioning-alerts.yml",
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "infra/observability/alerts/import-parser-alerts.yml",
+        "infra/observability/alerts/repo-release-alerts.yml",
+        "infra/observability/alerts/storefront-api-base.yml",
+        "infra/observability/alerts/upload-service-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-ALERT-RUNBOOK",
+      "status": "pass",
+      "message": "Every required V2-033 parser alert links the parser staging runbook.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/alerts/api-versioning-alerts.yml",
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "infra/observability/alerts/import-parser-alerts.yml",
+        "infra/observability/alerts/repo-release-alerts.yml",
+        "infra/observability/alerts/storefront-api-base.yml",
+        "infra/observability/alerts/upload-service-alerts.yml",
+        "ops/runbooks/v2-033-parser-staging.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-BOUNDED-LABELS",
+      "status": "pass",
+      "message": "V2-033 parser queries use only bounded format/state/code/result labels.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/api-versioning-dashboard.grafana.json",
+        "infra/observability/auth-step-up-dashboard.grafana.json",
+        "infra/observability/import-parser-dashboard.grafana.json",
+        "infra/observability/mobile-release-dashboard.grafana.json",
+        "infra/observability/release-candidates-dashboard.grafana.json",
+        "infra/observability/repo-release-dashboard.grafana.json",
+        "infra/observability/storefront-api-audit-dashboard.grafana.json",
+        "infra/observability/storefront-api-generated-client-dashboard.grafana.json",
+        "infra/observability/storefront-api-health-dashboard.grafana.json",
+        "infra/observability/storefront-api-idempotency-dashboard.grafana.json",
+        "infra/observability/storefront-api-rate-limits-dashboard.grafana.json",
+        "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json",
+        "infra/observability/storefront-api-webhooks-dashboard.grafana.json",
+        "infra/observability/upload-service-dashboard.grafana.json",
+        "infra/observability/alerts/api-versioning-alerts.yml",
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "infra/observability/alerts/import-parser-alerts.yml",
+        "infra/observability/alerts/repo-release-alerts.yml",
+        "infra/observability/alerts/storefront-api-base.yml",
+        "infra/observability/alerts/upload-service-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-BOUNDED-LABEL-VALUES",
+      "status": "pass",
+      "message": "V2-033 parser query label values are finite and private-safe.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/api-versioning-dashboard.grafana.json",
+        "infra/observability/auth-step-up-dashboard.grafana.json",
+        "infra/observability/import-parser-dashboard.grafana.json",
+        "infra/observability/mobile-release-dashboard.grafana.json",
+        "infra/observability/release-candidates-dashboard.grafana.json",
+        "infra/observability/repo-release-dashboard.grafana.json",
+        "infra/observability/storefront-api-audit-dashboard.grafana.json",
+        "infra/observability/storefront-api-generated-client-dashboard.grafana.json",
+        "infra/observability/storefront-api-health-dashboard.grafana.json",
+        "infra/observability/storefront-api-idempotency-dashboard.grafana.json",
+        "infra/observability/storefront-api-rate-limits-dashboard.grafana.json",
+        "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json",
+        "infra/observability/storefront-api-webhooks-dashboard.grafana.json",
+        "infra/observability/upload-service-dashboard.grafana.json",
+        "infra/observability/alerts/api-versioning-alerts.yml",
+        "infra/observability/alerts/auth-step-up-alerts.yml",
+        "infra/observability/alerts/import-parser-alerts.yml",
+        "infra/observability/alerts/repo-release-alerts.yml",
+        "infra/observability/alerts/storefront-api-base.yml",
+        "infra/observability/alerts/upload-service-alerts.yml"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-PRIVACY",
+      "status": "pass",
+      "message": "V2-033 parser observability code excludes private content, storage authority, formulas, PII, and secrets.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/observability.go"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-RUNBOOK",
+      "status": "pass",
+      "message": "ops/runbooks/v2-033-parser-staging.md exists.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "ops/runbooks/v2-033-parser-staging.md"
+      ]
+    }
+  ],
+  "spec_id": "V2-033"
+}

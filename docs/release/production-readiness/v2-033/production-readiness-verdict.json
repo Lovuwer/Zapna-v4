@@ -2,25 +2,31 @@
   "schema_version": "production-readiness-verdict.v1",
   "spec_id": "V2-033",
   "verdict": "BLOCK_NOT_PRODUCTION_READY",
-  "reviewed_source_commit": "17ab9292b47b776d9cf8580f3bae1d954a2f3dc6",
-  "latest_repair_commit": "7cd5c9e731afc2a145b01a9ec3492ab5bd3a82ee",
+  "reviewed_source_commit": "7327aa87569f3cb2dae31327464fc4173702e2f2",
+  "latest_repair_commit": "7327aa87569f3cb2dae31327464fc4173702e2f2",
   "slice_scope_verdict": "BLOCK_SLICE_SCOPE",
   "blockers": [
     {
       "class": "slice_owned",
-      "summary": "Independent re-approval is absent after the final focused verifier repair."
+      "summary": "Independent re-approval of the repaired Plan 20 surface is pending, and the Plan 21 ledger still lacks 12 required full-plan commands plus a valid mixed-role aggregate lane."
     },
     {
       "class": "external_evidence",
-      "summary": "Disposable DB/RLS, signed pilot, upstream, role-provisioning, and trusted rollback evidence are absent."
-    },
-    {
-      "class": "inherited_global",
-      "summary": "Seven pinned security scanner executables are absent from the cached worker image."
+      "summary": "Protected signed pilot CSV/XLSX, V2-029 readiness, V2-004 trusted staging role provisioning, and trusted staging rollback evidence are absent."
     },
     {
       "class": "future_full_spec_gate",
       "summary": "No protected detached Plan 21 approval attestation exists."
+    }
+  ],
+  "resolved_blockers": [
+    {
+      "class": "external_evidence",
+      "summary": "Disposable PostgreSQL/RLS execution passed with distinct least-privilege identities."
+    },
+    {
+      "class": "inherited_global",
+      "summary": "All pinned security scanners are available on the cached worker and the exact-commit security gate passed 35/35."
     }
   ],
   "pr_state": "draft",

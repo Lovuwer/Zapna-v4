@@ -250,10 +250,10 @@ Plan 01C must not start until Plan 01F records `APPROVE_SLICE_SCOPE`. Plan 01B i
    reproducers only. Plan 20 remains `BLOCK_SLICE_SCOPE` because the bounded
    workflow did not run a second independent approval cycle after repair.
 8. Plan 21 production readiness: `BLOCK_NOT_PRODUCTION_READY`. The PR remains
-   draft pending Plan 20 re-approval, disposable DB/RLS evidence, the signed
-   representative pilot CSV/XLSX, signed upstream/role evidence, trusted
-   staging rollback, a scanner-complete security run, and the protected final
-   review attestation.
+   draft pending Plan 20 re-approval, the signed representative pilot
+   CSV/XLSX, signed upstream/role evidence, trusted staging rollback, and the
+   protected final review attestation. Disposable DB/RLS execution and the
+   scanner-complete security gate are now resolved.
 
 The missing representative pilot CSV/XLSX remains `external_evidence`: Plans 05-08 may receive slice approval with that classification, but full production readiness remains blocked.
 
@@ -278,6 +278,33 @@ The missing representative pilot CSV/XLSX remains `external_evidence`: Plans 05-
 
 Exact evidence and blocker classifications are recorded under
 `docs/release/production-readiness/v2-033/`.
+
+## Cloud DB, Security, And Rollback Continuation
+
+- Source commit `7327aa8` repairs only the integration-test fixture boundary:
+  tenant scope is seeded through the migrator identity, while the assertions
+  continue through the restricted runtime identity. No production code changed.
+- Two fresh disposable PostgreSQL 16.8 databases were provisioned with separate
+  migrator, runtime, raw-executor, and maintenance logins. Every login is
+  `NOSUPERUSER`, `NOBYPASSRLS`, `NOCREATEROLE`, and `NOREPLICATION`.
+- `go test -tags=integration ./internal/db -run '^TestV2033ImportParser' -count=1`
+  passed in 3.96 seconds against the fresh least-privilege database.
+- `go test ./internal/importparser ./internal/jobs ./internal/api ./internal/httpserver -count=1`
+  passed in 7.79 seconds with database variables unset.
+- The exact mixed-role Plan 21 aggregate command remains a verifier-environment
+  defect: older suites assume an owner-like single database URL, whereas
+  V2-033 deliberately requires distinct least-privilege identities. The failed
+  aggregate attempt is retained; it is not presented as a parser failure.
+- The persistent worker cache was retained. The final exact-commit security
+  gate passed 35/35 checks in 28.51 seconds with Gitleaks, OSV Scanner, Syft,
+  Grype, gosec, actionlint, and zizmor pinned and available.
+- Final observability and forbidden-scope gates passed 33/33 and 76/76.
+- Focused rollback/cancellation/atomicity/scrub invariants passed. The staging
+  smoke correctly failed closed because the protected signed staging manifest
+  and staging endpoint were not available.
+- These results remove the disposable DB/RLS and missing-scanner blockers.
+  They do not replace the signed pilot, upstream, production role-provisioning,
+  trusted staging rollback, or protected independent Plan 21 attestations.
 
 ## Suggested Skills
 
