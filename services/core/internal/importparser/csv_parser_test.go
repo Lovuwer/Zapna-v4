@@ -63,14 +63,14 @@ func TestCSVQuotedRecordsCRLFAndBlankRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseCSV(CRLF) error = %v", err)
 	}
-	if result.RowCountTotal != 3 || result.RowCountStaged != 2 || result.RowCountIgnoredBlank != 1 || len(result.Rows) != 2 {
+	if result.RowCountTotal != 3 || result.RowCountStaged != 2 || result.RowCountIgnoredBlank != 1 || len(result.Rows) != 3 {
 		t.Fatalf("CRLF counts = %#v", result)
 	}
-	if result.Rows[0].SourceRow != 3 || result.Rows[1].SourceRow != 5 {
-		t.Fatalf("CRLF logical source rows = %d, %d", result.Rows[0].SourceRow, result.Rows[1].SourceRow)
+	if result.Rows[0].SourceRow != 3 || result.Rows[1].SourceRow != 4 || result.Rows[1].RowState != RowStateIgnoredBlank || result.Rows[2].SourceRow != 5 {
+		t.Fatalf("CRLF logical source rows = %#v", result.Rows)
 	}
-	if result.Rows[1].RawValues[0] != "line one\nline two" {
-		t.Fatalf("CRLF quoted newline = %q", result.Rows[1].RawValues[0])
+	if result.Rows[2].RawValues[0] != "line one\nline two" {
+		t.Fatalf("CRLF quoted newline = %q", result.Rows[2].RawValues[0])
 	}
 }
 

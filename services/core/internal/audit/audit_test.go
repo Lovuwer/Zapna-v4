@@ -168,10 +168,14 @@ func TestAuditHashesRequestFacts(t *testing.T) {
 }
 
 func TestRequiredWriteAbortsHighRiskAuditFailure(t *testing.T) {
-	writer := &MemoryWriter{Err: errors.New("db down")}
+	writerErr := errors.New("db down")
+	writer := &MemoryWriter{Err: writerErr}
 	err := RequiredWrite(context.Background(), writer, Entry{HighRiskAbortable: true})
 	if !errors.Is(err, ErrAuditWriteFailed) {
 		t.Fatalf("expected audit write failure, got %v", err)
+	}
+	if !errors.Is(err, writerErr) {
+		t.Fatalf("expected audit write failure to preserve its cause, got %v", err)
 	}
 }
 

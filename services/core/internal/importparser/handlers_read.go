@@ -281,7 +281,7 @@ func parseRunReadScopeHash(scope uploads.Scope) string {
 func (service *ParseRunReadService) writeAudit(ctx context.Context, request ParseRunReadRequest, parseRunID, operationID, capability, action string, safeDiff map[string]any) error {
 	err := audit.RequiredWrite(ctx, service.config.AuditWriter, service.auditEntry(request, parseRunID, operationID, capability, action, safeDiff))
 	if err != nil {
-		return ErrParseRunReadAudit
+		return errors.Join(ErrParseRunReadAudit, err)
 	}
 	return nil
 }

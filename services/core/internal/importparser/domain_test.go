@@ -219,8 +219,11 @@ func TestDomainContractEnumeratesStatesFormatsRowsAndTransitions(t *testing.T) {
 
 func TestDomainGuardsFailClosed(t *testing.T) {
 	empty := GuardSnapshot{}
-	if empty.AllowsParseStart() || empty.AllowsWorkerCheckpoint() || empty.AllowsXLSX() || empty.AllowsSafeRawValues() {
-		t.Fatal("empty guard snapshot allowed protected parser behavior")
+	if empty.AllowsParseStart() || empty.AllowsXLSX() || empty.AllowsSafeRawValues() {
+		t.Fatal("empty guard snapshot allowed new protected parser behavior")
+	}
+	if !empty.AllowsWorkerCheckpoint() {
+		t.Fatal("ordinary parser disablement interrupted an already leased worker")
 	}
 
 	enabled := GuardSnapshot{

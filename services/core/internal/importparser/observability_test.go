@@ -413,10 +413,11 @@ func TestV2033ObservabilityRecordsRLSDenialOnceAtDatabaseBoundaries(t *testing.T
 	}
 
 	for _, test := range []struct {
-		name    string
-		store   *parseRunReadStoreStub
-		options ParseRunRowsOptions
-		run     func(*ParseRunReadService, ParseRunReadRequest, ParseRunRowsOptions) error
+		name     string
+		store    *parseRunReadStoreStub
+		auditErr error
+		options  ParseRunRowsOptions
+		run      func(*ParseRunReadService, ParseRunReadRequest, ParseRunRowsOptions) error
 	}{
 		{
 			name:  "summary",
@@ -429,6 +430,24 @@ func TestV2033ObservabilityRecordsRLSDenialOnceAtDatabaseBoundaries(t *testing.T
 		{
 			name:  "rows summary",
 			store: &parseRunReadStoreStub{summaryErr: parserSQLStateTestError{}},
+			run: func(service *ParseRunReadService, request ParseRunReadRequest, options ParseRunRowsOptions) error {
+				_, err := service.Rows(context.Background(), request, parseTestRunID, options)
+				return err
+			},
+		},
+		{
+			name:     "summary audit",
+			store:    &parseRunReadStoreStub{summary: readSummary(RunStateStaged)},
+			auditErr: parserSQLStateTestError{},
+			run: func(service *ParseRunReadService, request ParseRunReadRequest, _ ParseRunRowsOptions) error {
+				_, err := service.Summary(context.Background(), request, parseTestRunID)
+				return err
+			},
+		},
+		{
+			name:     "rows audit",
+			store:    &parseRunReadStoreStub{summary: readSummary(RunStateStaged)},
+			auditErr: parserSQLStateTestError{},
 			run: func(service *ParseRunReadService, request ParseRunReadRequest, options ParseRunRowsOptions) error {
 				_, err := service.Rows(context.Background(), request, parseTestRunID, options)
 				return err
@@ -464,7 +483,7 @@ func TestV2033ObservabilityRecordsRLSDenialOnceAtDatabaseBoundaries(t *testing.T
 			resetParserTelemetry(t)
 			service := NewParseRunReadService(ParseRunReadServiceConfig{
 				Store:        test.store,
-				AuditWriter:  &audit.MemoryWriter{},
+				AuditWriter:  &audit.MemoryWriter{Err: test.auditErr},
 				CursorSecret: []byte(strings.Repeat("s", 32)),
 			})
 			if err := test.run(service, downstreamRequest(authz.CapabilityImportParserParseRead), test.options); err == nil {
