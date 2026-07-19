@@ -54,8 +54,8 @@ func TestDecideFirstPicked(t *testing.T) {
 		t.Fatalf("DecidePicking() = %#v, want %#v", got, want)
 	}
 
-	next := applyPickingTestDecision(order, got)
-	wantNext := order
+	next := applyPickingTestDecision(order, got, at)
+	wantNext := clonePickingTestOrder(order)
 	wantNext.Lines[0].State = LineStatePicked
 	wantNext.FirstPickedAt = &at
 	if !reflect.DeepEqual(next, wantNext) {
@@ -153,7 +153,7 @@ func TestDecidePickingValidation(t *testing.T) {
 		{
 			name: "line must be pending",
 			order: func() OrderFacts {
-				order := order
+				order := clonePickingTestOrder(order)
 				order.Lines[0].State = LineStatePicked
 				return order
 			}(),
@@ -208,7 +208,7 @@ func TestDecidePickingValidation(t *testing.T) {
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			before := tt.order
+			before := clonePickingTestOrder(tt.order)
 			command := tt.command
 			command.Meta.ExpectedOrderVersion = tt.order.Version
 			if tt.name == "stale order version" {
@@ -221,6 +221,78 @@ func TestDecidePickingValidation(t *testing.T) {
 			}
 			if !reflect.DeepEqual(tt.order, before) {
 				t.Fatalf("rejected command mutated order: before=%#v after=%#v", before, tt.order)
+			}
+		})
+	}
+}
+
+func TestDecidePickingRejectsUnsafeFinancialProjections(t *testing.T) {
+	t.Parallel()
+	at := pickingTestTime()
+
+	tests := []struct {
+		name  string
+		order OrderFacts
+	}{
+		{
+			name: "Razorpay is not captured",
+			order: func() OrderFacts {
+				order := pickingTestOrder(PaymentModeRazorpay)
+				order.PaymentState = PaymentStateAwaitingCapture
+				order.CapturedPaise = 0
+				return order
+			}(),
+		},
+		{
+			name: "Razorpay captured amount is inconsistent",
+			order: func() OrderFacts {
+				order := pickingTestOrder(PaymentModeRazorpay)
+				order.CapturedPaise--
+				return order
+			}(),
+		},
+		{
+			name: "manual payment mode has captured projection",
+			order: func() OrderFacts {
+				order := pickingTestOrder(PaymentModeCOD)
+				order.PaymentState = PaymentStateCaptured
+				order.CapturedPaise = order.FrozenTotalPaise
+				return order
+			}(),
+		},
+		{
+			name: "manual payment mode has refund projection",
+			order: func() OrderFacts {
+				order := pickingTestOrder(PaymentModePayAtPickup)
+				order.RefundState = RefundStatePending
+				return order
+			}(),
+		},
+		{
+			name: "frozen line total exceeds current amount due",
+			order: func() OrderFacts {
+				order := pickingTestOrder(PaymentModeCOD)
+				order.AmountDuePaise = order.Lines[0].FrozenLineTotalPaise - 1
+				return order
+			}(),
+		},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			before := clonePickingTestOrder(tt.order)
+			got := DecidePicking(tt.order, PickingCommand{
+				Meta: pickingTestMeta(tt.order, at),
+				Fact: PickingFact{Kind: PickingLineUnavailable, LineID: "line-1", Revision: 1},
+			})
+			want := Decision{RejectionCode: ProblemRequestValidationFailed}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("DecidePicking() = %#v, want %#v", got, want)
+			}
+			if !reflect.DeepEqual(tt.order, before) {
+				t.Fatalf("rejected command mutated snapshot: before=%#v after=%#v", before, tt.order)
 			}
 		})
 	}
@@ -283,8 +355,8 @@ func TestDecidePartialUnavailable(t *testing.T) {
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("DecidePicking() = %#v, want %#v", got, want)
 			}
-			next := applyPickingTestDecision(order, got)
-			wantNext := order
+			next := applyPickingTestDecision(order, got, at)
+			wantNext := clonePickingTestOrder(order)
 			wantNext.Lines[0].State = LineStateUnavailable
 			wantNext.AmountDuePaise = tt.wantDue
 			if !reflect.DeepEqual(next, wantNext) {
@@ -378,13 +450,19 @@ func TestDecideAllLinesUnavailable(t *testing.T) {
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("DecidePicking() = %#v, want %#v", got, want)
 			}
-			next := applyPickingTestDecision(order, got)
-			wantNext := order
+			next := applyPickingTestDecision(order, got, at)
+			wantNext := clonePickingTestOrder(order)
 			wantNext.State = StateUnableToFulfil
 			wantNext.Lines[1].State = LineStateUnavailable
 			wantNext.AmountDuePaise = tt.wantDue
 			wantNext.WindowBooked = false
 			wantNext.PickerTaskExists = false
+			wantNext.Timeline = []StatusEventFacts{{
+				OccurredAt: at,
+				Previous:   StatePicking,
+				Next:       StateUnableToFulfil,
+				Reason:     "picker.all_lines_unavailable",
+			}}
 			if !reflect.DeepEqual(next, wantNext) {
 				t.Fatalf("next snapshot = %#v, want %#v", next, wantNext)
 			}
@@ -502,28 +580,37 @@ type pickingSequenceFixture struct {
 }
 
 type pickingSequenceStep struct {
-	Kind          string       `json:"kind"`
-	LineID        string       `json:"line_id"`
-	Revision      uint64       `json:"revision"`
-	OccurredAt    time.Time    `json:"occurred_at"`
-	Accepted      bool         `json:"accepted"`
-	RejectionCode string       `json:"rejection_code"`
-	NextState     OrderState   `json:"next_state"`
-	Effects       []EffectKind `json:"effect_kinds"`
-	RefundTrigger string       `json:"refund_trigger"`
-	State         OrderState   `json:"state"`
-	FirstPickedAt *time.Time   `json:"first_picked_at"`
-	AmountDue     int64        `json:"amount_due_paise"`
-	WindowBooked  bool         `json:"window_booked"`
-	PickerTask    bool         `json:"picker_task_exists"`
-	LineStates    []LineState  `json:"line_states"`
+	Kind          string                    `json:"kind"`
+	LineID        string                    `json:"line_id"`
+	Revision      uint64                    `json:"revision"`
+	OccurredAt    time.Time                 `json:"occurred_at"`
+	Accepted      bool                      `json:"accepted"`
+	RejectionCode string                    `json:"rejection_code"`
+	NextState     OrderState                `json:"next_state"`
+	Effects       []EffectKind              `json:"effect_kinds"`
+	RefundTrigger string                    `json:"refund_trigger"`
+	State         OrderState                `json:"state"`
+	FirstPickedAt *time.Time                `json:"first_picked_at"`
+	AmountDue     int64                     `json:"amount_due_paise"`
+	WindowBooked  bool                      `json:"window_booked"`
+	PickerTask    bool                      `json:"picker_task_exists"`
+	LineStates    []LineState               `json:"line_states"`
+	LineRevisions []uint64                  `json:"line_revisions"`
+	Timeline      []pickingSequenceTimeline `json:"timeline"`
+}
+
+type pickingSequenceTimeline struct {
+	OccurredAt time.Time  `json:"occurred_at"`
+	Previous   OrderState `json:"previous"`
+	Next       OrderState `json:"next"`
+	Reason     string     `json:"reason"`
 }
 
 func runPickingSequenceFixture(t *testing.T, fixture pickingSequenceFixture) {
 	t.Helper()
 	order := pickingTestOrder(fixture.PaymentMode)
 	for _, step := range fixture.Steps {
-		before := order
+		before := clonePickingTestOrder(order)
 		var got Decision
 		switch step.Kind {
 		case "cancel":
@@ -549,15 +636,14 @@ func runPickingSequenceFixture(t *testing.T, fixture pickingSequenceFixture) {
 			refundTrigger(got) != step.RefundTrigger {
 			t.Fatalf("%s %s: decision = %#v", fixture.Name, step.Kind, got)
 		}
-		if !got.Accepted {
-			if !reflect.DeepEqual(order, before) {
-				t.Fatalf("%s %s changed rejected snapshot", fixture.Name, step.Kind)
-			}
-		} else {
-			order = applyPickingTestDecision(order, got)
+		if !reflect.DeepEqual(order, before) {
+			t.Fatalf("%s %s mutated immutable input: before=%#v after=%#v", fixture.Name, step.Kind, before, order)
+		}
+		if got.Accepted {
+			order = applyPickingTestDecision(before, got, step.OccurredAt)
 			order.Version++
 		}
-		want := before
+		want := clonePickingTestOrder(before)
 		want.Version = order.Version
 		want.State = step.State
 		want.FirstPickedAt = step.FirstPickedAt
@@ -567,8 +653,25 @@ func runPickingSequenceFixture(t *testing.T, fixture pickingSequenceFixture) {
 		if len(step.LineStates) != len(want.Lines) {
 			t.Fatalf("%s %s: line state count = %d", fixture.Name, step.Kind, len(step.LineStates))
 		}
+		if len(step.LineRevisions) != len(want.Lines) {
+			t.Fatalf("%s %s: line revision count = %d", fixture.Name, step.Kind, len(step.LineRevisions))
+		}
 		for i := range want.Lines {
 			want.Lines[i].State = step.LineStates[i]
+			want.Lines[i].Revision = step.LineRevisions[i]
+		}
+		if step.Timeline == nil {
+			want.Timeline = nil
+		} else {
+			want.Timeline = make([]StatusEventFacts, len(step.Timeline))
+			for i, event := range step.Timeline {
+				want.Timeline[i] = StatusEventFacts{
+					OccurredAt: event.OccurredAt,
+					Previous:   event.Previous,
+					Next:       event.Next,
+					Reason:     event.Reason,
+				}
+			}
 		}
 		if !reflect.DeepEqual(order, want) {
 			t.Fatalf("%s %s: full snapshot = %#v, want %#v", fixture.Name, step.Kind, order, want)
@@ -633,11 +736,75 @@ func pickingTestTime() time.Time {
 	return time.Date(2026, 7, 19, 13, 0, 0, 0, time.UTC)
 }
 
-func applyPickingTestDecision(order OrderFacts, decision Decision) OrderFacts {
+func TestApplyPickingTestDecisionTimelineAndRevision(t *testing.T) {
+	t.Parallel()
+	at := pickingTestTime()
+	order := pickingTestOrder(PaymentModeRazorpay)
+	order.State = StateScheduled
+
+	got := applyPickingTestDecision(order, Decision{
+		Accepted:  true,
+		NextState: StatePicking,
+		Timeline: []StateTransition{{
+			Previous: StateScheduled,
+			Next:     StatePicking,
+			Reason:   "picker.claimed",
+		}},
+		Effects: []Effect{{
+			Kind:         EffectSetLineState,
+			LineID:       "line-1",
+			LineRevision: 1,
+			LineState:    LineStatePicked,
+		}},
+	}, at)
+
+	want := clonePickingTestOrder(order)
+	want.State = StatePicking
+	want.Lines[0].State = LineStatePicked
+	want.Timeline = []StatusEventFacts{{
+		OccurredAt: at,
+		Previous:   StateScheduled,
+		Next:       StatePicking,
+		Reason:     "picker.claimed",
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("applied snapshot = %#v, want %#v", got, want)
+	}
+	if got.Lines[0].Revision != 1 {
+		t.Fatalf("line revision = %d, want unchanged accepted revision 1", got.Lines[0].Revision)
+	}
+}
+
+func clonePickingTestOrder(order OrderFacts) OrderFacts {
 	order.Lines = append([]LineFacts(nil), order.Lines...)
 	order.Timeline = append([]StatusEventFacts(nil), order.Timeline...)
+	order.ExpiresAt = clonePickingTestTime(order.ExpiresAt)
+	order.FirstPickedAt = clonePickingTestTime(order.FirstPickedAt)
+	order.CODCollectedAt = clonePickingTestTime(order.CODCollectedAt)
+	order.PickupPaymentReceivedAt = clonePickingTestTime(order.PickupPaymentReceivedAt)
+	return order
+}
+
+func clonePickingTestTime(value *time.Time) *time.Time {
+	if value == nil {
+		return nil
+	}
+	cloned := *value
+	return &cloned
+}
+
+func applyPickingTestDecision(order OrderFacts, decision Decision, occurredAt time.Time) OrderFacts {
+	order = clonePickingTestOrder(order)
 	if decision.NextState != "" {
 		order.State = decision.NextState
+	}
+	for _, transition := range decision.Timeline {
+		order.Timeline = append(order.Timeline, StatusEventFacts{
+			OccurredAt: occurredAt,
+			Previous:   transition.Previous,
+			Next:       transition.Next,
+			Reason:     transition.Reason,
+		})
 	}
 	for _, effect := range decision.Effects {
 		switch effect.Kind {

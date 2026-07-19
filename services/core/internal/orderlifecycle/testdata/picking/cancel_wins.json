@@ -12,7 +12,16 @@
       "amount_due_paise": 0,
       "window_booked": false,
       "picker_task_exists": false,
-      "line_states": ["pending", "pending"]
+      "line_states": ["pending", "pending"],
+      "line_revisions": [1, 1],
+      "timeline": [
+        {
+          "occurred_at": "2026-07-19T13:00:00Z",
+          "previous": "picking",
+          "next": "cancelled",
+          "reason": "customer.cancelled"
+        }
+      ]
     },
     {
       "kind": "line_picked",
@@ -26,7 +35,16 @@
       "amount_due_paise": 0,
       "window_booked": false,
       "picker_task_exists": false,
-      "line_states": ["pending", "pending"]
+      "line_states": ["pending", "pending"],
+      "line_revisions": [1, 1],
+      "timeline": [
+        {
+          "occurred_at": "2026-07-19T13:00:00Z",
+          "previous": "picking",
+          "next": "cancelled",
+          "reason": "customer.cancelled"
+        }
+      ]
     }
   ]
 }

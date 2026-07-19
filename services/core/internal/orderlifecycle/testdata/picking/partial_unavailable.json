@@ -13,7 +13,9 @@
       "amount_due_paise": 1500,
       "window_booked": true,
       "picker_task_exists": true,
-      "line_states": ["unavailable", "pending"]
+      "line_states": ["unavailable", "pending"],
+      "line_revisions": [1, 1],
+      "timeline": null
     },
     {
       "kind": "line_picked",
@@ -27,7 +29,9 @@
       "amount_due_paise": 1500,
       "window_booked": true,
       "picker_task_exists": true,
-      "line_states": ["unavailable", "picked"]
+      "line_states": ["unavailable", "picked"],
+      "line_revisions": [1, 1],
+      "timeline": null
     }
   ]
 }

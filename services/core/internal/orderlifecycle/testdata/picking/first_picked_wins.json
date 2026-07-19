@@ -14,7 +14,9 @@
       "amount_due_paise": 2500,
       "window_booked": true,
       "picker_task_exists": true,
-      "line_states": ["picked", "pending"]
+      "line_states": ["picked", "pending"],
+      "line_revisions": [1, 1],
+      "timeline": null
     },
     {
       "kind": "cancel",
@@ -27,7 +29,9 @@
       "amount_due_paise": 2500,
       "window_booked": true,
       "picker_task_exists": true,
-      "line_states": ["picked", "pending"]
+      "line_states": ["picked", "pending"],
+      "line_revisions": [1, 1],
+      "timeline": null
     }
   ]
 }
