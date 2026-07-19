@@ -1,0 +1,107 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-003",
+  "plan": "V2-003-05-picker-line-and-shortage-decisions",
+  "generated_at": "2026-07-19T19:17:45Z",
+  "execution": {
+    "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+    "project": "project-af259118-12be-4c1f-ad9",
+    "zone": "asia-south1-a",
+    "instance": "zapna-v2-029-test",
+    "machine_type": "e2-standard-2",
+    "remote_repo": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387",
+    "remote_git_base_sha": "371c38784ee0fd36a605e6d319a556f275f8c4a2",
+    "local_base_sha": "26d6da5400117865be4e4455c3cb345fa3095dcb",
+    "source_manifest_sha256": "3a65d374851acbde1be8a1f13b8431a4296a171ca779192080f9459f6f0103b9",
+    "cache_state": {
+      "gomodcache": "/home/jtkongogle25_gmail_com/go/pkg/mod",
+      "gomodcache_size": "7.1G",
+      "gocache": "/home/jtkongogle25_gmail_com/.cache/go-build",
+      "gocache_size": "7.8G",
+      "focused_uncached_elapsed_seconds": 0.90,
+      "focused_cached_elapsed_seconds": 0.16,
+      "identical_command_reported_cached": true,
+      "observation": "Retained Go module, compiler, and test-result caches stayed enabled. No cache clean, dependency reinstall, or local Go/Node test or build command ran."
+    }
+  },
+  "commands": [
+    {
+      "phase": "red",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && /usr/bin/time -f \"ELAPSED=%e EXIT=%x\" go test ./internal/orderlifecycle -run \"TestDecidePickerClaim|TestDecideFirstPicked|TestDecidePickingValidation|TestDecidePartialUnavailable|TestDecideAllLinesUnavailable|TestDecidePacked|TestPickingSequences\"",
+      "exit_code": 1,
+      "result": "expected_failure",
+      "summary": "Tests-first source failed to compile because DecidePicking, PickingCommand, PickingFact, and the picking fact constants did not exist. Elapsed 1.36s.",
+      "artifacts": [
+        "services/core/internal/orderlifecycle/picking_test.go",
+        "services/core/internal/orderlifecycle/testdata/picking"
+      ]
+    },
+    {
+      "phase": "green_diagnostic",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core; set +e; go test -v ./internal/orderlifecycle -run \"TestDecidePickerClaim|TestDecideFirstPicked|TestDecidePickingValidation|TestDecidePartialUnavailable|TestDecideAllLinesUnavailable|TestDecidePacked|TestPickingSequences\" > /tmp/v2-003-plan05-green.log 2>&1; code=$?; cat /tmp/v2-003-plan05-green.log; printf \"REMOTE_EXIT=%s\\n\" \"$code\"; exit 0",
+      "exit_code": 1,
+      "result": "expected_repair",
+      "summary": "The implementation passed every behavior except one Razorpay all-unavailable expected snapshot. The test setup had incorrectly overwritten Razorpay amount_due_paise with the manual-mode remaining due; production output preserved the captured-payment amount due. The fixture setup was corrected.",
+      "artifacts": [
+        "/tmp/v2-003-plan05-green.log"
+      ]
+    },
+    {
+      "phase": "green",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && /usr/bin/time -f \"ELAPSED=%e EXIT=%x\" go test ./internal/orderlifecycle -run \"TestDecidePickerClaim|TestDecideFirstPicked|TestDecidePickingValidation|TestDecidePartialUnavailable|TestDecideAllLinesUnavailable|TestDecidePacked|TestPickingSequences\"",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Focused picker claim, first-Picked, validation, shortage, packing, cancellation race, and full-snapshot sequence tests passed; package 0.009s, elapsed 0.90s.",
+      "artifacts": []
+    },
+    {
+      "phase": "cache_confirmation",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && /usr/bin/time -f \"ELAPSED=%e EXIT=%x\" go test ./internal/orderlifecycle -run \"TestDecidePickerClaim|TestDecideFirstPicked|TestDecidePickingValidation|TestDecidePartialUnavailable|TestDecideAllLinesUnavailable|TestDecidePacked|TestPickingSequences\"",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The identical focused command reported (cached), elapsed 0.16s.",
+      "artifacts": []
+    },
+    {
+      "phase": "final",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && printf \"GO_VERSION=%s\\n\" \"$(go version)\"; modcache=$(go env GOMODCACHE); gocache=$(go env GOCACHE); printf \"GOMODCACHE=%s\\nGOCACHE=%s\\n\" \"$modcache\" \"$gocache\"; du -sh \"$modcache\" \"$gocache\"; files=$(gofmt -l internal/orderlifecycle/*.go); test -z \"$files\" || { printf \"UNFORMATTED:\\n%s\\n\" \"$files\"; exit 1; }; /usr/bin/time -f \"TEST_ELAPSED=%e USER=%U SYS=%S MAXRSS_KB=%M EXIT=%x\" go test ./internal/orderlifecycle -count=1; /usr/bin/time -f \"VET_ELAPSED=%e USER=%U SYS=%S MAXRSS_KB=%M EXIT=%x\" go vet ./internal/orderlifecycle",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Go 1.26.4 linux/amd64. GOMODCACHE was 7.1G and GOCACHE 7.8G; gofmt reported no files. Fresh full-package tests passed in package 0.011s / elapsed 0.37s / max RSS 84872 KiB; go vet had no findings in 0.26s / max RSS 23260 KiB.",
+      "artifacts": []
+    },
+    {
+      "phase": "integrity",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387 && { printf \"%s\\0\" services/core/internal/orderlifecycle/picking.go services/core/internal/orderlifecycle/picking_test.go; find services/core/internal/orderlifecycle/testdata/picking -type f -print0 | sort -z; } | xargs -0 sha256sum | tee /tmp/v2-003-plan05-source-manifest.sha256; printf \"MANIFEST_SHA256=\"; sha256sum /tmp/v2-003-plan05-source-manifest.sha256 | cut -d\" \" -f1",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The six-file remote source manifest SHA-256 was 3a65d374851acbde1be8a1f13b8431a4296a171ca779192080f9459f6f0103b9. Every local per-file SHA-256 matched the worker manifest.",
+      "artifacts": [
+        "services/core/internal/orderlifecycle/picking.go",
+        "services/core/internal/orderlifecycle/picking_test.go",
+        "services/core/internal/orderlifecycle/testdata/picking/all_unavailable.json",
+        "services/core/internal/orderlifecycle/testdata/picking/cancel_wins.json",
+        "services/core/internal/orderlifecycle/testdata/picking/first_picked_wins.json",
+        "services/core/internal/orderlifecycle/testdata/picking/partial_unavailable.json",
+        "/tmp/v2-003-plan05-source-manifest.sha256"
+      ]
+    },
+    {
+      "phase": "machine_confirmation",
+      "command": "curl -fsS -H \"Metadata-Flavor: Google\" http://metadata.google.internal/computeMetadata/v1/instance/machine-type | sed \"s#.*/##\"",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The worker reported machine type e2-standard-2.",
+      "artifacts": []
+    },
+    {
+      "phase": "binding",
+      "command": "git diff --cached --check",
+      "execution": "local_git_only",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "No whitespace errors were reported across the exact staged Plan 05 paths before commit.",
+      "artifacts": []
+    }
+  ]
+}
