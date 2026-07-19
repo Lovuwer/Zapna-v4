@@ -100,5 +100,197 @@
         "/tmp/v2-003-plan11-handoff-source-manifest.sha256"
       ]
     }
+  ],
+  "historical_evidence_limitations": "Historical and supplemental commands did not consistently record per-command started_at, completed_at, working_directory, or artifact lists. Any originally recorded timestamps are preserved; missing timestamps are not retroactively invented. working_directory is included only when directly parsed from the original leading cd command, with provenance. Absent artifact lists are normalized to empty arrays; no artifacts are invented.",
+  "historical_commands": [
+    {
+      "phase": "red",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestCrossSliceContractFixtures|TestHandoffContract|TestOrderLifecycleHasNoRuntimeAuthorityImports\"",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 1,
+      "result": "expected_failure",
+      "summary": "The new harness compiled; contract.json was absent and sequence fixture count was 0 instead of 3.",
+      "package_seconds": 0.007,
+      "artifacts": [],
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core",
+      "working_directory_provenance": "parsed_from_original_leading_cd"
+    },
+    {
+      "phase": "focused_green",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestCrossSliceContractFixtures|TestHandoffContract|TestOrderLifecycleHasNoRuntimeAuthorityImports\"",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Public-interface sequence fixtures, handoff manifest, and forbidden-import architecture test passed.",
+      "timing": {
+        "package_seconds": 0.01,
+        "elapsed_seconds": 0.38,
+        "max_rss_kib": 86732
+      },
+      "artifacts": [],
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core",
+      "working_directory_provenance": "parsed_from_original_leading_cd"
+    },
+    {
+      "phase": "focused_identical_cache_confirmation",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestCrossSliceContractFixtures|TestHandoffContract|TestOrderLifecycleHasNoRuntimeAuthorityImports\"",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed_cached",
+      "summary": "The identical command returned (cached).",
+      "timing": {
+        "elapsed_seconds": 0.17,
+        "max_rss_kib": 23632
+      },
+      "artifacts": [],
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core",
+      "working_directory_provenance": "parsed_from_original_leading_cd"
+    },
+    {
+      "phase": "revision_authority_repair_red",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run TestCrossSliceContractFixtures",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 1,
+      "result": "expected_failure",
+      "summary": "Removing the fixture harness's invented line-revision increment exposed three snapshots that still expected V2-068-owned persistence behavior.",
+      "package_seconds": 0.007,
+      "artifacts": [],
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core",
+      "working_directory_provenance": "parsed_from_original_leading_cd"
+    },
+    {
+      "phase": "revision_authority_repair_green",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run TestCrossSliceContractFixtures",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The public-interface harness now applies only explicitly published effects; line-version persistence remains V2-068-owned.",
+      "timing": {
+        "package_seconds": 0.006,
+        "elapsed_seconds": 0.4,
+        "max_rss_kib": 85248
+      },
+      "artifacts": [],
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core",
+      "working_directory_provenance": "parsed_from_original_leading_cd"
+    },
+    {
+      "phase": "revision_authority_repair_cache_confirmation",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run TestCrossSliceContractFixtures",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed_cached",
+      "summary": "The identical repaired fixture command returned (cached).",
+      "timing": {
+        "elapsed_seconds": 0.17,
+        "max_rss_kib": 23764
+      },
+      "artifacts": [],
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core",
+      "working_directory_provenance": "parsed_from_original_leading_cd"
+    },
+    {
+      "phase": "plan10_contract_repair_red",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestCrossSliceContractFixtures|TestHandoffContract\"",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 1,
+      "result": "expected_failure",
+      "summary": "The repair tests rejected authorization.denied and reported 0 of 8 required public-composition seams before the manifest and fixtures were corrected.",
+      "package_seconds": 0.009,
+      "artifacts": [],
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core",
+      "working_directory_provenance": "parsed_from_original_leading_cd"
+    },
+    {
+      "phase": "plan10_contract_repair_green",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestCrossSliceContractFixtures|TestHandoffContract|TestOrderLifecycleHasNoRuntimeAuthorityImports\"",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The corrected V2-004 problem/idempotency/audit contract and all eight public composition seams passed.",
+      "timing": {
+        "package_seconds": 0.011,
+        "elapsed_seconds": 0.46,
+        "max_rss_kib": 85260
+      },
+      "artifacts": [],
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core",
+      "working_directory_provenance": "parsed_from_original_leading_cd"
+    },
+    {
+      "phase": "plan10_contract_repair_cache_confirmation",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestCrossSliceContractFixtures|TestHandoffContract|TestOrderLifecycleHasNoRuntimeAuthorityImports\"",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed_cached",
+      "summary": "The identical corrected contract command returned (cached).",
+      "timing": {
+        "elapsed_seconds": 0.18,
+        "max_rss_kib": 23504
+      },
+      "artifacts": [],
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core",
+      "working_directory_provenance": "parsed_from_original_leading_cd"
+    },
+    {
+      "phase": "gofmt",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && unformatted=$(gofmt -l internal/orderlifecycle/*.go) && test -z \"$unformatted\"",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "No unformatted Go files were reported.",
+      "artifacts": [],
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core",
+      "working_directory_provenance": "parsed_from_original_leading_cd"
+    },
+    {
+      "phase": "full_package_fresh",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -count=1",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The complete orderlifecycle package passed without using cached test results.",
+      "timing": {
+        "package_seconds": 0.015,
+        "elapsed_seconds": 0.61,
+        "max_rss_kib": 87056
+      },
+      "artifacts": [],
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core",
+      "working_directory_provenance": "parsed_from_original_leading_cd"
+    },
+    {
+      "phase": "vet",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go vet ./internal/orderlifecycle",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "go vet completed with no findings.",
+      "timing": {
+        "elapsed_seconds": 0.2,
+        "max_rss_kib": 22804
+      },
+      "artifacts": [],
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core",
+      "working_directory_provenance": "parsed_from_original_leading_cd"
+    },
+    {
+      "phase": "source_integrity",
+      "command": "require and SHA-256 hash the two Plan 09 tests and four handoff JSON fixtures on the worker; compare each hash locally",
+      "transport": "cloud worker plus local read-only hashing",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "All six local and remote source hashes matched; manifest SHA-256 is 31678f01c39715d818ec81387b7d89cef4472941cedefe8a438025e48be364cb.",
+      "artifacts": []
+    },
+    {
+      "phase": "diff_check",
+      "command": "git diff --check",
+      "transport": "local Git only",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "No whitespace errors were reported.",
+      "artifacts": []
+    }
   ]
 }
