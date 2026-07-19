@@ -111,10 +111,6 @@ func TestCustomerProjectionActionsAndRefunds(t *testing.T) {
 	if got := ProjectCustomer(order, Guards{}); got.RefundStatus != "Refund pending" {
 		t.Fatalf("new allocation after prior success refund label = %q", got.RefundStatus)
 	}
-	order.RefundState = RefundStateFailed
-	if got := ProjectCustomer(order, Guards{}); got.RefundStatus != "Refund failed" {
-		t.Fatalf("failed refund label = %q", got.RefundStatus)
-	}
 	order.AllocatedRefundPaise = 0
 	order.RefundedPaise = 0
 	for _, stale := range []RefundState{RefundStatePending, RefundStateRefunded, RefundStateFailed} {
@@ -122,6 +118,18 @@ func TestCustomerProjectionActionsAndRefunds(t *testing.T) {
 		if got := ProjectCustomer(order, Guards{}); got.RefundStatus != "" {
 			t.Fatalf("zero allocation with stale %s label = %q", stale, got.RefundStatus)
 		}
+	}
+}
+
+func TestCustomerProjectionFailedRefundRemainsPending(t *testing.T) {
+	t.Parallel()
+	order := fulfilmentTestOrder(FulfilmentModeDelivery, PaymentModeRazorpay, StateDelivered)
+	order.RefundState = RefundStateFailed
+	order.AllocatedRefundPaise = 2000
+	order.RefundedPaise = 1000
+
+	if got := ProjectCustomer(order, Guards{}); got.RefundStatus != "Refund pending" {
+		t.Fatalf("failed incomplete refund label = %q, want Refund pending", got.RefundStatus)
 	}
 }
 

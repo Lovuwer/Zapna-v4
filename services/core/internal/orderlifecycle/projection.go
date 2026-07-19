@@ -112,9 +112,6 @@ func customerRefundStatus(order OrderFacts) string {
 	if order.RefundedPaise == order.AllocatedRefundPaise {
 		return "Refunded"
 	}
-	if order.RefundState == RefundStateFailed {
-		return "Refund failed"
-	}
 	return "Refund pending"
 }
 
