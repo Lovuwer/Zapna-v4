@@ -140,6 +140,10 @@ func decideCaptureVerified(order OrderFacts, command PaymentCommand) Decision {
 }
 
 func decideRefundFact(order OrderFacts, fact PaymentFact) Decision {
+	if fact.RefundedPaise < order.RefundedPaise ||
+		(fact.RefundedPaise == order.RefundedPaise && fact.Kind == PaymentRefundSucceeded) {
+		return accept("", nil)
+	}
 	next := RefundStatePending
 	if fact.RefundedPaise == order.AllocatedRefundPaise {
 		next = RefundStateRefunded
@@ -235,15 +239,11 @@ func validPaymentProjection(order OrderFacts, fact *PaymentFact) bool {
 			order.AllocatedRefundPaise <= 0 ||
 			fact.AmountPaise <= 0 ||
 			fact.AmountPaise > order.AllocatedRefundPaise ||
-			fact.RefundedPaise < order.RefundedPaise ||
+			fact.RefundedPaise < 0 ||
 			fact.RefundedPaise > order.AllocatedRefundPaise {
 			return false
 		}
-		if fact.Kind != PaymentRefundSucceeded {
-			return fact.RefundedPaise == order.RefundedPaise
-		}
-		increase := fact.RefundedPaise - order.RefundedPaise
-		return increase == 0 || increase == fact.AmountPaise
+		return true
 	default:
 		return true
 	}

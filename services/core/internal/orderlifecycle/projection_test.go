@@ -54,6 +54,7 @@ func TestCustomerProjection(t *testing.T) {
 	order := fulfilmentTestOrder(FulfilmentModeDelivery, PaymentModeRazorpay, StatePicking)
 	order.FirstPickedAt = &firstPicked
 	order.RefundState = RefundStatePending
+	order.AllocatedRefundPaise = 1000
 	order.Timeline = []StatusEventFacts{
 		{OccurredAt: now.Add(-time.Minute), Previous: StateScheduled, Next: StatePicking, Reason: "internal picker 7"},
 		{OccurredAt: now.Add(-5 * time.Minute), Previous: StateConfirmed, Next: StateScheduled, Reason: "internal payment attempt"},
@@ -111,8 +112,16 @@ func TestCustomerProjectionActionsAndRefunds(t *testing.T) {
 		t.Fatalf("new allocation after prior success refund label = %q", got.RefundStatus)
 	}
 	order.RefundState = RefundStateFailed
-	if got := ProjectCustomer(order, Guards{}); got.RefundStatus != "Refund pending" {
-		t.Fatalf("failed recovery-safe refund label = %q", got.RefundStatus)
+	if got := ProjectCustomer(order, Guards{}); got.RefundStatus != "Refund failed" {
+		t.Fatalf("failed refund label = %q", got.RefundStatus)
+	}
+	order.AllocatedRefundPaise = 0
+	order.RefundedPaise = 0
+	for _, stale := range []RefundState{RefundStatePending, RefundStateRefunded, RefundStateFailed} {
+		order.RefundState = stale
+		if got := ProjectCustomer(order, Guards{}); got.RefundStatus != "" {
+			t.Fatalf("zero allocation with stale %s label = %q", stale, got.RefundStatus)
+		}
 	}
 }
 
@@ -201,18 +210,22 @@ func TestCustomerProjectionFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fixture struct {
-		State        OrderState  `json:"state"`
-		Refund       RefundState `json:"refund_state"`
-		Status       string      `json:"status"`
-		RefundStatus string      `json:"refund_status"`
-		CanCancel    bool        `json:"can_cancel"`
-		CanReorder   bool        `json:"can_reorder"`
+		State                OrderState  `json:"state"`
+		Refund               RefundState `json:"refund_state"`
+		AllocatedRefundPaise int64       `json:"allocated_refund_paise"`
+		RefundedPaise        int64       `json:"refunded_paise"`
+		Status               string      `json:"status"`
+		RefundStatus         string      `json:"refund_status"`
+		CanCancel            bool        `json:"can_cancel"`
+		CanReorder           bool        `json:"can_reorder"`
 	}
 	if err := json.Unmarshal(data, &fixture); err != nil {
 		t.Fatal(err)
 	}
 	order := fulfilmentTestOrder(FulfilmentModeDelivery, PaymentModeRazorpay, fixture.State)
 	order.RefundState = fixture.Refund
+	order.AllocatedRefundPaise = fixture.AllocatedRefundPaise
+	order.RefundedPaise = fixture.RefundedPaise
 	got := ProjectCustomer(order, Guards{CustomerCancelEnabled: true, ReorderEnabled: true})
 	if got.Status != fixture.Status || got.RefundStatus != fixture.RefundStatus ||
 		got.Actions.CanCancel != fixture.CanCancel || got.Actions.CanReorder != fixture.CanReorder {

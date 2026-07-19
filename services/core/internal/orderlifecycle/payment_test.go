@@ -295,6 +295,107 @@ func TestDecidePaymentSequentialRefundObligations(t *testing.T) {
 	})
 }
 
+func TestDecidePaymentOutOfOrderRefundAggregates(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 7, 19, 12, 5, 0, 0, time.UTC)
+	order := capturedPaymentTestOrder()
+	order.AllocatedRefundPaise = 2000
+	order.RefundState = RefundStatePending
+
+	apply := func(fact PaymentFact, want Decision) {
+		t.Helper()
+		before := order
+		got := DecidePayment(order, PaymentCommand{
+			Kind: PaymentApplyFact,
+			Meta: paymentTestMeta(order, now, true),
+			Fact: &fact,
+		})
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("DecidePayment(%#v) = %#v, want %#v", fact, got, want)
+		}
+		order = applyPaymentTestDecision(order, got)
+		if len(want.Effects) == 0 && !reflect.DeepEqual(order, before) {
+			t.Fatalf("no-op fact changed snapshot: before=%#v after=%#v", before, order)
+		}
+	}
+
+	// Obligation B may be delivered before A. The aggregate total is authoritative.
+	apply(PaymentFact{Kind: PaymentRefundSucceeded, AmountPaise: 1000, RefundedPaise: 2000}, Decision{
+		Accepted: true,
+		Effects: []Effect{{
+			Kind: EffectSetRefundState, RefundState: RefundStateRefunded, RefundedPaise: 2000,
+		}},
+	})
+	apply(PaymentFact{Kind: PaymentRefundSucceeded, AmountPaise: 1000, RefundedPaise: 1000}, Decision{
+		Accepted: true,
+	})
+	apply(PaymentFact{Kind: PaymentRefundPending, AmountPaise: 1000, RefundedPaise: 1000}, Decision{
+		Accepted: true,
+	})
+	apply(PaymentFact{Kind: PaymentRefundFailed, AmountPaise: 1000, RefundedPaise: 1000}, Decision{
+		Accepted: true,
+	})
+}
+
+func TestDecidePaymentCurrentRefundPendingAndFailureFacts(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 7, 19, 12, 5, 0, 0, time.UTC)
+
+	tests := []struct {
+		name string
+		from RefundState
+		kind PaymentFactKind
+		want Decision
+	}{
+		{
+			name: "later allocation pending changes prior completed state",
+			from: RefundStateRefunded,
+			kind: PaymentRefundPending,
+			want: Decision{Accepted: true, Effects: []Effect{{
+				Kind: EffectSetRefundState, RefundState: RefundStatePending, RefundedPaise: 1000,
+			}}},
+		},
+		{
+			name: "duplicate pending is no-op",
+			from: RefundStatePending,
+			kind: PaymentRefundPending,
+			want: Decision{Accepted: true},
+		},
+		{
+			name: "current failure updates aggregate state",
+			from: RefundStatePending,
+			kind: PaymentRefundFailed,
+			want: Decision{Accepted: true, Effects: []Effect{{
+				Kind: EffectSetRefundState, RefundState: RefundStateFailed, RefundedPaise: 1000,
+			}}},
+		},
+		{
+			name: "duplicate failure is no-op",
+			from: RefundStateFailed,
+			kind: PaymentRefundFailed,
+			want: Decision{Accepted: true},
+		},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			order := capturedPaymentTestOrder()
+			order.AllocatedRefundPaise = 2000
+			order.RefundedPaise = 1000
+			order.RefundState = tt.from
+			got := DecidePayment(order, PaymentCommand{
+				Kind: PaymentApplyFact,
+				Meta: paymentTestMeta(order, now, true),
+				Fact: &PaymentFact{Kind: tt.kind, AmountPaise: 1000, RefundedPaise: 1000},
+			})
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("DecidePayment() = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestDecidePaymentValidation(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 7, 19, 12, 5, 0, 0, time.UTC)
@@ -465,21 +566,6 @@ func TestDecidePaymentProjectionValidation(t *testing.T) {
 			name:  "refund cannot exceed allocated liability",
 			order: captured,
 			fact:  PaymentFact{Kind: PaymentRefundPending, AmountPaise: captured.AllocatedRefundPaise + 1},
-		},
-		{
-			name:  "pending cannot change completed aggregate",
-			order: captured,
-			fact:  PaymentFact{Kind: PaymentRefundPending, AmountPaise: 1, RefundedPaise: 1},
-		},
-		{
-			name:  "failed cannot change completed aggregate",
-			order: captured,
-			fact:  PaymentFact{Kind: PaymentRefundFailed, AmountPaise: 1, RefundedPaise: 1},
-		},
-		{
-			name:  "succeeded aggregate cannot skip obligation amount",
-			order: captured,
-			fact:  PaymentFact{Kind: PaymentRefundSucceeded, AmountPaise: 100, RefundedPaise: 101},
 		},
 		{
 			name:  "succeeded aggregate cannot exceed allocation",

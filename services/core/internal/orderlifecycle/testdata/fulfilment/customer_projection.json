@@ -1,6 +1,8 @@
 {
   "state": "scheduled",
   "refund_state": "refund_pending",
+  "allocated_refund_paise": 1000,
+  "refunded_paise": 0,
   "status": "Scheduled",
   "refund_status": "Refund pending",
   "can_cancel": true,

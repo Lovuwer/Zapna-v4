@@ -106,20 +106,16 @@ func customerOrderStatus(state OrderState) string {
 }
 
 func customerRefundStatus(order OrderFacts) string {
-	if order.AllocatedRefundPaise > 0 {
-		if order.RefundedPaise == order.AllocatedRefundPaise {
-			return "Refunded"
-		}
-		return "Refund pending"
-	}
-	switch order.RefundState {
-	case RefundStatePending, RefundStateFailed:
-		return "Refund pending"
-	case RefundStateRefunded:
-		return "Refunded"
-	default:
+	if order.AllocatedRefundPaise == 0 {
 		return ""
 	}
+	if order.RefundedPaise == order.AllocatedRefundPaise {
+		return "Refunded"
+	}
+	if order.RefundState == RefundStateFailed {
+		return "Refund failed"
+	}
+	return "Refund pending"
 }
 
 func customerLineStatus(state LineState) string {
