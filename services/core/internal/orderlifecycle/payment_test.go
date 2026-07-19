@@ -368,6 +368,42 @@ func TestDecidePaymentProjectionValidation(t *testing.T) {
 	}
 }
 
+func TestValidPaymentProjectionRejectsImpossibleCapturedOrRefundSnapshots(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		order OrderFacts
+	}{
+		{
+			name: "captured paise must equal frozen total",
+			order: func() OrderFacts {
+				order := capturedPaymentTestOrder()
+				order.CapturedPaise--
+				return order
+			}(),
+		},
+		{
+			name: "refund state requires allocated liability",
+			order: func() OrderFacts {
+				order := capturedPaymentTestOrder()
+				order.RefundState = RefundStatePending
+				order.AllocatedRefundPaise = 0
+				return order
+			}(),
+		},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if validPaymentProjection(tt.order, nil) {
+				t.Fatalf("validPaymentProjection(%#v, nil) = true, want false", tt.order)
+			}
+		})
+	}
+}
+
 func TestDecidePaymentExpiry(t *testing.T) {
 	t.Parallel()
 	expiresAt := time.Date(2026, 7, 19, 12, 10, 0, 0, time.UTC)
@@ -405,6 +441,104 @@ func TestDecidePaymentExpiry(t *testing.T) {
 			next.PaymentState != PaymentStateAwaitingCapture || next.CapturedPaise != 0 {
 			t.Fatalf("expiry snapshot = %#v", next)
 		}
+	}
+}
+
+func TestDecidePaymentExpiryRejectsImpossibleProjection(t *testing.T) {
+	t.Parallel()
+	expiresAt := time.Date(2026, 7, 19, 12, 10, 0, 0, time.UTC)
+	valid := paymentTestOrder(expiresAt)
+
+	tests := []struct {
+		name  string
+		order OrderFacts
+	}{
+		{
+			name: "COD",
+			order: func() OrderFacts {
+				order := valid
+				order.PaymentMode = PaymentModeCOD
+				order.PaymentState = PaymentStateNotRequired
+				return order
+			}(),
+		},
+		{
+			name: "pay at pickup",
+			order: func() OrderFacts {
+				order := valid
+				order.PaymentMode = PaymentModePayAtPickup
+				order.PaymentState = PaymentStateNotRequired
+				return order
+			}(),
+		},
+		{
+			name: "Razorpay captured",
+			order: func() OrderFacts {
+				order := valid
+				order.PaymentState = PaymentStateCaptured
+				order.CapturedPaise = order.FrozenTotalPaise
+				return order
+			}(),
+		},
+		{
+			name: "captured paise with awaiting capture",
+			order: func() OrderFacts {
+				order := valid
+				order.CapturedPaise = 1
+				return order
+			}(),
+		},
+		{
+			name: "allocated refund with awaiting capture",
+			order: func() OrderFacts {
+				order := valid
+				order.CapturedPaise = 1
+				order.AllocatedRefundPaise = 1
+				return order
+			}(),
+		},
+		{
+			name: "refund projection with awaiting capture",
+			order: func() OrderFacts {
+				order := valid
+				order.RefundState = RefundStatePending
+				return order
+			}(),
+		},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			before := tt.order
+			got := DecidePayment(tt.order, PaymentCommand{
+				Kind: PaymentExpire,
+				Meta: paymentTestMeta(tt.order, expiresAt, false),
+			})
+			if got.Accepted || got.RejectionCode != ProblemRequestValidationFailed ||
+				got.NextState != "" || len(got.Timeline) != 0 || len(got.Effects) != 0 {
+				t.Fatalf("DecidePayment() = %#v, want validation rejection without effects", got)
+			}
+			if !reflect.DeepEqual(tt.order, before) {
+				t.Fatalf("rejected expiry changed snapshot: before=%#v after=%#v", before, tt.order)
+			}
+		})
+	}
+}
+
+func TestDecidePaymentExpiryAcceptsFailedCaptureProjection(t *testing.T) {
+	t.Parallel()
+	expiresAt := time.Date(2026, 7, 19, 12, 10, 0, 0, time.UTC)
+	order := paymentTestOrder(expiresAt)
+	order.PaymentState = PaymentStateFailed
+
+	got := DecidePayment(order, PaymentCommand{
+		Kind: PaymentExpire,
+		Meta: paymentTestMeta(order, expiresAt, false),
+	})
+	if !got.Accepted || got.NextState != StatePaymentExpired {
+		t.Fatalf("DecidePayment() = %#v, want accepted payment_expired", got)
 	}
 }
 

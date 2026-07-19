@@ -52,9 +52,6 @@ func DecidePayment(order OrderFacts, command PaymentCommand) Decision {
 		if command.Fact != nil {
 			return reject(ProblemRequestValidationFailed)
 		}
-		if !validPaymentProjection(order, nil) {
-			return reject(ProblemRequestValidationFailed)
-		}
 		return decidePaymentExpiry(order, command)
 	default:
 		return reject(ProblemRequestValidationFailed)
@@ -147,8 +144,17 @@ func decideRefundFact(order OrderFacts, amountPaise int64, next RefundState) Dec
 }
 
 func decidePaymentExpiry(order OrderFacts, command PaymentCommand) Decision {
-	if order.State != StateAwaitingPayment || order.ExpiresAt == nil ||
-		command.Meta.OccurredAt.Before(*order.ExpiresAt) {
+	if order.State != StateAwaitingPayment {
+		return reject(ProblemStateInvalidTransition)
+	}
+	if order.PaymentMode != PaymentModeRazorpay ||
+		(order.PaymentState != PaymentStateAwaitingCapture && order.PaymentState != PaymentStateFailed) ||
+		order.CapturedPaise != 0 ||
+		order.AllocatedRefundPaise != 0 ||
+		order.RefundState != RefundStateNone {
+		return reject(ProblemRequestValidationFailed)
+	}
+	if order.ExpiresAt == nil || command.Meta.OccurredAt.Before(*order.ExpiresAt) {
 		return reject(ProblemStateInvalidTransition)
 	}
 
@@ -189,10 +195,13 @@ func validPaymentProjection(order OrderFacts, fact *PaymentFact) bool {
 			return false
 		}
 	case PaymentStateCaptured:
-		if order.CapturedPaise <= 0 {
+		if order.CapturedPaise <= 0 || order.CapturedPaise != order.FrozenTotalPaise {
 			return false
 		}
 	default:
+		return false
+	}
+	if order.RefundState != RefundStateNone && order.AllocatedRefundPaise == 0 {
 		return false
 	}
 	if fact == nil {
