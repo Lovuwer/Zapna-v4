@@ -1471,7 +1471,7 @@ func TestV2033ImportParserRuntimeMutations(t *testing.T) {
 	assertV2033Plan01ARoleIdentity(t, ctx, migratorPool, "zapna_test_migrator", false)
 
 	t.Run("runtime direct update is denied", func(t *testing.T) {
-		scope := newV2033Plan01AScope(t, ctx, runtimePool, "runtime-direct-update")
+		scope := newV2033Plan01AScope(t, ctx, migratorPool, "runtime-direct-update")
 		const runID = "81000000-0000-4000-8000-000000000001"
 		err := WithTenant(ctx, runtimePool, scope.tenantContext(), func(ctx context.Context, tx Tx) error {
 			if err := scope.createRun(ctx, tx, runID, "created"); err != nil {
@@ -1488,7 +1488,7 @@ func TestV2033ImportParserRuntimeMutations(t *testing.T) {
 	})
 
 	t.Run("fixed functions authorize runtime and derive mixed counts", func(t *testing.T) {
-		scope := newV2033Plan01AScope(t, ctx, runtimePool, "runtime-functions")
+		scope := newV2033Plan01AScope(t, ctx, migratorPool, "runtime-functions")
 		const runID = "81000000-0000-4000-8000-000000000002"
 		err := WithTenant(ctx, runtimePool, scope.tenantContext(), func(ctx context.Context, tx Tx) error {
 			queries := New(tx)
@@ -1530,7 +1530,7 @@ func TestV2033ImportParserRuntimeMutations(t *testing.T) {
 	})
 
 	t.Run("fixed claim function authorizes runtime", func(t *testing.T) {
-		scope := newV2033Plan01AScope(t, ctx, runtimePool, "runtime-claim")
+		scope := newV2033Plan01AScope(t, ctx, migratorPool, "runtime-claim")
 		const runID = "81000000-0000-4000-8000-000000000003"
 		err := WithTenant(ctx, runtimePool, scope.tenantContext(), func(ctx context.Context, tx Tx) error {
 			queries := New(tx)
@@ -1779,20 +1779,22 @@ func TestV2033ImportParserOwnerTriggerInvariants(t *testing.T) {
 }
 
 func TestV2033ImportParserStateGraph(t *testing.T) {
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		requireRLSIntegrationDatabaseOrSkip(t)
-	}
+	migratorDSN, dsn := requireV2033Plan01ADSNS(t)
 	ctx := context.Background()
-	runMigrations(t, dsn)
+	runMigrations(t, migratorDSN)
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		t.Fatalf("connect test database: %v", err)
 	}
 	t.Cleanup(pool.Close)
 	assertRLSRoleCannotBypass(t, ctx, pool)
+	migratorPool, err := pgxpool.New(ctx, migratorDSN)
+	if err != nil {
+		t.Fatalf("connect migrator database: %v", err)
+	}
+	t.Cleanup(migratorPool.Close)
 
-	scope := newV2033Plan01AScope(t, ctx, pool, "state")
+	scope := newV2033Plan01AScope(t, ctx, migratorPool, "state")
 	queries := New(pool)
 	states := []string{
 		"created", "upload_verified", "parsing", "staged",
@@ -1924,18 +1926,20 @@ func TestV2033ImportParserStateGraph(t *testing.T) {
 }
 
 func TestV2033ImportParserFinalizeCounts(t *testing.T) {
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		requireRLSIntegrationDatabaseOrSkip(t)
-	}
+	migratorDSN, dsn := requireV2033Plan01ADSNS(t)
 	ctx := context.Background()
-	runMigrations(t, dsn)
+	runMigrations(t, migratorDSN)
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		t.Fatalf("connect test database: %v", err)
 	}
 	t.Cleanup(pool.Close)
-	scope := newV2033Plan01AScope(t, ctx, pool, "finalize")
+	migratorPool, err := pgxpool.New(ctx, migratorDSN)
+	if err != nil {
+		t.Fatalf("connect migrator database: %v", err)
+	}
+	t.Cleanup(migratorPool.Close)
+	scope := newV2033Plan01AScope(t, ctx, migratorPool, "finalize")
 
 	err = WithTenant(ctx, pool, scope.tenantContext(), func(ctx context.Context, tx Tx) error {
 		const runID = "30000000-0000-4000-8000-000000000001"
@@ -1981,7 +1985,7 @@ func TestV2033ImportParserHostileOrdering(t *testing.T) {
 	t.Run("insert lock wins and finalizer counts committed row", func(t *testing.T) {
 		testCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 		defer cancel()
-		scope := newV2033Plan01AScope(t, testCtx, pool, "hostile-insert")
+		scope := newV2033Plan01AScope(t, testCtx, migratorPool, "hostile-insert")
 		const runID = "50000000-0000-4000-8000-000000000001"
 		if err := WithTenant(testCtx, pool, scope.tenantContext(), func(ctx context.Context, tx Tx) error {
 			return scope.createRun(ctx, tx, runID, "parsing")
@@ -2042,7 +2046,7 @@ func TestV2033ImportParserHostileOrdering(t *testing.T) {
 	t.Run("finalizer lock wins and later insert fails closed", func(t *testing.T) {
 		testCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 		defer cancel()
-		scope := newV2033Plan01AScope(t, testCtx, pool, "hostile-finalize")
+		scope := newV2033Plan01AScope(t, testCtx, migratorPool, "hostile-finalize")
 		const runID = "50000000-0000-4000-8000-000000000002"
 		if err := WithTenant(testCtx, pool, scope.tenantContext(), func(ctx context.Context, tx Tx) error {
 			return scope.createRun(ctx, tx, runID, "parsing")
@@ -2230,7 +2234,7 @@ func assertV2033Plan01ARoleIdentity(t *testing.T, ctx context.Context, pool *pgx
 	}
 }
 
-func newV2033Plan01AScope(t *testing.T, ctx context.Context, pool *pgxpool.Pool, label string) v2033Plan01AScope {
+func newV2033Plan01AScope(t *testing.T, ctx context.Context, fixtureDB Beginner, label string) v2033Plan01AScope {
 	t.Helper()
 	suffix := fmt.Sprintf("%012x", time.Now().UnixNano()&0xffffffffffff)
 	scope := v2033Plan01AScope{
@@ -2238,7 +2242,7 @@ func newV2033Plan01AScope(t *testing.T, ctx context.Context, pool *pgxpool.Pool,
 		storeID:  testTenantA,
 		outletID: fmt.Sprintf("%08x-0000-4000-8000-%s", len(label)+1, suffix),
 	}
-	insertV2033ScopeFixture(t, ctx, pool, scope.tenantID, scope.storeID, scope.outletID)
+	insertV2033ScopeFixture(t, ctx, fixtureDB, scope.tenantID, scope.storeID, scope.outletID)
 	return scope
 }
 
