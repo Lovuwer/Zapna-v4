@@ -1,0 +1,120 @@
+{
+  "schema_version": "1.0",
+  "spec_id": "V2-003",
+  "plan": "V2-003-09-contract-fixtures-integration-handoff-evidence",
+  "generated_at": "2026-07-19T20:44:01Z",
+  "base_sha": "999399c",
+  "remote_repo": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387",
+  "remote_checkout_sha": "371c38784ee0fd36a605e6d319a556f275f8c4a2",
+  "source_binding": {
+    "file_count": 6,
+    "manifest_sha256": "85295b668f0416f9f6a07e87a7512e5df4b98316c17d2f7512cbc17beb83dc38",
+    "local_remote_hashes_match": true
+  },
+  "commands": [
+    {
+      "phase": "red",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestCrossSliceContractFixtures|TestHandoffContract|TestOrderLifecycleHasNoRuntimeAuthorityImports\"",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 1,
+      "result": "expected_failure",
+      "summary": "The new harness compiled; contract.json was absent and sequence fixture count was 0 instead of 3.",
+      "package_seconds": 0.007
+    },
+    {
+      "phase": "focused_green",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestCrossSliceContractFixtures|TestHandoffContract|TestOrderLifecycleHasNoRuntimeAuthorityImports\"",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Public-interface sequence fixtures, handoff manifest, and forbidden-import architecture test passed.",
+      "timing": {
+        "package_seconds": 0.010,
+        "elapsed_seconds": 0.38,
+        "max_rss_kib": 86732
+      }
+    },
+    {
+      "phase": "focused_identical_cache_confirmation",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestCrossSliceContractFixtures|TestHandoffContract|TestOrderLifecycleHasNoRuntimeAuthorityImports\"",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed_cached",
+      "summary": "The identical command returned (cached).",
+      "timing": {
+        "elapsed_seconds": 0.17,
+        "max_rss_kib": 23632
+      }
+    },
+    {
+      "phase": "gofmt",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && unformatted=$(gofmt -l internal/orderlifecycle/*.go) && test -z \"$unformatted\"",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "No unformatted Go files were reported."
+    },
+    {
+      "phase": "full_package_fresh",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -count=1",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The complete orderlifecycle package passed without using cached test results.",
+      "timing": {
+        "package_seconds": 0.012,
+        "elapsed_seconds": 0.50,
+        "max_rss_kib": 89800
+      }
+    },
+    {
+      "phase": "vet",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go vet ./internal/orderlifecycle",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "go vet completed with no findings.",
+      "timing": {
+        "elapsed_seconds": 0.19,
+        "max_rss_kib": 23004
+      }
+    },
+    {
+      "phase": "source_integrity",
+      "command": "require and SHA-256 hash the two Plan 09 tests and four handoff JSON fixtures on the worker; compare each hash locally",
+      "transport": "cloud worker plus local read-only hashing",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "All six local and remote source hashes matched; manifest SHA-256 is 85295b668f0416f9f6a07e87a7512e5df4b98316c17d2f7512cbc17beb83dc38."
+    },
+    {
+      "phase": "diff_check",
+      "command": "git diff --check",
+      "transport": "local Git only",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "No whitespace errors were reported."
+    }
+  ],
+  "cache_evidence": {
+    "machine_type": "e2-standard-2",
+    "gomodcache": "/home/jtkongogle25_gmail_com/go/pkg/mod",
+    "gomodcache_size": "7.1G",
+    "gocache": "/home/jtkongogle25_gmail_com/.cache/go-build",
+    "gocache_size": "7.8G",
+    "test_cache_confirmed": true,
+    "identical_result": "(cached)",
+    "buildkit_builder": "v2-029-remote",
+    "buildkit_retained_total": "24.85GB",
+    "pnpm": "not_invoked",
+    "typescript": "not_applicable_go_only_slice",
+    "clean_prune_or_scale_ran": false
+  },
+  "deferred_commands": {
+    "generation": "No generated file is owned by Plan 09.",
+    "migration": "V2-003 reserves no migration.",
+    "typescript": "No TypeScript file or TypeScript test is owned or invoked by this Go-only slice.",
+    "full_production": "Deferred to Plan 11 and the later V2-068 runtime integration."
+  },
+  "worker_state_for_next_plan": "RUNNING"
+}

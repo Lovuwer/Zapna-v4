@@ -1,0 +1,94 @@
+{
+  "schema_version": "1.0",
+  "spec_id": "V2-003",
+  "internal_api_version": "X-Internal-API-Version: 1",
+  "admission_owner": "V2-068",
+  "routes": [
+    {"method":"GET","path":"/v1/customer/orders","capability":"order.read","object_predicate":"customer_owns_order","owner":"V2-050"},
+    {"method":"GET","path":"/v1/customer/orders/{order_id}","capability":"order.read","object_predicate":"customer_owns_order","owner":"V2-050"},
+    {"method":"POST","path":"/v1/customer/orders/{order_id}/cancel","capability":"order.cancel","object_predicate":"customer_owns_order","owner":"V2-050"},
+    {"method":"POST","path":"/v1/customer/orders/{order_id}/reorder","capability":"order.reorder","object_predicate":"customer_owns_order","owner":"V2-050"},
+    {"method":"GET","path":"/v1/operator/orders","capability":"order.operator.read","object_predicate":"actor_outlet_matches_order","owner":"V2-050"},
+    {"method":"GET","path":"/v1/operator/orders/{order_id}","capability":"order.operator.read","object_predicate":"actor_outlet_matches_order","owner":"V2-050"},
+    {"method":"POST","path":"/v1/internal/orders/{order_id}/payment-facts","capability":"order.payment_fact.apply","object_predicate":"service_fact_matches_order_scope","owner":"V2-050"},
+    {"method":"POST","path":"/v1/internal/orders/{order_id}/fulfilment-facts","capability":"order.fulfilment_fact.apply","object_predicate":"service_fact_matches_order_scope","owner":"V2-050"}
+  ],
+  "capabilities": [
+    "order.read",
+    "order.cancel",
+    "order.reorder",
+    "order.operator.read",
+    "order.payment_fact.apply",
+    "order.fulfilment_fact.apply"
+  ],
+  "problems": [
+    {"code":"order.cancellation_window_closed","owner":"V2-003"},
+    {"code":"order.action_disabled","owner":"V2-003"},
+    {"code":"request.validation_failed","owner":"V2-004"},
+    {"code":"authorization.denied","owner":"V2-004"},
+    {"code":"object.not_found","owner":"V2-004"},
+    {"code":"object.version_conflict","owner":"V2-004"},
+    {"code":"state.invalid_transition","owner":"V2-004"},
+    {"code":"idempotency.key_reuse","owner":"V2-004"},
+    {"code":"payment.not_required","owner":"V2-012"}
+  ],
+  "owners": [
+    {"spec":"V2-004","role":"tenant transaction, idempotency, audit, problems, workers, and webhooks"},
+    {"spec":"V2-012","role":"verified payment and refund facts plus provider execution"},
+    {"spec":"V2-013","role":"operator-safe projections and recovery adapter"},
+    {"spec":"V2-016","role":"picker, line, pack, and pickup facts"},
+    {"spec":"V2-026","role":"capabilities, predicates, service identity, and audit requirements"},
+    {"spec":"V2-028","role":"rider, delivery, COD, failure, and return facts"},
+    {"spec":"V2-038","role":"refund eligibility, non-overlap, liability, and obligation amount"},
+    {"spec":"V2-040","role":"exactly-once completion invoice consumption"},
+    {"spec":"V2-050","role":"routes, problem transport, OpenAPI, and generated TypeScript client"},
+    {"spec":"V2-068","role":"sole orderroot transaction, locks, persistence, effects, and admission"},
+    {"spec":"V2-071","role":"immutable window snapshot and capacity facts"}
+  ],
+  "idempotency": {
+    "required": true,
+    "owner": "V2-004",
+    "scope": "tenant_id:order_id:command_kind",
+    "fingerprint": [
+      "actor_or_service_identity",
+      "expected_order_version",
+      "command_kind",
+      "normalized_payload"
+    ],
+    "lock_order": [
+      "idempotency_record",
+      "order_root",
+      "capacity",
+      "stock"
+    ]
+  },
+  "audit": {
+    "owner": "V2-026",
+    "controlled_reason_required": true,
+    "staff_and_system_required": true
+  },
+  "fact_owners": {
+    "payment_and_refund_verified": "V2-012",
+    "picker_and_pickup": "V2-016",
+    "delivery_and_cod": "V2-028",
+    "expiry": "V2-068"
+  },
+  "effect_owners": {
+    "refund_eligibility_and_allocation": "V2-038",
+    "transactional_persistence": "V2-068"
+  },
+  "full_production_gates": [
+    "postgres_non_bypassrls_tenant_customer_outlet_isolation",
+    "idempotency_locked_before_orderroot",
+    "orderroot_capacity_stock_lock_order",
+    "atomic_order_stock_window_refund_audit_outbox_idempotency",
+    "real_v2_012_v2_016_v2_028_v2_038_v2_071_fact_application",
+    "route_predicate_openapi_generated_client_compatibility",
+    "privacy_and_log_redaction",
+    "staging_smoke_and_rollback",
+    "v2_003_forbidden_scope_db_security_observability_readiness_gates",
+    "v2_068_atomic_ten_minute_expiry_admission",
+    "v2_013_operator_board_exception_recovery",
+    "v2_040_exactly_once_completion_invoice_consumption"
+  ]
+}
