@@ -147,6 +147,23 @@ func TestDecideCustomerCancellationRejects(t *testing.T) {
 			guards: Guards{CustomerCancelEnabled: true},
 			code:   ProblemObjectVersionConflict,
 		},
+		{
+			name: "invalid manual payment projection",
+			order: func() OrderFacts {
+				order := manualPaymentTestOrder(PaymentModeCOD)
+				order.PaymentState = PaymentStateCaptured
+				order.CapturedPaise = order.FrozenTotalPaise
+				return order
+			}(),
+			meta: func() FactMetadata {
+				order := manualPaymentTestOrder(PaymentModeCOD)
+				order.PaymentState = PaymentStateCaptured
+				order.CapturedPaise = order.FrozenTotalPaise
+				return paymentTestMeta(order, now, false)
+			}(),
+			guards: Guards{CustomerCancelEnabled: true},
+			code:   ProblemRequestValidationFailed,
+		},
 	}
 
 	for _, tt := range tests {
@@ -187,5 +204,6 @@ func manualPaymentTestOrder(mode PaymentMode) OrderFacts {
 	order.PaymentMode = mode
 	order.PaymentState = PaymentStateNotRequired
 	order.CapturedPaise = 0
+	order.AllocatedRefundPaise = 0
 	return order
 }

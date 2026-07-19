@@ -11,8 +11,9 @@ import (
 
 func TestDecidePaymentCapture(t *testing.T) {
 	t.Parallel()
-	now := time.Date(2026, 7, 19, 12, 5, 0, 0, time.UTC)
-	order := paymentTestOrder(now.Add(5 * time.Minute))
+	expiresAt := time.Date(2026, 7, 19, 12, 10, 0, 0, time.UTC)
+	now := expiresAt.Add(-time.Nanosecond)
+	order := paymentTestOrder(expiresAt)
 
 	got := DecidePayment(order, PaymentCommand{
 		Kind: PaymentApplyFact,
@@ -41,6 +42,75 @@ func TestDecidePaymentCapture(t *testing.T) {
 		next.CapturedPaise != order.FrozenTotalPaise || next.WindowBooked != order.WindowBooked ||
 		!next.PickerTaskExists {
 		t.Fatalf("next snapshot = %#v", next)
+	}
+}
+
+func TestDecidePaymentCaptureAtOrAfterExpiry(t *testing.T) {
+	t.Parallel()
+	expiresAt := time.Date(2026, 7, 19, 12, 10, 0, 0, time.UTC)
+
+	tests := []struct {
+		name             string
+		occurredAt       time.Time
+		windowBooked     bool
+		pickerTaskExists bool
+		wantEffects      []Effect
+	}{
+		{
+			name:             "at deadline releases booked resources",
+			occurredAt:       expiresAt,
+			windowBooked:     true,
+			pickerTaskExists: true,
+			wantEffects: []Effect{
+				{Kind: EffectSetPaymentState, PaymentState: PaymentStateCaptured},
+				{Kind: EffectSetCapturedPaise, AmountPaise: 2500},
+				{Kind: EffectReleaseAllStock},
+				{Kind: EffectReleaseWindow},
+				{Kind: EffectCancelPickingTask},
+				{Kind: EffectRequestRefundIntent, RefundTrigger: "late_capture_after_closed_order"},
+			},
+		},
+		{
+			name:             "after deadline omits nonexistent resources",
+			occurredAt:       expiresAt.Add(time.Minute),
+			windowBooked:     false,
+			pickerTaskExists: false,
+			wantEffects: []Effect{
+				{Kind: EffectSetPaymentState, PaymentState: PaymentStateCaptured},
+				{Kind: EffectSetCapturedPaise, AmountPaise: 2500},
+				{Kind: EffectReleaseAllStock},
+				{Kind: EffectRequestRefundIntent, RefundTrigger: "late_capture_after_closed_order"},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			order := paymentTestOrder(expiresAt)
+			order.WindowBooked = tt.windowBooked
+			order.PickerTaskExists = tt.pickerTaskExists
+			got := DecidePayment(order, PaymentCommand{
+				Kind: PaymentApplyFact,
+				Meta: paymentTestMeta(order, tt.occurredAt, true),
+				Fact: &PaymentFact{Kind: PaymentCaptureVerified, AmountPaise: order.FrozenTotalPaise},
+			})
+			if !got.Accepted || got.NextState != StatePaymentExpired ||
+				len(got.Timeline) != 1 || got.Timeline[0] != (StateTransition{
+				Previous: StateAwaitingPayment,
+				Next:     StatePaymentExpired,
+				Reason:   "payment.expired",
+			}) || !reflect.DeepEqual(got.Effects, tt.wantEffects) {
+				t.Fatalf("DecidePayment() = %#v", got)
+			}
+			next := applyPaymentTestDecision(order, got)
+			if next.State != StatePaymentExpired || next.PaymentState != PaymentStateCaptured ||
+				next.CapturedPaise != order.FrozenTotalPaise || next.WindowBooked ||
+				next.PickerTaskExists || refundTrigger(got) != "late_capture_after_closed_order" {
+				t.Fatalf("next snapshot = %#v, decision = %#v", next, got)
+			}
+		})
 	}
 }
 
@@ -217,6 +287,87 @@ func TestDecidePaymentValidation(t *testing.T) {
 	}
 }
 
+func TestDecidePaymentProjectionValidation(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 7, 19, 12, 5, 0, 0, time.UTC)
+	awaiting := paymentTestOrder(now.Add(5 * time.Minute))
+	captured := capturedPaymentTestOrder()
+
+	tests := []struct {
+		name  string
+		order OrderFacts
+		fact  PaymentFact
+	}{
+		{
+			name: "manual mode rejects captured projection",
+			order: func() OrderFacts {
+				order := manualPaymentTestOrder(PaymentModeCOD)
+				order.CapturedPaise = 1
+				return order
+			}(),
+			fact: PaymentFact{Kind: PaymentCaptureVerified, AmountPaise: 2500},
+		},
+		{
+			name: "manual mode rejects refund projection",
+			order: func() OrderFacts {
+				order := manualPaymentTestOrder(PaymentModePayAtPickup)
+				order.RefundState = RefundStatePending
+				return order
+			}(),
+			fact: PaymentFact{Kind: PaymentCaptureFailed},
+		},
+		{
+			name: "capture failure requires awaiting capture",
+			order: func() OrderFacts {
+				order := awaiting
+				order.PaymentState = PaymentStateCaptured
+				order.CapturedPaise = order.FrozenTotalPaise
+				return order
+			}(),
+			fact: PaymentFact{Kind: PaymentCaptureFailed},
+		},
+		{
+			name: "verified capture rejects preexisting captured paise",
+			order: func() OrderFacts {
+				order := awaiting
+				order.CapturedPaise = 1
+				return order
+			}(),
+			fact: PaymentFact{Kind: PaymentCaptureVerified, AmountPaise: awaiting.FrozenTotalPaise},
+		},
+		{
+			name: "refund requires allocated liability",
+			order: func() OrderFacts {
+				order := captured
+				order.AllocatedRefundPaise = 0
+				return order
+			}(),
+			fact: PaymentFact{Kind: PaymentRefundPending, AmountPaise: 1},
+		},
+		{
+			name:  "refund cannot exceed allocated liability",
+			order: captured,
+			fact:  PaymentFact{Kind: PaymentRefundPending, AmountPaise: captured.AllocatedRefundPaise + 1},
+		},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := DecidePayment(tt.order, PaymentCommand{
+				Kind: PaymentApplyFact,
+				Meta: paymentTestMeta(tt.order, now, true),
+				Fact: &tt.fact,
+			})
+			if got.Accepted || got.RejectionCode != ProblemRequestValidationFailed ||
+				got.NextState != "" || len(got.Timeline) != 0 || len(got.Effects) != 0 {
+				t.Fatalf("DecidePayment() = %#v, want projection validation rejection", got)
+			}
+		})
+	}
+}
+
 func TestDecidePaymentExpiry(t *testing.T) {
 	t.Parallel()
 	expiresAt := time.Date(2026, 7, 19, 12, 10, 0, 0, time.UTC)
@@ -284,22 +435,37 @@ func TestPaymentCancellationSequences(t *testing.T) {
 }
 
 type paymentSequenceFixture struct {
-	Name           string                `json:"name"`
-	InitialState   OrderState            `json:"initial_state"`
-	InitialPayment PaymentState          `json:"initial_payment_state"`
-	ExpiresAt      time.Time             `json:"expires_at"`
-	Steps          []paymentSequenceStep `json:"steps"`
+	Name                        string                `json:"name"`
+	InitialState                OrderState            `json:"initial_state"`
+	InitialPayment              PaymentState          `json:"initial_payment_state"`
+	InitialCapturedPaise        int64                 `json:"initial_captured_paise"`
+	InitialAllocatedRefundPaise int64                 `json:"initial_allocated_refund_paise"`
+	ExpiresAt                   time.Time             `json:"expires_at"`
+	DefersLaterPickedToPlan05   bool                  `json:"defers_later_picked_to_plan_05"`
+	Steps                       []paymentSequenceStep `json:"steps"`
 }
 
 type paymentSequenceStep struct {
-	Kind          string       `json:"kind"`
-	OccurredAt    time.Time    `json:"occurred_at"`
-	Accepted      bool         `json:"accepted"`
-	RejectionCode string       `json:"rejection_code"`
-	State         OrderState   `json:"state"`
-	PaymentState  PaymentState `json:"payment_state"`
-	CapturedPaise int64        `json:"captured_paise"`
-	RefundTrigger string       `json:"refund_trigger"`
+	Kind          string                  `json:"kind"`
+	OccurredAt    time.Time               `json:"occurred_at"`
+	Accepted      bool                    `json:"accepted"`
+	RejectionCode string                  `json:"rejection_code"`
+	NextState     OrderState              `json:"next_state"`
+	EffectKinds   []EffectKind            `json:"effect_kinds"`
+	RefundTrigger string                  `json:"refund_trigger"`
+	Snapshot      paymentSequenceSnapshot `json:"snapshot"`
+}
+
+type paymentSequenceSnapshot struct {
+	Version              uint64       `json:"version"`
+	State                OrderState   `json:"state"`
+	PaymentState         PaymentState `json:"payment_state"`
+	RefundState          RefundState  `json:"refund_state"`
+	CapturedPaise        int64        `json:"captured_paise"`
+	AllocatedRefundPaise int64        `json:"allocated_refund_paise"`
+	AmountDuePaise       int64        `json:"amount_due_paise"`
+	WindowBooked         bool         `json:"window_booked"`
+	PickerTaskExists     bool         `json:"picker_task_exists"`
 }
 
 func runPaymentSequenceFixture(t *testing.T, fixture paymentSequenceFixture) {
@@ -307,14 +473,17 @@ func runPaymentSequenceFixture(t *testing.T, fixture paymentSequenceFixture) {
 	order := paymentTestOrder(fixture.ExpiresAt)
 	order.State = fixture.InitialState
 	order.PaymentState = fixture.InitialPayment
-	if order.PaymentState == PaymentStateCaptured {
-		order.CapturedPaise = order.FrozenTotalPaise
-	}
+	order.CapturedPaise = fixture.InitialCapturedPaise
+	order.AllocatedRefundPaise = fixture.InitialAllocatedRefundPaise
 	if order.State != StateAwaitingPayment {
 		order.ExpiresAt = nil
 	}
+	if fixture.Name == "cancellation commits before first picked" && !fixture.DefersLaterPickedToPlan05 {
+		t.Fatal("cancellation winner fixture must explicitly defer later Picked rejection to Plan 05")
+	}
 
 	for _, step := range fixture.Steps {
+		before := order
 		var decision Decision
 		switch step.Kind {
 		case "capture":
@@ -341,16 +510,48 @@ func runPaymentSequenceFixture(t *testing.T, fixture paymentSequenceFixture) {
 			t.Fatalf("%s %s: decision = %#v", fixture.Name, step.Kind, decision)
 		}
 		if !decision.Accepted {
+			if decision.NextState != "" || len(decision.Timeline) != 0 || len(decision.Effects) != 0 {
+				t.Fatalf("%s %s: rejected decision has mutations: %#v", fixture.Name, step.Kind, decision)
+			}
+			if !reflect.DeepEqual(order, before) {
+				t.Fatalf("%s %s: rejected snapshot changed: before=%#v after=%#v", fixture.Name, step.Kind, before, order)
+			}
+			assertPaymentSequenceSnapshot(t, before, order, step.Snapshot)
 			continue
 		}
-		order = applyPaymentTestDecision(order, decision)
-		if order.State != step.State || order.PaymentState != step.PaymentState ||
-			order.CapturedPaise != step.CapturedPaise ||
+		if decision.NextState != step.NextState || !reflect.DeepEqual(effectKinds(decision), step.EffectKinds) ||
 			refundTrigger(decision) != step.RefundTrigger {
-			t.Fatalf("%s %s: snapshot = %#v, decision = %#v", fixture.Name, step.Kind, order, decision)
+			t.Fatalf("%s %s: decision = %#v", fixture.Name, step.Kind, decision)
 		}
+		order = applyPaymentTestDecision(order, decision)
 		order.Version++
+		assertPaymentSequenceSnapshot(t, before, order, step.Snapshot)
 	}
+}
+
+func assertPaymentSequenceSnapshot(t *testing.T, before, got OrderFacts, want paymentSequenceSnapshot) {
+	t.Helper()
+	expected := before
+	expected.Version = want.Version
+	expected.State = want.State
+	expected.PaymentState = want.PaymentState
+	expected.RefundState = want.RefundState
+	expected.CapturedPaise = want.CapturedPaise
+	expected.AllocatedRefundPaise = want.AllocatedRefundPaise
+	expected.AmountDuePaise = want.AmountDuePaise
+	expected.WindowBooked = want.WindowBooked
+	expected.PickerTaskExists = want.PickerTaskExists
+	if !reflect.DeepEqual(got, expected) {
+		t.Fatalf("full snapshot = %#v, want %#v", got, expected)
+	}
+}
+
+func effectKinds(decision Decision) []EffectKind {
+	kinds := make([]EffectKind, len(decision.Effects))
+	for i, effect := range decision.Effects {
+		kinds[i] = effect.Kind
+	}
+	return kinds
 }
 
 func paymentTestOrder(expiresAt time.Time) OrderFacts {
@@ -386,6 +587,7 @@ func capturedPaymentTestOrder() OrderFacts {
 	order.ExpiresAt = nil
 	order.PaymentState = PaymentStateCaptured
 	order.CapturedPaise = order.FrozenTotalPaise
+	order.AllocatedRefundPaise = 1250
 	return order
 }
 

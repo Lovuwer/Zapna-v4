@@ -12,6 +12,9 @@ func DecideCancellation(order OrderFacts, command CancellationCommand) Decision 
 	if command.Meta.ExpectedOrderVersion != order.Version {
 		return reject(ProblemObjectVersionConflict)
 	}
+	if !validPaymentProjection(order, nil) {
+		return reject(ProblemRequestValidationFailed)
+	}
 	if !command.Guards.CustomerCancelEnabled {
 		return reject(ProblemActionDisabled)
 	}

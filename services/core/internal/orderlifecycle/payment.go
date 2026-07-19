@@ -41,9 +41,18 @@ func DecidePayment(order OrderFacts, command PaymentCommand) Decision {
 		if command.Fact == nil {
 			return reject(ProblemRequestValidationFailed)
 		}
+		if command.Fact.Kind == PaymentCaptureVerified && order.PaymentState == PaymentStateCaptured {
+			return reject(ProblemStateInvalidTransition)
+		}
+		if !validPaymentProjection(order, command.Fact) {
+			return reject(ProblemRequestValidationFailed)
+		}
 		return decidePaymentFact(order, command)
 	case PaymentExpire:
 		if command.Fact != nil {
+			return reject(ProblemRequestValidationFailed)
+		}
+		if !validPaymentProjection(order, nil) {
 			return reject(ProblemRequestValidationFailed)
 		}
 		return decidePaymentExpiry(order, command)
@@ -96,8 +105,20 @@ func decideCaptureVerified(order OrderFacts, command PaymentCommand) Decision {
 	}
 	switch order.State {
 	case StateAwaitingPayment:
-		if order.ExpiresAt == nil || !command.Meta.OccurredAt.Before(*order.ExpiresAt) {
-			return reject(ProblemStateInvalidTransition)
+		if order.ExpiresAt == nil {
+			return reject(ProblemRequestValidationFailed)
+		}
+		if !command.Meta.OccurredAt.Before(*order.ExpiresAt) {
+			effects = append(effects, releasePaymentCommitments(order)...)
+			effects = append(effects, Effect{
+				Kind:          EffectRequestRefundIntent,
+				RefundTrigger: "late_capture_after_closed_order",
+			})
+			return accept(StatePaymentExpired, []StateTransition{{
+				Previous: StateAwaitingPayment,
+				Next:     StatePaymentExpired,
+				Reason:   "payment.expired",
+			}}, effects...)
 		}
 		return accept(StateScheduled, []StateTransition{
 			{Previous: StateAwaitingPayment, Next: StateConfirmed, Reason: "payment.capture_verified"},
@@ -131,6 +152,14 @@ func decidePaymentExpiry(order OrderFacts, command PaymentCommand) Decision {
 		return reject(ProblemStateInvalidTransition)
 	}
 
+	return accept(StatePaymentExpired, []StateTransition{{
+		Previous: StateAwaitingPayment,
+		Next:     StatePaymentExpired,
+		Reason:   "payment.expired",
+	}}, releasePaymentCommitments(order)...)
+}
+
+func releasePaymentCommitments(order OrderFacts) []Effect {
 	effects := []Effect{{Kind: EffectReleaseAllStock}}
 	if order.WindowBooked {
 		effects = append(effects, Effect{Kind: EffectReleaseWindow})
@@ -138,9 +167,51 @@ func decidePaymentExpiry(order OrderFacts, command PaymentCommand) Decision {
 	if order.PickerTaskExists {
 		effects = append(effects, Effect{Kind: EffectCancelPickingTask})
 	}
-	return accept(StatePaymentExpired, []StateTransition{{
-		Previous: StateAwaitingPayment,
-		Next:     StatePaymentExpired,
-		Reason:   "payment.expired",
-	}}, effects...)
+	return effects
+}
+
+func validPaymentProjection(order OrderFacts, fact *PaymentFact) bool {
+	switch order.PaymentMode {
+	case PaymentModeCOD, PaymentModePayAtPickup:
+		return order.PaymentState == PaymentStateNotRequired &&
+			order.CapturedPaise == 0 &&
+			order.AllocatedRefundPaise == 0 &&
+			order.RefundState == RefundStateNone
+	case PaymentModeRazorpay:
+	default:
+		return false
+	}
+
+	switch order.PaymentState {
+	case PaymentStateAwaitingCapture, PaymentStateFailed:
+		if order.CapturedPaise != 0 || order.AllocatedRefundPaise != 0 ||
+			order.RefundState != RefundStateNone {
+			return false
+		}
+	case PaymentStateCaptured:
+		if order.CapturedPaise <= 0 {
+			return false
+		}
+	default:
+		return false
+	}
+	if fact == nil {
+		return true
+	}
+
+	switch fact.Kind {
+	case PaymentCaptureFailed:
+		return order.PaymentState == PaymentStateAwaitingCapture
+	case PaymentCaptureVerified:
+		return order.CapturedPaise == 0 &&
+			(order.PaymentState == PaymentStateAwaitingCapture || order.PaymentState == PaymentStateFailed)
+	case PaymentRefundPending, PaymentRefundSucceeded, PaymentRefundFailed:
+		return order.PaymentState == PaymentStateCaptured &&
+			order.CapturedPaise > 0 &&
+			order.AllocatedRefundPaise > 0 &&
+			fact.AmountPaise > 0 &&
+			fact.AmountPaise <= order.AllocatedRefundPaise
+	default:
+		return true
+	}
 }

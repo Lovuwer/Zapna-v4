@@ -2,21 +2,63 @@
   "name": "capture commits before expiry",
   "initial_state": "awaiting_payment",
   "initial_payment_state": "awaiting_capture",
+  "initial_captured_paise": 0,
+  "initial_allocated_refund_paise": 0,
   "expires_at": "2026-07-19T12:10:00Z",
   "steps": [
     {
       "kind": "capture",
-      "occurred_at": "2026-07-19T12:09:59Z",
+      "occurred_at": "2026-07-19T12:09:59.999999999Z",
       "accepted": true,
-      "state": "scheduled",
-      "payment_state": "captured",
-      "captured_paise": 2500
+      "next_state": "scheduled",
+      "effect_kinds": ["set_payment_state", "set_captured_paise"],
+      "snapshot": {
+        "version": 2,
+        "state": "scheduled",
+        "payment_state": "captured",
+        "refund_state": "none",
+        "captured_paise": 2500,
+        "allocated_refund_paise": 0,
+        "amount_due_paise": 2500,
+        "window_booked": true,
+        "picker_task_exists": true
+      }
+    },
+    {
+      "kind": "capture",
+      "occurred_at": "2026-07-19T12:10:00Z",
+      "accepted": false,
+      "rejection_code": "state.invalid_transition",
+      "effect_kinds": [],
+      "snapshot": {
+        "version": 2,
+        "state": "scheduled",
+        "payment_state": "captured",
+        "refund_state": "none",
+        "captured_paise": 2500,
+        "allocated_refund_paise": 0,
+        "amount_due_paise": 2500,
+        "window_booked": true,
+        "picker_task_exists": true
+      }
     },
     {
       "kind": "expire",
       "occurred_at": "2026-07-19T12:10:00Z",
       "accepted": false,
-      "rejection_code": "state.invalid_transition"
+      "rejection_code": "state.invalid_transition",
+      "effect_kinds": [],
+      "snapshot": {
+        "version": 2,
+        "state": "scheduled",
+        "payment_state": "captured",
+        "refund_state": "none",
+        "captured_paise": 2500,
+        "allocated_refund_paise": 0,
+        "amount_due_paise": 2500,
+        "window_booked": true,
+        "picker_task_exists": true
+      }
     }
   ]
 }
