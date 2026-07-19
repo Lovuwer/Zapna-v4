@@ -16,9 +16,21 @@ type contractFixture struct {
 }
 
 type contractScenario struct {
-	Name       string         `json:"name"`
-	Initial    ol.OrderFacts  `json:"initial"`
-	Operations []contractStep `json:"operations"`
+	Name               string                   `json:"name"`
+	Initial            ol.OrderFacts            `json:"initial"`
+	Operations         []contractStep           `json:"operations"`
+	CustomerProjection *contractProjectionCheck `json:"customer_projection,omitempty"`
+	Reorder            *contractReorderCheck    `json:"reorder,omitempty"`
+}
+
+type contractProjectionCheck struct {
+	Guards   ol.Guards             `json:"guards"`
+	Expected ol.CustomerProjection `json:"expected"`
+}
+
+type contractReorderCheck struct {
+	Guards   ol.Guards          `json:"guards"`
+	Expected ol.ReorderDecision `json:"expected"`
 }
 
 type contractStep struct {
@@ -32,8 +44,6 @@ type contractStep struct {
 }
 
 func TestCrossSliceContractFixtures(t *testing.T) {
-	t.Parallel()
-
 	files, err := filepath.Glob("testdata/handoff/*.json")
 	if err != nil {
 		t.Fatal(err)
@@ -47,10 +57,9 @@ func TestCrossSliceContractFixtures(t *testing.T) {
 	if len(sequenceFiles) != 3 {
 		t.Fatalf("sequence fixture count = %d, want 3", len(sequenceFiles))
 	}
+	coverage := map[string]bool{}
 	for _, path := range sequenceFiles {
-		path := path
 		t.Run(filepath.Base(path), func(t *testing.T) {
-			t.Parallel()
 			data, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
@@ -63,16 +72,25 @@ func TestCrossSliceContractFixtures(t *testing.T) {
 				t.Fatal("fixture has no scenarios")
 			}
 			for _, scenario := range fixture.Scenarios {
-				scenario := scenario
 				t.Run(scenario.Name, func(t *testing.T) {
-					runContractScenario(t, scenario)
+					runContractScenario(t, scenario, coverage)
 				})
 			}
 		})
 	}
+	assertExactSet(t, "cross-slice coverage", trueKeys(coverage), []string{
+		"scheduled_to_picking",
+		"delivery_failed",
+		"razorpay_pickup_completion",
+		"razorpay_delivery_completion",
+		"capture_failed",
+		"refund_pending_projection",
+		"project_customer",
+		"evaluate_reorder",
+	})
 }
 
-func runContractScenario(t *testing.T, scenario contractScenario) {
+func runContractScenario(t *testing.T, scenario contractScenario, coverage map[string]bool) {
 	t.Helper()
 	order := scenario.Initial
 	for i, step := range scenario.Operations {
@@ -81,6 +99,7 @@ func runContractScenario(t *testing.T, scenario contractScenario) {
 		if !reflect.DeepEqual(got, step.Expected) {
 			t.Fatalf("step %d decision = %#v, want %#v", i, got, step.Expected)
 		}
+		recordContractCoverage(coverage, before, step, got)
 		if got.Accepted {
 			order = applyContractDecision(order, got, step)
 			order.Version++
@@ -92,6 +111,68 @@ func runContractScenario(t *testing.T, scenario contractScenario) {
 			t.Fatalf("step %d rejected operation mutated snapshot", i)
 		}
 	}
+	before := order
+	if scenario.CustomerProjection != nil {
+		got := ol.ProjectCustomer(order, scenario.CustomerProjection.Guards)
+		if !reflect.DeepEqual(got, scenario.CustomerProjection.Expected) {
+			t.Fatalf("customer projection = %#v, want %#v", got, scenario.CustomerProjection.Expected)
+		}
+		coverage["project_customer"] = true
+		if got.RefundStatus == "Refund pending" {
+			coverage["refund_pending_projection"] = true
+		}
+	}
+	if scenario.Reorder != nil {
+		got := ol.EvaluateReorder(order, scenario.Reorder.Guards)
+		if !reflect.DeepEqual(got, scenario.Reorder.Expected) {
+			t.Fatalf("reorder = %#v, want %#v", got, scenario.Reorder.Expected)
+		}
+		coverage["evaluate_reorder"] = true
+	}
+	if !reflect.DeepEqual(order, before) {
+		t.Fatal("projection or reorder mutated the source snapshot")
+	}
+}
+
+func recordContractCoverage(coverage map[string]bool, before ol.OrderFacts, step contractStep, got ol.Decision) {
+	if !got.Accepted {
+		return
+	}
+	if step.Payment != nil && step.Payment.Fact != nil &&
+		step.Payment.Fact.Kind == ol.PaymentCaptureFailed {
+		coverage["capture_failed"] = true
+	}
+	if step.Picking != nil && step.Picking.Fact.Kind == ol.PickingPickerClaimed &&
+		before.State == ol.StateScheduled && got.NextState == ol.StatePicking {
+		coverage["scheduled_to_picking"] = true
+	}
+	if step.Fulfilment == nil {
+		return
+	}
+	if step.Fulfilment.Delivery != nil {
+		switch step.Fulfilment.Delivery.Kind {
+		case ol.DeliveryFailed:
+			coverage["delivery_failed"] = true
+		case ol.DeliveryDelivered:
+			if before.PaymentMode == ol.PaymentModeRazorpay {
+				coverage["razorpay_delivery_completion"] = true
+			}
+		}
+	}
+	if step.Fulfilment.Pickup != nil && step.Fulfilment.Pickup.Kind == ol.PickupCollected &&
+		before.PaymentMode == ol.PaymentModeRazorpay {
+		coverage["razorpay_pickup_completion"] = true
+	}
+}
+
+func trueKeys(values map[string]bool) []string {
+	keys := make([]string, 0, len(values))
+	for key, value := range values {
+		if value {
+			keys = append(keys, key)
+		}
+	}
+	return keys
 }
 
 func decideContractStep(t *testing.T, order ol.OrderFacts, step contractStep) ol.Decision {
@@ -198,6 +279,7 @@ type handoffContract struct {
 	Owners              []handoffOwner     `json:"owners"`
 	Idempotency         handoffIdempotency `json:"idempotency"`
 	Audit               handoffAudit       `json:"audit"`
+	Admission           handoffAdmission   `json:"admission"`
 	FactOwners          map[string]string  `json:"fact_owners"`
 	EffectOwners        map[string]string  `json:"effect_owners"`
 	FullProductionGates []string           `json:"full_production_gates"`
@@ -222,17 +304,31 @@ type handoffOwner struct {
 }
 
 type handoffIdempotency struct {
-	Required    bool     `json:"required"`
-	Owner       string   `json:"owner"`
-	Scope       string   `json:"scope"`
-	Fingerprint []string `json:"fingerprint"`
-	LockOrder   []string `json:"lock_order"`
+	Required                   bool                  `json:"required"`
+	Owner                      string                `json:"owner"`
+	PrimaryKey                 []string              `json:"primary_key"`
+	CanonicalRequestHashInputs []string              `json:"canonical_request_hash_inputs"`
+	CommandScopes              []handoffCommandScope `json:"command_scopes"`
+	LockOrder                  []string              `json:"lock_order"`
+}
+
+type handoffCommandScope struct {
+	Command string `json:"command"`
+	Scope   string `json:"scope"`
+	Owner   string `json:"owner"`
 }
 
 type handoffAudit struct {
-	Owner                    string `json:"owner"`
-	ControlledReasonRequired bool   `json:"controlled_reason_required"`
-	StaffAndSystemRequired   bool   `json:"staff_and_system_required"`
+	Owner                               string `json:"owner"`
+	StaffSystemControlledReasonRequired bool   `json:"staff_system_controlled_reason_required"`
+	CustomerCancelReorderReasonRequired bool   `json:"customer_cancel_reorder_controlled_reason_required"`
+	CustomerCancelReorderStepUpRequired bool   `json:"customer_cancel_reorder_step_up_required"`
+}
+
+type handoffAdmission struct {
+	Owner                string `json:"owner"`
+	IdempotencyScope     string `json:"idempotency_scope"`
+	LocalDecisionFixture bool   `json:"local_decision_fixture"`
 }
 
 func TestHandoffContract(t *testing.T) {
@@ -287,20 +383,33 @@ func validateHandoffContract(t *testing.T, got handoffContract) {
 		"refund_eligibility_and_allocation": "V2-038",
 		"transactional_persistence":         "V2-068",
 	})
-	if !got.Idempotency.Required || got.Idempotency.Owner != "V2-004" ||
-		got.Idempotency.Scope != "tenant_id:order_id:command_kind" {
+	if !got.Idempotency.Required || got.Idempotency.Owner != "V2-004" {
 		t.Fatalf("idempotency = %#v", got.Idempotency)
 	}
-	if !reflect.DeepEqual(got.Idempotency.Fingerprint, []string{
-		"actor_or_service_identity", "expected_order_version", "command_kind", "normalized_payload",
+	if !reflect.DeepEqual(got.Idempotency.PrimaryKey, []string{
+		"tenant_id", "scope", "key",
+	}) || !reflect.DeepEqual(got.Idempotency.CanonicalRequestHashInputs, []string{
+		"method", "path", "normalized_query", "canonical_body", "actor_type",
+		"actor_id", "tenant_id", "operation_id", "scope",
+	}) || !reflect.DeepEqual(got.Idempotency.CommandScopes, []handoffCommandScope{
+		{"customer_cancel", "orders.cancel.v1", "V2-068"},
+		{"customer_reorder", "orders.reorder.v1", "V2-068"},
+		{"payment_fact_apply", "orders.payment_fact.apply.v1", "V2-068"},
+		{"fulfilment_fact_apply", "orders.fulfilment_fact.apply.v1", "V2-068"},
+		{"payment_expire_worker", "orders.payment_expire.v1", "V2-068"},
 	}) || !reflect.DeepEqual(got.Idempotency.LockOrder, []string{
 		"idempotency_record", "order_root", "capacity", "stock",
 	}) {
 		t.Fatalf("idempotency details = %#v", got.Idempotency)
 	}
-	if got.Audit.Owner != "V2-026" || !got.Audit.ControlledReasonRequired ||
-		!got.Audit.StaffAndSystemRequired {
+	if got.Audit.Owner != "V2-026" || !got.Audit.StaffSystemControlledReasonRequired ||
+		got.Audit.CustomerCancelReorderReasonRequired || got.Audit.CustomerCancelReorderStepUpRequired {
 		t.Fatalf("audit = %#v", got.Audit)
+	}
+	if got.Admission != (handoffAdmission{
+		Owner: "V2-068", IdempotencyScope: "orders.create.v1", LocalDecisionFixture: false,
+	}) {
+		t.Fatalf("admission = %#v", got.Admission)
 	}
 	assertExactSet(t, "full production gates", got.FullProductionGates, []string{
 		"postgres_non_bypassrls_tenant_customer_outlet_isolation",
@@ -332,7 +441,7 @@ func assertExactProblems(t *testing.T, got []handoffProblem) {
 		{"order.cancellation_window_closed", "V2-003"},
 		{"order.action_disabled", "V2-003"},
 		{"request.validation_failed", "V2-004"},
-		{"authorization.denied", "V2-004"},
+		{"permission.denied", "V2-004"},
 		{"object.not_found", "V2-004"},
 		{"object.version_conflict", "V2-004"},
 		{"state.invalid_transition", "V2-004"},

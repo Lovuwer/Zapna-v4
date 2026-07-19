@@ -2,13 +2,13 @@
   "schema_version": "1.0",
   "spec_id": "V2-003",
   "plan": "V2-003-09-contract-fixtures-integration-handoff-evidence",
-  "generated_at": "2026-07-19T20:48:28Z",
+  "generated_at": "2026-07-19T21:05:15Z",
   "base_sha": "999399c",
   "remote_repo": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387",
   "remote_checkout_sha": "371c38784ee0fd36a605e6d319a556f275f8c4a2",
   "source_binding": {
     "file_count": 6,
-    "manifest_sha256": "839cc6b87d4831bb2caba3d6a3eba07668247333717f81c6fbde54398d280102",
+    "manifest_sha256": "31678f01c39715d818ec81387b7d89cef4472941cedefe8a438025e48be364cb",
     "local_remote_hashes_match": true
   },
   "commands": [
@@ -81,6 +81,40 @@
       }
     },
     {
+      "phase": "plan10_contract_repair_red",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestCrossSliceContractFixtures|TestHandoffContract\"",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 1,
+      "result": "expected_failure",
+      "summary": "The repair tests rejected authorization.denied and reported 0 of 8 required public-composition seams before the manifest and fixtures were corrected.",
+      "package_seconds": 0.009
+    },
+    {
+      "phase": "plan10_contract_repair_green",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestCrossSliceContractFixtures|TestHandoffContract|TestOrderLifecycleHasNoRuntimeAuthorityImports\"",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The corrected V2-004 problem/idempotency/audit contract and all eight public composition seams passed.",
+      "timing": {
+        "package_seconds": 0.011,
+        "elapsed_seconds": 0.46,
+        "max_rss_kib": 85260
+      }
+    },
+    {
+      "phase": "plan10_contract_repair_cache_confirmation",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestCrossSliceContractFixtures|TestHandoffContract|TestOrderLifecycleHasNoRuntimeAuthorityImports\"",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed_cached",
+      "summary": "The identical corrected contract command returned (cached).",
+      "timing": {
+        "elapsed_seconds": 0.18,
+        "max_rss_kib": 23504
+      }
+    },
+    {
       "phase": "gofmt",
       "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && unformatted=$(gofmt -l internal/orderlifecycle/*.go) && test -z \"$unformatted\"",
       "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
@@ -97,8 +131,8 @@
       "summary": "The complete orderlifecycle package passed without using cached test results.",
       "timing": {
         "package_seconds": 0.015,
-        "elapsed_seconds": 0.44,
-        "max_rss_kib": 86512
+        "elapsed_seconds": 0.61,
+        "max_rss_kib": 87056
       }
     },
     {
@@ -109,8 +143,8 @@
       "result": "passed",
       "summary": "go vet completed with no findings.",
       "timing": {
-        "elapsed_seconds": 0.23,
-        "max_rss_kib": 23804
+        "elapsed_seconds": 0.20,
+        "max_rss_kib": 22804
       }
     },
     {
@@ -119,7 +153,7 @@
       "transport": "cloud worker plus local read-only hashing",
       "exit_code": 0,
       "result": "passed",
-      "summary": "All six local and remote source hashes matched; manifest SHA-256 is 839cc6b87d4831bb2caba3d6a3eba07668247333717f81c6fbde54398d280102."
+      "summary": "All six local and remote source hashes matched; manifest SHA-256 is 31678f01c39715d818ec81387b7d89cef4472941cedefe8a438025e48be364cb."
     },
     {
       "phase": "diff_check",
@@ -135,7 +169,7 @@
     "gomodcache": "/home/jtkongogle25_gmail_com/go/pkg/mod",
     "gomodcache_size": "7.1G",
     "gocache": "/home/jtkongogle25_gmail_com/.cache/go-build",
-    "gocache_size": "7.8G",
+    "gocache_size": "7.9G",
     "test_cache_confirmed": true,
     "identical_result": "(cached)",
     "buildkit_builder": "v2-029-remote",

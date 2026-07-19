@@ -25,7 +25,7 @@
     {"code":"order.cancellation_window_closed","owner":"V2-003"},
     {"code":"order.action_disabled","owner":"V2-003"},
     {"code":"request.validation_failed","owner":"V2-004"},
-    {"code":"authorization.denied","owner":"V2-004"},
+    {"code":"permission.denied","owner":"V2-004"},
     {"code":"object.not_found","owner":"V2-004"},
     {"code":"object.version_conflict","owner":"V2-004"},
     {"code":"state.invalid_transition","owner":"V2-004"},
@@ -48,12 +48,28 @@
   "idempotency": {
     "required": true,
     "owner": "V2-004",
-    "scope": "tenant_id:order_id:command_kind",
-    "fingerprint": [
-      "actor_or_service_identity",
-      "expected_order_version",
-      "command_kind",
-      "normalized_payload"
+    "primary_key": [
+      "tenant_id",
+      "scope",
+      "key"
+    ],
+    "canonical_request_hash_inputs": [
+      "method",
+      "path",
+      "normalized_query",
+      "canonical_body",
+      "actor_type",
+      "actor_id",
+      "tenant_id",
+      "operation_id",
+      "scope"
+    ],
+    "command_scopes": [
+      {"command":"customer_cancel","scope":"orders.cancel.v1","owner":"V2-068"},
+      {"command":"customer_reorder","scope":"orders.reorder.v1","owner":"V2-068"},
+      {"command":"payment_fact_apply","scope":"orders.payment_fact.apply.v1","owner":"V2-068"},
+      {"command":"fulfilment_fact_apply","scope":"orders.fulfilment_fact.apply.v1","owner":"V2-068"},
+      {"command":"payment_expire_worker","scope":"orders.payment_expire.v1","owner":"V2-068"}
     ],
     "lock_order": [
       "idempotency_record",
@@ -64,8 +80,14 @@
   },
   "audit": {
     "owner": "V2-026",
-    "controlled_reason_required": true,
-    "staff_and_system_required": true
+    "staff_system_controlled_reason_required": true,
+    "customer_cancel_reorder_controlled_reason_required": false,
+    "customer_cancel_reorder_step_up_required": false
+  },
+  "admission": {
+    "owner": "V2-068",
+    "idempotency_scope": "orders.create.v1",
+    "local_decision_fixture": false
   },
   "fact_owners": {
     "payment_and_refund_verified": "V2-012",
