@@ -228,13 +228,13 @@ func RequiredWrite(ctx context.Context, writer Writer, entry Entry) error {
 	}
 	if writer == nil {
 		if entry.HighRiskAbortable {
-			return fmt.Errorf("%w: %v", ErrAuditWriteFailed, ErrAuditStoreUnavailable)
+			return auditWriteFailure(ErrAuditStoreUnavailable)
 		}
 		return nil
 	}
 	if err := writer.WriteAudit(ctx, entry); err != nil {
 		if entry.HighRiskAbortable {
-			return fmt.Errorf("%w: %v", ErrAuditWriteFailed, err)
+			return auditWriteFailure(err)
 		}
 		return nil
 	}
@@ -246,10 +246,10 @@ func RequiredWriteTx(ctx context.Context, writer TxWriter, tx coredb.Tx, entry E
 		return err
 	}
 	if writer == nil || tx == nil {
-		return fmt.Errorf("%w: %v", ErrAuditWriteFailed, ErrAuditStoreUnavailable)
+		return auditWriteFailure(ErrAuditStoreUnavailable)
 	}
 	if err := writer.WriteAuditTx(ctx, tx, entry); err != nil {
-		return fmt.Errorf("%w: %v", ErrAuditWriteFailed, err)
+		return auditWriteFailure(err)
 	}
 	return nil
 }
@@ -259,12 +259,16 @@ func RequiredSecurityEventWrite(ctx context.Context, writer SecurityEventWriter,
 		return err
 	}
 	if writer == nil {
-		return fmt.Errorf("%w: %v", ErrAuditWriteFailed, ErrAuditStoreUnavailable)
+		return auditWriteFailure(ErrAuditStoreUnavailable)
 	}
 	if err := writer.WriteSecurityEvent(ctx, event); err != nil {
-		return fmt.Errorf("%w: %v", ErrAuditWriteFailed, err)
+		return auditWriteFailure(err)
 	}
 	return nil
+}
+
+func auditWriteFailure(cause error) error {
+	return fmt.Errorf("%w: %w", ErrAuditWriteFailed, cause)
 }
 
 func ValidateEntry(entry Entry) error {

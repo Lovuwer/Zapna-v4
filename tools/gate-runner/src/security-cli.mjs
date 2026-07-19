@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-import { access, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { bindGateOutputToGitCommit } from "./git-evidence.mjs";
 import { formatGateOutput, readJson } from "./lib.mjs";
 import { APPROVED_SECURITY_SCANNERS, collectSpecSecurityChecks, runSecurityScannerChecks, validateSuppressionLedger } from "./security-gate.mjs";
 
@@ -80,12 +81,19 @@ const scannerArtifacts = APPROVED_SECURITY_SCANNERS.map((scanner) => ({
   path: `artifacts/security/${scanner.report}`,
   privacy_classification: "confidential_security",
 }));
-const output = formatGateOutput("repo:security", checks, {
-  owner: "Security",
-  failure_exit_code: 50,
-  privacy_classification: "confidential_security",
-  artifacts: scannerArtifacts,
-});
+const formatted = {
+  ...formatGateOutput("repo:security", checks, {
+    owner: "Security",
+    failure_exit_code: 50,
+    privacy_classification: "confidential_security",
+    artifacts: scannerArtifacts,
+  }),
+  ...(spec === "V2-033" ? { spec_id: spec } : {}),
+};
+const output = spec === "V2-033"
+  ? await bindGateOutputToGitCommit(formatted, root)
+  : formatted;
+await writeOutputIfRequested(output);
 console.log(JSON.stringify(output, null, 2));
 process.exitCode = output.status === "fail" ? 1 : 0;
 
@@ -99,6 +107,19 @@ async function pathExists(path) {
 }
 
 function valueAfter(flag) {
-  const index = process.argv.indexOf(flag);
-  return index >= 0 ? process.argv[index + 1] : undefined;
+	const index = process.argv.indexOf(flag);
+	return index >= 0 ? process.argv[index + 1] : undefined;
+}
+
+async function writeOutputIfRequested(output) {
+  const outPath = valueAfter("--out")
+    ?? (spec === "V2-033"
+      ? "docs/release/production-readiness/v2-033/evidence/security-gate.json"
+      : undefined);
+  if (!outPath) {
+    return;
+  }
+  const fullPath = join(root, outPath);
+  await mkdir(dirname(fullPath), { recursive: true });
+  await writeFile(fullPath, `${JSON.stringify(output, null, 2)}\n`);
 }

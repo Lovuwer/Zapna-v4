@@ -83,6 +83,14 @@ var storefrontMetricNames = setOf(
 	"source_truth_guardrail_block_total",
 	"source_truth_import_pause_active",
 	"source_truth_diagnostics_read_total",
+	"import_parser_runs_total",
+	"import_parser_duration_seconds_bucket",
+	"import_parser_rows_total",
+	"import_parser_security_events_total",
+	"import_parser_idempotency_total",
+	"import_parser_emergency_cancellations_total",
+	"import_parser_sample_scrubs_total",
+	"import_parser_handoff_denials_total",
 )
 
 var catalogMetricReasonCodes = setOf(
@@ -91,6 +99,21 @@ var catalogMetricReasonCodes = setOf(
 
 var catalogVisibilityActions = setOf("hide", "unhide", "pause", "unknown")
 var catalogVisibilityOutcomes = setOf("attempted", "success", "denied", "error", "audit_failed")
+var importParserMetricFormats = setOf("csv", "xlsx", "unknown")
+var importParserMetricStates = setOf(
+	"created", "upload_verified", "parsing", "staged", "failed_upload_not_ready",
+	"failed_unsafe_file", "failed_parser_error", "cancelled", "superseded",
+)
+var importParserMetricCodes = setOf(
+	"none", "parser_failure", "unsafe_file", "rls_denied", "checksum_mismatch", "worker_retry",
+	"timeout", "resource_limit", "raw_value_invariant", "scrubber_invariant", "idempotency_replay",
+	"idempotency_conflict", "emergency_stop", "sample_scrubbed", "handoff_denied",
+)
+var importParserMetricResults = setOf(
+	"accepted", "success", "failure", "blocked", "replay", "conflict", "cancelled",
+	"physical", "staged", "error", "scrubbed", "denied", "retry",
+)
+var importParserRowResults = setOf("physical", "staged", "error")
 var uploadMetricEnvironments = setOf("test", "local", "ci", "staging", "production", "development")
 var uploadMetricKinds = setOf("stock_sheet", "product_image")
 var uploadMetricResults = setOf("accepted", "rejected", "success", "failure", "retry", "ready", "not_ready", "clean", "infected", "limit_exceeded", "reclaimed", "blocked")
@@ -201,6 +224,13 @@ func uploadMetricLabelValueAllowed(label string, value string) bool {
 }
 
 func RecordStorefrontMetric(name string, labels map[string]string) error {
+	return RecordStorefrontMetricCount(name, labels, 1)
+}
+
+func RecordStorefrontMetricCount(name string, labels map[string]string, count uint64) error {
+	if count == 0 || count > math.MaxInt64 {
+		return fmt.Errorf("metric %s counter increment is invalid", name)
+	}
 	descriptor, ok := requiredMetricDescriptor(name)
 	if !ok {
 		return fmt.Errorf("unknown metric %s", name)
@@ -214,9 +244,9 @@ func RecordStorefrontMetric(name string, labels map[string]string) error {
 	}
 	counter := storefrontMetricCounterFor(name, descriptor.Type, descriptor.Labels, values, nil)
 	counter.mu.Lock()
-	counter.count++
+	counter.count += count
 	counter.mu.Unlock()
-	return recordStorefrontOTelCounter(name, descriptor, safeLabels)
+	return recordStorefrontOTelCounterCount(name, descriptor, safeLabels, int64(count)) // #nosec G115 -- bounded above by math.MaxInt64
 }
 
 func RecordStorefrontGauge(name string, labels map[string]string, value float64) error {
@@ -361,6 +391,7 @@ func ResetStorefrontRuntimeTelemetryForTest() {
 		return true
 	})
 	ResetStorefrontRuntimeLogsForTest()
+	ResetImportParserRuntimeLogsForTest()
 }
 
 func safeStorefrontMetricLabels(name string, descriptor MetricDescriptor, labels map[string]string) (map[string]string, []string, error) {
@@ -379,8 +410,8 @@ func safeStorefrontMetricLabels(name string, descriptor MetricDescriptor, labels
 		if strings.TrimSpace(value) == "" || ContainsUnsafeTelemetryValue(value) {
 			return nil, nil, fmt.Errorf("metric %s label %s contains unsafe telemetry", name, key)
 		}
-		if !catalogMetricLabelValueAllowed(name, key, strings.TrimSpace(value)) {
-			return nil, nil, fmt.Errorf("metric %s label %s is not a bounded catalog value", name, key)
+		if !storefrontMetricLabelValueAllowed(name, key, strings.TrimSpace(value)) {
+			return nil, nil, fmt.Errorf("metric %s label %s is not a bounded value", name, key)
 		}
 	}
 	for _, label := range descriptor.Labels {
@@ -394,22 +425,45 @@ func safeStorefrontMetricLabels(name string, descriptor MetricDescriptor, labels
 	return safeLabels, values, nil
 }
 
-func catalogMetricLabelValueAllowed(name string, key string, value string) bool {
-	if !strings.HasPrefix(name, "catalog_") {
-		return true
-	}
-	switch key {
-	case "reason_code":
-		_, ok := catalogMetricReasonCodes[value]
-		return ok
-	case "action":
-		_, ok := catalogVisibilityActions[value]
-		return ok
-	case "outcome":
-		_, ok := catalogVisibilityOutcomes[value]
-		return ok
+func storefrontMetricLabelValueAllowed(name string, key string, value string) bool {
+	switch {
+	case strings.HasPrefix(name, "catalog_"):
+		switch key {
+		case "reason_code":
+			_, ok := catalogMetricReasonCodes[value]
+			return ok
+		case "action":
+			_, ok := catalogVisibilityActions[value]
+			return ok
+		case "outcome":
+			_, ok := catalogVisibilityOutcomes[value]
+			return ok
+		default:
+			return false
+		}
+	case strings.HasPrefix(name, "import_parser_"):
+		switch key {
+		case "format":
+			_, ok := importParserMetricFormats[value]
+			return ok
+		case "state":
+			_, ok := importParserMetricStates[value]
+			return ok
+		case "code":
+			_, ok := importParserMetricCodes[value]
+			return ok
+		case "result":
+			values := importParserMetricResults
+			if name == "import_parser_rows_total" {
+				values = importParserRowResults
+			}
+			_, ok := values[value]
+			return ok
+		default:
+			return false
+		}
 	default:
-		return false
+		return true
 	}
 }
 
@@ -437,11 +491,15 @@ func storefrontMetricCounterFor(name string, typ string, labels []string, values
 }
 
 func recordStorefrontOTelCounter(name string, descriptor MetricDescriptor, labels map[string]string) error {
+	return recordStorefrontOTelCounterCount(name, descriptor, labels, 1)
+}
+
+func recordStorefrontOTelCounterCount(name string, descriptor MetricDescriptor, labels map[string]string, count int64) error {
 	instrument, err := storefrontOTelInstrument(name, descriptor.Type)
 	if err != nil {
 		return err
 	}
-	instrument.counter.Add(context.Background(), 1, metric.WithAttributes(storefrontMetricAttributes(descriptor, labels)...))
+	instrument.counter.Add(context.Background(), count, metric.WithAttributes(storefrontMetricAttributes(descriptor, labels)...))
 	return nil
 }
 

@@ -11,6 +11,7 @@ import {
 
 export const uploadRCSeaweedPatchedImage = uploadRCSeaweedPatchContract.localImage;
 export const uploadRCSeaweedImageInspectFormat = '{"image_id":{{json .Id}},"architecture":{{json .Architecture}},"os":{{json .Os}},"labels":{{json .Config.Labels}}}';
+export const uploadRCSeaweedContainerInspectFormat = '{"container_id":{{json .Id}},"image_id":{{json .Image}}}';
 
 const {
   sourceCommit,
@@ -47,6 +48,13 @@ export type SeaweedPatchEvidence = {
   rebuilt_image_id: string | null;
   running_image_id: string | null;
   weed_binary_sha256: string | null;
+};
+
+export type SeaweedRuntimeProof = {
+  container_id: string;
+  built_image_id: string;
+  running_image_id: string;
+  weed_binary_sha256: string;
 };
 
 export function verifySeaweedPatchProvenance(repoRoot: string): SeaweedPatchProvenance {
@@ -162,14 +170,47 @@ export function seaweedPatchImageInspectCommand(environment: NodeJS.ProcessEnv, 
   };
 }
 
-export function seaweedPatchImageBinaryHashCommand(environment: NodeJS.ProcessEnv, phaseID: string): FixedCommand {
+export function seaweedPatchImageBinaryHashCommand(
+  environment: NodeJS.ProcessEnv,
+  phaseID: string,
+  imageID: string,
+): FixedCommand {
+  if (!/^sha256:[a-f0-9]{64}$/.test(imageID)) throw new Error("Seaweed patch image identity is invalid");
   return {
     phase_id: phaseID,
     executable: "docker",
     argv: [
       "run", "--rm", "--pull=never", "--network", "none", "--read-only", "--cap-drop", "ALL",
-      "--security-opt", "no-new-privileges:true", "--entrypoint", "sha256sum", uploadRCSeaweedPatchedImage, "/usr/bin/weed",
+      "--security-opt", "no-new-privileges:true", "--entrypoint", "sha256sum", imageID, "/usr/bin/weed",
     ],
+    environment,
+  };
+}
+
+export function seaweedRuntimeBinaryHashCommand(
+  environment: NodeJS.ProcessEnv,
+  phaseID: string,
+  containerID: string,
+): FixedCommand {
+  if (!/^[a-f0-9]{64}$/.test(containerID)) throw new Error("Seaweed runtime container identity is invalid");
+  return {
+    phase_id: phaseID,
+    executable: "docker",
+    argv: ["exec", containerID, "sha256sum", "/usr/bin/weed"],
+    environment,
+  };
+}
+
+export function seaweedRuntimeImageInspectCommand(
+  environment: NodeJS.ProcessEnv,
+  phaseID: string,
+  containerID: string,
+): FixedCommand {
+  if (!/^[a-f0-9]{64}$/.test(containerID)) throw new Error("Seaweed runtime container identity is invalid");
+  return {
+    phase_id: phaseID,
+    executable: "docker",
+    argv: ["container", "inspect", "--format", uploadRCSeaweedContainerInspectFormat, containerID],
     environment,
   };
 }
@@ -214,24 +255,62 @@ export function verifySeaweedImageIDOutput(source: string): string {
   return canonical;
 }
 
-export function verifySeaweedRuntimeComposeOutput(source: string, projectName: string): string {
-  if (!/^zapna-v2-029-synthetic-[a-f0-9]{12}$/.test(projectName) || source.length < 2 || source.length > 32 * 1024 ||
+export function verifySeaweedRuntimeComposeOutput(
+  source: string,
+  expected: { projectName: string; containerName: string },
+): string {
+  if (!/^[a-z0-9][a-z0-9_.-]{0,127}$/.test(expected.projectName) ||
+    !/^[a-z0-9][a-z0-9_.-]{0,127}$/.test(expected.containerName) ||
+    source.length < 2 || source.length > 32 * 1024 ||
     !source.endsWith("\n") || source.endsWith("\n\n") || source.includes("\r")) {
     throw new Error("Seaweed runtime identity output is invalid");
   }
-  const value = parseObject(source.slice(0, -1));
-  if (value.Project !== projectName || value.Service !== "seaweed" || value.State !== "running" || value.Health !== "healthy" ||
-    value.Name !== `${projectName}-seaweed-1` || typeof value.ID !== "string" || !/^[a-f0-9]{12,64}$/.test(value.ID) ||
-    typeof value.Image !== "string" || !/^sha256:[a-f0-9]{64}$/.test(value.Image)) {
+  const parsed: unknown = JSON.parse(source.slice(0, -1));
+  const value = Array.isArray(parsed) && parsed.length === 1 ? parsed[0] : parsed;
+  if (!isObject(value)) throw new Error("Seaweed runtime identity output is invalid");
+  if (value.Project !== expected.projectName || value.Service !== "seaweed" || value.State !== "running" || value.Health !== "healthy" ||
+    value.Name !== expected.containerName || typeof value.ID !== "string" || !/^[a-f0-9]{64}$/.test(value.ID)) {
     throw new Error("Seaweed runtime identity output is invalid");
   }
-  return value.Image;
+  return value.ID;
+}
+
+export function verifySeaweedRuntimeImageInspectionOutput(
+  source: string,
+  expectedContainerID: string,
+  expectedImageID?: string,
+): string {
+  if (!/^[a-f0-9]{64}$/.test(expectedContainerID) ||
+    (expectedImageID !== undefined && !/^sha256:[a-f0-9]{64}$/.test(expectedImageID)) ||
+    source.length < 2 || source.length > 32 * 1024 || !source.endsWith("\n") || source.endsWith("\n\n") || source.includes("\r")) {
+    throw new Error("Seaweed runtime image inspection output is invalid");
+  }
+  const value = parseObject(source.slice(0, -1));
+  if (JSON.stringify(Object.keys(value).sort()) !== JSON.stringify(["container_id", "image_id"]) ||
+    value.container_id !== expectedContainerID || typeof value.image_id !== "string" ||
+    !/^sha256:[a-f0-9]{64}$/.test(value.image_id) ||
+    (expectedImageID !== undefined && value.image_id !== expectedImageID)) {
+    throw new Error("Seaweed runtime image inspection output is invalid");
+  }
+  return value.image_id;
 }
 
 export function verifyWeedBinarySHA256Output(source: string): string {
   const match = /^([a-f0-9]{64})  \/usr\/bin\/weed\n$/.exec(source);
   if (match === null) throw new Error("Seaweed binary identity output is invalid");
   return match[1];
+}
+
+export function requireSeaweedRuntimeProof(value: unknown): SeaweedRuntimeProof {
+  if (!isObject(value) || JSON.stringify(Object.keys(value).sort()) !== JSON.stringify([
+    "built_image_id", "container_id", "running_image_id", "weed_binary_sha256",
+  ]) || typeof value.container_id !== "string" || !/^[a-f0-9]{64}$/.test(value.container_id) ||
+    typeof value.built_image_id !== "string" || !/^sha256:[a-f0-9]{64}$/.test(value.built_image_id) ||
+    typeof value.running_image_id !== "string" || !/^sha256:[a-f0-9]{64}$/.test(value.running_image_id) ||
+    typeof value.weed_binary_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(value.weed_binary_sha256)) {
+    throw new Error("Seaweed runtime proof is invalid");
+  }
+  return value as SeaweedRuntimeProof;
 }
 
 export function requireExactSeaweedComposeImageID(source: string, expectedImageID: string): string {
@@ -250,4 +329,8 @@ function parseObject(source: string): Record<string, unknown> {
   const parsed: unknown = JSON.parse(source);
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Seaweed patch provenance is invalid");
   return parsed as Record<string, unknown>;
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }

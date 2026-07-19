@@ -93,6 +93,67 @@ func TestV2029UploadCreateConcurrentResourceRefreshPostgres(t *testing.T) {
 	assertOneUploadResourceLink(t, ctx, pool, fixture, command, uploadID)
 }
 
+func TestUploadCreatePolicyIssuanceIsOrderedBeforeSourceMaintenancePostgres(t *testing.T) {
+	ctx, pool := openUploadIntegrationPool(t)
+	fixture := seedUploadIntegrationScope(t, ctx, pool)
+	signStarted := make(chan struct{})
+	releaseSign := make(chan struct{})
+	storage := &postgresIntegrationStorage{
+		keyring:     mustUploadIntegrationKeyring(t, "maintenance-order", 0x2a),
+		signStarted: signStarted,
+		releaseSign: releaseSign,
+	}
+	service := NewUploadService(UploadServiceConfig{
+		Transactions: NewPostgresUploadStore(pool),
+		Storage:      storage,
+		NewUploadID:  func() string { return uuid.NewString() },
+	})
+	command := uploadIntegrationCreateCommand(
+		fixture,
+		"v2-029-maintenance-order-"+uuid.NewString(),
+		uuid.NewString(),
+	)
+	createErr := make(chan error, 1)
+	go func() {
+		_, err := service.Create(ctx, command)
+		createErr <- err
+	}()
+	select {
+	case <-signStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("transfer signer was not reached")
+	}
+
+	maintenance := maintenanceIntegrationRequest(fixture.scope, fixture.actorID)
+	coordinator := NewPostgresUploadMaintenanceCoordinator(pool)
+	maintenanceErr := make(chan error, 1)
+	go func() {
+		_, err := coordinator.BeginSourceMaintenance(ctx, maintenance)
+		maintenanceErr <- err
+	}()
+	select {
+	case err := <-maintenanceErr:
+		close(releaseSign)
+		<-createErr
+		t.Fatalf("maintenance began while transfer policy issuance was in flight: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	close(releaseSign)
+	if err := <-createErr; err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	if err := <-maintenanceErr; err != nil {
+		t.Fatalf("BeginSourceMaintenance() error = %v", err)
+	}
+
+	if _, err := service.Create(ctx, command); !errors.Is(err, ErrUploadMaintenanceActive) {
+		t.Fatalf("active-maintenance replay error = %v", err)
+	}
+	if storage.signCalls.Load() != 1 {
+		t.Fatalf("sign calls after active-maintenance replay = %d, want 1", storage.signCalls.Load())
+	}
+}
+
 func TestStorageReferenceKeyInventoryPostgres(t *testing.T) {
 	ctx, pool := openUploadIntegrationPool(t)
 	fixture := seedUploadIntegrationScope(t, ctx, pool)
@@ -505,6 +566,8 @@ type postgresIntegrationStorage struct {
 	signedFields map[string]string
 	pendingCalls atomic.Int64
 	signCalls    atomic.Int64
+	signStarted  chan struct{}
+	releaseSign  chan struct{}
 }
 
 func (storage *postgresIntegrationStorage) CreatePendingReference(_ context.Context, referenceContext storageReferenceContext) ([]byte, error) {
@@ -519,6 +582,10 @@ func (storage *postgresIntegrationStorage) SignTransferTarget(_ context.Context,
 		return signedTransferTarget{}, errors.New("missing sealed reference")
 	}
 	call := storage.signCalls.Add(1)
+	if storage.signStarted != nil {
+		close(storage.signStarted)
+		<-storage.releaseSign
+	}
 	url := storage.signedURL
 	if url == "" {
 		url = "https://upload.invalid/transfer/" + fmt.Sprint(call)

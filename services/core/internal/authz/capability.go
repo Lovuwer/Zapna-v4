@@ -24,6 +24,14 @@ const (
 	CapabilityAPIVersioningEmergencySunset   = "api.versioning.emergency_sunset"
 	CapabilityAPIVersioningMobilePolicyWrite = "api.versioning.mobile_policy.write"
 	CapabilityAPIVersioningEASRolloutWrite   = "api.versioning.eas_rollout.write"
+	CapabilityImportParserParseStart         = "import.parser.parse.start"
+	CapabilityImportParserParseRead          = "import.parser.parse.read"
+	CapabilityImportParserParseRetry         = "import.parser.parse.retry"
+	CapabilityImportParserWorkerParse        = "import.parser.worker.parse"
+	CapabilityImportParserMappingSampleRead  = "import.parser.mapping.sample.read"
+	CapabilityImportParserPublishHandoffRead = "import.parser.publish.handoff.read"
+	CapabilityImportParserSupportSummaryRead = "import.parser.support.summary.read"
+	CapabilityImportParserRawValuesRead      = "import.parser.raw_values.read"
 
 	CapabilityUploadRequest               = "upload.request"
 	CapabilityUploadFinalizeRequest       = "upload.finalize.request"
@@ -36,6 +44,7 @@ const (
 	CapabilityUploadVariantOriginRead     = "upload.variant_origin.read"
 	CapabilityUploadQuarantineResolve     = "upload.quarantine_resolve"
 	CapabilityUploadVariantOriginActivate = "upload.variant_origin.activate"
+	CapabilityUploadBackup                = "upload.backup"
 )
 
 type UploadCapabilitySubject string
@@ -49,6 +58,7 @@ const (
 	UploadSubjectWorkerIdentity            UploadCapabilitySubject = "upload_worker_identity"
 	UploadSubjectVariantOriginIdentity     UploadCapabilitySubject = "upload_variant_origin_identity"
 	UploadSubjectVariantActivationIdentity UploadCapabilitySubject = "upload_variant_activation_identity"
+	UploadSubjectBackupIdentity            UploadCapabilitySubject = "upload_backup_identity"
 	UploadSubjectSupportExactCase          UploadCapabilitySubject = "support_exact_case"
 	UploadSubjectSecurityAdminBreakGlass   UploadCapabilitySubject = "security_admin_break_glass"
 )
@@ -84,6 +94,7 @@ var uploadCapabilities = [...]string{
 	CapabilityUploadWorkerProcess,
 	CapabilityUploadVariantOriginRead,
 	CapabilityUploadVariantOriginActivate,
+	CapabilityUploadBackup,
 	CapabilityUploadQuarantineResolve,
 }
 
@@ -138,6 +149,11 @@ var uploadCapabilityProvisioningMatrix = [...]UploadCapabilityProvision{
 		Capabilities: []string{CapabilityUploadVariantOriginActivate},
 	},
 	{
+		Subject:      UploadSubjectBackupIdentity,
+		Kind:         UploadSubjectKindService,
+		Capabilities: []string{CapabilityUploadBackup},
+	},
+	{
 		Subject:       UploadSubjectSupportExactCase,
 		Kind:          UploadSubjectKindExactCase,
 		ExactCaseOnly: true,
@@ -163,6 +179,19 @@ func APIVersioningCapabilities() []string {
 		CapabilityAPIVersioningEmergencySunset,
 		CapabilityAPIVersioningMobilePolicyWrite,
 		CapabilityAPIVersioningEASRolloutWrite,
+	}
+}
+
+func ImportParserCapabilities() []string {
+	return []string{
+		CapabilityImportParserParseStart,
+		CapabilityImportParserParseRead,
+		CapabilityImportParserParseRetry,
+		CapabilityImportParserWorkerParse,
+		CapabilityImportParserMappingSampleRead,
+		CapabilityImportParserPublishHandoffRead,
+		CapabilityImportParserSupportSummaryRead,
+		CapabilityImportParserRawValuesRead,
 	}
 }
 

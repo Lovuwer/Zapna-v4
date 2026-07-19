@@ -26,6 +26,35 @@ func TestRouteInventoryRejectsUnregisteredExternalRoutesAndBoundaryDrift(t *test
 	}
 }
 
+func TestRouteInventoryAllowsLegacyVersionCompatibilityAlias(t *testing.T) {
+	routes := []RuntimeRoute{{
+		Method:              http.MethodGet,
+		Path:                "/v1/version",
+		NamespacePathPrefix: "/v1/version",
+		APIMajor:            1,
+		SchemaVersion:       "1.0.0",
+		Status:              RouteStatusActive,
+		AuthClass:           "public",
+	}}
+
+	if _, err := BuildRouteInventory(routes, RuntimeInventoryOptions{IncludeInternal: true}); err != nil {
+		t.Fatalf("legacy V2-004 compatibility alias must not become a V2-050 namespace failure: %v", err)
+	}
+
+	report, err := ReconcileStartupRouteRegistry(
+		context.Background(),
+		nil,
+		routes,
+		ReconcileOptions{Environment: "local", OpenAPIRouteKeys: []string{"GET /v1/version"}},
+	)
+	if err != nil {
+		t.Fatalf("local reconciliation rejected the legacy V2-004 compatibility alias: %v", err)
+	}
+	if len(report.Mismatches) != 1 || report.Mismatches[0].MismatchType != "registry_db_unavailable" {
+		t.Fatalf("legacy V2-004 compatibility alias produced unexpected mismatches: %#v", report.Mismatches)
+	}
+}
+
 func TestRouteInventorySanitizesPublicRoutesAndNamespaces(t *testing.T) {
 	routes := []RuntimeRoute{
 		{Method: http.MethodGet, Path: "/v1/customer/orders", NamespacePathPrefix: "/v1/customer", APIMajor: 1, SchemaVersion: "1.0.0", Status: RouteStatusActive, AuthClass: "bearer"},

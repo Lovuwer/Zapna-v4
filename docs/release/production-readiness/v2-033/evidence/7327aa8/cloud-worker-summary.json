@@ -1,0 +1,138 @@
+{
+  "schema_version": "v2-033.cloud-worker-run.v1",
+  "spec_id": "V2-033",
+  "source_commit": "7327aa87569f3cb2dae31327464fc4173702e2f2",
+  "source_tree_sha256": "e1af8b1f3188e8f9eb9d93c7fc1776153d9d62d0",
+  "captured_at": "2026-07-19T03:35:00.000Z",
+  "worker": {
+    "provider": "gcp",
+    "region": "asia-south1",
+    "vcpu": 8,
+    "memory_gib": 7.7,
+    "execution_tool": "zapna-cloud-worker",
+    "persistent_cache_reused": true
+  },
+  "dependency_cache": {
+    "command": "corepack pnpm install --frozen-lockfile",
+    "exit_code": 0,
+    "elapsed_seconds": 3.36,
+    "downloaded_packages": 0
+  },
+  "disposable_database": {
+    "engine": "PostgreSQL 16.8",
+    "image_digest": "sha256:301bcb60b8a3ee4ab7e147932723e3abd1cef53516ce5210b39fd9fe5e3602ae",
+    "application_roles": [
+      "zapna_core_runtime",
+      "zapna_import_parser_raw_executor",
+      "zapna_import_parser_maintenance"
+    ],
+    "login_attributes": [
+      "NOSUPERUSER",
+      "NOBYPASSRLS",
+      "NOCREATEROLE",
+      "NOREPLICATION"
+    ],
+    "fresh_database_count": 2,
+    "credentials_published": false
+  },
+  "confirmed_repair": {
+    "commit": "7327aa87569f3cb2dae31327464fc4173702e2f2",
+    "summary": "V2-033 integration fixtures now seed tenant scope through the migrator identity while runtime assertions execute through the restricted runtime identity.",
+    "production_code_changed": false
+  },
+  "verification": [
+    {
+      "command": "go test -tags=integration ./internal/db -run '^TestV2033ImportParser' -count=1",
+      "exit_code": 0,
+      "summary": "All V2-033 PostgreSQL migration, RLS, privilege, state, trigger, and hostile-ordering integration tests passed against a fresh disposable database.",
+      "elapsed_seconds": 3.96,
+      "log_sha256": "sha256:8711632a762c54788c3b6c8460282058264366144fe558d9cddcad76973b1355"
+    },
+    {
+      "command": "go test ./internal/importparser ./internal/jobs ./internal/api ./internal/httpserver -count=1",
+      "exit_code": 0,
+      "summary": "Affected non-database parser, worker, API, and HTTP server packages passed with database environment variables unset.",
+      "elapsed_seconds": 7.79,
+      "log_sha256": "sha256:9efa685d01540484d5741026bc39557694708c8ec45e0dfc63a9aebb856580c5"
+    },
+    {
+      "command": "go test ./internal/importparser -run 'Test(DomainGuardsFailClosed|ParseRunStartGuardsAndFailuresRollbackCreate|ImportParseWorker(EmergencyAfterLastRowPreventsFinalize|GuardsRetryAndTerminalFailureState|CancellationRollsBackBeforeTerminalRecord)|ParseRunScrubFailClosedBoundaryProtectsSampleAndHandoff)$' -count=1",
+      "exit_code": 0,
+      "summary": "Focused rollback, cancellation, atomicity, and scrub fail-closed invariants passed.",
+      "elapsed_seconds": 3.95,
+      "log_sha256": "sha256:116d6766a0f86dd1ad4418cf14b76526b34371b79d369c3a61f12675bd784172"
+    },
+    {
+      "command": "corepack pnpm repo:security -- --spec V2-033 --report json",
+      "exit_code": 0,
+      "summary": "The final cached security gate passed 35/35 checks with all pinned scanners available.",
+      "elapsed_seconds": 28.51,
+      "log_sha256": "sha256:bec9cf09ff181531e5e270869c20b018d652579b5b52be405a8ff0dc8a2f7164"
+    },
+    {
+      "command": "corepack pnpm repo:observability -- --spec V2-033 --report json",
+      "exit_code": 0,
+      "summary": "The final observability gate passed 33/33 checks.",
+      "elapsed_seconds": 1.11,
+      "log_sha256": "sha256:97a64c9098822d5371dda8bdf9d80a9bdbe9121e191cf07703c837a6155091d5"
+    },
+    {
+      "command": "corepack pnpm source-truth:forbidden-scope -- --spec V2-033 --report json",
+      "exit_code": 0,
+      "summary": "The final forbidden-scope gate passed 76/76 checks.",
+      "elapsed_seconds": 1.48,
+      "log_sha256": "sha256:fd9e2c69c2d8baa12ac672ceee28758b604b2a5a1c62838dbe9a70ca330306b4"
+    },
+    {
+      "command": "corepack pnpm launch:smoke -- --spec V2-033 --window v2-033-staging-candidate-001 --env staging --mode parser-rollback --actor-role role:sre_oncall --request-id req_v2_033_rollback_001",
+      "exit_code": 1,
+      "summary": "The repository smoke failed closed because no protected signed trusted-staging rollback manifest or staging endpoint was available.",
+      "elapsed_seconds": 1.06,
+      "log_sha256": "sha256:34962e5b317d1e2030fb365a3541a384c72d772819e908f504d828a9d01e9347",
+      "result_sha256": "sha256:fbc0836f3ae52dcb41b504a679f5a3b2ed288e2bbe9f8d4a3ef649b52b500e1"
+    },
+    {
+      "command": "corepack pnpm repo:production-ready -- --spec V2-033 --packet docs/release/production-readiness/v2-033/reviewer-packet.md --report json",
+      "exit_code": 1,
+      "gate_exit_code": 30,
+      "summary": "The final gate passed 10 checks and blocked 12. Disposable DB/RLS and security scanner availability were no longer blockers; signed pilot, upstream, role, rollback, review authority, paired-review evidence, and remaining plan-command coverage still blocked promotion.",
+      "elapsed_seconds": 1.47,
+      "log_sha256": "sha256:3bdf8fc43038ca25c4f9fac6cc978c41f6a859b50bb224688b209b7cc7628f01"
+    }
+  ],
+  "aggregate_command": {
+    "command": "go test ./internal/importparser ./internal/db ./internal/jobs ./internal/api ./internal/httpserver -count=1",
+    "exit_code": 1,
+    "summary": "The mixed-role aggregate command is incompatible with legacy tests that expect one owner-like database URL and with V2-033 tests that require distinct least-privilege identities. It is retained as a verifier-environment finding; the fresh isolated V2-033 database lane and non-database package lane passed.",
+    "elapsed_seconds": 13.12
+  },
+  "scanner_versions": {
+    "gitleaks": "8.27.2",
+    "osv-scanner": "2.3.0",
+    "syft": "1.42.3",
+    "grype": "0.109.1",
+    "gosec": "2.27.1",
+    "actionlint": "1.7.12",
+    "zizmor": "1.25.2",
+    "inventory_log_sha256": "sha256:b8ad0f8584381a33ac83031d27c24832da600e1705cef4524fa8b45c6640eb76"
+  },
+  "security_artifact_sha256": {
+    "actionlint.json": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "gitleaks.json": "sha256:37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+    "gosec.json": "sha256:17117c811d75541c6b8fd0fa660923d15f06044801f9b5e8c7a745e9787b9726",
+    "grype.json": "sha256:16ac00ec0b25f0723eeef844c26aef36938a1b2c60fdc357fa7f9310c27a556a",
+    "license-policy.json": "sha256:6130eb2c33423cfb4de27e5182ea5d60bc51ec7adfdd63e3939244c9ac8c9a6d",
+    "osv-scanner.json": "sha256:54345d5194d238b6017d0f3181f392109ce35023cc6b4bdfa8c134943dcb578e",
+    "pnpm-audit.json": "sha256:8798d4269ba0da8ef0fe8b4bc68a78984ed651d3032b4b8da98c98f7e2f09fad",
+    "syft.cyclonedx.json": "sha256:ebc63653158ba7cc9ec5eb4fed5c4bf95baf22c47adf1998fdbe53dd5960d9d9",
+    "zizmor.json": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "remaining_external_evidence": [
+    "protected signed representative pilot CSV and XLSX",
+    "protected signed V2-029 production-readiness proof",
+    "protected signed V2-004 staging role-provisioning proof",
+    "trusted staging parser rollback and recovery export",
+    "protected detached independent Plan 21 approval attestation"
+  ],
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+}

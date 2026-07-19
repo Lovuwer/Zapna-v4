@@ -562,6 +562,7 @@ Registry caveat: this file is an index, not implementation approval. Duplicate c
 | trust_safety.evidence.view | V2-026 | ready_for_immediate_implementation | Ready for Implementation |
 | upload.admin_download | V2-029 | ready_for_immediate_implementation | Ready for Implementation |
 | upload.admin_metadata_read | V2-029 | ready_for_immediate_implementation | Ready for Implementation |
+| upload.backup | V2-029 | ready_for_immediate_implementation | Maintenance-only configured-scope backup service identity |
 | upload.external_materialize.write | V2-029 | ready_for_immediate_implementation | Ready for Implementation |
 | upload.finalize | V2-029 | ready_for_immediate_implementation | Ready for Implementation |
 | upload.legal_hold_write | V2-029 | ready_for_immediate_implementation | Ready for Implementation |

@@ -1,0 +1,105 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-02B",
+  "review_round": "R2",
+  "planning_base": "82f1778af583d7f24551f9c2dca297b18fec8aa2",
+  "reviewed_head": "f08bee16ac5bab7935213d6dc5e38d611c76f38b",
+  "reviewers_made_repository_edits": false,
+  "authoritative_owner_evidence": {
+    "command": "node --test --test-name-pattern=\"current V2-033 manifest inventory and exhaustive reparsing\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+    "exit_code": 0,
+    "duration_seconds": 121.2,
+    "artifact_path": "docs/release/production-readiness/v2-033/reviews/02a-current-source-verifier/exhaustive-coverage.json",
+    "summary": "1/1 passed; exact 89/6,939/11/24/28,254 inventory; shards 7,064/7,064/7,063/7,063; 28,254 real parses and owning-code failures; zero synthetic; cleanup 4/4/0."
+  },
+  "reviewer_runs": [
+    {
+      "reviewer_role": "Luna exhaustive coverage",
+      "reasoning_effort": "xhigh",
+      "read_only": true,
+      "commands": [
+        {
+          "command": "node --test --test-concurrency=1 tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+          "exit_code": 0,
+          "summary": "29 tests passed, 0 failed."
+        },
+        {
+          "command": "node --experimental-strip-types --test --test-name-pattern=\"V2-033\" scripts/repo/db-gate.test.mjs",
+          "exit_code": 0,
+          "summary": "4 V2-033 DB-gate tests passed, 0 failed."
+        }
+      ],
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    {
+      "reviewer_role": "Luna maintainability and worker lifecycle",
+      "reasoning_effort": "xhigh",
+      "read_only": true,
+      "commands": [
+        {
+          "command": "node --test --test-name-pattern=\"injected exhaustive worker|fixed exhaustive modulo|tiny exhaustive deadline|structured exhaustive shard results|locked current inventory\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+          "exit_code": 0,
+          "duration_ms": 687.0278,
+          "summary": "9 tests passed, 0 failed."
+        },
+        {
+          "command": "node --check tools/gate-runner/src/sql-contract/exhaustive-runner.mjs",
+          "exit_code": 0,
+          "summary": "Parent runner syntax is valid."
+        },
+        {
+          "command": "node --check tools/gate-runner/src/sql-contract/exhaustive-worker.mjs",
+          "exit_code": 0,
+          "summary": "Worker module syntax is valid."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "summary": "No whitespace errors."
+        }
+      ],
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    {
+      "reviewer_role": "Terra source authority and evidence fidelity",
+      "reasoning_effort": "xhigh",
+      "read_only": true,
+      "commands": [
+        {
+          "command": "git diff --exit-code 82f1778af583d7f24551f9c2dca297b18fec8aa2 -- services/core/migrations/202607110033_v2_033_import_parser.sql services/core/internal/db/queries/v2_033_import_parser.sql services/core/internal/db/queries_v2_033.go scripts/repo/contracts/v2-033-db-contract.v2.json scripts/repo/db-gate.ts scripts/repo/db-gate.test.mjs tools/gate-runner/src/sql-contract/lexer.mjs tools/gate-runner/src/sql-contract/document.mjs tools/gate-runner/src/sql-contract/contracts.mjs tools/gate-runner/src/sql-contract/mutations.mjs",
+          "exit_code": 0,
+          "summary": "All ten forbidden sources are unchanged from the planning base."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "summary": "No whitespace errors."
+        }
+      ],
+      "observations": [
+        "Independently recomputed all ten forbidden-source Git blob hashes.",
+        "Confirmed current-source reconstruction and the seven-function external interface.",
+        "Confirmed the permitted diff is limited to three tooling files.",
+        "Confirmed historical Plan 01G/01H evidence is unchanged and reconciled the command ledger."
+      ],
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    }
+  ],
+  "artifact_paths": [
+    "docs/release/production-readiness/v2-033/reviews/02b-current-source-verifier/review.md",
+    "docs/release/production-readiness/v2-033/reviews/02b-current-source-verifier/finding-resolution.json",
+    "docs/release/production-readiness/v2-033/reviews/02b-current-source-verifier/verification-commands.json",
+    "docs/release/production-readiness/v2-033/reviews/02b-current-source-verifier/exhaustive-review.json"
+  ],
+  "aggregate_verdict": {
+    "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+    "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+  }
+}

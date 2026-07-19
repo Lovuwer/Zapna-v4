@@ -136,7 +136,7 @@ func allowedRoutePath(path string) bool {
 	}
 	for _, prefix := range []string{
 		"/v1/customer/", "/v1/operator/", "/v1/owner/", "/v1/admin/", "/v1/auth/", "/v1/catalog/",
-		"/v1/internal/", "/v1/support/", "/v1/uploads/",
+		"/v1/internal/", "/v1/support/", "/v1/uploads/", "/v1/imports/",
 		"/v1/mobile/customer/", "/v1/mobile/picker/", "/v1/mobile/rider/",
 		"/v1/web/", "/v1/webhooks/", "/v1/_meta/",
 	} {
@@ -445,7 +445,7 @@ func inferNamespacePathPrefix(path string) string {
 func isCanonicalNamespace(prefix string) bool {
 	switch prefix {
 	case "/v1/customer", "/v1/operator", "/v1/owner", "/v1/admin", "/v1/auth", "/v1/catalog",
-		"/v1/internal", "/v1/support", "/v1/uploads",
+		"/v1/internal", "/v1/support", "/v1/uploads", "/v1/imports",
 		"/v1/mobile/customer", "/v1/mobile/picker", "/v1/mobile/rider",
 		"/v1/web/{surface}", "/v1/webhooks/{provider}", "/v1/_meta", "/v1/openapi.json", "/v1/version":
 		return true
@@ -495,6 +495,11 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		uploadFinalizeRouteRecord(),
 		uploadMetadataRouteRecord(),
 		uploadCancelRouteRecord(),
+		parseRunCreateRouteRecord(),
+		parseRunSummaryRouteRecord(),
+		parseRunRowsRouteRecord(),
+		parseRunSampleRouteRecord(),
+		parseRunHandoffRouteRecord(),
 		uploadReadinessRouteRecord(KindStockSheetRoute),
 		uploadReadinessRouteRecord(KindProductImageRoute),
 		uploadVariantOriginRouteRecord(false),
@@ -568,6 +573,134 @@ func uploadCreateRouteRecord(kind string) RouteRecord {
 
 const PredicateOperatorTenantMembershipRoute = "operator_tenant_membership"
 const PredicateServiceTenantScopeRoute = "service_tenant_scope"
+
+const (
+	sampleImportParserParseRunID = "33333333-3333-4333-8333-333333333333"
+	sampleImportParserUploadID   = "22222222-2222-4222-8222-222222222222"
+)
+
+func parseRunCreateRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/imports/parse-runs", "createImportParseRun", "import.parser.parse.start", AuthClassBearer, "tenant_member", false)
+	record.RequestSchema = "CreateImportParseRunRequest"
+	record.ResponseSchema = "CreateImportParseRunEnvelope"
+	record.Example = map[string]any{
+		"parse_run_id":   sampleImportParserParseRunID,
+		"upload_id":      sampleImportParserUploadID,
+		"state":          "created",
+		"source_format":  "csv",
+		"parser_version": "v2-033.1",
+	}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = PredicateOperatorTenantMembershipRoute
+	record.IdempotencyScope = "import_parser.parse_run.create"
+	record.IdempotencyStrategy = IdempotencyStrategyStoredResponse
+	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
+	record.AuditEvent = "import.parse_run.created"
+	record.ErrorCodes = []string{
+		"idempotency.key_missing", "idempotency.key_invalid", "idempotency.in_progress", "idempotency.key_reuse",
+		"request.invalid_json", "request.body_too_large", "request.validation_failed",
+		"auth.capability_denied", "tenant.required", "tenant.context_ambiguous", "object.not_found",
+		"rate.limit_exceeded", "audit.write_unavailable",
+		"import_parser.upload_not_ready", "import_parser.unsupported_file_type", "import_parser.file_too_large",
+		"import_parser.too_many_rows", "import_parser.unsafe_xlsx_features", "import_parser.duplicate_headers",
+		"import_parser.no_data_rows", "import_parser.wrong_store_or_outlet", "import_parser.feature_disabled",
+		"system.dependency_unready", "system.internal",
+	}
+	record.GeneratedClientTag = "imports"
+	record.PackageExportName = "createImportParseRun"
+	return normalizeRouteRecord(record)
+}
+
+func parseRunSummaryRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodGet, "/v1/imports/parse-runs/{parse_run_id}", "getImportParseRun", "import.parser.parse.read", AuthClassBearer, "tenant_member", false)
+	record.RequestSchema = "GetImportParseRunRequest"
+	record.ResponseSchema = "ImportParseRunSummaryEnvelope"
+	record.Example = map[string]any{
+		"parse_run_id": sampleImportParserParseRunID, "upload_id": sampleImportParserUploadID,
+		"upload_sha256":  "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"parser_version": "v2-033.1", "state": "staged", "source_format": "csv",
+		"row_count_total": 2, "row_count_staged": 2, "row_count_error": 0,
+		"created_at": "2026-07-18T00:00:00Z", "updated_at": "2026-07-18T00:00:01Z",
+	}
+	return parseRunReadRouteRecord(record)
+}
+
+func parseRunRowsRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodGet, "/v1/imports/parse-runs/{parse_run_id}/rows", "listImportParseRunRows", "import.parser.parse.read", AuthClassBearer, "tenant_member", false)
+	record.RequestSchema = "ListImportParseRunRowsRequest"
+	record.ResponseSchema = "ImportParseRunRowsEnvelope"
+	record.Example = map[string]any{
+		"rows": []any{},
+		"page": map[string]any{
+			"limit": 25, "next_cursor": "", "has_more": false,
+			"sort": "source_sheet_name,source_row_number,staged_row_id",
+		},
+	}
+	record = parseRunReadRouteRecord(record)
+	record.Pagination = &PaginationMetadata{
+		CursorFields: []string{"source_sheet_name", "source_row_number", "staged_row_id"},
+		DefaultSort:  "source_sheet_name,source_row_number,staged_row_id", MaxLimit: 99,
+		AllowedFilters: []string{"include_raw"},
+	}
+	record.ErrorCodes = append(record.ErrorCodes, "import_parser.feature_disabled")
+	return normalizeRouteRecord(record)
+}
+
+func parseRunReadRouteRecord(record RouteRecord) RouteRecord {
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = PredicateOperatorTenantMembershipRoute
+	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
+	record.AuditEvent = "import.parse_run.read"
+	record.ErrorCodes = []string{
+		"request.validation_failed", "auth.capability_denied", "tenant.required", "tenant.context_ambiguous",
+		"object.not_found", "rate.limit_exceeded", "audit.write_unavailable", "system.dependency_unready", "system.internal",
+	}
+	record.GeneratedClientTag = "imports"
+	record.PackageExportName = record.OperationID
+	return normalizeRouteRecord(record)
+}
+
+func parseRunSampleRouteRecord() RouteRecord {
+	record := parseRunDownstreamRouteRecord("/v1/internal/imports/parse-runs/{parse_run_id}/sample", "getImportParseRunSample", "import.parser.mapping.sample.read", "ImportParseRunSampleEnvelope", "import.parse_run.sample.read")
+	record.Example = map[string]any{
+		"parse_run_id": sampleImportParserParseRunID, "upload_sha256": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"parser_version": "v2-033.1", "source_format": "csv", "row_count_staged": 1,
+		"rows": []any{}, "sample_hash": "sha256:1123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "input_snapshot_hash": "sha256:2123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	}
+	return normalizeRouteRecord(record)
+}
+
+func parseRunHandoffRouteRecord() RouteRecord {
+	record := parseRunDownstreamRouteRecord("/v1/internal/imports/parse-runs/{parse_run_id}/handoff", "getImportParseRunHandoff", "import.parser.publish.handoff.read", "ImportParseRunHandoffEnvelope", "import.parse_run.handoff.read")
+	record.Example = map[string]any{
+		"parse_run_id": sampleImportParserParseRunID, "upload_sha256": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"parser_version": "v2-033.1", "source_format": "csv", "row_count_total": 1, "row_count_staged": 1, "row_count_error": 0,
+		"rows": []any{}, "handoff_hash": "sha256:3123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	}
+	record.ErrorCodes = append(record.ErrorCodes, "import_parser.handoff_integrity_failed")
+	return normalizeRouteRecord(record)
+}
+
+func parseRunDownstreamRouteRecord(path, operationID, capability, responseSchema, auditEvent string) RouteRecord {
+	record := baseRouteRecord(http.MethodGet, path, operationID, capability, AuthClassServiceToken, "internal", true)
+	record.RequestSchema = "ImportParseRunDownstreamRequest"
+	record.ResponseSchema = responseSchema
+	record.AuthAdapter = "ZapnaServiceTokenAdapter"
+	record.TenantSource = TenantSourceWorkerSource
+	record.ObjectPredicate = PredicateServiceTenantScopeRoute
+	record.RateLimitPolicyKey = "catalog.read.default.v1"
+	record.AuditEvent = auditEvent
+	record.ErrorCodes = []string{
+		"api.internal_version_unsupported", "auth.capability_denied", "tenant.required", "tenant.context_ambiguous",
+		"object.not_found", "rate.limit_exceeded", "audit.write_unavailable", "system.dependency_unready", "system.internal",
+	}
+	record.GeneratedClientTag = "internal-imports"
+	record.PackageExportName = operationID
+	record.Hidden = true
+	return record
+}
 
 func uploadFinalizeRouteRecord() RouteRecord {
 	record := baseRouteRecord(http.MethodPost, "/v1/uploads/{upload_id}/finalize", "finalizeUpload", "upload.finalize.request", AuthClassBearer, "tenant_member", false)
@@ -664,7 +797,7 @@ func uploadVariantOriginRouteRecord(authorizeOnly bool) RouteRecord {
 	record.AuthAdapter = "ZapnaServiceTokenAdapter"
 	record.TenantSource = TenantSourceWorkerSource
 	record.ObjectPredicate = PredicateServiceTenantScopeRoute
-	record.RateLimitPolicyKey = "catalog.read.default.v1"
+	record.RateLimitPolicyKey = "upload.variant_origin.image.v1"
 	record.AuditEvent = "upload.variant_origin.read"
 	record.ErrorCodes = []string{
 		"object.not_found", "auth.capability_denied", "api.internal_version_unsupported", "rate.limit_exceeded",
@@ -673,6 +806,12 @@ func uploadVariantOriginRouteRecord(authorizeOnly bool) RouteRecord {
 	record.GeneratedClientTag = "internal-uploads"
 	record.PackageExportName = operationID
 	record.Hidden = true
+	if authorizeOnly {
+		record.LifecycleStatus = "deprecated"
+		record.DeprecatedAt = time.Date(2026, time.July, 18, 0, 0, 0, 0, time.UTC)
+		record.ReplacementRoute = "/v1/internal/uploads/variant-origin/{variant_ref}"
+		record.MigrationDocURL = "docs/plans/V2-029/V2-029-12-authenticated-variant-cache.md"
+	}
 	return normalizeRouteRecord(record)
 }
 

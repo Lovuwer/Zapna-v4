@@ -84,6 +84,38 @@ adjudicating findings, or deciding production readiness, read
   resource-contended verification.
 - Only material P0-P2 findings restart a repair and fresh-review loop.
 
+## Code Review Model Policy
+
+After a GPT-5.6 implementation agent finishes and verifies work, independent
+`gpt-5.6 Luna` reviewers must review the implementation against the relevant
+plan and spec before the work is treated as review-clean.
+
+Use `gpt-5.6 Luna` with reasoning effort `high` by default. Use `xhigh` for
+high-risk changes involving RLS, auth, payments, privacy, migrations,
+production-readiness gates, or repeated review loops.
+
+When a change has separable review surfaces, spawn multiple independent
+`gpt-5.6 Luna` reviewers in parallel and give each reviewer a bounded focus.
+Fix valid findings, rerun the required verification, rerun the
+`gpt-5.6 Luna` review, and repeat until there are no valid blocking or
+material bug findings. Do not chase stylistic nits or low-value perfection.
+
+`gpt-5.6 Luna` code review is required review input, not automatic production
+approval. Implementation agents still cannot self-approve production readiness.
+Do not use `gpt-5.4-mini` for required code-review loops.
+
+## PONYTAIL-FULL: Minimal Implementation Discipline
+
+For coding, refactoring, review, and design work, use the `ponytail` skill at
+`full` level. Reuse existing project logic, the standard library/native
+platform, and installed dependencies before writing the minimum new code.
+Ponytail must not weaken validation, security, privacy, tenant isolation,
+failure handling, or required verification. Implementation agents run focused
+red/green tests and affected-package gates only. The root orchestrator owns the
+one final plan-required full verification run after all prerequisites exist;
+reviewers reuse recorded evidence and run only focused reproductions for
+confirmed material findings.
+
 ## Independent Production Readiness Review
 
 Implementation agents cannot self-approve production readiness.

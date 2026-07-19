@@ -12,7 +12,7 @@ type variantOriginAuthorizer interface {
 	Authorize(context.Context, VariantOriginRequest) error
 }
 
-func TestVariantOriginAuthorizeReusesEligibilityWithoutOpeningStorage(t *testing.T) {
+func TestVariantOriginDeprecatedAuthorizeRouteReusesEligibilityWithoutOpeningStorage(t *testing.T) {
 	candidate := variantOriginCandidateForTest([]byte("authorize-only"))
 	for _, test := range []struct {
 		name    string
@@ -28,7 +28,7 @@ func TestVariantOriginAuthorizeReusesEligibilityWithoutOpeningStorage(t *testing
 			service := mustVariantOriginService(t, store, storage, t.TempDir())
 			authorizer, ok := any(service).(variantOriginAuthorizer)
 			if !ok {
-				t.Fatal("VariantOriginService does not expose authorize-only eligibility")
+				t.Fatal("VariantOriginService does not expose deprecated authorize-only eligibility")
 			}
 			err := authorizer.Authorize(context.Background(), VariantOriginRequest{
 				OpaqueRef: candidate.OpaqueReference,

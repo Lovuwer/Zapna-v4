@@ -21,7 +21,9 @@ The route paths, methods, errors, guards, states, and DTO ownership come only fr
 - Modify: `services/core/internal/api/route_record.go`
 - Modify: `services/core/internal/api/route_record_test.go`
 - Modify: `services/core/internal/apiversioning/route_scan_test.go`
-- Create: `services/core/migrations/202607110035_v2_033_route_registry_seed.sql`
+- Create: `services/core/migrations/202607180031_v2_033_route_registry_seed.sql`
+- Modify: `services/core/internal/api/openapi.go`
+- Modify: `services/core/internal/api/openapi_test.go`
 - Modify: `packages/api-contracts/openapi/storefront-api.v1.openapi.json`
 - Modify/generated: `packages/api-client-ts/src/generated/core.ts`
 - Modify: `packages/api-client-ts/src/index.ts`
@@ -46,6 +48,60 @@ The route paths, methods, errors, guards, states, and DTO ownership come only fr
 - [ ] Make the forbidden gate path-aware so historical supplemental specs and explicit negative fixtures can mention forbidden terms without false positives. Active implementation, active plans, runtime config, migrations, route records, OpenAPI, and generated clients may not.
 - [ ] Add package scripts only for V2-033 gate modes that actually exist and are tested; prefer extending the current source-truth/API gates over creating a parallel gate runner.
 
+## Review-Enforced Verifier Invariants
+
+Plan 18 exposed material false negatives in the first Plan 17 implementation.
+The following are now mandatory executable invariants, not reviewer-only checks:
+
+- [ ] Apply the V2-033 route seed against the V2-050 registry constraints and
+      reconcile method, path, namespace, auth class, capability, idempotency,
+      schema version, and status. Internal service routes use the registry's
+      canonical `service` auth class.
+- [ ] Compare documented parse-start success status with the accepted Plan 09
+      runtime and stored replay status; both are `201 Created`.
+- [ ] Require the public store/outlet scope headers and the internal
+      tenant/store/outlet scope headers in OpenAPI, with a negative mutation for
+      each omitted header.
+- [ ] Publish UUID/checksum constraints and closed enums for parser state,
+      `csv | xlsx` source format, and row state. Generated examples must satisfy
+      their own constraints and use only synthetic opaque values.
+- [ ] Scan the authoritative V2-033 spec, route records, both OpenAPI snapshots,
+      generated client manifest, implementation, active plans, migrations,
+      runtime config, and persistent negative fixtures. Exclude only named
+      historical/supplemental material.
+- [ ] Prove the forbidden-scope gate rejects artifact-shaped mutations,
+      including forbidden OpenAPI enum values, catalog/stock writer identifiers
+      or SQL, legacy route records/dependencies, and active claims containing
+      generic words such as `without`. Negative-context suppression must be
+      clause-specific and must not suppress an active forbidden claim.
+- [ ] Bind negation to the same clause as the forbidden phrase; unrelated
+      statements such as “does not open network connections” must not suppress
+      a later live-ERP claim.
+- [ ] Inventory V2-024's actual canonical-write SQLC operations and authority
+      tables, and reject those operations, native Go source-format constants,
+      `/v1/erp/imports` route/operation shapes, and `v2_048` import paths.
+- [ ] Scan the shared `package.json` and `services/core/go.mod` manifests for
+      forbidden dependencies in addition to parser implementation imports.
+- [ ] Keep a persistent invalid fixture for every Plan 17 forbidden class, and
+      prove deleting or neutralizing any one class fails the fixture check.
+- [ ] Evaluate target-bound negative and verifier/fixture context for every
+      occurrence of a forbidden class so an earlier prohibition or gate
+      assertion cannot hide a later active claim of the same class.
+- [ ] Inspect forbidden legacy OpenAPI routes and dependencies before narrowing
+      the allowed schema scan to V2-033 parse-run contracts.
+- [ ] Apply the route-registry migrations to a clean disposable PostgreSQL
+      database and query the five reconciled V2-033 rows; source parsing alone
+      is not migration evidence.
+- [ ] Validate every V2-033 `x-zapna-example` against the same response-data
+      schema derived from its operation's success envelope, including every
+      recursively required property plus UUID, digest, and closed-enum
+      constraints.
+- [ ] Fail closed when a success response, envelope, required `data` property,
+      or referenced response-data schema is absent or cannot be resolved.
+- [ ] Compare the generated OpenAPI run-state, source-format, and row-state
+      enums with the exported runtime `importparser` inventories in a focused Go
+      test.
+
 ## Verification
 
 ```powershell
@@ -62,4 +118,5 @@ Push-Location services/core; go test ./internal/api ./internal/apiversioning -ru
 - [ ] Runtime, registry, OpenAPI, and generated client agree on the five active routes and DTOs.
 - [ ] Public examples and generated types preserve raw-value and authority boundaries.
 - [ ] Drift/compatibility/forbidden gates fail on removed metadata, hardcoded URLs, legacy ERP scope, or contract mismatch.
+- [ ] Focused mutations fail for invalid registry auth class, wrong success status, every missing required scope header, open parser enums, invalid examples, and every authoritative forbidden-scope surface.
 - [ ] No new OpenAPI generator, client package, route stack, or generic source-truth platform is introduced.

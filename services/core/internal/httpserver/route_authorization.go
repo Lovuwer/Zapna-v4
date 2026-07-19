@@ -183,7 +183,7 @@ func defaultLocalRouteSecurityContext(r *http.Request, record api.RouteRecord) R
 	if strings.Trim(authMaterial, "\x00") != "" {
 		actorID = audit.HashValue("route_security_actor", authMaterial)
 	}
-	if strings.HasPrefix(record.Path, "/v1/uploads/") {
+	if strings.HasPrefix(record.Path, "/v1/uploads/") || strings.HasPrefix(record.Path, "/v1/imports/") {
 		actorID = "00000000-0000-4000-8000-000000000059"
 	}
 	actor := authz.Actor{
@@ -202,7 +202,7 @@ func defaultLocalRouteSecurityContext(r *http.Request, record api.RouteRecord) R
 		OwnerActorID: actorID,
 		Exists:       true,
 	}
-	if strings.HasPrefix(record.Path, "/v1/uploads/") {
+	if strings.HasPrefix(record.Path, "/v1/uploads/") || strings.HasPrefix(record.Path, "/v1/imports/") {
 		object.Type = "upload"
 		object.StoreID = valueOrUnknown(strings.TrimSpace(r.Header.Get("X-Zapna-Store-ID")), "00000000-0000-4000-8000-000000000039")
 		object.OutletID = valueOrUnknown(strings.TrimSpace(r.Header.Get("X-Zapna-Outlet-ID")), "00000000-0000-4000-8000-000000000049")

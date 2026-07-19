@@ -2,7 +2,7 @@
   "uid": "v2-029-upload-service",
   "title": "V2-029 Upload Service Operations",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "tags": ["V2-029", "uploads", "privacy", "sre"],
   "timezone": "utc",
   "templating": {
@@ -23,6 +23,15 @@
     {"id": 9, "title": "Scanner availability", "type": "stat", "targets": [{"expr": "min(upload_scanner_up{env=\"$env\"})", "legendFormat": "scanner up"}]},
     {"id": 10, "title": "Scanner signature age", "type": "timeseries", "targets": [{"expr": "max(upload_scanner_signature_age_seconds{env=\"$env\"})", "legendFormat": "signature age seconds"}]},
     {"id": 11, "title": "Scanner signature freshness", "type": "stat", "targets": [{"expr": "min(upload_scanner_signatures_fresh{env=\"$env\"})", "legendFormat": "signatures fresh"}]},
-    {"id": 12, "title": "Worker lease reclaims", "type": "timeseries", "targets": [{"expr": "sum(increase(upload_worker_lease_reclaims_total{env=\"$env\",kind=~\"$kind\"}[15m])) by (kind,result)", "legendFormat": "{{kind}} {{result}}"}]}
+    {"id": 12, "title": "Worker lease reclaims", "type": "timeseries", "targets": [{"expr": "sum(increase(upload_worker_lease_reclaims_total{env=\"$env\",kind=~\"$kind\"}[15m])) by (kind,result)", "legendFormat": "{{kind}} {{result}}"}]},
+    {"id": 13, "title": "Recovery dependency health", "type": "stat", "targets": [{"expr": "min(zapna_v2_029_object_store_up{env=\"$env\"})", "legendFormat": "object store"}, {"expr": "min(zapna_v2_029_kms_up{env=\"$env\"})", "legendFormat": "KMS"}, {"expr": "min(zapna_v2_029_variant_origin_up{env=\"$env\"})", "legendFormat": "variant origin"}]},
+    {"id": 14, "title": "Independent backup age", "type": "timeseries", "targets": [{"expr": "max(zapna_v2_029_backup_age_seconds{env=\"$env\"})", "legendFormat": "age seconds"}, {"expr": "max(zapna_v2_029_backup_max_age_seconds{env=\"$env\"})", "legendFormat": "policy seconds"}]},
+    {"id": 15, "title": "Backup failures", "type": "timeseries", "targets": [{"expr": "sum(increase(zapna_v2_029_backup_failures_total{env=\"$env\"}[15m]))", "legendFormat": "failures"}]},
+    {"id": 16, "title": "Clean-room restore drill age", "type": "timeseries", "targets": [{"expr": "max(zapna_v2_029_restore_drill_age_seconds{env=\"$env\"})", "legendFormat": "age seconds"}, {"expr": "max(zapna_v2_029_restore_drill_max_age_seconds{env=\"$env\"})", "legendFormat": "policy seconds"}]},
+    {"id": 17, "title": "Restore drill failures", "type": "timeseries", "targets": [{"expr": "sum(increase(zapna_v2_029_restore_drill_failures_total{env=\"$env\"}[15m]))", "legendFormat": "failures"}]},
+    {"id": 18, "title": "Oldest required credential", "type": "timeseries", "targets": [{"expr": "max(zapna_v2_029_credential_age_seconds{env=\"$env\"})", "legendFormat": "age seconds"}, {"expr": "max(zapna_v2_029_credential_max_age_seconds{env=\"$env\"})", "legendFormat": "policy seconds"}]},
+    {"id": 19, "title": "Lifecycle contract", "type": "stat", "targets": [{"expr": "min(zapna_v2_029_lifecycle_contract_up{env=\"$env\"})", "legendFormat": "contract up"}]},
+    {"id": 20, "title": "Persistent disk pressure", "type": "stat", "targets": [{"expr": "max(zapna_v2_029_disk_pressure{env=\"$env\"})", "legendFormat": "pressure"}]},
+    {"id": 21, "title": "Single-node host", "type": "stat", "targets": [{"expr": "min(zapna_v2_029_single_node_host_up{env=\"$env\"})", "legendFormat": "host up"}]}
   ]
 }

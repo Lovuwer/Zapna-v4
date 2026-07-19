@@ -909,3 +909,163 @@ FROM v2029_upload_support_authority authority
 WHERE authority.case_id = @case_id::uuid
   AND authority.upload_id = @upload_id::uuid
   AND authority.binder_actor_id = @actor_id::uuid;
+
+-- name: HasV2029RecoveryScopeLineage :one
+SELECT EXISTS (
+  SELECT 1
+  FROM outlet
+  WHERE tenant_id = @tenant_id::uuid
+    AND store_id = @store_id::uuid
+    AND outlet_id = @outlet_id::uuid
+) AS exact_scope_present;
+
+-- name: HasV2029RecoveryTargetLease :one
+SELECT EXISTS (
+  SELECT 1
+  FROM upload_restore_lease
+  WHERE tenant_id = @tenant_id::uuid
+    AND store_id = @store_id::uuid
+    AND outlet_id = @outlet_id::uuid
+    AND source_maintenance_epoch = @source_maintenance_epoch::uuid
+    AND manifest_sha256 = @manifest_sha256::bytea
+    AND lease_id = @lease_id::uuid
+    AND fencing_token = @fencing_token::bigint
+    AND released_at IS NULL
+    AND lease_expires_at > statement_timestamp()
+) AS exact_lease_held;
+
+-- name: ListV2029RecoveryInventory :many
+WITH recovery_inventory AS (
+  SELECT
+    upload.upload_id::text AS upload_id,
+    upload.kind::text AS kind,
+    upload.state::text AS state,
+    CASE
+      WHEN upload.detected_content_type IS NULL THEN 'pending'
+      ELSE 'finalized'
+    END::text AS phase,
+    ''::text AS variant_name,
+    upload.storage_reference_envelope::bytea AS storage_reference_envelope,
+    CASE
+      WHEN upload.detected_content_type IS NULL THEN upload.declared_content_type
+      ELSE upload.detected_content_type
+    END::text AS content_type,
+    COALESCE(upload.final_size_bytes, 0)::bigint AS size_bytes,
+    COALESCE(encode(upload.content_sha256, 'hex'), '')::text AS sha256,
+    ''::text AS public_reference,
+    ''::text AS opaque_reference
+  FROM upload_object upload
+  WHERE upload.tenant_id = @tenant_id::uuid
+    AND upload.store_id = @store_id::uuid
+    AND upload.outlet_id = @outlet_id::uuid
+    AND upload.state <> 'deleted'
+    AND upload.deleted_at IS NULL
+
+  UNION ALL
+
+  SELECT
+    variant.parent_upload_id::text AS upload_id,
+    'product_image'::text AS kind,
+    parent.state::text AS state,
+    ''::text AS phase,
+    variant.variant_name::text AS variant_name,
+    variant.storage_reference_envelope::bytea AS storage_reference_envelope,
+    ''::text AS content_type,
+    0::bigint AS size_bytes,
+    encode(variant.content_sha256, 'hex')::text AS sha256,
+    variant.public_reference::text AS public_reference,
+    variant.opaque_reference::text AS opaque_reference
+  FROM product_image_variant variant
+  JOIN upload_object parent
+    ON parent.tenant_id = variant.tenant_id
+   AND parent.store_id = variant.store_id
+   AND parent.outlet_id = variant.outlet_id
+   AND parent.upload_id = variant.parent_upload_id
+  WHERE variant.tenant_id = @tenant_id::uuid
+    AND variant.store_id = @store_id::uuid
+    AND variant.outlet_id = @outlet_id::uuid
+    AND parent.state <> 'deleted'
+    AND parent.deleted_at IS NULL
+)
+SELECT upload_id, kind, state, phase, variant_name,
+       storage_reference_envelope, content_type, size_bytes, sha256,
+       public_reference, opaque_reference
+FROM recovery_inventory
+ORDER BY upload_id, variant_name;
+
+-- name: GetV2029RecoveryIdempotencyForUpdate :one
+SELECT request_hash::text AS request_hash,
+       state::text AS state,
+       COALESCE(response_body_bytes, convert_to(response_body::text, 'UTF8'), ''::bytea)::bytea AS checkpoint
+FROM idempotency_record
+WHERE tenant_id = @tenant_id::uuid
+  AND scope = @scope::text
+  AND key = @key::text
+  AND expires_at > statement_timestamp()
+FOR UPDATE;
+
+-- name: CheckpointV2029RecoveryApply :one
+UPDATE idempotency_record
+SET response_body = convert_from(@checkpoint::bytea, 'UTF8')::jsonb,
+    response_body_bytes = @checkpoint::bytea,
+    updated_at = statement_timestamp()
+WHERE tenant_id = @tenant_id::uuid
+  AND scope = @scope::text
+  AND key = @key::text
+  AND request_hash = @request_hash::text
+  AND state = 'in_progress'
+RETURNING state::text;
+
+-- name: CompleteV2029RecoveryApply :one
+UPDATE idempotency_record
+SET state = 'completed',
+    response_status = 200,
+    response_body = convert_from(@checkpoint::bytea, 'UTF8')::jsonb,
+    response_body_bytes = @checkpoint::bytea,
+    updated_at = statement_timestamp()
+WHERE tenant_id = @tenant_id::uuid
+  AND scope = @scope::text
+  AND key = @key::text
+  AND request_hash = @request_hash::text
+  AND state = 'in_progress'
+RETURNING state::text;
+
+-- name: ResealV2029RecoveryUploadObject :one
+UPDATE upload_object
+SET storage_reference_envelope = @new_storage_reference_envelope::bytea,
+    updated_at = statement_timestamp()
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND upload_id = @upload_id::uuid
+  AND kind = @kind::text
+  AND storage_reference_envelope = @old_storage_reference_envelope::bytea
+  AND (
+    (
+      @phase::text = 'pending'
+      AND detected_content_type IS NULL
+      AND final_size_bytes IS NULL
+      AND content_sha256 IS NULL
+    )
+    OR (
+      @phase::text = 'finalized'
+      AND detected_content_type IS NOT NULL
+      AND final_size_bytes IS NOT NULL
+      AND content_sha256 IS NOT NULL
+    )
+  )
+RETURNING upload_id::text;
+
+-- name: ResealV2029RecoveryProductImageVariant :one
+UPDATE product_image_variant
+SET storage_reference_envelope = @new_storage_reference_envelope::bytea
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND parent_upload_id = @upload_id::uuid
+  AND variant_name = @variant_name::text
+  AND content_sha256 = decode(@sha256::text, 'hex')
+  AND public_reference = @public_reference::text
+  AND opaque_reference = @opaque_reference::text
+  AND storage_reference_envelope = @old_storage_reference_envelope::bytea
+RETURNING parent_upload_id::text;

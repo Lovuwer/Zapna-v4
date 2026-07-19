@@ -1,0 +1,27 @@
+{
+  "schema_version": "protected-log-provenance.v1",
+  "spec_id": "V2-033",
+  "commit_sha": "17ab9292b47b776d9cf8580f3bae1d954a2f3dc6",
+  "raw_logs_retained_externally": true,
+  "privacy_classification": "internal_operational",
+  "artifacts": [
+    {
+      "logical_path": "zapna-cloud-worker://v2-033/17ab929/go.log",
+      "raw_sha256": "2c8f2be48d4ef57f59e7b8f049a079b2c1002295c738f6baa79039b040d187ab",
+      "published_sha256": "2c8f2be48d4ef57f59e7b8f049a079b2c1002295c738f6baa79039b040d187ab",
+      "published_form": "unchanged"
+    },
+    {
+      "logical_path": "zapna-cloud-worker://v2-033/17ab929/production-readiness.log",
+      "raw_sha256": "3e385a1812e74804c97371ee45e9a57abe4b481d119d797c09ac5d8b1931b2ea",
+      "published_sha256": "ce470ee2bb135a16702b3b28f1903efda3f5b4bbcebea4e370fd7df86f6f39be",
+      "published_form": "absolute cloud paths replaced with logical placeholders"
+    },
+    {
+      "logical_path": "zapna-cloud-worker://v2-033/17ab929/security.log",
+      "raw_sha256": "ac366c46b75802bba3b7187ee842577bef3b9a83928ca4f9127546484267ff3e",
+      "published_sha256": "a03da2d0fe0af4c9770784f39a778c6372e1d56eff1fcee974d99fa8e90e3ff3",
+      "published_form": "absolute cloud paths replaced with logical placeholders"
+    }
+  ]
+}

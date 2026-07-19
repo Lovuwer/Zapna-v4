@@ -593,6 +593,10 @@ test("OpenBao provisioning keeps attended secrets off argv and persists only the
     assert.ok([sentinels.shareOne, sentinels.shareTwo].includes(call.input));
   }
   assert.deepEqual(writes, [{ path: resolve(tmpdir(), "v2-029-runtime-token"), value: `${sentinels.runtime}\n` }]);
+  for (const call of calls.filter(({ argv }) => argv.includes("/openbao/config/operator-command.sh"))) {
+    const helperIndex = call.argv.indexOf("/openbao/config/operator-command.sh");
+    assert.equal(call.argv[helperIndex - 1], "/bin/sh");
+  }
   const publicShape = JSON.stringify({ calls: calls.map(({ executable, argv }) => ({ executable, argv })), report });
   for (const secret of Object.values(sentinels)) assert.doesNotMatch(publicShape, new RegExp(secret));
   assert.deepEqual(Object.keys(report).sort(), ["command", "failed_phase_ids", "ok", "phases", "schema_version"]);

@@ -1,0 +1,17 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-08",
+  "reviewed_head": "12771f6a43b19e5f024459ba571d6f1f10807188",
+  "commands": [
+    {"command": "go test ./internal/importparser -run \"TestXLSX\" -count=1", "working_directory": "services/core", "exit_code": 0, "duration_seconds": 3.405, "summary": "All XLSX tests passed."},
+    {"command": "go test ./internal/importparser -run \"TestXLSX.*(Hidden|Formula|Macro|External|Limit|Cleanup)\" -count=1", "working_directory": "services/core", "exit_code": 0, "duration_seconds": 4.555, "summary": "Adversarial XLSX selection passed."},
+    {"command": "go test ./internal/importparser -count=1", "working_directory": "services/core", "exit_code": 0, "duration_seconds": 7.280, "summary": "Full parser package passed."},
+    {"command": "go mod verify", "working_directory": "services/core", "exit_code": 0, "summary": "All modules verified."},
+    {"command": "go mod tidy -diff", "working_directory": "services/core", "exit_code": 0, "summary": "No module drift."},
+    {"command": "corepack pnpm repo:security -- --spec V2-033 --report json", "exit_code": 1, "gate_exit_code": 50, "summary": "34 passed, 1 inherited Gitleaks failure; gosec, OSV, pnpm audit, license, SBOM, Grype, actionlint, and zizmor passed.", "artifact_paths": ["artifacts/security/gitleaks.json", "artifacts/security/osv-scanner.json", "artifacts/security/pnpm-audit.json", "artifacts/security/license-policy.json", "artifacts/security/syft.cyclonedx.json", "artifacts/security/grype.json", "artifacts/security/gosec.json"]},
+    {"command": "git diff --check 75ea13c..12771f6a43b19e5f024459ba571d6f1f10807188", "exit_code": 0, "summary": "No whitespace errors."}
+  ],
+  "inherited_failures": [{"check": "Gitleaks", "findings": 2, "path": "tools/github-rulesets-verify/src/cli.test.mjs", "historical_commit": "775d83d9b747034c22caa37bb769a4a3e9695c5f"}],
+  "aggregate_verdict": {"slice_scope_verdict": "APPROVE_SLICE_SCOPE", "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"}
+}

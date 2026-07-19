@@ -473,6 +473,171 @@ test("V2-029 API gate dispatches to its canonical upload and shared internal roo
   }
 });
 
+test("V2-033 API gate uses current route roots and bounds parser staging routes", () => {
+  for (const path of [
+    "/v1/imports/parse-runs",
+    "/v1/imports/parse-runs/{parse_run_id}",
+    "/v1/imports/parse-runs/{parse_run_id}/rows",
+    "/v1/internal/imports/parse-runs/{parse_run_id}/sample",
+    "/v1/internal/imports/parse-runs/{parse_run_id}/handoff",
+    "/v1/catalog/categories",
+    "/v1/uploads/stock-sheets",
+  ]) {
+    assert.equal(apiGate.isAllowedAPIPath(path, "V2-033"), true, path);
+  }
+  assert.equal(apiGate.isAllowedAPIPath("/v1/imports/parse-runs", "V2-004"), false);
+  for (const path of [
+    "/v1/imports",
+    "/v1/imports/parse-runs/{id}",
+    "/v1/imports/parse-runs/{parse_run_id}/publish",
+    "/v1/imports/erp-runs",
+    "/v1/version",
+  ]) {
+    assert.equal(apiGate.isAllowedAPIPath(path, "V2-033"), false, path);
+  }
+});
+
+test("V2-033 API gate rejects status, scope, scalar, enum, and example drift", async (t) => {
+  const root = await createV2029ContractFixtureRoot("zapna-v2-033-contract-mutations");
+  const servicePath = join(root, "packages/api-contracts/openapi/core-service.v1.openapi.json");
+  const storefront = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
+  const baseline = JSON.parse(await readFile(servicePath, "utf8"));
+  const publicRoutes = [
+    ["post", "/v1/imports/parse-runs"],
+    ["get", "/v1/imports/parse-runs/{parse_run_id}"],
+    ["get", "/v1/imports/parse-runs/{parse_run_id}/rows"],
+  ];
+  const internalRoutes = [
+    ["get", "/v1/internal/imports/parse-runs/{parse_run_id}/sample"],
+    ["get", "/v1/internal/imports/parse-runs/{parse_run_id}/handoff"],
+  ];
+  const baselineChecks = await apiGate.collectV2033ImportParserContractChecks(root, storefront);
+  assert.equal(baselineChecks[0].status, "pass");
+  const cases = [
+    {
+      name: "202 success",
+      mutate(service) {
+        const responses = service.paths["/v1/imports/parse-runs"].post.responses;
+        responses["202"] = responses["201"];
+        delete responses["201"];
+      },
+    },
+    ...publicRoutes.flatMap(([method, path]) =>
+      ["X-Zapna-Store-ID", "X-Zapna-Outlet-ID"].map((header) => ({
+        name: `${path} missing ${header}`,
+        mutate(service) {
+          removeOperationHeader(service.paths[path][method], header);
+        },
+      }))),
+    ...internalRoutes.flatMap(([method, path]) =>
+      ["X-Zapna-Tenant-ID", "X-Zapna-Store-ID", "X-Zapna-Outlet-ID"].map((header) => ({
+        name: `${path} missing ${header}`,
+        mutate(service) {
+          removeOperationHeader(service.paths[path][method], header);
+        },
+      }))),
+    {
+      name: "open UUID",
+      mutate(service) {
+        const schema = mutableSchemaProperty(service, "CreateImportParseRunRequest", "upload_id");
+        delete schema.pattern;
+        delete schema.format;
+      },
+    },
+    {
+      name: "open checksum",
+      mutate(service) {
+        delete mutableSchemaProperty(service, "ImportParseRunSummary", "upload_sha256").pattern;
+      },
+    },
+    {
+      name: "open parser state",
+      mutate(service) {
+        delete mutableSchemaProperty(service, "ImportParseRunSummary", "state").enum;
+      },
+    },
+    {
+      name: "open source format",
+      mutate(service) {
+        delete mutableSchemaProperty(service, "ImportParseRunSummary", "source_format").enum;
+      },
+    },
+    {
+      name: "missing closed enum mode",
+      mutate(service) {
+        delete mutableSchemaProperty(service, "ImportParseRunSummary", "source_format")["x-zapna-enum-mode"];
+      },
+    },
+    {
+      name: "open row state",
+      mutate(service) {
+        delete mutableSchemaProperty(service, "ImportParseRunRow", "row_state").enum;
+      },
+    },
+    {
+      name: "invalid request example",
+      mutate(service) {
+        service.paths["/v1/imports/parse-runs"].post.requestBody.content["application/json"].example.upload_id = "example";
+      },
+    },
+    {
+      name: "invalid response example",
+      mutate(service) {
+        service.paths["/v1/imports/parse-runs"].post.responses["201"].content["application/json"].example.data.parse_run_id = "example";
+      },
+    },
+    {
+      name: "invalid route-record example",
+      mutate(service) {
+        service.paths["/v1/imports/parse-runs"].post["x-zapna-example"].parse_run_id = "example";
+      },
+    },
+    {
+      name: "missing required route-record example field",
+      mutate(service) {
+        delete service.paths["/v1/imports/parse-runs/{parse_run_id}"].get["x-zapna-example"].created_at;
+      },
+    },
+    {
+      name: "response envelope data schema drift",
+      mutate(service) {
+        service.components.schemas.CreateImportParseRunEnvelope.properties.data.$ref =
+          "#/components/schemas/ImportParseRunSample";
+      },
+    },
+    {
+      name: "response envelope missing data schema",
+      mutate(service) {
+        delete service.components.schemas.CreateImportParseRunEnvelope.properties.data;
+      },
+    },
+    {
+      name: "response envelope unresolvable data schema",
+      mutate(service) {
+        service.components.schemas.CreateImportParseRunEnvelope.properties.data.$ref =
+          "#/components/schemas/MissingImportParseRunData";
+      },
+    },
+    {
+      name: "response envelope data is not required",
+      mutate(service) {
+        const envelope = service.components.schemas.CreateImportParseRunEnvelope;
+        envelope.required = envelope.required.filter((field) => field !== "data");
+      },
+    },
+  ];
+
+  for (const testCase of cases) {
+    await t.test(testCase.name, async () => {
+      const service = structuredClone(baseline);
+      testCase.mutate(service);
+      await writeFile(servicePath, JSON.stringify(service));
+      const checks = await apiGate.collectV2033ImportParserContractChecks(root, storefront);
+      assert.equal(checks[0].status, "fail");
+    });
+  }
+});
+
 test("V2-029 storefront filter fails contradictory visibility and prunes internal reachability", () => {
   const service = {
     openapi: "3.1.0",
@@ -542,7 +707,7 @@ test("V2-029 final upload contract gate reconciles service storefront and genera
   assert.deepEqual(checks.filter((check) => check.status !== "pass"), []);
 });
 
-test("V2-029 released internal route migration stays immutable and variant routes use a later additive migration", async () => {
+test("V2-029 keeps released route migrations immutable and deprecates the unused authorize-only route additively", async () => {
   const repoRoot = process.cwd();
   const releasedPath = join(repoRoot, "services/core/migrations/202607100032_v2_029_internal_route_registry.sql");
   const released = await readFile(releasedPath);
@@ -554,6 +719,15 @@ test("V2-029 released internal route migration stays immutable and variant route
   assert.match(additive, /000000029208[\s\S]*variant-origin/);
   assert.match(additive, /000000029209[\s\S]*variant-authorize/);
   assert.doesNotMatch(additive, /CREATE\s+(?:OR\s+REPLACE\s+)?VIEW|ready-for-parse|ready-image/i);
+
+  const retirementPath = join(repoRoot, "services/core/migrations/202607180029_v2_029_internal_route_registry.sql");
+  const retirement = await readFile(retirementPath, "utf8");
+  assert.match(retirement, /status = 'deprecated'/);
+  assert.match(retirement, /route_version_id = '00000000-0000-0000-0000-000000029209'/);
+  assert.match(retirement, /deprecated_at[\s\S]*2026-07-18/);
+  assert.match(retirement, /replacement_route[\s\S]*variant-origin/);
+  assert.doesNotMatch(retirement, /status = '(?:sunset|archived)'/);
+  assert.doesNotMatch(retirement, /\bDELETE\b/i);
 });
 
 test("V2-029 API gate rejects released migration drift and scans the additive final route state", async () => {
@@ -572,18 +746,17 @@ test("V2-029 API gate rejects released migration drift and scans the additive fi
   assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-CLIENT-BOUNDARY")?.status, "fail");
 });
 
-test("V2-029 full runtime adds both private variant routes without changing storefront clients", async () => {
+test("V2-029 full runtime keeps the deprecated private compatibility route out of storefront clients", async () => {
   const repoRoot = process.cwd();
   const service = JSON.parse(await readFile(join(repoRoot, "packages/api-contracts/openapi/core-service.v1.openapi.json"), "utf8"));
   const storefront = JSON.parse(await readFile(join(repoRoot, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
   const generatedClient = await readFile(join(repoRoot, "packages/api-client-ts/src/generated/core.ts"), "utf8");
-  for (const path of [
-    "/v1/internal/uploads/variant-origin/{variant_ref}",
-    "/v1/internal/uploads/variant-authorize/{variant_ref}",
-  ]) {
-    assert.ok(service.paths?.[path]?.get, `full runtime missing ${path}`);
-    assert.equal(storefront.paths?.[path], undefined, `storefront exposed ${path}`);
-  }
+  const originPath = "/v1/internal/uploads/variant-origin/{variant_ref}";
+  const authorizePath = "/v1/internal/uploads/variant-authorize/{variant_ref}";
+  assert.ok(service.paths?.[originPath]?.get, `full runtime missing ${originPath}`);
+  assert.equal(storefront.paths?.[originPath], undefined, `storefront exposed ${originPath}`);
+  assert.ok(service.paths?.[authorizePath]?.get, `full runtime missing deprecated ${authorizePath}`);
+  assert.equal(storefront.paths?.[authorizePath], undefined, `storefront exposed ${authorizePath}`);
   assert.doesNotMatch(generatedClient, /getUploadVariantOrigin|authorizeUploadVariantOrigin|variant-(?:origin|authorize)/);
 });
 
@@ -696,6 +869,15 @@ test("V2-029 compatibility requires the full-service baseline", async () => {
   const checks = await apiGate.checkCompatibility(root, "V2-029");
 
   assert.equal(checks.some((check) => check.code === "DRIFT-API-SERVICE-COMPAT-BASELINE" && check.status === "fail"), true);
+});
+
+test("V2-029 drift gate accepts the committed LF storefront baseline", async () => {
+  const checks = await apiGate.checkDrift(process.cwd());
+
+  assert.equal(
+    checks.find((check) => check.code === "DRIFT-OPENAPI-FROZEN-STOREFRONT-BASELINE")?.status,
+    "pass",
+  );
 });
 
 test("V2-029 compatibility rejects a silent full-service baseline refresh", async () => {
@@ -1191,16 +1373,27 @@ test("V2-029 support bind stays additive and absent from HTTP route inventory", 
   assert.equal(fixture.route_inventory.some((route) => route.action_key === "v2_029_upload_support_case_bind"), false);
 });
 
-test("V2-026 route-pattern validation only exempts the exact V2-029 non-HTTP operation", () => {
+test("V2-029 disaster restore stays additive and absent from HTTP route inventory", async () => {
+  const fixture = JSON.parse(await readFixture("packages/api-contracts/fixtures/v2-026-step-up-actions.valid.json"));
+  const action = fixture.actions.find((candidate) => candidate.action_key === "v2_029_upload_disaster_restore");
+
+  assert.equal(action?.audit_event, "auth.step_up.consumed");
+  assert.deepEqual(action?.route_patterns, ["CLI upload-recovery restore apply"]);
+  assert.equal(fixture.route_inventory.some((route) => route.action_key === "v2_029_upload_disaster_restore"), false);
+});
+
+test("V2-026 route-pattern validation only exempts exact registered non-HTTP operations", () => {
   assert.equal(typeof apiGate.collectV2026StepUpRoutePatternFindings, "function");
 
   const validActions = [
     { action_key: "account_delete", route_patterns: ["DELETE /v1/users/me"] },
+    { action_key: "v2_029_upload_disaster_restore", route_patterns: ["CLI upload-recovery restore apply"] },
     { action_key: "v2_029_upload_support_case_bind", route_patterns: ["CLI upload-access-provision bind"] },
   ];
   assert.deepEqual(apiGate.collectV2026StepUpRoutePatternFindings(validActions), []);
 
   const findings = apiGate.collectV2026StepUpRoutePatternFindings([
+    { action_key: "v2_029_upload_disaster_restore", route_patterns: ["CLI upload-recovery restore dry-run"] },
     { action_key: "v2_029_upload_support_case_bind", route_patterns: ["CLI upload-access-provision revoke"] },
     { action_key: "future_non_http_action", route_patterns: ["CLI upload-access-provision bind"] },
     { action_key: "malformed_http_action", route_patterns: ["POTS /v1/uploads"] },
@@ -1214,6 +1407,7 @@ test("V2-026 route-pattern validation only exempts the exact V2-029 non-HTTP ope
   ]);
 
   assert.deepEqual(findings.map((finding) => finding.action_key), [
+    "v2_029_upload_disaster_restore",
     "v2_029_upload_support_case_bind",
     "future_non_http_action",
     "malformed_http_action",
@@ -2645,4 +2839,16 @@ function restoreEnv(name, value) {
   } else {
     process.env[name] = value;
   }
+}
+
+function removeOperationHeader(operation, name) {
+  operation.parameters = operation.parameters.filter((parameter) => parameter.name !== name);
+}
+
+function mutableSchemaProperty(openapi, schemaName, field) {
+  let schema = openapi.components.schemas[schemaName].properties[field];
+  if (schema.$ref) {
+    schema = openapi.components.schemas[schema.$ref.split("/").at(-1)];
+  }
+  return schema;
 }

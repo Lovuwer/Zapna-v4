@@ -1,0 +1,82 @@
+{
+  "schema_version": "finding-resolution.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-18",
+  "implementation_base": "0790c75",
+  "reviewed_head": "5ca3269",
+  "status": "APPROVE_SLICE_SCOPE",
+  "repair_history": [
+    {
+      "commit": "64432cc",
+      "summary": "Corrected route metadata, status, scope headers, schema constraints, examples, generated visibility, and compatibility behavior."
+    },
+    {
+      "commit": "4df5198",
+      "summary": "Added runtime enum parity, broader API mutations, authoritative forbidden-shape checks, and applied route-migration evidence."
+    },
+    {
+      "commit": "ba611db",
+      "summary": "Bound examples to success-envelope data schemas, enforced recursive required fields, scanned manifests, inventoried V2-024 writers, and committed the exact migration proof."
+    },
+    {
+      "commit": "2a38662",
+      "summary": "Failed closed on missing or unresolvable response-data schemas and evaluated every forbidden-class occurrence."
+    },
+    {
+      "commit": "5ca3269",
+      "summary": "Bound negative, verifier, and fixture exemptions to the current target clause."
+    }
+  ],
+  "findings": [
+    {
+      "id": "PLAN18-ROUTE-CONTRACT-DRIFT",
+      "severity": "P1",
+      "resolution": "confirmed_fixed_by_independent_rereview",
+      "evidence": "Methods, paths, operation IDs, status, headers, visibility, stable scalars, closed enums, examples, generated artifacts, and runtime enum inventories have executable focused checks."
+    },
+    {
+      "id": "PLAN18-RESPONSE-DATA-SCHEMA-BINDING",
+      "severity": "P2",
+      "resolution": "confirmed_fixed_by_independent_rereview",
+      "evidence": "Each route example uses its actual success-envelope data schema. Missing, invalid, drifted, or optional data schemas and recursively missing required fields are mutation-tested failures."
+    },
+    {
+      "id": "PLAN18-FORBIDDEN-INVENTORY-SURFACE",
+      "severity": "P1",
+      "resolution": "confirmed_fixed_by_independent_rereview",
+      "evidence": "The gate covers both dependency manifests, all six V2-024 canonical writer operations, forbidden formats, legacy route/operation shapes, and the persistent invalid fixture."
+    },
+    {
+      "id": "PLAN18-TARGET-CONTEXT-CARDINALITY",
+      "severity": "P1",
+      "resolution": "confirmed_fixed_by_independent_rereview",
+      "evidence": "Every forbidden occurrence is evaluated independently, with negative and verifier exemptions bound to the current clause. Coordinated negatives remain allowed while later active claims fail."
+    },
+    {
+      "id": "PLAN18-MIGRATION-EVIDENCE-REPRODUCIBILITY",
+      "severity": "P2",
+      "resolution": "confirmed_fixed_by_independent_rereview",
+      "evidence": "The committed secret-free proof command applies the exact owning migration set to disposable PostgreSQL 16.8 and reconciles exactly five route rows in both directions."
+    }
+  ],
+  "rereviews": {
+    "luna_api_r5": {
+      "unresolved_p0_p2": [],
+      "slice_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    "terra_r6": {
+      "unresolved_p0_p2": [],
+      "slice_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    "luna_forbidden_r6": {
+      "unresolved_p0_p2": [],
+      "slice_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    }
+  },
+  "open_p0_p2": 0,
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+}

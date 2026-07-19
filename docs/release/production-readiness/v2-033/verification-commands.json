@@ -1,0 +1,230 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "slice_id": "V2-033-19-21",
+  "commit_sha": "7327aa87569f3cb2dae31327464fc4173702e2f2",
+  "reviewed_source_commit": "7327aa87569f3cb2dae31327464fc4173702e2f2",
+  "reviewed_checkout": {
+    "commit_sha": "7327aa87569f3cb2dae31327464fc4173702e2f2",
+    "dirty": true,
+    "dirty_paths_sha256": "sha256:1221b1555ebb4c26446921e580e57c1ead4f86c35ac57074686b0e531f849406",
+    "dirty_tree_sha256": "sha256:f3944a2c7633afe869d4ef72161f5e4417a0886cb8c90f5ba2ca065ae4cacee8",
+    "dirty_path_count": 1
+  },
+  "commands": [
+    {
+      "command": "corepack enable",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-19T03:11:55.000Z",
+      "ended_at": "2026-07-19T03:11:56.000Z",
+      "summary": "Corepack was already available on the fixed cached worker.",
+      "actor": "Codex implementation agent",
+      "tool": "zapna-cloud-worker",
+      "artifacts": [
+        "docs/release/production-readiness/v2-033/evidence/7327aa8/cloud-worker-summary.json"
+      ]
+    },
+    {
+      "command": "corepack pnpm install --frozen-lockfile",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-19T03:11:58.282Z",
+      "ended_at": "2026-07-19T03:12:01.642Z",
+      "summary": "Frozen install reused all cached packages with no downloads and completed in 3.36 seconds.",
+      "actor": "Codex implementation agent",
+      "tool": "zapna-cloud-worker",
+      "artifacts": [
+        "docs/release/production-readiness/v2-033/evidence/7327aa8/cloud-worker-summary.json"
+      ]
+    },
+    {
+      "command": "go test ./internal/importparser ./internal/db ./internal/jobs ./internal/api ./internal/httpserver -count=1",
+      "exit_code": 1,
+      "result": "failed",
+      "status": "fail",
+      "started_at": "2026-07-19T03:24:56.904Z",
+      "ended_at": "2026-07-19T03:25:10.024Z",
+      "summary": "Mixed-role aggregate execution exposed a test-environment incompatibility: legacy suites expect one owner-like database identity while V2-033 integration tests require distinct least-privilege identities.",
+      "blocker_class": "inherited_global",
+      "actor": "Codex implementation agent",
+      "tool": "zapna-cloud-worker",
+      "artifacts": [
+        "docs/release/production-readiness/v2-033/evidence/7327aa8/cloud-worker-summary.json"
+      ]
+    },
+    {
+      "command": "go test -tags=integration ./internal/db -run '^TestV2033ImportParser' -count=1",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-19T03:27:32.069Z",
+      "ended_at": "2026-07-19T03:27:36.029Z",
+      "summary": "All V2-033 migration, RLS, privilege, state, trigger, and hostile-ordering integration tests passed against a fresh disposable least-privilege database.",
+      "actor": "Codex implementation agent",
+      "tool": "zapna-cloud-worker",
+      "artifacts": [
+        "docs/release/production-readiness/v2-033/evidence/7327aa8/cloud-worker-summary.json"
+      ]
+    },
+    {
+      "command": "go test ./internal/importparser ./internal/jobs ./internal/api ./internal/httpserver -count=1",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-19T03:27:32.070Z",
+      "ended_at": "2026-07-19T03:27:39.860Z",
+      "summary": "Affected parser, worker, API, and HTTP server packages passed with database environment variables unset.",
+      "actor": "Codex implementation agent",
+      "tool": "zapna-cloud-worker",
+      "artifacts": [
+        "docs/release/production-readiness/v2-033/evidence/7327aa8/cloud-worker-summary.json"
+      ]
+    },
+    {
+      "command": "go test ./internal/importparser -run 'Test(DomainGuardsFailClosed|ParseRunStartGuardsAndFailuresRollbackCreate|ImportParseWorker(EmergencyAfterLastRowPreventsFinalize|GuardsRetryAndTerminalFailureState|CancellationRollsBackBeforeTerminalRecord)|ParseRunScrubFailClosedBoundaryProtectsSampleAndHandoff)$' -count=1",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-19T03:21:23.179Z",
+      "ended_at": "2026-07-19T03:21:27.129Z",
+      "summary": "Focused rollback, cancellation, atomicity, and scrub fail-closed invariants passed.",
+      "actor": "Codex implementation agent",
+      "tool": "zapna-cloud-worker",
+      "artifacts": [
+        "docs/release/production-readiness/v2-033/evidence/7327aa8/cloud-worker-summary.json"
+      ]
+    },
+    {
+      "command": "corepack pnpm source-truth:forbidden-scope -- --spec V2-033 --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-19T03:34:32.485Z",
+      "ended_at": "2026-07-19T03:34:32.485Z",
+      "summary": "Forbidden-scope gate passed 76/76 checks on the exact reviewed source commit.",
+      "actor": "Codex implementation agent",
+      "tool": "zapna-cloud-worker",
+      "artifacts": [
+        "docs/release/production-readiness/v2-033/evidence/source-truth-forbidden-scope.json"
+      ],
+      "artifact_sha256": "sha256:0a28a5f82b5f5ad03213f283fd928dabaaf37e64b913e9551b55c3486cd1c2ea"
+    },
+    {
+      "command": "corepack pnpm repo:observability -- --spec V2-033 --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-19T03:34:32.111Z",
+      "ended_at": "2026-07-19T03:34:32.111Z",
+      "summary": "Observability gate passed 33/33 checks on the exact reviewed source commit.",
+      "actor": "Codex implementation agent",
+      "tool": "zapna-cloud-worker",
+      "artifacts": [
+        "docs/release/production-readiness/v2-033/evidence/observability-gate.json"
+      ],
+      "artifact_sha256": "sha256:4a80d0560720b04e24db82eec19a1f2527facf1f2c630a7aeba9ce32ce891248"
+    },
+    {
+      "command": "corepack pnpm repo:security -- --spec V2-033 --report json",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-19T03:34:59.525Z",
+      "ended_at": "2026-07-19T03:34:59.525Z",
+      "summary": "Security gate passed 35/35 checks with every pinned scanner available on the exact reviewed source commit.",
+      "actor": "Codex implementation agent",
+      "tool": "zapna-cloud-worker",
+      "artifacts": [
+        "docs/release/production-readiness/v2-033/evidence/security-gate.json"
+      ],
+      "artifact_sha256": "sha256:045468d24027c4169ea3d1d1c46aec7993637ea939740e7c20d577543ca609c9"
+    },
+    {
+      "command": "corepack pnpm repo:production-ready:test",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-19T02:31:18.000Z",
+      "ended_at": "2026-07-19T02:31:41.000Z",
+      "summary": "Production-readiness verifier tests passed 106/106 before the database and scanner continuation.",
+      "actor": "Codex implementation agent",
+      "tool": "zapna-cloud-worker",
+      "artifacts": [
+        "docs/release/production-readiness/v2-033/evidence/17ab929/production-readiness.log",
+        "docs/release/production-readiness/v2-033/evidence/17ab929/production-readiness.exitcode"
+      ]
+    },
+    {
+      "command": "corepack pnpm launch:smoke -- --spec V2-033 --window v2-033-staging-candidate-001 --env staging --mode parser-rollback --actor-role role:sre_oncall --request-id req_v2_033_rollback_001",
+      "exit_code": 1,
+      "result": "failed",
+      "status": "fail",
+      "started_at": "2026-07-19T03:22:20.486Z",
+      "ended_at": "2026-07-19T03:22:21.546Z",
+      "summary": "Staging smoke failed closed because the protected signed rollback manifest and trusted staging endpoint were not available.",
+      "blocker_class": "external_evidence",
+      "actor": "Codex implementation agent",
+      "tool": "zapna-cloud-worker",
+      "artifacts": [
+        "docs/release/production-readiness/v2-033/evidence/smoke.req_v2_033_rollback_001.parser-rollback.json",
+        "docs/release/production-readiness/v2-033/evidence/7327aa8/cloud-worker-summary.json"
+      ]
+    },
+    {
+      "command": "corepack pnpm production-readiness:pack -- --spec V2-033 --out docs/release/production-readiness/v2-033/reviewer-packet.md",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-19T03:40:42.327Z",
+      "ended_at": "2026-07-19T03:40:43.197Z",
+      "summary": "A blocked production-readiness packet was generated with the exact reviewed-checkout stamp and remaining blockers.",
+      "actor": "Codex implementation agent",
+      "tool": "zapna-cloud-worker",
+      "artifacts": [
+        "docs/release/production-readiness/v2-033/reviewer-packet.md"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:production-ready -- --spec V2-033 --packet docs/release/production-readiness/v2-033/reviewer-packet.md --report json",
+      "exit_code": 1,
+      "result": "failed",
+      "status": "fail",
+      "started_at": "2026-07-19T03:41:52.174Z",
+      "ended_at": "2026-07-19T03:41:53.644Z",
+      "summary": "The final gate passed 10 checks and blocked 12; disposable DB/RLS and scanner availability were resolved, while protected external evidence, paired-review evidence, remaining command coverage, and final signed review authority remained blocking.",
+      "actor": "Codex implementation agent",
+      "tool": "zapna-cloud-worker",
+      "artifacts": [
+        "docs/release/production-readiness/v2-033/evidence/7327aa8/cloud-worker-summary.json",
+        "docs/release/production-readiness/v2-033/reviewer-packet.md"
+      ]
+    }
+  ],
+  "historical_attempts": [
+    {
+      "command": "corepack pnpm repo:security -- --spec V2-033 --report json",
+      "exit_code": 1,
+      "summary": "The earlier worker invocation did not expose the retained scanner installation directory through PATH; the exact-commit rerun above passed."
+    },
+    {
+      "command": "cd services/core && GOMAXPROCS=8 go test ./internal/audit ./internal/importparser ./internal/observability ./internal/db ./internal/jobs ./internal/api ./internal/httpserver -count=1",
+      "exit_code": 1,
+      "summary": "The earlier lane lacked disposable database URLs; the continuation provisioned distinct least-privilege roles and ran the V2-033 database prefix successfully."
+    }
+  ],
+  "focused_post_review_repairs": [
+    {
+      "command": "rg -n '[/]home[/][^/]+_gmail_com' docs/release/production-readiness/v2-033",
+      "exit_code": 0,
+      "summary": "No email-derived worker-home path remains in V2-033 release evidence."
+    },
+    {
+      "command": "node --experimental-strip-types --test --test-name-pattern=\"V2-033 signed final review binds the ledger and gate artifacts\" scripts/repo/production-readiness.test.mjs",
+      "exit_code": 0,
+      "summary": "The focused ledger and gate-artifact post-review mutation cases passed 1/1."
+    }
+  ]
+}

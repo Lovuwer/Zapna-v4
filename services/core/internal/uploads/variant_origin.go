@@ -15,7 +15,7 @@ import (
 
 const (
 	VariantOriginActorID      = "service:v2-029-upload-variant-origin"
-	VariantOriginCacheControl = "public, max-age=0, s-maxage=3600, must-revalidate"
+	VariantOriginCacheControl = "no-store"
 )
 
 var (
@@ -136,8 +136,8 @@ func (service *VariantOriginService) Open(ctx context.Context, request VariantOr
 	}, nil
 }
 
-// Authorize performs the same fixed-scope state, guard, and transactional
-// audit decision as Open without opening provider storage or creating a spool.
+// Authorize retains the deprecated private compatibility route during the
+// V2-050 lifecycle window. The current no-cache Nginx path never calls it.
 func (service *VariantOriginService) Authorize(ctx context.Context, request VariantOriginRequest) error {
 	_, err := service.authorize(ctx, request, "authorizeVariantOrigin")
 	return err

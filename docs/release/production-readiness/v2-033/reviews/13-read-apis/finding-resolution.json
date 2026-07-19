@@ -1,0 +1,42 @@
+{
+  "schema_version": "finding-resolution.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-14",
+  "implementation_base": "4b85ba6",
+  "repair_commit": "155e7d0",
+  "status": "APPROVE_SLICE_SCOPE",
+  "findings": [
+    {
+      "id": "PLAN14-PARSE-READER-CURSOR-SECRET",
+      "severity": "P1",
+      "resolution": "confirmed_fixed",
+      "evidence": "The shared runtime configuration validator now requires the reused V2-050 catalog-read cursor secret to contain at least 32 bytes whenever the established upload runtime will configure the V2-033 parse reader. Focused production configuration tests prove missing and short secrets fail closed while a 32-byte secret succeeds."
+    },
+    {
+      "id": "PLAN14-SAFE-ROWS-STAGED-STATE-TOCTOU",
+      "severity": "P2_HYPOTHESIS",
+      "resolution": "withdrawn_after_terra_adjudication",
+      "evidence": "Terra adjudicated the Luna hypothesis as a non-finding. The read request linearizes at its successful staged-state authorization read; staged rows are immutable, and every later request repeats the staged-state check and fails closed after supersession. Adding a second parent-state predicate would not repair an authorization or data-integrity defect. SQLC source, generated SQLC output, and the current-source manifest were intentionally left unchanged."
+    }
+  ],
+  "rereviews": {
+    "terra_r2": {
+      "unresolved_p0_p2": [],
+      "slice_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    "luna_privacy_rls_r2": {
+      "unresolved_p0_p2": [],
+      "slice_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    "luna_pagination_api_r2": {
+      "unresolved_p0_p2": [],
+      "slice_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    }
+  },
+  "remaining_review": null,
+  "slice_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+}

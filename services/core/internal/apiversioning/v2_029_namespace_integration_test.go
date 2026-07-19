@@ -26,6 +26,7 @@ func TestV2029NamespaceMigrationContract(t *testing.T) {
 		"'/v1/uploads'",
 		"'V2-029'",
 		"'uploads'",
+		"'platform_operator_with_case'",
 		"'/v1/internal'",
 		"'V2-004/V2-050'",
 		"'internal'",
@@ -107,7 +108,7 @@ func TestV2029NamespaceReconciliation(t *testing.T) {
 			owner:   "V2-029",
 			team:    "Upload Operations",
 			surface: "uploads",
-			callers: []string{"tenant_owner", "tenant_operator", "generated_ui_client"},
+			callers: []string{"tenant_owner", "tenant_operator", "generated_ui_client", "platform_operator_with_case"},
 		},
 		{
 			path:    "/v1/internal",

@@ -1,0 +1,3 @@
+*.bin -text
+*.csv -text
+*.json -text

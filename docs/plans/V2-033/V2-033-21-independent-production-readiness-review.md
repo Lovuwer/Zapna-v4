@@ -24,6 +24,12 @@ Judge only the active `docs/specs/V2-033...` Phase 1 scope. The supplemental com
 - Fresh DB/RLS, parser, XLSX security, idempotency/concurrency, worker atomicity, API/generated-client, forbidden-scope, observability, security, and rollback reports.
 - Every paired review artifact with `APPROVE_SLICE_SCOPE` and no unresolved material finding.
 - Trusted staging rollback drill and final checkout-bound reviewer packet.
+- Detached signed external-evidence manifest for pilot CSV/XLSX, V2-029
+  readiness, V2-004 role provisioning, and rollback artifacts, verified
+  against the protected execution trust root.
+- Detached signed independent-review attestation, verified with a separate
+  protected review trust root and bound to the exact review, packet, checkout,
+  reviewer subject, and implementation-owner subject.
 
 ## Files
 

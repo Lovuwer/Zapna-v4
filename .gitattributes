@@ -1,2 +1,4 @@
+* text=auto eol=lf
+
 # Unified-diff context markers intentionally precede the upstream source indentation.
 infra/v2-029-upload-evidence/seaweed-patched/postpolicy-prefix-auth.patch -whitespace

@@ -1,0 +1,100 @@
+{
+  "schema_version": "v2-033-live-transition-acl-report.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-01A",
+  "captured_at": "2026-07-11T13:32:24.446695Z",
+  "review_candidate_code_head_sha": "185708be51f99addf0d1ecd817706066eab1110b",
+  "postgres_version": "16.8",
+  "database": "zapna_test",
+  "environment": "disposable local PostgreSQL container",
+  "roles": [
+    {
+      "role": "zapna_core_runtime",
+      "can_login": false,
+      "superuser": false,
+      "bypass_rls": false,
+      "create_role": false,
+      "replication": false
+    },
+    {
+      "role": "zapna_test_migrator",
+      "can_login": true,
+      "superuser": false,
+      "bypass_rls": false,
+      "runtime_group_member": false
+    },
+    {
+      "role": "zapna_test_runtime",
+      "can_login": true,
+      "superuser": false,
+      "bypass_rls": false,
+      "runtime_group_member": true
+    }
+  ],
+  "tables": [
+    {
+      "table": "public.stock_import_parse_run",
+      "owner": "zapna_test_migrator",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "runtime_select": true,
+      "runtime_insert": true,
+      "runtime_update": false,
+      "runtime_delete": false
+    },
+    {
+      "table": "public.stock_import_staged_row",
+      "owner": "zapna_test_migrator",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "runtime_select": true,
+      "runtime_insert": true,
+      "runtime_update": false,
+      "runtime_delete": false
+    },
+    {
+      "table": "public.import_parser_guard_policy",
+      "owner": "zapna_test_migrator",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "runtime_select": true,
+      "runtime_insert": true,
+      "runtime_update": true,
+      "runtime_delete": false
+    }
+  ],
+  "functions": [
+    {
+      "signature": "public.transition_import_parse_run_v1(uuid,uuid,uuid,uuid,text,text,bigint)",
+      "owner": "zapna_test_migrator",
+      "security_definer": true,
+      "volatility": "volatile",
+      "proconfig": ["search_path=pg_catalog, pg_temp"],
+      "runtime_group_execute": true,
+      "runtime_login_execute": true,
+      "public_execute": false
+    },
+    {
+      "signature": "public.claim_import_parse_run_for_parsing_v1(uuid,uuid,uuid)",
+      "owner": "zapna_test_migrator",
+      "security_definer": true,
+      "volatility": "volatile",
+      "proconfig": ["search_path=pg_catalog, pg_temp"],
+      "runtime_group_execute": true,
+      "runtime_login_execute": true,
+      "public_execute": false
+    },
+    {
+      "signature": "public.finalize_import_parse_run_v1(uuid,uuid,uuid,uuid,bigint,integer)",
+      "owner": "zapna_test_migrator",
+      "security_definer": true,
+      "volatility": "volatile",
+      "proconfig": ["search_path=pg_catalog, pg_temp"],
+      "runtime_group_execute": true,
+      "runtime_login_execute": true,
+      "public_execute": false
+    }
+  ],
+  "result": "pass",
+  "production_blocker": "V2-004 must provide production evidence that zapna_core_runtime is provisioned with the same privilege-minimal attributes before this migration runs."
+}

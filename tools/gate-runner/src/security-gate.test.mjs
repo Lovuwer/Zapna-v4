@@ -9,6 +9,7 @@ import {
   APPROVED_SECURITY_SCANNERS,
   collectSpecSecurityChecks,
   collectV2029SecurityChecks,
+  PNPM_AUDIT_COMPATIBILITY,
   runSecurityScannerChecks,
   validateSuppressionLedger,
   validateV2029EvidenceArtifact,
@@ -29,6 +30,42 @@ test("checked-in scanner policy JSON matches runtime scanner order", async () =>
 		policy.scanners.map((scanner) => scanner.id),
 		APPROVED_SECURITY_SCANNERS.map((scanner) => scanner.id),
 	);
+});
+
+test("pnpm 11.4.0 is the exact audit-only compatibility runner and cannot mutate the workspace", async () => {
+  const scanner = APPROVED_SECURITY_SCANNERS.find((candidate) => candidate.id === "pnpm-audit");
+  const args = scanner.args({});
+  const policy = JSON.parse(await readFile("security/scanner-policy.json", "utf8"));
+  const policyScanner = policy.scanners.find((candidate) => candidate.id === "pnpm-audit");
+  const packageManifest = JSON.parse(await readFile("package.json", "utf8"));
+  const runtimeSource = await readFile("tools/gate-runner/src/security-gate.mjs", "utf8");
+  const sourceSpec = await readFile("specs/V2-001-repo-infrastructure-phase-0-scaffold.md", "utf8");
+  const plan = await readFile("docs/plans/V2-001-03-ci-security-branch-protection.md", "utf8");
+  const runbook = await readFile("docs/runbooks/security/dependency-vulnerability.md", "utf8");
+  const exactCommand = "corepack pnpm@11.4.0 --pm-on-fail=ignore audit --json";
+
+  assert.deepEqual(PNPM_AUDIT_COMPATIBILITY, {
+    version: "11.4.0",
+    command: exactCommand,
+    corepackArgs: ["pnpm@11.4.0", "--pm-on-fail=ignore", "audit", "--json"],
+  });
+  assert.deepEqual(args, process.platform === "win32"
+    ? ["/d", "/s", "/c", exactCommand]
+    : PNPM_AUDIT_COMPATIBILITY.corepackArgs);
+  assert.equal(packageManifest.packageManager, "pnpm@10.12.1");
+  assert.equal(policyScanner.version, "11.4.0");
+  assert.equal(policyScanner.command, exactCommand);
+  assert.equal(policy.scanners.filter((candidate) => candidate.command.includes("pnpm@11")).length, 1);
+  assert.equal(runtimeSource.split("pnpm@11.4.0").length - 1, 1);
+  assert.doesNotMatch(`${exactCommand} ${args.join(" ")}`, /--ignore-registry-errors|\b(?:install|add|update|upgrade|remove|unlink|link|import|rebuild|run|exec|dlx|deploy|publish|pack)\b/);
+  for (const document of [sourceSpec, plan]) {
+    assert.match(document, /pnpm\/pnpm#11265/);
+    assert.match(document, /Platform\/SRE.*Security|Security.*Platform\/SRE/s);
+    assert.match(document, /corepack pnpm@11\.4\.0 --pm-on-fail=ignore audit --json/);
+    assert.match(document, /(?:must not use|or use) `--ignore-registry-errors`/);
+  }
+  assert.match(runbook, /corepack pnpm@11\.4\.0 --pm-on-fail=ignore audit --json/);
+  assert.doesNotMatch(runbook, /`corepack pnpm audit --json`/);
 });
 
 test("syft scanner excludes generated dependency and security artifact directories", () => {
@@ -129,6 +166,22 @@ test("V2-029 collector verifies the shared privacy/runtime, provisioning CLI, pi
   }
 });
 
+test("V2-029 privacy schema covers every retained smoke mode", async () => {
+  const evidenceRoot = join(process.cwd(), "docs", "release", "production-readiness", "v2-029", "evidence");
+  for (const mode of [
+    "upload-provider-contract",
+    "upload-scanner-outage",
+    "upload-rollback",
+    "upload-kms-outage",
+    "upload-backup-restore",
+    "upload-host-recovery",
+  ]) {
+    const path = join(evidenceRoot, `${mode}.fixture.json`);
+    const evidence = JSON.parse(await readFile(path, "utf8"));
+    assert.deepEqual(validateV2029EvidenceArtifact(evidence, `docs/release/production-readiness/v2-029/evidence/${mode}.fixture.json`), [], mode);
+  }
+});
+
 test("V2-029 spec dispatch is explicit and other specs do not inherit upload checks", async () => {
   const uploadChecks = await collectSpecSecurityChecks({ root: process.cwd(), spec: "v2-029" });
   const otherChecks = await collectSpecSecurityChecks({ root: process.cwd(), spec: "V2-026" });
@@ -139,6 +192,10 @@ test("V2-029 spec dispatch is explicit and other specs do not inherit upload che
   const cli = await readFile("tools/gate-runner/src/security-cli.mjs", "utf8");
   assert.match(cli, /valueAfter\("--spec"\)/);
   assert.match(cli, /collectSpecSecurityChecks\(\{\s*root,\s*spec\s*\}\)/);
+  assert.match(cli, /valueAfter\("--out"\)/);
+  assert.match(cli, /writeOutputIfRequested\(output\)/);
+  assert.match(cli, /spec === "V2-033"[\s\S]*spec_id: spec/);
+  assert.match(cli, /V2-033"[\s\S]*docs\/release\/production-readiness\/v2-033\/evidence\/security-gate\.json/);
 });
 
 test("V2-029 collector blocks unpinned evidence images", async () => {
@@ -402,6 +459,7 @@ test("V2-029 Gitleaks exceptions are exact historical hostile-fixture fingerprin
   const fingerprints = [
     "50e15a9cf753a40b24e64fa6fe63adbed573d49e:tools/gate-runner/src/security-gate.test.mjs:aws-access-token:212",
     "f8e9f55759e0b4883dae699b78bda921ebfb1250:services/core/internal/testsupport/providerfixture/fixture_test.go:generic-api-key:56",
+    "14dc376e11311e3fb5fff177aa07dca032814a83:services/core/cmd/core/upload_variant_origin_runtime_test.go:generic-api-key:86",
   ];
   const activeLines = ignore.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
 
@@ -412,11 +470,11 @@ test("V2-029 Gitleaks exceptions are exact historical hostile-fixture fingerprin
   assert.match(ignore, /V2-029.*hostile.*endpoint.*fixture/i);
 });
 
-test("V2-029 closed schemas accept the synthetic record and all three smoke modes", () => {
+test("V2-029 closed schemas accept the synthetic record and all six smoke modes", () => {
   const syntheticPath = "docs/release/production-readiness/v2-029/evidence/synthetic-upload-verification.fixture.json";
   assert.deepEqual(validateV2029EvidenceArtifact(v2029SyntheticVerification(), syntheticPath), []);
 
-  for (const mode of ["upload-provider-contract", "upload-scanner-outage", "upload-rollback"]) {
+  for (const mode of Object.keys(V2_029_SMOKE_SCENARIOS)) {
     const path = `docs/release/production-readiness/v2-029/evidence/${mode}.fixture.json`;
     assert.deepEqual(validateV2029EvidenceArtifact(v2029UploadSmokeEvidence(mode), path), [], mode);
   }

@@ -16,6 +16,7 @@ const rendererPath = join(repoRoot, "infra/v2-029-upload-evidence/seaweed/render
 const seaweedDataPreparationPath = join(repoRoot, "infra/v2-029-upload-evidence/seaweed/prepare-data.sh");
 const coreLauncherPath = join(repoRoot, "infra/v2-029-upload-evidence/run-core-tests.sh");
 const coreServiceLauncherPath = join(repoRoot, "infra/v2-029-upload-evidence/run-core-service.sh");
+const coreRuntimeEnvironmentLibraryPath = join(repoRoot, "infra/v2-029-upload-evidence/lib/core-runtime-environment.lib");
 const attendedInputPath = join(repoRoot, "scripts/v2-029/openbao-attended-input.ps1");
 
 test("attended stdin reader stops after the 64 KiB limit plus one detection byte", async () => {
@@ -109,6 +110,7 @@ test("shared provider-environment parser rejects duplicate, unknown, and missing
       name: "core test launcher",
       mounts: [
         [coreLauncherPath, "/usr/local/bin/run-core-tests.sh"],
+        [coreRuntimeEnvironmentLibraryPath, "/usr/local/lib/zapna-core-runtime-environment.lib"],
         [libraryPath, "/usr/local/lib/zapna-file-secret.lib"],
         [providerLibraryPath, "/usr/local/lib/zapna-provider-environment.lib"],
         [postgresPath, "/run/secrets/postgres_app_password"],
@@ -120,6 +122,7 @@ test("shared provider-environment parser rejects duplicate, unknown, and missing
       name: "core service launcher",
       mounts: [
         [coreServiceLauncherPath, "/usr/local/bin/run-core-service.sh"],
+        [coreRuntimeEnvironmentLibraryPath, "/usr/local/lib/zapna-core-runtime-environment.lib"],
         [libraryPath, "/usr/local/lib/zapna-file-secret.lib"],
         [providerLibraryPath, "/usr/local/lib/zapna-provider-environment.lib"],
         [postgresPath, "/run/secrets/postgres_app_password"],
@@ -178,6 +181,7 @@ test("core service launcher derives runtime-only values without exposing secret 
 
   const mounts = [
     [coreServiceLauncherPath, "/usr/local/bin/run-core-service.sh"],
+    [coreRuntimeEnvironmentLibraryPath, "/usr/local/lib/zapna-core-runtime-environment.lib"],
     [libraryPath, "/usr/local/lib/zapna-file-secret.lib"],
     [providerLibraryPath, "/usr/local/lib/zapna-provider-environment.lib"],
     [providerPath, "/run/secrets/upload_provider_environment"],

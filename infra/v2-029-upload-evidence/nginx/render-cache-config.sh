@@ -31,18 +31,15 @@ if [ "$authority_and_path" = "$authority" ]; then
 else
   path_prefix=/${authority_and_path#*/}
 fi
-while [ -n "$path_prefix" ] && [ "${path_prefix%/}" != "$path_prefix" ]; do
-  path_prefix=${path_prefix%/}
-done
 case "$path_prefix" in
-  *[!A-Za-z0-9._~/-]*|*//*|*/./*|*/../*) exit 1 ;;
+  *[!A-Za-z0-9._~/-]*|*/|*//*|*/./*|*/../*|*/.|*/..) exit 1 ;;
 esac
 
 escaped_prefix=$(printf '%s' "$path_prefix" | sed 's/\./\\./g')
 temporary=$(mktemp "${target}.XXXXXX")
 trap 'rm -f "$temporary"' EXIT HUP INT TERM
-awk -v replacement="        location ~ ^${escaped_prefix}/variants/staging/([0-9a-f]{64})$ {" '
-  $0 == "        location ~ ^/variants/staging/([0-9a-f]{64})$ {" {
+awk -v replacement="        location ~ \"^${escaped_prefix}/variants/staging/([0-9a-f]{64})$\" {" '
+  $0 == "        location ~ \"^/variants/staging/([0-9a-f]{64})$\" {" {
     count++
     print replacement
     next

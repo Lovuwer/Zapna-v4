@@ -19,7 +19,7 @@ const OPENAPI_PATH = "packages/api-contracts/openapi/storefront-api.v1.openapi.j
 const COMPAT_BASELINE_PATH = "packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json";
 const SERVICE_OPENAPI_PATH = "packages/api-contracts/openapi/core-service.v1.openapi.json";
 const SERVICE_COMPAT_BASELINE_PATH = "packages/api-contracts/openapi/core-service.v1.compat-baseline.json";
-const FROZEN_STOREFRONT_COMPAT_BASELINE_SHA256 = "sha256:4a66041a7fee4abda0ccedf15eb0817eab4adca6df423b888e3ebf31b447d2fa";
+const FROZEN_STOREFRONT_COMPAT_BASELINE_SHA256 = "sha256:9382b8ee1112e5e7eef5f7a95ac54eb7991aaea454d38738290e77a3e3ba4c10";
 const FROZEN_SERVICE_COMPAT_BASELINE_SHA256 = "sha256:3f3ae13f5d469f2881234a0d942316bef60dfb77b607a9bf621f8965856071dd";
 const LEGACY_OPENAPI_ALIAS_PATH = "packages/api-contracts/openapi/core.v1.json";
 const LEGACY_COMPAT_ALIAS_PATH = "packages/api-contracts/openapi/core.v1.compat-baseline.json";
@@ -105,7 +105,40 @@ const REQUIRED_V2_050_META_ROUTES = [
   "/v1/openapi.json",
   "/v1/_meta/support/blocked-client",
 ];
-const CURRENT_API_ROUTE_ROOT_SPEC_IDS = new Set(["V2-026", "V2-029", "V2-050"]);
+const CURRENT_API_ROUTE_ROOT_SPEC_IDS = new Set(["V2-026", "V2-029", "V2-033", "V2-050"]);
+const V2_033_IMPORT_PARSER_ROUTES = [
+  { path: "/v1/imports/parse-runs", method: "post", operationId: "createImportParseRun", responseSchema: "CreateImportParseRunEnvelope", capability: "import.parser.parse.start", authClass: "bearer", tenantSource: "jwt_membership", objectAuth: "operator_tenant_membership", auditEvent: "import.parse_run.created", internal: false },
+  { path: "/v1/imports/parse-runs/{parse_run_id}", method: "get", operationId: "getImportParseRun", responseSchema: "ImportParseRunSummaryEnvelope", capability: "import.parser.parse.read", authClass: "bearer", tenantSource: "jwt_membership", objectAuth: "operator_tenant_membership", auditEvent: "import.parse_run.read", internal: false },
+  { path: "/v1/imports/parse-runs/{parse_run_id}/rows", method: "get", operationId: "listImportParseRunRows", responseSchema: "ImportParseRunRowsEnvelope", capability: "import.parser.parse.read", authClass: "bearer", tenantSource: "jwt_membership", objectAuth: "operator_tenant_membership", auditEvent: "import.parse_run.read", internal: false },
+  { path: "/v1/internal/imports/parse-runs/{parse_run_id}/sample", method: "get", operationId: "getImportParseRunSample", responseSchema: "ImportParseRunSampleEnvelope", capability: "import.parser.mapping.sample.read", authClass: "service_token", tenantSource: "worker_source", objectAuth: "service_tenant_scope", auditEvent: "import.parse_run.sample.read", internal: true },
+  { path: "/v1/internal/imports/parse-runs/{parse_run_id}/handoff", method: "get", operationId: "getImportParseRunHandoff", responseSchema: "ImportParseRunHandoffEnvelope", capability: "import.parser.publish.handoff.read", authClass: "service_token", tenantSource: "worker_source", objectAuth: "service_tenant_scope", auditEvent: "import.parse_run.handoff.read", internal: true },
+];
+const V2_033_IMPORT_PARSER_PROBLEM_CODES = [
+  "import_parser.upload_not_ready",
+  "import_parser.unsupported_file_type",
+  "import_parser.file_too_large",
+  "import_parser.too_many_rows",
+  "import_parser.unsafe_xlsx_features",
+  "import_parser.duplicate_headers",
+  "import_parser.no_data_rows",
+  "import_parser.wrong_store_or_outlet",
+  "import_parser.feature_disabled",
+];
+const V2_033_RUN_STATES = [
+  "created",
+  "upload_verified",
+  "parsing",
+  "staged",
+  "failed_upload_not_ready",
+  "failed_unsafe_file",
+  "failed_parser_error",
+  "cancelled",
+  "superseded",
+];
+const V2_033_SOURCE_FORMATS = ["csv", "xlsx"];
+const V2_033_ROW_STATES = ["staged", "parser_error", "ignored_blank"];
+const V2_033_UUID_PATTERN = "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
+const V2_033_DIGEST_PATTERN = "^sha256:[0-9a-f]{64}$";
 const V2_024_CATALOG_ROUTES = [
   { path: "/v1/catalog/categories", method: "get", operationId: "listCatalogCategories", guard: "catalog.published_reads.enabled", idempotencyScope: "" },
   { path: "/v1/catalog/listings", method: "get", operationId: "listCatalogListings", guard: "catalog.published_reads.enabled", idempotencyScope: "" },
@@ -204,10 +237,12 @@ const V2_026_STEP_UP_ACTIONS = [
   { action_key: "csam_evidence_view", owner_spec_id: "V2-022", capability: "trust_safety.evidence.view", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 60, target_binding: "case", two_person_policy: "required", route_patterns: ["POST /v1/admin/trust-safety/evidence/{case_id}/view-session"], audit_event: "auth.step_up.denied", registry_version: 1 },
   { action_key: "gstn_credential_update", owner_spec_id: "V2-040", capability: "tenant.gstn_credentials.write", allowed_actor_types: ["tenant_member"], proof_policy: "staff_totp_or_webauthn", ttl_seconds: 120, target_binding: "tenant", two_person_policy: "conditional_by_payload", route_patterns: ["PUT /v1/operator/gstn-credentials"], audit_event: "auth.step_up.denied", registry_version: 1 },
   { action_key: "network_policy_change", owner_spec_id: "V2-030", capability: "platform.network_policy.write", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 120, target_binding: "resource", two_person_policy: "required", route_patterns: ["PUT /v1/admin/network-policy/{policy_id}"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "v2_029_upload_disaster_restore", owner_spec_id: "V2-029", capability: "upload.backup", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 120, target_binding: "resource", two_person_policy: "required", route_patterns: ["CLI upload-recovery restore apply"], audit_event: "auth.step_up.consumed", registry_version: 1 },
   { action_key: "v2_029_upload_support_case_bind", owner_spec_id: "V2-029", capability: "upload.metadata_read", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 120, target_binding: "resource", two_person_policy: "required", route_patterns: ["CLI upload-access-provision bind"], audit_event: "auth.step_up.consumed", registry_version: 1 },
 ];
 const V2_026_STEP_UP_ACTION_BY_KEY = new Map(V2_026_STEP_UP_ACTIONS.map((action) => [action.action_key, action]));
 const V2_026_ALLOWED_NON_HTTP_STEP_UP_OPERATIONS = new Map([
+  ["v2_029_upload_disaster_restore", new Set(["CLI upload-recovery restore apply"])],
   ["v2_029_upload_support_case_bind", new Set(["CLI upload-access-provision bind"])],
 ]);
 const V2_026_BLOCKED_STEP_UP_ACTION_KEYS = [
@@ -501,6 +536,9 @@ export async function lintOpenAPI(root) {
   if (spec === "V2-029") {
     checks.push(...await collectV2029UploadContractChecks(root, openapi));
   }
+  if (spec === "V2-033") {
+    checks.push(...await collectV2033ImportParserContractChecks(root, openapi));
+  }
 
   for (const [path, item] of Object.entries(openapi.paths ?? {})) {
     const { code: routeRootCode, label: routeRootLabel } = apiRouteRootGateMetadata(spec);
@@ -576,7 +614,11 @@ export async function lintOpenAPI(root) {
       const requiresIdempotency = (["post", "put", "patch", "delete"].includes(method.toLowerCase()) || path.startsWith("/v1/webhooks/")) &&
         !(spec === "V2-026" && method.toLowerCase() === "post" && path === "/v1/auth/session/context");
       if (requiresIdempotency) {
-        checks.push(check(isValidIdempotencyScope(operation["x-zapna-idempotency-scope"]), "API-LINT-V2-004-IDEMPOTENCY", `${opPath} has a versioned idempotency scope.`, `${opPath} must define x-zapna-idempotency-scope as a stable versioned scope ending in .v<major>.`, [OPENAPI_PATH]));
+        const v2033StableScope = spec === "V2-033" &&
+          method.toLowerCase() === "post" &&
+          path === "/v1/imports/parse-runs" &&
+          operation["x-zapna-idempotency-scope"] === "import_parser.parse_run.create";
+        checks.push(check(isValidIdempotencyScope(operation["x-zapna-idempotency-scope"]) || v2033StableScope, "API-LINT-V2-004-IDEMPOTENCY", `${opPath} has a stable idempotency scope.`, `${opPath} must define the stable scope owned by its foundation contract.`, [OPENAPI_PATH]));
         const usesProviderEventKey = operation["x-zapna-auth-class"] === "provider_signature";
         if (!usesProviderEventKey) {
           checks.push(check(hasRequiredIdempotencyKeyParameter(operation, openapi), "API-LINT-V2-004-IDEMPOTENCY-KEY", `${opPath} exposes required Idempotency-Key header.`, `${opPath} must expose Idempotency-Key as a required header parameter for mutating HTTP idempotency.`, [OPENAPI_PATH]));
@@ -671,6 +713,9 @@ export async function checkDrift(root) {
   if (requestedSpec() === "V2-026") {
     checks.push(...await collectV2026GeneratedArtifactChecks(root));
   }
+  if (requestedSpec() === "V2-033") {
+    checks.push(...await collectV2033ImportParserContractChecks(root, JSON.parse(committed)));
+  }
   return checks;
 }
 
@@ -760,7 +805,10 @@ export async function checkCompatibility(root, spec = requestedSpec()) {
   };
   const trailerCheck = apiChangeTrailerCheck(root, classification.change_class, trailerBreakingAllowed);
   const oldClientCheck = await checkOldClientCompatibilityFixtures(root);
-  return [compatCheck, trailerCheck, oldClientCheck];
+  const v2033Checks = spec === "V2-033"
+    ? await collectV2033ImportParserContractChecks(root, current)
+    : [];
+  return [compatCheck, trailerCheck, oldClientCheck, ...v2033Checks];
 }
 
 async function emitOpenAPIToTemp(root) {
@@ -1631,6 +1679,7 @@ function isAllowedCurrentAPIPath(path) {
     /^\/v1\/owner\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))?$/,
     /^\/v1\/admin\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))?$/,
     /^\/v1\/uploads\/(?:[^/{}]+|\{[^/{}]+\})(?:\/(?:[^/{}]+|\{[^/{}]+\}))*$/,
+    /^\/v1\/imports\/parse-runs(?:\/\{parse_run_id\}(?:\/rows)?)?$/,
     /^\/v1\/internal\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))*$/,
     /^\/v1\/support\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))*$/,
     /^\/v1\/mobile\/(?:customer|picker|rider)\/[^/{}]+(?:\/(?:[^/{}]+|\{[^/{}]+\}))?$/,
@@ -1647,6 +1696,9 @@ function apiRouteRootGateMetadata(spec) {
     return { code: "API-LINT-V2-029-ROUTE-ROOT", label: "V2-029" };
   }
   if (usesCurrentAPIRouteRoots(spec)) {
+    if (spec === "V2-033") {
+      return { code: "API-LINT-V2-033-ROUTE-ROOT", label: "V2-033" };
+    }
     return { code: "API-LINT-V2-050-ROUTE-ROOT", label: "V2-050" };
   }
   return { code: "API-LINT-V2-004-ROUTE-ROOT", label: "V2-004" };
@@ -1896,6 +1948,284 @@ async function readTextIfExists(root, path) {
   } catch {
     return "";
   }
+}
+
+export async function collectV2033ImportParserContractChecks(root, storefront) {
+  const servicePath = join(root, SERVICE_OPENAPI_PATH);
+  const service = await fileExists(servicePath) ? await readJson(servicePath) : storefront;
+  const findings = [];
+  const serviceOperations = collectOperationDetails(service)
+    .filter((operation) => operation.path.includes("/imports/parse-runs"));
+  const storefrontOperations = collectOperationDetails(storefront)
+    .filter((operation) => operation.path.includes("/imports/parse-runs"));
+
+  if (serviceOperations.length !== V2_033_IMPORT_PARSER_ROUTES.length) {
+    findings.push({ location: SERVICE_OPENAPI_PATH, message: `expected exactly five V2-033 service routes, found ${serviceOperations.length}` });
+  }
+  if (storefrontOperations.length !== 3 || storefrontOperations.some((operation) => operation.internal || operation.path.startsWith("/v1/internal/"))) {
+    findings.push({ location: OPENAPI_PATH, message: "the storefront contract must expose exactly the three public V2-033 routes" });
+  }
+
+  for (const expected of V2_033_IMPORT_PARSER_ROUTES) {
+    const operation = service.paths?.[expected.path]?.[expected.method];
+    if (!operation) {
+      findings.push({ location: `${expected.method.toUpperCase()} ${expected.path}`, message: "missing V2-033 route" });
+      continue;
+    }
+    for (const [extension, value] of [
+      ["operationId", expected.operationId],
+      ["x-zapna-capability", expected.capability],
+      ["x-zapna-auth-class", expected.authClass],
+      ["x-zapna-tenant-source", expected.tenantSource],
+      ["x-zapna-object-auth", expected.objectAuth],
+      ["x-zapna-audit-event", expected.auditEvent],
+      ["x-zapna-internal", expected.internal],
+    ]) {
+      if (operation[extension] !== value) {
+        findings.push({ location: `${expected.method.toUpperCase()} ${expected.path}`, message: `${extension} must equal ${JSON.stringify(value)}` });
+      }
+    }
+    if (!JSON.stringify(operation.responses).includes(expected.responseSchema)) {
+      findings.push({ location: `${expected.method.toUpperCase()} ${expected.path}`, message: `success response must use ${expected.responseSchema}` });
+    }
+    if (expected.internal) {
+      if (!operationHasRequiredHeader(operation, service, "X-Internal-API-Version") || operation["x-zapna-hidden"] !== true) {
+        findings.push({ location: `${expected.method.toUpperCase()} ${expected.path}`, message: "internal parser routes must be hidden and require X-Internal-API-Version" });
+      }
+    }
+    const scopeHeaders = expected.internal
+      ? ["X-Zapna-Tenant-ID", "X-Zapna-Store-ID", "X-Zapna-Outlet-ID"]
+      : ["X-Zapna-Store-ID", "X-Zapna-Outlet-ID"];
+    for (const header of scopeHeaders) {
+      if (!operationHasRequiredHeader(operation, service, header)) {
+        findings.push({ location: `${expected.method.toUpperCase()} ${expected.path}`, message: `missing required ${header}` });
+      }
+    }
+  }
+
+  const create = service.paths?.["/v1/imports/parse-runs"]?.post;
+  if (create) {
+    const missingProblems = V2_033_IMPORT_PARSER_PROBLEM_CODES.filter((code) => !create["x-zapna-error-codes"]?.includes(code));
+    if (missingProblems.length > 0) {
+      findings.push({ location: "POST /v1/imports/parse-runs", message: `missing stable problem codes: ${missingProblems.join(", ")}` });
+    }
+    if (!hasRequiredIdempotencyKeyParameter(create, service) || create["x-zapna-idempotency-scope"] !== "import_parser.parse_run.create") {
+      findings.push({ location: "POST /v1/imports/parse-runs", message: "create must require Idempotency-Key and the stable parse-run scope" });
+    }
+    if (!JSON.stringify(create.requestBody).includes("CreateImportParseRunRequest")) {
+      findings.push({ location: "POST /v1/imports/parse-runs", message: "create request must use CreateImportParseRunRequest" });
+    }
+    const successStatuses = Object.keys(create.responses ?? {}).filter((status) => /^2\d\d$/.test(status));
+    if (JSON.stringify(successStatuses) !== JSON.stringify(["201"])) {
+      findings.push({ location: "POST /v1/imports/parse-runs", message: "create success response must be exactly 201 Created" });
+    }
+  }
+
+  const rows = service.paths?.["/v1/imports/parse-runs/{parse_run_id}/rows"]?.get;
+  if (rows && !isValidPaginationMetadata(rows["x-zapna-pagination"])) {
+    findings.push({ location: "GET /v1/imports/parse-runs/{parse_run_id}/rows", message: "rows must publish valid cursor pagination metadata" });
+  }
+  if (rows) {
+    const cursorFields = rows["x-zapna-pagination"]?.cursor_fields ??
+      rows["x-zapna-pagination"]?.cursorFields ??
+      rows["x-zapna-pagination"]?.CursorFields;
+    if (JSON.stringify(cursorFields) !== JSON.stringify(["source_sheet_name", "source_row_number", "staged_row_id"])) {
+      findings.push({ location: "GET /v1/imports/parse-runs/{parse_run_id}/rows", message: "rows cursor fields must preserve deterministic source order" });
+    }
+  }
+
+  const parserContract = JSON.stringify(
+    Object.fromEntries(V2_033_IMPORT_PARSER_ROUTES.map(({ path }) => [path, service.paths?.[path]])),
+  ).toLowerCase();
+  for (const forbidden of ["object_key", "signed_url", "filename", "provider_payload", "prompt"]) {
+    if (parserContract.includes(forbidden)) {
+      findings.push({ location: SERVICE_OPENAPI_PATH, message: `V2-033 parser contract exposes forbidden field ${forbidden}` });
+    }
+  }
+
+  collectV2033ScalarAndEnumFindings(service, findings);
+  collectV2033ExampleConstraintFindings(service, findings);
+
+  if (await fileExists(join(root, GENERATED_PATH))) {
+    const client = await readFile(join(root, GENERATED_PATH), "utf8");
+    for (const expected of V2_033_IMPORT_PARSER_ROUTES) {
+      const present = client.includes(expected.operationId);
+      if ((!expected.internal && !present) || (expected.internal && present)) {
+        findings.push({
+          location: GENERATED_PATH,
+          message: expected.internal
+            ? `generated storefront client must exclude ${expected.operationId}`
+            : `generated storefront client must include ${expected.operationId}`,
+        });
+      }
+    }
+  }
+
+  return [{
+    code: "API-LINT-V2-033-IMPORT-PARSER-CONTRACT",
+    status: findings.length === 0 ? "pass" : "fail",
+    message: findings.length === 0
+      ? "V2-033 publishes exactly three public and two internal parser/staging routes with stable metadata."
+      : `V2-033 parser/staging contract violations: ${findings.map((finding) => `${finding.location}: ${finding.message}`).join("; ")}`,
+    owner: "Backend",
+    action: findings.length === 0 ? "No action required." : "Restore the bounded V2-033 route, metadata, schema, and generated-client contract.",
+    paths: [OPENAPI_PATH, SERVICE_OPENAPI_PATH, GENERATED_PATH],
+    findings,
+  }];
+}
+
+function collectV2033ScalarAndEnumFindings(service, findings) {
+  for (const [schemaName, field] of [
+    ["CreateImportParseRunRequest", "upload_id"],
+    ["CreateImportParseRunRequest", "store_id"],
+    ["CreateImportParseRunRequest", "outlet_id"],
+    ["ImportParseRunCreated", "parse_run_id"],
+    ["ImportParseRunCreated", "upload_id"],
+    ["ImportParseRunSummary", "parse_run_id"],
+    ["ImportParseRunSummary", "upload_id"],
+    ["ImportParseRunRow", "staged_row_id"],
+    ["ImportParseRunSample", "parse_run_id"],
+    ["ImportParseRunSampleRow", "staged_row_ref"],
+    ["ImportParseRunHandoff", "parse_run_id"],
+    ["ImportParseRunHandoffRow", "staged_row_ref"],
+  ]) {
+    const schema = v2033SchemaProperty(service, schemaName, field);
+    if (!schema || (schema.format !== "uuid" && schema.pattern !== V2_033_UUID_PATTERN)) {
+      findings.push({ location: `${schemaName}.${field}`, message: "must publish a canonical UUID constraint" });
+    }
+  }
+
+  for (const [schemaName, field] of [
+    ["ImportParseRunSummary", "upload_sha256"],
+    ["ImportParseRunRow", "row_hash"],
+    ["ImportParseRunSafeValue", "removed_hash"],
+    ["ImportParseRunSample", "upload_sha256"],
+    ["ImportParseRunSample", "sample_hash"],
+    ["ImportParseRunSample", "input_snapshot_hash"],
+    ["ImportParseRunSampleRow", "row_hash"],
+    ["ImportParseRunHandoff", "upload_sha256"],
+    ["ImportParseRunHandoff", "handoff_hash"],
+    ["ImportParseRunHandoffRow", "row_hash"],
+  ]) {
+    const schema = v2033SchemaProperty(service, schemaName, field);
+    if (schema?.pattern !== V2_033_DIGEST_PATTERN || schema.minLength !== 71 || schema.maxLength !== 71) {
+      findings.push({ location: `${schemaName}.${field}`, message: "must publish the bounded sha256 digest constraint" });
+    }
+  }
+
+  for (const [schemaName, field, values] of [
+    ["ImportParseRunCreated", "state", V2_033_RUN_STATES],
+    ["ImportParseRunSummary", "state", V2_033_RUN_STATES],
+    ["ImportParseRunCreated", "source_format", V2_033_SOURCE_FORMATS],
+    ["ImportParseRunSummary", "source_format", V2_033_SOURCE_FORMATS],
+    ["ImportParseRunSample", "source_format", V2_033_SOURCE_FORMATS],
+    ["ImportParseRunHandoff", "source_format", V2_033_SOURCE_FORMATS],
+    ["ImportParseRunRow", "row_state", V2_033_ROW_STATES],
+    ["ImportParseRunHandoffRow", "row_state", V2_033_ROW_STATES],
+  ]) {
+    const schema = v2033SchemaProperty(service, schemaName, field);
+    if (!sameStrings(schema?.enum, values) || schema?.["x-zapna-enum-mode"] !== "closed") {
+      findings.push({ location: `${schemaName}.${field}`, message: `enum must equal ${values.join(" | ")}` });
+    }
+  }
+}
+
+function collectV2033ExampleConstraintFindings(service, findings) {
+  for (const expected of V2_033_IMPORT_PARSER_ROUTES) {
+    const operation = service.paths?.[expected.path]?.[expected.method];
+    if (!operation) continue;
+    const routeLocation = `${expected.method.toUpperCase()} ${expected.path}`;
+    const responseDataSchema = v2033SuccessResponseDataSchema(operation, service);
+    if (!responseDataSchema) {
+      findings.push({
+        location: routeLocation,
+        message: "success response must resolve an envelope with required data schema",
+      });
+    }
+    const bodies = [{
+      example: operation["x-zapna-example"],
+      schema: responseDataSchema,
+      location: `${routeLocation} x-zapna-example`,
+    }];
+    for (const [mediaType, media] of Object.entries(operation.requestBody?.content ?? {})) {
+      for (const example of mediaExampleValues(media)) {
+        bodies.push({ example, schema: media.schema, location: `${expected.method.toUpperCase()} ${expected.path} request ${mediaType}` });
+      }
+    }
+    for (const [status, response] of Object.entries(operation.responses ?? {})) {
+      if (!/^2\d\d$/.test(status)) continue;
+      for (const [mediaType, media] of Object.entries(response?.content ?? {})) {
+        for (const example of mediaExampleValues(media)) {
+          bodies.push({ example, schema: media.schema, location: `${expected.method.toUpperCase()} ${expected.path} response ${status} ${mediaType}` });
+        }
+      }
+    }
+    for (const body of bodies) {
+      visitV2033Example(body.example, body.schema, service, body.location, findings);
+    }
+  }
+}
+
+function visitV2033Example(value, rawSchema, openapi, location, findings) {
+  const schema = resolveV2033Schema(rawSchema, openapi);
+  if (!schema) return;
+  if (typeof value === "string") {
+    if (Array.isArray(schema.enum) && !schema.enum.includes(value)) {
+      findings.push({ location, message: `example ${JSON.stringify(value)} is outside the closed enum` });
+    }
+    if (schema.format === "uuid" && !new RegExp(V2_033_UUID_PATTERN).test(value)) {
+      findings.push({ location, message: `example ${JSON.stringify(value)} is not a canonical UUID` });
+    }
+    if (schema.pattern && !new RegExp(schema.pattern).test(value)) {
+      findings.push({ location, message: `example ${JSON.stringify(value)} does not match its schema pattern` });
+    }
+    if (typeof schema.minLength === "number" && value.length < schema.minLength ||
+        typeof schema.maxLength === "number" && value.length > schema.maxLength) {
+      findings.push({ location, message: `example ${JSON.stringify(value)} violates its length bounds` });
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => visitV2033Example(item, schema.items, openapi, `${location}[${index}]`, findings));
+    return;
+  }
+  if (!value || typeof value !== "object") return;
+  for (const field of schema.required ?? []) {
+    if (!Object.hasOwn(value, field)) {
+      findings.push({ location, message: `example is missing required field ${field}` });
+    }
+  }
+  for (const [field, child] of Object.entries(value)) {
+    if (schema.properties?.[field]) {
+      visitV2033Example(child, schema.properties[field], openapi, `${location}.${field}`, findings);
+    }
+  }
+}
+
+function v2033SuccessResponseDataSchema(operation, openapi) {
+  const envelope = resolveV2033Schema(firstSuccessJSONSchema(operation.responses), openapi);
+  if (!envelope || !envelope.required?.includes("data")) return undefined;
+  return resolveV2033Schema(envelope.properties?.data, openapi);
+}
+
+function v2033SchemaProperty(openapi, schemaName, field) {
+  const schema = resolveV2033Schema(openapi.components?.schemas?.[schemaName], openapi);
+  return resolveV2033Schema(schema?.properties?.[field], openapi);
+}
+
+function resolveV2033Schema(schema, openapi) {
+  const seen = new Set();
+  while (schema?.$ref && !seen.has(schema.$ref)) {
+    seen.add(schema.$ref);
+    schema = openapi.components?.schemas?.[schema.$ref.split("/").at(-1)];
+  }
+  return schema;
+}
+
+function sameStrings(actual, expected) {
+  return Array.isArray(actual) &&
+    actual.length === expected.length &&
+    expected.every((value) => actual.includes(value));
 }
 
 export async function collectV2029UploadContractChecks(root, storefront) {

@@ -1,0 +1,79 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-01D",
+  "review_round": "R2",
+  "reviewed_head": "5d7ceaba682b4d6e13cc2aa75834a1ca1e982692",
+  "reviewers_made_repository_edits": false,
+  "commands": [
+    {
+      "command": "go test ./internal/db -run \"TestV2033(MigrationDeclaresRawEvidenceAndMaintenancePrivileges|MigrationRevokesEveryFunctionFromUntrustedRoles|PrivateValidationHelpersRetainChecksAndRuntimeOnlyExecute)\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Focused source-contract tests passed."
+    },
+    {
+      "command": "node --experimental-strip-types --test scripts/repo/db-gate.test.mjs --test-name-pattern \"V2-033\"",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "123 tests passed, 0 failed; V2-033 mutations include request authority, cleanup marker, and representative removed revoke."
+    },
+    {
+      "command": "corepack pnpm db:migration:check --report json --spec V2-033",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "74 checks passed, 0 failed, 0 warnings."
+    },
+    {
+      "command": "go test ./internal/db -run \"TestV2033|TestRLS\" -count=1 -timeout=120s",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Non-integration DB/RLS package passed."
+    },
+    {
+      "command": "go test -tags=integration ./internal/db -run \"TestV2033ImportParser(RLS|Privileges|RawExecutor|Maintenance)\" -count=1 -timeout=90s -v",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Five PostgreSQL 16.8 four-identity tests passed."
+    },
+    {
+      "command": "go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.29.0 generate --file C:\\Users\\Joel\\AppData\\Local\\Temp\\zapna-v2033-plan01d-repair\\sqlc.yaml",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Isolated native SQLC output matched tracked generated Go."
+    },
+    {
+      "command": "go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.29.0 generate",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "Inherited V2-024/V2-026/V2-050 ambiguity only; no V2-033 diagnostic."
+    },
+    {
+      "command": "git diff --check 86df7e725a98a96f2c74ab94f59198effa85dae9..5d7ceaba682b4d6e13cc2aa75834a1ca1e982692",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "Reviewed range has no whitespace errors."
+    }
+  ],
+  "reviewer_results": [
+    {"reviewer": "Terra ownership/data-flow", "read_only": true, "repository_edits": false, "findings": 0, "slice_scope_verdict": "APPROVE_SLICE_SCOPE", "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"},
+    {"reviewer": "Luna ACL/security-definer", "read_only": true, "repository_edits": false, "findings": 0, "slice_scope_verdict": "APPROVE_SLICE_SCOPE", "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"},
+    {"reviewer": "Luna live four-identity", "read_only": true, "repository_edits": false, "findings": 0, "slice_scope_verdict": "APPROVE_SLICE_SCOPE", "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"}
+  ],
+  "hashes": {
+    "migration_sha256": "76031ad7db07b472da12d930baf8b3cd64490be781549f3023c533748dec4c12",
+    "query_sha256": "0695633db0ccd57ec63237f9228077a1942d31cc6421eb90b4688cda999aefaa",
+    "generated_go_sha256": "03582f002623c36f93aa6037f20e9c52ac91f0c57e9ea033c62406b63b88ffa2",
+    "manifest_v2_sha256": "22bd4d1fca1db499961c9e8d533044341ff87b930772756076edcca968f1aa05"
+  },
+  "artifact_paths": [
+    "docs/release/production-readiness/v2-033/reviews/01d-raw-privileges/review.md",
+    "docs/release/production-readiness/v2-033/reviews/01d-raw-privileges/finding-resolution.json",
+    "docs/release/production-readiness/v2-033/reviews/01d-raw-privileges/verification-commands.json",
+    "docs/release/production-readiness/v2-033/reviews/01d-raw-privileges/live-acl-review.json"
+  ],
+  "aggregate_verdict": {
+    "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+    "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+  }
+}

@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -101,6 +100,9 @@ func (processor *UploadWorkerProcessor) ClaimUploadWork(
 	if now.IsZero() {
 		return WorkCandidate{}, ErrUploadConfiguration
 	}
+	if err := requireUploadRuntimeAllowed(ctx, uploadMaintenanceTxGate{tx: tx}, candidate.Scope); err != nil {
+		return WorkCandidate{}, err
+	}
 	queries := coredb.NewV2029Queries(tx)
 	claimed, err := claimUploadWork(ctx, queries, candidate, leaseOwner, now, now.Add(processor.leaseDuration))
 	if err != nil {
@@ -133,6 +135,9 @@ func (processor *UploadWorkerProcessor) ProcessClaimedUploadWork(
 	}
 	ctx = contextWithUploadTelemetryRequestID(ctx, requestID)
 	now := processor.now().UTC()
+	if err := requireUploadRuntimeAllowed(ctx, uploadMaintenanceTxGate{tx: tx}, claimed.Scope); err != nil {
+		return err
+	}
 	queries := coredb.NewV2029Queries(tx)
 	row, err := queries.GetV2029ClaimedUploadWork(ctx, coredb.GetV2029ClaimedUploadWorkParams{
 		TenantID: claimed.Scope.TenantID, StoreID: claimed.Scope.StoreID, OutletID: claimed.Scope.OutletID,
@@ -150,6 +155,17 @@ func (processor *UploadWorkerProcessor) ProcessClaimedUploadWork(
 	default:
 		return ErrUploadStateConflict
 	}
+}
+
+type uploadMaintenanceTxGate struct {
+	tx coredb.Tx
+}
+
+func (gate uploadMaintenanceTxGate) MaintenanceSnapshot(
+	ctx context.Context,
+	scope Scope,
+) UploadMaintenanceSnapshot {
+	return LoadUploadMaintenanceSnapshot(ctx, gate.tx, scope)
 }
 
 func claimUploadWork(
@@ -474,8 +490,7 @@ func processedVariantAuthorityColumns(writes []processedVariantWriteResult) ([]s
 	opaqueReferences := make([]string, 0, len(writes))
 	storageReferenceEnvelopes := make([][]byte, 0, len(writes))
 	for _, write := range writes {
-		if !boundedExact(write.PublicReference, 4096) || !validLowercaseSHA256(write.OpaqueReference) ||
-			!strings.HasSuffix(write.PublicReference, "/"+write.OpaqueReference) ||
+		if !validProcessedVariantPublicReference(write.PublicReference, write.OpaqueReference) ||
 			len(write.StorageReferenceEnvelope) < 64 || len(write.StorageReferenceEnvelope) > 4096 {
 			return nil, nil, nil, ErrUploadConfiguration
 		}

@@ -13,7 +13,7 @@ type fromIntTarget interface {
 }
 
 type fromUint64Target interface {
-	int | int64
+	int32 | int | int64
 }
 
 type fromInt64Target interface {
@@ -47,8 +47,13 @@ func FromInt[T fromIntTarget](value int) (T, error) {
 func FromUint64[T fromUint64Target](value uint64) (T, error) {
 	var zero T
 	maximum := uint64(math.MaxInt64)
-	if _, targetIsInt := any(zero).(int); targetIsInt && strconv.IntSize == 32 {
+	switch any(zero).(type) {
+	case int32:
 		maximum = math.MaxInt32
+	case int:
+		if strconv.IntSize == 32 {
+			maximum = math.MaxInt32
+		}
 	}
 	if value > maximum {
 		return zero, ErrOutOfRange
