@@ -1,0 +1,143 @@
+{
+  "schema_version": "1.0",
+  "spec_id": "V2-003",
+  "review": "V2-003-08-fulfilment-projection-and-reorder-decisions-review",
+  "generated_at": "2026-07-19T20:20:13Z",
+  "reviewed_base_sha": "5783c1bab7d517555dd324db9d6144927010d2fe",
+  "reviewed_head_sha": "eccf658446010625004cd01b603e020322118078",
+  "reviewer": {
+    "model": "gpt-5.6 Luna",
+    "reasoning_effort": "high",
+    "independent": true
+  },
+  "review_binding": {
+    "base_sha": "5783c1bab7d517555dd324db9d6144927010d2fe",
+    "head_sha": "eccf658446010625004cd01b603e020322118078",
+    "code_source_sha": "8b24999bac9ed54905058e7c9bae872ceeaf5885",
+    "plan07_initial_source_sha": "e53688b83ea56440ce25a677f65a012b0256fa9b",
+    "source_manifest_sha256": "f4c1b86c803168c862f244b9ddcddaaa9c8a09a859ca8fe68a9fea4e4e937b0c",
+    "remote_repo": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387",
+    "remote_checkout_sha": "371c38784ee0fd36a605e6d319a556f275f8c4a2",
+    "remote_source_binding": "The complete remote package manifest matched the local V2-003 worktree manifest."
+  },
+  "findings": [],
+  "finding_counts": {
+    "p0": 0,
+    "p1": 0,
+    "p2": 0
+  },
+  "resolutions": [
+    {
+      "finding_id": "fulfilment-receipt-chronology",
+      "severity": "P1",
+      "classification": "slice_owned",
+      "class": "slice_owned",
+      "status": "resolved",
+      "summary": "COD delivery and pay-at-pickup collection accepted any non-nil receipt timestamp.",
+      "resolution": "Completion now requires the persisted receipt timestamp to be nonzero and no later than the completion fact.",
+      "verification": "Four RED/GREEN regression cases cover zero and future receipt timestamps for delivery and pickup.",
+      "resolved_by_commit": "8b24999bac9ed54905058e7c9bae872ceeaf5885"
+    }
+  ],
+  "commands": [
+    {
+      "phase": "source_and_cache_binding",
+      "command": "hash the complete internal/orderlifecycle package; inspect GOMODCACHE, GOCACHE, and docker buildx du --builder v2-029-remote",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Remote and local package manifests matched at f4c1b86c803168c862f244b9ddcddaaa9c8a09a859ca8fe68a9fea4e4e937b0c; retained caches were present."
+    },
+    {
+      "phase": "focused_warm",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestDecideDelivery|TestDecidePickup|TestCustomerProjection|TestReorderEligibility|TestFulfilmentFixtures\"",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "started_at": "2026-07-19T20:20:10Z",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Focused fulfilment, projection, reorder, and fixture tests passed.",
+      "timing": {
+        "package_seconds": 0.010,
+        "elapsed_seconds": 0.38,
+        "max_rss_kib": 84652
+      }
+    },
+    {
+      "phase": "focused_identical_cache_confirmation",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestDecideDelivery|TestDecidePickup|TestCustomerProjection|TestReorderEligibility|TestFulfilmentFixtures\"",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed_cached",
+      "summary": "The identical focused command returned (cached).",
+      "timing": {
+        "elapsed_seconds": 0.16,
+        "max_rss_kib": 24272
+      }
+    },
+    {
+      "phase": "full_package_fresh",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -count=1",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The complete orderlifecycle package passed fresh.",
+      "timing": {
+        "package_seconds": 0.010,
+        "elapsed_seconds": 0.36,
+        "max_rss_kib": 84636
+      }
+    },
+    {
+      "phase": "vet",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go vet ./internal/orderlifecycle",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "go vet completed with no findings.",
+      "timing": {
+        "elapsed_seconds": 0.15,
+        "max_rss_kib": 23032
+      }
+    },
+    {
+      "phase": "gofmt",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && files=$(gofmt -l internal/orderlifecycle/*.go); test -z \"$files\"",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "No unformatted package files were reported."
+    },
+    {
+      "phase": "diff_check",
+      "command": "git diff --check",
+      "transport": "local Git only",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "No whitespace errors were reported."
+    },
+    {
+      "phase": "worker_stop",
+      "command": "worker.ps1 stop; worker.ps1 status",
+      "transport": "zapna-cloud-worker lifecycle",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The stop command and following status check both reported TERMINATED."
+    }
+  ],
+  "cache_evidence": {
+    "gomodcache": "/home/jtkongogle25_gmail_com/go/pkg/mod",
+    "gomodcache_size": "7.1G",
+    "gocache": "/home/jtkongogle25_gmail_com/.cache/go-build",
+    "gocache_size": "7.8G",
+    "test_cache_confirmed": true,
+    "identical_result": "(cached)",
+    "buildkit_builder": "v2-029-remote",
+    "buildkit_retained_total": "24.85GB",
+    "clean_or_prune_ran": false,
+    "typescript": "not_applicable_go_only_slice"
+  },
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+  "production_readiness_blocker_class": "future_full_spec_gate",
+  "production_readiness_unblock_condition": "Complete independent approval of the later V2-068 runtime, persistence, transaction, RLS, idempotency, API, security, observability, rollback, staging, and dependent-spec evidence."
+}
