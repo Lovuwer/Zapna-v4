@@ -233,6 +233,87 @@ func TestDecidePickupFactsRejectsInvalidCommands(t *testing.T) {
 	}
 }
 
+func TestDecideFulfilmentRejectsUncapturedRazorpay(t *testing.T) {
+	t.Parallel()
+	at := fulfilmentTestTime()
+	tests := []struct {
+		name    string
+		mode    FulfilmentMode
+		state   OrderState
+		payment PaymentState
+		command func(OrderFacts) FulfilmentCommand
+	}{
+		{
+			name:    "delivery awaiting capture",
+			mode:    FulfilmentModeDelivery,
+			state:   StatePacked,
+			payment: PaymentStateAwaitingCapture,
+			command: func(order OrderFacts) FulfilmentCommand {
+				return FulfilmentCommand{
+					Meta:     fulfilmentMeta(order, "v2-028", at),
+					Delivery: &DeliveryFact{Kind: DeliveryRiderClaimed},
+				}
+			},
+		},
+		{
+			name:    "delivery failed capture",
+			mode:    FulfilmentModeDelivery,
+			state:   StatePacked,
+			payment: PaymentStateFailed,
+			command: func(order OrderFacts) FulfilmentCommand {
+				return FulfilmentCommand{
+					Meta:     fulfilmentMeta(order, "v2-028", at),
+					Delivery: &DeliveryFact{Kind: DeliveryRiderClaimed},
+				}
+			},
+		},
+		{
+			name:    "pickup awaiting capture",
+			mode:    FulfilmentModePickup,
+			state:   StatePacked,
+			payment: PaymentStateAwaitingCapture,
+			command: func(order OrderFacts) FulfilmentCommand {
+				return FulfilmentCommand{
+					Meta:   fulfilmentMeta(order, "v2-016", at),
+					Pickup: &PickupFact{Kind: PickupReady},
+				}
+			},
+		},
+		{
+			name:    "pickup failed capture",
+			mode:    FulfilmentModePickup,
+			state:   StatePacked,
+			payment: PaymentStateFailed,
+			command: func(order OrderFacts) FulfilmentCommand {
+				return FulfilmentCommand{
+					Meta:   fulfilmentMeta(order, "v2-016", at),
+					Pickup: &PickupFact{Kind: PickupReady},
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			order := fulfilmentTestOrder(tt.mode, PaymentModeRazorpay, tt.state)
+			order.PaymentState = tt.payment
+			order.CapturedPaise = 0
+			before := cloneFulfilmentOrder(order)
+
+			got := DecideFulfilment(order, tt.command(order))
+
+			if want := reject(ProblemRequestValidationFailed); !reflect.DeepEqual(got, want) {
+				t.Fatalf("DecideFulfilment() = %#v, want %#v", got, want)
+			}
+			if !reflect.DeepEqual(order, before) {
+				t.Fatalf("DecideFulfilment mutated rejected snapshot: %#v", order)
+			}
+		})
+	}
+}
+
 func TestFulfilmentTimestampSnapshots(t *testing.T) {
 	t.Parallel()
 	at := fulfilmentTestTime()

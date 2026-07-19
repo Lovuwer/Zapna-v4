@@ -43,7 +43,7 @@ func ProjectCustomer(order OrderFacts, guards Guards) CustomerProjection {
 		Status:       customerOrderStatus(order.State),
 		RefundStatus: customerRefundStatus(order),
 		Actions: CustomerActions{
-			CanCancel:  guards.CustomerCancelEnabled && !order.State.Terminal() && order.FirstPickedAt == nil,
+			CanCancel:  guards.CustomerCancelEnabled && cancellationStateEligible(order.State) && order.FirstPickedAt == nil,
 			CanReorder: guards.ReorderEnabled,
 		},
 		Lines:    make([]CustomerLine, 0, len(order.Lines)),

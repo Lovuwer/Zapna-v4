@@ -40,7 +40,8 @@ func DecideFulfilment(order OrderFacts, command FulfilmentCommand) Decision {
 	if command.Meta.ExpectedOrderVersion != order.Version {
 		return reject(ProblemObjectVersionConflict)
 	}
-	if !validPaymentProjection(order, nil) {
+	if !validPaymentProjection(order, nil) ||
+		(order.PaymentMode == PaymentModeRazorpay && order.PaymentState != PaymentStateCaptured) {
 		return reject(ProblemRequestValidationFailed)
 	}
 	if command.Delivery != nil {

@@ -21,9 +21,7 @@ func DecideCancellation(order OrderFacts, command CancellationCommand) Decision 
 	if order.FirstPickedAt != nil {
 		return reject(ProblemCancellationWindowClosed)
 	}
-	switch order.State {
-	case StateAwaitingPayment, StateConfirmed, StateScheduled, StatePicking:
-	default:
+	if !cancellationStateEligible(order.State) {
 		return reject(ProblemStateInvalidTransition)
 	}
 
@@ -56,4 +54,13 @@ func DecideCancellation(order OrderFacts, command CancellationCommand) Decision 
 		Next:     StateCancelled,
 		Reason:   "customer.cancelled",
 	}}, effects...)
+}
+
+func cancellationStateEligible(state OrderState) bool {
+	switch state {
+	case StateAwaitingPayment, StateConfirmed, StateScheduled, StatePicking:
+		return true
+	default:
+		return false
+	}
 }

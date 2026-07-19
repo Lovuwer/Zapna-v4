@@ -116,6 +116,66 @@ func TestCustomerProjectionActionsAndRefunds(t *testing.T) {
 	}
 }
 
+func TestCustomerProjectionCancellationParity(t *testing.T) {
+	t.Parallel()
+	states := []OrderState{
+		StateAwaitingPayment,
+		StateConfirmed,
+		StateScheduled,
+		StatePicking,
+		StatePacked,
+		StateRiderAccepted,
+		StateOutForDelivery,
+		StateReadyForPickup,
+		StateDelivered,
+		StateCollected,
+		StatePaymentExpired,
+		StateCancelled,
+		StateDeliveryFailed,
+		StateUnableToFulfil,
+	}
+	allowed := map[OrderState]bool{
+		StateAwaitingPayment: true,
+		StateConfirmed:       true,
+		StateScheduled:       true,
+		StatePicking:         true,
+	}
+	now := fulfilmentTestTime()
+
+	for _, state := range states {
+		state := state
+		t.Run(string(state), func(t *testing.T) {
+			t.Parallel()
+			order := fulfilmentTestOrder(FulfilmentModeDelivery, PaymentModeRazorpay, state)
+			if state == StateAwaitingPayment {
+				expires := now.Add(time.Minute)
+				order.ExpiresAt = &expires
+				order.PaymentState = PaymentStateAwaitingCapture
+				order.CapturedPaise = 0
+			}
+			got := ProjectCustomer(order, Guards{CustomerCancelEnabled: true})
+			decision := DecideCancellation(order, CancellationCommand{
+				Meta:   fulfilmentMeta(order, "customer", now),
+				Guards: Guards{CustomerCancelEnabled: true},
+			})
+			if got.Actions.CanCancel != decision.Accepted || got.Actions.CanCancel != allowed[state] {
+				t.Fatalf("CanCancel(%s) = %t, cancellation accepted = %t, want %t",
+					state, got.Actions.CanCancel, decision.Accepted, allowed[state])
+			}
+			if disabled := ProjectCustomer(order, Guards{}); disabled.Actions.CanCancel {
+				t.Fatalf("disabled CanCancel(%s) = true", state)
+			}
+		})
+	}
+
+	firstPicked := now.Add(-time.Second)
+	order := fulfilmentTestOrder(FulfilmentModeDelivery, PaymentModeRazorpay, StatePicking)
+	order.FirstPickedAt = &firstPicked
+	if got := ProjectCustomer(order, Guards{CustomerCancelEnabled: true}); got.Actions.CanCancel {
+		t.Fatal("CanCancel = true after first Picked")
+	}
+}
+
 func TestCustomerProjectionHasOnlySafeFields(t *testing.T) {
 	t.Parallel()
 	assertFields := func(value any, want []string) {
