@@ -48,7 +48,7 @@
       "started_at": "2026-07-19T03:24:56.904Z",
       "ended_at": "2026-07-19T03:25:10.024Z",
       "summary": "Mixed-role aggregate execution exposed a test-environment incompatibility: legacy suites expect one owner-like database identity while V2-033 integration tests require distinct least-privilege identities.",
-      "blocker_class": "slice_owned",
+      "blocker_class": "inherited_global",
       "actor": "Codex implementation agent",
       "tool": "zapna-cloud-worker",
       "artifacts": [
@@ -195,7 +195,6 @@
       "started_at": "2026-07-19T03:41:52.174Z",
       "ended_at": "2026-07-19T03:41:53.644Z",
       "summary": "The final gate passed 10 checks and blocked 12; disposable DB/RLS and scanner availability were resolved, while protected external evidence, paired-review evidence, remaining command coverage, and final signed review authority remained blocking.",
-      "blocker_class": "external_evidence",
       "actor": "Codex implementation agent",
       "tool": "zapna-cloud-worker",
       "artifacts": [

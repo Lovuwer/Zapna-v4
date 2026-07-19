@@ -2,9 +2,12 @@
   "schema_version": "finding-resolution.v1",
   "spec_id": "V2-033",
   "plan_id": "V2-033-20",
-  "reviewed_source_commit": "17ab9292b47b776d9cf8580f3bae1d954a2f3dc6",
-  "repair_commit": "7cd5c9e731afc2a145b01a9ec3492ab5bd3a82ee",
-  "aggregate_status": "REVIEW_FINDINGS_REPAIRED_PENDING_REAPPROVAL",
+  "reviewed_source_commit": "7327aa87569f3cb2dae31327464fc4173702e2f2",
+  "reviewed_candidate_commit": "7a0b8c1a4b9641bbedd633559aa0f53dd95f52f5",
+  "repair_commit": "7327aa87569f3cb2dae31327464fc4173702e2f2",
+  "aggregate_status": "REVIEW_FINDINGS_RESOLVED",
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
   "open_p0_p2_finding_count": 0,
   "findings": [
     {
@@ -12,14 +15,14 @@
       "class": "slice_owned",
       "summary": "Publishable cloud logs exposed an email-derived account path.",
       "status": "resolved",
-      "verification": "privacy path reproducer passed with no matches"
+      "verification": "Publishable evidence uses logical placeholders; provenance hashes match and concurrent Luna/Terra rereview found no account-path, email, credential, or DSN leakage."
     },
     {
       "severity": "P1",
       "class": "slice_owned",
       "summary": "Signed final review did not bind the ledger and gate artifacts.",
       "status": "resolved",
-      "verification": "focused post-review ledger and gate mutation test passed 1/1"
+      "verification": "The final-review manifest binds the review, packet, verification ledger, observability gate, security gate, and forbidden-scope gate; the focused mutation test passed 1/1 and Terra rereview confirmed closure."
     }
   ]
 }

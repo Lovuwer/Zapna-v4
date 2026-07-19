@@ -1,65 +1,68 @@
 # V2-033 Plan 20 Independent Review
 
-Reviewed source commit: `17ab9292b47b776d9cf8580f3bae1d954a2f3dc6`
+Reviewed source commit: `7327aa87569f3cb2dae31327464fc4173702e2f2`
 
-Post-review repair commit: `7cd5c9e731afc2a145b01a9ec3492ab5bd3a82ee`
+Reviewed evidence candidate:
+`7a0b8c1a4b9641bbedd633559aa0f53dd95f52f5`
 
 ## Findings
 
-### P2: publishable cloud logs exposed an email-derived home path
+No unresolved Plan 19-20 slice-owned P0-P2 finding remains.
 
-- Class: `slice_owned`
-- Reviewer: GPT-5.6 Luna evidence/security review
-- Resolution: the publishable security and readiness logs now use logical
-  placeholders. Raw log hashes remain in protected external provenance.
-- Focused verification:
-  `rg -n '[/]home[/][^/]+_gmail_com' docs/release/production-readiness/v2-033`
-  exited `0` under the no-match wrapper.
+The Luna evidence/security review found no material finding and approved slice
+scope. It confirmed the pinned scanner inventory, 35/35 security result, exact
+gate SHA-256 bindings, privacy normalization, honest DB-lane classification,
+and fail-closed rollback evidence.
 
-### P1: signed final review did not bind the ledger and gate artifacts
+The Luna Go review found no source, tenant-isolation, or least-privilege defect.
+It confirmed tenant scope is seeded through the migrator while runtime
+mutations and RLS assertions continue through the restricted runtime identity.
+It blocked the full Plan 21 scope because the aggregate command and remaining
+command coverage are incomplete.
 
-- Class: `slice_owned`
-- Reviewer: Terra architecture/operations review
-- Resolution: the detached final-review manifest now requires exact signed
-  digests for the verification ledger plus observability, security, and
-  forbidden-scope gate artifacts.
-- Focused verification:
-  `node --experimental-strip-types --test --test-name-pattern="V2-033 signed final review binds the ledger and gate artifacts" scripts/repo/production-readiness.test.mjs`
-  passed `1/1`.
+Terra adjudicated the aggregate-command classification:
 
-The Luna Go review reported no material source finding and approved its bounded
-surface. No broad suite or full reviewer cycle was rerun after the two confirmed
-repairs, following the requested bounded-review workflow.
+- `inherited_global`: legacy shared database tests assume one owner-like
+  database URL, while V2-033 correctly requires distinct migrator/runtime
+  identities;
+- `future_full_spec_gate`: twelve Plan 21 commands have not run; and
+- `external_evidence`: protected pilot, upstream, role-provisioning, and
+  trusted staging rollback authority is absent.
+
+The two previously confirmed slice findings remain closed:
+
+- publishable evidence uses logical paths while protected raw provenance
+  retains SHA-256 bindings; and
+- the detached final-review manifest binds the review, packet, verification
+  ledger, observability gate, security gate, and forbidden-scope gate.
 
 ## Verdicts
 
-`slice_scope_verdict: BLOCK_SLICE_SCOPE`
+`slice_scope_verdict: APPROVE_SLICE_SCOPE`
 
 `production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY`
 
-The slice verdict remains blocked because the independent review was not rerun
-after commit `7cd5c9e`; the focused repairs are recorded but are not a substitute
-for independent re-approval.
-
 ## Verification Reviewed
 
-- Cached affected-package development tests passed for `internal/audit` and
-  `internal/importparser`.
-- The one final fresh Go lane passed audit, parser, observability, jobs, API,
-  and HTTP server packages. DB tests were blocked before execution by absent
-  disposable-test database URLs.
-- The one final security lane passed 28 checks; seven required scanner
-  executables were absent on the worker.
-- Production-readiness verifier tests passed `106/106`.
-- Exact commands, exit codes, summaries, and scrubbed artifacts are recorded in
-  `docs/release/production-readiness/v2-033/verification-commands.json`.
+- Fresh V2-033 PostgreSQL integration lane passed in 3.96 seconds against
+  distinct least-privilege identities.
+- Parser/jobs/API/HTTP packages passed in 7.79 seconds.
+- Focused rollback/cancellation/atomicity/scrub invariants passed in 3.95
+  seconds.
+- Security passed 35/35, observability 33/33, and forbidden scope 76/76.
+- All three gate SHA-256 values match the verification ledger.
+- The staging rollback smoke exited `1` and failed closed without protected
+  staging authority.
+- The final readiness gate passed 10 checks and blocked 12.
+- Candidate diff check passed. Reviewers did not rerun broad suites.
 
 ## Residual Blockers
 
-- `external_evidence`: disposable PostgreSQL roles/DSNs, representative signed
-  pilot CSV/XLSX, signed V2-029 readiness, signed V2-004 role provisioning, and
-  trusted staging rollback evidence.
-- `inherited_global`: the worker image lacks Gitleaks, OSV Scanner, Syft, Grype,
-  gosec, actionlint, and zizmor/uvx.
-- `future_full_spec_gate`: independent re-approval of the repaired Plan 20
-  surface and a protected signed Plan 21 attestation.
+- `inherited_global`: repair the shared mixed-role aggregate test harness
+  without weakening V2-033 least privilege.
+- `external_evidence`: supply protected signed pilot CSV/XLSX, V2-029
+  readiness, V2-004 production role provisioning, and trusted staging rollback
+  evidence.
+- `future_full_spec_gate`: execute the twelve remaining Plan 21 commands,
+  generate the exact-head final packet, and obtain the protected detached
+  independent Plan 21 signature.

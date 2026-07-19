@@ -247,13 +247,14 @@ Plan 01C must not start until Plan 01F records `APPROVE_SLICE_SCOPE`. Plan 01B i
 7. Plans 19-20 observability/privacy/rollback/readiness evidence: implementation,
    one bounded final gate, and one concurrent Terra/Luna review cycle are
    complete. The two confirmed review findings were repaired with focused
-   reproducers only. Plan 20 remains `BLOCK_SLICE_SCOPE` because the bounded
-   workflow did not run a second independent approval cycle after repair.
+   reproducers only. The final concurrent Terra/Luna rereview records
+   `APPROVE_SLICE_SCOPE` with no unresolved Plan 19-20 slice-owned P0-P2.
 8. Plan 21 production readiness: `BLOCK_NOT_PRODUCTION_READY`. The PR remains
-   draft pending Plan 20 re-approval, the signed representative pilot
-   CSV/XLSX, signed upstream/role evidence, trusted staging rollback, and the
-   protected final review attestation. Disposable DB/RLS execution and the
-   scanner-complete security gate are now resolved.
+   draft pending repair of the inherited mixed-role aggregate harness, twelve
+   remaining Plan 21 commands, the signed representative pilot CSV/XLSX,
+   signed upstream/role evidence, trusted staging rollback, exact-head packet,
+   and protected final review attestation. Disposable DB/RLS execution and the
+   scanner-complete security gate are resolved.
 
 The missing representative pilot CSV/XLSX remains `external_evidence`: Plans 05-08 may receive slice approval with that classification, but full production readiness remains blocked.
 
