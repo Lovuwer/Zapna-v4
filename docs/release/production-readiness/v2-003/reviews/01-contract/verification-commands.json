@@ -1,0 +1,125 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-003",
+  "plan": "V2-003-01-lifecycle-facts-states-transition-contract",
+  "generated_at": "2026-07-19T17:15:18Z",
+  "execution": {
+    "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+    "project": "project-af259118-12be-4c1f-ad9",
+    "zone": "asia-south1-a",
+    "instance": "zapna-v2-029-test",
+    "machine_type": "e2-standard-2",
+    "remote_repo": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387",
+    "remote_git_base_sha": "371c38784ee0fd36a605e6d319a556f275f8c4a2",
+    "reviewed_source_sha256": "ebf1e1dd0bc760e225882d783c94ae7b8eb017b9e7eb30cc84f5847cf1a85786"
+  },
+  "commands": [
+    {
+      "phase": "preflight",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387 && git rev-parse HEAD && git status --short && mkdir -p services/core/internal/orderlifecycle",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The retained worker snapshot matched the required base SHA and was clean.",
+      "artifacts": []
+    },
+    {
+      "phase": "red",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run TestOrderStateTerminality -count=1",
+      "exit_code": 1,
+      "result": "expected_failure",
+      "summary": "Compilation failed because OrderState and the canonical state constants did not exist.",
+      "artifacts": [
+        "services/core/internal/orderlifecycle/states_test.go"
+      ]
+    },
+    {
+      "phase": "green",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestOrderStateTerminality|TestCanonicalValueVocabularies\" -count=1",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Canonical state terminality and all enum value tests passed.",
+      "artifacts": [
+        "services/core/internal/orderlifecycle/states.go",
+        "services/core/internal/orderlifecycle/states_test.go"
+      ]
+    },
+    {
+      "phase": "red",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run TestOrderFacts -count=1",
+      "exit_code": 1,
+      "result": "expected_failure",
+      "summary": "Compilation failed because OrderFacts, LineFacts, and StatusEventFacts did not exist.",
+      "artifacts": [
+        "services/core/internal/orderlifecycle/facts_test.go"
+      ]
+    },
+    {
+      "phase": "green",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run TestOrderFacts -count=1",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Immutable fact validation, paise bounds, line identity/quantity, expiry, refund allocation, and raw-PII field checks passed.",
+      "artifacts": [
+        "services/core/internal/orderlifecycle/facts.go",
+        "services/core/internal/orderlifecycle/facts_test.go"
+      ]
+    },
+    {
+      "phase": "red",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestFactMetadata|TestDecideAdmission|TestDecisionValidate|TestContractProblemCodesAndGuards\" -count=1",
+      "exit_code": 1,
+      "result": "expected_failure",
+      "summary": "Compilation failed because fact metadata, admission, decisions, effects, problems, and guards did not exist.",
+      "artifacts": [
+        "services/core/internal/orderlifecycle/decision_test.go"
+      ]
+    },
+    {
+      "phase": "green",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestFactMetadata|TestDecideAdmission|TestDecisionValidate|TestContractProblemCodesAndGuards|TestSharedContract\" -count=1",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Metadata validation, all admission modes, decision invariants, problem codes, guards, and forbidden field checks passed.",
+      "artifacts": [
+        "services/core/internal/orderlifecycle/decision.go",
+        "services/core/internal/orderlifecycle/decision_test.go",
+        "services/core/internal/orderlifecycle/problems.go",
+        "services/core/internal/orderlifecycle/guards.go"
+      ]
+    },
+    {
+      "phase": "final",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && files=$(gofmt -l internal/orderlifecycle/*.go); test -z \"$files\" || { printf \"%s\\n\" \"$files\"; exit 1; }",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "gofmt reported no unformatted Go files in the package.",
+      "artifacts": []
+    },
+    {
+      "phase": "final",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -count=1",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The full orderlifecycle package test suite passed in 0.005 seconds.",
+      "artifacts": []
+    },
+    {
+      "phase": "final",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go vet ./internal/orderlifecycle",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "go vet completed with no findings.",
+      "artifacts": []
+    },
+    {
+      "phase": "integrity",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387 && find services/core/internal/orderlifecycle -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The reviewed package source manifest SHA-256 was ebf1e1dd0bc760e225882d783c94ae7b8eb017b9e7eb30cc84f5847cf1a85786.",
+      "artifacts": [
+        "services/core/internal/orderlifecycle"
+      ]
+    }
+  ]
+}
