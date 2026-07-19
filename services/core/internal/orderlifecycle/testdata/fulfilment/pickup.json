@@ -1,0 +1,27 @@
+{
+  "name": "pay-at-pickup reaches completion through trusted picker facts",
+  "mode": "pickup",
+  "payment_mode": "pay_at_pickup",
+  "initial_state": "packed",
+  "steps": [
+    {
+      "producer": "v2-016",
+      "fact": "ready_for_pickup",
+      "accepted": true,
+      "next_state": "ready_for_pickup"
+    },
+    {
+      "producer": "v2-016",
+      "fact": "payment_received",
+      "accepted": true,
+      "next_state": ""
+    },
+    {
+      "producer": "v2-016",
+      "fact": "collected",
+      "accepted": true,
+      "next_state": "collected",
+      "completion_kind": "order.collected"
+    }
+  ]
+}

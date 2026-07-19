@@ -1,0 +1,133 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-003",
+  "plan": "V2-003-07-fulfilment-projection-and-reorder-decisions",
+  "generated_at": "2026-07-19T20:05:06Z",
+  "execution": {
+    "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+    "project": "project-af259118-12be-4c1f-ad9",
+    "zone": "asia-south1-a",
+    "instance": "zapna-v2-029-test",
+    "machine_type": "e2-standard-2",
+    "remote_repo": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387",
+    "remote_git_base_sha": "371c38784ee0fd36a605e6d319a556f275f8c4a2",
+    "local_base_sha": "5783c1bab7d517555dd324db9d6144927010d2fe",
+    "owned_source_manifest_sha256": "7117a0687b4d10b227750a6ffec943cd5f6a4202bd30d04bb085f064b542158c",
+    "package_source_manifest_sha256": "386e51ced28aceed743c6088b6e614d9d6e74ab348d9e1f8ddcab569bbf1b561",
+    "cache_state": {
+      "gomodcache": "/home/jtkongogle25_gmail_com/go/pkg/mod",
+      "gomodcache_size": "7.1G",
+      "gocache": "/home/jtkongogle25_gmail_com/.cache/go-build",
+      "gocache_size": "7.8G",
+      "focused_green_elapsed_seconds": 1.76,
+      "identical_focused_elapsed_seconds": 0.16,
+      "identical_command_reported_cached": true,
+      "buildkit_cache_size": "24.85G",
+      "typescript": "not_applicable",
+      "observation": "Retained Go module, compiler, test-result, and BuildKit caches remained enabled. No cache was cleaned, no dependency was reinstalled, and no local Go, Node, TypeScript, Docker, build, or test command ran. Plan 07 contains no TypeScript imports or TypeScript-owned files."
+    }
+  },
+  "commands": [
+    {
+      "phase": "red",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestDecideDeliveryFacts|TestDecidePickupFacts|TestCustomerProjection|TestReorderEligibility\"",
+      "exit_code": 1,
+      "result": "expected_failure",
+      "summary": "Tests-first source failed to compile on the planned missing DeliveryFact, PickupFact, FulfilmentCommand, CustomerProjection, ReorderDecision, and decision functions. Elapsed 0.96s.",
+      "artifacts": [
+        "services/core/internal/orderlifecycle/fulfilment_test.go",
+        "services/core/internal/orderlifecycle/projection_test.go",
+        "services/core/internal/orderlifecycle/reorder_test.go",
+        "services/core/internal/orderlifecycle/testdata/fulfilment"
+      ]
+    },
+    {
+      "phase": "green",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestDecideDeliveryFacts|TestDecidePickupFacts|TestCustomerProjection|TestReorderEligibility\"",
+      "started_at": "2026-07-19T19:57:14.782287606Z",
+      "completed_at": "2026-07-19T19:57:16.553977116Z",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Focused fulfilment, projection, and reorder tests passed; package 0.010s, elapsed 1.76s, max RSS 91752 KiB.",
+      "artifacts": []
+    },
+    {
+      "phase": "cache_confirmation",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestDecideDeliveryFacts|TestDecidePickupFacts|TestCustomerProjection|TestReorderEligibility\"",
+      "started_at": "2026-07-19T19:57:31.908842775Z",
+      "completed_at": "2026-07-19T19:57:32.076852858Z",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The identical focused command reported (cached), elapsed 0.16s, max RSS 23540 KiB.",
+      "artifacts": []
+    },
+    {
+      "phase": "audit_red",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test -v ./internal/orderlifecycle -run \"TestDecideDeliveryFactsRejectsInvalidCommands|TestDecidePickupFactsRejectsInvalidCommands\"",
+      "exit_code": 1,
+      "result": "expected_failure",
+      "summary": "The audit reproduced two missing invalid-pair guards: pay-at-pickup delivery and COD pickup could complete. All other invalid producer, payload, version, mode, prerequisite, and terminal replay cases passed. Elapsed 1.12s.",
+      "artifacts": []
+    },
+    {
+      "phase": "audit_green",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestDecideDeliveryFacts|TestDecidePickupFacts|TestCustomerProjection|TestReorderEligibility|TestFulfilmentFixtures\"",
+      "started_at": "2026-07-19T20:02:17.080113006Z",
+      "completed_at": "2026-07-19T20:02:18.200982159Z",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The repaired immutable-mode validation plus sequential delivery and pay-at-pickup fixture flows passed; package 0.010s, elapsed 1.11s, max RSS 91304 KiB.",
+      "artifacts": []
+    },
+    {
+      "phase": "integrity",
+      "command": "sha256sum each sorted Plan 07 owned path and the complete internal/orderlifecycle package on both the local worktree and worker",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "All nine owned-file hashes matched. The owned manifest was 7117a0687b4d10b227750a6ffec943cd5f6a4202bd30d04bb085f064b542158c. All 31 package-file hashes matched, with package manifest 386e51ced28aceed743c6088b6e614d9d6e74ab348d9e1f8ddcab569bbf1b561.",
+      "artifacts": [
+        "/tmp/v2-003-plan07-owned-manifest.txt",
+        "/tmp/v2-003-plan07-manifest.txt"
+      ]
+    },
+    {
+      "phase": "final_gofmt",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && unformatted=$(gofmt -l internal/orderlifecycle/*.go); test -z \"$unformatted\"",
+      "started_at": "2026-07-19T20:04:16.414479266Z",
+      "completed_at": "2026-07-19T20:04:16.464522601Z",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "gofmt reported no files; elapsed 0.04s, max RSS 6284 KiB.",
+      "artifacts": []
+    },
+    {
+      "phase": "final_test",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -count=1",
+      "started_at": "2026-07-19T20:04:16.468305953Z",
+      "completed_at": "2026-07-19T20:04:16.845862707Z",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Fresh full-package tests passed; package 0.011s, elapsed 0.37s, max RSS 84148 KiB.",
+      "artifacts": []
+    },
+    {
+      "phase": "final_vet",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go vet ./internal/orderlifecycle",
+      "started_at": "2026-07-19T20:04:16.849707058Z",
+      "completed_at": "2026-07-19T20:04:17.117828403Z",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "go vet reported no findings; elapsed 0.26s, max RSS 23036 KiB.",
+      "artifacts": []
+    },
+    {
+      "phase": "binding",
+      "command": "git diff --check",
+      "execution": "local_git_only",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "No whitespace errors were reported in the V2-003 worktree.",
+      "artifacts": []
+    }
+  ]
+}

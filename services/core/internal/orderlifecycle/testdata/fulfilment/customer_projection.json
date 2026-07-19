@@ -1,0 +1,8 @@
+{
+  "state": "scheduled",
+  "refund_state": "refund_pending",
+  "status": "Scheduled",
+  "refund_status": "Refund pending",
+  "can_cancel": true,
+  "can_reorder": true
+}
