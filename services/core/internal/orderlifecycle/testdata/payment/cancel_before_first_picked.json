@@ -1,0 +1,17 @@
+{
+  "name": "cancellation commits before first picked",
+  "initial_state": "scheduled",
+  "initial_payment_state": "captured",
+  "expires_at": "2026-07-19T12:10:00Z",
+  "steps": [
+    {
+      "kind": "cancel",
+      "occurred_at": "2026-07-19T12:05:00Z",
+      "accepted": true,
+      "state": "cancelled",
+      "payment_state": "captured",
+      "captured_paise": 2500,
+      "refund_trigger": "customer_cancel_before_first_picked"
+    }
+  ]
+}

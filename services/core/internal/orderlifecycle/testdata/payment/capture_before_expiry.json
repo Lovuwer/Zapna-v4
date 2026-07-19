@@ -1,0 +1,22 @@
+{
+  "name": "capture commits before expiry",
+  "initial_state": "awaiting_payment",
+  "initial_payment_state": "awaiting_capture",
+  "expires_at": "2026-07-19T12:10:00Z",
+  "steps": [
+    {
+      "kind": "capture",
+      "occurred_at": "2026-07-19T12:09:59Z",
+      "accepted": true,
+      "state": "scheduled",
+      "payment_state": "captured",
+      "captured_paise": 2500
+    },
+    {
+      "kind": "expire",
+      "occurred_at": "2026-07-19T12:10:00Z",
+      "accepted": false,
+      "rejection_code": "state.invalid_transition"
+    }
+  ]
+}

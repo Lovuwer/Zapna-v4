@@ -1,0 +1,24 @@
+{
+  "name": "expiry commits before delayed capture",
+  "initial_state": "awaiting_payment",
+  "initial_payment_state": "awaiting_capture",
+  "expires_at": "2026-07-19T12:10:00Z",
+  "steps": [
+    {
+      "kind": "expire",
+      "occurred_at": "2026-07-19T12:10:00Z",
+      "accepted": true,
+      "state": "payment_expired",
+      "payment_state": "awaiting_capture"
+    },
+    {
+      "kind": "capture",
+      "occurred_at": "2026-07-19T12:11:00Z",
+      "accepted": true,
+      "state": "payment_expired",
+      "payment_state": "captured",
+      "captured_paise": 2500,
+      "refund_trigger": "late_capture_after_closed_order"
+    }
+  ]
+}
