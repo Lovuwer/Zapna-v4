@@ -64,8 +64,39 @@ func (f OrderFacts) Validate() error {
 		return errors.New("allocated refund paise cannot be negative")
 	case f.AllocatedRefundPaise > f.CapturedPaise:
 		return errors.New("allocated refund paise exceeds captured paise")
-	case f.State == StateAwaitingPayment && f.ExpiresAt == nil:
+	case f.State == StateAwaitingPayment && (f.ExpiresAt == nil || f.ExpiresAt.IsZero()):
 		return errors.New("awaiting payment expiry is required")
+	}
+
+	switch f.State {
+	case StateAwaitingPayment, StateConfirmed, StateScheduled, StatePicking, StatePacked,
+		StateRiderAccepted, StateOutForDelivery, StateReadyForPickup, StateDelivered,
+		StateCollected, StatePaymentExpired, StateCancelled, StateDeliveryFailed, StateUnableToFulfil:
+	default:
+		return errors.New("unknown order state")
+	}
+	switch f.PaymentMode {
+	case PaymentModeRazorpay, PaymentModeCOD, PaymentModePayAtPickup:
+	default:
+		return errors.New("unknown payment mode")
+	}
+	switch f.PaymentState {
+	case PaymentStateNotRequired, PaymentStateAwaitingCapture, PaymentStateCaptured, PaymentStateFailed:
+	default:
+		return errors.New("unknown payment state")
+	}
+	switch f.RefundState {
+	case RefundStateNone, RefundStatePending, RefundStateRefunded, RefundStateFailed:
+	default:
+		return errors.New("unknown refund state")
+	}
+	switch f.FulfilmentMode {
+	case FulfilmentModeDelivery, FulfilmentModePickup:
+	default:
+		return errors.New("unknown fulfilment mode")
+	}
+	if len(f.Lines) == 0 {
+		return errors.New("at least one line is required")
 	}
 
 	lineIDs := make(map[string]struct{}, len(f.Lines))
@@ -73,12 +104,19 @@ func (f OrderFacts) Validate() error {
 		switch {
 		case strings.TrimSpace(line.LineID) == "":
 			return fmt.Errorf("line %d: line ID is required", i)
+		case line.Revision == 0:
+			return fmt.Errorf("line %q: revision is required", line.LineID)
 		case line.Quantity <= 0:
 			return fmt.Errorf("line %q: quantity must be positive", line.LineID)
 		case line.FrozenUnitPricePaise < 0:
 			return fmt.Errorf("line %q: frozen unit price paise cannot be negative", line.LineID)
 		case line.FrozenLineTotalPaise < 0:
 			return fmt.Errorf("line %q: frozen line total paise cannot be negative", line.LineID)
+		}
+		switch line.State {
+		case LineStatePending, LineStatePicked, LineStateUnavailable:
+		default:
+			return fmt.Errorf("line %q: unknown line state", line.LineID)
 		}
 		if _, exists := lineIDs[line.LineID]; exists {
 			return fmt.Errorf("duplicate line ID %q", line.LineID)

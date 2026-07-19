@@ -121,12 +121,16 @@ func TestDecisionValidate(t *testing.T) {
 		{"rejected with timeline", Decision{RejectionCode: ProblemStateInvalidTransition, Timeline: []StateTransition{{Next: StateCancelled}}}, "rejected decision"},
 		{"rejected with next state", Decision{RejectionCode: ProblemStateInvalidTransition, NextState: StateCancelled}, "rejected decision"},
 		{"missing outcome", Decision{}, "rejection code"},
+		{"accepted state without timeline", Decision{Accepted: true, NextState: StatePacked}, "without timeline"},
+		{"accepted projection without state", Decision{Accepted: true, Effects: []Effect{{Kind: EffectSetRefundState}}}, ""},
 		{"timeline final state mismatch", Decision{Accepted: true, NextState: StatePacked, Timeline: []StateTransition{{Next: StatePicking}}}, "final timeline state"},
 		{"broken timeline chain", Decision{Accepted: true, NextState: StatePacked, Timeline: []StateTransition{
 			{Previous: StateScheduled, Next: StatePicking},
 			{Previous: StateConfirmed, Next: StatePacked},
 		}}, "timeline chain"},
 		{"negative effect paise", Decision{Accepted: true, Effects: []Effect{{Kind: EffectDecreaseAmountDue, AmountPaise: -1}}}, "negative paise"},
+		{"zero due decrement", Decision{Accepted: true, Effects: []Effect{{Kind: EffectDecreaseAmountDue}}}, "positive decrement"},
+		{"zero nonmoney effect", Decision{Accepted: true, Effects: []Effect{{Kind: EffectReleaseWindow}}}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

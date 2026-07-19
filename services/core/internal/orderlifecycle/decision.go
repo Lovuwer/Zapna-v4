@@ -72,8 +72,14 @@ func (d Decision) Validate() error {
 		if effect.AmountPaise < 0 {
 			return fmt.Errorf("effect %d contains negative paise", i)
 		}
+		if effect.Kind == EffectDecreaseAmountDue && effect.AmountPaise == 0 {
+			return fmt.Errorf("effect %d requires a positive decrement", i)
+		}
 	}
 	if len(d.Timeline) == 0 {
+		if d.NextState != "" {
+			return errors.New("accepted state without timeline")
+		}
 		return nil
 	}
 	for i := 1; i < len(d.Timeline); i++ {

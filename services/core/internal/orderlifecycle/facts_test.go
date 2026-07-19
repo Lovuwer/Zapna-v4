@@ -112,6 +112,40 @@ func TestOrderFactsValidateRequiresAwaitingPaymentExpiry(t *testing.T) {
 	}
 }
 
+func TestOrderFactsValidateRejectsInvalidShapes(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		mutate func(*OrderFacts)
+		want   string
+	}{
+		{"unknown order state", func(f *OrderFacts) { f.State = "unknown" }, "order state"},
+		{"unknown payment mode", func(f *OrderFacts) { f.PaymentMode = "unknown" }, "payment mode"},
+		{"unknown payment state", func(f *OrderFacts) { f.PaymentState = "unknown" }, "payment state"},
+		{"unknown refund state", func(f *OrderFacts) { f.RefundState = "unknown" }, "refund state"},
+		{"unknown fulfilment mode", func(f *OrderFacts) { f.FulfilmentMode = "unknown" }, "fulfilment mode"},
+		{"no lines", func(f *OrderFacts) { f.Lines = nil }, "line is required"},
+		{"zero line revision", func(f *OrderFacts) { f.Lines[0].Revision = 0 }, "revision"},
+		{"unknown line state", func(f *OrderFacts) { f.Lines[0].State = "unknown" }, "line state"},
+		{"zero awaiting payment expiry", func(f *OrderFacts) {
+			zero := time.Time{}
+			f.ExpiresAt = &zero
+		}, "expiry"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			facts := validOrderFacts()
+			tt.mutate(&facts)
+			err := facts.Validate()
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("Validate() error = %v, want error containing %q", err, tt.want)
+			}
+		})
+	}
+}
+
 func TestOrderFactsExposeNoRawPIIFields(t *testing.T) {
 	t.Parallel()
 
