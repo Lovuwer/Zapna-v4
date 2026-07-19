@@ -22,7 +22,7 @@
       "started_at": "2026-07-19T22:00:32.454633249Z",
       "completed_at": "2026-07-19T22:00:32.865293115Z",
       "exit_code": 0,
-      "tested_source_sha": "5a8fb3c2a2f50f08ee66000c761f129aee0544a6",
+      "tested_source_sha": "cf6905dfcebd6ef6e83a6db4222b968e906b5db1",
       "summary": "Fresh delivery, pickup, completion, timestamp, customer projection, privacy, and reorder tests passed; package time 0.013s.",
       "artifacts": [
         "services/core/internal/orderlifecycle/fulfilment.go",
