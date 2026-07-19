@@ -41,6 +41,9 @@ func DecidePayment(order OrderFacts, command PaymentCommand) Decision {
 		if command.Fact == nil {
 			return reject(ProblemRequestValidationFailed)
 		}
+		if command.Meta.Producer != "v2-012" {
+			return reject(ProblemRequestValidationFailed)
+		}
 		if command.Fact.Kind == PaymentCaptureVerified && order.PaymentState == PaymentStateCaptured {
 			return reject(ProblemStateInvalidTransition)
 		}

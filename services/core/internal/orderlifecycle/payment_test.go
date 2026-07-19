@@ -38,10 +38,12 @@ func TestDecidePaymentCapture(t *testing.T) {
 	}
 
 	next := applyPaymentTestDecision(order, got)
-	if next.State != StateScheduled || next.PaymentState != PaymentStateCaptured ||
-		next.CapturedPaise != order.FrozenTotalPaise || next.WindowBooked != order.WindowBooked ||
-		!next.PickerTaskExists {
-		t.Fatalf("next snapshot = %#v", next)
+	wantNext := order
+	wantNext.State = StateScheduled
+	wantNext.PaymentState = PaymentStateCaptured
+	wantNext.CapturedPaise = order.FrozenTotalPaise
+	if !reflect.DeepEqual(next, wantNext) {
+		t.Fatalf("next snapshot = %#v, want %#v", next, wantNext)
 	}
 }
 
@@ -119,39 +121,34 @@ func TestDecidePaymentFailureAndRefundFacts(t *testing.T) {
 	now := time.Date(2026, 7, 19, 12, 5, 0, 0, time.UTC)
 
 	tests := []struct {
-		name        string
-		order       OrderFacts
-		fact        PaymentFact
-		wantPayment PaymentState
-		wantRefund  RefundState
+		name       string
+		order      OrderFacts
+		fact       PaymentFact
+		wantRefund RefundState
 	}{
 		{
-			name:        "capture failure is orthogonal to lifecycle",
-			order:       paymentTestOrder(now.Add(5 * time.Minute)),
-			fact:        PaymentFact{Kind: PaymentCaptureFailed},
-			wantPayment: PaymentStateFailed,
-			wantRefund:  RefundStateNone,
+			name:       "capture failure is orthogonal to lifecycle",
+			order:      paymentTestOrder(now.Add(5 * time.Minute)),
+			fact:       PaymentFact{Kind: PaymentCaptureFailed},
+			wantRefund: RefundStateNone,
 		},
 		{
-			name:        "refund pending",
-			order:       capturedPaymentTestOrder(),
-			fact:        PaymentFact{Kind: PaymentRefundPending, AmountPaise: 1250},
-			wantPayment: PaymentStateCaptured,
-			wantRefund:  RefundStatePending,
+			name:       "refund pending",
+			order:      capturedPaymentTestOrder(),
+			fact:       PaymentFact{Kind: PaymentRefundPending, AmountPaise: 1250},
+			wantRefund: RefundStatePending,
 		},
 		{
-			name:        "refund succeeded",
-			order:       capturedPaymentTestOrder(),
-			fact:        PaymentFact{Kind: PaymentRefundSucceeded, AmountPaise: 1250},
-			wantPayment: PaymentStateCaptured,
-			wantRefund:  RefundStateRefunded,
+			name:       "refund succeeded",
+			order:      capturedPaymentTestOrder(),
+			fact:       PaymentFact{Kind: PaymentRefundSucceeded, AmountPaise: 1250},
+			wantRefund: RefundStateRefunded,
 		},
 		{
-			name:        "refund failed",
-			order:       capturedPaymentTestOrder(),
-			fact:        PaymentFact{Kind: PaymentRefundFailed, AmountPaise: 1250},
-			wantPayment: PaymentStateCaptured,
-			wantRefund:  RefundStateFailed,
+			name:       "refund failed",
+			order:      capturedPaymentTestOrder(),
+			fact:       PaymentFact{Kind: PaymentRefundFailed, AmountPaise: 1250},
+			wantRefund: RefundStateFailed,
 		},
 	}
 
@@ -164,17 +161,53 @@ func TestDecidePaymentFailureAndRefundFacts(t *testing.T) {
 				Meta: paymentTestMeta(tt.order, now, true),
 				Fact: &tt.fact,
 			})
-			if !got.Accepted || got.NextState != "" || len(got.Timeline) != 0 || len(got.Effects) != 1 {
-				t.Fatalf("DecidePayment() = %#v", got)
+			wantDecision := Decision{Accepted: true}
+			wantNext := tt.order
+			switch tt.fact.Kind {
+			case PaymentCaptureFailed:
+				wantDecision.Effects = []Effect{{
+					Kind:         EffectSetPaymentState,
+					PaymentState: PaymentStateFailed,
+				}}
+				wantNext.PaymentState = PaymentStateFailed
+			case PaymentRefundPending, PaymentRefundSucceeded, PaymentRefundFailed:
+				wantDecision.Effects = []Effect{{
+					Kind:        EffectSetRefundState,
+					RefundState: tt.wantRefund,
+				}}
+				wantNext.RefundState = tt.wantRefund
+			}
+			if !reflect.DeepEqual(got, wantDecision) {
+				t.Fatalf("DecidePayment() = %#v, want %#v", got, wantDecision)
 			}
 			next := applyPaymentTestDecision(tt.order, got)
-			if next.State != tt.order.State || next.PaymentState != tt.wantPayment || next.RefundState != tt.wantRefund {
-				t.Fatalf("next snapshot = %#v", next)
-			}
-			if got.Effects[0].Kind == EffectRequestRefundIntent {
-				t.Fatalf("provider result must not request another refund: %#v", got)
+			if !reflect.DeepEqual(next, wantNext) {
+				t.Fatalf("next snapshot = %#v, want %#v", next, wantNext)
 			}
 		})
+	}
+}
+
+func TestDecidePaymentRejectsWrongProducer(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 7, 19, 12, 5, 0, 0, time.UTC)
+	order := paymentTestOrder(now.Add(5 * time.Minute))
+	before := order
+	meta := paymentTestMeta(order, now, true)
+	meta.Producer = "v2-068"
+
+	got := DecidePayment(order, PaymentCommand{
+		Kind: PaymentApplyFact,
+		Meta: meta,
+		Fact: &PaymentFact{Kind: PaymentCaptureVerified, AmountPaise: order.FrozenTotalPaise},
+	})
+
+	want := Decision{RejectionCode: ProblemRequestValidationFailed}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("DecidePayment() = %#v, want %#v", got, want)
+	}
+	if !reflect.DeepEqual(order, before) {
+		t.Fatalf("rejected payment fact changed snapshot: before=%#v after=%#v", before, order)
 	}
 }
 
@@ -535,7 +568,11 @@ func TestDecidePaymentExpiryAcceptsFailedCaptureProjection(t *testing.T) {
 
 	got := DecidePayment(order, PaymentCommand{
 		Kind: PaymentExpire,
-		Meta: paymentTestMeta(order, expiresAt, false),
+		Meta: func() FactMetadata {
+			meta := paymentTestMeta(order, expiresAt, false)
+			meta.Producer = "v2-068"
+			return meta
+		}(),
 	})
 	if !got.Accepted || got.NextState != StatePaymentExpired {
 		t.Fatalf("DecidePayment() = %#v, want accepted payment_expired", got)
