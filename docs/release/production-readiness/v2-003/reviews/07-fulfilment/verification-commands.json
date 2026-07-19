@@ -12,6 +12,7 @@
     "remote_repo": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387",
     "remote_git_base_sha": "371c38784ee0fd36a605e6d319a556f275f8c4a2",
     "local_base_sha": "5783c1bab7d517555dd324db9d6144927010d2fe",
+    "reviewed_head_sha": "e53688b83ea56440ce25a677f65a012b0256fa9b",
     "owned_source_manifest_sha256": "7117a0687b4d10b227750a6ffec943cd5f6a4202bd30d04bb085f064b542158c",
     "package_source_manifest_sha256": "386e51ced28aceed743c6088b6e614d9d6e74ab348d9e1f8ddcab569bbf1b561",
     "cache_state": {
