@@ -2339,6 +2339,34 @@ test("V2-033 readiness accepts a complete checkout-bound trusted evidence set", 
   assert.deepEqual(checks.filter((check) => check.status === "fail"), []);
 });
 
+test("V2-033 signed final review binds the ledger and gate artifacts", async () => {
+  for (const target of ["ledger", "gate-and-ledger"]) {
+    const root = await mkdtemp(join(tmpdir(), `zapna-v2033-signed-${target}-`));
+    const fixture = await writeV2033ReadinessFixture(root);
+    const ledgerPath = "docs/release/production-readiness/v2-033/verification-commands.json";
+    const ledger = JSON.parse(await readFile(join(root, ledgerPath), "utf8"));
+
+    if (target === "ledger") {
+      ledger.commands[0].summary = "changed after independent review with failed=0";
+    } else {
+      const gatePath = "docs/release/production-readiness/v2-033/evidence/observability-gate.json";
+      const gate = JSON.parse(await readFile(join(root, gatePath), "utf8"));
+      gate.checks[0].message = "Changed after independent review.";
+      await writeJson(root, gatePath, gate);
+      const entry = ledger.commands.find((candidate) => candidate.command.includes("repo:observability"));
+      entry.artifact_sha256 = `sha256:${createHash("sha256").update(await readFile(join(root, gatePath))).digest("hex")}`;
+    }
+    await writeJson(root, ledgerPath, ledger);
+
+    const checks = await readiness.buildV2033EvidenceChecks(root, {
+      packetPath: fixture.packetPath,
+      currentCheckout: fixture.checkout,
+      ...fixture.authorityOptions,
+    });
+    assert.equal(checks.find((check) => check.code === "V2-033-FINAL-REVIEW")?.status, "fail", target);
+  }
+});
+
 test("V2-033 checkout stamp ignores only the signed packet digest cycle", async () => {
   const root = await mkdtemp(join(tmpdir(), "zapna-v2033-checkout-cycle-"));
   for (const args of [
@@ -2796,9 +2824,15 @@ async function writeV2033ExternalAuthority(root, checkout, values, options) {
 async function writeV2033ReviewAuthority(root, checkout, packetPath, options) {
   const protectedRoot = await mkdtemp(join(tmpdir(), "zapna-v2033-protected-review-"));
   if (process.platform !== "win32") await chmod(protectedRoot, 0o700);
-  const reviewPath = "docs/release/production-readiness/v2-033/reviews/21-production-readiness/review.md";
   const artifacts = [];
-  for (const [kind, path] of [["review", reviewPath], ["packet", packetPath]]) {
+  for (const [kind, path] of [
+    ["review", "docs/release/production-readiness/v2-033/reviews/21-production-readiness/review.md"],
+    ["packet", packetPath],
+    ["verification_ledger", "docs/release/production-readiness/v2-033/verification-commands.json"],
+    ["observability_gate", "docs/release/production-readiness/v2-033/evidence/observability-gate.json"],
+    ["security_gate", "docs/release/production-readiness/v2-033/evidence/security-gate.json"],
+    ["forbidden_scope_gate", "docs/release/production-readiness/v2-033/evidence/source-truth-forbidden-scope.json"],
+  ]) {
     const bytes = await readFile(join(root, path));
     artifacts.push({
       kind,

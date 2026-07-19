@@ -2145,7 +2145,14 @@ function v2033VerifyFinalReviewAuthority(root, packetPath, config) {
       schemaVersion: "zapna.trusted-review-attestation.v1",
       specId: "V2-033",
       purpose: "independent_final_review",
-      artifactKinds: ["review", "packet"],
+      artifactKinds: [
+        "review",
+        "packet",
+        "verification_ledger",
+        "observability_gate",
+        "security_gate",
+        "forbidden_scope_gate",
+      ],
       additionalManifestKeys: [
         "reviewer_subject",
         "implementation_owner_subject",
@@ -2156,6 +2163,10 @@ function v2033VerifyFinalReviewAuthority(root, packetPath, config) {
       expectedArtifactPaths: {
         review: join(root, V2_033_FINAL_REVIEW_PATH),
         packet: join(root, packetPath),
+        verification_ledger: join(root, V2_033_VERIFICATION_PATH),
+        observability_gate: join(root, V2_033_GATE_EVIDENCE.observability),
+        security_gate: join(root, V2_033_GATE_EVIDENCE.security),
+        forbidden_scope_gate: join(root, V2_033_GATE_EVIDENCE.forbidden),
       },
     });
   } catch {
