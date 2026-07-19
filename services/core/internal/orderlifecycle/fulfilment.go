@@ -81,7 +81,9 @@ func decideDelivery(order OrderFacts, command FulfilmentCommand) Decision {
 		}
 	case DeliveryDelivered:
 		if order.State == StateOutForDelivery &&
-			(order.PaymentMode != PaymentModeCOD || order.CODCollectedAt != nil) {
+			(order.PaymentMode != PaymentModeCOD ||
+				(order.CODCollectedAt != nil && !order.CODCollectedAt.IsZero() &&
+					!order.CODCollectedAt.After(command.Meta.OccurredAt))) {
 			return accept(StateDelivered, []StateTransition{{
 				Previous: StateOutForDelivery,
 				Next:     StateDelivered,
@@ -113,7 +115,9 @@ func decidePickup(order OrderFacts, command FulfilmentCommand) Decision {
 		}
 	case PickupCollected:
 		if order.State == StateReadyForPickup &&
-			(order.PaymentMode != PaymentModePayAtPickup || order.PickupPaymentReceivedAt != nil) {
+			(order.PaymentMode != PaymentModePayAtPickup ||
+				(order.PickupPaymentReceivedAt != nil && !order.PickupPaymentReceivedAt.IsZero() &&
+					!order.PickupPaymentReceivedAt.After(command.Meta.OccurredAt))) {
 			return accept(StateCollected, []StateTransition{{
 				Previous: StateReadyForPickup,
 				Next:     StateCollected,

@@ -249,6 +249,91 @@ func TestFulfilmentTimestampSnapshots(t *testing.T) {
 	}
 }
 
+func TestDecideCompletionRejectsInvalidReceiptTimes(t *testing.T) {
+	t.Parallel()
+	at := fulfilmentTestTime()
+	zero := time.Time{}
+	future := at.Add(time.Second)
+
+	tests := []struct {
+		name    string
+		order   OrderFacts
+		command func(OrderFacts) FulfilmentCommand
+	}{
+		{
+			name: "COD zero collection timestamp",
+			order: func() OrderFacts {
+				order := fulfilmentTestOrder(FulfilmentModeDelivery, PaymentModeCOD, StateOutForDelivery)
+				order.CODCollectedAt = &zero
+				return order
+			}(),
+			command: func(order OrderFacts) FulfilmentCommand {
+				return FulfilmentCommand{
+					Meta:     fulfilmentMeta(order, "v2-028", at),
+					Delivery: &DeliveryFact{Kind: DeliveryDelivered},
+				}
+			},
+		},
+		{
+			name: "COD collection after delivery fact",
+			order: func() OrderFacts {
+				order := fulfilmentTestOrder(FulfilmentModeDelivery, PaymentModeCOD, StateOutForDelivery)
+				order.CODCollectedAt = &future
+				return order
+			}(),
+			command: func(order OrderFacts) FulfilmentCommand {
+				return FulfilmentCommand{
+					Meta:     fulfilmentMeta(order, "v2-028", at),
+					Delivery: &DeliveryFact{Kind: DeliveryDelivered},
+				}
+			},
+		},
+		{
+			name: "pay-at-pickup zero receipt timestamp",
+			order: func() OrderFacts {
+				order := fulfilmentTestOrder(FulfilmentModePickup, PaymentModePayAtPickup, StateReadyForPickup)
+				order.PickupPaymentReceivedAt = &zero
+				return order
+			}(),
+			command: func(order OrderFacts) FulfilmentCommand {
+				return FulfilmentCommand{
+					Meta:   fulfilmentMeta(order, "v2-016", at),
+					Pickup: &PickupFact{Kind: PickupCollected},
+				}
+			},
+		},
+		{
+			name: "pay-at-pickup receipt after collection fact",
+			order: func() OrderFacts {
+				order := fulfilmentTestOrder(FulfilmentModePickup, PaymentModePayAtPickup, StateReadyForPickup)
+				order.PickupPaymentReceivedAt = &future
+				return order
+			}(),
+			command: func(order OrderFacts) FulfilmentCommand {
+				return FulfilmentCommand{
+					Meta:   fulfilmentMeta(order, "v2-016", at),
+					Pickup: &PickupFact{Kind: PickupCollected},
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			before := cloneFulfilmentOrder(tt.order)
+			got := DecideFulfilment(tt.order, tt.command(tt.order))
+			if want := reject(ProblemStateInvalidTransition); !reflect.DeepEqual(got, want) {
+				t.Fatalf("DecideFulfilment() = %#v, want %#v", got, want)
+			}
+			if !reflect.DeepEqual(tt.order, before) {
+				t.Fatalf("rejected completion mutated snapshot: %#v", tt.order)
+			}
+		})
+	}
+}
+
 func TestFulfilmentFixtures(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"delivery.json", "pickup.json"} {
@@ -359,7 +444,17 @@ func completionDecision(previous, next OrderState, reason, kind string) Decision
 func cloneFulfilmentOrder(order OrderFacts) OrderFacts {
 	order.Lines = append([]LineFacts(nil), order.Lines...)
 	order.Timeline = append([]StatusEventFacts(nil), order.Timeline...)
+	order.CODCollectedAt = cloneFulfilmentTime(order.CODCollectedAt)
+	order.PickupPaymentReceivedAt = cloneFulfilmentTime(order.PickupPaymentReceivedAt)
 	return order
+}
+
+func cloneFulfilmentTime(value *time.Time) *time.Time {
+	if value == nil {
+		return nil
+	}
+	cloned := *value
+	return &cloned
 }
 
 func applyFulfilmentTestDecision(order OrderFacts, decision Decision) OrderFacts {

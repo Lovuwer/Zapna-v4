@@ -15,6 +15,9 @@
     "reviewed_head_sha": "e53688b83ea56440ce25a677f65a012b0256fa9b",
     "owned_source_manifest_sha256": "7117a0687b4d10b227750a6ffec943cd5f6a4202bd30d04bb085f064b542158c",
     "package_source_manifest_sha256": "386e51ced28aceed743c6088b6e614d9d6e74ab348d9e1f8ddcab569bbf1b561",
+    "review_repair_base_sha": "e0622422b2c8242c87353d1fb11d874cbd441b84",
+    "review_repair_owned_source_manifest_sha256": "819a7b160efd5f578531198f749c31b824c2fafa4cc55502d72249c3d55b4c7c",
+    "review_repair_package_source_manifest_sha256": "c5d16ba9e947a256a0822455a872e6541762d9904fd8a6a7b04de9187e9dcfb4",
     "cache_state": {
       "gomodcache": "/home/jtkongogle25_gmail_com/go/pkg/mod",
       "gomodcache_size": "7.1G",
@@ -23,6 +26,9 @@
       "focused_green_elapsed_seconds": 1.76,
       "identical_focused_elapsed_seconds": 0.16,
       "identical_command_reported_cached": true,
+      "review_repair_focused_elapsed_seconds": 1.11,
+      "review_repair_cached_elapsed_seconds": 0.17,
+      "review_repair_identical_command_reported_cached": true,
       "buildkit_cache_size": "24.85G",
       "typescript": "not_applicable",
       "observation": "Retained Go module, compiler, test-result, and BuildKit caches remained enabled. No cache was cleaned, no dependency was reinstalled, and no local Go, Node, TypeScript, Docker, build, or test command ran. Plan 07 contains no TypeScript imports or TypeScript-owned files."
@@ -128,6 +134,79 @@
       "exit_code": 0,
       "result": "passed",
       "summary": "No whitespace errors were reported in the V2-003 worktree.",
+      "artifacts": []
+    },
+    {
+      "phase": "review_repair_red",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test -v ./internal/orderlifecycle -run TestDecideCompletionRejectsInvalidReceiptTimes",
+      "started_at": "2026-07-19T20:14:54.597531146Z",
+      "completed_at": "2026-07-19T20:14:55.704651871Z",
+      "exit_code": 1,
+      "result": "expected_failure",
+      "summary": "All four tests proved that COD delivery and pay-at-pickup collection incorrectly accepted zero receipt timestamps and receipt timestamps after the completion fact. Each expected the exact state.invalid_transition rejection with zero effects. Package 0.004s, elapsed 1.10s, max RSS 92084 KiB.",
+      "artifacts": [
+        "services/core/internal/orderlifecycle/fulfilment_test.go"
+      ]
+    },
+    {
+      "phase": "review_repair_green",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestDecideCompletionRejectsInvalidReceiptTimes|TestFulfilmentTimestampSnapshots|TestDecideDeliveryFacts|TestDecidePickupFacts\"",
+      "started_at": "2026-07-19T20:15:37.491328454Z",
+      "completed_at": "2026-07-19T20:15:38.607850432Z",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The receipt chronology repair, exact receipt projection effects, delivery facts, and pickup facts passed; package 0.009s, elapsed 1.11s, max RSS 91628 KiB.",
+      "artifacts": []
+    },
+    {
+      "phase": "review_repair_cache_confirmation",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestDecideCompletionRejectsInvalidReceiptTimes|TestFulfilmentTimestampSnapshots|TestDecideDeliveryFacts|TestDecidePickupFacts\"",
+      "started_at": "2026-07-19T20:15:54.570293731Z",
+      "completed_at": "2026-07-19T20:15:54.744258763Z",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The identical focused command reported (cached), elapsed 0.17s, max RSS 23524 KiB.",
+      "artifacts": []
+    },
+    {
+      "phase": "review_repair_integrity",
+      "command": "sha256sum each sorted Plan 07 owned path and the complete internal/orderlifecycle package on both the local worktree and worker",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "All nine owned-file hashes matched with manifest 819a7b160efd5f578531198f749c31b824c2fafa4cc55502d72249c3d55b4c7c. All 31 package-file hashes matched with manifest c5d16ba9e947a256a0822455a872e6541762d9904fd8a6a7b04de9187e9dcfb4.",
+      "artifacts": [
+        "/tmp/v2-003-plan08-owned-manifest.txt",
+        "/tmp/v2-003-plan08-package-manifest.txt"
+      ]
+    },
+    {
+      "phase": "review_repair_final_gofmt",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && unformatted=$(gofmt -l internal/orderlifecycle/*.go); test -z \"$unformatted\"",
+      "started_at": "2026-07-19T20:17:32.504925427Z",
+      "completed_at": "2026-07-19T20:17:32.543268292Z",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "gofmt reported no files; elapsed 0.03s, max RSS 6468 KiB.",
+      "artifacts": []
+    },
+    {
+      "phase": "review_repair_final_test",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -count=1",
+      "started_at": "2026-07-19T20:17:32.547021376Z",
+      "completed_at": "2026-07-19T20:17:32.923075501Z",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Fresh full-package tests passed; package 0.010s, elapsed 0.37s, max RSS 84688 KiB.",
+      "artifacts": []
+    },
+    {
+      "phase": "review_repair_final_vet",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go vet ./internal/orderlifecycle",
+      "started_at": "2026-07-19T20:17:32.926754016Z",
+      "completed_at": "2026-07-19T20:17:33.161825466Z",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "go vet reported no findings; elapsed 0.23s, max RSS 23872 KiB.",
       "artifacts": []
     }
   ]
