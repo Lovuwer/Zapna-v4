@@ -16,6 +16,7 @@
     "owned_source_manifest_sha256": "7117a0687b4d10b227750a6ffec943cd5f6a4202bd30d04bb085f064b542158c",
     "package_source_manifest_sha256": "386e51ced28aceed743c6088b6e614d9d6e74ab348d9e1f8ddcab569bbf1b561",
     "review_repair_base_sha": "e0622422b2c8242c87353d1fb11d874cbd441b84",
+    "review_repair_head_sha": "8b24999bac9ed54905058e7c9bae872ceeaf5885",
     "review_repair_owned_source_manifest_sha256": "819a7b160efd5f578531198f749c31b824c2fafa4cc55502d72249c3d55b4c7c",
     "review_repair_package_source_manifest_sha256": "c5d16ba9e947a256a0822455a872e6541762d9904fd8a6a7b04de9187e9dcfb4",
     "cache_state": {
