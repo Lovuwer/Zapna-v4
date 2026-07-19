@@ -661,7 +661,7 @@
               {
                 "LineID": "line-1",
                 "ProductName": "Rice",
-                "Revision": 2,
+                "Revision": 1,
                 "State": "picked",
                 "Quantity": 1,
                 "FrozenUnitPricePaise": 2000,
@@ -715,7 +715,7 @@
               {
                 "LineID": "line-1",
                 "ProductName": "Rice",
-                "Revision": 2,
+                "Revision": 1,
                 "State": "picked",
                 "Quantity": 1,
                 "FrozenUnitPricePaise": 2000,

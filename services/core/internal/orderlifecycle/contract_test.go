@@ -146,7 +146,6 @@ func applyContractDecision(order ol.OrderFacts, decision ol.Decision, step contr
 			for i := range order.Lines {
 				if order.Lines[i].LineID == effect.LineID {
 					order.Lines[i].State = effect.LineState
-					order.Lines[i].Revision++
 				}
 			}
 		case ol.EffectSetPaymentState:

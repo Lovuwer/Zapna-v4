@@ -41,7 +41,7 @@
             "WindowBooked":true,"FrozenTotalPaise":3500,"FrozenDeliveryFeePaise":500,
             "AmountDuePaise":3500,"CapturedPaise":3500,"AllocatedRefundPaise":0,
             "Lines":[
-              {"LineID":"line-1","ProductName":"Rice","Revision":2,"State":"unavailable","Quantity":1,"FrozenUnitPricePaise":1000,"FrozenLineTotalPaise":1000},
+              {"LineID":"line-1","ProductName":"Rice","Revision":1,"State":"unavailable","Quantity":1,"FrozenUnitPricePaise":1000,"FrozenLineTotalPaise":1000},
               {"LineID":"line-2","ProductName":"Dal","Revision":1,"State":"pending","Quantity":1,"FrozenUnitPricePaise":2000,"FrozenLineTotalPaise":2000}
             ],
             "Timeline":[]
@@ -74,8 +74,8 @@
             "WindowBooked":false,"FrozenTotalPaise":3500,"FrozenDeliveryFeePaise":500,
             "AmountDuePaise":3500,"CapturedPaise":3500,"AllocatedRefundPaise":0,
             "Lines":[
-              {"LineID":"line-1","ProductName":"Rice","Revision":2,"State":"unavailable","Quantity":1,"FrozenUnitPricePaise":1000,"FrozenLineTotalPaise":1000},
-              {"LineID":"line-2","ProductName":"Dal","Revision":2,"State":"unavailable","Quantity":1,"FrozenUnitPricePaise":2000,"FrozenLineTotalPaise":2000}
+              {"LineID":"line-1","ProductName":"Rice","Revision":1,"State":"unavailable","Quantity":1,"FrozenUnitPricePaise":1000,"FrozenLineTotalPaise":1000},
+              {"LineID":"line-2","ProductName":"Dal","Revision":1,"State":"unavailable","Quantity":1,"FrozenUnitPricePaise":2000,"FrozenLineTotalPaise":2000}
             ],
             "Timeline":[{"OccurredAt":"2026-07-19T13:06:00Z","Previous":"picking","Next":"unable_to_fulfil","Reason":"picker.all_lines_unavailable"}]
           }
@@ -113,7 +113,7 @@
             "ExpiresAt":null,"FirstPickedAt":"2026-07-19T13:00:00Z","CODCollectedAt":null,"PickupPaymentReceivedAt":null,"PickingReleaseAt":"2026-07-19T13:00:00Z",
             "PickerTaskExists":true,"WindowBooked":true,"FrozenTotalPaise":3500,"FrozenDeliveryFeePaise":500,"AmountDuePaise":2500,"CapturedPaise":0,"AllocatedRefundPaise":0,
             "Lines":[
-              {"LineID":"line-1","ProductName":"Rice","Revision":2,"State":"unavailable","Quantity":1,"FrozenUnitPricePaise":1000,"FrozenLineTotalPaise":1000},
+              {"LineID":"line-1","ProductName":"Rice","Revision":1,"State":"unavailable","Quantity":1,"FrozenUnitPricePaise":1000,"FrozenLineTotalPaise":1000},
               {"LineID":"line-2","ProductName":"Dal","Revision":1,"State":"picked","Quantity":1,"FrozenUnitPricePaise":2000,"FrozenLineTotalPaise":2000}
             ],"Timeline":[]
           }
@@ -127,7 +127,7 @@
             "ExpiresAt":null,"FirstPickedAt":"2026-07-19T13:00:00Z","CODCollectedAt":null,"PickupPaymentReceivedAt":null,"PickingReleaseAt":"2026-07-19T13:00:00Z",
             "PickerTaskExists":true,"WindowBooked":true,"FrozenTotalPaise":3500,"FrozenDeliveryFeePaise":500,"AmountDuePaise":2500,"CapturedPaise":0,"AllocatedRefundPaise":0,
             "Lines":[
-              {"LineID":"line-1","ProductName":"Rice","Revision":2,"State":"unavailable","Quantity":1,"FrozenUnitPricePaise":1000,"FrozenLineTotalPaise":1000},
+              {"LineID":"line-1","ProductName":"Rice","Revision":1,"State":"unavailable","Quantity":1,"FrozenUnitPricePaise":1000,"FrozenLineTotalPaise":1000},
               {"LineID":"line-2","ProductName":"Dal","Revision":1,"State":"picked","Quantity":1,"FrozenUnitPricePaise":2000,"FrozenLineTotalPaise":2000}
             ],"Timeline":[{"OccurredAt":"2026-07-19T13:10:00Z","Previous":"picking","Next":"packed","Reason":"picker.packed"}]
           }
@@ -141,7 +141,7 @@
             "ExpiresAt":null,"FirstPickedAt":"2026-07-19T13:00:00Z","CODCollectedAt":null,"PickupPaymentReceivedAt":null,"PickingReleaseAt":"2026-07-19T13:00:00Z",
             "PickerTaskExists":true,"WindowBooked":true,"FrozenTotalPaise":3500,"FrozenDeliveryFeePaise":500,"AmountDuePaise":2500,"CapturedPaise":0,"AllocatedRefundPaise":0,
             "Lines":[
-              {"LineID":"line-1","ProductName":"Rice","Revision":2,"State":"unavailable","Quantity":1,"FrozenUnitPricePaise":1000,"FrozenLineTotalPaise":1000},
+              {"LineID":"line-1","ProductName":"Rice","Revision":1,"State":"unavailable","Quantity":1,"FrozenUnitPricePaise":1000,"FrozenLineTotalPaise":1000},
               {"LineID":"line-2","ProductName":"Dal","Revision":1,"State":"picked","Quantity":1,"FrozenUnitPricePaise":2000,"FrozenLineTotalPaise":2000}
             ],"Timeline":[
               {"OccurredAt":"2026-07-19T13:10:00Z","Previous":"picking","Next":"packed","Reason":"picker.packed"},
@@ -158,7 +158,7 @@
             "ExpiresAt":null,"FirstPickedAt":"2026-07-19T13:00:00Z","CODCollectedAt":null,"PickupPaymentReceivedAt":null,"PickingReleaseAt":"2026-07-19T13:00:00Z",
             "PickerTaskExists":true,"WindowBooked":true,"FrozenTotalPaise":3500,"FrozenDeliveryFeePaise":500,"AmountDuePaise":2500,"CapturedPaise":0,"AllocatedRefundPaise":0,
             "Lines":[
-              {"LineID":"line-1","ProductName":"Rice","Revision":2,"State":"unavailable","Quantity":1,"FrozenUnitPricePaise":1000,"FrozenLineTotalPaise":1000},
+              {"LineID":"line-1","ProductName":"Rice","Revision":1,"State":"unavailable","Quantity":1,"FrozenUnitPricePaise":1000,"FrozenLineTotalPaise":1000},
               {"LineID":"line-2","ProductName":"Dal","Revision":1,"State":"picked","Quantity":1,"FrozenUnitPricePaise":2000,"FrozenLineTotalPaise":2000}
             ],"Timeline":[
               {"OccurredAt":"2026-07-19T13:10:00Z","Previous":"picking","Next":"packed","Reason":"picker.packed"},
@@ -176,7 +176,7 @@
             "ExpiresAt":null,"FirstPickedAt":"2026-07-19T13:00:00Z","CODCollectedAt":null,"PickupPaymentReceivedAt":null,"PickingReleaseAt":"2026-07-19T13:00:00Z",
             "PickerTaskExists":true,"WindowBooked":true,"FrozenTotalPaise":3500,"FrozenDeliveryFeePaise":500,"AmountDuePaise":2500,"CapturedPaise":0,"AllocatedRefundPaise":0,
             "Lines":[
-              {"LineID":"line-1","ProductName":"Rice","Revision":2,"State":"unavailable","Quantity":1,"FrozenUnitPricePaise":1000,"FrozenLineTotalPaise":1000},
+              {"LineID":"line-1","ProductName":"Rice","Revision":1,"State":"unavailable","Quantity":1,"FrozenUnitPricePaise":1000,"FrozenLineTotalPaise":1000},
               {"LineID":"line-2","ProductName":"Dal","Revision":1,"State":"picked","Quantity":1,"FrozenUnitPricePaise":2000,"FrozenLineTotalPaise":2000}
             ],"Timeline":[
               {"OccurredAt":"2026-07-19T13:10:00Z","Previous":"picking","Next":"packed","Reason":"picker.packed"},
@@ -194,7 +194,7 @@
             "ExpiresAt":null,"FirstPickedAt":"2026-07-19T13:00:00Z","CODCollectedAt":"2026-07-19T13:26:00Z","PickupPaymentReceivedAt":null,"PickingReleaseAt":"2026-07-19T13:00:00Z",
             "PickerTaskExists":true,"WindowBooked":true,"FrozenTotalPaise":3500,"FrozenDeliveryFeePaise":500,"AmountDuePaise":2500,"CapturedPaise":0,"AllocatedRefundPaise":0,
             "Lines":[
-              {"LineID":"line-1","ProductName":"Rice","Revision":2,"State":"unavailable","Quantity":1,"FrozenUnitPricePaise":1000,"FrozenLineTotalPaise":1000},
+              {"LineID":"line-1","ProductName":"Rice","Revision":1,"State":"unavailable","Quantity":1,"FrozenUnitPricePaise":1000,"FrozenLineTotalPaise":1000},
               {"LineID":"line-2","ProductName":"Dal","Revision":1,"State":"picked","Quantity":1,"FrozenUnitPricePaise":2000,"FrozenLineTotalPaise":2000}
             ],"Timeline":[
               {"OccurredAt":"2026-07-19T13:10:00Z","Previous":"picking","Next":"packed","Reason":"picker.packed"},
@@ -212,7 +212,7 @@
             "ExpiresAt":null,"FirstPickedAt":"2026-07-19T13:00:00Z","CODCollectedAt":"2026-07-19T13:26:00Z","PickupPaymentReceivedAt":null,"PickingReleaseAt":"2026-07-19T13:00:00Z",
             "PickerTaskExists":true,"WindowBooked":true,"FrozenTotalPaise":3500,"FrozenDeliveryFeePaise":500,"AmountDuePaise":2500,"CapturedPaise":0,"AllocatedRefundPaise":0,
             "Lines":[
-              {"LineID":"line-1","ProductName":"Rice","Revision":2,"State":"unavailable","Quantity":1,"FrozenUnitPricePaise":1000,"FrozenLineTotalPaise":1000},
+              {"LineID":"line-1","ProductName":"Rice","Revision":1,"State":"unavailable","Quantity":1,"FrozenUnitPricePaise":1000,"FrozenLineTotalPaise":1000},
               {"LineID":"line-2","ProductName":"Dal","Revision":1,"State":"picked","Quantity":1,"FrozenUnitPricePaise":2000,"FrozenLineTotalPaise":2000}
             ],"Timeline":[
               {"OccurredAt":"2026-07-19T13:10:00Z","Previous":"picking","Next":"packed","Reason":"picker.packed"},
@@ -231,7 +231,7 @@
             "ExpiresAt":null,"FirstPickedAt":"2026-07-19T13:00:00Z","CODCollectedAt":"2026-07-19T13:26:00Z","PickupPaymentReceivedAt":null,"PickingReleaseAt":"2026-07-19T13:00:00Z",
             "PickerTaskExists":true,"WindowBooked":true,"FrozenTotalPaise":3500,"FrozenDeliveryFeePaise":500,"AmountDuePaise":2500,"CapturedPaise":0,"AllocatedRefundPaise":0,
             "Lines":[
-              {"LineID":"line-1","ProductName":"Rice","Revision":2,"State":"unavailable","Quantity":1,"FrozenUnitPricePaise":1000,"FrozenLineTotalPaise":1000},
+              {"LineID":"line-1","ProductName":"Rice","Revision":1,"State":"unavailable","Quantity":1,"FrozenUnitPricePaise":1000,"FrozenLineTotalPaise":1000},
               {"LineID":"line-2","ProductName":"Dal","Revision":1,"State":"picked","Quantity":1,"FrozenUnitPricePaise":2000,"FrozenLineTotalPaise":2000}
             ],"Timeline":[
               {"OccurredAt":"2026-07-19T13:10:00Z","Previous":"picking","Next":"packed","Reason":"picker.packed"},

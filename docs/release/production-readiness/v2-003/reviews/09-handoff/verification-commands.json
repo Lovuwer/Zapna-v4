@@ -2,13 +2,13 @@
   "schema_version": "1.0",
   "spec_id": "V2-003",
   "plan": "V2-003-09-contract-fixtures-integration-handoff-evidence",
-  "generated_at": "2026-07-19T20:44:01Z",
+  "generated_at": "2026-07-19T20:48:28Z",
   "base_sha": "999399c",
   "remote_repo": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387",
   "remote_checkout_sha": "371c38784ee0fd36a605e6d319a556f275f8c4a2",
   "source_binding": {
     "file_count": 6,
-    "manifest_sha256": "85295b668f0416f9f6a07e87a7512e5df4b98316c17d2f7512cbc17beb83dc38",
+    "manifest_sha256": "839cc6b87d4831bb2caba3d6a3eba07668247333717f81c6fbde54398d280102",
     "local_remote_hashes_match": true
   },
   "commands": [
@@ -47,6 +47,40 @@
       }
     },
     {
+      "phase": "revision_authority_repair_red",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run TestCrossSliceContractFixtures",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 1,
+      "result": "expected_failure",
+      "summary": "Removing the fixture harness's invented line-revision increment exposed three snapshots that still expected V2-068-owned persistence behavior.",
+      "package_seconds": 0.007
+    },
+    {
+      "phase": "revision_authority_repair_green",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run TestCrossSliceContractFixtures",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The public-interface harness now applies only explicitly published effects; line-version persistence remains V2-068-owned.",
+      "timing": {
+        "package_seconds": 0.006,
+        "elapsed_seconds": 0.40,
+        "max_rss_kib": 85248
+      }
+    },
+    {
+      "phase": "revision_authority_repair_cache_confirmation",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run TestCrossSliceContractFixtures",
+      "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed_cached",
+      "summary": "The identical repaired fixture command returned (cached).",
+      "timing": {
+        "elapsed_seconds": 0.17,
+        "max_rss_kib": 23764
+      }
+    },
+    {
       "phase": "gofmt",
       "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && unformatted=$(gofmt -l internal/orderlifecycle/*.go) && test -z \"$unformatted\"",
       "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
@@ -62,9 +96,9 @@
       "result": "passed",
       "summary": "The complete orderlifecycle package passed without using cached test results.",
       "timing": {
-        "package_seconds": 0.012,
-        "elapsed_seconds": 0.50,
-        "max_rss_kib": 89800
+        "package_seconds": 0.015,
+        "elapsed_seconds": 0.44,
+        "max_rss_kib": 86512
       }
     },
     {
@@ -75,8 +109,8 @@
       "result": "passed",
       "summary": "go vet completed with no findings.",
       "timing": {
-        "elapsed_seconds": 0.19,
-        "max_rss_kib": 23004
+        "elapsed_seconds": 0.23,
+        "max_rss_kib": 23804
       }
     },
     {
@@ -85,7 +119,7 @@
       "transport": "cloud worker plus local read-only hashing",
       "exit_code": 0,
       "result": "passed",
-      "summary": "All six local and remote source hashes matched; manifest SHA-256 is 85295b668f0416f9f6a07e87a7512e5df4b98316c17d2f7512cbc17beb83dc38."
+      "summary": "All six local and remote source hashes matched; manifest SHA-256 is 839cc6b87d4831bb2caba3d6a3eba07668247333717f81c6fbde54398d280102."
     },
     {
       "phase": "diff_check",
