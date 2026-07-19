@@ -2,7 +2,7 @@
   "schema_version": "verification-commands.v1",
   "spec_id": "V2-003",
   "plan": "V2-003-07-fulfilment-projection-and-reorder-decisions",
-  "generated_at": "2026-07-19T20:05:06Z",
+  "generated_at": "2026-07-19T21:47:30Z",
   "execution": {
     "transport": "C:\\Users\\Joel\\.codex\\skills\\zapna-cloud-worker\\scripts\\worker.ps1 run",
     "project": "project-af259118-12be-4c1f-ad9",
@@ -19,6 +19,15 @@
     "review_repair_head_sha": "8b24999bac9ed54905058e7c9bae872ceeaf5885",
     "review_repair_owned_source_manifest_sha256": "819a7b160efd5f578531198f749c31b824c2fafa4cc55502d72249c3d55b4c7c",
     "review_repair_package_source_manifest_sha256": "c5d16ba9e947a256a0822455a872e6541762d9904fd8a6a7b04de9187e9dcfb4",
+    "plan11_repair_base_sha": "124b6b7",
+    "plan11_repair_head_sha": "8be6124442b9c2862e6f81cf6a40cab276ea7424",
+    "plan11_repair_source_sha256": {
+      "cancellation.go": "e8b1393c6f25e98c2e3dd95adfa7265a261aed6d363ab5fd05a768689b755644",
+      "fulfilment.go": "26ea045bb1e4b1691e804d3a0a10011d8bf090e6561dfdba97658fa27eded3a8",
+      "fulfilment_test.go": "df199459970cf4c8fad015138d0db29ab7798d55a5804351e097df5dcffe8981",
+      "projection.go": "5dde7875394f0f5b7b8da62e56feb05bc7748ffb717b29995d49ffc7519b07e5",
+      "projection_test.go": "861749da6e4dd98f473cd0aed0e81f860c7dc4c7c63a65453e3306ae0e61e40e"
+    },
     "cache_state": {
       "gomodcache": "/home/jtkongogle25_gmail_com/go/pkg/mod",
       "gomodcache_size": "7.1G",
@@ -30,9 +39,12 @@
       "review_repair_focused_elapsed_seconds": 1.11,
       "review_repair_cached_elapsed_seconds": 0.17,
       "review_repair_identical_command_reported_cached": true,
+      "plan11_repair_focused_elapsed_seconds": 1.37,
+      "plan11_repair_cached_elapsed_seconds": 0.22,
+      "plan11_repair_identical_command_reported_cached": true,
       "buildkit_cache_size": "24.85G",
       "typescript": "not_applicable",
-      "observation": "Retained Go module, compiler, test-result, and BuildKit caches remained enabled. No cache was cleaned, no dependency was reinstalled, and no local Go, Node, TypeScript, Docker, build, or test command ran. Plan 07 contains no TypeScript imports or TypeScript-owned files."
+      "observation": "Retained Go module, compiler, test-result, and BuildKit caches remained enabled. The Plan 11 repair confirmed GOMODCACHE 7.1G and GOCACHE 7.9G; no cache was cleaned, no dependency was reinstalled, and no local Go, Node, TypeScript, Docker, build, or test command ran. Plan 07 contains no TypeScript imports or TypeScript-owned files."
     }
   },
   "commands": [
@@ -208,6 +220,64 @@
       "exit_code": 0,
       "result": "passed",
       "summary": "go vet reported no findings; elapsed 0.23s, max RSS 23872 KiB.",
+      "artifacts": []
+    },
+    {
+      "phase": "plan11_repair_red",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test -v ./internal/orderlifecycle -run \"TestDecideFulfilmentRejectsUncapturedRazorpay|TestCustomerProjectionCancellationParity\"",
+      "exit_code": 1,
+      "result": "expected_failure",
+      "summary": "All four uncaptured/failed Razorpay delivery and pickup cases were accepted, and CanCancel was incorrectly exposed in packed, rider_accepted, out_for_delivery, and ready_for_pickup. Package 0.009s, elapsed 1.34s, max RSS 94060 KiB.",
+      "artifacts": [
+        "/tmp/v2-003-plan11-fulfilment-red.log"
+      ]
+    },
+    {
+      "phase": "plan11_repair_green",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestDecideFulfilmentRejectsUncapturedRazorpay|TestCustomerProjectionCancellationParity|TestDecideDeliveryFacts|TestDecidePickupFacts|TestDecideCustomerCancellation\"",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Razorpay fulfilment is now capture-gated, manual-mode regressions remain green, and projection/cancellation eligibility has all-state parity; package 0.013s, elapsed 1.37s, max RSS 92700 KiB.",
+      "artifacts": []
+    },
+    {
+      "phase": "plan11_repair_cache_confirmation",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestDecideFulfilmentRejectsUncapturedRazorpay|TestCustomerProjectionCancellationParity|TestDecideDeliveryFacts|TestDecidePickupFacts|TestDecideCustomerCancellation\"",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The identical focused command reported (cached), elapsed 0.22s, max RSS 23148 KiB.",
+      "artifacts": []
+    },
+    {
+      "phase": "plan11_repair_final_gofmt",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && unformatted=$(gofmt -l internal/orderlifecycle/*.go); test -z \"$unformatted\"",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "gofmt reported no files.",
+      "artifacts": []
+    },
+    {
+      "phase": "plan11_repair_final_test",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -count=1",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Fresh full-package tests passed; package 0.016s, elapsed 0.39s, max RSS 85460 KiB.",
+      "artifacts": []
+    },
+    {
+      "phase": "plan11_repair_final_vet",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go vet ./internal/orderlifecycle",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "go vet reported no findings; elapsed 0.28s, max RSS 23344 KiB.",
+      "artifacts": []
+    },
+    {
+      "phase": "plan11_repair_integrity",
+      "command": "sha256sum cancellation.go, fulfilment.go, fulfilment_test.go, projection.go, and projection_test.go on both the local worktree and worker",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "All five local and worker SHA-256 hashes matched the plan11_repair_source_sha256 ledger.",
       "artifacts": []
     }
   ]
