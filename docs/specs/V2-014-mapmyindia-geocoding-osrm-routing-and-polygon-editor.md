@@ -1,173 +1,103 @@
 spec_id: V2-014
-title: Phase 1 Simple Serviceability
+title: Phase 1 Google Maps Provider And Zapna Serviceability
 status: Phase 1 reset contract
 production_readiness: Not self-approved; requires independent review
-updated_for: single-supermarket Phase 1 reset
-updated_at: 2026-07-04
+updated_for: single-supermarket Phase 1 pilot
+updated_at: 2026-07-19
 
-# V2-014: Phase 1 Simple Serviceability
+# V2-014: Phase 1 Google Maps Provider And Zapna Serviceability
 
-## Status
+## Purpose And Authority
 
-V2-014 is rewritten as simple serviceability for one supermarket. It no longer
-authorizes a live Mappls/MapmyIndia geocoding platform, OSRM routing platform,
-ETA engine, or polygon editor for Phase 1.
+Google Maps improves address UX through place search, map pin, reverse
+geocoding, and external rider navigation. Google suggestions never decide
+whether Zapna accepts an order.
 
-## Purpose
-
-Decide whether a customer address is serviceable for the pilot store using
-simple, explainable store-owned rules before checkout and delivery assignment.
+Zapna serviceability is the authority: one configurable outlet radius plus
+manual allow/deny overrides.
 
 ## Phase 1 Scope
 
-- Store/outlet address and optional latitude/longitude for internal reference.
-- Serviceability by allowed pincodes.
-- Optional distance radius from store if coordinates are available.
-- Optional manual named delivery areas maintained by operator/owner.
-- Deterministic reason codes for unserviceable addresses.
-- Server-side serviceability check used by customer checkout, operator board,
-  and delivery assignment.
-- Manual address correction or override only by authorized operator/owner.
+- Server-mediated Google Places search/session details and reverse geocoding for
+  customer address entry.
+- Confirmed latitude/longitude pin plus structured customer-entered address.
+- Distance from the one outlet using deterministic server geospatial math.
+- Operator-configured delivery radius.
+- Audited manual allow/deny overrides with deny taking precedence.
+- Immutable serviceability decision id/version/reason attached to quote/order.
+- External Google Maps navigation intent for the assigned rider.
 
 ## Out Of Scope
 
-- Live geocoding provider integration, reverse geocoding, OSRM route/table
-  calls, route optimization, ETA promises, H3, PostGIS polygons, polygon editor,
-  Mapbox/Mappls tokens, multi-outlet routing, 3PL, delivery-zone marketplace,
-  and customer-visible route geometry.
-- Address quality scoring beyond basic required fields and configured service
-  area checks.
+- MapmyIndia/Mappls, OSRM, route optimization, ETA promises, distance-matrix
+  dispatch, polygons, H3, multi-outlet routing, client-side serviceability
+  decisions, live rider tracking, or address inferred without confirmation.
 
-## Dependencies And Foundation
+## Deep Module Boundary
 
-- V2-004: API envelope, idempotency, RLS, request IDs.
-- V2-010: customer app address and checkout flow consumes serviceability result.
-- V2-013: operator settings page for pincode/radius/manual area.
-- V2-028: delivery assignment checks serviceability before rider assignment.
-- V2-026: capability checks for serviceability config and manual overrides.
-- V2-050: `/v1` routes and generated clients.
-- Serviceability-owned pause and override controls.
+The `serviceability` module exposes place-provider adapters plus one
+`decide_delivery` command. Google responses are untrusted provider input;
+normalized coordinates/address candidates are validated before use.
 
-## Core Data Model
+The provider API key/secret is server-restricted and never accepted from the
+client. Apps and Google cannot write serviceability decisions.
 
-| Record | Purpose |
-|---|---|
-| `store_location` | Store/outlet address, optional lat/lng, pincode, and version. |
-| `serviceability_rule_set` | Active rules for allowed pincodes, radius meters, manual area names, and default decision. |
-| `serviceability_rule_version` | Immutable version of rule changes with actor, reason, and audit ref. |
-| `customer_address_snapshot` | Address fields used at checkout: line summary, pincode, optional lat/lng, and version. |
-| `serviceability_decision` | Result for a checkout/order: serviceable boolean, rule version, reason code, and evaluated_at. |
+## Decision Order
 
-Coordinates are optional. When absent, pincode/manual-area rules decide. Raw
-free-text address is not copied into logs or analytics.
+```text
+manual deny override
+-> manual allow override
+-> configured radius check
+-> deny
+```
 
-## API Contract
+- Overrides are bounded, versioned, outlet-scoped, and audited.
+- Delivery requires a confirmed current pin and allowed decision.
+- Store pickup does not require delivery serviceability.
+- Quote/admission revalidates the decision version.
+
+## HTTP Contract
 
 | Method | Route | Purpose |
 |---|---|---|
-| `POST` | `/v1/location/serviceability/check` | Check a customer address or address id against active rules. |
-| `GET` | `/v1/operator/serviceability/rules` | Read active pincode/radius/manual-area rules. |
-| `POST` | `/v1/operator/serviceability/rules` | Create a new rule version. Requires `Idempotency-Key`, expected version, capability, and reason. |
-| `POST` | `/v1/operator/orders/{order_id}/serviceability-override` | Record a manual operator override where policy allows. |
+| `GET` | `/v1/customer/locations/search?q=&session_token=` | Server-mediated Google place suggestions. |
+| `GET` | `/v1/customer/locations/place/{place_id}?session_token=` | Safe place detail for pin confirmation. |
+| `POST` | `/v1/customer/locations/reverse-geocode` | Safe candidate address for a supplied pin. |
+| `POST` | `/v1/customer/serviceability/check` | Authoritative Zapna decision for confirmed pin/address version. |
+| `GET/POST` | `/v1/operator/serviceability/config` | Versioned radius configuration. |
+| `GET/POST` | `/v1/operator/serviceability/overrides` | Audited allow/deny overrides. |
 
-Decision response:
+## Privacy And Failure Rules
 
-```json
-{
-  "serviceable": true,
-  "reason_code": "serviceable",
-  "rule_version": 3,
-  "pincode_match": true,
-  "radius_match": null,
-  "manual_area_match": null,
-  "evaluated_at": "2026-07-04T00:00:00Z"
-}
-```
-
-Reason codes:
-
-```text
-serviceable
-missing_pincode
-pincode_not_served
-outside_radius
-manual_area_not_served
-address_incomplete
-serviceability_paused
-operator_override_required
-```
-
-## Roles And Capabilities
-
-| Role | Capabilities |
-|---|---|
-| Customer | Check own address serviceability and see safe reason. |
-| Operator | View rules and request manual override where granted. |
-| Owner/manager | Edit pincode/radius/manual area rules. |
-| Rider/picker | Read serviceability result attached to assigned order only. |
-| Support actor | Case-scoped read of serviceability reason if later enabled. |
-
-## Serviceability Guards
-
-| Guard | Default | Effect |
-|---|---|---|
-| `serviceability.phase1.enabled` | off | Enables serviceability checks. |
-| `serviceability.pincode.enabled` | on | Enables pincode allowlist. |
-| `serviceability.radius.enabled` | off | Enables radius check when coordinates exist. |
-| `serviceability.manual_area.enabled` | off | Enables named area matching. |
-| `serviceability.operator_override.enabled` | off | Allows audited manual override. |
-
-Serviceability guards may pause new checkout/delivery decisions but must not
-hide decisions already attached to orders.
-
-## State Machine
-
-Rule version lifecycle:
-
-```text
-draft
--> active
--> superseded
-```
-
-Decision lifecycle:
-
-```text
-evaluated
--> attached_to_order
-```
-
-Serviceability decisions are snapshots. Changing rules does not mutate old
-orders; new checkout attempts re-evaluate.
-
-## Thought Experiments
-
-| Scenario | Required answer |
-|---|---|
-| Address pincode is not configured. | Checkout returns `pincode_not_served`; no delivery order proceeds. |
-| Address is on a rough boundary. | Phase 1 uses configured pincode/manual/radius rule, not a polygon boundary. |
-| Store wants to serve one apartment complex outside pincode. | Add a manual named area or audited order override if enabled. |
-| Radius check lacks coordinates. | Fall back to pincode/manual-area rules; do not call a live geocoder. |
-| Operator changes service area during active orders. | Existing order decisions remain snapshots; new orders use new rule version. |
-| Delivery assignment sees serviceability paused. | New delivery assignment is blocked, existing order remains visible for manual recovery. |
+- Raw queries, addresses, coordinates, place payloads, and navigation URLs are
+  absent from logs, metrics, and behavioral analytics.
+- Store only confirmed customer address/pin and minimal provider provenance;
+  discard suggestion payloads under the retention policy.
+- Provider outage disables new search/reverse-geocode but never changes saved
+  addresses, accepted orders, or existing serviceability facts.
+- Customers may adjust the pin and structured address before confirming.
 
 ## Verification Evidence Required
 
-- Unit tests for pincode, radius, manual-area, and missing-field decisions.
-- Contract tests for serviceability check and operator rule update routes.
-- Permission tests for customer, operator, owner, rider/picker read scope, and
-  wrong outlet.
-- Idempotency and expected-version tests for rule updates and overrides.
-- Integration tests proving checkout and delivery assignment call the backend
-  serviceability check.
-- Redaction tests proving raw address text is not logged in metrics/analytics.
-- Rollback tests for serviceability pause and rule supersession.
+- Provider response validation, key restriction, timeout, quota, and redaction
+  tests.
+- Radius-boundary and allow/deny precedence tests.
+- Wrong-outlet/RLS and decision-version tests.
+- Pickup bypass and admission revalidation tests.
+- External Google Maps intent test without delivery-state mutation.
 
 ## Definition Of Done
 
-- Phase 1 serviceability works through pincode, optional radius, and/or manual
-  area rules.
-- Checkout and delivery assignment receive deterministic backend decisions.
-- Operator/owner rule changes are versioned, audited, and idempotent.
-- No live geocoding, OSRM routing, polygon editor, route optimization, H3,
-  PostGIS polygon dependency, or 3PL behavior is introduced.
+- Google provides location UX; Zapna alone decides serviceability.
+- Radius plus manual overrides support the one outlet.
+- No MapmyIndia, OSRM, optimizer, live tracking, or multi-outlet router remains
+  active.
+
+## Foundation Usage Evidence
+
+- Owning product/spec slice: V2-014 serviceability/provider boundary.
+- Foundation owners: V2-004 runtime/RLS, V2-026 operator capability, V2-050
+  OpenAPI/generated clients.
+- Forbidden/deferred: MapmyIndia, OSRM, V2-048, polygons, route optimization,
+  live tracking, and multi-outlet.
+- New foundation introduced: No.

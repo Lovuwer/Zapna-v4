@@ -27,9 +27,15 @@ V2-033 does not publish catalog records and does not connect to any external POS
 ## Phase 1 Scope
 
 - Parse CSV and XLSX files uploaded through V2-029.
-- Support the pilot supermarket's actual stock sheet and common header variations.
+- Support the pilot supermarket's ordinary stock sheet plus the separate
+  fresh-produce template and common header variations for each kind.
 - Preserve row number, sheet name where applicable, source column names, raw cell strings, parser version, checksum, and safe parser errors.
-- Produce staging rows for item code/SKU, barcode/PLU, display name, brand, category, pack size, unit, MRP, selling price, stock quantity, tax hints, active marker, and optional image reference when present.
+- Produce typed staged rows for item code/SKU, optional barcode/PLU, display
+  name, brand, category, fixed pack, unit, optional/required MRP according to
+  import kind, selling price, integer pack stock, tax hints, active marker, and
+  optional image reference.
+- Preserve `import_kind = stock_sheet|fresh_produce_sheet`; it changes template
+  validation only and never selects another catalog/stock authority.
 - Detect duplicate headers, missing required evidence, unsupported file structures, hidden sheets, formulas, macros, external links, excessive rows, and unsafe encodings.
 - Hand staged rows and safe samples to V2-035 and V2-025.
 
@@ -43,7 +49,7 @@ V2-033 does not publish catalog records and does not connect to any external POS
 
 | Dependency | Use |
 |---|---|
-| V2-029 | Provides clean `stock_sheet` uploads and checksum metadata. |
+| V2-029 | Provides clean `stock_sheet` or `fresh_produce_sheet` uploads and checksum metadata. |
 | V2-004 | Tenant/outlet context, jobs, idempotency, error envelope, Postgres. |
 | V2-026 | Capabilities for parse start, parser retry, support diagnostics. |
 | V2-050 | `/v1` routes and generated client compatibility. |
@@ -124,7 +130,6 @@ All mutating APIs require `Idempotency-Key`.
 | Backend worker | Read upload bytes through V2-029 safe handle and write staging rows. |
 | Mapping service | Read scrubbed sample only. |
 | Import publish service | Read staged row references and safe values for validation. |
-| Support | Read safe summaries with case binding; raw values require elevated case-bound access. |
 
 ## Parser Guards
 
