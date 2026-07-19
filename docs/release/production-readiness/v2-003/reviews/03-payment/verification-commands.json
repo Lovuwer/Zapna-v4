@@ -2,13 +2,13 @@
   "schema_version": "verification-commands.v1",
   "spec_id": "V2-003",
   "plan": "V2-003-03-payment-refund-expiry-cancellation-decisions",
-  "generated_at": "2026-07-19T22:00:32.014881858Z",
+  "generated_at": "2026-07-19T22:17:46Z",
   "execution": {
     "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
     "instance": "zapna-v2-029-test",
     "machine_type": "e2-standard-2",
     "remote_repo": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387",
-    "reviewed_head_sha": "cf6905dfcebd6ef6e83a6db4222b968e906b5db1",
+    "reviewed_head_sha": "5a8fb3c2a2f50f08ee66000c761f129aee0544a6",
     "cache_state": "retained GOMODCACHE and GOCACHE enabled; no cache clean",
     "typescript_execution": "not_invoked"
   },
@@ -25,6 +25,53 @@
         "services/core/internal/orderlifecycle/payment.go",
         "services/core/internal/orderlifecycle/cancellation.go",
         "services/core/internal/orderlifecycle/testdata/payment"
+      ]
+    },
+    {
+      "phase": "plan11_out_of_order_red",
+      "command": "go test ./internal/orderlifecycle -run \"TestDecidePaymentOutOfOrderRefundAggregates|TestDecidePaymentCurrentRefundPendingAndFailureFacts|TestCustomerProjection$|TestCustomerProjectionActionsAndRefunds|TestCustomerProjectionFixture\"",
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core",
+      "exit_code": 1,
+      "summary": "Expected failure in 1.41s: an authoritative aggregate of 2000 delivered before aggregate 1000 was rejected because the aggregate delta did not equal one obligation amount.",
+      "artifacts": [
+        "services/core/internal/orderlifecycle/payment_test.go"
+      ]
+    },
+    {
+      "phase": "plan11_out_of_order_green",
+      "command": "go test ./internal/orderlifecycle -run \"TestDecidePaymentOutOfOrderRefundAggregates|TestDecidePaymentCurrentRefundPendingAndFailureFacts|TestDecidePaymentSequentialRefundObligations|TestDecidePaymentProjectionValidation|TestCustomerProjection$|TestCustomerProjectionActionsAndRefunds|TestCustomerProjectionFixture\"",
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core",
+      "exit_code": 0,
+      "summary": "Focused authoritative aggregate, out-of-order delivery, stale no-op, current pending/failure, sequential obligation, and projection tests passed; package 0.011s, elapsed 1.36s.",
+      "artifacts": [
+        "services/core/internal/orderlifecycle/payment.go",
+        "services/core/internal/orderlifecycle/payment_test.go"
+      ]
+    },
+    {
+      "phase": "plan11_out_of_order_cache_confirmation",
+      "command": "go test ./internal/orderlifecycle -run \"TestDecidePaymentOutOfOrderRefundAggregates|TestDecidePaymentCurrentRefundPendingAndFailureFacts|TestDecidePaymentSequentialRefundObligations|TestDecidePaymentProjectionValidation|TestCustomerProjection$|TestCustomerProjectionActionsAndRefunds|TestCustomerProjectionFixture\"",
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core",
+      "exit_code": 0,
+      "summary": "The identical focused command reported (cached), elapsed 0.18s.",
+      "artifacts": []
+    },
+    {
+      "phase": "plan11_out_of_order_final",
+      "command": "files=$(gofmt -l internal/orderlifecycle/*.go); test -z \"$files\"; go test ./internal/orderlifecycle -count=1; go vet ./internal/orderlifecycle",
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core",
+      "exit_code": 0,
+      "summary": "GOMODCACHE was 7.1G and GOCACHE 7.9G; gofmt was clean; fresh package tests passed in package 0.019s / elapsed 0.40s / max RSS 85744 KiB; vet passed in 0.28s / max RSS 23112 KiB. No TypeScript lane applies.",
+      "artifacts": []
+    },
+    {
+      "phase": "plan11_out_of_order_integrity",
+      "command": "sha256sum payment.go payment_test.go projection.go projection_test.go testdata/fulfilment/customer_projection.json",
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core/internal/orderlifecycle",
+      "exit_code": 0,
+      "summary": "The five-file aggregate manifest was c55b8075306ee636961326f7d1f991008398bec02aca68dd24b129feec84da1a; every local per-file SHA-256 matched the cloud worker.",
+      "artifacts": [
+        "/tmp/v2-003-plan11-refund-order-source-manifest.sha256"
       ]
     }
   ]

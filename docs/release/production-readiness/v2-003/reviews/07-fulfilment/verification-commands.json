@@ -2,13 +2,13 @@
   "schema_version": "verification-commands.v1",
   "spec_id": "V2-003",
   "plan": "V2-003-07-fulfilment-projection-and-reorder-decisions",
-  "generated_at": "2026-07-19T22:00:32.865293115Z",
+  "generated_at": "2026-07-19T22:17:46Z",
   "execution": {
     "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
     "instance": "zapna-v2-029-test",
     "machine_type": "e2-standard-2",
     "remote_repo": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387",
-    "reviewed_head_sha": "cf6905dfcebd6ef6e83a6db4222b968e906b5db1",
+    "reviewed_head_sha": "5a8fb3c2a2f50f08ee66000c761f129aee0544a6",
     "cache_state": "retained GOMODCACHE and GOCACHE enabled; no cache clean",
     "typescript_execution": "not_invoked"
   },
@@ -26,6 +26,39 @@
         "services/core/internal/orderlifecycle/projection.go",
         "services/core/internal/orderlifecycle/reorder.go",
         "services/core/internal/orderlifecycle/testdata/fulfilment"
+      ]
+    },
+    {
+      "phase": "plan11_refund_projection_red",
+      "command": "go test ./internal/orderlifecycle -run \"TestCustomerProjection$|TestCustomerProjectionActionsAndRefunds|TestCustomerProjectionFixture\"",
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core",
+      "exit_code": 1,
+      "summary": "Expected failure: an incomplete authoritative RefundStateFailed projection returned Refund pending instead of Refund failed; zero-allocation stale enums were not amount-authoritative.",
+      "artifacts": [
+        "services/core/internal/orderlifecycle/projection_test.go",
+        "services/core/internal/orderlifecycle/testdata/fulfilment/customer_projection.json"
+      ]
+    },
+    {
+      "phase": "plan11_refund_projection_green",
+      "command": "go test ./internal/orderlifecycle -run \"TestDecidePaymentOutOfOrderRefundAggregates|TestDecidePaymentCurrentRefundPendingAndFailureFacts|TestDecidePaymentSequentialRefundObligations|TestDecidePaymentProjectionValidation|TestCustomerProjection$|TestCustomerProjectionActionsAndRefunds|TestCustomerProjectionFixture\"",
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core",
+      "exit_code": 0,
+      "summary": "Customer projection and its governing aggregate decisions passed; zero allocation has no refund label, incomplete allocated liability is pending or failed from current state, and completed allocation is refunded.",
+      "artifacts": [
+        "services/core/internal/orderlifecycle/projection.go",
+        "services/core/internal/orderlifecycle/projection_test.go",
+        "services/core/internal/orderlifecycle/testdata/fulfilment/customer_projection.json"
+      ]
+    },
+    {
+      "phase": "plan11_refund_projection_final",
+      "command": "files=$(gofmt -l internal/orderlifecycle/*.go); test -z \"$files\"; go test ./internal/orderlifecycle -count=1; go vet ./internal/orderlifecycle",
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core",
+      "exit_code": 0,
+      "summary": "Shared fresh final gate passed: package 0.019s / elapsed 0.40s; vet 0.28s; gofmt clean; retained caches 7.1G/7.9G; no TypeScript lane applies.",
+      "artifacts": [
+        "/tmp/v2-003-plan11-refund-order-source-manifest.sha256"
       ]
     }
   ]
