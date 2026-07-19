@@ -146,7 +146,7 @@ func runContractScenario(t *testing.T, scenario contractScenario, coverage map[s
 		case step.Cancellation != nil && sequence.firstPicked && !got.Accepted &&
 			got.RejectionCode == ol.ProblemCancellationWindowClosed:
 			coverage["cancellation_order:first_picked_before_cancel"] = true
-		case step.Picking != nil && step.Picking.Fact.Kind == ol.PickingPickerClaimed &&
+		case step.Picking != nil && step.Picking.Fact.Kind == ol.PickingLinePicked &&
 			sequence.cancelBeforePicked && !got.Accepted:
 			coverage["cancellation_order:cancel_before_first_picked"] = true
 		case step.Picking != nil && step.Picking.Fact.Kind == ol.PickingLinePicked &&

@@ -384,7 +384,7 @@
       ]
     },
     {
-      "name": "cancel before first picked absorbs picker claim",
+      "name": "cancel before first picked absorbs line picked",
       "initial": {
         "OrderID": "order-cancel-first",
         "Version": 1,
@@ -506,7 +506,7 @@
           "operation": "picking",
           "picking": {
             "Meta": {
-              "FactID": "claim-after-cancel",
+              "FactID": "line-picked-after-cancel",
               "Producer": "v2-016",
               "SourceAggregateID": "task-1",
               "SourceVersion": 2,
@@ -514,7 +514,9 @@
               "OccurredAt": "2026-07-19T12:13:00Z"
             },
             "Fact": {
-              "Kind": "picker_claimed"
+              "Kind": "line_picked",
+              "LineID": "line-1",
+              "Revision": 1
             }
           },
           "expected": {
