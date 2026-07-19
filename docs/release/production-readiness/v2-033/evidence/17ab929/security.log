@@ -1,0 +1,483 @@
+
+> @zapna/repo@0.0.0 repo:security <workspace>
+> node tools/gate-runner/src/security-cli.mjs -- --spec V2-033 --report json
+
+{
+  "schema_version": "gate-output.v1",
+  "gate": "repo:security",
+  "gate_id": "repo-security",
+  "status_check_name": "repo-security",
+  "command": "/usr/local/bin/node <workspace>/tools/gate-runner/src/security-cli.mjs -- --spec V2-033 --report json",
+  "exit_code": 50,
+  "result": "failed",
+  "mode": "blocking",
+  "status": "fail",
+  "generated_at": "2026-07-19T02:31:20.288Z",
+  "started_at": "2026-07-19T02:31:20.288Z",
+  "ended_at": "2026-07-19T02:31:20.288Z",
+  "duration_ms": 0,
+  "commit_sha": "17ab9292b47b776d9cf8580f3bae1d954a2f3dc6",
+  "branch": "local",
+  "ci_run_id": "local",
+  "correlation_id": "local-repo:security",
+  "owner": "Security",
+  "artifacts": [
+    {
+      "path": "artifacts/security/gitleaks.json",
+      "privacy_classification": "confidential_security"
+    },
+    {
+      "path": "artifacts/security/osv-scanner.json",
+      "privacy_classification": "confidential_security"
+    },
+    {
+      "path": "artifacts/security/pnpm-audit.json",
+      "privacy_classification": "confidential_security"
+    },
+    {
+      "path": "artifacts/security/license-policy.json",
+      "privacy_classification": "confidential_security"
+    },
+    {
+      "path": "artifacts/security/syft.cyclonedx.json",
+      "privacy_classification": "confidential_security"
+    },
+    {
+      "path": "artifacts/security/grype.json",
+      "privacy_classification": "confidential_security"
+    },
+    {
+      "path": "artifacts/security/gosec.json",
+      "privacy_classification": "confidential_security"
+    },
+    {
+      "path": "artifacts/security/actionlint.json",
+      "privacy_classification": "confidential_security"
+    },
+    {
+      "path": "artifacts/security/zizmor.json",
+      "privacy_classification": "confidential_security"
+    }
+  ],
+  "errors": [
+    {
+      "code": "V2-001-POLICY-SECURITY-SCANNER",
+      "message": "Gitleaks failed with exit code 127: spawn gitleaks ENOENT",
+      "paths": [
+        "security/scanner-policy.json"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-SCANNER",
+      "message": "OSV Scanner failed with exit code 127: spawn osv-scanner ENOENT",
+      "paths": [
+        "security/scanner-policy.json"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-SCANNER",
+      "message": "Syft SBOM failed with exit code 127: spawn syft ENOENT",
+      "paths": [
+        "security/scanner-policy.json"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-SCANNER",
+      "message": "Grype failed with exit code 127: spawn grype ENOENT",
+      "paths": [
+        "security/scanner-policy.json"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-SCANNER",
+      "message": "gosec failed with exit code 127: spawn gosec ENOENT",
+      "paths": [
+        "security/scanner-policy.json"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-SCANNER",
+      "message": "actionlint failed with exit code 127: spawn actionlint ENOENT",
+      "paths": [
+        "security/scanner-policy.json"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-SCANNER",
+      "message": "zizmor failed with exit code 127: spawn uvx ENOENT",
+      "paths": [
+        "security/scanner-policy.json"
+      ]
+    }
+  ],
+  "privacy_classification": "confidential_security",
+  "owner_resolution_pending": false,
+  "summary": {
+    "passed": 28,
+    "failed": 7,
+    "warnings": 0
+  },
+  "checks": [
+    {
+      "code": "V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "security/scanner-policy.json exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/scanner-policy.json"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "security/osv-scanner.toml exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/osv-scanner.toml"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "security/license-policy.json exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/license-policy.json"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "security/grype.yml exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/grype.yml"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "security/sbom.yml exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/sbom.yml"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "security/artifact-scrubbers.yml exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/artifact-scrubbers.yml"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "security/suppressions/gitleaks.json exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/suppressions/gitleaks.json"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "security/suppressions/osv.json exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/suppressions/osv.json"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "security/suppressions/pnpm-audit.json exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/suppressions/pnpm-audit.json"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "security/suppressions/license.json exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/suppressions/license.json"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "security/suppressions/grype.json exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/suppressions/grype.json"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "docs/release/dependency-policy.schema.json exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/dependency-policy.schema.json"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "docs/release/waiver.schema.json exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/waiver.schema.json"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "docs/release/spec-lint-allowlist.json exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/spec-lint-allowlist.json"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "docs/runbooks/security/secret-rotation.md exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "docs/runbooks/security/secret-rotation.md"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "docs/runbooks/security/dependency-vulnerability.md exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "docs/runbooks/security/dependency-vulnerability.md"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "docs/runbooks/security/license-exception.md exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "docs/runbooks/security/license-exception.md"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "docs/runbooks/security/image-vulnerability.md exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "docs/runbooks/security/image-vulnerability.md"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-CONFIG",
+      "status": "pass",
+      "message": "docs/runbooks/release/sbom-generation.md exists.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "docs/runbooks/release/sbom-generation.md"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SUPPRESSION-SCHEMA",
+      "status": "pass",
+      "message": "security/suppressions/gitleaks.json has no suppressions.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/suppressions/gitleaks.json"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SUPPRESSION-SCHEMA",
+      "status": "pass",
+      "message": "security/suppressions/osv.json has no suppressions.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/suppressions/osv.json"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SUPPRESSION-SCHEMA",
+      "status": "pass",
+      "message": "security/suppressions/pnpm-audit.json has no suppressions.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/suppressions/pnpm-audit.json"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SUPPRESSION-SCHEMA",
+      "status": "pass",
+      "message": "security/suppressions/license.json has no suppressions.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/suppressions/license.json"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SUPPRESSION-SCHEMA",
+      "status": "pass",
+      "message": "security/suppressions/grype.json has no suppressions.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "security/suppressions/grype.json"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-SCANNER",
+      "status": "pass",
+      "message": "security/scanner-policy.json matches the approved V2-001 scanner set.",
+      "owner": "Security",
+      "action": "Keep scanner policy aligned with Security-approved V2-001 scanners.",
+      "paths": [
+        "security/scanner-policy.json"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-ARTIFACT-SCRUBBER",
+      "status": "pass",
+      "message": "Redacted fixture omits disallowed raw fields.",
+      "owner": "Security",
+      "action": "Keep uploaded artifacts scrubbed before publication.",
+      "paths": [
+        "security/fixtures/pii-scrubbing/redacted-report.txt"
+      ]
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-SCANNER",
+      "status": "fail",
+      "message": "Gitleaks failed with exit code 127: spawn gitleaks ENOENT",
+      "owner": "Security",
+      "action": "Install and pin Gitleaks, then fix or suppress findings according to security policy.",
+      "paths": [
+        "security/scanner-policy.json"
+      ],
+      "command": "gitleaks detect --source <workspace> --no-banner --redact --report-format json --report-path <workspace>/artifacts/security/gitleaks.json"
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-SCANNER",
+      "status": "fail",
+      "message": "OSV Scanner failed with exit code 127: spawn osv-scanner ENOENT",
+      "owner": "Security",
+      "action": "Install and pin OSV Scanner, then fix or suppress findings according to security policy.",
+      "paths": [
+        "security/scanner-policy.json"
+      ],
+      "command": "osv-scanner scan <workspace> --config <workspace>/security/osv-scanner.toml --format json --output <workspace>/artifacts/security/osv-scanner.json"
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-SCANNER",
+      "status": "pass",
+      "message": "pnpm audit completed and produced security evidence.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "artifacts/security/pnpm-audit.json"
+      ],
+      "command": "corepack pnpm@11.4.0 --pm-on-fail=ignore audit --json"
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-SCANNER",
+      "status": "pass",
+      "message": "License policy completed and produced security evidence.",
+      "owner": "Security",
+      "action": "No action required.",
+      "paths": [
+        "artifacts/security/license-policy.json"
+      ],
+      "command": "license-policy"
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-SCANNER",
+      "status": "fail",
+      "message": "Syft SBOM failed with exit code 127: spawn syft ENOENT",
+      "owner": "Security",
+      "action": "Install and pin Syft SBOM, then fix or suppress findings according to security policy.",
+      "paths": [
+        "security/scanner-policy.json"
+      ],
+      "command": "syft . --exclude ./.git --exclude ./node_modules --exclude ./.pnpm-store --exclude ./artifacts --exclude ./.tmp-tests -o cyclonedx-json=<workspace>/artifacts/security/syft.cyclonedx.json"
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-SCANNER",
+      "status": "fail",
+      "message": "Grype failed with exit code 127: spawn grype ENOENT",
+      "owner": "Security",
+      "action": "Install and pin Grype, then fix or suppress findings according to security policy.",
+      "paths": [
+        "security/scanner-policy.json"
+      ],
+      "command": "grype sbom:<workspace>/artifacts/security/syft.cyclonedx.json -o json"
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-SCANNER",
+      "status": "fail",
+      "message": "gosec failed with exit code 127: spawn gosec ENOENT",
+      "owner": "Security",
+      "action": "Install and pin gosec, then fix or suppress findings according to security policy.",
+      "paths": [
+        "security/scanner-policy.json"
+      ],
+      "command": "gosec -fmt=json -out=<workspace>/artifacts/security/gosec.json ./..."
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-SCANNER",
+      "status": "fail",
+      "message": "actionlint failed with exit code 127: spawn actionlint ENOENT",
+      "owner": "Security",
+      "action": "Install and pin actionlint, then fix or suppress findings according to security policy.",
+      "paths": [
+        "security/scanner-policy.json"
+      ],
+      "command": "actionlint -format {{json .}}"
+    },
+    {
+      "code": "V2-001-POLICY-SECURITY-SCANNER",
+      "status": "fail",
+      "message": "zizmor failed with exit code 127: spawn uvx ENOENT",
+      "owner": "Security",
+      "action": "Install and pin zizmor, then fix or suppress findings according to security policy.",
+      "paths": [
+        "security/scanner-policy.json"
+      ],
+      "command": "uvx zizmor@1.25.2 --format=json-v1 --offline <workspace>/.github/workflows"
+    }
+  ],
+  "spec_id": "V2-033"
+}
+ ELIFECYCLE  Command failed with exit code 1.

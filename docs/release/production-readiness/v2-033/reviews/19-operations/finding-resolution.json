@@ -1,0 +1,25 @@
+{
+  "schema_version": "finding-resolution.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-20",
+  "reviewed_source_commit": "17ab9292b47b776d9cf8580f3bae1d954a2f3dc6",
+  "repair_commit": "7cd5c9e731afc2a145b01a9ec3492ab5bd3a82ee",
+  "aggregate_status": "REVIEW_FINDINGS_REPAIRED_PENDING_REAPPROVAL",
+  "open_p0_p2_finding_count": 0,
+  "findings": [
+    {
+      "severity": "P2",
+      "class": "slice_owned",
+      "summary": "Publishable cloud logs exposed an email-derived account path.",
+      "status": "resolved",
+      "verification": "privacy path reproducer passed with no matches"
+    },
+    {
+      "severity": "P1",
+      "class": "slice_owned",
+      "summary": "Signed final review did not bind the ledger and gate artifacts.",
+      "status": "resolved",
+      "verification": "focused post-review ledger and gate mutation test passed 1/1"
+    }
+  ]
+}

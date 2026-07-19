@@ -1,0 +1,75 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "slice_id": "V2-033-19-21",
+  "commit_sha": "7cd5c9e731afc2a145b01a9ec3492ab5bd3a82ee",
+  "reviewed_source_commit": "17ab9292b47b776d9cf8580f3bae1d954a2f3dc6",
+  "reviewed_checkout": {
+    "commit_sha": "7cd5c9e731afc2a145b01a9ec3492ab5bd3a82ee",
+    "dirty": false,
+    "dirty_paths_sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "dirty_tree_sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "dirty_path_count": 0
+  },
+  "commands": [
+    {
+      "command": "cd services/core && GOMAXPROCS=8 go test ./internal/audit ./internal/importparser ./internal/observability ./internal/db ./internal/jobs ./internal/api ./internal/httpserver -count=1",
+      "exit_code": 1,
+      "result": "failed",
+      "status": "fail",
+      "started_at": "2026-07-19T02:31:18.000Z",
+      "ended_at": "2026-07-19T02:31:41.000Z",
+      "summary": "audit, importparser, observability, jobs, API, and HTTP server passed; five DB tests failed before execution because required disposable-test database URLs were absent",
+      "blocker_class": "external_evidence",
+      "actor": "Codex implementation agent",
+      "tool": "zapna-cloud-worker",
+      "artifacts": [
+        "docs/release/production-readiness/v2-033/evidence/17ab929/go.log",
+        "docs/release/production-readiness/v2-033/evidence/17ab929/go.exitcode"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:security -- --spec V2-033 --report json",
+      "exit_code": 1,
+      "result": "failed",
+      "status": "fail",
+      "started_at": "2026-07-19T02:31:18.000Z",
+      "ended_at": "2026-07-19T02:31:41.000Z",
+      "summary": "28 security checks passed and seven scanner invocations failed with ENOENT on the cached worker",
+      "blocker_class": "inherited_global",
+      "actor": "Codex implementation agent",
+      "tool": "zapna-cloud-worker",
+      "artifacts": [
+        "docs/release/production-readiness/v2-033/evidence/17ab929/security.log",
+        "docs/release/production-readiness/v2-033/evidence/17ab929/security.exitcode"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:production-ready:test",
+      "exit_code": 0,
+      "result": "passed",
+      "status": "pass",
+      "started_at": "2026-07-19T02:31:18.000Z",
+      "ended_at": "2026-07-19T02:31:41.000Z",
+      "summary": "production-readiness verifier tests passed 106/106",
+      "actor": "Codex implementation agent",
+      "tool": "zapna-cloud-worker",
+      "artifacts": [
+        "docs/release/production-readiness/v2-033/evidence/17ab929/production-readiness.log",
+        "docs/release/production-readiness/v2-033/evidence/17ab929/production-readiness.exitcode"
+      ]
+    }
+  ],
+  "focused_post_review_repairs": [
+    {
+      "command": "rg -n '[/]home[/][^/]+_gmail_com' docs/release/production-readiness/v2-033",
+      "exit_code": 0,
+      "summary": "No email-derived worker-home path remains in V2-033 release evidence."
+    },
+    {
+      "command": "node --experimental-strip-types --test --test-name-pattern=\"V2-033 signed final review binds the ledger and gate artifacts\" scripts/repo/production-readiness.test.mjs",
+      "exit_code": 0,
+      "summary": "The focused ledger and gate-artifact post-review mutation cases passed 1/1."
+    }
+  ]
+}

@@ -10,8 +10,8 @@
     "memory_mb": 8192,
     "source_base": "5f5fa9e33a860a18b9ccc42872f29e0776a96b5e",
     "reviewed_repair_base": "5ca3269",
-    "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r4",
-    "latest_repair_evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r6"
+    "evidence_path": "zapna-cloud-worker://v2-033/plan18-repair-r4",
+    "latest_repair_evidence_path": "zapna-cloud-worker://v2-033/plan18-repair-r6"
   },
   "commands": [
     {
@@ -19,77 +19,77 @@
       "exit_code": 0,
       "duration_seconds": 4.79,
       "summary": "Focused V2-033 runtime, registry-seed, Huma OpenAPI, status, scope-header, scalar, enum, route-example, and runtime-enum parity tests passed.",
-      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r4/02-go-api.log"
+      "artifact_path": "zapna-cloud-worker://v2-033/plan18-repair-r4/02-go-api.log"
     },
     {
       "command": "corepack pnpm api:generate --report json --spec V2-033",
       "exit_code": 0,
       "duration_seconds": 11.77,
       "summary": "Combined service/storefront OpenAPI snapshots, generated TypeScript client, and manifest regenerated from the V2-050 source.",
-      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r4/01-api-generate.log"
+      "artifact_path": "zapna-cloud-worker://v2-033/plan18-repair-r4/01-api-generate.log"
     },
     {
       "command": "node --experimental-strip-types --test --test-name-pattern V2-033 scripts/repo/api-gate.test.mjs",
       "exit_code": 0,
       "duration_seconds": 1.23,
       "summary": "26 V2-033 API gate and artifact-shaped mutation tests passed, including required-property and success-envelope data-schema drift.",
-      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r4/03-api-unit.log"
+      "artifact_path": "zapna-cloud-worker://v2-033/plan18-repair-r4/03-api-unit.log"
     },
     {
       "command": "node --experimental-strip-types --test --test-name-pattern V2-033 scripts/repo/source-truth-forbidden-scope-gate.test.mjs",
       "exit_code": 0,
       "duration_seconds": 0.48,
       "summary": "7 V2-033 path-aware forbidden-scope and persistent negative-fixture tests passed, including target-bound negation, the V2-024 writer inventory, and shared dependency manifests.",
-      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r4/04-forbidden-unit.log"
+      "artifact_path": "zapna-cloud-worker://v2-033/plan18-repair-r4/04-forbidden-unit.log"
     },
     {
       "command": "corepack pnpm source-truth:forbidden-scope -- --spec V2-033 --report json",
       "exit_code": 0,
       "duration_seconds": 0.6,
       "summary": "The active spec, implementation, dependency manifests, plans, route records, migrations, both OpenAPI surfaces, generated client/manifest, and required invalid fixture passed the V2-033 forbidden-scope gate.",
-      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r4/05-forbidden-gate.log"
+      "artifact_path": "zapna-cloud-worker://v2-033/plan18-repair-r4/05-forbidden-gate.log"
     },
     {
       "command": "corepack pnpm api:lint --report json --spec V2-033",
       "exit_code": 0,
       "duration_seconds": 2.48,
       "summary": "Exactly three public and two internal V2-033 operations passed metadata, schema, example, idempotency, cursor, and visibility checks.",
-      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r4/06-api-lint.log"
+      "artifact_path": "zapna-cloud-worker://v2-033/plan18-repair-r4/06-api-lint.log"
     },
     {
       "command": "corepack pnpm api:check-drift --report json --spec V2-033",
       "exit_code": 0,
       "duration_seconds": 1.68,
       "summary": "Generated OpenAPI, storefront client, and manifest match the combined route source.",
-      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r4/07-api-drift.log"
+      "artifact_path": "zapna-cloud-worker://v2-033/plan18-repair-r4/07-api-drift.log"
     },
     {
       "command": "corepack pnpm api:compat --report json --spec V2-033",
       "exit_code": 0,
       "duration_seconds": 1.17,
       "summary": "V2-033 contract and existing old-client compatibility checks passed.",
-      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r4/08-api-compat.log"
+      "artifact_path": "zapna-cloud-worker://v2-033/plan18-repair-r4/08-api-compat.log"
     },
     {
       "command": "cd services/core && go mod tidy -diff",
       "exit_code": 0,
       "duration_seconds": 0.09,
       "summary": "Go dependency metadata has no drift.",
-      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r4/09-go-mod.log"
+      "artifact_path": "zapna-cloud-worker://v2-033/plan18-repair-r4/09-go-mod.log"
     },
     {
       "command": "git diff --check",
       "exit_code": 0,
       "duration_seconds": 0.06,
       "summary": "The complete repaired Plan 17 diff has no whitespace errors.",
-      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r4/10-diff-check.log"
+      "artifact_path": "zapna-cloud-worker://v2-033/plan18-repair-r4/10-diff-check.log"
     },
     {
       "command": "node scripts/repo/verify-v2-033-route-migrations.mjs",
       "exit_code": 0,
       "duration_seconds": 3.69,
       "summary": "The committed secret-free proof command created a disposable Postgres 16.8 database, applied the exact owning V2-004/V2-050/V2-029/V2-033 route migration set, and ran its committed reconciliation SQL. Exactly five active V2-033 rows matched the expected namespace, method, path, auth class, idempotency flag, API major, schema version, and status; the disposable container and temporary migration directory were removed.",
-      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r4/11-route-migrations.log"
+      "artifact_path": "zapna-cloud-worker://v2-033/plan18-repair-r4/11-route-migrations.log"
     }
   ],
   "review_repair_commands": [
@@ -97,89 +97,89 @@
       "command": "node --experimental-strip-types --test --test-name-pattern V2-033 scripts/repo/api-gate.test.mjs",
       "exit_code": 0,
       "summary": "29 V2-033 API checks passed, including missing, unresolvable, and non-required success-envelope data schemas.",
-      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r5/01-api-unit.log"
+      "artifact_path": "zapna-cloud-worker://v2-033/plan18-repair-r5/01-api-unit.log"
     },
     {
       "command": "node --experimental-strip-types --test --test-name-pattern V2-033 scripts/repo/source-truth-forbidden-scope-gate.test.mjs",
       "exit_code": 0,
       "summary": "7 V2-033 forbidden-scope tests passed, including coordinated-negative and later-active same-class occurrence coverage.",
-      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r5/02-forbidden-unit.log"
+      "artifact_path": "zapna-cloud-worker://v2-033/plan18-repair-r5/02-forbidden-unit.log"
     },
     {
       "command": "corepack pnpm source-truth:forbidden-scope -- --spec V2-033 --report json",
       "exit_code": 0,
       "summary": "All 75 active V2-033 forbidden-scope checks passed after evaluating every occurrence of each forbidden class.",
-      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r5/03-forbidden-gate.log"
+      "artifact_path": "zapna-cloud-worker://v2-033/plan18-repair-r5/03-forbidden-gate.log"
     },
     {
       "command": "corepack pnpm api:lint --report json --spec V2-033",
       "exit_code": 0,
       "summary": "The V2-033 API contract gate passed with fail-closed response-envelope data-schema resolution.",
-      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r5/04-api-lint.log"
+      "artifact_path": "zapna-cloud-worker://v2-033/plan18-repair-r5/04-api-lint.log"
     },
     {
       "command": "git diff --check",
       "exit_code": 0,
       "summary": "The complete R5 review-repair diff has no whitespace errors.",
-      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r5/05-diff-check.log"
+      "artifact_path": "zapna-cloud-worker://v2-033/plan18-repair-r5/05-diff-check.log"
     },
     {
       "command": "node --experimental-strip-types --test --test-name-pattern V2-033 scripts/repo/source-truth-forbidden-scope-gate.test.mjs",
       "exit_code": 0,
       "summary": "7 V2-033 forbidden-scope tests passed after binding verifier and fixture exemptions to each target clause.",
-      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r6/01-forbidden-unit.log"
+      "artifact_path": "zapna-cloud-worker://v2-033/plan18-repair-r6/01-forbidden-unit.log"
     },
     {
       "command": "corepack pnpm source-truth:forbidden-scope -- --spec V2-033 --report json",
       "exit_code": 0,
       "summary": "All 75 active V2-033 forbidden-scope checks passed with no unit-wide verifier-context bypass.",
-      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r6/02-forbidden-gate.log"
+      "artifact_path": "zapna-cloud-worker://v2-033/plan18-repair-r6/02-forbidden-gate.log"
     },
     {
       "command": "git diff --check",
       "exit_code": 0,
       "summary": "The complete R6 review-repair diff has no whitespace errors.",
-      "artifact_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r6/03-diff-check.log"
+      "artifact_path": "zapna-cloud-worker://v2-033/plan18-repair-r6/03-diff-check.log"
     }
   ],
   "diagnostics": [
     {
-      "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan17-red-5f5fa9e-r1",
+      "evidence_path": "zapna-cloud-worker://v2-033/plan17-red-5f5fa9e-r1",
       "classification": "expected_tdd_red",
       "summary": "The pre-implementation run proved V2-033 forbidden scope was not applicable, API lint used the wrong spec route roots, the prescribed Go selector ran no tests, and generation had not published the parser routes."
     },
     {
-      "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan17-green-precommit-r1",
+      "evidence_path": "zapna-cloud-worker://v2-033/plan17-green-precommit-r1",
       "classification": "confirmed_repaired",
       "summary": "The first repair run exposed missing Huma documentation registration and one unrelated V2-032 verifier false positive; both were corrected before the successful R2 run."
     },
     {
-      "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r1",
+      "evidence_path": "zapna-cloud-worker://v2-033/plan18-repair-r1",
       "classification": "confirmed_review_repair",
       "summary": "Independent Terra and Luna review confirmed invalid service_token seed values, 202/201 drift, missing scope headers, open parser scalars/enums, invalid examples, and forbidden-scope false negatives. The first repair run passed every focused gate except compatibility, which correctly caught missing enum-mode declarations and an unintended change to existing upload documentation."
     },
     {
-      "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r2",
+      "evidence_path": "zapna-cloud-worker://v2-033/plan18-repair-r2",
       "classification": "fresh_repair_verification",
       "summary": "The final bounded cloud run passed all ten focused commands on e2-highcpu-8 with 8 GiB. No 32 GiB capacity was requested."
     },
     {
-      "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r3",
+      "evidence_path": "zapna-cloud-worker://v2-033/plan18-repair-r3",
       "classification": "fresh_review_repair_verification",
       "summary": "The bounded R3 run closed the preceding UUID, enum-parity, and migration-application findings, then independent rereview found remaining response-schema binding, recursive required-property, manifest-surface, canonical-writer inventory, target-bound negation, and evidence-command gaps."
     },
     {
-      "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r4",
+      "evidence_path": "zapna-cloud-worker://v2-033/plan18-repair-r4",
       "classification": "fresh_review_repair_verification",
       "summary": "All eleven bounded commands passed after binding route examples to their actual success-envelope data schemas, enforcing required properties recursively, scanning shared manifests, inventorying every V2-024 writer, making negation target-bound, and committing the exact route-migration proof command and SQL. The worker remained e2-highcpu-8 with 8 GiB; no 32 GiB capacity was requested."
     },
     {
-      "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r5",
+      "evidence_path": "zapna-cloud-worker://v2-033/plan18-repair-r5",
       "classification": "fresh_review_repair_verification",
       "summary": "Five focused repair commands passed after fail-closing absent or unresolvable success-envelope data schemas and evaluating every same-class forbidden occurrence. The worker remained e2-highcpu-8 with 8 GiB; no 32 GiB capacity was requested."
     },
     {
-      "evidence_path": "/home/jtkongogle25_gmail_com/v2-033-cloud-evidence/plan18-repair-r6",
+      "evidence_path": "zapna-cloud-worker://v2-033/plan18-repair-r6",
       "classification": "fresh_review_repair_verification",
       "summary": "Three focused repair commands passed after binding verifier and fixture exemptions to the current target clause. The worker remained e2-highcpu-8 with 8 GiB; no 32 GiB capacity was requested."
     }

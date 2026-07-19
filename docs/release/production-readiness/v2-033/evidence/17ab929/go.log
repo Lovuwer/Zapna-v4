@@ -1,0 +1,19 @@
+ok  	github.com/zapna/core/internal/audit	0.010s
+ok  	github.com/zapna/core/internal/importparser	4.457s
+ok  	github.com/zapna/core/internal/observability	0.042s
+--- FAIL: TestV2033ImportParserRuntimeMutations (0.00s)
+    rls_integration_test.go:1457: ZAPNA_TEST_MIGRATOR_DATABASE_URL and ZAPNA_TEST_DATABASE_URL are required for TestV2033ImportParserRuntimeMutations
+--- FAIL: TestV2033ImportParserFullReturnContract (0.00s)
+    rls_integration_test.go:1588: ZAPNA_TEST_MIGRATOR_DATABASE_URL and ZAPNA_TEST_DATABASE_URL are required for TestV2033ImportParserFullReturnContract
+--- FAIL: TestV2033ImportParserInsertInvariants (0.00s)
+    rls_integration_test.go:1696: ZAPNA_TEST_MIGRATOR_DATABASE_URL and ZAPNA_TEST_DATABASE_URL are required for TestV2033ImportParserInsertInvariants
+--- FAIL: TestV2033ImportParserOwnerTriggerInvariants (0.00s)
+    rls_integration_test.go:1745: ZAPNA_TEST_MIGRATOR_DATABASE_URL and ZAPNA_TEST_DATABASE_URL are required for TestV2033ImportParserOwnerTriggerInvariants
+--- FAIL: TestV2033ImportParserHostileOrdering (0.00s)
+    rls_integration_test.go:1967: ZAPNA_TEST_MIGRATOR_DATABASE_URL and ZAPNA_TEST_DATABASE_URL are required for TestV2033ImportParserHostileOrdering
+FAIL
+FAIL	github.com/zapna/core/internal/db	0.022s
+ok  	github.com/zapna/core/internal/jobs	0.092s
+ok  	github.com/zapna/core/internal/api	4.408s
+ok  	github.com/zapna/core/internal/httpserver	2.271s
+FAIL

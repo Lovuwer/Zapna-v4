@@ -1,0 +1,28 @@
+{
+  "schema_version": "production-readiness-verdict.v1",
+  "spec_id": "V2-033",
+  "verdict": "BLOCK_NOT_PRODUCTION_READY",
+  "reviewed_source_commit": "17ab9292b47b776d9cf8580f3bae1d954a2f3dc6",
+  "latest_repair_commit": "7cd5c9e731afc2a145b01a9ec3492ab5bd3a82ee",
+  "slice_scope_verdict": "BLOCK_SLICE_SCOPE",
+  "blockers": [
+    {
+      "class": "slice_owned",
+      "summary": "Independent re-approval is absent after the final focused verifier repair."
+    },
+    {
+      "class": "external_evidence",
+      "summary": "Disposable DB/RLS, signed pilot, upstream, role-provisioning, and trusted rollback evidence are absent."
+    },
+    {
+      "class": "inherited_global",
+      "summary": "Seven pinned security scanner executables are absent from the cached worker image."
+    },
+    {
+      "class": "future_full_spec_gate",
+      "summary": "No protected detached Plan 21 approval attestation exists."
+    }
+  ],
+  "pr_state": "draft",
+  "auto_merge": false
+}
