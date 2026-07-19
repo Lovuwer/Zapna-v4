@@ -1,7 +1,8 @@
-import { ZapnaMobileVersionPolicyController, createZapnaApiClient, mobileHeadersFromMetadata, mobileRuntimeConfigFromGlobal, versionPolicyQueryFromMetadata, type ZapnaApiClient, type ZapnaApiClientOptions, type ZapnaMobilePlatform, type ZapnaMobileRuntimeConfig, type ZapnaMobileVersionPolicyState } from "@zapna/api-client-ts";
+import { ZapnaMobileVersionPolicyController, createZapnaApiClient, logoutZapnaSession, mobileHeadersFromMetadata, mobileRuntimeConfigFromGlobal, versionPolicyQueryFromMetadata, type ZapnaApiClient, type ZapnaApiClientOptions, type ZapnaMobilePlatform, type ZapnaMobileRuntimeConfig, type ZapnaMobileVersionPolicyState } from "@zapna/api-client-ts";
 import { AppState, Linking, Platform } from "react-native";
 import appConfig from "../app.config.js";
 import { appMetadata } from "./app-metadata.js";
+import { createExpoSecureAuthStorage } from "./security/secure-auth-storage.js";
 
 export type PickerAppApiClientOptions = Omit<ZapnaApiClientOptions, "mobileHeaders"> & {
   platform: ZapnaMobilePlatform;
@@ -22,7 +23,10 @@ type PickerLifecycleGlobal = {
   __ZAPNA_MOBILE_POLICY__?: Record<string, unknown>;
   __ZAPNA_MOBILE_LIFECYCLE__?: Record<string, unknown>;
   __ZAPNA_MOBILE_LIFECYCLE_SUBSCRIPTIONS__?: Record<string, Array<{ remove(): void }>>;
-  __ZAPNA_AUTH_LIFECYCLE__?: Record<string, { onLoginComplete(): Promise<ZapnaMobileVersionPolicyState | null> }>;
+  __ZAPNA_AUTH_LIFECYCLE__?: Record<string, {
+    onLoginComplete(): Promise<ZapnaMobileVersionPolicyState | null>;
+    onLogout?(idempotencyKey: string): Promise<void>;
+  }>;
 };
 
 export function createPickerAppApiClient(options: PickerAppApiClientOptions): ZapnaApiClient {
@@ -70,9 +74,17 @@ export function pickerMobileRuntimeConfig(): ZapnaMobileRuntimeConfig | null {
 export async function bootstrapPickerAppRuntime(runtime: ZapnaMobileRuntimeConfig | null = pickerMobileRuntimeConfig()): Promise<PickerAppRuntime | null> {
   if (!runtime) return null;
   publishPickerRuntimeConfig(runtime);
-  const appRuntime = createPickerAppRuntime(runtime);
+  const authStorage = await createExpoSecureAuthStorage({ surface: "picker-app" });
+  const appRuntime = createPickerAppRuntime({
+    ...runtime,
+    authToken: authStorage.getKratosNativeSessionToken
+  });
   await appRuntime.policy.refresh("cold_start");
   installPickerAppLifecycleHandlers(appRuntime);
+  const authLifecycle = (globalThis as PickerLifecycleGlobal).__ZAPNA_AUTH_LIFECYCLE__?.picker;
+  if (authLifecycle) {
+    authLifecycle.onLogout = idempotencyKey => logoutZapnaSession(appRuntime.client, idempotencyKey, authStorage.clearAuthSession);
+  }
   return appRuntime;
 }
 

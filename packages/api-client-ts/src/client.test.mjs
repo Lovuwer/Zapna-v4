@@ -5,6 +5,7 @@ import {
   ZAPNA_VERSION_POLICY_I18N_KEYS,
   ZapnaMobileVersionPolicyController,
   createZapnaApiClient,
+  logoutZapnaSession,
   mobileHeadersFromMetadata,
   mobileNativeRuntimeMetadataFromExpoModules,
   protectedApiCallsAllowedByPolicy,
@@ -207,4 +208,101 @@ test("generated client blocks protected requests through latest version policy s
   assert.equal(result.response.status, 426);
   assert.equal(result.response.headers.get("X-Zapna-Compatibility-Decision"), "force_upgrade");
   assert.equal(observedMetadata.block_kind, "force_upgrade");
+});
+
+test("generated client reads the bearer token for every request", async () => {
+  const authorizations = [];
+  let token = "first-session";
+  const client = createZapnaApiClient({
+    baseUrl: "https://api.zapna.invalid",
+    headers: { Authorization: "Bearer stale-session" },
+    authToken: async () => token,
+    fetch: async request => {
+      authorizations.push(request.headers.get("Authorization"));
+      return new Response("{}", { status: 200 });
+    }
+  });
+
+  await client.GET(["", "v1", "_meta", "routes"].join("/"));
+  token = "refreshed-session";
+  await client.GET(["", "v1", "_meta", "routes"].join("/"));
+
+  assert.deepEqual(authorizations, ["Bearer first-session", "Bearer refreshed-session"]);
+});
+
+test("generated client strips stale bearer state when the current session is absent", async () => {
+  let authorization = "not-observed";
+  const client = createZapnaApiClient({
+    baseUrl: "https://api.zapna.invalid",
+    headers: { Authorization: "Bearer stale-session" },
+    authToken: async () => null,
+    fetch: async request => {
+      authorization = request.headers.get("Authorization");
+      return new Response("{}", { status: 200 });
+    }
+  });
+
+  await client.GET(["", "v1", "_meta", "routes"].join("/"));
+  assert.equal(authorization, null);
+});
+
+test("generated client propagates request cancellation", async () => {
+  const controller = new AbortController();
+  let observedSignal;
+  const client = createZapnaApiClient({
+    baseUrl: "https://api.zapna.invalid",
+    fetch: request => new Promise((resolve, reject) => {
+      observedSignal = request.signal;
+      if (request.signal.aborted) {
+        reject(request.signal.reason);
+        return;
+      }
+      request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
+    })
+  });
+
+  const pending = client.GET(["", "v1", "_meta", "routes"].join("/"), { signal: controller.signal });
+  controller.abort(new Error("cancelled"));
+  await assert.rejects(pending, /cancelled/);
+  assert.equal(observedSignal.aborted, true);
+  assert.match(String(observedSignal.reason), /cancelled/);
+});
+
+test("generated client cancels while asynchronous session lookup is pending", async () => {
+  const controller = new AbortController();
+  let resolveToken;
+  let fetchCalled = false;
+  const client = createZapnaApiClient({
+    baseUrl: "https://api.zapna.invalid",
+    authToken: () => new Promise(resolve => {
+      resolveToken = resolve;
+    }),
+    fetch: async () => {
+      fetchCalled = true;
+      return new Response("{}", { status: 200 });
+    }
+  });
+
+  const pending = client.GET(["", "v1", "_meta", "routes"].join("/"), { signal: controller.signal });
+  controller.abort(new Error("cancelled during session lookup"));
+  await assert.rejects(pending, /cancelled during session lookup/);
+  assert.equal(fetchCalled, false);
+  resolveToken?.("late-session");
+});
+
+test("logout always purges the local session", async () => {
+  let purged = false;
+  const client = {
+    async POST() {
+      throw new Error("network unavailable");
+    }
+  };
+
+  await assert.rejects(
+    logoutZapnaSession(client, "logout-intent-1", async () => {
+      purged = true;
+    }),
+    /network unavailable/
+  );
+  assert.equal(purged, true);
 });

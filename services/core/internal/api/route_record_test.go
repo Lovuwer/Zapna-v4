@@ -173,6 +173,8 @@ func TestRouteRecordV2050MetadataAndCanonicalRoots(t *testing.T) {
 		{name: "admin", path: "/v1/admin/api-versioning/routes", namespace: "/v1/admin"},
 		{name: "auth", path: "/v1/auth/logout", namespace: "/v1/auth"},
 		{name: "catalog", path: "/v1/catalog/listings", namespace: "/v1/catalog"},
+		{name: "picker", path: "/v1/picker/tasks", namespace: "/v1/picker"},
+		{name: "rider", path: "/v1/rider/tasks", namespace: "/v1/rider"},
 		{name: "mobile customer", path: "/v1/mobile/customer/bootstrap", namespace: "/v1/mobile/customer"},
 		{name: "mobile picker", path: "/v1/mobile/picker/bootstrap", namespace: "/v1/mobile/picker"},
 		{name: "mobile rider", path: "/v1/mobile/rider/bootstrap", namespace: "/v1/mobile/rider"},

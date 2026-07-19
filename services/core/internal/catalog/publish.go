@@ -749,7 +749,7 @@ func (h publishApplyHTTPHandler) repairRequiredAuditEntry(scope PublishApplyScop
 		Action:            "catalog.publish.repair_required",
 		TargetType:        publishApplyAuditTarget,
 		TargetID:          ledgerID,
-		Decision:          "repair_required",
+		Decision:          "system",
 		Reason:            "transaction_failed",
 		IdempotencyScope:  "catalog.publish.apply.v1",
 		IdempotencyKey:    request.IdempotencyKeyHash,

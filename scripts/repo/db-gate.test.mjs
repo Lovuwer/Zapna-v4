@@ -3384,10 +3384,33 @@ test("database gate fails missing canonical V2-050 namespace seed rows", async (
   await writeMigration(root, v2004MigrationFixture());
   await writeV2050Migration(
     root,
-    validV2050MigrationFixture().replace(
-      "('/v1/customer', 'V2-050',",
-      "('/v1/customer-missing', 'V2-050',",
-    ),
+    validV2050MigrationFixture()
+      .replace(
+        "('/v1/customer', 'V2-050',",
+        "('/v1/customer-missing', 'V2-050',",
+      )
+      .replace(
+        "    VALUES\n",
+        "    VALUES\n      -- '/v1/customer' is documentation, not a namespace seed.\n",
+      ),
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-050-NAMESPACE-SEEDS"));
+});
+
+test("database gate rejects a V2-050 namespace path in the wrong seed column", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2050-wrong-seed-column");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2050Migration(
+    root,
+    validV2050MigrationFixture()
+      .replace(
+        "('/v1/customer', 'V2-050',",
+        "('/v1/customer-missing', 'V2-050',",
+      )
+      .replace("'Customer Commerce'", "'/v1/customer'"),
   );
 
   const checks = await dbGate.collectDatabaseMigrationChecks(root);
@@ -7052,6 +7075,9 @@ function validV2050MigrationFixture() {
       ('/v1/owner', 'V2-050', 'Owner Portal', 'owner', ARRAY['owner'], '{}'::jsonb, 'active'),
       ('/v1/admin', 'V2-050', 'Platform Admin', 'admin', ARRAY['admin'], '{}'::jsonb, 'active'),
       ('/v1/auth', 'V2-026', 'Auth', 'auth', ARRAY['public'], '{}'::jsonb, 'active'),
+      ('/v1/catalog', 'V2-024/V2-025/V2-018', 'Catalog', 'customer', ARRAY['customer-app'], '{}'::jsonb, 'active'),
+      ('/v1/picker', 'V2-016', 'Store Operations', 'mobile', ARRAY['picker-app'], '{}'::jsonb, 'active'),
+      ('/v1/rider', 'V2-015/V2-028', 'Delivery Operations', 'mobile', ARRAY['rider-app'], '{}'::jsonb, 'active'),
       ('/v1/mobile/customer', 'V2-010', 'Mobile Platform', 'mobile', ARRAY['customer-app'], '{}'::jsonb, 'active'),
       ('/v1/mobile/picker', 'V2-016', 'Mobile Platform', 'mobile', ARRAY['picker-app'], '{}'::jsonb, 'active'),
       ('/v1/mobile/rider', 'V2-015', 'Mobile Platform', 'mobile', ARRAY['rider-app'], '{}'::jsonb, 'active'),

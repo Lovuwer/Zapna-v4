@@ -9,7 +9,12 @@ func TestNamespaceValidationAcceptsCanonicalSeedPrefixes(t *testing.T) {
 		"/v1/owner":               nil,
 		"/v1/admin":               nil,
 		"/v1/auth":                nil,
+		"/v1/catalog":             nil,
+		"/v1/picker":              nil,
+		"/v1/rider":               nil,
+		"/v1/internal":            nil,
 		"/v1/support":             nil,
+		"/v1/uploads":             nil,
 		"/v1/mobile/customer":     nil,
 		"/v1/mobile/picker":       nil,
 		"/v1/mobile/rider":        nil,
@@ -25,6 +30,15 @@ func TestNamespaceValidationAcceptsCanonicalSeedPrefixes(t *testing.T) {
 				t.Fatalf("ValidateNamespacePrefix(%q) returned error: %v", prefix, err)
 			}
 		})
+	}
+	got := CanonicalNamespacePrefixes()
+	if len(got) != len(cases) {
+		t.Fatalf("CanonicalNamespacePrefixes() has %d entries, want %d: %#v", len(got), len(cases), got)
+	}
+	for _, prefix := range got {
+		if _, ok := cases[prefix]; !ok {
+			t.Fatalf("CanonicalNamespacePrefixes() contains untested prefix %q", prefix)
+		}
 	}
 }
 

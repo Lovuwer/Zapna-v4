@@ -136,6 +136,7 @@ func allowedRoutePath(path string) bool {
 	}
 	for _, prefix := range []string{
 		"/v1/customer/", "/v1/operator/", "/v1/owner/", "/v1/admin/", "/v1/auth/", "/v1/catalog/",
+		"/v1/picker/", "/v1/rider/",
 		"/v1/internal/", "/v1/support/", "/v1/uploads/",
 		"/v1/mobile/customer/", "/v1/mobile/picker/", "/v1/mobile/rider/",
 		"/v1/web/", "/v1/webhooks/", "/v1/_meta/",
@@ -444,7 +445,7 @@ func inferNamespacePathPrefix(path string) string {
 
 func isCanonicalNamespace(prefix string) bool {
 	switch prefix {
-	case "/v1/customer", "/v1/operator", "/v1/owner", "/v1/admin", "/v1/auth", "/v1/catalog",
+	case "/v1/customer", "/v1/operator", "/v1/owner", "/v1/admin", "/v1/auth", "/v1/catalog", "/v1/picker", "/v1/rider",
 		"/v1/internal", "/v1/support", "/v1/uploads",
 		"/v1/mobile/customer", "/v1/mobile/picker", "/v1/mobile/rider",
 		"/v1/web/{surface}", "/v1/webhooks/{provider}", "/v1/_meta", "/v1/openapi.json", "/v1/version":
