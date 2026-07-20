@@ -55,6 +55,9 @@
 - [ ] Run `V2-026-21-client-security-analytics.md` after stable problem codes, generated clients, and challenge response shapes exist.
 - [ ] Run `V2-026-22-observability-alerts-runbooks-rollout.md` after metrics, audit event names, problem codes, and rollout flags are implemented.
 - [ ] Run `V2-026-23-production-readiness-review.md` only after all earlier slices attach fresh verification evidence and no required staging drill, runbook, alert, dashboard, or reviewer approval is missing.
+- [ ] Treat `V2-026-24-picker-foundation-follow-up-contract.md` as the accepted bounded design for V2-016 prerequisites.
+- [ ] `V2-026-26-picker-outlet-membership.md` is independently mergeable after plan 24. `V2-026-25-native-session-acquisition.md` additionally requires a reviewed, merged V2-011 Phase 1 MSG91 OTP dispatcher contract/implementation SHA; V2-011 is forbidden until that merge. Under the user's single V2-016 worktree constraint, serialize implementation editors and commit each completed slice.
+- [ ] V2-016 Plan 05 remains blocked until plans 25 and 26 have verified implementation commits and independent reviews. Missing V2-011 source authority blocks Plan 25 implementation; missing live Kratos/Redis/DLT/ingress or dedicated provisioner-role evidence blocks production readiness.
 
 ## Parallel Agent Split
 
@@ -108,6 +111,9 @@
 | UI/UX API states, secure storage constraints, client analytics schemas | `V2-026-21-client-security-analytics.md` |
 | Metrics, logs, traces, dashboards, alerts, runbooks, rollout flags, rollback drill | `V2-026-22-observability-alerts-runbooks-rollout.md` |
 | Acceptance criteria, Definition of Done, reviewer packet, independent production readiness verdict | `V2-026-23-production-readiness-review.md` |
+| Accepted V2-016 prerequisite boundary: native acquisition plus picker outlet membership | `V2-026-24-picker-foundation-follow-up-contract.md` |
+| Native OTP flow sealing, Kratos session acquisition, Redis primary, route/generated client, secure-storage confirmation | `V2-026-25-native-session-acquisition.md` |
+| Picker outlet membership, predicate, atomic six-grant provisioning, fixed pilot command | `V2-026-26-picker-outlet-membership.md` |
 
 ## Verification Commands
 
