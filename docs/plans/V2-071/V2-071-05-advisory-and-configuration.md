@@ -21,6 +21,7 @@
 
 ## Exact Files
 
+- Modify: `services/core/internal/fulfilmentwindows/store.go`
 - Create: `services/core/internal/fulfilmentwindows/service.go`
 - Create: `services/core/internal/fulfilmentwindows/service_test.go`
 - Create: `services/core/internal/fulfilmentwindows/mutation.go`
@@ -29,6 +30,12 @@
 - Create: `services/core/internal/fulfilmentwindows/http_test.go`
 
 No other file is owned by this slice.
+
+`store.go` is included only to split the accepted Plan 03 configuration helper
+into private row-insert and event-append helpers. This lets Plan 05 preserve
+the required `template -> already-materialized slots -> event/audit -> stored
+response` ordering without duplicating persistence SQL or creating another
+store authority. The existing Plan 03 method remains behavior-compatible.
 
 ## Published Interfaces
 
@@ -98,7 +105,7 @@ func (s *Service) runMutation(ctx context.Context, cmd mutationCommand, apply fu
 ### Task 3: Future template mutation
 
 - [ ] RED tests for capability `fulfilment_windows.owner.configure`, request-body scope injection, invalid two-hour shape, started/past windows, a later-today window, capacity below existing bookings, duplicate/replayed/conflicting idempotency keys, audit rollback, and delivery/pickup toggle independence.
-- [ ] Add route/service tests proving ordinary pre-begin middleware is absent, `BeginTx` runs once, replay preserves status/body/headers, key reuse/in-progress fail safely, and timeout-after-commit retries replay without another event/audit/config write.
+- [ ] Add route/service tests proving ordinary pre-begin middleware is absent, `BeginTx` runs once, replay preserves the exact stored status/body and reconstructs only the fixed cache/idempotency headers, key reuse/in-progress fail safely, and timeout-after-commit retries replay without another domain event, success audit, or configuration write. The required replay audit remains append-only.
 - [ ] Decode `preparation_lead_minutes` as `*int`: omitted defaults to 60, explicit `0` remains zero, and negative values fail validation. Persist the resolved non-null value and test cutoff freezing for omitted and zero.
 - [ ] Implement one V2-004 tenant transaction ordered `idempotency -> template/slots -> event/audit -> stored response`. Use existing fingerprint canonicalization and `CompleteStoredResponseTx`; exact replay returns the original status/body.
 - [ ] For not-started slots, permit capacity changes when `new_capacity >= booked_count`, including later-today increases/reductions. State disable/enable affects later admission only. A booked slot's time/mode cannot be retimed, removed, or changed; destructive edits and below-floor capacity return `confirmed_orders_present`. Booking snapshots remain immutable.
@@ -107,7 +114,7 @@ func (s *Service) runMutation(ctx context.Context, cmd mutationCommand, apply fu
 
 - [ ] RED tests for `operator.close`, trusted outlet, slot/version mismatch, already closed replay, a close with confirmed orders, cutoff lowered to database close time, structural version increment, idempotency conflict, audit failure rollback, and concurrent close.
 - [ ] Implement close through the Plan 03 store and same stored-response transaction pattern. Closing with confirmed orders succeeds, blocks only later admissions, and does not cancel, hide, or release accepted orders/capacity.
-- [ ] Add both races: admission locks/commits before close (order stays accepted, then slot closes) and close commits before admission (admission returns `closed`, creates nothing).
+- [ ] Add slot-lock/policy interleaving tests for both orderings without creating an order or capacity writer here: an admission-side slot lock/decision before close can complete before the close, while a committed close makes the later policy decision return `closed`. Plan 07 owns the end-to-end assertions that the first ordering retains an accepted order and the second creates no order or stock commitment.
 
 ### Task 5: Unregistered HTTP adapters and privacy
 

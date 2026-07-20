@@ -21,6 +21,7 @@ git diff --quiet "$env:BASE_SHA...$env:HEAD_SHA"
 if ($LASTEXITCODE -eq 0) { throw 'review diff is empty' }
 if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
 $allowed=@(
+  'services/core/internal/fulfilmentwindows/store.go',
   'services/core/internal/fulfilmentwindows/service.go',
   'services/core/internal/fulfilmentwindows/service_test.go',
   'services/core/internal/fulfilmentwindows/mutation.go',
