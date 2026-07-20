@@ -136,16 +136,22 @@ func TestPostgresMigration(t *testing.T) {
 	insertTask(t, h, task)
 	duplicateOrder := task
 	duplicateOrder.taskID = "20000000-0000-4000-8000-000000000092"
-	if err := tryInsertTask(h, duplicateOrder); err == nil {
-		t.Fatal("duplicate tenant/order insert succeeded")
-	}
+	assertPostgresConstraint(
+		t,
+		tryInsertTask(h, duplicateOrder),
+		"23505",
+		"picking_task_order_unique",
+	)
 	wrongOutlet := task
 	wrongOutlet.orderID = "10000000-0000-4000-8000-000000000093"
 	wrongOutlet.taskID = "20000000-0000-4000-8000-000000000093"
 	wrongOutlet.outletID = outletA2
-	if err := tryInsertTask(h, wrongOutlet); err == nil {
-		t.Fatal("task insert without canonical outlet succeeded")
-	}
+	assertPostgresConstraint(
+		t,
+		tryInsertTask(h, wrongOutlet),
+		"23503",
+		"picking_task_outlet_fkey",
+	)
 
 	if err := goose.DownTo(h.sqlDB, migrationDir(), previousMigrationVersion); err != nil {
 		t.Fatalf("migrate down V2-016 schema: %v", err)
@@ -215,9 +221,7 @@ func TestPostgresRLS(t *testing.T) {
 	`, tenantA, storeA, outletA,
 		"10000000-0000-4000-8000-000000000003",
 		"20000000-0000-4000-8000-000000000003")
-	if err == nil {
-		t.Fatal("task insert without tenant context succeeded, want RLS denial")
-	}
+	assertPostgresErrorCode(t, err, "42501")
 
 	_, err = h.pool.Exec(h.ctx, `
 		INSERT INTO picking_task_event (
@@ -241,9 +245,7 @@ func TestPostgresRLS(t *testing.T) {
 			"20000000-0000-4000-8000-000000000004")
 		return err
 	})
-	if err == nil {
-		t.Fatal("cross-tenant task insert succeeded, want RLS denial")
-	}
+	assertPostgresErrorCode(t, err, "42501")
 
 	err = withTenant(h, tenantA, func(ctx context.Context, tx coredb.Tx) error {
 		_, err := tx.Exec(ctx, `
@@ -296,18 +298,32 @@ func TestPostgresRLS(t *testing.T) {
 		t.Fatalf("tenant A event count = %d, want 1", count)
 	}
 
-	for _, statement := range []string{
-		"UPDATE picking_task_event SET actor_id = 'picker:other' WHERE tenant_id = $1 AND event_id = $2",
-		"DELETE FROM picking_task_event WHERE tenant_id = $1 AND event_id = $2",
+	for _, mutation := range []struct {
+		name      string
+		statement string
+	}{
+		{
+			name:      "update",
+			statement: "UPDATE picking_task_event SET actor_id = 'picker:other' WHERE tenant_id = $1 AND event_id = $2",
+		},
+		{
+			name:      "delete",
+			statement: "DELETE FROM picking_task_event WHERE tenant_id = $1 AND event_id = $2",
+		},
 	} {
 		err := withTenant(h, tenantA, func(ctx context.Context, tx coredb.Tx) error {
-			_, err := tx.Exec(ctx, statement, tenantA,
+			_, err := tx.Exec(ctx, mutation.statement, tenantA,
 				"30000000-0000-4000-8000-000000000001")
 			return err
 		})
-		if err == nil {
-			t.Fatalf("append-only event mutation succeeded: %s", statement)
-		}
+		t.Run("append-only "+mutation.name, func(t *testing.T) {
+			assertPostgresConstraint(
+				t,
+				err,
+				"23514",
+				"picking_task_event_append_only",
+			)
+		})
 	}
 
 	var publicMutationGrants int
@@ -550,9 +566,12 @@ func TestPostgresEventIntegrity(t *testing.T) {
 		_, err := tx.Exec(ctx, "TRUNCATE picking_task_event")
 		return err
 	})
-	if truncateErr == nil {
-		t.Error("table-owner event TRUNCATE succeeded")
-	}
+	assertPostgresConstraint(
+		t,
+		truncateErr,
+		"23514",
+		"picking_task_event_append_only",
+	)
 	var eventCount int
 	if err := withTenant(h, tenantA, func(ctx context.Context, tx coredb.Tx) error {
 		return tx.QueryRow(ctx, `
@@ -568,95 +587,113 @@ func TestPostgresEventIntegrity(t *testing.T) {
 	}
 
 	tests := []struct {
-		name      string
-		taskID    string
-		eventID   string
-		eventType string
-		sequence  int
-		version   int64
-		payload   string
+		name               string
+		taskID             string
+		eventID            string
+		eventType          string
+		sequence           int
+		version            int64
+		payload            string
+		expectedSQLState   string
+		expectedConstraint string
 	}{
 		{
 			name: "orphan task", taskID: "20000000-0000-4000-8000-000000000099",
 			eventID:   "30000000-0000-4000-8000-000000000022",
 			eventType: "picking.task.claimed", sequence: 1, version: 2, payload: `{}`,
+			expectedSQLState: "23503", expectedConstraint: "picking_task_event_task_fkey",
 		},
 		{
 			name: "event id moved to another task", taskID: task2.taskID,
 			eventID: validEventID, eventType: "picking.task.claimed", sequence: 1, version: 2, payload: `{}`,
+			expectedSQLState: "23505", expectedConstraint: "picking_task_event_primary_key",
 		},
 		{
 			name: "duplicate result sequence", taskID: task1.taskID,
 			eventID:   "30000000-0000-4000-8000-000000000023",
 			eventType: "picking.task.claimed", sequence: 1, version: 2, payload: `{}`,
+			expectedSQLState: "23505", expectedConstraint: "picking_task_event_result_sequence_unique",
 		},
 		{
 			name: "unknown event type", taskID: task1.taskID,
 			eventID:   "30000000-0000-4000-8000-000000000024",
 			eventType: "picking.task.reassigned", sequence: 1, version: 3, payload: `{}`,
+			expectedSQLState: "23514", expectedConstraint: "picking_task_event_type_sequence_check",
 		},
 		{
 			name: "unbounded payload", taskID: task1.taskID,
 			eventID:   "30000000-0000-4000-8000-000000000025",
 			eventType: "picking.task.cancelled", sequence: 1, version: 3,
-			payload: `{"reason_code":"` + strings.Repeat("a", 300) + `"}`,
+			payload:          `{"fulfilment_mode":"` + strings.Repeat("d", 300) + `"}`,
+			expectedSQLState: "23514", expectedConstraint: "picking_task_event_payload_size_check",
 		},
 		{
 			name: "phone smuggled as reason code", taskID: task1.taskID,
 			eventID:   "30000000-0000-4000-8000-000000000030",
 			eventType: "picking.task.cancelled", sequence: 1, version: 3,
-			payload: `{"reason_code":"919876543210"}`,
+			payload:          `{"reason_code":"919876543210"}`,
+			expectedSQLState: "23514", expectedConstraint: "picking_task_event_payload_keys_check",
 		},
 		{
 			name: "otp smuggled as reason code", taskID: task1.taskID,
 			eventID:   "30000000-0000-4000-8000-000000000031",
 			eventType: "picking.task.cancelled", sequence: 1, version: 3,
-			payload: `{"reason_code":"123456"}`,
+			payload:          `{"reason_code":"123456"}`,
+			expectedSQLState: "23514", expectedConstraint: "picking_task_event_payload_keys_check",
 		},
 		{
 			name: "payment id smuggled as reason code", taskID: task1.taskID,
 			eventID:   "30000000-0000-4000-8000-000000000032",
 			eventType: "picking.task.cancelled", sequence: 1, version: 3,
-			payload: `{"reason_code":"pay_abc123"}`,
+			payload:          `{"reason_code":"pay_abc123"}`,
+			expectedSQLState: "23514", expectedConstraint: "picking_task_event_payload_keys_check",
 		},
 		{
 			name: "device token smuggled as reason code", taskID: task1.taskID,
 			eventID:   "30000000-0000-4000-8000-000000000033",
 			eventType: "picking.task.cancelled", sequence: 1, version: 3,
-			payload: `{"reason_code":"fake-fcm-token"}`,
+			payload:          `{"reason_code":"fake-fcm-token"}`,
+			expectedSQLState: "23514", expectedConstraint: "picking_task_event_payload_keys_check",
 		},
 		{
 			name: "raw phone rejected", taskID: task1.taskID,
 			eventID:   "30000000-0000-4000-8000-000000000026",
 			eventType: "picking.task.cancelled", sequence: 1, version: 3,
-			payload: `{"phone":"+919876543210"}`,
+			payload:          `{"phone":"+919876543210"}`,
+			expectedSQLState: "23514", expectedConstraint: "picking_task_event_payload_keys_check",
 		},
 		{
 			name: "raw address rejected", taskID: task1.taskID,
 			eventID:   "30000000-0000-4000-8000-000000000027",
 			eventType: "picking.task.cancelled", sequence: 1, version: 3,
-			payload: `{"address":"12 MG Road Bengaluru"}`,
+			payload:          `{"address":"12 MG Road Bengaluru"}`,
+			expectedSQLState: "23514", expectedConstraint: "picking_task_event_payload_keys_check",
 		},
 		{
 			name: "raw otp rejected", taskID: task1.taskID,
 			eventID:   "30000000-0000-4000-8000-000000000028",
 			eventType: "picking.task.cancelled", sequence: 1, version: 3,
-			payload: `{"otp":"123456"}`,
+			payload:          `{"otp":"123456"}`,
+			expectedSQLState: "23514", expectedConstraint: "picking_task_event_payload_keys_check",
 		},
 		{
 			name: "raw device token rejected", taskID: task1.taskID,
 			eventID:   "30000000-0000-4000-8000-000000000029",
 			eventType: "picking.task.cancelled", sequence: 1, version: 3,
-			payload: `{"device_token":"fake-fcm-token"}`,
+			payload:          `{"device_token":"fake-fcm-token"}`,
+			expectedSQLState: "23514", expectedConstraint: "picking_task_event_payload_keys_check",
 		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			err := insertEvent(h, tenantA, test.taskID, test.eventID,
 				test.eventType, test.sequence, test.version, test.payload)
-			if err == nil {
-				t.Fatalf("invalid event append succeeded: %s", test.name)
-			}
+			assertPostgresConstraint(
+				t,
+				err,
+				test.expectedSQLState,
+				test.expectedConstraint,
+			)
 		})
 	}
 }
@@ -1069,6 +1106,28 @@ func assertPostgresErrorCode(t *testing.T, err error, code string) {
 	}
 	if postgresError.Code != code {
 		t.Fatalf("PostgreSQL code = %s, want %s", postgresError.Code, code)
+	}
+}
+
+func assertPostgresConstraint(t *testing.T, err error, code, constraint string) {
+	t.Helper()
+	var postgresError *pgconn.PgError
+	if !errors.As(err, &postgresError) {
+		t.Fatalf(
+			"error = %v, want PostgreSQL code %s constraint %s",
+			err,
+			code,
+			constraint,
+		)
+	}
+	if postgresError.Code != code || postgresError.ConstraintName != constraint {
+		t.Fatalf(
+			"PostgreSQL invariant = code %s constraint %s, want code %s constraint %s",
+			postgresError.Code,
+			postgresError.ConstraintName,
+			code,
+			constraint,
+		)
 	}
 }
 
