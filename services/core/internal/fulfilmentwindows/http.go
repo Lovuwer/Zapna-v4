@@ -110,13 +110,18 @@ func (handlers HTTPHandlers) ListOperatorFulfilmentWindowTemplates(
 	if !ok {
 		return
 	}
+	page, err := pageRequestFromHTTP(r)
+	if err != nil {
+		handlers.problem(w, r, "request.validation_failed", "limit", "must be between 1 and 100")
+		return
+	}
 	if handlers.service == nil {
 		handlers.problem(w, r, "system.dependency_unready", "", "")
 		return
 	}
 	result, err := handlers.service.ListOperatorTemplates(r.Context(), OperatorTemplatesQuery{
 		Request: request,
-		Page:    pageRequestFromHTTP(r),
+		Page:    page,
 	})
 	if err != nil {
 		handlers.writeServiceError(w, r, err, "")
@@ -170,7 +175,7 @@ func (handlers HTTPHandlers) CreateOperatorFulfilmentWindowTemplate(
 		handlers.writeServiceError(w, r, err, decoded.Mode)
 		return
 	}
-	writeMutationResponse(w, result)
+	handlers.writeMutationResponse(w, r, result)
 }
 
 func (handlers HTTPHandlers) ListOperatorFulfilmentWindows(
@@ -181,13 +186,18 @@ func (handlers HTTPHandlers) ListOperatorFulfilmentWindows(
 	if !ok {
 		return
 	}
+	page, err := pageRequestFromHTTP(r)
+	if err != nil {
+		handlers.problem(w, r, "request.validation_failed", "limit", "must be between 1 and 100")
+		return
+	}
 	if handlers.service == nil {
 		handlers.problem(w, r, "system.dependency_unready", "", "")
 		return
 	}
 	result, err := handlers.service.ListOperatorWindows(r.Context(), OperatorWindowsQuery{
 		Request: request,
-		Page:    pageRequestFromHTTP(r),
+		Page:    page,
 	})
 	if err != nil {
 		handlers.writeServiceError(w, r, err, "")
@@ -208,13 +218,13 @@ func (handlers HTTPHandlers) CloseOperatorFulfilmentWindow(
 		handlers.problem(w, r, ProblemDisabled, "", "")
 		return
 	}
-	slotID := strings.TrimSpace(chi.URLParam(r, "fulfilment_window_id"))
+	slotID := strings.TrimSpace(chi.URLParam(r, "slot_id"))
 	if !canonicalUUID(slotID) {
 		handlers.problem(
 			w,
 			r,
 			"request.validation_failed",
-			"fulfilment_window_id",
+			"slot_id",
 			"must be a canonical UUID",
 		)
 		return
@@ -246,7 +256,7 @@ func (handlers HTTPHandlers) CloseOperatorFulfilmentWindow(
 		handlers.writeServiceError(w, r, err, "")
 		return
 	}
-	writeMutationResponse(w, result)
+	handlers.writeMutationResponse(w, r, result)
 }
 
 func (handlers HTTPHandlers) authorized(
@@ -268,13 +278,13 @@ func (handlers HTTPHandlers) authorized(
 
 type templateHTTPBody struct {
 	Mode                   Mode          `json:"mode"`
-	LocalStartMinute       int           `json:"local_start_minute"`
-	Capacity               int           `json:"capacity"`
+	LocalStartMinute       *int          `json:"local_start_minute"`
+	Capacity               *int          `json:"capacity"`
 	PreparationLeadMinutes *int          `json:"preparation_lead_minutes"`
 	EffectiveFrom          string        `json:"effective_from"`
 	EffectiveTo            *string       `json:"effective_to,omitempty"`
 	State                  TemplateState `json:"state"`
-	ExpectedVersion        int64         `json:"expected_version"`
+	ExpectedVersion        *int64        `json:"expected_version"`
 }
 
 type decodedTemplateHTTPBody struct {
@@ -298,6 +308,18 @@ func (handlers HTTPHandlers) decodeTemplateBody(
 		handlers.problem(w, r, "request.validation_failed", "body", "must match the template schema")
 		return decodedTemplateHTTPBody{}, false
 	}
+	if wire.LocalStartMinute == nil {
+		handlers.problem(w, r, "request.validation_failed", "local_start_minute", "is required")
+		return decodedTemplateHTTPBody{}, false
+	}
+	if wire.Capacity == nil {
+		handlers.problem(w, r, "request.validation_failed", "capacity", "is required")
+		return decodedTemplateHTTPBody{}, false
+	}
+	if wire.ExpectedVersion == nil {
+		handlers.problem(w, r, "request.validation_failed", "expected_version", "is required")
+		return decodedTemplateHTTPBody{}, false
+	}
 	effectiveFrom, err := parseLocalDate(wire.EffectiveFrom)
 	if err != nil {
 		handlers.problem(w, r, "request.validation_failed", "effective_from", "must be YYYY-MM-DD")
@@ -314,13 +336,13 @@ func (handlers HTTPHandlers) decodeTemplateBody(
 	}
 	decoded := decodedTemplateHTTPBody{
 		Mode:                   wire.Mode,
-		LocalStartMinute:       wire.LocalStartMinute,
-		Capacity:               wire.Capacity,
+		LocalStartMinute:       *wire.LocalStartMinute,
+		Capacity:               *wire.Capacity,
 		PreparationLeadMinutes: wire.PreparationLeadMinutes,
 		EffectiveFrom:          effectiveFrom,
 		EffectiveTo:            effectiveTo,
 		State:                  wire.State,
-		ExpectedVersion:        wire.ExpectedVersion,
+		ExpectedVersion:        *wire.ExpectedVersion,
 	}
 	lead := 60
 	if decoded.PreparationLeadMinutes != nil {
@@ -499,12 +521,21 @@ func (handlers HTTPHandlers) problem(
 	_ = json.NewEncoder(w).Encode(map[string]any{"code": code, "fields": fields})
 }
 
-func pageRequestFromHTTP(r *http.Request) PageRequest {
+func pageRequestFromHTTP(r *http.Request) (PageRequest, error) {
 	page := PageRequest{Cursor: strings.TrimSpace(r.URL.Query().Get("cursor"))}
-	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
-		page.Limit, _ = strconv.Atoi(raw)
+	values, present := r.URL.Query()["limit"]
+	if !present {
+		return page, nil
 	}
-	return page
+	if len(values) != 1 {
+		return PageRequest{}, invalid("page.limit", "must be between 1 and 100")
+	}
+	limit, err := strconv.Atoi(strings.TrimSpace(values[0]))
+	if err != nil || limit < 1 || limit > 100 {
+		return PageRequest{}, invalid("page.limit", "must be between 1 and 100")
+	}
+	page.Limit = limit
+	return page, nil
 }
 
 func writeMutationResponse(w http.ResponseWriter, response MutationResponse) {
@@ -513,6 +544,21 @@ func writeMutationResponse(w http.ResponseWriter, response MutationResponse) {
 	}
 	w.WriteHeader(response.StatusCode)
 	_, _ = w.Write(response.Body)
+}
+
+func (handlers HTTPHandlers) writeMutationResponse(
+	w http.ResponseWriter,
+	r *http.Request,
+	response MutationResponse,
+) {
+	if response.ProblemCode != "" {
+		for name, value := range response.Headers {
+			w.Header().Set(name, value)
+		}
+		handlers.problem(w, r, response.ProblemCode, "", "")
+		return
+	}
+	writeMutationResponse(w, response)
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {

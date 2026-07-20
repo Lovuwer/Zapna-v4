@@ -223,6 +223,7 @@ func (s *Service) CloseWindow(
 			mutationStoreContext(command.Request),
 			command.SlotID,
 			command.ExpectedVersion,
+			true,
 		)
 		if err != nil {
 			return mutationResponse{}, err
@@ -352,30 +353,52 @@ func applyConfigurationTx(
 		return Template{}, err
 	}
 
-	var aboveFloor bool
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1
-			  FROM fulfilment_window_slot
-			 WHERE tenant_id=$1 AND store_id=$2 AND outlet_id=$3
-			   AND mode=$4
-			   AND local_service_date >= $5
-			   AND ($6::date IS NULL OR local_service_date <= $6)
-			   AND (
-				 EXTRACT(HOUR FROM starts_at AT TIME ZONE 'Asia/Kolkata')::integer * 60 +
-				 EXTRACT(MINUTE FROM starts_at AT TIME ZONE 'Asia/Kolkata')::integer
-			   ) = $7
-			   AND starts_at > statement_timestamp()
-			   AND booked_count > $8
-			FOR UPDATE
-		)
+	rows, err := tx.Query(ctx, `
+		SELECT starts_at, booked_count
+		  FROM fulfilment_window_slot
+		 WHERE tenant_id=$1 AND store_id=$2 AND outlet_id=$3
+		   AND mode=$4
+		   AND local_service_date >= $5
+		   AND ($6::date IS NULL OR local_service_date <= $6)
+		   AND (
+			 EXTRACT(HOUR FROM starts_at AT TIME ZONE 'Asia/Kolkata')::integer * 60 +
+			 EXTRACT(MINUTE FROM starts_at AT TIME ZONE 'Asia/Kolkata')::integer
+		   ) = $7
+		 ORDER BY local_service_date, starts_at, slot_id
+		 FOR UPDATE
 	`, request.Scope.TenantID, request.Scope.StoreID, request.Scope.OutletID,
 		command.Mode, command.EffectiveFrom.Format(time.DateOnly), command.EffectiveTo,
-		command.LocalStartMinute, command.Capacity).Scan(&aboveFloor); err != nil {
-		return Template{}, fmt.Errorf("check fulfilment window booking floor: %w", err)
+		command.LocalStartMinute)
+	if err != nil {
+		return Template{}, fmt.Errorf("lock affected fulfilment window slots: %w", err)
 	}
-	if aboveFloor {
-		return Template{}, ErrConfirmedOrdersPresent
+	type affectedSlot struct {
+		startsAt    time.Time
+		bookedCount int
+	}
+	var affected []affectedSlot
+	for rows.Next() {
+		var slot affectedSlot
+		if err := rows.Scan(&slot.startsAt, &slot.bookedCount); err != nil {
+			rows.Close()
+			return Template{}, fmt.Errorf("scan affected fulfilment window slot: %w", err)
+		}
+		affected = append(affected, slot)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return Template{}, fmt.Errorf("iterate affected fulfilment window slots: %w", err)
+	}
+	rows.Close()
+
+	var databaseNow time.Time
+	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&databaseNow); err != nil {
+		return Template{}, fmt.Errorf("read database time after slot locks: %w", err)
+	}
+	for _, slot := range affected {
+		if slot.startsAt.After(databaseNow) && slot.bookedCount > command.Capacity {
+			return Template{}, ErrConfirmedOrdersPresent
+		}
 	}
 
 	slotState := SlotOpen
@@ -387,7 +410,13 @@ func applyConfigurationTx(
 		   SET template_id=$8,
 		       template_version=$9,
 		       capacity=$10,
-		       cutoff_at=starts_at - ($11::integer * interval '1 minute'),
+		       cutoff_at=CASE
+		           WHEN state='closed' THEN LEAST(
+		               cutoff_at,
+		               starts_at - ($11::integer * interval '1 minute')
+		           )
+		           ELSE starts_at - ($11::integer * interval '1 minute')
+		       END,
 		       state=CASE WHEN state='closed' THEN state ELSE $12 END,
 		       version=version+1
 		 WHERE tenant_id=$1 AND store_id=$2 AND outlet_id=$3
@@ -398,11 +427,11 @@ func applyConfigurationTx(
 			 EXTRACT(HOUR FROM starts_at AT TIME ZONE 'Asia/Kolkata')::integer * 60 +
 			 EXTRACT(MINUTE FROM starts_at AT TIME ZONE 'Asia/Kolkata')::integer
 		   ) = $7
-		   AND starts_at > statement_timestamp()
+		   AND starts_at > $13
 	`, request.Scope.TenantID, request.Scope.StoreID, request.Scope.OutletID,
 		command.Mode, command.EffectiveFrom.Format(time.DateOnly), command.EffectiveTo,
 		command.LocalStartMinute, template.TemplateID, template.Version, command.Capacity,
-		command.PreparationLeadMinute, slotState); err != nil {
+		command.PreparationLeadMinute, slotState, databaseNow); err != nil {
 		return Template{}, fmt.Errorf("apply fulfilment window configuration: %w", err)
 	}
 	if err := appendConfigurationEventTx(ctx, tx, request, template.TemplateID); err != nil {

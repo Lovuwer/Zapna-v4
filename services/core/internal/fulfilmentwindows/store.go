@@ -195,7 +195,7 @@ func (s *postgresStore) CloseSlot(
 	var slot Slot
 	err := db.WithTenant(ctx, s.database, request.tenantContext(), func(ctx context.Context, tx db.Tx) error {
 		var err error
-		slot, err = closeSlotTx(ctx, tx, request, slotID, expectedVersion)
+		slot, err = closeSlotTx(ctx, tx, request, slotID, expectedVersion, false)
 		return err
 	})
 	return slot, err
@@ -526,12 +526,16 @@ func closeSlotTx(
 	request storeContext,
 	slotID string,
 	expectedVersion int64,
+	rejectAlreadyClosed bool,
 ) (Slot, error) {
 	slot, err := getSlotTx(ctx, tx, request.Scope, slotID, true)
 	if err != nil {
 		return Slot{}, err
 	}
 	if slot.Snapshot.State == SlotClosed {
+		if rejectAlreadyClosed {
+			return Slot{}, errors.New(ProblemClosed)
+		}
 		return slot, nil
 	}
 	if slot.Snapshot.SlotVersion != expectedVersion {

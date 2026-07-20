@@ -94,7 +94,7 @@ func TestHTTPHandlersAuthorizeEveryOperationWithItsPublishedCapability(t *testin
 			invoke:     func(h HTTPHandlers, w http.ResponseWriter, r *http.Request) { h.CloseOperatorFulfilmentWindow(w, r) },
 			request: withURLParam(
 				httptest.NewRequest(http.MethodPost, "/v1/operator/fulfilment-windows/22222222-2222-4222-8222-222222222222/close", strings.NewReader(`{"expected_version":1}`)),
-				"fulfilment_window_id",
+				"slot_id",
 				"22222222-2222-4222-8222-222222222222",
 			),
 		},
@@ -178,10 +178,10 @@ func TestHTTPHandlersRejectMalformedUUIDAndModeBeforeCallingTheService(t *testin
 			invoke: func(h HTTPHandlers, w http.ResponseWriter, r *http.Request) { h.CloseOperatorFulfilmentWindow(w, r) },
 			request: withURLParam(
 				httptest.NewRequest(http.MethodPost, "/v1/operator/fulfilment-windows/not-a-uuid/close", strings.NewReader(`{"expected_version":1}`)),
-				"fulfilment_window_id",
+				"slot_id",
 				"not-a-uuid",
 			),
-			fieldName: "fulfilment_window_id",
+			fieldName: "slot_id",
 		},
 	}
 
@@ -199,6 +199,27 @@ func TestHTTPHandlersRejectMalformedUUIDAndModeBeforeCallingTheService(t *testin
 				t.Fatalf("problem fields = %#v, want field %q", problem.fields, tt.fieldName)
 			}
 		})
+	}
+}
+
+func TestHTTPHandlersReadCloseSlotIDFromCanonicalChiRouteParam(t *testing.T) {
+	problem := &capturedHTTPProblem{}
+	handlers := NewHTTPHandlers(nil, authorizeAllHTTPRequests, problem.write)
+	request := withURLParam(
+		httptest.NewRequest(
+			http.MethodPost,
+			"/v1/operator/fulfilment-windows/22222222-2222-4222-8222-222222222222/close",
+			strings.NewReader(`{"expected_version":1}`),
+		),
+		"slot_id",
+		"22222222-2222-4222-8222-222222222222",
+	)
+	request.Header.Set("Idempotency-Key", "valid-idempotency-key-1234")
+
+	handlers.CloseOperatorFulfilmentWindow(httptest.NewRecorder(), request)
+
+	if problem.code != "system.dependency_unready" {
+		t.Fatalf("problem code = %q, want system.dependency_unready after accepting slot_id", problem.code)
 	}
 }
 
@@ -233,6 +254,121 @@ func TestHTTPHandlersStrictlyDecodeBoundedMutationBodies(t *testing.T) {
 				t.Fatalf("problem code = %q, want %q", problem.code, tt.wantCode)
 			}
 			assertPrivateValueAbsent(t, secret, recorder.Body.String(), fmt.Sprint(problem.fields), fmt.Sprint(problem.meta))
+		})
+	}
+}
+
+func TestHTTPHandlersDistinguishOmittedRequiredTemplateFieldsFromExplicitZero(t *testing.T) {
+	tests := []struct {
+		name     string
+		body     string
+		wantCode string
+	}{
+		{
+			name:     "omitted local start minute",
+			body:     `{"mode":"delivery","capacity":5,"effective_from":"2026-07-21","state":"enabled","expected_version":0}`,
+			wantCode: "request.validation_failed",
+		},
+		{
+			name:     "omitted capacity",
+			body:     `{"mode":"delivery","local_start_minute":600,"effective_from":"2026-07-21","state":"enabled","expected_version":0}`,
+			wantCode: "request.validation_failed",
+		},
+		{
+			name:     "omitted expected version",
+			body:     `{"mode":"delivery","local_start_minute":600,"capacity":5,"effective_from":"2026-07-21","state":"enabled"}`,
+			wantCode: "request.validation_failed",
+		},
+		{
+			name:     "explicit valid zero values",
+			body:     `{"mode":"delivery","local_start_minute":0,"capacity":5,"effective_from":"2026-07-21","state":"enabled","expected_version":0}`,
+			wantCode: "system.dependency_unready",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			problem := &capturedHTTPProblem{}
+			handlers := NewHTTPHandlers(nil, authorizeAllHTTPRequests, problem.write)
+			request := httptest.NewRequest(
+				http.MethodPost,
+				"/v1/operator/fulfilment-window-templates",
+				strings.NewReader(tt.body),
+			)
+			request.Header.Set("Idempotency-Key", "valid-idempotency-key-1234")
+
+			handlers.CreateOperatorFulfilmentWindowTemplate(httptest.NewRecorder(), request)
+
+			if problem.code != tt.wantCode {
+				t.Fatalf("problem code = %q, want %q", problem.code, tt.wantCode)
+			}
+		})
+	}
+}
+
+func TestHTTPHandlersRejectInvalidPaginationLimits(t *testing.T) {
+	service := newServiceWithReadStore(nil, &fakeWindowReadStore{}, nil, nil)
+	for _, limit := range []string{"malformed", "-1", "0", "101"} {
+		t.Run(limit, func(t *testing.T) {
+			problem := &capturedHTTPProblem{}
+			handlers := NewHTTPHandlers(service, authorizeAllHTTPRequests, problem.write)
+			request := httptest.NewRequest(
+				http.MethodGet,
+				"/v1/operator/fulfilment-windows?limit="+limit,
+				nil,
+			)
+
+			handlers.ListOperatorFulfilmentWindows(httptest.NewRecorder(), request)
+
+			if problem.code != "request.validation_failed" {
+				t.Fatalf("limit %q problem code = %q, want request.validation_failed", limit, problem.code)
+			}
+		})
+	}
+}
+
+func TestHTTPHandlersRouteMutationProblemsThroughInjectedWriter(t *testing.T) {
+	tests := []struct {
+		code       string
+		retryAfter string
+	}{
+		{code: "idempotency.key_reuse"},
+		{code: "idempotency.in_progress", retryAfter: "1"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.code, func(t *testing.T) {
+			problem := &capturedHTTPProblem{}
+			handlers := NewHTTPHandlers(nil, authorizeAllHTTPRequests, problem.write)
+			recorder := httptest.NewRecorder()
+			headers := map[string]string{
+				"Cache-Control": "no-store",
+				"Content-Type":  "application/problem+json",
+			}
+			if tt.retryAfter != "" {
+				headers["Retry-After"] = tt.retryAfter
+			}
+
+			handlers.writeMutationResponse(
+				recorder,
+				httptest.NewRequest(http.MethodPost, "/", nil),
+				MutationResponse{
+					StatusCode:  http.StatusConflict,
+					Headers:     headers,
+					Body:        []byte(`{"direct":"body must not be used"}`),
+					ProblemCode: tt.code,
+				},
+			)
+
+			if problem.code != tt.code {
+				t.Fatalf("problem writer code = %q, want %q", problem.code, tt.code)
+			}
+			if got := recorder.Header().Get("Retry-After"); got != tt.retryAfter {
+				t.Fatalf("Retry-After = %q, want %q", got, tt.retryAfter)
+			}
+			if strings.Contains(recorder.Body.String(), `"direct"`) {
+				t.Fatalf("direct mutation body bypassed injected problem writer: %s", recorder.Body.String())
+			}
 		})
 	}
 }

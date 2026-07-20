@@ -650,6 +650,280 @@ func TestMutationClosePreservesConfirmedBookingAndConcurrentReplay(t *testing.T)
 	}
 }
 
+func TestMutationCloseAndAdmissionSlotLockInterleavings(t *testing.T) {
+	t.Run("admission lock commits before close", func(t *testing.T) {
+		fixture := newMutationIntegrationFixture(t, nil)
+		create := fixture.configureCommand(
+			ModeDelivery,
+			600,
+			2,
+			nil,
+			TemplateEnabled,
+			0,
+			"configure-before-admission-lock-001",
+			fixture.tomorrow(),
+		)
+		if _, err := fixture.service.ConfigureTemplate(fixture.ctx, create); err != nil {
+			t.Fatalf("create template before admission lock: %v", err)
+		}
+		slot := slotByMode(t, fixture.materialize(), ModeDelivery)
+
+		admissionTx := fixture.beginRuntimeTx()
+		decision := fixture.decideAdmissionAfterLock(admissionTx, slot.Snapshot)
+		if !decision.Accepted || decision.ProblemCode != "" {
+			t.Fatalf("admission before close = %#v, want accepted", decision)
+		}
+
+		closeDone := make(chan error, 1)
+		go func() {
+			_, err := fixture.service.CloseWindow(
+				fixture.ctx,
+				fixture.closeCommand(slot, "close-after-admission-lock-001"),
+			)
+			closeDone <- err
+		}()
+		fixture.waitForLockWaiter(closeDone)
+
+		if err := admissionTx.Commit(fixture.ctx); err != nil {
+			t.Fatalf("commit admission-side slot lock: %v", err)
+		}
+		if err := waitMutationResult(t, closeDone); err != nil {
+			t.Fatalf("close after admission-side commit: %v", err)
+		}
+	})
+
+	t.Run("committed close rejects later admission", func(t *testing.T) {
+		fixture := newMutationIntegrationFixture(t, nil)
+		create := fixture.configureCommand(
+			ModeDelivery,
+			600,
+			2,
+			nil,
+			TemplateEnabled,
+			0,
+			"configure-before-close-lock-001",
+			fixture.tomorrow(),
+		)
+		if _, err := fixture.service.ConfigureTemplate(fixture.ctx, create); err != nil {
+			t.Fatalf("create template before close: %v", err)
+		}
+		slot := slotByMode(t, fixture.materialize(), ModeDelivery)
+		if _, err := fixture.service.CloseWindow(
+			fixture.ctx,
+			fixture.closeCommand(slot, "close-before-admission-lock-001"),
+		); err != nil {
+			t.Fatalf("commit close before admission: %v", err)
+		}
+
+		admissionTx := fixture.beginRuntimeTx()
+		decision := fixture.decideAdmissionAfterLock(admissionTx, slot.Snapshot)
+		if decision.Accepted || decision.ProblemCode != ProblemClosed {
+			t.Fatalf("admission after close = %#v, want %s", decision, ProblemClosed)
+		}
+		if err := admissionTx.Commit(fixture.ctx); err != nil {
+			t.Fatalf("commit rejected admission-side slot lock: %v", err)
+		}
+	})
+}
+
+func TestMutationConfigureWaitsForSlotAndRechecksBookingFloor(t *testing.T) {
+	fixture := newMutationIntegrationFixture(t, nil)
+	effectiveFrom := fixture.tomorrow()
+	create := fixture.configureCommand(
+		ModeDelivery,
+		600,
+		2,
+		nil,
+		TemplateEnabled,
+		0,
+		"configure-before-booking-floor-race-001",
+		effectiveFrom,
+	)
+	if _, err := fixture.service.ConfigureTemplate(fixture.ctx, create); err != nil {
+		t.Fatalf("create template before booking-floor race: %v", err)
+	}
+	slot := slotByMode(t, fixture.materialize(), ModeDelivery)
+	baseline := fixture.readCounts()
+
+	admissionTx := fixture.beginRuntimeTx()
+	if _, err := getSlotTx(
+		fixture.ctx,
+		admissionTx,
+		fixture.scope,
+		slot.Snapshot.SlotID,
+		true,
+	); err != nil {
+		t.Fatalf("lock slot before booking-floor race: %v", err)
+	}
+
+	configureDone := make(chan error, 1)
+	go func() {
+		_, err := fixture.service.ConfigureTemplate(
+			fixture.ctx,
+			fixture.configureCommand(
+				ModeDelivery,
+				600,
+				0,
+				nil,
+				TemplateEnabled,
+				1,
+				"configure-during-booking-floor-race-001",
+				effectiveFrom,
+			),
+		)
+		configureDone <- err
+	}()
+	fixture.waitForLockWaiter(configureDone)
+
+	if _, err := admissionTx.Exec(fixture.ctx, `
+		UPDATE fulfilment_window_slot
+		   SET booked_count=booked_count+1
+		 WHERE tenant_id=$1 AND store_id=$2 AND outlet_id=$3 AND slot_id=$4
+	`, fixture.scope.TenantID, fixture.scope.StoreID, fixture.scope.OutletID,
+		slot.Snapshot.SlotID); err != nil {
+		t.Fatalf("raise booked_count while slot is locked: %v", err)
+	}
+	if err := admissionTx.Commit(fixture.ctx); err != nil {
+		t.Fatalf("commit admission-side booking increment: %v", err)
+	}
+
+	if err := waitMutationResult(t, configureDone); !errors.Is(err, ErrConfirmedOrdersPresent) {
+		t.Fatalf("configure after booked_count rise = %v, want ErrConfirmedOrdersPresent", err)
+	}
+	after := fixture.readCounts()
+	if after != baseline {
+		t.Fatalf("booking-floor denial durable counts before=%#v after=%#v", baseline, after)
+	}
+	reloaded, err := newPostgresStore(fixture.runtimePool).GetSlot(
+		fixture.ctx,
+		fixture.storeRequest(),
+		slot.Snapshot.SlotID,
+	)
+	if err != nil {
+		t.Fatalf("read slot after booking-floor race: %v", err)
+	}
+	if reloaded.BookedCount != 1 || reloaded.Snapshot.Capacity != 2 {
+		t.Fatalf("slot after booking-floor race = %#v, want booked_count 1 and capacity 2", reloaded)
+	}
+}
+
+func TestMutationReconfigurePreservesClosedCutoff(t *testing.T) {
+	fixture := newMutationIntegrationFixture(t, nil)
+	effectiveFrom := fixture.tomorrow()
+	create := fixture.configureCommand(
+		ModeDelivery,
+		600,
+		2,
+		nil,
+		TemplateEnabled,
+		0,
+		"configure-before-closed-cutoff-001",
+		effectiveFrom,
+	)
+	if _, err := fixture.service.ConfigureTemplate(fixture.ctx, create); err != nil {
+		t.Fatalf("create template before close: %v", err)
+	}
+	slot := slotByMode(t, fixture.materialize(), ModeDelivery)
+	if _, err := fixture.service.CloseWindow(
+		fixture.ctx,
+		fixture.closeCommand(slot, "close-before-reconfigure-001"),
+	); err != nil {
+		t.Fatalf("close before reconfigure: %v", err)
+	}
+	closed, err := newPostgresStore(fixture.runtimePool).GetSlot(
+		fixture.ctx,
+		fixture.storeRequest(),
+		slot.Snapshot.SlotID,
+	)
+	if err != nil {
+		t.Fatalf("read closed slot: %v", err)
+	}
+
+	reconfigure := fixture.configureCommand(
+		ModeDelivery,
+		600,
+		3,
+		intPointer(0),
+		TemplateEnabled,
+		1,
+		"configure-after-close-001",
+		effectiveFrom,
+	)
+	if _, err := fixture.service.ConfigureTemplate(fixture.ctx, reconfigure); err != nil {
+		t.Fatalf("reconfigure closed slot: %v", err)
+	}
+	after, err := newPostgresStore(fixture.runtimePool).GetSlot(
+		fixture.ctx,
+		fixture.storeRequest(),
+		slot.Snapshot.SlotID,
+	)
+	if err != nil {
+		t.Fatalf("read reconfigured closed slot: %v", err)
+	}
+	if after.Snapshot.State != SlotClosed {
+		t.Fatalf("reconfigure changed closed state to %s", after.Snapshot.State)
+	}
+	if !after.Snapshot.CutoffAt.Equal(closed.Snapshot.CutoffAt) {
+		t.Fatalf(
+			"reconfigure moved closed cutoff from %s to %s",
+			closed.Snapshot.CutoffAt,
+			after.Snapshot.CutoffAt,
+		)
+	}
+}
+
+func TestMutationFreshKeyRejectsAlreadyClosedWindow(t *testing.T) {
+	fixture := newMutationIntegrationFixture(t, nil)
+	create := fixture.configureCommand(
+		ModeDelivery,
+		600,
+		2,
+		nil,
+		TemplateEnabled,
+		0,
+		"configure-before-fresh-close-key-001",
+		fixture.tomorrow(),
+	)
+	if _, err := fixture.service.ConfigureTemplate(fixture.ctx, create); err != nil {
+		t.Fatalf("create template before close: %v", err)
+	}
+	slot := slotByMode(t, fixture.materialize(), ModeDelivery)
+	firstCommand := fixture.closeCommand(slot, "close-original-key-001")
+	first, err := fixture.service.CloseWindow(fixture.ctx, firstCommand)
+	if err != nil {
+		t.Fatalf("first close: %v", err)
+	}
+
+	replayCommand := firstCommand
+	replayCommand.Request.RequestID = uuid.NewString()
+	replay, err := fixture.service.CloseWindow(fixture.ctx, replayCommand)
+	if err != nil {
+		t.Fatalf("same-key close replay: %v", err)
+	}
+	if !replay.Replayed || !bytes.Equal(replay.Body, first.Body) {
+		t.Fatalf("same-key close replay = %#v, want exact stored response", replay)
+	}
+	baseline := fixture.readCounts()
+
+	closed, err := newPostgresStore(fixture.runtimePool).GetSlot(
+		fixture.ctx,
+		fixture.storeRequest(),
+		slot.Snapshot.SlotID,
+	)
+	if err != nil {
+		t.Fatalf("read closed slot: %v", err)
+	}
+	freshCommand := fixture.closeCommand(closed, "close-fresh-key-001")
+	if _, err := fixture.service.CloseWindow(fixture.ctx, freshCommand); err == nil ||
+		err.Error() != ProblemClosed {
+		t.Fatalf("fresh-key close error = %v, want %s", err, ProblemClosed)
+	}
+	after := fixture.readCounts()
+	if after != baseline {
+		t.Fatalf("fresh-key close duplicated durable work: before=%#v after=%#v", baseline, after)
+	}
+}
+
 type mutationIntegrationFixture struct {
 	t           *testing.T
 	ctx         context.Context
@@ -793,6 +1067,98 @@ func (f *mutationIntegrationFixture) materialize() []Slot {
 		f.t.Fatalf("materialize horizon: %v", err)
 	}
 	return slots
+}
+
+func (f *mutationIntegrationFixture) beginRuntimeTx() pgx.Tx {
+	f.t.Helper()
+	tx, err := f.runtimePool.Begin(f.ctx)
+	if err != nil {
+		f.t.Fatalf("begin runtime transaction: %v", err)
+	}
+	f.t.Cleanup(func() {
+		_ = tx.Rollback(context.Background())
+	})
+	if _, err := tx.Exec(f.ctx, `
+		SELECT set_config('app.tenant_id',$1,true),
+		       set_config('app.request_id',$2,true),
+		       set_config('app.actor_id',$3,true)
+	`, f.scope.TenantID, uuid.NewString(), f.actorID); err != nil {
+		f.t.Fatalf("scope runtime transaction: %v", err)
+	}
+	return tx
+}
+
+func (f *mutationIntegrationFixture) decideAdmissionAfterLock(
+	tx pgx.Tx,
+	quoted WindowSnapshot,
+) AdmissionDecision {
+	f.t.Helper()
+	slot, err := getSlotTx(f.ctx, tx, f.scope, quoted.SlotID, true)
+	if err != nil {
+		f.t.Fatalf("lock admission slot: %v", err)
+	}
+	var databaseNow time.Time
+	if err := tx.QueryRow(f.ctx, `SELECT clock_timestamp()`).Scan(&databaseNow); err != nil {
+		f.t.Fatalf("read database time after slot lock: %v", err)
+	}
+	decision, err := DecideAdmission(AdmissionFacts{
+		NowAfterLock:                 databaseNow,
+		OutletTimezone:               outletTimezone,
+		Quoted:                       WindowSelection{SlotID: quoted.SlotID, SlotVersion: quoted.SlotVersion, Mode: quoted.Mode},
+		QuotedQuoteVersion:           1,
+		QuotedServiceabilityVersion:  1,
+		CurrentQuoteVersion:          1,
+		CurrentServiceabilityVersion: 1,
+		DeliveryServiceable:          true,
+		DeliveryEnabled:              true,
+		PickupEnabled:                true,
+		BookedCount:                  slot.BookedCount,
+		Slot:                         slot.Snapshot,
+	})
+	if err != nil {
+		f.t.Fatalf("decide admission after slot lock: %v", err)
+	}
+	return decision
+}
+
+func (f *mutationIntegrationFixture) waitForLockWaiter(done <-chan error) {
+	f.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case err := <-done:
+			f.t.Fatalf("mutation returned before the held slot lock was released: %v", err)
+		default:
+		}
+		var waiting bool
+		if err := f.migratorDB.QueryRowContext(f.ctx, `
+			SELECT EXISTS (
+				SELECT 1
+				  FROM pg_locks AS locks
+				  JOIN pg_stat_activity AS activity ON activity.pid=locks.pid
+				 WHERE activity.datname=current_database()
+				   AND NOT locks.granted
+			)
+		`).Scan(&waiting); err != nil {
+			f.t.Fatalf("inspect blocked slot mutation: %v", err)
+		}
+		if waiting {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	f.t.Fatal("mutation did not wait for the held slot lock")
+}
+
+func waitMutationResult(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for slot mutation")
+		return nil
+	}
 }
 
 func (f *mutationIntegrationFixture) seedInProgress(command ConfigureTemplateCommand) {
