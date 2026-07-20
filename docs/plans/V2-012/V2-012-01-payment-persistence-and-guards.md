@@ -84,7 +84,7 @@ For required RLS/concurrency evidence:
 ```powershell
 if (-not $env:ZAPNA_TEST_DATABASE_URL) { throw 'ZAPNA_TEST_DATABASE_URL is required for V2-012 Postgres/RLS verification' }
 Push-Location services/core
-go test ./internal/storepayments -run 'Test.*(Postgres|RLS|Concurrent)' -count=1
+go test -tags=integration ./internal/storepayments -run 'Test.*(Postgres|RLS|Concurrent)' -count=1
 $code=$LASTEXITCODE
 Pop-Location
 if ($code -ne 0) { exit $code }
