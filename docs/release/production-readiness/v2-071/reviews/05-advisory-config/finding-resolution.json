@@ -1,0 +1,65 @@
+{
+  "spec_id": "V2-071",
+  "plan": "06-advisory-and-configuration-review",
+  "review_base": "92f9e48fa130bf415c4129fc48a4deed209bc501",
+  "reviewed_head": "d5aaf1cb7509588b97d0d91f0f0441cdccb7d6ce",
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+  "remaining_p0_p2_findings": [],
+  "resolved_findings": [
+    {
+      "priority": "P1",
+      "class": "contract_route_parameter",
+      "finding": "The close adapter read fulfilment_window_id instead of the canonical slot_id path parameter.",
+      "resolution": "Read and validate slot_id and execute a canonical Chi route-context regression."
+    },
+    {
+      "priority": "P1",
+      "class": "required_field_presence",
+      "finding": "Omitted zero-valued template fields were indistinguishable from explicit valid zero values.",
+      "resolution": "Decode required numeric fields through pointers, reject omission, and preserve explicit zero."
+    },
+    {
+      "priority": "P2",
+      "class": "problem_authority",
+      "finding": "Idempotency conflicts bypassed the injected V2-004 problem writer with a parallel minimal body.",
+      "resolution": "Route mutation ProblemCode responses through the injected writer while retaining Retry-After."
+    },
+    {
+      "priority": "P2",
+      "class": "pagination_validation",
+      "finding": "Malformed pagination limits silently became the default page size.",
+      "resolution": "Require one integer limit from 1 through 100 and reject malformed, repeated, zero, negative, or excessive values."
+    },
+    {
+      "priority": "P1",
+      "class": "transaction_concurrency",
+      "finding": "Configuration checked only already-over-floor rows and could miss a concurrent booking increment.",
+      "resolution": "Lock all affected slots deterministically, drain the rows, read current counters under lock, and return confirmed_orders_present."
+    },
+    {
+      "priority": "P2",
+      "class": "closed_cutoff_immutability",
+      "finding": "Later configuration could move an operator-closed slot cutoff forward.",
+      "resolution": "Keep the lesser of the existing closed cutoff and the newly calculated lead cutoff."
+    },
+    {
+      "priority": "P2",
+      "class": "close_replay_semantics",
+      "finding": "A fresh idempotency key could record another successful close for an already-closed slot.",
+      "resolution": "Reject fresh started mutations with fulfilment_window.closed while exact same-key replay exits before domain apply."
+    },
+    {
+      "priority": "P1",
+      "class": "missing_lock_interleaving_evidence",
+      "finding": "The required close-versus-admission slot-lock orderings were not tested.",
+      "resolution": "Add deterministic real-PostgreSQL tests for admission-lock-first and committed-close-first decisions."
+    },
+    {
+      "priority": "P2",
+      "class": "post_lock_effective_time",
+      "finding": "A configuration effective instant could pass while waiting for slot locks and still commit its template and response.",
+      "resolution": "Recompute the canonical effective instant against post-lock clock_timestamp and add a real boundary-crossing rollback regression."
+    }
+  ]
+}
