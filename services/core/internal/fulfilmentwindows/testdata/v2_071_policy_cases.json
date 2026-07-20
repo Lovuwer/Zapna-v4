@@ -1,0 +1,474 @@
+{
+  "admission_cases": [
+    {
+      "name": "today_delivery_accepted",
+      "facts": {
+        "now_after_lock": "2026-07-20T08:00:00Z",
+        "outlet_timezone": "Asia/Kolkata",
+        "quoted": {
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 7,
+          "mode": "delivery"
+        },
+        "quoted_quote_version": 11,
+        "quoted_serviceability_version": 13,
+        "current_quote_version": 11,
+        "current_serviceability_version": 13,
+        "delivery_serviceable": true,
+        "delivery_enabled": true,
+        "pickup_enabled": true,
+        "booked_count": 2,
+        "slot": {
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 7,
+          "local_service_date": "2026-07-20",
+          "starts_at": "2026-07-20T09:30:00Z",
+          "ends_at": "2026-07-20T11:30:00Z",
+          "mode": "delivery",
+          "capacity": 3,
+          "cutoff_at": "2026-07-20T08:30:00Z",
+          "picking_release_at": "2026-07-20T08:30:00Z",
+          "state": "open",
+          "display_label": "3:00 PM-5:00 PM"
+        }
+      },
+      "want": {
+        "accepted": true
+      }
+    },
+    {
+      "name": "tomorrow_pickup_after_hours_accepted",
+      "facts": {
+        "now_after_lock": "2026-07-20T17:30:00Z",
+        "outlet_timezone": "Asia/Kolkata",
+        "quoted": {
+          "slot_id": "00000000-0000-0000-0000-000000000002",
+          "slot_version": 2,
+          "mode": "pickup"
+        },
+        "quoted_quote_version": 3,
+        "quoted_serviceability_version": 0,
+        "current_quote_version": 3,
+        "current_serviceability_version": 0,
+        "delivery_serviceable": false,
+        "delivery_enabled": true,
+        "pickup_enabled": true,
+        "booked_count": 0,
+        "slot": {
+          "slot_id": "00000000-0000-0000-0000-000000000002",
+          "slot_version": 2,
+          "local_service_date": "2026-07-21",
+          "starts_at": "2026-07-21T03:30:00Z",
+          "ends_at": "2026-07-21T05:30:00Z",
+          "mode": "pickup",
+          "capacity": 5,
+          "cutoff_at": "2026-07-21T02:30:00Z",
+          "picking_release_at": "2026-07-21T02:30:00Z",
+          "state": "open",
+          "display_label": "9:00 AM-11:00 AM"
+        }
+      },
+      "want": {
+        "accepted": true
+      }
+    },
+    {
+      "name": "quote_version_stale_with_current_facts",
+      "facts": {
+        "now_after_lock": "2026-07-20T08:00:00Z",
+        "outlet_timezone": "Asia/Kolkata",
+        "quoted": {
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 7,
+          "mode": "delivery"
+        },
+        "quoted_quote_version": 10,
+        "quoted_serviceability_version": 13,
+        "current_quote_version": 11,
+        "current_serviceability_version": 13,
+        "delivery_serviceable": true,
+        "delivery_enabled": true,
+        "pickup_enabled": true,
+        "booked_count": 2,
+        "slot": {
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 7,
+          "local_service_date": "2026-07-20",
+          "starts_at": "2026-07-20T09:30:00Z",
+          "ends_at": "2026-07-20T11:30:00Z",
+          "mode": "delivery",
+          "capacity": 3,
+          "cutoff_at": "2026-07-20T08:30:00Z",
+          "picking_release_at": "2026-07-20T08:30:00Z",
+          "state": "open",
+          "display_label": "3:00 PM-5:00 PM"
+        }
+      },
+      "want": {
+        "accepted": false,
+        "problem_code": "fulfilment_window.quote_stale",
+        "current_facts": {
+          "quote_version": 11,
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 7,
+          "mode": "delivery",
+          "serviceability_version": 13,
+          "delivery_serviceable": true
+        }
+      }
+    },
+    {
+      "name": "current_unserviceable_delivery",
+      "facts": {
+        "now_after_lock": "2026-07-20T08:00:00Z",
+        "outlet_timezone": "Asia/Kolkata",
+        "quoted": {
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 7,
+          "mode": "delivery"
+        },
+        "quoted_quote_version": 11,
+        "quoted_serviceability_version": 13,
+        "current_quote_version": 11,
+        "current_serviceability_version": 13,
+        "delivery_serviceable": false,
+        "delivery_enabled": true,
+        "pickup_enabled": true,
+        "booked_count": 2,
+        "slot": {
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 7,
+          "local_service_date": "2026-07-20",
+          "starts_at": "2026-07-20T09:30:00Z",
+          "ends_at": "2026-07-20T11:30:00Z",
+          "mode": "delivery",
+          "capacity": 3,
+          "cutoff_at": "2026-07-20T08:30:00Z",
+          "picking_release_at": "2026-07-20T08:30:00Z",
+          "state": "open",
+          "display_label": "3:00 PM-5:00 PM"
+        }
+      },
+      "want": {
+        "accepted": false,
+        "problem_code": "fulfilment_window.unserviceable",
+        "current_facts": {
+          "quote_version": 11,
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 7,
+          "mode": "delivery",
+          "serviceability_version": 13,
+          "delivery_serviceable": false
+        }
+      }
+    },
+    {
+      "name": "slot_selection_stale_with_current_facts",
+      "facts": {
+        "now_after_lock": "2026-07-20T08:00:00Z",
+        "outlet_timezone": "Asia/Kolkata",
+        "quoted": {
+          "slot_id": "00000000-0000-0000-0000-000000000099",
+          "slot_version": 7,
+          "mode": "delivery"
+        },
+        "quoted_quote_version": 11,
+        "quoted_serviceability_version": 13,
+        "current_quote_version": 11,
+        "current_serviceability_version": 13,
+        "delivery_serviceable": true,
+        "delivery_enabled": true,
+        "pickup_enabled": true,
+        "booked_count": 2,
+        "slot": {
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 7,
+          "local_service_date": "2026-07-20",
+          "starts_at": "2026-07-20T09:30:00Z",
+          "ends_at": "2026-07-20T11:30:00Z",
+          "mode": "delivery",
+          "capacity": 3,
+          "cutoff_at": "2026-07-20T08:30:00Z",
+          "picking_release_at": "2026-07-20T08:30:00Z",
+          "state": "open",
+          "display_label": "3:00 PM-5:00 PM"
+        }
+      },
+      "want": {
+        "accepted": false,
+        "problem_code": "fulfilment_window.quote_stale",
+        "current_facts": {
+          "quote_version": 11,
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 7,
+          "mode": "delivery",
+          "serviceability_version": 13,
+          "delivery_serviceable": true
+        }
+      }
+    },
+    {
+      "name": "mode_stale_with_current_facts",
+      "facts": {
+        "now_after_lock": "2026-07-20T08:00:00Z",
+        "outlet_timezone": "Asia/Kolkata",
+        "quoted": {
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 7,
+          "mode": "pickup"
+        },
+        "quoted_quote_version": 11,
+        "quoted_serviceability_version": 0,
+        "current_quote_version": 11,
+        "current_serviceability_version": 13,
+        "delivery_serviceable": true,
+        "delivery_enabled": true,
+        "pickup_enabled": true,
+        "booked_count": 2,
+        "slot": {
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 7,
+          "local_service_date": "2026-07-20",
+          "starts_at": "2026-07-20T09:30:00Z",
+          "ends_at": "2026-07-20T11:30:00Z",
+          "mode": "delivery",
+          "capacity": 3,
+          "cutoff_at": "2026-07-20T08:30:00Z",
+          "picking_release_at": "2026-07-20T08:30:00Z",
+          "state": "open",
+          "display_label": "3:00 PM-5:00 PM"
+        }
+      },
+      "want": {
+        "accepted": false,
+        "problem_code": "fulfilment_window.quote_stale",
+        "current_facts": {
+          "quote_version": 11,
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 7,
+          "mode": "delivery",
+          "serviceability_version": 13,
+          "delivery_serviceable": true
+        }
+      }
+    },
+    {
+      "name": "serviceability_version_stale_with_current_facts",
+      "facts": {
+        "now_after_lock": "2026-07-20T08:00:00Z",
+        "outlet_timezone": "Asia/Kolkata",
+        "quoted": {
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 7,
+          "mode": "delivery"
+        },
+        "quoted_quote_version": 11,
+        "quoted_serviceability_version": 12,
+        "current_quote_version": 11,
+        "current_serviceability_version": 13,
+        "delivery_serviceable": true,
+        "delivery_enabled": true,
+        "pickup_enabled": true,
+        "booked_count": 2,
+        "slot": {
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 7,
+          "local_service_date": "2026-07-20",
+          "starts_at": "2026-07-20T09:30:00Z",
+          "ends_at": "2026-07-20T11:30:00Z",
+          "mode": "delivery",
+          "capacity": 3,
+          "cutoff_at": "2026-07-20T08:30:00Z",
+          "picking_release_at": "2026-07-20T08:30:00Z",
+          "state": "open",
+          "display_label": "3:00 PM-5:00 PM"
+        }
+      },
+      "want": {
+        "accepted": false,
+        "problem_code": "fulfilment_window.quote_stale",
+        "current_facts": {
+          "quote_version": 11,
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 7,
+          "mode": "delivery",
+          "serviceability_version": 13,
+          "delivery_serviceable": true
+        }
+      }
+    },
+    {
+      "name": "cutoff_equality_rejected_before_full",
+      "facts": {
+        "now_after_lock": "2026-07-20T08:30:00Z",
+        "outlet_timezone": "Asia/Kolkata",
+        "quoted": {
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 7,
+          "mode": "delivery"
+        },
+        "quoted_quote_version": 11,
+        "quoted_serviceability_version": 13,
+        "current_quote_version": 11,
+        "current_serviceability_version": 13,
+        "delivery_serviceable": true,
+        "delivery_enabled": true,
+        "pickup_enabled": true,
+        "booked_count": 3,
+        "slot": {
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 7,
+          "local_service_date": "2026-07-20",
+          "starts_at": "2026-07-20T09:30:00Z",
+          "ends_at": "2026-07-20T11:30:00Z",
+          "mode": "delivery",
+          "capacity": 3,
+          "cutoff_at": "2026-07-20T08:30:00Z",
+          "picking_release_at": "2026-07-20T08:30:00Z",
+          "state": "open",
+          "display_label": "3:00 PM-5:00 PM"
+        }
+      },
+      "want": {
+        "accepted": false,
+        "problem_code": "fulfilment_window.cutoff_passed"
+      }
+    },
+    {
+      "name": "capacity_full",
+      "facts": {
+        "now_after_lock": "2026-07-20T08:00:00Z",
+        "outlet_timezone": "Asia/Kolkata",
+        "quoted": {
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 7,
+          "mode": "delivery"
+        },
+        "quoted_quote_version": 11,
+        "quoted_serviceability_version": 13,
+        "current_quote_version": 11,
+        "current_serviceability_version": 13,
+        "delivery_serviceable": true,
+        "delivery_enabled": true,
+        "pickup_enabled": true,
+        "booked_count": 3,
+        "slot": {
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 7,
+          "local_service_date": "2026-07-20",
+          "starts_at": "2026-07-20T09:30:00Z",
+          "ends_at": "2026-07-20T11:30:00Z",
+          "mode": "delivery",
+          "capacity": 3,
+          "cutoff_at": "2026-07-20T08:30:00Z",
+          "picking_release_at": "2026-07-20T08:30:00Z",
+          "state": "open",
+          "display_label": "3:00 PM-5:00 PM"
+        }
+      },
+      "want": {
+        "accepted": false,
+        "problem_code": "fulfilment_window.full"
+      }
+    },
+    {
+      "name": "closed_precedes_version_conflict",
+      "facts": {
+        "now_after_lock": "2026-07-20T08:00:00Z",
+        "outlet_timezone": "Asia/Kolkata",
+        "quoted": {
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 7,
+          "mode": "delivery"
+        },
+        "quoted_quote_version": 11,
+        "quoted_serviceability_version": 13,
+        "current_quote_version": 11,
+        "current_serviceability_version": 13,
+        "delivery_serviceable": true,
+        "delivery_enabled": true,
+        "pickup_enabled": true,
+        "booked_count": 2,
+        "slot": {
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 8,
+          "local_service_date": "2026-07-20",
+          "starts_at": "2026-07-20T09:30:00Z",
+          "ends_at": "2026-07-20T11:30:00Z",
+          "mode": "delivery",
+          "capacity": 3,
+          "cutoff_at": "2026-07-20T08:30:00Z",
+          "picking_release_at": "2026-07-20T08:30:00Z",
+          "state": "closed",
+          "display_label": "3:00 PM-5:00 PM"
+        }
+      },
+      "want": {
+        "accepted": false,
+        "problem_code": "fulfilment_window.closed"
+      }
+    },
+    {
+      "name": "counter_only_booking_preserves_structural_version",
+      "facts": {
+        "now_after_lock": "2026-07-20T08:00:00Z",
+        "outlet_timezone": "Asia/Kolkata",
+        "quoted": {
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 7,
+          "mode": "delivery"
+        },
+        "quoted_quote_version": 11,
+        "quoted_serviceability_version": 13,
+        "current_quote_version": 11,
+        "current_serviceability_version": 13,
+        "delivery_serviceable": true,
+        "delivery_enabled": true,
+        "pickup_enabled": true,
+        "booked_count": 2,
+        "slot": {
+          "slot_id": "00000000-0000-0000-0000-000000000001",
+          "slot_version": 7,
+          "local_service_date": "2026-07-20",
+          "starts_at": "2026-07-20T09:30:00Z",
+          "ends_at": "2026-07-20T11:30:00Z",
+          "mode": "delivery",
+          "capacity": 3,
+          "cutoff_at": "2026-07-20T08:30:00Z",
+          "picking_release_at": "2026-07-20T08:30:00Z",
+          "state": "open",
+          "display_label": "3:00 PM-5:00 PM"
+        }
+      },
+      "want": {
+        "accepted": true
+      }
+    }
+  ],
+  "release_cases": [
+    {
+      "name": "payment_expiry_decrements_once",
+      "facts": {
+        "booking_state": "active",
+        "legal": true,
+        "reason": "payment_expired"
+      },
+      "want": {
+        "decrement": true,
+        "replay": false
+      }
+    },
+    {
+      "name": "released_booking_replay",
+      "facts": {
+        "booking_state": "released",
+        "legal": false,
+        "reason": ""
+      },
+      "want": {
+        "decrement": false,
+        "replay": true
+      }
+    }
+  ]
+}
