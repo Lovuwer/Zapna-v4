@@ -215,6 +215,14 @@ func TestDecideAdmission(t *testing.T) {
 			f.QuotedServiceabilityVersion, f.CurrentServiceabilityVersion = 0, 0
 			f.DeliveryServiceable = false
 		}},
+		{name: "pickup rejects negative quoted serviceability version", mutate: func(f *AdmissionFacts) {
+			f.Quoted.Mode, f.Slot.Mode = ModePickup, ModePickup
+			f.QuotedServiceabilityVersion, f.CurrentServiceabilityVersion = -1, 0
+		}, wantErr: true},
+		{name: "pickup rejects negative current serviceability version", mutate: func(f *AdmissionFacts) {
+			f.Quoted.Mode, f.Slot.Mode = ModePickup, ModePickup
+			f.QuotedServiceabilityVersion, f.CurrentServiceabilityVersion = 0, -1
+		}, wantErr: true},
 		{name: "tomorrow preorder remains eligible after hours", mutate: func(f *AdmissionFacts) {
 			f.NowAfterLock = mustTime(t, "2026-07-20T17:30:00Z")
 			f.Slot.LocalServiceDate = "2026-07-21"

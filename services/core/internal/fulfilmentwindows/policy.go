@@ -288,6 +288,10 @@ func validateAdmissionFacts(facts AdmissionFacts) error {
 		(facts.QuotedServiceabilityVersion <= 0 || facts.CurrentServiceabilityVersion <= 0) {
 		return invalid("serviceability_version", "must be positive for delivery")
 	}
+	if facts.Quoted.Mode == ModePickup &&
+		(facts.QuotedServiceabilityVersion < 0 || facts.CurrentServiceabilityVersion < 0) {
+		return invalid("serviceability_version", "must be nonnegative for pickup")
+	}
 	if facts.Slot.Capacity < 0 {
 		return invalid("capacity", "must be nonnegative")
 	}
