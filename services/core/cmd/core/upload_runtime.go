@@ -22,6 +22,7 @@ import (
 	"github.com/zapna/core/internal/authz"
 	"github.com/zapna/core/internal/httpserver"
 	"github.com/zapna/core/internal/idempotency"
+	"github.com/zapna/core/internal/importparser"
 	"github.com/zapna/core/internal/jobs"
 	"github.com/zapna/core/internal/safecast"
 	"github.com/zapna/core/internal/uploads"
@@ -40,6 +41,12 @@ type productionUploadRuntime struct {
 	observability                 *uploads.UploadObservability
 	pool                          *pgxpool.Pool
 	worker                        *jobs.UploadProcessScheduler
+	parseRunStarter               *importparser.ParseRunStarter
+	parseRunReader                *importparser.ParseRunReadService
+	parseRunSource                *uploads.ReadyStockSheetSourceService
+	parseRunRuntime               *jobs.ImportParseRuntime
+	rawReadPool                   *pgxpool.Pool
+	parseRunCursorSecret          []byte
 }
 
 type uploadDecryptKeyJSON struct {
@@ -72,6 +79,10 @@ func buildProductionUploadRuntime(config runtimeConfig, sessionService authstepu
 	pool, err := pgxpool.New(context.Background(), config.RegistryDatabaseURL)
 	if err != nil {
 		return productionUploadRuntime{}, errors.New("V2-029 upload database configuration unavailable")
+	}
+	if err := jobs.RequireImportParseRiverSchema(context.Background(), pool); err != nil {
+		pool.Close()
+		return productionUploadRuntime{}, errors.New("V2-033 parser worker database configuration unavailable")
 	}
 	keyring, err := uploadStorageReferenceKeyring(config)
 	if err != nil {
@@ -153,11 +164,13 @@ func buildProductionUploadRuntime(config runtimeConfig, sessionService authstepu
 			ExecutorActorID: config.UploadFinalizerActorID,
 			GuardTelemetry:  uploadObservability,
 		}),
-		access:        access,
-		observability: uploadObservability,
-		readiness:     uploads.NewUploadReadinessService(store, time.Now, uploadObservability),
-		pool:          pool,
-		worker:        worker,
+		access:               access,
+		observability:        uploadObservability,
+		readiness:            uploads.NewUploadReadinessService(store, time.Now, uploadObservability),
+		parseRunSource:       uploads.NewReadyStockSheetSourceService(store, storage, time.Now),
+		pool:                 pool,
+		worker:               worker,
+		parseRunCursorSecret: []byte(config.CatalogReadCursorSecret),
 	}
 	runtime.securityResolver = productionUploadRouteSecurityResolver(sessionService, access, supportResolver)
 	runtime.readyForParseSecurityResolver = productionUploadReadinessRouteSecurityResolver(config, false)
@@ -192,7 +205,37 @@ func buildProductionUploadRuntime(config runtimeConfig, sessionService authstepu
 			return productionUploadRuntime{}, errors.New("V2-029 upload variant-origin identity unavailable")
 		}
 	}
+	runtime.rawReadPool, err = openImportParserRawPool(context.Background(), config.ParserRawDatabaseURL)
+	if err != nil {
+		pool.Close()
+		return productionUploadRuntime{}, err
+	}
 	return runtime, nil
+}
+
+func (runtime *productionUploadRuntime) ConfigureParseRun(ctx context.Context, parserVersion string) error {
+	if runtime == nil || runtime.pool == nil || runtime.readiness == nil || runtime.parseRunSource == nil {
+		return importparser.ErrParseRunWorkerConfiguration
+	}
+	worker := importparser.NewParseRunWorker(importparser.ParseRunWorkerConfig{
+		Store: importparser.NewPostgresParseRunWorkerStore(runtime.pool), Readiness: runtime.readiness,
+		Source: runtime.parseRunSource, Limits: importparser.DefaultParserLimits(),
+	})
+	workerRuntime, err := jobs.NewImportParseRuntime(ctx, runtime.pool, worker)
+	if err != nil {
+		return err
+	}
+	starter, err := buildProductionParseRunStarter(runtime.pool, runtime.readiness, workerRuntime.Enqueuer(), parserVersion)
+	if err != nil {
+		return err
+	}
+	runtime.parseRunRuntime = workerRuntime
+	runtime.parseRunStarter = starter
+	runtime.parseRunReader = importparser.NewParseRunReadService(importparser.ParseRunReadServiceConfig{
+		Store:       importparser.NewPostgresParseRunReadStore(runtime.pool, runtime.rawReadPool),
+		AuditWriter: audit.NewPostgresWriter(runtime.pool), CursorSecret: runtime.parseRunCursorSecret,
+	})
+	return nil
 }
 
 func productionUploadVariantOriginRouteSecurityResolver(config runtimeConfig) httpserver.RouteSecurityResolver {
@@ -253,10 +296,100 @@ func (runtime productionUploadRuntime) StartWorker(ctx context.Context) func() {
 	}
 }
 
-func (runtime productionUploadRuntime) Close() {
-	if runtime.pool != nil {
-		runtime.pool.Close()
+func (runtime productionUploadRuntime) StartParseRunWorker(ctx context.Context) (func(), error) {
+	if runtime.parseRunRuntime == nil {
+		return func() {}, nil
 	}
+	if err := runtime.parseRunRuntime.Start(ctx); err != nil {
+		return nil, err
+	}
+	return func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := runtime.parseRunRuntime.Stop(stopCtx); err != nil {
+			log.Printf("V2-033 parser worker shutdown failed")
+		}
+	}, nil
+}
+
+func closeParseRunBeforeSharedDependencies(stopParseRun, closeShared func()) func() {
+	return func() {
+		if stopParseRun != nil {
+			stopParseRun()
+		}
+		if closeShared != nil {
+			closeShared()
+		}
+	}
+}
+
+func (runtime productionUploadRuntime) Close() {
+	closeImportParseReadPools(
+		func() {
+			if runtime.rawReadPool != nil {
+				runtime.rawReadPool.Close()
+			}
+		},
+		func() {
+			if runtime.pool != nil {
+				runtime.pool.Close()
+			}
+		},
+	)
+}
+
+func closeImportParseReadPools(closeRaw, closeCore func()) {
+	if closeRaw != nil {
+		closeRaw()
+	}
+	if closeCore != nil {
+		closeCore()
+	}
+}
+
+func openImportParserRawPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+	if strings.TrimSpace(dsn) == "" {
+		return nil, nil
+	}
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		return nil, errors.New("V2-033 raw executor database configuration unavailable")
+	}
+	var canLogin, superuser, bypassRLS, createRole, replication bool
+	var rawMember, runtimeMember, maintenanceMember bool
+	if err := pool.QueryRow(ctx, `SELECT
+		role.rolcanlogin, role.rolsuper, role.rolbypassrls, role.rolcreaterole, role.rolreplication,
+		pg_has_role(session_user, 'zapna_import_parser_raw_executor', 'MEMBER'),
+		pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER'),
+		pg_has_role(session_user, 'zapna_import_parser_maintenance', 'MEMBER')
+		FROM pg_catalog.pg_roles AS role WHERE role.rolname = current_user`).Scan(
+		&canLogin, &superuser, &bypassRLS, &createRole, &replication,
+		&rawMember, &runtimeMember, &maintenanceMember,
+	); err != nil || !canLogin || superuser || bypassRLS || createRole || replication || !rawMember || runtimeMember || maintenanceMember {
+		pool.Close()
+		return nil, errors.New("V2-033 raw executor database authority unavailable")
+	}
+	return pool, nil
+}
+
+func validateRuntimeImportParserReadConfig(config runtimeConfig) error {
+	if uploadRuntimeConfigured(config) && len(config.CatalogReadCursorSecret) < 32 {
+		return errors.New("ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET must be at least 32 bytes when the V2-033 parse reader is configured")
+	}
+	environment := strings.ToLower(strings.TrimSpace(config.Environment))
+	if uploadRuntimeConfigured(config) && (environment == api.EnvironmentStaging || environment == api.EnvironmentProduction) && !parseRunDownstreamServicesConfigured(config) {
+		return errors.New("V2-033 internal sample and handoff require distinct scoped service identities in staging and production")
+	}
+	if strings.TrimSpace(config.ParserRawDatabaseURL) == "" {
+		return nil
+	}
+	if _, err := pgxpool.ParseConfig(config.ParserRawDatabaseURL); err != nil {
+		return errors.New("ZAPNA_CORE_IMPORT_PARSER_RAW_EXECUTOR_DATABASE_URL must be a valid Postgres URL")
+	}
+	if strings.TrimSpace(config.RegistryDatabaseURL) != "" && config.ParserRawDatabaseURL == config.RegistryDatabaseURL {
+		return errors.New("V2-033 raw executor database identity must be distinct from the core runtime")
+	}
+	return nil
 }
 
 func uploadRuntimeConfigured(config runtimeConfig) bool {
@@ -357,15 +490,8 @@ func uploadVariantOriginConfigured(config runtimeConfig) bool {
 	return validServiceTokenSHA256(config.UploadVariantOriginTokenHash) &&
 		config.UploadVariantOriginActorID == uploads.VariantOriginActorID && scope.CanonicalUUIDs() &&
 		spool != "" && filepath.IsAbs(spool) && filepath.Clean(spool) == spool &&
-		nonEmptyValuesAreDistinct(
-			config.UploadVariantOriginTokenHash, config.UploadReadyForParseTokenHash, config.UploadReadyImageTokenHash,
-			config.AdminBearerTokenSHA256, config.SourceTruthGuardrailTokenHash, config.SourceTruthDiagnosticsTokenHash,
-			config.CatalogReadTokenHash, config.CatalogPublishTokenHash, config.CatalogSnapshotTokenHash,
-		) && nonEmptyValuesAreDistinct(
-		config.UploadVariantOriginActorID, config.UploadReadyForParseActorID, config.UploadReadyImageActorID,
-		config.SourceTruthDiagnosticsActorID, config.CatalogReadActorID, config.CatalogPublishActorID,
-		config.CatalogSnapshotActorID, config.UploadFinalizerActorID,
-	)
+		nonEmptyValuesAreDistinct(privilegedServiceTokenHashes(config)...) &&
+		nonEmptyValuesAreDistinct(privilegedServiceActorIDs(config)...)
 }
 
 func uploadS3StorageConfig(config runtimeConfig) uploads.S3StorageConfig {
@@ -459,19 +585,28 @@ func uploadS3ForbiddenEnvironmentRequested(lookup envLookup) bool {
 
 func uploadReadinessConsumerAuthConfigured(config runtimeConfig) bool {
 	return uploadReadinessServiceTokenConfigured(config, false) && uploadReadinessServiceTokenConfigured(config, true) &&
-		nonEmptyValuesAreDistinct(
-			config.UploadReadyForParseTokenHash, config.UploadReadyImageTokenHash,
-			config.AdminBearerTokenSHA256, config.SourceTruthGuardrailTokenHash, config.SourceTruthDiagnosticsTokenHash,
-			config.CatalogReadTokenHash, config.CatalogPublishTokenHash, config.CatalogSnapshotTokenHash,
-		) &&
-		nonEmptyValuesAreDistinct(
-			config.UploadReadyForParseActorID, config.UploadReadyImageActorID,
-			config.SourceTruthDiagnosticsActorID, config.CatalogReadActorID, config.CatalogPublishActorID,
-			config.CatalogSnapshotActorID, config.UploadFinalizerActorID,
-		) &&
+		nonEmptyValuesAreDistinct(privilegedServiceTokenHashes(config)...) &&
+		nonEmptyValuesAreDistinct(privilegedServiceActorIDs(config)...) &&
 		config.UploadReadyForParseTenantID == config.UploadReadyImageTenantID &&
 		config.UploadReadyForParseStoreID == config.UploadReadyImageStoreID &&
 		config.UploadReadyForParseOutletID == config.UploadReadyImageOutletID
+}
+
+func privilegedServiceTokenHashes(config runtimeConfig) []string {
+	return []string{
+		config.AdminBearerTokenSHA256,
+		config.UploadReadyForParseTokenHash, config.UploadReadyImageTokenHash, config.UploadVariantOriginTokenHash,
+		config.SourceTruthGuardrailTokenHash, config.SourceTruthDiagnosticsTokenHash,
+		config.CatalogReadTokenHash, config.CatalogPublishTokenHash, config.CatalogSnapshotTokenHash,
+	}
+}
+
+func privilegedServiceActorIDs(config runtimeConfig) []string {
+	return []string{
+		config.UploadReadyForParseActorID, config.UploadReadyImageActorID, config.UploadVariantOriginActorID,
+		config.SourceTruthDiagnosticsActorID, config.CatalogReadActorID, config.CatalogPublishActorID,
+		config.CatalogSnapshotActorID, config.UploadFinalizerActorID,
+	}
 }
 
 func nonEmptyValuesAreDistinct(values ...string) bool {

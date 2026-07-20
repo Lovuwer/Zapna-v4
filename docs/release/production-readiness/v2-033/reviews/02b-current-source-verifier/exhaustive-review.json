@@ -1,0 +1,87 @@
+{
+  "schema_version": "v2-033-current-source-exhaustive-review.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-02B",
+  "review_round": "R2",
+  "reviewed_head": "f08bee16ac5bab7935213d6dc5e38d611c76f38b",
+  "inventory": {
+    "manifest_units": 89,
+    "executable_tokens": 6939,
+    "goose_statement_blocks": 11,
+    "goose_annotations": 24,
+    "source_changing_mutations": 28254
+  },
+  "sharding": {
+    "algorithm": "zero_based_mutation_index_modulo_4",
+    "worker_count": 4,
+    "shard_totals": [7064, 7064, 7063, 7063],
+    "exact_once": true,
+    "overlap": 0,
+    "omission": 0
+  },
+  "coverage": {
+    "real_changed_source_parses": 28254,
+    "owning_stable_code_failures": 28254,
+    "synthetic_document_attempts": 0,
+    "sampling_or_cache_shortcut": false
+  },
+  "timing": {
+    "authoritative_command_wall_seconds": 121.2,
+    "under_240_second_budget": true,
+    "lifecycle_focused_tap_ms": 687.0278
+  },
+  "cleanup": {
+    "workers_started": 4,
+    "workers_joined": 4,
+    "active_workers_after_cleanup": 0,
+    "first_failure_cancels_peers": true,
+    "watchdog_cleared": true,
+    "termination_awaited": true
+  },
+  "failure_paths": {
+    "focused_tests_passed": 9,
+    "focused_tests_failed": 0,
+    "default_real_worker_path_preserved": true,
+    "injected_private_failure_scenarios": 5,
+    "stable_context_preserved": true
+  },
+  "module_boundary": {
+    "external_interface_exports": 7,
+    "external_interface_changed": false,
+    "allowed_implementation_files": [
+      "tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "tools/gate-runner/src/sql-contract/exhaustive-runner.mjs",
+      "tools/gate-runner/src/sql-contract/exhaustive-worker.mjs"
+    ],
+    "duplicate_sql_parser_or_mutator": false
+  },
+  "source_authority": {
+    "loads_checked_in_migration": true,
+    "loads_checked_in_sqlc_source": true,
+    "loads_checked_in_manifest": true,
+    "fixture_or_cached_substitution": false,
+    "historical_plan_01g_01h_evidence_changed": false,
+    "forbidden_git_blob_hashes": [
+      {"path": "services/core/migrations/202607110033_v2_033_import_parser.sql", "sha256": "76031ad7db07b472da12d930baf8b3cd64490be781549f3023c533748dec4c12"},
+      {"path": "services/core/internal/db/queries/v2_033_import_parser.sql", "sha256": "0695633db0ccd57ec63237f9228077a1942d31cc6421eb90b4688cda999aefaa"},
+      {"path": "services/core/internal/db/queries_v2_033.go", "sha256": "03582f002623c36f93aa6037f20e9c52ac91f0c57e9ea033c62406b63b88ffa2"},
+      {"path": "scripts/repo/contracts/v2-033-db-contract.v2.json", "sha256": "22bd4d1fca1db499961c9e8d533044341ff87b930772756076edcca968f1aa05"},
+      {"path": "scripts/repo/db-gate.ts", "sha256": "0403617b50f7c4fbce312815216553b990559d38b2e5eb531e2a0031bdefed58"},
+      {"path": "scripts/repo/db-gate.test.mjs", "sha256": "f6b2a6daea3ce873600d2382e33db87f41ad1b06784fe11acb1459d668cfda77"},
+      {"path": "tools/gate-runner/src/sql-contract/lexer.mjs", "sha256": "68240d6ecbf22cd65fda97d1888caf50e6c04554a4bef4c05ba3751eafd5af1e"},
+      {"path": "tools/gate-runner/src/sql-contract/document.mjs", "sha256": "c7e416cefd91b64463750362a6ca77023cefe8f1d022dcc350ed06c84940319f"},
+      {"path": "tools/gate-runner/src/sql-contract/contracts.mjs", "sha256": "eff1820d477a461ed2a83a682e43c5a3f4698e29a40a5da13b23efb54dccbcc8"},
+      {"path": "tools/gate-runner/src/sql-contract/mutations.mjs", "sha256": "14a8f8b2937ce778c19fe92a453e4dc02fcfa1e13f711efdf93d39888694971c"}
+    ],
+    "all_forbidden_hashes_match_planning_base": true
+  },
+  "reviewers": {
+    "luna_coverage_p0_p2_findings": 0,
+    "luna_lifecycle_p0_p2_findings": 0,
+    "terra_source_authority_p0_p2_findings": 0
+  },
+  "aggregate_verdict": {
+    "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+    "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+  }
+}

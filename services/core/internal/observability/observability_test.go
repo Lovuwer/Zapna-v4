@@ -1,7 +1,9 @@
 package observability
 
 import (
+	"bytes"
 	"fmt"
+	"log/slog"
 	"math"
 	"slices"
 	"strings"
@@ -213,6 +215,107 @@ func TestV2029UploadTelemetryScrubberRejectsPrivateProviderAndContentData(t *tes
 	}
 }
 
+func TestV2033ObservabilityStructuredLogFieldsAreBounded(t *testing.T) {
+	valid := map[string]string{
+		"event_name":         "import_parser.run",
+		"request_id":         "11111111-1111-4111-8111-111111111111",
+		"traceparent":        "00-11111111111111111111111111111111-1111111111111111-01",
+		"parse_run_ref":      "parse_run:22222222-2222-4222-8222-222222222222",
+		"upload_ref":         "upload:33333333-3333-4333-8333-333333333333",
+		"parser_version":     "v2-033-parser-v1",
+		"state":              "staged",
+		"code":               "none",
+		"result":             "success",
+		"row_count_physical": "3",
+		"row_count_staged":   "2",
+		"row_count_error":    "1",
+		"duration_ms":        "250",
+		"digest_prefix":      "sha256:abcdef1234567890",
+	}
+	if err := ValidateImportParserTelemetryFields(valid); err != nil {
+		t.Fatalf("valid V2-033 structured log fields returned error: %v", err)
+	}
+
+	tests := []struct {
+		name  string
+		key   string
+		value string
+	}{
+		{name: "tenant ID", key: "tenant_id", value: "44444444-4444-4444-8444-444444444444"},
+		{name: "raw value", key: "raw_value", value: "Tea"},
+		{name: "object key", key: "object_key", value: "private/stock.csv"},
+		{name: "signed URL", key: "signed_url", value: "https://example.invalid/private"},
+		{name: "unsafe parse run ref", key: "parse_run_ref", value: "parse_run:customer@example.com"},
+		{name: "unknown state", key: "state", value: "tenant-a"},
+		{name: "unknown code", key: "code", value: "customer@example.com"},
+		{name: "unknown result", key: "result", value: "upload-123"},
+		{name: "negative count", key: "row_count_error", value: "-1"},
+		{name: "full digest", key: "digest_prefix", value: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			fields := make(map[string]string, len(valid)+1)
+			for key, value := range valid {
+				fields[key] = value
+			}
+			fields[test.key] = test.value
+			if err := ValidateImportParserTelemetryFields(fields); err == nil {
+				t.Fatalf("unsafe field %q was accepted", test.key)
+			}
+		})
+	}
+
+	ResetImportParserRuntimeLogsForTest()
+	t.Cleanup(ResetImportParserRuntimeLogsForTest)
+	if err := RecordImportParserLogFields(valid); err != nil {
+		t.Fatalf("record valid V2-033 structured log: %v", err)
+	}
+	recorded := RuntimeImportParserLogFields()
+	if len(recorded) != 1 || recorded[0]["event_name"] != "import_parser.run" {
+		t.Fatalf("recorded V2-033 logs = %#v", recorded)
+	}
+	recorded[0]["event_name"] = "mutated"
+	if RuntimeImportParserLogFields()[0]["event_name"] != "import_parser.run" {
+		t.Fatal("runtime V2-033 log reader returned mutable storage")
+	}
+}
+
+func TestV2033ObservabilityStructuredLogsReachOperationalLogger(t *testing.T) {
+	var output bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	fields := map[string]string{
+		"event_name":         "import_parser.run",
+		"request_id":         "11111111-1111-4111-8111-111111111111",
+		"parse_run_ref":      "parse_run:22222222-2222-4222-8222-222222222222",
+		"upload_ref":         "upload:33333333-3333-4333-8333-333333333333",
+		"parser_version":     "v2-033-parser-v1",
+		"state":              "staged",
+		"code":               "none",
+		"result":             "success",
+		"row_count_physical": "3",
+		"row_count_staged":   "2",
+		"row_count_error":    "1",
+		"duration_ms":        "250",
+		"digest_prefix":      "sha256:abcdef1234567890",
+	}
+	if err := RecordImportParserLogFields(fields); err != nil {
+		t.Fatalf("record V2-033 operational log: %v", err)
+	}
+	logged := output.String()
+	for _, required := range []string{
+		`"msg":"import_parser_event"`,
+		`"event_name":"import_parser.run"`,
+		`"parse_run_ref":"parse_run:22222222-2222-4222-8222-222222222222"`,
+	} {
+		if !strings.Contains(logged, required) {
+			t.Fatalf("operational V2-033 log missing %s: %s", required, logged)
+		}
+	}
+}
+
 func TestStorefrontMetricDescriptorsCoverOperationalAlertSupportSignals(t *testing.T) {
 	descriptors := RequiredStorefrontMetricDescriptors()
 	byName := map[string]MetricDescriptor{}
@@ -400,6 +503,90 @@ func TestRuntimeStorefrontMetricRecorderEmitsOpenTelemetryInstruments(t *testing
 		if !slices.Contains(names, name) {
 			t.Fatalf("OTel metric %s missing from collected metrics %#v", name, names)
 		}
+	}
+}
+
+func TestMetricsV2033ObservabilityDescriptorsAndBoundedRuntime(t *testing.T) {
+	required := map[string]struct {
+		typ    string
+		labels []string
+	}{
+		"import_parser_runs_total":                    {typ: "counter", labels: []string{"format", "state", "code", "result"}},
+		"import_parser_duration_seconds_bucket":       {typ: "histogram", labels: []string{"format", "result"}},
+		"import_parser_rows_total":                    {typ: "counter", labels: []string{"result"}},
+		"import_parser_security_events_total":         {typ: "counter", labels: []string{"code", "result"}},
+		"import_parser_idempotency_total":             {typ: "counter", labels: []string{"code", "result"}},
+		"import_parser_emergency_cancellations_total": {typ: "counter", labels: []string{"code", "result"}},
+		"import_parser_sample_scrubs_total":           {typ: "counter", labels: []string{"code", "result"}},
+		"import_parser_handoff_denials_total":         {typ: "counter", labels: []string{"code", "result"}},
+	}
+	byName := map[string]MetricDescriptor{}
+	for _, descriptor := range RequiredMetricDescriptors() {
+		byName[descriptor.Name] = descriptor
+	}
+	for name, expected := range required {
+		descriptor, ok := byName[name]
+		if !ok {
+			t.Fatalf("missing V2-033 metric descriptor %s", name)
+		}
+		if descriptor.Type != expected.typ {
+			t.Fatalf("%s type = %q, want %q", name, descriptor.Type, expected.typ)
+		}
+		if !sameStringSet(descriptor.Labels, expected.labels) {
+			t.Fatalf("%s labels = %#v, want %#v", name, descriptor.Labels, expected.labels)
+		}
+	}
+
+	ResetStorefrontRuntimeTelemetryForTest()
+	t.Cleanup(ResetStorefrontRuntimeTelemetryForTest)
+	if err := RecordStorefrontMetric("import_parser_runs_total", map[string]string{
+		"format": "xlsx",
+		"state":  "parsing",
+		"code":   "worker_retry",
+		"result": "retry",
+	}); err != nil {
+		t.Fatalf("bounded V2-033 run signal returned error: %v", err)
+	}
+	if err := RecordStorefrontHistogram("import_parser_duration_seconds_bucket", map[string]string{
+		"format": "xlsx",
+		"result": "success",
+	}, 1.25); err != nil {
+		t.Fatalf("bounded V2-033 duration signal returned error: %v", err)
+	}
+	if err := RecordStorefrontMetric("import_parser_rows_total", map[string]string{"result": "accepted"}); err == nil {
+		t.Fatalf("V2-033 row metric accepted a non-row result")
+	}
+	if err := RecordStorefrontMetric("import_parser_security_events_total", map[string]string{
+		"code":      "rls_denied",
+		"result":    "denied",
+		"upload_id": "11111111-1111-4111-8111-111111111111",
+	}); err == nil {
+		t.Fatalf("V2-033 metric accepted an ID label")
+	}
+	if err := RecordStorefrontMetric("import_parser_security_events_total", map[string]string{
+		"code":   "customer@example.com",
+		"result": "blocked",
+	}); err == nil {
+		t.Fatalf("V2-033 metric accepted an unbounded code")
+	}
+	if err := RecordStorefrontMetricCount(
+		"import_parser_rows_total",
+		map[string]string{"result": "physical"},
+		3,
+	); err != nil {
+		t.Fatalf("bounded V2-033 row count returned error: %v", err)
+	}
+	for _, sample := range StorefrontMetricSamples() {
+		if sample.Name == "import_parser_rows_total" && sample.Labels["result"] == "physical" && sample.Count != 3 {
+			t.Fatalf("V2-033 row count = %d, want 3", sample.Count)
+		}
+	}
+	if err := RecordStorefrontMetricCount(
+		"import_parser_rows_total",
+		map[string]string{"result": "physical"},
+		0,
+	); err == nil {
+		t.Fatal("V2-033 row counter accepted zero increment")
 	}
 }
 

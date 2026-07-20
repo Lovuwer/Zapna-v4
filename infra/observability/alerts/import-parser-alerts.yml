@@ -1,0 +1,45 @@
+groups:
+  - name: import-parser.v2-033
+    interval: 30s
+    rules:
+      - alert: ImportParserSustainedFailures
+        expr: sum(rate(import_parser_runs_total{result="failure",code="parser_failure"}[10m])) by (format,state,code,result) > 0.1
+        for: 10m
+        labels: {severity: P1, owner: Backend, service: core, spec: V2-033}
+        annotations: {summary: Import parser failures are sustained., runbook: ops/runbooks/v2-033-parser-staging.md, dashboard: infra/observability/import-parser-dashboard.grafana.json}
+
+      - alert: ImportParserUnsafeFileSpike
+        expr: sum(rate(import_parser_security_events_total{code="unsafe_file",result="blocked"}[10m])) by (code,result) > 0
+        for: 5m
+        labels: {severity: P1, owner: Security, service: core, spec: V2-033}
+        annotations: {summary: Unsafe import files are being blocked., runbook: ops/runbooks/v2-033-parser-staging.md, dashboard: infra/observability/import-parser-dashboard.grafana.json}
+
+      - alert: ImportParserRLSAccessDenied
+        expr: sum(increase(import_parser_security_events_total{code="rls_denied",result="denied"}[5m])) by (code,result) > 0
+        for: 0m
+        labels: {severity: P0, owner: Security, service: core, spec: V2-033}
+        annotations: {summary: Import parser tenant isolation denied an operation., runbook: ops/runbooks/v2-033-parser-staging.md, dashboard: infra/observability/import-parser-dashboard.grafana.json}
+
+      - alert: ImportParserChecksumMismatch
+        expr: sum(increase(import_parser_security_events_total{code="checksum_mismatch",result="blocked"}[5m])) by (code,result) > 0
+        for: 0m
+        labels: {severity: P0, owner: Security, service: core, spec: V2-033}
+        annotations: {summary: Verified upload bytes changed before parsing., runbook: ops/runbooks/v2-033-parser-staging.md, dashboard: infra/observability/import-parser-dashboard.grafana.json}
+
+      - alert: ImportParserWorkerRetrying
+        expr: sum(rate(import_parser_runs_total{code="worker_retry",result="retry"}[10m])) by (format,state,code,result) > 0.1
+        for: 10m
+        labels: {severity: P1, owner: Backend, service: core, spec: V2-033}
+        annotations: {summary: Import parser workers are repeatedly retrying., runbook: ops/runbooks/v2-033-parser-staging.md, dashboard: infra/observability/import-parser-dashboard.grafana.json}
+
+      - alert: ImportParserTimeoutOrResourceLimit
+        expr: sum(rate(import_parser_security_events_total{code=~"timeout|resource_limit",result="blocked"}[10m])) by (code,result) > 0
+        for: 5m
+        labels: {severity: P1, owner: SRE, service: core, spec: V2-033}
+        annotations: {summary: Import parsing exceeded a timeout or bounded resource limit., runbook: ops/runbooks/v2-033-parser-staging.md, dashboard: infra/observability/import-parser-dashboard.grafana.json}
+
+      - alert: ImportParserRawValueInvariantFailed
+        expr: sum(increase(import_parser_security_events_total{code=~"raw_value_invariant|scrubber_invariant",result="blocked"}[5m])) by (code,result) > 0
+        for: 0m
+        labels: {severity: P0, owner: Security, service: core, spec: V2-033}
+        annotations: {summary: A parser privacy invariant failed., runbook: ops/runbooks/v2-033-parser-staging.md, dashboard: infra/observability/import-parser-dashboard.grafana.json}

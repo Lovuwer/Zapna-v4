@@ -12,6 +12,7 @@ import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { currentV2004ReviewedCheckout } from "../repo/production-readiness-gate.ts";
+import { verifyDetachedEd25519Manifest } from "../../tools/gate-runner/src/trusted-evidence.mjs";
 import {
   canonicalExternalReportPath,
   canonicalExternalRoot,
@@ -55,6 +56,10 @@ if (spec.toUpperCase() === "V2-050") {
   process.exitCode = result.result === "passed" ? 0 : 1;
 } else if (spec.toUpperCase() === "V2-029") {
   const result = await runV2029UploadSmoke();
+  console.log(JSON.stringify(result, null, 2));
+  process.exitCode = result.result === "passed" ? 0 : 1;
+} else if (spec.toUpperCase() === "V2-033") {
+  const result = await runV2033ParserRollbackSmoke();
   console.log(JSON.stringify(result, null, 2));
   process.exitCode = result.result === "passed" ? 0 : 1;
 } else {
@@ -733,6 +738,146 @@ async function runV2004Smoke() {
   await mkdir(dirname(join(root, artifactPath)), { recursive: true });
   await writeFile(join(root, artifactPath), `${JSON.stringify(output, null, 2)}\n`);
   return output;
+}
+
+async function runV2033ParserRollbackSmoke() {
+  const root = process.cwd();
+  const window = valueAfter("--window") ?? "v2-033-staging-candidate-001";
+  const environment = valueAfter("--env") ?? "staging";
+  const actorRole = valueAfter("--actor-role") ?? "role:sre_oncall";
+  const requestId = valueAfter("--request-id") ?? "req_v2_033_rollback_001";
+  const artifactPath = `docs/release/production-readiness/v2-033/evidence/smoke.${safePathSegment(requestId)}.${safePathSegment(mode)}.json`;
+  let authority;
+  try {
+    authority = verifyV2033ExternalEvidenceAuthority(root);
+  } catch {
+    authority = undefined;
+  }
+  const evidence = authority?.artifacts.get("rollback")?.value;
+  const protectedEvidencePath = "protected:v2-033-external-evidence/rollback";
+  const checks = [
+    smokeCheck(mode === "parser-rollback", "V2-033-ROLLBACK-MODE", "Parser rollback mode selected.", "V2-033 smoke supports only parser-rollback mode.", [protectedEvidencePath]),
+    smokeCheck(Boolean(authority) && v2033RollbackEvidenceTrusted(evidence, { window, environment, actorRole }), "V2-033-ROLLBACK-TRUSTED-STAGING", "Protected signed staging parser rollback evidence parsed.", "Parser rollback requires the protected external signed manifest and trust root.", [protectedEvidencePath]),
+    smokeCheck(v2033RollbackEvidencePrivacySafe(evidence), "V2-033-ROLLBACK-PRIVACY", "Parser rollback evidence contains safe operational metadata only.", "Parser rollback evidence contains unknown fields, PII, raw, secret, storage-authority, or high-cardinality material.", [protectedEvidencePath]),
+  ];
+  const assertions = new Map((evidence?.assertions ?? []).map((item) => [item.assertion, item]));
+  for (const assertion of v2033RollbackAssertions()) {
+    const row = assertions.get(assertion);
+    checks.push(smokeCheck(
+      row?.status === "pass" && isTrustedStagingEvidenceSource(row.source) && isValidISODate(row.observed_at),
+      "V2-033-ROLLBACK-INVARIANT",
+      `${assertion} staging proof passed.`,
+      `${assertion} trusted staging proof is missing or failed.`,
+      [protectedEvidencePath],
+    ));
+  }
+  const output = {
+    schema_version: "production-smoke-result.v1",
+    spec_id: "V2-033",
+    window,
+    environment,
+    mode,
+    actor_role: actorRole,
+    request_id: requestId,
+    result: checks.some((check) => check.status === "fail") ? "failed" : "passed",
+    checked_at: new Date().toISOString(),
+    evidence_source: authority ? "protected_signed_external_manifest" : undefined,
+    source_system_id: evidence?.source_system_id,
+    drill_execution_id: evidence?.drill_execution_id,
+    executed_at: evidence?.executed_at,
+    reviewed_checkout: evidence?.reviewed_checkout,
+    external_manifest_sha256: authority?.manifestSHA256,
+    external_rollback_sha256: authority?.artifacts.get("rollback")?.sha256,
+    external_trust_root_sha256: authority?.trustRootSHA256,
+    privacy_classification: "internal_operational",
+    artifact_path: artifactPath,
+    artifacts: [artifactPath],
+    checks,
+  };
+  await mkdir(dirname(join(root, artifactPath)), { recursive: true });
+  await writeFile(join(root, artifactPath), `${JSON.stringify(output, null, 2)}\n`);
+  return output;
+}
+
+function v2033RollbackEvidenceTrusted(evidence, { window, environment, actorRole }) {
+  return exactObjectKeys(evidence, [
+    "schema_version", "spec_id", "window", "environment", "actor_role",
+    "evidence_source", "source_system_id", "drill_execution_id", "executed_at",
+    "privacy_classification", "reviewed_checkout", "assertions",
+  ])
+    && evidence.schema_version === "v2-033.parser-rollback.v1"
+    && evidence.spec_id === "V2-033"
+    && evidence.window === window
+    && evidence.environment === environment
+    && evidence.actor_role === actorRole
+    && evidence.evidence_source === "trusted_staging_parser_rollback"
+    && evidence.privacy_classification === "internal_operational"
+    && isNonEmptyString(evidence.source_system_id)
+    && isNonEmptyString(evidence.drill_execution_id)
+    && isValidISODate(evidence.executed_at)
+    && v2033RollbackCheckoutValid(evidence.reviewed_checkout)
+    && Array.isArray(evidence.assertions)
+    && evidence.assertions.length === v2033RollbackAssertions().length
+    && evidence.assertions.every((assertion) => exactObjectKeys(assertion, [
+      "assertion", "status", "source", "observed_at",
+    ]))
+    && !referencesFixtureEvidence(evidence);
+}
+
+function v2033RollbackEvidencePrivacySafe(evidence) {
+  if (!evidence) return false;
+  const serialized = JSON.stringify(evidence);
+  return !/(?:raw_(?:value|values|row|rows|header|headers)|object_key|signed_url|storage_reference|file_path|formula|secret|authorization|bearer|(?:[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})|\+?91[6-9]\d{9})/i.test(serialized);
+}
+
+function verifyV2033ExternalEvidenceAuthority(root) {
+  const manifestPath = process.env.ZAPNA_V2_033_EXTERNAL_EVIDENCE_MANIFEST;
+  const signaturePath = process.env.ZAPNA_V2_033_EXTERNAL_EVIDENCE_SIGNATURE;
+  const publicKeyBase64 = process.env.ZAPNA_V2_033_EXTERNAL_EVIDENCE_PUBLIC_KEY;
+  if (!manifestPath || !signaturePath || !publicKeyBase64) {
+    throw new Error("V2-033 protected external evidence authority is absent");
+  }
+  return verifyDetachedEd25519Manifest({
+    repoRoot: root,
+    manifestPath,
+    signaturePath,
+    publicKeyBase64,
+    schemaVersion: "zapna.trusted-evidence-manifest.v1",
+    specId: "V2-033",
+    purpose: "production_evidence",
+    artifactKinds: [
+      "pilot_csv",
+      "pilot_xlsx",
+      "v2_029_readiness",
+      "v2_004_role_provisioning",
+      "rollback",
+    ],
+  });
+}
+
+function v2033RollbackCheckoutValid(value) {
+  return exactObjectKeys(value, [
+    "commit_sha", "dirty", "dirty_paths_sha256", "dirty_tree_sha256", "dirty_path_count",
+  ])
+    && isNonEmptyString(value.commit_sha)
+    && typeof value.dirty === "boolean"
+    && /^sha256:[a-f0-9]{64}$/.test(value.dirty_paths_sha256 ?? "")
+    && /^sha256:[a-f0-9]{64}$/.test(value.dirty_tree_sha256 ?? "")
+    && Number.isSafeInteger(value.dirty_path_count)
+    && value.dirty_path_count >= 0;
+}
+
+function v2033RollbackAssertions() {
+  return [
+    "new_parse_starts_blocked",
+    "in_flight_cancelled_at_checkpoint",
+    "partial_handoff_absent",
+    "staged_evidence_readable",
+    "audit_readable",
+    "published_v2_024_reads_available",
+    "existing_orders_available",
+    "controlled_recovery_verified",
+  ];
 }
 
 function v2004StagingSmokeExportValid(smoke, window, environment) {

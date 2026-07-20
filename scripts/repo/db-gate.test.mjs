@@ -3,6 +3,11 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { parseSqlContractDocument } from "../../tools/gate-runner/src/sql-contract/document.mjs";
+import {
+  generateExecutableTokenMutations,
+  mutateContractUnit,
+} from "../../tools/gate-runner/src/sql-contract/mutations.mjs";
 
 const dbGate = await import("./db-gate.ts");
 const v2029UploadMigrationSource = await readFile(
@@ -30,6 +35,86 @@ const v2029QueryFacadeSource = await readFile(
   "utf8",
 );
 
+test("V2-033 database gate accepts the parser staging boundary", async () => {
+  const checks = await dbGate.collectDatabaseMigrationChecks(process.cwd());
+  const v2033Checks = checks.filter((check) => check.code.startsWith("DRIFT-DB-V2-033-"));
+
+  assert.ok(v2033Checks.length >= 9, "expected the complete V2-033 check surface");
+  assert.deepEqual(failedCodes(v2033Checks), []);
+});
+
+test("V2-033 database gate propagates a shared manifest mutation code", async () => {
+  const { document, manifest } = await readV2033Contract();
+  const mutation = generateExecutableTokenMutations(document, manifest).find(
+    (entry) =>
+      entry.unitId === "migration.index.stock_import_parse_run_worker_pickup_idx"
+      && entry.mutation.kind === "replace",
+  );
+  assert.ok(mutation, "shared mutation must exist");
+
+  const changed = mutateContractUnit(document, mutation.unitId, mutation.mutation);
+  const { checks } = await collectV2033Sources(changed.migrationSource, changed.querySource);
+
+  assert.equal(
+    checks.find((check) => check.code === mutation.expectedCode)?.status,
+    "fail",
+  );
+});
+
+test("V2-033 database gate fails closed for malformed shared-module input", async () => {
+  const { document, manifest } = await readV2033Contract();
+  const unit = document.units.find(
+    (candidate) => candidate.id === "migration.grant.public.finalize_import_parse_run_v1",
+  );
+  const semicolon = unit.tokens.findIndex((token) => token.value === ";");
+  const changed = mutateContractUnit(document, unit.id, {
+    kind: "delete",
+    tokenIndex: semicolon,
+    expectedCode: manifest.units.find((entry) => entry.id === unit.id).stable_code,
+  });
+  const { checks } = await collectV2033Sources(changed.migrationSource, changed.querySource);
+
+  assert.equal(
+    checks.find((check) => check.code === "DRIFT-DB-V2-033-FINALIZER")?.status,
+    "fail",
+  );
+});
+
+test("V2-033 database gate owns raw authority and cleanup marker drift", async () => {
+  const { migrationSource, querySource } = await readV2033Contract();
+  for (const mutation of [
+    {
+      source: migrationSource.replace(
+        "capability.capability = 'import.parser.raw_values.read'",
+        "capability.capability = 'import.parser.raw_values.choose'",
+      ),
+      code: "DRIFT-DB-V2-033-RAW-PROJECTION",
+    },
+    {
+      source: migrationSource.replaceAll(
+        "v2_033_cleanup_v1",
+        "v2_033_cleanup_unbound",
+      ),
+      code: "DRIFT-DB-V2-033-STAGED-ROW-IMMUTABLE",
+    },
+    {
+      source: migrationSource.replace(
+        "REVOKE ALL ON FUNCTION public.seed_import_parser_guards_for_outlet() FROM PUBLIC, zapna_core_runtime, zapna_import_parser_raw_executor, zapna_import_parser_maintenance;",
+        "",
+      ),
+      code: "DRIFT-DB-V2-033-GUARD-POLICY",
+    },
+  ]) {
+    assert.notEqual(mutation.source, migrationSource, "mutation must change source");
+    const { checks } = await collectV2033Sources(mutation.source, querySource);
+    assert.equal(
+      checks.find((check) => check.code === mutation.code)?.status,
+      "fail",
+      mutation.code,
+    );
+  }
+});
+
 test("database gate accepts standard tenant tables and controlled V2-004 tables", async () => {
   const root = await fixtureRoot("zapna-db-gate-pass");
   await writeMigration(root, v2004MigrationFixture());
@@ -54,6 +139,7 @@ test("database gate accepts standard tenant tables and controlled V2-004 tables"
   await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
   await writeV2032Migration(root, validV2032GuardrailEventMigrationFixture());
   await writeV2024Migration(root, validV2024CatalogMigrationFixture());
+  await writeV2033Contract(root);
   await writeV2029Migration(root, validV2029UploadMigrationFixture());
   await writeV2029Queries(root, validV2029UploadQueriesFixture());
 
@@ -3218,6 +3304,7 @@ test("database gate accepts tenant policies that explicitly exclude the platform
   await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
   await writeV2032Migration(root, validV2032GuardrailEventMigrationFixture());
   await writeV2024Migration(root, validV2024CatalogMigrationFixture());
+  await writeV2033Contract(root);
   await writeV2029Migration(root, validV2029UploadMigrationFixture());
   await writeV2029Queries(root, validV2029UploadQueriesFixture());
 
@@ -5152,6 +5239,74 @@ async function writeV2024Migration(root, sql) {
       "services/core/migrations/202607090024_v2_024_catalog_core.sql",
     ),
     sql,
+  );
+}
+
+async function readV2033Contract() {
+  const [migrationSource, querySource, manifestSource] = await Promise.all([
+    readFile("services/core/migrations/202607110033_v2_033_import_parser.sql", "utf8"),
+    readFile("services/core/internal/db/queries/v2_033_import_parser.sql", "utf8"),
+    readFile("scripts/repo/contracts/v2-033-db-contract.v2.json", "utf8"),
+  ]);
+  return {
+    migrationSource,
+    querySource,
+    manifest: JSON.parse(manifestSource),
+    document: parseSqlContractDocument({ migrationSource, querySource }),
+  };
+}
+
+async function collectV2033Sources(migrationSource, querySource) {
+  const root = await fixtureRoot("zapna-db-gate-v2033");
+  const manifestSource = await readFile(
+    "scripts/repo/contracts/v2-033-db-contract.v2.json",
+    "utf8",
+  );
+  await writeFile(
+    join(root, "services/core/migrations/202607110033_v2_033_import_parser.sql"),
+    migrationSource,
+  );
+  await writeSourceFile(
+    root,
+    "services/core/internal/db/queries/v2_033_import_parser.sql",
+    querySource,
+  );
+  await writeSourceFile(
+    root,
+    "scripts/repo/contracts/v2-033-db-contract.v2.json",
+    manifestSource,
+  );
+  return {
+    root,
+    checks: await dbGate.collectDatabaseMigrationChecks(root),
+  };
+}
+
+async function writeV2033Contract(root) {
+  const [migration, queries, manifest] = await Promise.all([
+    readFile(
+      "services/core/migrations/202607110033_v2_033_import_parser.sql",
+      "utf8",
+    ),
+    readFile(
+      "services/core/internal/db/queries/v2_033_import_parser.sql",
+      "utf8",
+    ),
+    readFile("scripts/repo/contracts/v2-033-db-contract.v2.json", "utf8"),
+  ]);
+  await writeFile(
+    join(root, "services/core/migrations/202607110033_v2_033_import_parser.sql"),
+    migration,
+  );
+  await writeSourceFile(
+    root,
+    "services/core/internal/db/queries/v2_033_import_parser.sql",
+    queries,
+  );
+  await writeSourceFile(
+    root,
+    "scripts/repo/contracts/v2-033-db-contract.v2.json",
+    manifest,
   );
 }
 

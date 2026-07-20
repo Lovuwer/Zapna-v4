@@ -1,0 +1,156 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-11",
+  "base_head": "c1988f2",
+  "foundation_ownership": {
+    "parser_worker_and_staging": "V2-033",
+    "tenant_rls_idempotency_audit_and_river_schema": "V2-004",
+    "capability": "V2-026",
+    "clean_readiness_and_verified_bytes": "V2-029",
+    "production_route_runtime": "V2-050"
+  },
+  "forbidden_dependencies_observed": [],
+  "red": [
+    {
+      "command": "go test ./internal/importparser ./internal/jobs -run \"Test.*ImportParse.*Worker\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "Expected compile failure proved the bounded verified-source spool was absent."
+    },
+    {
+      "command": "go test ./internal/importparser -run \"TestImportParseWorkerDatabaseContract\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "Expected contract failure proved the exact forced-RLS resolver and atomic supersession migration were absent."
+    },
+    {
+      "command": "go test ./internal/importparser -run \"TestImportParseWorkerCancellation\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "Expected behavior failure proved cancellation was initially returned to River instead of recording the safe cancelled terminal state after rollback."
+    }
+  ],
+  "commands": [
+    {
+      "command": "go test ./internal/importparser ./internal/jobs -run \"Test.*ImportParse.*Worker\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Focused worker, spool, parser, ignored-blank, retry, terminal metadata, opaque River payload, and schema fail-closed tests passed: importparser 2.292s; jobs 1.895s."
+    },
+    {
+      "command": "$env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:5432/zapna_test?sslmode=disable'; go test -tags=integration ./internal/importparser ./internal/jobs -run \"Test.*ImportParse.*(Atomic|Retry|Tenant|ExactRun|Supersession|FailureState)\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Scoped PostgreSQL 16.8 verification passed exact forced-RLS resolution, tenant isolation, atomic row/count finalization, rollback without stranded idempotency, terminal audit/idempotency recovery, ignored blanks, and deterministic same-upload supersession: importparser 2.730s; jobs 1.798s."
+    },
+    {
+      "command": "$env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:5432/zapna_test?sslmode=disable'; go test -tags=integration ./cmd/core -run '^TestProductionImportParseWorkerRuntimeBuildsSharedClientAndStopsBeforeClose$' -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Production runtime construction passed with repository migrations plus the official River schema; one shared runtime and starter were built, started, and stopped before pool close: cmd/core 2.696s."
+    },
+    {
+      "command": "go test ./cmd/core -run \"Test.*ImportParse.*Worker|TestProductionParseRun\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Focused production wiring and shutdown-order tests passed: cmd/core 3.109s."
+    },
+    {
+      "command": "go mod tidy -diff",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "River worker dependency metadata is tidy after mechanical regeneration."
+    },
+    {
+      "command": "git diff --check",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "No whitespace errors; only Windows line-ending conversion warnings were emitted."
+    }
+  ],
+  "repair_red": [
+    {
+      "command": "$env:ZAPNA_TEST_MIGRATOR_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:5432/zapna_test?sslmode=disable'; $env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_runtime_test:zapna_runtime_test@127.0.0.1:5432/zapna_test?sslmode=disable'; go test -tags=integration ./internal/importparser -run '^TestImportParseWorkerPostgresConcurrentSameUploadSupersession$' -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "Distinct-role execution first proved missing forced-RLS idempotency ACL, then reproduced the material production deadlock as SQLSTATE 40P01 when both runs were mutated before upload-level serialization."
+    },
+    {
+      "command": "$env:ZAPNA_TEST_MIGRATOR_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:5432/zapna_test?sslmode=disable'; $env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_runtime_test:zapna_runtime_test@127.0.0.1:5432/zapna_test?sslmode=disable'; go test -tags=integration ./internal/importparser -run '^TestImportParseWorkerPostgresConcurrentSameUploadSupersession$' -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "After early serialization was added, runtime-only execution proved the remaining append-only audit INSERT ACL was absent."
+    }
+  ],
+  "repair_commands": [
+    {
+      "command": "$env:ZAPNA_TEST_MIGRATOR_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:5432/zapna_test?sslmode=disable'; $env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_runtime_test:zapna_runtime_test@127.0.0.1:5432/zapna_test?sslmode=disable'; go test -tags=integration ./internal/importparser -run '^TestImportParseWorkerPostgresExactResolverRuntimeRole$' -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Runtime login was non-superuser/non-BYPASSRLS with only zapna_core_runtime membership; exact resolve succeeded while direct parse-run UPDATE, tenant-context resolver use, and mismatched exact-run resolution failed with SQLSTATE 42501: importparser 2.184s."
+    },
+    {
+      "command": "$env:ZAPNA_TEST_MIGRATOR_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:5432/zapna_test?sslmode=disable'; $env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_runtime_test:zapna_runtime_test@127.0.0.1:5432/zapna_test?sslmode=disable'; go test -tags=integration ./internal/importparser -run '^TestImportParseWorkerPostgresConcurrentSameUploadSupersession$' -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Simultaneous runtime workers completed without deadlock; the deterministic newest run remained staged, the older run was superseded, and both retained all three immutable row records: importparser 4.292s."
+    },
+    {
+      "command": "node --input-type=module -e \"import {readFile} from 'node:fs/promises'; import {parseSqlContractDocument} from './tools/gate-runner/src/sql-contract/document.mjs'; import {verifySqlContractManifest} from './tools/gate-runner/src/sql-contract/contracts.mjs'; const manifest=JSON.parse(await readFile('./scripts/repo/contracts/v2-033-db-contract.v2.json','utf8')); const document=parseSqlContractDocument({migrationSource:await readFile(manifest.sources.migration,'utf8'),querySource:await readFile(manifest.sources.query,'utf8')}); const result=verifySqlContractManifest(document,manifest); console.log(JSON.stringify(result)); if(!result.ok) process.exit(1);\"",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "Direct current-source V2-033 SQL-contract validation returned ok=true with no failures; the broad exhaustive mutation collector was intentionally not run."
+    },
+    {
+      "command": "go test ./internal/importparser -run '^TestImportParseWorker(DatabaseContractExactResolverAndAtomicSupersession|XLSXDisableRecoversAsCancelled|EmergencyAfterLastRowPreventsFinalize|SpoolErrorsRedactFilesystemPaths)$' -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Focused repair tests passed for resolver/atomic contract, leased XLSX cancellation, the final emergency checkpoint, and outward spool-path redaction: importparser 2.427s."
+    },
+    {
+      "command": "go mod tidy -diff",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Dependency metadata remains tidy after the bounded repair."
+    },
+    {
+      "command": "git diff --check",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "No whitespace errors; only Windows line-ending conversion warnings were emitted."
+    }
+  ],
+  "repair_external_evidence": [
+    {
+      "command": "$env:ZAPNA_TEST_MIGRATOR_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:5432/zapna_test?sslmode=disable'; $env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_runtime_test:zapna_runtime_test@127.0.0.1:5432/zapna_test?sslmode=disable'; go test -tags=integration ./cmd/core -run '^TestProductionImportParseWorkerRuntimeBuildsSharedClientAndStopsBeforeClose$' -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "duration_seconds": 32.9,
+      "summary": "Repository and official River migrations completed under the migrator role, then the runtime-only role failed closed during River startup because V2-004 official River runtime-role ACL provisioning is absent in the disposable database: permission denied for river_queue (SQLSTATE 42501); cmd/core 3.161s. No local ACL was granted and runtime code was not weakened.",
+      "classification": "external_evidence",
+      "owner": "V2-004/release role provisioning",
+      "plan_21_prerequisite": true
+    }
+  ],
+  "generation": {
+    "full_command": "go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.29.0 generate",
+    "full_exit_code": 1,
+    "full_summary": "The repository-wide generator remains blocked only by pre-existing SQLC ambiguities in V2-026, V2-050, and V2-024; it reported no V2-033 diagnostic.",
+    "isolated_exit_code": 0,
+    "isolated_summary": "The V2-033 query group generated successfully with SQLC v1.29.0; the temporary isolated configuration and output directory were removed after mechanically updating the tracked generated file."
+  },
+  "initial_external_environment_failure": {
+    "command": "$env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:5432/zapna_test?sslmode=disable'; go test -tags=integration ./internal/importparser ./internal/jobs -run \"Test.*ImportParse.*(Atomic|Retry|Tenant|ExactRun|Supersession|FailureState)\" -count=1",
+    "exit_code": 1,
+    "summary": "The first attempt was blocked before migration because TCP 127.0.0.1:5432 actively refused the connection. The unchanged command passed after the scoped disposable database was provisioned."
+  },
+  "artifact_paths": [
+    "docs/release/production-readiness/v2-033/reviews/11-worker/progress.md",
+    "docs/release/production-readiness/v2-033/reviews/11-worker/verification-commands.json",
+    "docs/release/production-readiness/v2-033/reviews/11-worker/finding-resolution.json",
+    "docs/release/production-readiness/v2-033/reviews/11-worker/review.md"
+  ],
+  "scope_verdict": "REPAIR_VERIFIED_AWAITING_FRESH_INDEPENDENT_REVIEW",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+}

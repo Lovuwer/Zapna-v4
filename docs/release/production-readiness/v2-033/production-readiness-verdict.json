@@ -1,0 +1,39 @@
+{
+  "schema_version": "production-readiness-verdict.v1",
+  "spec_id": "V2-033",
+  "verdict": "BLOCK_NOT_PRODUCTION_READY",
+  "reviewed_source_commit": "7327aa87569f3cb2dae31327464fc4173702e2f2",
+  "reviewed_candidate_commit": "7a0b8c1a4b9641bbedd633559aa0f53dd95f52f5",
+  "latest_repair_commit": "7327aa87569f3cb2dae31327464fc4173702e2f2",
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "blockers": [
+    {
+      "class": "inherited_global",
+      "summary": "The exact aggregate Go command remains incompatible with legacy shared tests that assume one owner-like database identity; V2-033's isolated least-privilege database and non-database lanes pass."
+    },
+    {
+      "class": "external_evidence",
+      "summary": "Protected signed pilot CSV/XLSX, V2-029 readiness, V2-004 trusted staging role provisioning, and trusted staging rollback evidence are absent."
+    },
+    {
+      "class": "future_full_spec_gate",
+      "summary": "Twelve Plan 21 commands, an exact-head final packet, and the protected detached independent Plan 21 approval attestation remain outstanding."
+    }
+  ],
+  "resolved_blockers": [
+    {
+      "class": "slice_owned",
+      "summary": "Independent Terra and Luna rereview found no unresolved Plan 19-20 slice-owned P0-P2 finding."
+    },
+    {
+      "class": "external_evidence",
+      "summary": "Disposable PostgreSQL/RLS execution passed with distinct least-privilege identities."
+    },
+    {
+      "class": "inherited_global",
+      "summary": "All pinned security scanners are available on the cached worker and the exact-source security gate passed 35/35."
+    }
+  ],
+  "pr_state": "draft",
+  "auto_merge": false
+}

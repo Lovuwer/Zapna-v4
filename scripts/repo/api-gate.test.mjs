@@ -473,6 +473,171 @@ test("V2-029 API gate dispatches to its canonical upload and shared internal roo
   }
 });
 
+test("V2-033 API gate uses current route roots and bounds parser staging routes", () => {
+  for (const path of [
+    "/v1/imports/parse-runs",
+    "/v1/imports/parse-runs/{parse_run_id}",
+    "/v1/imports/parse-runs/{parse_run_id}/rows",
+    "/v1/internal/imports/parse-runs/{parse_run_id}/sample",
+    "/v1/internal/imports/parse-runs/{parse_run_id}/handoff",
+    "/v1/catalog/categories",
+    "/v1/uploads/stock-sheets",
+  ]) {
+    assert.equal(apiGate.isAllowedAPIPath(path, "V2-033"), true, path);
+  }
+  assert.equal(apiGate.isAllowedAPIPath("/v1/imports/parse-runs", "V2-004"), false);
+  for (const path of [
+    "/v1/imports",
+    "/v1/imports/parse-runs/{id}",
+    "/v1/imports/parse-runs/{parse_run_id}/publish",
+    "/v1/imports/erp-runs",
+    "/v1/version",
+  ]) {
+    assert.equal(apiGate.isAllowedAPIPath(path, "V2-033"), false, path);
+  }
+});
+
+test("V2-033 API gate rejects status, scope, scalar, enum, and example drift", async (t) => {
+  const root = await createV2029ContractFixtureRoot("zapna-v2-033-contract-mutations");
+  const servicePath = join(root, "packages/api-contracts/openapi/core-service.v1.openapi.json");
+  const storefront = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
+  const baseline = JSON.parse(await readFile(servicePath, "utf8"));
+  const publicRoutes = [
+    ["post", "/v1/imports/parse-runs"],
+    ["get", "/v1/imports/parse-runs/{parse_run_id}"],
+    ["get", "/v1/imports/parse-runs/{parse_run_id}/rows"],
+  ];
+  const internalRoutes = [
+    ["get", "/v1/internal/imports/parse-runs/{parse_run_id}/sample"],
+    ["get", "/v1/internal/imports/parse-runs/{parse_run_id}/handoff"],
+  ];
+  const baselineChecks = await apiGate.collectV2033ImportParserContractChecks(root, storefront);
+  assert.equal(baselineChecks[0].status, "pass");
+  const cases = [
+    {
+      name: "202 success",
+      mutate(service) {
+        const responses = service.paths["/v1/imports/parse-runs"].post.responses;
+        responses["202"] = responses["201"];
+        delete responses["201"];
+      },
+    },
+    ...publicRoutes.flatMap(([method, path]) =>
+      ["X-Zapna-Store-ID", "X-Zapna-Outlet-ID"].map((header) => ({
+        name: `${path} missing ${header}`,
+        mutate(service) {
+          removeOperationHeader(service.paths[path][method], header);
+        },
+      }))),
+    ...internalRoutes.flatMap(([method, path]) =>
+      ["X-Zapna-Tenant-ID", "X-Zapna-Store-ID", "X-Zapna-Outlet-ID"].map((header) => ({
+        name: `${path} missing ${header}`,
+        mutate(service) {
+          removeOperationHeader(service.paths[path][method], header);
+        },
+      }))),
+    {
+      name: "open UUID",
+      mutate(service) {
+        const schema = mutableSchemaProperty(service, "CreateImportParseRunRequest", "upload_id");
+        delete schema.pattern;
+        delete schema.format;
+      },
+    },
+    {
+      name: "open checksum",
+      mutate(service) {
+        delete mutableSchemaProperty(service, "ImportParseRunSummary", "upload_sha256").pattern;
+      },
+    },
+    {
+      name: "open parser state",
+      mutate(service) {
+        delete mutableSchemaProperty(service, "ImportParseRunSummary", "state").enum;
+      },
+    },
+    {
+      name: "open source format",
+      mutate(service) {
+        delete mutableSchemaProperty(service, "ImportParseRunSummary", "source_format").enum;
+      },
+    },
+    {
+      name: "missing closed enum mode",
+      mutate(service) {
+        delete mutableSchemaProperty(service, "ImportParseRunSummary", "source_format")["x-zapna-enum-mode"];
+      },
+    },
+    {
+      name: "open row state",
+      mutate(service) {
+        delete mutableSchemaProperty(service, "ImportParseRunRow", "row_state").enum;
+      },
+    },
+    {
+      name: "invalid request example",
+      mutate(service) {
+        service.paths["/v1/imports/parse-runs"].post.requestBody.content["application/json"].example.upload_id = "example";
+      },
+    },
+    {
+      name: "invalid response example",
+      mutate(service) {
+        service.paths["/v1/imports/parse-runs"].post.responses["201"].content["application/json"].example.data.parse_run_id = "example";
+      },
+    },
+    {
+      name: "invalid route-record example",
+      mutate(service) {
+        service.paths["/v1/imports/parse-runs"].post["x-zapna-example"].parse_run_id = "example";
+      },
+    },
+    {
+      name: "missing required route-record example field",
+      mutate(service) {
+        delete service.paths["/v1/imports/parse-runs/{parse_run_id}"].get["x-zapna-example"].created_at;
+      },
+    },
+    {
+      name: "response envelope data schema drift",
+      mutate(service) {
+        service.components.schemas.CreateImportParseRunEnvelope.properties.data.$ref =
+          "#/components/schemas/ImportParseRunSample";
+      },
+    },
+    {
+      name: "response envelope missing data schema",
+      mutate(service) {
+        delete service.components.schemas.CreateImportParseRunEnvelope.properties.data;
+      },
+    },
+    {
+      name: "response envelope unresolvable data schema",
+      mutate(service) {
+        service.components.schemas.CreateImportParseRunEnvelope.properties.data.$ref =
+          "#/components/schemas/MissingImportParseRunData";
+      },
+    },
+    {
+      name: "response envelope data is not required",
+      mutate(service) {
+        const envelope = service.components.schemas.CreateImportParseRunEnvelope;
+        envelope.required = envelope.required.filter((field) => field !== "data");
+      },
+    },
+  ];
+
+  for (const testCase of cases) {
+    await t.test(testCase.name, async () => {
+      const service = structuredClone(baseline);
+      testCase.mutate(service);
+      await writeFile(servicePath, JSON.stringify(service));
+      const checks = await apiGate.collectV2033ImportParserContractChecks(root, storefront);
+      assert.equal(checks[0].status, "fail");
+    });
+  }
+});
+
 test("V2-029 storefront filter fails contradictory visibility and prunes internal reachability", () => {
   const service = {
     openapi: "3.1.0",
@@ -2674,4 +2839,16 @@ function restoreEnv(name, value) {
   } else {
     process.env[name] = value;
   }
+}
+
+function removeOperationHeader(operation, name) {
+  operation.parameters = operation.parameters.filter((parameter) => parameter.name !== name);
+}
+
+function mutableSchemaProperty(openapi, schemaName, field) {
+  let schema = openapi.components.schemas[schemaName].properties[field];
+  if (schema.$ref) {
+    schema = openapi.components.schemas[schema.$ref.split("/").at(-1)];
+  }
+  return schema;
 }

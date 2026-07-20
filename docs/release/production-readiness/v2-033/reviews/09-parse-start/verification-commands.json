@@ -1,0 +1,119 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-09",
+  "base_head": "7345005cc98d51fb736ed7f0a5fb4379a2d0619d",
+  "foundation_ownership": {
+    "product_and_parser_guards": "V2-033",
+    "tenant_rls_idempotency_and_jobs": "V2-004",
+    "capability_and_audit": "V2-026",
+    "upload_readiness_and_verified_bytes": "V2-029",
+    "route_record_and_generated_client_contract": "V2-050"
+  },
+  "forbidden_dependencies_observed": [],
+  "red": {
+    "command": "Push-Location services/core; go test ./internal/importparser ./internal/api ./internal/httpserver -run \"Test.*ParseRun.*(Start|Create|Route)\" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }",
+    "exit_code": 1,
+    "duration_seconds": 13.4,
+    "summary": "Expected compile failure on missing Plan 09 parse-start service, transaction, readiness-reader, and opaque-job symbols."
+  },
+  "repair_after_commit_9b5284ffb0390bc982ca919a099760c5f437eee7": {
+    "red": {
+      "command": "Push-Location services/core; go test ./internal/importparser ./cmd/core -run 'Test(ParseRunStartRejectsMalformedClientIDsAsValidation|ProductionParseRunStarterIsWiredFromUploadRuntime)$' -count=1; $code=$LASTEXITCODE; Pop-Location; exit $code",
+      "exit_code": 1,
+      "duration_seconds": 2.4,
+      "summary": "Expected compile failure proved the missing stable request-validation error and missing production parse-run starter construction/wiring."
+    },
+    "commands": [
+      {
+        "command": "Push-Location services/core; go test ./internal/importparser ./internal/api ./internal/httpserver ./cmd/core -run 'Test(.*ParseRun.*(Start|Create|Route)|ProductionParseRunStarterIsWiredFromUploadRuntime)$' -count=1; $code=$LASTEXITCODE; Pop-Location; exit $code",
+        "working_directory": ".",
+        "exit_code": 0,
+        "duration_seconds": 9.9,
+        "summary": "Focused parse-start behavior, stable malformed/missing client-ID validation, route packages, and real production starter constructor/wiring tests passed."
+      },
+      {
+        "command": "$env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_test:zapna_test@127.0.0.1:5432/zapna_test?sslmode=disable'; Push-Location services/core; go test -tags=integration ./internal/importparser -run '^TestParseRunPostgresAtomicRiverAndTenantIsolation$' -count=1 -v; $code=$LASTEXITCODE; Pop-Location; exit $code",
+        "working_directory": ".",
+        "exit_code": 0,
+        "duration_seconds": 7.3,
+        "summary": "Disposable PostgreSQL 16.8 verification passed the real V2-029 readiness adapter, sha256 storage normalization, official River v0.39 transactional enqueue, rollback on enqueue failure, forced-RLS tenant denial, and same-key tenant separation."
+      },
+      {
+        "command": "Push-Location services/core; go mod tidy -diff; $code=$LASTEXITCODE; Pop-Location; exit $code",
+        "working_directory": ".",
+        "exit_code": 0,
+        "duration_seconds": 1.2,
+        "summary": "The direct River pgx driver dependency is tidy; no module diff was required."
+      },
+      {
+        "command": "git diff --check",
+        "working_directory": ".",
+        "exit_code": 0,
+        "duration_seconds": 1.1,
+        "summary": "No whitespace errors. Git emitted only the existing Windows line-ending conversion warnings."
+      }
+    ],
+    "release_prerequisite": "The production database must have the official River v0.39 schema provisioned by the V2-004/Plan 11 release path before parse-start traffic is enabled. Plan 09 fails closed if that schema is absent and does not copy River SQL or create a parallel queue."
+  },
+  "plan10_error_mapping_repair": {
+    "red": {
+      "command": "Push-Location services/core; go test ./internal/importparser -run '^TestParseRunStartHidesUploadNotFoundAsWrongStoreOrOutlet$' -count=1; $code=$LASTEXITCODE; Pop-Location; exit $code",
+      "exit_code": 1,
+      "duration_seconds": 6.5,
+      "summary": "The regression failed because the V2-029 ErrUploadNotFound sentinel mapped to import_parser.upload_not_ready (409) instead of the existence-hiding import_parser.wrong_store_or_outlet (404)."
+    },
+    "commands": [
+      {
+        "command": "Push-Location services/core; go test ./internal/importparser -run '^TestParseRunStart(RejectsInvalidReadinessBeforeSideEffects|HidesUploadNotFoundAsWrongStoreOrOutlet)$' -count=1; $code=$LASTEXITCODE; Pop-Location; exit $code",
+        "working_directory": ".",
+        "exit_code": 0,
+        "duration_seconds": 5.9,
+        "summary": "Focused V2-029 readiness-error mapping tests passed, including the public 404 problem response and zero parse-run side effects for nonexistent or cross-scope uploads."
+      },
+      {
+        "command": "git diff --check",
+        "working_directory": "services/core",
+        "exit_code": 0,
+        "duration_seconds": 1.2,
+        "summary": "No whitespace errors; Git emitted only Windows line-ending conversion warnings."
+      }
+    ]
+  },
+  "commands": [
+    {
+      "command": "Push-Location services/core; go test ./internal/importparser ./internal/api ./internal/httpserver -run \"Test.*ParseRun.*(Start|Create|Route)\" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }",
+      "working_directory": ".",
+      "exit_code": 0,
+      "duration_seconds": 12.7,
+      "summary": "Parse-start domain, RouteRecord, authorization, idempotency-key, audit, enqueue, readiness, and public-route tests passed."
+    },
+    {
+      "command": "Push-Location services/core; go test ./internal/importparser -run \"TestParseRunCreate.*(Replay|Conflict|Concurrent)\" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }",
+      "working_directory": ".",
+      "exit_code": 0,
+      "duration_seconds": 5.8,
+      "summary": "Exact replay, key-reuse conflict, and concurrent duplicate tests passed with one run, job, and audit side effect."
+    },
+    {
+      "command": "Push-Location services/core; go test ./cmd/core -run '^$' -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }",
+      "working_directory": ".",
+      "exit_code": 0,
+      "duration_seconds": 9.7,
+      "summary": "Production main wiring compiled successfully; no cmd/core tests were selected."
+    },
+    {
+      "command": "git diff --check",
+      "working_directory": ".",
+      "exit_code": 0,
+      "duration_seconds": 2.0,
+      "summary": "No whitespace errors."
+    }
+  ],
+  "artifact_paths": [
+    "docs/release/production-readiness/v2-033/reviews/09-parse-start/verification-commands.json",
+    "docs/release/production-readiness/v2-033/reviews/09-parse-start/progress.md"
+  ],
+  "scope_verdict": "IMPLEMENTATION_VERIFIED_AWAITING_INDEPENDENT_REVIEW",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+}

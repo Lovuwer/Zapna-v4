@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -148,10 +147,10 @@ func RequiredSecurityEventWriteTx(ctx context.Context, writer SecurityEventTxWri
 		return err
 	}
 	if writer == nil || tx == nil {
-		return fmt.Errorf("%w: %v", ErrAuditWriteFailed, ErrAuditStoreUnavailable)
+		return auditWriteFailure(ErrAuditStoreUnavailable)
 	}
 	if err := writer.WriteSecurityEventTx(ctx, tx, event); err != nil {
-		return fmt.Errorf("%w: %v", ErrAuditWriteFailed, err)
+		return auditWriteFailure(err)
 	}
 	return nil
 }

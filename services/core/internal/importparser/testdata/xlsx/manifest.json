@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "parser_version": "v2-033-xlsx-v1",
+  "pilot_fixture_status": "external_evidence",
+  "fixtures": [
+    {"file":"clean.xlsx","sha256":"787931e7d8a8ef4f6bd5085407e8d5b72b378d47a789ec63addfdb0008f34f10","total":1,"staged":1,"errors":0},
+    {"file":"common_headers.xlsx","sha256":"47f621541327a312f4330fb143c2ba97b08047143c0c99fdf6ded4d37613c867","total":1,"staged":1,"errors":0},
+    {"file":"hidden.xlsx","sha256":"ab1ef329bfecd41566b4a5a8b004305142744a2d5e8d292fd802daaa0f0e76eb","total":0,"staged":0,"errors":0,"expected_code":"import_parser.unsafe_xlsx_features"},
+    {"file":"very_hidden.xlsx","sha256":"fa5fde3b176000efd95ed31364e9de0ffca99fa87ce9f1539719a9f6599c3399","total":0,"staged":0,"errors":0,"expected_code":"import_parser.unsafe_xlsx_features"},
+    {"file":"formula.xlsx","sha256":"3f6d374bf14569362526336f1fb8fd1150f0edb6efe008392c68d25a2b25bef3","total":0,"staged":0,"errors":0,"expected_code":"import_parser.unsafe_xlsx_features"},
+    {"file":"macro.xlsx","sha256":"8aadeb2fe79f7a2c6449a86b4066d36d80ebe37e95f6d79dc5d188aba470ff48","total":0,"staged":0,"errors":0,"expected_code":"import_parser.unsafe_xlsx_features"},
+    {"file":"external.xlsx","sha256":"f7875df8480099b379310fb91470d0c59d8812783c6a91e400a1dd981d4ceb11","total":0,"staged":0,"errors":0,"expected_code":"import_parser.unsafe_xlsx_features"},
+    {"file":"malformed.xlsx","sha256":"467363c1fead28c47909e45603904bc5f7be238b9b807068f093dd03d98fd7a1","total":0,"staged":0,"errors":0,"expected_code":"import_parser.unsafe_xlsx_features"},
+    {"file":"no_data.xlsx","sha256":"4805ac57b714170960821fcafffe649edae2e4e5f4a1568f7e9a8c24b5338f22","total":0,"staged":0,"errors":0,"expected_code":"import_parser.no_data_rows"},
+    {"file":"duplicate_headers.xlsx","sha256":"b8956ab90e7df5cb06cc1cd9dafb85dfade9d169e4b7a3cc7ac4da152a76af22","total":0,"staged":0,"errors":0,"expected_code":"import_parser.duplicate_headers"},
+    {"file":"sheet_limit.xlsx","sha256":"79ff469ff0a173c66bdc36ea47a0a9dc6be4a5403e847332237c4dac52fb2f06","total":0,"staged":0,"errors":0,"expected_code":"import_parser.unsafe_xlsx_features"},
+    {"file":"cell_limit.xlsx","sha256":"7c4592386d6a98d9d0feeef1191937f15d21c4bd4d0b78311f9842b4d72f183a","total":0,"staged":0,"errors":0,"expected_code":"import_parser.cell_limit_exceeded"}
+  ]
+}

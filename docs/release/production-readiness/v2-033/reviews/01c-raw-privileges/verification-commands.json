@@ -1,0 +1,147 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-01C",
+  "implementation_base": "86df7e725a98a96f2c74ab94f59198effa85dae9",
+  "implementation_commit": "93baf0accfd8e0e95f3f1572233631a48c1fd6aa",
+  "plan_01d_repair_commit": "4d87ae8e0bebf48e5b1948a467e735aa9086b1b0",
+  "branch": "codex/v2-033-parser-staging",
+  "scope": "raw-evidence executor and maintenance database privileges only",
+  "maintainability": {
+    "direction": "Long term maintainability is a core priority. If you add new functionality, first check if there is shared logic that can be extracted to a separate module. Duplicate logic across multiple files is a code smell and should be avoided. Don't be afraid to change existing code. Don't take shortcuts by just adding local logic to solve a problem.",
+    "shared_module": "services/core/internal/db/v2_033_privilege_test_helpers_test.go",
+    "result": "The four-DSN contract, pool lifecycle, role identity matrix, and transaction-local context setup are centralized; the existing shared SQL-contract parser/manifest owns static mutation coverage."
+  },
+  "tdd_evidence": [
+    {
+      "phase": "RED",
+      "command": "go test ./internal/db -run \"TestV2033(RawEvidenceQueriesUseFixedPrivilegeBoundary|MigrationDeclaresRawEvidenceAndMaintenancePrivileges)\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "Insert RETURNING exposed raw_values_json; the raw/maintenance role preconditions, fixed functions, authority checks, marker, and exact grants were absent."
+    },
+    {
+      "phase": "GREEN",
+      "command": "go test ./internal/db -run \"TestV2033(RawEvidenceQueriesUseFixedPrivilegeBoundary|MigrationDeclaresRawEvidenceAndMaintenancePrivileges)\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Focused source contract tests passed after the fixed boundaries and raw-return omission were installed."
+    },
+    {
+      "phase": "RED",
+      "command": "go test ./internal/db -run TestV2033MigrationDeclaresRawEvidenceAndMaintenancePrivileges -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "The shared precondition loop did not explicitly reject the NULL returned by to_regrole for a missing role."
+    },
+    {
+      "phase": "RED",
+      "command": "go test ./internal/db -run TestV2033RawEvidenceQueriesUseFixedPrivilegeBoundary -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "InsertImportStagedRow explicitly wrote created_at, requiring an unnecessary runtime column privilege instead of preserving the server-owned default."
+    },
+    {
+      "phase": "RED",
+      "command": "go test ./internal/db -run TestV2033MigrationDeclaresRawEvidenceAndMaintenancePrivileges -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "The raw reader accepted a NULL limit because SQL three-valued logic bypassed NOT BETWEEN."
+    },
+    {
+      "phase": "RED",
+      "command": "go test ./internal/db -run \"TestV2033(MigrationDeclaresRawEvidenceAndMaintenancePrivileges|MigrationRevokesEveryFunctionFromUntrustedRoles)\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "Plan 01D repair RED: missing request/action NULL guards and all eight helper-function revokes."
+    },
+    {
+      "phase": "RED",
+      "command": "go test -tags=integration ./internal/db -run \"TestV2033ImportParser(RawExecutor|Maintenance)\" -count=1 -timeout=60s -v",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "Unset app.request_id plus NULL request argument returned raw evidence, and NULL cleanup action deleted a terminal row instead of returning SQLSTATE 22023."
+    },
+    {
+      "phase": "RED",
+      "command": "go test -tags=integration ./internal/db -run TestV2033ImportParserFunctionACLInventory -count=1 -timeout=60s -v",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "The eight helper functions remained executable by PUBLIC and all three application groups."
+    },
+    {
+      "phase": "RED",
+      "command": "go test ./internal/db -run TestV2033PrivateValidationHelpersRetainChecksAndRuntimeOnlyExecute -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "The first ACL repair experiment removed three named CHECK constraints and omitted the runtime-only EXECUTE grants required by PostgreSQL CHECK evaluation."
+    },
+    {
+      "phase": "GREEN",
+      "command": "go test ./internal/db -run \"TestV2033(MigrationDeclaresRawEvidenceAndMaintenancePrivileges|MigrationRevokesEveryFunctionFromUntrustedRoles|PrivateValidationHelpersRetainChecksAndRuntimeOnlyExecute)\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "NULL guards, exact revokes, preserved CHECK constraints, and the three minimal runtime-only validation grants passed focused source tests."
+    }
+  ],
+  "verification": [
+    {
+      "command": "node --experimental-strip-types --test scripts/repo/db-gate.test.mjs --test-name-pattern \"V2-033\"",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "123 tests passed, 0 failed in 170.9 seconds; the V2-033 mutation case includes raw authority, cleanup marker, and representative removed-revoke drift."
+    },
+    {
+      "command": "corepack pnpm db:migration:check --report json --spec V2-033",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "74 checks passed, 0 failed, 0 warnings."
+    },
+    {
+      "command": "go test ./internal/db -run \"TestV2033|TestRLS\" -count=1 -timeout=120s",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Package passed in 5.857 seconds after disposable V2-004 test bootstrap grants on 42 pre-existing tables; all three V2-033 tables were explicitly excluded from those grants."
+    },
+    {
+      "command": "go test -tags=integration ./internal/db -run \"TestV2033ImportParser(RLS|Privileges|RawExecutor|Maintenance)\" -count=1 -timeout=90s -v",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Five tests passed in 6.402 seconds against four distinct login pools on freshly migrated PostgreSQL 16.8, including the exact 13-function inventory, expired/case-bound denial, request mismatch/NULL denial, 2+1 pagination, and NULL-action row survival."
+    },
+    {
+      "command": "go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.29.0 generate --file C:\\Users\\Joel\\AppData\\Local\\Temp\\zapna-v2033-plan01d-repair\\sqlc.yaml",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Isolated native SQLC generation succeeded; native and tracked query-file hashes both equal 03582f002623c36f93aa6037f20e9c52ac91f0c57e9ea033c62406b63b88ffa2."
+    },
+    {
+      "command": "go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.29.0 generate",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "Inherited diagnostics only: V2-026 actor_id ambiguity, V2-050 app/rollout_id ambiguity, and V2-024 tenant_id ambiguity; no diagnostic references V2-033."
+    },
+    {
+      "command": "git diff --check",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "Repair diff contained no whitespace errors before commit 4d87ae8e0bebf48e5b1948a467e735aa9086b1b0."
+    }
+  ],
+  "hashes": {
+    "migration_sha256": "76031ad7db07b472da12d930baf8b3cd64490be781549f3023c533748dec4c12",
+    "query_sha256": "0695633db0ccd57ec63237f9228077a1942d31cc6421eb90b4688cda999aefaa",
+    "generated_go_sha256": "03582f002623c36f93aa6037f20e9c52ac91f0c57e9ea033c62406b63b88ffa2",
+    "manifest_v2_sha256": "22bd4d1fca1db499961c9e8d533044341ff87b930772756076edcca968f1aa05"
+  },
+  "production_readiness": {
+    "status": "blocked",
+    "classification": "external_evidence",
+    "blocker": "V2-004 deployment evidence must prove that all three NOLOGIN application groups are provisioned before the V2-033 migration runs.",
+    "test_bootstrap_is_production_evidence": false
+  },
+  "artifacts": [
+    "docs/release/production-readiness/v2-033/reviews/01c-raw-privileges/verification-commands.json",
+    "docs/release/production-readiness/v2-033/reviews/01c-raw-privileges/live-acl-report.json"
+  ]
+}

@@ -1,0 +1,123 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-01A",
+  "generated_at": "2026-07-11T13:40:00Z",
+  "branch": "codex/v2-033-parser-staging",
+  "accepted_plan_correction_commit": "74a39839f404d1ec8f0d9ab6402e2093fde9d942",
+  "superseded_implementation_commit": "b21948d3f0ab6daa06211c03efa8a5be9b08eddc",
+  "review_candidate_code_head_sha": "185708be51f99addf0d1ecd817706066eab1110b",
+  "scope": "V2-033 Plan 01A state finalization, hostile ordering, fixed runtime mutation boundary, UUID keysets, and semantic database gates only",
+  "foundation_usage": {
+    "owning_slice": "V2-033 Phase 1 CSV/XLSX Parser And Staging Boundary",
+    "runtime_and_rls_owner": "V2-004",
+    "auth_capability_and_audit_owner": "V2-026",
+    "route_and_client_owner": "V2-050",
+    "forbidden_dependencies": [
+      "V2-048",
+      "live ERP or POS adapters",
+      "local agents",
+      "catalog publication",
+      "V2-029 production code",
+      "Plan 03 or later implementation"
+    ],
+    "new_foundation_introduced": false
+  },
+  "tdd_evidence": [
+    {
+      "phase": "RED",
+      "command": "go test ./internal/db -run \"TestV2033(RuntimeMutationsUseFixedDefinerFunctions|MigrationDeclaresRuntimeMutationACLAndInsertInvariant)\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "Direct SQLC UPDATE remained, all three fixed functions and SECURITY DEFINER authorization were absent, and the runtime-role, ACL, and initial-insert contracts were absent."
+    },
+    {
+      "phase": "RED",
+      "command": "go test -tags=integration ./internal/db -run \"TestV2033ImportParser(RuntimeMutations|InsertInvariants)\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "Runtime direct UPDATE succeeded, fixed transition was undefined, and invalid initial state/count/version/lifecycle inserts were accepted or failed only a generic constraint."
+    },
+    {
+      "phase": "RED",
+      "command": "node --experimental-strip-types --test --test-name-pattern \"V2-033 database gate requires fixed runtime mutation\" scripts/repo/db-gate.test.mjs",
+      "working_directory": ".",
+      "exit_code": 1,
+      "summary": "The RUNTIME-ROLE, INSERT-INITIAL, MUTATION-FUNCTIONS, and MUTATION-ACL drift codes were missing."
+    },
+    {
+      "phase": "RED",
+      "command": "go test -tags=integration ./internal/db -run \"TestV2033ImportParser(RLS|StateGraph|RuntimeMutations|InsertInvariants|FinalizeCounts|HostileOrdering)\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 124,
+      "summary": "The original HostileOrdering harness exceeded 120 seconds because lock polling, channel receives, transaction rollback, and goroutine join were not bounded. The stale go/db.test process pair was identified by command line and terminated."
+    },
+    {
+      "phase": "RED",
+      "command": "node --experimental-strip-types --test scripts/repo/db-gate.test.mjs",
+      "working_directory": ".",
+      "exit_code": 1,
+      "summary": "139/140 passed. The sole failure proved the return-order mutation targeted the first shared projection rather than the finalizer. The mutation helper was then scoped to the named finalizer definition."
+    }
+  ],
+  "verification": [
+    {
+      "command": "node --experimental-strip-types --test --test-name-pattern \"V2-033\" scripts/repo/db-gate.test.mjs",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "21 V2-033 tests passed, 0 failed in 133.9 seconds, including the then-implemented source-changing mutation set. Two later Plan 01B reviews proved this set was not complete; Plans 01E-01F own the replacement token/unit completeness invariant."
+    },
+    {
+      "command": "corepack pnpm db:migration:check --report json --spec V2-033",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "74 checks passed, 0 failed, 0 warnings."
+    },
+    {
+      "command": "go test ./internal/db -run \"TestV2033|TestRLS\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "The first invocation omitted required database environment variables and failed closed before assertions; it was immediately rerun with the distinct migrator/runtime DSNs."
+    },
+    {
+      "command": "$env:ZAPNA_TEST_MIGRATOR_DATABASE_URL='<distinct migrator DSN>'; $env:ZAPNA_TEST_DATABASE_URL='<distinct runtime DSN>'; go test ./internal/db -run \"TestV2033|TestRLS\" -count=1 -timeout=90s",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Package passed in 4.201 seconds (6.9-second shell wall time)."
+    },
+    {
+      "command": "$env:ZAPNA_TEST_MIGRATOR_DATABASE_URL='<distinct migrator DSN>'; $env:ZAPNA_TEST_DATABASE_URL='<distinct runtime DSN>'; go test -tags=integration ./internal/db -run \"TestV2033ImportParser(RuntimeMutations|InsertInvariants|OwnerTriggerInvariants|StateGraph|FinalizeCounts|HostileOrdering|RLS)\" -count=1 -timeout=75s -v",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Package passed in 3.114 seconds. Both hostile schedules used distinct backend PIDs, reached observed PostgreSQL lock waits, joined within deadlines, and produced the required final state/count results."
+    },
+    {
+      "command": "go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.29.0 generate --file C:\\Users\\Joel\\AppData\\Local\\Temp\\zapna-v2033-sqlc-review\\sqlc.yaml",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Isolated native SQLC generation succeeded from the real migration directory and only the V2-033 query source. Generated and tracked SHA-256 values both equal DB396F206D5CE277D59531E5FB380BEA45F7B5B0565D7C00919A2EA01AAC74F6."
+    },
+    {
+      "command": "go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.29.0 generate",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "Inherited full-config diagnostics only: V2-026 actor_id ambiguity at lines 48/69, V2-050 app/rollout_id ambiguity at lines 169/319, and V2-024 tenant_id ambiguity at line 261. No diagnostic references V2-033."
+    },
+    {
+      "command": "git diff --cached --check",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "The seven-file implementation repair staged without whitespace errors before commit 185708be51f99addf0d1ecd817706066eab1110b."
+    }
+  ],
+  "artifacts": [
+    "docs/release/production-readiness/v2-033/reviews/01a-state-finalization/verification-commands.json",
+    "docs/release/production-readiness/v2-033/reviews/01a-state-finalization/live-transition-acl-report.json",
+    "docs/release/production-readiness/v2-033/reviews/01a-state-finalization/postgres-test.log"
+  ],
+  "production_readiness": {
+    "status": "not_evaluated",
+    "review_required": "V2-033 Plan 01B independent Terra and GPT-5.6 Luna review",
+    "external_blocker": "V2-004 production evidence for externally provisioned zapna_core_runtime remains required."
+  }
+}

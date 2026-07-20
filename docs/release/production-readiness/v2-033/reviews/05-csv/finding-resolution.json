@@ -1,0 +1,25 @@
+{
+  "schema_version": "finding-resolution.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-06",
+  "initial_implementation": "9f2b1365807f5bab749dce63680ffcae940a80fb",
+  "source_authority_correction": "187b4c4",
+  "r1_repair": "ea4c9b9107007125f7df5d3fc3adcc77f661127a",
+  "r2_repair": "64c0eee42b6e78d40fe9835dad5a20676650e4e2",
+  "resolved_findings": [
+    {"id": "CSV-PHYSICAL-ROW", "status": "resolved", "adjudication": "CONFIRMED_MATERIAL"},
+    {"id": "CSV-BLANK-HEADERS", "status": "resolved", "adjudication": "CONFIRMED_MATERIAL"},
+    {"id": "CSV-GENERATOR-ORACLE", "status": "resolved", "adjudication": "CONFIRMED_MATERIAL"},
+    {"id": "CSV-TEXT-CONTROLS", "status": "resolved", "adjudication": "CONFIRMED_MATERIAL"},
+    {"id": "CSV-TIMEOUT", "status": "resolved", "adjudication": "CONFIRMED_MATERIAL"},
+    {"id": "CSV-STREAM-CELLS", "status": "resolved", "adjudication": "CONFIRMED_MATERIAL"},
+    {"id": "CSV-BOUNDARIES", "status": "resolved", "adjudication": "CONFIRMED_MATERIAL"},
+    {"id": "CSV-CONSUMER-CANCELLATION", "status": "resolved", "adjudication": "CONFIRMED_MATERIAL"}
+  ],
+  "final_findings": [],
+  "reviewers": [
+    {"role": "Terra CSV semantics and oracle", "round": "R3", "read_only": true, "p0_p2_findings": 0, "slice_scope_verdict": "APPROVE_SLICE_SCOPE", "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"},
+    {"role": "Luna encoding, streaming, and limits", "round": "R3", "read_only": true, "p0_p2_findings": 0, "slice_scope_verdict": "APPROVE_SLICE_SCOPE", "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"}
+  ],
+  "aggregate_verdict": {"slice_scope_verdict": "APPROVE_SLICE_SCOPE", "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY", "next_plan": "V2-033-07"}
+}

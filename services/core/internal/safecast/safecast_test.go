@@ -71,6 +71,7 @@ func TestFromUint64ChecksSignedTargetBoundaries(t *testing.T) {
 	if strconv.IntSize == 32 {
 		maxInt = math.MaxInt32
 	}
+	assertUint64Conversion[int32](t, math.MaxInt32, math.MaxInt32)
 	if strconv.IntSize == 32 {
 		assertUint64Conversion[int](t, maxInt, math.MaxInt32)
 	} else {
@@ -78,6 +79,9 @@ func TestFromUint64ChecksSignedTargetBoundaries(t *testing.T) {
 	}
 	assertUint64Conversion[int64](t, math.MaxInt64, math.MaxInt64)
 
+	if _, err := FromUint64[int32](uint64(math.MaxInt32) + 1); !errors.Is(err, ErrOutOfRange) {
+		t.Fatalf("int32 overflow error = %v, want ErrOutOfRange", err)
+	}
 	if _, err := FromUint64[int](maxInt + 1); !errors.Is(err, ErrOutOfRange) {
 		t.Fatalf("int overflow error = %v, want ErrOutOfRange", err)
 	}
@@ -109,7 +113,7 @@ func assertIntConversion[T int32 | uint16 | uint32 | uint64](t *testing.T, input
 	}
 }
 
-func assertUint64Conversion[T int | int64](t *testing.T, input uint64, want T) {
+func assertUint64Conversion[T int32 | int | int64](t *testing.T, input uint64, want T) {
 	t.Helper()
 	got, err := FromUint64[T](input)
 	if err != nil || got != want {

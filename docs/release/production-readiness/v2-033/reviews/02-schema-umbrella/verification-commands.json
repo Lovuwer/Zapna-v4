@@ -1,0 +1,70 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-02",
+  "review_round": "R2",
+  "reviewed_head": "d6e8589eacfff27506bfdddb632decbde9769ad3",
+  "commands": [
+    {
+      "command": "node --test --test-name-pattern=\"current V2-033 manifest inventory and exhaustive reparsing\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 0,
+      "duration_seconds": 121.2,
+      "freshness": "approved unchanged-source Plan 02B evidence reused",
+      "artifact_path": "docs/release/production-readiness/v2-033/reviews/02a-current-source-verifier/exhaustive-coverage.json",
+      "summary": "89 units; 6,939 tokens; 11 Goose blocks; 24 annotations; 28,254 real parses and owning-code failures; zero synthetic; shards 7,064/7,064/7,063/7,063; cleanup 4/4/0."
+    },
+    {
+      "command": "corepack pnpm db:migration:check --report json --spec V2-033",
+      "exit_code": 0,
+      "duration_seconds": 70.953,
+      "summary": "74 passed, 0 failed, 0 warnings."
+    },
+    {
+      "command": "node --experimental-strip-types --test --test-name-pattern=\"V2-033\" scripts/repo/db-gate.test.mjs",
+      "exit_code": 0,
+      "duration_seconds": 67.169,
+      "summary": "4 tests passed, 0 failed."
+    },
+    {
+      "command": "go test ./internal/db -run \"TestV2033|TestRLS\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "duration_seconds": 6.523,
+      "package_duration_seconds": 4.552,
+      "summary": "Focused V2-033 and RLS package selection passed."
+    },
+    {
+      "command": "docker run --detach --name zapna-v2033-plan02-verify-d6e8589 --env POSTGRES_PASSWORD=zapna_plan02_admin --env POSTGRES_DB=postgres --publish 127.0.0.1:56133:5432 postgres:16.8-alpine",
+      "exit_code": 0,
+      "summary": "Disposable PostgreSQL 16.8 container started on port 56133."
+    },
+    {
+      "command": "go run github.com/pressly/goose/v3/cmd/goose@v3.27.1 -dir migrations postgres \"postgres://zapna_test_migrator:zapna_test_migrator@127.0.0.1:56133/zapna_test?sslmode=disable\" up",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "duration_seconds": 20.593,
+      "summary": "Migrations applied only through the migrator identity through 202607110033."
+    },
+    {
+      "command": "go test -tags=integration ./internal/db -run \"TestV2033ImportParser(RLS|Privileges|RawExecutor|Maintenance)\" -count=1",
+      "working_directory": "services/core",
+      "environment": "Four role-specific ZAPNA_TEST_*_DATABASE_URL values targeting 127.0.0.1:56133/zapna_test",
+      "exit_code": 0,
+      "duration_seconds": 5.887,
+      "package_duration_seconds": 3.128,
+      "summary": "Tagged four-identity RLS, privilege, raw-executor, and maintenance selection passed; live catalog observations are in live-acl-review.json."
+    },
+    {
+      "command": "docker rm --force zapna-v2033-plan02-verify-d6e8589",
+      "exit_code": 0,
+      "summary": "Disposable container removed; port 56133 closed; no matching processes remained."
+    }
+  ],
+  "artifact_paths": [
+    "docs/release/production-readiness/v2-033/reviews/02-schema-umbrella/review.md",
+    "docs/release/production-readiness/v2-033/reviews/02-schema-umbrella/finding-resolution.json",
+    "docs/release/production-readiness/v2-033/reviews/02-schema-umbrella/verification-commands.json",
+    "docs/release/production-readiness/v2-033/reviews/02-schema-umbrella/live-acl-review.json"
+  ],
+  "aggregate_verdict": {"slice_scope_verdict": "APPROVE_SLICE_SCOPE", "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"}
+}

@@ -537,6 +537,7 @@ func validUploadRuntimeEnvironmentForTest() testEnv {
 		"ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_KEY_BASE64": base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x71}, 32)),
 		"ZAPNA_CORE_UPLOAD_FINALIZER_ACTOR_ID":             uploadRuntimeActorID,
 		"ZAPNA_CORE_UPLOAD_CLAMD_ADDRESS":                  "clamd:3310",
+		"ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET":            strings.Repeat("c", 32),
 	}
 }
 

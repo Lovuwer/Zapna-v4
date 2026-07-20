@@ -21,6 +21,14 @@
 
 ## Tasks
 
+- [ ] Confirm external pilot, upstream, role, and rollback evidence is accepted
+  only through the detached signed manifest and protected-environment trust
+  root defined by Plan 00/19; repository-authored trust flags and dummy hashes
+  must fail.
+- [ ] Confirm observability, security, and forbidden-scope artifacts are bound
+  by exact ledger digests, and that final approval requires the separate
+  detached signed independent-review attestation.
+
 - [ ] Run read-only Terra `xhigh` review for metrics/cardinality, privacy boundaries, alert/runbook ownership, enablement/rollback ordering, and readiness dependency logic.
 - [ ] Run independent Luna `xhigh` reviews split across telemetry/privacy and rollback/readiness-verifier behavior.
 - [ ] Search logs, metrics, traces, audit, fixtures, examples, runbooks, packets, and reports for raw rows/headers/product text, PII, object keys, signed URLs, paths, formulas, secrets, or high-cardinality identifiers.

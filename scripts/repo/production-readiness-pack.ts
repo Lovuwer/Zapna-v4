@@ -6,7 +6,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { formatGateOutput } from "../../tools/gate-runner/src/lib.mjs";
 import { REQUIRED_V2_001_VERIFICATION_COMMANDS, REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_024_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_029_VERIFICATION_COMMANDS, REQUIRED_V2_032_VERIFICATION_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, formatEvidenceMarkdown, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
-import { buildV2024EvidenceChecks, buildV2026EvidenceChecks, buildV2032EvidenceChecks } from "./production-readiness-gate.ts";
+import { REQUIRED_V2_033_VERIFICATION_COMMANDS, buildV2024EvidenceChecks, buildV2026EvidenceChecks, buildV2032EvidenceChecks, buildV2033EvidenceChecks } from "./production-readiness-gate.ts";
 
 const DEFAULT_OUT = "docs/release/production-readiness/v2-001/reviewer-packet.md";
 const DEFAULT_EVIDENCE = "docs/release/production-readiness/v2-001/evidence/verification-commands.json";
@@ -197,7 +197,28 @@ const V2_032_OWNED_PATHS = [
   "tools/gate-runner/src/static-gate.test.mjs",
 ];
 
-export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001", out, evidencePath } = {}) {
+const V2_033_OWNED_PATHS = [
+  "docs/plans/V2-033",
+  "docs/release/production-readiness/v2-033",
+  "docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md",
+  "ops/runbooks/v2-033-parser-staging.md",
+  "packages/api-client-ts",
+  "packages/api-contracts",
+  "scripts/launch/smoke.test.mjs",
+  "scripts/launch/smoke.ts",
+  "scripts/repo/api-gate.ts",
+  "scripts/repo/db-gate.ts",
+  "scripts/repo/observability-gate.ts",
+  "scripts/repo/production-readiness-gate.ts",
+  "scripts/repo/production-readiness-pack.ts",
+  "scripts/repo/production-readiness.test.mjs",
+  "scripts/repo/source-truth-forbidden-scope-gate.ts",
+  "services/core/internal/importparser",
+  "services/core/internal/observability",
+  "services/core/migrations",
+];
+
+export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001", out, evidencePath, v2033Authority } = {}) {
   const normalizedSpec = spec.toUpperCase();
   out ??= defaultOutForSpec(normalizedSpec);
   evidencePath ??= defaultEvidenceForSpec(normalizedSpec);
@@ -205,6 +226,18 @@ export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001
   if (!evidenceResult.ok) {
     if (normalizedSpec === "V2-024") {
       return writeV2024BlockedPacket({ root, out, evidencePath, evidence: [], errors: evidenceResult.errors });
+    }
+    if (normalizedSpec === "V2-033") {
+      const evidenceChecks = await buildV2033EvidenceChecks(root, {
+        packetPath: out,
+        allowMissingPacket: true,
+        ...v2033Authority,
+      });
+      const errors = [...new Set([
+        `${evidencePath} is missing or invalid; a commands array is required.`,
+        ...evidenceChecks.filter((check) => check.status !== "pass").map((check) => check.message),
+      ])];
+      return writeV2033Packet({ root, out, evidencePath, evidence: [], errors });
     }
     return {
       ok: false,
@@ -223,7 +256,7 @@ export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001
     ...validation.invalid_entries.map((entry) => `Invalid verification evidence for ${entry.command}: ${entry.problems.join("; ")}`),
   ];
   if (!validation.ok) {
-    if (normalizedSpec !== "V2-024") {
+    if (normalizedSpec !== "V2-024" && normalizedSpec !== "V2-033") {
       return {
         ok: false,
         out,
@@ -263,6 +296,23 @@ export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001
         errors: failedEvidenceChecks.map((check) => check.message),
       };
     }
+  }
+  if (normalizedSpec === "V2-033") {
+    const evidenceChecks = await buildV2033EvidenceChecks(root, {
+      packetPath: out,
+      allowMissingPacket: true,
+      ...v2033Authority,
+    });
+    const failedEvidenceChecks = evidenceChecks.filter((check) => check.status !== "pass");
+    const errors = [...new Set([...validationErrors, ...failedEvidenceChecks.map((check) => check.message)])];
+    return writeV2033Packet({
+      root,
+      out,
+      evidencePath,
+      evidence: evidenceResult.entries,
+      reviewedCheckout: evidenceResult.metadata?.reviewed_checkout,
+      errors,
+    });
   }
 
   const reviewedCheckout = evidenceResult.metadata?.reviewed_checkout;
@@ -322,6 +372,93 @@ async function writeV2024BlockedPacket({ root, out, evidencePath, evidence, revi
   return { ok: false, packetWritten: true, out, evidencePath, errors };
 }
 
+async function writeV2033Packet({ root, out, evidencePath, evidence, reviewedCheckout, errors }) {
+  const packetInputs = currentPacketInputs(root, "V2-033");
+  const packet = renderV2033Packet({
+    ...packetInputs,
+    evidencePath,
+    evidence,
+    reviewedCheckout,
+    blockers: errors,
+  });
+  const privacyProblems = validateNoV2026SensitiveEvidence(packet, out, { rejectSensitiveKeys: false });
+  if (privacyProblems.length > 0) {
+    return {
+      ok: false,
+      packetWritten: false,
+      out,
+      evidencePath,
+      errors: [...errors, ...privacyProblems.map((problem) => `V2-033 reviewer packet contains sensitive evidence: ${problem}`)],
+    };
+  }
+  await mkdir(dirname(join(root, out)), { recursive: true });
+  await writeFile(join(root, out), packet);
+  return { ok: errors.length === 0, packetWritten: true, out, evidencePath, errors };
+}
+
+function renderV2033Packet({ status, changed, diffStat, evidencePath, evidence, commitSha, reviewedCheckout, blockers }) {
+  const verdict = blockers.length === 0 ? "READY_FOR_INDEPENDENT_REVIEW" : "BLOCK_NOT_PRODUCTION_READY";
+  return `# V2-033 Production Readiness Reviewer Packet
+
+Generated: ${new Date().toISOString()}
+Status: ${verdict}
+Commit SHA: ${commitSha}
+Evidence Checkout: ${formatReviewedCheckout(reviewedCheckout)}
+
+## Scope
+
+- Parse clean V2-029 CSV/XLSX stock sheets into immutable tenant-scoped staged rows.
+- Expose bounded parse summary, rows, scrubbed sample, and staged handoff contracts.
+- Preserve V2-024 as the only published catalog, stock, checkout, and order authority.
+- Exclude live ERP/POS adapters, writeback, local agents, publication, and V2-048 dependencies.
+
+## Stage-Use Override
+
+The documented stage-use override authorizes development and trusted staging preparation only. It does not authorize production approval, does not replace V2-029 production-readiness evidence, and does not make draft PR #4 ready.
+
+## Source Inputs
+
+- Spec: docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md
+- Plan index: docs/plans/V2-033/V2-033-00-plan-index.md
+- Verification ledger: ${evidencePath}
+- Pilot CSV/XLSX, V2-029, V2-004 role, and rollback authority: protected external signed manifest supplied by the execution environment
+- RLS, atomicity, XLSX, API, privacy, forbidden-scope, and paired review evidence: docs/release/production-readiness/v2-033/reviews
+- Observability, security, and forbidden-scope reports: exact SHA-256 bindings in ${evidencePath}
+- Rollback drill: docs/release/production-readiness/v2-033/rollback-drill.md
+- Final independent review: repository review plus separate protected signed attestation from the review environment
+
+## Git Status
+
+\`\`\`text
+${status.stdout.trim()}
+\`\`\`
+
+## Changed Files
+
+\`\`\`text
+${changed.stdout.trim()}
+\`\`\`
+
+## Diff Stat
+
+\`\`\`text
+${diffStat.stdout.trim()}
+\`\`\`
+
+## Verification Command Evidence
+
+${formatEvidenceMarkdown(evidence)}
+
+## Production Blockers
+
+${blockers.length === 0 ? "- None recorded before independent Plan 21 review." : blockers.map((blocker) => `- ${blocker}`).join("\n")}
+
+## Independent Review
+
+Return exactly \`APPROVE_PRODUCTION_READY\` or \`BLOCK_NOT_PRODUCTION_READY\`. Conditional or self-approval is blocking. Approval requires trusted pilot CSV/XLSX, V2-029 production-readiness, V2-004 role provisioning, RLS/atomicity/XLSX/API/privacy/forbidden-scope evidence, trusted staging rollback, checkout binding, and all paired slice approvals.
+`;
+}
+
 function currentPacketInputs(root, spec) {
   const status = run(root, "git", ["status", "--short", "--branch"]);
   const ownedPaths = ownedPathsForSpec(spec);
@@ -365,6 +502,11 @@ function renderPacket({ spec, status, changed, diffStat, evidencePath, evidence,
 }
 
 function requiredCommandsForPacketValidation(spec, requiredCommands) {
+  if (spec === "V2-033") {
+    return requiredCommands.filter((command) =>
+      !command.includes("production-readiness:pack -- --spec V2-033")
+      && !command.includes("repo:production-ready -- --spec V2-033"));
+  }
   if (spec !== "V2-024" && spec !== "V2-032") {
     return requiredCommands;
   }
@@ -944,6 +1086,7 @@ Reviewer instruction: Your only requirement is production readiness for the decl
 export function requiredCommandsForSpec(spec) {
   if (spec === "V2-050") return REQUIRED_V2_050_VERIFICATION_COMMANDS;
   if (spec === "V2-032") return REQUIRED_V2_032_VERIFICATION_COMMANDS;
+  if (spec === "V2-033") return REQUIRED_V2_033_VERIFICATION_COMMANDS;
   if (spec === "V2-026") return REQUIRED_V2_026_VERIFICATION_COMMANDS;
   if (spec === "V2-024") return REQUIRED_V2_024_VERIFICATION_COMMANDS;
   if (spec === "V2-004") return REQUIRED_V2_004_VERIFICATION_COMMANDS;
@@ -953,6 +1096,7 @@ export function requiredCommandsForSpec(spec) {
 function defaultOutForSpec(spec) {
   if (spec === "V2-050") return "docs/release/production-readiness/v2-050/reviewer-packet.md";
   if (spec === "V2-032") return "docs/release/production-readiness/v2-032/reviewer-packet.md";
+  if (spec === "V2-033") return "docs/release/production-readiness/v2-033/reviewer-packet.md";
   if (spec === "V2-026") return "docs/release/production-readiness/v2-026/reviewer-packet.md";
   if (spec === "V2-024") return "docs/release/production-readiness/v2-024/reviewer-packet.md";
   if (spec === "V2-004") return "docs/release/production-readiness/v2-004/reviewer-packet.md";
@@ -962,6 +1106,7 @@ function defaultOutForSpec(spec) {
 function defaultEvidenceForSpec(spec) {
   if (spec === "V2-050") return "docs/release/production-readiness/v2-050/evidence/verification-commands.json";
   if (spec === "V2-032") return "docs/release/production-readiness/v2-032/evidence/verification-commands.json";
+  if (spec === "V2-033") return "docs/release/production-readiness/v2-033/verification-commands.json";
   if (spec === "V2-026") return "docs/release/production-readiness/v2-026/evidence/verification-commands.json";
   if (spec === "V2-024") return "docs/release/production-readiness/v2-024/evidence/verification-commands.json";
   if (spec === "V2-004") return "docs/release/production-readiness/v2-004/evidence/verification-commands.json";
@@ -971,6 +1116,7 @@ function defaultEvidenceForSpec(spec) {
 function ownedPathsForSpec(spec) {
   if (spec === "V2-050") return V2_050_OWNED_PATHS;
   if (spec === "V2-032") return V2_032_OWNED_PATHS;
+  if (spec === "V2-033") return V2_033_OWNED_PATHS;
   if (spec === "V2-026") return V2_026_OWNED_PATHS;
   if (spec === "V2-024") return V2_024_OWNED_PATHS;
   if (spec === "V2-004") return V2_004_OWNED_PATHS;
@@ -1352,15 +1498,15 @@ async function main() {
   const out = valueAfter("--out") ?? defaultOutForSpec(spec);
   const evidencePath = valueAfter("--evidence") ?? defaultEvidenceForSpec(spec);
   const result = await buildReviewerPacket({ root: process.cwd(), spec, out, evidencePath });
-  const blockedV2024PacketWritten = spec === "V2-024" && result.packetWritten === true;
-  const checks = result.ok || blockedV2024PacketWritten
+  const blockedPacketWritten = (spec === "V2-024" || spec === "V2-033") && result.packetWritten === true;
+  const checks = result.ok || blockedPacketWritten
     ? [
         {
           code: "EVIDENCE-PRODUCTION-READINESS-PACKET",
           status: "pass",
           message: result.ok
             ? "Production readiness packet generated with command evidence."
-            : "Blocked V2-024 production readiness packet generated with recorded blockers.",
+            : `Blocked ${spec} production readiness packet generated with recorded blockers.`,
           owner: "Release",
           action: result.ok ? "No action required." : "Resolve recorded blockers before requesting production readiness approval.",
           paths: [out, evidencePath],
@@ -1378,7 +1524,7 @@ async function main() {
   const output = formatGateOutput("production-readiness:pack", checks, {
     owner: "Release",
     failure_exit_code: 30,
-    artifacts: result.ok ? [{ path: out, privacy_classification: "internal_operational" }] : [],
+    artifacts: result.packetWritten ? [{ path: out, privacy_classification: "internal_operational" }] : [],
   });
   console.log(JSON.stringify(output, null, 2));
   process.exitCode = output.status === "fail" ? 1 : 0;

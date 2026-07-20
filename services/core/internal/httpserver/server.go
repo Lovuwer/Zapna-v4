@@ -28,6 +28,7 @@ import (
 	"github.com/zapna/core/internal/catalog"
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
+	"github.com/zapna/core/internal/importparser"
 	"github.com/zapna/core/internal/observability"
 	"github.com/zapna/core/internal/pagination"
 	"github.com/zapna/core/internal/ratelimit"
@@ -81,6 +82,11 @@ type Options struct {
 	UploadReadyImageRouteSecurityResolver       RouteSecurityResolver
 	UploadVariantOrigin                         uploads.VariantOriginAuthority
 	UploadVariantOriginRouteSecurityResolver    RouteSecurityResolver
+	ParseRunStarter                             *importparser.ParseRunStarter
+	ParseRunReader                              *importparser.ParseRunReadService
+	ParseRunRouteSecurityResolver               RouteSecurityResolver
+	ParseRunSampleRouteSecurityResolver         RouteSecurityResolver
+	ParseRunHandoffRouteSecurityResolver        RouteSecurityResolver
 	AdminService                                *apiversioning.AdminService
 	AdminContextResolver                        AdminContextResolver
 	InternalContractBearerTokenSHA256           string
@@ -478,6 +484,112 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 		case http.MethodPost:
 			router.Post(uploadRoute.path, registered)
 		}
+	}
+
+	parseRunRecord := routeRecords[routeKey(http.MethodPost, "/v1/imports/parse-runs")]
+	registerRuntimeRouteControls(controlPlan, parseRunRecord,
+		runtimeControlEvidence(runtimeControlTenant, "parse_run_authenticated_tenant_scope"),
+		runtimeControlEvidence(runtimeControlObject, parseRunRecord.ObjectPredicate),
+		runtimeControlEvidence(runtimeControlRateLimit, "parse_run_route_rate_limit_policy"),
+		runtimeControlEvidence(runtimeControlIdempotency, "http_idempotency_middleware"),
+		runtimeControlEvidence(runtimeControlAudit, "parse_run_transactional_audit"),
+	)
+	parseRunHandlers := importparser.NewParseRunHTTPHandlers(importparser.ParseRunHTTPHandlerConfig{
+		Starter: options.ParseRunStarter, ResolveRequest: uploadRequestContextFromRouteSecurity,
+	})
+	parseRunOptions := options
+	if options.ParseRunRouteSecurityResolver != nil {
+		parseRunOptions.RouteSecurityResolver = options.ParseRunRouteSecurityResolver
+	} else if options.Environment == api.EnvironmentProduction {
+		parseRunOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+	}
+	parseRunRuntimeHandler := withRouteSecurityControls(parseRunRecord, parseRunOptions, routeLimiter, func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+		parseRunHandlers.Create(w, r)
+	})
+	router.Post("/v1/imports/parse-runs", withRouteLifecycle(parseRunRecord, options, func(w http.ResponseWriter, r *http.Request) {
+		if options.Listener != api.ListenerPublic {
+			writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+			return
+		}
+		parseRunRuntimeHandler(w, r)
+	}))
+
+	parseRunReadHandlers := importparser.NewParseRunReadHTTPHandlers(importparser.ParseRunReadHTTPHandlerConfig{
+		Service: options.ParseRunReader, ResolveRequest: parseRunReadRequestContextFromRouteSecurity,
+	})
+	for _, readRoute := range []struct {
+		path    string
+		handler http.HandlerFunc
+	}{
+		{path: "/v1/imports/parse-runs/{parse_run_id}", handler: parseRunReadHandlers.Summary},
+		{path: "/v1/imports/parse-runs/{parse_run_id}/rows", handler: parseRunReadHandlers.Rows},
+	} {
+		record := routeRecords[routeKey(http.MethodGet, readRoute.path)]
+		registerRuntimeRouteControls(controlPlan, record,
+			runtimeControlEvidence(runtimeControlTenant, "parse_run_authenticated_tenant_scope"),
+			runtimeControlEvidence(runtimeControlObject, record.ObjectPredicate),
+			runtimeControlEvidence(runtimeControlRateLimit, "parse_run_route_rate_limit_policy"),
+			runtimeControlEvidence(runtimeControlAudit, "parse_run_read_audit"),
+		)
+		readOptions := options
+		if options.ParseRunRouteSecurityResolver != nil {
+			readOptions.RouteSecurityResolver = options.ParseRunRouteSecurityResolver
+		} else if options.Environment == api.EnvironmentProduction {
+			readOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+		}
+		runtimeHandler := withRouteSecurityControls(record, readOptions, routeLimiter, func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+			readRoute.handler(w, r)
+		})
+		router.Get(readRoute.path, withRouteLifecycle(record, options, func(w http.ResponseWriter, r *http.Request) {
+			if options.Listener != api.ListenerPublic {
+				writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+				return
+			}
+			runtimeHandler(w, r)
+		}))
+	}
+
+	parseRunDownstreamHandlers := importparser.NewParseRunReadHTTPHandlers(importparser.ParseRunReadHTTPHandlerConfig{
+		Service: options.ParseRunReader, ResolveRequest: parseRunDownstreamRequestContextFromRouteSecurity,
+	})
+	for _, downstreamRoute := range []struct {
+		path     string
+		handler  http.HandlerFunc
+		resolver RouteSecurityResolver
+	}{
+		{path: "/v1/internal/imports/parse-runs/{parse_run_id}/sample", handler: parseRunDownstreamHandlers.Sample, resolver: options.ParseRunSampleRouteSecurityResolver},
+		{path: "/v1/internal/imports/parse-runs/{parse_run_id}/handoff", handler: parseRunDownstreamHandlers.Handoff, resolver: options.ParseRunHandoffRouteSecurityResolver},
+	} {
+		record := routeRecords[routeKey(http.MethodGet, downstreamRoute.path)]
+		registerRuntimeRouteControls(controlPlan, record,
+			runtimeControlEvidence(runtimeControlTenant, "parse_run_service_tenant_scope"),
+			runtimeControlEvidence(runtimeControlObject, record.ObjectPredicate),
+			runtimeControlEvidence(runtimeControlRateLimit, "parse_run_downstream_rate_limit_policy"),
+			runtimeControlEvidence(runtimeControlAudit, record.AuditEvent),
+		)
+		downstreamOptions := options
+		if downstreamRoute.resolver != nil {
+			downstreamOptions.RouteSecurityResolver = downstreamRoute.resolver
+		} else if options.Environment == api.EnvironmentProduction {
+			downstreamOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+		}
+		runtimeHandler := withRouteSecurityControls(record, downstreamOptions, routeLimiter, func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+			downstreamRoute.handler(w, r)
+		})
+		router.Get(downstreamRoute.path, withRouteLifecycle(record, options, func(w http.ResponseWriter, r *http.Request) {
+			if options.Listener != api.ListenerInternal {
+				writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+				return
+			}
+			if !internalAPIVersionAllowed(r, options) {
+				writeProblem(w, r, api.NewProblem("api.internal_version_unsupported", requestIDFromResponse(w), nil, map[string]any{"required_internal_api_version": apiversioning.InternalAPIVersion}), nil)
+				return
+			}
+			runtimeHandler(w, r)
+		}))
 	}
 
 	readinessHandlers := uploads.NewReadinessHTTPHandlers(uploads.ReadinessHTTPHandlerConfig{
@@ -1058,6 +1170,34 @@ func uploadRequestContextFromRouteSecurity(r *http.Request) (uploads.UploadReque
 		ActorID:   security.Actor.ID,
 		RequestID: strings.TrimSpace(r.Header.Get(api.RequestIDHeader)),
 		TraceID:   strings.TrimSpace(r.Header.Get(api.TraceparentHeader)),
+	}, nil
+}
+
+func parseRunReadRequestContextFromRouteSecurity(r *http.Request) (importparser.ParseRunReadRequest, error) {
+	return parseRunScopedReadRequestContext(r, string(authstepup.ActorTypeTenantMember))
+}
+
+func parseRunDownstreamRequestContextFromRouteSecurity(r *http.Request) (importparser.ParseRunReadRequest, error) {
+	return parseRunScopedReadRequestContext(r, "service")
+}
+
+func parseRunScopedReadRequestContext(r *http.Request, actorType string) (importparser.ParseRunReadRequest, error) {
+	security, ok := storefrontRouteSecurityContext(r)
+	parseRunID := strings.TrimSpace(chi.URLParam(r, "parse_run_id"))
+	if !ok || security.Actor.Type != actorType || strings.TrimSpace(security.Actor.ID) == "" || security.Object.Type != "import_parse_run" ||
+		strings.TrimSpace(security.Object.TenantID) == "" || strings.TrimSpace(security.Object.StoreID) == "" ||
+		strings.TrimSpace(security.Object.OutletID) == "" || parseRunID == "" || security.Object.ID != parseRunID {
+		return importparser.ParseRunReadRequest{}, errors.New("tenant.required")
+	}
+	return importparser.ParseRunReadRequest{
+		Scope: uploads.Scope{
+			TenantID: security.Object.TenantID,
+			StoreID:  security.Object.StoreID,
+			OutletID: security.Object.OutletID,
+		},
+		ActorType: security.Actor.Type, ActorID: security.Actor.ID,
+		RequestID: strings.TrimSpace(r.Header.Get(api.RequestIDHeader)), TraceID: strings.TrimSpace(r.Header.Get(api.TraceparentHeader)),
+		Capabilities: append([]string(nil), security.Actor.Capabilities...),
 	}, nil
 }
 
@@ -2150,8 +2290,7 @@ func withRouteIdempotency(record api.RouteRecord, options Options, next http.Han
 }
 
 func routeIdempotencyReplayHeaders(record api.RouteRecord) func(idempotency.Record) http.Header {
-	if record.IdempotencyStrategy != api.IdempotencyStrategyStoredResponse ||
-		!strings.HasPrefix(record.Path, "/v1/uploads/") {
+	if record.IdempotencyStrategy != api.IdempotencyStrategyStoredResponse {
 		return nil
 	}
 	return func(stored idempotency.Record) http.Header {

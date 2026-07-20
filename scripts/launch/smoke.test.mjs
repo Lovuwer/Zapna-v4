@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -8,6 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { rollbackDrillRuleIDs, v2029LiveSmokeScenarioAuthority } from "../v2-029/upload-rc-artifacts.ts";
 import { generateReleaseProducerSigningKeyPair } from "../v2-029/upload-release-producer-session.ts";
+import { canonicalJSONString } from "../../tools/gate-runner/src/trusted-evidence.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const smokeScript = join(repoRoot, "scripts/launch/smoke.ts");
@@ -580,15 +581,210 @@ test("V2-004 smoke rejects local-only pass fixtures without staging export proof
   assert.equal(output.checks.find((check) => check.code === "V2-004-SMOKE-STAGING-EXPORT")?.status, "fail");
 });
 
-function runSmoke(root, args) {
+test("V2-033 parser rollback smoke rejects absent authority and self-authored repository evidence", async () => {
+  const root = await fixtureRoot("zapna-v2033-smoke-blocked-");
+  const args = [
+    "--spec", "V2-033",
+    "--window", "v2-033-staging-candidate-001",
+    "--env", "staging",
+    "--mode", "parser-rollback",
+    "--actor-role", "role:sre_oncall",
+    "--request-id", "req_v2_033_rollback_001",
+  ];
+
+  const missing = runSmoke(root, args);
+  assert.equal(missing.status, 1, missing.stderr);
+  assert.equal(JSON.parse(missing.stdout).checks.find((check) => check.code === "V2-033-ROLLBACK-TRUSTED-STAGING")?.status, "fail");
+
+  await writeV2033RollbackEvidence(root);
+  const selfAuthored = runSmoke(root, args);
+  assert.equal(selfAuthored.status, 1, selfAuthored.stderr);
+  assert.equal(JSON.parse(selfAuthored.stdout).checks.find((check) => check.code === "V2-033-ROLLBACK-TRUSTED-STAGING")?.status, "fail");
+});
+
+test("V2-033 parser rollback smoke accepts only complete trusted staging proof", async () => {
+  const root = await fixtureRoot("zapna-v2033-smoke-trusted-");
+  const authority = await writeV2033SignedEvidenceAuthority(root);
+
+  const result = runSmoke(root, [
+    "--spec", "V2-033",
+    "--window", "v2-033-staging-candidate-001",
+    "--env", "staging",
+    "--mode", "parser-rollback",
+    "--actor-role", "role:sre_oncall",
+    "--request-id", "req_v2_033_rollback_001",
+  ], authority.env);
+
+  assert.equal(result.status, 0, result.stderr);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.result, "passed");
+  assert.equal(output.source_system_id, "zapna-staging-smoke-runner");
+  assert.equal(output.drill_execution_id, "drill_v2_033_parser_rollback_001");
+  assert.equal(output.checks.filter((check) => check.status === "fail").length, 0);
+});
+
+test("V2-033 parser rollback smoke rejects unknown fields, PII, wrong keys, and digests", async () => {
+  const args = [
+    "--spec", "V2-033", "--window", "v2-033-staging-candidate-001", "--env", "staging",
+    "--mode", "parser-rollback", "--actor-role", "role:sre_oncall", "--request-id", "req_v2_033_rollback_001",
+  ];
+  for (const options of [
+    { manifestExtra: { email: "operator@example.com" } },
+    { rollbackExtra: { operator_email: "operator@example.com" } },
+    { wrongTrustRoot: true },
+    { wrongDigest: true },
+  ]) {
+    const root = await fixtureRoot("zapna-v2033-smoke-hostile-");
+    const authority = await writeV2033SignedEvidenceAuthority(root, options);
+    const result = runSmoke(root, args, authority.env);
+    assert.equal(result.status, 1, result.stderr);
+    assert.equal(JSON.parse(result.stdout).checks.find((check) => check.code === "V2-033-ROLLBACK-TRUSTED-STAGING")?.status, "fail");
+  }
+});
+
+function runSmoke(root, args, environment = {}) {
   return spawnSync(process.execPath, ["--experimental-strip-types", smokeScript, ...args], {
     cwd: root,
     encoding: "utf8",
+    env: { ...process.env, ...environment },
   });
 }
 
 async function fixtureRoot(prefix) {
   return await mkdtemp(join(tmpdir(), prefix));
+}
+
+async function writeV2033RollbackEvidence(root, overrides = {}) {
+  const path = join(root, "docs/release/production-readiness/v2-033/evidence/parser-rollback.staging.json");
+  const assertions = [
+    "new_parse_starts_blocked",
+    "in_flight_cancelled_at_checkpoint",
+    "partial_handoff_absent",
+    "staged_evidence_readable",
+    "audit_readable",
+    "published_v2_024_reads_available",
+    "existing_orders_available",
+    "controlled_recovery_verified",
+  ].map((assertion) => ({
+    assertion,
+    status: "pass",
+    source: "staging_database_and_api_probe",
+    observed_at: "2026-07-19T00:00:00.000Z",
+  }));
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, `${JSON.stringify({
+    schema_version: "v2-033.parser-rollback.v1",
+    spec_id: "V2-033",
+    window: "v2-033-staging-candidate-001",
+    environment: "staging",
+    actor_role: "role:sre_oncall",
+    evidence_source: "trusted_staging_parser_rollback",
+    source_system_id: "zapna-staging-smoke-runner",
+    drill_execution_id: "drill_v2_033_parser_rollback_001",
+    executed_at: "2026-07-19T00:00:00.000Z",
+    synthetic: false,
+    self_attested: false,
+    privacy_classification: "internal_operational",
+    assertions,
+    ...overrides,
+  }, null, 2)}\n`);
+}
+
+async function writeV2033SignedEvidenceAuthority(root, options = {}) {
+  const protectedRoot = await mkdtemp(join(tmpdir(), "zapna-v2033-protected-smoke-"));
+  if (process.platform !== "win32") await chmod(protectedRoot, 0o700);
+  const rollback = v2033RollbackEvidence(options.rollbackExtra);
+  const artifacts = new Map([
+    ["pilot_csv", { schema_version: "pilot.v1", status: "pass" }],
+    ["pilot_xlsx", { schema_version: "pilot.v1", status: "pass" }],
+    ["v2_029_readiness", { schema_version: "upstream.v1", status: "pass" }],
+    ["v2_004_role_provisioning", { schema_version: "roles.v1", status: "pass" }],
+    ["rollback", rollback],
+  ]);
+  const manifestArtifacts = [];
+  for (const [kind, value] of artifacts) {
+    const path = join(protectedRoot, `${kind}.json`);
+    const bytes = Buffer.from(`${canonicalJSONString(value)}\n`);
+    await writeFile(path, bytes);
+    if (process.platform !== "win32") await chmod(path, 0o600);
+    manifestArtifacts.push({
+      kind,
+      path,
+      sha256: `sha256:${options.wrongDigest && kind === "rollback"
+        ? "0".repeat(64)
+        : createHash("sha256").update(bytes).digest("hex")}`,
+    });
+  }
+  const manifest = {
+    schema_version: "zapna.trusted-evidence-manifest.v1",
+    spec_id: "V2-033",
+    purpose: "production_evidence",
+    checkout: v2033Checkout(),
+    issued_at: "2026-07-19T00:00:00.000Z",
+    artifacts: manifestArtifacts,
+    ...options.manifestExtra,
+  };
+  const keyPair = generateKeyPairSync("ed25519");
+  const wrongKeyPair = generateKeyPairSync("ed25519");
+  const manifestPath = join(protectedRoot, "manifest.json");
+  const signaturePath = join(protectedRoot, "manifest.sig");
+  const payload = Buffer.from(`${canonicalJSONString(manifest)}\n`);
+  await writeFile(manifestPath, payload);
+  await writeFile(signaturePath, `${sign(null, payload, keyPair.privateKey).toString("base64")}\n`);
+  if (process.platform !== "win32") {
+    await chmod(manifestPath, 0o600);
+    await chmod(signaturePath, 0o600);
+  }
+  return {
+    env: {
+      ZAPNA_V2_033_EXTERNAL_EVIDENCE_MANIFEST: manifestPath,
+      ZAPNA_V2_033_EXTERNAL_EVIDENCE_SIGNATURE: signaturePath,
+      ZAPNA_V2_033_EXTERNAL_EVIDENCE_PUBLIC_KEY: (options.wrongTrustRoot ? wrongKeyPair : keyPair)
+        .publicKey.export({ format: "der", type: "spki" }).toString("base64"),
+    },
+  };
+}
+
+function v2033RollbackEvidence(extra = {}) {
+  return {
+    schema_version: "v2-033.parser-rollback.v1",
+    spec_id: "V2-033",
+    window: "v2-033-staging-candidate-001",
+    environment: "staging",
+    actor_role: "role:sre_oncall",
+    evidence_source: "trusted_staging_parser_rollback",
+    source_system_id: "zapna-staging-smoke-runner",
+    drill_execution_id: "drill_v2_033_parser_rollback_001",
+    executed_at: "2026-07-19T00:00:00.000Z",
+    privacy_classification: "internal_operational",
+    reviewed_checkout: v2033Checkout(),
+    assertions: [
+      "new_parse_starts_blocked",
+      "in_flight_cancelled_at_checkpoint",
+      "partial_handoff_absent",
+      "staged_evidence_readable",
+      "audit_readable",
+      "published_v2_024_reads_available",
+      "existing_orders_available",
+      "controlled_recovery_verified",
+    ].map((assertion) => ({
+      assertion,
+      status: "pass",
+      source: "staging_database_and_api_probe",
+      observed_at: "2026-07-19T00:00:00.000Z",
+    })),
+    ...extra,
+  };
+}
+
+function v2033Checkout() {
+  return {
+    commit_sha: "a".repeat(40),
+    dirty: false,
+    dirty_paths_sha256: `sha256:${"b".repeat(64)}`,
+    dirty_tree_sha256: `sha256:${"c".repeat(64)}`,
+    dirty_path_count: 0,
+  };
 }
 
 async function writeV2029ExternalSmokeFixture(reportRoot, mode) {
