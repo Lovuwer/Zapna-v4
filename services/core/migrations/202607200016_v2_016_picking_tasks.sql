@@ -146,7 +146,13 @@ CREATE TRIGGER picking_task_event_append_only
   FOR EACH ROW
   EXECUTE FUNCTION prevent_picking_task_event_mutation();
 
+CREATE TRIGGER picking_task_event_truncate_append_only
+  BEFORE TRUNCATE ON picking_task_event
+  FOR EACH STATEMENT
+  EXECUTE FUNCTION prevent_picking_task_event_mutation();
+
 -- +goose Down
+DROP TRIGGER IF EXISTS picking_task_event_truncate_append_only ON picking_task_event;
 DROP TRIGGER IF EXISTS picking_task_event_append_only ON picking_task_event;
 DROP POLICY IF EXISTS picking_task_event_tenant_isolation ON picking_task_event;
 DROP TABLE IF EXISTS picking_task_event;

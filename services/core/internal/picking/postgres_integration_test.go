@@ -546,6 +546,27 @@ func TestPostgresEventIntegrity(t *testing.T) {
 		t.Fatalf("append valid event: %v", err)
 	}
 
+	truncateErr := withTenant(h, tenantA, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := tx.Exec(ctx, "TRUNCATE picking_task_event")
+		return err
+	})
+	if truncateErr == nil {
+		t.Error("table-owner event TRUNCATE succeeded")
+	}
+	var eventCount int
+	if err := withTenant(h, tenantA, func(ctx context.Context, tx coredb.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM picking_task_event
+			WHERE tenant_id = $1 AND event_id = $2
+		`, tenantA, validEventID).Scan(&eventCount)
+	}); err != nil {
+		t.Fatalf("read event after rejected TRUNCATE: %v", err)
+	}
+	if eventCount != 1 {
+		t.Fatalf("event count after rejected TRUNCATE = %d, want 1", eventCount)
+	}
+
 	tests := []struct {
 		name      string
 		taskID    string
