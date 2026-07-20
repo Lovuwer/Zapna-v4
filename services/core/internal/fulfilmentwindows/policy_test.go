@@ -166,7 +166,7 @@ func TestDecideAdmission(t *testing.T) {
 		{name: "accepts current delivery"},
 		{name: "delivery disabled before horizon", mutate: func(f *AdmissionFacts) {
 			f.DeliveryEnabled = false
-			f.Slot.LocalServiceDate = "2026-07-22"
+			moveSlotToDayAfterTomorrow(t, f)
 		}, wantCode: ProblemDisabled},
 		{name: "pickup disabled", mutate: func(f *AdmissionFacts) {
 			f.Quoted.Mode, f.Slot.Mode = ModePickup, ModePickup
@@ -190,7 +190,7 @@ func TestDecideAdmission(t *testing.T) {
 			f.DeliveryServiceable = false
 		}, wantCode: ProblemUnserviceable, wantCurrent: true},
 		{name: "outside horizon", mutate: func(f *AdmissionFacts) {
-			f.Slot.LocalServiceDate = "2026-07-22"
+			moveSlotToDayAfterTomorrow(t, f)
 		}, wantCode: ProblemOutsideBookingHorizon},
 		{name: "disabled slot", mutate: func(f *AdmissionFacts) {
 			f.Slot.State = SlotDisabled
@@ -234,6 +234,12 @@ func TestDecideAdmission(t *testing.T) {
 		}, wantErr: true},
 		{name: "rejects impossible slot time", mutate: func(f *AdmissionFacts) {
 			f.Slot.EndsAt = f.Slot.StartsAt
+		}, wantErr: true},
+		{name: "rejects service date that differs from Kolkata start date", mutate: func(f *AdmissionFacts) {
+			f.Slot.StartsAt = mustTime(t, "2026-07-21T09:30:00Z")
+			f.Slot.EndsAt = mustTime(t, "2026-07-21T11:30:00Z")
+			f.Slot.CutoffAt = mustTime(t, "2026-07-21T08:30:00Z")
+			f.Slot.PickingReleaseAt = mustTime(t, "2026-07-21T08:30:00Z")
 		}, wantErr: true},
 		{name: "rejects nonpositive quote version", mutate: func(f *AdmissionFacts) {
 			f.QuotedQuoteVersion = 0
@@ -283,7 +289,8 @@ func TestDecideRelease(t *testing.T) {
 		{name: "payment expiry decrements", facts: ReleaseFacts{BookingState: BookingActive, Legal: true, Reason: ReleasePaymentExpired}, want: ReleaseDecision{Decrement: true}},
 		{name: "customer cancellation decrements", facts: ReleaseFacts{BookingState: BookingActive, Legal: true, Reason: ReleaseCustomerCancelled}, want: ReleaseDecision{Decrement: true}},
 		{name: "all lines unavailable decrements", facts: ReleaseFacts{BookingState: BookingActive, Legal: true, Reason: ReleaseAllLinesUnavailable}, want: ReleaseDecision{Decrement: true}},
-		{name: "released booking replays", facts: ReleaseFacts{BookingState: BookingReleased}, want: ReleaseDecision{Replay: true}},
+		{name: "released booking replays", facts: ReleaseFacts{BookingState: BookingReleased, Reason: ReleasePaymentExpired}, want: ReleaseDecision{Replay: true}},
+		{name: "released booking still requires an accepted reason", facts: ReleaseFacts{BookingState: BookingReleased}, wantErr: true},
 		{name: "illegal transition rejected", facts: ReleaseFacts{BookingState: BookingActive, Legal: false, Reason: ReleasePaymentExpired}, wantErr: true},
 		{name: "unknown reason rejected", facts: ReleaseFacts{BookingState: BookingActive, Legal: true, Reason: ReleaseReason("operator_override")}, wantErr: true},
 		{name: "unknown booking state rejected", facts: ReleaseFacts{BookingState: BookingState("pending"), Legal: true, Reason: ReleasePaymentExpired}, wantErr: true},
@@ -311,6 +318,9 @@ func TestDecideRelease(t *testing.T) {
 
 func TestPolicyFixture(t *testing.T) {
 	fixture := loadPolicyFixture(t)
+	problemCodes := make(map[string]bool)
+	releaseReasons := make(map[ReleaseReason]bool)
+	hasReplay := false
 	for _, tc := range fixture.AdmissionCases {
 		t.Run("admission/"+tc.Name, func(t *testing.T) {
 			if err := validateFixtureAdmissionEnums(tc.Facts); err != nil {
@@ -323,7 +333,23 @@ func TestPolicyFixture(t *testing.T) {
 			if !decisionsEqual(got, tc.Want) {
 				t.Errorf("DecideAdmission() = %#v, want %#v", got, tc.Want)
 			}
+			problemCodes[tc.Want.ProblemCode] = true
 		})
+	}
+	for _, problemCode := range []string{
+		ProblemDisabled,
+		ProblemPickupDisabled,
+		ProblemQuoteStale,
+		ProblemUnserviceable,
+		ProblemFull,
+		ProblemCutoffPassed,
+		ProblemVersionConflict,
+		ProblemClosed,
+		ProblemOutsideBookingHorizon,
+	} {
+		if !problemCodes[problemCode] {
+			t.Errorf("fixture has no admission case for %s", problemCode)
+		}
 	}
 	for _, tc := range fixture.ReleaseCases {
 		t.Run("release/"+tc.Name, func(t *testing.T) {
@@ -337,7 +363,21 @@ func TestPolicyFixture(t *testing.T) {
 			if got != tc.Want {
 				t.Errorf("DecideRelease() = %#v, want %#v", got, tc.Want)
 			}
+			releaseReasons[tc.Facts.Reason] = true
+			hasReplay = hasReplay || tc.Want.Replay
 		})
+	}
+	for _, reason := range []ReleaseReason{
+		ReleasePaymentExpired,
+		ReleaseCustomerCancelled,
+		ReleaseAllLinesUnavailable,
+	} {
+		if !releaseReasons[reason] {
+			t.Errorf("fixture has no release case for %s", reason)
+		}
+	}
+	if !hasReplay {
+		t.Error("fixture has no released-booking replay case")
 	}
 }
 
@@ -351,6 +391,10 @@ func TestFixtureValidationRejectsUnknownEnums(t *testing.T) {
 	release := ReleaseFacts{BookingState: BookingActive, Legal: true, Reason: ReleaseReason("manual")}
 	if err := validateFixtureReleaseEnums(release); err == nil {
 		t.Fatal("unknown release reason accepted")
+	}
+	release.BookingState = BookingReleased
+	if err := validateFixtureReleaseEnums(release); err == nil {
+		t.Fatal("unknown replay release reason accepted")
 	}
 }
 
@@ -412,7 +456,7 @@ func validateFixtureReleaseEnums(facts ReleaseFacts) error {
 	if !validBookingState(facts.BookingState) {
 		return errors.New("fixture contains unknown booking state")
 	}
-	if facts.BookingState == BookingActive && !validReleaseReason(facts.Reason) {
+	if !validReleaseReason(facts.Reason) {
 		return errors.New("fixture contains unknown release reason")
 	}
 	return nil
@@ -446,6 +490,15 @@ func validAdmissionFacts(t *testing.T) AdmissionFacts {
 			DisplayLabel:     "3:00 PM-5:00 PM",
 		},
 	}
+}
+
+func moveSlotToDayAfterTomorrow(t *testing.T, facts *AdmissionFacts) {
+	t.Helper()
+	facts.Slot.LocalServiceDate = "2026-07-22"
+	facts.Slot.StartsAt = mustTime(t, "2026-07-22T09:30:00Z")
+	facts.Slot.EndsAt = mustTime(t, "2026-07-22T11:30:00Z")
+	facts.Slot.CutoffAt = mustTime(t, "2026-07-22T08:30:00Z")
+	facts.Slot.PickingReleaseAt = mustTime(t, "2026-07-22T08:30:00Z")
 }
 
 func decisionsEqual(got, want AdmissionDecision) bool {

@@ -250,14 +250,14 @@ func DecideRelease(facts ReleaseFacts) (ReleaseDecision, error) {
 	if !validBookingState(facts.BookingState) {
 		return ReleaseDecision{}, invalid("booking_state", "must be active or released")
 	}
+	if !validReleaseReason(facts.Reason) {
+		return ReleaseDecision{}, invalid("reason", "release reason is not accepted")
+	}
 	if facts.BookingState == BookingReleased {
 		return ReleaseDecision{Replay: true}, nil
 	}
 	if !facts.Legal {
 		return ReleaseDecision{}, invalid("legal", "release transition is not legal")
-	}
-	if !validReleaseReason(facts.Reason) {
-		return ReleaseDecision{}, invalid("reason", "release reason is not accepted")
 	}
 	return ReleaseDecision{Decrement: true}, nil
 }
@@ -297,6 +297,13 @@ func validateAdmissionFacts(facts AdmissionFacts) error {
 	if facts.Slot.StartsAt.IsZero() ||
 		facts.Slot.EndsAt.Sub(facts.Slot.StartsAt) != 2*time.Hour {
 		return invalid("slot_time", "must describe one two-hour window")
+	}
+	location, err := time.LoadLocation(facts.OutletTimezone)
+	if err != nil {
+		return invalid("outlet_timezone", "must be a known timezone")
+	}
+	if facts.Slot.StartsAt.In(location).Format(time.DateOnly) != facts.Slot.LocalServiceDate {
+		return invalid("local_service_date", "must match the window start date")
 	}
 	if facts.Slot.CutoffAt.IsZero() || facts.Slot.CutoffAt.After(facts.Slot.StartsAt) {
 		return invalid("cutoff_at", "must be at or before window start")
