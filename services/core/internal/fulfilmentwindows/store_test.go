@@ -35,9 +35,11 @@ func TestV2071MigrationShape(t *testing.T) {
 		"CREATE POLICY fulfilment_window_booking_tenant_isolation",
 		"CREATE POLICY fulfilment_window_event_tenant_isolation",
 		"CONSTRAINT fulfilment_window_slot_template_fk",
+		"CONSTRAINT fulfilment_window_template_outlet_fk",
 		"CONSTRAINT fulfilment_window_booking_slot_fk",
 		"CONSTRAINT fulfilment_window_slot_counter_within_capacity",
 		"CONSTRAINT fulfilment_window_booking_release_consistent",
+		"AND release_reason IS NOT NULL",
 		"CREATE TRIGGER fulfilment_window_template_immutable",
 		"CREATE TRIGGER fulfilment_window_booking_snapshot_immutable",
 		"CREATE TRIGGER fulfilment_window_event_append_only",
@@ -168,5 +170,11 @@ func TestStoreDoesNotOwnBookingOrCounterWrites(t *testing.T) {
 		if strings.Contains(source, forbidden) {
 			t.Errorf("Plan 03 store contains forbidden booking authority %q", forbidden)
 		}
+	}
+	if calls := strings.Count(source, "lockOutletTx(ctx, tx, scope)"); calls != 2 {
+		t.Errorf(
+			"configuration and materialization outlet serialization calls = %d, want 2",
+			calls,
+		)
 	}
 }

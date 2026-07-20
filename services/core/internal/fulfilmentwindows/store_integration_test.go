@@ -32,10 +32,16 @@ func TestV2071MigrationUpDownUpAndTenantIsolation(t *testing.T) {
 
 	assertV2071RuntimeRole(t, ctx, runtimePool)
 
-	tenantA := uuid.NewString()
+	scopeA := tenantscope.Scope{
+		TenantID: uuid.NewString(),
+		StoreID:  uuid.NewString(),
+		OutletID: uuid.NewString(),
+	}
+	seedOutlet(t, ctx, migratorDB, scopeA)
+	tenantA := scopeA.TenantID
 	tenantB := uuid.NewString()
-	storeA := uuid.NewString()
-	outletA := uuid.NewString()
+	storeA := scopeA.StoreID
+	outletA := scopeA.OutletID
 	templateID := uuid.NewString()
 	slotID := uuid.NewString()
 	eventID := uuid.NewString()
@@ -98,6 +104,30 @@ func TestV2071MigrationUpDownUpAndTenantIsolation(t *testing.T) {
 		`, tenantA, storeA, outletA, slotID)
 		return err
 	})
+	withTenantError(t, ctx, runtimePool, tenantA, "23514", func(ctx context.Context, tx coredb.Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO fulfilment_window_template (
+				template_id, tenant_id, store_id, outlet_id, version, mode,
+				local_start_minute, capacity, effective_from, state, audit_reference
+			) VALUES ($1,$2,$3,$4,1,'courier',600,1,CURRENT_DATE,'enabled',$5)
+		`, uuid.NewString(), tenantA, storeA, outletA, requestID)
+		return err
+	})
+	assertMigratorTenantError(
+		t,
+		ctx,
+		migratorDB,
+		tenantA,
+		"23514",
+		"fulfilment_window_template_immutable",
+		func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `
+				UPDATE fulfilment_window_template SET capacity=capacity+1
+				 WHERE template_id=$1
+			`, templateID)
+			return err
+		},
+	)
 
 	withTenant(t, ctx, runtimePool, tenantA, func(ctx context.Context, tx coredb.Tx) error {
 		_, err := tx.Exec(ctx, `
@@ -115,7 +145,57 @@ func TestV2071MigrationUpDownUpAndTenantIsolation(t *testing.T) {
 		`, tenantA, storeA, outletA, eventID)
 		return err
 	})
+	withTenantError(t, ctx, runtimePool, tenantA, "42501", func(ctx context.Context, tx coredb.Tx) error {
+		_, err := tx.Exec(ctx, `
+			DELETE FROM fulfilment_window_event
+			 WHERE tenant_id=$1 AND store_id=$2 AND outlet_id=$3 AND event_id=$4
+		`, tenantA, storeA, outletA, eventID)
+		return err
+	})
+	var unsetWriteErr error
+	_, unsetWriteErr = runtimePool.Exec(ctx, `
+		INSERT INTO fulfilment_window_event (
+			event_id, tenant_id, store_id, outlet_id, subject_type, subject_id,
+			event_type, actor_type, actor_id, correlation_id
+		) VALUES ($1,$2,$3,$4,'slot',$5,'closure','operator','actor',$6)
+	`, uuid.NewString(), tenantA, storeA, outletA, slotID, requestID)
+	if postgresErrorCode(unsetWriteErr) != "42501" {
+		t.Fatalf("unset-tenant event write error = %v, want 42501", unsetWriteErr)
+	}
 	assertAppendOnlyTrigger(t, ctx, migratorDB, schema, tenantA, storeA, outletA, eventID)
+	assertMigratorTenantError(
+		t,
+		ctx,
+		migratorDB,
+		tenantA,
+		"23514",
+		"fulfilment_window_booking_release_consistent",
+		func(tx *sql.Tx) error {
+			snapshot, err := json.Marshal(WindowSnapshot{
+				SlotID:           slotID,
+				SlotVersion:      1,
+				LocalServiceDate: startsAt.In(mustKolkata(t)).Format(time.DateOnly),
+				StartsAt:         startsAt,
+				EndsAt:           startsAt.Add(2 * time.Hour),
+				Mode:             ModeDelivery,
+				Capacity:         2,
+				CutoffAt:         startsAt.Add(-time.Hour),
+				PickingReleaseAt: startsAt.Add(-time.Hour),
+				State:            SlotOpen,
+			})
+			if err != nil {
+				return err
+			}
+			_, err = tx.ExecContext(ctx, `
+				INSERT INTO fulfilment_window_booking (
+					booking_id,tenant_id,store_id,outlet_id,order_id,slot_id,
+					snapshot,state,version,booked_at,released_at,release_reason
+				) VALUES ($1,$2,$3,$4,$5,$6,$7,'released',1,
+				          statement_timestamp(),statement_timestamp(),NULL)
+			`, uuid.NewString(), tenantA, storeA, outletA, uuid.NewString(), slotID, snapshot)
+			return err
+		},
+	)
 
 	if err := goose.Down(migratorDB, filepath.Join("..", "..", "migrations")); err != nil {
 		t.Fatalf("goose down V2-071: %v", err)
@@ -198,10 +278,54 @@ func TestPostgresStoreLifecycleAndConcurrency(t *testing.T) {
 		t.Fatalf("templates = %#v, want delivery and pickup templates", templates)
 	}
 
-	slots, err := store.MaterializeHorizon(ctx, request)
-	if err != nil {
-		t.Fatalf("materialize horizon: %v", err)
+	lockReady := make(chan struct{})
+	releaseLock := make(chan struct{})
+	lockHolderResult := make(chan error, 1)
+	go func() {
+		lockHolderResult <- coredb.WithTenant(
+			ctx,
+			runtimePool,
+			request.tenantContext(),
+			func(ctx context.Context, tx coredb.Tx) error {
+				if err := lockOutletTx(ctx, tx, scope); err != nil {
+					return err
+				}
+				close(lockReady)
+				<-releaseLock
+				return nil
+			},
+		)
+	}()
+	<-lockReady
+	type materializeResult struct {
+		slots []Slot
+		err   error
 	}
+	materialized := make(chan materializeResult, 1)
+	go func() {
+		slots, err := store.MaterializeHorizon(ctx, request)
+		materialized <- materializeResult{slots: slots, err: err}
+	}()
+	select {
+	case result := <-materialized:
+		close(releaseLock)
+		<-lockHolderResult
+		t.Fatalf(
+			"materialization returned before configuration lock released: slots=%d err=%v",
+			len(result.slots),
+			result.err,
+		)
+	case <-time.After(150 * time.Millisecond):
+	}
+	close(releaseLock)
+	if err := <-lockHolderResult; err != nil {
+		t.Fatalf("hold configuration outlet lock: %v", err)
+	}
+	result := <-materialized
+	if result.err != nil {
+		t.Fatalf("materialize horizon after configuration lock: %v", result.err)
+	}
+	slots := result.slots
 	if len(slots) != 2 {
 		t.Fatalf("materialized slots = %d, want 2", len(slots))
 	}
@@ -263,6 +387,9 @@ func TestPostgresStoreLifecycleAndConcurrency(t *testing.T) {
 		t.Fatalf("got slot %s, want %s", gotSlot.Snapshot.SlotID, original.Snapshot.SlotID)
 	}
 
+	bookingID := uuid.NewString()
+	orderID := uuid.NewString()
+	seedBooking(t, ctx, migratorDB, scope, bookingID, orderID, original)
 	closed, err := store.CloseSlot(ctx, request, original.Snapshot.SlotID, 1)
 	if err != nil {
 		t.Fatalf("close slot: %v", err)
@@ -277,8 +404,12 @@ func TestPostgresStoreLifecycleAndConcurrency(t *testing.T) {
 	if closed.Snapshot.CutoffAt.After(time.Now().Add(time.Second)) {
 		t.Fatalf("closed cutoff %s is after database close time", closed.Snapshot.CutoffAt)
 	}
-	if _, err := store.CloseSlot(ctx, request, original.Snapshot.SlotID, 1); !errors.Is(err, ErrVersionConflict) {
-		t.Fatalf("stale close error = %v, want ErrVersionConflict", err)
+	replayedClose, err := store.CloseSlot(ctx, request, original.Snapshot.SlotID, 1)
+	if err != nil {
+		t.Fatalf("stale close replay: %v", err)
+	}
+	if replayedClose.Snapshot.State != SlotClosed || replayedClose.Snapshot.SlotVersion != 2 {
+		t.Fatalf("stale close replay = %#v, want closed version 2", replayedClose)
 	}
 
 	setEventInsertPrivilege(t, ctx, migratorDB, runtimePool, false)
@@ -330,17 +461,14 @@ func TestPostgresStoreLifecycleAndConcurrency(t *testing.T) {
 			t.Fatalf("concurrent close error: %v", err)
 		}
 	}
-	if closeSuccesses != 1 || closeConflicts != 1 {
+	if closeSuccesses != 2 || closeConflicts != 0 {
 		t.Fatalf(
-			"concurrent closes successes=%d conflicts=%d, want 1/1",
+			"concurrent closes successes=%d conflicts=%d, want 2/0",
 			closeSuccesses,
 			closeConflicts,
 		)
 	}
 
-	bookingID := uuid.NewString()
-	orderID := uuid.NewString()
-	seedBooking(t, ctx, migratorDB, scope, bookingID, orderID, original)
 	booking, err := store.GetBookingSnapshot(ctx, request, orderID)
 	if err != nil {
 		t.Fatalf("get booking snapshot: %v", err)
@@ -349,6 +477,38 @@ func TestPostgresStoreLifecycleAndConcurrency(t *testing.T) {
 		booking.Snapshot.SlotID != original.Snapshot.SlotID ||
 		!booking.Snapshot.StartsAt.Equal(original.Snapshot.StartsAt) {
 		t.Fatalf("booking snapshot = %#v, want immutable booked slot", booking)
+	}
+	assertMigratorTenantError(
+		t,
+		ctx,
+		migratorDB,
+		scope.TenantID,
+		"23514",
+		"fulfilment_window_booking_snapshot_immutable",
+		func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `
+				UPDATE fulfilment_window_booking
+				   SET snapshot=jsonb_set(snapshot,'{capacity}','999'::jsonb)
+				 WHERE booking_id=$1
+			`, bookingID)
+			return err
+		},
+	)
+	otherScope := tenantscope.Scope{
+		TenantID: scope.TenantID,
+		StoreID:  uuid.NewString(),
+		OutletID: uuid.NewString(),
+	}
+	seedOutlet(t, ctx, migratorDB, otherScope)
+	sameTenantOtherOutletRequest := request
+	sameTenantOtherOutletRequest.Scope = otherScope
+	sameTenantOtherOutletRequest.RequestID = uuid.NewString()
+	if _, err := store.GetSlot(
+		ctx,
+		sameTenantOtherOutletRequest,
+		original.Snapshot.SlotID,
+	); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("same-tenant cross-outlet slot read error = %v, want ErrNotFound", err)
 	}
 	otherTenantRequest := request
 	otherTenantRequest.Scope.TenantID = uuid.NewString()
@@ -676,30 +836,64 @@ func assertAppendOnlyTrigger(
 	t *testing.T,
 	ctx context.Context,
 	migratorDB *sql.DB,
-	schema string,
+	_ string,
 	tenantID string,
 	storeID string,
 	outletID string,
 	eventID string,
 ) {
 	t.Helper()
+	statements := []string{
+		`UPDATE fulfilment_window_event SET reason_code='changed'
+		  WHERE tenant_id=$1 AND store_id=$2 AND outlet_id=$3 AND event_id=$4`,
+		`DELETE FROM fulfilment_window_event
+		  WHERE tenant_id=$1 AND store_id=$2 AND outlet_id=$3 AND event_id=$4`,
+	}
+	for _, statement := range statements {
+		assertMigratorTenantError(
+			t,
+			ctx,
+			migratorDB,
+			tenantID,
+			"23514",
+			"fulfilment_window_event_append_only",
+			func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, statement, tenantID, storeID, outletID, eventID)
+				return err
+			},
+		)
+	}
+}
+
+func assertMigratorTenantError(
+	t *testing.T,
+	ctx context.Context,
+	migratorDB *sql.DB,
+	tenantID string,
+	wantCode string,
+	wantConstraint string,
+	operation func(*sql.Tx) error,
+) {
+	t.Helper()
 	tx, err := migratorDB.BeginTx(ctx, nil)
 	if err != nil {
-		t.Fatalf("begin append-only assertion: %v", err)
+		t.Fatalf("begin migrator tenant assertion: %v", err)
 	}
 	defer tx.Rollback() //nolint:errcheck -- assertion result is authoritative
 	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.tenant_id',$1,true)`, tenantID); err != nil {
 		t.Fatalf("set migrator tenant context: %v", err)
 	}
-	_, err = tx.ExecContext(ctx, `
-		UPDATE fulfilment_window_event SET reason_code='changed'
-		 WHERE tenant_id=$1 AND store_id=$2 AND outlet_id=$3 AND event_id=$4
-	`, tenantID, storeID, outletID, eventID)
+	err = operation(tx)
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) ||
-		pgErr.Code != "23514" ||
-		pgErr.ConstraintName != "fulfilment_window_event_append_only" {
-		t.Fatalf("append-only trigger error = %v, want 23514/fulfilment_window_event_append_only", err)
+		pgErr.Code != wantCode ||
+		pgErr.ConstraintName != wantConstraint {
+		t.Fatalf(
+			"migrator tenant error = %v, want %s/%s",
+			err,
+			wantCode,
+			wantConstraint,
+		)
 	}
 }
 

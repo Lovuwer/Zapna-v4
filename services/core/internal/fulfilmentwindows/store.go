@@ -260,14 +260,8 @@ func createTemplateVersionTx(
 	command createTemplateVersionCommand,
 ) (Template, error) {
 	scope := request.Scope
-	var outletExists int
-	if err := tx.QueryRow(ctx, `
-		SELECT 1
-		  FROM outlet
-		 WHERE tenant_id=$1 AND store_id=$2 AND outlet_id=$3
-		 FOR UPDATE
-	`, scope.TenantID, scope.StoreID, scope.OutletID).Scan(&outletExists); err != nil {
-		return Template{}, mapNotFound("lock fulfilment window outlet", err)
+	if err := lockOutletTx(ctx, tx, scope); err != nil {
+		return Template{}, err
 	}
 
 	var future bool
@@ -331,6 +325,9 @@ func materializeHorizonTx(
 	tx db.Tx,
 	scope tenantscope.Scope,
 ) ([]Slot, error) {
+	if err := lockOutletTx(ctx, tx, scope); err != nil {
+		return nil, err
+	}
 	var databaseNow time.Time
 	if err := tx.QueryRow(ctx, `SELECT statement_timestamp()`).Scan(&databaseNow); err != nil {
 		return nil, fmt.Errorf("read database time for fulfilment windows: %w", err)
@@ -508,11 +505,11 @@ func closeSlotTx(
 	if err != nil {
 		return Slot{}, err
 	}
-	if slot.Snapshot.SlotVersion != expectedVersion {
-		return Slot{}, ErrVersionConflict
-	}
 	if slot.Snapshot.State == SlotClosed {
 		return slot, nil
+	}
+	if slot.Snapshot.SlotVersion != expectedVersion {
+		return Slot{}, ErrVersionConflict
 	}
 	if slot.Snapshot.State != SlotOpen {
 		return Slot{}, ErrVersionConflict
@@ -546,6 +543,23 @@ func closeSlotTx(
 		return Slot{}, fmt.Errorf("append fulfilment window closure event: %w", err)
 	}
 	return updated, nil
+}
+
+func lockOutletTx(
+	ctx context.Context,
+	tx db.Tx,
+	scope tenantscope.Scope,
+) error {
+	var outletExists int
+	if err := tx.QueryRow(ctx, `
+		SELECT 1
+		  FROM outlet
+		 WHERE tenant_id=$1 AND store_id=$2 AND outlet_id=$3
+		 FOR UPDATE
+	`, scope.TenantID, scope.StoreID, scope.OutletID).Scan(&outletExists); err != nil {
+		return mapNotFound("lock fulfilment window outlet", err)
+	}
+	return nil
 }
 
 func getBookingSnapshotTx(

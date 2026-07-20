@@ -27,6 +27,9 @@ CREATE TABLE fulfilment_window_template (
   CONSTRAINT fulfilment_window_template_effective_range_valid
     CHECK (effective_to IS NULL OR effective_to >= effective_from),
   CONSTRAINT fulfilment_window_template_state_valid CHECK (state IN ('enabled', 'disabled')),
+  CONSTRAINT fulfilment_window_template_outlet_fk
+    FOREIGN KEY (tenant_id, store_id, outlet_id)
+    REFERENCES outlet (tenant_id, store_id, outlet_id),
   CONSTRAINT fulfilment_window_template_scope_version_unique
     UNIQUE (tenant_id, store_id, outlet_id, template_id, version),
   CONSTRAINT fulfilment_window_template_stream_version_unique
@@ -92,6 +95,7 @@ CREATE TABLE fulfilment_window_booking (
     (
       state = 'released'
       AND released_at IS NOT NULL
+      AND release_reason IS NOT NULL
       AND release_reason IN (
         'payment_expired',
         'customer_cancelled_pre_pick',
@@ -123,7 +127,10 @@ CREATE TABLE fulfilment_window_event (
     CHECK (subject_type IN ('template', 'slot', 'booking')),
   CONSTRAINT fulfilment_window_event_type_valid
     CHECK (event_type IN ('configuration', 'booking', 'release', 'closure', 'recovery')),
-  CONSTRAINT fulfilment_window_event_metadata_object CHECK (jsonb_typeof(metadata) = 'object')
+  CONSTRAINT fulfilment_window_event_metadata_object CHECK (jsonb_typeof(metadata) = 'object'),
+  CONSTRAINT fulfilment_window_event_outlet_fk
+    FOREIGN KEY (tenant_id, store_id, outlet_id)
+    REFERENCES outlet (tenant_id, store_id, outlet_id)
 );
 
 ALTER TABLE fulfilment_window_template ENABLE ROW LEVEL SECURITY;
