@@ -1,0 +1,47 @@
+{
+  "spec_id": "V2-071",
+  "plan": "04-schema-and-store-review",
+  "review_base": "235ebbfda8632251ec25d3782847fb7dbded4133",
+  "reviewed_head": "8899b310ac19837f5d715673eabd8f1fa4821c37",
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+  "remaining_p0_p3_findings": [],
+  "resolved_findings": [
+    {
+      "priority": "P1",
+      "class": "database_constraint",
+      "finding": "Released bookings could accept a null release reason through SQL three-valued CHECK semantics.",
+      "resolution": "Require release_reason IS NOT NULL and execute a 23514 regression."
+    },
+    {
+      "priority": "P1",
+      "class": "concurrency_serialization",
+      "finding": "Materialization did not share configuration's outlet serialization boundary.",
+      "resolution": "Both paths call lockOutletTx and an adversarial lock interleaving proves materialization waits."
+    },
+    {
+      "priority": "P2",
+      "class": "replay_precedence",
+      "finding": "An already-closed slot returned version conflict before replay classification.",
+      "resolution": "Classify closed state before expected version and prove sequential/concurrent replay."
+    },
+    {
+      "priority": "P2",
+      "class": "constraint_and_immutability_evidence",
+      "finding": "Real-role tests omitted enum/release, immutable template/snapshot, event delete, and unset-context cases.",
+      "resolution": "Add direct PostgreSQL constraint, trigger, privilege, and RLS regressions."
+    },
+    {
+      "priority": "P2",
+      "class": "tenant_scope_verifier",
+      "finding": "The isolation verifier did not seed the exact two-tenant and two-real-scope matrix.",
+      "resolution": "Amend Plan 03, seed shared store/outlet/order UUIDs across tenants, seed a second same-tenant scope, and prove own reads plus cross Get/Close/link denial."
+    },
+    {
+      "priority": "P2",
+      "class": "verification_provenance",
+      "finding": "The first ledger omitted exact commands and database-role provenance.",
+      "resolution": "Record sanitized exact commands, exits, logs, role properties, and source hashes."
+    }
+  ]
+}
