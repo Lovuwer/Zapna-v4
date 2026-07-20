@@ -88,7 +88,7 @@ CREATE TABLE picking_task_event (
     CHECK (octet_length(payload::text) <= 256),
   CONSTRAINT picking_task_event_payload_keys_check
     CHECK (
-      payload - ARRAY['fulfilment_mode', 'reason_code']::text[] = '{}'::jsonb
+      payload - 'fulfilment_mode' = '{}'::jsonb
       AND jsonb_strip_nulls(payload) = payload
     ),
   CONSTRAINT picking_task_event_payload_values_check
@@ -98,13 +98,6 @@ CREATE TABLE picking_task_event (
         OR (
           jsonb_typeof(payload -> 'fulfilment_mode') = 'string'
           AND payload ->> 'fulfilment_mode' IN ('delivery', 'pickup')
-        )
-      )
-      AND (
-        NOT payload ? 'reason_code'
-        OR (
-          jsonb_typeof(payload -> 'reason_code') = 'string'
-          AND payload ->> 'reason_code' ~ '^[a-z0-9][a-z0-9_.-]{0,63}$'
         )
       )
     )

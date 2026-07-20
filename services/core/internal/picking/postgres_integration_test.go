@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
@@ -218,6 +219,16 @@ func TestPostgresRLS(t *testing.T) {
 		t.Fatal("task insert without tenant context succeeded, want RLS denial")
 	}
 
+	_, err = h.pool.Exec(h.ctx, `
+		INSERT INTO picking_task_event (
+			tenant_id, task_id, event_id, event_type, command_sequence,
+			actor_id, occurred_at, result_version, payload
+		)
+		VALUES ($1, $2, $3, 'picking.task.claimed', 1, $4, now(), 2, '{}'::jsonb)
+	`, tenantA, taskA.taskID,
+		"30000000-0000-4000-8000-000000000031", pickerA)
+	assertPostgresErrorCode(t, err, "42501")
+
 	err = withTenant(h, tenantA, func(ctx context.Context, tx coredb.Tx) error {
 		_, err := tx.Exec(ctx, `
 			INSERT INTO picking_task (
@@ -233,6 +244,19 @@ func TestPostgresRLS(t *testing.T) {
 	if err == nil {
 		t.Fatal("cross-tenant task insert succeeded, want RLS denial")
 	}
+
+	err = withTenant(h, tenantA, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO picking_task_event (
+				tenant_id, task_id, event_id, event_type, command_sequence,
+				actor_id, occurred_at, result_version, payload
+			)
+			VALUES ($1, $2, $3, 'picking.task.claimed', 1, $4, now(), 2, '{}'::jsonb)
+		`, tenantB, taskB.taskID,
+			"30000000-0000-4000-8000-000000000032", pickerA)
+		return err
+	})
+	assertPostgresErrorCode(t, err, "42501")
 
 	if err := withTenant(h, tenantA, func(ctx context.Context, tx coredb.Tx) error {
 		_, err := tx.Exec(ctx, `
@@ -385,12 +409,12 @@ func TestPostgresClaim(t *testing.T) {
 	if err != nil {
 		t.Fatalf("begin first claim: %v", err)
 	}
-	defer func() { _ = tx1.Rollback(h.ctx) }()
+	defer rollbackClaimTransaction(t, tx1)
 	tx2, err := conn2.Begin(h.ctx)
 	if err != nil {
 		t.Fatalf("begin second claim: %v", err)
 	}
-	defer func() { _ = tx2.Rollback(h.ctx) }()
+	defer rollbackClaimTransaction(t, tx2)
 	setTenantContext(t, h.ctx, tx1, tenantA)
 	setTenantContext(t, h.ctx, tx2, tenantA)
 
@@ -407,21 +431,36 @@ func TestPostgresClaim(t *testing.T) {
 	if err := tx2.QueryRow(h.ctx, "SELECT pg_backend_pid()").Scan(&secondPID); err != nil {
 		t.Fatalf("read second claim backend PID: %v", err)
 	}
+	secondClaimCtx, cancelSecondClaim := context.WithTimeout(h.ctx, 5*time.Second)
+	defer cancelSecondClaim()
 	secondResult := make(chan error, 1)
 	go func() {
-		_, claimErr := claimTask(h.ctx, tx2, task, "picker:second", now, 7)
+		_, claimErr := claimTask(secondClaimCtx, tx2, task, "picker:second", now, 7)
 		secondResult <- claimErr
 	}()
-	waitForRowLock(t, h, secondPID)
+	if err := waitForRowLock(secondClaimCtx, h, secondPID); err != nil {
+		cancelSecondClaim()
+		drainClaimResult(secondResult)
+		t.Fatalf("observe losing claim row lock: %v", err)
+	}
 
-	if err := tx1.Commit(h.ctx); err != nil {
+	commitCtx, cancelCommit := context.WithTimeout(h.ctx, 2*time.Second)
+	err = tx1.Commit(commitCtx)
+	cancelCommit()
+	if err != nil {
 		t.Fatalf("commit first claim: %v", err)
 	}
-	loserErr := <-secondResult
-	assertPostgresProblem(t, loserErr, ProblemClaimConflict)
-	if err := tx2.Rollback(h.ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-		t.Fatalf("rollback losing claim: %v", err)
+	var loserErr error
+	select {
+	case loserErr = <-secondResult:
+	case <-secondClaimCtx.Done():
+		cancelSecondClaim()
+		drainClaimResult(secondResult)
+		t.Fatalf("losing claim result: %v", secondClaimCtx.Err())
 	}
+	cancelSecondClaim()
+	assertPostgresProblem(t, loserErr, ProblemClaimConflict)
+	rollbackClaimTransaction(t, tx2)
 
 	if err := withTenant(h, tenantA, func(ctx context.Context, tx coredb.Tx) error {
 		var state, assigned string
@@ -542,6 +581,30 @@ func TestPostgresEventIntegrity(t *testing.T) {
 			payload: `{"reason_code":"` + strings.Repeat("a", 300) + `"}`,
 		},
 		{
+			name: "phone smuggled as reason code", taskID: task1.taskID,
+			eventID:   "30000000-0000-4000-8000-000000000030",
+			eventType: "picking.task.cancelled", sequence: 1, version: 3,
+			payload: `{"reason_code":"919876543210"}`,
+		},
+		{
+			name: "otp smuggled as reason code", taskID: task1.taskID,
+			eventID:   "30000000-0000-4000-8000-000000000031",
+			eventType: "picking.task.cancelled", sequence: 1, version: 3,
+			payload: `{"reason_code":"123456"}`,
+		},
+		{
+			name: "payment id smuggled as reason code", taskID: task1.taskID,
+			eventID:   "30000000-0000-4000-8000-000000000032",
+			eventType: "picking.task.cancelled", sequence: 1, version: 3,
+			payload: `{"reason_code":"pay_abc123"}`,
+		},
+		{
+			name: "device token smuggled as reason code", taskID: task1.taskID,
+			eventID:   "30000000-0000-4000-8000-000000000033",
+			eventType: "picking.task.cancelled", sequence: 1, version: 3,
+			payload: `{"reason_code":"fake-fcm-token"}`,
+		},
+		{
 			name: "raw phone rejected", taskID: task1.taskID,
 			eventID:   "30000000-0000-4000-8000-000000000026",
 			eventType: "picking.task.cancelled", sequence: 1, version: 3,
@@ -593,23 +656,54 @@ func newPostgresHarness(t *testing.T) *postgresHarness {
 	if err != nil {
 		t.Fatalf("parse integration database configuration: %v", err)
 	}
+	suffix := randomHex(t, 6)
+	roleName := "v2016_role_" + suffix
+	databaseName := "v2016_db_" + suffix
+	rolePassword := randomHex(t, 32)
 	adminPool, err := pgxpool.NewWithConfig(ctx, adminConfig)
 	if err != nil {
 		t.Fatalf("connect integration database administrator: %v", err)
 	}
 
-	suffix := randomHex(t, 6)
-	roleName := "v2016_role_" + suffix
-	databaseName := "v2016_db_" + suffix
-	if _, err := adminPool.Exec(ctx, "CREATE ROLE "+quoteIdentifier(roleName)+" LOGIN NOSUPERUSER NOBYPASSRLS"); err != nil {
+	var pool *pgxpool.Pool
+	var sqlDB *sql.DB
+	roleCreated := false
+	databaseCreated := false
+	t.Cleanup(func() {
+		if sqlDB != nil {
+			if err := sqlDB.Close(); err != nil {
+				t.Errorf("close migration database: %v", err)
+			}
+		}
+		if pool != nil {
+			pool.Close()
+		}
+		if databaseCreated {
+			cleanupAdminExec(t, adminPool, "terminate integration database backends", `
+				SELECT pg_terminate_backend(pid)
+				FROM pg_stat_activity
+				WHERE datname = $1 AND pid <> pg_backend_pid()
+			`, databaseName)
+			cleanupAdminExec(t, adminPool, "drop integration database",
+				"DROP DATABASE "+quoteIdentifier(databaseName))
+		}
+		if roleCreated {
+			cleanupAdminExec(t, adminPool, "drop integration role",
+				"DROP ROLE "+quoteIdentifier(roleName))
+		}
 		adminPool.Close()
+	})
+
+	if _, err := adminPool.Exec(ctx,
+		"CREATE ROLE "+quoteIdentifier(roleName)+
+			" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD "+quoteLiteral(rolePassword)); err != nil {
 		t.Fatalf("create integration role: %v", err)
 	}
+	roleCreated = true
 	if _, err := adminPool.Exec(ctx, "CREATE DATABASE "+quoteIdentifier(databaseName)+" OWNER "+quoteIdentifier(roleName)); err != nil {
-		_, _ = adminPool.Exec(ctx, "DROP ROLE "+quoteIdentifier(roleName))
-		adminPool.Close()
 		t.Fatalf("create integration database: %v", err)
 	}
+	databaseCreated = true
 
 	appConfig, err := pgxpool.ParseConfig(adminDSN)
 	if err != nil {
@@ -617,27 +711,14 @@ func newPostgresHarness(t *testing.T) *postgresHarness {
 	}
 	appConfig.ConnConfig.Database = databaseName
 	appConfig.ConnConfig.User = roleName
-	appConfig.ConnConfig.Password = ""
-	pool, err := pgxpool.NewWithConfig(ctx, appConfig)
+	appConfig.ConnConfig.Password = rolePassword
+	pool, err = pgxpool.NewWithConfig(ctx, appConfig)
 	if err != nil {
 		t.Fatalf("connect integration application role: %v", err)
 	}
-	sqlDB := stdlib.OpenDB(*appConfig.ConnConfig)
+	sqlDB = stdlib.OpenDB(*appConfig.ConnConfig)
 	sqlDB.SetMaxOpenConns(1)
 	sqlDB.SetMaxIdleConns(1)
-
-	t.Cleanup(func() {
-		pool.Close()
-		_ = sqlDB.Close()
-		_, _ = adminPool.Exec(ctx, `
-			SELECT pg_terminate_backend(pid)
-			FROM pg_stat_activity
-			WHERE datname = $1 AND pid <> pg_backend_pid()
-		`, databaseName)
-		_, _ = adminPool.Exec(ctx, "DROP DATABASE IF EXISTS "+quoteIdentifier(databaseName))
-		_, _ = adminPool.Exec(ctx, "DROP ROLE IF EXISTS "+quoteIdentifier(roleName))
-		adminPool.Close()
-	})
 
 	if err := goose.SetDialect("postgres"); err != nil {
 		t.Fatalf("set Goose dialect: %v", err)
@@ -657,6 +738,17 @@ func newPostgresHarness(t *testing.T) *postgresHarness {
 	if superuser || bypassRLS {
 		t.Fatalf("integration role superuser=%t bypassrls=%t, want both false", superuser, bypassRLS)
 	}
+	var hasPassword bool
+	if err := adminPool.QueryRow(ctx, `
+		SELECT rolpassword IS NOT NULL
+		FROM pg_authid
+		WHERE rolname = $1
+	`, roleName).Scan(&hasPassword); err != nil {
+		t.Fatalf("inspect integration role password state: %v", err)
+	}
+	if !hasPassword {
+		t.Fatal("integration application role has no password")
+	}
 	return &postgresHarness{ctx: ctx, pool: pool, sqlDB: sqlDB}
 }
 
@@ -675,6 +767,25 @@ func randomHex(t *testing.T, byteCount int) string {
 
 func quoteIdentifier(value string) string {
 	return `"` + strings.ReplaceAll(value, `"`, `""`) + `"`
+}
+
+func quoteLiteral(value string) string {
+	return `'` + strings.ReplaceAll(value, `'`, `''`) + `'`
+}
+
+func cleanupAdminExec(
+	t *testing.T,
+	adminPool *pgxpool.Pool,
+	action string,
+	statement string,
+	args ...any,
+) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := adminPool.Exec(ctx, statement, args...); err != nil {
+		t.Errorf("%s: %v", action, err)
+	}
 }
 
 func withTenant(h *postgresHarness, tenantID string, fn func(context.Context, coredb.Tx) error) error {
@@ -855,24 +966,45 @@ func insertClaimEvents(
 	}
 }
 
-func waitForRowLock(t *testing.T, h *postgresHarness, backendPID int) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+func waitForRowLock(ctx context.Context, h *postgresHarness, backendPID int) error {
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
 		var waitEventType sql.NullString
-		if err := h.pool.QueryRow(h.ctx, `
+		if err := h.pool.QueryRow(ctx, `
 			SELECT wait_event_type
 			FROM pg_stat_activity
 			WHERE pid = $1
 		`, backendPID).Scan(&waitEventType); err != nil {
-			t.Fatalf("inspect losing claim lock: %v", err)
+			return err
 		}
 		if waitEventType.Valid && waitEventType.String == "Lock" {
-			return
+			return nil
 		}
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
 	}
-	t.Fatal("losing claim did not block on the task row")
+}
+
+func drainClaimResult(result <-chan error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	select {
+	case <-result:
+	case <-ctx.Done():
+	}
+}
+
+func rollbackClaimTransaction(t *testing.T, tx pgx.Tx) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+		t.Errorf("rollback claim transaction: %v", err)
+	}
 }
 
 func assertClaimProblem(
@@ -905,6 +1037,17 @@ func assertPostgresProblem(t *testing.T, err error, code ProblemCode) {
 	}
 	if problem.Code != code {
 		t.Fatalf("problem code = %s, want %s", problem.Code, code)
+	}
+}
+
+func assertPostgresErrorCode(t *testing.T, err error, code string) {
+	t.Helper()
+	var postgresError *pgconn.PgError
+	if !errors.As(err, &postgresError) {
+		t.Fatalf("error = %v, want PostgreSQL code %s", err, code)
+	}
+	if postgresError.Code != code {
+		t.Fatalf("PostgreSQL code = %s, want %s", postgresError.Code, code)
 	}
 }
 
