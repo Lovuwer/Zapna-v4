@@ -807,6 +807,113 @@ func TestMutationConfigureWaitsForSlotAndRechecksBookingFloor(t *testing.T) {
 	}
 }
 
+func TestMutationConfigureRejectsWhenEffectiveInstantPassesWhileWaitingForSlot(t *testing.T) {
+	fixture := newMutationIntegrationFixture(t, nil)
+	var databaseNow time.Time
+	if err := fixture.migratorDB.QueryRowContext(
+		fixture.ctx,
+		`SELECT clock_timestamp()`,
+	).Scan(&databaseNow); err != nil {
+		t.Fatalf("read database time before effective-instant race: %v", err)
+	}
+	location := mustKolkata(t)
+	localNow := databaseNow.In(location)
+	startsAt := localNow.Truncate(time.Minute).Add(time.Minute)
+	if startsAt.Sub(localNow) < 15*time.Second &&
+		startsAt.Add(time.Minute).Hour()*60+startsAt.Add(time.Minute).Minute() <= 22*60 {
+		startsAt = startsAt.Add(time.Minute)
+	}
+	startMinute := startsAt.Hour()*60 + startsAt.Minute()
+	if startMinute > 22*60 {
+		t.Skip("no complete later-today two-hour window remains in Asia/Kolkata")
+	}
+	effectiveFrom := time.Date(
+		startsAt.Year(),
+		startsAt.Month(),
+		startsAt.Day(),
+		0,
+		0,
+		0,
+		0,
+		location,
+	)
+	create := fixture.configureCommand(
+		ModeDelivery,
+		startMinute,
+		2,
+		nil,
+		TemplateEnabled,
+		0,
+		"configure-before-effective-instant-race-001",
+		effectiveFrom,
+	)
+	if _, err := fixture.service.ConfigureTemplate(fixture.ctx, create); err != nil {
+		t.Fatalf("create today template before effective instant: %v", err)
+	}
+	slot := slotByMode(t, fixture.materialize(), ModeDelivery)
+	baseline := fixture.readCounts()
+
+	admissionTx := fixture.beginRuntimeTx()
+	if _, err := getSlotTx(
+		fixture.ctx,
+		admissionTx,
+		fixture.scope,
+		slot.Snapshot.SlotID,
+		true,
+	); err != nil {
+		t.Fatalf("lock today slot before reconfiguration: %v", err)
+	}
+	configureDone := make(chan error, 1)
+	go func() {
+		_, err := fixture.service.ConfigureTemplate(
+			fixture.ctx,
+			fixture.configureCommand(
+				ModeDelivery,
+				startMinute,
+				3,
+				nil,
+				TemplateEnabled,
+				1,
+				"configure-during-effective-instant-race-001",
+				effectiveFrom,
+			),
+		)
+		configureDone <- err
+	}()
+	fixture.waitForLockWaiter(configureDone)
+
+	deadline := time.Now().Add(slot.Snapshot.StartsAt.Sub(databaseNow) + 5*time.Second)
+	for databaseNow.Before(slot.Snapshot.StartsAt) && time.Now().Before(deadline) {
+		if err := fixture.migratorDB.QueryRowContext(
+			fixture.ctx,
+			`SELECT clock_timestamp()`,
+		).Scan(&databaseNow); err != nil {
+			t.Fatalf("read database time while waiting for effective instant: %v", err)
+		}
+		if databaseNow.Before(slot.Snapshot.StartsAt) {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	if databaseNow.Before(slot.Snapshot.StartsAt) {
+		t.Fatalf(
+			"database time %s did not reach effective instant %s",
+			databaseNow,
+			slot.Snapshot.StartsAt,
+		)
+	}
+	if err := admissionTx.Commit(fixture.ctx); err != nil {
+		t.Fatalf("release slot lock after effective instant: %v", err)
+	}
+
+	if err := waitMutationResult(t, configureDone); !errors.Is(err, ErrConfigurationNotFuture) {
+		t.Fatalf("reconfigure after effective instant = %v, want ErrConfigurationNotFuture", err)
+	}
+	after := fixture.readCounts()
+	if after != baseline {
+		t.Fatalf("effective-instant denial durable counts before=%#v after=%#v", baseline, after)
+	}
+}
+
 func TestMutationReconfigurePreservesClosedCutoff(t *testing.T) {
 	fixture := newMutationIntegrationFixture(t, nil)
 	effectiveFrom := fixture.tomorrow()

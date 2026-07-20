@@ -395,6 +395,19 @@ func applyConfigurationTx(
 	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&databaseNow); err != nil {
 		return Template{}, fmt.Errorf("read database time after slot locks: %w", err)
 	}
+	effectiveWindow, err := FreezeWindow(
+		command.EffectiveFrom,
+		command.LocalStartMinute,
+		command.Capacity,
+		time.Duration(command.PreparationLeadMinute)*time.Minute,
+		command.Mode,
+	)
+	if err != nil {
+		return Template{}, err
+	}
+	if !effectiveWindow.StartsAt.After(databaseNow) {
+		return Template{}, ErrConfigurationNotFuture
+	}
 	for _, slot := range affected {
 		if slot.startsAt.After(databaseNow) && slot.bookedCount > command.Capacity {
 			return Template{}, ErrConfirmedOrdersPresent
