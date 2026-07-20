@@ -397,6 +397,9 @@ func TestPostgresStoreLifecycleAndConcurrency(t *testing.T) {
 	if closed.Snapshot.State != SlotClosed || closed.Snapshot.SlotVersion != 2 {
 		t.Fatalf("closed slot = %#v, want closed version 2", closed)
 	}
+	if closed.BookedCount != 1 {
+		t.Fatalf("closed booked count = %d, want preserved count 1", closed.BookedCount)
+	}
 	if !closed.Snapshot.StartsAt.Equal(original.Snapshot.StartsAt) ||
 		!closed.Snapshot.EndsAt.Equal(original.Snapshot.EndsAt) {
 		t.Fatal("closing a slot changed its frozen times")
@@ -410,6 +413,9 @@ func TestPostgresStoreLifecycleAndConcurrency(t *testing.T) {
 	}
 	if replayedClose.Snapshot.State != SlotClosed || replayedClose.Snapshot.SlotVersion != 2 {
 		t.Fatalf("stale close replay = %#v, want closed version 2", replayedClose)
+	}
+	if replayedClose.BookedCount != 1 {
+		t.Fatalf("replayed close booked count = %d, want preserved count 1", replayedClose.BookedCount)
 	}
 
 	setEventInsertPrivilege(t, ctx, migratorDB, runtimePool, false)
@@ -509,6 +515,94 @@ func TestPostgresStoreLifecycleAndConcurrency(t *testing.T) {
 		original.Snapshot.SlotID,
 	); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("same-tenant cross-outlet slot read error = %v, want ErrNotFound", err)
+	}
+	otherScopeSlot, _ := seedScopedBookingFixture(
+		t,
+		ctx,
+		migratorDB,
+		otherScope,
+		uuid.NewString(),
+		original.Snapshot.StartsAt,
+	)
+	if _, err := store.GetSlot(
+		ctx,
+		request,
+		otherScopeSlot.Snapshot.SlotID,
+	); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("reverse same-tenant cross-outlet slot read error = %v, want ErrNotFound", err)
+	}
+	if got, err := store.GetSlot(
+		ctx,
+		sameTenantOtherOutletRequest,
+		otherScopeSlot.Snapshot.SlotID,
+	); err != nil || got.Snapshot.SlotID != otherScopeSlot.Snapshot.SlotID {
+		t.Fatalf("own second-scope slot = %#v, error = %v", got, err)
+	}
+	if _, err := store.CloseSlot(
+		ctx,
+		sameTenantOtherOutletRequest,
+		original.Snapshot.SlotID,
+		original.Snapshot.SlotVersion,
+	); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("same-tenant cross-outlet close error = %v, want ErrNotFound", err)
+	}
+	withTenantError(t, ctx, runtimePool, scope.TenantID, "23503", func(ctx context.Context, tx coredb.Tx) error {
+		crossStartsAt := original.Snapshot.StartsAt.Add(4 * time.Hour)
+		_, err := tx.Exec(ctx, `
+			INSERT INTO fulfilment_window_slot (
+				slot_id,tenant_id,store_id,outlet_id,template_id,template_version,
+				local_service_date,starts_at,ends_at,mode,capacity,booked_count,
+				cutoff_at,picking_release_at,state,version
+			) VALUES ($1,$2,$3,$4,$5,1,$6,$7,$8,'delivery',2,0,$9,$10,'open',1)
+		`, uuid.NewString(), scope.TenantID, otherScope.StoreID, otherScope.OutletID,
+			original.TemplateID, crossStartsAt.In(mustKolkata(t)).Format(time.DateOnly),
+			crossStartsAt, crossStartsAt.Add(2*time.Hour),
+			crossStartsAt.Add(-time.Hour), crossStartsAt.Add(-time.Hour))
+		return err
+	})
+
+	tenantBScope := tenantscope.Scope{
+		TenantID: uuid.NewString(),
+		StoreID:  scope.StoreID,
+		OutletID: scope.OutletID,
+	}
+	seedOutlet(t, ctx, migratorDB, tenantBScope)
+	tenantBSlot, tenantBBookingID := seedScopedBookingFixture(
+		t,
+		ctx,
+		migratorDB,
+		tenantBScope,
+		orderID,
+		original.Snapshot.StartsAt,
+	)
+	tenantBRequest := storeContext{
+		Scope:     tenantBScope,
+		RequestID: uuid.NewString(),
+		ActorID:   "operator",
+	}
+	tenantBBooking, err := store.GetBookingSnapshot(ctx, tenantBRequest, orderID)
+	if err != nil {
+		t.Fatalf("get tenant B booking with shared identifiers: %v", err)
+	}
+	if tenantBBooking.BookingID != tenantBBookingID ||
+		tenantBBooking.Snapshot.SlotID != tenantBSlot.Snapshot.SlotID {
+		t.Fatalf("tenant B booking = %#v, want its own shared-order record", tenantBBooking)
+	}
+	tenantABooking, err := store.GetBookingSnapshot(ctx, request, orderID)
+	if err != nil {
+		t.Fatalf("re-read tenant A booking with shared order ID: %v", err)
+	}
+	if tenantABooking.BookingID != bookingID ||
+		tenantABooking.Snapshot.SlotID != original.Snapshot.SlotID {
+		t.Fatalf("tenant A booking = %#v, want its own shared-order record", tenantABooking)
+	}
+	if _, err := store.CloseSlot(
+		ctx,
+		tenantBRequest,
+		original.Snapshot.SlotID,
+		original.Snapshot.SlotVersion,
+	); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-tenant close error = %v, want ErrNotFound", err)
 	}
 	otherTenantRequest := request
 	otherTenantRequest.Scope.TenantID = uuid.NewString()
@@ -732,6 +826,14 @@ func seedBooking(
 		t.Fatalf("set booking seed tenant: %v", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
+		UPDATE fulfilment_window_slot
+		   SET booked_count=booked_count+1
+		 WHERE tenant_id=$1 AND store_id=$2 AND outlet_id=$3 AND slot_id=$4
+		   AND booked_count < capacity
+	`, scope.TenantID, scope.StoreID, scope.OutletID, slot.Snapshot.SlotID); err != nil {
+		t.Fatalf("seed booked slot counter: %v", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO fulfilment_window_booking (
 			booking_id, tenant_id, store_id, outlet_id, order_id, slot_id,
 			snapshot, state, version, booked_at
@@ -743,6 +845,86 @@ func seedBooking(
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit booking seed: %v", err)
 	}
+}
+
+func seedScopedBookingFixture(
+	t *testing.T,
+	ctx context.Context,
+	migratorDB *sql.DB,
+	scope tenantscope.Scope,
+	orderID string,
+	startsAt time.Time,
+) (Slot, string) {
+	t.Helper()
+	templateID := uuid.NewString()
+	slotID := uuid.NewString()
+	bookingID := uuid.NewString()
+	localStartsAt := startsAt.In(mustKolkata(t))
+	serviceDate := localStartsAt.Format(time.DateOnly)
+	localStartMinute := localStartsAt.Hour()*60 + localStartsAt.Minute()
+	snapshot := WindowSnapshot{
+		SlotID:           slotID,
+		SlotVersion:      1,
+		LocalServiceDate: serviceDate,
+		StartsAt:         startsAt,
+		EndsAt:           startsAt.Add(2 * time.Hour),
+		Mode:             ModeDelivery,
+		Capacity:         2,
+		CutoffAt:         startsAt.Add(-time.Hour),
+		PickingReleaseAt: startsAt.Add(-time.Hour),
+		State:            SlotOpen,
+		DisplayLabel:     displayLabel(startsAt, startsAt.Add(2*time.Hour)),
+	}
+	snapshotJSON, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatalf("marshal scoped booking snapshot: %v", err)
+	}
+	tx, err := migratorDB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin scoped booking fixture: %v", err)
+	}
+	defer tx.Rollback() //nolint:errcheck -- fixture result is authoritative
+	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.tenant_id',$1,true)`, scope.TenantID); err != nil {
+		t.Fatalf("set scoped booking tenant: %v", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO fulfilment_window_template (
+			template_id,tenant_id,store_id,outlet_id,version,mode,local_start_minute,
+			capacity,preparation_lead_minutes,effective_from,state,audit_reference
+		) VALUES ($1,$2,$3,$4,1,'delivery',$5,2,60,$6,'enabled',$7)
+	`, templateID, scope.TenantID, scope.StoreID, scope.OutletID,
+		localStartMinute, serviceDate, uuid.NewString()); err != nil {
+		t.Fatalf("seed scoped template: %v", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO fulfilment_window_slot (
+			slot_id,tenant_id,store_id,outlet_id,template_id,template_version,
+			local_service_date,starts_at,ends_at,mode,capacity,booked_count,
+			cutoff_at,picking_release_at,state,version
+		) VALUES ($1,$2,$3,$4,$5,1,$6,$7,$8,'delivery',2,1,$9,$10,'open',1)
+	`, slotID, scope.TenantID, scope.StoreID, scope.OutletID, templateID,
+		serviceDate, startsAt, startsAt.Add(2*time.Hour),
+		startsAt.Add(-time.Hour), startsAt.Add(-time.Hour)); err != nil {
+		t.Fatalf("seed scoped slot: %v", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO fulfilment_window_booking (
+			booking_id,tenant_id,store_id,outlet_id,order_id,slot_id,
+			snapshot,state,version,booked_at
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,'active',1,statement_timestamp())
+	`, bookingID, scope.TenantID, scope.StoreID, scope.OutletID,
+		orderID, slotID, snapshotJSON); err != nil {
+		t.Fatalf("seed scoped booking: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit scoped booking fixture: %v", err)
+	}
+	return Slot{
+		TemplateID:      templateID,
+		TemplateVersion: 1,
+		BookedCount:     1,
+		Snapshot:        snapshot,
+	}, bookingID
 }
 
 func setEventInsertPrivilege(
