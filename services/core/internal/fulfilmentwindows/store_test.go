@@ -1,0 +1,172 @@
+package fulfilmentwindows
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/zapna/core/internal/tenantscope"
+)
+
+func TestV2071MigrationShape(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join("..", "..", "migrations", "202607200071_v2_071_fulfilment_windows.sql")
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read V2-071 migration: %v", err)
+	}
+	sql := string(contents)
+	required := []string{
+		"-- +goose Up",
+		"CREATE TABLE fulfilment_window_template",
+		"CREATE TABLE fulfilment_window_slot",
+		"CREATE TABLE fulfilment_window_booking",
+		"CREATE TABLE fulfilment_window_event",
+		"ALTER TABLE fulfilment_window_template FORCE ROW LEVEL SECURITY",
+		"ALTER TABLE fulfilment_window_slot FORCE ROW LEVEL SECURITY",
+		"ALTER TABLE fulfilment_window_booking FORCE ROW LEVEL SECURITY",
+		"ALTER TABLE fulfilment_window_event FORCE ROW LEVEL SECURITY",
+		"CREATE POLICY fulfilment_window_template_tenant_isolation",
+		"CREATE POLICY fulfilment_window_slot_tenant_isolation",
+		"CREATE POLICY fulfilment_window_booking_tenant_isolation",
+		"CREATE POLICY fulfilment_window_event_tenant_isolation",
+		"CONSTRAINT fulfilment_window_slot_template_fk",
+		"CONSTRAINT fulfilment_window_booking_slot_fk",
+		"CONSTRAINT fulfilment_window_slot_counter_within_capacity",
+		"CONSTRAINT fulfilment_window_booking_release_consistent",
+		"CREATE TRIGGER fulfilment_window_template_immutable",
+		"CREATE TRIGGER fulfilment_window_booking_snapshot_immutable",
+		"CREATE TRIGGER fulfilment_window_event_append_only",
+		"-- +goose Down",
+	}
+	for _, fragment := range required {
+		if !strings.Contains(sql, fragment) {
+			t.Errorf("migration is missing %q", fragment)
+		}
+	}
+}
+
+func TestStoreValidationRejectsUntrustedScopeAndInvalidConfiguration(t *testing.T) {
+	t.Parallel()
+
+	validRequest := storeContext{
+		Scope: tenantscope.Scope{
+			TenantID: uuid.NewString(),
+			StoreID:  uuid.NewString(),
+			OutletID: uuid.NewString(),
+		},
+		RequestID: uuid.NewString(),
+		ActorID:   "operator",
+	}
+	validCommand := createTemplateVersionCommand{
+		TemplateID:            uuid.NewString(),
+		Mode:                  ModeDelivery,
+		LocalStartMinute:      600,
+		Capacity:              10,
+		PreparationLeadMinute: 60,
+		EffectiveFrom:         time.Now().AddDate(0, 0, 1),
+		State:                 TemplateEnabled,
+	}
+
+	tests := []struct {
+		name    string
+		request storeContext
+		command createTemplateVersionCommand
+		field   string
+	}{
+		{
+			name: "invalid scope",
+			request: storeContext{
+				Scope: tenantscope.Scope{
+					TenantID: "not-a-uuid",
+					StoreID:  validRequest.Scope.StoreID,
+					OutletID: validRequest.Scope.OutletID,
+				},
+				RequestID: validRequest.RequestID,
+				ActorID:   validRequest.ActorID,
+			},
+			command: validCommand,
+			field:   "scope",
+		},
+		{
+			name: "missing actor",
+			request: storeContext{
+				Scope:     validRequest.Scope,
+				RequestID: validRequest.RequestID,
+			},
+			command: validCommand,
+			field:   "actor_id",
+		},
+		{
+			name:    "negative capacity",
+			request: validRequest,
+			command: func() createTemplateVersionCommand {
+				command := validCommand
+				command.Capacity = -1
+				return command
+			}(),
+			field: "capacity",
+		},
+		{
+			name:    "invalid state",
+			request: validRequest,
+			command: func() createTemplateVersionCommand {
+				command := validCommand
+				command.State = "retired"
+				return command
+			}(),
+			field: "state",
+		},
+		{
+			name:    "negative expected version",
+			request: validRequest,
+			command: func() createTemplateVersionCommand {
+				command := validCommand
+				command.ExpectedVersion = -1
+				return command
+			}(),
+			field: "expected_version",
+		},
+	}
+
+	for _, test := range tests {
+		test := test
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			var err error
+			if test.field == "scope" || test.field == "actor_id" {
+				err = validateStoreContext(test.request)
+			} else {
+				err = validateCreateTemplateVersion(test.command)
+			}
+			validation, ok := err.(ValidationError)
+			if !ok || validation.Field != test.field {
+				t.Fatalf("validation error = %#v, want field %q", err, test.field)
+			}
+		})
+	}
+}
+
+func TestStoreDoesNotOwnBookingOrCounterWrites(t *testing.T) {
+	t.Parallel()
+
+	contents, err := os.ReadFile("store.go")
+	if err != nil {
+		t.Fatalf("read store source: %v", err)
+	}
+	source := string(contents)
+	for _, forbidden := range []string{
+		"INSERT INTO fulfilment_window_booking",
+		"UPDATE fulfilment_window_booking",
+		"booked_count = booked_count +",
+		"booked_count = booked_count -",
+	} {
+		if strings.Contains(source, forbidden) {
+			t.Errorf("Plan 03 store contains forbidden booking authority %q", forbidden)
+		}
+	}
+}
