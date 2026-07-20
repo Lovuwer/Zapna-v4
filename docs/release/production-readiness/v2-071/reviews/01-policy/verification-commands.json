@@ -1,0 +1,36 @@
+{
+  "schema_version": "v2-071-verification-commands.v1",
+  "reviewed_head_sha": "ed8229f652c64fc3792072c7d81bb471f0262d49",
+  "worker": {
+    "project": "project-af259118-12be-4c1f-ad9",
+    "zone": "asia-south1-a",
+    "instance": "zapna-v2-029-test",
+    "snapshot": "/home/jtkongogle25_gmail_com/zapna-v2-071-luna-p2-final"
+  },
+  "commands": [
+    {
+      "command": "go test ./internal/fulfilmentwindows -run \"TestDecideAdmission/pickup_rejects_negative\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "focused pickup negative-version cases passed"
+    },
+    {
+      "command": "go test ./internal/fulfilmentwindows -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "policy package passed"
+    },
+    {
+      "command": "CGO_ENABLED=1 go test -race ./internal/fulfilmentwindows -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "host-native race test passed with gcc 13.3.0"
+    },
+    {
+      "command": "git diff --check",
+      "working_directory": "repository root",
+      "exit_code": 0,
+      "summary": "no whitespace errors"
+    }
+  ]
+}
