@@ -263,7 +263,23 @@ func createTemplateVersionTx(
 	if err := lockOutletTx(ctx, tx, scope); err != nil {
 		return Template{}, err
 	}
+	template, err := insertTemplateVersionTx(ctx, tx, request, command)
+	if err != nil {
+		return Template{}, err
+	}
+	if err := appendConfigurationEventTx(ctx, tx, request, template.TemplateID); err != nil {
+		return Template{}, err
+	}
+	return template, nil
+}
 
+func insertTemplateVersionTx(
+	ctx context.Context,
+	tx db.Tx,
+	request storeContext,
+	command createTemplateVersionCommand,
+) (Template, error) {
+	scope := request.Scope
 	var future bool
 	if err := tx.QueryRow(ctx, `
 		SELECT (
@@ -307,6 +323,16 @@ func createTemplateVersionTx(
 	if err != nil {
 		return Template{}, err
 	}
+	return template, nil
+}
+
+func appendConfigurationEventTx(
+	ctx context.Context,
+	tx db.Tx,
+	request storeContext,
+	templateID string,
+) error {
+	scope := request.Scope
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO fulfilment_window_event (
 			event_id, tenant_id, store_id, outlet_id, subject_type, subject_id,
@@ -314,10 +340,10 @@ func createTemplateVersionTx(
 		) VALUES ($1,$2,$3,$4,'template',$5,'configuration','template_version_created',
 		          'operator',$6,$7,'{}'::jsonb)
 	`, uuid.NewString(), scope.TenantID, scope.StoreID, scope.OutletID,
-		template.TemplateID, request.ActorID, request.RequestID); err != nil {
-		return Template{}, fmt.Errorf("append fulfilment window configuration event: %w", err)
+		templateID, request.ActorID, request.RequestID); err != nil {
+		return fmt.Errorf("append fulfilment window configuration event: %w", err)
 	}
-	return template, nil
+	return nil
 }
 
 func materializeHorizonTx(
