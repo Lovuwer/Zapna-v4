@@ -126,8 +126,6 @@ type TaskCommand struct {
 	PickerID        string          `json:"picker_id,omitempty"`
 	ExpectedVersion int64           `json:"expected_version"`
 	OccurredAt      time.Time       `json:"occurred_at"`
-	// IsReplay is set only by the transaction owner's matching idempotency record.
-	IsReplay bool `json:"-"`
 }
 
 type Action struct {
@@ -171,7 +169,6 @@ type TaskDecision struct {
 	NextState TaskState   `json:"next_state"`
 	Events    []TaskEvent `json:"events,omitempty"`
 	Facts     []Fact      `json:"facts,omitempty"`
-	Replay    bool        `json:"replay,omitempty"`
 }
 
 type PickingInput struct {
@@ -192,6 +189,7 @@ type QueueItem struct {
 	OutletID         string         `json:"outlet_id"`
 	OrderID          string         `json:"order_id"`
 	TaskID           string         `json:"task_id"`
+	Status           TaskStatus     `json:"status"`
 	FulfilmentMode   FulfilmentMode `json:"fulfilment_mode"`
 	PickingReleaseAt time.Time      `json:"picking_release_at"`
 	Version          int64          `json:"version"`

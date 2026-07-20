@@ -5,6 +5,7 @@ type ProblemCode string
 const (
 	ProblemReleaseNotReached      ProblemCode = "picker.release_not_reached"
 	ProblemClaimConflict          ProblemCode = "picker.claim_conflict"
+	ProblemObjectNotFound         ProblemCode = "object.not_found"
 	ProblemObjectVersionConflict  ProblemCode = "object.version_conflict"
 	ProblemStateInvalidTransition ProblemCode = "state.invalid_transition"
 	ProblemPermissionDenied       ProblemCode = "permission.denied"

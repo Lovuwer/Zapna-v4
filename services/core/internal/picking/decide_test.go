@@ -86,7 +86,7 @@ func TestClaim(t *testing.T) {
 	})
 }
 
-func TestClaimContendersAndReplay(t *testing.T) {
+func TestClaimContendersAndRetry(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 7, 20, 9, 0, 0, 0, time.UTC)
@@ -110,20 +110,12 @@ func TestClaimContendersAndReplay(t *testing.T) {
 	_, err = DecideTask(now, winner.NextState, loser)
 	assertProblem(t, err, ProblemClaimConflict)
 
-	_, err = DecideTask(now, winner.NextState, first)
+	laterRetry := first
+	laterRetry.OccurredAt = now.Add(time.Minute)
+	got, err := DecideTask(laterRetry.OccurredAt, winner.NextState, laterRetry)
 	assertProblem(t, err, ProblemClaimConflict)
-
-	replay := first
-	replay.IsReplay = true
-	got, err := DecideTask(now, winner.NextState, replay)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !got.Replay || got.NextState != winner.NextState {
-		t.Fatalf("replay decision = %#v", got)
-	}
-	if len(got.Events) != 2 || got.Events[0] != winner.Events[0] || got.Events[1] != winner.Events[1] {
-		t.Fatalf("replay events differ\n got: %#v\nwant: %#v", got.Events, winner.Events)
+	if got.NextState != (TaskState{}) || len(got.Events) != 0 || len(got.Facts) != 0 {
+		t.Fatalf("same-picker retry reconstructed policy output: %#v", got)
 	}
 }
 
@@ -139,7 +131,8 @@ func TestAssignment(t *testing.T) {
 		problem ProblemCode
 	}{
 		{name: "assigned picker", state: state, action: action},
-		{name: "wrong picker", state: state, action: withPicker(action, "picker-b"), problem: ProblemPermissionDenied},
+		{name: "wrong picker", state: state, action: withPicker(action, "picker-b"), problem: ProblemObjectNotFound},
+		{name: "assignment absent", state: withoutAssignment(state), action: action, problem: ProblemObjectNotFound},
 		{name: "stale version", state: state, action: withVersion(action, 1), problem: ProblemObjectVersionConflict},
 		{name: "available task", state: withStatus(state, TaskStatusAvailable), action: action, problem: ProblemStateInvalidTransition},
 		{name: "cancelled", state: withStatus(state, TaskStatusCancelled), action: action, problem: ProblemStateInvalidTransition},
@@ -179,7 +172,7 @@ func TestCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !duplicate.Replay || len(duplicate.Events) != 0 || duplicate.NextState != decision.NextState {
+	if len(duplicate.Events) != 0 || len(duplicate.Facts) != 0 || duplicate.NextState != decision.NextState {
 		t.Fatalf("duplicate cancellation = %#v", duplicate)
 	}
 
@@ -203,5 +196,10 @@ func withVersion(action Action, version int64) Action {
 
 func withStatus(state TaskState, status TaskStatus) TaskState {
 	state.Status = status
+	return state
+}
+
+func withoutAssignment(state TaskState) TaskState {
+	state.AssignedPickerID = ""
 	return state
 }

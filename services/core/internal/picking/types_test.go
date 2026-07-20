@@ -1,6 +1,7 @@
 package picking
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -99,7 +100,7 @@ func TestPickerInputGuardsAndPrivacy(t *testing.T) {
 			mutate: func(_ *TaskState, action *Action) {
 				action.PickerID = "66666666-6666-4666-8666-666666666666"
 			},
-			problem: ProblemPermissionDenied,
+			problem: ProblemObjectNotFound,
 		},
 		{
 			name: "stale version",
@@ -136,13 +137,10 @@ func TestPickerInputGuardsAndPrivacy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, denied := range []string{"phone", "otp", "address", "amount", "note", "token", "device"} {
-		if slices.ContainsFunc(jsonObjectKeys(t, body), func(key string) bool {
-			return key == denied || len(key) > len(denied) && key[:len(denied)] == denied
-		}) {
-			t.Fatalf("input JSON exposes denied field family %q: %s", denied, body)
-		}
-	}
+	assertJSONKeys(t, body, []string{
+		"expected_version", "fulfilment_mode", "kind", "line_id", "occurred_at",
+		"order_id", "outlet_id", "picker_id", "task_id", "tenant_id",
+	})
 
 	claimState := state
 	claimState.AssignedPickerID = ""
@@ -157,14 +155,64 @@ func TestPickerInputGuardsAndPrivacy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	factBody, err := json.Marshal(decision.Facts)
+	factBody, err := json.Marshal(decision.Facts[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, denied := range []string{"phone", "otp", "address", "amount", "note", "token", "device", "free_text"} {
-		if strings.Contains(string(factBody), `"`+denied) {
-			t.Fatalf("fact JSON exposes denied field family %q: %s", denied, factBody)
+	assertJSONKeys(t, factBody, []string{
+		"expected_version", "fulfilment_mode", "occurred_at", "order_id", "outlet_id",
+		"picker_id", "result_version", "task_id", "tenant_id", "type",
+	})
+
+	piiCases := []struct {
+		field string
+		value string
+	}{
+		{field: "phone", value: "+919876543210"},
+		{field: "address", value: "12 MG Road, Bengaluru, Karnataka 560001"},
+		{field: "otp", value: "123456"},
+		{field: "device_token", value: "ExponentPushToken[fake-india-device-token]"},
+	}
+	for _, test := range piiCases {
+		test := test
+		t.Run("rejects_"+test.field, func(t *testing.T) {
+			t.Parallel()
+			payload := map[string]any{
+				"kind":             "picked",
+				"picker_id":        "55555555-5555-4555-8555-555555555555",
+				"line_id":          "77777777-7777-4777-8777-777777777777",
+				"expected_version": 2,
+				"occurred_at":      "2026-07-20T09:02:00Z",
+				test.field:         test.value,
+			}
+			payloadBody, err := json.Marshal(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var action Action
+			decoder := json.NewDecoder(bytes.NewReader(payloadBody))
+			decoder.DisallowUnknownFields()
+			if err := decoder.Decode(&action); err == nil || !strings.Contains(err.Error(), "unknown field") {
+				t.Fatalf("PII field %q was not rejected: %v", test.field, err)
+			}
+		})
+	}
+	for _, test := range piiCases {
+		for label, safeBody := range map[string][]byte{"fact": factBody, "input": body} {
+			if bytes.Contains(safeBody, []byte(test.value)) {
+				t.Fatalf("%s JSON contains fake PII value for %s: %s", label, test.field, safeBody)
+			}
 		}
+	}
+}
+
+func TestPolicyHasNoReplayAuthority(t *testing.T) {
+	t.Parallel()
+	if _, ok := reflect.TypeFor[TaskCommand]().FieldByName("IsReplay"); ok {
+		t.Fatal("TaskCommand exposes caller-controlled replay authority")
+	}
+	if _, ok := reflect.TypeFor[TaskDecision]().FieldByName("Replay"); ok {
+		t.Fatal("TaskDecision exposes policy-level replay authority")
 	}
 }
 
@@ -237,6 +285,16 @@ func jsonObjectKeys(t *testing.T, body []byte) []string {
 		keys = append(keys, key)
 	}
 	return keys
+}
+
+func assertJSONKeys(t *testing.T, body []byte, want []string) {
+	t.Helper()
+	got := jsonObjectKeys(t, body)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("JSON keys = %v, want %v: %s", got, want, body)
+	}
 }
 
 func fixturePickingState() TaskState {

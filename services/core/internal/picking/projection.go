@@ -6,10 +6,21 @@ import (
 	"time"
 )
 
+// QueueProjection assumes tasks were tenant/outlet scoped and active assignments
+// were authorized for the current actor by the transaction/query owner.
 func QueueProjection(now time.Time, tasks []Task) []QueueItem {
 	items := make([]QueueItem, 0, len(tasks))
 	for _, task := range tasks {
-		if task.Status != TaskStatusAvailable || now.Before(task.PickingReleaseAt) {
+		switch task.Status {
+		case TaskStatusAvailable:
+			if now.Before(task.PickingReleaseAt) {
+				continue
+			}
+		case TaskStatusClaimed, TaskStatusPicking:
+			if task.AssignedPickerID == "" {
+				continue
+			}
+		default:
 			continue
 		}
 		items = append(items, QueueItem{
@@ -17,6 +28,7 @@ func QueueProjection(now time.Time, tasks []Task) []QueueItem {
 			OutletID:         task.OutletID,
 			OrderID:          task.OrderID,
 			TaskID:           task.TaskID,
+			Status:           task.Status,
 			FulfilmentMode:   task.FulfilmentMode,
 			PickingReleaseAt: task.PickingReleaseAt,
 			Version:          task.Version,

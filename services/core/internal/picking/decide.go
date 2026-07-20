@@ -21,7 +21,7 @@ func PickerInput(state TaskState, action Action) (PickingInput, error) {
 		return PickingInput{}, newProblem(ProblemStateInvalidTransition)
 	}
 	if state.AssignedPickerID == "" || action.PickerID != state.AssignedPickerID {
-		return PickingInput{}, newProblem(ProblemPermissionDenied)
+		return PickingInput{}, newProblem(ProblemObjectNotFound)
 	}
 	if state.Status == TaskStatusAvailable ||
 		state.Status == TaskStatusCancelled ||
@@ -53,14 +53,6 @@ func decideClaim(now time.Time, state TaskState, command TaskCommand) (TaskDecis
 		return TaskDecision{}, newProblem(ProblemPermissionDenied)
 	}
 	if state.Status != TaskStatusAvailable {
-		if command.IsReplay && state.Status == TaskStatusPicking &&
-			command.PickerID == state.AssignedPickerID &&
-			command.ExpectedVersion+1 == state.Version {
-			decision := claimDecision(now, state, command)
-			decision.NextState = state
-			decision.Replay = true
-			return decision, nil
-		}
 		if state.Status == TaskStatusClaimed || state.Status == TaskStatusPicking {
 			return TaskDecision{}, newProblem(ProblemClaimConflict)
 		}
@@ -120,7 +112,7 @@ func claimDecision(now time.Time, state TaskState, command TaskCommand) TaskDeci
 
 func decideCancellation(now time.Time, state TaskState, command TaskCommand) (TaskDecision, error) {
 	if state.Status == TaskStatusCancelled {
-		return TaskDecision{NextState: state, Replay: true}, nil
+		return TaskDecision{NextState: state}, nil
 	}
 	if state.Version != command.ExpectedVersion {
 		return TaskDecision{}, newProblem(ProblemObjectVersionConflict)

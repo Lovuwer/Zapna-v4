@@ -30,13 +30,43 @@ func TestQueueProjection(t *testing.T) {
 	unreleased.OrderID = "order-unreleased"
 	unreleased.PickingReleaseAt = now.Add(time.Nanosecond)
 
-	claimed := task
-	claimed.TaskID = "task-claimed"
-	claimed.Status = TaskStatusPicking
+	ownClaimed := task
+	ownClaimed.TaskID = "task-own-claimed"
+	ownClaimed.OrderID = "order-claimed"
+	ownClaimed.AssignedPickerID = "picker-a"
+	ownClaimed.Status = TaskStatusClaimed
 
-	got := QueueProjection(now, []Task{later, task, unreleased, claimed, earlierOrder})
-	if len(got) != 2 {
-		t.Fatalf("queue length = %d, want 2: %#v", len(got), got)
+	ownPicking := task
+	ownPicking.TaskID = "task-own-picking"
+	ownPicking.OrderID = "order-picking"
+	ownPicking.AssignedPickerID = "picker-a"
+	ownPicking.Status = TaskStatusPicking
+
+	unassignedActive := task
+	unassignedActive.TaskID = "task-unassigned"
+	unassignedActive.OrderID = "order-unassigned"
+	unassignedActive.Status = TaskStatusPicking
+
+	terminal := task
+	terminal.TaskID = "task-terminal"
+	terminal.OrderID = "order-terminal"
+	terminal.AssignedPickerID = "picker-a"
+	terminal.Status = TaskStatusPacked
+
+	got := QueueProjection(now, []Task{
+		later, task, unreleased, unassignedActive, terminal, earlierOrder, ownPicking, ownClaimed,
+	})
+	if len(got) != 4 {
+		t.Fatalf("queue length = %d, want 4: %#v", len(got), got)
+	}
+	wantOrderIDs := []string{earlierOrder.OrderID, task.OrderID, ownClaimed.OrderID, ownPicking.OrderID}
+	wantStatuses := []TaskStatus{
+		TaskStatusAvailable, TaskStatusAvailable, TaskStatusClaimed, TaskStatusPicking,
+	}
+	for index := range got {
+		if got[index].OrderID != wantOrderIDs[index] || got[index].Status != wantStatuses[index] {
+			t.Fatalf("queue item %d = %#v, want order %q status %q", index, got[index], wantOrderIDs[index], wantStatuses[index])
+		}
 	}
 	if got[0].OrderID != earlierOrder.OrderID || got[1].OrderID != task.OrderID {
 		t.Fatalf("queue order = %#v", got)
@@ -53,8 +83,10 @@ func TestQueueProjection(t *testing.T) {
 		}
 	}
 
-	again := QueueProjection(now, []Task{task, earlierOrder})
-	if got[0].Cursor != again[0].Cursor || got[1].Cursor != again[1].Cursor {
-		t.Fatalf("cursor changed across equivalent projections: %#v vs %#v", got, again)
+	again := QueueProjection(now, []Task{task, earlierOrder, ownClaimed, ownPicking})
+	for index := range got {
+		if got[index].Cursor != again[index].Cursor {
+			t.Fatalf("cursor changed across equivalent projections: %#v vs %#v", got, again)
+		}
 	}
 }
