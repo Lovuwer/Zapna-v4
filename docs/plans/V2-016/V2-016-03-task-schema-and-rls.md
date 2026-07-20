@@ -62,7 +62,12 @@ Expected RED: migration/table absent. Never print the URL.
 1. Implement Up/Down with constraints, a release index on `(tenant_id, store_id, outlet_id, state, picking_release_at, order_id)`, forced RLS, event immutability, and deterministic cleanup.
 2. Add a two-connection claim test; exactly one update returns a row, its two events are ordered `picking.task.claimed`,`picking.task.started`, and the loser maps to `picker.claim_conflict`.
 3. Add event append, orphan/wrong-task rejection, same-tenant wrong-store/outlet, cross-tenant, and same-tenant UPDATE/DELETE denial tests.
-4. Run:
+4. Treat negative SQL tests as executable failure invariants: assert the intended
+   SQLSTATE and, when PostgreSQL supplies one, the exact constraint or trigger
+   name. A payload-size test must use an allowed key and assert
+   `picking_task_event_payload_size_check`, so a different rejected field cannot
+   make the verifier pass.
+5. Run:
 
 ```powershell
 Push-Location services/core
