@@ -238,6 +238,7 @@ Expected: unique version/name gate exits `0`; up/down/up and every constraint/RL
 ### Task 4: Prove RLS and race behavior
 
 - [ ] Integration-test two tenants with the same outlet/order UUIDs and two store/outlet scopes inside one tenant: cross-tenant and cross-store/outlet reads/writes/links fail; unset tenant context fails closed; forced RLS still applies to the tested runtime role.
+- [ ] Treat that isolation requirement as one executable matrix, not separate spot checks: seed both tenants with the same store/outlet/order UUIDs and their own slot/booking rows; seed a second real store/outlet scope inside the first tenant; prove each scope reads its own row, cross-scope `Get`/`Close` returns not-found without mutation, and a slot linked to another real scope's template fails the composite FK.
 - [ ] Test concurrent materialization produces one slot per unique key; concurrent template version creation produces one winner; close rolls back with its event on failure.
 - [ ] Test booked slot times/snapshot fields cannot be mutated by configuration APIs.
 
