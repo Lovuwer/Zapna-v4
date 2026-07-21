@@ -29,10 +29,11 @@
 - `order_root_outbox_event` accepts only `orderroot.payment_initiation.authorize.v1`, `orderroot.picking_task.cancel.v1`, and `orderroot.completion.emit.v1`; payload integrity uses canonical JSON hash and unique `(tenant_id, aggregate_id, aggregate_version, fact_type)`. Picker-unavailable availability is updated locally, not emitted. Refund obligations are durable source records in the later reserved migration, not outbox events.
 - The base migration does not add the stock rebase trigger because V2-025 has not yet published authoritative `source_observed_at`. Plan 07 alone owns the reserved additive stock-rebase migration after that contract merges; V2-024 `freshness_at` must never be substituted.
 - Commercial revisions use `version > 0`, `effective_at`, `minimum_order_subtotal_paise > 0`, non-negative delivery fee, and free threshold greater than or equal to minimum. No mutable `current` pointer exists; transaction time selects the greatest effective revision, preventing a pointer race.
-- The migration publishes `orderroot_lock_commercial_revision(tenant_id, store_id, outlet_id)`, which takes one transaction-scoped advisory lock derived from the three canonical UUID strings. Admission acquires it after quote lock; future V2-013 activation must acquire it and insert a new version—UPDATE/DELETE are trigger-rejected. The config-activation-vs-admission integration test proves a changed revision cannot slip between recheck and commit.
+- The migration publishes `orderroot_lock_commercial_revision(tenant_id, store_id, outlet_id)`, which takes one transaction-scoped advisory lock derived from the three canonical UUID strings. It is `SECURITY INVOKER`, pins `search_path` to `pg_catalog, public`, rejects missing/mismatched `app.tenant_id`, rejects callers that are not members of `zapna_core_runtime`, revokes `PUBLIC`, and grants execute only to `zapna_core_runtime`. Admission acquires it after quote lock; future V2-013 activation must acquire it and insert a new version—UPDATE/DELETE are trigger-rejected. The config-activation-vs-admission integration test proves a changed revision cannot slip between recheck and commit; ACL tests prove arbitrary/mismatched tenant calls fail before taking a lock.
 - `listing_stock_account` includes imported base, active/consumed counters, computed ATS, nullable attested source observation/provenance/version, and nullable `online_suppressed_at`, `online_suppression_reason='picker_unavailable'`, and unique source fact ID. Base/counters/ATS are `BIGINT >= 0`; cart/order/commitment/ledger line quantities are `BIGINT > 0`.
 - The migration backfills one account for every existing V2-024 snapshot but leaves `source_observed_at/provenance` null because `freshness_at` is not evidence. `orderroot_catalog_stock_projection` emits `0.000` when suppression is active or observation provenance is absent, otherwise account ATS as `N.000`; it never falls back to uncommitted imported-on-hand. Before Plan 07 approval, the V2-024/V2-025 catalog-owner worktree must switch the three reads in `internal/db/queries/v2_024_catalog.sql`, regenerate `internal/db/queries_v2_024.go`, and extend `v2_024_catalog_queries_test.go` plus catalog read tests. A reviewed V2-025 re-apply/repair supplies attested observation for legacy rows. Imports do not clear suppression.
 - All money columns are `BIGINT` paise with checked non-negative domain constraints.
+- Runtime ACLs are explicit and least-privilege, never supplied by the integration harness. Revoke all table/view privileges from `PUBLIC` and `zapna_core_runtime`, then grant `zapna_core_runtime`: `SELECT,INSERT` on immutable append-only tables (`commerce_configuration_revision`, `checkout_quote_line`, `order_applied_fact`, `order_timeline_event`, `stock_consumption_ledger`, `stock_overcommitment_exception`); `SELECT,INSERT,UPDATE` on guarded mutable tables (`customer_cart`, `checkout_quote`, `order_root`, `order_line`, `listing_stock_account`, `stock_commitment_group`, `stock_commitment`, `order_root_outbox_event`); `SELECT,INSERT,UPDATE,DELETE` on `customer_cart_line` because its parent-open trigger owns line removal; and `SELECT` on `orderroot_catalog_stock_projection`. Revoke `PUBLIC` execution from every V2-068 function; grant only the commercial-lock function to `zapna_core_runtime`. UUID application keys require no sequence grants. The integration role receives membership in `zapna_core_runtime` only and asserts the exact table/view/function ACL matrix from `pg_catalog`; blanket `ALL TABLES`, `ALL SEQUENCES`, or `ALL FUNCTIONS` test grants are forbidden.
 
 ## Tasks
 
@@ -246,7 +247,15 @@ CREATE INDEX order_root_outbox_due_queued_idx ON order_root_outbox_event(tenant_
 CREATE INDEX order_root_outbox_due_claimed_idx ON order_root_outbox_event(tenant_id,claim_expires_at,created_at,event_id) WHERE state='claimed';
 
 CREATE OR REPLACE FUNCTION orderroot_lock_commercial_revision(p_tenant_id UUID,p_store_id UUID,p_outlet_id UUID) RETURNS void
-LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(hashtextextended(p_tenant_id::text || ':' || p_store_id::text || ':' || p_outlet_id::text,68039)); END $$;
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $$
+DECLARE configured_tenant_id UUID;
+BEGIN
+  configured_tenant_id := nullif(current_setting('app.tenant_id',true),'')::uuid;
+  IF configured_tenant_id IS NULL OR configured_tenant_id <> p_tenant_id OR NOT pg_has_role(session_user,'zapna_core_runtime','MEMBER') THEN
+    RAISE EXCEPTION 'runtime role and exact tenant context required for commercial revision lock' USING ERRCODE='42501';
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended(p_tenant_id::text || ':' || p_store_id::text || ':' || p_outlet_id::text,68039));
+END $$;
 CREATE OR REPLACE FUNCTION orderroot_reject_quote_business_update() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF OLD.consumed_at IS NOT NULL OR OLD.superseded_at IS NOT NULL THEN
@@ -296,10 +305,10 @@ BEGIN
 END $$;
 CREATE TRIGGER customer_cart_guarded_update BEFORE UPDATE ON customer_cart FOR EACH ROW EXECUTE FUNCTION orderroot_guard_cart_update();
 CREATE TRIGGER customer_cart_no_delete BEFORE DELETE ON customer_cart FOR EACH ROW EXECUTE FUNCTION orderroot_reject_all_update();
-CREATE OR REPLACE FUNCTION orderroot_reject_closed_cart_line() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION orderroot_reject_closed_cart_line() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
 DECLARE c UUID; t UUID; k UUID; BEGIN
   IF TG_OP='DELETE' THEN t:=OLD.tenant_id; k:=OLD.cart_id; ELSE t:=NEW.tenant_id; k:=NEW.cart_id; END IF;
-  SELECT cart_id INTO c FROM customer_cart WHERE tenant_id=t AND cart_id=k AND closed_at IS NULL;
+  SELECT cart_id INTO c FROM public.customer_cart WHERE tenant_id=t AND cart_id=k AND closed_at IS NULL;
   IF c IS NULL THEN RAISE EXCEPTION 'closed cart lines are immutable' USING ERRCODE='23514',CONSTRAINT='customer_cart_line_parent_open'; END IF;
   IF TG_OP='DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;
 END $$;
@@ -339,6 +348,31 @@ SELECT tenant_id,store_id,outlet_id,listing_id,
        ELSE available_to_sell::text || '.000' END AS quantity_available,
   version AS stock_version
 FROM listing_stock_account;
+
+REVOKE ALL ON public.commerce_configuration_revision, public.customer_cart, public.customer_cart_line,
+  public.checkout_quote, public.checkout_quote_line, public.order_root, public.order_line,
+  public.order_applied_fact, public.order_timeline_event, public.listing_stock_account,
+  public.stock_commitment_group, public.stock_commitment, public.stock_consumption_ledger,
+  public.stock_overcommitment_exception, public.order_root_outbox_event
+  FROM PUBLIC, zapna_core_runtime;
+GRANT SELECT,INSERT ON public.commerce_configuration_revision, public.checkout_quote_line,
+  public.order_applied_fact, public.order_timeline_event, public.stock_consumption_ledger,
+  public.stock_overcommitment_exception TO zapna_core_runtime;
+GRANT SELECT,INSERT,UPDATE ON public.customer_cart, public.checkout_quote, public.order_root,
+  public.order_line, public.listing_stock_account, public.stock_commitment_group,
+  public.stock_commitment, public.order_root_outbox_event TO zapna_core_runtime;
+GRANT SELECT,INSERT,UPDATE,DELETE ON public.customer_cart_line TO zapna_core_runtime;
+REVOKE ALL ON public.orderroot_catalog_stock_projection FROM PUBLIC, zapna_core_runtime;
+GRANT SELECT ON public.orderroot_catalog_stock_projection TO zapna_core_runtime;
+
+REVOKE ALL ON FUNCTION public.orderroot_lock_commercial_revision(UUID,UUID,UUID),
+  public.orderroot_reject_quote_business_update(), public.orderroot_reject_all_update(),
+  public.orderroot_guard_root_update(), public.orderroot_guard_line_update(),
+  public.orderroot_guard_cart_update(), public.orderroot_reject_closed_cart_line(),
+  public.orderroot_guard_outbox_update(), public.orderroot_guard_commitment_group_update(),
+  public.orderroot_guard_commitment_update()
+  FROM PUBLIC, zapna_core_runtime;
+GRANT EXECUTE ON FUNCTION public.orderroot_lock_commercial_revision(UUID,UUID,UUID) TO zapna_core_runtime;
 
 DO $rls$
 DECLARE t text;
@@ -381,6 +415,11 @@ PERFORM pg_advisory_xact_lock(
 );
 ```
 
+  First prove the non-runtime role, missing tenant context, and mismatched tenant context all receive SQLSTATE `42501` and acquire no advisory lock; prove only a `zapna_core_runtime` member with exact tenant context reaches the contention assertions.
+- [ ] Add a temp-schema shadow regression for `orderroot_reject_closed_cart_line`: as the non-owner runtime member, create `pg_temp.customer_cart`, put `pg_temp` first in `search_path`, and prove mutation under a closed `public.customer_cart` still fails with `customer_cart_line_parent_open`. Inspect `pg_proc.proconfig` and the function body to prove the pinned path plus `public.customer_cart` qualification.
+- [ ] Replace integration-only blanket grants with `zapna_core_runtime` membership and exact `has_table_privilege`, `has_function_privilege`, and `information_schema.role_table_grants` assertions for the migration ACL matrix. Tests must fail if any protected table/function is public, if runtime gains `TRUNCATE/REFERENCES/TRIGGER`, if immutable tables gain `UPDATE/DELETE`, or if any sequence privilege is required/granted.
+- [ ] Add a barrier-controlled two-transaction source-fact race: two distinct orders concurrently insert the same `(tenant_id,producer,source_fact_id)` with different order coordinates. Exactly one commits; the loser reports `order_applied_fact_pkey`; both orders and every child/timeline row remain otherwise unchanged. A different producer with the same source fact ID remains independent.
+
 - [ ] Backfill accounts with null observation provenance, add `orderroot_catalog_stock_projection`, run RED/GREEN cases for unknown provenance=`0.000`, suppression=`0.000`, and valid ATS=`N.000`. Query the view as the non-owner role with missing tenant context and with the other tenant selected; both must return no cross-scope row, proving `security_invoker=true`.
 - [ ] Add the refusing Goose down block last; run the contract test that expects its exact raised exception.
 
@@ -408,5 +447,7 @@ corepack pnpm db:migration:check --report json --spec V2-068
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 git diff --check
 ```
+
+The `db:migration:check` invocation is an inherited global regression gate only. Its current CLI ignores `--spec`, so its reported check count must never be described as V2-068 validation or evidence for migration `202607200068`, RLS, ACLs, or any schema invariant. Plan 03's authoritative slice evidence is `TestMigrationContract`, the live `TestSchemaIntegration|TestForcedRLS|TestCommercialActivationSerialization` selector, and Plan 04's applied `pg_catalog` inspection. Plan 15's dedicated `v2-068-verification.ts` must bind those exact authoritative tests into the frozen candidate evidence; editing `scripts/repo/db-gate.ts` is outside Plan 03 ownership.
 
 Expected: all exit `0`, integration tests prove forced RLS and every named invariant. Missing live Postgres blocks completion. Plan 04 approval is required before merge.
