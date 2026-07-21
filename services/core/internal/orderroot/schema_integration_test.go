@@ -178,7 +178,7 @@ func TestSchemaIntegrationConstraintsAndRoundTrip(t *testing.T) {
 	pool := openOrderRootIntegrationPool(t)
 	defer pool.Close()
 	ctx := context.Background()
-	fixture := seedOrderRootFixture(t, ctx, pool)
+	fixture := seedOrderRootFixture(t, ctx)
 
 	t.Run("money quantity and uniqueness", func(t *testing.T) {
 		moneyCartID, moneyCustomerID := uuid.NewString(), uuid.NewString()
@@ -407,7 +407,7 @@ func TestSchemaIntegrationCartQuoteAndSourceIdentityGuards(t *testing.T) {
 	defer pool.Close()
 	ctx := context.Background()
 
-	cartFixture := seedOrderRootFixture(t, ctx, pool)
+	cartFixture := seedOrderRootFixture(t, ctx)
 	expectOrderRootConstraint(t, ctx, pool, cartFixture.tenantID, "checkout_quote_one_current_per_cart_idx", `
 		INSERT INTO checkout_quote
 		SELECT tenant_id,store_id,outlet_id,$3,cart_id,customer_id,version,cart_version,customer_context_version,commercial_revision,
@@ -430,7 +430,7 @@ func TestSchemaIntegrationCartQuoteAndSourceIdentityGuards(t *testing.T) {
 		UPDATE customer_cart_line SET quantity_whole_packs=3,updated_at=now() WHERE tenant_id=$1 AND cart_id=$2
 	`, cartFixture.tenantID, cartFixture.cartID)
 
-	consumed := seedOrderRootFixture(t, ctx, pool)
+	consumed := seedOrderRootFixture(t, ctx)
 	if err := execOrderRootTenant(ctx, pool, consumed.tenantID, `
 		UPDATE checkout_quote SET consumed_at=now(),consumed_order_id=$3 WHERE tenant_id=$1 AND quote_id=$2
 	`, consumed.tenantID, consumed.quoteID, consumed.orderID); err != nil {
@@ -446,7 +446,7 @@ func TestSchemaIntegrationCartQuoteAndSourceIdentityGuards(t *testing.T) {
 			consumed.tenantID, consumed.quoteID, uuid.NewString())
 	}
 
-	superseded := seedOrderRootFixture(t, ctx, pool)
+	superseded := seedOrderRootFixture(t, ctx)
 	replacementID := supersedeOrderRootQuote(t, ctx, pool, superseded)
 	expectOrderRootConstraint(t, ctx, pool, superseded.tenantID, "checkout_quote_terminal_immutable", `
 		UPDATE checkout_quote SET consumed_at=now(),consumed_order_id=$3 WHERE tenant_id=$1 AND quote_id=$2
@@ -461,7 +461,7 @@ func TestSchemaIntegrationCartQuoteAndSourceIdentityGuards(t *testing.T) {
 		t.Fatalf("current quote=%s, want replacement %s", currentQuote, replacementID)
 	}
 
-	identity := seedOrderRootFixture(t, ctx, pool)
+	identity := seedOrderRootFixture(t, ctx)
 	if err := withOrderRootTenant(ctx, pool, identity.tenantID, func(ctx context.Context, tx coredb.Tx) error {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO order_applied_fact
@@ -505,6 +505,95 @@ func TestSchemaIntegrationCartQuoteAndSourceIdentityGuards(t *testing.T) {
 	if applied != 2 || timeline != 3 || effects != 2 {
 		t.Fatalf("source identity counts applied=%d timeline=%d effects=%d, want 2/3/2", applied, timeline, effects)
 	}
+
+	raced := seedOrderRootFixture(t, ctx)
+	secondOrderID := seedSecondOrderRoot(t, ctx, pool, raced)
+	var beforeApplied, beforeTimeline, beforeLines int
+	readRaceCounts := func() (int, int, int) {
+		var appliedCount, timelineCount, lineCount int
+		if err := withOrderRootTenant(ctx, pool, raced.tenantID, func(ctx context.Context, tx coredb.Tx) error {
+			return tx.QueryRow(ctx, `
+				SELECT
+				 (SELECT count(*) FROM order_applied_fact WHERE tenant_id=$1 AND order_id IN ($2,$3)),
+				 (SELECT count(*) FROM order_timeline_event WHERE tenant_id=$1 AND order_id IN ($2,$3)),
+				 (SELECT count(*) FROM order_line WHERE tenant_id=$1 AND order_id IN ($2,$3))
+			`, raced.tenantID, raced.orderID, secondOrderID).Scan(&appliedCount, &timelineCount, &lineCount)
+		}); err != nil {
+			t.Fatalf("read source-fact race counts: %v", err)
+		}
+		return appliedCount, timelineCount, lineCount
+	}
+	beforeApplied, beforeTimeline, beforeLines = readRaceCounts()
+
+	tx1, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx1.Rollback(ctx) }()
+	tx2, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx2.Rollback(ctx) }()
+	setOrderRootTenantOnTx(t, ctx, tx1, raced.tenantID)
+	setOrderRootTenantOnTx(t, ctx, tx2, raced.tenantID)
+
+	type raceResult struct {
+		orderID string
+		err     error
+	}
+	ready := make(chan struct{}, 2)
+	start := make(chan struct{})
+	results := make(chan raceResult, 2)
+	sourceFactID := "fact:race:" + uuid.NewString()
+	run := func(tx pgx.Tx, orderID string) {
+		ready <- struct{}{}
+		<-start
+		_, err := tx.Exec(ctx, `
+			INSERT INTO order_applied_fact
+			(tenant_id,order_id,source_fact_id,producer,fact_type,source_aggregate_id,source_version,fact_fingerprint_sha256,expected_order_version,resulting_order_version,applied_at)
+			VALUES ($1,$2,$3,'v2-race','race',$2::uuid::text,1,$4,1,1,now())
+		`, raced.tenantID, orderID, sourceFactID, strings.Repeat("d", 64))
+		if err == nil {
+			err = tx.Commit(ctx)
+		} else {
+			_ = tx.Rollback(ctx)
+		}
+		results <- raceResult{orderID: orderID, err: err}
+	}
+	go run(tx1, raced.orderID)
+	go run(tx2, secondOrderID)
+	<-ready
+	<-ready
+	close(start)
+	var outcomes []raceResult
+	for len(outcomes) < 2 {
+		select {
+		case result := <-results:
+			outcomes = append(outcomes, result)
+		case <-time.After(5 * time.Second):
+			t.Fatal("source-fact race did not complete")
+		}
+	}
+	winners := 0
+	for _, outcome := range outcomes {
+		if outcome.err == nil {
+			winners++
+			continue
+		}
+		var pgErr *pgconn.PgError
+		if !errors.As(outcome.err, &pgErr) || pgErr.Code != "23505" || pgErr.ConstraintName != "order_applied_fact_pkey" {
+			t.Errorf("race loser order=%s error=%v, want order_applied_fact_pkey", outcome.orderID, outcome.err)
+		}
+	}
+	if winners != 1 {
+		t.Fatalf("source-fact race winners=%d, want 1", winners)
+	}
+	afterApplied, afterTimeline, afterLines := readRaceCounts()
+	if afterApplied != beforeApplied+1 || afterTimeline != beforeTimeline || afterLines != beforeLines {
+		t.Fatalf("race counts before=%d/%d/%d after=%d/%d/%d, want applied +1 only",
+			beforeApplied, beforeTimeline, beforeLines, afterApplied, afterTimeline, afterLines)
+	}
 }
 
 type orderRootFixture struct {
@@ -515,8 +604,38 @@ type orderRootFixture struct {
 	wantFacts                                              orderlifecycle.OrderFacts
 }
 
-func seedOrderRootFixture(t *testing.T, ctx context.Context, pool *pgxpool.Pool) orderRootFixture {
+func seedSecondOrderRoot(t *testing.T, ctx context.Context, pool *pgxpool.Pool, fixture orderRootFixture) string {
 	t.Helper()
+	customerID, cartID, quoteID, orderID, lineID := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	digest := sha256.Sum256(nil)
+	err := withOrderRootTenant(ctx, pool, fixture.tenantID, func(ctx context.Context, tx coredb.Tx) error {
+		for _, statement := range []struct {
+			query string
+			args  []any
+		}{
+			{`INSERT INTO customer_cart (tenant_id,store_id,outlet_id,cart_id,customer_id,reconciled_facts_sha256) VALUES ($1,$2,$3,$4,$5,$6)`, []any{fixture.tenantID, fixture.storeID, fixture.outletID, cartID, customerID, digest[:]}},
+			{`INSERT INTO customer_cart_line (tenant_id,store_id,outlet_id,cart_id,listing_id,quantity_whole_packs) VALUES ($1,$2,$3,$4,$5,1)`, []any{fixture.tenantID, fixture.storeID, fixture.outletID, cartID, fixture.listingID}},
+			{`INSERT INTO checkout_quote (tenant_id,store_id,outlet_id,quote_id,cart_id,customer_id,cart_version,customer_context_version,commercial_revision,fulfilment_mode,slot_id,slot_version,subtotal_paise,minimum_subtotal_paise,minimum_met,delivery_fee_paise,free_delivery_threshold_paise,total_paise,expires_at) VALUES ($1,$2,$3,$4,$5,$6,1,1,1,'delivery',$7,1,10000,5000,true,0,20000,10000,now()+interval '1 hour')`, []any{fixture.tenantID, fixture.storeID, fixture.outletID, quoteID, cartID, customerID, uuid.NewString()}},
+			{`INSERT INTO checkout_quote_line (tenant_id,store_id,outlet_id,quote_id,listing_id,display_name,pack_display,quantity_whole_packs,selling_price_paise,mrp_paise,line_subtotal_paise,catalog_version,stock_version) VALUES ($1,$2,$3,$4,$5,'Rice','1 kg',1,10000,12000,10000,1,1)`, []any{fixture.tenantID, fixture.storeID, fixture.outletID, quoteID, fixture.listingID}},
+			{`INSERT INTO order_root (tenant_id,store_id,outlet_id,order_id,customer_id,quote_id,version,legal_state,payment_state,refund_state,payment_mode,fulfilment_mode,slot_id,subtotal_paise,delivery_fee_paise,total_paise,amount_due_paise,picking_release_at,picker_task_exists,window_booked) VALUES ($1,$2,$3,$4,$5,$6,1,'confirmed','not_required','none','cod','delivery',$7,10000,0,10000,10000,now(),true,true)`, []any{fixture.tenantID, fixture.storeID, fixture.outletID, orderID, customerID, quoteID, uuid.NewString()}},
+			{`INSERT INTO order_line (tenant_id,store_id,outlet_id,order_id,line_id,listing_id,display_name,pack_display,quantity_whole_packs,selling_price_paise,mrp_paise,line_subtotal_paise,line_state) VALUES ($1,$2,$3,$4,$5,$6,'Rice','1 kg',1,10000,12000,10000,'pending')`, []any{fixture.tenantID, fixture.storeID, fixture.outletID, orderID, lineID, fixture.listingID}},
+		} {
+			if _, err := tx.Exec(ctx, statement.query, statement.args...); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("seed second valid order: %v", err)
+	}
+	return orderID
+}
+
+func seedOrderRootFixture(t *testing.T, ctx context.Context) orderRootFixture {
+	t.Helper()
+	pool := openOrderRootMigratorPool(t)
+	defer pool.Close()
 	f := orderRootFixture{
 		tenantID: uuid.NewString(), storeID: uuid.NewString(), outletID: uuid.NewString(),
 		otherOutletID: uuid.NewString(), customerID: uuid.NewString(), categoryID: uuid.NewString(),
@@ -766,6 +885,19 @@ func openOrderRootIntegrationPool(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
+func openOrderRootMigratorPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	dsn := os.Getenv("ZAPNA_TEST_MIGRATOR_DATABASE_URL")
+	if dsn == "" {
+		dsn = os.Getenv("ZAPNA_TEST_DATABASE_URL")
+	}
+	pool, err := pgxpool.New(context.Background(), dsn)
+	if err != nil {
+		t.Fatalf("connect orderroot migrator database: %v", err)
+	}
+	return pool
+}
+
 func prepareOrderRootIntegrationDatabase(runtimeDSN string) error {
 	migratorDSN := os.Getenv("ZAPNA_TEST_MIGRATOR_DATABASE_URL")
 	if migratorDSN == "" {
@@ -804,27 +936,6 @@ func prepareOrderRootIntegrationDatabase(runtimeDSN string) error {
 	}
 	if version < orderRootMigrationVersion {
 		if err := goose.UpTo(db, migrations, orderRootMigrationVersion); err != nil {
-			return err
-		}
-	}
-	runtimePool, err := pgxpool.New(ctx, runtimeDSN)
-	if err != nil {
-		return err
-	}
-	var runtimeRole string
-	if err := runtimePool.QueryRow(ctx, "SELECT current_user").Scan(&runtimeRole); err != nil {
-		runtimePool.Close()
-		return err
-	}
-	runtimePool.Close()
-	role := pgx.Identifier{runtimeRole}.Sanitize()
-	for _, grant := range []string{
-		"GRANT USAGE ON SCHEMA public TO " + role,
-		"GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO " + role,
-		"GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO " + role,
-		"GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO " + role,
-	} {
-		if _, err := db.ExecContext(ctx, grant); err != nil {
 			return err
 		}
 	}
@@ -908,7 +1019,9 @@ func withOrderRootTenant(ctx context.Context, pool *pgxpool.Pool, tenantID strin
 
 func expectOrderRootConstraint(t *testing.T, ctx context.Context, pool *pgxpool.Pool, tenantID, constraint, query string, args ...any) {
 	t.Helper()
-	err := withOrderRootTenant(ctx, pool, tenantID, func(ctx context.Context, tx coredb.Tx) error {
+	migrator := openOrderRootMigratorPool(t)
+	defer migrator.Close()
+	err := withOrderRootTenant(ctx, migrator, tenantID, func(ctx context.Context, tx coredb.Tx) error {
 		_, err := tx.Exec(ctx, query, args...)
 		return err
 	})

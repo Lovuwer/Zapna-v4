@@ -83,10 +83,15 @@ func TestMigrationContract(t *testing.T) {
 	t.Run("functions_triggers_and_view", func(t *testing.T) {
 		for _, fragment := range []string{
 			"orderroot_lock_commercial_revision",
+			"LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public",
+			"configured_tenant_id := nullif(current_setting('app.tenant_id',true),'')::uuid",
+			"pg_has_role(session_user,'zapna_core_runtime','MEMBER')",
 			"pg_advisory_xact_lock(hashtextextended(p_tenant_id::text || ':' || p_store_id::text || ':' || p_outlet_id::text,68039))",
 			"orderroot_reject_quote_business_update", "orderroot_reject_all_update",
 			"orderroot_guard_root_update", "orderroot_guard_line_update", "orderroot_guard_cart_update",
-			"orderroot_reject_closed_cart_line", "orderroot_guard_outbox_update",
+			"orderroot_reject_closed_cart_line() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public",
+			"FROM public.customer_cart WHERE tenant_id=t AND cart_id=k AND closed_at IS NULL",
+			"orderroot_guard_outbox_update",
 			"orderroot_guard_commitment_group_update", "orderroot_guard_commitment_update",
 			"CREATE VIEW orderroot_catalog_stock_projection WITH (security_invoker=true)",
 		} {
@@ -99,7 +104,7 @@ func TestMigrationContract(t *testing.T) {
 	})
 
 	t.Run("goose_statement_annotations", func(t *testing.T) {
-		const annotationPairs = 10
+		const annotationPairs = 11
 		if got := strings.Count(migration, "-- +goose StatementBegin"); got != annotationPairs {
 			t.Errorf("StatementBegin count = %d, want %d", got, annotationPairs)
 		}
@@ -107,6 +112,7 @@ func TestMigrationContract(t *testing.T) {
 			t.Errorf("StatementEnd count = %d, want %d", got, annotationPairs)
 		}
 		for _, statement := range []string{
+			"CREATE OR REPLACE FUNCTION orderroot_lock_commercial_revision(",
 			"CREATE OR REPLACE FUNCTION orderroot_reject_quote_business_update()",
 			"CREATE OR REPLACE FUNCTION orderroot_guard_root_update()",
 			"CREATE OR REPLACE FUNCTION orderroot_guard_line_update()",
@@ -118,6 +124,27 @@ func TestMigrationContract(t *testing.T) {
 			"DO $rls$",
 		} {
 			requireMigrationFragment(t, migration, "-- +goose StatementBegin "+statement)
+		}
+	})
+
+	t.Run("runtime_acl", func(t *testing.T) {
+		for _, fragment := range []string{
+			"REVOKE ALL ON public.commerce_configuration_revision, public.customer_cart, public.customer_cart_line, public.checkout_quote, public.checkout_quote_line, public.order_root, public.order_line, public.order_applied_fact, public.order_timeline_event, public.listing_stock_account, public.stock_commitment_group, public.stock_commitment, public.stock_consumption_ledger, public.stock_overcommitment_exception, public.order_root_outbox_event FROM PUBLIC, zapna_core_runtime",
+			"GRANT SELECT,INSERT ON public.commerce_configuration_revision, public.checkout_quote_line, public.order_applied_fact, public.order_timeline_event, public.stock_consumption_ledger, public.stock_overcommitment_exception TO zapna_core_runtime",
+			"GRANT SELECT,INSERT,UPDATE ON public.customer_cart, public.checkout_quote, public.order_root, public.order_line, public.listing_stock_account, public.stock_commitment_group, public.stock_commitment, public.order_root_outbox_event TO zapna_core_runtime",
+			"GRANT SELECT,INSERT,UPDATE,DELETE ON public.customer_cart_line TO zapna_core_runtime",
+			"REVOKE ALL ON public.orderroot_catalog_stock_projection FROM PUBLIC, zapna_core_runtime",
+			"GRANT SELECT ON public.orderroot_catalog_stock_projection TO zapna_core_runtime",
+			"REVOKE ALL ON FUNCTION public.orderroot_lock_commercial_revision(UUID,UUID,UUID)",
+			"FROM PUBLIC, zapna_core_runtime",
+			"GRANT EXECUTE ON FUNCTION public.orderroot_lock_commercial_revision(UUID,UUID,UUID) TO zapna_core_runtime",
+		} {
+			requireMigrationFragment(t, migration, fragment)
+		}
+		for _, forbidden := range []string{"GRANT ALL", "ALL TABLES", "ALL SEQUENCES", "ALL FUNCTIONS"} {
+			if strings.Contains(migration, forbidden) {
+				t.Errorf("migration contains forbidden blanket ACL %q", forbidden)
+			}
 		}
 	})
 
