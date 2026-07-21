@@ -288,6 +288,17 @@ var v2068FixtureBase = struct{
 
 The fixture base deliberately has no quote TTL or generated expiry. The `quote_expired` validation case constructs an already-issued quote at `Now.Add(-time.Nanosecond)` and non-expired validation cases use `Now.Add(time.Nanosecond)`; neither asserts creation duration. Plan 05 remains blocked until the approved spec amendment supplies the exact TTL and replaces those boundary-only values in quote-creation fixtures.
 
+## Execution correction: executable-fixture authority invariants
+
+The first two Plan 02 reviews classified a repeated `fixture_executability` failure. The earlier generic instruction to expand a case and then "invoke a rule" was underspecified and is stale if read as permission to implement test-local order transitions or to trust compact monetary outcomes. The corrected approach is mandatory before Plan 02 may approve:
+
+- The cart/quote executor derives line subtotal from `v2068FixtureBase.SellingPricePaise` and parsed whole-pack quantity through `checkedMultiplyPaise`; it then derives fee and total. It must reject a fixture that changes both subtotal and total consistently away from unit-price times quantity.
+- The lifecycle executor is an adapter to the merged V2-003 authority only. It builds real `orderlifecycle.OrderFacts`, `FactMetadata`, and the applicable cancellation/payment/picking/fulfilment command, calls `DecideCancellation`, `DecidePayment`, `DecidePicking`, or `DecideFulfilment`, and uses `EvaluateReorder` for reorder. It derives state, release, projection, and problem from returned decisions/effects. A local lifecycle state machine, copied transition table, or locally invented producer/guard rule is forbidden.
+- Test-only scenario selection may choose which V2-003 command to construct and may apply the compact case's explicit base overrides. It may not decide the lifecycle result. Rejection fixtures must exercise the real V2-003 version, transition, cancellation-window, and action-disabled paths.
+- Adversarial regressions must fail for a changed subtotal (even when total changes with it), fee, total, stock availability, admission state/problem, and lifecycle state/release/projection/problem. Add an authority-reuse regression that would fail if the lifecycle executor stopped invoking the named V2-003 entry points.
+
+These invariants change the repair approach rather than adding another case-name oracle. They are part of Task 4 and Task 5 acceptance.
+
 Commands carry trusted `TenantID`, `StoreID`, `OutletID`, actor/workload identity, request ID, and idempotency execution only where needed. Customer commands carry trusted `CustomerID`; bodies never supply trusted scope. Idempotent HTTP mutation results include one immutable `SealedResponse`; canonical package functions encode the exact data/problem envelope with `json.Encoder` and a trailing newline, matching V2-004 replay bytes. Handlers must write it unchanged. The job-only expiry and outbox batches are not HTTP results: the deep module owns due-order processing and outbox claim/publish/ack so jobs never query order tables. `Order` and `CheckoutQuote` freeze display name, unit price, quantity, line subtotal, fees, total, fulfilment selection snapshot, and the versions/decision IDs required by the active spec. Sensitive delivery/receiver content is represented by a merged V2-067 data fact at the adapter boundary; this plan does not invent it.
 
 ## Tasks

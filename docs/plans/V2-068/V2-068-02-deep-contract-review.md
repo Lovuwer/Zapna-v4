@@ -20,6 +20,7 @@
 
 - [ ] Verify every exported method is justified by a named route/job and no storage/transaction/provider/upstream-owned decision leaks through it.
 - [ ] Verify exact guards, problems, idempotency scopes, facts, quantity/money constraints, snapshot fields, and fixture cases against every V2-068 requirement.
+- [ ] Verify the repeated `fixture_executability` class is closed by the Plan 01 execution correction: subtotal is derived from unit paise times quantity; lifecycle outcomes come only from the exported V2-003 decisions/effects and `EvaluateReorder`; no test-local lifecycle transition authority remains; every named adversarial corruption fails.
 - [ ] Search `services/core/internal/orderroot` for duplicate lifecycle/catalog/idempotency/auth/address/serviceability/window/payment authority and forbidden Phase 1 scope.
 - [ ] Run Plan 01 verification fresh and record command, exit code, summary, commit SHA, and artifact paths in the review output.
 - [ ] Return findings first as P0–P3 with file/line, evidence, failure class, and required invariant, followed by `slice_scope_verdict: APPROVE_SLICE_SCOPE|BLOCK_SLICE_SCOPE` and `production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY`.
