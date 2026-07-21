@@ -395,6 +395,13 @@ Registry caveat: this file is an index, not implementation approval. Duplicate c
 | owner.insights.velocity.read | V2-047 | ready_but_deferred_scope | ready_for_deferred_implementation |
 | per_order_item_preference_snapshot | V2-059 | ready_for_review_not_integrator_approved | ready_for_implementation_review |
 | picker_substitution_candidate_api | V2-059 | ready_for_review_not_integrator_approved | ready_for_implementation_review |
+| picker.lines.resolve | V2-016 | ready_for_immediate_implementation | Ready for Implementation |
+| picker.orders.pack | V2-016 | ready_for_immediate_implementation | Ready for Implementation |
+| picker.orders.read | V2-016 | ready_for_immediate_implementation | Ready for Implementation |
+| picker.outlet_membership.provision | V2-026 | ready_for_immediate_implementation | Ready for Implementation |
+| picker.pickup.handoff | V2-016 | ready_for_immediate_implementation | Ready for Implementation |
+| picker.tasks.claim | V2-016 | ready_for_immediate_implementation | Ready for Implementation |
+| picker.tasks.read | V2-016 | ready_for_immediate_implementation | Ready for Implementation |
 | platform.admin_action.approve | V2-021 | dependency_or_open_question_gated | production_contract_candidate_dependency_gated |
 | platform.admin_action.request | V2-021 | dependency_or_open_question_gated | production_contract_candidate_dependency_gated |
 | platform.config.pricing.write | V2-026 | ready_for_immediate_implementation | Ready for Implementation |

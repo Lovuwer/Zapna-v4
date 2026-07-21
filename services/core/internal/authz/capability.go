@@ -45,6 +45,14 @@ const (
 	CapabilityUploadQuarantineResolve     = "upload.quarantine_resolve"
 	CapabilityUploadVariantOriginActivate = "upload.variant_origin.activate"
 	CapabilityUploadBackup                = "upload.backup"
+
+	CapabilityPickerTasksRead                 = "picker.tasks.read"
+	CapabilityPickerTasksClaim                = "picker.tasks.claim"
+	CapabilityPickerOrdersRead                = "picker.orders.read"
+	CapabilityPickerLinesResolve              = "picker.lines.resolve"
+	CapabilityPickerOrdersPack                = "picker.orders.pack"
+	CapabilityPickerPickupHandoff             = "picker.pickup.handoff"
+	CapabilityPickerOutletMembershipProvision = "picker.outlet_membership.provision"
 )
 
 type UploadCapabilitySubject string
@@ -96,6 +104,15 @@ var uploadCapabilities = [...]string{
 	CapabilityUploadVariantOriginActivate,
 	CapabilityUploadBackup,
 	CapabilityUploadQuarantineResolve,
+}
+
+var pickerCapabilities = [...]string{
+	CapabilityPickerTasksRead,
+	CapabilityPickerTasksClaim,
+	CapabilityPickerOrdersRead,
+	CapabilityPickerLinesResolve,
+	CapabilityPickerOrdersPack,
+	CapabilityPickerPickupHandoff,
 }
 
 var uploadCapabilityProvisioningMatrix = [...]UploadCapabilityProvision{
@@ -201,6 +218,11 @@ func UploadCapabilities() []string {
 	return append([]string(nil), uploadCapabilities[:]...)
 }
 
+// PickerCapabilities returns the fixed V2-016 picker grant set in contract order.
+func PickerCapabilities() []string {
+	return append([]string(nil), pickerCapabilities[:]...)
+}
+
 // UploadCapabilityProvisioningMatrix returns a deep copy of the immutable
 // least-privilege provisioning contract. Runtime authorization still requires
 // the canonical capability and object predicate; this matrix grants neither.
@@ -220,10 +242,17 @@ type Actor struct {
 	Capabilities         []string
 	MembershipTenantIDs  []string
 	AssignmentObjectIDs  []string
+	OutletScopes         []OutletScope
 	SupportCaseTenantIDs []string
 	SupportCaseObjectIDs []string
 	PlatformAdmin        bool
 	TokenExpired         bool
+}
+
+type OutletScope struct {
+	TenantID string
+	StoreID  string
+	OutletID string
 }
 
 func (a Actor) HasCapability(capability string) bool {

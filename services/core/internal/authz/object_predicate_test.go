@@ -272,3 +272,118 @@ func TestRequireCapabilityIgnoresDisplayRoleStrings(t *testing.T) {
 		t.Fatalf("display role strings must not authorize object access, got %#v", decision)
 	}
 }
+
+func TestPickerOutletMembershipRequiresExactActivePickerScope(t *testing.T) {
+	tenantID := "22222222-2222-4222-8222-222222222222"
+	actor := Actor{
+		ID:                  "11111111-1111-4111-8111-111111111111",
+		Type:                "tenant_member",
+		TenantID:            tenantID,
+		Capabilities:        []string{CapabilityPickerTasksRead, CapabilityPickerTasksClaim},
+		MembershipTenantIDs: []string{tenantID},
+		OutletScopes: []OutletScope{{
+			TenantID: tenantID,
+			StoreID:  "33333333-3333-4333-8333-333333333333",
+			OutletID: "44444444-4444-4444-8444-444444444444",
+		}},
+	}
+	object := Object{
+		ID:       "55555555-5555-4555-8555-555555555555",
+		TenantID: tenantID,
+		StoreID:  actor.OutletScopes[0].StoreID,
+		OutletID: actor.OutletScopes[0].OutletID,
+		Exists:   true,
+	}
+	for _, capability := range []string{CapabilityPickerTasksRead, CapabilityPickerTasksClaim} {
+		if decision := EvaluateObjectPredicate(actor, object, capability, PredicatePickerOutletMembership); !decision.Allowed {
+			t.Fatalf("exact picker outlet membership denied %q: %#v", capability, decision)
+		}
+	}
+
+	cases := map[string]func(*Actor, *Object){
+		"wrong actor type":   func(a *Actor, _ *Object) { a.Type = "service" },
+		"expired token":      func(a *Actor, _ *Object) { a.TokenExpired = true },
+		"missing membership": func(a *Actor, _ *Object) { a.MembershipTenantIDs = nil; a.TenantID = "" },
+		"missing capability": func(a *Actor, _ *Object) { a.Capabilities = nil },
+		"missing scope":      func(a *Actor, _ *Object) { a.OutletScopes = nil },
+		"wrong tenant":       func(_ *Actor, o *Object) { o.TenantID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" },
+		"wrong store":        func(_ *Actor, o *Object) { o.StoreID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" },
+		"wrong outlet":       func(_ *Actor, o *Object) { o.OutletID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc" },
+		"inactive object":    func(_ *Actor, o *Object) { o.SoftDeleted = true },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			candidateActor, candidateObject := actor, object
+			mutate(&candidateActor, &candidateObject)
+			decision := EvaluateObjectPredicate(candidateActor, candidateObject, CapabilityPickerTasksRead, PredicatePickerOutletMembership)
+			if decision.Allowed || decision.Code != "object.not_found" {
+				t.Fatalf("decision = %#v, want hidden object", decision)
+			}
+		})
+	}
+}
+
+func TestPickerOutletMembershipNeverReplacesClaimedTaskAssignment(t *testing.T) {
+	actor := Actor{
+		ID:                  "11111111-1111-4111-8111-111111111111",
+		Type:                "tenant_member",
+		TenantID:            "22222222-2222-4222-8222-222222222222",
+		Capabilities:        []string{CapabilityPickerOrdersPack},
+		MembershipTenantIDs: []string{"22222222-2222-4222-8222-222222222222"},
+		OutletScopes: []OutletScope{{
+			TenantID: "22222222-2222-4222-8222-222222222222",
+			StoreID:  "33333333-3333-4333-8333-333333333333",
+			OutletID: "44444444-4444-4444-8444-444444444444",
+		}},
+	}
+	claimed := Object{
+		ID:              "55555555-5555-4555-8555-555555555555",
+		TenantID:        actor.TenantID,
+		StoreID:         actor.OutletScopes[0].StoreID,
+		OutletID:        actor.OutletScopes[0].OutletID,
+		AssignedActorID: "66666666-6666-4666-8666-666666666666",
+		Exists:          true,
+	}
+	decision := EvaluateObjectPredicate(actor, claimed, CapabilityPickerOrdersPack, PredicatePickerAssignment)
+	if decision.Allowed {
+		t.Fatalf("outlet membership replaced claimed-task assignment: %#v", decision)
+	}
+}
+
+func TestPickerOutletMembershipOnlyAuthorizesQueueAndClaimCapabilities(t *testing.T) {
+	tenantID := "22222222-2222-4222-8222-222222222222"
+	actor := Actor{
+		ID:                  "11111111-1111-4111-8111-111111111111",
+		Type:                "tenant_member",
+		TenantID:            tenantID,
+		MembershipTenantIDs: []string{tenantID},
+		OutletScopes: []OutletScope{{
+			TenantID: tenantID,
+			StoreID:  "33333333-3333-4333-8333-333333333333",
+			OutletID: "44444444-4444-4444-8444-444444444444",
+		}},
+	}
+	object := Object{
+		ID:       "55555555-5555-4555-8555-555555555555",
+		TenantID: tenantID,
+		StoreID:  actor.OutletScopes[0].StoreID,
+		OutletID: actor.OutletScopes[0].OutletID,
+		Exists:   true,
+	}
+
+	for _, capability := range []string{
+		CapabilityPickerOrdersRead,
+		CapabilityPickerLinesResolve,
+		CapabilityPickerOrdersPack,
+		CapabilityPickerPickupHandoff,
+	} {
+		t.Run(capability, func(t *testing.T) {
+			candidate := actor
+			candidate.Capabilities = []string{capability}
+			decision := EvaluateObjectPredicate(candidate, object, capability, PredicatePickerOutletMembership)
+			if decision.Allowed || decision.Code != "object.not_found" {
+				t.Fatalf("outlet membership authorized claimed-operation capability %q: %#v", capability, decision)
+			}
+		})
+	}
+}

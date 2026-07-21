@@ -7,6 +7,7 @@ const (
 	PredicateCustomerOwnership                   = "customer_ownership"
 	PredicateOperatorTenantMembership            = "operator_tenant_membership"
 	PredicatePickerAssignment                    = "picker_assignment"
+	PredicatePickerOutletMembership              = "picker_outlet_membership"
 	PredicateRiderAssignment                     = "rider_assignment"
 	PredicateOwnerCapability                     = "owner_capability"
 	PredicateSupportCaseAccess                   = "support_case_access"
@@ -43,6 +44,9 @@ type Decision struct {
 func EvaluateObjectPredicate(actor Actor, object Object, capability string, predicate string) Decision {
 	if predicate == PredicateTenantUploadScopeOrExactSupportCase {
 		return evaluateTenantUploadScopeOrExactSupportCase(actor, object, capability)
+	}
+	if predicate == PredicatePickerOutletMembership {
+		return evaluatePickerOutletMembership(actor, object, capability)
 	}
 	if err := RequireCapability(actor, capability); err != nil {
 		return deny(err.Error(), "authorization.capability.denied", nil)
@@ -104,6 +108,21 @@ func EvaluateObjectPredicate(actor Actor, object Object, capability string, pred
 	return deny("permission.denied", "authorization.object.denied", map[string]any{
 		"predicate": predicate,
 	})
+}
+
+func evaluatePickerOutletMembership(actor Actor, object Object, capability string) Decision {
+	if (capability != CapabilityPickerTasksRead && capability != CapabilityPickerTasksClaim) ||
+		actor.Type != "tenant_member" || RequireCapability(actor, capability) != nil ||
+		!object.Exists || object.SoftDeleted || !actor.HasTenantMembership(object.TenantID) ||
+		object.StoreID == "" || object.OutletID == "" {
+		return hidden(object)
+	}
+	for _, scope := range actor.OutletScopes {
+		if scope.TenantID == object.TenantID && scope.StoreID == object.StoreID && scope.OutletID == object.OutletID {
+			return allow("authorization.picker_outlet_membership.allowed")
+		}
+	}
+	return hidden(object)
 }
 
 func actorCanCrossTenant(actor Actor, object Object, predicate string) bool {

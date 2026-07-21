@@ -181,3 +181,36 @@ func TestUploadCapabilityProvisioningMatrixReturnsDeepCopy(t *testing.T) {
 		t.Fatalf("UploadCapabilityProvisioningMatrix() shared mutable state: %#v", second[0])
 	}
 }
+
+func TestPickerCapabilitiesAreExactAndCopied(t *testing.T) {
+	want := []string{
+		"picker.tasks.read",
+		"picker.tasks.claim",
+		"picker.orders.read",
+		"picker.lines.resolve",
+		"picker.orders.pack",
+		"picker.pickup.handoff",
+	}
+	constants := []string{
+		CapabilityPickerTasksRead,
+		CapabilityPickerTasksClaim,
+		CapabilityPickerOrdersRead,
+		CapabilityPickerLinesResolve,
+		CapabilityPickerOrdersPack,
+		CapabilityPickerPickupHandoff,
+	}
+	if !reflect.DeepEqual(constants, want) {
+		t.Fatalf("picker capability constants = %#v, want %#v", constants, want)
+	}
+	if CapabilityPickerOutletMembershipProvision != "picker.outlet_membership.provision" {
+		t.Fatalf("management capability = %q", CapabilityPickerOutletMembershipProvision)
+	}
+	if got := PickerCapabilities(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("PickerCapabilities() = %#v, want %#v", got, want)
+	}
+	got := PickerCapabilities()
+	got[0] = "tampered"
+	if second := PickerCapabilities(); second[0] != CapabilityPickerTasksRead {
+		t.Fatalf("PickerCapabilities() shared mutable state: %#v", second)
+	}
+}
