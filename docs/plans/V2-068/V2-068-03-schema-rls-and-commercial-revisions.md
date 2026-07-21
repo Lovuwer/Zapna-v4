@@ -42,6 +42,8 @@ After every migration-contract micro-step run `Push-Location services/core; go t
 
 The executor copies this body into the reserved migration and lets the RED tests drive one statement at a time. Constraint, index, function, trigger, view, and policy names are exact. UUIDs are application supplied; timestamps use the database clock. The later context/refund/rebase migrations add their own columns/tables and do not rewrite this file.
 
+Goose execution annotations are transport syntax, not changes to the SQL contract. Wrap every multiline PL/pgSQL function body and `DO` body that contains internal semicolons with `-- +goose StatementBegin` immediately before its `CREATE ... FUNCTION` or `DO` statement and `-- +goose StatementEnd` immediately after that complete statement. Do not change, split, reorder, or omit any SQL statement inside the annotated body. The migration contract test must require balanced annotations, and the live integration RED/GREEN must prove Goose applies the complete function/`DO` bodies without SQLSTATE `42601`.
+
 ```sql
 -- +goose Up
 CREATE TABLE commerce_configuration_revision (
