@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"sort"
 	"strings"
@@ -46,10 +47,13 @@ var requiredRequestLogFields = []string{
 
 const runtimeStorefrontLogLimit = 256
 
-var runtimeStorefrontLogs struct {
+type runtimeLogBuffer struct {
 	mu   sync.Mutex
 	logs []map[string]string
 }
+
+var runtimeStorefrontLogs runtimeLogBuffer
+var runtimeImportParserLogs runtimeLogBuffer
 
 var requiredAuthStepUpLogFields = []string{
 	"timestamp",
@@ -137,12 +141,22 @@ var (
 	safeSymbolPattern           = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,96}$`)
 	safeTraceparentPattern      = regexp.MustCompile(`^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$`)
 	safeRequestIDPattern        = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+	safeParserDigestPrefix      = regexp.MustCompile(`^sha256:[0-9a-f]{8,16}$`)
 	uploadSensitiveKeyPattern   = regexp.MustCompile(`(?i)(?:storage|object|bucket|key|url|policy|form|aws|credential|signature|token|filename|checksum|sha(?:256)?|row|cell|scanner|provider|threat|exif|xmp|iptc|actor|session|tenant|store|outlet|upload_id)`)
 	uploadSensitiveValuePattern = regexp.MustCompile(`(?i)(?:https?://|x-amz-|\bAKIA[0-9A-Z]{16}\b|\b[0-9a-f]{64}\b|\bClamAV\s|\bFOUND\b|Eicar|GPSLatitude|<\?xml|PK\x03\x04)`)
 )
 
 var uploadTelemetryFields = setOf("event_name", "kind", "state", "result", "problem_code", "env", "request_id", "traceparent", "alert")
 var uploadTelemetryEvents = setOf("upload.create", "upload.finalize", "upload.readiness", "upload.cancel", "upload.scan", "upload.process", "upload.quarantine")
+var importParserTelemetryFields = setOf(
+	"event_name", "request_id", "traceparent", "parse_run_ref", "upload_ref", "parser_version",
+	"state", "code", "result", "row_count_physical", "row_count_staged", "row_count_error",
+	"duration_ms", "digest_prefix",
+)
+var importParserTelemetryEvents = setOf(
+	"import_parser.run", "import_parser.worker", "import_parser.security", "import_parser.idempotency",
+	"import_parser.emergency_cancel", "import_parser.sample_scrub", "import_parser.handoff",
+)
 
 func ValidateUploadTelemetryFields(fields map[string]string) error {
 	if len(fields) == 0 {
@@ -212,6 +226,66 @@ func uploadTelemetryFieldValueAllowed(key string, value string) bool {
 	}
 }
 
+func ValidateImportParserTelemetryFields(fields map[string]string) error {
+	if len(fields) == 0 {
+		return errors.New("import parser telemetry fields are required")
+	}
+	for key, value := range fields {
+		key = strings.TrimSpace(key)
+		value = strings.TrimSpace(value)
+		if _, allowed := importParserTelemetryFields[key]; !allowed {
+			return fmt.Errorf("import parser telemetry field %q is forbidden", key)
+		}
+		if value == "" || ContainsUnsafeTelemetryValue(value) || !importParserTelemetryFieldValueAllowed(key, value) {
+			return fmt.Errorf("import parser telemetry field %q contains private or unbounded data", key)
+		}
+	}
+	for _, required := range []string{"event_name", "request_id"} {
+		if strings.TrimSpace(fields[required]) == "" {
+			return fmt.Errorf("import parser telemetry field %q is required", required)
+		}
+	}
+	return nil
+}
+
+func importParserTelemetryFieldValueAllowed(key, value string) bool {
+	switch key {
+	case "event_name":
+		_, ok := importParserTelemetryEvents[value]
+		return ok
+	case "request_id":
+		return safeRequestIDPattern.MatchString(value) || value == "unavailable"
+	case "traceparent":
+		return safeTraceparentPattern.MatchString(value)
+	case "parse_run_ref":
+		return safeImportParserScopedRef("parse_run", value)
+	case "upload_ref":
+		return safeImportParserScopedRef("upload", value)
+	case "parser_version":
+		return safeSymbolPattern.MatchString(value)
+	case "state":
+		_, ok := importParserMetricStates[value]
+		return ok
+	case "code":
+		_, ok := importParserMetricCodes[value]
+		return ok
+	case "result":
+		_, ok := importParserMetricResults[value]
+		return ok
+	case "row_count_physical", "row_count_staged", "row_count_error", "duration_ms":
+		return isNonNegativeInteger(value)
+	case "digest_prefix":
+		return safeParserDigestPrefix.MatchString(value)
+	default:
+		return false
+	}
+}
+
+func safeImportParserScopedRef(kind, value string) bool {
+	id, ok := strings.CutPrefix(value, kind+":")
+	return ok && safeRequestIDPattern.MatchString(id)
+}
+
 func CompleteRequestLogFields() map[string]string {
 	return map[string]string{
 		"timestamp":                 "2026-06-28T00:00:00Z",
@@ -278,37 +352,67 @@ func RecordStorefrontLog(fields map[string]string) error {
 	if err := ValidateRequestLogFields(scrubbed); err != nil {
 		return err
 	}
-	copied := make(map[string]string, len(scrubbed))
-	for key, value := range scrubbed {
-		copied[key] = value
-	}
-	runtimeStorefrontLogs.mu.Lock()
-	runtimeStorefrontLogs.logs = append(runtimeStorefrontLogs.logs, copied)
-	if len(runtimeStorefrontLogs.logs) > runtimeStorefrontLogLimit {
-		runtimeStorefrontLogs.logs = append([]map[string]string(nil), runtimeStorefrontLogs.logs[len(runtimeStorefrontLogs.logs)-runtimeStorefrontLogLimit:]...)
-	}
-	runtimeStorefrontLogs.mu.Unlock()
+	appendRuntimeLog(&runtimeStorefrontLogs, scrubbed)
 	return nil
 }
 
 func RuntimeStorefrontLogFields() []map[string]string {
-	runtimeStorefrontLogs.mu.Lock()
-	defer runtimeStorefrontLogs.mu.Unlock()
-	result := make([]map[string]string, len(runtimeStorefrontLogs.logs))
-	for i, fields := range runtimeStorefrontLogs.logs {
-		copied := make(map[string]string, len(fields))
-		for key, value := range fields {
-			copied[key] = value
-		}
-		result[i] = copied
+	return runtimeLogFields(&runtimeStorefrontLogs)
+}
+
+func ResetStorefrontRuntimeLogsForTest() {
+	resetRuntimeLogs(&runtimeStorefrontLogs)
+}
+
+func RecordImportParserLogFields(fields map[string]string) error {
+	if err := ValidateImportParserTelemetryFields(fields); err != nil {
+		return err
+	}
+	appendRuntimeLog(&runtimeImportParserLogs, fields)
+	slog.Info("import_parser_event", sortedSlogArgs(fields)...)
+	return nil
+}
+
+func RuntimeImportParserLogFields() []map[string]string {
+	return runtimeLogFields(&runtimeImportParserLogs)
+}
+
+func ResetImportParserRuntimeLogsForTest() {
+	resetRuntimeLogs(&runtimeImportParserLogs)
+}
+
+func appendRuntimeLog(buffer *runtimeLogBuffer, fields map[string]string) {
+	copied := cloneRuntimeLogFields(fields)
+	buffer.mu.Lock()
+	buffer.logs = append(buffer.logs, copied)
+	if len(buffer.logs) > runtimeStorefrontLogLimit {
+		buffer.logs = append([]map[string]string(nil), buffer.logs[len(buffer.logs)-runtimeStorefrontLogLimit:]...)
+	}
+	buffer.mu.Unlock()
+}
+
+func runtimeLogFields(buffer *runtimeLogBuffer) []map[string]string {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	result := make([]map[string]string, len(buffer.logs))
+	for i, fields := range buffer.logs {
+		result[i] = cloneRuntimeLogFields(fields)
 	}
 	return result
 }
 
-func ResetStorefrontRuntimeLogsForTest() {
-	runtimeStorefrontLogs.mu.Lock()
-	defer runtimeStorefrontLogs.mu.Unlock()
-	runtimeStorefrontLogs.logs = nil
+func resetRuntimeLogs(buffer *runtimeLogBuffer) {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	buffer.logs = nil
+}
+
+func cloneRuntimeLogFields(fields map[string]string) map[string]string {
+	copied := make(map[string]string, len(fields))
+	for key, value := range fields {
+		copied[key] = value
+	}
+	return copied
 }
 
 func CompleteAPIVersioningLogFields() map[string]string {

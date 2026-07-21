@@ -1,0 +1,2076 @@
+{
+  "schema_version": "gate-output.v1",
+  "gate": "source-truth:forbidden-scope",
+  "gate_id": "source-truth-forbidden-scope",
+  "status_check_name": "source-truth-forbidden-scope",
+  "command": "/usr/local/bin/node <repo>/scripts/repo/source-truth-forbidden-scope-gate.ts -- --spec V2-033 --report json",
+  "exit_code": 0,
+  "result": "passed",
+  "mode": "blocking",
+  "status": "pass",
+  "generated_at": "2026-07-19T03:34:32.485Z",
+  "started_at": "2026-07-19T03:34:32.485Z",
+  "ended_at": "2026-07-19T03:34:32.485Z",
+  "duration_ms": 0,
+  "commit_sha": "7327aa87569f3cb2dae31327464fc4173702e2f2",
+  "branch": "local",
+  "ci_run_id": "local",
+  "correlation_id": "local-source-truth:forbidden-scope",
+  "owner": "Platform/SRE",
+  "artifacts": [
+    {
+      "path": "docs/plans/V2-033",
+      "privacy_classification": "internal_operational"
+    },
+    {
+      "path": "services/core/internal/importparser",
+      "privacy_classification": "internal_operational"
+    }
+  ],
+  "errors": [],
+  "privacy_classification": "internal_operational",
+  "owner_resolution_pending": false,
+  "summary": {
+    "passed": 76,
+    "failed": 0,
+    "warnings": 0
+  },
+  "checks": [
+    {
+      "code": "SOURCE-TRUTH-V2-033-SCAN-SURFACE",
+      "status": "pass",
+      "message": "V2-033 forbidden-scope scanned 74 exact active files across 10 groups.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-00-plan-index.md",
+        "docs/plans/V2-033/V2-033-01-schema-rls-immutable-staging.md",
+        "docs/plans/V2-033/V2-033-01A-state-finalization-verifier-hardening.md",
+        "docs/plans/V2-033/V2-033-01B-state-finalization-verifier-hardening-review.md",
+        "docs/plans/V2-033/V2-033-01C-raw-evidence-database-privileges.md",
+        "docs/plans/V2-033/V2-033-01D-raw-evidence-database-privileges-review.md",
+        "docs/plans/V2-033/V2-033-01E-sql-contract-deep-module.md",
+        "docs/plans/V2-033/V2-033-01F-sql-contract-deep-module-review.md",
+        "docs/plans/V2-033/V2-033-01G-sql-contract-source-reparse-grammar-hardening.md",
+        "docs/plans/V2-033/V2-033-01H-sql-contract-source-reparse-grammar-hardening-review.md",
+        "docs/plans/V2-033/V2-033-02-schema-rls-immutable-staging-review.md",
+        "docs/plans/V2-033/V2-033-02A-current-source-sql-contract-verifier-repair.md",
+        "docs/plans/V2-033/V2-033-02B-current-source-sql-contract-verifier-review.md",
+        "docs/plans/V2-033/V2-033-03-parser-domain-normalization-guards.md",
+        "docs/plans/V2-033/V2-033-04-parser-domain-normalization-guards-review.md",
+        "docs/plans/V2-033/V2-033-05-csv-streaming-parser-fixtures.md",
+        "docs/plans/V2-033/V2-033-06-csv-streaming-parser-fixtures-review.md",
+        "docs/plans/V2-033/V2-033-07-xlsx-safety-streaming-parser.md",
+        "docs/plans/V2-033/V2-033-08-xlsx-safety-streaming-parser-review.md",
+        "docs/plans/V2-033/V2-033-09-parse-start-api-upload-readiness.md",
+        "docs/plans/V2-033/V2-033-10-parse-start-api-upload-readiness-review.md",
+        "docs/plans/V2-033/V2-033-11-parse-worker-atomic-finalization-recovery.md",
+        "docs/plans/V2-033/V2-033-12-parse-worker-atomic-finalization-recovery-review.md",
+        "docs/plans/V2-033/V2-033-13-parse-summary-staged-row-read-apis.md",
+        "docs/plans/V2-033/V2-033-14-parse-summary-staged-row-read-apis-review.md",
+        "docs/plans/V2-033/V2-033-15-scrubbed-sample-staged-handoff-contracts.md",
+        "docs/plans/V2-033/V2-033-16-scrubbed-sample-staged-handoff-contracts-review.md",
+        "docs/plans/V2-033/V2-033-17-openapi-generated-client-forbidden-scope-gates.md",
+        "docs/plans/V2-033/V2-033-18-openapi-generated-client-forbidden-scope-gates-review.md",
+        "docs/plans/V2-033/V2-033-19-observability-privacy-rollback-evidence.md",
+        "docs/plans/V2-033/V2-033-20-observability-privacy-rollback-evidence-review.md",
+        "docs/plans/V2-033/V2-033-21-independent-production-readiness-review.md",
+        "docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md",
+        "package.json",
+        "packages/api-client-ts/openapi-client-manifest.json",
+        "packages/api-client-ts/src/generated/core.ts",
+        "packages/api-contracts/openapi/core-service.v1.openapi.json",
+        "packages/api-contracts/openapi/core.v1.json",
+        "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+        "scripts/repo/fixtures/v2-033/forbidden-parser-authority.invalid.md",
+        "services/core/cmd/core/main.go",
+        "services/core/go.mod",
+        "services/core/internal/api/openapi.go",
+        "services/core/internal/api/route_record.go",
+        "services/core/internal/db/queries_v2_033.go",
+        "services/core/internal/db/queries/v2_033_import_parser.sql",
+        "services/core/internal/httpserver/server.go",
+        "services/core/internal/importparser/csv_parser.go",
+        "services/core/internal/importparser/decoder.go",
+        "services/core/internal/importparser/enqueue_river.go",
+        "services/core/internal/importparser/enqueue.go",
+        "services/core/internal/importparser/guards.go",
+        "services/core/internal/importparser/handlers_handoff.go",
+        "services/core/internal/importparser/handlers_read.go",
+        "services/core/internal/importparser/handlers_start.go",
+        "services/core/internal/importparser/hash.go",
+        "services/core/internal/importparser/header_dictionary.go",
+        "services/core/internal/importparser/normalize.go",
+        "services/core/internal/importparser/observability.go",
+        "services/core/internal/importparser/problems.go",
+        "services/core/internal/importparser/read_store.go",
+        "services/core/internal/importparser/scrub.go",
+        "services/core/internal/importparser/seekable_spool.go",
+        "services/core/internal/importparser/state.go",
+        "services/core/internal/importparser/types.go",
+        "services/core/internal/importparser/upload_reader.go",
+        "services/core/internal/importparser/worker_store.go",
+        "services/core/internal/importparser/worker.go",
+        "services/core/internal/importparser/xlsx_parser.go",
+        "services/core/internal/importparser/xlsx_safety.go",
+        "services/core/migrations/202607110033_v2_033_import_parser.sql",
+        "services/core/migrations/202607110034_v2_033_parse_route_seed.sql",
+        "services/core/migrations/202607160033_v2_033_parse_worker.sql",
+        "services/core/migrations/202607180031_v2_033_route_registry_seed.sql"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "scan_groups": [
+          "active_plans",
+          "active_spec",
+          "dependency_manifests",
+          "fixtures",
+          "generated_clients",
+          "implementation",
+          "migrations",
+          "openapi",
+          "route_records",
+          "runtime_config"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-00-plan-index.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-00-plan-index.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-01-schema-rls-immutable-staging.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-01-schema-rls-immutable-staging.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-01A-state-finalization-verifier-hardening.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-01A-state-finalization-verifier-hardening.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-01B-state-finalization-verifier-hardening-review.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-01B-state-finalization-verifier-hardening-review.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-01C-raw-evidence-database-privileges.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-01C-raw-evidence-database-privileges.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-01D-raw-evidence-database-privileges-review.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-01D-raw-evidence-database-privileges-review.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-01E-sql-contract-deep-module.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-01E-sql-contract-deep-module.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-01F-sql-contract-deep-module-review.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-01F-sql-contract-deep-module-review.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-01G-sql-contract-source-reparse-grammar-hardening.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-01G-sql-contract-source-reparse-grammar-hardening.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-01H-sql-contract-source-reparse-grammar-hardening-review.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-01H-sql-contract-source-reparse-grammar-hardening-review.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-02-schema-rls-immutable-staging-review.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-02-schema-rls-immutable-staging-review.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-02A-current-source-sql-contract-verifier-repair.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-02A-current-source-sql-contract-verifier-repair.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-02B-current-source-sql-contract-verifier-review.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-02B-current-source-sql-contract-verifier-review.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-03-parser-domain-normalization-guards.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-03-parser-domain-normalization-guards.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-04-parser-domain-normalization-guards-review.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-04-parser-domain-normalization-guards-review.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-05-csv-streaming-parser-fixtures.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-05-csv-streaming-parser-fixtures.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-06-csv-streaming-parser-fixtures-review.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-06-csv-streaming-parser-fixtures-review.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-07-xlsx-safety-streaming-parser.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-07-xlsx-safety-streaming-parser.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-08-xlsx-safety-streaming-parser-review.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-08-xlsx-safety-streaming-parser-review.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-09-parse-start-api-upload-readiness.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-09-parse-start-api-upload-readiness.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-10-parse-start-api-upload-readiness-review.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-10-parse-start-api-upload-readiness-review.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-11-parse-worker-atomic-finalization-recovery.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-11-parse-worker-atomic-finalization-recovery.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-12-parse-worker-atomic-finalization-recovery-review.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-12-parse-worker-atomic-finalization-recovery-review.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-13-parse-summary-staged-row-read-apis.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-13-parse-summary-staged-row-read-apis.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-14-parse-summary-staged-row-read-apis-review.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-14-parse-summary-staged-row-read-apis-review.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-15-scrubbed-sample-staged-handoff-contracts.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-15-scrubbed-sample-staged-handoff-contracts.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-16-scrubbed-sample-staged-handoff-contracts-review.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-16-scrubbed-sample-staged-handoff-contracts-review.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-17-openapi-generated-client-forbidden-scope-gates.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-17-openapi-generated-client-forbidden-scope-gates.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-18-openapi-generated-client-forbidden-scope-gates-review.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-18-openapi-generated-client-forbidden-scope-gates-review.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-19-observability-privacy-rollback-evidence.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-19-observability-privacy-rollback-evidence.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-20-observability-privacy-rollback-evidence-review.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-20-observability-privacy-rollback-evidence-review.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-21-independent-production-readiness-review.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-21-independent-production-readiness-review.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "package.json contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "package.json"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "packages/api-client-ts/openapi-client-manifest.json contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-client-ts/openapi-client-manifest.json"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "packages/api-client-ts/src/generated/core.ts contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-client-ts/src/generated/core.ts"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "packages/api-contracts/openapi/core-service.v1.openapi.json contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-contracts/openapi/core-service.v1.openapi.json"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "packages/api-contracts/openapi/core.v1.json contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-contracts/openapi/core.v1.json"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "packages/api-contracts/openapi/storefront-api.v1.openapi.json contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "packages/api-contracts/openapi/storefront-api.v1.openapi.json"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "scripts/repo/fixtures/v2-033/forbidden-parser-authority.invalid.md is historical or explicit negative evidence outside the active V2-033 scan surface.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "scripts/repo/fixtures/v2-033/forbidden-parser-authority.invalid.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope"
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/cmd/core/main.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/cmd/core/main.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/go.mod contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/go.mod"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/api/openapi.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/api/openapi.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/api/route_record.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/api/route_record.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/db/queries_v2_033.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/db/queries_v2_033.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/db/queries/v2_033_import_parser.sql contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/db/queries/v2_033_import_parser.sql"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/httpserver/server.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/httpserver/server.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/csv_parser.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/csv_parser.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/decoder.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/decoder.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/enqueue_river.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/enqueue_river.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/enqueue.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/enqueue.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/guards.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/guards.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/handlers_handoff.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/handlers_handoff.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/handlers_read.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/handlers_read.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/handlers_start.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/handlers_start.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/hash.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/hash.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/header_dictionary.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/header_dictionary.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/normalize.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/normalize.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/observability.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/observability.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/problems.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/problems.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/read_store.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/read_store.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/scrub.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/scrub.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/seekable_spool.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/seekable_spool.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/state.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/state.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/types.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/types.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/upload_reader.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/upload_reader.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/worker_store.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/worker_store.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/worker.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/worker.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/xlsx_parser.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/xlsx_parser.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/xlsx_safety.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/xlsx_safety.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/migrations/202607110033_v2_033_import_parser.sql contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202607110033_v2_033_import_parser.sql"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/migrations/202607110034_v2_033_parse_route_seed.sql contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202607110034_v2_033_parse_route_seed.sql"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/migrations/202607160033_v2_033_parse_worker.sql contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202607160033_v2_033_parse_worker.sql"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/migrations/202607180031_v2_033_route_registry_seed.sql contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/migrations/202607180031_v2_033_route_registry_seed.sql"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-INVALID-FIXTURE",
+      "status": "pass",
+      "message": "scripts/repo/fixtures/v2-033/forbidden-parser-authority.invalid.md proves required forbidden parser authority is rejected.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "scripts/repo/fixtures/v2-033/forbidden-parser-authority.invalid.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_classes": [
+          "adapter_registry_or_certification",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write",
+          "forbidden_parser_format",
+          "frappe_family",
+          "legacy_erp_import_contract",
+          "live_erp_pos_tally",
+          "local_agent",
+          "odbc",
+          "v2_048_dependency",
+          "writeback"
+        ]
+      }
+    }
+  ],
+  "spec_id": "V2-033"
+}

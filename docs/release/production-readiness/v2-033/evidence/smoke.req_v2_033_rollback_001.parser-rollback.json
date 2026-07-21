@@ -1,0 +1,128 @@
+{
+  "schema_version": "production-smoke-result.v1",
+  "spec_id": "V2-033",
+  "window": "v2-033-staging-candidate-001",
+  "environment": "staging",
+  "mode": "parser-rollback",
+  "actor_role": "role:sre_oncall",
+  "request_id": "req_v2_033_rollback_001",
+  "result": "failed",
+  "checked_at": "2026-07-19T03:22:21.439Z",
+  "privacy_classification": "internal_operational",
+  "artifact_path": "docs/release/production-readiness/v2-033/evidence/smoke.req_v2_033_rollback_001.parser-rollback.json",
+  "artifacts": [
+    "docs/release/production-readiness/v2-033/evidence/smoke.req_v2_033_rollback_001.parser-rollback.json"
+  ],
+  "checks": [
+    {
+      "code": "V2-033-ROLLBACK-MODE",
+      "status": "pass",
+      "message": "Parser rollback mode selected.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "protected:v2-033-external-evidence/rollback"
+      ]
+    },
+    {
+      "code": "V2-033-ROLLBACK-TRUSTED-STAGING",
+      "status": "fail",
+      "message": "Parser rollback requires the protected external signed manifest and trust root.",
+      "owner": "Platform/SRE",
+      "action": "Parser rollback requires the protected external signed manifest and trust root.",
+      "paths": [
+        "protected:v2-033-external-evidence/rollback"
+      ]
+    },
+    {
+      "code": "V2-033-ROLLBACK-PRIVACY",
+      "status": "fail",
+      "message": "Parser rollback evidence contains unknown fields, PII, raw, secret, storage-authority, or high-cardinality material.",
+      "owner": "Platform/SRE",
+      "action": "Parser rollback evidence contains unknown fields, PII, raw, secret, storage-authority, or high-cardinality material.",
+      "paths": [
+        "protected:v2-033-external-evidence/rollback"
+      ]
+    },
+    {
+      "code": "V2-033-ROLLBACK-INVARIANT",
+      "status": "fail",
+      "message": "new_parse_starts_blocked trusted staging proof is missing or failed.",
+      "owner": "Platform/SRE",
+      "action": "new_parse_starts_blocked trusted staging proof is missing or failed.",
+      "paths": [
+        "protected:v2-033-external-evidence/rollback"
+      ]
+    },
+    {
+      "code": "V2-033-ROLLBACK-INVARIANT",
+      "status": "fail",
+      "message": "in_flight_cancelled_at_checkpoint trusted staging proof is missing or failed.",
+      "owner": "Platform/SRE",
+      "action": "in_flight_cancelled_at_checkpoint trusted staging proof is missing or failed.",
+      "paths": [
+        "protected:v2-033-external-evidence/rollback"
+      ]
+    },
+    {
+      "code": "V2-033-ROLLBACK-INVARIANT",
+      "status": "fail",
+      "message": "partial_handoff_absent trusted staging proof is missing or failed.",
+      "owner": "Platform/SRE",
+      "action": "partial_handoff_absent trusted staging proof is missing or failed.",
+      "paths": [
+        "protected:v2-033-external-evidence/rollback"
+      ]
+    },
+    {
+      "code": "V2-033-ROLLBACK-INVARIANT",
+      "status": "fail",
+      "message": "staged_evidence_readable trusted staging proof is missing or failed.",
+      "owner": "Platform/SRE",
+      "action": "staged_evidence_readable trusted staging proof is missing or failed.",
+      "paths": [
+        "protected:v2-033-external-evidence/rollback"
+      ]
+    },
+    {
+      "code": "V2-033-ROLLBACK-INVARIANT",
+      "status": "fail",
+      "message": "audit_readable trusted staging proof is missing or failed.",
+      "owner": "Platform/SRE",
+      "action": "audit_readable trusted staging proof is missing or failed.",
+      "paths": [
+        "protected:v2-033-external-evidence/rollback"
+      ]
+    },
+    {
+      "code": "V2-033-ROLLBACK-INVARIANT",
+      "status": "fail",
+      "message": "published_v2_024_reads_available trusted staging proof is missing or failed.",
+      "owner": "Platform/SRE",
+      "action": "published_v2_024_reads_available trusted staging proof is missing or failed.",
+      "paths": [
+        "protected:v2-033-external-evidence/rollback"
+      ]
+    },
+    {
+      "code": "V2-033-ROLLBACK-INVARIANT",
+      "status": "fail",
+      "message": "existing_orders_available trusted staging proof is missing or failed.",
+      "owner": "Platform/SRE",
+      "action": "existing_orders_available trusted staging proof is missing or failed.",
+      "paths": [
+        "protected:v2-033-external-evidence/rollback"
+      ]
+    },
+    {
+      "code": "V2-033-ROLLBACK-INVARIANT",
+      "status": "fail",
+      "message": "controlled_recovery_verified trusted staging proof is missing or failed.",
+      "owner": "Platform/SRE",
+      "action": "controlled_recovery_verified trusted staging proof is missing or failed.",
+      "paths": [
+        "protected:v2-033-external-evidence/rollback"
+      ]
+    }
+  ]
+}

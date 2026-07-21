@@ -129,6 +129,7 @@ func ProblemCodeSpecs() []ProblemCodeSpec {
 		BaseProblemCodeSpecs(),
 		catalogProblemCodeSpecs(),
 		uploadProblemCodeSpecs(),
+		importParserProblemCodeSpecs(),
 		V2026AuthProblemCodeSpecs(),
 	)
 }
@@ -139,8 +140,23 @@ func ProblemEnvelopeCodeSpecs() []ProblemCodeSpec {
 		internalAPIProblemCodeSpecs(),
 		catalogProblemCodeSpecs(),
 		uploadProblemCodeSpecs(),
+		importParserProblemCodeSpecs(),
 		V2026AuthProblemCodeSpecs(),
 	)
+}
+
+func importParserProblemCodeSpecs() []ProblemCodeSpec {
+	return []ProblemCodeSpec{
+		{Code: "import_parser.upload_not_ready", Title: "Upload not ready", Status: 409, Retryable: true, Detail: "The stock-sheet upload is not ready for parsing."},
+		{Code: "import_parser.unsupported_file_type", Title: "Unsupported file type", Status: 415, Detail: "The stock-sheet file type is not supported."},
+		{Code: "import_parser.file_too_large", Title: "File too large", Status: 413, Detail: "The stock-sheet exceeds the parser file-size limit."},
+		{Code: "import_parser.too_many_rows", Title: "Too many rows", Status: 422, Detail: "The stock-sheet exceeds the parser row limit."},
+		{Code: "import_parser.unsafe_xlsx_features", Title: "Unsafe workbook", Status: 422, Detail: "The workbook contains unsupported or unsafe features."},
+		{Code: "import_parser.duplicate_headers", Title: "Duplicate headers", Status: 422, Detail: "The stock-sheet contains duplicate normalized headers."},
+		{Code: "import_parser.no_data_rows", Title: "No data rows", Status: 422, Detail: "The stock-sheet contains no data rows."},
+		{Code: "import_parser.wrong_store_or_outlet", Title: "Not found", Status: 404, Detail: "The requested upload was not found."},
+		{Code: "import_parser.feature_disabled", Title: "Parser temporarily unavailable", Status: 503, Retryable: true, Detail: "New parse work is temporarily unavailable."},
+	}
 }
 
 func ProblemEnvelopeCodeValues() []any {

@@ -154,6 +154,164 @@ func TestOpenAPIProblemEnvelopeIncludesV2029UploadTaxonomyAndExamples(t *testing
 	}
 }
 
+func TestOpenAPIV2033RoutesPublishExactOperations(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	paths := doc["paths"].(map[string]any)
+	tests := []struct {
+		method      string
+		path        string
+		operationID string
+	}{
+		{method: "post", path: "/v1/imports/parse-runs", operationID: "createImportParseRun"},
+		{method: "get", path: "/v1/imports/parse-runs/{parse_run_id}", operationID: "getImportParseRun"},
+		{method: "get", path: "/v1/imports/parse-runs/{parse_run_id}/rows", operationID: "listImportParseRunRows"},
+		{method: "get", path: "/v1/internal/imports/parse-runs/{parse_run_id}/sample", operationID: "getImportParseRunSample"},
+		{method: "get", path: "/v1/internal/imports/parse-runs/{parse_run_id}/handoff", operationID: "getImportParseRunHandoff"},
+	}
+	for _, test := range tests {
+		t.Run(test.operationID, func(t *testing.T) {
+			operation := openAPIOperationByMethod(t, paths, test.path, test.method)
+			if operation["operationId"] != test.operationID {
+				t.Fatalf("%s operationId = %v, want %s", test.path, operation["operationId"], test.operationID)
+			}
+		})
+	}
+
+	create := openAPIOperationByMethod(t, paths, "/v1/imports/parse-runs", "post")
+	if !openAPIOperationHasRequiredHeader(create, "Idempotency-Key") {
+		t.Fatalf("parse-run create is missing required Idempotency-Key: %#v", create["parameters"])
+	}
+	if _, ok := create["responses"].(map[string]any)["201"]; !ok {
+		t.Fatalf("parse-run create responses = %#v, want 201 Created", create["responses"])
+	}
+	for _, path := range []string{
+		"/v1/imports/parse-runs",
+		"/v1/imports/parse-runs/{parse_run_id}",
+		"/v1/imports/parse-runs/{parse_run_id}/rows",
+	} {
+		operation := openAPIOperationByMethod(t, paths, path, map[string]string{
+			"/v1/imports/parse-runs":                     "post",
+			"/v1/imports/parse-runs/{parse_run_id}":      "get",
+			"/v1/imports/parse-runs/{parse_run_id}/rows": "get",
+		}[path])
+		for _, header := range []string{"X-Zapna-Store-ID", "X-Zapna-Outlet-ID"} {
+			if !openAPIOperationHasRequiredHeader(operation, header) {
+				t.Fatalf("%s is missing required %s: %#v", path, header, operation["parameters"])
+			}
+		}
+	}
+	for _, path := range []string{
+		"/v1/internal/imports/parse-runs/{parse_run_id}/sample",
+		"/v1/internal/imports/parse-runs/{parse_run_id}/handoff",
+	} {
+		operation := openAPIOperationByMethod(t, paths, path, "get")
+		if !openAPIOperationHasRequiredHeader(operation, "X-Internal-API-Version") ||
+			!openAPIOperationHeaderSchemaHasEnumMode(operation, "X-Internal-API-Version", "closed") {
+			t.Fatalf("%s internal version header is not required and closed: %#v", path, operation["parameters"])
+		}
+		for _, header := range []string{"X-Zapna-Tenant-ID", "X-Zapna-Store-ID", "X-Zapna-Outlet-ID"} {
+			if !openAPIOperationHasRequiredHeader(operation, header) {
+				t.Fatalf("%s is missing required %s: %#v", path, header, operation["parameters"])
+			}
+		}
+	}
+}
+
+func TestOpenAPIV2033RouteSchemasStayWithinSafeParserBoundary(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	components := doc["components"].(map[string]any)
+	schemas := components["schemas"].(map[string]any)
+	for _, name := range []string{
+		"CreateImportParseRunRequest",
+		"CreateImportParseRunEnvelope",
+		"ImportParseRunSummaryEnvelope",
+		"ImportParseRunRowsEnvelope",
+		"ImportParseRunSampleEnvelope",
+		"ImportParseRunHandoffEnvelope",
+	} {
+		if _, ok := schemas[name]; !ok {
+			t.Fatalf("OpenAPI components are missing V2-033 schema %s", name)
+		}
+	}
+	encoded, err := json.Marshal(schemas)
+	if err != nil {
+		t.Fatalf("marshal schemas: %v", err)
+	}
+	for _, forbidden := range []string{
+		`"object_key"`,
+		`"signed_url"`,
+		`"filename"`,
+		`"prompt"`,
+		`"provider_payload"`,
+		`"publication_authority"`,
+	} {
+		if bytes.Contains(encoded, []byte(forbidden)) {
+			t.Fatalf("V2-033 OpenAPI schemas leaked forbidden field %s", forbidden)
+		}
+	}
+
+	const uuidPattern = `^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`
+	const digestPattern = `^sha256:[0-9a-f]{64}$`
+	for _, test := range []struct {
+		schema  string
+		field   string
+		pattern string
+	}{
+		{schema: "CreateImportParseRunRequest", field: "upload_id", pattern: uuidPattern},
+		{schema: "ImportParseRunCreated", field: "parse_run_id", pattern: uuidPattern},
+		{schema: "ImportParseRunSummary", field: "upload_sha256", pattern: digestPattern},
+		{schema: "ImportParseRunRow", field: "row_hash", pattern: digestPattern},
+		{schema: "ImportParseRunSample", field: "sample_hash", pattern: digestPattern},
+		{schema: "ImportParseRunHandoff", field: "handoff_hash", pattern: digestPattern},
+	} {
+		t.Run(test.schema+"."+test.field, func(t *testing.T) {
+			property := openAPISchemaProperty(t, doc, test.schema, test.field)
+			if property["pattern"] != test.pattern {
+				t.Fatalf("%s.%s pattern = %v, want %s", test.schema, test.field, property["pattern"], test.pattern)
+			}
+		})
+	}
+
+	for _, test := range []struct {
+		schema string
+		field  string
+		want   []string
+	}{
+		{
+			schema: "ImportParseRunSummary",
+			field:  "state",
+			want: []string{
+				"created", "upload_verified", "parsing", "staged", "failed_upload_not_ready",
+				"failed_unsafe_file", "failed_parser_error", "cancelled", "superseded",
+			},
+		},
+		{schema: "ImportParseRunSummary", field: "source_format", want: []string{"csv", "xlsx"}},
+		{schema: "ImportParseRunRow", field: "row_state", want: []string{"staged", "parser_error", "ignored_blank"}},
+	} {
+		t.Run(test.schema+"."+test.field, func(t *testing.T) {
+			property := openAPISchemaProperty(t, doc, test.schema, test.field)
+			values, ok := property["enum"].([]any)
+			if !ok || len(values) != len(test.want) {
+				t.Fatalf("%s.%s enum = %#v, want %v", test.schema, test.field, property["enum"], test.want)
+			}
+			if property["x-zapna-enum-mode"] != "closed" {
+				t.Fatalf("%s.%s enum mode = %#v, want closed", test.schema, test.field, property["x-zapna-enum-mode"])
+			}
+			for _, want := range test.want {
+				if !containsAnyString(values, want) {
+					t.Fatalf("%s.%s enum = %#v, missing %s", test.schema, test.field, values, want)
+				}
+			}
+		})
+	}
+}
+
 func TestBaseProblemCodeSpecsIncludeV2004AuthTaxonomy(t *testing.T) {
 	tests := []struct {
 		code   string
@@ -1062,6 +1220,28 @@ func openAPIOperationHeaderSchemaHasEnumMode(operation map[string]any, name stri
 		return schema["x-zapna-enum-mode"] == mode
 	}
 	return false
+}
+
+func openAPISchemaProperty(t *testing.T, doc map[string]any, schemaName string, propertyName string) map[string]any {
+	t.Helper()
+	components := doc["components"].(map[string]any)
+	schemas := components["schemas"].(map[string]any)
+	schema, ok := schemas[schemaName].(map[string]any)
+	if !ok {
+		t.Fatalf("OpenAPI schema %s is missing", schemaName)
+	}
+	properties, ok := schema["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("OpenAPI schema %s properties = %#v", schemaName, schema["properties"])
+	}
+	property, ok := properties[propertyName].(map[string]any)
+	if !ok {
+		t.Fatalf("OpenAPI schema %s.%s is missing", schemaName, propertyName)
+	}
+	if ref, ok := property["$ref"].(string); ok {
+		property = resolveOpenAPISchemaRef(doc, ref)
+	}
+	return property
 }
 
 func openAPIOperation(t *testing.T, paths map[string]any, path string) map[string]any {

@@ -4,7 +4,7 @@
 
 **Goal:** Independently review Plan 13 for raw-value confidentiality, object authorization, stable pagination, and safe response shaping.
 
-**Architecture:** Terra and Luna `xhigh` reviewers inspect the database-to-handler-to-response flow read-only. Repairs are separately adjudicated and implemented by the Plan 13 owner.
+**Architecture:** Terra and Luna `xhigh` reviewers inspect the database-to-handler-to-response flow read-only, including the distinct core-runtime and raw-executor pools. Repairs are separately adjudicated and implemented by the Plan 13 owner.
 
 **Tech Stack:** GPT-5.6 Terra/Luna (`xhigh`), RLS/API evidence, PII scrubber and slice verdict skills.
 
@@ -21,9 +21,11 @@
 
 ## Tasks
 
-- [ ] Run read-only Terra `xhigh` review for response minimization, raw-read decision order, support-case rules, cursor design, and audit behavior.
+- [ ] Run read-only Terra `xhigh` review for response minimization, raw-read decision order, support fail-closed behavior pending an accepted V2-026 case-binding contract, cursor design, and audit behavior.
 - [ ] Run independent Luna `xhigh` reviews split across authorization/RLS/privacy and pagination/API correctness.
-- [ ] Test reviewer hypotheses for ID enumeration, cross-run cursors, cursor tampering, raw guard/capability/case permutations, parser-error leakage, high page sizes, unstable sort keys, and row/header misalignment.
+- [ ] Test reviewer hypotheses for ID enumeration, cross-run cursors, cursor tampering, raw guard/capability/object permutations, support fail-closed behavior, parser-error leakage, high page sizes, unstable sort keys, non-staged row access, and row/header misalignment.
+- [ ] Confirm production uses the core runtime pool only for safe projections and a separately configured raw-executor pool for raw evidence, with safe close ordering and no privilege fallback.
+- [ ] Confirm the public limit is 99, the query fetches 100 for `has_more`, and route metadata changes do not regenerate OpenAPI or clients before Plan 17.
 - [ ] Confirm raw values never reach default projections, logs, audit diffs, metrics, errors, examples, or support output.
 - [ ] Route findings through separate Terra adjudication, Plan 13 owner TDD repair, fresh RLS/API evidence, and fresh Terra/Luna review.
 - [ ] Record dual verdicts; repeat findings require a query/authorization/gate invariant rather than another conditional branch.

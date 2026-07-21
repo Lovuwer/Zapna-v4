@@ -26,6 +26,7 @@ func BuildAPI(info buildinfo.Info) huma.API {
 	registerV2050MetaDocumentationRoutes(app)
 	registerV2024CatalogDocumentationRoutes(app)
 	registerV2029UploadDocumentationRoutes(app)
+	registerV2033ImportParserDocumentationRoutes(app)
 	registerV2050AdminDocumentationRoutes(app)
 	registerV2026AuthDocumentationRoutes(app)
 	registerV2032SourceTruthDocumentationRoutes(app)
@@ -468,6 +469,16 @@ type uploadScopeHeaders struct {
 	OutletID string `header:"X-Zapna-Outlet-ID" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Authoritative outlet scope within the authenticated tenant membership."`
 }
 
+// ImportParserScopeHeaders names the existing scope contract so Huma includes
+// its fields when the parser documentation routes embed it.
+type ImportParserScopeHeaders uploadScopeHeaders
+
+type InternalTenantScopeHeaders struct {
+	HeaderTenantID string `header:"X-Zapna-Tenant-ID" required:"true" format:"uuid" doc:"Exact tenant scope bound to the service token."`
+	HeaderStoreID  string `header:"X-Zapna-Store-ID" required:"true" format:"uuid" doc:"Exact store scope bound to the service token."`
+	HeaderOutletID string `header:"X-Zapna-Outlet-ID" required:"true" format:"uuid" doc:"Exact outlet scope bound to the service token."`
+}
+
 type createUploadInput struct {
 	uploadScopeHeaders
 	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key whose exact replay reuses the upload identity and refreshes only the short-lived transfer target."`
@@ -518,11 +529,9 @@ type ProductImageReadinessEnvelope struct {
 }
 
 type uploadReadinessInput struct {
+	InternalTenantScopeHeaders
 	UploadID           string `path:"upload_id" required:"true" format:"uuid"`
 	InternalAPIVersion string `header:"X-Internal-API-Version" required:"true" enum:"1" doc:"Closed internal upload-readiness contract version."`
-	TenantID           string `header:"X-Zapna-Tenant-ID" required:"true" format:"uuid" doc:"Exact tenant scope bound to the service token."`
-	StoreID            string `header:"X-Zapna-Store-ID" required:"true" format:"uuid" doc:"Exact store scope bound to the service token."`
-	OutletID           string `header:"X-Zapna-Outlet-ID" required:"true" format:"uuid" doc:"Exact outlet scope bound to the service token."`
 }
 
 type stockSheetReadinessOutput struct {
@@ -564,6 +573,243 @@ type createUploadOutput struct {
 type uploadMetadataOutput struct {
 	CacheControl string                 `header:"Cache-Control"`
 	Body         UploadMetadataEnvelope `nameHint:"UploadMetadataEnvelope"`
+}
+
+const (
+	importParserUUIDPattern   = `^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`
+	importParserDigestPattern = `^sha256:[0-9a-f]{64}$`
+	sampleImportParserDigest  = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+)
+
+type ImportParserUUID string
+
+func (ImportParserUUID) Schema(huma.Registry) *huma.Schema {
+	minLength, maxLength := 36, 36
+	return &huma.Schema{
+		Type:      huma.TypeString,
+		Format:    "uuid",
+		MinLength: &minLength,
+		MaxLength: &maxLength,
+		Pattern:   importParserUUIDPattern,
+		Examples:  []any{"00000000-0000-4000-8000-000000000000"},
+	}
+}
+
+type ImportParserDigest string
+
+func (ImportParserDigest) Schema(huma.Registry) *huma.Schema {
+	minLength, maxLength := 71, 71
+	return &huma.Schema{
+		Type:      huma.TypeString,
+		MinLength: &minLength,
+		MaxLength: &maxLength,
+		Pattern:   importParserDigestPattern,
+		Examples:  []any{sampleImportParserDigest},
+	}
+}
+
+type ImportParserRunState string
+
+func (ImportParserRunState) Schema(huma.Registry) *huma.Schema {
+	return &huma.Schema{
+		Type: huma.TypeString,
+		Enum: []any{
+			"created",
+			"upload_verified",
+			"parsing",
+			"staged",
+			"failed_upload_not_ready",
+			"failed_unsafe_file",
+			"failed_parser_error",
+			"cancelled",
+			"superseded",
+		},
+	}
+}
+
+type ImportParserSourceFormat string
+
+func (ImportParserSourceFormat) Schema(huma.Registry) *huma.Schema {
+	return &huma.Schema{Type: huma.TypeString, Enum: []any{"csv", "xlsx"}}
+}
+
+type ImportParserRowState string
+
+func (ImportParserRowState) Schema(huma.Registry) *huma.Schema {
+	return &huma.Schema{Type: huma.TypeString, Enum: []any{"staged", "parser_error", "ignored_blank"}}
+}
+
+type CreateImportParseRunRequest struct {
+	UploadID ImportParserUUID `json:"upload_id"`
+	StoreID  ImportParserUUID `json:"store_id"`
+	OutletID ImportParserUUID `json:"outlet_id"`
+}
+
+type ImportParseRunCreated struct {
+	ParseRunID    ImportParserUUID         `json:"parse_run_id"`
+	UploadID      ImportParserUUID         `json:"upload_id"`
+	State         ImportParserRunState     `json:"state"`
+	SourceFormat  ImportParserSourceFormat `json:"source_format"`
+	ParserVersion string                   `json:"parser_version"`
+}
+
+type CreateImportParseRunEnvelope struct {
+	Data ImportParseRunCreated `json:"data"`
+	Meta ResponseMeta          `json:"meta"`
+}
+
+type ImportParseRunSummary struct {
+	ParseRunID     ImportParserUUID         `json:"parse_run_id"`
+	UploadID       ImportParserUUID         `json:"upload_id"`
+	UploadSHA256   ImportParserDigest       `json:"upload_sha256"`
+	ParserVersion  string                   `json:"parser_version"`
+	State          ImportParserRunState     `json:"state"`
+	SourceFormat   ImportParserSourceFormat `json:"source_format"`
+	RowCountTotal  int32                    `json:"row_count_total"`
+	RowCountStaged int32                    `json:"row_count_staged"`
+	RowCountError  int32                    `json:"row_count_error"`
+	StartedAt      *time.Time               `json:"started_at,omitempty"`
+	CompletedAt    *time.Time               `json:"completed_at,omitempty"`
+	CreatedAt      time.Time                `json:"created_at"`
+	UpdatedAt      time.Time                `json:"updated_at"`
+}
+
+type ImportParseRunSummaryEnvelope struct {
+	Data ImportParseRunSummary `json:"data"`
+	Meta ResponseMeta          `json:"meta"`
+}
+
+type ListImportParseRunRowsRequest struct {
+	Cursor     string `query:"cursor" required:"false" maxLength:"4096" doc:"Opaque signed cursor bound to the parse run and caller scope."`
+	Limit      int    `query:"limit" required:"false" minimum:"1" maximum:"99" doc:"Page size. Defaults to 25."`
+	IncludeRaw bool   `query:"include_raw" required:"false" doc:"Requests raw values when the guard, capability, and object authorization allow them."`
+}
+
+type ImportParseRunSafeParserError struct {
+	Code      string `json:"code"`
+	FieldPath string `json:"field_path"`
+}
+
+type ImportParseRunRow struct {
+	StagedRowID      ImportParserUUID                `json:"staged_row_id"`
+	SourceSheetName  string                          `json:"source_sheet_name"`
+	SourceRowNumber  int32                           `json:"source_row_number"`
+	SourceColumns    []string                        `json:"source_columns" nullable:"false"`
+	RawValues        map[string]string               `json:"raw_values,omitempty"`
+	NormalizedValues map[string]*string              `json:"normalized_values"`
+	ParserErrors     []ImportParseRunSafeParserError `json:"parser_errors" nullable:"false"`
+	RowHash          ImportParserDigest              `json:"row_hash"`
+	RowState         ImportParserRowState            `json:"row_state"`
+	CreatedAt        time.Time                       `json:"created_at"`
+}
+
+type ImportParseRunRowsData struct {
+	Rows []ImportParseRunRow `json:"rows" nullable:"false"`
+	Page PageMetadata        `json:"page"`
+}
+
+type ImportParseRunRowsEnvelope struct {
+	Data ImportParseRunRowsData `json:"data"`
+	Meta ResponseMeta           `json:"meta"`
+}
+
+type ImportParseRunSafeValue struct {
+	Name        string             `json:"name"`
+	Value       string             `json:"value,omitempty"`
+	RemovedCode string             `json:"removed_code,omitempty"`
+	RemovedHash ImportParserDigest `json:"removed_hash,omitempty"`
+}
+
+type ImportParseRunSampleRow struct {
+	StagedRowRef     ImportParserUUID          `json:"staged_row_ref"`
+	Headers          []ImportParseRunSafeValue `json:"headers" nullable:"false"`
+	Candidates       []ImportParseRunSafeValue `json:"candidates" nullable:"false"`
+	ParserErrorCodes []string                  `json:"parser_error_codes" nullable:"false"`
+	RowHash          ImportParserDigest        `json:"row_hash"`
+}
+
+type ImportParseRunSample struct {
+	ParseRunID        ImportParserUUID          `json:"parse_run_id"`
+	UploadSHA256      ImportParserDigest        `json:"upload_sha256"`
+	ParserVersion     string                    `json:"parser_version"`
+	SourceFormat      ImportParserSourceFormat  `json:"source_format"`
+	RowCountStaged    int32                     `json:"row_count_staged"`
+	Rows              []ImportParseRunSampleRow `json:"rows" nullable:"false"`
+	SampleHash        ImportParserDigest        `json:"sample_hash"`
+	InputSnapshotHash ImportParserDigest        `json:"input_snapshot_hash"`
+}
+
+type ImportParseRunSampleEnvelope struct {
+	Data ImportParseRunSample `json:"data"`
+	Meta ResponseMeta         `json:"meta"`
+}
+
+type ImportParseRunHandoffRow struct {
+	StagedRowRef     ImportParserUUID          `json:"staged_row_ref"`
+	RowHash          ImportParserDigest        `json:"row_hash"`
+	RowState         ImportParserRowState      `json:"row_state"`
+	Candidates       []ImportParseRunSafeValue `json:"candidates" nullable:"false"`
+	ParserErrorCodes []string                  `json:"parser_error_codes" nullable:"false"`
+}
+
+type ImportParseRunHandoff struct {
+	ParseRunID     ImportParserUUID           `json:"parse_run_id"`
+	UploadSHA256   ImportParserDigest         `json:"upload_sha256"`
+	ParserVersion  string                     `json:"parser_version"`
+	SourceFormat   ImportParserSourceFormat   `json:"source_format"`
+	RowCountTotal  int32                      `json:"row_count_total"`
+	RowCountStaged int32                      `json:"row_count_staged"`
+	RowCountError  int32                      `json:"row_count_error"`
+	Rows           []ImportParseRunHandoffRow `json:"rows" nullable:"false"`
+	HandoffHash    ImportParserDigest         `json:"handoff_hash"`
+}
+
+type ImportParseRunHandoffEnvelope struct {
+	Data ImportParseRunHandoff `json:"data"`
+	Meta ResponseMeta          `json:"meta"`
+}
+
+type createImportParseRunInput struct {
+	ImportParserScopeHeaders
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128"`
+	Body           CreateImportParseRunRequest
+}
+
+type createImportParseRunOutput struct {
+	Body CreateImportParseRunEnvelope `nameHint:"CreateImportParseRunEnvelope"`
+}
+
+type getImportParseRunInput struct {
+	ImportParserScopeHeaders
+	ParseRunID ImportParserUUID `path:"parse_run_id" required:"true"`
+}
+
+type getImportParseRunOutput struct {
+	Body ImportParseRunSummaryEnvelope `nameHint:"ImportParseRunSummaryEnvelope"`
+}
+
+type listImportParseRunRowsInput struct {
+	ImportParserScopeHeaders
+	ParseRunID ImportParserUUID `path:"parse_run_id" required:"true"`
+	ListImportParseRunRowsRequest
+}
+
+type listImportParseRunRowsOutput struct {
+	Body ImportParseRunRowsEnvelope `nameHint:"ImportParseRunRowsEnvelope"`
+}
+
+type internalImportParseRunInput struct {
+	InternalTenantScopeHeaders
+	ParseRunID         ImportParserUUID `path:"parse_run_id" required:"true"`
+	InternalAPIVersion string           `header:"X-Internal-API-Version" required:"true" enum:"1" doc:"Closed internal import-parser contract version."`
+}
+
+type getImportParseRunSampleOutput struct {
+	Body ImportParseRunSampleEnvelope `nameHint:"ImportParseRunSampleEnvelope"`
+}
+
+type getImportParseRunHandoffOutput struct {
+	Body ImportParseRunHandoffEnvelope `nameHint:"ImportParseRunHandoffEnvelope"`
 }
 
 type SourceTruthGuardrailCheckRequest struct {
@@ -1371,6 +1617,84 @@ func registerV2029UploadDocumentationRoutes(app huma.API) {
 	})
 }
 
+func registerV2033ImportParserDocumentationRoutes(app huma.API) {
+	create := operationWithProblem(parseRunCreateRouteRecord(), "createImportParseRun")
+	create.DefaultStatus = http.StatusCreated
+	huma.Register(app, create, func(context.Context, *createImportParseRunInput) (*createImportParseRunOutput, error) {
+		return &createImportParseRunOutput{Body: CreateImportParseRunEnvelope{
+			Data: ImportParseRunCreated{
+				ParseRunID:    "11111111-1111-4111-8111-111111111111",
+				UploadID:      "22222222-2222-4222-8222-222222222222",
+				State:         "created",
+				SourceFormat:  "csv",
+				ParserVersion: "v2-033.1",
+			},
+			Meta: sampleResponseMeta(),
+		}}, nil
+	})
+	huma.Register(
+		app,
+		operationWithProblem(parseRunSummaryRouteRecord(), "getImportParseRun"),
+		func(context.Context, *getImportParseRunInput) (*getImportParseRunOutput, error) {
+			now := time.Date(2026, 7, 18, 12, 0, 0, 0, time.UTC)
+			return &getImportParseRunOutput{Body: ImportParseRunSummaryEnvelope{
+				Data: ImportParseRunSummary{
+					ParseRunID: "11111111-1111-4111-8111-111111111111", UploadID: "22222222-2222-4222-8222-222222222222",
+					UploadSHA256:  sampleImportParserDigest,
+					ParserVersion: "v2-033.1", State: "staged", SourceFormat: "csv",
+					RowCountTotal: 1, RowCountStaged: 1, CreatedAt: now, UpdatedAt: now,
+				},
+				Meta: sampleResponseMeta(),
+			}}, nil
+		},
+	)
+	huma.Register(
+		app,
+		operationWithProblem(parseRunRowsRouteRecord(), "listImportParseRunRows"),
+		func(context.Context, *listImportParseRunRowsInput) (*listImportParseRunRowsOutput, error) {
+			return &listImportParseRunRowsOutput{Body: ImportParseRunRowsEnvelope{
+				Data: ImportParseRunRowsData{
+					Rows: []ImportParseRunRow{},
+					Page: PageMetadata{Limit: 25, NextCursor: "", HasMore: false, Sort: "source_sheet_name,source_row_number,staged_row_id"},
+				},
+				Meta: sampleResponseMeta(),
+			}}, nil
+		},
+	)
+	huma.Register(
+		app,
+		operationWithProblem(parseRunSampleRouteRecord(), "getImportParseRunSample"),
+		func(context.Context, *internalImportParseRunInput) (*getImportParseRunSampleOutput, error) {
+			return &getImportParseRunSampleOutput{Body: ImportParseRunSampleEnvelope{
+				Data: ImportParseRunSample{
+					ParseRunID:    "11111111-1111-4111-8111-111111111111",
+					UploadSHA256:  sampleImportParserDigest,
+					ParserVersion: "v2-033.1", SourceFormat: "csv", RowCountStaged: 1,
+					Rows: []ImportParseRunSampleRow{}, SampleHash: sampleImportParserDigest,
+					InputSnapshotHash: sampleImportParserDigest,
+				},
+				Meta: sampleResponseMeta(),
+			}}, nil
+		},
+	)
+	huma.Register(
+		app,
+		operationWithProblem(parseRunHandoffRouteRecord(), "getImportParseRunHandoff"),
+		func(context.Context, *internalImportParseRunInput) (*getImportParseRunHandoffOutput, error) {
+			return &getImportParseRunHandoffOutput{Body: ImportParseRunHandoffEnvelope{
+				Data: ImportParseRunHandoff{
+					ParseRunID:    "11111111-1111-4111-8111-111111111111",
+					UploadSHA256:  sampleImportParserDigest,
+					ParserVersion: "v2-033.1", SourceFormat: "csv",
+					RowCountTotal: 1, RowCountStaged: 1,
+					Rows: []ImportParseRunHandoffRow{}, HandoffHash: sampleImportParserDigest,
+				},
+				Meta: sampleResponseMeta(),
+			}}, nil
+		},
+	)
+}
+
 func sampleCreateUploadOutput(kind string) *createUploadOutput {
 	contentType := "text/csv"
 	if kind == "product_image" {
@@ -1674,9 +1998,12 @@ func BuildOpenAPIDocument(info buildinfo.Info) (map[string]any, error) {
 	applyV2032SourceTruthEnumModes(doc)
 	applyV2024CatalogPublishEnumModes(doc)
 	applyV2029UploadEnumModes(doc)
+	applyV2033ImportParserEnumModes(doc)
 	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/catalog/listings/{listing_id}/snapshot", "post", "header", apiversioning.InternalAPIVersionHeader)
 	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/uploads/{upload_id}/ready-for-parse", "get", "header", apiversioning.InternalAPIVersionHeader)
 	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/uploads/{upload_id}/ready-image", "get", "header", apiversioning.InternalAPIVersionHeader)
+	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/imports/parse-runs/{parse_run_id}/sample", "get", "header", apiversioning.InternalAPIVersionHeader)
+	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/imports/parse-runs/{parse_run_id}/handoff", "get", "header", apiversioning.InternalAPIVersionHeader)
 	applyOpenAPIExamples(doc, info)
 	applyV2024CatalogFixedScaleExamples(doc)
 	doc["x-zapna-problem-contracts"] = openAPIProblemContracts()
@@ -1801,6 +2128,38 @@ func applyV2029UploadEnumModes(doc map[string]any) {
 		{schemaName: "SafeMetadata", fields: []string{"kind", "state"}},
 		{schemaName: "StockSheetReadiness", fields: []string{"kind", "state"}},
 		{schemaName: "ImageVariantReadiness", fields: []string{"name"}},
+	} {
+		schema, ok := schemas[item.schemaName].(map[string]any)
+		if !ok {
+			continue
+		}
+		properties, ok := schema["properties"].(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, field := range item.fields {
+			if property, ok := properties[field].(map[string]any); ok {
+				property["x-zapna-enum-mode"] = "closed"
+			}
+		}
+	}
+}
+
+func applyV2033ImportParserEnumModes(doc map[string]any) {
+	schemas, ok := openAPISchemas(doc)
+	if !ok {
+		return
+	}
+	for _, item := range []struct {
+		schemaName string
+		fields     []string
+	}{
+		{schemaName: "ImportParseRunCreated", fields: []string{"state", "source_format"}},
+		{schemaName: "ImportParseRunSummary", fields: []string{"state", "source_format"}},
+		{schemaName: "ImportParseRunRow", fields: []string{"row_state"}},
+		{schemaName: "ImportParseRunSample", fields: []string{"source_format"}},
+		{schemaName: "ImportParseRunHandoff", fields: []string{"source_format"}},
+		{schemaName: "ImportParseRunHandoffRow", fields: []string{"row_state"}},
 	} {
 		schema, ok := schemas[item.schemaName].(map[string]any)
 		if !ok {
@@ -2182,6 +2541,9 @@ func openAPIExampleValueForSchemaSeen(schema any, doc map[string]any, fieldName 
 	}
 	if value, ok := schemaMap["example"]; ok {
 		return value
+	}
+	if values, ok := schemaMap["examples"].([]any); ok && len(values) > 0 {
+		return values[0]
 	}
 	if values, ok := schemaMap["enum"].([]any); ok && len(values) > 0 {
 		return values[0]

@@ -1,0 +1,108 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-029-integration-gate",
+  "branch": "codex/v2-033-parser-staging",
+  "pre_merge_head": "679e5129a8a4ab2793ff6f9ea30b3d3d2dad6e42",
+  "merge_head": "ab7847b5c0e9926d768c8d34a4aea689a4a452af",
+  "commands": [
+    {
+      "command": "corepack pnpm exec node --test scripts/repo/db-gate.test.mjs",
+      "working_directory": ".",
+      "exit_code": 1,
+      "summary": "Node.js v22.16.0 failed before test execution with ERR_UNKNOWN_FILE_EXTENSION for scripts/repo/db-gate.ts; the repository's established --experimental-strip-types flag is required."
+    },
+    {
+      "command": "corepack pnpm exec node --experimental-strip-types --test scripts/repo/db-gate.test.mjs",
+      "working_directory": ".",
+      "exit_code": null,
+      "termination": "agent_terminated_after_60_second_bound",
+      "summary": "The broad DB-gate run emitted no TAP result within the bounded merge-verification window and was stopped rather than replacing the repository-wide suite locally."
+    },
+    {
+      "command": "corepack pnpm exec node --experimental-strip-types --test --test-name-pattern=\"V2-033 database gate\" scripts/repo/db-gate.test.mjs",
+      "working_directory": ".",
+      "exit_code": null,
+      "termination": "agent_terminated_after_70_second_bound",
+      "summary": "The four-test V2-033 selection emitted no TAP result within its bound and was stopped."
+    },
+    {
+      "command": "corepack pnpm exec node --experimental-strip-types --test --test-name-pattern=\"V2-033 database gate accepts the parser staging boundary\" scripts/repo/db-gate.test.mjs",
+      "working_directory": ".",
+      "exit_code": null,
+      "termination": "agent_terminated_after_60_second_bound",
+      "summary": "Even the single acceptance test emitted no TAP result within its bound. DB-gate verification remains incomplete; no production or verifier code was changed to bypass it."
+    },
+    {
+      "command": "node --experimental-strip-types --test --test-name-pattern=\"V2-033\" scripts/repo/db-gate.test.mjs",
+      "working_directory": ".",
+      "exit_code": 0,
+      "duration_seconds": 116.982,
+      "bounded_allowance_seconds": 120,
+      "summary": "4 tests passed, 0 failed. The approved historical runtime was about 67 seconds; the merged V2-029/V2-033 source takes about 117 seconds, so the earlier 60-70 second limits were insufficient. Future focused integration runs use a 120-second allowance."
+    },
+    {
+      "command": "go mod tidy -diff",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "No module dependency drift."
+    },
+    {
+      "command": "go test ./internal/authz -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Authz package passed, including the combined V2-029 upload and V2-033 parser capability contracts."
+    },
+    {
+      "command": "go test ./internal/uploads -run \"Test(UploadReadiness(ReturnsNarrowAuditedConsumerProjections|FailsClosedForUnsafeKindStateScopeGuardAndAudit|PreservesExistingReadyRecoveryDuringEmergencyPause)|ReadyStockSheetSource)\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Focused V2-029 readiness and verified stock-sheet source tests passed."
+    },
+    {
+      "command": "go test ./internal/importparser -run \"Test(CSV|XLSX)\" -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Focused V2-033 CSV and XLSX parser tests passed."
+    },
+    {
+      "command": "git diff --check; git diff --cached --check",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "No whitespace errors in unstaged or staged merge content."
+    },
+    {
+      "command": "gh api repos/Lovuwer/Zapna-v4/check-runs/86797506933/annotations --jq '.'",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "GitHub reports the PR #4 jobs did not start because of failed account payments or the spending limit; classified as external billing, not code failure.",
+      "artifact_paths": [
+        "docs/release/production-readiness/v2-033/ci-billing-pr-4.json"
+      ]
+    },
+    {
+      "command": "gh pr view 4 --json headRefOid,headRefName,url; gh api repos/Lovuwer/Zapna-v4/commits/{headRefOid}/check-runs?per_page=100; gh api repos/Lovuwer/Zapna-v4/check-runs/{failed_check_run_id}/annotations?per_page=100 for every failed check",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "The remote head has 36 check runs. All 36 concluded failure, every failed check had exactly one annotation, and every annotation contained the same account-payment or spending-limit message. The aggregate external_billing classification is complete rather than sample-based.",
+      "artifact_paths": [
+        "docs/release/production-readiness/v2-033/ci-billing-pr-4.json"
+      ]
+    },
+    {
+      "command": "node -e JSON.parse for the three edited V2-029 integration JSON evidence files",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "All three edited JSON evidence files parsed successfully."
+    },
+    {
+      "command": "git diff --check",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "No whitespace errors in the review-repair diff."
+    }
+  ],
+  "future_db_gate_bounded_allowance_seconds": 120,
+  "aggregate_status": "DONE",
+  "concerns": []
+}

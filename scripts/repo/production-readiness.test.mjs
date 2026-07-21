@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
+import { canonicalJSONString } from "../../tools/gate-runner/src/trusted-evidence.mjs";
 
 const readiness = await import("./production-readiness-gate.ts");
 const evidence = await import("./production-readiness-evidence.ts");
@@ -2268,6 +2269,275 @@ test("V2-004 pack-generated reviewer packet satisfies checkout evidence binding"
   assert.equal(byCode.get("V2-004-CURRENT-CHECKOUT-EVIDENCE")?.status, "pass");
 });
 
+test("V2-033 readiness fails closed for every production prerequisite", async () => {
+  const cases = new Map([
+    ["pilot-csv", "V2-033-PILOT-CSV"],
+    ["pilot-xlsx", "V2-033-PILOT-XLSX"],
+    ["v2-029", "V2-033-V2-029-PRODUCTION-READINESS"],
+    ["roles", "V2-033-V2-004-ROLE-PROVISIONING"],
+    ["paired-reviews", "V2-033-PAIRED-REVIEWS"],
+    ["integration", "V2-033-INTEGRATION-EVIDENCE"],
+    ["rls-atomicity", "V2-033-RLS-ATOMICITY"],
+    ["xlsx", "V2-033-XLSX-SAFETY"],
+    ["contracts", "V2-033-API-CONTRACTS"],
+    ["privacy", "V2-033-PRIVACY"],
+    ["rollback", "V2-033-ROLLBACK"],
+    ["forbidden", "V2-033-FORBIDDEN-SCOPE"],
+    ["final-review", "V2-033-FINAL-REVIEW"],
+  ]);
+
+  for (const [missing, expectedCode] of cases) {
+    const root = await mkdtemp(join(tmpdir(), `zapna-v2033-${missing}-`));
+    const fixture = await writeV2033ReadinessFixture(root, { missing });
+    const checks = await readiness.buildV2033EvidenceChecks(root, {
+      packetPath: fixture.packetPath,
+      currentCheckout: fixture.checkout,
+      ...fixture.authorityOptions,
+    });
+    assert.equal(checks.find((check) => check.code === expectedCode)?.status, "fail", `${missing} must fail closed`);
+  }
+});
+
+test("V2-033 readiness rejects conditional self-review and stale checkout binding", async () => {
+  const conditionalRoot = await mkdtemp(join(tmpdir(), "zapna-v2033-conditional-"));
+  const conditional = await writeV2033ReadinessFixture(conditionalRoot, { conditionalReview: true });
+  let checks = await readiness.buildV2033EvidenceChecks(conditionalRoot, {
+    packetPath: conditional.packetPath,
+    currentCheckout: conditional.checkout,
+    ...conditional.authorityOptions,
+  });
+  assert.equal(checks.find((check) => check.code === "V2-033-FINAL-REVIEW")?.status, "fail");
+
+  const selfRoot = await mkdtemp(join(tmpdir(), "zapna-v2033-self-review-"));
+  const self = await writeV2033ReadinessFixture(selfRoot, { selfReview: true });
+  checks = await readiness.buildV2033EvidenceChecks(selfRoot, {
+    packetPath: self.packetPath,
+    currentCheckout: self.checkout,
+    ...self.authorityOptions,
+  });
+  assert.equal(checks.find((check) => check.code === "V2-033-FINAL-REVIEW")?.status, "fail");
+
+  const staleRoot = await mkdtemp(join(tmpdir(), "zapna-v2033-stale-checkout-"));
+  const stale = await writeV2033ReadinessFixture(staleRoot);
+  checks = await readiness.buildV2033EvidenceChecks(staleRoot, {
+    packetPath: stale.packetPath,
+    currentCheckout: { ...stale.checkout, commit_sha: "different-head" },
+    ...stale.authorityOptions,
+  });
+  assert.equal(checks.find((check) => check.code === "V2-033-CURRENT-CHECKOUT-EVIDENCE")?.status, "fail");
+});
+
+test("V2-033 readiness accepts a complete checkout-bound trusted evidence set", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2033-complete-"));
+  const fixture = await writeV2033ReadinessFixture(root);
+  const checks = await readiness.buildV2033EvidenceChecks(root, {
+    packetPath: fixture.packetPath,
+    currentCheckout: fixture.checkout,
+    ...fixture.authorityOptions,
+  });
+
+  assert.deepEqual(checks.filter((check) => check.status === "fail"), []);
+});
+
+test("V2-033 signed final review binds the ledger and gate artifacts", async () => {
+  for (const target of ["ledger", "gate-and-ledger"]) {
+    const root = await mkdtemp(join(tmpdir(), `zapna-v2033-signed-${target}-`));
+    const fixture = await writeV2033ReadinessFixture(root);
+    const ledgerPath = "docs/release/production-readiness/v2-033/verification-commands.json";
+    const ledger = JSON.parse(await readFile(join(root, ledgerPath), "utf8"));
+
+    if (target === "ledger") {
+      ledger.commands[0].summary = "changed after independent review with failed=0";
+    } else {
+      const gatePath = "docs/release/production-readiness/v2-033/evidence/observability-gate.json";
+      const gate = JSON.parse(await readFile(join(root, gatePath), "utf8"));
+      gate.checks[0].message = "Changed after independent review.";
+      await writeJson(root, gatePath, gate);
+      const entry = ledger.commands.find((candidate) => candidate.command.includes("repo:observability"));
+      entry.artifact_sha256 = `sha256:${createHash("sha256").update(await readFile(join(root, gatePath))).digest("hex")}`;
+    }
+    await writeJson(root, ledgerPath, ledger);
+
+    const checks = await readiness.buildV2033EvidenceChecks(root, {
+      packetPath: fixture.packetPath,
+      currentCheckout: fixture.checkout,
+      ...fixture.authorityOptions,
+    });
+    assert.equal(checks.find((check) => check.code === "V2-033-FINAL-REVIEW")?.status, "fail", target);
+  }
+});
+
+test("V2-033 checkout stamp ignores only the signed packet digest cycle", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2033-checkout-cycle-"));
+  for (const args of [
+    ["init"],
+    ["config", "user.email", "test@example.invalid"],
+    ["config", "user.name", "Zapna Test"],
+  ]) {
+    const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+  }
+  await writeFixture(root, "seed.txt", "seed\n");
+  for (const args of [["add", "seed.txt"], ["commit", "-m", "seed"]]) {
+    const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+  }
+
+  const reviewPath = "docs/release/production-readiness/v2-033/reviews/21-production-readiness/review.md";
+  const review = (packetDigest, reviewer = "reviewer:v2-033-independent") => `# V2-033 Final Review
+
+Reviewer Actor: ${reviewer}
+Implementation Owner: implementation-owner:v2-033
+Reviewed Packet SHA256: sha256:${packetDigest}
+Verdict: APPROVE_PRODUCTION_READY
+`;
+  await writeFixture(root, reviewPath, review("a".repeat(64)));
+  const first = await readiness.currentV2033ReviewedCheckout(root);
+  await writeFixture(root, reviewPath, review("b".repeat(64)));
+  const second = await readiness.currentV2033ReviewedCheckout(root);
+  assert.equal(second.dirty_tree_sha256, first.dirty_tree_sha256);
+
+  await writeFixture(root, reviewPath, review("b".repeat(64), "reviewer:changed"));
+  const changedReviewer = await readiness.currentV2033ReviewedCheckout(root);
+  assert.notEqual(changedReviewer.dirty_tree_sha256, second.dirty_tree_sha256);
+});
+
+test("V2-033 stage-use override writes a blocked packet instead of certifying production", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2033-stage-override-"));
+  const result = await pack.buildReviewerPacket({ root, spec: "V2-033" });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.packetWritten, true);
+  const packetContent = await readFile(join(root, result.out), "utf8");
+  assert.match(packetContent, /BLOCK_NOT_PRODUCTION_READY/);
+  assert.match(packetContent, /stage-use override/i);
+  assert.match(packetContent, /does not authorize production/i);
+  assert.match(packetContent, /Representative pilot CSV evidence requires the protected signed external manifest/i);
+  assert.match(packetContent, /stage-use override does not replace protected signed independent V2-029 production-readiness proof/i);
+});
+
+test("V2-033 readiness rejects self-authored authority, hostile signed evidence, stale artifact digests, and fabricated review", async () => {
+  const selfAuthoredRoot = await mkdtemp(join(tmpdir(), "zapna-v2033-self-authored-evidence-"));
+  const selfAuthored = await writeV2033ReadinessFixture(selfAuthoredRoot, { omitExternalAuthority: true });
+  let checks = await readiness.buildV2033EvidenceChecks(selfAuthoredRoot, {
+    packetPath: selfAuthored.packetPath,
+    currentCheckout: selfAuthored.checkout,
+    ...selfAuthored.authorityOptions,
+  });
+  assert.equal(checks.find((check) => check.code === "V2-033-PILOT-CSV")?.status, "fail");
+
+  for (const options of [
+    { externalManifestExtra: { email: "operator@example.com" } },
+    { externalArtifactExtra: { operator_email: "operator@example.com" } },
+    { wrongExternalKey: true },
+    { wrongExternalDigest: true },
+  ]) {
+    const root = await mkdtemp(join(tmpdir(), "zapna-v2033-hostile-authority-"));
+    const fixture = await writeV2033ReadinessFixture(root, options);
+    checks = await readiness.buildV2033EvidenceChecks(root, {
+      packetPath: fixture.packetPath,
+      currentCheckout: fixture.checkout,
+      ...fixture.authorityOptions,
+    });
+    assert.equal(checks.find((check) => check.code === "V2-033-PILOT-CSV")?.status, "fail");
+  }
+
+  const changedRoot = await mkdtemp(join(tmpdir(), "zapna-v2033-changed-gate-evidence-"));
+  const changed = await writeV2033ReadinessFixture(changedRoot);
+  await writeJson(changedRoot, "docs/release/production-readiness/v2-033/evidence/observability-gate.json", {
+    schema_version: "gate-output.v1",
+    spec_id: "V2-033",
+    gate: "observability",
+    status: "pass",
+    result: "passed",
+    summary: { passed: 2, failed: 0 },
+    checks: [{ code: "OBSERVABILITY-PASS", status: "pass" }],
+    reviewed_checkout: changed.checkout,
+  });
+  checks = await readiness.buildV2033EvidenceChecks(changedRoot, {
+    packetPath: changed.packetPath,
+    currentCheckout: changed.checkout,
+    ...changed.authorityOptions,
+  });
+  assert.equal(checks.find((check) => check.code === "V2-033-REPOSITORY-EVIDENCE-DIGESTS")?.status, "fail");
+  const changedLedgerPath = "docs/release/production-readiness/v2-033/verification-commands.json";
+  const changedLedger = JSON.parse(await readFile(join(changedRoot, changedLedgerPath), "utf8"));
+  const changedObservability = await readFile(join(changedRoot, "docs/release/production-readiness/v2-033/evidence/observability-gate.json"));
+  const observabilityEntry = changedLedger.commands.find((entry) => entry.command.includes("repo:observability"));
+  observabilityEntry.artifact_sha256 = `sha256:${createHash("sha256").update(changedObservability).digest("hex")}`;
+  await writeJson(changedRoot, changedLedgerPath, changedLedger);
+  checks = await readiness.buildV2033EvidenceChecks(changedRoot, {
+    packetPath: changed.packetPath,
+    currentCheckout: changed.checkout,
+    ...changed.authorityOptions,
+  });
+  assert.equal(checks.find((check) => check.code === "V2-033-REPOSITORY-EVIDENCE-DIGESTS")?.status, "pass");
+  assert.equal(checks.find((check) => check.code === "V2-033-PRIVACY")?.status, "fail");
+
+  const fabricatedRoot = await mkdtemp(join(tmpdir(), "zapna-v2033-fabricated-review-"));
+  const fabricated = await writeV2033ReadinessFixture(fabricatedRoot, { omitReviewAuthority: true });
+  checks = await readiness.buildV2033EvidenceChecks(fabricatedRoot, {
+    packetPath: fabricated.packetPath,
+    currentCheckout: fabricated.checkout,
+    ...fabricated.authorityOptions,
+  });
+  assert.equal(checks.find((check) => check.code === "V2-033-FINAL-REVIEW")?.status, "fail");
+
+  const changedPacketRoot = await mkdtemp(join(tmpdir(), "zapna-v2033-changed-review-packet-"));
+  const changedPacket = await writeV2033ReadinessFixture(changedPacketRoot);
+  await writeFixture(changedPacketRoot, changedPacket.packetPath, "# replaced after protected review\n");
+  checks = await readiness.buildV2033EvidenceChecks(changedPacketRoot, {
+    packetPath: changedPacket.packetPath,
+    currentCheckout: changedPacket.checkout,
+    ...changedPacket.authorityOptions,
+  });
+  assert.equal(checks.find((check) => check.code === "V2-033-FINAL-REVIEW")?.status, "fail");
+
+  for (const options of [
+    { wrongReviewKey: true },
+    { wrongReviewDigest: true },
+    { sameReviewTrustRoot: true },
+  ]) {
+    const root = await mkdtemp(join(tmpdir(), "zapna-v2033-hostile-review-"));
+    const fixture = await writeV2033ReadinessFixture(root, options);
+    checks = await readiness.buildV2033EvidenceChecks(root, {
+      packetPath: fixture.packetPath,
+      currentCheckout: fixture.checkout,
+      ...fixture.authorityOptions,
+    });
+    assert.equal(checks.find((check) => check.code === "V2-033-FINAL-REVIEW")?.status, "fail");
+  }
+});
+
+test("V2-033 pack command succeeds when it writes an explicit blocked packet", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2033-blocked-pack-command-"));
+  const packetPath = "docs/release/production-readiness/v2-033/reviewer-packet.md";
+  const result = spawnSync(process.execPath, [
+    "--experimental-strip-types",
+    join(process.cwd(), "scripts/repo/production-readiness-pack.ts"),
+    "--spec", "V2-033",
+    "--out", packetPath,
+  ], { cwd: root, encoding: "utf8" });
+
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.equal(JSON.parse(result.stdout).status, "pass");
+  assert.match(await readFile(join(root, packetPath), "utf8"), /BLOCK_NOT_PRODUCTION_READY/);
+});
+
+test("V2-033 packet generation does not require its own future pack and final-gate ledger rows", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2033-pre-review-pack-"));
+  const fixture = await writeV2033ReadinessFixture(root, { prePacketLedger: true });
+  const result = await pack.buildReviewerPacket({
+    root,
+    spec: "V2-033",
+    out: fixture.packetPath,
+    v2033Authority: fixture.authorityOptions,
+  });
+
+  assert.equal(result.ok, true, result.errors.join("\n"));
+  assert.match(await readFile(join(root, fixture.packetPath), "utf8"), /READY_FOR_INDEPENDENT_REVIEW/);
+});
+
 async function writeFixture(root, path, content) {
   await mkdir(join(root, path, ".."), { recursive: true });
   await writeFile(join(root, path), content);
@@ -2275,6 +2545,392 @@ async function writeFixture(root, path, content) {
 
 async function writeJson(root, path, value) {
   await writeFixture(root, path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+async function writeV2033ReadinessFixture(root, options = {}) {
+  const checkout = v2032CheckoutStamp({ commitSha: "v2033-reviewed-head" });
+  const base = "docs/release/production-readiness/v2-033";
+  const packetPath = `${base}/reviewer-packet.md`;
+  const evidenceDir = `${base}/evidence`;
+  const reviewPaths = {
+    "paired-reviews": [
+      `${base}/reviews/01d-raw-privileges/review.md`,
+      `${base}/reviews/01h-sql-contract/review.md`,
+      `${base}/reviews/02b-current-source-verifier/review.md`,
+      `${base}/reviews/03-domain/review.md`,
+      `${base}/reviews/05-csv/review.md`,
+      `${base}/reviews/09-parse-start/review.md`,
+      `${base}/reviews/13-read-apis/review.md`,
+    ],
+    "rls-atomicity": [`${base}/reviews/02-schema-umbrella/review.md`, `${base}/reviews/11-worker/review.md`],
+    xlsx: [`${base}/reviews/07-xlsx/review.md`],
+    contracts: [`${base}/reviews/17-contracts/review.md`],
+    privacy: [`${base}/reviews/15-handoffs/review.md`, `${base}/reviews/19-operations/review.md`],
+  };
+  const packetContent = `# V2-033 Production Readiness Reviewer Packet
+
+Status: BLOCK_NOT_PRODUCTION_READY
+Evidence Checkout: ${v2032CheckoutStampLine(checkout)}
+Stage-use override does not authorize production approval.
+`;
+  await writeFixture(root, packetPath, packetContent);
+  const verification = {
+    schema_version: "verification-command-evidence.v1",
+    spec_id: "V2-033",
+    reviewed_checkout: checkout,
+    commands: readiness.REQUIRED_V2_033_VERIFICATION_COMMANDS
+      .filter((command) => !options.prePacketLedger
+        || (!command.includes("production-readiness:pack -- --spec V2-033")
+          && !command.includes("repo:production-ready -- --spec V2-033")))
+      .map((command, index) => ({
+      command,
+      exit_code: 0,
+      result: "passed",
+      status: "pass",
+      summary: `${command} passed with failed=0`,
+      started_at: `2026-07-19T00:${String(index).padStart(2, "0")}:00.000Z`,
+      ended_at: `2026-07-19T00:${String(index).padStart(2, "0")}:30.000Z`,
+      actor: "codex",
+      tool: "shell",
+      artifacts: [],
+    })),
+  };
+  const externalArtifacts = new Map();
+
+  for (const [format, missing] of [["csv", "pilot-csv"], ["xlsx", "pilot-xlsx"]]) {
+    const value = {
+      schema_version: "v2-033.pilot-fixture.v1",
+      spec_id: "V2-033",
+      format,
+      status: options.missing === missing ? "fail" : "pass",
+      evidence_source: "trusted_pilot_fixture",
+      fixture_sha256: `sha256:${(format === "csv" ? "a" : "b").repeat(64)}`,
+      oracle_sha256: `sha256:${(format === "csv" ? "c" : "d").repeat(64)}`,
+      reviewed_checkout: checkout,
+      ...(format === "csv" ? options.externalArtifactExtra : undefined),
+    };
+    externalArtifacts.set(`pilot_${format}`, value);
+    await writeJson(root, `${evidenceDir}/pilot-${format}.json`, value);
+  }
+  const upstream = {
+    schema_version: "v2-033.upstream-readiness.v1",
+    spec_id: "V2-029",
+    verdict: options.missing === "v2-029" ? "BLOCK_NOT_PRODUCTION_READY" : "APPROVE_PRODUCTION_READY",
+    evidence_source: "trusted_independent_review",
+    commit_sha: "v2-029-production-ready-head",
+    reviewed_checkout: checkout,
+  };
+  externalArtifacts.set("v2_029_readiness", upstream);
+  await writeJson(root, `${evidenceDir}/v2-029-readiness.json`, upstream);
+  const roles = {
+    schema_version: "v2-033.role-provisioning.v1",
+    spec_id: "V2-004",
+    status: options.missing === "roles" ? "fail" : "pass",
+    evidence_source: "trusted_staging_database_catalog",
+    roles: ["zapna_core_runtime", "zapna_import_parser_raw_executor", "zapna_import_parser_maintenance"],
+    reviewed_checkout: checkout,
+  };
+  externalArtifacts.set("v2_004_role_provisioning", roles);
+  await writeJson(root, `${evidenceDir}/v2-004-role-provisioning.json`, roles);
+  if (options.missing !== "integration") {
+    await writeJson(root, `${base}/reviews/v2-029-integration/finding-resolution.json`, {
+      schema_version: "finding-resolution.v1",
+      spec_id: "V2-033",
+      plan_id: "V2-029-integration-gate",
+      aggregate_status: "REVIEW_FINDINGS_RESOLVED",
+      open_p0_p2_finding_count: 0,
+      findings: [{ status: "resolved" }],
+      reviewed_checkout: checkout,
+    });
+  }
+  for (const [category, paths] of Object.entries(reviewPaths)) {
+    if (options.missing === category) continue;
+    for (const path of paths) {
+      await writeFixture(root, path, `# V2-033 Slice Review
+
+Historical superseded review: \`BLOCK_SLICE_SCOPE\`.
+
+Final slice verdict: \`APPROVE_SLICE_SCOPE\`.
+`);
+    }
+  }
+  for (const [name, path] of [
+    ["observability", `${evidenceDir}/observability-gate.json`],
+    ["security", `${evidenceDir}/security-gate.json`],
+    ["forbidden", `${evidenceDir}/source-truth-forbidden-scope.json`],
+  ]) {
+    if (options.missing === name) continue;
+    await writeJson(root, path, v2033GateEvidence(name, checkout));
+  }
+  for (const [commandPart, path, missingName] of [
+    ["repo:observability", `${evidenceDir}/observability-gate.json`, "observability"],
+    ["repo:security", `${evidenceDir}/security-gate.json`, "security"],
+    ["source-truth:forbidden-scope", `${evidenceDir}/source-truth-forbidden-scope.json`, "forbidden"],
+  ]) {
+    const entry = verification.commands.find((candidate) => candidate.command.includes(commandPart));
+    if (entry && options.missing !== missingName) {
+      const bytes = await readFile(join(root, path));
+      entry.artifacts = [path];
+      entry.artifact_sha256 = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+    }
+  }
+  await writeJson(root, `${base}/verification-commands.json`, verification);
+  if (options.missing !== "rollback") {
+    const rollback = {
+      schema_version: "v2-033.parser-rollback.v1",
+      spec_id: "V2-033",
+      window: "v2-033-staging-candidate-001",
+      environment: "staging",
+      actor_role: "role:sre_oncall",
+      evidence_source: "trusted_staging_parser_rollback",
+      source_system_id: "zapna-staging-smoke-runner",
+      drill_execution_id: "drill_v2_033_parser_rollback_001",
+      executed_at: "2026-07-19T00:00:00.000Z",
+      privacy_classification: "internal_operational",
+      reviewed_checkout: checkout,
+      assertions: v2033RollbackAssertionNames().map((assertion) => ({
+        assertion,
+        status: "pass",
+        source: "staging_database_and_api_probe",
+        observed_at: "2026-07-19T00:00:00.000Z",
+      })),
+    };
+    externalArtifacts.set("rollback", rollback);
+    await writeJson(root, `${evidenceDir}/smoke.req_v2_033_rollback_001.parser-rollback.json`, {
+      schema_version: "production-smoke-result.v1",
+      spec_id: "V2-033",
+      mode: "parser-rollback",
+      environment: "staging",
+      result: "passed",
+      evidence_source: "protected_signed_external_manifest",
+      source_system_id: "zapna-staging-smoke-runner",
+      drill_execution_id: "drill_v2_033_parser_rollback_001",
+      executed_at: "2026-07-19T00:00:00.000Z",
+      reviewed_checkout: checkout,
+      checks: [{ code: "V2-033-ROLLBACK-TRUSTED-STAGING", status: "pass" }],
+    });
+    await writeFixture(root, `${base}/rollback-drill.md`, [
+      "# V2-033 Parser Rollback Drill",
+      "Trusted staging proves new parse starts blocked and in-flight workers cancelled at checkpoints.",
+      "Partial handoff remains absent; staged evidence and audit remain readable.",
+      "Published V2-024 reads and existing orders continue.",
+      "Controlled recovery was verified.",
+    ].join("\n"));
+  } else {
+    externalArtifacts.set("rollback", {
+      schema_version: "v2-033.parser-rollback.v1",
+      spec_id: "V2-033",
+      status: "fail",
+    });
+  }
+  if (options.missing !== "final-review") {
+    const reviewerActor = options.selfReview ? "implementation-owner:v2-033" : "reviewer:v2-033-independent";
+    await writeFixture(root, `${base}/reviews/21-production-readiness/review.md`, `APPROVE_PRODUCTION_READY
+
+Reviewer: v2-033-independent-production-readiness-review
+Reviewer Actor: ${reviewerActor}
+Implementation Owner: implementation-owner:v2-033
+Reviewed At: 2026-07-19T00:30:00.000Z
+Reviewed Packet SHA256: sha256:${createHash("sha256").update(packetContent).digest("hex")}
+Reviewed Checkout: ${v2032CheckoutStampLine(checkout)}
+Review Source: trusted_independent_review:v2-033
+Independence Attestation: independent reviewer, separate from implementation owner
+
+${options.conditionalReview ? "Approval is conditional on later evidence." : "All declared production prerequisites were reviewed."}
+`);
+  }
+  const externalAuthority = options.omitExternalAuthority
+    ? undefined
+    : await writeV2033ExternalAuthority(root, checkout, externalArtifacts, options);
+  if (externalAuthority && options.missing !== "rollback") {
+    const smokePath = `${evidenceDir}/smoke.req_v2_033_rollback_001.parser-rollback.json`;
+    const smoke = JSON.parse(await readFile(join(root, smokePath), "utf8"));
+    Object.assign(smoke, {
+      external_manifest_sha256: externalAuthority.manifestSHA256,
+      external_rollback_sha256: externalAuthority.artifactSHA256.get("rollback"),
+      external_trust_root_sha256: externalAuthority.trustRootSHA256,
+    });
+    await writeJson(root, smokePath, smoke);
+  }
+  const reviewAuthority = options.omitReviewAuthority || options.missing === "final-review"
+    ? undefined
+    : await writeV2033ReviewAuthority(root, checkout, packetPath, {
+      ...options,
+      externalSigningKey: externalAuthority?.signingKey,
+    });
+  return {
+    checkout,
+    packetPath,
+    authorityOptions: {
+      externalEvidenceAuthority: externalAuthority?.config,
+      finalReviewAuthority: reviewAuthority?.config,
+    },
+  };
+}
+
+async function writeV2033ExternalAuthority(root, checkout, values, options) {
+  const protectedRoot = await mkdtemp(join(tmpdir(), "zapna-v2033-protected-readiness-"));
+  if (process.platform !== "win32") await chmod(protectedRoot, 0o700);
+  const artifacts = [];
+  const artifactSHA256 = new Map();
+  for (const kind of ["pilot_csv", "pilot_xlsx", "v2_029_readiness", "v2_004_role_provisioning", "rollback"]) {
+    const path = join(protectedRoot, `${kind}.json`);
+    const bytes = Buffer.from(`${canonicalJSONString(values.get(kind))}\n`);
+    const digest = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+    await writeFile(path, bytes);
+    if (process.platform !== "win32") await chmod(path, 0o600);
+    artifacts.push({
+      kind,
+      path,
+      sha256: options.wrongExternalDigest && kind === "pilot_csv" ? `sha256:${"0".repeat(64)}` : digest,
+    });
+    artifactSHA256.set(kind, digest);
+  }
+  const manifest = {
+    schema_version: "zapna.trusted-evidence-manifest.v1",
+    spec_id: "V2-033",
+    purpose: "production_evidence",
+    checkout,
+    issued_at: "2026-07-19T00:00:00.000Z",
+    artifacts,
+    ...options.externalManifestExtra,
+  };
+  const signingKey = generateKeyPairSync("ed25519");
+  const wrongKey = generateKeyPairSync("ed25519");
+  const manifestPath = join(protectedRoot, "manifest.json");
+  const signaturePath = join(protectedRoot, "manifest.sig");
+  const payload = Buffer.from(`${canonicalJSONString(manifest)}\n`);
+  await writeFile(manifestPath, payload);
+  await writeFile(signaturePath, `${sign(null, payload, signingKey.privateKey).toString("base64")}\n`);
+  if (process.platform !== "win32") {
+    await chmod(manifestPath, 0o600);
+    await chmod(signaturePath, 0o600);
+  }
+  const trustKey = options.wrongExternalKey ? wrongKey : signingKey;
+  const publicKeyDER = trustKey.publicKey.export({ format: "der", type: "spki" });
+  return {
+    config: {
+      manifestPath,
+      signaturePath,
+      publicKeyBase64: publicKeyDER.toString("base64"),
+    },
+    manifestSHA256: `sha256:${createHash("sha256").update(payload).digest("hex")}`,
+    trustRootSHA256: `sha256:${createHash("sha256").update(publicKeyDER).digest("hex")}`,
+    artifactSHA256,
+    signingKey,
+  };
+}
+
+async function writeV2033ReviewAuthority(root, checkout, packetPath, options) {
+  const protectedRoot = await mkdtemp(join(tmpdir(), "zapna-v2033-protected-review-"));
+  if (process.platform !== "win32") await chmod(protectedRoot, 0o700);
+  const artifacts = [];
+  for (const [kind, path] of [
+    ["review", "docs/release/production-readiness/v2-033/reviews/21-production-readiness/review.md"],
+    ["packet", packetPath],
+    ["verification_ledger", "docs/release/production-readiness/v2-033/verification-commands.json"],
+    ["observability_gate", "docs/release/production-readiness/v2-033/evidence/observability-gate.json"],
+    ["security_gate", "docs/release/production-readiness/v2-033/evidence/security-gate.json"],
+    ["forbidden_scope_gate", "docs/release/production-readiness/v2-033/evidence/source-truth-forbidden-scope.json"],
+  ]) {
+    const bytes = await readFile(join(root, path));
+    artifacts.push({
+      kind,
+      path: join(root, path),
+      sha256: options.wrongReviewDigest && kind === "review"
+        ? `sha256:${"0".repeat(64)}`
+        : `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
+    });
+  }
+  const reviewerSubject = options.selfReview
+    ? "implementation-owner:v2-033"
+    : "reviewer:v2-033-independent";
+  const manifest = {
+    schema_version: "zapna.trusted-review-attestation.v1",
+    spec_id: "V2-033",
+    purpose: "independent_final_review",
+    checkout,
+    issued_at: "2026-07-19T00:30:00.000Z",
+    artifacts,
+    reviewer_subject: reviewerSubject,
+    implementation_owner_subject: "implementation-owner:v2-033",
+    verdict: options.conditionalReview ? "BLOCK_NOT_PRODUCTION_READY" : "APPROVE_PRODUCTION_READY",
+  };
+  const signingKey = options.sameReviewTrustRoot
+    ? options.externalSigningKey
+    : generateKeyPairSync("ed25519");
+  const wrongKey = generateKeyPairSync("ed25519");
+  const manifestPath = join(protectedRoot, "review-attestation.json");
+  const signaturePath = join(protectedRoot, "review-attestation.sig");
+  const payload = Buffer.from(`${canonicalJSONString(manifest)}\n`);
+  await writeFile(manifestPath, payload);
+  await writeFile(signaturePath, `${sign(null, payload, signingKey.privateKey).toString("base64")}\n`);
+  if (process.platform !== "win32") {
+    await chmod(manifestPath, 0o600);
+    await chmod(signaturePath, 0o600);
+  }
+  return {
+    config: {
+      manifestPath,
+      signaturePath,
+      publicKeyBase64: (options.wrongReviewKey ? wrongKey : signingKey)
+        .publicKey.export({ format: "der", type: "spki" }).toString("base64"),
+    },
+  };
+}
+
+function v2033RollbackAssertionNames() {
+  return [
+    "new_parse_starts_blocked",
+    "in_flight_cancelled_at_checkpoint",
+    "partial_handoff_absent",
+    "staged_evidence_readable",
+    "audit_readable",
+    "published_v2_024_reads_available",
+    "existing_orders_available",
+    "controlled_recovery_verified",
+  ];
+}
+
+function v2033GateEvidence(name, checkout) {
+  const commands = {
+    observability: "node scripts/repo/observability-gate.ts -- --spec V2-033 --report json",
+    security: "node tools/gate-runner/src/security-cli.mjs -- --spec V2-033 --report json",
+    forbidden: "node scripts/repo/source-truth-forbidden-scope-gate.ts -- --spec V2-033 --report json",
+  };
+  const profile = readiness.V2_033_GATE_PROFILES[name];
+  const checks = Object.entries(profile.checkCounts).flatMap(([code, count]) =>
+    Array.from({ length: count }, (_, index) => ({
+      code,
+      status: "pass",
+      message: `${code} fixture ${index + 1} passed.`,
+      owner: profile.owner,
+      action: "No action required.",
+      paths: [`fixture/${name}/${index + 1}`],
+    }))
+  );
+  const timestamp = "2026-07-19T00:00:00.000Z";
+  return {
+    schema_version: "gate-output.v1",
+    spec_id: "V2-033",
+    gate: profile.gate,
+    gate_id: profile.gate.replaceAll(":", "-"),
+    status_check_name: profile.gate.replaceAll(":", "-"),
+    command: commands[name],
+    exit_code: 0,
+    result: "passed",
+    mode: "blocking",
+    status: "pass",
+    generated_at: timestamp,
+    started_at: timestamp,
+    ended_at: timestamp,
+    duration_ms: 0,
+    commit_sha: checkout.commit_sha,
+    owner: profile.owner,
+    errors: [],
+    summary: { passed: checks.length, failed: 0, warnings: 0 },
+    checks,
+  };
 }
 
 function v2026VerificationLedger(options = {}) {

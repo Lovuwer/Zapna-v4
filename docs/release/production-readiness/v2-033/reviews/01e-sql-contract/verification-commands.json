@@ -1,0 +1,143 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-01E",
+  "branch": "codex/v2-033-parser-staging",
+  "plan_commit": "c5ae22686a7d256082be81f80684c13ef69742d0",
+  "implementation_commit": "1a73fa9841de1636c706fff43992ed8c9d9dd803",
+  "scope": "Reusable SQL-contract module, exact V2-033 manifest, thin DB-gate adapter, exhaustive mutations, and Transition/Claim full-return assertions only",
+  "foundation_usage": {
+    "release_evidence_and_gates": "V2-001",
+    "database_runtime_and_rls": "V2-004",
+    "auth_capability_and_audit": "V2-026",
+    "route_openapi_and_clients": "V2-050",
+    "new_foundation_introduced": false,
+    "forbidden_dependencies": [
+      "V2-048",
+      "V2-029 integration",
+      "live ERP or POS adapters",
+      "local agents",
+      "Tally writeback",
+      "Frappe-family runtime",
+      "catalog publication",
+      "Plan 01C production privileges",
+      "Plan 03 or later implementation"
+    ]
+  },
+  "tdd_evidence": [
+    {
+      "phase": "RED",
+      "command": "node --test tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "working_directory": ".",
+      "exit_code": 1,
+      "summary": "Expected ERR_MODULE_NOT_FOUND for tools/gate-runner/src/sql-contract/lexer.mjs before the shared interface existed; 0 passed and the harness subtest failed."
+    },
+    {
+      "phase": "GREEN",
+      "command": "node --test tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "8 tests passed, 0 failed in 40.33 seconds. The 60-second-bounded exhaustive subtest verified 23,499 token/unit mutations and every-unit benign transforms. Historical classification: synthetic-document-only mutation verification; real_parse_attempts=0 and synthetic_document_attempts=23499. Plan 01G supersedes this evidence without changing the recorded command, exit, timing, or mutation count."
+    },
+    {
+      "phase": "RED",
+      "command": "go test ./internal/db -run TestV2033ImportParserFullReturnContract -count=1",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "Expected build failure for the not-yet-implemented shared full-return assertion helper and pairwise-distinct UUID helper."
+    },
+    {
+      "phase": "GREEN",
+      "command": "go test -tags=integration ./internal/db -run 'TestV2033ImportParserFullReturnContract' -count=1 -timeout=90s -v",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Transition and Claim full-return assertions passed through the distinct runtime login after fixture scope was correctly seeded through the distinct migrator login."
+    }
+  ],
+  "verification": [
+    {
+      "command": "node --experimental-strip-types --test scripts/repo/db-gate.test.mjs --test-name-pattern 'V2-033'",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "122 tests passed, 0 failed in 97.12 seconds. The plan-order trailing Node option executed the full file; all three V2-033 adapter tests passed."
+    },
+    {
+      "command": "corepack pnpm db:migration:check --report json --spec V2-033",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "74 checks passed, 0 failed, 0 warnings."
+    },
+    {
+      "command": "go test ./internal/db -run '^$' -count=1",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Package compiled successfully with no selected tests."
+    },
+    {
+      "command": "$env:ZAPNA_TEST_MIGRATOR_DATABASE_URL='<distinct disposable migrator DSN>'; $env:ZAPNA_TEST_DATABASE_URL='<distinct disposable runtime DSN>'; go test ./internal/db -run 'TestV2033|TestRLS' -count=1 -timeout=120s",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Combined V2-033 and RLS package checks passed in 3.664 seconds after the disposable bootstrap supplied the established base-table grants while preserving exact V2-033 ACLs."
+    },
+    {
+      "command": "$env:ZAPNA_TEST_MIGRATOR_DATABASE_URL='<distinct disposable migrator DSN>'; $env:ZAPNA_TEST_DATABASE_URL='<distinct disposable runtime DSN>'; go test -tags=integration ./internal/db -run 'TestV2033ImportParser(RLS|StateGraph|RuntimeMutations|InsertInvariants|FinalizeCounts|HostileOrdering|FullReturnContract)' -count=1 -timeout=90s -v",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Package passed in 2.986 seconds. RLS, runtime authorization, state graph, insert/finalize invariants, both observed hostile lock schedules, and the full 18-field Transition/Claim return contracts passed."
+    },
+    {
+      "command": "go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.29.0 generate --file sqlc.v2-033-01e.tmp.yaml",
+      "working_directory": "services/core",
+      "exit_code": 0,
+      "summary": "Isolated generation from the real migrations and only the V2-033 query source matched tracked/generated SHA-256 DB396F206D5CE277D59531E5FB380BEA45F7B5B0565D7C00919A2EA01AAC74F6."
+    },
+    {
+      "command": "go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.29.0 generate",
+      "working_directory": "services/core",
+      "exit_code": 1,
+      "summary": "Inherited diagnostics only: V2-026 actor_id lines 48/69, V2-050 app/rollout_id lines 169/319, and V2-024 tenant_id line 261. No diagnostic references V2-033."
+    },
+    {
+      "command": "git diff --check",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "No whitespace errors."
+    },
+    {
+      "command": "git diff --exit-code -- services/core/migrations/202607110033_v2_033_import_parser.sql services/core/internal/db/queries/v2_033_import_parser.sql services/core/internal/db/queries_v2_033.go",
+      "working_directory": ".",
+      "exit_code": 0,
+      "summary": "The production migration, SQLC source, and generated Go remained unchanged."
+    }
+  ],
+  "disposable_postgres": {
+    "version": "16.8",
+    "migrator_login": "zapna_test_migrator",
+    "runtime_login": "zapna_test_runtime",
+    "runtime_group": "zapna_core_runtime",
+    "distinct_dsns": true,
+    "non_superuser": true,
+    "non_bypassrls": true,
+    "plan_owned_container": "zapna-v2033-01e-pg",
+    "disposed": true
+  },
+  "artifacts": [
+    "docs/release/production-readiness/v2-033/reviews/01e-sql-contract/coverage-report.json",
+    "docs/release/production-readiness/v2-033/reviews/01e-sql-contract/sqlc-provenance.json",
+    "docs/release/production-readiness/v2-033/reviews/01e-sql-contract/verification-commands.json"
+  ],
+  "production_readiness": {
+    "status": "blocked",
+    "required_next_gate": "V2-033 Plan 01H independent Terra and two-Luna xhigh review of Plan 01G",
+    "external_blocker": "V2-004 production evidence for externally provisioned database roles remains required."
+  },
+  "historical_review": {
+    "slice_scope_verdict": "BLOCK_SLICE_SCOPE",
+    "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+    "superseded_by": [
+      "V2-033-01G",
+      "V2-033-01H"
+    ],
+    "reason": "Plan 01F proved the historical exhaustive loop verified synthetic changed.document values instead of reparsing every changed source and found incomplete SQLC, Goose, dollar-body, lexer, benign-family, and performance evidence."
+  }
+}

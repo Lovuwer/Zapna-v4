@@ -1,0 +1,98 @@
+{
+  "uid": "v2-033-import-parser",
+  "title": "V2-033 Import Parser Operations",
+  "schemaVersion": 39,
+  "version": 1,
+  "tags": ["V2-033", "imports", "privacy", "sre"],
+  "timezone": "utc",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Parse run lifecycle",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(rate(import_parser_runs_total{state=~\"created|staged|failed_parser_error|cancelled\",result=~\"accepted|success|failure|cancelled\"}[5m])) by (format,state,code,result)",
+          "legendFormat": "{{format}} {{state}} {{code}} {{result}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Parse duration p95",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(import_parser_duration_seconds_bucket{result=~\"success|failure|cancelled\"}[5m])) by (le,format,result))",
+          "legendFormat": "{{format}} {{result}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Row outcomes",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(rate(import_parser_rows_total{result=~\"physical|staged|error\"}[5m])) by (result)",
+          "legendFormat": "{{result}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Security events",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(increase(import_parser_security_events_total{result=~\"blocked|denied\"}[15m])) by (code,result)",
+          "legendFormat": "{{code}} {{result}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Idempotency outcomes",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(rate(import_parser_idempotency_total{code=~\"idempotency_replay|idempotency_conflict\",result=~\"replay|conflict\"}[5m])) by (code,result)",
+          "legendFormat": "{{code}} {{result}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Emergency cancellations",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(increase(import_parser_emergency_cancellations_total{code=\"emergency_stop\",result=\"cancelled\"}[5m])) by (code,result)",
+          "legendFormat": "{{code}} {{result}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Sample scrubs",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(rate(import_parser_sample_scrubs_total{code=\"sample_scrubbed\",result=\"scrubbed\"}[5m])) by (code,result)",
+          "legendFormat": "{{code}} {{result}}"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Handoff denials",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(increase(import_parser_handoff_denials_total{code=\"handoff_denied\",result=\"denied\"}[5m])) by (code,result)",
+          "legendFormat": "{{code}} {{result}}"
+        }
+      ]
+    }
+  ]
+}

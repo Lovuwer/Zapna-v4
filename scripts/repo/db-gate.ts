@@ -6,6 +6,8 @@ import process from "node:process";
 import tls from "node:tls";
 import { fileURLToPath } from "node:url";
 import { formatGateOutput } from "../../tools/gate-runner/src/lib.mjs";
+import { parseSqlContractDocument } from "../../tools/gate-runner/src/sql-contract/document.mjs";
+import { verifySqlContractManifest } from "../../tools/gate-runner/src/sql-contract/contracts.mjs";
 import { verifyV2029SQLCArchitecture } from "./verify-v2-029-sqlc.mjs";
 
 const migrationDir = "services/core/migrations";
@@ -557,6 +559,11 @@ const v2024CatalogTables = [
   "catalog_publish_ledger",
   "catalog_publish_approval_evidence",
 ];
+const v2033ImportParserMigrationPath = `${migrationDir}/202607110033_v2_033_import_parser.sql`;
+const v2033ImportParserQueryPath =
+  "services/core/internal/db/queries/v2_033_import_parser.sql";
+const v2033ImportParserContractPath =
+  "scripts/repo/contracts/v2-033-db-contract.v2.json";
 const v2029UploadMigrationPath = `${migrationDir}/202607100029_v2_029_uploads.sql`;
 const v2029UploadMaintenanceMigrationPath = `${migrationDir}/202607180030_v2_029_upload_maintenance.sql`;
 const v2029VariantStorageMigrationPath = `${migrationDir}/202607130001_v2_029_variant_storage_reference.sql`;
@@ -773,6 +780,18 @@ const v2032GuardrailCodes = [
 
 export async function collectDatabaseMigrationChecks(root = process.cwd()) {
   const sql = await readMigrations(root);
+  const v2033ImportParserQueries = await readTextIfExists(
+    root,
+    v2033ImportParserQueryPath,
+  );
+  const v2033ImportParserMigration = await readTextIfExists(
+    root,
+    v2033ImportParserMigrationPath,
+  );
+  const v2033ImportParserContract = await readTextIfExists(
+    root,
+    v2033ImportParserContractPath,
+  );
   const v2004AuditRepairSQL = await readTextIfExists(
     root,
     v2004AuditRepairMigrationPath,
@@ -2424,6 +2443,11 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
     ),
   );
   checks.push(...v2024CatalogChecks(sql));
+  checks.push(...v2033SqlContractChecks(
+    v2033ImportParserMigration,
+    v2033ImportParserQueries,
+    v2033ImportParserContract,
+  ));
   checks.push(...sourceTruthGuardrailEventChecks(sql));
 
   const unapprovedBypass = unapprovedBypassRLSStatements(sql);
@@ -5283,9 +5307,9 @@ function v2029AuthorityFunctionsAreExact(
       lifecycleProofUseBody,
     ),
     transitionGuard: v2029ApprovalTransitionGuardIsExact(sql),
-    invoker: !/CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+v2029_[A-Za-z0-9_]+\s*\([\s\S]*?\bSECURITY\s+DEFINER\b/i.test(
-      sql,
-    ),
+    invoker: topLevelSQLStatements(sql)
+      .filter((statement) => v2029CreatedFunctionName(statement) !== "")
+      .every((statement) => !/\bSECURITY\s+DEFINER\b/i.test(statement)),
   };
   return Object.values(checks).every(Boolean);
 }
@@ -5909,6 +5933,69 @@ function v2024CatalogChecks(sql) {
     ),
   ];
 }
+
+const v2033ContractCodes = [
+  "DRIFT-DB-V2-033-PARSER-TABLES",
+  "DRIFT-DB-V2-033-PARSER-RLS",
+  "DRIFT-DB-V2-033-RUN-INVARIANTS",
+  "DRIFT-DB-V2-033-ROW-INVARIANTS",
+  "DRIFT-DB-V2-033-STAGED-ROW-IMMUTABLE",
+  "DRIFT-DB-V2-033-GUARD-POLICY",
+  "DRIFT-DB-V2-033-PARSER-INDEXES",
+  "DRIFT-DB-V2-033-QUERY-SURFACE",
+  "DRIFT-DB-V2-033-RUNTIME-ROLE",
+  "DRIFT-DB-V2-033-INSERT-INITIAL",
+  "DRIFT-DB-V2-033-MUTATION-FUNCTIONS",
+  "DRIFT-DB-V2-033-MUTATION-ACL",
+  "DRIFT-DB-V2-033-STATE-TRANSITIONS",
+  "DRIFT-DB-V2-033-FINALIZER",
+  "DRIFT-DB-V2-033-INSERT-PARENT",
+  "DRIFT-DB-V2-033-PAGINATION",
+  "DRIFT-DB-V2-033-DOWNSTREAM",
+  "DRIFT-DB-V2-033-RAW-PROJECTION",
+];
+
+function v2033SqlContractChecks(migrationSource, querySource, manifestSource) {
+  let verification;
+  try {
+    const manifest = JSON.parse(manifestSource);
+    let document;
+    try {
+      document = parseSqlContractDocument({ migrationSource, querySource });
+    } catch (error) {
+      document = error;
+    }
+    verification = verifySqlContractManifest(document, manifest);
+  } catch (error) {
+    verification = {
+      checks: v2033ContractCodes.map((code) => ({
+        code,
+        ok: false,
+        failures: [{ message: error instanceof Error ? error.message : String(error) }],
+      })),
+    };
+  }
+
+  const checksByCode = new Map(verification.checks.map((entry) => [entry.code, entry]));
+  return v2033ContractCodes.map((code) => {
+    const result = checksByCode.get(code);
+    const detail = result?.failures?.map((failure) => failure.message).join(" | ");
+    return check(
+      result?.ok === true,
+      code,
+      `V2-033 SQL contract units owned by ${code} match the versioned token manifest.`,
+      detail
+        ? `Restore the exact V2-033 SQL contract or intentionally snapshot and review a new manifest: ${detail}`
+        : "Restore the exact V2-033 SQL contract or intentionally snapshot and review a new manifest.",
+      [
+        v2033ImportParserMigrationPath,
+        v2033ImportParserQueryPath,
+        v2033ImportParserContractPath,
+      ],
+    );
+  });
+}
+
 
 function v2024CatalogTablesPresent(tables) {
   return (

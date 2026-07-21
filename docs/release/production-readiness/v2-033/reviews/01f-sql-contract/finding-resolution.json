@@ -1,0 +1,56 @@
+{
+  "schema_version": "finding-resolution.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-01F",
+  "reviewed_implementation_commit": "1a73fa9841de1636c706fff43992ed8c9d9dd803",
+  "slice_scope_verdict": "BLOCK_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+  "superseded_by": [
+    "V2-033-01G",
+    "V2-033-01H"
+  ],
+  "findings": [
+    {
+      "id": "V2-033-01F-001",
+      "classification": "slice_owned",
+      "failure_class": "synthetic_mutation_verification",
+      "summary": "Mutations attached changed.document built by contractMutationDocument, allowing exhaustive checks to bypass authoritative changed-source reparsing.",
+      "required_invariant": "Every source-changing mutation returns only changed sources and immutable context, then reparses through parseSqlContractDocument before verification."
+    },
+    {
+      "id": "V2-033-01F-002",
+      "classification": "slice_owned",
+      "failure_class": "sqlc_directive_structure",
+      "summary": "Manifest v1 did not own exact SQLC names/cardinalities or all SQLC v1.29 directive mutation families.",
+      "required_invariant": "Manifest v2 owns exact names and all ten SQLC v1.29 cardinalities and rejects remove, duplicate, move, name, cardinality, and malformed directive drift."
+    },
+    {
+      "id": "V2-033-01F-003",
+      "classification": "slice_owned",
+      "failure_class": "goose_boundary_structure",
+      "summary": "Goose Up/Down and StatementBegin/StatementEnd ownership and boundary mutations were not first-class contract structure.",
+      "required_invariant": "Own the exact ordered sections and nine balanced nonnested blocks and reject every add, remove, move, duplicate, all-pairs removal, and table-DDL wrapping mutation."
+    },
+    {
+      "id": "V2-033-01F-004",
+      "classification": "slice_owned",
+      "failure_class": "dollar_quote_context",
+      "summary": "All dollar strings were recursively interpreted as SQL, including ordinary dollar-data values.",
+      "required_invariant": "Recurse only the outer CREATE FUNCTION/PROCEDURE AS or DO code body; keep ordinary dollar data atomic and delimiter spelling benign."
+    },
+    {
+      "id": "V2-033-01F-005",
+      "classification": "slice_owned",
+      "failure_class": "postgres_lexical_semantics",
+      "summary": "Prefixed strings/identifiers, escape parity, newline concatenation, and case-drift families were incomplete; unquoted identifier folding was misclassified.",
+      "required_invariant": "Model the locked PostgreSQL literal/identifier semantics and exactly five benign families while preserving quoted, string, and dollar-data drift."
+    },
+    {
+      "id": "V2-033-01F-006",
+      "classification": "slice_owned",
+      "failure_class": "evidence_fidelity_and_performance",
+      "summary": "The exhaustive evidence counted synthetic documents and did not prove all real changed sources were reparsed within the required budget.",
+      "required_invariant": "real_parse_attempts must equal all source-changing mutations, synthetic_document_attempts must be zero, and the unsampled run must finish below 240 seconds."
+    }
+  ]
+}

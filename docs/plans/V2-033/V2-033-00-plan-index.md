@@ -4,7 +4,7 @@
 
 **Goal:** Deliver the narrow Phase 1 CSV/XLSX parser and immutable staging boundary between V2-029 clean uploads and V2-035/V2-025 review flows.
 
-**Architecture:** V2-033 extends the accepted V2-004 tenant/RLS/idempotency/worker runtime, V2-026 capability and audit controls, and V2-050 route/generated-client lifecycle. Ten single-session implementation slices are each followed by an independent production-focused review slice; no parser output can publish catalog or stock records.
+**Architecture:** V2-033 extends the accepted V2-004 tenant/RLS/idempotency/worker runtime, V2-026 capability and audit controls, and V2-050 route/generated-client lifecycle. The original implementation/review sequence remains, with mandatory decision-complete repair pairs inserted before the final Plan 02 umbrella review; no parser output can publish catalog or stock records.
 
 **Tech Stack:** Go 1.26.4, `encoding/csv`, Excelize v2.11.0, Huma v2, chi v5, pgx v5, goose v3, sqlc, Postgres 16.8 forced RLS, River workers, OpenAPI/Redocly, openapi-typescript, Node.js 22.16.0, pnpm 10.12.1.
 
@@ -22,10 +22,12 @@
 
 - Owning product/spec slice: V2-033 Phase 1 CSV/XLSX Parser And Staging Boundary.
 - API/runtime/RLS/idempotency/workers: V2-004; extend `services/core/internal/db`, `internal/idempotency`, `internal/jobs`, `internal/api`, and `internal/httpserver`.
+- Database cluster-role provisioning: V2-004; V2-033 may require and verify named database roles and object privileges, but never creates a production cluster role or a substitute deployment bootstrap.
+- Plan 01A requires the V2-004-owned `zapna_core_runtime` `NOLOGIN` group before the V2-033 migration runs, uses a separate migrator login and runtime login in disposable verification, and owns only V2-033 object/function grants. Plan 01C later adds the raw-executor and maintenance role preconditions and raw-evidence ACLs.
 - Auth/capability/audit: V2-026; use existing capability metadata, protected-route guard, support case binding, and audit writers.
 - Route/OpenAPI/generated clients: V2-050; use `RouteRecord`, `/v1`, internal API versioning, OpenAPI snapshots, and the existing TypeScript client.
 - Release evidence/gates: V2-001/V2-004/V2-050 tooling under `scripts/repo`, `scripts/launch`, and `docs/release/production-readiness`.
-- Upload dependency: V2-029 clean `stock_sheet` readiness DTO and safe byte handle. Current `main` does not implement it; Plan 09 blocks rather than creating a substitute.
+- Upload dependency: V2-029 clean `stock_sheet` readiness DTO and verified byte source. The ready DTO intentionally carries no internal `scan_state`; parse-start consumes metadata only, and the Plan 11 worker alone drains/checks the byte source. PR #3 merged this contract into `main` at `ab7847b5c0e9926d768c8d34a4aea689a4a452af`, so Plans 09-16 are unblocked. On 2026-07-18 the user explicitly authorized a stage-use override for Plans 17-20 against local accepted `main` commit `209041191e9e4c24a3beb2cba68b4c7d7776205c`: V2-029 is implementation-complete and usable for development, synthetic/local integration, and staging preparation, while its Plan 08 live evidence and Plan 09 production certification remain blocked. This override is not production approval, cannot support Plan 21, and keeps PR #4 draft.
 - Downstream contract owners: V2-035 receives scrubbed samples only; V2-025 receives staged references and safe candidate values only; V2-024 remains canonical after approved apply.
 - Forbidden/deferred foundation: V2-048 is not a Phase 1 dependency. No new route, auth, flag, upload, event, retention, adapter, or catalog foundation is introduced.
 
@@ -60,19 +62,37 @@ Stop and add another implementation/review pair before executing a slice when an
 
 Update the execution table and coverage matrix on the same draft PR before continuing. Never hide a split inside an oversized commit.
 
+### Split Trigger Evidence Recorded 2026-07-11
+
+Plan 01 reached the repeated-failure trigger: authorization boundary findings, insert/finalize concurrency findings, and verifier mutation gaps recurred across implementation commit `1395997` and repair commit `b67ec68`. Those failures cross two independently reviewable boundaries: database state/finalization correctness and database object privileges/raw-evidence access. Plans 01A-01D are therefore mandatory corrections, not optional follow-up. Plan 02 cannot approve the original Plan 01 diff in isolation, and Plan 03 cannot start until the active repaired gates in the ordered table approve.
+
+Plan 01A review then found the same authorization/verifier failure class again at implementation commit `b21948d`: `SECURITY INVOKER` left runtime mutation dependent on direct table `UPDATE`, insert invariants were incomplete, concurrency tests were not bounded against hangs, and regex gates did not prove the executable expressions they claimed. The adjudicated mechanism replaces every runtime parse-run mutation with migration-owned fixed `SECURITY DEFINER` functions, removes runtime direct `UPDATE`, moves the runtime-role precondition and separate migrator/runtime identities into Plan 01A, and requires live catalog/ACL plus mutation-complete verifier evidence in Plan 01B. This correction supersedes every earlier Plan 01A/01B reference to an invoker finalizer.
+
+Two independent Plan 01B review rounds then reproduced executable drift accepted by the V2-033-local normalizers and regex/body slicers. The repeated class includes graph edges, function/query scope, return declaration/projection order, count/version expressions, indexes, grantees/membership, actor binding, downstream scope, initial state, and function security/qualification. Plan 01B is therefore historical `BLOCK_SLICE_SCOPE`; it must not receive a third local patch loop. Plans 01E-01F replace that approach with a reusable token-aware SQL-contract deep module, exact versioned manifest, exhaustive token/unit mutations, and live full-return assertions. Plan 01C cannot start until Plan 01F records `APPROVE_SLICE_SCOPE`.
+
+Plan 01F then returned `BLOCK_SLICE_SCOPE` after six material classes showed that the deep module's first implementation still verified synthetic mutated documents, under-modeled SQLC directives and Goose boundaries, recursively interpreted non-code dollar data, incompletely modeled PostgreSQL literal/identifier semantics, misclassified unquoted-identifier case, and lacked trustworthy real-source/performance evidence. Plans 01G-01H supersede the Plan 01E mutation-verification mechanism while retaining its deep module and seven-function interface. Plan 01C cannot start until Plan 01H records `APPROVE_SLICE_SCOPE`; Plan 01F remains historical blocked evidence.
+
+Plan 02 R1 then returned `BLOCK_SLICE_SCOPE` because its exhaustive evidence still represented the historical Plan 01G/01H source. Legitimate Plan 01C migration growth changed the current inventory to 89 units, 6,939 executable tokens, 11 Goose blocks, 24 annotations, and 28,254 mutations, while the old single-process check and evidence remained tied to the earlier source. Plans 02A-02B must add bounded current-source four-worker verification without changing production SQL, the manifest, the DB-gate adapter, or the seven-function SQL-contract interface. Plan 02 cannot approve and Plan 03 cannot start until Plan 02B records `APPROVE_SLICE_SCOPE`.
+
 ## Ordered Plan Pairs
 
 | Order | Implementation plan | Required paired review | Dependency |
 | --- | --- | --- | --- |
-| 01-02 | Schema, forced RLS, immutable staged rows | RLS/migration/raw-column review (`xhigh`) | V2-004 DB foundation |
-| 03-04 | Domain states, guards, errors, normalization, hashes | Spec/paise/determinism review (`high`) | 01 approved |
+| 01 | Schema, forced RLS, immutable staged rows | Approval deferred to repaired umbrella Plan 02 | V2-004 DB foundation |
+| 01A-01B | Fixed definer-only parse-run mutations, state/finalization concurrency, runtime ACL, and semantic verifier hardening | Independent state/query/index/function-security review (`xhigh`) | Plan 01 implementation committed; V2-004 runtime-role provisioning contract |
+| 01E-01F | Reusable token-aware SQL-contract module, exact manifest, exhaustive drift mutations, and live return assertions | Terra plus two Luna deep-module/coverage reviews (`xhigh`) | Historical Plan 01B block and repeated verifier-failure adjudication |
+| 01G-01H | Authoritative real-source reparsing, manifest v2, SQLC/Goose structure, contextual dollar bodies, exact PostgreSQL lexical semantics, and bounded exhaustive evidence | Terra plus two Luna maintainability/grammar/coverage reviews (`xhigh`) | Historical Plan 01F block and six adjudicated verifier findings |
+| 01C-01D | Raw-evidence executor/maintenance roles, raw ACLs, raw reader, and maintenance boundary | Independent privilege/function-security review (`xhigh`) | 01H approved; V2-004 raw/maintenance role provisioning contract |
+| 02A-02B | Current-source inventory, fixed four-shard exhaustive reparsing, owning-code proof, bounded worker cleanup, and evidence review | Terra plus two Luna source/maintainability/coverage reviews (`xhigh`) | Historical Plan 02 R1 block; 01H and 01D approved |
+| 02 | Umbrella schema/RLS/immutability approval over Plan 01 plus all mandatory repairs | Terra/Luna final slice review (`xhigh`) | 01H, 01D, and 02B approved |
+| 03-04 | Domain states, guards, errors, normalization, hashes | Spec/paise/determinism review (`high`) | 01H, 01D, 02B, and 02 approved |
 | 05-06 | Streaming CSV and fixture oracles | Encoding/limits/row-evidence review (`high`) | 03 approved |
 | 07-08 | XLSX safety preflight and streaming rows | Workbook/adversarial safety review (`xhigh`) | 03 approved |
 | 09-10 | Parse-start API, V2-029 readiness, enqueue | Auth/idempotency/upstream-boundary review (`xhigh`) | 01, 03, V2-029 contract |
-| 11-12 | Tenant-derived worker and atomic finalization | Retry/partial-write/concurrency review (`xhigh`) | 05, 07, 09 approved |
+| 11-12 | Exact-run tenant-derived River worker, verified-source spooling, and atomic finalization/supersession | Retry/partial-write/concurrency/recovery review (`xhigh`) | 05, 07, 09 approved; V2-004 River schema provisioned externally |
 | 13-14 | Safe summary and staged-row read APIs | Raw-value/support/pagination review (`xhigh`) | 11 approved |
 | 15-16 | Scrubbed sample and staged-ref handoffs | Privacy/authority/service-auth review (`xhigh`) | 11 approved |
-| 17-18 | OpenAPI, generated client, drift/forbidden gates | Contract/source-truth review (`high`) | 09, 13, 15 approved |
+| 17-18 | OpenAPI, generated client, drift/forbidden gates | Contract/source-truth review (`high`) | 09, 13, 15 approved; user-authorized development/staging override at local `main` `2090411`; V2-029 production certification remains a Plan 21 blocker |
 | 19-20 | Observability, privacy, rollback and evidence | Operational production-risk review (`xhigh`) | 01-18 approved |
 | 21 | Independent full production-readiness review | Final verdict only | 01-20 approved |
 
@@ -85,6 +105,7 @@ Update the execution table and coverage matrix on the same draft PR before conti
 - Stable public problem codes are exactly: `import_parser.upload_not_ready`, `import_parser.unsupported_file_type`, `import_parser.file_too_large`, `import_parser.too_many_rows`, `import_parser.unsafe_xlsx_features`, `import_parser.duplicate_headers`, `import_parser.no_data_rows`, `import_parser.wrong_store_or_outlet`, and `import_parser.feature_disabled`.
 - Guard keys/defaults are exactly: `import.parser.enabled=false`, `import.parser.xlsx.enabled=false`, `import.parser.safe_raw_values.enabled=false`, and `import.parser.emergency_stop=false`.
 - Parser states are `created -> upload_verified -> parsing -> staged`, with terminal/recovery states `failed_upload_not_ready`, `failed_unsafe_file`, `failed_parser_error`, `cancelled`, and `superseded`.
+- Runtime state writes are available only through the fixed migration-owned `transition_import_parse_run_v1`, `claim_import_parse_run_for_parsing_v1`, and `finalize_import_parse_run_v1` `SECURITY DEFINER` signatures. Runtime and `PUBLIC` have no direct `stock_import_parse_run UPDATE`; every function validates exact tenant context and runtime database-role membership.
 - Raw cell strings and source headers are restricted evidence. Candidate values are advisory: MRP/selling price are integer paise, stock quantity is a fixed-scale decimal string, unknown headers remain preserved, and V2-035/V2-025 decide mapping/approval.
 - Staged rows, samples, suggestions, uploads, caches, and search data are never catalog, stock, publish, or checkout authority.
 
@@ -92,12 +113,15 @@ Update the execution table and coverage matrix on the same draft PR before conti
 
 | Active V2-033 area | Owning plans |
 | --- | --- |
-| Core data model, RLS, immutability, row access separation | 01-02 |
+| Core data model, forced RLS, immutable evidence baseline | 01, final umbrella 02 |
+| Exact database transition graph, definer-only transition/claim/finalize signatures, runtime role/ACL, zero-child failure/cancel, separate-statement finalization, serialized inserts/finalization, insert/update trigger invariants, bounded hostile tests, UUID keysets, live catalog evidence | 01A and historical 01B, final umbrella 02 |
+| Reusable PostgreSQL/PLpgSQL/Goose/SQLC contract parsing, authoritative changed-source reparsing, manifest v2/fingerprints, exact directives/boundaries, contextual lexical semantics, exhaustive token/unit mutations, stable drift codes, thin DB-gate adapter, and live full-return assertions | historical 01E-01F, repaired 01G-01H, current-source execution 02A-02B, final umbrella 02 |
+| V2-004-provisioned raw-executor and maintenance `NOLOGIN` groups, raw column ACL, fixed raw-reader function, maintenance cleanup function, four-identity combined evidence | 01C-01D, final umbrella 02 |
 | Stable errors, guards, states, capabilities, candidate normalization, row hashes | 03-04 |
 | CSV parsing, encodings, headers, blank/error rows, 50 MiB/50,000-row limits | 05-06 |
 | XLSX streaming, hidden sheets, formulas, macros, links, 10-sheet/1,000,000-cell limits | 07-08 |
 | Parse-run creation, V2-029 readiness, scope, audit, idempotency | 09-10 |
-| Worker retry, tenant reload, checkpoints, atomic visibility, crash recovery | 11-12 |
+| Reused River runtime, exact-run tenant reload, transactional idempotency, verified seekable spool, ignored-blank evidence, checkpoints, atomic visibility/supersession, and crash recovery | 11-12 |
 | Summary/rows APIs and authorized safe raw-value access | 13-14 |
 | V2-035 scrubbed sample and V2-025 staged-reference handoff | 15-16 |
 | V2-050 route records, OpenAPI, generated client, source-truth/forbidden gates | 17-18 |
@@ -107,7 +131,7 @@ Update the execution table and coverage matrix on the same draft PR before conti
 ## Reusable Slice Implementation Prompt
 
 ```text
-Implement only V2-033 Plan NN on branch codex/v2-033-parser-staging and the existing draft PR.
+Set the concrete slice identifier from the execution table, then implement only that V2-033 slice on branch codex/v2-033-parser-staging and the existing draft PR.
 Read AGENTS.md, the active docs/specs V2-033 file, this index, the named implementation plan, and its paired review plan. The active spec wins every discrepancy.
 Use codebase-memory-mcp before text search. Extend V2-004/V2-026/V2-050 and the accepted V2-029 contract; do not create parallel foundations.
 Use the mandatory skills named by the plan, TDD, fresh verification evidence, and one scoped commit. Stop if V2-029, Postgres, the pilot fixture, or another required contract is absent.
@@ -117,7 +141,7 @@ Push the same draft PR, then run the paired Terra/Luna review. Do not begin the 
 ## Reusable Paired Review Prompt
 
 ```text
-Review V2-033 Plan NN against AGENTS.md, the active docs/specs V2-033 source, Plan 00, the slice plan, the merge-base diff, and fresh verification evidence.
+Set the concrete slice identifier from the execution table, then review that V2-033 slice against AGENTS.md, the active docs/specs V2-033 source, Plan 00, the slice plan, the merge-base diff, and fresh verification evidence.
 This is production-risk review, not style review. Reviewers are read-only and must not patch.
 Terra: deep spec, architecture, data-flow, and failure-mode review. Luna: independent repository-mandated code review. Use xhigh for RLS, migrations, privacy, XLSX safety, auth/idempotency, and worker atomicity; otherwise high.
 Return findings first with severity, file/line, failure class, evidence, and required invariant. Classify blockers as slice_owned, inherited_global, external_evidence, or future_full_spec_gate.
@@ -127,11 +151,48 @@ If findings exist, route them to a separate Terra adjudicator for a minimal TDD 
 
 ## Final Verification For The Plan Set
 
+Final verification is ineligible to support Plan 03 or later work until review artifacts for Plans 01H, 01D, and 02B record `APPROVE_SLICE_SCOPE` and Plan 02 records its umbrella `APPROVE_SLICE_SCOPE`. Plans 01B, 01F, and Plan 02 R1 remain historical `BLOCK_SLICE_SCOPE`. The Plan 01C production-readiness classification remains `external_evidence` blocked until the deployment environment proves that V2-004 provisions the three required database roles before the V2-033 migration runs.
+
+### External Evidence Authority Invariant
+
+Plans 19-21 must not treat repository-authored JSON flags, dummy digests, actor
+names, `synthetic: false`, or `self_attested: false` as trusted evidence.
+
+- Pilot CSV/XLSX, V2-029 readiness, V2-004 role provisioning, and staging
+  rollback evidence require one closed-schema detached signature manifest
+  outside the repository. The manifest must bind the exact artifact paths and
+  SHA-256 digests and verify against an Ed25519 public trust root supplied by
+  the protected execution environment, never by the evidence itself.
+- The rollback smoke must read trusted input outside the repository, reject
+  unknown fields and private data, and bind every assertion to the signed
+  manifest. The documented command fails closed when that external input or
+  trust root is absent.
+- Repository-generated observability, security, and forbidden-scope artifacts
+  require exact SHA-256 bindings in the verification ledger. Mutating an
+  artifact without updating its bound digest must fail readiness even when the
+  evidence directory is an allowed checkout-stamp carrier.
+- Production approval requires a separate detached signed review attestation
+  bound to the exact review, reviewer packet, checkout, reviewer subject, and
+  implementation-owner subject. Its public trust root must be independent of
+  the implementation evidence and supplied by the protected review
+  environment.
+- Focused hostile tests must prove locally fabricated evidence, unknown
+  fields, PII, altered artifacts, self-review, wrong keys, and stale or
+  mismatched digests fail closed.
+
 ```powershell
 corepack enable
 corepack pnpm install --frozen-lockfile
 Push-Location services/core; go test ./internal/importparser ./internal/db ./internal/jobs ./internal/api ./internal/httpserver -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
+node --test --test-name-pattern="current V2-033 manifest inventory and exhaustive reparsing" tools/gate-runner/src/sql-contract/sql-contract.test.mjs
+node --test --test-concurrency=1 tools/gate-runner/src/sql-contract/sql-contract.test.mjs
+node --experimental-strip-types --test scripts/repo/db-gate.test.mjs --test-name-pattern "V2-033"
 corepack pnpm db:migration:check --report json --spec V2-033
+$env:ZAPNA_TEST_MIGRATOR_DATABASE_URL='postgres://zapna_test_migrator:zapna_test_migrator@127.0.0.1:5432/zapna_test?sslmode=disable'
+$env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_test_runtime:zapna_test_runtime@127.0.0.1:5432/zapna_test?sslmode=disable'
+$env:ZAPNA_TEST_RAW_EXECUTOR_DATABASE_URL='postgres://zapna_test_raw_executor:zapna_test_raw_executor@127.0.0.1:5432/zapna_test?sslmode=disable'
+$env:ZAPNA_TEST_MAINTENANCE_DATABASE_URL='postgres://zapna_test_maintenance:zapna_test_maintenance@127.0.0.1:5432/zapna_test?sslmode=disable'
+Push-Location services/core; go test -tags=integration ./internal/db -run "TestV2033ImportParser(RLS|Privileges|RawExecutor|Maintenance)" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
 corepack pnpm source-truth:forbidden-scope -- --spec V2-033 --report json
 corepack pnpm api:lint --report json --spec V2-033
 corepack pnpm api:generate --report json --spec V2-033
@@ -151,5 +212,7 @@ corepack pnpm repo:production-ready -- --spec V2-033 --packet docs/release/produ
 - [ ] Every active spec requirement maps to an implementation/review pair and no supplemental retired scope is planned.
 - [ ] Every slice is independently testable, committable, reviewable, and blocked rather than stubbed when a foundation is absent.
 - [ ] Every paired review uses read-only Terra and Luna reviewers plus the separate adjudication/repair workflow.
+- [ ] Historical Plans 01B, 01F, and Plan 02 R1 remain blocked; Plans 01H, 01D, and 02B approve their bounded repair diffs; then Plan 02 approves the combined Plan 01/01A/01E/01G/01C/02A commit range and separate-role evidence before Plan 03 starts.
+- [ ] V2-004 remains the sole owner of production database-role provisioning; V2-026 remains the sole owner of actor, capability, support-case, and audit semantics.
 - [ ] One future draft PR contains all V2-033 implementation and review commits.
 - [ ] Production remains blocked until the pilot fixture, upstream contracts, staging/rollback evidence, all slice verdicts, and Plan 21 approval exist.

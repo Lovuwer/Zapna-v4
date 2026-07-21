@@ -1,15 +1,25 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2/adapters/humachi"
 	"github.com/go-chi/chi/v5"
 	"github.com/zapna/core/internal/apiversioning"
+	"github.com/zapna/core/internal/buildinfo"
 )
 
 func validRouteRecord() RouteRecord {
@@ -232,6 +242,237 @@ func TestCatalogRouteRecordsAreReadOnlyTenantScoped(t *testing.T) {
 		if record.OperationID == "getCatalogListing" && !stringSliceContains(record.ErrorCodes, "request.validation_failed") {
 			t.Fatalf("getCatalogListing must publish request.validation_failed for malformed listing_id: %#v", record.ErrorCodes)
 		}
+	}
+}
+
+func TestV2033CreateRoutePublishesSecurityAndIdempotencyContract(t *testing.T) {
+	record := parseRunCreateRouteRecord()
+	if err := ValidateRouteRecord(record); err != nil {
+		t.Fatalf("parse-run create route metadata must validate: %v", err)
+	}
+	if record.Method != http.MethodPost || record.Path != "/v1/imports/parse-runs" || record.OperationID != "createImportParseRun" {
+		t.Fatalf("route identity = %s %s %s", record.Method, record.Path, record.OperationID)
+	}
+	if record.AuthClass != AuthClassBearer || record.Capability != "import.parser.parse.start" || record.ObjectPredicate != PredicateOperatorTenantMembershipRoute {
+		t.Fatalf("security metadata = auth:%s capability:%s predicate:%s", record.AuthClass, record.Capability, record.ObjectPredicate)
+	}
+	if record.TenantSource != TenantSourceJWTMembership || record.NamespacePathPrefix != "/v1/imports" {
+		t.Fatalf("tenant/namespace = %s/%s", record.TenantSource, record.NamespacePathPrefix)
+	}
+	if record.IdempotencyScope != "import_parser.parse_run.create" || record.IdempotencyStrategy != IdempotencyStrategyStoredResponse {
+		t.Fatalf("idempotency metadata = %s/%s", record.IdempotencyScope, record.IdempotencyStrategy)
+	}
+	if record.AuditEvent != "import.parse_run.created" || record.GeneratedClientTag != "imports" || record.Internal || record.Hidden {
+		t.Fatalf("audit/client/exposure = %s/%s/%t/%t", record.AuditEvent, record.GeneratedClientTag, record.Internal, record.Hidden)
+	}
+	for _, code := range []string{
+		"idempotency.key_missing", "idempotency.key_reuse", "auth.capability_denied", "audit.write_unavailable",
+		"import_parser.upload_not_ready", "import_parser.unsupported_file_type", "import_parser.file_too_large",
+		"import_parser.too_many_rows", "import_parser.unsafe_xlsx_features", "import_parser.duplicate_headers",
+		"import_parser.no_data_rows", "import_parser.wrong_store_or_outlet", "import_parser.feature_disabled",
+	} {
+		if !stringSliceContains(record.ErrorCodes, code) {
+			t.Fatalf("parse-run route missing problem code %s in %#v", code, record.ErrorCodes)
+		}
+	}
+}
+
+type v2033RouteRegistrySeed struct {
+	namespaceID         string
+	path                string
+	method              string
+	apiMajor            string
+	schemaVersion       string
+	status              string
+	authClass           string
+	idempotencyRequired bool
+}
+
+func TestV2033RouteRegistrySeedMatchesRuntimeContract(t *testing.T) {
+	migrationDir := filepath.Join("..", "..", "migrations")
+	seed := readTestFile(t, filepath.Join(migrationDir, "202607180031_v2_033_route_registry_seed.sql"))
+	foundation := readTestFile(t, filepath.Join(migrationDir, "202606280050_v2_050_api_versioning.sql"))
+
+	tuplePattern := regexp.MustCompile(`(?s)\(\s*'[^']+'\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*(\d+)\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*(true|false)\s*,\s*(true|false)\s*,\s*(true|false)\s*,\s*'\{\}'::jsonb\s*,\s*'\{\}'::jsonb\s*\)`)
+	matches := tuplePattern.FindAllStringSubmatch(seed, -1)
+	if len(matches) != 5 {
+		t.Fatalf("V2-033 route seed rows = %d, want exactly 5 well-formed rows", len(matches))
+	}
+
+	allowedAuthClasses := sqlCheckValues(t, foundation, "api_route_version_auth_class_check", "auth_class")
+	seeds := make(map[string]v2033RouteRegistrySeed, len(matches))
+	for _, match := range matches {
+		row := v2033RouteRegistrySeed{
+			namespaceID:         match[1],
+			path:                match[2],
+			method:              match[3],
+			apiMajor:            match[4],
+			schemaVersion:       match[5],
+			status:              match[6],
+			authClass:           match[7],
+			idempotencyRequired: match[8] == "true",
+		}
+		if !allowedAuthClasses[row.authClass] {
+			t.Fatalf("%s %s auth class %q violates V2-050", row.method, row.path, row.authClass)
+		}
+		key := row.method + " " + row.path
+		if _, exists := seeds[key]; exists {
+			t.Fatalf("duplicate V2-033 route seed %s", key)
+		}
+		seeds[key] = row
+	}
+
+	wantCapabilities := map[string]string{
+		"POST /v1/imports/parse-runs":                                "import.parser.parse.start",
+		"GET /v1/imports/parse-runs/{parse_run_id}":                  "import.parser.parse.read",
+		"GET /v1/imports/parse-runs/{parse_run_id}/rows":             "import.parser.parse.read",
+		"GET /v1/internal/imports/parse-runs/{parse_run_id}/sample":  "import.parser.mapping.sample.read",
+		"GET /v1/internal/imports/parse-runs/{parse_run_id}/handoff": "import.parser.publish.handoff.read",
+	}
+	namespaceIDs := map[string]string{
+		"/v1/imports":  "00000000-0000-0000-0000-000000033101",
+		"/v1/internal": "00000000-0000-0000-0000-000000029102",
+	}
+	seen := make(map[string]bool, len(wantCapabilities))
+	for _, record := range RuntimeRouteRecords(buildinfo.Info{Service: "core", Version: "test"}) {
+		key := record.Method + " " + record.Path
+		wantCapability, ok := wantCapabilities[key]
+		if !ok {
+			continue
+		}
+		row, ok := seeds[key]
+		if !ok {
+			t.Fatalf("runtime route %s is absent from V2-033 route seed", key)
+		}
+		if record.Capability != wantCapability {
+			t.Fatalf("%s capability = %q, want %q", key, record.Capability, wantCapability)
+		}
+		wantAuthClass := record.AuthClass
+		if wantAuthClass == AuthClassServiceToken {
+			wantAuthClass = "service"
+		}
+		if row.namespaceID != namespaceIDs[record.NamespacePathPrefix] ||
+			row.authClass != wantAuthClass ||
+			row.idempotencyRequired != (record.IdempotencyScope != "") ||
+			row.apiMajor != strconv.Itoa(record.APIMajor) ||
+			row.schemaVersion != record.SchemaVersion ||
+			row.status != record.LifecycleStatus {
+			t.Fatalf("seed/runtime metadata drift for %s: seed=%#v runtime=%#v", key, row, record)
+		}
+		seen[key] = true
+	}
+	if len(seen) != len(wantCapabilities) || len(seeds) != len(wantCapabilities) {
+		t.Fatalf("V2-033 seed/runtime coverage = %d/%d, want %d exact routes", len(seeds), len(seen), len(wantCapabilities))
+	}
+}
+
+func readTestFile(t *testing.T, path string) string {
+	t.Helper()
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return string(content)
+}
+
+func sqlCheckValues(t *testing.T, migration, constraint, column string) map[string]bool {
+	t.Helper()
+	constraintPattern := regexp.MustCompile(
+		`CONSTRAINT\s+` + regexp.QuoteMeta(constraint) + `\s+CHECK\s+\(` +
+			regexp.QuoteMeta(column) + `\s+IN\s+\(([^)]*)\)\)`,
+	)
+	match := constraintPattern.FindStringSubmatch(migration)
+	if len(match) != 2 {
+		t.Fatalf("V2-050 constraint %s is missing or malformed", constraint)
+	}
+	values := map[string]bool{}
+	for _, value := range regexp.MustCompile(`'([^']+)'`).FindAllStringSubmatch(match[1], -1) {
+		values[value[1]] = true
+	}
+	if len(values) == 0 {
+		t.Fatalf("V2-050 constraint %s has no accepted values", constraint)
+	}
+	return values
+}
+
+func TestV2033SummaryRowsRoutesPublishSafeContracts(t *testing.T) {
+	records := []RouteRecord{parseRunSummaryRouteRecord(), parseRunRowsRouteRecord()}
+	for _, record := range records {
+		if err := ValidateRouteRecord(record); err != nil {
+			t.Fatalf("%s metadata must validate: %v", record.OperationID, err)
+		}
+		if record.Method != http.MethodGet || record.AuthClass != AuthClassBearer || record.Capability != "import.parser.parse.read" || record.ObjectPredicate != PredicateOperatorTenantMembershipRoute {
+			t.Fatalf("%s security metadata = %#v", record.OperationID, record)
+		}
+		if record.IdempotencyScope != "" || record.AuditEvent != "import.parse_run.read" || record.GeneratedClientTag != "imports" || record.Internal || record.Hidden {
+			t.Fatalf("%s read metadata = %#v", record.OperationID, record)
+		}
+		for _, code := range []string{"request.validation_failed", "auth.capability_denied", "object.not_found", "audit.write_unavailable", "system.dependency_unready"} {
+			if !stringSliceContains(record.ErrorCodes, code) {
+				t.Fatalf("%s missing %q", record.OperationID, code)
+			}
+		}
+	}
+	rows := records[1]
+	if rows.Pagination == nil || rows.Pagination.MaxLimit != 99 || !reflect.DeepEqual(rows.Pagination.CursorFields, []string{"source_sheet_name", "source_row_number", "staged_row_id"}) {
+		t.Fatalf("rows pagination = %#v", rows.Pagination)
+	}
+	if !stringSliceContains(rows.ErrorCodes, "import_parser.feature_disabled") {
+		t.Fatalf("rows errors = %#v", rows.ErrorCodes)
+	}
+	encoded, err := json.Marshal(rows.Example)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(encoded, []byte("raw_values")) {
+		t.Fatalf("route example leaks raw values: %s", encoded)
+	}
+}
+
+func TestV2033SampleHandoffRoutesAreHiddenPurposeBoundServiceContracts(t *testing.T) {
+	want := map[string]string{
+		"/v1/internal/imports/parse-runs/{parse_run_id}/sample":  "import.parser.mapping.sample.read",
+		"/v1/internal/imports/parse-runs/{parse_run_id}/handoff": "import.parser.publish.handoff.read",
+	}
+	records := RuntimeRouteRecords(buildinfo.Info{Service: "core", Version: "test"})
+	for path, capability := range want {
+		var found *RouteRecord
+		for index := range records {
+			if records[index].Method == http.MethodGet && records[index].Path == path {
+				found = &records[index]
+				break
+			}
+		}
+		if found == nil {
+			t.Fatalf("missing route record %s", path)
+		}
+		if !found.Hidden || found.AuthClass != AuthClassServiceToken || found.AuthAudience != "internal" || found.Capability != capability || found.TenantSource != TenantSourceWorkerSource || found.ObjectPredicate != PredicateServiceTenantScopeRoute {
+			t.Fatalf("unsafe route metadata for %s: %#v", path, *found)
+		}
+		for _, code := range []string{"api.internal_version_unsupported", "auth.capability_denied", "object.not_found", "audit.write_unavailable"} {
+			if !slices.Contains(found.ErrorCodes, code) {
+				t.Fatalf("%s missing %s: %#v", path, code, found.ErrorCodes)
+			}
+		}
+	}
+}
+
+func TestV2033RuntimeRouteInventoryHasExactlyThreePublicAndTwoInternalRoutes(t *testing.T) {
+	want := map[string]string{
+		"POST /v1/imports/parse-runs":                                "createImportParseRun",
+		"GET /v1/imports/parse-runs/{parse_run_id}":                  "getImportParseRun",
+		"GET /v1/imports/parse-runs/{parse_run_id}/rows":             "listImportParseRunRows",
+		"GET /v1/internal/imports/parse-runs/{parse_run_id}/sample":  "getImportParseRunSample",
+		"GET /v1/internal/imports/parse-runs/{parse_run_id}/handoff": "getImportParseRunHandoff",
+	}
+	got := map[string]string{}
+	for _, record := range RuntimeRouteRecords(buildinfo.Info{Service: "core", Version: "test"}) {
+		if strings.Contains(record.Path, "/imports/parse-runs") {
+			got[record.Method+" "+record.Path] = record.OperationID
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("V2-033 runtime routes = %#v, want %#v", got, want)
 	}
 }
 

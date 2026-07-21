@@ -1,0 +1,19 @@
+{
+  "schema_version": "finding-resolution.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-04",
+  "implementation_commit": "6c11ac4550459cc85260c847bb86a52085c7cba2",
+  "repair_commit": "42289b2fe8ba831a0e4b57680b49ddd9917b96cd",
+  "r1_findings": [
+    {"id": "V2-033-04-R1-SAFE-ERRORS", "severity": "P2", "status": "resolved", "adjudication": "CONFIRMED_MATERIAL", "invariant": "Only closed safe problem, field, and reason metadata can appear in parser errors."},
+    {"id": "V2-033-04-R1-SUPERSESSION", "severity": "P2", "status": "resolved", "adjudication": "CONFIRMED_MATERIAL", "invariant": "Only a prior staged run may transition to superseded after a newer same-scope run reaches staged."},
+    {"id": "V2-033-04-R1-PLU", "severity": "P2", "status": "resolved", "adjudication": "CONFIRMED_MATERIAL", "invariant": "PLU is a barcode candidate; SKU is an item-code candidate."}
+  ],
+  "r2_findings": [],
+  "p0_p2_finding_count": 0,
+  "reviewers": [
+    {"role": "Terra domain and source authority", "reasoning_effort": "high", "round": "R2", "read_only": true, "p0_p2_findings": 0, "slice_scope_verdict": "APPROVE_SLICE_SCOPE", "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"},
+    {"role": "Luna correctness, numeric, and privacy", "reasoning_effort": "high", "round": "R2", "read_only": true, "p0_p2_findings": 0, "slice_scope_verdict": "APPROVE_SLICE_SCOPE", "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"}
+  ],
+  "aggregate_verdict": {"slice_scope_verdict": "APPROVE_SLICE_SCOPE", "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY", "next_plan": "V2-033-05"}
+}

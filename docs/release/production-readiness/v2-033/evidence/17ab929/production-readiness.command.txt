@@ -1,0 +1,1 @@
+corepack pnpm repo:production-ready:test

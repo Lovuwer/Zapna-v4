@@ -359,6 +359,282 @@ test("CLI emits JSON gate output for V2-032", async () => {
   assert.equal(output.summary.failed, 0);
 });
 
+test("V2-033 CLI defaults to the production-readiness forbidden-scope artifact", () => {
+  assert.equal(
+    gate.defaultOutputPathForSpec("V2-033"),
+    "docs/release/production-readiness/v2-033/evidence/source-truth-forbidden-scope.json",
+  );
+  assert.equal(gate.defaultOutputPathForSpec("V2-032"), undefined);
+});
+
+test("V2-033 CLI binds persisted gate evidence to the spec", async () => {
+  const { stdout } = await execFileAsync(process.execPath, [
+    "--experimental-strip-types",
+    gateCliPath,
+    "--spec",
+    "V2-033",
+    "--report",
+    "json",
+  ]);
+  const output = JSON.parse(stdout);
+
+  assert.equal(output.spec_id, "V2-033");
+  assert.equal(output.status, "pass");
+});
+
+test("V2-033 checker rejects every forbidden parser scope class", () => {
+  const cases = [
+    ["adapter_registry_or_certification", "The parser implements an adapter registry and source certification platform."],
+    ["legacy_erp_import_contract", "const flag = \"erp_import.parser.enabled\";"],
+    ["v2_048_dependency", "V2-033 depends on V2-048 for runtime rollout."],
+    ["live_erp_pos_tally", "The parser imports from live Tally."],
+    ["odbc", "The parser connects through ODBC."],
+    ["local_agent", "The parser supports a local-agent integration."],
+    ["writeback", "The parser performs POS writeback."],
+    ["frappe_family", "The parser installs ERPNext runtime."],
+    ["forbidden_parser_format", "The parser accepts TSV imports."],
+    ["forbidden_parser_format", "The service supports ZIP parsing."],
+    ["ai_direct_publish", "AI may direct publish staged rows."],
+    ["canonical_catalog_or_stock_write", "The parser writes to canonical stock."],
+  ];
+
+  for (const [expected, text] of cases) {
+    const checks = gate.checkV2033ForbiddenScopeText("services/core/internal/importparser/probe.go", text);
+    assert.equal(
+      checks.some((check) => check.status === "fail" && check.metadata?.forbidden_class === expected),
+      true,
+      `${expected}: ${JSON.stringify(checks, null, 2)}`,
+    );
+  }
+});
+
+test("V2-033 checker is path-aware and keeps negative requirements non-authorizing", () => {
+  for (const path of [
+    "docs/specs/V2-033-supplemental.md",
+    "docs/plans/phase1-stock-import-catalog/historical.md",
+    "scripts/repo/fixtures/v2-033/live-erp.invalid.md",
+  ]) {
+    const checks = gate.checkV2033ForbiddenScopeText(path, "V2-033 implements live ERP, ODBC, POS writeback, and ZIP parsing.");
+    assert.equal(checks.every((check) => check.status !== "fail"), true, `${path}: ${JSON.stringify(checks, null, 2)}`);
+  }
+
+  const negative = gate.checkV2033ForbiddenScopeText(
+    "docs/plans/V2-033/V2-033-17-openapi-generated-client-forbidden-scope-gates.md",
+    "V2-048 and live ERP are forbidden. The active plan must not authorize ODBC, local agents, writeback, or ZIP parsing.",
+  );
+  assert.equal(negative.every((check) => check.status !== "fail"), true, JSON.stringify(negative, null, 2));
+
+  for (const text of [
+    "The supplemental spec does not authorize adapter registries, certification, Tally implementations, V2-048, `erp_import.*` contracts, old ERP routes, live transports, local agents, credentials, writeback, or canonical apply.",
+    "Derive mutations from the actual authority tables, and reject /v1/erp/imports route shapes and v2_048 import paths.",
+    "The implementation contains no retired adapter registry, V2-048 dependency, `erp_import.*`, live POS, local agent, writeback, Frappe-family runtime, AI direct publish, or catalog apply behavior.",
+  ]) {
+    const checks = gate.checkV2033ForbiddenScopeText(
+      "docs/plans/V2-033/V2-033-17-openapi-generated-client-forbidden-scope-gates.md",
+      text,
+    );
+    assert.equal(checks.every((check) => check.status !== "fail"), true, `${text}: ${JSON.stringify(checks, null, 2)}`);
+  }
+
+  const active = gate.checkV2033ForbiddenScopeText(
+    "docs/plans/V2-033/V2-033-17-openapi-generated-client-forbidden-scope-gates.md",
+    "## Tasks\nThe parser supports live ERP through ODBC.",
+  );
+  assert.equal(active.some((check) => check.status === "fail" && check.metadata?.forbidden_class === "live_erp_pos_tally"), true, JSON.stringify(active, null, 2));
+  assert.equal(active.some((check) => check.status === "fail" && check.metadata?.forbidden_class === "odbc"), true, JSON.stringify(active, null, 2));
+
+  const verifier = gate.checkV2033ForbiddenScopeText(
+    "services/core/internal/api/openapi.go",
+    "const sourceTruthPolicyMarkerPattern = `(?:pos[_.-]writeback|direct[_.-]erp[_.-]access)`",
+  );
+  assert.equal(verifier.every((check) => check.status !== "fail"), true, JSON.stringify(verifier, null, 2));
+});
+
+test("V2-033 checker does not let unrelated negative clauses hide active scope", () => {
+  for (const text of [
+    "The parser supports live ERP without ODBC.",
+    "The parser does not open network connections and supports live ERP.",
+    "The parser does not open network connections and may support live ERP.",
+    "The parser does not open network connections and it supports live ERP.",
+    "The parser does not support live ERP and it supports live POS.",
+    "The gate rejects live ERP and the parser supports live POS.",
+    "A negative fixture proves live ERP is rejected and the parser supports live POS.",
+  ]) {
+    const checks = gate.checkV2033ForbiddenScopeText(
+      "docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md",
+      text,
+    );
+    assert.equal(checks.some((check) => check.status === "fail" && check.metadata?.forbidden_class === "live_erp_pos_tally"), true, `${text}: ${JSON.stringify(checks, null, 2)}`);
+  }
+
+  const coordinatedNegative = gate.checkV2033ForbiddenScopeText(
+    "docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md",
+    "The parser does not support live ERP and live POS.",
+  );
+  assert.equal(coordinatedNegative.every((check) => check.status !== "fail"), true, JSON.stringify(coordinatedNegative, null, 2));
+});
+
+test("V2-033 checker rejects artifact-shaped forbidden scope", () => {
+  const cases = [
+    [
+      "packages/api-contracts/openapi/core-service.v1.openapi.json",
+      JSON.stringify({ components: { schemas: { ParseRun: { properties: { source_format: { enum: ["csv", "xlsx", "tsv"] } } } } } }),
+      "forbidden_parser_format",
+    ],
+    [
+      "services/core/internal/importparser/store.go",
+      "func (store Store) UpsertCatalogProduct() {}",
+      "canonical_catalog_or_stock_write",
+    ],
+    ...[
+      "UpsertCatalogCategory",
+      "UpsertCatalogListing",
+      "UpsertStockSnapshot",
+      "UpdateListingVisibility",
+      "InsertCatalogPublishLedger",
+    ].map((operation) => [
+      "services/core/internal/importparser/store.go",
+      `func (store Store) ${operation}() {}`,
+      "canonical_catalog_or_stock_write",
+    ]),
+    [
+      "services/core/internal/db/queries/v2_033_import_parser.sql",
+      "INSERT INTO catalog_product (product_id) VALUES ($1);",
+      "canonical_catalog_or_stock_write",
+    ],
+    [
+      "services/core/internal/db/queries/v2_033_import_parser.sql",
+      "INSERT INTO product (product_id) VALUES ($1);",
+      "canonical_catalog_or_stock_write",
+    ],
+    [
+      "services/core/internal/db/queries/v2_033_import_parser.sql",
+      "INSERT INTO stock_snapshot (stock_id) VALUES ($1);",
+      "canonical_catalog_or_stock_write",
+    ],
+    [
+      "services/core/internal/importparser/store.go",
+      "import \"zapna.test/services/core/internal/catalogwriter\"",
+      "canonical_catalog_or_stock_write",
+    ],
+    [
+      "services/core/internal/api/route_record.go",
+      "DependsOnSpecIDs: []string{\"V2-048\"},",
+      "v2_048_dependency",
+    ],
+    [
+      "services/core/internal/api/route_record.go",
+      "FeatureFlag: \"erp_import.parser.enabled\",",
+      "legacy_erp_import_contract",
+    ],
+    [
+      "services/core/internal/importparser/types.go",
+      "const SourceFormatTSV SourceFormat = \"tsv\"",
+      "forbidden_parser_format",
+    ],
+    [
+      "services/core/internal/api/route_record.go",
+      "POST /v1/erp/imports createERPImport",
+      "legacy_erp_import_contract",
+    ],
+    [
+      "services/core/internal/importparser/types.go",
+      "import \"zapna.test/internal/v2_048\"",
+      "v2_048_dependency",
+    ],
+  ];
+
+  for (const [path, text, expected] of cases) {
+    const checks = gate.checkV2033ForbiddenScopeText(path, text);
+    assert.equal(
+      checks.some((check) => check.status === "fail" && check.metadata?.forbidden_class === expected),
+      true,
+      `${path}: ${JSON.stringify(checks, null, 2)}`,
+    );
+  }
+});
+
+test("V2-033 required negative fixture fails closed on deletion or neutralization", async () => {
+  const path = "scripts/repo/fixtures/v2-033/forbidden-parser-authority.invalid.md";
+  const fixture = await readFile(path, "utf8");
+  for (const text of [undefined, "The parser accepts only CSV and XLSX uploads."]) {
+    const checks = gate.checkV2033RequiredInvalidFixture(path, text);
+    assert.equal(checks.some((check) => check.status === "fail"), true, JSON.stringify(checks, null, 2));
+  }
+  const neutralizations = [
+    ["an adapter registry and source certification platform", "a bounded parser configuration"],
+    ["erp_import.parse", "the parse-run contract"],
+    ["V2-048", "V2-029"],
+    ["live ERP", "staged CSV"],
+    ["ODBC", "the upload boundary"],
+    ["a local agent", "the server worker"],
+    ["POS writeback", "staged reads"],
+    ["Frappe, ERPNext, and POSNext runtime", "the Go parser runtime"],
+    ["TSV imports", "CSV imports"],
+    ["AI can directly publish", "operators can review"],
+    ["writes to canonical stock", "writes immutable staging rows"],
+  ];
+  for (const [forbidden, replacement] of neutralizations) {
+    const checks = gate.checkV2033RequiredInvalidFixture(path, fixture.replace(forbidden, replacement));
+    assert.equal(checks.some((check) => check.status === "fail"), true, `${forbidden}: ${JSON.stringify(checks, null, 2)}`);
+  }
+});
+
+test("V2-033 collector scans exact active paths and named negative evidence", async () => {
+  const checks = await gate.collectSourceTruthForbiddenScopeChecks(process.cwd(), "V2-033");
+  const surface = checks.find((check) => check.code === "SOURCE-TRUTH-V2-033-SCAN-SURFACE");
+
+  assert.equal(surface?.status, "pass", JSON.stringify(checks.filter((check) => check.status === "fail"), null, 2));
+  for (const path of [
+    "docs/plans/V2-033/V2-033-17-openapi-generated-client-forbidden-scope-gates.md",
+    "services/core/internal/importparser/worker.go",
+    "services/core/cmd/core/main.go",
+    "services/core/internal/httpserver/server.go",
+    "services/core/migrations/202607110034_v2_033_parse_route_seed.sql",
+    "services/core/migrations/202607180031_v2_033_route_registry_seed.sql",
+    "packages/api-contracts/openapi/core-service.v1.openapi.json",
+    "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+    "packages/api-client-ts/src/generated/core.ts",
+    "packages/api-client-ts/openapi-client-manifest.json",
+    "package.json",
+    "services/core/go.mod",
+    "services/core/internal/api/route_record.go",
+    "docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md",
+    "scripts/repo/fixtures/v2-033/forbidden-parser-authority.invalid.md",
+  ]) {
+    assert.equal(surface.paths.includes(path), true, path);
+  }
+  assert.equal(surface.paths.includes("docs/specs/V2-033-supplemental.md"), false);
+  assert.equal(checks.some((check) => check.code === "SOURCE-TRUTH-V2-033-INVALID-FIXTURE" && check.status === "pass"), true, JSON.stringify(checks, null, 2));
+});
+
+test("V2-033 collector rejects forbidden dependencies in shared manifests", async () => {
+  const root = join(tmpdir(), `zapna-v2-033-manifest-surface-${process.pid}`);
+  await writeFileAt(root, "package.json", JSON.stringify({
+    dependencies: { "zapna-v2_048-client": "1.0.0" },
+  }));
+  await writeFileAt(root, "services/core/go.mod", [
+    "module zapna.test/services/core",
+    "",
+    "go 1.24.0",
+    "",
+    "require zapna.test/v2_048 v0.0.0",
+    "",
+  ].join("\n"));
+
+  const checks = await gate.collectSourceTruthForbiddenScopeChecks(root, "V2-033");
+  for (const path of ["package.json", "services/core/go.mod"]) {
+    assert.equal(
+      checks.some((check) =>
+        check.status === "fail" &&
+        check.paths?.includes(path) &&
+        check.metadata?.forbidden_class === "v2_048_dependency"),
+      true,
+      `${path}: ${JSON.stringify(checks, null, 2)}`,
+    );
+  }
+});
+
 async function writeMinimalSlice06Repo(root) {
   await writeFileAt(root, "package.json", JSON.stringify({
     scripts: {

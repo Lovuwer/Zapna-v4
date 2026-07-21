@@ -1,0 +1,652 @@
+
+> @zapna/repo@0.0.0 repo:production-ready:test <workspace>
+> node --experimental-strip-types --test scripts/repo/production-readiness.test.mjs
+
+TAP version 13
+# (node:2128) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: V2-029 immutable pack is deterministic and records complete rename/delete/add identities
+ok 1 - V2-029 immutable pack is deterministic and records complete rename/delete/add identities
+  ---
+  duration_ms: 815.726453
+  type: 'test'
+  ...
+# Subtest: V2-029 immutable pack rejects injected command evidence without an exact committed S0 source
+ok 2 - V2-029 immutable pack rejects injected command evidence without an exact committed S0 source
+  ---
+  duration_ms: 220.084649
+  type: 'test'
+  ...
+# Subtest: V2-029 immutable pack rejects divergent target and dishonest base
+ok 3 - V2-029 immutable pack rejects divergent target and dishonest base
+  ---
+  duration_ms: 221.53638
+  type: 'test'
+  ...
+# Subtest: V2-029 immutable pack verifier rejects omitted and stale manifest entries
+ok 4 - V2-029 immutable pack verifier rejects omitted and stale manifest entries
+  ---
+  duration_ms: 1050.629985
+  type: 'test'
+  ...
+# Subtest: V2-029 atomic pack publishes only the packet and ledger and leaves neither on staging failure
+ok 5 - V2-029 atomic pack publishes only the packet and ledger and leaves neither on staging failure
+  ---
+  duration_ms: 1020.603968
+  type: 'test'
+  ...
+# Subtest: V2-029 atomic pack never overwrites or deletes pre-existing output bytes
+ok 6 - V2-029 atomic pack never overwrites or deletes pre-existing output bytes
+  ---
+  duration_ms: 447.81448
+  type: 'test'
+  ...
+# Subtest: V2-029 atomic pack rejects incomplete reads and safely recovers an exact crash orphan
+ok 7 - V2-029 atomic pack rejects incomplete reads and safely recovers an exact crash orphan
+  ---
+  duration_ms: 1570.428511
+  type: 'test'
+  ...
+# Subtest: V2-029 atomic pack preserves and rejects arbitrary malformed or wrong-generation one-sided files
+ok 8 - V2-029 atomic pack preserves and rejects arbitrary malformed or wrong-generation one-sided files
+  ---
+  duration_ms: 1890.225622
+  type: 'test'
+  ...
+# Subtest: V2-029 pre-review binds the independently verified immutable pair
+ok 9 - V2-029 pre-review binds the independently verified immutable pair
+  ---
+  duration_ms: 565.516986
+  type: 'test'
+  ...
+# Subtest: V2-029 pre-review fails closed on missing, failed, or stale command evidence
+ok 10 - V2-029 pre-review fails closed on missing, failed, or stale command evidence
+  ---
+  duration_ms: 286.547004
+  type: 'test'
+  ...
+# Subtest: V2-029 final evaluation requires an exact verdict binding
+ok 11 - V2-029 final evaluation requires an exact verdict binding
+  ---
+  duration_ms: 1924.180291
+  type: 'test'
+  ...
+# Subtest: V2-029 final evaluation cannot bypass the S1 review-artifact commit
+ok 12 - V2-029 final evaluation cannot bypass the S1 review-artifact commit
+  ---
+  duration_ms: 805.87002
+  type: 'test'
+  ...
+# Subtest: V2-029 final evaluation rejects a self-approved review template even when verdict JSON points at it
+ok 13 - V2-029 final evaluation rejects a self-approved review template even when verdict JSON points at it
+  ---
+  duration_ms: 692.992225
+  type: 'test'
+  ...
+# Subtest: V2-029 final validation proves T0-S0-S1-S2 and rejects non-allowlisted deltas
+ok 14 - V2-029 final validation proves T0-S0-S1-S2 and rejects non-allowlisted deltas
+  ---
+  duration_ms: 1443.918223
+  type: 'test'
+  ...
+# Subtest: V2-029 final validation rejects a configured target that advanced beyond frozen T0
+ok 15 - V2-029 final validation rejects a configured target that advanced beyond frozen T0
+  ---
+  duration_ms: 827.854535
+  type: 'test'
+  ...
+# Subtest: V2-029 final validation rejects missing committed evaluation and wholesale Plan09 rewrites
+ok 16 - V2-029 final validation rejects missing committed evaluation and wholesale Plan09 rewrites
+  ---
+  duration_ms: 1671.939095
+  type: 'test'
+  ...
+# Subtest: V2-029 workflow retains exact-head final validation artifact
+ok 17 - V2-029 workflow retains exact-head final validation artifact
+  ---
+  duration_ms: 1.03043
+  type: 'test'
+  ...
+# Subtest: V2-029 independent-review producer derives distinct subjects from protected GitHub API provenance
+ok 18 - V2-029 independent-review producer derives distinct subjects from protected GitHub API provenance
+  ---
+  duration_ms: 1.53051
+  type: 'test'
+  ...
+# Subtest: V2-029 independent-review producer rejects self-authored, actor-mismatched, and unprotected provenance
+ok 19 - V2-029 independent-review producer rejects self-authored, actor-mismatched, and unprotected provenance
+  ---
+  duration_ms: 0.89491
+  type: 'test'
+  ...
+# Subtest: V2-029 independent-review consumer re-verifies exact API run and artifact identity
+ok 20 - V2-029 independent-review consumer re-verifies exact API run and artifact identity
+  ---
+  duration_ms: 1.369131
+  type: 'test'
+  ...
+# Subtest: V2-029 independent-review authority rejects branch-selected and modified producer definitions
+ok 21 - V2-029 independent-review authority rejects branch-selected and modified producer definitions
+  ---
+  duration_ms: 1.11878
+  type: 'test'
+  ...
+# Subtest: V2-029 protected producer and documented final commands require external authority artifacts
+ok 22 - V2-029 protected producer and documented final commands require external authority artifacts
+  ---
+  duration_ms: 4.163191
+  type: 'test'
+  ...
+# Subtest: V2-029 documented final evaluate arguments execute with external authority artifacts
+ok 23 - V2-029 documented final evaluate arguments execute with external authority artifacts
+  ---
+  duration_ms: 1174.252062
+  type: 'test'
+  ...
+# Subtest: V2-029 S3 validation verifies immutable S2 proof and status-only delta
+ok 24 - V2-029 S3 validation verifies immutable S2 proof and status-only delta
+  ---
+  duration_ms: 1824.932998
+  type: 'test'
+  ...
+# Subtest: production readiness blocks unresolved reviewer findings
+ok 25 - production readiness blocks unresolved reviewer findings
+  ---
+  duration_ms: 0.51925
+  type: 'test'
+  ...
+# Subtest: production readiness blockers are blocking checks, not report-only checks
+ok 26 - production readiness blockers are blocking checks, not report-only checks
+  ---
+  duration_ms: 0.24557
+  type: 'test'
+  ...
+# Subtest: latest review wins when a reviewer has superseded findings
+ok 27 - latest review wins when a reviewer has superseded findings
+  ---
+  duration_ms: 0.20685
+  type: 'test'
+  ...
+# Subtest: V2-050 review parser rejects conditional approvals
+ok 28 - V2-050 review parser rejects conditional approvals
+  ---
+  duration_ms: 8.838212
+  type: 'test'
+  ...
+# Subtest: V2-050 review parser rejects broad conditional approval wording
+ok 29 - V2-050 review parser rejects broad conditional approval wording
+  ---
+  duration_ms: 6.089571
+  type: 'test'
+  ...
+# Subtest: verification evidence reports missing required commands
+ok 30 - verification evidence reports missing required commands
+  ---
+  duration_ms: 0.30114
+  type: 'test'
+  ...
+# Subtest: verification evidence rejects failed or untimestamped command entries
+ok 31 - verification evidence rejects failed or untimestamped command entries
+  ---
+  duration_ms: 0.194929
+  type: 'test'
+  ...
+# Subtest: V2-026 verification evidence requires actor, tool, and clean failed-count summaries
+ok 32 - V2-026 verification evidence requires actor, tool, and clean failed-count summaries
+  ---
+  duration_ms: 0.14306
+  type: 'test'
+  ...
+# Subtest: V2-050 verification commands do not accept env-only Api-Change trailer evidence
+ok 33 - V2-050 verification commands do not accept env-only Api-Change trailer evidence
+  ---
+  duration_ms: 0.15845
+  type: 'test'
+  ...
+# Subtest: repo baseline workflow wires V2-050 release and production-readiness gates
+ok 34 - repo baseline workflow wires V2-050 release and production-readiness gates
+  ---
+  duration_ms: 1.5134
+  type: 'test'
+  ...
+# Subtest: V2-050 requires the production readiness review roles from the slice plan
+ok 35 - V2-050 requires the production readiness review roles from the slice plan
+  ---
+  duration_ms: 0.18498
+  type: 'test'
+  ...
+# Subtest: V2-026 review parser rejects bare local approvals without trusted attestation
+ok 36 - V2-026 review parser rejects bare local approvals without trusted attestation
+  ---
+  duration_ms: 2.707471
+  type: 'test'
+  ...
+# Subtest: V2-026 reviewer packet uses V2-026 evidence and review scope
+ok 37 - V2-026 reviewer packet uses V2-026 evidence and review scope
+  ---
+  duration_ms: 68.900895
+  type: 'test'
+  ...
+# Subtest: V2-026 reviewer packet rejects missing acceptance evidence files
+ok 38 - V2-026 reviewer packet rejects missing acceptance evidence files
+  ---
+  duration_ms: 15.317034
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness rejects incomplete security privacy evidence
+ok 39 - V2-026 production readiness rejects incomplete security privacy evidence
+  ---
+  duration_ms: 35.114457
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness rejects sensitive values in evidence
+ok 40 - V2-026 production readiness rejects sensitive values in evidence
+  ---
+  duration_ms: 36.548998
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness rejects sensitive drill artifact fields
+ok 41 - V2-026 production readiness rejects sensitive drill artifact fields
+  ---
+  duration_ms: 31.941577
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness scans linked command-output artifacts for sensitive values
+ok 42 - V2-026 production readiness scans linked command-output artifacts for sensitive values
+  ---
+  duration_ms: 37.973038
+  type: 'test'
+  ...
+# Subtest: V2-026 requires the single independent review artifact from the slice plan
+ok 43 - V2-026 requires the single independent review artifact from the slice plan
+  ---
+  duration_ms: 0.19172
+  type: 'test'
+  ...
+# Subtest: V2-032 requires first-class production readiness commands and reviewer verdict
+ok 44 - V2-032 requires first-class production readiness commands and reviewer verdict
+  ---
+  duration_ms: 0.12694
+  type: 'test'
+  ...
+# Subtest: V2-032 reviewer packet uses source-truth evidence and excludes V2-001 fallback scope
+ok 45 - V2-032 reviewer packet uses source-truth evidence and excludes V2-001 fallback scope
+  ---
+  duration_ms: 35.726188
+  type: 'test'
+  ...
+# Subtest: V2-024 reviewer packet requires catalog fixture evidence and remains independently blocked
+ok 46 - V2-024 reviewer packet requires catalog fixture evidence and remains independently blocked
+  ---
+  duration_ms: 520.836647
+  type: 'test'
+  ...
+# Subtest: V2-024 readiness rejects incomplete gate artifacts and mismatched checkout evidence
+ok 47 - V2-024 readiness rejects incomplete gate artifacts and mismatched checkout evidence
+  ---
+  duration_ms: 49.094591
+  type: 'test'
+  ...
+# Subtest: V2-024 pack command succeeds after writing a blocked reviewer packet
+ok 48 - V2-024 pack command succeeds after writing a blocked reviewer packet
+  ---
+  duration_ms: 206.201366
+  type: 'test'
+  ...
+# Subtest: V2-024 packet generation rejects stale checkout evidence before the packet exists
+ok 49 - V2-024 packet generation rejects stale checkout evidence before the packet exists
+  ---
+  duration_ms: 68.908406
+  type: 'test'
+  ...
+# Subtest: V2-024 accepts a committed evidence-only descendant and rejects later source drift
+ok 50 - V2-024 accepts a committed evidence-only descendant and rejects later source drift
+  ---
+  duration_ms: 338.176606
+  type: 'test'
+  ...
+# Subtest: V2-024 readiness scans nested gate artifacts and rejects missing linked files
+ok 51 - V2-024 readiness scans nested gate artifacts and rejects missing linked files
+  ---
+  duration_ms: 64.619574
+  type: 'test'
+  ...
+# Subtest: V2-024 readiness permits only approved confidential scanner reports to remain external
+ok 52 - V2-024 readiness permits only approved confidential scanner reports to remain external
+  ---
+  duration_ms: 40.298998
+  type: 'test'
+  ...
+# Subtest: V2-032 production readiness rejects missing evidence, conditional approval, and sensitive packet data
+ok 53 - V2-032 production readiness rejects missing evidence, conditional approval, and sensitive packet data
+  ---
+  duration_ms: 19.441664
+  type: 'test'
+  ...
+# Subtest: V2-032 production readiness checks pass with attested blocking independent verdict and complete evidence
+ok 54 - V2-032 production readiness checks pass with attested blocking independent verdict and complete evidence
+  ---
+  duration_ms: 32.659417
+  type: 'test'
+  ...
+# Subtest: V2-032 production readiness rejects stale gate artifact checkout evidence
+ok 55 - V2-032 production readiness rejects stale gate artifact checkout evidence
+  ---
+  duration_ms: 25.320686
+  type: 'test'
+  ...
+# Subtest: V2-032 production readiness rejects internally consistent stale checkout evidence
+ok 56 - V2-032 production readiness rejects internally consistent stale checkout evidence
+  ---
+  duration_ms: 62.473304
+  type: 'test'
+  ...
+# Subtest: V2-032 current checkout stamp includes scanned review evidence content
+ok 57 - V2-032 current checkout stamp includes scanned review evidence content
+  ---
+  duration_ms: 65.364285
+  type: 'test'
+  ...
+# Subtest: V2-032 production readiness rejects placeholder reviewer verdict evidence
+ok 58 - V2-032 production readiness rejects placeholder reviewer verdict evidence
+  ---
+  duration_ms: 25.477405
+  type: 'test'
+  ...
+# Subtest: V2-032 production readiness rejects missing release paths listed by forbidden-scope checklist
+ok 59 - V2-032 production readiness rejects missing release paths listed by forbidden-scope checklist
+  ---
+  duration_ms: 28.068577
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness rejects fixture-derived staging smoke evidence
+ok 60 - V2-026 production readiness rejects fixture-derived staging smoke evidence
+  ---
+  duration_ms: 33.395597
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness checks require acceptance evidence files
+ok 61 - V2-026 production readiness checks require acceptance evidence files
+  ---
+  duration_ms: 13.056813
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness rejects failed auth E2E and rate-limit capacity staging smokes
+ok 62 - V2-026 production readiness rejects failed auth E2E and rate-limit capacity staging smokes
+  ---
+  duration_ms: 24.663915
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness rejects stale or unstamped checkout evidence
+ok 63 - V2-026 production readiness rejects stale or unstamped checkout evidence
+  ---
+  duration_ms: 28.264776
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness rejects dirty content changes when the dirty path list is unchanged
+ok 64 - V2-026 production readiness rejects dirty content changes when the dirty path list is unchanged
+  ---
+  duration_ms: 23.056895
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness checks pass with required acceptance evidence
+ok 65 - V2-026 production readiness checks pass with required acceptance evidence
+  ---
+  duration_ms: 27.263446
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness rejects missing drill artifact content
+ok 66 - V2-026 production readiness rejects missing drill artifact content
+  ---
+  duration_ms: 20.846705
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness rejects placeholder drill artifacts
+ok 67 - V2-026 production readiness rejects placeholder drill artifacts
+  ---
+  duration_ms: 19.670214
+  type: 'test'
+  ...
+# Subtest: V2-026 production readiness rejects drill queries not tied to declared metrics
+ok 68 - V2-026 production readiness rejects drill queries not tied to declared metrics
+  ---
+  duration_ms: 25.558906
+  type: 'test'
+  ...
+# Subtest: V2-050 production readiness evidence checks block missing owner and rollback evidence
+ok 69 - V2-050 production readiness evidence checks block missing owner and rollback evidence
+  ---
+  duration_ms: 14.019753
+  type: 'test'
+  ...
+# Subtest: V2-050 production readiness evidence checks reject stale commit evidence
+ok 70 - V2-050 production readiness evidence checks reject stale commit evidence
+  ---
+  duration_ms: 12.556903
+  type: 'test'
+  ...
+# Subtest: V2-050 production readiness evidence accepts immutable release candidate commit evidence
+ok 71 - V2-050 production readiness evidence accepts immutable release candidate commit evidence
+  ---
+  duration_ms: 6.392951
+  type: 'test'
+  ...
+# Subtest: V2-050 checkout evidence rejects dirty working tree without immutable release candidate
+ok 72 - V2-050 checkout evidence rejects dirty working tree without immutable release candidate
+  ---
+  duration_ms: 5.613942
+  type: 'test'
+  ...
+# Subtest: V2-050 checkout evidence rejects stale material smoke and rollback artifacts
+ok 73 - V2-050 checkout evidence rejects stale material smoke and rollback artifacts
+  ---
+  duration_ms: 20.580864
+  type: 'test'
+  ...
+# Subtest: V2-050 production readiness evidence checks require independent owner approval evidence
+ok 74 - V2-050 production readiness evidence checks require independent owner approval evidence
+  ---
+  duration_ms: 11.149243
+  type: 'test'
+  ...
+# Subtest: V2-050 production readiness evidence rejects dry-run owner IDs without independent approval artifact
+ok 75 - V2-050 production readiness evidence rejects dry-run owner IDs without independent approval artifact
+  ---
+  duration_ms: 10.900252
+  type: 'test'
+  ...
+# Subtest: V2-050 rollback preservation requires exact generated-client artifact identities
+ok 76 - V2-050 rollback preservation requires exact generated-client artifact identities
+  ---
+  duration_ms: 10.696802
+  type: 'test'
+  ...
+# Subtest: V2-050 production readiness evidence checks pass with manifest, owner, smoke, and rollback proof
+ok 77 - V2-050 production readiness evidence checks pass with manifest, owner, smoke, and rollback proof
+  ---
+  duration_ms: 15.121703
+  type: 'test'
+  ...
+# Subtest: V2-050 release dry-run writes manifest and rollback pointer artifacts
+ok 78 - V2-050 release dry-run writes manifest and rollback pointer artifacts
+  ---
+  duration_ms: 185.870442
+  type: 'test'
+  ...
+# Subtest: V2-004 production readiness evidence rejects fixture-only staging smoke and rollback proof
+ok 79 - V2-004 production readiness evidence rejects fixture-only staging smoke and rollback proof
+  ---
+  duration_ms: 12.881592
+  type: 'test'
+  ...
+# Subtest: V2-004 requires the client platform reviewer identity from the slice plan
+ok 80 - V2-004 requires the client platform reviewer identity from the slice plan
+  ---
+  duration_ms: 0.187111
+  type: 'test'
+  ...
+# Subtest: V2-004 review parser maps client platform review file without api-generated-client masking
+ok 81 - V2-004 review parser maps client platform review file without api-generated-client masking
+  ---
+  duration_ms: 3.16207
+  type: 'test'
+  ...
+# Subtest: V2-004 required verification commands use trusted staging candidate names
+ok 82 - V2-004 required verification commands use trusted staging candidate names
+  ---
+  duration_ms: 0.35871
+  type: 'test'
+  ...
+# Subtest: V2-004 observability command writes the required deterministic artifact
+ok 83 - V2-004 observability command writes the required deterministic artifact
+  ---
+  duration_ms: 210.499078
+  type: 'test'
+  ...
+# Subtest: V2-004 checkout stamp ignores first-time observability artifact carrier
+ok 84 - V2-004 checkout stamp ignores first-time observability artifact carrier
+  ---
+  duration_ms: 68.888906
+  type: 'test'
+  ...
+# Subtest: V2-004 reviewer packet does not require prior packet-build evidence
+ok 85 - V2-004 reviewer packet does not require prior packet-build evidence
+  ---
+  duration_ms: 24.088396
+  type: 'test'
+  ...
+# Subtest: V2-004 reviewer packet ignores stale non-required packet-build ledger rows
+ok 86 - V2-004 reviewer packet ignores stale non-required packet-build ledger rows
+  ---
+  duration_ms: 23.964786
+  type: 'test'
+  ...
+# Subtest: V2-004 reviewer packet prompts the plan-required client platform reviewer
+ok 87 - V2-004 reviewer packet prompts the plan-required client platform reviewer
+  ---
+  duration_ms: 23.940785
+  type: 'test'
+  ...
+# Subtest: V2-004 reviewer packet points reviewers at trusted candidate evidence instead of fixture-era proof
+ok 88 - V2-004 reviewer packet points reviewers at trusted candidate evidence instead of fixture-era proof
+  ---
+  duration_ms: 24.808756
+  type: 'test'
+  ...
+# Subtest: V2-004 reviewer packet renders failed trusted staging commands as blocking evidence
+ok 89 - V2-004 reviewer packet renders failed trusted staging commands as blocking evidence
+  ---
+  duration_ms: 22.793675
+  type: 'test'
+  ...
+# Subtest: V2-004 reviewer packet omits legacy fixture evidence paths from git file lists
+ok 90 - V2-004 reviewer packet omits legacy fixture evidence paths from git file lists
+  ---
+  duration_ms: 31.937177
+  type: 'test'
+  ...
+# Subtest: V2-004 production readiness rejects stale checkout stamps on material evidence artifacts
+ok 91 - V2-004 production readiness rejects stale checkout stamps on material evidence artifacts
+  ---
+  duration_ms: 29.096557
+  type: 'test'
+  ...
+# Subtest: V2-004 production readiness scans material evidence, packet, and reviews for sensitive values
+ok 92 - V2-004 production readiness scans material evidence, packet, and reviews for sensitive values
+  ---
+  duration_ms: 22.412775
+  type: 'test'
+  ...
+# Subtest: V2-004 privacy scan permits loopback addresses in local verification commands
+ok 93 - V2-004 privacy scan permits loopback addresses in local verification commands
+  ---
+  duration_ms: 24.236966
+  type: 'test'
+  ...
+# Subtest: V2-004 production readiness rejects staging-looking smoke without backing export artifacts
+ok 94 - V2-004 production readiness rejects staging-looking smoke without backing export artifacts
+  ---
+  duration_ms: 15.970043
+  type: 'test'
+  ...
+# Subtest: V2-004 production readiness consumes repo observability gate output artifacts
+ok 95 - V2-004 production readiness consumes repo observability gate output artifacts
+  ---
+  duration_ms: 26.795696
+  type: 'test'
+  ...
+# Subtest: V2-004 approval reviews require exact first-line verdict and trusted attestation
+ok 96 - V2-004 approval reviews require exact first-line verdict and trusted attestation
+  ---
+  duration_ms: 2.411231
+  type: 'test'
+  ...
+# Subtest: V2-004 reviewer packet stays base-only and excludes V2-050 meta route scope
+ok 97 - V2-004 reviewer packet stays base-only and excludes V2-050 meta route scope
+  ---
+  duration_ms: 24.302186
+  type: 'test'
+  ...
+# Subtest: V2-004 pack-generated reviewer packet satisfies checkout evidence binding
+ok 98 - V2-004 pack-generated reviewer packet satisfies checkout evidence binding
+  ---
+  duration_ms: 40.54635
+  type: 'test'
+  ...
+# Subtest: V2-033 readiness fails closed for every production prerequisite
+ok 99 - V2-033 readiness fails closed for every production prerequisite
+  ---
+  duration_ms: 433.427787
+  type: 'test'
+  ...
+# Subtest: V2-033 readiness rejects conditional self-review and stale checkout binding
+ok 100 - V2-033 readiness rejects conditional self-review and stale checkout binding
+  ---
+  duration_ms: 100.051462
+  type: 'test'
+  ...
+# Subtest: V2-033 readiness accepts a complete checkout-bound trusted evidence set
+ok 101 - V2-033 readiness accepts a complete checkout-bound trusted evidence set
+  ---
+  duration_ms: 35.805298
+  type: 'test'
+  ...
+# Subtest: V2-033 checkout stamp ignores only the signed packet digest cycle
+ok 102 - V2-033 checkout stamp ignores only the signed packet digest cycle
+  ---
+  duration_ms: 109.733405
+  type: 'test'
+  ...
+# Subtest: V2-033 stage-use override writes a blocked packet instead of certifying production
+ok 103 - V2-033 stage-use override writes a blocked packet instead of certifying production
+  ---
+  duration_ms: 36.512098
+  type: 'test'
+  ...
+# Subtest: V2-033 readiness rejects self-authored authority, hostile signed evidence, stale artifact digests, and fabricated review
+ok 104 - V2-033 readiness rejects self-authored authority, hostile signed evidence, stale artifact digests, and fabricated review
+  ---
+  duration_ms: 348.480148
+  type: 'test'
+  ...
+# Subtest: V2-033 pack command succeeds when it writes an explicit blocked packet
+ok 105 - V2-033 pack command succeeds when it writes an explicit blocked packet
+  ---
+  duration_ms: 221.263399
+  type: 'test'
+  ...
+# Subtest: V2-033 packet generation does not require its own future pack and final-gate ledger rows
+ok 106 - V2-033 packet generation does not require its own future pack and final-gate ledger rows
+  ---
+  duration_ms: 71.708656
+  type: 'test'
+  ...
+1..106
+# tests 106
+# suites 0
+# pass 106
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 23075.510422

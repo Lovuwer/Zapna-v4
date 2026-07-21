@@ -1,0 +1,338 @@
+# V2-033 Parser Staging Progress
+
+## Non-Negotiable Maintainability Direction
+
+> Long term maintainability is a core priority. If you add new functionality, first check if there is shared logic that can be extracted to a separate module. Duplicate logic across multiple files is a code smell and should be avoided. Don't be afraid to change existing code. Don't take shortcuts by just adding local logic to solve a problem.
+
+This direction is a required design and review gate for all remaining work. In particular, the SQL-contract verifier must be implemented as a deep reusable module under `tools/gate-runner`, not as more V2-033-local regex or slicing logic in `scripts/repo/db-gate.ts` or `scripts/repo/db-gate.test.mjs`.
+
+## Current Resume Point: Plans 09-18 Complete; Plan 19 Stage-Authorized
+
+On 2026-07-18 the user explicitly overrode the Plan 17 production-certification
+dependency for development and staging preparation only. Local accepted
+`main` commit `209041191e9e4c24a3beb2cba68b4c7d7776205c` contains the completed
+V2-029 implementation and review-clean local/cloud synthetic evidence and was
+merged into this branch at `4a6a16c`. V2-029 remains uncertified for real
+production: Plan 08 live evidence and Plan 09 production review are blocked.
+The override authorizes V2-033 Plans 17-20 only; it does not authorize Plan 21,
+does not permit `APPROVE_PRODUCTION_READY`, and PR #4 remains draft.
+
+V2-029 PR #3 merged into `main` at
+`ab7847b5c0e9926d768c8d34a4aea689a4a452af`. Its accepted
+`UploadReadinessService.ReadyForParse` DTO and verified
+`ReadyStockSheetSourceService.Open` byte source satisfy the V2-033 Plan 09/11
+dependency without exposing storage authority. Plans 09-16 are complete on
+draft PR #4. The explicit stage-use override above supersedes the former Plan
+17 pause while preserving every production-readiness blocker.
+
+Plans 09-10 are complete and independently review-clean at
+`44ddf7387728e959499ca36265a253e19ba13458`. The production route now uses the
+accepted V2-029 readiness service, shared tenant transaction, Postgres audit and
+idempotency stores, and official River `InsertTx` adapter. Focused real-Postgres
+evidence covers rollback, RLS, tenant-separated keys, checksum normalization,
+and existence-hiding cross-scope behavior. Spec compliance, Terra, and both
+Luna reviews report no remaining P0-P2 findings and record
+`APPROVE_SLICE_SCOPE` with `BLOCK_NOT_PRODUCTION_READY`. Evidence is under
+`reviews/09-parse-start/`.
+
+Plans 11-12 are complete and independently review-clean. Plan 11 is implemented
+at `8139f06` and repaired at `f04397d`; the exact distinct-role runtime evidence
+is recorded at `5485c9b`. Fresh Terra, Luna database, and final Luna runtime
+rereviews report no unresolved slice-owned P0-P2 findings and return
+`APPROVE_SLICE_SCOPE` with `BLOCK_NOT_PRODUCTION_READY`. The Luna runtime check
+failed closed with SQLSTATE `42501` because the disposable database lacks the
+V2-004-owned official River runtime-role ACL provisioning; that is recorded as
+a Plan 21 external prerequisite, not bypassed locally. Evidence is under
+`reviews/11-worker/`. Plan 13 is the next authorized implementation plan.
+
+Plan 13 is now implemented and locally verified at the commit containing this
+entry. Safe summaries cover every run state; row reads are staged-only, signed,
+scope-bound, capped at 99 public rows with a 100-row database fetch, and omit
+raw values by default. Tenant-member raw access requires both application and
+database capability checks, the default-off guard, exact object scope, and a
+dedicated least-privilege raw-executor pool. Support raw access fails closed
+because V2-026 has not accepted a parse-run-to-case authority contract. The
+exact focused package, distinct-role PostgreSQL/RLS, production wiring,
+dependency drift, and diff checks pass; evidence is under
+`reviews/13-read-apis/`.
+
+Plan 14 confirmed one P1 configuration finding. The shared runtime validator
+now requires the reused V2-050 cursor secret to be at least 32 bytes whenever
+the upload runtime configures the parse reader; focused red/green, affected
+production, and exact Plan 13 tests pass. Terra adjudicated Luna's safe-row
+staged-state TOCTOU hypothesis as a non-finding because the request linearizes
+at the successful staged authorization read, rows are immutable, and later
+requests recheck state. SQLC and manifest sources remain unchanged. Terra R2,
+Luna privacy/RLS R2, and Luna pagination/API R2 found no unresolved P0-P2
+findings and unanimously returned `APPROVE_SLICE_SCOPE` with
+`BLOCK_NOT_PRODUCTION_READY`. Plans 13-14 are complete and review-clean.
+
+Plans 15-16 are complete and independently review-clean. Plan 15 was
+implemented at `1b6d5da`, then repaired at `d0ff828`, `1b6ed10`, and
+`fac975e`. The final implementation uses one parser-owned fail-closed boundary
+for sample headers, sample candidates, and handoff candidates; one shared
+privileged-identity inventory; deterministic removed-value hashes independent
+of removed bytes; and field-valid PLU/UPC-A/GTIN handling without weakening
+numeric PII removal outside the barcode field. Luna auth R2, Terra R4, and Luna
+privacy R4 report no unresolved P0-P2 findings and unanimously return
+`APPROVE_SLICE_SCOPE` with `BLOCK_NOT_PRODUCTION_READY`. The full finding and
+repair history plus exact bounded command ledger is under
+`reviews/15-handoffs/`. Plans 17-20 proceed only under the explicit stage-use
+override above; Plan 21 remains blocked.
+
+Plans 17-18 are complete and independently review-clean at reviewed head
+`5ca3269`. The five parser routes now flow through the existing V2-050
+route/OpenAPI/generated-client lifecycle, examples fail closed against their
+actual success-envelope data schemas, and the forbidden-scope gate checks exact
+active files, shared manifests, every V2-024 writer, and target-bound context
+for every match. A committed secret-free command proves the five route records
+against disposable PostgreSQL 16.8. Luna API R5, Terra R6, and Luna forbidden
+R6 report no unresolved P0-P2 findings and return `APPROVE_SLICE_SCOPE` with
+`BLOCK_NOT_PRODUCTION_READY`. Evidence is under `reviews/17-contracts/`.
+Plan 19 is authorized by the documented stage-use override; Plan 21 remains
+blocked.
+
+The latest PR #4 GitHub Actions run for head
+`9106d1af04e421e9063eba1a000a5e600b96f911`
+(`https://github.com/Lovuwer/Zapna-v4/actions/runs/29495673246`) did not start
+the 36 repository jobs that failed. GitHub gave every failed job the same
+account-payment or spending-limit annotation, so they are classified as
+external billing failures, not code failures. The dependent
+`v2-029-final-validation` job was skipped, and no repository-wide local
+substitute was run.
+
+`MODEL-ORCHESTRATION` is active for this worktree at commit `cbf1b54`. The root `AGENTS.md` links `docs/agent-guides/model-orchestration.md`; GPT-5.6 owns implementation, Terra owns architecture/adjudication/readiness, Luna owns forensic review, and GPT-5.4/GPT-5.5 are prohibited.
+
+Plan 02A implementation is committed at `24253aa`, with the adjudicated literal Goose-inventory repair at `fb73783`, worker-lifecycle repair at `a520a6c`, and refreshed evidence in their following evidence commits. The fixed four-worker verifier proves the current checked-in contract contains 89 units, 6,939 executable tokens, exactly 11 locked and manifest-consistent Goose blocks, 24 annotations, and 28,254 source-changing mutations. Five deterministic tests now exercise the real parent-runner seam for Worker error, malformed message, duplicate result, success followed by nonzero exit, and first failure while three peers remain unfinished. Every path preserves a stable error code and shard/context evidence, clears its watchdog, terminates peers promptly, and reports four workers started, four joined, and zero active. The authoritative exhaustive run completed in 120.546 seconds with exact shards `7,064/7,064/7,063/7,063`, 28,254 real owning-code failures, and zero synthetic attempts. The complete shared module passes 29/29 and the unchanged DB-gate suite passes 4/4 without invoking the private exhaustive runner.
+
+Plan 02B is now unanimously review-clean for slice scope at `f08bee1`. Read-only Terra and both Luna reviewers reported no P0-P2 findings and returned `APPROVE_SLICE_SCOPE` with `BLOCK_NOT_PRODUCTION_READY`. The R1 worker-lifecycle finding was repaired at `a520a6c`, and the exact resolution, command ledger, source-integrity matrix, exhaustive totals, and fresh R2 attestations are recorded under `reviews/02b-current-source-verifier/`. Production SQL, SQLC source, generated Go, manifest, DB-gate files, lexer/parser/canonicalizer/mutator, historical Plan 01G/01H evidence, and the seven-function shared verifier interface remain unchanged from the Plan 02A planning base.
+
+Plan 02 is now unanimously review-clean for slice scope at reviewed head `d6e8589`. Read-only Terra and two independently scoped Luna reviewers reported no P0-P2 findings and returned `APPROVE_SLICE_SCOPE` with `BLOCK_NOT_PRODUCTION_READY`. The combined schema, forced-RLS, immutable staging, role/ACL, raw-access, finalization, concurrency, SQLC, and current-source verifier boundary is recorded under `reviews/02-schema-umbrella/`. Production remains externally blocked on V2-004 database-role provisioning proof and the representative pilot fixture; later plans remain future gates. Plan 03 is the next authorized implementation plan. Historical evidence remains unchanged.
+
+Plan 03 is implemented at `6c11ac4` and repaired at `42289b2`. Plan 04 R1
+confirmed three P2 findings in safe-error construction, staged-only
+supersession, and PLU alias ownership; separate Terra adjudication confirmed
+each finding, the Plan 03 owner repaired each under TDD, and fresh Terra/Luna
+R2 reviewers reported no remaining P0-P2 findings. Both returned
+`APPROVE_SLICE_SCOPE` with `BLOCK_NOT_PRODUCTION_READY`. Evidence is under
+`reviews/03-domain/`. PR #4's first CI run is classified in
+`ci-baseline-pr-4.json`; every failure is inherited from unchanged V2-004,
+V2-050, V2-032, OpenAPI, or application surfaces. Plan 05 is now authorized.
+
+Plan 05 is implemented at `9f2b136`, with source-authority correction
+`187b4c4`, boundary repair `ea4c9b9`, and cancellation-classification repair
+`64c0eee`. Terra adjudication confirmed the review findings; fresh Terra/Luna
+R3 reviewers reported no remaining P0-P2 findings and returned
+`APPROVE_SLICE_SCOPE` with `BLOCK_NOT_PRODUCTION_READY`. The parser now shares
+transactional row streaming, strict decoded-text policy, physical-row evidence,
+and file/row/cell/timeout limits. Evidence is under `reviews/05-csv/`. The pilot
+CSV remains `external_evidence`. Plan 07 is now authorized.
+
+Plan 07 is implemented at `be7a36b`, with relationship/package hardening at
+`ed901f3` and final formula/OPC-target repair at `12771f6`. Terra adjudicated
+all material findings before repair. Final Terra architecture, Luna OOXML
+security, and Luna resource/cleanup R3 reviews found no remaining P0-P2 issues
+and returned `APPROVE_SLICE_SCOPE` with `BLOCK_NOT_PRODUCTION_READY`. Evidence
+is under `reviews/07-xlsx/`. The representative pilot XLSX remains
+`external_evidence`; the only security-gate failure is inherited Gitleaks.
+Plans 01-08 are complete for independent scope. At this historical checkpoint,
+Plan 09 was blocked because the verified V2-029 consumer contract had not yet
+been merged. That blocker is superseded by the current resume point above.
+
+Plan 01G implementation is now committed at `797c090` plus benign-family evidence repair `0bf67d4`. The final exhaustive run reparsed all 23,636 source-changing mutations with zero synthetic attempts in 168.052 seconds, and five benign families were reparsed through the same shared mutation/parser seam. Manifest v2 owns 71 units, 12 SQLC directives, all 10 SQLC v1.29 cardinalities, and nine balanced nonnested Goose blocks. The three forbidden production files remain byte-identical to `7fadb71`. Plan 01H review remains the next gate; this progress statement is not slice approval.
+
+Plan 01H then recorded a narrow `BLOCK_SLICE_SCOPE` grammar finding. The plan repair is committed at `25d9024` and implementation at `c7293d0`: SQLC directives now require exact canonical ASCII spelling, every SQLC/Goose-like candidate fails closed unless canonical, and manifest v2 owns all 20 ordered Goose annotations in the accepted migration. The required uncontended serial run passed 20/20 tests with 23,636 real parses, zero synthetic attempts, 198.023 seconds exhaustive and 200.731 seconds total. Adapter and production SQL files remain unchanged.
+
+The completely fresh Plan 01H R2 review is now complete. Independent Terra and both Luna reviewers made no repository edits, reported no P0-P2 findings, and each returned `APPROVE_SLICE_SCOPE` with `BLOCK_NOT_PRODUCTION_READY`. Plan 01C is the next implementation plan. V2-004 deployment role evidence remains an `external_evidence` gate, and Plans 01C-01D, Plan 02, and later plan pairs remain `future_full_spec_gate` work.
+
+Plan 01C implementation is committed at `93baf0a`. It extends the existing Plan 01A runtime boundary with the V2-004-owned raw-executor and maintenance role preconditions, column-scoped staged-row ACLs, fixed raw-reader and cleanup functions, marker-aware immutability, isolated SQLC output, shared four-identity test helpers, hostile live tests, and manifest-owned drift checks. Fresh Plan 01C commands pass, and the full SQLC diagnostic remains inherited-only. Production remains `external_evidence` blocked on V2-004 deployment role provisioning. Plan 01D independent review is the next gate; this progress entry is not slice approval.
+
+Plan 01D's first review returned `BLOCK_SLICE_SCOPE` for bounded request/action NULL and helper-function ACL gaps. Repair commit `4d87ae8` now rejects missing/NULL raw-read request IDs, rejects NULL cleanup actions without deleting evidence, binds all 13 V2-033 functions into the live ACL inventory, preserves the three named CHECK constraints with only their necessary runtime EXECUTE grants, and adds expired/case-bound plus 2+1 UUID pagination evidence. Query source and generated Go remain byte-identical to `18db749`. Fresh Plan 01D re-review remains required; this progress entry is not slice approval.
+
+Plan 01D R2 is now unanimously review-clean for slice scope at `5d7ceab`. Read-only Terra and both Luna reviewers reported no P0-P2 findings and returned `APPROVE_SLICE_SCOPE` with `BLOCK_NOT_PRODUCTION_READY`. The exact R1 resolution, command ledger, and live 13-function ACL matrix are recorded under `reviews/01d-raw-privileges/`. Plan 02 umbrella schema/RLS/immutability review is the next gate; production remains externally blocked on V2-004 role-provisioning proof.
+
+## Branch And Scope
+
+- Worktree: `C:\Users\Joel\.config\superpowers\worktrees\Zapna-v3-master\codex-v2-033-parser-staging`
+- Branch: `codex/v2-033-parser-staging`
+- Planning base before this progress commit: `82f1778af583d7f24551f9c2dca297b18fec8aa2`
+- Branch position: 10 commits ahead of `origin/main` when this file was created.
+- Draft PR: `https://github.com/Lovuwer/Zapna-v4/pull/4`.
+- The local branch contains review-clean implementation through Plan 18; the draft PR remains the delivery surface.
+- Authorized implementation scope through Plan 18 is complete and review-clean. V2-029 PR #3 is merged and its consumer boundary is integrated; Plan 19 is next under the stage-use override.
+
+## Completed Work
+
+The isolated worktree, planning baseline, and initial Plan 01 persistence slice are committed. The important commits are:
+
+- `1395997` — initial V2-033 parser staging schema.
+- `b67ec68` — staged handoff boundary repair.
+- `6e283f6` / `b4aba5c` — mandatory Plan 01 repair split and corrected plans.
+- `b21948d` — state graph, finalizer, hostile ordering, UUID keysets, and first semantic gate implementation.
+- `74a3983` — corrected runtime mutation-authority plans after review proved the invoker-only design unenforceable.
+- `185708b` — fixed least-privilege mutation boundary and tests.
+- `d5d4b7c` — Plan 01A verification evidence.
+
+The current database implementation now includes:
+
+- A `created`-only initial parse-run insert invariant.
+- Exact transition, claim, and finalization functions owned by the migrator and exposed as fixed `SECURITY DEFINER` boundaries.
+- Safe `search_path`, schema-qualified objects, tenant-context and runtime-role checks.
+- No direct runtime `UPDATE` privilege on `stock_import_parse_run`; runtime receives only exact function execution.
+- Separate migrator/runtime disposable identities with non-superuser, non-`BYPASSRLS` evidence.
+- Exact transition graph, zero-child failure/cancel behavior, version/timestamp/count trigger invariants, and typed UUID pagination.
+- Bounded hostile-ordering tests with distinct backend PIDs, observed lock waits, rollback cleanup, deadlines, and joined goroutines.
+
+Evidence is under `docs/release/production-readiness/v2-033/reviews/01a-state-finalization/`.
+
+## Fresh Verification Already Recorded
+
+The Plan 01A evidence ledger records:
+
+- Focused V2-033 gate: 21/21 passed.
+- Migration gate: 74 passed, 0 failed, 0 warnings.
+- Distinct-role PostgreSQL integration: passed, including runtime denial, insert invariants, owner trigger invariants, state graph, mixed finalization counts, hostile ordering, and RLS.
+- Isolated SQLC v1.29 generation: tracked/generated SHA-256 matched (`DB396F206D5CE277D59531E5FB380BEA45F7B5B0565D7C00919A2EA01AAC74F6`).
+- Full repository SQLC generation still exits 1 only for inherited V2-024/V2-026/V2-050 ambiguities; none reference V2-033.
+- V2-004 production proof for external database-role provisioning remains an `external_evidence` blocker.
+
+Do not repeat these claims without running fresh verification for the new head.
+
+## Historical Verifier Blocker
+
+Plan 01B has failed two independent review rounds with `BLOCK_SLICE_SCOPE`. Reviewers found the current migration/query behavior correct, but the verifier still accepts executable drift. Examples reproduced outside the worktree include:
+
+- Extra transition edges and changed initial create state.
+- Removed transition/finalizer/raw/sample/handoff scope predicates.
+- Reordered transition/claim return declarations or projections.
+- Wrong finalizer staged-count or version expressions.
+- Removed worker-pickup index.
+- Extra function grantees or forbidden runtime role-membership grants.
+- Weakened actor binding.
+- Parent-lock function security/search-path/schema-qualification drift.
+
+The Plan 01A ledger statement calling the 21 tests a complete mutation matrix is therefore overstated and must be corrected while preserving its historical commands, exits, timings, hashes, and live results.
+
+## Historical Mandatory Step: Plans 01E And 01F
+
+The repeated verifier failure triggered Plans 01E and 01F. They were added and implemented, but Plan 01F remained blocked and is superseded by Plans 01G and 01H.
+
+Plan 01E must:
+
+1. Add decision-complete Plan 01E/01F documents and amend Plans 00/01A/01B/02. Commit these documentation changes before implementation.
+2. Build reusable pure Node ESM modules under `tools/gate-runner/src/sql-contract/` for PostgreSQL/PLpgSQL/SQLC tokenization, executable-unit extraction, canonicalization, manifest verification, fingerprints, and token-aware mutations.
+3. Keep a small shared interface and put complexity behind it. `db-gate.ts` must become a thin adapter.
+4. Add `scripts/repo/contracts/v2-033-db-contract.v1.json` with exact unit inventory, ordering, stable drift codes, token counts, and SHA-256 fingerprints.
+5. Prove every executable token/unit addition, omission, replacement, duplication, or order drift fails its stable code, while benign whitespace/comments/keyword case/dollar-delimiter changes retain fingerprints.
+6. Add full live return assertions for Transition and Claim using pairwise-distinct UUID sentinels and checking every returned field.
+7. Correct the Plan 01A ledger completeness claim and create Plan 01E verification/coverage evidence.
+8. Avoid changing the migration, SQLC source, or generated Go unless the exact verifier reveals a real production defect; such a defect requires separate adjudication before modification.
+
+Plan 01F must be read-only and use:
+
+- Terra `xhigh` for contract coverage and evidence fidelity.
+- Luna `xhigh` for deep-module maintainability, tokenizer failure behavior, and duplication removal.
+- A second Luna `xhigh` for exhaustive mutations, inventory, fingerprints, live return tests, and adapter integration.
+
+Plan 01C must not start until Plan 01F records `APPROVE_SLICE_SCOPE`. Plan 01B is historical blocked evidence and must not receive a third local regex-patch loop.
+
+## Independent Delivery Sequence Status
+
+1. Plans 01-02 persistence, RLS, privileges, and current-source verifier: complete and review-clean.
+2. Plans 03-04 domain normalization and guards: complete and review-clean.
+3. Plans 05-06 streaming CSV parser: complete and review-clean.
+4. Plans 07-08 XLSX safety and streaming parser: complete and review-clean.
+5. Plans 09-16: complete and independently review-clean against the merged V2-029 consumer boundary; no mock or parallel upload contract was introduced.
+6. Plans 17-18 combined contracts/generated-client/forbidden-scope work: complete and independently review-clean under the stage-use override.
+7. Plans 19-20 observability/privacy/rollback/readiness evidence: implementation,
+   one bounded final gate, and one concurrent Terra/Luna review cycle are
+   complete. The two confirmed review findings were repaired with focused
+   reproducers only. The final concurrent Terra/Luna rereview records
+   `APPROVE_SLICE_SCOPE` with no unresolved Plan 19-20 slice-owned P0-P2.
+8. Plan 21 production readiness: `BLOCK_NOT_PRODUCTION_READY`. The PR remains
+   draft pending repair of the inherited mixed-role aggregate harness, twelve
+   remaining Plan 21 commands, the signed representative pilot CSV/XLSX,
+   signed upstream/role evidence, trusted staging rollback, exact-head packet,
+   and protected final review attestation. Disposable DB/RLS execution and the
+   scanner-complete security gate are resolved.
+
+The missing representative pilot CSV/XLSX remains `external_evidence`: Plans 05-08 may receive slice approval with that classification, but full production readiness remains blocked.
+
+## Final Bounded Verification And Review
+
+- Final reviewed source: `17ab9292b47b776d9cf8580f3bae1d954a2f3dc6`.
+- Final focused repair: `7cd5c9e731afc2a145b01a9ec3492ab5bd3a82ee`.
+- Cached development tests were limited to the affected audit/parser packages.
+- The final 8-vCPU/7.7-GiB cloud snapshot reused all 596 pnpm packages with no
+  downloads and retained the Go module/build caches.
+- The single fresh Go lane passed audit, parser, observability, jobs, API, and
+  HTTP server packages; DB tests were blocked before execution because the
+  disposable-test database URLs were absent.
+- The single security lane passed 28 checks and failed seven `ENOENT` scanner
+  invocations because the worker image lacked the pinned tools.
+- Production-readiness verifier tests passed `106/106`.
+- Concurrent Terra and Luna reviews ran once. The evidence-path P2 and signed
+  final-review binding P1 were repaired; only their exact privacy and mutation
+  reproducers were rerun.
+- Publishable evidence is scrubbed. Raw log provenance remains protected and is
+  represented by external SHA-256 bindings.
+
+Exact evidence and blocker classifications are recorded under
+`docs/release/production-readiness/v2-033/`.
+
+## Cloud DB, Security, And Rollback Continuation
+
+- Source commit `7327aa8` repairs only the integration-test fixture boundary:
+  tenant scope is seeded through the migrator identity, while the assertions
+  continue through the restricted runtime identity. No production code changed.
+- Two fresh disposable PostgreSQL 16.8 databases were provisioned with separate
+  migrator, runtime, raw-executor, and maintenance logins. Every login is
+  `NOSUPERUSER`, `NOBYPASSRLS`, `NOCREATEROLE`, and `NOREPLICATION`.
+- `go test -tags=integration ./internal/db -run '^TestV2033ImportParser' -count=1`
+  passed in 3.96 seconds against the fresh least-privilege database.
+- `go test ./internal/importparser ./internal/jobs ./internal/api ./internal/httpserver -count=1`
+  passed in 7.79 seconds with database variables unset.
+- The exact mixed-role Plan 21 aggregate command remains a verifier-environment
+  defect: older suites assume an owner-like single database URL, whereas
+  V2-033 deliberately requires distinct least-privilege identities. The failed
+  aggregate attempt is retained; it is not presented as a parser failure.
+- The persistent worker cache was retained. The final exact-commit security
+  gate passed 35/35 checks in 28.51 seconds with Gitleaks, OSV Scanner, Syft,
+  Grype, gosec, actionlint, and zizmor pinned and available.
+- Final observability and forbidden-scope gates passed 33/33 and 76/76.
+- Focused rollback/cancellation/atomicity/scrub invariants passed. The staging
+  smoke correctly failed closed because the protected signed staging manifest
+  and staging endpoint were not available.
+- These results remove the disposable DB/RLS and missing-scanner blockers.
+  They do not replace the signed pilot, upstream, production role-provisioning,
+  trusted staging rollback, or protected independent Plan 21 attestations.
+
+## Suggested Skills
+
+- `using-superpowers`
+- `executing-plans`
+- `subagent-driven-development`
+- `codebase-design`
+- `test-driven-development`
+- `systematic-debugging`
+- `review-failure-invariants`
+- `verification-before-completion`
+- `requesting-code-review`
+- `receiving-code-review`
+- `zapna-slice-review-verdict`
+- `zapna-with-tenant`
+- `zapna-pii-scrubber-india`
+- `zapna-paise-discipline` for Plan 03 and later parser normalization work
+- `zapna-cloud-worker`
+- `golang-how-to`, with focused Go testing, security, database, refactoring,
+  code-style, and observability skills selected per slice
+- `ponytail` at full level
+
+## Guardrails
+
+- Preserve unrelated worktrees and dirty files.
+- Do not use the stale `codex/execute-v2-033-parser` branch.
+- Do not add V2-048, live ERP/POS adapters, local agents, Tally writeback, Frappe-family runtime, catalog publication, or parallel upload/auth/API foundations.
+- V2-004 owns production database-role provisioning; V2-026 owns capability/audit semantics; V2-050 owns route/OpenAPI/generated-client lifecycle.
+- Keep commits scoped and record exact commands, exit codes, summaries, and artifact paths.
+- Never mark production ready from slice-local verification.

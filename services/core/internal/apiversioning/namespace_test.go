@@ -15,6 +15,7 @@ func TestNamespaceValidationAcceptsCanonicalSeedPrefixes(t *testing.T) {
 		"/v1/internal":            nil,
 		"/v1/support":             nil,
 		"/v1/uploads":             nil,
+		"/v1/imports":             nil,
 		"/v1/mobile/customer":     nil,
 		"/v1/mobile/picker":       nil,
 		"/v1/mobile/rider":        nil,

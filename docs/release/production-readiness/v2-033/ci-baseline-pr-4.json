@@ -1,0 +1,18 @@
+{
+  "schema_version": "ci-baseline.v1",
+  "spec_id": "V2-033",
+  "pull_request": 4,
+  "run_url": "https://github.com/Lovuwer/Zapna-v4/actions/runs/29190573016",
+  "head_sha": "a59fad18e99e4705c5bdf682b280d3e7a10ced66",
+  "conclusion": "failure",
+  "classification_method": "Inspected GitHub Actions job logs and proved the failing app, OpenAPI/V2-050, and V2-032 source-truth surfaces are unchanged from origin/main.",
+  "inherited_failures": [
+    {"checks": ["customer-app-typecheck", "customer-web-typecheck", "operator-dashboard-typecheck", "owner-portal-typecheck", "picker-app-typecheck", "rider-app-typecheck"], "cause": "Existing step-up reason string typing errors in unchanged application code."},
+    {"checks": ["api-lint-v2-004", "api-compat-v2-004", "api-lint-v2-050", "api-compat-v2-050"], "cause": "Existing V2-004/V2-050 OpenAPI scope and compatibility findings in unchanged API sources."},
+    {"checks": ["repo-production-ready-v2-050"], "cause": "Existing V2-050 production-readiness evidence failure in unchanged V2-050 sources."},
+    {"checks": ["repo-test-unit"], "cause": "Four existing V2-032 source-truth tests fail; V2-032 and source-truth files are unchanged by V2-033."}
+  ],
+  "slice_owned_failures": [],
+  "unexplained_failures": [],
+  "passing_relevant_checks": ["db-migration-check", "repo-build", "repo-format", "repo-lint", "repo-security", "repo-spec", "repo-test-integration", "repo-typecheck"]
+}

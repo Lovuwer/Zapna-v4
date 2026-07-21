@@ -1,0 +1,14 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-06",
+  "reviewed_head": "64c0eee42b6e78d40fe9835dad5a20676650e4e2",
+  "commands": [
+    {"command": "go test ./internal/importparser -run \"TestCSV\" -count=1", "working_directory": "services/core", "exit_code": 0, "summary": "All CSV tests passed after R2 repair."},
+    {"command": "go test ./internal/importparser -run \"TestCSV.*(Limit|Encoding|Determinism)\" -count=1", "working_directory": "services/core", "exit_code": 0, "summary": "Limit, encoding, and determinism selection passed."},
+    {"command": "go test ./internal/importparser -count=1", "working_directory": "services/core", "exit_code": 0, "summary": "Full parser package passed."},
+    {"command": "git diff --check bd3dde1..64c0eee42b6e78d40fe9835dad5a20676650e4e2", "exit_code": 0, "summary": "No whitespace errors."}
+  ],
+  "oracle_evidence": {"actual_byte_boundaries": [52428800, 52428801], "row_boundaries": [50000, 50001], "generator_manifest_reconciled": true, "pilot_fixture": "external_evidence"},
+  "aggregate_verdict": {"slice_scope_verdict": "APPROVE_SLICE_SCOPE", "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"}
+}

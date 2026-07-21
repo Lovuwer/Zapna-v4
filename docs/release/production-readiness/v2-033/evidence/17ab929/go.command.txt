@@ -1,0 +1,1 @@
+cd services/core && GOMAXPROCS=8 go test ./internal/audit ./internal/importparser ./internal/observability ./internal/db ./internal/jobs ./internal/api ./internal/httpserver -count=1

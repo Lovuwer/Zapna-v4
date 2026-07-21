@@ -1,0 +1,57 @@
+{
+  "schema_version": "finding-resolution.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-16",
+  "implementation_base": "1b6d5da",
+  "status": "APPROVE_SLICE_SCOPE",
+  "repair_history": [
+    {
+      "commit": "d0ff828c4a1b6a2efceae62b3e24386cbded0863",
+      "summary": "Shared privileged-identity inventory and first field-aware fail-closed scrub boundary."
+    },
+    {
+      "commit": "1b6ed10e9ec3e32f1f875092bb54a35d608bc1a5",
+      "summary": "Structural DNS/IP, abbreviated-address, opaque-token, UPC-A, PLU, and GTIN repair."
+    },
+    {
+      "commit": "fac975ed37c33d8cadd753ba6b037a0712f726d1",
+      "summary": "Final scheme/authority parsing, provider-token separator, and barcode-before-PII ordering repair."
+    }
+  ],
+  "findings": [
+    {
+      "id": "PLAN16-DOWNSTREAM-CREDENTIAL-ALIASING",
+      "severity": "P1",
+      "adjudication": "TERRA_CONFIRMED_MATERIAL",
+      "resolution": "confirmed_fixed_by_independent_rereview",
+      "evidence": "Both mapping and handoff token hashes and actor IDs now pass through the existing nonEmptyValuesAreDistinct validator together with one shared inventory of established admin, upload, source-truth, catalog, and finalizer privileged identities. Table-driven production tests reproduce every requested collision for both downstream identities and prove fail-closed behavior."
+    },
+    {
+      "id": "PLAN16-FIELD-AWARE-PRIVACY-BOUNDARY",
+      "severity": "P1",
+      "adjudication": "TERRA_CONFIRMED_MATERIAL",
+      "resolution": "confirmed_fixed_by_independent_rereview",
+      "evidence": "The one parser-owned sample/handoff boundary applies ordered unsafe-value classification and field-specific allowlists. Standard URL parsing handles any existing scheme directly, scheme-relative values with any nonempty authority, schemeless DNS/IP paths, and bare DNS/IP authorities without a finite TLD list. Common abbreviated address/PIN forms and ambiguous mixed-class opaque tokens, including colon/dot provider separators, fail closed. Hostile fixtures run through sample headers, sample candidates, and handoff candidates. The field-valid barcode decision is computed before numeric PII classification: PLU 4/5 and checksum-valid UPC-A/GTIN 8/13/14 survive only as CandidateBarcode, while invalid checksums and the same 12-digit Aadhaar-shaped value remain removed outside that field. Public removal hashes remain independent of removed bytes."
+    }
+  ],
+  "rereviews": {
+    "luna_auth_r2": {
+      "unresolved_p0_p2": [],
+      "slice_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    "terra_r4": {
+      "unresolved_p0_p2": [],
+      "slice_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    "luna_privacy_r4": {
+      "unresolved_p0_p2": [],
+      "slice_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    }
+  },
+  "open_p0_p2_after_r4": 0,
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+}
