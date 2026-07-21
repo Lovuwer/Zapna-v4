@@ -44,6 +44,8 @@ The executor copies this body into the reserved migration and lets the RED tests
 
 Goose execution annotations are transport syntax, not changes to the SQL contract. Wrap every multiline PL/pgSQL function body and `DO` body that contains internal semicolons with `-- +goose StatementBegin` immediately before its `CREATE ... FUNCTION` or `DO` statement and `-- +goose StatementEnd` immediately after that complete statement. Do not change, split, reorder, or omit any SQL statement inside the annotated body. The migration contract test must require balanced annotations, and the live integration RED/GREEN must prove Goose applies the complete function/`DO` bodies without SQLSTATE `42601`.
 
+`order_root_outbox_event.payload_sha256` is a stored generated column and is recomputed by PostgreSQL after `BEFORE UPDATE` triggers. `orderroot_guard_outbox_update` therefore excludes `payload_sha256` as well as the explicitly mutable delivery-state fields from both `to_jsonb(NEW)` and `to_jsonb(OLD)` identity comparisons. This does not make the hash caller-mutable: the column remains generated always from `payload`, and `payload` remains inside the immutable comparison. Contract and live tests must prove a valid `queued -> claimed` transition succeeds, payload mutation is rejected, and the stored hash still equals the exact payload bytes.
+
 ```sql
 -- +goose Up
 CREATE TABLE commerce_configuration_revision (
@@ -304,7 +306,7 @@ END $$;
 CREATE TRIGGER customer_cart_line_parent_open BEFORE INSERT OR UPDATE OR DELETE ON customer_cart_line FOR EACH ROW EXECUTE FUNCTION orderroot_reject_closed_cart_line();
 CREATE OR REPLACE FUNCTION orderroot_guard_outbox_update() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF (to_jsonb(NEW)-ARRAY['state','attempt_count','next_attempt_at','claim_owner','claim_expires_at','last_error_code','published_at']) IS DISTINCT FROM (to_jsonb(OLD)-ARRAY['state','attempt_count','next_attempt_at','claim_owner','claim_expires_at','last_error_code','published_at'])
+  IF (to_jsonb(NEW)-ARRAY['payload_sha256','state','attempt_count','next_attempt_at','claim_owner','claim_expires_at','last_error_code','published_at']) IS DISTINCT FROM (to_jsonb(OLD)-ARRAY['payload_sha256','state','attempt_count','next_attempt_at','claim_owner','claim_expires_at','last_error_code','published_at'])
      OR OLD.state='published' OR NOT ((OLD.state='queued' AND NEW.state='claimed' AND NEW.attempt_count=OLD.attempt_count) OR (OLD.state='claimed' AND NEW.state IN ('claimed','published') AND NEW.attempt_count=OLD.attempt_count) OR (OLD.state='claimed' AND NEW.state='queued' AND NEW.attempt_count=OLD.attempt_count+1)) THEN
     RAISE EXCEPTION 'outbox identity or state transition is invalid' USING ERRCODE='23514',CONSTRAINT='order_root_outbox_guarded_update';
   END IF; RETURN NEW;
