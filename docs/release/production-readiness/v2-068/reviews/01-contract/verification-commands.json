@@ -1,0 +1,49 @@
+{
+  "schema_version": "1",
+  "spec_id": "V2-068",
+  "review_kind": "paired",
+  "review_phase": "slice",
+  "candidate_sha": null,
+  "reviewed_base_sha": "cc163992522f5a166f0c5d533aafa8e5122683b0",
+  "reviewed_head_sha": "d70d31443703560c0cbaf5d29a00f1be48df3de5",
+  "plan_path": "docs/plans/V2-068/V2-068-01-deep-contract-and-fixtures.md",
+  "review_plan_path": "docs/plans/V2-068/V2-068-02-deep-contract-review.md",
+  "commands": [
+    {
+      "command": "go test ./internal/orderroot -count=1",
+      "cwd": "services/core",
+      "started_at": "2026-07-21T16:53:27Z",
+      "ended_at": "2026-07-21T16:53:28Z",
+      "exit_code": 0,
+      "result": "passed",
+      "artifacts": []
+    },
+    {
+      "command": "go vet ./internal/orderroot",
+      "cwd": "services/core",
+      "started_at": "2026-07-21T16:53:28Z",
+      "ended_at": "2026-07-21T16:53:28Z",
+      "exit_code": 0,
+      "result": "passed",
+      "artifacts": []
+    },
+    {
+      "command": "corepack pnpm repo:spec",
+      "cwd": ".",
+      "started_at": "2026-07-21T16:53:28Z",
+      "ended_at": "2026-07-21T16:53:29Z",
+      "exit_code": 0,
+      "result": "passed",
+      "artifacts": []
+    },
+    {
+      "command": "git diff --check cc163992522f5a166f0c5d533aafa8e5122683b0 d70d31443703560c0cbaf5d29a00f1be48df3de5",
+      "cwd": ".",
+      "started_at": "2026-07-21T16:53:29Z",
+      "ended_at": "2026-07-21T16:53:29Z",
+      "exit_code": 0,
+      "result": "passed",
+      "artifacts": []
+    }
+  ]
+}
