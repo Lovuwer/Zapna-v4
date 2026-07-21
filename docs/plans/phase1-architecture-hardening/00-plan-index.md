@@ -79,6 +79,10 @@ Reserved ownership for the first implementation fan-out:
 | Worktree | Exact owned implementation/fixture paths | Reserved migration |
 |---|---|---|
 | Order-root | `services/core/internal/orderroot/**`, `services/core/internal/orderroot/testdata/**` | `202607200068_v2_068_order_root.sql` |
+| Order-root refund obligations | V2-038 Plan 02's sole `codex/v2-068-refund-obligations` extension worktree, after V2-068 Plan 09 base service merges | `202607210068_v2_068_refund_obligations.sql` |
+| Order-root stock rebase | V2-068 stock worktree after merged V2-025 source-observation contract | `202607220068_v2_068_stock_rebase.sql` |
+| Order-root upstream snapshots | V2-068 worktree after merged V2-067/V2-014/V2-071 contracts | `202607230068_v2_068_context_snapshots.sql` |
+| Order-root route registry | V2-068 designated contract-integration worktree only | `202607240068_v2_068_route_registry_seed.sql` |
 | Order lifecycle rules | `services/core/internal/orderlifecycle/**`, `services/core/internal/orderlifecycle/testdata/**` | None; persistence belongs to Order-root |
 | Windows rules/configuration | `services/core/internal/fulfilmentwindows/**`, `services/core/internal/fulfilmentwindows/testdata/**` | `202607200071_v2_071_fulfilment_windows.sql` |
 | Payments/provider facts | `services/core/internal/storepayments/**`, `services/core/internal/storepayments/testdata/**` | `202607200012_v2_012_store_payments.sql` |
