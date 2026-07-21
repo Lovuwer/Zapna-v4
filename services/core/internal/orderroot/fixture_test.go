@@ -134,7 +134,6 @@ type v2068LifecycleOutcome struct {
 type v2068FixtureReplayKey struct {
 	TenantID            string
 	Scope               string
-	FactID              string
 	IdempotencyIdentity string
 }
 
@@ -317,7 +316,7 @@ func (seam *v2068InMemoryFixtureReplaySeam[T]) Execute(
 	fingerprint string,
 	apply func() (value T, newEffects int, err error),
 ) (v2068FixtureReplayResult[T], error) {
-	if key.TenantID == "" || key.Scope == "" || key.FactID == "" || key.IdempotencyIdentity == "" || fingerprint == "" {
+	if key.TenantID == "" || key.Scope == "" || key.IdempotencyIdentity == "" || fingerprint == "" {
 		return v2068FixtureReplayResult[T]{}, fmt.Errorf("replay key and fingerprint must be complete")
 	}
 	identity := v2068FixtureRequestReplayIdentity{
@@ -553,13 +552,14 @@ func TestFixtureReplaySeamReturnsStoredValueAndRejectsFingerprintChange(t *testi
 	key := v2068FixtureReplayKey{
 		TenantID:            v2068FixtureBase.TenantID,
 		Scope:               "orders.cancel.v1",
-		FactID:              v2068FixtureBase.SourceFactID,
 		IdempotencyIdentity: v2068FixtureBase.KeyDigest,
 	}
 	want := v2068LifecycleOutcome{state: "cancelled", release: true, projection: "order"}
 	calls := 0
+	derivedFactID := ""
 	apply := func() (v2068LifecycleOutcome, int, error) {
 		calls++
+		derivedFactID = v2068FixtureBase.SourceFactID
 		return want, 3, nil
 	}
 	first, err := seam.Execute(key, v2068FixtureBase.RequestFingerprint, apply)
@@ -569,31 +569,142 @@ func TestFixtureReplaySeamReturnsStoredValueAndRejectsFingerprintChange(t *testi
 	if first.Value != want || first.Replayed || first.NewEffects != 3 {
 		t.Fatalf("first execution = %#v, want value %#v replayed=false new_effects=3", first, want)
 	}
-	replay, err := seam.Execute(key, v2068FixtureBase.RequestFingerprint, apply)
+	replay, err := seam.Execute(key, v2068FixtureBase.RequestFingerprint, func() (v2068LifecycleOutcome, int, error) {
+		calls++
+		derivedFactID = v2068FixtureBase.SourceFactID + ":would-be-changed"
+		return v2068LifecycleOutcome{}, 0, fmt.Errorf("completed request replay must not derive a fact")
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if replay.Value != want || !replay.Replayed || replay.NewEffects != 0 || calls != 1 {
-		t.Fatalf("replay = %#v calls=%d, want stored value, replayed=true, zero effects, one callback", replay, calls)
-	}
-	differentFactKey := key
-	differentFactKey.FactID = key.FactID + ":retry"
-	differentFactReplay, err := seam.Execute(differentFactKey, v2068FixtureBase.RequestFingerprint, apply)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if differentFactReplay.Value != want || !differentFactReplay.Replayed || differentFactReplay.NewEffects != 0 || calls != 1 {
-		t.Fatalf(
-			"same V2-004 identity with a different fact ID = %#v calls=%d, want stored replay and one callback",
-			differentFactReplay,
-			calls,
-		)
+	if replay.Value != want || !replay.Replayed || replay.NewEffects != 0 || calls != 1 || derivedFactID != v2068FixtureBase.SourceFactID {
+		t.Fatalf("replay = %#v calls=%d derived_fact=%q, want stored value before fact derivation, replayed=true, zero effects, one callback", replay, calls, derivedFactID)
 	}
 	if _, err := seam.Execute(key, "sha256:changed-fingerprint", apply); err == nil {
 		t.Fatal("replay seam accepted the same identity with a changed fingerprint")
 	}
 	if calls != 1 {
 		t.Fatalf("fingerprint conflict invoked callback; calls=%d, want 1", calls)
+	}
+}
+
+func TestFixtureCanonicalFactFingerprintVectorAndFieldSensitivity(t *testing.T) {
+	t.Parallel()
+
+	verifiedAt := time.Date(2026, 7, 19, 10, 1, 1, 0, time.UTC)
+	meta := orderlifecycle.FactMetadata{
+		FactID:               "fact-v2-068-001",
+		Producer:             "v2-016",
+		SourceAggregateID:    "picker-task-v2-068-001",
+		SourceVersion:        3,
+		ExpectedOrderVersion: 4,
+		OccurredAt:           time.Date(2026, 7, 19, 10, 1, 0, 0, time.UTC),
+		VerifiedAt:           &verifiedAt,
+		ActorKind:            "workload",
+		ActorIDDigest:        "sha256:ec441ede5e6cc923d3107d13d921eb7f5aa436bdf8a428ea2d1e512a0688aa4a",
+		ReasonCode:           "fixture",
+	}
+	factType := "line_picked"
+
+	got, err := v2068CanonicalFactFingerprint(meta, factType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const expected = "2d5c2bff40bbaff07b1882df8651dd6a48f27ae788491e5e330549469dfadf90"
+	if got != expected {
+		t.Fatalf("canonical fact fingerprint = %q, want independent uint32-BE vector %q", got, expected)
+	}
+	seam := newV2068FixtureAppliedFactSeam[string]()
+	key := v2068FixtureAppliedFactKey{
+		TenantID:     v2068FixtureBase.TenantID,
+		Producer:     meta.Producer,
+		SourceFactID: meta.FactID,
+	}
+	coordinates := v2068FixtureAppliedFactCoordinates{
+		OrderID:              v2068FixtureBase.OrderID,
+		FactType:             factType,
+		SourceAggregateID:    meta.SourceAggregateID,
+		SourceVersion:        meta.SourceVersion,
+		ExpectedOrderVersion: meta.ExpectedOrderVersion,
+		Fingerprint:          got,
+	}
+	applyCalls := 0
+	apply := func() (string, int, error) {
+		applyCalls++
+		return "recorded", 1, nil
+	}
+	if _, err := seam.Execute(key, coordinates, apply); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, mutation := range []struct {
+		name   string
+		mutate func(*orderlifecycle.FactMetadata, *string)
+	}{
+		{"FactID", func(value *orderlifecycle.FactMetadata, _ *string) { value.FactID += ":changed" }},
+		{"Producer", func(value *orderlifecycle.FactMetadata, _ *string) { value.Producer += ":changed" }},
+		{"factType", func(_ *orderlifecycle.FactMetadata, value *string) { *value += ":changed" }},
+		{"SourceAggregateID", func(value *orderlifecycle.FactMetadata, _ *string) { value.SourceAggregateID += ":changed" }},
+		{"SourceVersion", func(value *orderlifecycle.FactMetadata, _ *string) { value.SourceVersion++ }},
+		{"ExpectedOrderVersion", func(value *orderlifecycle.FactMetadata, _ *string) { value.ExpectedOrderVersion++ }},
+		{"OccurredAt", func(value *orderlifecycle.FactMetadata, _ *string) {
+			value.OccurredAt = value.OccurredAt.Add(time.Nanosecond)
+		}},
+		{"VerifiedAt", func(value *orderlifecycle.FactMetadata, _ *string) {
+			changed := value.VerifiedAt.Add(time.Nanosecond)
+			value.VerifiedAt = &changed
+		}},
+		{"ActorKind", func(value *orderlifecycle.FactMetadata, _ *string) { value.ActorKind += ":changed" }},
+		{"ActorIDDigest", func(value *orderlifecycle.FactMetadata, _ *string) { value.ActorIDDigest += ":changed" }},
+		{"ReasonCode", func(value *orderlifecycle.FactMetadata, _ *string) { value.ReasonCode += ":changed" }},
+	} {
+		t.Run(mutation.name, func(t *testing.T) {
+			changedMeta := meta
+			changedFactType := factType
+			mutation.mutate(&changedMeta, &changedFactType)
+			changed, err := v2068CanonicalFactFingerprint(changedMeta, changedFactType)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if changed == got {
+				t.Fatalf("mutating %s did not change canonical fact fingerprint %q", mutation.name, got)
+			}
+			changedCoordinates := coordinates
+			changedCoordinates.FactType = changedFactType
+			changedCoordinates.SourceAggregateID = changedMeta.SourceAggregateID
+			changedCoordinates.SourceVersion = changedMeta.SourceVersion
+			changedCoordinates.ExpectedOrderVersion = changedMeta.ExpectedOrderVersion
+			changedCoordinates.Fingerprint = changed
+			if _, err := seam.Execute(key, changedCoordinates, apply); err == nil {
+				t.Fatalf("applied-fact seam accepted same-key %s metadata drift", mutation.name)
+			}
+			if applyCalls != 1 {
+				t.Fatalf("same-key %s metadata drift invoked callback; calls=%d, want 1", mutation.name, applyCalls)
+			}
+		})
+	}
+
+	india := time.FixedZone("fixture-ist", 5*60*60+30*60)
+	equivalent := meta
+	equivalent.OccurredAt = meta.OccurredAt.In(india)
+	equivalentVerifiedAt := meta.VerifiedAt.In(india)
+	equivalent.VerifiedAt = &equivalentVerifiedAt
+	equivalentDigest, err := v2068CanonicalFactFingerprint(equivalent, factType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if equivalentDigest != got {
+		t.Fatalf("equivalent non-UTC instants produced %q, want %q", equivalentDigest, got)
+	}
+
+	nilVerifiedAt := meta
+	nilVerifiedAt.VerifiedAt = nil
+	nilDigest, err := v2068CanonicalFactFingerprint(nilVerifiedAt, factType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nilDigest == got {
+		t.Fatalf("nil and non-nil VerifiedAt produced the same fingerprint %q", got)
 	}
 }
 
@@ -1314,7 +1425,6 @@ func evaluateV2068AdmissionFixture(fixture v2068ExpandedFixture[fixtureAdmission
 		key := v2068FixtureReplayKey{
 			TenantID:            fixture.Facts.TenantID,
 			Scope:               fixture.Facts.IdempotencyScope,
-			FactID:              fixture.Facts.SourceFactID,
 			IdempotencyIdentity: fixture.Facts.KeyDigest,
 		}
 		first, err := seam.Execute(key, fixture.Facts.RequestFingerprint, func() (string, int, error) {
@@ -1413,7 +1523,6 @@ func evaluateV2068Cancellation(
 		key := v2068FixtureReplayKey{
 			TenantID:            fixture.Facts.TenantID,
 			Scope:               fixture.Facts.IdempotencyScope,
-			FactID:              fixture.Facts.SourceFactID,
 			IdempotencyIdentity: fixture.Facts.KeyDigest,
 		}
 		factKey := v2068FixtureAppliedFactKey{
