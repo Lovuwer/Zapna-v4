@@ -4519,28 +4519,86 @@ function v2029ExecutableDynamicSQL(statement) {
       if (!execute) {
         return [];
       }
-      const literals = sqlSingleQuotedLiterals(
+      return v2029ExecutableSQLCandidates(
         bodyStatement.slice(execute.index + execute[0].length),
       );
-      return [literals.join(""), literals.join(" ")];
     }),
   );
 }
 
-function v2029SecurityDefinerFunctionDDL(sql) {
-  const normalized = oneLine(
-    stripSQLComments(decodePostgresUnicodeEscapes(sql)),
+function v2029ExecutableSQLCandidates(expression) {
+  const formatted = v2029FormattedSQL(expression);
+  if (formatted !== undefined) {
+    return [formatted];
+  }
+  const fragments = sqlQuotedFragments(expression);
+  if (fragments.length === 0) {
+    return [];
+  }
+  let reconstructed = fragments[0].value;
+  for (let index = 1; index < fragments.length; index++) {
+    const gap = expression.slice(
+      fragments[index - 1].end,
+      fragments[index].start,
+    );
+    if (gap.replaceAll("||", "").trim() !== "") {
+      reconstructed += " <dynamic> ";
+    }
+    reconstructed += fragments[index].value;
+  }
+  return [reconstructed];
+}
+
+function v2029FormattedSQL(expression) {
+  const match = /^\s*format\s*\(([\s\S]*)\)\s*$/i.exec(expression);
+  if (!match) {
+    return undefined;
+  }
+  const [templateExpression, ...argumentExpressions] = splitSQLTopLevel(
+    match[1],
   );
-  const explicitIdentifier =
-    /\bCREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:(?:"(?:[^"]|"")*"|[A-Za-z_][A-Za-z0-9_]*)\s*\.\s*)*(?:"v2029_[A-Za-z0-9_]+"|v2029_[A-Za-z0-9_]*)\s*\([\s\S]*?\bSECURITY\s+DEFINER\b/i;
-  const formattedIdentifier =
-    /\bCREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:(?:"(?:[^"]|"")*"|[A-Za-z_][A-Za-z0-9_]*)\s*\.\s*)*%(?:[0-9]+\$)?I\s*\([\s\S]*?\bSECURITY\s+DEFINER\b/i;
-  return (
-    explicitIdentifier.test(normalized) ||
-    (formattedIdentifier.test(normalized) &&
-      /(?:^|[^A-Za-z0-9_])v2029_[A-Za-z0-9_]+(?:$|[^A-Za-z0-9_])/i.test(
-        normalized,
-      ))
+  const template = sqlExecutableLiteral(templateExpression);
+  if (template === undefined) {
+    return "<dynamic>";
+  }
+  let nextArgument = 0;
+  return template.replace(
+    /%%|%(?:(\d+)\$)?[ILs]/gi,
+    (placeholder, position) => {
+      if (placeholder === "%%") {
+        return "%";
+      }
+      const argumentIndex = position ? Number(position) - 1 : nextArgument++;
+      return (
+        sqlExecutableLiteral(argumentExpressions[argumentIndex]) ?? "<dynamic>"
+      );
+    },
+  );
+}
+
+function v2029SecurityDefinerFunctionDDL(sql) {
+  const executable = oneLine(
+    stripSQLStringLiterals(
+      stripSQLComments(decodePostgresUnicodeEscapes(sql)),
+    ),
+  );
+  const ddl =
+    /^\s*CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+([\s\S]*?)\s*\([\s\S]*?\bSECURITY\s+DEFINER\b/i.exec(
+      executable,
+    );
+  if (!ddl) {
+    return false;
+  }
+  const target = ddl[1].trim();
+  if (target.includes("<dynamic>")) {
+    return true;
+  }
+  const identifier =
+    /(?:^|\.\s*)(?:"((?:[^"]|"")*)"|([A-Za-z_][A-Za-z0-9_]*))$/.exec(
+      target,
+    );
+  return /^v2029_/i.test(
+    identifier?.[1]?.replaceAll('""', '"') ?? identifier?.[2] ?? "",
   );
 }
 
@@ -7187,10 +7245,43 @@ function sqlQuotedEnd(sql, start, quote) {
   return -1;
 }
 
-function sqlSingleQuotedLiterals(sql) {
-  return Array.from(sql.matchAll(/'((?:[^']|'')*)'/g)).map((match) =>
-    (match[1] ?? "").replaceAll("''", "'"),
-  );
+function sqlQuotedFragments(sql) {
+  const fragments = [];
+  for (let index = 0; index < sql.length; index++) {
+    const quote = sql[index];
+    const dollarTag = quote === "$" ? sqlDollarTagAt(sql, index) : "";
+    if (quote !== "'" && dollarTag === "") {
+      continue;
+    }
+    const close =
+      dollarTag === ""
+        ? sqlQuotedEnd(sql, index, quote)
+        : sql.indexOf(dollarTag, index + dollarTag.length);
+    if (close === -1) {
+      break;
+    }
+    const contentStart = index + (dollarTag || quote).length;
+    const end = close + (dollarTag || quote).length;
+    fragments.push({
+      start: index,
+      end,
+      value: sql.slice(contentStart, close).replaceAll("''", "'"),
+    });
+    index = end - 1;
+  }
+  return fragments;
+}
+
+function sqlExecutableLiteral(expression) {
+  const value = expression?.trim() ?? "";
+  const stringValue = sqlStringLiteral(value);
+  if (stringValue !== undefined) {
+    return stringValue;
+  }
+  const dollarTag = sqlDollarTagAt(value, 0);
+  return dollarTag !== "" && value.endsWith(dollarTag)
+    ? value.slice(dollarTag.length, -dollarTag.length)
+    : undefined;
 }
 
 function sqlDollarQuotedBodies(sql) {

@@ -684,6 +684,10 @@ test("V2-029 database gate ignores unrelated dynamic security-definer functions"
 test("V2-029 database gate rejects dynamic security-definer identifier evasions", async (t) => {
   const evasions = [
     "EXECUTE format('CREATE FUNCTION %I() RETURNS void LANGUAGE plpgsql SECURITY DEFINER', 'v2029_bad')",
+    "EXECUTE $sql$CREATE FUNCTION v2029_bad() RETURNS void LANGUAGE plpgsql SECURITY DEFINER$sql$",
+    "EXECUTE 'CREATE FUNCTION ' || fn || '() RETURNS void LANGUAGE plpgsql SECURITY DEFINER'",
+    "EXECUTE format('CREATE FUNCTION %s() RETURNS void LANGUAGE plpgsql SECURITY DEFINER', 'v2029_bad')",
+    "EXECUTE format('CREATE FUNCTION %I.%I() RETURNS void LANGUAGE plpgsql SECURITY DEFINER', 'public', 'v2029_bad')",
     "EXECUTE 'CREATE FUNCTION public.v2029_bad() RETURNS void LANGUAGE plpgsql SECURITY DEFINER'",
     "EXECUTE 'CREATE FUNCTION \"v2029_bad\"() RETURNS void LANGUAGE plpgsql SECURITY DEFINER'",
     "EXECUTE 'CREATE/*x*/FUNCTION v2029_bad() RETURNS void LANGUAGE plpgsql SECURITY/*x*/DEFINER'",
@@ -716,6 +720,11 @@ test("V2-029 database gate ignores non-executable function-like strings", async 
   const separations = [
     "INSERT INTO unrelated_note (body) VALUES ('CREATE FUNCTION v2029_fake() RETURNS void LANGUAGE plpgsql SECURITY DEFINER');",
     "CREATE FUNCTION v2099_unrelated_body() RETURNS text LANGUAGE sql AS $$ SELECT 'CREATE FUNCTION v2029_fake() RETURNS void LANGUAGE plpgsql SECURITY DEFINER'; $$;",
+    "DO $do$ BEGIN EXECUTE 'INSERT INTO unrelated_note (body) VALUES (''CREATE FUNCTION v2029_fake() RETURNS void LANGUAGE plpgsql SECURITY DEFINER'')'; END; $do$;",
+    "DO $do$ BEGIN EXECUTE $sql$CREATE FUNCTION v2099_unrelated_body() RETURNS text LANGUAGE sql SECURITY DEFINER AS $body$ SELECT 'CREATE FUNCTION v2029_fake() RETURNS void LANGUAGE plpgsql SECURITY DEFINER'; $body$$sql$; END; $do$;",
+    "DO $do$ BEGIN EXECUTE $sql$CREATE FUNCTION v2099_unrelated_dynamic() RETURNS void LANGUAGE plpgsql SECURITY DEFINER$sql$; END; $do$;",
+    "DO $do$ BEGIN EXECUTE 'CREATE FUNCTION v2099_' || 'unrelated_dynamic() RETURNS void LANGUAGE plpgsql SECURITY DEFINER'; END; $do$;",
+    "DO $do$ BEGIN EXECUTE format('CREATE FUNCTION %I.%I() RETURNS void LANGUAGE plpgsql SECURITY DEFINER', 'public', 'v2099_unrelated_dynamic'); END; $do$;",
   ];
 
   for (const [index, laterSQL] of separations.entries()) {
