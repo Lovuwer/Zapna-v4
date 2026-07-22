@@ -1,0 +1,86 @@
+{
+  "schema_version": "1",
+  "spec_id": "V2-068",
+  "review_kind": "paired",
+  "review_phase": "slice",
+  "reviewer_identity": "codex-gpt-5.6-luna-plan04",
+  "model": "gpt-5.6-luna",
+  "reasoning_effort": "xhigh",
+  "candidate_sha": null,
+  "reviewed_base_sha": "15e33b4321967fbe6fdea837838eccd62b64bf03",
+  "reviewed_head_sha": "771eb4ab9a5ce3db987bdda275a824b6c62693bb",
+  "components": [],
+  "spec_sha256": "b26a68c5b921c00e617b500fee394f5fc7a3b096ec81dc56d67a459e1bca115b",
+  "plan_path": "docs/plans/V2-068/V2-068-03-schema-rls-and-commercial-revisions.md",
+  "plan_sha256": "447a8e33074ebf8d965e668355f65716604e36b3bb266d79ef9a8731133f4174",
+  "review_plan_path": "docs/plans/V2-068/V2-068-04-schema-review.md",
+  "review_plan_sha256": "e7bfbe00d4c2f4ba1db5718718ae69e0a9b7ba15e7f866a4aae883f526e5fdeb",
+  "reviewed_at": "2026-07-21T19:59:48Z",
+  "verdict": "APPROVE_SLICE_SCOPE",
+  "findings": [
+    {
+      "severity": "P1",
+      "class": "goose_statement_delimiting",
+      "path": "services/core/migrations/202607200068_v2_068_order_root.sql",
+      "line": 199,
+      "invariant": "Every PL/pgSQL function body is a single Goose statement and the migration applies without SQLSTATE 42601.",
+      "resolution": "Resolved by 316854a with paired Goose StatementBegin/StatementEnd annotations and executable annotation-count plus live-apply coverage."
+    },
+    {
+      "severity": "P1",
+      "class": "generated_outbox_hash_ordering",
+      "path": "services/core/migrations/202607200068_v2_068_order_root.sql",
+      "line": 182,
+      "invariant": "Outbox payload SHA-256 integrity is enforced only after the generated value exists and cannot be caller-forged.",
+      "resolution": "Resolved by fa60e7a with generated-column-safe integrity enforcement and a live tamper regression."
+    },
+    {
+      "severity": "P2",
+      "class": "rollback_refusal",
+      "path": "services/core/migrations/202607200068_v2_068_order_root.sql",
+      "line": 344,
+      "invariant": "The migration down path must refuse destructive rollback and must not erase live order data.",
+      "resolution": "Resolved by the annotated refusal function and TestSchemaIntegrationDownRefusesDestructiveRollback, which passes against live PostgreSQL."
+    },
+    {
+      "severity": "P1",
+      "class": "closed_cart_search_path_shadow",
+      "path": "services/core/migrations/202607200068_v2_068_order_root.sql",
+      "line": 269,
+      "invariant": "Closed-cart line mutation checks always read the authoritative public customer_cart table under hostile caller search paths.",
+      "resolution": "Resolved by d8a17e1 and 771eb4a with a pinned pg_catalog/public search path, qualified parent read, and hostile temporary-table update/delete regressions."
+    },
+    {
+      "severity": "P2",
+      "class": "commercial_lock_authorization",
+      "path": "services/core/migrations/202607200068_v2_068_order_root.sql",
+      "line": 200,
+      "invariant": "Only the runtime role under an exact trusted tenant context may acquire the commercial-revision advisory lock.",
+      "resolution": "Resolved by d8a17e1 and 771eb4a with SECURITY INVOKER, pinned search path, app.tenant_id equality, runtime membership, exact function ACLs, and no-lock denial tests."
+    },
+    {
+      "severity": "P2",
+      "class": "production_acl_fidelity",
+      "path": "services/core/migrations/202607200068_v2_068_order_root.sql",
+      "line": 320,
+      "invariant": "Production and integration use the same least-privilege table, view, function, and sequence privilege matrix without blanket grants.",
+      "resolution": "Resolved by d8a17e1 and 771eb4a with exact revoke/grant statements, forbidden blanket-grant contract checks, runtime-role membership, and pg_catalog privilege assertions."
+    },
+    {
+      "severity": "P2",
+      "class": "cross_order_source_fact_race",
+      "path": "services/core/internal/orderroot/schema_integration_test.go",
+      "line": 509,
+      "invariant": "Concurrent attempts to apply one producer/source-fact identity to different orders commit exactly once and leave the losing order without unrelated effects.",
+      "resolution": "Resolved by 771eb4a with a barrier-controlled two-transaction race, one committed winner, an order_applied_fact_pkey loser, and exact applied/timeline/line count assertions."
+    },
+    {
+      "severity": "P2",
+      "class": "global_db_gate_candidate_binding",
+      "path": "scripts/repo/db-gate.ts",
+      "line": 1,
+      "invariant": "Repository-wide migration regression output must not be represented as V2-068 candidate-specific schema evidence.",
+      "resolution": "Inherited global ownership was adjudicated to Plan 15's dedicated v2-068-verification.ts. Plan 03 records db:migration:check only as regression evidence; the deferral creates no circular dependency."
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "schema_version": "1",
+  "spec_id": "V2-068",
+  "review_kind": "paired",
+  "review_phase": "slice",
+  "candidate_sha": null,
+  "reviewed_base_sha": "15e33b4321967fbe6fdea837838eccd62b64bf03",
+  "reviewed_head_sha": "771eb4ab9a5ce3db987bdda275a824b6c62693bb",
+  "plan_path": "docs/plans/V2-068/V2-068-03-schema-rls-and-commercial-revisions.md",
+  "review_plan_path": "docs/plans/V2-068/V2-068-04-schema-review.md",
+  "commands": [
+    {
+      "command": "go test ./internal/orderroot -run 'TestMigrationContract' -count=1",
+      "cwd": "services/core",
+      "started_at": "2026-07-21T19:39:55Z",
+      "ended_at": "2026-07-21T19:39:55Z",
+      "exit_code": 0,
+      "result": "passed",
+      "artifacts": []
+    },
+    {
+      "command": "go test -v -tags=integration ./internal/orderroot -run 'Test(SchemaIntegration|ForcedRLS|CommercialActivationSerialization)' -count=1",
+      "cwd": "services/core",
+      "started_at": "2026-07-21T19:38:07Z",
+      "ended_at": "2026-07-21T19:38:12Z",
+      "exit_code": 0,
+      "result": "passed",
+      "artifacts": []
+    },
+    {
+      "command": "corepack pnpm db:migration:check --report json --spec V2-068",
+      "cwd": ".",
+      "started_at": "2026-07-21T20:01:41Z",
+      "ended_at": "2026-07-21T20:07:26Z",
+      "exit_code": 0,
+      "result": "passed",
+      "artifacts": []
+    },
+    {
+      "command": "git diff --check",
+      "cwd": ".",
+      "started_at": "2026-07-21T20:09:36Z",
+      "ended_at": "2026-07-21T20:09:36Z",
+      "exit_code": 0,
+      "result": "passed",
+      "artifacts": []
+    }
+  ]
+}

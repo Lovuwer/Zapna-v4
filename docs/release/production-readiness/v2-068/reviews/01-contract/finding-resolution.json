@@ -1,0 +1,102 @@
+{
+  "schema_version": "1",
+  "spec_id": "V2-068",
+  "review_kind": "paired",
+  "review_phase": "slice",
+  "reviewer_identity": "codex-gpt-5.6-luna-plan02",
+  "model": "gpt-5.6-luna",
+  "reasoning_effort": "high",
+  "candidate_sha": null,
+  "reviewed_base_sha": "cc163992522f5a166f0c5d533aafa8e5122683b0",
+  "reviewed_head_sha": "d70d31443703560c0cbaf5d29a00f1be48df3de5",
+  "components": [],
+  "spec_sha256": "b26a68c5b921c00e617b500fee394f5fc7a3b096ec81dc56d67a459e1bca115b",
+  "plan_path": "docs/plans/V2-068/V2-068-01-deep-contract-and-fixtures.md",
+  "plan_sha256": "bc4deb410839b0410384e958b109f2eda48c603f86614652216fac2a364246b2",
+  "review_plan_path": "docs/plans/V2-068/V2-068-02-deep-contract-review.md",
+  "review_plan_sha256": "352e2244aeb31ed69de9a40e4e90e61ea6e76f8eabd2655711fcfc3c980adead",
+  "reviewed_at": "2026-07-21T17:06:47Z",
+  "verdict": "APPROVE_SLICE_SCOPE",
+  "findings": [
+    {
+      "severity": "P1",
+      "class": "fixture_executability",
+      "path": "services/core/internal/orderroot/fixture_test.go",
+      "line": 1424,
+      "invariant": "Every published fixture must execute an independent rule and reject corrupted expected outputs rather than merely decode or enumerate case names.",
+      "resolution": "Resolved by f0469bec4f0798a5b855e53123d5046146824b5c and strengthened by 5d65905e2a0fcbf95a1903eb8b3ef1792a7e4130 with executable evaluators and adversarial corruption tests."
+    },
+    {
+      "severity": "P1",
+      "class": "lifecycle_authority",
+      "path": "services/core/internal/orderroot/fixture_test.go",
+      "line": 1647,
+      "invariant": "Post-admission fixture outcomes must come only from merged V2-003 decisions and returned timelines/effects.",
+      "resolution": "Resolved by 9d13cdf4f70be9f48a5916d81b542ddd748ae802 and 25f961cc3e0f5222200dcf6cf075bf871e3aed95; all lifecycle cases call the named V2-003 entry points and exact reducers."
+    },
+    {
+      "severity": "P2",
+      "class": "money_authority",
+      "path": "services/core/internal/orderroot/fixture_test.go",
+      "line": 1424,
+      "invariant": "Fixture subtotal must be derived with checked unit-paise multiplication and must reject selling price above MRP.",
+      "resolution": "Resolved by 25f961cc3e0f5222200dcf6cf075bf871e3aed95 with checked derived subtotal, fee, total, overflow, and MRP regressions."
+    },
+    {
+      "severity": "P2",
+      "class": "cancellation_replay",
+      "path": "services/core/internal/orderroot/fixture_test.go",
+      "line": 1827,
+      "invariant": "Cancellation replay must return the stored real V2-003 outcome with zero new effects and must never fabricate an empty decision.",
+      "resolution": "Resolved by 3de5d78804bed92825ebeadabccc84e3d2263d32 and 2af52d9a3a41db85dd6edea8d921362297c146df with executable replay, exact effects/timeline, and one-call assertions."
+    },
+    {
+      "severity": "P2",
+      "class": "idempotency_scope",
+      "path": "services/core/internal/orderroot/fixture_test.go",
+      "line": 1378,
+      "invariant": "Customer cancellation uses exact scope orders.cancel.v1 and request identity remains separate from applied-fact identity.",
+      "resolution": "Resolved by 5b56e62967bb2eeb6ea63f7880a42171eb3e9e66 and 5aace37b4913b1ba875fbd5c13972cc9885407d3."
+    },
+    {
+      "severity": "P2",
+      "class": "applied_fact_record",
+      "path": "services/core/internal/orderroot/fixture_test.go",
+      "line": 199,
+      "invariant": "An applied-fact record binds all coordinates, its canonical fingerprint, recorded outcome, and original effect cardinality; replay returns them without invoking the decider.",
+      "resolution": "Resolved by d2bcaf2295b21d346d7c88e0bcd2fbd1727d9b80 and 76bcefd0c2304977541a9a3fa61fe2b8845275ea."
+    },
+    {
+      "severity": "P2",
+      "class": "fact_fingerprint_authority",
+      "path": "services/core/internal/orderroot/fixture_test.go",
+      "line": 265,
+      "invariant": "Applied-fact fingerprinting is metadata-derived, canonical, independent of V2-004 request hashing, and verified by an immutable external vector plus all-field mutations.",
+      "resolution": "Resolved across 95cd40a63e45f2f9decf5796afc91fd18a2a64b7, 8f64cd8c3bcb517c34f2225f3e3ec4e5a3fcf6ba, 3848d78f3b5714eaf430e137d2a7c7678ddead3a, and 639a40f690f5a72414bf5fd2ab924a06c0ab427a."
+    },
+    {
+      "severity": "P2",
+      "class": "applied_fact_replay_composition",
+      "path": "services/core/internal/orderroot/fixture_test.go",
+      "line": 1697,
+      "invariant": "A new request identity carrying an identical applied fact receives the recorded outcome/cardinality, creates zero effects, and does not call V2-003 again.",
+      "resolution": "Resolved by d05b400f8aa2782f650d99b5de17128bb328e50c and 32797c4870591005640cc7513914ac611bdf2f53 with explicit A initial, A replay, B initial, and B replay composition."
+    },
+    {
+      "severity": "P2",
+      "class": "admission_lifecycle_authority",
+      "path": "services/core/internal/orderroot/fixture_test.go",
+      "line": 1541,
+      "invariant": "Every otherwise-eligible admission derives its legal state and exact timeline from orderlifecycle.DecideAdmission.",
+      "resolution": "Resolved by d05b400f8aa2782f650d99b5de17128bb328e50c and 32797c4870591005640cc7513914ac611bdf2f53 with real delegation, call counts, and tampered state/timeline rejection."
+    },
+    {
+      "severity": "P2",
+      "class": "request_fingerprint_semantics",
+      "path": "services/core/internal/orderroot/fixture_test.go",
+      "line": 978,
+      "invariant": "A semantically identical request under a different idempotency key changes only request identity and retains the same canonical V2-004 request fingerprint.",
+      "resolution": "Resolved by 6c0969764b6b6af13c4d54ad02eba404eb049c43 and d70d31443703560c0cbaf5d29a00f1be48df3de5; all four stages also assert the original recorded-effect cardinality and zero replay effects."
+    }
+  ]
+}
