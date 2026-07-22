@@ -138,16 +138,17 @@ type v2068FixtureReplayKey struct {
 }
 
 type v2068FixtureReplayResult[T any] struct {
-	Value      T
-	Replayed   bool
-	NewEffects int
+	Value           T
+	Replayed        bool
+	RecordedEffects int
+	NewEffects      int
 }
 
 type v2068FixtureReplaySeam[T any] interface {
 	Execute(
 		key v2068FixtureReplayKey,
 		fingerprint string,
-		apply func() (value T, newEffects int, err error),
+		apply func() (value T, recordedEffects, newEffects int, err error),
 	) (v2068FixtureReplayResult[T], error)
 }
 
@@ -306,8 +307,9 @@ func v2068CanonicalFactFingerprint(meta orderlifecycle.FactMetadata, factType st
 }
 
 type v2068FixtureReplayRecord[T any] struct {
-	fingerprint string
-	value       T
+	fingerprint     string
+	value           T
+	recordedEffects int
 }
 
 type v2068FixtureRequestReplayIdentity struct {
@@ -329,7 +331,7 @@ func newV2068FixtureReplaySeam[T any]() v2068FixtureReplaySeam[T] {
 func (seam *v2068InMemoryFixtureReplaySeam[T]) Execute(
 	key v2068FixtureReplayKey,
 	fingerprint string,
-	apply func() (value T, newEffects int, err error),
+	apply func() (value T, recordedEffects, newEffects int, err error),
 ) (v2068FixtureReplayResult[T], error) {
 	if key.TenantID == "" || key.Scope == "" || key.IdempotencyIdentity == "" || fingerprint == "" {
 		return v2068FixtureReplayResult[T]{}, fmt.Errorf("replay key and fingerprint must be complete")
@@ -343,20 +345,32 @@ func (seam *v2068InMemoryFixtureReplaySeam[T]) Execute(
 		if stored.fingerprint != fingerprint {
 			return v2068FixtureReplayResult[T]{}, fmt.Errorf("replay fingerprint collision")
 		}
-		return v2068FixtureReplayResult[T]{Value: stored.value, Replayed: true}, nil
+		return v2068FixtureReplayResult[T]{
+			Value:           stored.value,
+			Replayed:        true,
+			RecordedEffects: stored.recordedEffects,
+		}, nil
 	}
 	if apply == nil {
 		return v2068FixtureReplayResult[T]{}, fmt.Errorf("replay apply callback is required")
 	}
-	value, newEffects, err := apply()
+	value, recordedEffects, newEffects, err := apply()
 	if err != nil {
 		return v2068FixtureReplayResult[T]{}, err
 	}
-	if newEffects < 0 {
-		return v2068FixtureReplayResult[T]{}, fmt.Errorf("new effect count cannot be negative")
+	if recordedEffects < 0 || newEffects < 0 {
+		return v2068FixtureReplayResult[T]{}, fmt.Errorf("recorded and new effect counts cannot be negative")
 	}
-	seam.records[identity] = v2068FixtureReplayRecord[T]{fingerprint: fingerprint, value: value}
-	return v2068FixtureReplayResult[T]{Value: value, NewEffects: newEffects}, nil
+	seam.records[identity] = v2068FixtureReplayRecord[T]{
+		fingerprint:     fingerprint,
+		value:           value,
+		recordedEffects: recordedEffects,
+	}
+	return v2068FixtureReplayResult[T]{
+		Value:           value,
+		RecordedEffects: recordedEffects,
+		NewEffects:      newEffects,
+	}, nil
 }
 
 var v2068FixtureBase = v2068FixtureFacts{
@@ -645,27 +659,27 @@ func TestFixtureReplaySeamReturnsStoredValueAndRejectsFingerprintChange(t *testi
 	want := v2068LifecycleOutcome{state: "cancelled", release: true, projection: "order"}
 	calls := 0
 	derivedFactID := ""
-	apply := func() (v2068LifecycleOutcome, int, error) {
+	apply := func() (v2068LifecycleOutcome, int, int, error) {
 		calls++
 		derivedFactID = v2068FixtureBase.SourceFactID
-		return want, 3, nil
+		return want, 3, 3, nil
 	}
 	first, err := seam.Execute(key, v2068FixtureBase.RequestFingerprint, apply)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.Value != want || first.Replayed || first.NewEffects != 3 {
-		t.Fatalf("first execution = %#v, want value %#v replayed=false new_effects=3", first, want)
+	if first.Value != want || first.Replayed || first.RecordedEffects != 3 || first.NewEffects != 3 {
+		t.Fatalf("first execution = %#v, want value %#v replayed=false recorded_effects=3 new_effects=3", first, want)
 	}
-	replay, err := seam.Execute(key, v2068FixtureBase.RequestFingerprint, func() (v2068LifecycleOutcome, int, error) {
+	replay, err := seam.Execute(key, v2068FixtureBase.RequestFingerprint, func() (v2068LifecycleOutcome, int, int, error) {
 		calls++
 		derivedFactID = v2068FixtureBase.SourceFactID + ":would-be-changed"
-		return v2068LifecycleOutcome{}, 0, fmt.Errorf("completed request replay must not derive a fact")
+		return v2068LifecycleOutcome{}, 0, 0, fmt.Errorf("completed request replay must not derive a fact")
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if replay.Value != want || !replay.Replayed || replay.NewEffects != 0 || calls != 1 || derivedFactID != v2068FixtureBase.SourceFactID {
+	if replay.Value != want || !replay.Replayed || replay.RecordedEffects != 3 || replay.NewEffects != 0 || calls != 1 || derivedFactID != v2068FixtureBase.SourceFactID {
 		t.Fatalf("replay = %#v calls=%d derived_fact=%q, want stored value before fact derivation, replayed=true, zero effects, one callback", replay, calls, derivedFactID)
 	}
 	if _, err := seam.Execute(key, "sha256:changed-fingerprint", apply); err == nil {
@@ -673,6 +687,36 @@ func TestFixtureReplaySeamReturnsStoredValueAndRejectsFingerprintChange(t *testi
 	}
 	if calls != 1 {
 		t.Fatalf("fingerprint conflict invoked callback; calls=%d, want 1", calls)
+	}
+}
+
+func TestFixtureReplaySeamReturnsRecordedCardinalityDespiteCurrentAttemptDrift(t *testing.T) {
+	t.Parallel()
+
+	seam := newV2068FixtureReplaySeam[v2068LifecycleOutcome]()
+	key := v2068FixtureReplayKey{
+		TenantID:            v2068FixtureBase.TenantID,
+		Scope:               v2068FixtureBase.IdempotencyScope,
+		IdempotencyIdentity: v2068FixtureBase.KeyDigest,
+	}
+	want := v2068LifecycleOutcome{state: "cancelled", release: true, projection: "order"}
+	currentAttemptEffects := 3
+	first, err := seam.Execute(key, v2068FixtureBase.RequestFingerprint, func() (v2068LifecycleOutcome, int, int, error) {
+		return want, currentAttemptEffects, currentAttemptEffects, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	currentAttemptEffects = 99
+	replay, err := seam.Execute(key, v2068FixtureBase.RequestFingerprint, func() (v2068LifecycleOutcome, int, int, error) {
+		t.Fatal("replay callback executed")
+		return v2068LifecycleOutcome{}, currentAttemptEffects, currentAttemptEffects, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.RecordedEffects != 3 || first.NewEffects != 3 || replay.RecordedEffects != 3 || replay.NewEffects != 0 {
+		t.Fatalf("first=%#v replay=%#v, want stored recorded_effects=3 despite current attempt=99", first, replay)
 	}
 }
 
@@ -1598,19 +1642,19 @@ func evaluateV2068AdmissionFixtureWith(
 			Scope:               fixture.Facts.IdempotencyScope,
 			IdempotencyIdentity: fixture.Facts.KeyDigest,
 		}
-		first, err := seam.Execute(key, fixture.Facts.RequestFingerprint, func() (string, int, error) {
-			return derivedState, 1, nil
+		first, err := seam.Execute(key, fixture.Facts.RequestFingerprint, func() (string, int, int, error) {
+			return derivedState, 1, 1, nil
 		})
 		if err != nil {
 			return fmt.Errorf("store admission replay outcome: %w", err)
 		}
-		replay, err := seam.Execute(key, fixture.Facts.RequestFingerprint, func() (string, int, error) {
-			return "", 0, fmt.Errorf("admission replay callback must not execute")
+		replay, err := seam.Execute(key, fixture.Facts.RequestFingerprint, func() (string, int, int, error) {
+			return "", 0, 0, fmt.Errorf("admission replay callback must not execute")
 		})
 		if err != nil {
 			return fmt.Errorf("replay admission outcome: %w", err)
 		}
-		if first.Replayed || first.NewEffects != 1 || !replay.Replayed || replay.NewEffects != 0 || replay.Value != first.Value {
+		if first.Replayed || first.RecordedEffects != 1 || first.NewEffects != 1 || !replay.Replayed || replay.RecordedEffects != 1 || replay.NewEffects != 0 || replay.Value != first.Value {
 			return fmt.Errorf("admission replay did not preserve the stored outcome")
 		}
 		derivedState = replay.Value
@@ -1756,11 +1800,10 @@ func evaluateV2068CancellationReplayLayers(
 
 	requestSeam := newV2068FixtureReplaySeam[v2068LifecycleOutcome]()
 	appliedFactSeam := newV2068FixtureAppliedFactSeam[v2068LifecycleOutcome]()
-	recordedEffects := 0
 	execute := func(key v2068FixtureReplayKey, fingerprint string) (v2068FixtureLayeredReplayResult, error) {
 		var appliedResult v2068FixtureAppliedFactResult[v2068LifecycleOutcome]
 		appliedCallbackRan := false
-		requestResult, err := requestSeam.Execute(key, fingerprint, func() (v2068LifecycleOutcome, int, error) {
+		requestResult, err := requestSeam.Execute(key, fingerprint, func() (v2068LifecycleOutcome, int, int, error) {
 			appliedCallbackRan = true
 			var applyErr error
 			appliedResult, applyErr = appliedFactSeam.Execute(factKey, factCoordinates, func() (v2068LifecycleOutcome, int, error) {
@@ -1775,9 +1818,9 @@ func evaluateV2068CancellationReplayLayers(
 				return outcome, len(applied), reduceErr
 			})
 			if applyErr != nil {
-				return v2068LifecycleOutcome{}, 0, applyErr
+				return v2068LifecycleOutcome{}, 0, 0, applyErr
 			}
-			return appliedResult.Value, appliedResult.NewEffects, nil
+			return appliedResult.Value, appliedResult.RecordedEffects, appliedResult.NewEffects, nil
 		})
 		if err != nil {
 			return v2068FixtureLayeredReplayResult{}, err
@@ -1786,24 +1829,19 @@ func evaluateV2068CancellationReplayLayers(
 			return v2068FixtureLayeredReplayResult{
 				Value:           requestResult.Value,
 				RequestReplayed: true,
-				RecordedEffects: recordedEffects,
+				RecordedEffects: requestResult.RecordedEffects,
 			}, nil
 		}
 		if !appliedCallbackRan {
 			return v2068FixtureLayeredReplayResult{}, fmt.Errorf("new cancellation request did not inspect the applied fact")
 		}
-		if appliedResult.RecordedEffects <= 0 {
+		if appliedResult.RecordedEffects <= 0 || requestResult.RecordedEffects != appliedResult.RecordedEffects {
 			return v2068FixtureLayeredReplayResult{}, fmt.Errorf("cancellation fact did not record effects")
-		}
-		if recordedEffects == 0 {
-			recordedEffects = appliedResult.RecordedEffects
-		} else if recordedEffects != appliedResult.RecordedEffects {
-			return v2068FixtureLayeredReplayResult{}, fmt.Errorf("cancellation recorded effect cardinality drifted")
 		}
 		return v2068FixtureLayeredReplayResult{
 			Value:           requestResult.Value,
 			FactReplayed:    appliedResult.Replayed,
-			RecordedEffects: appliedResult.RecordedEffects,
+			RecordedEffects: requestResult.RecordedEffects,
 			NewEffects:      requestResult.NewEffects,
 		}, nil
 	}

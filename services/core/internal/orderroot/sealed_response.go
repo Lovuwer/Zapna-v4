@@ -20,5 +20,5 @@ func SealMutationResponse(status int, envelope any) (SealedResponse, error) {
 	if len(bytes.TrimSpace(body)) == 0 || !json.Valid(bytes.TrimSpace(body)) {
 		return SealedResponse{}, errors.New("invalid response JSON")
 	}
-	return SealedResponse{StatusCode: status, Body: body}, nil
+	return SealedResponse{StatusCode: status, body: body}, nil
 }

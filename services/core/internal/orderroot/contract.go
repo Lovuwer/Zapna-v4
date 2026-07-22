@@ -1,6 +1,7 @@
 package orderroot
 
 import (
+	"bytes"
 	"context"
 	"time"
 
@@ -26,7 +27,11 @@ type Interface interface {
 
 type SealedResponse struct {
 	StatusCode int
-	Body       []byte
+	body       []byte
+}
+
+func (response SealedResponse) Body() []byte {
+	return bytes.Clone(response.body)
 }
 
 type CartMutationResult struct {

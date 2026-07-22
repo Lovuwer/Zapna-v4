@@ -14,7 +14,7 @@ func TestSealMutationResponseCopiesCanonicalJSONLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []byte("{\"data\":{\"order_id\":\"00000000-0000-4000-8000-000000000068\"}}\n")
-	if got.StatusCode != 201 || !bytes.Equal(got.Body, want) {
+	if got.StatusCode != 201 || !bytes.Equal(got.Body(), want) {
 		t.Fatalf("got %#v", got)
 	}
 }
@@ -35,16 +35,21 @@ func TestSealMutationResponseCopiesQuoteStaleProblemGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []byte("{\"problem\":{\"code\":\"checkout.quote_stale\",\"current_facts\":{\"quote_version\":3},\"replacement_quote\":{\"quote_id\":\"00000000-0000-4000-8000-000000000075\",\"version\":3}}}\n")
-	if got.StatusCode != 409 || !bytes.Equal(got.Body, want) {
-		t.Fatalf("got status=%d body=%q, want status=409 body=%q", got.StatusCode, got.Body, want)
+	if got.StatusCode != 409 || !bytes.Equal(got.Body(), want) {
+		t.Fatalf("got status=%d body=%q, want status=409 body=%q", got.StatusCode, got.Body(), want)
 	}
 
-	copyBeforeMutation := bytes.Clone(got.Body)
+	copyBeforeMutation := got.Body()
 	for i := range replacement {
 		replacement[i] = 'x'
 	}
-	if !bytes.Equal(got.Body, copyBeforeMutation) {
+	if !bytes.Equal(got.Body(), copyBeforeMutation) {
 		t.Fatal("sealed bytes changed after caller buffer mutation")
+	}
+	returnedBody := got.Body()
+	returnedBody[0] = 'x'
+	if !bytes.Equal(got.Body(), copyBeforeMutation) {
+		t.Fatal("sealed bytes changed after returned body mutation")
 	}
 }
 
