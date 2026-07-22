@@ -1,0 +1,44 @@
+{
+  "schema_version": "v2-071-review-findings.v1",
+  "base_sha": "47efcfd7fedb3d30910fb7511cf291fa81c9b3e7",
+  "reviewed_head_sha": "ed8229f652c64fc3792072c7d81bb471f0262d49",
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+  "findings": [
+    {
+      "severity": "P1",
+      "class": "slice_owned",
+      "invariant": "slot local_service_date equals the Asia/Kolkata date of starts_at",
+      "status": "resolved",
+      "resolution_commit": "fabb2dfab308539d314da01b0f7e8a1b187e1106"
+    },
+    {
+      "severity": "P2",
+      "class": "slice_owned",
+      "invariant": "fixture covers every stable admission code, every stale cause, all release reasons, and replay",
+      "status": "resolved",
+      "resolution_commit": "fabb2dfab308539d314da01b0f7e8a1b187e1106"
+    },
+    {
+      "severity": "P2",
+      "class": "slice_owned",
+      "invariant": "active and replay release facts carry one accepted release reason",
+      "status": "resolved",
+      "resolution_commit": "fabb2dfab308539d314da01b0f7e8a1b187e1106"
+    },
+    {
+      "severity": "P2",
+      "class": "slice_owned",
+      "invariant": "pickup serviceability versions allow zero and reject negatives",
+      "status": "resolved",
+      "resolution_commit": "ed8229f652c64fc3792072c7d81bb471f0262d49"
+    },
+    {
+      "severity": "P3",
+      "class": "slice_owned",
+      "invariant": "add a distinct zero-current delivery serviceability test",
+      "status": "accepted_nonblocking",
+      "reason": "the same validation branch rejects both quoted and current nonpositive delivery versions"
+    }
+  ]
+}

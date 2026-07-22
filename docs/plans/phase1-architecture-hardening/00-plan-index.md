@@ -95,6 +95,16 @@ consumers do not edit or copy the reserved path before it merges. Contract
 integration runs after product contracts merge; Runtime integration runs after
 Contract integration and any required V2-033 contract merge.
 
+V2-071 additionally reserves these exact evidence and integration paths for
+the numbered plans in `docs/plans/V2-071/`. The reservation does not waive the
+merge and dependency gates above:
+
+| V2-071 owner | Exact reserved paths |
+|---|---|
+| Paired review plans 02/04/06/08/10/12 and final review plan 13 | `docs/release/production-readiness/v2-071/reviews/**` and `docs/release/production-readiness/v2-071/reviewer-packet.md` |
+| Contract integration plan 09 | `services/core/internal/api/route_record.go`, `services/core/internal/api/route_record_test.go`, `services/core/internal/api/openapi.go`, `services/core/internal/api/openapi_test.go`, `scripts/repo/api-gate.ts`, `scripts/repo/api-gate.test.mjs`, `packages/api-contracts/fixtures/v2-071-fulfilment-windows.valid.json`, `packages/api-contracts/fixtures/v2-071-fulfilment-windows.invalid.json`, and the V2-050-owned generated contract/client outputs named by plan 09 |
+| Runtime integration plan 11 | `services/core/cmd/core/main.go`, `services/core/cmd/core/main_test.go`, `services/core/cmd/core/fulfilment_windows_runtime.go`, `services/core/cmd/core/fulfilment_windows_runtime_test.go`, `services/core/internal/httpserver/listener_router.go`, `services/core/internal/httpserver/route_authorization.go`, `services/core/internal/httpserver/route_controls.go`, `services/core/internal/httpserver/fulfilment_windows_route_test.go`, `services/core/internal/api/problem.go`, `services/core/internal/authz/capability.go`, `services/core/internal/ratelimit/policy.go`, `services/core/internal/ratelimit/ratelimit_test.go`, `services/core/internal/observability/fulfilment_windows.go`, `services/core/internal/observability/fulfilment_windows_test.go`, `scripts/repo/observability-gate.ts`, `scripts/repo/observability-gate.test.mjs`, `scripts/repo/production-readiness-pack.ts`, `scripts/repo/production-readiness-gate.ts`, `scripts/repo/production-readiness.test.mjs`, `scripts/repo/production-readiness-evidence.ts`, `scripts/repo/production-readiness-evidence.test.mjs`, `scripts/repo/fixtures/v2-071-runtime-verification.commands.json`, and `docs/release/production-readiness/v2-071/{runbook.md,rollback-drill.md,observability-dashboard.json,alert-rules.yaml,evidence/**}` |
+
 ### 1. Order-root transaction contract
 
 - Make one Order-root module own each order write transaction.

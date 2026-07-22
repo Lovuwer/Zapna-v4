@@ -1,0 +1,81 @@
+{
+  "spec_id": "V2-071",
+  "reviewed_head": "8899b310ac19837f5d715673eabd8f1fa4821c37",
+  "worker": {
+    "instance": "zapna-v2-029-test",
+    "postgres_version": "16.8",
+    "evidence_path": "/home/jtkongogle25_gmail_com/zapna-v2-071-plan04-isolation-evidence"
+  },
+  "roles": [
+    {
+      "name": "v2071_runtime",
+      "superuser": false,
+      "bypass_rls": false,
+      "database_owner": false,
+      "table_owner": false
+    },
+    {
+      "name": "v2071_migrator",
+      "superuser": false,
+      "bypass_rls": false,
+      "database_owner": false
+    }
+  ],
+  "commands": [
+    {
+      "command": "corepack pnpm db:migration:check --report json --spec V2-071",
+      "exit_code": 0,
+      "result": "migration identifier, shape, and drift gate passed"
+    },
+    {
+      "command": "test -z \"$(gofmt -l internal/fulfilmentwindows/store.go internal/fulfilmentwindows/store_test.go internal/fulfilmentwindows/store_integration_test.go)\"",
+      "exit_code": 0,
+      "result": "all owned Go files formatted"
+    },
+    {
+      "command": "go test ./internal/fulfilmentwindows -count=1",
+      "exit_code": 0,
+      "result": "unit package passed"
+    },
+    {
+      "command": "go test -v -tags=integration ./internal/fulfilmentwindows -count=1",
+      "exit_code": 0,
+      "result": "real-role migration, RLS, scope, rollback, immutability, and concurrency tests passed without skips"
+    },
+    {
+      "command": "ZAPNA_TEST_DATABASE_URL=<non-superuser-migrator-url> go test -v -tags=integration ./internal/db -count=1",
+      "exit_code": 0,
+      "result": "V2-004 foundation RLS integration suite passed"
+    },
+    {
+      "command": "go vet ./internal/fulfilmentwindows",
+      "exit_code": 0,
+      "result": "Go vet passed"
+    },
+    {
+      "command": "CGO_ENABLED=1 go test -race ./internal/fulfilmentwindows -count=1",
+      "exit_code": 0,
+      "result": "host-native GCC-backed race gate passed"
+    },
+    {
+      "command": "active-worktree migration reservation scan for 202607200071",
+      "exit_code": 0,
+      "result": "exactly one matching migration"
+    },
+    {
+      "command": "corepack pnpm repo:spec",
+      "exit_code": 0,
+      "result": "repository specification gate passed on /home/jtkongogle25_gmail_com/zapna-v2-071-plan04-artifacts"
+    },
+    {
+      "command": "corepack pnpm repo:docs",
+      "exit_code": 0,
+      "result": "repository documentation gate passed on /home/jtkongogle25_gmail_com/zapna-v2-071-plan04-artifacts"
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0,
+      "result": "no whitespace errors"
+    }
+  ]
+}
