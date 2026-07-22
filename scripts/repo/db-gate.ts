@@ -5308,12 +5308,12 @@ function v2029AuthorityFunctionsAreExact(
     ),
     transitionGuard: v2029ApprovalTransitionGuardIsExact(sql),
     invoker: topLevelSQLStatements(sql)
-      .filter((statement) =>
-        /^CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+v2029_[A-Za-z0-9_]+\s*\(/i.test(
-          oneLine(statement),
-        ),
-      )
-      .every((statement) => !/\bSECURITY\s+DEFINER\b/i.test(statement)),
+      .every(
+        (statement) =>
+          !/CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+v2029_[A-Za-z0-9_]+\s*\([\s\S]*?\bSECURITY\s+DEFINER\b/i.test(
+            v2029InspectionText(statement),
+          ),
+      ),
   };
   return Object.values(checks).every(Boolean);
 }

@@ -626,6 +626,61 @@ test("V2-029 database gate ignores unrelated later security-definer functions", 
   }
 });
 
+test("V2-029 database gate rejects dynamic security-definer V2-029 functions", async () => {
+  const root = await fixtureRoot(
+    "zapna-db-gate-v2029-dynamic-security-definer",
+  );
+  await writeV2029Migration(root, validV2029UploadMigrationFixture());
+  await writeV2029Queries(root, validV2029UploadQueriesFixture());
+  await writeSourceFile(
+    root,
+    "services/core/migrations/202607120001_v2_099_unrelated.sql",
+    `-- +goose Up
+    DO $$
+    BEGIN
+      EXECUTE 'CREATE FUNCTION v2029_unrelated_dynamic() RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS $function$ BEGIN RETURN; END; $function$';
+    END;
+    $$;`,
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.equal(
+    checks.find(
+      (check) => check.code === "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE",
+    )?.status,
+    "fail",
+  );
+});
+
+test("V2-029 database gate ignores unrelated dynamic security-definer functions", async () => {
+  const root = await fixtureRoot(
+    "zapna-db-gate-v2029-unrelated-dynamic-security-definer",
+  );
+  await writeV2029Migration(root, validV2029UploadMigrationFixture());
+  await writeV2029Queries(root, validV2029UploadQueriesFixture());
+  await writeSourceFile(
+    root,
+    "services/core/migrations/202607120001_v2_099_unrelated.sql",
+    `-- +goose Up
+    DO $$
+    BEGIN
+      EXECUTE 'CREATE FUNCTION v2099_unrelated_dynamic() RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS $function$ BEGIN RETURN; END; $function$';
+    END;
+    $$;`,
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  for (const code of v2029UploadGateCodes) {
+    assert.equal(
+      checks.find((check) => check.code === code)?.status,
+      "pass",
+      `${code} must ignore unrelated dynamic function DDL`,
+    );
+  }
+});
+
 test("V2-029 database gate rejects upload persistence drift", async () => {
   const migration = validV2029UploadMigrationFixture();
   const queries = validV2029UploadQueriesFixture();
