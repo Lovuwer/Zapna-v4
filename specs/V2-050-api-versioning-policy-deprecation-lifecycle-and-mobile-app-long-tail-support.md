@@ -196,12 +196,28 @@ Required seed namespace rows:
 | `/v1/mobile/customer` | V2-010 | Customer Expo app bootstrap/device/sync endpoints. |
 | `/v1/mobile/picker` | V2-016 | Picker Expo app bootstrap/device/sync endpoints. |
 | `/v1/mobile/rider` | V2-015 | Rider Expo app bootstrap/device/sync endpoints. |
+| `/v1/picker` | V2-016 | Picker task, order-line, pack, and pickup actions. |
+| `/v1/rider` | V2-015 and V2-028 | Rider pool, claim, delivery, and failure actions. |
+| `/v1/catalog` | V2-024, V2-025, and V2-018 | Canonical catalog read and publication routes. |
 | `/v1/web/{surface}` | Web surface owning spec | Web-only bootstrap/build-skew/config endpoints. |
 | `/v1/webhooks/{provider}` | Provider integration owning spec | External provider callbacks after signature verification. |
 | `/v1/_meta` | V2-050 and V2-004 | Discovery, compatibility policy, route inventory, blocked-client support route. |
 | `/v1/openapi.json` | V2-004 and V2-050 | Current OpenAPI 3.1 contract, exposed according to the V2-004 environment matrix. |
 
 `api_namespace_registry.path_prefix` must accept all required seed rows through the regex defined in the data model. New first-level namespaces require API platform owner approval; new second-level templated namespaces require the owning spec to define allowed template values.
+
+### Parallel Worktree Contract
+
+- App feature worktrees may consume committed generated clients and stable
+  fixtures but must not edit OpenAPI snapshots, generated client files, or
+  namespace/route registry sources.
+- A shared-runtime worktree owns non-generated `packages/api-client-ts`
+  session/request behavior and cross-app runtime fixtures.
+- One designated contract-integration worktree owns registry rows, OpenAPI
+  source/snapshots, compatibility baselines, and generated client output.
+- Contract fixtures land before dependent app work fans out. No worktree may
+  import code, fixtures, or generated output from an unmerged donor/feature
+  worktree.
 
 Forbidden aliases after this spec is adopted:
 
@@ -1345,7 +1361,7 @@ Alerts:
 ## Acceptance Criteria
 
 - [ ] All external routes in the API boot scan are registered in `api_namespace_registry` and `api_route_version`.
-- [ ] Namespace validation accepts all canonical seed prefixes, including `/v1/mobile/customer`, `/v1/mobile/picker`, `/v1/mobile/rider`, `/v1/web/{surface}`, `/v1/webhooks/{provider}`, `/v1/auth`, and `/v1/_meta`, and rejects forbidden aliases.
+- [ ] Namespace validation accepts all canonical seed prefixes, including `/v1/mobile/customer`, `/v1/mobile/picker`, `/v1/mobile/rider`, `/v1/picker`, `/v1/rider`, `/v1/catalog`, `/v1/web/{surface}`, `/v1/webhooks/{provider}`, `/v1/auth`, and `/v1/_meta`, and rejects forbidden aliases.
 - [ ] `api_route_version` constraints prove `route_pattern`, `namespace_id.path_prefix`, and `api_major` cannot drift.
 - [ ] No forbidden namespace aliases remain outside registered deprecated compatibility aliases.
 - [ ] Go backend compile, OpenAPI contract mismatch, and breaking-change checks are blocking CI gates.

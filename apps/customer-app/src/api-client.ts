@@ -1,7 +1,8 @@
-import { ZapnaMobileVersionPolicyController, createZapnaApiClient, mobileHeadersFromMetadata, mobileRuntimeConfigFromGlobal, versionPolicyQueryFromMetadata, type ZapnaApiClient, type ZapnaApiClientOptions, type ZapnaMobilePlatform, type ZapnaMobileRuntimeConfig, type ZapnaMobileVersionPolicyState } from "@zapna/api-client-ts";
+import { ZapnaMobileVersionPolicyController, createZapnaApiClient, logoutZapnaSession, mobileHeadersFromMetadata, mobileRuntimeConfigFromGlobal, versionPolicyQueryFromMetadata, type ZapnaApiClient, type ZapnaApiClientOptions, type ZapnaMobilePlatform, type ZapnaMobileRuntimeConfig, type ZapnaMobileVersionPolicyState } from "@zapna/api-client-ts";
 import { AppState, Linking, Platform } from "react-native";
 import appConfig from "../app.config.js";
 import { appMetadata } from "./app-metadata.js";
+import { createExpoSecureAuthStorage } from "./security/secure-auth-storage.js";
 
 export type CustomerAppApiClientOptions = Omit<ZapnaApiClientOptions, "mobileHeaders"> & {
   platform: ZapnaMobilePlatform;
@@ -22,7 +23,10 @@ type CustomerLifecycleGlobal = {
   __ZAPNA_MOBILE_POLICY__?: Record<string, unknown>;
   __ZAPNA_MOBILE_LIFECYCLE__?: Record<string, unknown>;
   __ZAPNA_MOBILE_LIFECYCLE_SUBSCRIPTIONS__?: Record<string, Array<{ remove(): void }>>;
-  __ZAPNA_AUTH_LIFECYCLE__?: Record<string, { onLoginComplete(): Promise<ZapnaMobileVersionPolicyState | null> }>;
+  __ZAPNA_AUTH_LIFECYCLE__?: Record<string, {
+    onLoginComplete(): Promise<ZapnaMobileVersionPolicyState | null>;
+    onLogout?(idempotencyKey: string): Promise<void>;
+  }>;
 };
 
 export function createCustomerAppApiClient(options: CustomerAppApiClientOptions): ZapnaApiClient {
@@ -70,9 +74,17 @@ export function customerMobileRuntimeConfig(): ZapnaMobileRuntimeConfig | null {
 export async function bootstrapCustomerAppRuntime(runtime: ZapnaMobileRuntimeConfig | null = customerMobileRuntimeConfig()): Promise<CustomerAppRuntime | null> {
   if (!runtime) return null;
   publishCustomerRuntimeConfig(runtime);
-  const appRuntime = createCustomerAppRuntime(runtime);
+  const authStorage = await createExpoSecureAuthStorage({ surface: "customer-app" });
+  const appRuntime = createCustomerAppRuntime({
+    ...runtime,
+    authToken: authStorage.getKratosNativeSessionToken
+  });
   await appRuntime.policy.refresh("cold_start");
   installCustomerAppLifecycleHandlers(appRuntime);
+  const authLifecycle = (globalThis as CustomerLifecycleGlobal).__ZAPNA_AUTH_LIFECYCLE__?.customer;
+  if (authLifecycle) {
+    authLifecycle.onLogout = idempotencyKey => logoutZapnaSession(appRuntime.client, idempotencyKey, authStorage.clearAuthSession);
+  }
   return appRuntime;
 }
 

@@ -1,33 +1,35 @@
 # Phase 1 Spec Workflow Map
 
-This map defines how the copied Phase 1 specs in `docs/specs` work together for
-the one-supermarket reset. It is a coordination document, not a separate product
-scope.
+This coordination map describes the approved one-supermarket, one-outlet pilot.
+It adds no product scope or parallel authority.
 
-## Oversimplified Workflow
+## Workflow
 
 ```mermaid
 flowchart TD
-  A["Store/operator setup"] --> B["Upload stock sheet and product images"]
-  B --> C["Parse CSV/XLSX into staged rows"]
-  C --> D["Gemini/deterministic mapping suggestions"]
-  D --> E["Operator/owner review and protected publish approval"]
-  E --> F["Zapna canonical catalog, listing, price, and stock"]
-  F --> R["GTIN image lookup or operator source upload"]
-  R --> S["AI regenerate and autonomously attach primary image"]
-  S --> G["Postgres-first browse/search"]
-  G --> CTX["Customer profile, address, and storefront context"]
-  CTX --> H["Server cart and checkout quote"]
-  H --> I["Serviceability decision snapshot"]
-  I --> COMMIT["Atomic order and stock commitment"]
-  COMMIT --> J["Razorpay or manual payment"]
-  J --> K["Backend-owned fulfillment release and order lifecycle"]
-  K --> L["Operator control room"]
-  K --> M["Picker app picking and pack"]
-  M --> N["Operator-created delivery task"]
-  N --> O["Picker handoff readiness"]
-  O --> P["Rider pickup, start delivery, delivered or failed"]
-  K --> Q["Minimal pending-feed notifications"]
+  A["Owner/operator configures outlet"] --> B["Upload ordinary or fresh-produce sheet"]
+  B --> C["Parse and stage rows"]
+  C --> D["Deterministic/Gemini mapping suggestions"]
+  D --> E["Operator validates and approves"]
+  E --> F["Canonical catalog, selling price, fixed-pack stock"]
+  F --> IMG["One safe primary image; request source when uncertain"]
+  IMG --> G["Authenticated Android storefront and Postgres search"]
+  G --> H["Cart + current quote + delivery/pickup window"]
+  H --> I["Atomic Order Admission"]
+  I --> I1["Order"]
+  I --> I2["All stock commitments"]
+  I --> I3["One fulfilment capacity booking"]
+  I --> PAY{"Payment mode"}
+  PAY --> RZP["Supermarket-direct Razorpay"]
+  PAY --> COD["COD or pay-at-pickup"]
+  RZP --> PICK["Eligible picker pool"]
+  COD --> PICK
+  PICK --> RESOLVE["Picker: Picked or Unavailable"]
+  RESOLVE --> DEL{"Fulfilment mode"}
+  DEL --> RIDER["Packed order enters rider pool; first valid rider claims"]
+  DEL --> PU["Picker marks ready and collected"]
+  RIDER --> DONE["Delivered or failed/returned"]
+  PU --> DONE2["Collected"]
 ```
 
 ## Authority Rules
@@ -36,82 +38,56 @@ flowchart TD
   V2-025 approved apply into V2-024.
 - Uploads, parser rows, Gemini suggestions, POS files, search projections, app
   caches, and notification hints are not authority.
-- V2-066 is the narrow image-only exception to the general AI proposal rule. It
-  may autonomously attach a technically ready generated primary image only to
-  an existing/current V2-024 listing; it cannot create or change structured
-  catalog, price, stock, tax, or listing identity.
-- V2-003 owns order state. V2-028 owns delivery-task state. V2-015 and V2-016
-  are clients of backend state, not independent state authorities.
-- V2-067 owns customer commerce profile/address/context, while V2-026 remains
-  identity/session authority and V2-014 remains serviceability authority.
-- V2-068 owns cart, checkout quote, derived available-to-sell and order-bound
-  stock-account commands/commitments. V2-024 remains published listing/price
-  authority and owns the canonical current `stock_snapshot.quantity_available`
-  read projection. V2-025 supplies approved observed stock-base inputs through
-  V2-068's in-process rebase command; V2-068 updates the V2-024 projection in
-  the same transaction.
-- V2-069 presentation relationships, search projections, ratings, provider
-  location candidates, slot projections, rider-map points and notification
-  hints never replace their canonical catalog/order/delivery authorities.
-- Live POS/ERP adapters, local agents, Tally writeback, PhonePe active payments,
-  platform admin, route optimization, 3PL, Meilisearch service, and automatic
-  reconciliation are outside Phase 1 unless a future accepted spec reopens them.
+- Checkout revalidates the current V2-024/V2-068 facts and never trusts those
+  inputs.
+- The supermarket is inventory owner, seller, invoice issuer, refund-liability
+  owner, and direct Razorpay merchant. Zapna never holds/settles/pays out money.
+- V2-024 is published listing/price/stock read authority; V2-068 owns
+  transactional availability and Atomic Order Admission.
+- Admission commits order + every stock commitment + one delivery/pickup booking
+  or nothing. There are no temporary stock/capacity holds or hold reapers.
+- V2-003 owns order state; V2-016 picking; V2-028 delivery tasks; apps/dashboards
+  are adapters using generated clients.
+- V2-014 owns serviceability. Google supplies address/navigation UX only.
+- V2-012 alone calls Razorpay with store-scoped credentials. V2-038 owns the
+  three narrow refund reasons.
+- V2-025 alone publishes structured import facts. V2-035 suggestions and V2-066
+  images never change product identity, price, or stock.
+- Customer status polling is active. Push notifications and live rider tracking
+  are not.
 
-## Spec Roles
+## Active Spec Roles
 
-| Workflow area | Primary specs | Contract |
+| Area | Owner | Pilot contract |
 |---|---|---|
-| Setup/readiness | V2-017, V2-037, V2-032 | Make one store launchable without live ERP/POS dependencies. |
-| Upload | V2-029 | Accept clean stock sheets and processed image variants only. |
-| Parse/stage | V2-033 | Convert CSV/XLSX into staged rows without external authority. |
-| Mapping help | V2-035 | Suggest mappings only; never publish directly. |
-| Review/publish | V2-025 | Validate, preview, row-review, protected publish approval, and apply. |
-| Canonical catalog | V2-024 | Store published product/category/listing/price/stock authority. |
-| Primary product image | V2-066, V2-029, V2-022 | Resolve by GTIN, request upload when absent, regenerate one front-facing image, and autonomously attach after technical readiness. |
-| Browse/search | V2-018 | Use Postgres-first search hints and revalidate canonical records at checkout. |
-| Customer journey | V2-010 | Browse, cart, checkout, and track using generated clients and backend state. |
-| Customer context | V2-067 | Own minimal profile, address book, selected context and bootstrap projection without replacing auth/serviceability. |
-| Cart/checkout/stock commitments | V2-068 | Own server cart, expiring quote, order-admission stock account and atomic commitments while preserving V2-024's current stock read projection. |
-| Serviceability | V2-014 | Produce the decision snapshot required before delivery order/payment handoff. |
-| Payment | V2-012 Razorpay, V2-012 PhonePe tombstone | Razorpay/manual only; PhonePe is retired. |
-| Order lifecycle | V2-003 | Own order states and app-visible canonical order timeline. |
-| Operator control | V2-013, V2-030 | V2-013 is active; V2-030 standalone platform admin is retired. |
-| Picking | V2-016 | Pick, mark unavailable, pack, and request handoff readiness after V2-028 assignment exists. |
-| Delivery task | V2-028 | Own manual first-party delivery assignment and delivery-task state. |
-| Rider app | V2-015 | Consume assigned delivery tasks and request allowed backend transitions. |
-| Notifications | V2-011 | Provide pending-feed/refetch hints without becoming state authority. |
-| Rich product/search | V2-018, V2-069 | Add suggestions/facets plus listing-based variants, galleries, verified ratings and related products. |
-| Location and scheduled delivery | V2-070, V2-071 | Resolve customer-confirmed pins and own row-locked scheduled-window capacity; V2-014/V2-028 retain their authorities. |
-| Live rider map | V2-072 | Expose a fresh customer-safe point for the assigned active delivery only. |
-| Promotions and recovery | V2-039, V2-038, V2-040, V2-059 | Own pricing adjustments, returns/refunds, receipts/invoices and explicit substitutions. |
-| Recurrence and supporter programme | V2-045, V2-073 | Own recurring grocery intents and optional Support Zapna membership/contributions; neither is order/payment authority. |
-| Later reconciliation/writeback | V2-034, V2-036, V2-057, V2-065 | Preserve future lanes while keeping them off the Phase 1 critical path. |
+| Upload/parse/map/publish | V2-029/V2-033/V2-035/V2-025 | Separate ordinary/fresh-produce entry, one canonical publish path. |
+| Catalog/stock/images | V2-024/V2-066 | Fixed packs, one primary image, Zapna online stock authority. |
+| Search/storefront | V2-018/V2-069 | Postgres search and typed operator-curated layouts. |
+| Customer/profile/location | V2-010/V2-067/V2-070/V2-014 | Authenticated Android/English, Google UX, Zapna serviceability. |
+| Cart/admission/windows | V2-068/V2-071 | Current quote and atomic stock/order/delivery-or-pickup capacity. |
+| Payment/refund/invoice | V2-012/V2-038/V2-040 | Store-direct Razorpay, COD/pay-at-pickup, narrow refunds, store invoice. |
+| Picking/delivery | V2-016/V2-028/V2-015 | Picker and rider self-claim; no routine operator assignment. |
+| Operator | V2-013 | Configuration, observation, approval, and exception recovery only. |
+| Auth transport | V2-011/V2-026 | MSG91 SMS OTP; no push notification platform. |
 
-## Rich-Commerce Expansion Rule
+## Explicitly Deferred Or Hidden
 
-V2-067 and V2-068 close launch-core ownership gaps. V2-069 through V2-073 and
-the reset V2-038/V2-039/V2-040/V2-045/V2-059 contracts are additive
-rich-commerce slices. Their presence in `docs/specs` does not make them initial
-pilot launch blockers. Each becomes release scope only after its implementation
-plan, dependencies, generated contracts, verification, rollback, privacy or
-money evidence, and independent review are accepted for a named rollout.
-
-The customer experience may render a safe disabled or degraded state while a
-rich-commerce slice is unavailable. It must not invent data or bypass the
-owning backend contract to imitate another product's behavior.
+- V2-059 substitutions.
+- V2-072 live rider tracking.
+- V2-073 membership/support purchases.
+- Coupons/promotions, tips, handling fees, bank offers, wallet, loyalty,
+  ratings/reviews, image galleries, voice search, referrals, reels, shopping
+  lists, wishlist, push notifications, behavioral personalization/analytics.
+- External-system runtime integrations and mutations, retired payment providers,
+  standalone platform administration, external search runtime, automatic
+  reconciliation, route optimization, batching, 3PL, multi-outlet, offline
+  mutations, and delivery OTP/media.
 
 ## Review Checklist
 
-- Does each new implementation start from the existing foundation and generated
-  contracts instead of creating a parallel service/client/app?
-- Can every customer-visible catalog, stock, payment, order, picking, delivery,
-  and notification state be traced to exactly one backend authority?
-- Does any autonomous image attach come only from V2-066, target a committed
-  current listing, and leave every structured catalog fact unchanged?
-- Does checkout revalidate V2-024/V2-003 authority instead of trusting search,
-  client cache, upload data, POS files, or AI output?
-- Do V2-025 stock apply and V2-068 order commitment use one deterministic lock
-  and rebase model without cancelling existing paid/active orders?
-- Does every rich-commerce projection retain exactly one domain authority and a
-  safe disabled/degraded state?
-- Do deferred systems remain visibly deferred and non-blocking for the pilot?
+- Does every mutation cross exactly one deep owning module?
+- Does admission remain one all-or-nothing transaction without provider calls?
+- Are integer paise, idempotency, RLS, expected versions, PII scrubbing, and
+  audit preserved?
+- Are apps/dashboard adapters rather than alternate authorities?
+- Are all deferred surfaces absent from launch routes and UI?

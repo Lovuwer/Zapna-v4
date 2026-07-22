@@ -754,7 +754,7 @@ func TestCatalogPublishRepairLedgerSurvivesRepairAuditFailure(t *testing.T) {
 			Action:            "catalog.publish.repair_required",
 			TargetType:        publishApplyAuditTarget,
 			TargetID:          publishLedgerID,
-			Decision:          "repair_required",
+			Decision:          "system",
 			Reason:            "transaction_failed",
 			SafeNew:           map[string]any{"unsafe": "Bearer secret-token"},
 			RetentionClass:    audit.RetentionClassOperationalAudit,

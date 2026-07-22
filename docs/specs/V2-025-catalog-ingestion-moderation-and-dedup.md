@@ -34,7 +34,11 @@ catalog fact.
 ## Phase 1 Scope
 
 - Create import runs from V2-033 parse runs.
-- Validate required fields: product name, item code or row identity, pack/UOM, MRP where required, selling price, stock quantity when present, category or reviewable category hint.
+- Validate ordinary rows with product name, item code/row identity, fixed pack,
+  selling price, MRP where applicable, integer stock, and category/hint.
+- Validate fresh-produce rows through the separate upload/template path with
+  store-defined SKU/row identity, produce name, fixed sellable pack, required
+  selling price, optional MRP, integer pack stock, and category.
 - Validate optional fields: barcode/PLU, brand, tax hints, active marker, image upload reference.
 - Attach only clean processed V2-029 image variants to preview rows; image
   references become customer-visible only when the related row is approved and
@@ -50,6 +54,11 @@ catalog fact.
   post-observation consumption.
 - Emit committed listing identity/version evidence that V2-066 may consume;
   V2-066 must wait for apply before attaching a generated primary image.
+- Both import kinds publish into the same V2-024 catalog and V2-068 stock
+  authority; fresh produce is not a second catalog or inventory model.
+- A row may be structurally published while its primary image is pending, but
+  it remains absent from storefront/search and `is_orderable = false` until
+  V2-029/V2-066 commits one ready clean primary image.
 - Record apply ledger with before/after hashes and row counts.
 - Preserve rejected rows for evidence without showing them to customers.
 
@@ -62,6 +71,8 @@ catalog fact.
   Tally, ODBC, local-agent integration, customer checkout dependency on POS
   data, or AI direct publication of structured catalog facts. GTIN image lookup
   and autonomous generated-image attachment are owned exclusively by V2-066.
+- Variable-weight checkout, loose-weight quantities, scale readings, and a
+  separate produce stock authority.
 - Customer order, payment, picker, rider, or serviceability behavior.
 
 ## Dependencies And Foundation
@@ -182,11 +193,10 @@ All mutating APIs require `Idempotency-Key` and expected version when changing r
 
 | Actor | Capability |
 |---|---|
-| Owner/manager | Approve import and apply publish. |
+| Owner | Approve import and apply publish. |
 | Operator | Validate, preview, edit, accept, reject, hold rows; may approve/apply only with an explicit protected publish capability. |
 | Backend validator | Run deterministic validators and preview counters. |
 | Publish worker | Apply approved rows to V2-024 in one transaction. |
-| Support | Case-bound diagnostics for run state, counts, and safe errors. |
 
 High-risk actions such as approving a preview, applying rows, or repairing failed apply require protected capability checks and audit.
 
@@ -280,7 +290,7 @@ Implementation must record:
 ## Definition Of Done
 
 - Import runs validate and preview staged rows before any catalog write.
-- Protected owner/manager or explicitly authorized operator approval is required
+- Protected owner or explicitly authorized operator approval is required
   for publish.
 - Apply writes only approved rows to V2-024 and records an apply ledger.
 - Rejected and held rows remain out of storefront, checkout, picker, and rider flows.

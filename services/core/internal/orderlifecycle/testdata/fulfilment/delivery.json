@@ -1,0 +1,27 @@
+{
+  "name": "delivery reaches completion through trusted rider facts",
+  "mode": "delivery",
+  "payment_mode": "razorpay",
+  "initial_state": "packed",
+  "steps": [
+    {
+      "producer": "v2-028",
+      "fact": "rider_claimed",
+      "accepted": true,
+      "next_state": "rider_accepted"
+    },
+    {
+      "producer": "v2-028",
+      "fact": "delivery_started",
+      "accepted": true,
+      "next_state": "out_for_delivery"
+    },
+    {
+      "producer": "v2-028",
+      "fact": "delivered",
+      "accepted": true,
+      "next_state": "delivered",
+      "completion_kind": "order.delivered"
+    }
+  ]
+}

@@ -27,7 +27,12 @@ V2-035 stores suggestions, confidence, reasons, and review state. It does not ap
 
 ## Phase 1 Scope
 
-- Suggest source-column mappings for product name, SKU/item code, barcode/PLU, brand, category, pack size, UOM, MRP, selling price, stock quantity, tax hints, active marker, and image reference.
+- Suggest source-column mappings for product name, SKU/item code, optional
+  barcode/PLU, brand, category, fixed pack, UOM, MRP, selling price, integer
+  pack stock, tax hints, active marker, and image reference.
+- Use distinct approved mapping profiles for ordinary-stock and fresh-produce
+  templates. Fresh-produce MRP may be absent; selling price and fixed pack may
+  not.
 - Suggest normalized display names, categories, UOM/pack extraction, and suspicious-row flags.
 - Run deterministic rules first; call Gemini only when the flag and provider boundary allow it.
 - Run deterministic rules first; call Gemini only when the mapping provider
@@ -137,7 +142,6 @@ All mutating APIs require `Idempotency-Key`.
 | Backend validator | Reject unsafe output and create deterministic warnings. |
 | AI mapping worker | Calls approved Gemini boundary only when enabled. |
 | Import publish worker | Reads active approved profile; never calls AI. |
-| Support | Reads safe run status with case binding; no raw prompts or raw provider payloads. |
 
 ## Mapping Guards
 

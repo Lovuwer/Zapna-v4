@@ -29,8 +29,11 @@ Phase 1 handles inventory exceptions this way:
 
 - Published Zapna stock controls customer ordering.
 - If the picker cannot find an item, the picker marks the line unavailable.
-- The operator handles customer contact, cancellation, manual substitution note,
-  or other store-approved recovery through the fulfillment/order specs.
+- V2-003/V2-038 automatically adjust COD/pay-at-pickup or create the exact
+  Razorpay refund for the unavailable line; if every line is unavailable they
+  cancel and refund/close the whole order.
+- The operator reviews why the listing became unavailable; routine customer
+  contact or manual shortage disposition is not required.
 - Any stock correction outside that order is handled manually by the operator
   until a later stock adjustment tool exists.
 
@@ -48,7 +51,8 @@ Later phases may implement:
 - Variance review against Zapna canonical stock.
 - Reason-coded adjustment proposal such as damage, expiry, counting error,
   supplier short, customer return not restocked, or unknown.
-- Manager/owner approval for non-zero or high-impact adjustments.
+- Owner or explicitly authorized operator approval for non-zero or high-impact
+  adjustments.
 - Append-only stock adjustment ledger and movement ledger handoff.
 - Reservation/conflict checks before reducing stock below active order needs.
 - Read-only shrinkage rollups from approved adjustment rows.
@@ -92,8 +96,8 @@ adjustment tools.
 
 ### Picker cannot find one paid item
 
-The picker marks the item unavailable in the fulfillment flow. The operator
-chooses a manual customer recovery path. V2-057 is not required.
+The picker marks the item unavailable. V2-003/V2-038 perform the approved
+automatic line adjustment/refund, and V2-057 is not required.
 
 ### Staff finds extra stock on shelf
 

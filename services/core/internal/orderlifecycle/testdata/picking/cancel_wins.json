@@ -1,0 +1,50 @@
+{
+  "name": "cancellation commits before first picked",
+  "payment_mode": "cod",
+  "steps": [
+    {
+      "kind": "cancel",
+      "occurred_at": "2026-07-19T13:00:00Z",
+      "accepted": true,
+      "next_state": "cancelled",
+      "effect_kinds": ["release_all_stock", "release_window", "cancel_picking_task", "decrease_amount_due"],
+      "state": "cancelled",
+      "amount_due_paise": 0,
+      "window_booked": false,
+      "picker_task_exists": false,
+      "line_states": ["pending", "pending"],
+      "line_revisions": [1, 1],
+      "timeline": [
+        {
+          "occurred_at": "2026-07-19T13:00:00Z",
+          "previous": "picking",
+          "next": "cancelled",
+          "reason": "customer.cancelled"
+        }
+      ]
+    },
+    {
+      "kind": "line_picked",
+      "line_id": "line-1",
+      "revision": 1,
+      "occurred_at": "2026-07-19T13:00:01Z",
+      "accepted": false,
+      "rejection_code": "state.invalid_transition",
+      "effect_kinds": [],
+      "state": "cancelled",
+      "amount_due_paise": 0,
+      "window_booked": false,
+      "picker_task_exists": false,
+      "line_states": ["pending", "pending"],
+      "line_revisions": [1, 1],
+      "timeline": [
+        {
+          "occurred_at": "2026-07-19T13:00:00Z",
+          "previous": "picking",
+          "next": "cancelled",
+          "reason": "customer.cancelled"
+        }
+      ]
+    }
+  ]
+}

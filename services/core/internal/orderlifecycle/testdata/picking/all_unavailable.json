@@ -1,0 +1,46 @@
+{
+  "name": "final unavailable emits only all-lines trigger",
+  "payment_mode": "razorpay",
+  "steps": [
+    {
+      "kind": "line_unavailable",
+      "line_id": "line-1",
+      "revision": 1,
+      "occurred_at": "2026-07-19T13:00:00Z",
+      "accepted": true,
+      "effect_kinds": ["set_line_state", "release_stock_line", "set_listing_availability_zero", "request_refund_intent"],
+      "refund_trigger": "picker_line_unavailable",
+      "state": "picking",
+      "amount_due_paise": 2500,
+      "window_booked": true,
+      "picker_task_exists": true,
+      "line_states": ["unavailable", "pending"],
+      "line_revisions": [1, 1],
+      "timeline": null
+    },
+    {
+      "kind": "line_unavailable",
+      "line_id": "line-2",
+      "revision": 1,
+      "occurred_at": "2026-07-19T13:00:01Z",
+      "accepted": true,
+      "next_state": "unable_to_fulfil",
+      "effect_kinds": ["set_line_state", "release_stock_line", "set_listing_availability_zero", "release_window", "cancel_picking_task", "request_refund_intent"],
+      "refund_trigger": "all_lines_unavailable",
+      "state": "unable_to_fulfil",
+      "amount_due_paise": 2500,
+      "window_booked": false,
+      "picker_task_exists": false,
+      "line_states": ["unavailable", "unavailable"],
+      "line_revisions": [1, 1],
+      "timeline": [
+        {
+          "occurred_at": "2026-07-19T13:00:01Z",
+          "previous": "picking",
+          "next": "unable_to_fulfil",
+          "reason": "picker.all_lines_unavailable"
+        }
+      ]
+    }
+  ]
+}

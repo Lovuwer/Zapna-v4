@@ -511,6 +511,7 @@ const v2026RateLimitCounterMigrationPath = `${migrationDir}/202606290059_v2_026_
 const v2026PhoneRiskMigrationPath = `${migrationDir}/202606290054_v2_026_phone_risk_data.sql`;
 const v2026PhoneDigestMigrationPath = `${migrationDir}/202606290055_v2_026_phone_digest_constraints.sql`;
 const v2026ProductionGuardMigrationPath = `${migrationDir}/202606290056_v2_026_auth_step_up_production_guards.sql`;
+const v2050Phase1ProductNamespacesMigrationPath = `${migrationDir}/202607190050_v2_050_phase1_product_namespaces.sql`;
 const v2050Tables = [
   "api_namespace_registry",
   "api_route_version",
@@ -524,18 +525,21 @@ const v2050Tables = [
   "api_version_emergency_exception",
 ];
 const v2050NamespaceSeeds = [
-  "/v1/customer",
-  "/v1/operator",
-  "/v1/owner",
-  "/v1/admin",
-  "/v1/auth",
-  "/v1/mobile/customer",
-  "/v1/mobile/picker",
-  "/v1/mobile/rider",
-  "/v1/web/{surface}",
-  "/v1/webhooks/{provider}",
-  "/v1/_meta",
-  "/v1/openapi.json",
+  ["/v1/customer", "V2-050"],
+  ["/v1/operator", "V2-050"],
+  ["/v1/owner", "V2-050"],
+  ["/v1/admin", "V2-050"],
+  ["/v1/auth", "V2-026"],
+  ["/v1/catalog", "V2-024/V2-025/V2-018"],
+  ["/v1/picker", "V2-016"],
+  ["/v1/rider", "V2-015/V2-028"],
+  ["/v1/mobile/customer", "V2-010"],
+  ["/v1/mobile/picker", "V2-016"],
+  ["/v1/mobile/rider", "V2-015"],
+  ["/v1/web/{surface}", "V2-050"],
+  ["/v1/webhooks/{provider}", "V2-050"],
+  ["/v1/_meta", "V2-050"],
+  ["/v1/openapi.json", "V2-004"],
 ];
 const v2050RuntimeRouteSeeds = [
   ["/v1/_meta/version-policy", "GET"],
@@ -1047,21 +1051,39 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
     ),
   );
 
+  const namespaceInsertBlocks =
+    sql.match(/INSERT\s+INTO\s+api_namespace_registry[\s\S]*?;/gi) ?? [];
+  const namespaceSeedRows = extractInsertRows(
+    stripSQLComments(sql),
+    "api_namespace_registry",
+  );
   const missingNamespaceSeeds = v2050NamespaceSeeds.filter(
-    (prefix) => !quotedLiteralRegex(prefix).test(sql),
+    ([prefix, ownerSpecID]) =>
+      !namespaceSeedRows.some(
+        (row) =>
+          sqlStringLiteral(row.path_prefix) === prefix &&
+          sqlStringLiteral(row.owner_spec_id) === ownerSpecID &&
+          sqlStringLiteral(row.status) === "active" &&
+          /^ARRAY\s*\[\s*'(?:''|[^'])+'/i.test(
+            row.allowed_callers?.trim() ?? "",
+          ),
+      ),
   );
   checks.push(
     check(
       missingNamespaceSeeds.length === 0,
       "DRIFT-DB-V2-050-NAMESPACE-SEEDS",
       "All canonical V2-050 namespace seed rows are present.",
-      `Seed missing V2-050 namespaces: ${missingNamespaceSeeds.join(", ")}.`,
-      [`${migrationDir}/202606280050_v2_050_api_versioning.sql`],
+      `Seed missing or malformed V2-050 namespaces: ${missingNamespaceSeeds
+        .map(([prefix]) => prefix)
+        .join(", ")}.`,
+      [
+        `${migrationDir}/202606280050_v2_050_api_versioning.sql`,
+        v2050Phase1ProductNamespacesMigrationPath,
+      ],
     ),
   );
 
-  const namespaceInsertBlocks =
-    sql.match(/INSERT\s+INTO\s+api_namespace_registry[\s\S]*?;/gi) ?? [];
   const activeForbiddenAliases = forbiddenActiveNamespaceAliases.filter(
     (prefix) =>
       namespaceInsertBlocks.some(
@@ -7077,6 +7099,97 @@ function sqlStringLiterals(sql) {
 
 function stripSQLLiterals(sql) {
   return sql.replace(/'([^']|'')*'/g, "''").replace(/"([^"]|"")*"/g, '""');
+}
+
+function extractInsertRows(sql, tableName) {
+  const rows = [];
+  const insertPattern = new RegExp(
+    `INSERT\\s+INTO\\s+${escapeRegExp(tableName)}\\s*\\(([\\s\\S]*?)\\)\\s*VALUES\\s*([\\s\\S]*?);`,
+    "gi",
+  );
+  for (const match of sql.matchAll(insertPattern)) {
+    const columns = splitSQLTopLevel(match[1]).map((column) =>
+      column.trim().toLowerCase(),
+    );
+    for (const tuple of extractSQLTuples(match[2])) {
+      const values = splitSQLTopLevel(tuple);
+      if (values.length !== columns.length) {
+        continue;
+      }
+      rows.push(Object.fromEntries(columns.map((column, index) => [column, values[index]])));
+    }
+  }
+  return rows;
+}
+
+function extractSQLTuples(valuesSQL) {
+  const tuples = [];
+  let start = -1;
+  let depth = 0;
+  let quoted = false;
+  for (let index = 0; index < valuesSQL.length; index += 1) {
+    const character = valuesSQL[index];
+    if (quoted) {
+      if (character === "'" && valuesSQL[index + 1] === "'") {
+        index += 1;
+      } else if (character === "'") {
+        quoted = false;
+      }
+      continue;
+    }
+    if (character === "'") {
+      quoted = true;
+    } else if (character === "(") {
+      if (depth === 0) {
+        start = index + 1;
+      }
+      depth += 1;
+    } else if (character === ")") {
+      depth -= 1;
+      if (depth === 0 && start >= 0) {
+        tuples.push(valuesSQL.slice(start, index));
+        start = -1;
+      }
+    }
+  }
+  return tuples;
+}
+
+function splitSQLTopLevel(value) {
+  const parts = [];
+  let start = 0;
+  let depth = 0;
+  let quoted = false;
+  for (let index = 0; index < value.length; index += 1) {
+    const character = value[index];
+    if (quoted) {
+      if (character === "'" && value[index + 1] === "'") {
+        index += 1;
+      } else if (character === "'") {
+        quoted = false;
+      }
+      continue;
+    }
+    if (character === "'") {
+      quoted = true;
+    } else if (character === "(" || character === "[") {
+      depth += 1;
+    } else if (character === ")" || character === "]") {
+      depth -= 1;
+    } else if (character === "," && depth === 0) {
+      parts.push(value.slice(start, index).trim());
+      start = index + 1;
+    }
+  }
+  parts.push(value.slice(start).trim());
+  return parts;
+}
+
+function sqlStringLiteral(value) {
+  const match = /^'((?:''|[^'])*)'(?:\s*::[\w.]+)?$/i.exec(
+    value?.trim() ?? "",
+  );
+  return match ? match[1].replace(/''/g, "'") : undefined;
 }
 
 function unsafeRateLimitCounterColumnPattern() {

@@ -1,0 +1,118 @@
+{
+  "schema_version": "1.0",
+  "spec_id": "V2-003",
+  "review": "V2-003-10-contract-fixtures-integration-handoff-evidence-review",
+  "generated_at": "2026-07-19T21:09:35Z",
+  "reviewer": {
+    "model": "gpt-5.6 Luna",
+    "reasoning_effort": "xhigh",
+    "independent": true
+  },
+  "reviewed_base_sha": "999399ca0673af0f442ba6ab9c642406da00b3f8",
+  "reviewed_head_sha": "68d8f2b4bf2e23eaa2400b9c6b48e66e70859505",
+  "source_manifest_sha256": "8fbe0e5e33edde6e61fd699f12bf6b5ea52f3309fb5ecc3a93970a42da886a2c",
+  "findings": [
+    {
+      "id": "handoff-v2-004-permission-problem",
+      "priority": "P1",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "summary": "The handoff published nonexistent V2-004 problem authorization.denied.",
+      "resolution": "The manifest and executable assertion now publish the implemented V2-004 problem permission.denied.",
+      "verification": "TestHandoffContract passed against the repaired manifest on the cloud worker.",
+      "resolved_by_commit": "68d8f2b4bf2e23eaa2400b9c6b48e66e70859505"
+    },
+    {
+      "id": "handoff-v2-004-idempotency-contract",
+      "priority": "P1",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "summary": "The handoff invented a composite idempotency scope and incomplete fingerprint.",
+      "resolution": "The manifest now reuses the V2-004 tenant/scope/key primary key and canonical request-hash inputs and assigns explicit stable command scopes to V2-068.",
+      "verification": "TestHandoffContract passed and the review compared the published fields with services/core/internal/idempotency/hash.go.",
+      "resolved_by_commit": "68d8f2b4bf2e23eaa2400b9c6b48e66e70859505"
+    },
+    {
+      "id": "handoff-cross-slice-composition-coverage",
+      "priority": "P2",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "summary": "The external-package handoff fixtures omitted eight required composition seams.",
+      "resolution": "The fixtures and harness now execute and require accepted picker claim, delivery failure, Razorpay delivery and pickup completion, capture failure, refund projection, customer projection, and reorder.",
+      "verification": "TestCrossSliceContractFixtures passed fresh and its exact coverage-set assertion prevents those seams from disappearing silently.",
+      "resolved_by_commit": "68d8f2b4bf2e23eaa2400b9c6b48e66e70859505"
+    },
+    {
+      "id": "handoff-actor-conditional-audit",
+      "priority": "P2",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "summary": "The audit contract represented controlled reasons as a global requirement.",
+      "resolution": "The manifest now requires controlled reasons for staff/system actions and explicitly leaves routine customer cancel/reorder reason and step-up requirements false.",
+      "verification": "TestHandoffContract passed with the actor-conditional audit fields.",
+      "resolved_by_commit": "68d8f2b4bf2e23eaa2400b9c6b48e66e70859505"
+    }
+  ],
+  "finding_counts": {
+    "p0_open": 0,
+    "p1_open": 0,
+    "p2_open": 0,
+    "resolved": 4
+  },
+  "verification": [
+    {
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestCrossSliceContractFixtures|TestHandoffContract|TestOrderLifecycleHasNoRuntimeAuthorityImports\"",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Focused handoff, fixture, and AST architecture tests passed in 0.013s; elapsed 0.39s."
+    },
+    {
+      "command": "repeat identical focused command",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed_cached",
+      "summary": "The identical command returned (cached) in 0.17s."
+    },
+    {
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -count=1",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The complete package passed fresh in 0.018s; elapsed 0.47s."
+    },
+    {
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go vet ./internal/orderlifecycle",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "go vet completed with no findings in 0.16s."
+    },
+    {
+      "command": "gofmt, production-import, and 27-file local/remote integrity checks",
+      "transport": "zapna-cloud-worker SSH plus local read-only hashing",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Formatting was clean, production imports stayed allowlisted, and the local/worker manifest matched at 8fbe0e5e33edde6e61fd699f12bf6b5ea52f3309fb5ecc3a93970a42da886a2c."
+    }
+  ],
+  "cache_evidence": {
+    "machine_type": "e2-standard-2",
+    "cpu_count": 2,
+    "gomodcache": "/home/jtkongogle25_gmail_com/go/pkg/mod",
+    "gomodcache_size": "7.1G",
+    "gocache": "/home/jtkongogle25_gmail_com/.cache/go-build",
+    "gocache_size": "7.9G",
+    "test_cache_confirmed": true,
+    "identical_result": "(cached)",
+    "buildkit_builder": "v2-029-remote",
+    "buildkit_retained_total": "24.85GB",
+    "pnpm": "not_invoked",
+    "typescript": "not_applicable_go_only_review",
+    "clean_prune_or_scale_ran": false
+  },
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+  "production_readiness_blocker_class": "future_full_spec_gate",
+  "production_readiness_unblock_condition": "Complete independent approval of the later V2-068 runtime, persistence, transaction, RLS, idempotency, API, security, observability, rollback, staging, and dependent-spec evidence."
+}

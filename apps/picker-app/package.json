@@ -13,6 +13,7 @@
     "eas:validate": "node --experimental-strip-types ../../scripts/repo/expo-gate.ts eas picker-app --spec V2-050 --report json"
   },
   "dependencies": {
+    "@zapna/api-client-ts": "workspace:*",
     "expo-application": "56.0.3",
     "expo-secure-store": "56.0.4",
     "expo-updates": "56.0.19"

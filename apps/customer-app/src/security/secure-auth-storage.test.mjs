@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ZAPNA_STEP_UP_ACTION_KEYS } from "../../../../packages/api-client-ts/src/auth-step-up-actions.ts";
+import { ZAPNA_STEP_UP_ACTION_KEYS } from "@zapna/api-client-ts/auth-step-up-actions";
 import {
   canQueueOfflineHighRiskAction,
   createExpoSecureAuthStorage,
@@ -27,7 +27,7 @@ test("customer app stores auth secrets only in approved OS-backed storage", asyn
     "zapna.customer-app.kratos_native_session_token",
     "zapna.customer-app.device_secret"
   ]);
-  assert.equal(writes.every((write) => write.options.requireAuthentication === true), true);
+  assert.deepEqual(writes.map((write) => write.options.requireAuthentication), [false, true]);
   assert.throws(() => createNativeSecureAuthStorage({
     provider: "async-storage",
     osBacked: false,
@@ -37,23 +37,61 @@ test("customer app stores auth secrets only in approved OS-backed storage", asyn
 
 test("customer app production auth storage binds to Expo SecureStore", async () => {
   const writes = [];
+  const reads = [];
+  const deletes = [];
   const storage = await createExpoSecureAuthStorage({ surface: "customer-app" }, async () => ({
     AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: "after-first-unlock-device-only",
     async setItemAsync(key, value, options) {
       writes.push({ key, value, options });
+    },
+    async getItemAsync(key) {
+      reads.push(key);
+      return "current-session";
+    },
+    async deleteItemAsync(key) {
+      deletes.push(key);
     }
   }));
 
   await storage.storeKratosNativeSessionToken("invalid-fixture-kratos-native-token");
+  assert.equal(await storage.getKratosNativeSessionToken(), "current-session");
+  await storage.clearAuthSession();
 
   assert.deepEqual(writes, [{
     key: "zapna.customer-app.kratos_native_session_token",
     value: "invalid-fixture-kratos-native-token",
     options: {
-      requireAuthentication: true,
+      requireAuthentication: false,
       keychainAccessible: "after-first-unlock-device-only"
     }
   }]);
+  assert.deepEqual(reads, ["zapna.customer-app.kratos_native_session_token"]);
+  assert.deepEqual(deletes, [
+    "zapna.customer-app.kratos_native_session_token",
+    "zapna.customer-app.device_secret"
+  ]);
+});
+
+test("customer app reads and deletes its current session", async () => {
+  const deletes = [];
+  const storage = createNativeSecureAuthStorage({
+    provider: "expo-secure-store",
+    osBacked: true,
+    async setItemAsync() {},
+    async getItemAsync(key) {
+      return key.endsWith("kratos_native_session_token") ? "current-session" : null;
+    },
+    async deleteItemAsync(key) {
+      deletes.push(key);
+    }
+  }, { surface: "customer-app" });
+
+  assert.equal(await storage.getKratosNativeSessionToken(), "current-session");
+  await storage.clearAuthSession();
+  assert.deepEqual(deletes, [
+    "zapna.customer-app.kratos_native_session_token",
+    "zapna.customer-app.device_secret"
+  ]);
 });
 
 test("customer app local auth cache rejects raw secrets and PII", () => {
@@ -97,12 +135,12 @@ test("customer app cannot queue offline high-risk protected actions without fres
     protected_mutation: true,
     requires_step_up: true,
     has_fresh_online_challenge: false
-  }), { allowed: false, reason: "fresh_online_challenge_required" });
+  }), { allowed: false, reason: "offline_mutations_forbidden" });
 
   assert.deepEqual(canQueueOfflineHighRiskAction({
     action_key: accountDeleteAction,
     protected_mutation: true,
     requires_step_up: true,
     has_fresh_online_challenge: true
-  }), { allowed: true });
+  }), { allowed: false, reason: "offline_mutations_forbidden" });
 });

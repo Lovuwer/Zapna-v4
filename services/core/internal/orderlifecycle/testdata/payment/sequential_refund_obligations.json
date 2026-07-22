@@ -1,0 +1,52 @@
+{
+  "name": "later allocation reopens aggregate refund pending",
+  "initial_state": "scheduled",
+  "initial_payment_state": "captured",
+  "initial_refund_state": "refunded",
+  "initial_captured_paise": 2500,
+  "initial_allocated_refund_paise": 2000,
+  "initial_refunded_paise": 1000,
+  "expires_at": "2026-07-19T12:10:00Z",
+  "steps": [
+    {
+      "kind": "refund_pending",
+      "occurred_at": "2026-07-19T12:11:00Z",
+      "amount_paise": 1000,
+      "refunded_paise": 1000,
+      "accepted": true,
+      "effect_kinds": ["set_refund_state"],
+      "snapshot": {
+        "version": 2,
+        "state": "scheduled",
+        "payment_state": "captured",
+        "refund_state": "refund_pending",
+        "captured_paise": 2500,
+        "allocated_refund_paise": 2000,
+        "refunded_paise": 1000,
+        "amount_due_paise": 2500,
+        "window_booked": true,
+        "picker_task_exists": true
+      }
+    },
+    {
+      "kind": "refund_succeeded",
+      "occurred_at": "2026-07-19T12:12:00Z",
+      "amount_paise": 1000,
+      "refunded_paise": 2000,
+      "accepted": true,
+      "effect_kinds": ["set_refund_state"],
+      "snapshot": {
+        "version": 3,
+        "state": "scheduled",
+        "payment_state": "captured",
+        "refund_state": "refunded",
+        "captured_paise": 2500,
+        "allocated_refund_paise": 2000,
+        "refunded_paise": 2000,
+        "amount_due_paise": 2500,
+        "window_booked": true,
+        "picker_task_exists": true
+      }
+    }
+  ]
+}

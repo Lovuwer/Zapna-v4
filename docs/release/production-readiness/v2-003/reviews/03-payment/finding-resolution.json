@@ -1,0 +1,176 @@
+{
+  "schema_version": "1.0",
+  "spec_id": "V2-003",
+  "review": "V2-003-04-payment-refund-expiry-cancellation-decisions-review",
+  "generated_at": "2026-07-19T19:02:25Z",
+  "reviewer": {
+    "model": "gpt-5.6 Luna",
+    "reasoning_effort": "xhigh",
+    "independent": true
+  },
+  "review_binding": {
+    "base_sha": "04b3d1db79da0e59f5d3ebb15795080827b9cbce",
+    "head_sha": "4e602a783d4170cfaa86d45a136508196f25e548",
+    "code_source_sha": "7f836693827182b32b5453ba35e9c3ec204f47bd",
+    "plan03_initial_source_sha": "18e4898457180d4c22b0e000a2b4cb275c74a52f",
+    "source_manifest_sha256": "1d907ef940c25448148cae4651cbebf618e2e5c49132850b16b5973a606cabe9",
+    "remote_repo": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387",
+    "remote_checkout_sha": "371c38784ee0fd36a605e6d319a556f275f8c4a2",
+    "remote_source_binding": "All seven remote blob IDs matched the reviewed code source SHA."
+  },
+  "findings": [],
+  "finding_counts": {
+    "p0": 0,
+    "p1": 0,
+    "p2": 0
+  },
+  "resolutions": [
+    {
+      "finding_id": "payment-race-projection-and-sequence-invariants",
+      "severity": "P1",
+      "class": "slice_owned",
+      "status": "resolved",
+      "resolved_by_commit": "981011329545b076b2678774f84739776c6c9b93",
+      "evidence": "Exact deadline closure, malformed projections, full sequence snapshots, and cancellation projection validation are covered by final-source tests."
+    },
+    {
+      "finding_id": "payment-expiry-impossible-projection",
+      "severity": "P1",
+      "class": "slice_owned",
+      "status": "resolved",
+      "resolved_by_commit": "0528bd4ca1dc1dd2e9ad2383242fe32b2d49fb57",
+      "evidence": "Expiry rejects manual, captured, and contradictory refund projections before requesting release effects while preserving terminal replay precedence."
+    },
+    {
+      "finding_id": "payment-fact-producer-authority",
+      "severity": "P1",
+      "class": "slice_owned",
+      "status": "resolved",
+      "resolved_by_commit": "7f836693827182b32b5453ba35e9c3ec204f47bd",
+      "evidence": "PaymentApplyFact now requires producer v2-012; a verified-looking v2-068 capture is rejected without effects."
+    },
+    {
+      "finding_id": "payment-exact-decision-and-snapshot-evidence",
+      "severity": "P2",
+      "class": "slice_owned",
+      "status": "resolved",
+      "resolved_by_commit": "7f836693827182b32b5453ba35e9c3ec204f47bd",
+      "evidence": "Capture, failure, and refund tests compare exact Decision values and complete resulting OrderFacts snapshots."
+    }
+  ],
+  "commands": [
+    {
+      "phase": "worker_and_source_binding",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387; docker buildx inspect v2-029-remote --bootstrap; docker buildx du --builder v2-029-remote; git hash-object the seven Plan 03 source files; sha256sum the seven-file manifest; go env GOMODCACHE GOCACHE; du -sh the Go caches",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "BuildKit v0.31.2 was running with 30.44GB retained. All seven blob IDs matched code source 7f83669 and the source manifest SHA-256 was 1d907ef940c25448148cae4651cbebf618e2e5c49132850b16b5973a606cabe9."
+    },
+    {
+      "phase": "focused_warm",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestDecidePaymentCapture|TestDecidePaymentFailureAndRefundFacts|TestDecidePaymentRejectsWrongProducer|TestDecidePaymentProjectionValidation|TestValidPaymentProjection|TestDecidePaymentExpiry|TestDecideCustomerCancellation|TestPaymentCancellationSequences\"",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Focused payment, projection, producer, expiry, cancellation, and sequence tests passed.",
+      "timing": {
+        "package_seconds": 0.012,
+        "elapsed_seconds": 0.39,
+        "user_seconds": 0.42,
+        "sys_seconds": 0.14,
+        "max_rss_kib": 83568
+      }
+    },
+    {
+      "phase": "focused_identical_cache_confirmation",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestDecidePaymentCapture|TestDecidePaymentFailureAndRefundFacts|TestDecidePaymentRejectsWrongProducer|TestDecidePaymentProjectionValidation|TestValidPaymentProjection|TestDecidePaymentExpiry|TestDecideCustomerCancellation|TestPaymentCancellationSequences\"",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed_cached",
+      "summary": "The identical focused command returned (cached).",
+      "timing": {
+        "elapsed_seconds": 0.17,
+        "user_seconds": 0.20,
+        "sys_seconds": 0.09,
+        "max_rss_kib": 23876
+      }
+    },
+    {
+      "phase": "focused_fresh",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestDecidePaymentCapture|TestDecidePaymentFailureAndRefundFacts|TestDecidePaymentRejectsWrongProducer|TestDecidePaymentProjectionValidation|TestValidPaymentProjection|TestDecidePaymentExpiry|TestDecideCustomerCancellation|TestPaymentCancellationSequences\" -count=1",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Fresh focused review suite passed.",
+      "timing": {
+        "package_seconds": 0.010,
+        "elapsed_seconds": 0.39,
+        "user_seconds": 0.41,
+        "sys_seconds": 0.15,
+        "max_rss_kib": 84080
+      }
+    },
+    {
+      "phase": "gofmt",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && files=$(gofmt -l internal/orderlifecycle/*.go); test -z \"$files\"",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "No unformatted package files were reported."
+    },
+    {
+      "phase": "full_package_fresh",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -count=1",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The complete orderlifecycle package passed fresh.",
+      "timing": {
+        "package_seconds": 0.007,
+        "elapsed_seconds": 0.39,
+        "user_seconds": 0.42,
+        "sys_seconds": 0.14,
+        "max_rss_kib": 84660
+      }
+    },
+    {
+      "phase": "vet",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go vet ./internal/orderlifecycle",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "go vet completed with no findings.",
+      "timing": {
+        "elapsed_seconds": 0.16,
+        "user_seconds": 0.18,
+        "sys_seconds": 0.09,
+        "max_rss_kib": 23328
+      }
+    },
+    {
+      "phase": "worker_stop",
+      "command": "worker.ps1 stop; worker.ps1 status",
+      "transport": "zapna-cloud-worker lifecycle",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The stop command and following status check both reported TERMINATED."
+    }
+  ],
+  "cache_evidence": {
+    "gomodcache": "/home/jtkongogle25_gmail_com/go/pkg/mod",
+    "gomodcache_size": "7.1G",
+    "gocache": "/home/jtkongogle25_gmail_com/.cache/go-build",
+    "gocache_size": "7.8G",
+    "test_cache_confirmed": true,
+    "identical_result": "(cached)",
+    "buildkit_builder": "v2-029-remote",
+    "buildkit_version": "v0.31.2",
+    "buildkit_retained_total": "30.44GB",
+    "clean_or_prune_ran": false
+  },
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+  "production_readiness_blocker_class": "future_full_spec_gate",
+  "production_readiness_unblock_condition": "Complete independent approval of the later V2-068 runtime, persistence, transaction, RLS, idempotency, API, security, observability, rollback, staging, and dependent-spec evidence."
+}

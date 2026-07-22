@@ -1,7 +1,7 @@
 spec_id: V2-024
 title: V2-024: Phase 1 One-Store Catalog, Listing, Price, And Stock Model
-status: Rewritten for one-supermarket Phase 1 reset
-updated_at: 2026-07-13
+status: Implemented foundation with Phase 1 compatibility amendment
+updated_at: 2026-07-19
 
 # V2-024: Phase 1 One-Store Catalog, Listing, Price, And Stock Model
 
@@ -27,18 +27,27 @@ Zapna published catalog and stock are the checkout authority for Phase 1. Pendin
 
 - Model one supermarket and one outlet explicitly.
 - Preserve `store_id` and `outlet_id` on product, category, listing, price, stock, and publish lineage records.
-- Store product identity, category, local listing, barcode/PLU, pack/UOM, MRP, selling price, active/hidden status, stock quantity, and stock freshness.
+- Store product identity, category, local listing, optional barcode/PLU,
+  fixed-pack label/UOM, optional MRP for fresh produce, required selling price,
+  active/hidden status, fixed-scale stock, and stock freshness.
 - Store money as integer paise.
-- Store quantities as integers or fixed-scale decimal strings; no floats.
-- Enforce selling price not above MRP where MRP applies.
+- Preserve the implemented fixed-scale `N.NNN` quantity representation. Phase 1
+  fixed-pack listings use only whole pack counts encoded as `N.000`; variable
+  weight and customer-entered fractional quantities are not supported by
+  checkout.
+- Enforce selling price not above MRP only where MRP is present.
 - Allow product images only through clean V2-029 image references.
 - Provide published records for storefront, checkout, picker, rider, and operator views.
 
 ## Out Of Scope
 
+- Alcohol, tobacco, prescription medicines, and other age- or prescription-
+  controlled goods. Ordinary groceries, packaged food, household goods, meat,
+  and personal care remain eligible subject to the supermarket's compliance.
 - Global product moderation, marketplace catalog, multi-store discovery, multi-tenant dedup platform, connector marketplace, POS writeback, live POS checkout authority, Frappe, ERPNext, POSNext, generic BYO ERP platform, live Tally, ODBC, local-agent integration, promotions, GST invoice automation, returns/RTO, wallet, loyalty, route optimization, or AI direct publish.
 - Search engine implementation; search reads published records and remains non-authoritative.
-- Order lifecycle, payment, picker assignment, and rider assignment; those specs consume published catalog snapshots.
+- Order lifecycle, payment, picker tasks, and rider tasks; those specs consume
+  published catalog snapshots.
 
 ## Dependencies And Foundation
 
@@ -94,7 +103,8 @@ Zapna published catalog and stock are the checkout authority for Phase 1. Pendin
 | `unit_of_measure` | Controlled unit code. |
 | `barcode` | Optional GTIN/barcode. |
 | `local_sku` | Optional store item code. |
-| `image_upload_id` | Optional clean product image upload. |
+| `image_upload_id` | Optional while draft/pending image; customer-visible/orderable listing requires one ready clean primary image. |
+| `catalog_kind` | `packaged` or `fresh_produce`; both use this same canonical product/listing/stock model. |
 | `status` | `draft`, `published`, `hidden`, `archived`. |
 
 ### `listing`
@@ -104,9 +114,10 @@ Zapna published catalog and stock are the checkout authority for Phase 1. Pendin
 | `listing_id` | Sellable item id. |
 | `store_id`, `outlet_id`, `product_id` | Required scope. |
 | `category_id` | Required for published listing. |
-| `mrp_paise` | Required when MRP applies. |
+| `mrp_paise` | Optional only for fresh produce; otherwise required when legally/commercially applicable. |
 | `selling_price_paise` | Required for published listing. |
 | `is_orderable` | Backend-owned orderability flag. |
+| `primary_image_state` | `pending`, `ready`, or `blocked`; only `ready` may be customer-visible/orderable. |
 | `status` | `draft`, `published`, `hidden`, `out_of_stock`, `archived`. |
 | `source_import_run_id` | Latest publish source. |
 | `version` | Incremented on visible changes. |
@@ -117,7 +128,7 @@ Zapna published catalog and stock are the checkout authority for Phase 1. Pendin
 |---|---|
 | `stock_snapshot_id` | Current online stock row. |
 | `store_id`, `outlet_id`, `listing_id` | Required scope. |
-| `quantity_available` | Fixed-scale decimal string or integer. |
+| `quantity_available` | Implemented fixed-scale decimal text. Phase 1 fixed-pack stock is encoded as `N.000`. |
 | `stock_state` | `in_stock`, `low_stock`, `out_of_stock`, `unknown`, `paused`. |
 | `source_import_run_id` | Latest approved import source. |
 | `freshness_at` | When source stock was published. |
@@ -167,7 +178,6 @@ idempotency, reason codes, capability checks, and audit.
 | Backend publish worker | Apply approved V2-025 import rows. |
 | Checkout/order service | Create line snapshots from published records. |
 | Picker/rider | Read order-linked listing snapshots, not mutate catalog. |
-| Support | Case-bound safe catalog diagnostics. |
 
 ## Catalog Guards
 
@@ -242,13 +252,19 @@ Implementation must record:
 This amendment does not reopen or rebuild the completed product, category,
 listing, price, or stock model.
 
+- The implemented `quantity_available` fixed-scale storage, validation, and
+  OpenAPI contract remain unchanged. There is no quantity-column migration and
+  no second integer stock authority.
+- Phase 1 import publication and the later V2-068 cart/order path represent a
+  fixed-pack count `N` as `N.000`. V2-068 must reject fractional cart,
+  commitment, release, and consumption quantities rather than changing the
+  implemented V2-024 quantity type.
 - V2-025 remains the only owner allowed to import-publish an on-hand base,
   source import reference, or other source facts.
 - When the later V2-068 stock-account slice is implemented, its typed
   in-process domain command may update only
   `stock_snapshot.quantity_available`, derived `stock_state`, and the visible
-  stock `version` for order commitment, release, consumption, substitution
-  transfer, or V2-025 rebase.
+  stock `version` for order commitment, release, consumption, or V2-025 rebase.
 - That V2-068 write must participate in the same database transaction as its
   owning order/rebase command, preserve V2-025 source facts, use the shared
   deterministic listing lock order, and leave no partially updated projection.
@@ -258,8 +274,22 @@ listing, price, or stock model.
 - Until V2-068 is implemented, verified, and enabled, the existing V2-025-only
   update behavior remains unchanged.
 
-Required evidence adds V2-025-rebase/order/substitution concurrency, projection
-parity, source-fact immutability, exact-once release/consume, and rollback tests.
+Required evidence adds V2-025-rebase/order concurrency, projection parity,
+source-fact immutability, exact-once release/consume, rollback tests, and
+V2-068 rejection of non-`.000` Phase 1 order quantities.
+
+## Parallel Worktree Contract
+
+- V2-024 is an implemented foundation. The fixed-pack alignment worktree adds
+  no storage migration, parallel quantity type, or replacement catalog path.
+- Stable catalog fixtures use the existing fixed-scale contract, including
+  `4.000` as four fixed packs. V2-068 may consume those fixtures only after
+  they are merged; it must not import an unmerged catalog branch.
+- V2-068 owns new order-accounting files and cross-domain transaction
+  migrations. V2-024/V2-025 worktrees retain exclusive ownership of existing
+  catalog publication files and source-fact migrations.
+- Exact file paths and migration identifiers must be reserved in the
+  implementation plan so concurrent worktrees have disjoint ownership.
 
 ## Foundation Usage Evidence
 

@@ -1,0 +1,37 @@
+{
+  "name": "partial manual shortage keeps active order and frozen fee",
+  "payment_mode": "pay_at_pickup",
+  "steps": [
+    {
+      "kind": "line_unavailable",
+      "line_id": "line-1",
+      "revision": 1,
+      "occurred_at": "2026-07-19T13:00:00Z",
+      "accepted": true,
+      "effect_kinds": ["set_line_state", "release_stock_line", "set_listing_availability_zero", "decrease_amount_due"],
+      "state": "picking",
+      "amount_due_paise": 1500,
+      "window_booked": true,
+      "picker_task_exists": true,
+      "line_states": ["unavailable", "pending"],
+      "line_revisions": [1, 1],
+      "timeline": null
+    },
+    {
+      "kind": "line_picked",
+      "line_id": "line-2",
+      "revision": 1,
+      "occurred_at": "2026-07-19T13:00:01Z",
+      "accepted": true,
+      "effect_kinds": ["set_line_state", "consume_stock_line", "set_first_picked_at"],
+      "state": "picking",
+      "first_picked_at": "2026-07-19T13:00:01Z",
+      "amount_due_paise": 1500,
+      "window_booked": true,
+      "picker_task_exists": true,
+      "line_states": ["unavailable", "picked"],
+      "line_revisions": [1, 1],
+      "timeline": null
+    }
+  ]
+}

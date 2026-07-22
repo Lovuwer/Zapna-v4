@@ -1,0 +1,196 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-003",
+  "slice_id": "V2-003-11",
+  "reviewed_source_sha": "04f42969d4962042ca1fbead8bd916b32fb14a6b",
+  "reviewed_base_sha": "371c38784ee0fd36a605e6d319a556f275f8c4a2",
+  "source_archive_sha256": "53172a983ece1e9425b7216327a46f20fde207361bf7ea26c52e4f83f3e4d941",
+  "package_manifest_sha256": "dc2d644e639a2bc1ef4bc0053f3384613b6a707547f7a68365eb5c2e6d85b3ac",
+  "v2_032_checklist_sha256": "f893d329ee9d2c56a466916aeef6cbd4b0e299b13516eab40c4cdb56e45a9413",
+  "commands": [
+    {
+      "command": "node --experimental-strip-types --test scripts/repo/source-truth-forbidden-scope-gate.test.mjs scripts/repo/source-truth-guardrail-gate.test.mjs",
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-checklist-hypothesis-20260720",
+      "started_at": "2026-07-20T01:53:40.127481165Z",
+      "completed_at": "2026-07-20T01:53:48.295127506Z",
+      "exit_code": 0,
+      "summary": "Focused V2-032 forbidden-scope and guardrail suite passed 57 of 57 tests in 8.17 seconds using Node TypeScript stripping.",
+      "artifacts": [
+        "/tmp/v2-003-checklist-focused.log"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:test:unit --report json",
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-checklist-hypothesis-20260720",
+      "started_at": "2026-07-20T01:54:27.507846728Z",
+      "completed_at": "2026-07-20T01:58:01.794321571Z",
+      "exit_code": 0,
+      "summary": "Exact repository unit gate passed 577 tests with zero failures and one skip in 214.28 seconds. The tested tree was reviewed source 2ad988e plus checklist SHA-256 f893d329; 04f4296 commits exactly that checklist and no other path.",
+      "artifacts": [
+        "/home/jtkongogle25_gmail_com/zapna-v2-003-checklist-hypothesis-20260720/artifacts/checklist-repair/unit-after-checklist.log",
+        "/home/jtkongogle25_gmail_com/zapna-v2-003-checklist-hypothesis-20260720/artifacts/checklist-repair/unit-after-checklist.exit",
+        "/home/jtkongogle25_gmail_com/zapna-v2-003-checklist-hypothesis-20260720/artifacts/checklist-repair/unit-after-checklist.started",
+        "/home/jtkongogle25_gmail_com/zapna-v2-003-checklist-hypothesis-20260720/artifacts/checklist-repair/unit-after-checklist.ended"
+      ]
+    },
+    {
+      "command": "git diff --name-only 2ad988ec136164e9515cfe623e8c01e16e2b7e1f..04f42969d4962042ca1fbead8bd916b32fb14a6b",
+      "working_directory": "C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-003",
+      "started_at": "2026-07-20T02:03:51.893367200Z",
+      "completed_at": "2026-07-20T02:03:51.957008600Z",
+      "exit_code": 0,
+      "summary": "The unit-tested checklist repair commit changes only docs/release/production-readiness/v2-032/forbidden-scope-checklist.md.",
+      "artifacts": []
+    },
+    {
+      "command": "corepack pnpm install --frozen-lockfile --offline",
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-plan11-04f4296",
+      "started_at": "2026-07-20T02:01:53.127083661Z",
+      "completed_at": "2026-07-20T02:01:57.131275041Z",
+      "exit_code": 0,
+      "summary": "Offline frozen install reused all 596 packages, downloaded zero, and completed in 4.00 seconds.",
+      "artifacts": [
+        "/home/jtkongogle25_gmail_com/zapna-v2-003-plan11-04f4296/artifacts/plan11/pnpm-install-offline.log"
+      ]
+    },
+    {
+      "command": "files=$(gofmt -l internal/orderlifecycle/*.go); test -z \"$files\"",
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-plan11-04f4296/services/core",
+      "started_at": "2026-07-20T02:02:26.064215995Z",
+      "completed_at": "2026-07-20T02:02:26.157499196Z",
+      "exit_code": 0,
+      "summary": "No unformatted orderlifecycle Go file was reported; elapsed 0.08 seconds.",
+      "artifacts": [
+        "/home/jtkongogle25_gmail_com/zapna-v2-003-plan11-04f4296/artifacts/plan11/gofmt.log"
+      ]
+    },
+    {
+      "command": "go test ./internal/orderlifecycle -count=1",
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-plan11-04f4296/services/core",
+      "started_at": "2026-07-20T02:02:26.161137276Z",
+      "completed_at": "2026-07-20T02:02:27.791371476Z",
+      "exit_code": 0,
+      "summary": "Fresh complete orderlifecycle package passed in package time 0.024 seconds and elapsed 1.62 seconds.",
+      "artifacts": [
+        "/home/jtkongogle25_gmail_com/zapna-v2-003-plan11-04f4296/artifacts/plan11/go-test.log"
+      ]
+    },
+    {
+      "command": "go vet ./internal/orderlifecycle",
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-plan11-04f4296/services/core",
+      "started_at": "2026-07-20T02:02:27.795662686Z",
+      "completed_at": "2026-07-20T02:02:28.128095093Z",
+      "exit_code": 0,
+      "summary": "Go vet completed with no findings in 0.32 seconds.",
+      "artifacts": [
+        "/home/jtkongogle25_gmail_com/zapna-v2-003-plan11-04f4296/artifacts/plan11/go-vet.log"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:typecheck --report json",
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-plan11-04f4296",
+      "started_at": "2026-07-20T02:02:28.131829192Z",
+      "completed_at": "2026-07-20T02:02:30.235224043Z",
+      "exit_code": 0,
+      "summary": "Repository TypeScript typecheck passed one check with zero failures in 2.10 seconds.",
+      "artifacts": [
+        "/home/jtkongogle25_gmail_com/zapna-v2-003-plan11-04f4296/artifacts/plan11/repo-typecheck.log"
+      ]
+    },
+    {
+      "command": "corepack pnpm source-truth:forbidden-scope -- --spec V2-032 --report json",
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-plan11-04f4296",
+      "started_at": "2026-07-20T02:02:30.239342566Z",
+      "completed_at": "2026-07-20T02:02:31.801395549Z",
+      "exit_code": 0,
+      "summary": "V2-032 forbidden-scope gate passed against the refreshed exact scan inventory in 1.55 seconds.",
+      "artifacts": [
+        "/home/jtkongogle25_gmail_com/zapna-v2-003-plan11-04f4296/artifacts/plan11/forbidden-v2-032.log"
+      ]
+    },
+    {
+      "command": "go env GOOS GOARCH CGO_ENABLED; command -v gcc; command -v cc",
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-plan11-04f4296/services/core",
+      "started_at": "2026-07-20T02:02:54.358140654Z",
+      "completed_at": "2026-07-20T02:02:54.377106942Z",
+      "exit_code": 0,
+      "summary": "Support probe found linux/amd64 with CGO_ENABLED=0 and no gcc or cc; go test -race is therefore a named future full-production gate and was not faked.",
+      "artifacts": [
+        "/home/jtkongogle25_gmail_com/zapna-v2-003-plan11-04f4296/artifacts/plan11/race-support-probe.log"
+      ]
+    },
+    {
+      "command": "go test ./internal/orderlifecycle -run TestV2003VerificationLedgersUseExecutableSchema -count=1",
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-plan11-04f4296/services/core",
+      "started_at": "2026-07-20T02:06:57.106398222Z",
+      "completed_at": "2026-07-20T02:06:57.505131865Z",
+      "exit_code": 0,
+      "summary": "Executable V2-003 verification-ledger schema invariant passed fresh in 0.39 seconds.",
+      "artifacts": [
+        "/home/jtkongogle25_gmail_com/zapna-v2-003-plan11-04f4296/artifacts/plan11/schema-test.log"
+      ]
+    },
+    {
+      "command": "node -e \"for (const p of process.argv.slice(1)) JSON.parse(require('node:fs').readFileSync(p, 'utf8'))\" docs/release/production-readiness/v2-003/verification-commands.json docs/release/production-readiness/v2-003/production-readiness-verdict.json",
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-plan11-04f4296",
+      "started_at": "2026-07-20T02:06:57.508854004Z",
+      "completed_at": "2026-07-20T02:06:57.546271274Z",
+      "exit_code": 0,
+      "summary": "Both final V2-003 JSON artifacts parsed successfully.",
+      "artifacts": [
+        "/home/jtkongogle25_gmail_com/zapna-v2-003-plan11-04f4296/artifacts/plan11/json-parse.log"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:spec",
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-plan11-04f4296",
+      "started_at": "2026-07-20T02:06:57.550069166Z",
+      "completed_at": "2026-07-20T02:06:58.117028751Z",
+      "exit_code": 0,
+      "summary": "Repository specification gate passed one check with zero failures in 0.56 seconds.",
+      "artifacts": [
+        "/home/jtkongogle25_gmail_com/zapna-v2-003-plan11-04f4296/artifacts/plan11/repo-spec.log"
+      ]
+    },
+    {
+      "command": "corepack pnpm repo:docs",
+      "working_directory": "/home/jtkongogle25_gmail_com/zapna-v2-003-plan11-04f4296",
+      "started_at": "2026-07-20T02:06:58.120705412Z",
+      "completed_at": "2026-07-20T02:06:58.667388022Z",
+      "exit_code": 0,
+      "summary": "Repository documentation gate passed one check with zero failures in 0.54 seconds.",
+      "artifacts": [
+        "/home/jtkongogle25_gmail_com/zapna-v2-003-plan11-04f4296/artifacts/plan11/repo-docs.log"
+      ]
+    }
+  ],
+  "cache_evidence": {
+    "machine_type": "e2-standard-2",
+    "cpu_count": 2,
+    "go_version": "go1.26.4 linux/amd64",
+    "gomodcache": "/home/jtkongogle25_gmail_com/go/pkg/mod",
+    "gomodcache_size": "7.1G",
+    "gocache": "/home/jtkongogle25_gmail_com/.cache/go-build",
+    "gocache_size": "8.1G",
+    "pnpm_store": "/home/jtkongogle25_gmail_com/.local/share/pnpm/store/v10",
+    "pnpm_store_size": "399M",
+    "buildkit_builder": "v2-029-remote",
+    "buildkit_retained_total": "24.29GB",
+    "pnpm_packages_reused": 596,
+    "pnpm_packages_downloaded": 0,
+    "clean_prune_or_scale_ran": false
+  },
+  "typescript_execution": {
+    "repo_test_unit": "package.json invokes node --experimental-strip-types --test",
+    "source_truth_forbidden_scope": "package.json invokes node --experimental-strip-types",
+    "repo_typecheck": "package.json invokes node tools/repo-toolchain/src/typecheck-cli.mjs",
+    "repo_spec_and_docs": "package.json invokes node tools/gate-runner/src/static-gate-cli.mjs",
+    "npm_substitution": false
+  },
+  "race_detector": {
+    "platform": "linux/amd64",
+    "cgo_enabled": false,
+    "compiler": "absent",
+    "status": "future_full_spec_gate"
+  }
+}

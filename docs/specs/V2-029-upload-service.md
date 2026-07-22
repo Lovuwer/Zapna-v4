@@ -7,9 +7,11 @@ updated_at: 2026-07-16
 
 ## Status
 
-This is the Phase 1 upload contract for the one-supermarket pilot. It replaces the broad upload-service platform scope with two upload kinds only:
+This is the Phase 1 upload contract for the one-supermarket pilot. It replaces
+the broad upload-service platform scope with three upload kinds only:
 
 - `stock_sheet`
+- `fresh_produce_sheet`
 - `product_image`
 
 Implementation may start behind upload-owned disabled guards after the V2-004 API foundation, V2-026 capability checks, and V2-050 generated-client conventions are available. Production enablement is still a release decision, not granted by this spec.
@@ -24,7 +26,8 @@ V2-029 does not parse stock rows, map columns, approve catalog changes, or publi
 
 ## Phase 1 Scope
 
-- Accept CSV and XLSX stock sheet uploads for one `store_id` and one `outlet_id`.
+- Accept ordinary-stock and separately selected fresh-produce CSV/XLSX uploads
+  for one `store_id` and one `outlet_id`.
 - Accept optional product image uploads that can later be linked to staged or published listings by V2-025 row decisions.
 - Store upload metadata: `upload_id`, `store_id`, `outlet_id`, `kind`, original filename display value, declared content type, detected content type, size, SHA-256 checksum, uploader, timestamps, and state.
 - Require malware scan or equivalent configured scanner result before a stock sheet can be parsed or an image can be attached.
@@ -119,7 +122,7 @@ External docs checked on 2026-07-04:
 | `upload_id` | Stable opaque id. |
 | `store_id` | Required even for one supermarket. |
 | `outlet_id` | Required for Phase 1 outlet scoping. |
-| `kind` | `stock_sheet` or `product_image`. |
+| `kind` | `stock_sheet`, `fresh_produce_sheet`, or `product_image`. |
 | `state` | Upload lifecycle state below. |
 | `original_filename` | Display-only; never used for object key authority. |
 | `declared_content_type` | Client-declared hint. |
@@ -162,6 +165,7 @@ All mutating APIs require `Idempotency-Key`, auth context, `store_id`, and `outl
 | Route | Method | Purpose |
 |---|---|---|
 | `/v1/uploads/stock-sheets` | `POST` | Create a signed upload request for CSV/XLSX stock sheet. |
+| `/v1/uploads/fresh-produce-sheets` | `POST` | Create a signed upload request for the separate fresh-produce template. |
 | `/v1/uploads/product-images` | `POST` | Create a signed upload request for product image. |
 | `/v1/uploads/{upload_id}/finalize` | `POST` | Verify object metadata, checksum, size, type, and enqueue scan/processing. |
 | `/v1/uploads/{upload_id}` | `GET` | Return safe metadata and current state. |
@@ -189,14 +193,14 @@ All mutating APIs require `Idempotency-Key`, auth context, `store_id`, and `outl
 | Owner | Upload stock sheets and product images; cancel own pending uploads; view upload state. |
 | Operator | Upload stock sheets and product images for assigned outlet; view safe metadata. |
 | Backend worker | Finalize, scan, process, and mark state transitions. |
-| Support | View safe upload metadata with case binding; cannot read raw files by default. |
-| Security/admin | Quarantine review and incident disable under audited break-glass. |
+| Owner | Review quarantine metadata and disable uploads under audit; cannot bypass clean-file readiness. |
 
 ## Upload Guards
 
 | Guard | Default | Effect |
 |---|---|---|
 | `uploads.stock_sheet.enabled` | Off | Enables new stock sheet upload requests. |
+| `uploads.fresh_produce_sheet.enabled` | Off | Enables the separate fresh-produce upload path. |
 | `uploads.product_image.enabled` | Off | Enables new product image upload requests. |
 | `uploads.scan.enforce` | On | Blocks downstream use unless scan state is clean. |
 | `uploads.product_image.public_variants.enabled` | Off | Enables processed catalog image variants. |
@@ -268,7 +272,8 @@ Implementation must record:
 
 ## Definition Of Done
 
-- Only `stock_sheet` and `product_image` upload kinds are implemented for Phase 1.
+- Only `stock_sheet`, `fresh_produce_sheet`, and `product_image` upload kinds
+  are implemented for Phase 1.
 - Clean stock sheets can be handed to V2-033 by `upload_id`, `store_id`,
   `outlet_id`, checksum, unchanged safe metadata, and the bounded verified
   in-process byte handle. V2-033 receives no storage-provider authority.

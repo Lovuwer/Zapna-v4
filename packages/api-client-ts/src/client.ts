@@ -141,6 +141,7 @@ export interface ZapnaApiClientOptions {
   baseUrl: string;
   fetch?: (input: Request) => Promise<Response>;
   headers?: HeadersInit;
+  authToken?: () => Promise<string | null>;
   mobileHeaders?: ZapnaMobileHeaders | (() => ZapnaMobileHeaders | undefined);
   versionPolicyState?: () => ZapnaMobileVersionPolicyState | null | undefined;
   onMetadata?: (metadata: ZapnaApiResponseMetadata) => void;
@@ -150,7 +151,15 @@ export function createZapnaApiClient(baseUrlOrOptions: string | ZapnaApiClientOp
   const options = typeof baseUrlOrOptions === "string" ? { baseUrl: baseUrlOrOptions } : baseUrlOrOptions;
   const fetchImpl = options.fetch ?? ((request: Request) => globalThis.fetch(request));
   const metadataFetch = async (request: Request): Promise<Response> => {
-    const outbound = withDefaultHeaders(request, options.headers, resolveMobileHeaders(options.mobileHeaders));
+    const authToken = options.authToken
+      ? await settleWithAbort(options.authToken(), request.signal)
+      : undefined;
+    const outbound = withDefaultHeaders(
+      request,
+      options.headers,
+      resolveMobileHeaders(options.mobileHeaders),
+      authToken
+    );
     const policyState = options.versionPolicyState?.() ?? null;
     if (policyState && isProtectedStorefrontRequest(outbound) && !policyState.protectedCallsAllowed) {
       const blocked = blockedByVersionPolicyResponse(policyState);
@@ -162,6 +171,42 @@ export function createZapnaApiClient(baseUrlOrOptions: string | ZapnaApiClientOp
     return response;
   };
   return createClient<paths>({ baseUrl: options.baseUrl, fetch: metadataFetch });
+}
+
+function settleWithAbort<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason ?? new DOMException("Request aborted", "AbortError"));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () =>
+      reject(signal.reason ?? new DOMException("Request aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    pending.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      }
+    );
+  });
+}
+
+export async function logoutZapnaSession(
+  client: Pick<ZapnaApiClient, "POST">,
+  idempotencyKey: string,
+  purgeLocalSession: () => Promise<void>
+): Promise<void> {
+  try {
+    await client.POST("/v1/auth/logout", {
+      params: { header: { "Idempotency-Key": idempotencyKey } },
+      body: { reason: "user_logout" }
+    });
+  } finally {
+    await purgeLocalSession();
+  }
 }
 
 export function metadataFromResponse(response: Pick<Response, "headers" | "status">): ZapnaApiResponseMetadata {
@@ -445,13 +490,18 @@ function resolveMobileHeaders(mobileHeaders?: ZapnaMobileHeaders | (() => ZapnaM
   return mobileHeaders;
 }
 
-function withDefaultHeaders(request: Request, headers?: HeadersInit, mobileHeaders?: ZapnaMobileHeaders): Request {
-  if (!headers && !mobileHeaders) return request;
+function withDefaultHeaders(request: Request, headers?: HeadersInit, mobileHeaders?: ZapnaMobileHeaders, authToken?: string | null): Request {
+  if (!headers && !mobileHeaders && authToken === undefined) return request;
   const merged = new Headers(headers);
   if (mobileHeaders) {
     copyMobileHeaders(merged, mobileHeaders);
   }
   request.headers.forEach((value, key) => merged.set(key, value));
+  if (authToken?.trim()) {
+    merged.set("Authorization", `Bearer ${authToken.trim()}`);
+  } else if (authToken === null) {
+    merged.delete("Authorization");
+  }
   return new Request(request, { headers: merged });
 }
 

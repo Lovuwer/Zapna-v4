@@ -1,7 +1,8 @@
-import { ZapnaMobileVersionPolicyController, createZapnaApiClient, mobileHeadersFromMetadata, mobileRuntimeConfigFromGlobal, versionPolicyQueryFromMetadata, type ZapnaApiClient, type ZapnaApiClientOptions, type ZapnaMobilePlatform, type ZapnaMobileRuntimeConfig, type ZapnaMobileVersionPolicyState } from "@zapna/api-client-ts";
+import { ZapnaMobileVersionPolicyController, createZapnaApiClient, logoutZapnaSession, mobileHeadersFromMetadata, mobileRuntimeConfigFromGlobal, versionPolicyQueryFromMetadata, type ZapnaApiClient, type ZapnaApiClientOptions, type ZapnaMobilePlatform, type ZapnaMobileRuntimeConfig, type ZapnaMobileVersionPolicyState } from "@zapna/api-client-ts";
 import { AppState, Linking, Platform } from "react-native";
 import appConfig from "../app.config.js";
 import { appMetadata } from "./app-metadata.js";
+import { createExpoSecureAuthStorage } from "./security/secure-auth-storage.js";
 
 export type RiderAppApiClientOptions = Omit<ZapnaApiClientOptions, "mobileHeaders"> & {
   platform: ZapnaMobilePlatform;
@@ -22,7 +23,10 @@ type RiderLifecycleGlobal = {
   __ZAPNA_MOBILE_POLICY__?: Record<string, unknown>;
   __ZAPNA_MOBILE_LIFECYCLE__?: Record<string, unknown>;
   __ZAPNA_MOBILE_LIFECYCLE_SUBSCRIPTIONS__?: Record<string, Array<{ remove(): void }>>;
-  __ZAPNA_AUTH_LIFECYCLE__?: Record<string, { onLoginComplete(): Promise<ZapnaMobileVersionPolicyState | null> }>;
+  __ZAPNA_AUTH_LIFECYCLE__?: Record<string, {
+    onLoginComplete(): Promise<ZapnaMobileVersionPolicyState | null>;
+    onLogout?(idempotencyKey: string): Promise<void>;
+  }>;
 };
 
 export function createRiderAppApiClient(options: RiderAppApiClientOptions): ZapnaApiClient {
@@ -70,9 +74,17 @@ export function riderMobileRuntimeConfig(): ZapnaMobileRuntimeConfig | null {
 export async function bootstrapRiderAppRuntime(runtime: ZapnaMobileRuntimeConfig | null = riderMobileRuntimeConfig()): Promise<RiderAppRuntime | null> {
   if (!runtime) return null;
   publishRiderRuntimeConfig(runtime);
-  const appRuntime = createRiderAppRuntime(runtime);
+  const authStorage = await createExpoSecureAuthStorage({ surface: "rider-app" });
+  const appRuntime = createRiderAppRuntime({
+    ...runtime,
+    authToken: authStorage.getKratosNativeSessionToken
+  });
   await appRuntime.policy.refresh("cold_start");
   installRiderAppLifecycleHandlers(appRuntime);
+  const authLifecycle = (globalThis as RiderLifecycleGlobal).__ZAPNA_AUTH_LIFECYCLE__?.rider;
+  if (authLifecycle) {
+    authLifecycle.onLogout = idempotencyKey => logoutZapnaSession(appRuntime.client, idempotencyKey, authStorage.clearAuthSession);
+  }
   return appRuntime;
 }
 

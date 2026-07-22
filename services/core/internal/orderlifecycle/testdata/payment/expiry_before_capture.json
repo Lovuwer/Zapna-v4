@@ -1,0 +1,87 @@
+{
+  "name": "expiry commits before delayed capture",
+  "initial_state": "awaiting_payment",
+  "initial_payment_state": "awaiting_capture",
+  "initial_captured_paise": 0,
+  "initial_allocated_refund_paise": 0,
+  "initial_refunded_paise": 0,
+  "expires_at": "2026-07-19T12:10:00Z",
+  "steps": [
+    {
+      "kind": "expire",
+      "occurred_at": "2026-07-19T12:10:00Z",
+      "accepted": true,
+      "next_state": "payment_expired",
+      "effect_kinds": ["release_all_stock", "release_window", "cancel_picking_task"],
+      "snapshot": {
+        "version": 2,
+        "state": "payment_expired",
+        "payment_state": "awaiting_capture",
+        "refund_state": "none",
+        "captured_paise": 0,
+        "allocated_refund_paise": 0,
+        "refunded_paise": 0,
+        "amount_due_paise": 2500,
+        "window_booked": false,
+        "picker_task_exists": false
+      }
+    },
+    {
+      "kind": "expire",
+      "occurred_at": "2026-07-19T12:10:01Z",
+      "accepted": false,
+      "rejection_code": "state.invalid_transition",
+      "effect_kinds": [],
+      "snapshot": {
+        "version": 2,
+        "state": "payment_expired",
+        "payment_state": "awaiting_capture",
+        "refund_state": "none",
+        "captured_paise": 0,
+        "allocated_refund_paise": 0,
+        "refunded_paise": 0,
+        "amount_due_paise": 2500,
+        "window_booked": false,
+        "picker_task_exists": false
+      }
+    },
+    {
+      "kind": "capture",
+      "occurred_at": "2026-07-19T12:11:00Z",
+      "accepted": true,
+      "effect_kinds": ["set_payment_state", "set_captured_paise", "request_refund_intent"],
+      "refund_trigger": "late_capture_after_closed_order",
+      "snapshot": {
+        "version": 3,
+        "state": "payment_expired",
+        "payment_state": "captured",
+        "refund_state": "none",
+        "captured_paise": 2500,
+        "allocated_refund_paise": 0,
+        "refunded_paise": 0,
+        "amount_due_paise": 2500,
+        "window_booked": false,
+        "picker_task_exists": false
+      }
+    },
+    {
+      "kind": "capture",
+      "occurred_at": "2026-07-19T12:12:00Z",
+      "accepted": false,
+      "rejection_code": "state.invalid_transition",
+      "effect_kinds": [],
+      "snapshot": {
+        "version": 3,
+        "state": "payment_expired",
+        "payment_state": "captured",
+        "refund_state": "none",
+        "captured_paise": 2500,
+        "allocated_refund_paise": 0,
+        "refunded_paise": 0,
+        "amount_due_paise": 2500,
+        "window_booked": false,
+        "picker_task_exists": false
+      }
+    }
+  ]
+}

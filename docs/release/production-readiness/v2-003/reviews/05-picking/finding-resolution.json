@@ -1,0 +1,176 @@
+{
+  "schema_version": "1.0",
+  "spec_id": "V2-003",
+  "review": "V2-003-06-picker-line-and-shortage-decisions-review",
+  "generated_at": "2026-07-19T19:42:36Z",
+  "reviewer": {
+    "model": "gpt-5.6 Luna",
+    "reasoning_effort": "xhigh",
+    "independent": true
+  },
+  "review_binding": {
+    "base_sha": "26d6da5400117865be4e4455c3cb345fa3095dcb",
+    "head_sha": "310b0e8406ace24a194dd7b27d3895c8098c85fe",
+    "code_source_sha": "2e28f0d1327ace26cb934cb1f1ecc9c84254569f",
+    "plan05_initial_source_sha": "b02fb4afc5e161614ada3caf496acd514095d8e2",
+    "source_manifest_sha256": "913ac30be6ac151421b3cfad7b2fd81e43d2a0c38a1e3bd89af96d453d66d906",
+    "remote_repo": "/home/jtkongogle25_gmail_com/zapna-v2-003-371c387",
+    "remote_checkout_sha": "371c38784ee0fd36a605e6d319a556f275f8c4a2",
+    "remote_source_binding": "The corrected six-file remote source manifest matched the Plan 05 verification manifest exactly."
+  },
+  "findings": [],
+  "finding_counts": {
+    "p0": 0,
+    "p1": 0,
+    "p2": 0
+  },
+  "resolutions": [
+    {
+      "finding_id": "picker-exact-snapshot-and-financial-invariants",
+      "severity": "P2",
+      "class": "slice_owned",
+      "status": "resolved",
+      "resolved_by_commit": "2e28f0d1327ace26cb934cb1f1ecc9c84254569f",
+      "evidence": "Tests now deep-clone immutable inputs, assert complete timelines and line revisions, reject malformed payment projections, and compare complete next snapshots across all four sequence fixtures."
+    },
+    {
+      "finding_id": "picker-replacement-verification-binding",
+      "severity": "P2",
+      "class": "slice_owned",
+      "status": "resolved",
+      "resolved_by_commit": "310b0e8406ace24a194dd7b27d3895c8098c85fe",
+      "evidence": "Replacement fresh package verification passed and the repaired six-file source manifest was recorded."
+    }
+  ],
+  "commands": [
+    {
+      "phase": "worker_source_and_cache_binding",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387; confirm e2-standard-2; docker buildx inspect v2-029-remote --bootstrap; docker buildx du --builder v2-029-remote; inspect Go cache paths/sizes; hash the six Plan 05 source files",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The e2-standard-2 worker, BuildKit v0.31.2, retained caches, and six-file source binding were confirmed. The manifest SHA-256 was 913ac30be6ac151421b3cfad7b2fd81e43d2a0c38a1e3bd89af96d453d66d906."
+    },
+    {
+      "phase": "focused_warm",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestDecidePicker|TestDecideFirstPicked|TestDecidePartialUnavailable|TestDecideAllLinesUnavailable|TestDecidePacked|TestPickingSequences|TestApplyPickingTestDecisionTimelineAndRevision\"",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Focused picker, race, shortage, packing, and exact-snapshot tests passed.",
+      "timing": {
+        "package_seconds": 0.009,
+        "elapsed_seconds": 0.37,
+        "user_seconds": 0.39,
+        "sys_seconds": 0.14,
+        "max_rss_kib": 83684
+      }
+    },
+    {
+      "phase": "focused_identical_cache_confirmation",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestDecidePicker|TestDecideFirstPicked|TestDecidePartialUnavailable|TestDecideAllLinesUnavailable|TestDecidePacked|TestPickingSequences|TestApplyPickingTestDecisionTimelineAndRevision\"",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed_cached",
+      "summary": "The identical focused command returned (cached).",
+      "timing": {
+        "elapsed_seconds": 0.17,
+        "user_seconds": 0.20,
+        "sys_seconds": 0.11,
+        "max_rss_kib": 23300
+      }
+    },
+    {
+      "phase": "focused_fresh",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -run \"TestDecidePicker|TestDecideFirstPicked|TestDecidePartialUnavailable|TestDecideAllLinesUnavailable|TestDecidePacked|TestPickingSequences|TestApplyPickingTestDecisionTimelineAndRevision\" -count=1",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "Fresh focused review suite passed.",
+      "timing": {
+        "package_seconds": 0.009,
+        "elapsed_seconds": 0.42,
+        "user_seconds": 0.44,
+        "sys_seconds": 0.15,
+        "max_rss_kib": 84380
+      }
+    },
+    {
+      "phase": "gofmt",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && files=$(gofmt -l internal/orderlifecycle/*.go); test -z \"$files\"",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "No unformatted package files were reported."
+    },
+    {
+      "phase": "full_package_fresh",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go test ./internal/orderlifecycle -count=1",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The complete orderlifecycle package passed fresh.",
+      "timing": {
+        "package_seconds": 0.011,
+        "elapsed_seconds": 0.36,
+        "user_seconds": 0.39,
+        "sys_seconds": 0.14,
+        "max_rss_kib": 83812
+      }
+    },
+    {
+      "phase": "vet",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387/services/core && go vet ./internal/orderlifecycle",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "go vet completed with no findings.",
+      "timing": {
+        "elapsed_seconds": 0.15,
+        "user_seconds": 0.17,
+        "sys_seconds": 0.08,
+        "max_rss_kib": 22796
+      }
+    },
+    {
+      "phase": "integrity_attempt_rejected",
+      "command": "combined fresh gate followed by cd .. and Plan 05 source-manifest hashing",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "rejected_evidence",
+      "summary": "The tests, gofmt, and vet passed, but cd .. stopped at /services; the integrity paths did not exist and the pipeline produced an empty manifest. This substep was rejected despite the shell's final zero exit."
+    },
+    {
+      "phase": "integrity_replacement",
+      "command": "cd /home/jtkongogle25_gmail_com/zapna-v2-003-371c387; set -euo pipefail; require two source files and exactly four fixtures; hash all six files; require six manifest rows",
+      "transport": "zapna-cloud-worker/scripts/worker.ps1 run",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "The corrected fail-fast integrity command produced six hashes and manifest SHA-256 913ac30be6ac151421b3cfad7b2fd81e43d2a0c38a1e3bd89af96d453d66d906."
+    },
+    {
+      "phase": "diff_check",
+      "command": "git diff --check 26d6da5..310b0e8",
+      "transport": "local Git only",
+      "exit_code": 0,
+      "result": "passed",
+      "summary": "No whitespace errors were reported in the reviewed slice."
+    }
+  ],
+  "cache_evidence": {
+    "gomodcache": "/home/jtkongogle25_gmail_com/go/pkg/mod",
+    "gomodcache_size": "7.1G",
+    "gocache": "/home/jtkongogle25_gmail_com/.cache/go-build",
+    "gocache_size": "7.8G",
+    "test_cache_confirmed": true,
+    "identical_result": "(cached)",
+    "buildkit_builder": "v2-029-remote",
+    "buildkit_version": "v0.31.2",
+    "buildkit_retained_total": "24.85GB",
+    "clean_or_prune_ran": false
+  },
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+  "production_readiness_blocker_class": "future_full_spec_gate",
+  "production_readiness_unblock_condition": "Complete independent approval of the later V2-068 runtime, persistence, transaction, RLS, idempotency, API, security, observability, rollback, staging, and dependent-spec evidence."
+}

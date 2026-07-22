@@ -1,216 +1,123 @@
 spec_id: V2-013
-title: Phase 1 Operator Control Room
+title: Phase 1 Supermarket Operator Dashboard
 status: Phase 1 reset contract
 production_readiness: Not self-approved; requires independent review
-updated_for: single-supermarket Phase 1 reset
-updated_at: 2026-07-13
+updated_for: single-supermarket Phase 1 pilot
+updated_at: 2026-07-19
 
-# V2-013: Phase 1 Operator Control Room
-
-## Status
-
-V2-013 is rewritten as the Phase 1 operator control room for one supermarket.
-It is not a platform admin product and not a broad support console.
+# V2-013: Phase 1 Supermarket Operator Dashboard
 
 ## Purpose
 
-Give store staff one web surface to upload stock, review mapping suggestions,
-publish catalog/stock, watch incoming orders, assign picker/rider work, and
-recover simple payment, stock, picking, and delivery exceptions.
+Provide one responsive web control room for the supermarket owner/operator.
+The dashboard configures the outlet, imports/publishes catalog and stock, sees
+orders and exceptions, manages staff, and records narrow recovery facts.
+
+It does not confirm normal orders, assign picker/rider work, operate payments,
+or create a second domain authority.
 
 ## Phase 1 Scope
 
-- Stock upload entry point and import-run visibility.
-- Staged-row review: accepted rows, rows needing attention, missing price,
-  missing stock, duplicates, suspicious units, category suggestions, and
-  storefront preview.
-- Publish approved catalog/stock rows.
-- Order board showing payment, pick, pack, delivery, unavailable-item, and
-  exception state.
-- Manual picker assignment and rider assignment.
-- Manual payment received marker when manual mode is enabled.
-- Simple recovery notes and status timeline.
-- Owner/operator team membership for the pilot store only.
+- Web-only responsive dashboard; mobile apps remain Android-only.
+- Owner/operator sign-in through operator-created staff identity plus MSG91
+  SMS OTP.
+- Four staff roles only: `owner`, `operator`, `picker`, `rider`.
+- Create/disable staff accounts and assign one pilot outlet role.
+- Configure supermarket legal/invoice/support details.
+- Configure selling-price policy, minimum subtotal, delivery fee,
+  free-delivery threshold, delivery/pickup windows and capacities, pickup
+  toggle, preparation lead, store hours, service radius, and address overrides.
+- Upload/review/approve/publish ordinary and fresh-produce imports.
+- Curate allowlisted storefront sections, banners, categories, and related
+  listing IDs.
+- Read incoming orders, picker/rider pools, payment/refund state, COD custody,
+  unavailable-line review, failed delivery/return state, and audit trail.
+- Confirm rider COD deposit and returned-goods sellable disposition.
 
 ## Out Of Scope
 
-- Standalone platform admin, `/v1/admin/*` platform governance, global team
-  management, settlement dashboards, broad support platform, wallet, loyalty,
-  route optimization, 3PL,
-  marketplace policy, POS writeback control, and provider finance operations.
-- Final UI polish beyond route/state/data contracts; detailed visual design can
-  be handled by the app implementation/design pass.
+- Manual order acceptance, picker assignment, rider dispatch/reassignment,
+  route optimization, 3PL, platform-wide admin, generic page builder, direct
+  payment/refund amount entry, stock edits outside approved import/recovery,
+  customer impersonation, live rider map, promotions, membership, tips,
+  handling fees, ratings, or behavioral analytics.
 
-## Dependencies And Foundation
+## Deep Module Boundary
 
-- V2-004: API envelope, idempotency, RLS, request IDs.
-- V2-026: auth, roles, capabilities, step-up where needed.
-- V2-050: generated `/v1/operator/*` clients.
-- Operator-owned route/action guard and emergency-stop status.
-- Stock import specs: upload, staging, Gemini suggestions, approved publish.
-- V2-003: order lifecycle and legal transitions.
-- V2-012 Razorpay: payment status.
-- V2-014: serviceability reason.
-- V2-016: picker tasks.
-- V2-015/V2-028: rider/delivery tasks.
-- V2-011: pending-feed or notification events for staff alerts.
+The dashboard is an adapter. It uses generated V2-050 clients for owning domain
+interfaces and contains no pricing, stock, order, payment, window, picker, or
+rider state machine.
 
-## Core Data Model
-
-| Record | Purpose |
-|---|---|
-| `operator_workspace` | Active store/outlet scope and available modules for the signed-in actor. |
-| `operator_saved_filter` | Optional local queue filters for upload, catalog, orders, picking, and delivery views. |
-| `operator_action_request` | Idempotent staff command envelope with reason, target type/id, expected version, state, and audit ref. |
-| `operator_exception_note` | Safe internal note linked to import run, order, unavailable item, or delivery task. |
-| `staff_assignment` | Store-local staff membership for owner, operator, picker, and rider assignment visibility. |
-
-Domain source-of-truth records stay in their owning specs. V2-013 can display
-and request actions; it does not directly own catalog, order, payment, picker,
-or delivery state.
-
-## API And Route Contract
-
-Frontend routes:
+## Surfaces
 
 | Route | Purpose |
 |---|---|
-| `/operator` | Dense queue board and current blockers. |
-| `/operator/uploads` | Stock upload list and import state. |
-| `/operator/uploads/{import_run_id}` | Mapping review, row decisions, and publish action. |
-| `/operator/catalog` | Published catalog/listing/stock visibility. |
-| `/operator/orders` | Incoming orders and fulfillment board. |
-| `/operator/orders/{order_id}` | Order detail, timeline, payment, pick, delivery, and recovery actions. |
-| `/operator/staff` | Pilot team membership and assignment availability. |
-| `/operator/settings/serviceability` | Simple pincode/radius/manual-area config owned by V2-014. |
+| `/operator/overview` | Orders, capacity, fulfilment, and safe exception counts. |
+| `/operator/imports` | Ordinary/fresh-produce upload, validation, review, approval, publish. |
+| `/operator/catalog` | Published listings, stock, image readiness, and curated placement. |
+| `/operator/orders` | Backend-owned order/payment/refund/status projection. |
+| `/operator/fulfilment` | Picker/rider pools, active work, COD custody, failed-return recovery. |
+| `/operator/windows` | Delivery/pickup templates, capacity, cutoff, and pickup toggle. |
+| `/operator/serviceability` | Radius and manual allow/deny overrides. |
+| `/operator/storefront` | Typed allowlisted categories/rails/banners ordering. |
+| `/operator/staff` | Owner/operator/picker/rider accounts and active state. |
+| `/operator/settings` | Store legal identity, invoice sequence, support phone, fees, store hours. |
+| `/operator/audit` | Scoped immutable operational actions and recovery facts. |
 
-Backend routes:
+## Roles
 
-V2-003 owns the existing operator order-board/detail contracts. Their rows
-below document the V2-013 frontend consumer and do not create duplicate route
-handlers or transfer order authority.
-
-| Method | Route | Purpose |
-|---|---|---|
-| `GET` | `/v1/operator/bootstrap` | Active scope, capabilities, route/action status, and store/outlet context. |
-| `GET` | `/v1/operator/orders` | Order board projection. |
-| `GET` | `/v1/operator/staff` | Store-local staff list and assignment eligibility. |
-
-Import/review/publish modules consume the exact generated routes declared by
-V2-029, V2-033, and V2-025, including V2-025
-`/v1/catalog-import/runs/*`. V2-013 does not register
-`/v1/operator/import-runs/*` aliases or own the import aggregate.
-
-Order mutations use the V2-003 generated client for
-`POST /v1/operator/orders/{order_id}/transitions`; V2-013 does not declare an
-`/actions` alias.
-
-## Rich-Commerce Follow-On Modules
-
-When their owning specs are implemented, the same operator control room adds
-generated-client modules for V2-038 return/refund review, V2-039 promotion
-campaigns/budget, V2-040 receipt/document reconciliation, V2-059 substitution
-recovery, and V2-073 Support Zapna product/payment/term visibility. These modules
-route commands to the owning domains and do not make V2-013 the return, refund,
-pricing, tax, substitution, payment, or membership authority.
-
-Suggested frontend routes are `/operator/returns`, `/operator/promotions`,
-`/operator/documents`, `/operator/substitutions`, and `/operator/support-zapna`.
-Their backend APIs remain the `/v1/operator/*` contracts declared by each owner
-spec. Money-affecting, campaign-activation, tax-document, manual-refund, and
-Support Zapna publication actions require the owning V2-026 capability, step-up,
-expected version, reason, idempotency, and audit. No standalone platform-admin
-or broad finance console is introduced.
-
-All mutating routes require `Idempotency-Key`, expected version, capability,
-object predicate, reason code, and audit.
-
-## Roles And Capabilities
-
-| Role | Capabilities |
+| Role | Allowed |
 |---|---|
-| Owner | Manage pilot staff, publish catalog, view orders, assign work, view safe payment state. |
-| Operator | Upload/review/publish where granted, manage order board, assign picker/rider, record manual recovery. |
-| Picker lead | View picking queue and picker workload, assign/reassign picker tasks if granted. |
-| Rider lead | View delivery queue and rider workload, assign/reassign rider tasks if granted. |
-| Support actor | Case-scoped read-only access if later enabled; no broad Phase 1 support platform. |
+| Owner | All outlet configuration, staff management, and operator capabilities. |
+| Operator | Imports/catalog/storefront/orders/windows/serviceability and recovery actions explicitly granted. |
+| Picker/rider | No dashboard access unless separately assigned owner/operator role, which is not supported in the pilot. |
 
-Authorization is capability based. Role labels are display bundles, not final
-authorization predicates.
+No `manager`, `picker lead`, `rider lead`, `dispatcher`, or platform-admin role
+is introduced.
 
-## Operator Guards
+## Safety Rules
 
-| Guard | Default | Effect |
-|---|---|---|
-| `operator.phase1.enabled` | off | Enables operator shell. |
-| `operator.upload_review.enabled` | off | Enables import review routes. |
-| `operator.catalog_publish.enabled` | off | Enables publish action. |
-| `operator.order_board.enabled` | off | Enables order board routes. |
-| `operator.picker_assignment.enabled` | off | Enables picker assignment action. |
-| `operator.rider_assignment.enabled` | off | Enables rider assignment action. |
-| `operator.manual_payment.enabled` | off | Enables manual payment received action. |
-| `operator.staff_management.enabled` | off | Enables pilot team membership edits. |
+- Every mutation requires idempotency, expected version, scoped capability, and
+  audit.
+- Secret values are never returned; only configured/not-configured state.
+- Raw customer phone/address is absent from lists, logs, metrics, and analytics.
+- No behavioral analytics SDK/pipeline is added; only operational health and
+  controlled reason codes.
+- Staff accounts cannot self-register or share credentials.
+- Normal packed delivery tasks enter the rider pool automatically. Operators
+  observe blockers but cannot choose a rider.
 
-Rollback must preserve read-only orders, import evidence, published catalog
-state, action audit, and recovery visibility.
+## Guards
 
-## State Machine
-
-V2-013 does not own catalog, order, payment, picker, or delivery state machines.
-It owns only operator command envelopes:
-
-```text
-draft
--> submitted
--> accepted_by_domain
--> applied
-```
-
-Failure states:
-
-```text
-rejected_by_permission
-rejected_by_version
-rejected_by_domain
-expired
-```
-
-The operator UI renders domain state returned by owning specs and submits
-commands with expected version, idempotency key, actor capability, and reason.
-
-## Thought Experiments
-
-| Scenario | Required answer |
-|---|---|
-| Operator rejects half the staged rows. | Only accepted rows publish; rejected rows remain visible as evidence and never reach storefront. |
-| Gemini maps MRP as selling price. | Review screen shows price/MRP warning; operator must fix or reject before publish. |
-| New order arrives while publish is running. | Order board uses existing published catalog/stock snapshots; import publish is separate and auditable. |
-| Picker cannot find one paid item. | Order detail shows unavailable item and recovery path; operator can contact customer or continue manual fallback. |
-| No rider is available. | Operator reassigns later or marks delivery exception; no route optimization or 3PL fallback is implied. |
-| Operator lacks publish capability. | Publish control is hidden/disabled and backend denies without existence leak. |
-| Incident disables ordering. | Operator still sees existing orders, status events, and recovery queues. |
+Each owning domain guard remains authoritative. Dashboard route visibility may
+hide unavailable surfaces but cannot enable a disabled domain action. Safe
+reads, audit, expiry, refund reconciliation, COD custody, and return recovery
+remain available during rollback.
 
 ## Verification Evidence Required
 
-- Generated client compile for `/v1/operator/*` routes.
-- Permission tests for owner, operator, picker lead, rider lead, wrong outlet,
-  missing capability, and revoked staff.
-- Idempotency tests for row decisions, publish, order actions, and assignments.
-- Import review tests for accept/edit/reject, duplicate row, missing price,
-  missing stock, and suspicious unit states.
-- Order board tests for payment/manual payment, picker assignment, rider
-  assignment, unavailable item, delivery failed, and stale expected version.
-- Rollback tests for every route/action flag.
-- PII redaction tests for notes, logs, analytics, and audit summaries.
+- Owner/operator capability, cross-outlet denial, and staff role tests.
+- Proof that no manual order-confirm, picker-assign, or rider-assign route is
+  exposed.
+- Generated-client-only mutation and expected-version/idempotency tests.
+- Secret/PII redaction and operational-only telemetry tests.
+- Configuration invariant tests, including free-delivery threshold at least the
+  minimum subtotal and separate delivery/pickup capacity.
+- Accessibility and responsive web tests for critical surfaces.
 
 ## Definition Of Done
 
-- The operator control room supports upload/review/publish and order board
-  workflows for the one-supermarket pilot.
-- All actions route through owning backend domains and generated clients.
-- Capability, idempotency, audit, and expected-version checks exist for every
-  mutation.
-- Useful admin/team/config ideas are folded in only where they support the
-  Phase 1 store operation.
-- No standalone platform admin, full support platform, settlement/finance
-  dashboard, 3PL, route optimization, or broad marketplace behavior is added.
+- The one-outlet supermarket can configure and operate the approved pilot.
+- Self-claim flows require no routine operator confirmation or assignment.
+- The dashboard remains a thin adapter over deep owning modules.
+- No platform admin, generic UI builder, payment custody, dispatch engine, or
+  deferred customer feature is introduced.
+
+## Foundation Usage Evidence
+
+- Owning product/spec slice: V2-013 operator dashboard.
+- Foundation owners: V2-004 runtime, V2-026 auth/capabilities/audit, V2-050
+  OpenAPI/generated clients, and V2-001 release evidence.
+- Forbidden/deferred: V2-048, standalone platform admin, manual dispatch,
+  payment operations, generic page builder, and behavioral analytics.
+- New foundation introduced: No.

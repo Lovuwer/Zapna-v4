@@ -106,6 +106,9 @@ importers:
 
   apps/customer-app:
     dependencies:
+      '@zapna/api-client-ts':
+        specifier: workspace:*
+        version: link:../../packages/api-client-ts
       expo-application:
         specifier: 56.0.3
         version: 56.0.3(expo@56.0.12)
@@ -126,6 +129,9 @@ importers:
 
   apps/picker-app:
     dependencies:
+      '@zapna/api-client-ts':
+        specifier: workspace:*
+        version: link:../../packages/api-client-ts
       expo-application:
         specifier: 56.0.3
         version: 56.0.3(expo@56.0.12)
@@ -138,6 +144,9 @@ importers:
 
   apps/rider-app:
     dependencies:
+      '@zapna/api-client-ts':
+        specifier: workspace:*
+        version: link:../../packages/api-client-ts
       expo-application:
         specifier: 56.0.3
         version: 56.0.3(expo@56.0.12)

@@ -105,6 +105,7 @@ Exact scanned files:
 - `services/core/migrations/202607140029_v2_029_internal_route_registry.sql`
 - `services/core/migrations/202607180029_v2_029_internal_route_registry.sql`
 - `services/core/migrations/202607180030_v2_029_upload_maintenance.sql`
+- `services/core/migrations/202607190050_v2_050_phase1_product_namespaces.sql`
 
 ## Allowed Historical References
 
