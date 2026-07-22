@@ -681,6 +681,66 @@ test("V2-029 database gate ignores unrelated dynamic security-definer functions"
   }
 });
 
+test("V2-029 database gate rejects dynamic security-definer identifier evasions", async (t) => {
+  const evasions = [
+    "EXECUTE format('CREATE FUNCTION %I() RETURNS void LANGUAGE plpgsql SECURITY DEFINER', 'v2029_bad')",
+    "EXECUTE 'CREATE FUNCTION public.v2029_bad() RETURNS void LANGUAGE plpgsql SECURITY DEFINER'",
+    "EXECUTE 'CREATE FUNCTION \"v2029_bad\"() RETURNS void LANGUAGE plpgsql SECURITY DEFINER'",
+    "EXECUTE 'CREATE/*x*/FUNCTION v2029_bad() RETURNS void LANGUAGE plpgsql SECURITY/*x*/DEFINER'",
+  ];
+
+  for (const [index, executeSQL] of evasions.entries()) {
+    await t.test(executeSQL, async () => {
+      const root = await fixtureRoot(`zapna-db-gate-v2029-dynamic-evasion-${index}`);
+      await writeV2029Migration(root, validV2029UploadMigrationFixture());
+      await writeV2029Queries(root, validV2029UploadQueriesFixture());
+      await writeSourceFile(
+        root,
+        "services/core/migrations/202607120001_v2_099_unrelated.sql",
+        `-- +goose Up\nDO $$ BEGIN ${executeSQL}; END; $$;`,
+      );
+
+      const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+      assert.equal(
+        checks.find(
+          (check) => check.code === "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE",
+        )?.status,
+        "fail",
+      );
+    });
+  }
+});
+
+test("V2-029 database gate ignores non-executable function-like strings", async (t) => {
+  const separations = [
+    "INSERT INTO unrelated_note (body) VALUES ('CREATE FUNCTION v2029_fake() RETURNS void LANGUAGE plpgsql SECURITY DEFINER');",
+    "CREATE FUNCTION v2099_unrelated_body() RETURNS text LANGUAGE sql AS $$ SELECT 'CREATE FUNCTION v2029_fake() RETURNS void LANGUAGE plpgsql SECURITY DEFINER'; $$;",
+  ];
+
+  for (const [index, laterSQL] of separations.entries()) {
+    await t.test(laterSQL, async () => {
+      const root = await fixtureRoot(`zapna-db-gate-v2029-data-separation-${index}`);
+      await writeV2029Migration(root, validV2029UploadMigrationFixture());
+      await writeV2029Queries(root, validV2029UploadQueriesFixture());
+      await writeSourceFile(
+        root,
+        "services/core/migrations/202607120001_v2_099_unrelated.sql",
+        `-- +goose Up\n${laterSQL}`,
+      );
+
+      const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+      assert.equal(
+        checks.find(
+          (check) => check.code === "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE",
+        )?.status,
+        "pass",
+      );
+    });
+  }
+});
+
 test("V2-029 database gate rejects upload persistence drift", async () => {
   const migration = validV2029UploadMigrationFixture();
   const queries = validV2029UploadQueriesFixture();
