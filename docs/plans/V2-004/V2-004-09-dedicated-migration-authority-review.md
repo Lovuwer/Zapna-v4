@@ -12,7 +12,7 @@
 
 ## Required Review Surface
 
-- Accepted V2-004 spec amendment, Plans 00/01/06/07/08/09, foundation/model guides, external dependency router read-only.
+- Explicitly owner-accepted `docs/specs/V2-004-dedicated-migration-authority-amendment.md` at SHA-256 `5B8E281E8B5E30D1C14392CB3AD3897C2D411D95ADBC46BCAFD37AA74C52E3BE`, the unchanged base spec at SHA-256 `9B30B9E1B21E1E9CC89BD330970D891BAAC683A4C033105DB3BC9EE1C1DB36D6`, Plans 00/01/06/07/08/09, foundation/model guides, and the external dependency router read-only. A missing acceptance record, unmerged amendment, or hash mismatch blocks review.
 - `databasemigrate`, `core-migrate`, `core-db-authority`, Testcontainers runner, role/init/compose/runbook files, and complete reviewed-base-to-head diff.
 - Real V2-024 `stock_snapshot`, `outlet`, `listing`, `goose_db_version`, V2-033 role prerequisites/security-definer functions, and V2-068 Plan 03 as read-only consumer evidence.
 
@@ -27,6 +27,7 @@
 - [ ] Prove exact role flags and PostgreSQL 16 membership options: owner is NOLOGIN/NOBYPASS; migrator is LOGIN/BYPASS/NOINHERIT and has only SET-not-INHERIT owner membership; application is INHERIT/NOBYPASS and inherits only runtime with SET false; all V2-033 groups exist; nobody can assume migrator and runtime cannot assume owner. Prove deployment authentication admits the migrator only to the target database and denies a sibling that retains `PUBLIC CONNECT`; target database ACLs alone are insufficient.
 - [ ] Mutate `session_user`, `current_user`, startup role, every flag, role/database setting, inbound/outbound membership edge/option, owner, ACL, and security-definer owner. Each must fail before advisory lock or Goose and emit no secret/provider text.
 - [ ] Mutate startup/search-path options and temp schemas. Prove the runner uses one connection, `pg_catalog`-qualified preflight, and exact `pg_catalog, public` for owner-role Goose; no object may resolve/create outside `public`.
+- [ ] Start with hostile non-default transaction isolation. Prove the runner establishes and verifies `READ COMMITTED` before Goose and inside the bounded block, a non-`READ COMMITTED` block fails before grants/source access, and a publisher that commits while migration waits is present in the post-lock source and target key sets.
 - [ ] Starting from an actual application-owned database at exactly `202607190050`, prove cutover refuses active sessions/version/owner/ACL/function-inventory drift; transfers only database/schema/Goose/stock ownership; installs exact stock/runtime and Goose/readiness ACLs; preserves every row, every legacy function owner/body/config/security/ACL, and unrelated relation owner/ACL; and is idempotent.
 - [ ] Enumerate every function and every `pg_proc.prosecdef=true` function before/after. Existing owners are unchanged and NOBYPASS, no bypass role owns one, and hostile/live V2-033 calls preserve tenant/RLS behavior and relation access. Prove every new object/function created after cutover is owner-owned, not migrator-owned.
 - [ ] Re-run V2-024 publish/read through real runtime paths for tenant A and B after cutover. Runtime has exact `stock_snapshot SELECT,INSERT,UPDATE`; `PUBLIC` has no `public` schema privilege; runtime and migrator have `USAGE` only; no non-owner has schema `CREATE`; missing/cross-tenant context fails; and FORCE RLS/owner/policies remain correct.
@@ -43,4 +44,4 @@ Allowed slice verdicts are `APPROVE_SLICE_SCOPE` or `BLOCK_SLICE_SCOPE`; product
 
 ## Acceptance
 
-No valid P0-P2 remains; every Plan 08 command exits `0`; existing/fresh cutover, exact identities/memberships/ACLs, security-definer ownership, hostile SET ROLE, two-tenant forced-RLS work, rollback/retry, concurrent paths, evidence privacy, and runtime publish/read continuity are proven. V2-068 remains blocked until this reviewed implementation is merged and its own spec/Plan 04 prerequisites pass.
+No valid P0-P2 remains; the reviewed implementation matches the explicitly owner-accepted amendment hash; every Plan 08 command exits `0`; existing/fresh cutover, exact identities/memberships/ACLs, security-definer ownership, hostile SET ROLE and isolation, publisher-first snapshot visibility, two-tenant forced-RLS work, one-shot credential custody, rollback/retry, concurrent paths, evidence privacy, and runtime publish/read continuity are proven. V2-068 remains blocked until this reviewed implementation is merged and its own accepted spec/Plan 04 prerequisites pass.

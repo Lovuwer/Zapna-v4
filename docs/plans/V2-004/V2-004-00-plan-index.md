@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Turn `specs/V2-004-storefront-api-base-scaffold.md` into small implementation plans that build the Storefront API base scaffold exactly as specified.
+**Goal:** Turn the V2-004 base spec and its explicitly owner-accepted dedicated-migration-authority amendment into small implementation plans that build the Storefront API foundation exactly as specified.
 **Architecture:** The work is split by ownership boundary: database/RLS foundation, Go runtime route contract, OpenAPI/generated-client gates, security middleware, webhook/worker boundary, operational readiness, and independent production-readiness review. Each slice owns a disjoint file set and produces fresh verification evidence before the final review.
 **Tech Stack:** Go 1.26.4, Huma v2, chi v5, pgx v5, goose v3, sqlc, River, Postgres RLS, Redis-compatible rate limiting, Prometheus/OpenTelemetry, Node.js 22.16.0, pnpm 10.12.1, TypeScript 5.8.3, Redocly CLI, openapi-typescript.
 
@@ -10,7 +10,8 @@
 
 ## Source Inputs
 
-- Primary spec: `specs/V2-004-storefront-api-base-scaffold.md`
+- Primary spec: `specs/V2-004-storefront-api-base-scaffold.md`, SHA-256 `9B30B9E1B21E1E9CC89BD330970D891BAAC683A4C033105DB3BC9EE1C1DB36D6`
+- Proposed migration-authority amendment: `docs/specs/V2-004-dedicated-migration-authority-amendment.md`, SHA-256 `5B8E281E8B5E30D1C14392CB3AD3897C2D411D95ADBC46BCAFD37AA74C52E3BE`. It is not implementation authority until the named V2-004 owners explicitly accept this exact proposal.
 - Upstream baseline plans: `docs/plans/V2-001-00-plan-index.md` through `docs/plans/V2-001-05-production-readiness-review.md`
 - Current Go scaffold: `services/core`
 - Current API contract packages: `packages/api-contracts` and `packages/api-client-ts`
@@ -34,7 +35,7 @@
 - [x] Start `docs/plans/V2-004/V2-004-05-webhooks-workers.md` after plan 01 creates `api_webhook_receipt`, `idempotency_record`, and `api_audit_log`, and after plan 04 exposes idempotency and audit helpers.
 - [x] Start `docs/plans/V2-004/V2-004-06-observability-rollout-rollback.md` once metrics, route records, rate-limit keys, webhook receipt states, and generated-client gates have concrete artifact names.
 - [x] Run `docs/plans/V2-004/V2-004-07-production-readiness-review.md` only after every implementation slice has attached fresh verification evidence.
-- [ ] After an owner-approved V2-004 spec amendment, execute `docs/plans/V2-004/V2-004-08-dedicated-migration-authority.md` as a focused foundation follow-up, then run `docs/plans/V2-004/V2-004-09-dedicated-migration-authority-review.md`. This pair is required before any downstream Goose migration performs all-tenant data work over forced RLS.
+- [ ] After the named V2-004 owners explicitly accept the exact amendment hash above and the proposal is merged into the accepted reconciled trunk, execute `docs/plans/V2-004/V2-004-08-dedicated-migration-authority.md` as a focused foundation follow-up, then run `docs/plans/V2-004/V2-004-09-dedicated-migration-authority-review.md`. This pair is required before any downstream Goose migration performs all-tenant data work over forced RLS.
 
 ## Parallel Agent Split
 
