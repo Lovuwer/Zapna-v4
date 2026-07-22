@@ -2752,7 +2752,7 @@ ${options.conditionalReview ? "Approval is conditional on later evidence." : "Al
     });
     await writeJson(root, smokePath, smoke);
   }
-  const reviewAuthority = options.omitReviewAuthority || options.missing === "final-review"
+  const reviewAuthority = options.omitReviewAuthority || options.missing === "forbidden" || options.missing === "final-review"
     ? undefined
     : await writeV2033ReviewAuthority(root, checkout, packetPath, {
       ...options,
