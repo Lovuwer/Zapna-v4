@@ -1,6 +1,7 @@
 package orderroot
 
 import (
+	"crypto/sha256"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -173,6 +174,26 @@ func TestMigrationContract(t *testing.T) {
 	})
 }
 
+func TestSchemaIntegrationDuplicateCartUsesRealDigest(t *testing.T) {
+	source := readOrderRootTestSource(t, "schema_integration_test.go")
+	legacyDigest := sha256.New().Sum(nil)
+	if len(legacyDigest) != sha256.Size {
+		t.Fatalf("sha256.New().Sum(nil) length = %d, want %d", len(legacyDigest), sha256.Size)
+	}
+	if strings.Contains(source, "sha256.New().Sum(nil)") {
+		t.Fatalf("duplicate-cart fixture uses ambiguous sha256.New().Sum(nil); require explicit sha256.Sum256 and the customer_cart_one_active_idx assertion")
+	}
+	for _, fragment := range []string{
+		"duplicateCartDigest := sha256.Sum256(nil)",
+		`expectOrderRootConstraint(t, ctx, pool, fixture.tenantID, "customer_cart_one_active_idx"`,
+		"fixture.customerID, duplicateCartDigest[:]",
+	} {
+		if !strings.Contains(source, fragment) {
+			t.Errorf("schema integration duplicate-cart case missing %q", fragment)
+		}
+	}
+}
+
 func readOrderRootMigration(t *testing.T) string {
 	t.Helper()
 	_, currentFile, _, ok := runtime.Caller(0)
@@ -185,6 +206,19 @@ func readOrderRootMigration(t *testing.T) string {
 		t.Fatalf("read %s: %v", orderRootMigrationName, err)
 	}
 	return strings.Join(strings.Fields(string(contents)), " ")
+}
+
+func readOrderRootTestSource(t *testing.T, name string) string {
+	t.Helper()
+	_, currentFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("locate orderroot contract test")
+	}
+	contents, err := os.ReadFile(filepath.Join(filepath.Dir(currentFile), name))
+	if err != nil {
+		t.Fatalf("read %s: %v", name, err)
+	}
+	return string(contents)
 }
 
 func requireMigrationFragment(t *testing.T, migration, fragment string) {

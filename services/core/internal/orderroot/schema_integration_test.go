@@ -198,10 +198,11 @@ func TestSchemaIntegrationConstraintsAndRoundTrip(t *testing.T) {
 			INSERT INTO customer_cart (tenant_id,store_id,outlet_id,cart_id,customer_id,reconciled_facts_sha256)
 			VALUES ($1,$2,$3,$4,$5,$6)
 		`, fixture.tenantID, fixture.storeID, fixture.outletID, uuid.NewString(), uuid.NewString(), []byte{1})
+		duplicateCartDigest := sha256.Sum256(nil)
 		expectOrderRootConstraint(t, ctx, pool, fixture.tenantID, "customer_cart_one_active_idx", `
 			INSERT INTO customer_cart (tenant_id,store_id,outlet_id,cart_id,customer_id,reconciled_facts_sha256)
 			VALUES ($1,$2,$3,$4,$5,$6)
-		`, fixture.tenantID, fixture.storeID, fixture.outletID, uuid.NewString(), fixture.customerID, sha256.New().Sum(nil))
+		`, fixture.tenantID, fixture.storeID, fixture.outletID, uuid.NewString(), fixture.customerID, duplicateCartDigest[:])
 		expectOrderRootConstraint(t, ctx, pool, fixture.tenantID, "customer_cart_line_quantity_positive", `
 			INSERT INTO customer_cart_line (tenant_id,store_id,outlet_id,cart_id,listing_id,quantity_whole_packs)
 			VALUES ($1,$2,$3,$4,$5,0)
