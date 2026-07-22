@@ -682,6 +682,38 @@ test("V2-029 database gate rejects assigned dynamic security-definer V2-029 func
   );
 });
 
+test("V2-029 database gate conservatively tracks assigned dynamic SQL", async (t) => {
+  const evasions = [
+    "IF current_setting('app.dynamic_sql', true) IS NOT NULL THEN sql := 'CREATE FUNCTION v2029_conditional() RETURNS void LANGUAGE plpgsql SECURITY DEFINER'; END IF; EXECUTE sql",
+    "sql := 'CREATE FUNCTION v2029_outer() RETURNS void LANGUAGE plpgsql SECURITY DEFINER'; DECLARE sql text; BEGIN sql := 'CREATE FUNCTION v2099_inner() RETURNS void LANGUAGE plpgsql SECURITY DEFINER'; END; EXECUTE sql",
+    "sql := 'CREATE FUNCTION v2029_reassigned() RETURNS void LANGUAGE plpgsql SECURITY DEFINER'; sql := 'CREATE FUNCTION v2099_replacement() RETURNS void LANGUAGE plpgsql SECURITY DEFINER'; EXECUTE sql",
+  ];
+
+  for (const [index, body] of evasions.entries()) {
+    await t.test(body, async () => {
+      const root = await fixtureRoot(
+        `zapna-db-gate-v2029-assigned-control-flow-${index}`,
+      );
+      await writeV2029Migration(root, validV2029UploadMigrationFixture());
+      await writeV2029Queries(root, validV2029UploadQueriesFixture());
+      await writeSourceFile(
+        root,
+        "services/core/migrations/202607120001_v2_099_unrelated.sql",
+        `-- +goose Up\nDO $do$ DECLARE sql text; BEGIN ${body}; END; $do$;`,
+      );
+
+      const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+      assert.equal(
+        checks.find(
+          (check) => check.code === "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE",
+        )?.status,
+        "fail",
+      );
+    });
+  }
+});
+
 test("V2-029 database gate ignores unrelated dynamic security-definer functions", async () => {
   const root = await fixtureRoot(
     "zapna-db-gate-v2029-unrelated-dynamic-security-definer",
@@ -760,6 +792,7 @@ test("V2-029 database gate ignores non-executable function-like strings", async 
     "DO $do$ BEGIN EXECUTE format('CREATE FUNCTION %I() RETURNS void LANGUAGE plpgsql SECURITY DEFINER', 'v2099_unrelated_dynamic')::text; END; $do$;",
     "DO $do$ DECLARE sql text; BEGIN sql := 'CREATE FUNCTION v2099_assigned_dynamic() RETURNS void LANGUAGE plpgsql SECURITY DEFINER'; EXECUTE sql; END; $do$;",
     "DO $do$ DECLARE sql text; BEGIN sql := 'INSERT INTO unrelated_note (body) VALUES (''CREATE FUNCTION v2029_fake() RETURNS void LANGUAGE plpgsql SECURITY DEFINER'')'; EXECUTE sql; END; $do$;",
+    "DO $do$ DECLARE sql text; BEGIN sql := current_setting('app.v2099_dynamic_sql', true); EXECUTE sql; END; $do$;",
   ];
 
   for (const [index, laterSQL] of separations.entries()) {
