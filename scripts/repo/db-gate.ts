@@ -4512,18 +4512,33 @@ function v2029ExecutableDynamicSQL(statement) {
   ) {
     return [];
   }
-  return sqlDollarQuotedBodies(statement).flatMap((body) =>
-    topLevelSQLStatements(stripSQLComments(body)).flatMap((bodyStatement) => {
+  return sqlDollarQuotedBodies(statement).flatMap((body) => {
+    const assignments = new Map();
+    return topLevelSQLStatements(stripSQLComments(body)).flatMap((bodyStatement) => {
       const executable = stripSQLStringLiterals(bodyStatement);
+      const assignment = /(?:^|\bBEGIN\s+)([A-Za-z_][A-Za-z0-9_]*)\s*:=/i.exec(
+        executable,
+      );
+      if (assignment) {
+        assignments.set(
+          (assignment[1] ?? "").toLowerCase(),
+          v2029ExecutableSQLCandidates(
+            bodyStatement.slice(assignment.index + assignment[0].length),
+          ),
+        );
+        return [];
+      }
       const execute = /\bEXECUTE\b/i.exec(executable);
       if (!execute) {
         return [];
       }
-      return v2029ExecutableSQLCandidates(
-        bodyStatement.slice(execute.index + execute[0].length),
-      );
-    }),
-  );
+      const expression = bodyStatement.slice(execute.index + execute[0].length);
+      const variable = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*$/.exec(expression);
+      return variable
+        ? assignments.get((variable[1] ?? "").toLowerCase()) ?? []
+        : v2029ExecutableSQLCandidates(expression);
+    });
+  });
 }
 
 function v2029ExecutableSQLCandidates(expression) {

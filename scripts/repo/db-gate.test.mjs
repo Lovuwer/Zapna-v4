@@ -653,6 +653,35 @@ test("V2-029 database gate rejects dynamic security-definer V2-029 functions", a
   );
 });
 
+test("V2-029 database gate rejects assigned dynamic security-definer V2-029 functions", async () => {
+  const root = await fixtureRoot(
+    "zapna-db-gate-v2029-assigned-dynamic-security-definer",
+  );
+  await writeV2029Migration(root, validV2029UploadMigrationFixture());
+  await writeV2029Queries(root, validV2029UploadQueriesFixture());
+  await writeSourceFile(
+    root,
+    "services/core/migrations/202607120001_v2_099_unrelated.sql",
+    `-- +goose Up
+    DO $do$
+    DECLARE sql text;
+    BEGIN
+      sql := 'CREATE FUNCTION v2029_bad() RETURNS void LANGUAGE plpgsql SECURITY DEFINER';
+      EXECUTE sql;
+    END;
+    $do$;`,
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.equal(
+    checks.find(
+      (check) => check.code === "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE",
+    )?.status,
+    "fail",
+  );
+});
+
 test("V2-029 database gate ignores unrelated dynamic security-definer functions", async () => {
   const root = await fixtureRoot(
     "zapna-db-gate-v2029-unrelated-dynamic-security-definer",
@@ -729,6 +758,8 @@ test("V2-029 database gate ignores non-executable function-like strings", async 
     "DO $do$ BEGIN EXECUTE format('CREATE FUNCTION %I.%I() RETURNS void LANGUAGE plpgsql SECURITY DEFINER', 'public', 'v2099_unrelated_dynamic'); END; $do$;",
     "DO $do$ BEGIN EXECUTE (format('CREATE FUNCTION %I() RETURNS void LANGUAGE plpgsql SECURITY DEFINER', 'v2099_unrelated_dynamic')); END; $do$;",
     "DO $do$ BEGIN EXECUTE format('CREATE FUNCTION %I() RETURNS void LANGUAGE plpgsql SECURITY DEFINER', 'v2099_unrelated_dynamic')::text; END; $do$;",
+    "DO $do$ DECLARE sql text; BEGIN sql := 'CREATE FUNCTION v2099_assigned_dynamic() RETURNS void LANGUAGE plpgsql SECURITY DEFINER'; EXECUTE sql; END; $do$;",
+    "DO $do$ DECLARE sql text; BEGIN sql := 'INSERT INTO unrelated_note (body) VALUES (''CREATE FUNCTION v2029_fake() RETURNS void LANGUAGE plpgsql SECURITY DEFINER'')'; EXECUTE sql; END; $do$;",
   ];
 
   for (const [index, laterSQL] of separations.entries()) {
