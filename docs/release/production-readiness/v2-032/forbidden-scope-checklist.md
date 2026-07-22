@@ -111,6 +111,7 @@ Exact scanned files:
 - `services/core/migrations/202607180031_v2_033_route_registry_seed.sql`
 - `services/core/migrations/202607190050_v2_050_phase1_product_namespaces.sql`
 - `services/core/migrations/202607200012_v2_012_store_payments.sql`
+- `services/core/migrations/202607200068_v2_068_order_root.sql`
 - `services/core/migrations/202607200071_v2_071_fulfilment_windows.sql`
 
 ## Allowed Historical References
