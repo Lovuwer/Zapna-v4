@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -163,6 +164,127 @@ func TestMutationConfigureUsesOneStoredResponseTransaction(t *testing.T) {
 		afterTimeout.replayAudits != afterProgress.replayAudits+1 {
 		t.Fatalf("timeout-style retry duplicated domain work: before=%#v after=%#v", beforeReplay, afterTimeout)
 	}
+}
+
+func TestHTTPMutationsReplayStoredResponsesAfterOperatorGuardDisabled(t *testing.T) {
+	t.Run("configure template", func(t *testing.T) {
+		fixture := newMutationIntegrationFixture(t, nil)
+		command := fixture.configureCommand(
+			ModeDelivery,
+			600,
+			2,
+			nil,
+			TemplateEnabled,
+			0,
+			"configure-guard-replay-001",
+			fixture.tomorrow(),
+		)
+		guardEnabled := true
+		authorize := func(_ *http.Request, _ string) (AuthorizedRequest, error) {
+			request := command.Request
+			request.RequestID = uuid.NewString()
+			request.Guards.OperatorConfigEnabled = guardEnabled
+			return request, nil
+		}
+		problem := &capturedHTTPProblem{}
+		handlers := NewHTTPHandlers(fixture.service, authorize, problem.write)
+		invoke := func() *httptest.ResponseRecorder {
+			request := httptest.NewRequest(
+				http.MethodPost,
+				configureTemplatePath,
+				bytes.NewReader(command.RequestBody),
+			)
+			request.Header.Set("Idempotency-Key", command.IdempotencyKey)
+			recorder := httptest.NewRecorder()
+			handlers.CreateOperatorFulfilmentWindowTemplate(recorder, request)
+			return recorder
+		}
+
+		first := invoke()
+		if first.Code != http.StatusCreated || problem.code != "" {
+			t.Fatalf("first configure status=%d problem=%q body=%s", first.Code, problem.code, first.Body.String())
+		}
+		baseline := fixture.readCounts()
+
+		guardEnabled = false
+		replayed := invoke()
+		if replayed.Code != first.Code || !bytes.Equal(replayed.Body.Bytes(), first.Body.Bytes()) {
+			t.Fatalf("guard-off configure replay status=%d body=%s, want status=%d body=%s", replayed.Code, replayed.Body.String(), first.Code, first.Body.String())
+		}
+		if replayed.Header().Get("Idempotency-Replayed") != "true" {
+			t.Fatalf("guard-off configure replay headers = %#v, want replay marker", replayed.Header())
+		}
+		after := fixture.readCounts()
+		if after.templates != baseline.templates ||
+			after.configurationEvents != baseline.configurationEvents ||
+			after.configurationAudits != baseline.configurationAudits ||
+			after.replayAudits != baseline.replayAudits+1 {
+			t.Fatalf("guard-off configure replay duplicated durable work: before=%#v after=%#v", baseline, after)
+		}
+	})
+
+	t.Run("close window", func(t *testing.T) {
+		fixture := newMutationIntegrationFixture(t, nil)
+		configure := fixture.configureCommand(
+			ModeDelivery,
+			600,
+			2,
+			nil,
+			TemplateEnabled,
+			0,
+			"configure-for-close-guard-replay-001",
+			fixture.tomorrow(),
+		)
+		if _, err := fixture.service.ConfigureTemplate(fixture.ctx, configure); err != nil {
+			t.Fatalf("configure window for close replay: %v", err)
+		}
+		command := fixture.closeCommand(slotByMode(t, fixture.materialize(), ModeDelivery), "close-guard-replay-001")
+		guardEnabled := true
+		authorize := func(_ *http.Request, _ string) (AuthorizedRequest, error) {
+			request := command.Request
+			request.RequestID = uuid.NewString()
+			request.Guards.OperatorConfigEnabled = guardEnabled
+			return request, nil
+		}
+		problem := &capturedHTTPProblem{}
+		handlers := NewHTTPHandlers(fixture.service, authorize, problem.write)
+		invoke := func() *httptest.ResponseRecorder {
+			request := withURLParam(
+				httptest.NewRequest(
+					http.MethodPost,
+					"/v1/operator/fulfilment-windows/"+command.SlotID+"/close",
+					bytes.NewReader(command.RequestBody),
+				),
+				"slot_id",
+				command.SlotID,
+			)
+			request.Header.Set("Idempotency-Key", command.IdempotencyKey)
+			recorder := httptest.NewRecorder()
+			handlers.CloseOperatorFulfilmentWindow(recorder, request)
+			return recorder
+		}
+
+		first := invoke()
+		if first.Code != http.StatusOK || problem.code != "" {
+			t.Fatalf("first close status=%d problem=%q body=%s", first.Code, problem.code, first.Body.String())
+		}
+		baseline := fixture.readCounts()
+
+		guardEnabled = false
+		replayed := invoke()
+		if replayed.Code != first.Code || !bytes.Equal(replayed.Body.Bytes(), first.Body.Bytes()) {
+			t.Fatalf("guard-off close replay status=%d body=%s, want status=%d body=%s", replayed.Code, replayed.Body.String(), first.Code, first.Body.String())
+		}
+		if replayed.Header().Get("Idempotency-Replayed") != "true" {
+			t.Fatalf("guard-off close replay headers = %#v, want replay marker", replayed.Header())
+		}
+		after := fixture.readCounts()
+		if after.closureEvents != baseline.closureEvents ||
+			after.closureAudits != baseline.closureAudits ||
+			after.replayAudits != baseline.replayAudits+1 {
+			t.Fatalf("guard-off close replay duplicated durable work: before=%#v after=%#v", baseline, after)
+		}
+	})
 }
 
 func TestMutationAuthorizationAndConfigurationGuardFailBeforeIdempotency(t *testing.T) {

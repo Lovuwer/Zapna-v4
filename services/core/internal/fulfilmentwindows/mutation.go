@@ -95,7 +95,7 @@ func (s *Service) ConfigureTemplate(
 	if s == nil {
 		return MutationResponse{}, idempotency.ErrStoreUnavailable
 	}
-	if err := s.requireConfigurationAccess(command.Request); err != nil {
+	if err := requireCapability(command.Request, CapabilityOwnerConfigure); err != nil {
 		return MutationResponse{}, err
 	}
 	resolvedLead, err := validateConfigureTemplateCommand(command)
@@ -126,6 +126,9 @@ func (s *Service) ConfigureTemplate(
 		TargetID:       command.Request.Scope.OutletID,
 	}
 	out, err := s.runMutation(ctx, common, func(ctx context.Context, tx db.Tx) (mutationResponse, error) {
+		if !command.Request.Guards.OperatorConfigEnabled {
+			return mutationResponse{}, ErrGuardDisabled
+		}
 		request := mutationStoreContext(command.Request)
 		template, err := applyConfigurationTx(ctx, tx, request, createTemplateVersionCommand{
 			TemplateID:            uuid.NewString(),
@@ -186,9 +189,6 @@ func (s *Service) CloseWindow(
 	if err := requireCapability(command.Request, CapabilityOperatorClose); err != nil {
 		return MutationResponse{}, err
 	}
-	if !command.Request.Guards.OperatorConfigEnabled {
-		return MutationResponse{}, ErrGuardDisabled
-	}
 	if err := validateCloseWindowCommand(command); err != nil {
 		return MutationResponse{}, err
 	}
@@ -217,6 +217,9 @@ func (s *Service) CloseWindow(
 		TargetID:       command.SlotID,
 	}
 	out, err := s.runMutation(ctx, common, func(ctx context.Context, tx db.Tx) (mutationResponse, error) {
+		if !command.Request.Guards.OperatorConfigEnabled {
+			return mutationResponse{}, ErrGuardDisabled
+		}
 		slot, err := closeSlotTx(
 			ctx,
 			tx,

@@ -423,7 +423,7 @@ func TestHTTPHandlersOwnRawIdempotencyHeaderWithoutOrdinaryMiddleware(t *testing
 	})
 }
 
-func TestHTTPHandlersUseOnlyAuthorizerDerivedScopeActorAndGuards(t *testing.T) {
+func TestHTTPHandlersUseOnlyAuthorizerDerivedScopeActorAndReadGuards(t *testing.T) {
 	t.Run("body cannot replace trusted scope or actor", func(t *testing.T) {
 		const injected = "99999999-9999-4999-8999-999999999999"
 		problem := &capturedHTTPProblem{}
@@ -464,15 +464,6 @@ func TestHTTPHandlersUseOnlyAuthorizerDerivedScopeActorAndGuards(t *testing.T) {
 			mutate:   func(f *AuthorizedRequest) { f.Guards.PickupEnabled = false },
 			invoke:   func(h HTTPHandlers, w http.ResponseWriter, r *http.Request) { h.ListCustomerFulfilmentWindows(w, r) },
 			wantCode: "fulfilment_window.pickup_disabled",
-		},
-		{
-			name:    "operator configuration disabled",
-			request: httptest.NewRequest(http.MethodPost, "/v1/operator/fulfilment-window-templates", strings.NewReader(validTemplateJSON())),
-			mutate:  func(f *AuthorizedRequest) { f.Guards.OperatorConfigEnabled = false },
-			invoke: func(h HTTPHandlers, w http.ResponseWriter, r *http.Request) {
-				h.CreateOperatorFulfilmentWindowTemplate(w, r)
-			},
-			wantCode: "fulfilment_window.disabled",
 		},
 	}
 

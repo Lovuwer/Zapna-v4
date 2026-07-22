@@ -138,10 +138,6 @@ func (handlers HTTPHandlers) CreateOperatorFulfilmentWindowTemplate(
 	if !ok {
 		return
 	}
-	if !request.Guards.OperatorConfigEnabled {
-		handlers.problem(w, r, ProblemDisabled, "", "")
-		return
-	}
 	body, ok := handlers.readBody(w, r)
 	if !ok {
 		return
@@ -212,10 +208,6 @@ func (handlers HTTPHandlers) CloseOperatorFulfilmentWindow(
 ) {
 	request, ok := handlers.authorized(w, r, CapabilityOperatorClose)
 	if !ok {
-		return
-	}
-	if !request.Guards.OperatorConfigEnabled {
-		handlers.problem(w, r, ProblemDisabled, "", "")
 		return
 	}
 	slotID := strings.TrimSpace(chi.URLParam(r, "slot_id"))
