@@ -12,7 +12,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,9 +19,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
-	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 	"github.com/zapna/core/internal/api"
 	"github.com/zapna/core/internal/apiversioning"
 	"github.com/zapna/core/internal/audit"
@@ -35,6 +31,7 @@ import (
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/jobs"
 	"github.com/zapna/core/internal/sourcetruth"
+	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
 
 func TestNewHTTPServerSetsTimeouts(t *testing.T) {
@@ -1716,18 +1713,17 @@ func TestScheduledIdempotencyCleanupUsesDryRunCutoffWithMovingClock(t *testing.T
 }
 
 func TestV2004IdempotencyCleanupRuntimeStorePurgesExpiredTenantRowsAndRespectsHolds(t *testing.T) {
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("ZAPNA_TEST_DATABASE_URL is not set")
-	}
-
 	ctx := context.Background()
-	runCoreMigrationsForMainTest(t, dsn)
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, cleanup, err := integrationdb.OpenMigrated(ctx, "", filepath.Join("..", "..", "migrations"), "core-cleanup")
 	if err != nil {
-		t.Fatalf("connect test database: %v", err)
+		t.Fatalf("allocate core cleanup database: %v", err)
 	}
-	t.Cleanup(pool.Close)
+	t.Cleanup(func() {
+		if err := cleanup(context.Background()); err != nil {
+			t.Errorf("clean core cleanup database: %v", err)
+		}
+	})
+	dsn := pool.Config().ConnString()
 
 	now := time.Date(2026, 7, 2, 13, 45, 0, 0, time.UTC)
 	scope := "test.cleanup.runtime." + time.Now().UTC().Format("20060102T150405.000000000")
@@ -2045,32 +2041,6 @@ func testBuildInfo() buildinfo.Info {
 		Owner:         "Backend/SRE",
 		BuildSHA:      "abc1234",
 		SchemaVersion: "core.v1",
-	}
-}
-
-func runCoreMigrationsForMainTest(t *testing.T, dsn string) {
-	t.Helper()
-
-	sqlDB, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatalf("open migration database: %v", err)
-	}
-	sqlDB.SetMaxOpenConns(1)
-	sqlDB.SetMaxIdleConns(1)
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := goose.SetDialect("postgres"); err != nil {
-		t.Fatalf("set goose dialect: %v", err)
-	}
-	if _, err := sqlDB.ExecContext(context.Background(), "SELECT pg_advisory_lock(2004, 2)"); err != nil {
-		t.Fatalf("lock core migrations: %v", err)
-	}
-	defer func() {
-		if _, err := sqlDB.ExecContext(context.Background(), "SELECT pg_advisory_unlock(2004, 2)"); err != nil {
-			t.Fatalf("unlock core migrations: %v", err)
-		}
-	}()
-	if err := goose.Up(sqlDB, filepath.Join("..", "..", "migrations")); err != nil {
-		t.Fatalf("run migrations: %v", err)
 	}
 }
 

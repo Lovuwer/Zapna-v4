@@ -487,7 +487,7 @@ func TestSecurityEventIntegrationMigration057RepairsStalePayloadBeforeSafeConstr
 		t.Fatalf("insert stale unsafe auth_security_event row: %v", err)
 	}
 	migrationDir := filepath.Join("..", "..", "migrations")
-	if err := goose.Up(sqlDB, migrationDir); err != nil {
+	if err := goose.UpTo(sqlDB, migrationDir, 202606290058); err != nil {
 		t.Fatalf("goose.Up from pre-057 stale schema: %v", err)
 	}
 

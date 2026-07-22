@@ -17,20 +17,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
-	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
+	"github.com/zapna/core/internal/databasemigrate"
+	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
 
 func TestRLSTenantIsolation(t *testing.T) {
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		requireRLSIntegrationDatabaseOrSkip(t)
-	}
-
 	ctx := context.Background()
-	runMigrations(t, dsn)
-
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := openMigratedRLSPool(t, ctx)
 	if err != nil {
 		t.Fatalf("connect test database: %v", err)
 	}
@@ -88,15 +81,8 @@ func TestRLSTenantIsolation(t *testing.T) {
 }
 
 func TestRLSBaseTableMetadata(t *testing.T) {
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		requireRLSIntegrationDatabaseOrSkip(t)
-	}
-
 	ctx := context.Background()
-	runMigrations(t, dsn)
-
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := openMigratedRLSPool(t, ctx)
 	if err != nil {
 		t.Fatalf("connect test database: %v", err)
 	}
@@ -120,15 +106,8 @@ func TestRLSBaseTableMetadata(t *testing.T) {
 }
 
 func TestRLSAPIAuditLogTenantIsolation(t *testing.T) {
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		requireRLSIntegrationDatabaseOrSkip(t)
-	}
-
 	ctx := context.Background()
-	runMigrations(t, dsn)
-
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := openMigratedRLSPool(t, ctx)
 	if err != nil {
 		t.Fatalf("connect test database: %v", err)
 	}
@@ -205,15 +184,8 @@ func TestRLSAPIAuditLogTenantIsolation(t *testing.T) {
 }
 
 func TestRLSAPIAuditLogAllowsAuditedPlatformDenialInsert(t *testing.T) {
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		requireRLSIntegrationDatabaseOrSkip(t)
-	}
-
 	ctx := context.Background()
-	runMigrations(t, dsn)
-
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := openMigratedRLSPool(t, ctx)
 	if err != nil {
 		t.Fatalf("connect test database: %v", err)
 	}
@@ -322,15 +294,8 @@ func TestRLSAPIAuditLogAllowsAuditedPlatformDenialInsert(t *testing.T) {
 }
 
 func TestRLSControlledWebhookAndRatePolicyQueries(t *testing.T) {
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		requireRLSIntegrationDatabaseOrSkip(t)
-	}
-
 	ctx := context.Background()
-	runMigrations(t, dsn)
-
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := openMigratedRLSPool(t, ctx)
 	if err != nil {
 		t.Fatalf("connect test database: %v", err)
 	}
@@ -389,15 +354,8 @@ func TestRLSControlledWebhookAndRatePolicyQueries(t *testing.T) {
 }
 
 func TestRLSPlatformWebhookReceiptAccessIsPurposeBound(t *testing.T) {
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		requireRLSIntegrationDatabaseOrSkip(t)
-	}
-
 	ctx := context.Background()
-	runMigrations(t, dsn)
-
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := openMigratedRLSPool(t, ctx)
 	if err != nil {
 		t.Fatalf("connect test database: %v", err)
 	}
@@ -470,15 +428,8 @@ func TestRLSPlatformWebhookReceiptAccessIsPurposeBound(t *testing.T) {
 }
 
 func TestRLSWebhookReceiptTenantAccessIsReadOnly(t *testing.T) {
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		requireRLSIntegrationDatabaseOrSkip(t)
-	}
-
 	ctx := context.Background()
-	runMigrations(t, dsn)
-
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := openMigratedRLSPool(t, ctx)
 	if err != nil {
 		t.Fatalf("connect test database: %v", err)
 	}
@@ -543,15 +494,8 @@ func TestRLSWebhookReceiptTenantAccessIsReadOnly(t *testing.T) {
 }
 
 func TestRLSIdempotencyCleanupPolicyRestrictsBroadMaintenanceQueries(t *testing.T) {
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		requireRLSIntegrationDatabaseOrSkip(t)
-	}
-
 	ctx := context.Background()
-	runMigrations(t, dsn)
-
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := openMigratedRLSPool(t, ctx)
 	if err != nil {
 		t.Fatalf("connect test database: %v", err)
 	}
@@ -651,15 +595,8 @@ func TestRLSIdempotencyCleanupPolicyRestrictsBroadMaintenanceQueries(t *testing.
 }
 
 func TestRLSV2004QueryMethods(t *testing.T) {
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		requireRLSIntegrationDatabaseOrSkip(t)
-	}
-
 	ctx := context.Background()
-	runMigrations(t, dsn)
-
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := openMigratedRLSPool(t, ctx)
 	if err != nil {
 		t.Fatalf("connect test database: %v", err)
 	}
@@ -868,15 +805,8 @@ func TestRLSV2004QueryMethods(t *testing.T) {
 }
 
 func TestV2024CatalogRLS(t *testing.T) {
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		requireRLSIntegrationDatabaseOrSkip(t)
-	}
-
 	ctx := context.Background()
-	runMigrations(t, dsn)
-
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := openMigratedRLSPool(t, ctx)
 	if err != nil {
 		t.Fatalf("connect test database: %v", err)
 	}
@@ -1200,7 +1130,7 @@ func TestV2024CatalogRLS(t *testing.T) {
 
 func TestV2033ImportParserRLS(t *testing.T) {
 	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	migratorDSN := os.Getenv("ZAPNA_TEST_MIGRATOR_DATABASE_URL")
+	migratorDSN := os.Getenv("ZAPNA_TEST_NOBYPASS_BASELINE_DATABASE_URL")
 	if dsn == "" || migratorDSN == "" {
 		requireRLSIntegrationDatabaseOrSkip(t)
 	}
@@ -2207,10 +2137,10 @@ type v2033Plan01AScope struct {
 
 func requireV2033Plan01ADSNS(t *testing.T) (string, string) {
 	t.Helper()
-	migratorDSN := os.Getenv("ZAPNA_TEST_MIGRATOR_DATABASE_URL")
+	migratorDSN := os.Getenv("ZAPNA_TEST_NOBYPASS_BASELINE_DATABASE_URL")
 	runtimeDSN := os.Getenv("ZAPNA_TEST_DATABASE_URL")
 	if migratorDSN == "" || runtimeDSN == "" {
-		t.Fatalf("ZAPNA_TEST_MIGRATOR_DATABASE_URL and ZAPNA_TEST_DATABASE_URL are required for %s", t.Name())
+		t.Fatalf("ZAPNA_TEST_NOBYPASS_BASELINE_DATABASE_URL and ZAPNA_TEST_DATABASE_URL are required for %s", t.Name())
 	}
 	if migratorDSN == runtimeDSN {
 		t.Fatalf("migrator and runtime DSNs must be distinct for %s", t.Name())
@@ -2747,34 +2677,29 @@ func requireRLSIntegrationDatabaseOrSkip(t *testing.T) {
 	t.Skip("ZAPNA_TEST_DATABASE_URL is not set")
 }
 
-func runMigrations(t *testing.T, dsn string) {
+func runMigrations(t *testing.T, _ string) {
 	t.Helper()
-	if migratorDSN := os.Getenv("ZAPNA_TEST_MIGRATOR_DATABASE_URL"); migratorDSN != "" {
-		dsn = migratorDSN
+	baselineURL := os.Getenv("ZAPNA_TEST_NOBYPASS_BASELINE_DATABASE_URL")
+	if baselineURL == "" {
+		t.Fatal("ZAPNA_TEST_NOBYPASS_BASELINE_DATABASE_URL is required for the bounded V2-033 legacy fixture")
 	}
+	if err := databasemigrate.PrepareLegacyBaselineForFixture(context.Background(), baselineURL, filepath.Join("..", "..", "migrations")); err != nil {
+		t.Fatalf("prepare bounded V2-033 legacy baseline: %v", err)
+	}
+}
 
-	db, err := sql.Open("pgx", dsn)
+func openMigratedRLSPool(t *testing.T, ctx context.Context) (*pgxpool.Pool, error) {
+	t.Helper()
+	pool, cleanup, err := integrationdb.OpenMigrated(ctx, "", filepath.Join("..", "..", "migrations"), "rls")
 	if err != nil {
-		t.Fatalf("open migration database: %v", err)
+		return nil, err
 	}
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-	t.Cleanup(func() { _ = db.Close() })
-	if err := goose.SetDialect("postgres"); err != nil {
-		t.Fatalf("set goose dialect: %v", err)
-	}
-	if _, err := db.ExecContext(context.Background(), "SELECT pg_advisory_lock(2004, 1)"); err != nil {
-		t.Fatalf("lock integration migrations: %v", err)
-	}
-	defer func() {
-		if _, err := db.ExecContext(context.Background(), "SELECT pg_advisory_unlock(2004, 1)"); err != nil {
-			t.Fatalf("unlock integration migrations: %v", err)
+	t.Cleanup(func() {
+		if err := cleanup(context.Background()); err != nil {
+			t.Errorf("clean RLS database: %v", err)
 		}
-	}()
-	migrationDir := filepath.Join("..", "..", "migrations")
-	if err := goose.Up(db, migrationDir); err != nil {
-		t.Fatalf("run migrations: %v", err)
-	}
+	})
+	return pool, nil
 }
 
 func insertAuditFixture(t *testing.T, ctx context.Context, db Beginner, auditID, tenantID, action string) {

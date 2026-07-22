@@ -15,8 +15,10 @@ COPY infra/v2-029-upload-evidence/lib/provider-environment.lib /usr/local/lib/za
 COPY infra/v2-029-upload-evidence/lib/core-runtime-environment.lib /usr/local/lib/zapna-core-runtime-environment.lib
 RUN go build -o /usr/local/bin/upload-storage-provision ./cmd/upload-storage-provision
 RUN go build -o /usr/local/bin/core-migrate ./cmd/core-migrate
+RUN go build -o /usr/local/bin/core-db-authority ./cmd/core-db-authority
 RUN go build -o /usr/local/bin/upload-cache-candidate ./cmd/upload-cache-candidate
 RUN go build -o /usr/local/bin/upload-rollback-drill ./cmd/upload-rollback-drill
 RUN go build -o /usr/local/bin/core ./cmd/core
+RUN install -d -m 0700 -o 1000 -g 1000 /run/zapna-migration-evidence/implementation
 
 CMD ["go", "test", "-tags=integration", "./internal/uploads", "./internal/jobs", "-run", "TestS3StorageIntegration|TestClamdIntegration|TestClamdSignatureFreshnessIntegration|TestUploadProcessProviderIntegration|TestV2029UploadWorker", "-count=1"]

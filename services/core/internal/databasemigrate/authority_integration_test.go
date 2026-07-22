@@ -1,0 +1,1087 @@
+//go:build integration
+
+package databasemigrate
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	coredb "github.com/zapna/core/internal/db"
+)
+
+const integrationCandidateSHA = "0000000000000000000000000000000000000000"
+
+type authorityIntegrationHarness struct {
+	clusterConfig       *pgx.ConnConfig
+	databaseName        string
+	siblingDatabaseName string
+	applicationRole     string
+	applicationPassword string
+	migratorPassword    string
+	migrationDirectory  string
+	evidenceDirectory   string
+}
+
+func TestAuthorityCutoverUpgradesHostileBaselineAndIsIdempotent(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, true)
+	ctx := context.Background()
+	if err := UpToForFixture(ctx, harness.migratorURL(), harness.migrationDirectory, cutoverVersion); err == nil {
+		t.Fatal("pre-cutover database satisfied the migration authority contract")
+	}
+	config := harness.authorityConfig()
+	if err := Cutover(ctx, config); err != nil {
+		t.Fatalf("cut over hostile baseline: %v", err)
+	}
+	if err := Cutover(ctx, config); err != nil {
+		t.Fatalf("idempotent cutover: %v", err)
+	}
+	if err := UpToForFixture(ctx, harness.migratorURL(), harness.migrationDirectory, cutoverVersion); err != nil {
+		t.Fatalf("owner-switching migrator preflight: %v", err)
+	}
+	assertAuthorityCatalogContract(t, harness)
+	assertRuntimeStockContinuityAndAuthorityIsolation(t, harness)
+}
+
+func TestAuthorityCutoverPreservesLiveV2033FunctionInvocation(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	invokeV2033 := func() bool {
+		database, err := sql.Open("pgx", harness.applicationURL())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer database.Close()
+		var safe bool
+		if err := database.QueryRowContext(context.Background(), `SELECT public.import_parser_errors_are_safe('[]'::jsonb)`).Scan(&safe); err != nil {
+			t.Fatalf("invoke V2-033 validation function: %v", err)
+		}
+		return safe
+	}
+	if !invokeV2033() {
+		t.Fatal("V2-033 validation function rejected its accepted input before cutover")
+	}
+	if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+		t.Fatalf("cut over authority: %v", err)
+	}
+	if !invokeV2033() {
+		t.Fatal("V2-033 validation function changed behavior after cutover")
+	}
+}
+
+func TestAuthorityCutoverRollsBackEveryMutationClassAndRetries(t *testing.T) {
+	for _, mutationClass := range []string{
+		"roles", "memberships_and_settings", "ownership", "database_acl", "schema_acl", "relation_acl",
+	} {
+		t.Run(mutationClass, func(t *testing.T) {
+			harness := newAuthorityIntegrationHarness(t, true)
+			before := authorityStateFingerprint(t, harness)
+			oldPassword := harness.migratorPassword
+			rotatedPassword := randomIntegrationHex(t, 24)
+			config := harness.authorityConfig()
+			config.MigratorPassword = rotatedPassword
+			config.afterMutation = func(observed string) error {
+				if observed == mutationClass {
+					return errInjectedAuthorityMutation
+				}
+				return nil
+			}
+			if err := Cutover(context.Background(), config); !errors.Is(err, errInjectedAuthorityMutation) {
+				t.Fatalf("injected %s failure = %v", mutationClass, err)
+			}
+			after := authorityStateFingerprint(t, harness)
+			if after != before {
+				t.Fatalf("%s failure did not roll back the complete catalog state", mutationClass)
+			}
+			assertLoginPassword(t, harness, oldPassword, true)
+			assertLoginPassword(t, harness, rotatedPassword, false)
+			config.afterMutation = nil
+			if err := Cutover(context.Background(), config); err != nil {
+				t.Fatalf("retry %s cutover: %v", mutationClass, err)
+			}
+			harness.migratorPassword = rotatedPassword
+			if err := UpToForFixture(context.Background(), harness.migratorURL(), harness.migrationDirectory, cutoverVersion); err != nil {
+				t.Fatalf("retry %s migration contract: %v", mutationClass, err)
+			}
+		})
+	}
+}
+
+func TestAuthorityCutoverRejectsHostilePreflightWithoutMutation(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		mutate func(*testing.T, *authorityIntegrationHarness) func()
+	}{
+		{"active_session", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			database, err := sql.Open("pgx", harness.applicationURL())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := database.PingContext(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			return func() { _ = database.Close() }
+		}},
+		{"goose_version", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `INSERT INTO public.goose_db_version (version_id, is_applied) VALUES (999999999999, true)`)
+			return func() {}
+		}},
+		{"mixed_owner", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `ALTER TABLE public.stock_snapshot OWNER TO postgres`)
+			return func() {}
+		}},
+		{"source_acl", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `GRANT SELECT ON TABLE public.stock_snapshot TO PUBLIC`)
+			return func() {}
+		}},
+		{"source_force_rls_disabled", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `ALTER TABLE public.stock_snapshot NO FORCE ROW LEVEL SECURITY`)
+			return func() {}
+		}},
+		{"function_owner", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `ALTER FUNCTION public.api_add_business_days(timestamp with time zone, integer) OWNER TO postgres`)
+			return func() {}
+		}},
+		{"non_public_bypass_security_definer", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `
+				CREATE SCHEMA hostile_security;
+				CREATE FUNCTION hostile_security.bypass_probe() RETURNS integer
+				LANGUAGE sql SECURITY DEFINER AS 'SELECT 1';
+				ALTER FUNCTION hostile_security.bypass_probe() OWNER TO postgres;
+			`)
+			return func() {}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			harness := newAuthorityIntegrationHarness(t, false)
+			cleanupMutation := test.mutate(t, harness)
+			before := authorityStateFingerprint(t, harness)
+			if err := Cutover(context.Background(), harness.authorityConfig()); err == nil {
+				cleanupMutation()
+				t.Fatal("hostile preflight state was accepted")
+			}
+			cleanupMutation()
+			after := authorityStateFingerprint(t, harness)
+			if after != before {
+				t.Fatal("preflight rejection mutated catalog state")
+			}
+		})
+	}
+}
+
+func TestMigrationAuthoritySerializesConcurrentJobs(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	ctx := context.Background()
+	if err := Cutover(ctx, harness.authorityConfig()); err != nil {
+		t.Fatalf("cut over authority: %v", err)
+	}
+	blocker, err := sql.Open("pgx", harness.adminTargetURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocker.SetMaxOpenConns(1)
+	blocker.SetMaxIdleConns(1)
+	defer blocker.Close()
+	if _, err := blocker.ExecContext(ctx, "SELECT pg_catalog.pg_advisory_lock($1)", advisoryLockID); err != nil {
+		t.Fatalf("hold migration advisory lock: %v", err)
+	}
+	waitContext, cancel := context.WithTimeout(ctx, 2*time.Second)
+	err = UpToForFixture(waitContext, harness.migratorURL(), harness.migrationDirectory, cutoverVersion)
+	cancel()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("colliding migration error = %v, want deadline", err)
+	}
+	if _, err := blocker.ExecContext(ctx, "SELECT pg_catalog.pg_advisory_unlock($1)", advisoryLockID); err != nil {
+		t.Fatalf("release migration advisory lock: %v", err)
+	}
+	if err := UpToForFixture(ctx, harness.migratorURL(), harness.migrationDirectory, cutoverVersion); err != nil {
+		t.Fatalf("serialized retry: %v", err)
+	}
+}
+
+func TestMigrationAuthorityEvidenceArtifacts(t *testing.T) {
+	outputDirectory := strings.TrimSpace(os.Getenv("ZAPNA_AUTHORITY_IMPLEMENTATION_EVIDENCE_DIR"))
+	candidateSHA := strings.TrimSpace(os.Getenv("ZAPNA_CANDIDATE_SHA"))
+	if outputDirectory == "" || !filepath.IsAbs(outputDirectory) || !hex40Pattern.MatchString(candidateSHA) {
+		t.Fatal("absolute ZAPNA_AUTHORITY_IMPLEMENTATION_EVIDENCE_DIR and exact ZAPNA_CANDIDATE_SHA are required")
+	}
+	harness := newAuthorityIntegrationHarness(t, false)
+	config := harness.authorityConfig()
+	config.CandidateSHA = candidateSHA
+	config.ReleaseID = "v2-004-foundation-evidence"
+	config.EvidenceHashSalt = randomIntegrationHex(t, 32)
+	config.EvidenceOut = filepath.Join(outputDirectory, "authority.json")
+	ctx := context.Background()
+	if err := Cutover(ctx, config); err != nil {
+		t.Fatalf("write authority evidence: %v", err)
+	}
+	migrationConfig := MigrationConfig{
+		DatabaseURL: harness.migratorURL(), MigrationDirectory: harness.migrationDirectory,
+		CandidateSHA: candidateSHA, ReleaseID: config.ReleaseID, EvidenceHashSalt: config.EvidenceHashSalt,
+		EvidenceOut: filepath.Join(outputDirectory, "migration.json"),
+	}
+	if err := RunToForFixture(ctx, migrationConfig, cutoverVersion); err != nil {
+		t.Fatalf("write migration evidence: %v", err)
+	}
+	for _, name := range []string{"authority.json", "migration.json"} {
+		path := filepath.Join(outputDirectory, name)
+		payload, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var record evidenceRecord
+		if err := json.Unmarshal(payload, &record); err != nil {
+			t.Fatalf("decode %s: %v", name, err)
+		}
+		wantBoundary := "passed"
+		if name == "authority.json" {
+			wantBoundary = "failed"
+		}
+		if record.CandidateSHA != candidateSHA || record.ExitCode != 0 || record.ConnectionBoundaryContract != wantBoundary || record.ErrorClass != nil {
+			t.Fatalf("invalid %s evidence status", name)
+		}
+		for _, forbidden := range []string{"postgres://", harness.databaseName, harness.applicationPassword, harness.migratorPassword, config.EvidenceHashSalt} {
+			if strings.Contains(string(payload), forbidden) {
+				t.Fatalf("%s evidence contains forbidden material", name)
+			}
+		}
+	}
+}
+
+func TestBoundedGlobalMigrationAuthorityCompatibility(t *testing.T) {
+	t.Run("non_read_committed_fails_before_grants", func(t *testing.T) {
+		harness, _ := newBoundedGlobalHarness(t)
+		err := runBoundedGlobal(context.Background(), harness, sql.LevelSerializable, boundedGlobalOptions{})
+		if !errors.Is(err, errBoundedGlobalIsolation) {
+			t.Fatalf("non-READ COMMITTED block error = %v", err)
+		}
+		assertBoundedGlobalState(t, harness, 0, false)
+	})
+	t.Run("rollback_retry_revokes_temporary_authority", func(t *testing.T) {
+		harness, _ := newBoundedGlobalHarness(t)
+		err := runBoundedGlobal(context.Background(), harness, sql.LevelReadCommitted, boundedGlobalOptions{failAfterData: true})
+		if !errors.Is(err, errInjectedBoundedGlobal) {
+			t.Fatalf("injected bounded-global error = %v", err)
+		}
+		assertBoundedGlobalState(t, harness, 0, false)
+		if err := runBoundedGlobal(context.Background(), harness, sql.LevelReadCommitted, boundedGlobalOptions{}); err != nil {
+			t.Fatalf("bounded-global retry: %v", err)
+		}
+		assertBoundedGlobalState(t, harness, 2, true)
+	})
+	t.Run("publisher_first_commit_is_visible_after_lock", func(t *testing.T) {
+		harness, runtime := newBoundedGlobalHarness(t)
+		publisher, err := runtime.Begin(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer publisher.Rollback(context.Background()) //nolint:errcheck -- commit path is asserted
+		setTenantGUCs(t, publisher, "10000000-0000-4000-8000-000000000001")
+		if _, err := publisher.Exec(context.Background(), `
+			INSERT INTO public.authority_source (tenant_id, item_key, payload)
+			VALUES ('10000000-0000-4000-8000-000000000001', 'publisher-first', 'committed-before-lock')
+		`); err != nil {
+			t.Fatal(err)
+		}
+		migrationURL := withIntegrationApplicationName(t, harness.migratorURL(), "v2-004-publisher-first")
+		migrationDB, err := sql.Open("pgx", migrationURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer migrationDB.Close()
+		result := make(chan error, 1)
+		go func() {
+			result <- runBoundedGlobalWithDB(context.Background(), migrationDB, sql.LevelReadCommitted, boundedGlobalOptions{})
+		}()
+		waitForApplicationLock(t, harness, "v2-004-publisher-first")
+		if err := publisher.Commit(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-result; err != nil {
+			t.Fatalf("publisher-first bounded migration: %v", err)
+		}
+		assertBoundedGlobalState(t, harness, 3, true)
+		assertBoundedKeySetsEqual(t, harness)
+	})
+	t.Run("source_write_fencing_and_continuous_coverage", func(t *testing.T) {
+		harness, runtime := newBoundedGlobalHarness(t)
+		locked := make(chan struct{})
+		release := make(chan struct{})
+		var once sync.Once
+		migrationResult := make(chan error, 1)
+		go func() {
+			migrationResult <- runBoundedGlobal(context.Background(), harness, sql.LevelReadCommitted, boundedGlobalOptions{
+				afterLock: func() {
+					once.Do(func() { close(locked) })
+					<-release
+				},
+			})
+		}()
+		<-locked
+		publisherConfig, err := pgxpool.ParseConfig(harness.applicationURL())
+		if err != nil {
+			t.Fatal(err)
+		}
+		publisherConfig.ConnConfig.RuntimeParams["application_name"] = "v2-004-source-writer"
+		publisherPool, err := pgxpool.NewWithConfig(context.Background(), publisherConfig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer publisherPool.Close()
+		publisherResult := make(chan error, 1)
+		go func() {
+			publisherResult <- coredb.WithTenant(context.Background(), publisherPool, coredb.TenantContext{
+				TenantID: "10000000-0000-4000-8000-000000000002", RequestID: "90000000-0000-4000-8000-000000000004", ActorID: "integration:v2-004",
+			}, func(ctx context.Context, tx coredb.Tx) error {
+				_, err := tx.Exec(ctx, `
+					INSERT INTO public.authority_source (tenant_id, item_key, payload)
+					VALUES ('10000000-0000-4000-8000-000000000002', 'writer-fenced', 'covered-by-trigger')
+				`)
+				return err
+			})
+		}()
+		waitForApplicationLock(t, harness, "v2-004-source-writer")
+		close(release)
+		if err := <-migrationResult; err != nil {
+			t.Fatalf("source-fencing migration: %v", err)
+		}
+		if err := <-publisherResult; err != nil {
+			t.Fatalf("source-fencing publisher: %v", err)
+		}
+		_ = runtime
+		assertBoundedGlobalState(t, harness, 3, true)
+		assertBoundedKeySetsEqual(t, harness)
+	})
+}
+
+type boundedGlobalOptions struct {
+	failAfterData bool
+	afterLock     func()
+}
+
+var (
+	errBoundedGlobalIsolation = errors.New("bounded global migration requires READ COMMITTED")
+	errInjectedBoundedGlobal  = errors.New("injected bounded global failure")
+)
+
+func newBoundedGlobalHarness(t *testing.T) (*authorityIntegrationHarness, *pgxpool.Pool) {
+	t.Helper()
+	harness := newAuthorityIntegrationHarness(t, false)
+	if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+		t.Fatalf("cut over bounded-global fixture: %v", err)
+	}
+	migrator, err := sql.Open("pgx", harness.migratorURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range []string{
+		"SET ROLE " + ownerRole,
+		`CREATE TABLE public.authority_source (
+			tenant_id uuid NOT NULL, item_key text NOT NULL, payload text NOT NULL,
+			PRIMARY KEY (tenant_id, item_key)
+		)`,
+		`CREATE TABLE public.authority_target (
+			tenant_id uuid NOT NULL, item_key text NOT NULL, payload text NOT NULL,
+			PRIMARY KEY (tenant_id, item_key)
+		)`,
+		`ALTER TABLE public.authority_source ENABLE ROW LEVEL SECURITY`,
+		`ALTER TABLE public.authority_source FORCE ROW LEVEL SECURITY`,
+		`ALTER TABLE public.authority_target ENABLE ROW LEVEL SECURITY`,
+		`ALTER TABLE public.authority_target FORCE ROW LEVEL SECURITY`,
+		`CREATE POLICY authority_source_tenant ON public.authority_source FOR ALL
+			USING (tenant_id = NULLIF(pg_catalog.current_setting('app.tenant_id', true), '')::uuid)
+			WITH CHECK (tenant_id = NULLIF(pg_catalog.current_setting('app.tenant_id', true), '')::uuid)`,
+		`CREATE POLICY authority_target_tenant ON public.authority_target FOR ALL
+			USING (tenant_id = NULLIF(pg_catalog.current_setting('app.tenant_id', true), '')::uuid)
+			WITH CHECK (tenant_id = NULLIF(pg_catalog.current_setting('app.tenant_id', true), '')::uuid)`,
+		`GRANT SELECT, INSERT, UPDATE ON TABLE public.authority_source TO zapna_core_runtime`,
+		`GRANT SELECT, INSERT, UPDATE ON TABLE public.authority_target TO zapna_core_runtime`,
+		"RESET ROLE",
+	} {
+		if _, err := migrator.ExecContext(context.Background(), statement); err != nil {
+			_ = migrator.Close()
+			t.Fatalf("prepare bounded-global fixture: %v", err)
+		}
+	}
+	if err := migrator.Close(); err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := pgxpool.New(context.Background(), harness.applicationURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(runtime.Close)
+	for _, fixture := range []struct{ tenant, key string }{
+		{"10000000-0000-4000-8000-000000000001", "tenant-a"},
+		{"10000000-0000-4000-8000-000000000002", "tenant-b"},
+	} {
+		err := coredb.WithTenant(context.Background(), runtime, coredb.TenantContext{
+			TenantID: fixture.tenant, RequestID: "90000000-0000-4000-8000-000000000005", ActorID: "integration:v2-004",
+		}, func(ctx context.Context, tx coredb.Tx) error {
+			_, err := tx.Exec(ctx, `INSERT INTO public.authority_source (tenant_id, item_key, payload) VALUES ($1::uuid, $2, 'seeded')`, fixture.tenant, fixture.key)
+			return err
+		})
+		if err != nil {
+			t.Fatalf("seed bounded-global fixture: %v", err)
+		}
+	}
+	return harness, runtime
+}
+
+func runBoundedGlobal(ctx context.Context, harness *authorityIntegrationHarness, isolation sql.IsolationLevel, options boundedGlobalOptions) error {
+	database, err := sql.Open("pgx", harness.migratorURL())
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+	return runBoundedGlobalWithDB(ctx, database, isolation, options)
+}
+
+func runBoundedGlobalWithDB(ctx context.Context, database *sql.DB, isolation sql.IsolationLevel, options boundedGlobalOptions) error {
+	transaction, err := database.BeginTx(ctx, &sql.TxOptions{Isolation: isolation})
+	if err != nil {
+		return err
+	}
+	defer transaction.Rollback() //nolint:errcheck -- primary operation is authoritative
+	for _, statement := range []string{"SET LOCAL search_path TO pg_catalog, public", "SET LOCAL row_security = on"} {
+		if _, err := transaction.ExecContext(ctx, statement); err != nil {
+			return err
+		}
+	}
+	var observedIsolation string
+	if err := transaction.QueryRowContext(ctx, `SELECT pg_catalog.current_setting('transaction_isolation')`).Scan(&observedIsolation); err != nil {
+		return err
+	}
+	if observedIsolation != "read committed" {
+		return errBoundedGlobalIsolation
+	}
+	if _, err := transaction.ExecContext(ctx, "SET LOCAL ROLE "+ownerRole); err != nil {
+		return err
+	}
+	var sessionUser, currentUser string
+	var ownerBypass bool
+	if err := transaction.QueryRowContext(ctx, `
+		SELECT session_user, current_user, role.rolbypassrls
+		FROM pg_catalog.pg_roles AS role WHERE role.rolname = current_user
+	`).Scan(&sessionUser, &currentUser, &ownerBypass); err != nil {
+		return err
+	}
+	if sessionUser != migratorRole || currentUser != ownerRole || ownerBypass {
+		return errors.New("bounded global owner identity failed")
+	}
+	if _, err := transaction.ExecContext(ctx, `LOCK TABLE public.authority_source IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return err
+	}
+	if options.afterLock != nil {
+		options.afterLock()
+	}
+	for _, statement := range []string{
+		`GRANT SELECT ON TABLE public.authority_source TO zapna_core_migrator`,
+		`GRANT SELECT, INSERT, UPDATE ON TABLE public.authority_target TO zapna_core_migrator`,
+		`SET LOCAL ROLE NONE`,
+	} {
+		if _, err := transaction.ExecContext(ctx, statement); err != nil {
+			return err
+		}
+	}
+	var bypass bool
+	if err := transaction.QueryRowContext(ctx, `
+		SELECT role.rolbypassrls FROM pg_catalog.pg_roles AS role
+		WHERE session_user = current_user AND role.rolname = current_user
+	`).Scan(&bypass); err != nil || !bypass {
+		return errors.New("bounded global migrator identity failed")
+	}
+	if _, err := transaction.ExecContext(ctx, `
+		INSERT INTO public.authority_target (tenant_id, item_key, payload)
+		SELECT tenant_id, item_key, payload FROM public.authority_source
+	`); err != nil {
+		return err
+	}
+	var parity bool
+	if err := transaction.QueryRowContext(ctx, `
+		SELECT NOT EXISTS (
+			(SELECT tenant_id, item_key FROM public.authority_source EXCEPT SELECT tenant_id, item_key FROM public.authority_target)
+			UNION ALL
+			(SELECT tenant_id, item_key FROM public.authority_target EXCEPT SELECT tenant_id, item_key FROM public.authority_source)
+		)
+	`).Scan(&parity); err != nil || !parity {
+		return errors.New("bounded global parity failed")
+	}
+	if options.failAfterData {
+		return errInjectedBoundedGlobal
+	}
+	for _, statement := range []string{
+		"SET LOCAL ROLE " + ownerRole,
+		`REVOKE SELECT ON TABLE public.authority_source FROM zapna_core_migrator`,
+		`REVOKE SELECT, INSERT, UPDATE ON TABLE public.authority_target FROM zapna_core_migrator`,
+		`CREATE FUNCTION public.authority_source_mirror_v1() RETURNS trigger
+			LANGUAGE plpgsql SET search_path = pg_catalog, public AS $function$
+			BEGIN
+				INSERT INTO public.authority_target (tenant_id, item_key, payload)
+				VALUES (NEW.tenant_id, NEW.item_key, NEW.payload)
+				ON CONFLICT (tenant_id, item_key) DO UPDATE SET payload = EXCLUDED.payload;
+				RETURN NEW;
+			END
+			$function$`,
+		`CREATE TRIGGER authority_source_continuous_coverage
+			AFTER INSERT OR UPDATE ON public.authority_source
+			FOR EACH ROW EXECUTE FUNCTION public.authority_source_mirror_v1()`,
+	} {
+		if _, err := transaction.ExecContext(ctx, statement); err != nil {
+			return err
+		}
+	}
+	return transaction.Commit()
+}
+
+func assertBoundedGlobalState(t *testing.T, harness *authorityIntegrationHarness, wantRows int, wantTrigger bool) {
+	t.Helper()
+	config, err := pgx.ParseConfig(harness.adminTargetURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	database, err := pgx.ConnectConfig(context.Background(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close(context.Background()) //nolint:errcheck -- assertions are authoritative
+	var rows int
+	var trigger bool
+	var sourceSelect, targetSelect, targetInsert, targetUpdate bool
+	err = database.QueryRow(context.Background(), `
+		SELECT
+			(SELECT pg_catalog.count(*) FROM public.authority_target),
+			EXISTS (SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid = 'public.authority_source'::pg_catalog.regclass AND tgname = 'authority_source_continuous_coverage' AND NOT tgisinternal),
+			pg_catalog.has_table_privilege('zapna_core_migrator', 'public.authority_source', 'SELECT'),
+			pg_catalog.has_table_privilege('zapna_core_migrator', 'public.authority_target', 'SELECT'),
+			pg_catalog.has_table_privilege('zapna_core_migrator', 'public.authority_target', 'INSERT'),
+			pg_catalog.has_table_privilege('zapna_core_migrator', 'public.authority_target', 'UPDATE')
+	`).Scan(&rows, &trigger, &sourceSelect, &targetSelect, &targetInsert, &targetUpdate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows != wantRows || trigger != wantTrigger || sourceSelect || targetSelect || targetInsert || targetUpdate {
+		t.Fatalf("bounded-global state rows=%d trigger=%t temporary_acl=%t/%t/%t/%t", rows, trigger, sourceSelect, targetSelect, targetInsert, targetUpdate)
+	}
+}
+
+func assertBoundedKeySetsEqual(t *testing.T, harness *authorityIntegrationHarness) {
+	t.Helper()
+	config, err := pgx.ParseConfig(harness.adminTargetURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	database, err := pgx.ConnectConfig(context.Background(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close(context.Background()) //nolint:errcheck -- assertion is authoritative
+	var equal bool
+	if err := database.QueryRow(context.Background(), `
+		SELECT NOT EXISTS (
+			(SELECT tenant_id, item_key FROM public.authority_source EXCEPT SELECT tenant_id, item_key FROM public.authority_target)
+			UNION ALL
+			(SELECT tenant_id, item_key FROM public.authority_target EXCEPT SELECT tenant_id, item_key FROM public.authority_source)
+		)
+	`).Scan(&equal); err != nil || !equal {
+		t.Fatalf("bounded key sets equal=%t, err=%v", equal, err)
+	}
+}
+
+func waitForApplicationLock(t *testing.T, harness *authorityIntegrationHarness, applicationName string) {
+	t.Helper()
+	config, err := pgx.ParseConfig(harness.adminTargetURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	database, err := pgx.ConnectConfig(context.Background(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close(context.Background()) //nolint:errcheck -- wait assertion is authoritative
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		var waiting bool
+		if err := database.QueryRow(context.Background(), `
+			SELECT coalesce(pg_catalog.bool_or(wait_event_type = 'Lock'), false)
+			FROM pg_catalog.pg_stat_activity
+			WHERE datname = $1 AND application_name = $2
+		`, harness.databaseName, applicationName).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("%s did not wait on the source lock", applicationName)
+}
+
+func setTenantGUCs(t *testing.T, transaction pgx.Tx, tenantID string) {
+	t.Helper()
+	for key, value := range map[string]string{
+		"app.tenant_id": tenantID, "app.request_id": "90000000-0000-4000-8000-000000000006", "app.actor_id": "integration:v2-004",
+	} {
+		if _, err := transaction.Exec(context.Background(), `SELECT pg_catalog.set_config($1, $2, true)`, key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func withIntegrationApplicationName(t *testing.T, raw, applicationName string) string {
+	t.Helper()
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := parsed.Query()
+	query.Set("application_name", applicationName)
+	parsed.RawQuery = query.Encode()
+	return parsed.String()
+}
+
+func newAuthorityIntegrationHarness(t *testing.T, hostile bool) *authorityIntegrationHarness {
+	t.Helper()
+	clusterURL := strings.TrimSpace(os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL"))
+	if clusterURL == "" {
+		t.Fatal("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
+	}
+	clusterConfig, err := pgx.ParseConfig(clusterURL)
+	if err != nil {
+		t.Fatalf("parse authority cluster URL: %v", err)
+	}
+	suffix := randomIntegrationHex(t, 12)
+	migrationDirectory, err := filepath.Abs(filepath.Join("..", "..", "migrations"))
+	if err != nil {
+		t.Fatalf("resolve migrations: %v", err)
+	}
+	harness := &authorityIntegrationHarness{
+		clusterConfig: clusterConfig, databaseName: "zapna_it_" + randomIntegrationHex(t, 16),
+		siblingDatabaseName: "zapna_sibling_" + suffix,
+		applicationRole:     "zapna_it_app_" + suffix,
+		applicationPassword: randomIntegrationHex(t, 24),
+		migratorPassword:    randomIntegrationHex(t, 24),
+		migrationDirectory:  migrationDirectory,
+		evidenceDirectory:   t.TempDir(),
+	}
+	ctx := context.Background()
+	admin, err := pgx.ConnectConfig(ctx, clusterConfig)
+	if err != nil {
+		t.Fatalf("connect authority cluster: %v", err)
+	}
+	defer admin.Close(ctx) //nolint:errcheck -- setup failure is authoritative
+	for _, statement := range []string{
+		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_core_runtime') THEN CREATE ROLE zapna_core_runtime; END IF; END $$`,
+		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_import_parser_raw_executor') THEN CREATE ROLE zapna_import_parser_raw_executor; END IF; END $$`,
+		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_import_parser_maintenance') THEN CREATE ROLE zapna_import_parser_maintenance; END IF; END $$`,
+		`ALTER ROLE zapna_core_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT`,
+		`ALTER ROLE zapna_import_parser_raw_executor NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT`,
+		`ALTER ROLE zapna_import_parser_maintenance NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT`,
+		"CREATE ROLE " + quoteIdentifier(harness.applicationRole) + " LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION INHERIT PASSWORD " + quoteLiteral(harness.applicationPassword),
+		"GRANT zapna_core_runtime TO " + quoteIdentifier(harness.applicationRole) + " WITH ADMIN FALSE, INHERIT TRUE, SET FALSE",
+		"CREATE DATABASE " + quoteIdentifier(harness.databaseName) + " OWNER " + quoteIdentifier(harness.applicationRole),
+		"CREATE DATABASE " + quoteIdentifier(harness.siblingDatabaseName),
+		"GRANT CONNECT ON DATABASE " + quoteIdentifier(harness.siblingDatabaseName) + " TO PUBLIC",
+	} {
+		if _, err := admin.Exec(ctx, statement); err != nil {
+			t.Fatalf("prepare authority baseline: %v", err)
+		}
+	}
+	t.Cleanup(func() { harness.cleanup(t) })
+	legacy, err := sql.Open("pgx", harness.applicationURL())
+	if err != nil {
+		t.Fatalf("open legacy baseline: %v", err)
+	}
+	legacy.SetMaxOpenConns(1)
+	legacy.SetMaxIdleConns(1)
+	if _, err := legacy.ExecContext(ctx, "ALTER SCHEMA public OWNER TO "+quoteIdentifier(harness.applicationRole)); err != nil {
+		_ = legacy.Close()
+		t.Fatalf("establish legacy schema owner: %v", err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatalf("close legacy baseline: %v", err)
+	}
+	if err := PrepareLegacyBaselineForFixture(ctx, harness.applicationURL(), harness.migrationDirectory); err != nil {
+		t.Fatalf("apply accepted legacy baseline: %v", err)
+	}
+	if hostile {
+		harness.makeRoleAndSettingStateHostile(t, admin)
+	}
+	return harness
+}
+
+func (h *authorityIntegrationHarness) makeRoleAndSettingStateHostile(t *testing.T, admin *pgx.Conn) {
+	t.Helper()
+	ctx := context.Background()
+	staleRole := "zapna_stale_" + strings.TrimPrefix(h.siblingDatabaseName, "zapna_sibling_")
+	for _, statement := range []string{
+		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_core_owner') THEN CREATE ROLE zapna_core_owner; END IF; END $$`,
+		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_core_migrator') THEN CREATE ROLE zapna_core_migrator; END IF; END $$`,
+		`ALTER ROLE zapna_core_owner LOGIN BYPASSRLS INHERIT`,
+		`ALTER ROLE zapna_core_migrator LOGIN BYPASSRLS INHERIT PASSWORD ` + quoteLiteral(h.migratorPassword),
+		"CREATE ROLE " + quoteIdentifier(staleRole) + " NOLOGIN NOBYPASSRLS",
+		"GRANT zapna_core_migrator TO " + quoteIdentifier(staleRole) + " WITH ADMIN TRUE, INHERIT TRUE, SET TRUE",
+		"GRANT zapna_import_parser_maintenance TO " + quoteIdentifier(h.applicationRole) + " WITH ADMIN FALSE, INHERIT TRUE, SET TRUE",
+		`ALTER ROLE zapna_core_migrator SET default_transaction_isolation = 'serializable'`,
+		"ALTER ROLE " + quoteIdentifier(h.applicationRole) + " IN DATABASE " + quoteIdentifier(h.databaseName) + " SET search_path = public",
+		"ALTER DATABASE " + quoteIdentifier(h.databaseName) + " SET default_transaction_isolation = 'repeatable read'",
+	} {
+		if _, err := admin.Exec(ctx, statement); err != nil {
+			t.Fatalf("prepare hostile role state: %v", err)
+		}
+	}
+}
+
+func (h *authorityIntegrationHarness) authorityConfig() AuthorityConfig {
+	return AuthorityConfig{
+		AdminDatabaseURL: h.adminTargetURL(), MigratorPassword: h.migratorPassword, ApplicationRole: h.applicationRole,
+		CandidateSHA: integrationCandidateSHA, ReleaseID: "integration-authority",
+		EvidenceHashSalt: strings.Repeat("i", 32), EvidenceOut: filepath.Join(h.evidenceDirectory, "authority.json"),
+	}
+}
+
+func (h *authorityIntegrationHarness) applicationURL() string {
+	return integrationConnectionString(h.clusterConfig, h.databaseName, h.applicationRole, h.applicationPassword)
+}
+
+func (h *authorityIntegrationHarness) migratorURL() string {
+	return integrationConnectionString(h.clusterConfig, h.databaseName, migratorRole, h.migratorPassword)
+}
+
+func (h *authorityIntegrationHarness) adminTargetURL() string {
+	return integrationConnectionString(h.clusterConfig, h.databaseName, h.clusterConfig.User, h.clusterConfig.Password)
+}
+
+func (h *authorityIntegrationHarness) cleanup(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	admin, err := pgx.ConnectConfig(ctx, h.clusterConfig)
+	if err != nil {
+		t.Errorf("connect authority cleanup: %v", err)
+		return
+	}
+	defer admin.Close(ctx) //nolint:errcheck -- cleanup assertions report statements
+	for _, database := range []string{h.databaseName, h.siblingDatabaseName} {
+		_, _ = admin.Exec(ctx, `SELECT pg_catalog.pg_terminate_backend(pid) FROM pg_catalog.pg_stat_activity WHERE datname = $1 AND pid <> pg_catalog.pg_backend_pid()`, database)
+		if _, err := admin.Exec(ctx, "DROP DATABASE IF EXISTS "+quoteIdentifier(database)); err != nil {
+			t.Errorf("drop integration database: %v", err)
+		}
+	}
+	staleRole := "zapna_stale_" + strings.TrimPrefix(h.siblingDatabaseName, "zapna_sibling_")
+	for _, role := range []string{h.applicationRole, staleRole} {
+		_, _ = admin.Exec(ctx, "DROP OWNED BY "+quoteIdentifier(role))
+		if _, err := admin.Exec(ctx, "DROP ROLE IF EXISTS "+quoteIdentifier(role)); err != nil {
+			t.Errorf("drop integration role: %v", err)
+		}
+	}
+}
+
+func assertAuthorityCatalogContract(t *testing.T, harness *authorityIntegrationHarness) {
+	t.Helper()
+	database, err := sql.Open("pgx", harness.migratorURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	ctx := context.Background()
+	for _, statement := range []string{
+		"SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED",
+		"SET search_path TO pg_catalog, public",
+		"SET row_security = on",
+	} {
+		if _, err := database.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("establish catalog assertion session: %v", err)
+		}
+	}
+	snapshot, err := loadMigrationSnapshot(ctx, database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateMigrationSnapshot(snapshot, migrationPhaseAuthenticated); err != nil {
+		t.Fatalf("catalog contract: %v", err)
+	}
+	if _, err := database.ExecContext(ctx, "SET ROLE "+ownerRole); err != nil {
+		t.Fatalf("assume owner for Goose version assertion: %v", err)
+	}
+	var version int64
+	if err := database.QueryRowContext(ctx, `SELECT pg_catalog.max(version_id) FILTER (WHERE is_applied) FROM public.goose_db_version`).Scan(&version); err != nil || version != cutoverVersion {
+		t.Fatalf("goose version = %d, err=%v", version, err)
+	}
+	if _, err := database.ExecContext(ctx, "RESET ROLE"); err != nil {
+		t.Fatalf("reset owner after Goose version assertion: %v", err)
+	}
+	var bypassOwnedSecurityDefiners int
+	if err := database.QueryRowContext(ctx, `
+		SELECT pg_catalog.count(*)
+		FROM pg_catalog.pg_proc AS procedure
+		JOIN pg_catalog.pg_roles AS owner ON owner.oid = procedure.proowner
+		WHERE procedure.prosecdef AND owner.rolbypassrls
+	`).Scan(&bypassOwnedSecurityDefiners); err != nil || bypassOwnedSecurityDefiners != 0 {
+		t.Fatalf("bypass-owned security definers = %d, err=%v", bypassOwnedSecurityDefiners, err)
+	}
+}
+
+func authorityStateFingerprint(t *testing.T, harness *authorityIntegrationHarness) string {
+	t.Helper()
+	ctx := context.Background()
+	config, err := pgx.ParseConfig(harness.adminTargetURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	database, err := pgx.ConnectConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close(ctx) //nolint:errcheck -- fingerprint error is authoritative
+	var fingerprint string
+	err = database.QueryRow(ctx, `
+		SELECT pg_catalog.jsonb_build_object(
+			'database', (
+				SELECT pg_catalog.jsonb_build_array(pg_catalog.pg_get_userbyid(datdba), COALESCE(datacl::text, ''))
+				FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()
+			),
+			'schema', (
+				SELECT pg_catalog.jsonb_build_array(pg_catalog.pg_get_userbyid(nspowner), COALESCE(nspacl::text, ''))
+				FROM pg_catalog.pg_namespace WHERE nspname = 'public'
+			),
+			'roles', (
+				SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(
+					rolname, rolcanlogin, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole, rolreplication, rolinherit
+				) ORDER BY rolname), '[]'::jsonb)
+				FROM pg_catalog.pg_roles
+				WHERE rolname IN ('zapna_core_owner', 'zapna_core_migrator', 'zapna_core_runtime',
+					'zapna_import_parser_raw_executor', 'zapna_import_parser_maintenance', $1)
+					OR rolname LIKE 'zapna_stale_%'
+			),
+			'memberships', (
+				SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(
+					role.rolname, member.rolname, membership.admin_option, membership.inherit_option, membership.set_option
+				) ORDER BY role.rolname, member.rolname), '[]'::jsonb)
+				FROM pg_catalog.pg_auth_members AS membership
+				JOIN pg_catalog.pg_roles AS role ON role.oid = membership.roleid
+				JOIN pg_catalog.pg_roles AS member ON member.oid = membership.member
+				WHERE role.rolname IN ('zapna_core_owner', 'zapna_core_migrator', 'zapna_core_runtime',
+					'zapna_import_parser_raw_executor', 'zapna_import_parser_maintenance', $1)
+					OR member.rolname IN ('zapna_core_owner', 'zapna_core_migrator', 'zapna_core_runtime',
+					'zapna_import_parser_raw_executor', 'zapna_import_parser_maintenance', $1)
+				),
+			'settings', (
+				SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(
+					COALESCE(role.rolname, ''), COALESCE(target.datname, ''), setting.setconfig::text
+				) ORDER BY COALESCE(role.rolname, ''), COALESCE(target.datname, '')), '[]'::jsonb)
+				FROM pg_catalog.pg_db_role_setting AS setting
+				LEFT JOIN pg_catalog.pg_roles AS role ON role.oid = setting.setrole
+				LEFT JOIN pg_catalog.pg_database AS target ON target.oid = setting.setdatabase
+				WHERE role.rolname IN ('zapna_core_owner', 'zapna_core_migrator', 'zapna_core_runtime',
+					'zapna_import_parser_raw_executor', 'zapna_import_parser_maintenance', $1)
+					OR target.datname = pg_catalog.current_database()
+			),
+			'relations', (
+				SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(
+					class.relname, class.relkind, pg_catalog.pg_get_userbyid(class.relowner), COALESCE(class.relacl::text, '')
+				) ORDER BY class.relname, class.relkind), '[]'::jsonb)
+				FROM pg_catalog.pg_class AS class
+				JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
+				WHERE namespace.nspname = 'public'
+			),
+			'functions', (
+				SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(
+					pg_catalog.format('%I.%I(%s)', namespace.nspname, procedure.proname, pg_catalog.pg_get_function_identity_arguments(procedure.oid)),
+					owner.rolname, procedure.prosecdef, procedure.prokind, pg_catalog.pg_get_functiondef(procedure.oid),
+					COALESCE(procedure.proconfig::text, ''), COALESCE(procedure.proacl::text, '')
+				) ORDER BY procedure.oid), '[]'::jsonb)
+				FROM pg_catalog.pg_proc AS procedure
+				JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = procedure.pronamespace
+				JOIN pg_catalog.pg_roles AS owner ON owner.oid = procedure.proowner
+				WHERE namespace.nspname = 'public'
+			),
+			'version', (SELECT pg_catalog.max(version_id) FILTER (WHERE is_applied) FROM public.goose_db_version)
+		)::text
+	`, harness.applicationRole).Scan(&fingerprint)
+	if err != nil {
+		t.Fatalf("capture authority state fingerprint: %v", err)
+	}
+	return fingerprint
+}
+
+func assertLoginPassword(t *testing.T, harness *authorityIntegrationHarness, password string, wantSuccess bool) {
+	t.Helper()
+	database, err := sql.Open("pgx", integrationConnectionString(harness.clusterConfig, harness.databaseName, migratorRole, password))
+	if err != nil {
+		t.Fatal(err)
+	}
+	database.SetMaxOpenConns(1)
+	database.SetMaxIdleConns(0)
+	err = database.PingContext(context.Background())
+	_ = database.Close()
+	if (err == nil) != wantSuccess {
+		t.Fatalf("migrator credential success=%t, want %t", err == nil, wantSuccess)
+	}
+}
+
+func execAuthorityAdmin(t *testing.T, harness *authorityIntegrationHarness, statement string) {
+	t.Helper()
+	config, err := pgx.ParseConfig(harness.adminTargetURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	database, err := pgx.ConnectConfig(context.Background(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close(context.Background()) //nolint:errcheck -- statement error is authoritative
+	if _, err := database.Exec(context.Background(), statement); err != nil {
+		t.Fatalf("mutate authority preflight fixture: %v", err)
+	}
+}
+
+func assertRuntimeStockContinuityAndAuthorityIsolation(t *testing.T, harness *authorityIntegrationHarness) {
+	t.Helper()
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, harness.applicationURL())
+	if err != nil {
+		t.Fatalf("open runtime pool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	tenantA := authorityStockFixture{
+		tenantID: "10000000-0000-4000-8000-000000000001", storeID: "20000000-0000-4000-8000-000000000001",
+		outletID: "30000000-0000-4000-8000-000000000001", categoryID: "40000000-0000-4000-8000-000000000001",
+		productID: "50000000-0000-4000-8000-000000000001", listingID: "60000000-0000-4000-8000-000000000001",
+		stockID: "70000000-0000-4000-8000-000000000001", importID: "80000000-0000-4000-8000-000000000001",
+	}
+	tenantB := authorityStockFixture{
+		tenantID: "10000000-0000-4000-8000-000000000002", storeID: "20000000-0000-4000-8000-000000000002",
+		outletID: "30000000-0000-4000-8000-000000000002", categoryID: "40000000-0000-4000-8000-000000000002",
+		productID: "50000000-0000-4000-8000-000000000002", listingID: "60000000-0000-4000-8000-000000000002",
+		stockID: "70000000-0000-4000-8000-000000000002", importID: "80000000-0000-4000-8000-000000000002",
+	}
+	seedAuthorityStockFixture(t, ctx, pool, tenantA)
+	seedAuthorityStockFixture(t, ctx, pool, tenantB)
+	for _, fixture := range []authorityStockFixture{tenantA, tenantB} {
+		err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+			TenantID: fixture.tenantID, RequestID: "90000000-0000-4000-8000-000000000001", ActorID: "integration:v2-004",
+		}, func(ctx context.Context, tx coredb.Tx) error {
+			var visible int
+			if err := tx.QueryRow(ctx, `SELECT pg_catalog.count(*) FROM public.stock_snapshot`).Scan(&visible); err != nil {
+				return err
+			}
+			if visible != 1 {
+				return errors.New("tenant runtime visibility drifted")
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("tenant runtime continuity: %v", err)
+		}
+	}
+	var withoutContext int
+	if err := pool.QueryRow(ctx, `SELECT pg_catalog.count(*) FROM public.stock_snapshot`).Scan(&withoutContext); err != nil || withoutContext != 0 {
+		t.Fatalf("stock rows without tenant context = %d, err=%v", withoutContext, err)
+	}
+	err = coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: tenantA.tenantID, RequestID: "90000000-0000-4000-8000-000000000002", ActorID: "integration:v2-004",
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO public.stock_snapshot (
+				tenant_id, store_id, outlet_id, stock_snapshot_id, listing_id,
+				quantity_available, stock_state, source_import_run_id, freshness_at
+			) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '1.000', 'in_stock', $6::uuid, now())
+		`, tenantB.tenantID, tenantB.storeID, tenantB.outletID, "70000000-0000-4000-8000-000000000003", tenantB.listingID, tenantB.importID)
+		return err
+	})
+	if err == nil {
+		t.Fatal("cross-tenant runtime stock insert succeeded")
+	}
+	for _, statement := range []string{
+		`CREATE TABLE public.runtime_must_not_create (id integer)`,
+		`ALTER TABLE public.stock_snapshot ADD COLUMN runtime_must_not_alter integer`,
+		`SET ROLE zapna_core_runtime`,
+		`SET ROLE zapna_core_owner`,
+		`SET ROLE zapna_core_migrator`,
+	} {
+		if _, err := pool.Exec(ctx, statement); err == nil {
+			t.Fatalf("runtime authority escape succeeded")
+		}
+	}
+	migrator, err := sql.Open("pgx", harness.migratorURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer migrator.Close()
+	if _, err := migrator.ExecContext(ctx, "SET ROLE "+ownerRole); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrator.ExecContext(ctx, `CREATE TABLE public.authority_owned_probe (id integer)`); err != nil {
+		t.Fatalf("create owner probe: %v", err)
+	}
+	if _, err := migrator.ExecContext(ctx, "RESET ROLE"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `ALTER TABLE public.authority_owned_probe ADD COLUMN forbidden integer`); err == nil {
+		t.Fatal("runtime altered owner-created object")
+	}
+}
+
+type authorityStockFixture struct {
+	tenantID, storeID, outletID, categoryID, productID, listingID, stockID, importID string
+}
+
+func seedAuthorityStockFixture(t *testing.T, ctx context.Context, pool *pgxpool.Pool, fixture authorityStockFixture) {
+	t.Helper()
+	err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: fixture.tenantID, RequestID: "90000000-0000-4000-8000-000000000003", ActorID: "integration:v2-004",
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		for _, statement := range []struct {
+			query string
+			args  []any
+		}{
+			{`INSERT INTO public.store (tenant_id, store_id, name, status) VALUES ($1::uuid, $2::uuid, 'Authority store', 'active')`, []any{fixture.tenantID, fixture.storeID}},
+			{`INSERT INTO public.outlet (tenant_id, store_id, outlet_id, name, status) VALUES ($1::uuid, $2::uuid, $3::uuid, 'Authority outlet', 'active')`, []any{fixture.tenantID, fixture.storeID, fixture.outletID}},
+			{`INSERT INTO public.category (tenant_id, store_id, outlet_id, category_id, display_name, status) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'Authority category', 'active')`, []any{fixture.tenantID, fixture.storeID, fixture.outletID, fixture.categoryID}},
+			{`INSERT INTO public.product (tenant_id, store_id, outlet_id, product_id, display_name, pack_size, unit_of_measure, status) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'Authority product', '1', 'each', 'published')`, []any{fixture.tenantID, fixture.storeID, fixture.outletID, fixture.productID}},
+			{`INSERT INTO public.listing (tenant_id, store_id, outlet_id, listing_id, product_id, category_id, mrp_paise, selling_price_paise, is_orderable, status, source_import_run_id) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, 1000, 900, true, 'published', $7::uuid)`, []any{fixture.tenantID, fixture.storeID, fixture.outletID, fixture.listingID, fixture.productID, fixture.categoryID, fixture.importID}},
+			{`INSERT INTO public.stock_snapshot (tenant_id, store_id, outlet_id, stock_snapshot_id, listing_id, quantity_available, stock_state, source_import_run_id, freshness_at) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '5.000', 'in_stock', $6::uuid, now())`, []any{fixture.tenantID, fixture.storeID, fixture.outletID, fixture.stockID, fixture.listingID, fixture.importID}},
+		} {
+			if _, err := tx.Exec(ctx, statement.query, statement.args...); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("seed runtime stock fixture: %v", err)
+	}
+}
+
+func integrationConnectionString(base *pgx.ConnConfig, database, user, password string) string {
+	parsed, err := url.Parse(base.ConnString())
+	if err != nil {
+		panic(err)
+	}
+	parsed.User = url.UserPassword(user, password)
+	parsed.Path = "/" + url.PathEscape(database)
+	parsed.RawPath = ""
+	return parsed.String()
+}
+
+func randomIntegrationHex(t *testing.T, size int) string {
+	t.Helper()
+	value := make([]byte, size)
+	if _, err := rand.Read(value); err != nil {
+		t.Fatal(err)
+	}
+	return hex.EncodeToString(value)
+}
+
+var errInjectedAuthorityMutation = errors.New("injected authority mutation failure")

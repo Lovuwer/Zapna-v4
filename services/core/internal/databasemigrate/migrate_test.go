@@ -1,0 +1,261 @@
+package databasemigrate
+
+import (
+	"errors"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+func TestMigrationConfigRequiresDedicatedValidatedInputs(t *testing.T) {
+	valid := MigrationConfig{
+		DatabaseURL:        "postgres://zapna_core_migrator:secret@db.example/zapna?sslmode=require",
+		MigrationDirectory: t.TempDir(), CandidateSHA: strings.Repeat("a", 40), ReleaseID: "release-1",
+		EvidenceHashSalt: "0123456789abcdef0123456789abcdef", EvidenceOut: filepath.Join(t.TempDir(), "migration.json"),
+	}
+	if err := valid.validate(); err != nil {
+		t.Fatalf("valid config rejected: %v", err)
+	}
+	for _, mutate := range []func(*MigrationConfig){
+		func(c *MigrationConfig) { c.DatabaseURL = "" },
+		func(c *MigrationConfig) { c.MigrationDirectory = "." },
+		func(c *MigrationConfig) { c.CandidateSHA = "candidate" },
+		func(c *MigrationConfig) { c.ReleaseID = "release id" },
+		func(c *MigrationConfig) { c.EvidenceHashSalt = "short" },
+		func(c *MigrationConfig) { c.EvidenceOut = "relative.json" },
+		func(c *MigrationConfig) { c.DatabaseURL += "&options=-crole%3Dzapna_core_owner" },
+	} {
+		config := valid
+		mutate(&config)
+		if err := config.validate(); err == nil {
+			t.Fatalf("invalid config accepted: %#v", config)
+		}
+	}
+}
+
+func TestMigrationPreflightUsesOneCatalogQuery(t *testing.T) {
+	parsed, err := parser.ParseFile(token.NewFileSet(), "authority.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queryCalls := 0
+	for _, declaration := range parsed.Decls {
+		function, ok := declaration.(*ast.FuncDecl)
+		if !ok || function.Name.Name != "loadMigrationSnapshot" {
+			continue
+		}
+		ast.Inspect(function.Body, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			selector, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			identifier, identifierOK := selector.X.(*ast.Ident)
+			if identifierOK && identifier.Name == "database" && (selector.Sel.Name == "QueryRowContext" || selector.Sel.Name == "QueryContext") {
+				queryCalls++
+			}
+			return true
+		})
+	}
+	if queryCalls != 1 {
+		t.Fatalf("loadMigrationSnapshot catalog round trips = %d, want exactly one", queryCalls)
+	}
+	if strings.Count(migrationSnapshotQuery, "pg_catalog.") < 40 {
+		t.Fatal("single snapshot query does not keep catalog references explicitly qualified")
+	}
+}
+
+func TestSiblingDatabaseURLPreservesCredentialsAndRejectsStartupAuthority(t *testing.T) {
+	raw := "postgres://zapna_core_migrator:opaque@db.example:5432/target?sslmode=require&application_name=core-migrate"
+	got, err := siblingDatabaseURL(raw, "sibling-db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "postgres://zapna_core_migrator:opaque@db.example:5432/sibling-db?application_name=core-migrate&connect_timeout=2&sslmode=require" {
+		t.Fatalf("sibling URL = %q", got)
+	}
+	if _, err := siblingDatabaseURL(raw+"&role=zapna_core_owner", "sibling"); err == nil {
+		t.Fatal("startup role was accepted")
+	}
+	if _, err := siblingDatabaseURL(raw, ""); err == nil {
+		t.Fatal("empty sibling was accepted")
+	}
+}
+
+func TestAuthenticationDenialClassificationRejectsDatabaseACLAndNetworkFailures(t *testing.T) {
+	if !isAuthenticationDenied(&pgconn.PgError{Code: "28000"}) || !isAuthenticationDenied(&pgconn.PgError{Code: "28P01"}) {
+		t.Fatal("authentication denial was not recognized")
+	}
+	if isAuthenticationDenied(&pgconn.PgError{Code: "42501"}) {
+		t.Fatal("database ACL denial masqueraded as authentication isolation")
+	}
+	if isAuthenticationDenied(errors.New("connection refused")) {
+		t.Fatal("network failure masqueraded as authentication isolation")
+	}
+}
+
+func TestEndpointHashIsSaltedAndNeverReturnsEndpointText(t *testing.T) {
+	first := endpointHash("postgres://user:secret@db.example/zapna", "salt-one-0123456789abcdef")
+	second := endpointHash("postgres://user:secret@db.example/zapna", "salt-two-0123456789abcdef")
+	if first == second || !hex64Pattern.MatchString(first) || strings.Contains(first, "db.example") {
+		t.Fatalf("endpoint hashes first=%q second=%q", first, second)
+	}
+}
+
+func TestEvidenceFailureClassificationIsExact(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		err       error
+		committed bool
+		migration bool
+		want      string
+	}{
+		{name: "preflight", err: errors.New("preflight"), want: "preflight_failed"},
+		{name: "connection boundary", err: errConnectionBoundaryContract, want: "connection_boundary_failed"},
+		{name: "database", err: errDatabaseOperation, want: "database_failed"},
+		{name: "postflight", err: errPostflightContract, want: "postflight_failed"},
+		{name: "authority committed", err: errPostflightContract, committed: true, want: "committed_evidence_pending"},
+		{name: "migration committed", err: errPostflightContract, committed: true, migration: true, want: "migration_committed_evidence_pending"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := classifyFailure(test.err, test.committed, test.migration); got != test.want {
+				t.Fatalf("classifyFailure = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestGooseEntrypointsUseMigrationAuthority(t *testing.T) {
+	coreRoot := filepath.Clean(filepath.Join("..", ".."))
+	var violations []string
+	err := filepath.WalkDir(coreRoot, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			if entry.Name() == "vendor" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if filepath.Ext(path) != ".go" {
+			return nil
+		}
+		relative, err := filepath.Rel(coreRoot, path)
+		if err != nil {
+			return err
+		}
+		relative = filepath.ToSlash(relative)
+		parsed, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			return err
+		}
+		aliases := map[string]bool{}
+		for _, imported := range parsed.Imports {
+			if strings.Trim(imported.Path.Value, `"`) != "github.com/pressly/goose/v3" {
+				continue
+			}
+			alias := "goose"
+			if imported.Name != nil {
+				alias = imported.Name.Name
+			}
+			if alias == "." {
+				violations = append(violations, relative+": dot-imported Goose")
+				continue
+			}
+			aliases[alias] = true
+		}
+		ast.Inspect(parsed, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			selector, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			identifier, ok := selector.X.(*ast.Ident)
+			if !ok || !aliases[identifier.Name] || !isGooseUpSelector(selector.Sel.Name) {
+				return true
+			}
+			if gooseEntrypointAllowed(relative, selector.Sel.Name, call.Args) {
+				return true
+			}
+			violations = append(violations, fmt.Sprintf("%s: unauthorized goose.%s", relative, selector.Sel.Name))
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(violations) != 0 {
+		t.Fatalf("Goose entrypoint gate failed:\n%s", strings.Join(violations, "\n"))
+	}
+}
+
+func isGooseUpSelector(selector string) bool {
+	switch selector {
+	case "Up", "UpContext", "UpTo", "UpToContext", "Run", "RunContext":
+		return true
+	default:
+		return false
+	}
+}
+
+func gooseEntrypointAllowed(path, selector string, args []ast.Expr) bool {
+	switch path {
+	case "internal/databasemigrate/migrate.go":
+		return selector == "UpContext" || selector == "UpToContext"
+	case "internal/databasemigrate/authority_integration_test.go":
+		return selector == "UpToContext" && boundedGooseVersion(args, "cutoverVersion")
+	case "internal/testsupport/integrationdb/postgres.go":
+		return selector == "UpToContext" && boundedGooseVersion(args, "baselineVersion")
+	case "internal/authstepup/security_event_integration_test.go":
+		return selector == "UpTo" && boundedGooseVersion(args, "")
+	case "internal/fulfilmentwindows/store_integration_test.go":
+		// The explicit baseline-plus-V2-071 fixture uses only local versions 1..39.
+		return selector == "UpTo" && exactGooseVersion(args, 39)
+	default:
+		return false
+	}
+}
+
+func exactGooseVersion(args []ast.Expr, accepted int64) bool {
+	if len(args) == 0 {
+		return false
+	}
+	literal, ok := args[len(args)-1].(*ast.BasicLit)
+	if !ok || literal.Kind != token.INT {
+		return false
+	}
+	value, err := strconv.ParseInt(literal.Value, 10, 64)
+	return err == nil && value == accepted
+}
+
+func boundedGooseVersion(args []ast.Expr, acceptedIdentifier string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	version := args[len(args)-1]
+	if identifier, ok := version.(*ast.Ident); ok {
+		return acceptedIdentifier != "" && identifier.Name == acceptedIdentifier
+	}
+	literal, ok := version.(*ast.BasicLit)
+	if !ok || literal.Kind != token.INT {
+		return false
+	}
+	value, err := strconv.ParseInt(literal.Value, 10, 64)
+	return err == nil && value <= cutoverVersion
+}

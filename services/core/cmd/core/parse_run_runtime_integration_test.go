@@ -4,55 +4,31 @@ package main
 
 import (
 	"context"
-	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/riverqueue/river/riverdriver/riverpgxv5"
-	"github.com/riverqueue/river/rivermigrate"
-	"github.com/zapna/core/internal/databasemigrate"
+	"github.com/zapna/core/internal/testsupport/integrationdb"
 	"github.com/zapna/core/internal/uploads"
 )
 
 func TestProductionImportParseWorkerRuntimeBuildsSharedClientAndStopsBeforeClose(t *testing.T) {
-	dsn := strings.TrimSpace(os.Getenv("ZAPNA_TEST_DATABASE_URL"))
-	migratorDSN := strings.TrimSpace(os.Getenv("ZAPNA_TEST_MIGRATOR_DATABASE_URL"))
-	if dsn == "" || migratorDSN == "" || dsn == migratorDSN {
-		t.Fatal("distinct ZAPNA_TEST_MIGRATOR_DATABASE_URL and ZAPNA_TEST_DATABASE_URL are required for the Plan 11 production runtime test")
-	}
 	ctx := context.Background()
 	migrationDir, err := filepath.Abs(filepath.Join("..", "..", "migrations"))
 	if err != nil {
 		t.Fatalf("resolve migration directory: %v", err)
 	}
-	if err := databasemigrate.Up(ctx, migratorDSN, migrationDir); err != nil {
-		t.Fatalf("apply repository migrations: %v", err)
-	}
-	migratorPool, err := pgxpool.New(ctx, migratorDSN)
+	pool, cleanup, err := integrationdb.OpenMigrated(ctx, "", migrationDir, "parse-runtime")
 	if err != nil {
-		t.Fatalf("open migrator database: %v", err)
-	}
-	migrator, err := rivermigrate.New(riverpgxv5.New(migratorPool), nil)
-	if err != nil {
-		migratorPool.Close()
-		t.Fatalf("construct official River migrator: %v", err)
-	}
-	if _, err := migrator.Migrate(ctx, rivermigrate.DirectionUp, nil); err != nil {
-		migratorPool.Close()
-		t.Fatalf("apply official River schema: %v", err)
-	}
-	migratorPool.Close()
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatalf("open runtime database: %v", err)
+		t.Fatalf("allocate parse runtime database: %v", err)
 	}
 	closed := false
 	t.Cleanup(func() {
 		if !closed {
 			pool.Close()
+		}
+		if err := cleanup(context.Background()); err != nil {
+			t.Errorf("clean parse runtime database: %v", err)
 		}
 	})
 	uploadStore := uploads.NewPostgresUploadStore(pool)

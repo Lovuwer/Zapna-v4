@@ -5,13 +5,25 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { register } from "node:module";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse, stringify } from "yaml";
 
-import { verifyComposeModel } from "./upload-rc-stack.ts";
-import { uploadRCCaddyFailureMarker, uploadRCCoreSyntheticRuntimeEnvironment, uploadRCDeploymentSecretEnvironment, uploadRCImages, uploadRCProductionServices, uploadRCRequiredServices, uploadRCS3Endpoint, uploadRCSeaweedHealthcheck, uploadRCServiceSecretMounts, uploadRCStorageIngressHealthcheck } from "./upload-rc-contract.ts";
-import { uploadRCSeaweedPatchedImage } from "./upload-rc-seaweed-patch.ts";
+const stripTypesLoader = `
+  import { readFile } from "node:fs/promises";
+  import { stripTypeScriptTypes } from "node:module";
+  export async function load(url, context, nextLoad) {
+    if (!url.endsWith(".ts")) return nextLoad(url, context);
+    const source = await readFile(new URL(url), "utf8");
+    return { format: "module", source: stripTypeScriptTypes(source, { mode: "transform", sourceUrl: url }), shortCircuit: true };
+  }
+`;
+register(`data:text/javascript,${encodeURIComponent(stripTypesLoader)}`, import.meta.url);
+
+const { verifyComposeModel } = await import("./upload-rc-stack.ts");
+const { uploadRCCaddyFailureMarker, uploadRCCoreSyntheticRuntimeEnvironment, uploadRCDeploymentSecretEnvironment, uploadRCImages, uploadRCProductionServices, uploadRCRequiredServices, uploadRCS3Endpoint, uploadRCSeaweedHealthcheck, uploadRCServiceSecretMounts, uploadRCStorageIngressHealthcheck } = await import("./upload-rc-contract.ts");
+const { uploadRCSeaweedPatchedImage } = await import("./upload-rc-seaweed-patch.ts");
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const cliPath = join(repoRoot, "scripts/v2-029/upload-rc-stack.ts");
@@ -37,7 +49,7 @@ function productionService(image, networks) {
 
 function validComposeModel() {
   const services = {
-    postgres: { ...productionService("example/postgres", ["data"]), secrets: ["postgres_password", "postgres_app_password"] },
+    postgres: { ...productionService("example/postgres", ["data", "migration-control"]), secrets: ["postgres_password", "postgres_app_password"] },
     openbao: {
       ...productionService("example/openbao", ["kms"]),
       mem_limit: "1G",
@@ -60,6 +72,19 @@ function validComposeModel() {
     "seaweed-bootstrap": { ...service("example/seaweed", ["storage-bootstrap"]), image: uploadRCSeaweedPatchedImage, healthcheck: { test: seaweedHealthcheck }, secrets: ["internal_ca_cert", "seaweed_tls_cert", "seaweed_tls_key"] },
     "storage-ingress": { ...productionService("example/caddy", ["storage-client", "storage-origin"]), healthcheck: { test: storageIngressHealthcheck }, secrets: ["storage_ingress_tls_cert", "storage_ingress_tls_key", "internal_ca_cert"] },
     clamd: { ...productionService("example/clamd", ["data"]), secrets: [] },
+    "database-baseline": {
+      build: { context: ".", dockerfile: "core.Dockerfile" }, platform: "linux/amd64",
+      environment: { ZAPNA_CORE_MIGRATIONS_DIR: "/workspace/services/core/migrations" },
+      healthcheck: { test: ["CMD", "true"] }, deploy: { resources: { limits: { cpus: "1", memory: "1G" } } },
+      networks: ["migration-control"], secrets: ["postgres_app_password"], restart: "no",
+      depends_on: { postgres: { condition: "service_healthy" } },
+    },
+    "database-authority": {
+      build: { context: ".", dockerfile: "core.Dockerfile" }, platform: "linux/amd64", environment: {},
+      healthcheck: { test: ["CMD", "true"] }, deploy: { resources: { limits: { cpus: "1", memory: "1G" } } },
+      networks: ["migration-control"], secrets: ["postgres_password", "postgres_migrator_password", "candidate_sha", "release_id", "migration_evidence_hash_salt"], restart: "no",
+      depends_on: { "database-baseline": { condition: "service_completed_successfully" } },
+    },
     "database-migrate": {
       build: { context: ".", dockerfile: "core.Dockerfile" },
       platform: "linux/amd64",
@@ -67,9 +92,9 @@ function validComposeModel() {
       healthcheck: { test: ["CMD", "true"] },
       deploy: { resources: { limits: { cpus: "1", memory: "1G" } } },
       networks: ["data"],
-      secrets: ["postgres_app_password"],
+      secrets: ["postgres_migrator_password", "candidate_sha", "release_id", "migration_evidence_hash_salt"],
       restart: "no",
-      depends_on: { postgres: { condition: "service_healthy" } },
+      depends_on: { postgres: { condition: "service_healthy" }, "database-authority": { condition: "service_completed_successfully" } },
     },
     "upload-cache-candidate": {
       build: { context: ".", dockerfile: "core.Dockerfile" },
@@ -179,7 +204,7 @@ function validComposeModel() {
     services,
     secrets: Object.fromEntries(Object.keys(uploadRCDeploymentSecretEnvironment).map((name) => [name, { file: activeComposePath }])),
     volumes: {},
-    networks: { data: { internal: true }, "storage-client": { internal: true }, "storage-origin": { internal: true }, kms: { internal: true }, "storage-bootstrap": { internal: true }, edge: {}, "variant-origin": { internal: true } },
+    networks: { data: { internal: true }, "migration-control": { internal: true }, "storage-client": { internal: true }, "storage-origin": { internal: true }, kms: { internal: true }, "storage-bootstrap": { internal: true }, edge: {}, "variant-origin": { internal: true } },
   };
 }
 
@@ -232,13 +257,22 @@ test("release candidate provides one isolated pinned no-cache variant origin gat
 
 test("clean RC startup migrates then seeds through a verification-only product workflow before core", async () => {
   const compose = parse(await readFile(activeComposePath, "utf8"));
+  const baseline = compose.services?.["database-baseline"];
+  const authority = compose.services?.["database-authority"];
   const migration = compose.services?.["database-migrate"];
   const candidate = compose.services?.["upload-cache-candidate"];
   const core = compose.services?.core;
 
-  assert.ok(migration, "one-shot database migration service is required");
+  assert.ok(baseline && authority && migration, "baseline, authority, and migration one-shot services are required");
+  assert.deepEqual(baseline.secrets, ["postgres_app_password"]);
+  assert.deepEqual(authority.secrets, ["postgres_password", "postgres_migrator_password", "candidate_sha", "release_id", "migration_evidence_hash_salt"]);
+  assert.deepEqual(baseline.networks, ["migration-control"]);
+  assert.deepEqual(authority.networks, ["migration-control"]);
+  assert.deepEqual(authority.depends_on["database-baseline"], { condition: "service_completed_successfully" });
   assert.deepEqual(migration.networks, ["data"]);
-  assert.deepEqual(migration.secrets, ["postgres_app_password"]);
+  assert.deepEqual(migration.secrets, ["postgres_migrator_password", "candidate_sha", "release_id", "migration_evidence_hash_salt"]);
+  assert.deepEqual(migration.depends_on["database-authority"], { condition: "service_completed_successfully" });
+  assert.deepEqual(migration.depends_on.postgres, { condition: "service_healthy" });
   assert.equal(migration.restart, "no");
   assert.ok(candidate, "verification candidate service is required");
   assert.deepEqual(candidate.profiles, ["verification"]);
@@ -256,8 +290,57 @@ test("clean RC startup migrates then seeds through a verification-only product w
   assert.match(candidateSource, /NewUploadFinalizer|\.Finalize\(/);
   assert.doesNotMatch(candidateSource, /INSERT\s+INTO\s+(?:upload_object|product_image_variant)/i);
   assert.doesNotMatch(candidateSource, /PutProcessedVariant|product_image_variant\s*\(/i);
-  assert.match(migrationSource, /databasemigrate\.Up/);
+  assert.match(migrationSource, /databasemigrate\.(?:Run|PrepareLegacyBaselineForFixture)/);
   assert.match(migrationImplementation, /goose\.UpContext/);
+});
+
+test("migration authority credentials, HBA, and dependency custody are exact", async () => {
+  const compose = parse(await readFile(activeComposePath, "utf8"));
+  const baseline = compose.services["database-baseline"];
+  const authority = compose.services["database-authority"];
+  const migration = compose.services["database-migrate"];
+  const runtimeServices = ["core", "upload-cache-candidate", "core-test", "upload-rollback-drill"];
+  assert.deepEqual(baseline.depends_on.postgres, { condition: "service_healthy" });
+  assert.deepEqual(authority.depends_on["database-baseline"], { condition: "service_completed_successfully" });
+  assert.deepEqual(migration.depends_on["database-authority"], { condition: "service_completed_successfully" });
+  assert.ok(authority.secrets.includes("postgres_password") && authority.secrets.includes("postgres_migrator_password"));
+  assert.ok(!authority.secrets.includes("postgres_app_password"));
+  assert.ok(migration.secrets.includes("postgres_migrator_password") && !migration.secrets.includes("postgres_password") && !migration.secrets.includes("postgres_app_password"));
+  assert.ok(!compose.services.postgres.secrets.includes("postgres_migrator_password"));
+  for (const name of runtimeServices) {
+    const secrets = compose.services[name].secrets ?? [];
+    assert.ok(!secrets.includes("postgres_password") && !secrets.includes("postgres_migrator_password"), name);
+    assert.ok(!Object.keys(compose.services[name].environment ?? {}).some((key) => /ADMIN|MIGRATOR/.test(key)), name);
+  }
+  const hba = compose.configs.postgres_hba.content;
+  assert.match(hba, /host zapna_v2029_test zapna_core_migrator 0\.0\.0\.0\/0 scram-sha-256/);
+  assert.match(hba, /host all zapna_core_migrator 0\.0\.0\.0\/0 reject/);
+  assert.ok(hba.indexOf("host zapna_v2029_test zapna_core_migrator") < hba.indexOf("host all zapna_core_migrator"));
+  assert.deepEqual(compose.services.postgres.command, ["postgres", "-c", "hba_file=/etc/postgresql/zapna-pg-hba.conf"]);
+
+  const [initSource, launcherSource, dockerfile] = await Promise.all([
+    readFile(join(repoRoot, "infra/v2-029-upload-evidence/postgres/init/01-create-test-role.sh"), "utf8"),
+    readFile(join(repoRoot, "infra/v2-029-upload-evidence/run-core-migrate.sh"), "utf8"),
+    readFile(join(repoRoot, "infra/v2-029-upload-evidence/core.Dockerfile"), "utf8"),
+  ]);
+  for (const role of ["zapna_core_owner", "zapna_core_migrator", "zapna_core_runtime", "zapna_import_parser_raw_executor", "zapna_import_parser_maintenance"]) {
+    assert.match(initSource, new RegExp(role));
+  }
+  assert.match(initSource, /zapna_core_migrator LOGIN NOSUPERUSER BYPASSRLS[\s\S]*NOINHERIT/);
+  assert.doesNotMatch(initSource, /postgres_migrator_password|migrator_password/);
+  assert.match(initSource, /zapna_v2029_test LOGIN NOSUPERUSER[\s\S]*INHERIT NOBYPASSRLS/);
+  assert.match(launcherSource, /mode=\$\{1:-migrate\}/);
+  assert.match(launcherSource, /ZAPNA_DATABASE_ADMIN_URL/);
+  assert.match(launcherSource, /ZAPNA_MIGRATOR_DATABASE_URL/);
+  assert.match(dockerfile, /core-db-authority/);
+  assert.match(dockerfile, /install -d -m 0700 -o 1000 -g 1000 \/run\/zapna-migration-evidence\/implementation/);
+  assert.match(launcherSource, /ZAPNA_AUTHORITY_EVIDENCE_OUT=\/run\/zapna-migration-evidence\/implementation\/authority\.json/);
+  assert.match(launcherSource, /ZAPNA_MIGRATION_EVIDENCE_OUT=\/run\/zapna-migration-evidence\/implementation\/migration\.json/);
+  for (const service of [authority, migration]) {
+    assert.equal(service.user, "1000:1000");
+    assert.equal(service.read_only, true);
+    assert.ok(service.volumes.includes("migration-evidence:/run/zapna-migration-evidence"));
+  }
 });
 
 test("variant cache image and secret ownership have one canonical contract", () => {
@@ -357,6 +440,10 @@ test("deployment secret environment contract stays canonical and shared", () => 
     upload_storage_ref_keyring: "ZAPNA_V2_029_UPLOAD_STORAGE_REF_KEYRING_FILE",
     postgres_password: "ZAPNA_V2_029_POSTGRES_PASSWORD_FILE",
     postgres_app_password: "ZAPNA_V2_029_POSTGRES_APP_PASSWORD_FILE",
+    postgres_migrator_password: "ZAPNA_V2_029_POSTGRES_MIGRATOR_PASSWORD_FILE",
+    candidate_sha: "ZAPNA_V2_029_CANDIDATE_SHA_FILE",
+    release_id: "ZAPNA_V2_029_RELEASE_ID_FILE",
+    migration_evidence_hash_salt: "ZAPNA_V2_029_MIGRATION_EVIDENCE_HASH_SALT_FILE",
     upload_variant_origin_token: "ZAPNA_V2_029_UPLOAD_VARIANT_ORIGIN_TOKEN_FILE",
     nginx_public_tls_cert: "ZAPNA_V2_029_NGINX_PUBLIC_TLS_CERT_FILE",
     nginx_public_tls_key: "ZAPNA_V2_029_NGINX_PUBLIC_TLS_KEY_FILE",
@@ -575,7 +662,9 @@ test("every service mount exactly matches its executable file-secret consumers",
     "storage-ingress": ["storage-ingress/Caddyfile"],
     "variant-cache": ["nginx/nginx.conf", "nginx/render-cache-config.sh", "nginx/origin-proxy-common.conf", "nginx/run-cache.sh"],
     clamd: [],
-    "database-migrate": ["run-core-migrate.sh", "lib/core-runtime-environment.lib"],
+    "database-baseline": ["run-core-migrate.sh"],
+    "database-authority": ["run-core-migrate.sh"],
+    "database-migrate": ["run-core-migrate.sh"],
     "upload-cache-candidate": ["run-cache-candidate.sh", "lib/core-runtime-environment.lib"],
     core: ["run-core-service.sh"],
     "upload-rollback-drill": ["run-rollback-drill.sh", "lib/core-runtime-environment.lib"],
@@ -583,11 +672,16 @@ test("every service mount exactly matches its executable file-secret consumers",
     "storage-provision": [],
     "provider-verify": ["run-s3-tests.sh"],
   };
+  const explicitDatabaseConsumers = {
+    "database-baseline": ["postgres_app_password"],
+    "database-authority": ["candidate_sha", "migration_evidence_hash_salt", "postgres_migrator_password", "postgres_password", "release_id"],
+    "database-migrate": ["candidate_sha", "migration_evidence_hash_salt", "postgres_migrator_password", "release_id"],
+  };
   assert.deepEqual(Object.keys(uploadRCServiceSecretMounts).sort(), Object.keys(associatedSources).sort());
   for (const [serviceName, files] of Object.entries(associatedSources)) {
     const source = [JSON.stringify(compose.services[serviceName])];
     for (const file of files) source.push(await readFile(join(sourceRoot, file), "utf8"));
-    const consumed = [...new Set(source.flatMap((value) => [...value.matchAll(/\/run\/secrets\/([A-Za-z0-9_]+)/g)].map((match) => match[1])))].sort();
+    const consumed = explicitDatabaseConsumers[serviceName] ?? [...new Set(source.flatMap((value) => [...value.matchAll(/\/run\/secrets\/([A-Za-z0-9_]+)/g)].map((match) => match[1])))].sort();
     assert.deepEqual(consumed, [...uploadRCServiceSecretMounts[serviceName]].sort(), serviceName);
     assert.deepEqual([...(compose.services[serviceName].secrets ?? [])].sort(), consumed, `${serviceName} mounts`);
   }

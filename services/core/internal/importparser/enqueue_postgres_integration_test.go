@@ -15,11 +15,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/riverqueue/river/riverdriver/riverpgxv5"
-	"github.com/riverqueue/river/rivermigrate"
-	"github.com/zapna/core/internal/databasemigrate"
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
+	"github.com/zapna/core/internal/testsupport/integrationdb"
 	"github.com/zapna/core/internal/uploads"
 )
 
@@ -36,13 +34,6 @@ func TestParseRunPostgresAtomicRiverAndTenantIsolation(t *testing.T) {
 	})
 
 	t.Run("real readiness and River preserve checksum and tenant isolation", func(t *testing.T) {
-		migrator, err := rivermigrate.New(riverpgxv5.New(pool), nil)
-		if err != nil {
-			t.Fatalf("construct official River migrator: %v", err)
-		}
-		if _, err := migrator.Migrate(ctx, rivermigrate.DirectionUp, nil); err != nil {
-			t.Fatalf("apply official River migrations: %v", err)
-		}
 		enqueuer, err := NewRiverParseRunEnqueuer()
 		if err != nil {
 			t.Fatalf("construct River enqueuer: %v", err)
@@ -107,39 +98,35 @@ func (failingParseRunEnqueuer) EnqueueParseRunTx(context.Context, coredb.Tx, Par
 
 func openParseRunIntegrationPool(t *testing.T) (context.Context, *pgxpool.Pool) {
 	t.Helper()
-	dsn := strings.TrimSpace(os.Getenv("ZAPNA_TEST_DATABASE_URL"))
-	if dsn == "" {
-		t.Fatal("ZAPNA_TEST_DATABASE_URL is required for Plan 09 parse-run integration evidence")
-	}
 	ctx := context.Background()
-	migrationDSN := strings.TrimSpace(os.Getenv("ZAPNA_TEST_MIGRATOR_DATABASE_URL"))
-	if migrationDSN == "" {
-		migrationDSN = dsn
-	}
 	migrationDir, err := filepath.Abs(filepath.Join("..", "..", "migrations"))
 	if err != nil {
 		t.Fatalf("resolve migration directory: %v", err)
 	}
-	if err := databasemigrate.Up(ctx, migrationDSN, migrationDir); err != nil {
-		t.Fatalf("migrate parse-run integration database: %v", err)
-	}
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, cleanup, err := integrationdb.OpenMigrated(ctx, "", migrationDir, "import-parser")
 	if err != nil {
-		t.Fatalf("open parse-run integration database: %v", err)
+		t.Fatalf("allocate parse-run integration database: %v", err)
 	}
-	t.Cleanup(pool.Close)
+	t.Cleanup(func() {
+		if err := cleanup(context.Background()); err != nil {
+			t.Errorf("clean parse-run integration database: %v", err)
+		}
+	})
 	return ctx, pool
 }
 
+// openParseRunIntegrationMigratorPool is retained for the existing V2-033
+// fixture writers in sibling test files. It never runs migrations; Plan 08's
+// selected runtime regression uses only the allocator-returned runtime pool.
 func openParseRunIntegrationMigratorPool(t *testing.T, ctx context.Context) *pgxpool.Pool {
 	t.Helper()
 	dsn := strings.TrimSpace(os.Getenv("ZAPNA_TEST_MIGRATOR_DATABASE_URL"))
 	if dsn == "" {
-		t.Fatal("ZAPNA_TEST_MIGRATOR_DATABASE_URL is required for distinct-role integration evidence")
+		t.Fatal("ZAPNA_TEST_MIGRATOR_DATABASE_URL is required for distinct-role V2-033 fixture setup")
 	}
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
-		t.Fatalf("open parse-run migrator database: %v", err)
+		t.Fatalf("open V2-033 fixture migrator database: %v", err)
 	}
 	t.Cleanup(pool.Close)
 	return pool

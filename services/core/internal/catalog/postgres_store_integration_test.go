@@ -2,34 +2,21 @@ package catalog
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"net/http"
-	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 	"github.com/zapna/core/internal/audit"
 	coredb "github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
 
 func TestCatalogPublishPostgresAdapterAppliesThroughModuleInterface(t *testing.T) {
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("ZAPNA_TEST_DATABASE_URL is not set")
-	}
-	runCatalogPublishMigrations(t, dsn)
-
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatalf("open catalog publish database: %v", err)
-	}
-	t.Cleanup(pool.Close)
+	pool := openCatalogPublishDatabase(t, ctx)
 
 	request, scope := catalogPublishPostgresFixture()
 	seedCatalogPublishPostgresFixture(t, ctx, pool, request, scope)
@@ -118,18 +105,8 @@ func TestCatalogPublishPostgresAdapterAppliesThroughModuleInterface(t *testing.T
 }
 
 func TestCatalogPublishPostgresAdapterRollsBackPartialApply(t *testing.T) {
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("ZAPNA_TEST_DATABASE_URL is not set")
-	}
-	runCatalogPublishMigrations(t, dsn)
-
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatalf("open catalog publish database: %v", err)
-	}
-	t.Cleanup(pool.Close)
+	pool := openCatalogPublishDatabase(t, ctx)
 
 	request, scope := catalogPublishPostgresFixture()
 	seedCatalogPublishPostgresFixture(t, ctx, pool, request, scope)
@@ -299,27 +276,16 @@ func seedCatalogPublishPostgresFixture(
 	}
 }
 
-func runCatalogPublishMigrations(t *testing.T, dsn string) {
+func openCatalogPublishDatabase(t *testing.T, ctx context.Context) *pgxpool.Pool {
 	t.Helper()
-	db, err := sql.Open("pgx", dsn)
+	pool, cleanup, err := integrationdb.OpenMigrated(ctx, "", filepath.Join("..", "..", "migrations"), "catalog-publish")
 	if err != nil {
-		t.Fatalf("open catalog migration database: %v", err)
+		t.Fatalf("allocate catalog publish database: %v", err)
 	}
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-	t.Cleanup(func() { _ = db.Close() })
-	if err := goose.SetDialect("postgres"); err != nil {
-		t.Fatalf("set goose dialect: %v", err)
-	}
-	if _, err := db.ExecContext(context.Background(), "SELECT pg_advisory_lock(2024, 4)"); err != nil {
-		t.Fatalf("lock catalog migrations: %v", err)
-	}
-	defer func() {
-		if _, err := db.ExecContext(context.Background(), "SELECT pg_advisory_unlock(2024, 4)"); err != nil {
-			t.Fatalf("unlock catalog migrations: %v", err)
+	t.Cleanup(func() {
+		if err := cleanup(context.Background()); err != nil {
+			t.Errorf("clean catalog publish database: %v", err)
 		}
-	}()
-	if err := goose.Up(db, filepath.Join("..", "..", "migrations")); err != nil {
-		t.Fatalf("run catalog migrations: %v", err)
-	}
+	})
+	return pool
 }

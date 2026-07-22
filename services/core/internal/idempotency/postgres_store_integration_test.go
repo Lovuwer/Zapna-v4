@@ -6,18 +6,16 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 	"github.com/zapna/core/internal/api"
 	"github.com/zapna/core/internal/audit"
 	"github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
 
 const (
@@ -26,18 +24,8 @@ const (
 )
 
 func TestPostgresIdempotencyStoreAndAuditIntegration(t *testing.T) {
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("ZAPNA_TEST_DATABASE_URL is not set")
-	}
-
 	ctx := context.Background()
-	runPostgresMigrations(t, dsn)
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatalf("connect test database: %v", err)
-	}
-	t.Cleanup(pool.Close)
+	pool := openIdempotencyDatabase(t, ctx)
 
 	scope := "test.idempotency.postgres." + time.Now().UTC().Format("20060102T150405.000000000")
 	key := "idem-pg-alpha"
@@ -73,7 +61,7 @@ func TestPostgresIdempotencyStoreAndAuditIntegration(t *testing.T) {
 	var keyReuseAudits int
 	var storedJSON string
 	var storedBytes []byte
-	err = db.WithTenant(ctx, pool, db.TenantContext{
+	err := db.WithTenant(ctx, pool, db.TenantContext{
 		TenantID:  postgresTestTenantID,
 		RequestID: "33333333-3333-4333-8333-333333333334",
 		ActorID:   postgresTestActorID,
@@ -115,25 +103,15 @@ func TestPostgresIdempotencyStoreAndAuditIntegration(t *testing.T) {
 }
 
 func TestPostgresBeginPreservesExpiredRecordsOnRetentionHold(t *testing.T) {
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("ZAPNA_TEST_DATABASE_URL is not set")
-	}
-
 	ctx := context.Background()
-	runPostgresMigrations(t, dsn)
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatalf("connect test database: %v", err)
-	}
-	t.Cleanup(pool.Close)
+	pool := openIdempotencyDatabase(t, ctx)
 
 	now := time.Now().UTC()
 	scope := "test.idempotency.held." + now.Format("20060102T150405.000000000")
 	key := "idem-pg-held"
 	oldHash := "sha256:held-old"
 	newHash := "sha256:held-new"
-	err = db.WithTenant(ctx, pool, db.TenantContext{
+	err := db.WithTenant(ctx, pool, db.TenantContext{
 		TenantID:  postgresTestTenantID,
 		RequestID: "33333333-3333-4333-8333-333333333341",
 		ActorID:   postgresTestActorID,
@@ -207,18 +185,8 @@ func TestPostgresBeginPreservesExpiredRecordsOnRetentionHold(t *testing.T) {
 }
 
 func TestPostgresResourceRefreshCompletionIsTransactionalAndCarriesNoStoredResponse(t *testing.T) {
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("ZAPNA_TEST_DATABASE_URL is not set")
-	}
-
 	ctx := context.Background()
-	runPostgresMigrations(t, dsn)
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatalf("connect test database: %v", err)
-	}
-	t.Cleanup(pool.Close)
+	pool := openIdempotencyDatabase(t, ctx)
 
 	now := time.Now().UTC()
 	record := Record{
@@ -232,7 +200,7 @@ func TestPostgresResourceRefreshCompletionIsTransactionalAndCarriesNoStoredRespo
 		ExpiresAt:   now.Add(time.Hour),
 	}
 	store := NewPostgresStore(pool)
-	err = db.WithTenant(ctx, pool, db.TenantContext{
+	err := db.WithTenant(ctx, pool, db.TenantContext{
 		TenantID:  record.TenantID,
 		RequestID: record.RequestID,
 		ActorID:   record.ActorID,
@@ -316,18 +284,16 @@ func serveIdempotentRequest(t *testing.T, handler http.Handler, key string, requ
 	}
 }
 
-func runPostgresMigrations(t *testing.T, dsn string) {
+func openIdempotencyDatabase(t *testing.T, ctx context.Context) *pgxpool.Pool {
 	t.Helper()
-
-	sqlDB, err := sql.Open("pgx", dsn)
+	pool, cleanup, err := integrationdb.OpenMigrated(ctx, "", filepath.Join("..", "..", "migrations"), "idempotency")
 	if err != nil {
-		t.Fatalf("open migration database: %v", err)
+		t.Fatalf("allocate idempotency database: %v", err)
 	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := goose.SetDialect("postgres"); err != nil {
-		t.Fatalf("set goose dialect: %v", err)
-	}
-	if err := goose.Up(sqlDB, filepath.Join("..", "..", "migrations")); err != nil {
-		t.Fatalf("run migrations: %v", err)
-	}
+	t.Cleanup(func() {
+		if err := cleanup(context.Background()); err != nil {
+			t.Errorf("clean idempotency database: %v", err)
+		}
+	})
+	return pool
 }

@@ -45,9 +45,11 @@
 - Modify `services/core/internal/authstepup/security_event_integration_test.go`
 - Modify `services/core/internal/sourcetruth/store_integration_test.go`
 - Modify `services/core/internal/jobs/jobs_test.go`
+- Modify `services/core/internal/fulfilmentwindows/store_integration_test.go` as an approved transitive Plan 08 fixture dependency, limited to replacing direct full-head Goose calls with a private version-bounded baseline-plus-V2-071 fixture that cannot discover V2-068 or any other later product migration.
 - Create `scripts/v2-004/migration-authority-integration.mjs` and `migration-authority-integration.test.mjs`
 - Modify `infra/v2-029-upload-evidence/core.Dockerfile`, `compose.yaml`, `compose.test.yaml`, `postgres/init/01-create-test-role.sh`, `run-core-migrate.sh`, and `lib/core-runtime-environment.lib`
 - Modify `scripts/v2-029/upload-rc-contract.ts` and `upload-rc-stack.test.mjs`
+- Modify `scripts/v2-029/upload-rc-synthetic-contract.ts`, `upload-rc-synthetic.ts`, and `upload-rc-synthetic.test.mjs` as approved transitive Plan 08 fixture dependencies, limited to independently generating, exactly validating, and testing the migrator password, candidate SHA, release ID, and migration evidence hash salt.
 - Modify `ops/runbooks/storefront-api-base.md`
 - Create `docs/release/production-readiness/v2-004/evidence/migration-authority/implementation/authority.json`, `migration.json`, `integration.json`, and `verification-commands.json`; these secret-safe artifacts bind the immutable source-only candidate and are committed in a second, evidence-only Plan 08 commit before Plan 09 starts.
 

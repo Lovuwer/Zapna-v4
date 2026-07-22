@@ -13,8 +13,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 	"github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
 
 const (
@@ -262,63 +262,16 @@ func assertCapabilityScopeRejected(t *testing.T, name string, insert func() erro
 func authStoreIntegrationPool(t *testing.T) (context.Context, *pgxpool.Pool) {
 	t.Helper()
 
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		if authStoreIntegrationDBRequired(t) {
-			t.Fatalf("ZAPNA_TEST_DATABASE_URL is required for %s; required integration verification must not skip", t.Name())
-		}
-		t.Skip("ZAPNA_TEST_DATABASE_URL is required for auth step-up store integration tests")
-	}
-
 	ctx := context.Background()
-	if err := goose.SetDialect("postgres"); err != nil {
-		t.Fatalf("goose.SetDialect: %v", err)
-	}
-	sqlDB, err := sql.Open("pgx", dsn)
+	pool, cleanup, err := integrationdb.OpenMigrated(ctx, "", filepath.Join("..", "..", "migrations"), "auth-step-up")
 	if err != nil {
-		t.Fatalf("sql.Open: %v", err)
-	}
-	sqlDB.SetMaxOpenConns(1)
-	sqlDB.SetMaxIdleConns(1)
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	assertIntegrationRoleEnforcesRLS(t, ctx, sqlDB)
-
-	schema := freshIntegrationSchemaName(t)
-	if _, err := sqlDB.ExecContext(ctx, "CREATE SCHEMA "+quoteIdentifier(schema)); err != nil {
-		t.Fatalf("create fresh integration schema %s: %v", schema, err)
+		t.Fatalf("allocate auth step-up database: %v", err)
 	}
 	t.Cleanup(func() {
-		cleanupDB, err := sql.Open("pgx", dsn)
-		if err != nil {
-			t.Logf("open cleanup DB for %s: %v", schema, err)
-			return
-		}
-		defer cleanupDB.Close()
-		if _, err := cleanupDB.ExecContext(context.Background(), "DROP SCHEMA IF EXISTS "+quoteIdentifier(schema)+" CASCADE"); err != nil {
-			t.Logf("drop fresh integration schema %s: %v", schema, err)
+		if err := cleanup(context.Background()); err != nil {
+			t.Errorf("clean auth step-up database: %v", err)
 		}
 	})
-	if _, err := sqlDB.ExecContext(ctx, "SET search_path = "+quoteIdentifier(schema)); err != nil {
-		t.Fatalf("set fresh integration schema search_path: %v", err)
-	}
-	assertFreshIntegrationSchema(t, ctx, sqlDB)
-
-	migrationDir := filepath.Join("..", "..", "migrations")
-	if err := goose.Up(sqlDB, migrationDir); err != nil {
-		t.Fatalf("goose.Up: %v", err)
-	}
-	assertV2026MigrationApplied(t, ctx, sqlDB)
-
-	poolConfig, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		t.Fatalf("pgxpool.ParseConfig: %v", err)
-	}
-	poolConfig.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
-	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
-	if err != nil {
-		t.Fatalf("pgxpool.NewWithConfig: %v", err)
-	}
-	t.Cleanup(pool.Close)
 	return ctx, pool
 }
 

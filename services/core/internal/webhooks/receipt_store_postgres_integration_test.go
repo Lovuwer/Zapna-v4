@@ -2,18 +2,15 @@ package webhooks
 
 import (
 	"context"
-	"database/sql"
 	"errors"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 	"github.com/zapna/core/internal/api"
 	coredb "github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
 
 func TestPostgresReceiptStorePersistsReceiptsAndDuplicateSemantics(t *testing.T) {
@@ -401,17 +398,15 @@ func TestPostgresProviderSecurityAuditorUsesPlatformContextForNonSuperuser(t *te
 func openReceiptStoreTestDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("ZAPNA_TEST_DATABASE_URL is not set")
-	}
-	runReceiptStoreMigrations(t, dsn)
-
-	pool, err := pgxpool.New(context.Background(), dsn)
+	pool, cleanup, err := integrationdb.OpenMigrated(context.Background(), "", filepath.Join("..", "..", "migrations"), "webhook-receipts")
 	if err != nil {
-		t.Fatalf("connect test database: %v", err)
+		t.Fatalf("allocate receipt store database: %v", err)
 	}
-	t.Cleanup(pool.Close)
+	t.Cleanup(func() {
+		if err := cleanup(context.Background()); err != nil {
+			t.Errorf("clean receipt store database: %v", err)
+		}
+	})
 	return pool
 }
 
@@ -428,33 +423,6 @@ func requireNonSuperuserNoBypassRLS(t *testing.T, ctx context.Context, pool *pgx
 	}
 	if isSuperuser || bypassesRLS {
 		t.Fatalf("ZAPNA_TEST_DATABASE_URL must use a role without SUPERUSER or BYPASSRLS; superuser=%t bypassrls=%t", isSuperuser, bypassesRLS)
-	}
-}
-
-func runReceiptStoreMigrations(t *testing.T, dsn string) {
-	t.Helper()
-
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatalf("open migration database: %v", err)
-	}
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-	t.Cleanup(func() { _ = db.Close() })
-	if err := goose.SetDialect("postgres"); err != nil {
-		t.Fatalf("set goose dialect: %v", err)
-	}
-	if _, err := db.ExecContext(context.Background(), "SELECT pg_advisory_lock(2004, 1)"); err != nil {
-		t.Fatalf("lock integration migrations: %v", err)
-	}
-	defer func() {
-		if _, err := db.ExecContext(context.Background(), "SELECT pg_advisory_unlock(2004, 1)"); err != nil {
-			t.Fatalf("unlock integration migrations: %v", err)
-		}
-	}()
-	migrationDir := filepath.Join("..", "..", "migrations")
-	if err := goose.Up(db, migrationDir); err != nil {
-		t.Fatalf("run migrations: %v", err)
 	}
 }
 

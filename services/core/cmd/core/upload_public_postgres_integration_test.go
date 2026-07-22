@@ -9,7 +9,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -155,12 +154,8 @@ type uploadPublicIntegrationFixture struct {
 
 func openUploadPublicIntegrationPool(t *testing.T) (context.Context, *pgxpool.Pool) {
 	t.Helper()
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Fatal("ZAPNA_TEST_DATABASE_URL is required for V2-029 public-boundary integration evidence")
-	}
 	ctx := context.Background()
-	pool, cleanup, err := integrationdb.OpenMigrated(ctx, dsn, filepath.Join("..", "..", "migrations"), "v2029_upload_public")
+	pool, cleanup, err := integrationdb.OpenMigrated(ctx, "", filepath.Join("..", "..", "migrations"), "v2029_upload_public")
 	if err != nil {
 		t.Fatalf("open isolated upload public integration database: %v", err)
 	}

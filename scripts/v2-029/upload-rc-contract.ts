@@ -8,6 +8,8 @@ export const uploadRCRequiredServices = [
   "storage-ingress",
   "variant-cache",
   "clamd",
+  "database-baseline",
+  "database-authority",
   "database-migrate",
   "upload-cache-candidate",
   "core",
@@ -33,6 +35,10 @@ export const uploadRCDeploymentSecretEnvironment = {
   upload_storage_ref_keyring: "ZAPNA_V2_029_UPLOAD_STORAGE_REF_KEYRING_FILE",
   postgres_password: "ZAPNA_V2_029_POSTGRES_PASSWORD_FILE",
   postgres_app_password: "ZAPNA_V2_029_POSTGRES_APP_PASSWORD_FILE",
+  postgres_migrator_password: "ZAPNA_V2_029_POSTGRES_MIGRATOR_PASSWORD_FILE",
+  candidate_sha: "ZAPNA_V2_029_CANDIDATE_SHA_FILE",
+  release_id: "ZAPNA_V2_029_RELEASE_ID_FILE",
+  migration_evidence_hash_salt: "ZAPNA_V2_029_MIGRATION_EVIDENCE_HASH_SALT_FILE",
   upload_variant_origin_token: "ZAPNA_V2_029_UPLOAD_VARIANT_ORIGIN_TOKEN_FILE",
   nginx_public_tls_cert: "ZAPNA_V2_029_NGINX_PUBLIC_TLS_CERT_FILE",
   nginx_public_tls_key: "ZAPNA_V2_029_NGINX_PUBLIC_TLS_KEY_FILE",
@@ -66,7 +72,9 @@ export const uploadRCServiceSecretMounts: Readonly<Record<string, readonly Uploa
   "seaweed-bootstrap": ["internal_ca_cert", "seaweed_tls_cert", "seaweed_tls_key"],
   "storage-ingress": ["storage_ingress_tls_cert", "storage_ingress_tls_key", "internal_ca_cert"],
   clamd: [],
-  "database-migrate": ["postgres_app_password"],
+  "database-baseline": ["postgres_app_password"],
+  "database-authority": ["postgres_password", "postgres_migrator_password", "candidate_sha", "release_id", "migration_evidence_hash_salt"],
+  "database-migrate": ["postgres_migrator_password", "candidate_sha", "release_id", "migration_evidence_hash_salt"],
   "upload-cache-candidate": ["postgres_app_password", "internal_ca_cert", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring"],
   core: ["postgres_app_password", "internal_ca_cert", "core_internal_tls_cert", "core_internal_tls_key", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring", "upload_variant_origin_token"],
   "variant-cache": ["internal_ca_cert", "nginx_public_tls_cert", "nginx_public_tls_key", "nginx_origin_client_cert", "nginx_origin_client_key", "upload_variant_origin_token"],
@@ -76,10 +84,10 @@ export const uploadRCServiceSecretMounts: Readonly<Record<string, readonly Uploa
   "upload-rollback-drill": ["postgres_app_password", "internal_ca_cert", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring"],
 };
 
-export const uploadRCStartStackServices = ["postgres", "seaweed", "storage-ingress", "clamd", "core", "variant-cache"] as const;
+export const uploadRCStartStackServices = ["postgres", "seaweed", "storage-ingress", "clamd", "database-baseline", "database-authority", "database-migrate", "core", "variant-cache"] as const;
 
 export const uploadRCSyntheticStartStackServices = [
-  "postgres", "seaweed", "storage-ingress", "clamd", "database-migrate", "upload-cache-candidate", "core", "variant-cache",
+  "postgres", "seaweed", "storage-ingress", "clamd", "database-baseline", "database-authority", "database-migrate", "upload-cache-candidate", "core", "variant-cache",
 ] as const;
 
 export const uploadRCStartStackSecretMounts: readonly UploadRCDeploymentSecretName[] = [

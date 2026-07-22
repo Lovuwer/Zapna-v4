@@ -29,6 +29,7 @@ func TestV2071MigrationUpDownUpAndTenantIsolation(t *testing.T) {
 	ctx := context.Background()
 	migratorDB, runtimePool, schema, cleanup := openV2071IntegrationDatabase(t, ctx)
 	defer cleanup()
+	migrationDir := stageV2071MigrationFixture(t)
 
 	assertV2071RuntimeRole(t, ctx, runtimePool)
 
@@ -197,11 +198,11 @@ func TestV2071MigrationUpDownUpAndTenantIsolation(t *testing.T) {
 		},
 	)
 
-	if err := goose.Down(migratorDB, filepath.Join("..", "..", "migrations")); err != nil {
+	if err := goose.Down(migratorDB, migrationDir); err != nil {
 		t.Fatalf("goose down V2-071: %v", err)
 	}
 	assertV2071TablesAbsent(t, migratorDB, schema)
-	if err := goose.Up(migratorDB, filepath.Join("..", "..", "migrations")); err != nil {
+	if err := goose.UpTo(migratorDB, migrationDir, 39); err != nil {
 		t.Fatalf("goose up V2-071 after down: %v", err)
 	}
 	assertV2071TablesPresent(t, migratorDB, schema)
@@ -694,7 +695,8 @@ func openV2071IntegrationDatabase(
 	}
 	gooseTable := "goose_db_version_" + strings.TrimPrefix(schema, "v2_071_")
 	goose.SetTableName(gooseTable)
-	if err := goose.Up(migratorDB, filepath.Join("..", "..", "migrations")); err != nil {
+	migrationDir := stageV2071MigrationFixture(t)
+	if err := goose.UpTo(migratorDB, migrationDir, 39); err != nil {
 		t.Fatalf("goose up V2-071: %v", err)
 	}
 
@@ -742,6 +744,92 @@ func openV2071IntegrationDatabase(
 		goose.SetTableName("goose_db_version")
 	}
 	return migratorDB, runtimePool, schema, cleanup
+}
+
+const v2071FixtureVersion = int64(39)
+
+var v2071MigrationManifest = [...]string{
+	"202606280001_v2_004_base_tables.sql",
+	"202606280050_v2_050_api_versioning.sql",
+	"202606290050_v2_050_observation_hll_window_fix.sql",
+	"202606290051_v2_050_raw_compatibility_telemetry.sql",
+	"202606290052_v2_050_raw_compatibility_telemetry_hash.sql",
+	"202606290053_v2_026_auth_step_up_hardening.sql",
+	"202606290054_v2_026_phone_risk_data.sql",
+	"202606290055_v2_026_phone_digest_constraints.sql",
+	"202606290056_v2_026_auth_step_up_production_guards.sql",
+	"202606290057_v2_026_auth_security_event_audit.sql",
+	"202606290058_v2_026_auth_security_event_safe_payload_repair.sql",
+	"202606290059_v2_026_rate_limit_counters.sql",
+	"202606300001_webhook_receipt_empty_event_raw_hash_unique.sql",
+	"202606300002_v2_026_support_recovery_case_projection.sql",
+	"202607020001_v2_026_route_registry_seed.sql",
+	"202607021001_v2_004_audit_rls_invariant_repair.sql",
+	"202607021002_v2_004_webhook_receipt_invariant_repair.sql",
+	"202607021003_v2_004_idempotency_key_shape_repair.sql",
+	"202607021004_v2_004_idempotency_cleanup_rls_repair.sql",
+	"202607021005_v2_004_webhook_replay_rls_repair.sql",
+	"202607021006_v2_004_platform_audit_denial_repair.sql",
+	"202607021007_v2_004_compatibility_cursor_identity.sql",
+	"202607050032_v2_032_source_truth_guardrail_event.sql",
+	"202607090024_v2_024_catalog_core.sql",
+	"202607100029_v2_029_uploads.sql",
+	"202607100030_v2_029_api_namespaces.sql",
+	"202607100031_v2_029_public_route_registry.sql",
+	"202607100032_v2_029_internal_route_registry.sql",
+	"202607110033_v2_033_import_parser.sql",
+	"202607110034_v2_033_parse_route_seed.sql",
+	"202607120029_v2_029_idempotency_response_bytes.sql",
+	"202607130001_v2_029_variant_storage_reference.sql",
+	"202607140029_v2_029_internal_route_registry.sql",
+	"202607160033_v2_033_parse_worker.sql",
+	"202607180029_v2_029_internal_route_registry.sql",
+	"202607180030_v2_029_upload_maintenance.sql",
+	"202607180031_v2_033_route_registry_seed.sql",
+	"202607190050_v2_050_phase1_product_namespaces.sql",
+	"202607200071_v2_071_fulfilment_windows.sql",
+}
+
+func stageV2071MigrationFixture(t *testing.T) string {
+	t.Helper()
+	sourceDir := filepath.Join("..", "..", "migrations")
+	destinationDir := t.TempDir()
+	for index, sourceName := range v2071MigrationManifest {
+		parts := strings.SplitN(sourceName, "_", 2)
+		if len(parts) != 2 {
+			t.Fatalf("invalid migration manifest entry %s", sourceName)
+		}
+		contents, readErr := os.ReadFile(filepath.Join(sourceDir, sourceName))
+		if readErr != nil {
+			t.Fatalf("read migration %s: %v", sourceName, readErr)
+		}
+		name := fmt.Sprintf("%05d_%s", index+1, parts[1])
+		if writeErr := os.WriteFile(filepath.Join(destinationDir, name), contents, 0o600); writeErr != nil {
+			t.Fatalf("stage migration %s: %v", sourceName, writeErr)
+		}
+	}
+	if len(v2071MigrationManifest) != int(v2071FixtureVersion) {
+		t.Fatalf("manifest contains %d migrations, want %d", len(v2071MigrationManifest), v2071FixtureVersion)
+	}
+	return destinationDir
+}
+
+func TestV2071MigrationFixtureIsBounded(t *testing.T) {
+	entries, err := os.ReadDir(stageV2071MigrationFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != int(v2071FixtureVersion) {
+		t.Fatalf("fixture contains %d migrations, want %d", len(entries), v2071FixtureVersion)
+	}
+	for _, entry := range entries {
+		if strings.Contains(entry.Name(), "v2_012") || strings.Contains(entry.Name(), "v2_068") {
+			t.Fatalf("fixture contains forbidden migration %s", entry.Name())
+		}
+	}
+	if got := entries[len(entries)-1].Name(); got != "00039_v2_071_fulfilment_windows.sql" {
+		t.Fatalf("final fixture migration = %s", got)
+	}
 }
 
 func assertV2071RuntimeRole(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {

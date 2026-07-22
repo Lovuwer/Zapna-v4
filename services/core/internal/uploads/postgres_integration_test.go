@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -461,12 +460,8 @@ type uploadIntegrationFixture struct {
 
 func openUploadIntegrationPool(t *testing.T) (context.Context, *pgxpool.Pool) {
 	t.Helper()
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Fatal("ZAPNA_TEST_DATABASE_URL is required for V2-029 upload integration evidence")
-	}
 	ctx := context.Background()
-	pool, cleanup, err := integrationdb.OpenMigrated(ctx, dsn, filepath.Join("..", "..", "migrations"), "v2029_upload")
+	pool, cleanup, err := integrationdb.OpenMigrated(ctx, "", filepath.Join("..", "..", "migrations"), "v2029_upload")
 	if err != nil {
 		t.Fatalf("open isolated upload integration database: %v", err)
 	}

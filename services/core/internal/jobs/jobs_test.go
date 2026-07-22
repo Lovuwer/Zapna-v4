@@ -2,7 +2,6 @@ package jobs
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -13,13 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 	"github.com/zapna/core/internal/apiversioning"
 	"github.com/zapna/core/internal/audit"
 	"github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
+	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
 
 const (
@@ -258,18 +255,16 @@ func TestWorkerUnitRollsBackTenantWorkWhenIdempotencyCompletionFails(t *testing.
 }
 
 func TestWorkerUnitPostgresFinalizationUsesTenantTransaction(t *testing.T) {
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("ZAPNA_TEST_DATABASE_URL is not set")
-	}
-
 	ctx := context.Background()
-	runJobsMigrations(t, dsn)
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, cleanup, err := integrationdb.OpenMigrated(ctx, "", filepath.Join("..", "..", "migrations"), "jobs")
 	if err != nil {
-		t.Fatalf("connect test database: %v", err)
+		t.Fatalf("allocate jobs database: %v", err)
 	}
-	t.Cleanup(pool.Close)
+	t.Cleanup(func() {
+		if err := cleanup(context.Background()); err != nil {
+			t.Errorf("clean jobs database: %v", err)
+		}
+	})
 
 	suffix := time.Now().UTC().Format("150405.000000000")
 	suffix = strings.NewReplacer(".", "").Replace(suffix)
@@ -900,23 +895,6 @@ func (s *completeAfterWriteFailingPostgresStore) CompleteTx(ctx context.Context,
 		return err
 	}
 	return s.err
-}
-
-func runJobsMigrations(t *testing.T, dsn string) {
-	t.Helper()
-	sqlDB, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatalf("open migration database: %v", err)
-	}
-	sqlDB.SetMaxOpenConns(1)
-	sqlDB.SetMaxIdleConns(1)
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := goose.SetDialect("postgres"); err != nil {
-		t.Fatalf("set goose dialect: %v", err)
-	}
-	if err := goose.Up(sqlDB, filepath.Join("..", "..", "migrations")); err != nil {
-		t.Fatalf("run migrations: %v", err)
-	}
 }
 
 type recordingCleanupStore struct {

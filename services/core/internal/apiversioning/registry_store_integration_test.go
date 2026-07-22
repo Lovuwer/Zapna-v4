@@ -2,18 +2,15 @@ package apiversioning
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 	coredb "github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
 
 func TestRegistryStoreMigrationSeedsAndConstraints(t *testing.T) {
@@ -578,47 +575,19 @@ func releaseSemVer(major int, sequence int32, patch int) string {
 func registryStoreForTest(t *testing.T) (context.Context, *RegistryStore, *pgxpool.Pool) {
 	t.Helper()
 
-	databaseURL := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("ZAPNA_TEST_DATABASE_URL is required for registry store integration tests")
-	}
-
 	ctx := context.Background()
-	if err := goose.SetDialect("postgres"); err != nil {
-		t.Fatalf("goose.SetDialect: %v", err)
-	}
-	db, err := sql.Open("pgx", databaseURL)
-	if err != nil {
-		t.Fatalf("sql.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-
 	migrationDir := filepath.Join("..", "..", "migrations")
-	if err := goose.Up(db, migrationDir); err != nil {
-		t.Fatalf("goose.Up: %v", err)
-	}
-	applyV2050MigrationForTest(t, ctx, db, migrationDir)
-
-	pool, err := pgxpool.New(ctx, databaseURL)
+	pool, cleanup, err := integrationdb.OpenMigrated(ctx, "", migrationDir, "api-versioning")
 	if err != nil {
-		t.Fatalf("pgxpool.New: %v", err)
+		t.Fatalf("allocate registry store database: %v", err)
 	}
-	t.Cleanup(pool.Close)
+	t.Cleanup(func() {
+		if err := cleanup(context.Background()); err != nil {
+			t.Errorf("clean registry store database: %v", err)
+		}
+	})
 
 	return ctx, NewRegistryStore(pool), pool
-}
-
-func applyV2050MigrationForTest(t *testing.T, ctx context.Context, db *sql.DB, migrationDir string) {
-	t.Helper()
-
-	migrationPath := filepath.Join(migrationDir, "202606280050_v2_050_api_versioning.sql")
-	migration, err := os.ReadFile(migrationPath)
-	if err != nil {
-		t.Fatalf("read V2-050 migration: %v", err)
-	}
-	if _, err := db.ExecContext(ctx, string(migration)); err != nil {
-		t.Fatalf("reapply V2-050 migration: %v", err)
-	}
 }
 
 type testNamespace struct {

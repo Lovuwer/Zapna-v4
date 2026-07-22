@@ -13,9 +13,11 @@ const compose = resolve(repoRoot, "infra", "v2-029-upload-evidence", "compose.ya
 const testCompose = resolve(repoRoot, "infra", "v2-029-upload-evidence", "compose.test.yaml");
 
 const generatedFixtureFiles = [
+  "candidate_sha",
   "core_internal_tls_cert.pem",
   "core_internal_tls_key.pem",
   "internal_ca_cert.pem",
+  "migration_evidence_hash_salt",
   "nginx_origin_client_tls_cert.pem",
   "nginx_origin_client_tls_key.pem",
   "nginx_public_tls_cert.pem",
@@ -23,7 +25,9 @@ const generatedFixtureFiles = [
   "openbao_tls_cert.pem",
   "openbao_tls_key.pem",
   "postgres_app_password",
+  "postgres_migrator_password",
   "postgres_password",
+  "release_id",
   "seaweed_tls_cert.pem",
   "seaweed_tls_key.pem",
   "storage_ingress_tls_cert.pem",
@@ -711,7 +715,12 @@ test("generate-test-secrets creates bounded SAN-correct SYNTHETIC fixtures with 
     assert.equal(keyring.decrypt_only.length, 1);
     assert.match(keyring.decrypt_only[0].id, /^synthetic-/);
     assert.match(readFileSync(join(root, "upload_s3_credentials"), "utf8"), /aws_access_key_id=SYNTHETIC[A-Z0-9]+/);
-    assert.match(readFileSync(join(root, "postgres_password"), "utf8"), /^SYNTHETIC_/);
+    const migrationSecrets = ["postgres_password", "postgres_app_password", "postgres_migrator_password", "migration_evidence_hash_salt"]
+      .map((name) => readFileSync(join(root, name), "utf8"));
+    assert.equal(new Set(migrationSecrets).size, migrationSecrets.length);
+    for (const value of migrationSecrets) assert.match(value, /^SYNTHETIC_[A-Za-z0-9._-]+\n$/);
+    assert.match(readFileSync(join(root, "candidate_sha"), "utf8"), /^[a-f0-9]{40}\n$/);
+    assert.match(readFileSync(join(root, "release_id"), "utf8"), /^synthetic-[a-f0-9]{32}\n$/);
     assert.equal(readdirSync(root).includes("openbao_transit_token"), false);
 
     const ca = new X509Certificate(readFileSync(join(root, "internal_ca_cert.pem")));
@@ -866,7 +875,7 @@ test("synthetic lifecycle binds exact up/down report schemas to one synthetic in
     ]);
     const stackStart = calls.find((call) => call.phase_id === "synthetic.stack_started");
     assert.deepEqual(stackStart.argv.slice(stackStart.argv.indexOf("--wait")), [
-      "--wait", "openbao", "postgres", "seaweed", "storage-ingress", "clamd", "database-migrate", "upload-cache-candidate", "core", "variant-cache",
+      "--wait", "openbao", "postgres", "seaweed", "storage-ingress", "clamd", "database-baseline", "database-authority", "database-migrate", "upload-cache-candidate", "core", "variant-cache",
     ], "the isolated lifecycle must leave the complete variant-origin runtime running");
     for (const command of calls) {
       if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
@@ -1244,6 +1253,22 @@ test("fixture validation rejects non-regular entries, symlink aliases, and certi
     cpSync(template, mismatch, { recursive: true });
     writeFileSync(join(mismatch, "seaweed_tls_key.pem"), readFileSync(join(mismatch, "openbao_tls_key.pem")));
     assert.throws(() => synthetic.validateSyntheticFixtureRoot(mismatch, repoRoot, false));
+
+    for (const [name, filename, value] of [
+      ["candidate", "candidate_sha", "invalid\n"],
+      ["release", "release_id", "invalid\n"],
+      ["salt", "migration_evidence_hash_salt", "invalid\n"],
+    ]) {
+      const invalid = join(parent, `invalid-${name}`);
+      cpSync(template, invalid, { recursive: true });
+      writeFileSync(join(invalid, filename), value);
+      assert.throws(() => synthetic.validateSyntheticFixtureRoot(invalid, repoRoot, false));
+    }
+
+    const reusedCredential = join(parent, "reused-credential");
+    cpSync(template, reusedCredential, { recursive: true });
+    writeFileSync(join(reusedCredential, "postgres_migrator_password"), readFileSync(join(reusedCredential, "postgres_password")));
+    assert.throws(() => synthetic.validateSyntheticFixtureRoot(reusedCredential, repoRoot, false));
 
     const nonRegular = join(parent, "non-regular");
     cpSync(template, nonRegular, { recursive: true });

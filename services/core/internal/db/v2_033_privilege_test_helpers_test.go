@@ -11,10 +11,11 @@ import (
 )
 
 type v2033Plan01CDSNs struct {
-	migrator    string
-	runtime     string
-	raw         string
-	maintenance string
+	authorityMigrator string
+	baseline          string
+	runtime           string
+	raw               string
+	maintenance       string
 }
 
 type v2033Plan01CPools struct {
@@ -27,17 +28,19 @@ type v2033Plan01CPools struct {
 func requireV2033Plan01CDSNs(t *testing.T) v2033Plan01CDSNs {
 	t.Helper()
 	dsns := v2033Plan01CDSNs{
-		migrator:    os.Getenv("ZAPNA_TEST_MIGRATOR_DATABASE_URL"),
-		runtime:     os.Getenv("ZAPNA_TEST_DATABASE_URL"),
-		raw:         os.Getenv("ZAPNA_TEST_RAW_EXECUTOR_DATABASE_URL"),
-		maintenance: os.Getenv("ZAPNA_TEST_MAINTENANCE_DATABASE_URL"),
+		authorityMigrator: os.Getenv("ZAPNA_TEST_MIGRATOR_DATABASE_URL"),
+		baseline:          os.Getenv("ZAPNA_TEST_NOBYPASS_BASELINE_DATABASE_URL"),
+		runtime:           os.Getenv("ZAPNA_TEST_DATABASE_URL"),
+		raw:               os.Getenv("ZAPNA_TEST_RAW_EXECUTOR_DATABASE_URL"),
+		maintenance:       os.Getenv("ZAPNA_TEST_MAINTENANCE_DATABASE_URL"),
 	}
 	seen := map[string]string{}
 	for name, dsn := range map[string]string{
-		"ZAPNA_TEST_MIGRATOR_DATABASE_URL":     dsns.migrator,
-		"ZAPNA_TEST_DATABASE_URL":              dsns.runtime,
-		"ZAPNA_TEST_RAW_EXECUTOR_DATABASE_URL": dsns.raw,
-		"ZAPNA_TEST_MAINTENANCE_DATABASE_URL":  dsns.maintenance,
+		"ZAPNA_TEST_MIGRATOR_DATABASE_URL":          dsns.authorityMigrator,
+		"ZAPNA_TEST_NOBYPASS_BASELINE_DATABASE_URL": dsns.baseline,
+		"ZAPNA_TEST_DATABASE_URL":                   dsns.runtime,
+		"ZAPNA_TEST_RAW_EXECUTOR_DATABASE_URL":      dsns.raw,
+		"ZAPNA_TEST_MAINTENANCE_DATABASE_URL":       dsns.maintenance,
 	} {
 		if dsn == "" {
 			t.Fatalf("%s is required for %s", name, t.Name())
@@ -53,7 +56,6 @@ func requireV2033Plan01CDSNs(t *testing.T) v2033Plan01CDSNs {
 func openV2033Plan01CPools(t *testing.T, ctx context.Context) v2033Plan01CPools {
 	t.Helper()
 	dsns := requireV2033Plan01CDSNs(t)
-	runMigrations(t, dsns.migrator)
 	open := func(name, dsn string) *pgxpool.Pool {
 		pool, err := pgxpool.New(ctx, dsn)
 		if err != nil {
@@ -63,16 +65,25 @@ func openV2033Plan01CPools(t *testing.T, ctx context.Context) v2033Plan01CPools 
 		return pool
 	}
 	pools := v2033Plan01CPools{
-		migrator:    open("migrator", dsns.migrator),
+		migrator:    open("NOBYPASS baseline fixture owner", dsns.baseline),
 		runtime:     open("runtime", dsns.runtime),
 		raw:         open("raw executor", dsns.raw),
 		maintenance: open("maintenance", dsns.maintenance),
 	}
-	assertV2033Plan01CIdentity(t, ctx, pools.migrator, "zapna_test_migrator", "")
-	assertV2033Plan01CIdentity(t, ctx, pools.runtime, "zapna_test_runtime", "zapna_core_runtime")
-	assertV2033Plan01CIdentity(t, ctx, pools.raw, "zapna_test_raw_executor", "zapna_import_parser_raw_executor")
-	assertV2033Plan01CIdentity(t, ctx, pools.maintenance, "zapna_test_maintenance", "zapna_import_parser_maintenance")
+	assertV2033Plan01CIdentity(t, ctx, pools.migrator, connectionUser(t, dsns.baseline), "zapna_core_runtime")
+	assertV2033Plan01CIdentity(t, ctx, pools.runtime, connectionUser(t, dsns.runtime), "zapna_core_runtime")
+	assertV2033Plan01CIdentity(t, ctx, pools.raw, connectionUser(t, dsns.raw), "zapna_import_parser_raw_executor")
+	assertV2033Plan01CIdentity(t, ctx, pools.maintenance, connectionUser(t, dsns.maintenance), "zapna_import_parser_maintenance")
 	return pools
+}
+
+func connectionUser(t *testing.T, dsn string) string {
+	t.Helper()
+	config, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		t.Fatalf("parse integration identity: %v", err)
+	}
+	return config.User
 }
 
 func assertV2033Plan01CIdentity(t *testing.T, ctx context.Context, pool *pgxpool.Pool, login, soleGroup string) {

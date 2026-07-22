@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -183,12 +182,8 @@ type jobsUploadFixture struct {
 
 func openJobsUploadIntegrationPool(t *testing.T) (context.Context, *pgxpool.Pool) {
 	t.Helper()
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Fatal("ZAPNA_TEST_DATABASE_URL is required for V2-029 jobs integration evidence")
-	}
 	ctx := context.Background()
-	pool, cleanup, err := integrationdb.OpenMigrated(ctx, dsn, filepath.Join("..", "..", "migrations"), "v2029_jobs_upload")
+	pool, cleanup, err := integrationdb.OpenMigrated(ctx, "", filepath.Join("..", "..", "migrations"), "v2029_jobs_upload")
 	if err != nil {
 		t.Fatal(err)
 	}

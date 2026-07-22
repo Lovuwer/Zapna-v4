@@ -96,6 +96,10 @@ export function generateSyntheticFixtureRoot(out: string, repoRoot: string, depe
     }
     writeSecret(root, "postgres_password", `${syntheticSecret(48)}\n`);
     writeSecret(root, "postgres_app_password", `${syntheticSecret(48)}\n`);
+    writeSecret(root, "postgres_migrator_password", `${syntheticSecret(48)}\n`);
+    writeSecret(root, "candidate_sha", `${randomBytes(20).toString("hex")}\n`);
+    writeSecret(root, "release_id", `synthetic-${randomBytes(16).toString("hex")}\n`);
+    writeSecret(root, "migration_evidence_hash_salt", `${syntheticSecret(48)}\n`);
     writeSecret(root, "upload_variant_origin_token", `${syntheticSecret(48)}\n`);
     writeSecret(root, "upload_s3_credentials", `[default]\naws_access_key_id=${syntheticAccessKey()}\naws_secret_access_key=${syntheticSecret(64)}\n`);
     writeSecret(root, "upload_provider_environment", "ZAPNA_TEST_S3_BUCKET=zapna-private-uploads\nZAPNA_TEST_S3_KMS_KEY_ID=zapna-v2-029-upload\n");
@@ -441,8 +445,17 @@ function validateSyntheticFixture(
   if (!isObject(bootstrap) || bootstrap.schema_version !== "v2-029.synthetic-openbao-bootstrap.v1" || bootstrap.synthetic !== true || bootstrap.key_shares !== 1 || bootstrap.key_threshold !== 1 || Object.keys(bootstrap).length !== 4) throw new Error("synthetic bootstrap fixture is invalid");
   const keyring = parseJSONFile(join(canonical, "upload_storage_ref_keyring.json"));
   validateSyntheticKeyring(keyring);
-  validateSyntheticFileSecret(readFileSync(join(canonical, "postgres_password"), "utf8"), "synthetic Postgres secret");
-  validateSyntheticFileSecret(readFileSync(join(canonical, "postgres_app_password"), "utf8"), "synthetic Postgres app secret");
+  const postgresPassword = readFileSync(join(canonical, "postgres_password"), "utf8");
+  const postgresAppPassword = readFileSync(join(canonical, "postgres_app_password"), "utf8");
+  const postgresMigratorPassword = readFileSync(join(canonical, "postgres_migrator_password"), "utf8");
+  const migrationEvidenceHashSalt = readFileSync(join(canonical, "migration_evidence_hash_salt"), "utf8");
+  validateSyntheticFileSecret(postgresPassword, "synthetic Postgres secret");
+  validateSyntheticFileSecret(postgresAppPassword, "synthetic Postgres app secret");
+  validateSyntheticFileSecret(postgresMigratorPassword, "synthetic Postgres migrator secret");
+  if (new Set([postgresPassword, postgresAppPassword, postgresMigratorPassword, migrationEvidenceHashSalt]).size !== 4) throw new Error("synthetic migration secrets are not distinct");
+  if (!/^[a-f0-9]{40}\n$/.test(readFileSync(join(canonical, "candidate_sha"), "utf8"))) throw new Error("synthetic candidate SHA is invalid");
+  if (!/^synthetic-[a-f0-9]{32}\n$/.test(readFileSync(join(canonical, "release_id"), "utf8"))) throw new Error("synthetic release id is invalid");
+  validateSyntheticFileSecret(migrationEvidenceHashSalt, "synthetic migration evidence hash salt");
   validateSyntheticFileSecret(readFileSync(join(canonical, "upload_variant_origin_token"), "utf8"), "synthetic variant-origin token");
   validateSyntheticS3Credentials(readFileSync(join(canonical, "upload_s3_credentials"), "utf8"));
   if (readFileSync(join(canonical, "upload_provider_environment"), "utf8") !== exactSyntheticProviderEnvironment) throw new Error("synthetic provider environment is invalid");

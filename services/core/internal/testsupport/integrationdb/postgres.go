@@ -1,132 +1,203 @@
-//go:build integration
-
-// Package integrationdb provides isolated PostgreSQL schemas for integration
-// tests. It deliberately owns migration setup so feature packages do not grow
-// slightly different copies of connection, migration, and cleanup logic.
+// Package integrationdb allocates dedicated public-schema databases on a
+// disposable authority-test cluster. It never mutates a caller-supplied/shared
+// database or hides migrations in temporary schemas.
 package integrationdb
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
+	"github.com/zapna/core/internal/databasemigrate"
 )
 
-var schemaPrefixPattern = regexp.MustCompile(`[^a-z0-9_]+`)
+const baselineVersion int64 = 202607190050
 
-// OpenMigrated creates and migrates one fresh schema using a restricted test
-// role. The returned cleanup closes the pool and removes only that schema.
-func OpenMigrated(ctx context.Context, dsn string, migrationDir string, schemaPrefix string) (*pgxpool.Pool, func(context.Context) error, error) {
-	if strings.TrimSpace(dsn) == "" || strings.TrimSpace(migrationDir) == "" {
-		return nil, nil, errors.New("integrationdb: database URL and migration directory are required")
+var identifierPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
+
+// OpenMigrated creates one cryptographically unique database, applies the
+// accepted baseline as the legacy application owner, cuts over authority, and
+// returns only the NOBYPASS application/runtime pool.
+func OpenMigrated(ctx context.Context, _ string, migrationDir string, schemaPrefix string) (*pgxpool.Pool, func(context.Context) error, error) {
+	clusterURL := strings.TrimSpace(os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL"))
+	if clusterURL == "" || strings.TrimSpace(migrationDir) == "" {
+		return nil, nil, errors.New("integrationdb: ZAPNA_AUTHORITY_TEST_CLUSTER_URL and migration directory are required")
 	}
-	adminConfig, err := pgx.ParseConfig(dsn)
+	migrationDir, err := filepath.Abs(migrationDir)
 	if err != nil {
-		return nil, nil, fmt.Errorf("integrationdb: parse database configuration: %w", err)
+		return nil, nil, fmt.Errorf("integrationdb: migration directory: %w", err)
 	}
-	admin, err := pgx.ConnectConfig(ctx, adminConfig)
+	clusterConfig, err := pgx.ParseConfig(clusterURL)
 	if err != nil {
-		return nil, nil, fmt.Errorf("integrationdb: connect database: %w", err)
+		return nil, nil, fmt.Errorf("integrationdb: parse authority cluster: %w", err)
 	}
-	defer admin.Close(ctx) //nolint:errcheck -- the active operation result is authoritative
-
-	var superuser, bypassRLS bool
-	if err := admin.QueryRow(ctx, `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`).Scan(&superuser, &bypassRLS); err != nil {
-		return nil, nil, fmt.Errorf("integrationdb: inspect database role: %w", err)
+	admin, err := pgx.ConnectConfig(ctx, clusterConfig)
+	if err != nil {
+		return nil, nil, fmt.Errorf("integrationdb: connect authority cluster: %w", err)
 	}
-	if superuser || bypassRLS {
-		return nil, nil, errors.New("integrationdb: database role must not have SUPERUSER or BYPASSRLS")
-	}
-
-	schema := freshSchemaName(schemaPrefix)
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+quoteIdentifier(schema)); err != nil {
-		return nil, nil, fmt.Errorf("integrationdb: create schema: %w", err)
-	}
-	created := true
-	rollbackSchema := func() {
-		if created {
-			_, _ = admin.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+quoteIdentifier(schema)+" CASCADE")
-		}
-	}
-	defer rollbackSchema()
-
-	migrationConfig := adminConfig.Copy()
-	migrationConfig.RuntimeParams["search_path"] = schema + ",public"
-	migrationDB := stdlib.OpenDB(*migrationConfig)
-	migrationDB.SetMaxOpenConns(1)
-	migrationDB.SetMaxIdleConns(1)
-	defer migrationDB.Close() //nolint:errcheck -- migration errors are returned directly
-	if err := setGooseDialect(); err != nil {
+	defer admin.Close(ctx) //nolint:errcheck -- setup error is authoritative
+	suffix, err := randomHex(16)
+	if err != nil {
 		return nil, nil, err
 	}
-	// A unique version table prevents search_path fallback from finding a
-	// migrated public.goose_db_version and incorrectly treating this fresh
-	// schema as migrated. The table is dropped with the schema during cleanup.
-	goose.SetTableName(schemaGooseTableName(schema))
-	defer goose.SetTableName("goose_db_version")
-	if err := goose.Up(migrationDB, migrationDir); err != nil {
-		return nil, nil, fmt.Errorf("integrationdb: run migrations: %w", err)
-	}
-
-	poolConfig, err := pgxpool.ParseConfig(dsn)
+	prefix := sanitizePrefix(schemaPrefix)
+	databaseName := "zapna_it_" + suffix
+	applicationRole := "zapna_it_app_" + suffix[:24]
+	applicationPassword, err := randomHex(24)
 	if err != nil {
-		return nil, nil, fmt.Errorf("integrationdb: parse pool configuration: %w", err)
+		return nil, nil, err
 	}
-	poolConfig.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
+	migratorPassword, err := randomHex(24)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := provisionBaselineRoles(ctx, admin, applicationRole, applicationPassword); err != nil {
+		return nil, nil, err
+	}
+	created := false
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+quoteIdentifier(databaseName)+" OWNER "+quoteIdentifier(applicationRole)); err != nil {
+		return nil, nil, fmt.Errorf("integrationdb: create database: %w", err)
+	}
+	created = true
+	cleanupDatabase := func(cleanupContext context.Context) error {
+		cleanupAdmin, connectErr := pgx.ConnectConfig(cleanupContext, clusterConfig)
+		if connectErr != nil {
+			return connectErr
+		}
+		defer cleanupAdmin.Close(cleanupContext) //nolint:errcheck -- cleanup result is authoritative
+		_, _ = cleanupAdmin.Exec(cleanupContext, `SELECT pg_catalog.pg_terminate_backend(pid) FROM pg_catalog.pg_stat_activity WHERE datname = $1 AND pid <> pg_catalog.pg_backend_pid()`, databaseName)
+		if created {
+			if _, dropErr := cleanupAdmin.Exec(cleanupContext, "DROP DATABASE IF EXISTS "+quoteIdentifier(databaseName)); dropErr != nil {
+				return dropErr
+			}
+		}
+		_, _ = cleanupAdmin.Exec(cleanupContext, "REVOKE zapna_core_runtime FROM "+quoteIdentifier(applicationRole))
+		_, dropRoleErr := cleanupAdmin.Exec(cleanupContext, "DROP ROLE IF EXISTS "+quoteIdentifier(applicationRole))
+		return dropRoleErr
+	}
+	setupFailed := true
+	defer func() {
+		if setupFailed {
+			_ = cleanupDatabase(context.Background())
+		}
+	}()
+	applicationURL := connectionString(clusterConfig, databaseName, applicationRole, applicationPassword)
+	legacyConnection, err := pgx.Connect(ctx, applicationURL)
+	if err != nil {
+		return nil, nil, fmt.Errorf("integrationdb: connect legacy baseline: %w", err)
+	}
+	if _, err := legacyConnection.Exec(ctx, "ALTER SCHEMA public OWNER TO "+quoteIdentifier(applicationRole)); err != nil {
+		_ = legacyConnection.Close(ctx)
+		return nil, nil, fmt.Errorf("integrationdb: establish accepted legacy schema owner: %w", err)
+	}
+	if err := legacyConnection.Close(ctx); err != nil {
+		return nil, nil, err
+	}
+	if err := databasemigrate.PrepareLegacyBaselineForFixture(ctx, applicationURL, migrationDir); err != nil {
+		return nil, nil, fmt.Errorf("integrationdb: prepare legacy baseline: %w", err)
+	}
+	evidenceDir, err := os.MkdirTemp("", prefix+"-authority-")
+	if err != nil {
+		return nil, nil, err
+	}
+	adminTargetURL := connectionString(clusterConfig, databaseName, clusterConfig.User, clusterConfig.Password)
+	if err := databasemigrate.Cutover(ctx, databasemigrate.AuthorityConfig{
+		AdminDatabaseURL: adminTargetURL, MigratorPassword: migratorPassword, ApplicationRole: applicationRole,
+		CandidateSHA: strings.Repeat("0", 40), ReleaseID: "integration-" + prefix,
+		EvidenceHashSalt: strings.Repeat("i", 32), EvidenceOut: filepath.Join(evidenceDir, "authority.json"),
+	}); err != nil {
+		_ = os.RemoveAll(evidenceDir)
+		return nil, nil, fmt.Errorf("integrationdb: cut over authority: %w", err)
+	}
+	migratorURL := connectionString(clusterConfig, databaseName, "zapna_core_migrator", migratorPassword)
+	if err := databasemigrate.UpToForFixture(ctx, migratorURL, migrationDir, baselineVersion); err != nil {
+		_ = os.RemoveAll(evidenceDir)
+		return nil, nil, fmt.Errorf("integrationdb: validate owner-switching migration: %w", err)
+	}
+	poolConfig, err := pgxpool.ParseConfig(applicationURL)
+	if err != nil {
+		_ = os.RemoveAll(evidenceDir)
+		return nil, nil, err
+	}
 	poolConfig.MaxConns = 16
 	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
 	if err != nil {
-		return nil, nil, fmt.Errorf("integrationdb: create pool: %w", err)
+		_ = os.RemoveAll(evidenceDir)
+		return nil, nil, err
 	}
-	created = false
-
+	setupFailed = false
 	cleanup := func(cleanupContext context.Context) error {
 		pool.Close()
-		connection, err := pgx.ConnectConfig(cleanupContext, adminConfig)
-		if err != nil {
-			return fmt.Errorf("integrationdb: connect for cleanup: %w", err)
-		}
-		defer connection.Close(cleanupContext) //nolint:errcheck -- drop result is authoritative
-		if _, err := connection.Exec(cleanupContext, "DROP SCHEMA IF EXISTS "+quoteIdentifier(schema)+" CASCADE"); err != nil {
-			return fmt.Errorf("integrationdb: drop schema: %w", err)
-		}
-		return nil
+		_ = os.RemoveAll(evidenceDir)
+		return cleanupDatabase(cleanupContext)
 	}
 	return pool, cleanup, nil
 }
 
-func schemaGooseTableName(schema string) string {
-	digest := strings.ReplaceAll(uuid.NewSHA1(uuid.NameSpaceOID, []byte(schema)).String(), "-", "")
-	return "goose_v_" + digest
-}
-
-func setGooseDialect() error {
-	if err := goose.SetDialect("postgres"); err != nil {
-		return fmt.Errorf("integrationdb: configure migrations: %w", err)
+func provisionBaselineRoles(ctx context.Context, admin *pgx.Conn, applicationRole, applicationPassword string) error {
+	for _, statement := range []string{
+		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_core_runtime') THEN CREATE ROLE zapna_core_runtime; END IF; END $$`,
+		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_import_parser_raw_executor') THEN CREATE ROLE zapna_import_parser_raw_executor; END IF; END $$`,
+		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_import_parser_maintenance') THEN CREATE ROLE zapna_import_parser_maintenance; END IF; END $$`,
+		`ALTER ROLE zapna_core_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT`,
+		`ALTER ROLE zapna_import_parser_raw_executor NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT`,
+		`ALTER ROLE zapna_import_parser_maintenance NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT`,
+		"CREATE ROLE " + quoteIdentifier(applicationRole) + " LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION INHERIT PASSWORD " + quoteLiteral(applicationPassword),
+		"GRANT zapna_core_runtime TO " + quoteIdentifier(applicationRole) + " WITH ADMIN FALSE, INHERIT TRUE, SET FALSE",
+	} {
+		if _, err := admin.Exec(ctx, statement); err != nil {
+			return fmt.Errorf("integrationdb: provision role: %w", err)
+		}
 	}
 	return nil
 }
 
-func freshSchemaName(prefix string) string {
-	prefix = strings.ToLower(strings.TrimSpace(prefix))
-	prefix = schemaPrefixPattern.ReplaceAllString(prefix, "_")
-	prefix = strings.Trim(prefix, "_")
-	if prefix == "" {
-		prefix = "integration"
+func connectionString(base *pgx.ConnConfig, database, user, password string) string {
+	parsed, err := url.Parse(base.ConnString())
+	if err != nil {
+		panic(err)
 	}
-	if len(prefix) > 30 {
-		prefix = prefix[:30]
+	parsed.User = url.UserPassword(user, password)
+	parsed.Path = "/" + url.PathEscape(database)
+	parsed.RawPath = ""
+	return parsed.String()
+}
+
+func randomHex(bytes int) (string, error) {
+	value := make([]byte, bytes)
+	if _, err := rand.Read(value); err != nil {
+		return "", err
 	}
-	return prefix + "_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	return hex.EncodeToString(value), nil
+}
+
+func sanitizePrefix(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	value = regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(value, "-")
+	value = strings.Trim(value, "-")
+	if value == "" {
+		return "integration"
+	}
+	if len(value) > 24 {
+		return value[:24]
+	}
+	return value
 }
 
 func quoteIdentifier(value string) string {
-	return `"` + strings.ReplaceAll(value, `"`, `""`) + `"`
+	if !identifierPattern.MatchString(value) {
+		panic("invalid identifier")
+	}
+	return `"` + value + `"`
 }
+
+func quoteLiteral(value string) string { return `'` + strings.ReplaceAll(value, `'`, `''`) + `'` }
