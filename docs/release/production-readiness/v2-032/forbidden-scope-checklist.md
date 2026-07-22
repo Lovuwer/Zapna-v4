@@ -100,12 +100,18 @@ Exact scanned files:
 - `services/core/migrations/202607100030_v2_029_api_namespaces.sql`
 - `services/core/migrations/202607100031_v2_029_public_route_registry.sql`
 - `services/core/migrations/202607100032_v2_029_internal_route_registry.sql`
+- `services/core/migrations/202607110033_v2_033_import_parser.sql`
+- `services/core/migrations/202607110034_v2_033_parse_route_seed.sql`
 - `services/core/migrations/202607120029_v2_029_idempotency_response_bytes.sql`
 - `services/core/migrations/202607130001_v2_029_variant_storage_reference.sql`
 - `services/core/migrations/202607140029_v2_029_internal_route_registry.sql`
+- `services/core/migrations/202607160033_v2_033_parse_worker.sql`
 - `services/core/migrations/202607180029_v2_029_internal_route_registry.sql`
 - `services/core/migrations/202607180030_v2_029_upload_maintenance.sql`
+- `services/core/migrations/202607180031_v2_033_route_registry_seed.sql`
 - `services/core/migrations/202607190050_v2_050_phase1_product_namespaces.sql`
+- `services/core/migrations/202607200012_v2_012_store_payments.sql`
+- `services/core/migrations/202607200071_v2_071_fulfilment_windows.sql`
 
 ## Allowed Historical References
 
