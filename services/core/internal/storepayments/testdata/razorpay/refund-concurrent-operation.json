@@ -1,0 +1,1 @@
+{"error":{"code":"BAD_REQUEST_ERROR","reason":"concurrent_operation_on_same_refund","field":"refund","description":"sanitized test error","source":"business","step":"refund_initiation"}}
