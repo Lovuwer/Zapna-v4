@@ -34,6 +34,7 @@
 - [x] Start `docs/plans/V2-004/V2-004-05-webhooks-workers.md` after plan 01 creates `api_webhook_receipt`, `idempotency_record`, and `api_audit_log`, and after plan 04 exposes idempotency and audit helpers.
 - [x] Start `docs/plans/V2-004/V2-004-06-observability-rollout-rollback.md` once metrics, route records, rate-limit keys, webhook receipt states, and generated-client gates have concrete artifact names.
 - [x] Run `docs/plans/V2-004/V2-004-07-production-readiness-review.md` only after every implementation slice has attached fresh verification evidence.
+- [ ] After an owner-approved V2-004 spec amendment, execute `docs/plans/V2-004/V2-004-08-dedicated-migration-authority.md` as a focused foundation follow-up, then run `docs/plans/V2-004/V2-004-09-dedicated-migration-authority-review.md`. This pair is required before any downstream Goose migration performs all-tenant data work over forced RLS.
 
 ## Parallel Agent Split
 
@@ -44,6 +45,7 @@
 - [x] Agent E owns webhooks and workers only: `services/core/internal/webhooks`, `services/core/internal/jobs`, River worker registration, webhook receipt state tests, and worker tenant isolation tests.
 - [x] Agent F owns observability, runbooks, rollout, rollback, and production-readiness evidence only: `infra/observability`, `ops/runbooks/storefront-api-base.md`, `scripts/launch`, and `docs/release/production-readiness/v2-004`.
 - [x] Reviewer agents are independent from implementation agents and receive only the spec excerpt, plan, diff, verification artifacts, and reviewer packet for their assigned review.
+- [ ] Agent G alone owns the focused migration-authority follow-up files named by Plan 08; its Plan 09 reviewer is independent and read-only. No product-spec worktree may provision its own migrator or tenant manifest.
 
 ## Cross-Plan Rules
 
@@ -57,6 +59,7 @@
 - [x] Queue payloads contain source object ids and idempotency references, not trusted tenant authority.
 - [x] Generated TypeScript clients are the only supported Storefront API type and URL source for UI consumers.
 - [x] Rollback must preserve `api_audit_log`, `idempotency_record`, `api_webhook_receipt`, and rate-limit policy evidence.
+- [ ] Interactive request/admin/worker pools remain `NOBYPASSRLS`. Plan 08 adds a `NOLOGIN NOBYPASSRLS` object owner plus the only permitted bypass principal, the one-shot `zapna_core_migrator`; neither role/credential/environment is available to a long-running service. This foundation contract is necessary but not sufficient for a consumer migration: every consumer still owns an exact per-object ownership/ACL extension and its own live compatibility gate.
 
 ## Spec Coverage Matrix
 
@@ -69,6 +72,7 @@
 | Provider webhook authentication class, webhook receipt state machine, background jobs, worker tenant isolation | `V2-004-05-webhooks-workers.md` |
 | Observability, dashboards, alerts, monitoring/support visibility, rollout, rollback controls | `V2-004-06-observability-rollout-rollback.md` |
 | Production enablement gate and independent production-readiness decision | `V2-004-07-production-readiness-review.md` |
+| DDL and all-tenant data migration over forced RLS, dedicated role/secret separation, transactional coverage, retry, and blocked-startup behavior | `V2-004-08-dedicated-migration-authority.md` and `V2-004-09-dedicated-migration-authority-review.md` |
 
 ## Final Verification For V2-004 Plan Set
 
