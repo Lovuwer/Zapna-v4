@@ -4,7 +4,7 @@
 
 **Goal:** Add the single reserved order-root schema with forced RLS, immutable commerce snapshots, constraints, indexes, and no duplicate upstream authority.
 
-**Architecture:** One expand-only Goose migration owns V2-068 persistence. Tenant tables use V2-004 session-scoped forced RLS. Commercial configuration is immutable, effective-dated, and limited to the three V2-039 values that V2-068 owns at runtime.
+**Architecture:** One expand-only Goose migration owns V2-068 persistence. `core-migrate` authenticates as the reviewed V2-004 migrator but runs ordinary Goose DDL as the `NOLOGIN NOBYPASSRLS` owner. Inside this migration only, the owner locks the forced-RLS source, grants temporary exact source/target ACLs, switches locally back to the authenticated bypass migrator for the bounded global scan, restores the owner, revokes the temporary ACLs, and installs a narrow caller-authority insert trigger before the same Goose transaction advances its version. Tenant runtime paths remain transaction-local forced RLS.
 
 **Tech Stack:** PostgreSQL 16.8, goose v3, pgx v5 integration tests.
 
@@ -12,12 +12,13 @@
 
 ## Scope And Ownership
 
-- Create `services/core/migrations/202607200068_v2_068_order_root.sql`, `services/core/internal/orderroot/migration_contract_test.go`, `services/core/internal/orderroot/schema_integration_test.go`, and `services/core/internal/orderroot/rls_integration_test.go`.
+- Modify only `services/core/migrations/202607200068_v2_068_order_root.sql`, `services/core/internal/orderroot/migration_contract_test.go`, `services/core/internal/orderroot/schema_integration_test.go`, and `services/core/internal/orderroot/rls_integration_test.go`. The duplicate-cart digest clarity repair is confined to the existing integration test; no production file other than the reserved migration is owned.
 - The migration owns: `commerce_configuration_revision`, `customer_cart`, `customer_cart_line`, `checkout_quote`, `checkout_quote_line`, `order_root`, `order_line`, `order_applied_fact`, `order_timeline_event`, `listing_stock_account`, `stock_commitment_group`, `stock_commitment`, `stock_consumption_ledger`, `stock_overcommitment_exception`, and narrow `order_root_outbox_event`.
 - Do not create window/address/serviceability/provider/catalog/idempotency tables. V2-071 owns bookings; V2-012 owns provider attempts; V2-024 owns `stock_snapshot`.
-- Reserved migration: `202607200068`; no other slice may edit it after Plan 04 approval.
+- Reserved migration: `202607200068`. It is present only in the local two-parent V2-068 candidate history: `git merge-base --is-ancestor 771eb4a codex/phase1-reconciled-trunk` exits `1`. The recorded `zapna-v2-029-test` cached-worker run is test evidence, not persistent/shared deployment evidence. Its owner may amend the migration's final source bytes in a new commit after the V2-004 dependency merges, without rewriting history, only if a fresh ref/worktree/environment scan still proves it is absent from the accepted baseline and unapplied in every persistent/shared/deployable database. Accepted-baseline merge or verified persistent/shared/deployable application makes it immutable and requires a fresh collision-free forward repair.
+- The authoritative external specification remains SHA-256 `B26A68C5B921C00E617B500FEE394F5FC7A3B096EC81DC56D67A459E1BCA115B` and does not yet grant the new V2-004 migration authority. This repository plan amendment is not authority to implement: the spec owner must accept/synchronize that dependency before Plan 03 executes.
 - Required skills: all Plan 00 defaults plus `codebase-design`, `golang-database`, `golang-security`, `golang-testing`, `zapna-with-tenant`, `zapna-idempotency-pattern`, `zapna-paise-discipline`, `zapna-pii-scrubber-india`. Review is Luna `xhigh`.
-- Depends on Plan 02. May run concurrently with Plans 05 and 07.
+- Depends on Plan 02 and reviewed/merged V2-004 Plans 08/09. Only then may it run concurrently with Plan 05 and Plan 07's pure Go work.
 
 ## Schema Contract
 
@@ -27,15 +28,27 @@
 - Orders/lines/timeline persist every field needed to reconstruct `orderlifecycle.OrderFacts`, including refund/payment amounts and milestone timestamps; line revision is stored separately from order version. `order_applied_fact` deduplicates one source fact, while timeline transition ordinal permits all ordered transitions emitted by that fact. Customer ownership has an indexed `(tenant_id, customer_id, order_id)` lookup.
 - Commitment group is unique by order. Commitments are unique per group/listing with positive whole-pack quantities. Consumption ledger has a unique lifecycle fact/effect key. Overcommitment exceptions are append-only and safely keyed.
 - `order_root_outbox_event` accepts only `orderroot.payment_initiation.authorize.v1`, `orderroot.picking_task.cancel.v1`, and `orderroot.completion.emit.v1`; payload integrity uses canonical JSON hash and unique `(tenant_id, aggregate_id, aggregate_version, fact_type)`. Picker-unavailable availability is updated locally, not emitted. Refund obligations are durable source records in the later reserved migration, not outbox events.
-- The base migration does not add the stock rebase trigger because V2-025 has not yet published authoritative `source_observed_at`. Plan 07 alone owns the reserved additive stock-rebase migration after that contract merges; V2-024 `freshness_at` must never be substituted.
+- The base migration does not add the stock **rebase** trigger because V2-025 has not yet published authoritative `source_observed_at`. It does add only `orderroot_00_seed_listing_stock_account`, a zero/unknown account-seeding `AFTER INSERT` trigger that closes the backfill/publish gap without reading observation data or rebasing stock. Plan 07 alone owns the later reserved additive rebase migration; its trigger must execute after the `orderroot_00_` seeding trigger or otherwise prove account creation in the same transaction. V2-024 `freshness_at` must never be substituted.
 - Commercial revisions use `version > 0`, `effective_at`, `minimum_order_subtotal_paise > 0`, non-negative delivery fee, and free threshold greater than or equal to minimum. No mutable `current` pointer exists; transaction time selects the greatest effective revision, preventing a pointer race.
 - The migration publishes `orderroot_lock_commercial_revision(tenant_id, store_id, outlet_id)`, which takes one transaction-scoped advisory lock derived from the three canonical UUID strings. It is `SECURITY INVOKER`, pins `search_path` to `pg_catalog, public`, rejects missing/mismatched `app.tenant_id`, rejects callers that are not members of `zapna_core_runtime`, revokes `PUBLIC`, and grants execute only to `zapna_core_runtime`. Admission acquires it after quote lock; future V2-013 activation must acquire it and insert a new version—UPDATE/DELETE are trigger-rejected. The config-activation-vs-admission integration test proves a changed revision cannot slip between recheck and commit; ACL tests prove arbitrary/mismatched tenant calls fail before taking a lock.
 - `listing_stock_account` includes imported base, active/consumed counters, computed ATS, nullable attested source observation/provenance/version, and nullable `online_suppressed_at`, `online_suppression_reason='picker_unavailable'`, and unique source fact ID. Base/counters/ATS are `BIGINT >= 0`; cart/order/commitment/ledger line quantities are `BIGINT > 0`.
-- The migration backfills one account for every existing V2-024 snapshot but leaves `source_observed_at/provenance` null because `freshness_at` is not evidence. `orderroot_catalog_stock_projection` emits `0.000` when suppression is active or observation provenance is absent, otherwise account ATS as `N.000`; it never falls back to uncommitted imported-on-hand. Before Plan 07 approval, the V2-024/V2-025 catalog-owner worktree must switch the three reads in `internal/db/queries/v2_024_catalog.sql`, regenerate `internal/db/queries_v2_024.go`, and extend `v2_024_catalog_queries_test.go` plus catalog read tests. A reviewed V2-025 re-apply/repair supplies attested observation for legacy rows. Imports do not clear suppression.
+- The migration backfills one account for every existing V2-024 snapshot across every tenant but leaves `source_observed_at/provenance` null because `freshness_at` is not evidence. SQL first requires `session_user='zapna_core_migrator'`, `current_user='zapna_core_owner'`, a non-bypass owner, and exact owner/migrator membership. As owner it acquires `LOCK TABLE public.stock_snapshot IN SHARE MODE`, grants the migrator temporary `SELECT` on the source and `SELECT,INSERT` on the new target, uses `SET LOCAL ROLE NONE`, then requires `session_user=current_user='zapna_core_migrator'` with direct `rolbypassrls=true`. It inserts without a conflict-hiding clause and requires inserted and final target counts to equal the source count. It immediately restores `SET LOCAL ROLE zapna_core_owner`, revokes the temporary ACLs, and installs the trigger while the source lock is still held. The trigger is security-invoker/caller-authority, relies on publisher tenant context and target ACL/RLS, inserts only zero/unknown state, and uses `ON CONFLICT DO NOTHING` solely to make a later reinsert harmless; it is not all-tenant authority or rebase logic. A migration-side role/coverage/trigger failure rolls back DDL, ACLs, data, trigger, and Goose version. A publisher-side failure rolls back only that publisher transaction; if migration fails first and releases the lock, a publisher may commit and the retried migration must include it. `orderroot_catalog_stock_projection` emits `0.000` when suppression is active or observation provenance is absent, otherwise account ATS as `N.000`; it never falls back to uncommitted imported-on-hand. Before Plan 07 approval, the V2-024/V2-025 catalog-owner worktree must switch the three reads in `internal/db/queries/v2_024_catalog.sql`, regenerate `internal/db/queries_v2_024.go`, and extend `v2_024_catalog_queries_test.go` plus catalog read tests. A reviewed V2-025 re-apply/repair supplies attested observation for legacy rows. Imports do not clear suppression.
 - All money columns are `BIGINT` paise with checked non-negative domain constraints.
 - Runtime ACLs are explicit and least-privilege, never supplied by the integration harness. Revoke all table/view privileges from `PUBLIC` and `zapna_core_runtime`, then grant `zapna_core_runtime`: `SELECT,INSERT` on immutable append-only tables (`commerce_configuration_revision`, `checkout_quote_line`, `order_applied_fact`, `order_timeline_event`, `stock_consumption_ledger`, `stock_overcommitment_exception`); `SELECT,INSERT,UPDATE` on guarded mutable tables (`customer_cart`, `checkout_quote`, `order_root`, `order_line`, `listing_stock_account`, `stock_commitment_group`, `stock_commitment`, `order_root_outbox_event`); `SELECT,INSERT,UPDATE,DELETE` on `customer_cart_line` because its parent-open trigger owns line removal; and `SELECT` on `orderroot_catalog_stock_projection`. Revoke `PUBLIC` execution from every V2-068 function; grant only the commercial-lock function to `zapna_core_runtime`. UUID application keys require no sequence grants. The integration role receives membership in `zapna_core_runtime` only and asserts the exact table/view/function ACL matrix from `pg_catalog`; blanket `ALL TABLES`, `ALL SEQUENCES`, or `ALL FUNCTIONS` test grants are forbidden.
 
 ## Tasks
+
+### Authority prerequisite and separate harness repairs
+
+- [ ] Before any migration edit, verify the accepted V2-004 spec amendment and Plans 08/09 are merged on the reconciled base. Use the merged `scripts/v2-004/migration-authority-integration.mjs --suite orderroot` dedicated-cluster runner; never accept a shared/cached database. Exact migrator, owner, runtime, and unprivileged roles must match V2-004, and no fallback between privileged/runtime URLs is allowed.
+- [ ] RED: on disposable PostgreSQL 16.8, migrate only through `202607190050`; seed pre-existing `store/outlet/category/product/listing/stock_snapshot` rows for tenant A and tenant B through the runtime role, one `WithTenant` transaction per tenant. Assert the current unscoped seed fails with SQLSTATE `42501`; then replace only the harness seed with tenant-scoped writes and prove both tenants commit before Goose `202607200068` starts.
+- [ ] RED: with that tenant-scoped seed committed, run the current migration through a `NOBYPASSRLS` role and prove it either sees zero rows or is rejected. Run through the exact migrator before adding the coverage block and prove the contract test still fails because authority/coverage is not asserted.
+- [ ] GREEN: add the exact owner→migrator→owner transaction block below; rerun with both tenants and prove every snapshot has exactly one unknown/zero account, temporary table ACLs are absent at commit, the migrator retains only its V2-004 direct schema `USAGE` and never `CREATE`, owner/runtime remain `NOBYPASSRLS`, no-context/runtime/cross-tenant visibility remains denied, and only the authenticated migrator sees global parity inside the bounded block.
+- [ ] Name and GREEN `TestSchemaIntegrationBackfillRollbackRetry` and `TestSchemaIntegrationSerializesConcurrentRunners`: inject migration-side failure after role switch, fill, and trigger creation separately; prove temporary ACLs/tables/data/trigger/`goose_db_version` all roll back, repair and rerun succeeds, and the advisory lock serializes two runners.
+- [ ] Name and GREEN `TestSchemaIntegrationBackfillConcurrentPublish` and `TestSchemaIntegrationPublisherFailureIsolation`. Prove a publish that wins the `SHARE` lock is included in the global count/backfill, while a publish that loses blocks until commit and then fires `orderroot_00_seed_listing_stock_account`; after either order, source keys minus account keys is empty. A publisher error rolls back only its snapshot/account; a failed migration releases the lock and retry includes any publisher that commits afterward. Assert source owner, FORCE RLS bit, policies, and exact runtime ACLs are catalog-equivalent before/after.
+- [ ] Keep the duplicate-cart digest repair separate from migration authority. Replace `sha256.New().Sum(nil)` with explicit `duplicateCartDigest := sha256.Sum256(nil)` and pass `duplicateCartDigest[:]` so the fixture visibly supplies a valid 32-byte digest and reaches `customer_cart_one_active_idx`. This semantics-preserving test fix does not authorize all-tenant migration and cannot unblock Plan 03 by itself.
+
+The previous Plan 04 approval and command ledger predate the two-stage RLS reproduction. They remain historical evidence only and cannot be reused. Plan 04 must review a fresh post-V2-004 candidate and commands.
 
 After every migration-contract micro-step run `Push-Location services/core; go test ./internal/orderroot -run 'TestMigrationContract' -count=1; $c=$LASTEXITCODE; Pop-Location; exit $c`; RED must name the just-missing table/constraint/policy, and GREEN is exit `0`. After every live-database micro-step run `Push-Location services/core; go test -tags=integration ./internal/orderroot -run 'TestSchemaIntegration|TestForcedRLS|TestCommercialActivationSerialization' -count=1; $c=$LASTEXITCODE; Pop-Location; exit $c`; RED must be the asserted PostgreSQL invariant and GREEN is exit `0`.
 
@@ -339,9 +352,96 @@ END $$;
 CREATE TRIGGER stock_commitment_guarded_update BEFORE UPDATE ON stock_commitment FOR EACH ROW EXECUTE FUNCTION orderroot_guard_commitment_update();
 CREATE TRIGGER stock_commitment_no_delete BEFORE DELETE ON stock_commitment FOR EACH ROW EXECUTE FUNCTION orderroot_reject_all_update();
 
-INSERT INTO listing_stock_account(tenant_id,store_id,outlet_id,listing_id,imported_on_hand,available_to_sell,version)
-SELECT tenant_id,store_id,outlet_id,listing_id,0,0,1 FROM stock_snapshot
-ON CONFLICT (tenant_id,store_id,outlet_id,listing_id) DO NOTHING;
+-- +goose StatementBegin
+DO $$
+BEGIN
+  IF session_user <> 'zapna_core_migrator'
+     OR current_user <> 'zapna_core_owner'
+     OR current_setting('search_path') <> 'pg_catalog, public'
+     OR current_setting('row_security') <> 'on'
+     OR COALESCE((SELECT rolbypassrls FROM pg_catalog.pg_roles WHERE rolname = current_user), TRUE)
+     OR NOT pg_catalog.has_schema_privilege('zapna_core_migrator', 'public', 'USAGE')
+     OR pg_catalog.has_schema_privilege('zapna_core_migrator', 'public', 'CREATE')
+     OR NOT EXISTS (
+       SELECT 1
+       FROM pg_catalog.pg_auth_members m
+       JOIN pg_catalog.pg_roles granted ON granted.oid = m.roleid
+       JOIN pg_catalog.pg_roles member_role ON member_role.oid = m.member
+       WHERE granted.rolname = 'zapna_core_owner'
+         AND member_role.rolname = 'zapna_core_migrator'
+         AND NOT m.admin_option AND NOT m.inherit_option AND m.set_option
+     ) THEN
+    RAISE EXCEPTION 'V2-068 migration owner/session contract is invalid'
+      USING ERRCODE = '42501';
+  END IF;
+END $$;
+-- +goose StatementEnd
+
+LOCK TABLE public.stock_snapshot IN SHARE MODE;
+GRANT SELECT ON public.stock_snapshot TO zapna_core_migrator;
+GRANT SELECT,INSERT ON public.listing_stock_account TO zapna_core_migrator;
+SET LOCAL ROLE NONE;
+
+-- +goose StatementBegin
+DO $$
+DECLARE
+  source_count BIGINT;
+  inserted_count BIGINT;
+  target_count BIGINT;
+BEGIN
+  IF session_user <> 'zapna_core_migrator'
+     OR current_user <> 'zapna_core_migrator'
+     OR current_setting('search_path') <> 'pg_catalog, public'
+     OR current_setting('row_security') <> 'on'
+     OR NOT pg_catalog.has_schema_privilege(current_user, 'public', 'USAGE')
+     OR pg_catalog.has_schema_privilege(current_user, 'public', 'CREATE')
+     OR NOT COALESCE((SELECT rolbypassrls FROM pg_catalog.pg_roles WHERE rolname = current_user), FALSE) THEN
+    RAISE EXCEPTION 'V2-068 all-tenant backfill requires the dedicated migrator'
+      USING ERRCODE = '42501';
+  END IF;
+
+  SELECT count(*) INTO source_count FROM public.stock_snapshot;
+
+  INSERT INTO public.listing_stock_account(
+    tenant_id,store_id,outlet_id,listing_id,imported_on_hand,available_to_sell,version
+  )
+  SELECT tenant_id,store_id,outlet_id,listing_id,0,0,1
+  FROM public.stock_snapshot
+  ORDER BY tenant_id,store_id,outlet_id,listing_id;
+  GET DIAGNOSTICS inserted_count = ROW_COUNT;
+
+  SELECT count(*) INTO target_count FROM public.listing_stock_account;
+  IF inserted_count <> source_count OR target_count <> source_count THEN
+    RAISE EXCEPTION 'V2-068 stock-account backfill coverage mismatch'
+      USING ERRCODE = 'P0001';
+  END IF;
+END $$;
+-- +goose StatementEnd
+
+SET LOCAL ROLE zapna_core_owner;
+REVOKE SELECT ON public.stock_snapshot FROM zapna_core_migrator;
+REVOKE SELECT,INSERT ON public.listing_stock_account FROM zapna_core_migrator;
+
+-- The SHARE lock remains held until this migration transaction commits.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.orderroot_seed_listing_stock_account()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = pg_catalog, public
+AS $$
+BEGIN
+  INSERT INTO public.listing_stock_account(
+    tenant_id,store_id,outlet_id,listing_id,imported_on_hand,available_to_sell,version
+  ) VALUES (NEW.tenant_id,NEW.store_id,NEW.outlet_id,NEW.listing_id,0,0,1)
+  ON CONFLICT (tenant_id,store_id,outlet_id,listing_id) DO NOTHING;
+  RETURN NEW;
+END $$;
+-- +goose StatementEnd
+REVOKE ALL ON FUNCTION public.orderroot_seed_listing_stock_account() FROM PUBLIC, zapna_core_runtime;
+CREATE TRIGGER orderroot_00_seed_listing_stock_account
+AFTER INSERT ON public.stock_snapshot
+FOR EACH ROW EXECUTE FUNCTION public.orderroot_seed_listing_stock_account();
 CREATE VIEW orderroot_catalog_stock_projection WITH (security_invoker=true) AS
 SELECT tenant_id,store_id,outlet_id,listing_id,
   CASE WHEN online_suppressed_at IS NOT NULL OR source_observed_at IS NULL OR source_provenance IS NULL THEN '0.000'
@@ -370,7 +470,7 @@ REVOKE ALL ON FUNCTION public.orderroot_lock_commercial_revision(UUID,UUID,UUID)
   public.orderroot_guard_root_update(), public.orderroot_guard_line_update(),
   public.orderroot_guard_cart_update(), public.orderroot_reject_closed_cart_line(),
   public.orderroot_guard_outbox_update(), public.orderroot_guard_commitment_group_update(),
-  public.orderroot_guard_commitment_update()
+  public.orderroot_guard_commitment_update(), public.orderroot_seed_listing_stock_account()
   FROM PUBLIC, zapna_core_runtime;
 GRANT EXECUTE ON FUNCTION public.orderroot_lock_commercial_revision(UUID,UUID,UUID) TO zapna_core_runtime;
 
@@ -423,13 +523,13 @@ PERFORM pg_advisory_xact_lock(
 - [ ] Backfill accounts with null observation provenance, add `orderroot_catalog_stock_projection`, run RED/GREEN cases for unknown provenance=`0.000`, suppression=`0.000`, and valid ATS=`N.000`. Query the view as the non-owner role with missing tenant context and with the other tenant selected; both must return no cross-scope row, proving `security_invoker=true`.
 - [ ] Add the refusing Goose down block last; run the contract test that expects its exact raised exception.
 
-- [ ] **Task 1: Re-scan migrations and write failing contract tests.** Confirm no 12-digit duplicate across every worktree/ref. Tests parse the migration and require every table, primary/composite foreign key, unique constraint/index, check constraint, forced-RLS clause, policy, and down-migration safety marker.
-- [ ] Run `Push-Location services/core; go test ./internal/orderroot -run 'TestMigrationContract' -count=1; $c=$LASTEXITCODE; Pop-Location; exit $c`; expected initial failure is the missing migration.
-- [ ] **Task 2: Write the expand migration.** Use explicit `CREATE TABLE`, constraints, indexes, projection view, advisory-lock function, `ENABLE ROW LEVEL SECURITY`, `FORCE ROW LEVEL SECURITY`, and tenant policies based on `current_setting('app.tenant_id', true)`. `-- +goose Down` must refuse destructive downgrade with a raised exception explaining live order-root data is expand-only.
-- [ ] **Task 3: Prove scope and RLS in live Postgres.** Integration tests apply the migration, create two tenants/stores/customers, prove same-tenant relations work, cross-tenant reads/writes/foreign keys fail, table owner remains subject to forced RLS, missing tenant context fails closed, and transaction rollback leaves no rows.
+- [ ] **Task 1: Re-scan authority, application history, migrations, and write failing contract tests.** Confirm the migration is absent from `codex/phase1-reconciled-trunk`, collect environment-owner attestation that no persistent/shared/deployable database applied it, and stop for a new collision-free forward-repair reservation if either fact is false. Confirm no duplicate 12-digit owner across every worktree/ref. Add exact `TestMigrationContractBackfillAuthority` and `TestMigrationContractRejectsSourceRLSWeakening`; first RED on the missing session/owner/migrator switch, source DML lock, temporary ACL revocation, count assertions, caller-authority seed function/trigger, or unchanged V2-024 FORCE-RLS/policy contract.
+- [ ] Run `Push-Location services/core; go test ./internal/orderroot -run 'TestMigrationContract' -count=1; $c=$LASTEXITCODE; Pop-Location; exit $c`; expected RED names the first missing migration-authority/coverage/fencing invariant, not a missing file.
+- [ ] **Task 2: Amend the unmerged expand migration's final source bytes.** Only after Task 1 and the owning spec amendment are green, edit `202607200068_v2_068_order_root.sql` in a new commit without rebasing/rewording prior history. Add the exact role/count/lock/trigger SQL above and preserve every existing table, constraint, index, projection, advisory-lock function, RLS policy, and refusing down block. If Task 1 proves accepted merge or persistent/shared/deployable application, do not edit it; stop and re-plan a fresh forward repair that preserves existing accounts and proves source keys minus target keys is empty.
+- [ ] **Task 3: Prove scope, RLS, backfill, and source-write fencing in fresh live Postgres.** Through the merged dedicated-cluster runner, migrate only through `202607190050`, cut over authority, seed tenant A and tenant B through distinct runtime `WithTenant` transactions, and apply amended `202607200068`. Add exact `TestSchemaIntegrationBackfillAllTenants`, `TestSchemaIntegrationBackfillUnauthorizedAuthorityFails`, `TestSchemaIntegrationBackfillConcurrentPublish`, `TestSchemaIntegrationPublisherFailureIsolation`, `TestSchemaIntegrationBackfillRollbackRetry`, and `TestSchemaIntegrationSerializesConcurrentRunners`. Prove same-tenant relations work, cross-tenant reads/writes/foreign keys fail, the non-bypass owner remains subject to forced RLS, missing tenant context fails closed, account coverage is global, temporary ACLs are absent, and transaction rollback leaves no partial state.
 - [ ] **Task 4: Prove base schema invariants.** Attempt duplicate active carts/current quotes; cart reopen/re-close/business mutation and line mutation after close; each illegal quote transition (terminal target replacement, terminal clear, second consumption, consumption after supersession, supersession after consumption, business-field/line edit); same-outlet cross-customer cart/quote/order references; cross-scope replacement/consumed targets; quote/order line references to a nonexistent or same-tenant different-outlet listing; commitment and consumption references to a nonexistent, different-outlet, or non-order-line listing; frozen order/root/line edits and deletes; commercial revision update/delete; applied-fact/timeline edits and deletes; invalid lifecycle/payment/refund/line states; invalid commitment terminal/source pairs; invalid paise/quantity; zero stock-account counters; positive-line violations; duplicate or mismatched applied-fact fingerprints/transition ordinals/commitment/outbox keys; same `(tenant,producer,source_fact_id)` against two orders; empty/non-UTF8/invalid-JSON/non-object outbox payload, explicit insert/update of the generated hash, exact payload-byte/hash round-trip, outbox identity/payload tamper, state regression, invalid claim/published pairs, and attempt decrement; invalid commercial thresholds; and cross-outlet references. Persist one source fact with two ordered timeline transitions and prove replay dedupes at `order_applied_fact`. Persist the same `source_fact_id` for two different producers against the same order and prove both canonical identities are accepted with independent applied-fact, timeline, and effect/ledger rows. Assert the canonical source-identity uniqueness constraint fails the same-producer cross-order duplicate even under concurrent inserts. Assert `EXPLAIN` uses the customer, due-expiry, due-queued, and expired-claim indexes for tenant-scoped bounded scans; assert full `OrderFacts` round-trip, projection-view RLS/fallback/backfill output, and exact PostgreSQL constraint names. Delivery/pickup serviceability persistence belongs to the exact upstream-owned fields in Plan 09. Rebase behavior belongs only to Plan 07.
 - [ ] **Task 5: Prove commercial activation serialization.** Open two live transactions. Admission acquires the quote then advisory lock and reads revision N; a simulated V2-013 insert must block. Reverse the winner and prove admission sees N+1 and produces quote-stale rather than an order. Use channels/barriers and a two-second statement timeout, never sleeps.
-- [ ] **Task 6: Verify and commit.** Commit only the reserved migration and three test files with `git commit -m "feat(v2-068): add orderroot schema"`.
+- [ ] **Task 6: Verify and commit.** Commit only the amended reserved migration and three test files with `git commit -m "fix(v2-068): authorize all-tenant stock backfill"`. This planning branch does not perform that implementation commit.
 
 ## Verification
 
@@ -437,17 +537,14 @@ PERFORM pg_advisory_xact_lock(
 Push-Location services/core
 go test ./internal/orderroot -run 'TestMigrationContract' -count=1
 if ($LASTEXITCODE -ne 0) { Pop-Location; exit $LASTEXITCODE }
-$env:ZAPNA_REQUIRE_INTEGRATION_DB='1'
-if ([string]::IsNullOrWhiteSpace($env:ZAPNA_TEST_DATABASE_URL)) { Pop-Location; throw 'ZAPNA_TEST_DATABASE_URL is required' }
-go test -v -tags=integration ./internal/orderroot -run 'Test(SchemaIntegration|ForcedRLS|CommercialActivationSerialization)' -count=1
-$code=$LASTEXITCODE
 Pop-Location
-if ($code -ne 0) { exit $code }
+node scripts/v2-004/migration-authority-integration.mjs --suite orderroot --report docs/release/production-readiness/v2-068/reviews/03-schema/fresh-integration.json
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 corepack pnpm db:migration:check --report json --spec V2-068
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 git diff --check
 ```
 
-The `db:migration:check` invocation is an inherited global regression gate only. Its current CLI ignores `--spec`, so its reported check count must never be described as V2-068 validation or evidence for migration `202607200068`, RLS, ACLs, or any schema invariant. Plan 03's authoritative slice evidence is `TestMigrationContract`, the live `TestSchemaIntegration|TestForcedRLS|TestCommercialActivationSerialization` selector, and Plan 04's applied `pg_catalog` inspection. Plan 15's dedicated `v2-068-verification.ts` must bind those exact authoritative tests into the frozen candidate evidence; editing `scripts/repo/db-gate.ts` is outside Plan 03 ownership.
+The `db:migration:check` invocation is an inherited global regression gate only. Its current CLI ignores `--spec`, so its reported check count must never be described as V2-068 validation or evidence for migration `202607200068`, RLS, ACLs, or any schema invariant. Plan 03's authoritative slice evidence is `TestMigrationContract`, the fresh-disposable live selector above, and Plan 04's applied `pg_catalog` inspection. A cached database already beyond `202607190050`, session-state leakage, or one-tenant fixture is invalid evidence. Plan 15's dedicated `v2-068-verification.ts` must bind those exact authoritative tests into the frozen candidate evidence; editing `scripts/repo/db-gate.ts` is outside Plan 03 ownership.
 
 Expected: all exit `0`, integration tests prove forced RLS and every named invariant. Missing live Postgres blocks completion. Plan 04 approval is required before merge.
