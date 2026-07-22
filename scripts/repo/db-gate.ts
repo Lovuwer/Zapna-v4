@@ -4496,6 +4496,154 @@ function v2029InspectionText(sql) {
     .join(" ");
 }
 
+function v2029SecurityDefinerFunctionDDLPresent(statement) {
+  return [
+    stripSQLStringLiterals(statement),
+    ...v2029ExecutableDynamicSQL(statement),
+  ].some(v2029SecurityDefinerFunctionDDL);
+}
+
+function v2029ExecutableDynamicSQL(statement) {
+  const staticSQL = oneLine(stripSQLStringLiterals(statement));
+  if (
+    !/^(?:DO\b|CREATE\s+(?:OR\s+REPLACE\s+)?(?:FUNCTION|PROCEDURE)\b)/i.test(
+      staticSQL,
+    )
+  ) {
+    return [];
+  }
+  return sqlDollarQuotedBodies(statement).flatMap((body) => {
+    const assignments = [];
+    let executesVariable = false;
+    const executions = topLevelSQLStatements(stripSQLComments(body)).flatMap((bodyStatement) => {
+      const executable = stripSQLStringLiterals(bodyStatement);
+      const assignment = /:=/.exec(executable);
+      if (assignment) {
+        assignments.push(
+          ...v2029ExecutableSQLCandidates(
+            bodyStatement.slice(assignment.index + assignment[0].length),
+          ),
+        );
+      }
+      const execute = /\bEXECUTE\b/i.exec(executable);
+      if (!execute) {
+        return [];
+      }
+      const expression = bodyStatement.slice(execute.index + execute[0].length);
+      const variable = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*$/.exec(expression);
+      if (variable) {
+        executesVariable = true;
+        return [];
+      }
+      return v2029ExecutableSQLCandidates(expression);
+    });
+    return executesVariable ? [...executions, ...assignments] : executions;
+  });
+}
+
+function v2029ExecutableSQLCandidates(expression) {
+  const formatted = v2029FormattedSQL(expression);
+  if (formatted !== undefined) {
+    return [formatted];
+  }
+  const fragments = sqlQuotedFragments(expression);
+  if (fragments.length === 0) {
+    return [];
+  }
+  let reconstructed = fragments[0].value;
+  for (let index = 1; index < fragments.length; index++) {
+    const gap = expression.slice(
+      fragments[index - 1].end,
+      fragments[index].start,
+    );
+    if (gap.replaceAll("||", "").trim() !== "") {
+      reconstructed += " <dynamic> ";
+    }
+    reconstructed += fragments[index].value;
+  }
+  return [reconstructed];
+}
+
+function v2029FormattedSQL(expression) {
+  const match = /^format\s*\(([\s\S]*)\)$/i.exec(
+    v2029UnwrapExecutableExpression(expression),
+  );
+  if (!match) {
+    return undefined;
+  }
+  const [templateExpression, ...argumentExpressions] = splitSQLTopLevel(
+    match[1],
+  );
+  const template = sqlExecutableLiteral(templateExpression);
+  if (template === undefined) {
+    return "<dynamic>";
+  }
+  let nextArgument = 0;
+  return template.replace(
+    /%%|%(?:(\d+)\$)?[ILs]/gi,
+    (placeholder, position) => {
+      if (placeholder === "%%") {
+        return "%";
+      }
+      const argumentIndex = position ? Number(position) - 1 : nextArgument++;
+      return (
+        sqlExecutableLiteral(argumentExpressions[argumentIndex]) ?? "<dynamic>"
+      );
+    },
+  );
+}
+
+function v2029UnwrapExecutableExpression(expression) {
+  let unwrapped = expression.trim();
+  for (let count = 0; count < 4; count++) {
+    const withoutCast = unwrapped
+      .replace(
+        /::\s*(?:pg_catalog\.)?(?:text|varchar|character\s+varying)\s*$/i,
+        "",
+      )
+      .trim();
+    if (withoutCast !== unwrapped) {
+      unwrapped = withoutCast;
+      continue;
+    }
+    const content = unwrapped.startsWith("(")
+      ? balancedParenthesizedContent(unwrapped, 0)
+      : "";
+    if (content !== "" && unwrapped === `(${content})`) {
+      unwrapped = content.trim();
+      continue;
+    }
+    break;
+  }
+  return unwrapped;
+}
+
+function v2029SecurityDefinerFunctionDDL(sql) {
+  const executable = oneLine(
+    stripSQLStringLiterals(
+      stripSQLComments(decodePostgresUnicodeEscapes(sql)),
+    ),
+  );
+  const ddl =
+    /^\s*CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+([\s\S]*?)\s*\([\s\S]*?\bSECURITY\s+DEFINER\b/i.exec(
+      executable,
+    );
+  if (!ddl) {
+    return false;
+  }
+  const target = ddl[1].trim();
+  if (target.includes("<dynamic>")) {
+    return true;
+  }
+  const identifier =
+    /(?:^|\.\s*)(?:"((?:[^"]|"")*)"|([A-Za-z_][A-Za-z0-9_]*))$/.exec(
+      target,
+    );
+  return /^v2029_/i.test(
+    identifier?.[1]?.replaceAll('""', '"') ?? identifier?.[2] ?? "",
+  );
+}
+
 function decodePostgresUnicodeEscapes(value) {
   return value.replace(
     /\\(?:\+([0-9A-Fa-f]{6})|([0-9A-Fa-f]{4}))/g,
@@ -4597,7 +4745,9 @@ function v2029RepositoryStatementIsCanonical(
   if (functionName !== "") {
     return (
       v2029ExpectedFunctionNames.includes(functionName) &&
-      !/\bSECURITY\s+DEFINER\b/i.test(normalized)
+      !/\bSECURITY\s+DEFINER\b/i.test(
+        oneLine(stripSQLStringLiterals(stripSQLComments(statement))),
+      )
     );
   }
   return false;
@@ -5307,8 +5457,8 @@ function v2029AuthorityFunctionsAreExact(
       lifecycleProofUseBody,
     ),
     transitionGuard: v2029ApprovalTransitionGuardIsExact(sql),
-    invoker: !/CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+v2029_[A-Za-z0-9_]+\s*\([\s\S]*?\bSECURITY\s+DEFINER\b/i.test(
-      sql,
+    invoker: topLevelSQLStatements(sql).every(
+      (statement) => !v2029SecurityDefinerFunctionDDLPresent(statement),
     ),
   };
   return Object.values(checks).every(Boolean);
@@ -6952,7 +7102,12 @@ function policyNamesForTable(sql, tableName) {
 }
 
 function stripSQLStringLiterals(sql) {
-  return sql.replace(/'([^']|'')*'/g, "''");
+  return sql
+    .replace(/'(?:[^']|'')*'/g, (literal) => " ".repeat(literal.length))
+    .replace(
+      /(\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$)[\s\S]*?\1/g,
+      (literal) => " ".repeat(literal.length),
+    );
 }
 
 function tenantPolicyEnforcesCurrentTenant(policySQL) {
@@ -7060,7 +7215,123 @@ function approvedBypassRLSStatement(rawStatement, executableStatement) {
 }
 
 function stripSQLComments(sql) {
-  return sql.replace(/--.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+  let output = "";
+  for (let index = 0; index < sql.length; ) {
+    const char = sql[index];
+    const next = sql[index + 1];
+    const dollarTag = char === "$" ? sqlDollarTagAt(sql, index) : "";
+    if (char === "'" || char === '"' || dollarTag !== "") {
+      const end =
+        dollarTag !== ""
+          ? sql.indexOf(dollarTag, index + dollarTag.length)
+          : sqlQuotedEnd(sql, index, char);
+      const length =
+        end === -1
+          ? sql.length - index
+          : end - index + (dollarTag === "" ? 1 : dollarTag.length);
+      output += sql.slice(index, index + length);
+      index += length;
+      continue;
+    }
+    if (char === "-" && next === "-") {
+      while (index < sql.length && !/[\r\n]/.test(sql[index] ?? "")) {
+        output += " ";
+        index++;
+      }
+      continue;
+    }
+    if (char === "/" && next === "*") {
+      let depth = 0;
+      while (index < sql.length) {
+        const current = sql[index];
+        const following = sql[index + 1];
+        if (current === "/" && following === "*") {
+          depth++;
+          output += "  ";
+          index += 2;
+          continue;
+        }
+        if (current === "*" && following === "/") {
+          depth--;
+          output += "  ";
+          index += 2;
+          if (depth === 0) {
+            break;
+          }
+          continue;
+        }
+        output += /[\r\n]/.test(current ?? "") ? current : " ";
+        index++;
+      }
+      continue;
+    }
+    output += char;
+    index++;
+  }
+  return output;
+}
+
+function sqlDollarTagAt(sql, index) {
+  return /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(index))?.[0] ?? "";
+}
+
+function sqlQuotedEnd(sql, start, quote) {
+  for (let index = start + 1; index < sql.length; index++) {
+    if (sql[index] !== quote) {
+      continue;
+    }
+    if (sql[index + 1] === quote) {
+      index++;
+      continue;
+    }
+    return index;
+  }
+  return -1;
+}
+
+function sqlQuotedFragments(sql) {
+  const fragments = [];
+  for (let index = 0; index < sql.length; index++) {
+    const quote = sql[index];
+    const dollarTag = quote === "$" ? sqlDollarTagAt(sql, index) : "";
+    if (quote !== "'" && dollarTag === "") {
+      continue;
+    }
+    const close =
+      dollarTag === ""
+        ? sqlQuotedEnd(sql, index, quote)
+        : sql.indexOf(dollarTag, index + dollarTag.length);
+    if (close === -1) {
+      break;
+    }
+    const contentStart = index + (dollarTag || quote).length;
+    const end = close + (dollarTag || quote).length;
+    fragments.push({
+      start: index,
+      end,
+      value: sql.slice(contentStart, close).replaceAll("''", "'"),
+    });
+    index = end - 1;
+  }
+  return fragments;
+}
+
+function sqlExecutableLiteral(expression) {
+  const value = expression?.trim() ?? "";
+  const stringValue = sqlStringLiteral(value);
+  if (stringValue !== undefined) {
+    return stringValue;
+  }
+  const dollarTag = sqlDollarTagAt(value, 0);
+  return dollarTag !== "" && value.endsWith(dollarTag)
+    ? value.slice(dollarTag.length, -dollarTag.length)
+    : undefined;
+}
+
+function sqlDollarQuotedBodies(sql) {
+  return Array.from(
+    sql.matchAll(/(\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$)([\s\S]*?)\1/g),
+  ).map((match) => match[2] ?? "");
 }
 
 function stripGooseDownSections(sql) {
