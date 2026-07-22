@@ -5307,9 +5307,13 @@ function v2029AuthorityFunctionsAreExact(
       lifecycleProofUseBody,
     ),
     transitionGuard: v2029ApprovalTransitionGuardIsExact(sql),
-    invoker: !/CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+v2029_[A-Za-z0-9_]+\s*\([\s\S]*?\bSECURITY\s+DEFINER\b/i.test(
-      sql,
-    ),
+    invoker: topLevelSQLStatements(sql)
+      .filter((statement) =>
+        /^CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+v2029_[A-Za-z0-9_]+\s*\(/i.test(
+          oneLine(statement),
+        ),
+      )
+      .every((statement) => !/\bSECURITY\s+DEFINER\b/i.test(statement)),
   };
   return Object.values(checks).every(Boolean);
 }

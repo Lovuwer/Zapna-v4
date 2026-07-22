@@ -594,6 +594,38 @@ test("V2-029 database gate ignores unrelated later migration work", async () => 
   }
 });
 
+test("V2-029 database gate ignores unrelated later security-definer functions", async () => {
+  const root = await fixtureRoot(
+    "zapna-db-gate-v2029-unrelated-security-definer",
+  );
+  await writeV2029Migration(root, validV2029UploadMigrationFixture());
+  await writeV2029Queries(root, validV2029UploadQueriesFixture());
+  await writeSourceFile(
+    root,
+    "services/core/migrations/202607120001_v2_099_unrelated.sql",
+    `-- +goose Up
+    CREATE OR REPLACE FUNCTION v2099_unrelated_admin_operation()
+    RETURNS void
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    AS $$
+    BEGIN
+      RETURN;
+    END;
+    $$;`,
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  for (const code of v2029UploadGateCodes) {
+    assert.equal(
+      checks.find((check) => check.code === code)?.status,
+      "pass",
+      `${code} must scope security-mode checks to V2-029 functions`,
+    );
+  }
+});
+
 test("V2-029 database gate rejects upload persistence drift", async () => {
   const migration = validV2029UploadMigrationFixture();
   const queries = validV2029UploadQueriesFixture();
