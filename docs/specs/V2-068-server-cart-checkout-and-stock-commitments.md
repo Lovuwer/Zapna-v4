@@ -2,7 +2,9 @@ spec_id: V2-068
 title: Server Cart, Checkout Quote, And Atomic Order Admission
 contract_status: approved_direction_pending_implementation
 production_enablement_status: BLOCKED_PENDING_IMPLEMENTATION_VERIFICATION_AND_INDEPENDENT_REVIEW
-updated_at: 2026-07-19
+amendment_status: proposal_pending_explicit_owner_acceptance
+amendment_base_commit: 6a1b5f77b6225a72f0aca30583aa4c2a610f2a24
+updated_at: 2026-07-22
 
 # V2-068: Server Cart, Checkout Quote, And Atomic Order Admission
 
@@ -11,6 +13,11 @@ updated_at: 2026-07-19
 V2-068 is the deep `orderroot` module between published catalog facts and the
 V2-003 order lifecycle. It owns the server cart, current checkout quote, and
 every transaction that creates or mutates an order root.
+
+The existing product direction remains approved pending implementation. The
+all-tenant migration dependency added below is a proposal requiring explicit
+V2-068 owner acceptance. Committing this text does not accept the amendment,
+authorize Plan 03 implementation, or make the slice production ready.
 
 Atomic Order Admission either commits the order, every line's stock
 commitment, and one delivery/pickup booking, or commits nothing. There is no
@@ -73,7 +80,7 @@ commands. Atomic composition never uses internal HTTP or provider calls.
 | Spec | Contract |
 |---|---|
 | V2-003 | Supplies order construction and owns all post-admission legal order states. |
-| V2-004 | Postgres transactions, RLS, idempotency, request IDs, audit, and problems. |
+| V2-004 | Postgres transactions, RLS, idempotency, request IDs, audit, problems, and the separately accepted/merged dedicated migration authority required by Plan 03's all-existing-snapshot backfill. |
 | V2-012 | Executes/validates Razorpay only after an `awaiting_payment` order exists. |
 | V2-014 | Supplies the authoritative delivery serviceability decision. |
 | V2-024/V2-025 | Supply canonical published listings, prices, imported stock base, and rebase input. |
@@ -82,6 +89,75 @@ commands. Atomic composition never uses internal HTTP or provider calls.
 | V2-050 | `/v1`, OpenAPI, and generated clients. |
 | V2-067 | Supplies authenticated customer, selected address, and receiver snapshot. |
 | V2-071 | Supplies advisory windows and deterministic capacity eligibility/release rules; V2-068 privately performs booking/counter writes. |
+
+## Plan 03 All-Tenant Backfill Amendment Proposal
+
+Plan 03 must create exactly one `listing_stock_account` for every existing
+scoped V2-024 `stock_snapshot`, including snapshots from at least two tenants.
+`stock_snapshot` remains the sole source for this bootstrap. The backfill does
+not create a tenant registry, infer tenants from another table, or introduce a
+second stock authority.
+
+Implementation is blocked until all of these prerequisites are true:
+
+1. The V2-004 dedicated migration-authority amendment is explicitly accepted.
+2. V2-004 Plans 08 and 09 are implemented, freshly verified, independently
+   reviewed, and merged into the accepted reconciled trunk.
+3. The external dependency router owner records that merged prerequisite.
+4. The V2-068 owner explicitly accepts this exact proposal and its source hash.
+
+The migration uses only the merged V2-004 deployment interface. Ordinary Goose
+DDL runs as the non-login, non-bypass object owner. The exact all-tenant fill
+runs only inside the authenticated deployment migrator's bounded block: lock
+the forced-RLS source, grant temporary exact source/target table privileges,
+switch locally to the migrator, insert deterministically, require inserted and
+final target parity with the complete source, restore the owner, revoke the
+temporary privileges, and install continuous account coverage before the same
+transaction and source lock complete. Search path is pinned, RLS stays enabled
+and forced, and the transaction proves `READ COMMITTED` before the source scan
+so a publisher that commits while the migration waits is visible after the
+lock. A non-default isolation level, role, parity, trigger, or revocation
+failure rolls back the DDL, ACLs, rows, trigger, and Goose version.
+
+The continuous-coverage trigger is a narrow security-invoker `AFTER INSERT`
+trigger on `stock_snapshot`. It executes with the publishing caller's tenant
+authority and target RLS/ACLs, creates only a zero/unknown/version-one account,
+and does not read provenance, rebase stock, or grant cross-tenant authority.
+Plan 07's later stock-rebase behavior must preserve or replace this coverage
+with equivalent same-transaction proof.
+
+The real consumer test must use the V2-004 dedicated PostgreSQL 16.8 allocator
+and exact admin/migrator/runtime credential separation. It seeds tenant A and
+tenant B only through distinct tenant-scoped runtime helpers, proves an
+unscoped seed fails, proves tenant context expires at commit, and then applies
+the migration through the owner-switching runner. It must also prove source
+publish races in both lock orders, rollback/retry, runner serialization,
+temporary-grant cleanup, missing/cross-tenant denial, and unchanged
+`stock_snapshot` owner, ACLs, policies, `relrowsecurity`, and
+`relforcerowsecurity`. A hostile non-default-isolation case must fail before
+grants or source access, and the publisher-first case must commit while the
+migration waits and still appear in the post-lock source and target key sets.
+
+Reserved migration `202607200068` may receive a final-source edit in a new
+commit only after a fresh ref/worktree scan and an authoritative release and
+environment audit prove it is absent from the accepted trunk and unapplied in
+every persistent, shared, or deployable database. Local candidate ancestry or
+a disposable cached test database is not application evidence. If the
+migration has been accepted or applied anywhere authoritative, its existing
+bytes are immutable and V2-068 must reserve a fresh collision-free forward
+repair.
+
+The integration-harness correction is separate from production semantics:
+fixtures use tenant-scoped helpers, while replacing
+`sha256.New().Sum(nil)` with explicit `sha256.Sum256(nil)` is clarity only. Both
+express the same valid 32-byte SHA-256 digest and merely ensure the duplicate
+cart case reaches `customer_cart_one_active_idx`; the change grants no
+migration authority.
+
+V2-068 does not own the database roles, privileged credentials, deployment
+authentication policy, global tenant registry, or a maintenance route,
+function, service, or SDK. It never gives runtime bypass, disables RLS, weakens
+tenant policies, or uses a one-tenant fixture as all-tenant evidence.
 
 ## Commercial And Quote Rules
 
@@ -273,6 +349,10 @@ consumption, payment reconciliation, reads, audit, or recovery.
 - Ten-minute Razorpay expiry, COD/pay-at-pickup, first-Picked cancellation gate,
   unavailable-line release, and all-unavailable tests.
 - OpenAPI/generated-client tests proving no public hold routes.
+- Fresh dedicated-database evidence proving one zero/unknown stock account per
+  existing `stock_snapshot` across at least two tenants, source-write fencing,
+  bounded migrator role switching, exact parity, rollback/retry, and unchanged
+  forced-RLS source security.
 
 ## Parallel Worktree Contract
 
@@ -300,6 +380,10 @@ consumption, payment reconciliation, reads, audit, or recovery.
 - Pricing/minimum/fee decisions use integer paise and current backend facts.
 - No temporary hold/reaper, offline mutation, substitution, promotion, wallet,
   POS/ERP authority, or parallel commerce module is introduced.
+- Plan 03 remains blocked until the exact V2-004 migration authority is
+  accepted, implemented, independently reviewed, verified, merged, and recorded
+  by the dependency router owner; no plan or local worktree substitutes for
+  that prerequisite.
 
 ## Foundation Usage Evidence
 
