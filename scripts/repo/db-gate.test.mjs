@@ -688,6 +688,8 @@ test("V2-029 database gate rejects dynamic security-definer identifier evasions"
     "EXECUTE 'CREATE FUNCTION ' || fn || '() RETURNS void LANGUAGE plpgsql SECURITY DEFINER'",
     "EXECUTE format('CREATE FUNCTION %s() RETURNS void LANGUAGE plpgsql SECURITY DEFINER', 'v2029_bad')",
     "EXECUTE format('CREATE FUNCTION %I.%I() RETURNS void LANGUAGE plpgsql SECURITY DEFINER', 'public', 'v2029_bad')",
+    "EXECUTE (format('CREATE FUNCTION %I() RETURNS void LANGUAGE plpgsql SECURITY DEFINER', 'v2029_bad'))",
+    "EXECUTE format('CREATE FUNCTION %I() RETURNS void LANGUAGE plpgsql SECURITY DEFINER', 'v2029_bad')::text",
     "EXECUTE 'CREATE FUNCTION public.v2029_bad() RETURNS void LANGUAGE plpgsql SECURITY DEFINER'",
     "EXECUTE 'CREATE FUNCTION \"v2029_bad\"() RETURNS void LANGUAGE plpgsql SECURITY DEFINER'",
     "EXECUTE 'CREATE/*x*/FUNCTION v2029_bad() RETURNS void LANGUAGE plpgsql SECURITY/*x*/DEFINER'",
@@ -725,6 +727,8 @@ test("V2-029 database gate ignores non-executable function-like strings", async 
     "DO $do$ BEGIN EXECUTE $sql$CREATE FUNCTION v2099_unrelated_dynamic() RETURNS void LANGUAGE plpgsql SECURITY DEFINER$sql$; END; $do$;",
     "DO $do$ BEGIN EXECUTE 'CREATE FUNCTION v2099_' || 'unrelated_dynamic() RETURNS void LANGUAGE plpgsql SECURITY DEFINER'; END; $do$;",
     "DO $do$ BEGIN EXECUTE format('CREATE FUNCTION %I.%I() RETURNS void LANGUAGE plpgsql SECURITY DEFINER', 'public', 'v2099_unrelated_dynamic'); END; $do$;",
+    "DO $do$ BEGIN EXECUTE (format('CREATE FUNCTION %I() RETURNS void LANGUAGE plpgsql SECURITY DEFINER', 'v2099_unrelated_dynamic')); END; $do$;",
+    "DO $do$ BEGIN EXECUTE format('CREATE FUNCTION %I() RETURNS void LANGUAGE plpgsql SECURITY DEFINER', 'v2099_unrelated_dynamic')::text; END; $do$;",
   ];
 
   for (const [index, laterSQL] of separations.entries()) {
@@ -748,6 +752,27 @@ test("V2-029 database gate ignores non-executable function-like strings", async 
       );
     });
   }
+});
+
+test("V2-029 database gate ignores security-mode text in an owned function body", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2029-owned-function-body-text");
+  const migration = validV2029UploadMigrationFixture().replace(
+    "AS $$\nBEGIN\n  IF OLD.action_key",
+    () =>
+      "AS $$\nBEGIN\n  -- inert body string: 'SECURITY DEFINER'\n  IF OLD.action_key",
+  );
+  assert.notEqual(migration, validV2029UploadMigrationFixture());
+  await writeV2029Migration(root, migration);
+  await writeV2029Queries(root, validV2029UploadQueriesFixture());
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.equal(
+    checks.find(
+      (check) => check.code === "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE",
+    )?.status,
+    "pass",
+  );
 });
 
 test("V2-029 database gate rejects upload persistence drift", async () => {

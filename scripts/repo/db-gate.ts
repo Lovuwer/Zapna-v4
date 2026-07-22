@@ -4550,7 +4550,9 @@ function v2029ExecutableSQLCandidates(expression) {
 }
 
 function v2029FormattedSQL(expression) {
-  const match = /^\s*format\s*\(([\s\S]*)\)\s*$/i.exec(expression);
+  const match = /^format\s*\(([\s\S]*)\)$/i.exec(
+    v2029UnwrapExecutableExpression(expression),
+  );
   if (!match) {
     return undefined;
   }
@@ -4574,6 +4576,31 @@ function v2029FormattedSQL(expression) {
       );
     },
   );
+}
+
+function v2029UnwrapExecutableExpression(expression) {
+  let unwrapped = expression.trim();
+  for (let count = 0; count < 4; count++) {
+    const withoutCast = unwrapped
+      .replace(
+        /::\s*(?:pg_catalog\.)?(?:text|varchar|character\s+varying)\s*$/i,
+        "",
+      )
+      .trim();
+    if (withoutCast !== unwrapped) {
+      unwrapped = withoutCast;
+      continue;
+    }
+    const content = unwrapped.startsWith("(")
+      ? balancedParenthesizedContent(unwrapped, 0)
+      : "";
+    if (content !== "" && unwrapped === `(${content})`) {
+      unwrapped = content.trim();
+      continue;
+    }
+    break;
+  }
+  return unwrapped;
 }
 
 function v2029SecurityDefinerFunctionDDL(sql) {
@@ -4703,7 +4730,9 @@ function v2029RepositoryStatementIsCanonical(
   if (functionName !== "") {
     return (
       v2029ExpectedFunctionNames.includes(functionName) &&
-      !/\bSECURITY\s+DEFINER\b/i.test(normalized)
+      !/\bSECURITY\s+DEFINER\b/i.test(
+        oneLine(stripSQLStringLiterals(stripSQLComments(statement))),
+      )
     );
   }
   return false;
