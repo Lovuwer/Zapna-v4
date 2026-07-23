@@ -1,0 +1,132 @@
+{
+  "schema_version": "v2-004.migration-authority-review-verification.v1",
+  "reviewed_source_sha": "8aebbd8b7bd7442df681bb9c16c27739d35ddf9e",
+  "reviewed_evidence_sha": "9f9162ce43b1c75d9a43e68adfcd5f757adc0d7b",
+  "generated_at": "2026-07-23T07:29:51.5850749Z",
+  "result": "passed",
+  "engine_versions": {
+    "node": "v22.16.0",
+    "go": "go version go1.26.4 linux/amd64",
+    "docker": "Docker version 29.6.2, build dfc4efb",
+    "pnpm": "10.12.1",
+    "postgres": "16.8"
+  },
+  "source_sha256": {
+    "package.json": "1b4e14cbb68c6e6fab311078a0c3ffc9ede735bfb8e0171035381dbb3fdd3ad4",
+    "pnpm-lock.yaml": "1226179ed63680f5f9a7babf1ed054425bfc640d1a4bd923cea56bc68ba8c0f4"
+  },
+  "commands": [
+    {
+      "id": "pnpm_install",
+      "cwd": ".",
+      "command": "corepack pnpm@10.12.1 install --frozen-lockfile --ignore-scripts",
+      "exit_code": 0,
+      "duration_ms": 6296
+    },
+    {
+      "id": "package_lock_diff",
+      "cwd": ".",
+      "command": "git diff --exit-code -- package.json pnpm-lock.yaml",
+      "exit_code": 0,
+      "duration_ms": 15
+    },
+    {
+      "id": "go_authority_unit",
+      "cwd": "services/core",
+      "command": "go test ./internal/databasemigrate ./cmd/core-migrate ./cmd/core-db-authority -count=1",
+      "exit_code": 0,
+      "duration_ms": 4465
+    },
+    {
+      "id": "node_contracts",
+      "cwd": ".",
+      "command": "node --experimental-strip-types --test scripts/v2-004/migration-authority-integration.test.mjs scripts/v2-029/upload-rc-stack.test.mjs scripts/v2-029/upload-rc-preflight.test.mjs",
+      "exit_code": 0,
+      "duration_ms": 22682
+    },
+    {
+      "id": "node_synthetic_fixture",
+      "cwd": ".",
+      "command": "node --experimental-strip-types --test scripts/v2-029/upload-rc-synthetic.test.mjs",
+      "exit_code": 0,
+      "duration_ms": 124828
+    },
+    {
+      "id": "foundation_integration",
+      "cwd": ".",
+      "command": "node scripts/v2-004/migration-authority-integration.mjs --suite foundation --report docs/release/production-readiness/v2-004/evidence/migration-authority/review/integration.json",
+      "exit_code": 0,
+      "duration_ms": 320780
+    },
+    {
+      "id": "repo_typecheck",
+      "cwd": ".",
+      "command": "corepack pnpm repo:typecheck --report json",
+      "exit_code": 0,
+      "duration_ms": 2515
+    },
+    {
+      "id": "repo_spec",
+      "cwd": ".",
+      "command": "corepack pnpm repo:spec",
+      "exit_code": 0,
+      "duration_ms": 596
+    },
+    {
+      "id": "repo_docs",
+      "cwd": ".",
+      "command": "corepack pnpm repo:docs",
+      "exit_code": 0,
+      "duration_ms": 571
+    },
+    {
+      "id": "diff_check",
+      "cwd": ".",
+      "command": "git diff --check",
+      "exit_code": 0,
+      "duration_ms": 20
+    }
+  ],
+  "reviewer_runs": [
+    {
+      "surface": "roles_rls_acls_credentials_cutover",
+      "reasoning_effort": "xhigh",
+      "read_only": true,
+      "repository_edits": false,
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    {
+      "surface": "runner_allocator_ast_isolation",
+      "reasoning_effort": "xhigh",
+      "read_only": true,
+      "repository_edits": false,
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    {
+      "surface": "evidence_operations_plan_compliance",
+      "reasoning_effort": "xhigh",
+      "read_only": true,
+      "repository_edits": false,
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    }
+  ],
+  "implementation_artifact_sha256": {
+    "authority.json": "0f805d42d364bf9545ce7de218b8c908213b5d6e372df20568933b061e027a52",
+    "migration.json": "e27fe21a767aff74e5913eb273b20a4a6c785b63af44560face05c79dccf54c6",
+    "integration.json": "7ac6d36367b014d0b5d99968724227f40bfa83c4a622594dc3afaae174d99d53",
+    "verification-commands.json": "bce28ce0093d147e89331ab816681c62348aebc6c46c7ace9a677d6a571e82f1"
+  },
+  "review_artifact_sha256": {
+    "review.md": "dfe2f1634363c2c7f5005f7d417c352bf6d9536525877018648edf7b041e7b12",
+    "finding-resolution.json": "eb3f2a7e4f0401c410e6267c1cb467022902a19849beb1f744eac07c6e8eba57",
+    "integration.json": "39f6cc292b63fb94d045b807a473a028c2fa17827733927a30ea3afeaceb8dab"
+  },
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+}

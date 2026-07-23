@@ -1,0 +1,90 @@
+{
+  "schema_version": "v2-004.migration-authority-finding-resolution.v1",
+  "reviewed_source_sha": "8aebbd8b7bd7442df681bb9c16c27739d35ddf9e",
+  "reviewed_evidence_sha": "9f9162ce43b1c75d9a43e68adfcd5f757adc0d7b",
+  "reviewer_edits": false,
+  "findings": [
+    {
+      "id": "V2-004-09-ROLE-STATE",
+      "severity": "P1",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "resolution": "Cutover rejects unexpected role settings and membership edges before mutation and preserves the exact already-cut-over authority state."
+    },
+    {
+      "id": "V2-004-09-INIT-MEMBERSHIP",
+      "severity": "P1",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "resolution": "Fresh initialization leaves owner-to-migrator membership absent; cutover installs the exact edge transactionally."
+    },
+    {
+      "id": "V2-004-09-SNAPSHOT-QUERY",
+      "severity": "P2",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "resolution": "Migration preflight loads owners, policies, privileges, roles, and session state in one catalog query."
+    },
+    {
+      "id": "V2-004-09-AST-GATE",
+      "severity": "P2",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "resolution": "The gate binds the exact function, signature, parameter objects, query constant, direct top-level execution, and rejects escape, alias, closure, loop, duplicate, and alternate-receiver paths."
+    },
+    {
+      "id": "V2-004-09-PERMANENT-MIGRATOR-ACL",
+      "severity": "P1",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "resolution": "Cutover and runner reject direct or effective permanent relation authority and unsafe default privileges for the migrator, with mutation-free hostile regressions."
+    },
+    {
+      "id": "V2-004-09-STALE-FIXTURE-ISOLATION",
+      "severity": "P1",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "resolution": "The bounded stale-migration regression uses one cryptographically unique pre-cutover database for setup, migration, assertions, and cleanup and is executed by the foundation suite."
+    }
+  ],
+  "final_reviewers": [
+    {
+      "surface": "roles_rls_acls_credentials_cutover",
+      "reasoning_effort": "xhigh",
+      "independent": true,
+      "read_only": true,
+      "repository_edits": false,
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    {
+      "surface": "runner_allocator_ast_isolation",
+      "reasoning_effort": "xhigh",
+      "independent": true,
+      "read_only": true,
+      "repository_edits": false,
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    {
+      "surface": "evidence_operations_plan_compliance",
+      "reasoning_effort": "xhigh",
+      "independent": true,
+      "read_only": true,
+      "repository_edits": false,
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    }
+  ],
+  "p0_p2_finding_count": 0,
+  "residual_gates": [
+    "Overall V2-004 trusted-staging and rollback evidence remains outside Plans 08-09.",
+    "Preserved unrelated legacy ownership remains explicit production-readiness debt.",
+    "V2-068 remains blocked pending accepted-trunk integration, dependency recording, and its own consumer review."
+  ],
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+}
