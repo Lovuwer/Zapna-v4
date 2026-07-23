@@ -25,7 +25,6 @@ role_password=$(read_bounded_file_secret /run/secrets/postgres_app_password 32 1
     "\\else" \
     "CREATE ROLE zapna_v2029_test LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS PASSWORD :'role_password';" \
     "\\endif" \
-    "GRANT zapna_core_owner TO zapna_core_migrator WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;" \
     "GRANT zapna_core_runtime TO zapna_v2029_test WITH ADMIN FALSE, INHERIT TRUE, SET FALSE;" \
     "SELECT 'CREATE DATABASE zapna_v2029_test OWNER zapna_v2029_test' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'zapna_v2029_test') \\gexec"
 } | psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB"

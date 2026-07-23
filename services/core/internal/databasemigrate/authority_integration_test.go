@@ -184,6 +184,10 @@ func TestAuthorityCutoverRejectsHostilePreflightWithoutMutation(t *testing.T) {
 			execAuthorityAdmin(t, harness, `ALTER DATABASE `+quoteIdentifier(harness.databaseName)+` SET default_transaction_isolation = 'repeatable read'`)
 			return func() {}
 		}},
+		{"premature_owner_migrator_membership", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `GRANT zapna_core_owner TO zapna_core_migrator WITH ADMIN FALSE, INHERIT FALSE, SET TRUE`)
+			return func() {}
+		}},
 		{"membership", func(t *testing.T, harness *authorityIntegrationHarness) func() {
 			execAuthorityAdmin(t, harness, `
 				DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_core_owner') THEN CREATE ROLE zapna_core_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT; END IF; END $$;

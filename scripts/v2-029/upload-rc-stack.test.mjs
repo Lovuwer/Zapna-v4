@@ -327,6 +327,8 @@ test("migration authority credentials, HBA, and dependency custody are exact", a
     assert.match(initSource, new RegExp(role));
   }
   assert.match(initSource, /zapna_core_migrator LOGIN NOSUPERUSER BYPASSRLS[\s\S]*NOINHERIT/);
+  assert.doesNotMatch(initSource, /GRANT\s+zapna_core_owner\s+TO\s+zapna_core_migrator/i,
+    "fresh init must leave the owner membership for transactional authority cutover");
   assert.doesNotMatch(initSource, /postgres_migrator_password|migrator_password/);
   assert.match(initSource, /zapna_v2029_test LOGIN NOSUPERUSER[\s\S]*INHERIT NOBYPASSRLS/);
   assert.match(launcherSource, /mode=\$\{1:-migrate\}/);
