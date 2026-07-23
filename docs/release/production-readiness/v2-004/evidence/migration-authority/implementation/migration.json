@@ -1,0 +1,18 @@
+{
+  "schema_version": "v2-004.migration-run.v1",
+  "candidate_sha": "778604cd22ceebc20f773e4e0bb140052db6e2bf",
+  "release_id": "v2-004-foundation-evidence",
+  "command_kind": "migration_up",
+  "started_at": "2026-07-23T06:30:32.937745213Z",
+  "ended_at": "2026-07-23T06:30:33.06529581Z",
+  "duration_ms": 127,
+  "prior_goose_version": 202607190050,
+  "final_goose_version": 202607190050,
+  "endpoint_sha256": "64eb5f705ff98dcd2acc79c10002b71cef17c19ae03b69c4fa8fa51055816445",
+  "role_contract": "passed",
+  "connection_boundary_contract": "passed",
+  "owner_acl_contract": "passed",
+  "security_definer_contract": "passed",
+  "exit_code": 0,
+  "error_class": null
+}
