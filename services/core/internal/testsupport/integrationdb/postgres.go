@@ -6,6 +6,7 @@ package integrationdb
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -17,12 +18,34 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/pressly/goose/v3"
 	"github.com/zapna/core/internal/databasemigrate"
 )
 
 const baselineVersion int64 = 202607190050
 
 var identifierPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
+
+var ErrFixtureRollbackBoundary = errors.New("integrationdb: fixture is not at the exact rollback boundary")
+
+// DownOneAtExactHeadForFixture permits one test-only rollback only after
+// proving that the fixture is at the caller's exact, reviewed migration head.
+func DownOneAtExactHeadForFixture(ctx context.Context, database *sql.DB, migrationDir string, exactHead int64) error {
+	if exactHead <= 0 {
+		return fmt.Errorf("%w: invalid exact head", ErrFixtureRollbackBoundary)
+	}
+	current, err := goose.GetDBVersionContext(ctx, database)
+	if err != nil {
+		return fmt.Errorf("integrationdb: read fixture migration head: %w", err)
+	}
+	if current != exactHead {
+		return fmt.Errorf("%w: current=%d expected=%d", ErrFixtureRollbackBoundary, current, exactHead)
+	}
+	if err := goose.DownContext(ctx, database, filepath.Clean(migrationDir)); err != nil {
+		return fmt.Errorf("integrationdb: roll back exact fixture head: %w", err)
+	}
+	return nil
+}
 
 // V2033PrivilegeFixture exposes only the four NOBYPASS pools required by the
 // V2-033 privilege regression. Credentials and privileged URLs remain private
@@ -81,6 +104,18 @@ func OpenMigrated(ctx context.Context, _ string, migrationDir string, schemaPref
 		if created {
 			if _, dropErr := cleanupAdmin.Exec(cleanupContext, "DROP DATABASE IF EXISTS "+quoteIdentifier(databaseName)+" WITH (FORCE)"); dropErr != nil {
 				cleanupErrors = append(cleanupErrors, fmt.Errorf("drop database: %w", dropErr))
+			}
+		}
+		var authorityRolesExist bool
+		if roleErr := cleanupAdmin.QueryRow(cleanupContext, `
+			SELECT count(*) = 2
+			FROM pg_catalog.pg_roles
+			WHERE rolname IN ('zapna_core_owner', 'zapna_core_migrator')
+		`).Scan(&authorityRolesExist); roleErr != nil {
+			cleanupErrors = append(cleanupErrors, fmt.Errorf("inspect authority-test roles: %w", roleErr))
+		} else if authorityRolesExist {
+			if _, revokeErr := cleanupAdmin.Exec(cleanupContext, "REVOKE zapna_core_owner FROM zapna_core_migrator"); revokeErr != nil {
+				cleanupErrors = append(cleanupErrors, fmt.Errorf("restore authority-test membership baseline: %w", revokeErr))
 			}
 		}
 		if _, revokeErr := cleanupAdmin.Exec(cleanupContext, "REVOKE zapna_core_runtime FROM "+quoteIdentifier(applicationRole)); revokeErr != nil {

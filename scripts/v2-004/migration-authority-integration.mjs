@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
 import { chmod, link, mkdir, open, readFile, rm, stat, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,21 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDirectory, "..", "..");
 const coreRoot = resolve(repoRoot, "services", "core");
 const acceptedSuites = new Set(["foundation", "orderroot", "all"]);
+const gooseSelectors = [
+  "RunWithOptionsContext", "UpByOneContext", "DownToContext", "UpToContext", "ResetContext", "RedoContext",
+  "DownContext", "RunContext", "UpContext", "RunWithOptions", "UpByOne", "NewProvider", "DownTo", "UpTo",
+  "Provider", "Reset", "Redo", "Down", "Run", "Up",
+];
+const gooseSelectorPattern = gooseSelectors.join("|");
+const boundedRollbackSelector = "DownOneAtExactHeadForFixture";
+const statementLogProbePassword = "v2-004-statement-log-probe-password-7a6f9d3c";
+const statementLogProbeSalt = Buffer.alloc(16, 0x2a);
+const statementLogProbeSaltedPassword = pbkdf2Sync(statementLogProbePassword, statementLogProbeSalt, 4096, 32, "sha256");
+const statementLogProbeClientKey = createHmac("sha256", statementLogProbeSaltedPassword).update("Client Key").digest();
+const statementLogProbeVerifier = `SCRAM-SHA-256$4096:${statementLogProbeSalt.toString("base64")}`
+  + `$${createHash("sha256").update(statementLogProbeClientKey).digest("base64")}`
+  + `:${createHmac("sha256", statementLogProbeSaltedPassword).update("Server Key").digest("base64")}`;
+const statementLogProbeValues = [statementLogProbePassword, statementLogProbeVerifier];
 
 export function parseArgs(argv, root = repoRoot) {
   let suite;
@@ -33,11 +48,19 @@ export function parseArgs(argv, root = repoRoot) {
 }
 
 export async function runIntegration(options, dependencies = defaultDependencies()) {
-  const candidateSHA = (dependencies.candidateSHA ?? await dependencies.gitSHA()).trim();
-  if (!/^[a-f0-9]{40}$/.test(candidateSHA)) throw new Error("candidate SHA is invalid");
   if (options.suite !== "foundation") {
     throw new Error("consumer suite is unavailable until V2-068 owns its selectors");
   }
+  const checkoutSHA = (await dependencies.gitSHA()).trim();
+  if (!/^[a-f0-9]{40}$/.test(checkoutSHA)) throw new Error("checked-out HEAD SHA is invalid");
+  const declaredSHA = dependencies.candidateSHA?.trim();
+  if (declaredSHA !== undefined && !/^[a-f0-9]{40}$/.test(declaredSHA)) throw new Error("candidate SHA is invalid");
+  if (declaredSHA !== undefined && declaredSHA !== checkoutSHA) {
+    throw new Error("candidate SHA does not match checked-out HEAD");
+  }
+  const candidateStatus = await dependencies.gitCandidateStatus();
+  if (candidateStatus.trim() !== "") throw new Error("candidate checkout has source changes");
+  const candidateSHA = checkoutSHA;
   const started = new Date();
   const report = {
     schema_version: "v2-004.migration-authority-integration.v1",
@@ -88,6 +111,7 @@ export async function runIntegration(options, dependencies = defaultDependencies
     for (const name of ["authority.json", "migration.json"]) {
       await assertImplementationArtifact(resolve(artifactDirectory, name), candidateSHA, name === "migration.json");
     }
+    if (postgres.assertCredentialNotLogged) await postgres.assertCredentialNotLogged();
     report.result = "passed";
     report.failure_class = null;
     return report;
@@ -114,10 +138,15 @@ function foundationCommands() {
     "TestAuthorityCutoverUpgradesHostileBaselineAndIsIdempotent",
     "TestAuthorityCutoverRollsBackEveryMutationClassAndRetries",
     "TestAuthorityCutoverRejectsHostilePreflightWithoutMutation",
+    "TestAuthorityCutoverRejectsMissingCutoverAuthorityWithoutMutation",
     "TestAuthorityCutoverPreservesLiveV2033FunctionInvocation",
     "TestMigrationAuthoritySerializesConcurrentJobs",
     "TestMigrationAuthorityEvidenceArtifacts",
     "TestMigrationAuthorityAllowsOwnerOwnedAdditiveFunctionAndRetries",
+    "TestMigrationAuthorityRejectsMigratorOwnedAdditiveRelation",
+    "TestMigrationAuthorityRejectsMigratorOwnedNonRelationObject",
+    "TestExistingBaselineVerificationDoesNotRepairMissingRiverState",
+    "TestExistingBaselineVerificationIsInventoryIdentical",
     "TestBoundedGlobalMigrationAuthorityCompatibility",
   ];
   const callerSelectors = [
@@ -142,7 +171,7 @@ function foundationCommands() {
   return [
     {
       id: "goose-entrypoint-discovery", cwd: "repo", selectors: [],
-      argv: ["rg", "-n", "goose\\.(Up|UpTo|Run|NewProvider|Provider)", "services/core", "--glob", "*.go"],
+      argv: ["rg", "-n", `(?:goose\\.(${gooseSelectorPattern})|integrationdb\\.${boundedRollbackSelector})`, "services/core", "--glob", "*.go"],
     },
     {
       id: "goose-entrypoint-gate", cwd: "core", selectors: ["TestGooseEntrypointsUseMigrationAuthority"],
@@ -171,14 +200,21 @@ function foundationCommands() {
   ];
 }
 
-function normalizeRG(stdout) {
+export function normalizeRG(stdout) {
   const records = [];
   for (const line of stdout.split(/\r?\n/)) {
-    const match = line.match(/^(.+?):(\d+):.*goose\.(UpToContext|UpContext|UpTo|Up|RunContext|Run|NewProvider|Provider)/);
-    if (!match) continue;
-    records.push({ path: match[1].replaceAll("\\", "/"), line: Number(match[2]), selector: match[3] });
+    const location = line.match(/^(.+?):(\d+):(.*)$/);
+    if (!location) continue;
+    const path = location[1].replaceAll("\\", "/");
+    const lineNumber = Number(location[2]);
+    for (const goose of location[3].matchAll(new RegExp(`goose\\.(${gooseSelectorPattern})`, "g"))) {
+      records.push({ path, line: lineNumber, selector: goose[1] });
+    }
+    for (const rollback of location[3].matchAll(new RegExp(`integrationdb\\.${boundedRollbackSelector}\\(.*?,\\s*(\\d+)\\s*\\)`, "g"))) {
+      records.push({ path, line: lineNumber, selector: boundedRollbackSelector, maximum_version: Number(rollback[1]) });
+    }
   }
-  return records.sort((left, right) => left.path.localeCompare(right.path) || left.line - right.line);
+  return records.sort((left, right) => left.path.localeCompare(right.path) || left.line - right.line || left.selector.localeCompare(right.selector));
 }
 
 export function buildChildEnvironment(source, overrides) {
@@ -293,6 +329,9 @@ function defaultDependencies() {
   return {
     candidateSHA: process.env.ZAPNA_CANDIDATE_SHA,
     gitSHA: async () => (await runProcess(["git", "rev-parse", "HEAD"], { cwd: repoRoot, env: process.env })).stdout,
+    gitCandidateStatus: async () => (await runProcess(
+      ["git", "status", "--porcelain=v1", "--untracked-files=all"], { cwd: repoRoot, env: process.env },
+    )).stdout,
     runCommand: runProcess,
     startPostgres,
     writeDiagnostic: (message) => process.stderr.write(`${message.trim()}\n`),
@@ -314,9 +353,12 @@ async function startPostgres() {
   const builder = new GenericContainer(postgresImage)
     .withEnvironment({ POSTGRES_USER: "postgres", POSTGRES_DB: "postgres", POSTGRES_PASSWORD: password })
     .withCopyContentToContainer([{ content: hba, target: "/tmp/zapna-pg-hba.conf" }])
-    .withCommand(["postgres", "-c", "hba_file=/tmp/zapna-pg-hba.conf"])
+    .withCommand([
+      "postgres", "-c", "hba_file=/tmp/zapna-pg-hba.conf", "-c", "log_statement=all", "-c", "logging_collector=on",
+      "-c", "log_directory=/tmp/zapna-pg-log", "-c", "log_filename=postgresql.log",
+    ])
     .withExposedPorts(5432)
-    .withWaitStrategy(Wait.forLogMessage("database system is ready to accept connections"));
+    .withWaitStrategy(Wait.forListeningPorts());
   const binding = builder.hostConfig?.PortBindings?.["5432/tcp"]?.[0];
   if (!binding) throw new Error("Testcontainers port binding is unavailable");
   binding.HostIp = "127.0.0.1";
@@ -330,6 +372,13 @@ async function startPostgres() {
   return {
     clusterURL: `postgres://postgres:${password}@${host}:${port}/postgres?sslmode=disable`,
     secrets: [password],
+    assertCredentialNotLogged: async () => {
+      for (const probe of statementLogProbeValues) {
+        const result = await container.exec(["grep", "-Fq", probe, "/tmp/zapna-pg-log/postgresql.log"]);
+        if (result.exitCode === 0) throw new Error("migrator credential material reached PostgreSQL statement logs");
+        if (result.exitCode !== 1) throw new Error("PostgreSQL statement-log custody check failed");
+      }
+    },
     stop: async () => { await container.stop(); },
   };
 }

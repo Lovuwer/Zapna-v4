@@ -162,16 +162,17 @@ func PrepareLegacyBaselineForFixture(ctx context.Context, databaseURL, migration
 	if databaseOwner != currentUser || schemaOwner != currentUser {
 		return errors.New("fresh legacy baseline ownership contract failed")
 	}
-	if version != nil && *version != cutoverVersion {
-		return errors.New("legacy baseline refuses an intermediate or later goose version")
+	if version != nil {
+		if *version != cutoverVersion {
+			return errors.New("legacy baseline refuses an intermediate or later goose version")
+		}
+		return verifyLegacyRiverBaseline(ctx, database)
 	}
-	if version == nil {
-		if err := goose.SetDialect("postgres"); err != nil {
-			return err
-		}
-		if err := goose.UpToContext(ctx, database, filepath.Clean(migrationDirectory), cutoverVersion); err != nil {
-			return fmt.Errorf("apply accepted legacy baseline: %w", err)
-		}
+	if err := goose.SetDialect("postgres"); err != nil {
+		return err
+	}
+	if err := goose.UpToContext(ctx, database, filepath.Clean(migrationDirectory), cutoverVersion); err != nil {
+		return fmt.Errorf("apply accepted legacy baseline: %w", err)
 	}
 	pool, err := pgxpool.New(ctx, strings.TrimSpace(databaseURL))
 	if err != nil {
@@ -344,6 +345,9 @@ func migrate(ctx context.Context, config MigrationConfig, maximumVersion *int64)
 		return prior, nil, true, true, fmt.Errorf("%w: inspect migration postflight: %w", errPostflightContract, err)
 	}
 	if err := validateMigrationSnapshot(postflight, migrationPhaseAuthenticated); err != nil {
+		return prior, nil, true, true, fmt.Errorf("%w: %w", errPostflightContract, err)
+	}
+	if err := validateRelationOwnershipTransition(ownerSnapshot.RelationOwners, postflight.RelationOwners); err != nil {
 		return prior, nil, true, true, fmt.Errorf("%w: %w", errPostflightContract, err)
 	}
 	if postflight.BackendPID != authenticatedBackendPID {

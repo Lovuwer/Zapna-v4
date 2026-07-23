@@ -3,12 +3,14 @@
 package databasemigrate
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,6 +25,7 @@ import (
 )
 
 const integrationCandidateSHA = "0000000000000000000000000000000000000000"
+const statementLogProbePassword = "v2-004-statement-log-probe-password-7a6f9d3c"
 
 type authorityIntegrationHarness struct {
 	clusterConfig       *pgx.ConnConfig
@@ -36,13 +39,14 @@ type authorityIntegrationHarness struct {
 }
 
 func TestAuthorityCutoverUpgradesHostileBaselineAndIsIdempotent(t *testing.T) {
-	harness := newAuthorityIntegrationHarness(t, true)
-	harness.migratorPassword = strings.Repeat("p", 32) + `\'quoted`
+	harness := newAuthorityIntegrationHarness(t, false)
+	harness.migratorPassword = statementLogProbePassword
 	ctx := context.Background()
 	if err := UpToForFixture(ctx, harness.migratorURL(), harness.migrationDirectory, cutoverVersion); err == nil {
 		t.Fatal("pre-cutover database satisfied the migration authority contract")
 	}
 	config := harness.authorityConfig()
+	config.randomReader = bytes.NewReader(bytes.Repeat([]byte{0x2a}, 32))
 	if err := Cutover(ctx, config); err != nil {
 		t.Fatalf("cut over hostile baseline: %v", err)
 	}
@@ -88,12 +92,16 @@ func TestAuthorityCutoverRollsBackEveryMutationClassAndRetries(t *testing.T) {
 		"roles", "memberships_and_settings", "ownership", "database_acl", "schema_acl", "relation_acl",
 	} {
 		t.Run(mutationClass, func(t *testing.T) {
-			harness := newAuthorityIntegrationHarness(t, true)
+			harness := newAuthorityIntegrationHarness(t, false)
+			if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+				t.Fatalf("establish rollback credential baseline: %v", err)
+			}
 			before := authorityStateFingerprint(t, harness)
 			oldPassword := harness.migratorPassword
 			rotatedPassword := randomIntegrationHex(t, 24)
 			config := harness.authorityConfig()
 			config.MigratorPassword = rotatedPassword
+			config.EvidenceOut = filepath.Join(harness.evidenceDirectory, "authority-injected-"+mutationClass+".json")
 			config.afterMutation = func(observed string) error {
 				if observed == mutationClass {
 					return errInjectedAuthorityMutation
@@ -153,6 +161,69 @@ func TestAuthorityCutoverRejectsHostilePreflightWithoutMutation(t *testing.T) {
 			execAuthorityAdmin(t, harness, `ALTER TABLE public.stock_snapshot NO FORCE ROW LEVEL SECURITY`)
 			return func() {}
 		}},
+		{"source_policy_widened", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `
+				DROP POLICY stock_snapshot_tenant_isolation ON public.stock_snapshot;
+				CREATE POLICY stock_snapshot_tenant_isolation ON public.stock_snapshot FOR ALL USING (true) WITH CHECK (true);
+			`)
+			return func() {}
+		}},
+		{"role_flags", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `ALTER ROLE zapna_core_runtime LOGIN`)
+			return func() {}
+		}},
+		{"required_baseline_role_missing", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `DROP OWNED BY zapna_import_parser_raw_executor; DROP ROLE zapna_import_parser_raw_executor`)
+			return func() {}
+		}},
+		{"role_setting", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `ALTER ROLE zapna_core_runtime SET default_transaction_isolation = 'serializable'`)
+			return func() {}
+		}},
+		{"database_setting", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `ALTER DATABASE `+quoteIdentifier(harness.databaseName)+` SET default_transaction_isolation = 'repeatable read'`)
+			return func() {}
+		}},
+		{"membership", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `
+				DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_core_owner') THEN CREATE ROLE zapna_core_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT; END IF; END $$;
+				GRANT zapna_core_owner TO `+quoteIdentifier(harness.applicationRole)+` WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
+			`)
+			return func() {}
+		}},
+		{"raw_role_membership", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			staleRole := "zapna_stale_" + strings.TrimPrefix(harness.siblingDatabaseName, "zapna_sibling_")
+			execAuthorityAdmin(t, harness, `
+				CREATE ROLE `+quoteIdentifier(staleRole)+` NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT;
+				GRANT zapna_import_parser_raw_executor TO `+quoteIdentifier(staleRole)+` WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
+			`)
+			return func() {}
+		}},
+		{"missing_runtime_membership", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `REVOKE zapna_core_runtime FROM `+quoteIdentifier(harness.applicationRole))
+			return func() {}
+		}},
+		{"unmanaged_owner_ownership", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `
+				DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_core_owner') THEN CREATE ROLE zapna_core_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT; END IF; END $$;
+				ALTER TABLE public.api_route_version OWNER TO zapna_core_owner;
+			`)
+			return func() {}
+		}},
+		{"unmanaged_owner_grant", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `
+				DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_core_owner') THEN CREATE ROLE zapna_core_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT; END IF; END $$;
+				GRANT SELECT ON TABLE public.api_route_version TO zapna_core_owner;
+			`)
+			return func() {}
+		}},
+		{"unmanaged_owner_grant_option", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `
+				DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_core_owner') THEN CREATE ROLE zapna_core_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT; END IF; END $$;
+				GRANT SELECT ON TABLE public.api_route_version TO zapna_core_owner WITH GRANT OPTION;
+			`)
+			return func() {}
+		}},
 		{"function_owner", func(t *testing.T, harness *authorityIntegrationHarness) func() {
 			execAuthorityAdmin(t, harness, `ALTER FUNCTION public.api_add_business_days(timestamp with time zone, integer) OWNER TO postgres`)
 			return func() {}
@@ -191,6 +262,43 @@ func TestAuthorityCutoverRejectsHostilePreflightWithoutMutation(t *testing.T) {
 			after := authorityStateFingerprint(t, harness)
 			if after != before {
 				t.Fatal("preflight rejection mutated catalog state")
+			}
+		})
+	}
+}
+
+func TestAuthorityCutoverRejectsMissingCutoverAuthorityWithoutMutation(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		mutate func(*testing.T, *authorityIntegrationHarness) func()
+	}{
+		{"owner_membership", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `REVOKE zapna_core_owner FROM zapna_core_migrator`)
+			return func() {
+				execAuthorityAdmin(t, harness, `GRANT zapna_core_owner TO zapna_core_migrator WITH ADMIN FALSE, INHERIT FALSE, SET TRUE`)
+			}
+		}},
+		{"migrator_role", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			renamedRole := "zapna_core_migrator_missing_" + randomIntegrationHex(t, 8)
+			execAuthorityAdmin(t, harness, `ALTER ROLE zapna_core_migrator RENAME TO `+quoteIdentifier(renamedRole))
+			return func() {
+				execAuthorityAdmin(t, harness, `ALTER ROLE `+quoteIdentifier(renamedRole)+` RENAME TO zapna_core_migrator`)
+			}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			harness := newAuthorityIntegrationHarness(t, false)
+			if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+				t.Fatalf("establish cut-over fixture: %v", err)
+			}
+			restore := test.mutate(t, harness)
+			defer restore()
+			before := authorityStateFingerprint(t, harness)
+			if err := Cutover(context.Background(), harness.authorityConfig()); err == nil {
+				t.Fatal("missing cut-over authority was silently restored")
+			}
+			if after := authorityStateFingerprint(t, harness); after != before {
+				t.Fatal("cut-over authority rejection mutated catalog state")
 			}
 		})
 	}
@@ -286,8 +394,10 @@ func TestMigrationAuthorityAllowsOwnerOwnedAdditiveFunctionAndRetries(t *testing
 CREATE FUNCTION public.v2_004_additive_function() RETURNS integer
 LANGUAGE sql IMMUTABLE AS $$ SELECT 1 $$;
 REVOKE ALL ON FUNCTION public.v2_004_additive_function() FROM PUBLIC;
+CREATE TABLE public.v2_004_additive_relation (id integer PRIMARY KEY);
 
 -- +goose Down
+DROP TABLE public.v2_004_additive_relation;
 DROP FUNCTION public.v2_004_additive_function();
 `
 	if err := os.WriteFile(filepath.Join(migrationDirectory, "202607190051_v2_004_additive_function.sql"), []byte(migration), 0o600); err != nil {
@@ -316,6 +426,122 @@ DROP FUNCTION public.v2_004_additive_function();
 	if owner != ownerRole {
 		t.Fatalf("additive function owner=%s want %s", owner, ownerRole)
 	}
+	if err := database.QueryRowContext(ctx, `
+		SELECT pg_catalog.pg_get_userbyid(class.relowner)
+		FROM pg_catalog.pg_class AS class
+		JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid=class.relnamespace
+		WHERE namespace.nspname='public' AND class.relname='v2_004_additive_relation'
+	`).Scan(&owner); err != nil {
+		t.Fatal(err)
+	}
+	if owner != ownerRole {
+		t.Fatalf("additive relation owner=%s want %s", owner, ownerRole)
+	}
+}
+
+func TestMigrationAuthorityRejectsMigratorOwnedAdditiveRelation(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	ctx := context.Background()
+	if err := Cutover(ctx, harness.authorityConfig()); err != nil {
+		t.Fatalf("cut over hostile-relation fixture: %v", err)
+	}
+	migrationDirectory := t.TempDir()
+	migration := `-- +goose Up
+GRANT CREATE ON SCHEMA public TO zapna_core_migrator;
+RESET ROLE;
+CREATE TABLE public.v2_004_migrator_owned_relation (id integer PRIMARY KEY);
+SET ROLE zapna_core_owner;
+REVOKE CREATE ON SCHEMA public FROM zapna_core_migrator;
+
+-- +goose Down
+DROP TABLE public.v2_004_migrator_owned_relation;
+`
+	if err := os.WriteFile(filepath.Join(migrationDirectory, "202607190051_v2_004_migrator_owned_relation.sql"), []byte(migration), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Up(ctx, harness.migratorURL(), migrationDirectory); err == nil || !strings.Contains(err.Error(), "migrator owns PostgreSQL objects") {
+		t.Fatalf("migrator-owned additive relation postflight error=%v", err)
+	}
+	database, err := sql.Open("pgx", harness.migratorURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	var owner string
+	if err := database.QueryRowContext(ctx, `
+		SELECT pg_catalog.pg_get_userbyid(class.relowner)
+		FROM pg_catalog.pg_class AS class
+		JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid=class.relnamespace
+		WHERE namespace.nspname='public' AND class.relname='v2_004_migrator_owned_relation'
+	`).Scan(&owner); err != nil {
+		t.Fatal(err)
+	}
+	if owner != migratorRole {
+		t.Fatalf("hostile additive relation owner=%s want %s", owner, migratorRole)
+	}
+	if err := Up(ctx, harness.migratorURL(), migrationDirectory); err == nil || !strings.Contains(err.Error(), "migrator owns PostgreSQL objects") {
+		t.Fatalf("retry accepted a committed migrator-owned relation: %v", err)
+	}
+}
+
+func TestMigrationAuthorityRejectsMigratorOwnedNonRelationObject(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	ctx := context.Background()
+	if err := Cutover(ctx, harness.authorityConfig()); err != nil {
+		t.Fatalf("cut over hostile-type fixture: %v", err)
+	}
+	migrationDirectory := t.TempDir()
+	migration := `-- +goose Up
+GRANT CREATE ON SCHEMA public TO zapna_core_migrator;
+RESET ROLE;
+CREATE TYPE public.v2_004_migrator_owned_type AS ENUM ('unsafe');
+SET ROLE zapna_core_owner;
+REVOKE CREATE ON SCHEMA public FROM zapna_core_migrator;
+
+-- +goose Down
+DROP TYPE public.v2_004_migrator_owned_type;
+`
+	if err := os.WriteFile(filepath.Join(migrationDirectory, "202607190051_v2_004_migrator_owned_type.sql"), []byte(migration), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		if err := Up(ctx, harness.migratorURL(), migrationDirectory); err == nil || !strings.Contains(err.Error(), "migrator owns PostgreSQL objects") {
+			t.Fatalf("attempt %d accepted a migrator-owned type: %v", attempt, err)
+		}
+	}
+}
+
+func TestExistingBaselineVerificationDoesNotRepairMissingRiverState(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	database, err := sql.Open("pgx", harness.applicationURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	if _, err := database.ExecContext(context.Background(), `DROP TABLE public.river_job CASCADE`); err != nil {
+		t.Fatalf("remove River sentinel: %v", err)
+	}
+	if err := PrepareLegacyBaselineForFixture(context.Background(), harness.applicationURL(), harness.migrationDirectory); err == nil {
+		t.Fatal("existing baseline silently repaired missing River state")
+	}
+	var present bool
+	if err := database.QueryRowContext(context.Background(), `SELECT pg_catalog.to_regclass('public.river_job') IS NOT NULL`).Scan(&present); err != nil {
+		t.Fatal(err)
+	}
+	if present {
+		t.Fatal("existing baseline verification recreated River state")
+	}
+}
+
+func TestExistingBaselineVerificationIsInventoryIdentical(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	before := authorityStateFingerprint(t, harness)
+	if err := PrepareLegacyBaselineForFixture(context.Background(), harness.applicationURL(), harness.migrationDirectory); err != nil {
+		t.Fatalf("verify existing exact baseline: %v", err)
+	}
+	if after := authorityStateFingerprint(t, harness); after != before {
+		t.Fatal("existing exact baseline verification mutated catalog inventory")
+	}
 }
 
 func TestBoundedGlobalMigrationAuthorityCompatibility(t *testing.T) {
@@ -328,7 +554,7 @@ func TestBoundedGlobalMigrationAuthorityCompatibility(t *testing.T) {
 		assertBoundedGlobalState(t, harness, 0, false)
 	})
 	t.Run("rollback_retry_revokes_temporary_authority", func(t *testing.T) {
-		harness, _ := newBoundedGlobalHarness(t)
+		harness, runtime := newBoundedGlobalHarness(t)
 		err := runBoundedGlobal(context.Background(), harness, sql.LevelReadCommitted, boundedGlobalOptions{failAfterData: true})
 		if !errors.Is(err, errInjectedBoundedGlobal) {
 			t.Fatalf("injected bounded-global error = %v", err)
@@ -338,6 +564,8 @@ func TestBoundedGlobalMigrationAuthorityCompatibility(t *testing.T) {
 			t.Fatalf("bounded-global retry: %v", err)
 		}
 		assertBoundedGlobalState(t, harness, 2, true)
+		assertBoundedKeySetsEqual(t, harness)
+		assertBoundedGlobalRuntimeIsolation(t, runtime)
 	})
 	t.Run("publisher_first_commit_is_visible_after_lock", func(t *testing.T) {
 		harness, runtime := newBoundedGlobalHarness(t)
@@ -418,9 +646,9 @@ func TestBoundedGlobalMigrationAuthorityCompatibility(t *testing.T) {
 		if err := <-publisherResult; err != nil {
 			t.Fatalf("source-fencing publisher: %v", err)
 		}
-		_ = runtime
 		assertBoundedGlobalState(t, harness, 3, true)
 		assertBoundedKeySetsEqual(t, harness)
+		assertBoundedGlobalRuntimeIsolation(t, runtime)
 	})
 }
 
@@ -658,6 +886,59 @@ func assertBoundedKeySetsEqual(t *testing.T, harness *authorityIntegrationHarnes
 	}
 }
 
+func assertBoundedGlobalRuntimeIsolation(t *testing.T, runtime *pgxpool.Pool) {
+	t.Helper()
+	ctx := context.Background()
+	for _, relation := range []string{"authority_source", "authority_target"} {
+		var count int
+		if err := runtime.QueryRow(ctx, "SELECT pg_catalog.count(*) FROM public."+relation).Scan(&count); err != nil {
+			t.Fatalf("count %s without tenant context: %v", relation, err)
+		}
+		if count != 0 {
+			t.Fatalf("%s exposed %d rows without tenant context", relation, count)
+		}
+		_, err := runtime.Exec(ctx, "INSERT INTO public."+relation+" (tenant_id, item_key, payload) VALUES ('10000000-0000-4000-8000-000000000001', $1, 'no-context')", "no-context-"+relation)
+		assertIntegrationSQLState(t, err, "42501", "insert into "+relation+" without tenant context")
+	}
+
+	tenantA := coredb.TenantContext{
+		TenantID: "10000000-0000-4000-8000-000000000001", RequestID: "90000000-0000-4000-8000-000000000006", ActorID: "integration:v2-004",
+	}
+	if err := coredb.WithTenant(ctx, runtime, tenantA, func(ctx context.Context, tx coredb.Tx) error {
+		for _, relation := range []string{"authority_source", "authority_target"} {
+			var tenantAVisible, tenantBVisible int
+			if err := tx.QueryRow(ctx, "SELECT pg_catalog.count(*) FROM public."+relation+" WHERE item_key = 'tenant-a'").Scan(&tenantAVisible); err != nil {
+				return err
+			}
+			if err := tx.QueryRow(ctx, "SELECT pg_catalog.count(*) FROM public."+relation+" WHERE item_key = 'tenant-b'").Scan(&tenantBVisible); err != nil {
+				return err
+			}
+			if tenantAVisible != 1 || tenantBVisible != 0 {
+				return fmt.Errorf("%s tenant isolation visible=%d cross_tenant=%d", relation, tenantAVisible, tenantBVisible)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("tenant A visibility: %v", err)
+	}
+
+	for _, relation := range []string{"authority_source", "authority_target"} {
+		err := coredb.WithTenant(ctx, runtime, tenantA, func(ctx context.Context, tx coredb.Tx) error {
+			_, err := tx.Exec(ctx, "INSERT INTO public."+relation+" (tenant_id, item_key, payload) VALUES ('10000000-0000-4000-8000-000000000002', $1, 'cross-tenant')", "cross-tenant-"+relation)
+			return err
+		})
+		assertIntegrationSQLState(t, err, "42501", "cross-tenant insert into "+relation)
+	}
+}
+
+func assertIntegrationSQLState(t *testing.T, err error, want, action string) {
+	t.Helper()
+	var state interface{ SQLState() string }
+	if !errors.As(err, &state) || state.SQLState() != want {
+		t.Fatalf("%s error=%v SQLSTATE=%v, want %s", action, err, state, want)
+	}
+}
+
 func waitForApplicationLock(t *testing.T, harness *authorityIntegrationHarness, applicationName string) {
 	t.Helper()
 	config, err := pgx.ParseConfig(harness.adminTargetURL())
@@ -741,12 +1022,22 @@ func newAuthorityIntegrationHarness(t *testing.T, hostile bool) *authorityIntegr
 	}
 	defer admin.Close(ctx) //nolint:errcheck -- setup failure is authoritative
 	for _, statement := range []string{
+		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_core_owner') THEN CREATE ROLE zapna_core_owner; END IF; END $$`,
+		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_core_migrator') THEN CREATE ROLE zapna_core_migrator; END IF; END $$`,
 		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_core_runtime') THEN CREATE ROLE zapna_core_runtime; END IF; END $$`,
 		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_import_parser_raw_executor') THEN CREATE ROLE zapna_import_parser_raw_executor; END IF; END $$`,
 		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_import_parser_maintenance') THEN CREATE ROLE zapna_import_parser_maintenance; END IF; END $$`,
+		`ALTER ROLE zapna_core_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT`,
+		`ALTER ROLE zapna_core_migrator LOGIN NOSUPERUSER BYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT`,
 		`ALTER ROLE zapna_core_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT`,
 		`ALTER ROLE zapna_import_parser_raw_executor NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT`,
 		`ALTER ROLE zapna_import_parser_maintenance NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT`,
+		`REVOKE zapna_core_owner FROM zapna_core_migrator`,
+		`ALTER ROLE zapna_core_owner RESET ALL`,
+		`ALTER ROLE zapna_core_migrator RESET ALL`,
+		`ALTER ROLE zapna_core_runtime RESET ALL`,
+		`ALTER ROLE zapna_import_parser_raw_executor RESET ALL`,
+		`ALTER ROLE zapna_import_parser_maintenance RESET ALL`,
 		"CREATE ROLE " + quoteIdentifier(harness.applicationRole) + " LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION INHERIT PASSWORD " + quoteLiteral(harness.applicationPassword),
 		"GRANT zapna_core_runtime TO " + quoteIdentifier(harness.applicationRole) + " WITH ADMIN FALSE, INHERIT TRUE, SET FALSE",
 		"CREATE DATABASE " + quoteIdentifier(harness.databaseName) + " OWNER " + quoteIdentifier(harness.applicationRole),
@@ -844,6 +1135,9 @@ func (h *authorityIntegrationHarness) cleanup(t *testing.T) {
 		if _, err := admin.Exec(ctx, "DROP ROLE IF EXISTS "+quoteIdentifier(role)); err != nil {
 			t.Errorf("drop integration role: %v", err)
 		}
+	}
+	if _, err := admin.Exec(ctx, `REVOKE zapna_core_owner FROM zapna_core_migrator`); err != nil {
+		t.Errorf("restore authority-test cluster membership baseline: %v", err)
 	}
 }
 

@@ -35,7 +35,10 @@ unset candidate_sha release_id evidence_hash_salt
 
 if [ "$mode" = authority ]; then
   umask 077
-  mkdir "$attempt_directory" || exit 73
+  if [ ! -e "$attempt_directory" ]; then
+    mkdir "$attempt_directory" || exit 73
+  fi
+  [ -d "$attempt_directory" ] && [ ! -L "$attempt_directory" ] || exit 73
   [ "$(stat -c '%u:%g:%a' "$attempt_directory")" = "1000:1000:700" ] || exit 73
   admin_password=$(read_bounded_file_secret /run/secrets/postgres_password 32 128) || exit 78
   migrator_password=$(read_bounded_file_secret /run/secrets/postgres_migrator_password 32 128) || exit 78

@@ -23,6 +23,7 @@ import (
 	"github.com/pressly/goose/v3"
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/tenantscope"
+	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
 
 func TestV2071MigrationUpDownUpAndTenantIsolation(t *testing.T) {
@@ -198,7 +199,14 @@ func TestV2071MigrationUpDownUpAndTenantIsolation(t *testing.T) {
 		},
 	)
 
-	if err := goose.Down(migratorDB, migrationDir); err != nil {
+	if err := integrationdb.DownOneAtExactHeadForFixture(ctx, migratorDB, migrationDir, 38); !errors.Is(err, integrationdb.ErrFixtureRollbackBoundary) {
+		t.Fatalf("wrong rollback boundary error=%v", err)
+	}
+	assertV2071TablesPresent(t, migratorDB, schema)
+	if version, err := goose.GetDBVersionContext(ctx, migratorDB); err != nil || version != 39 {
+		t.Fatalf("wrong-boundary rollback changed version=%d err=%v", version, err)
+	}
+	if err := integrationdb.DownOneAtExactHeadForFixture(ctx, migratorDB, migrationDir, 39); err != nil {
 		t.Fatalf("goose down V2-071: %v", err)
 	}
 	assertV2071TablesAbsent(t, migratorDB, schema)

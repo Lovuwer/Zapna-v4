@@ -203,22 +203,32 @@ func TestGooseEntrypointsUseMigrationAuthority(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		aliases := map[string]bool{}
+		gooseAliases := map[string]bool{}
+		integrationDBAliases := map[string]bool{}
 		for _, imported := range parsed.Imports {
-			if strings.Trim(imported.Path.Value, `"`) != "github.com/pressly/goose/v3" {
+			importPath := strings.Trim(imported.Path.Value, `"`)
+			if importPath != "github.com/pressly/goose/v3" && importPath != "github.com/zapna/core/internal/testsupport/integrationdb" {
 				continue
 			}
 			alias := "goose"
+			if importPath != "github.com/pressly/goose/v3" {
+				alias = "integrationdb"
+			}
 			if imported.Name != nil {
 				alias = imported.Name.Name
 			}
 			if alias == "." {
-				violations = append(violations, relative+": dot-imported Goose")
+				violations = append(violations, relative+": dot-imported migration entrypoint package")
 				continue
 			}
-			aliases[alias] = true
+			if importPath == "github.com/pressly/goose/v3" {
+				gooseAliases[alias] = true
+			} else {
+				integrationDBAliases[alias] = true
+			}
 		}
 		directCalls := make(map[*ast.SelectorExpr][]ast.Expr)
+		enclosingFunctions := make(map[*ast.SelectorExpr]string)
 		ast.Inspect(parsed, func(node ast.Node) bool {
 			call, ok := node.(*ast.CallExpr)
 			if !ok {
@@ -231,24 +241,51 @@ func TestGooseEntrypointsUseMigrationAuthority(t *testing.T) {
 			directCalls[selector] = call.Args
 			return true
 		})
+		for _, declaration := range parsed.Decls {
+			function, ok := declaration.(*ast.FuncDecl)
+			if !ok || function.Body == nil {
+				continue
+			}
+			ast.Inspect(function.Body, func(node ast.Node) bool {
+				selector, ok := node.(*ast.SelectorExpr)
+				if ok {
+					enclosingFunctions[selector] = function.Name.Name
+				}
+				return true
+			})
+		}
 		ast.Inspect(parsed, func(node ast.Node) bool {
 			selector, ok := node.(*ast.SelectorExpr)
 			if !ok {
 				return true
 			}
 			identifier, ok := selector.X.(*ast.Ident)
-			if !ok || !aliases[identifier.Name] || !isGooseUpSelector(selector.Sel.Name) {
+			if !ok {
 				return true
 			}
 			args, direct := directCalls[selector]
-			if direct && gooseEntrypointAllowed(relative, selector.Sel.Name, args) {
+			functionName := enclosingFunctions[selector]
+			if gooseAliases[identifier.Name] && isGooseUpSelector(selector.Sel.Name) {
+				if direct && gooseEntrypointAllowed(relative, functionName, selector.Sel.Name, args) {
+					return true
+				}
+				detail := "unauthorized"
+				if !direct {
+					detail = "indirect or aliased"
+				}
+				violations = append(violations, fmt.Sprintf("%s: %s goose.%s", relative, detail, selector.Sel.Name))
 				return true
 			}
-			detail := "unauthorized"
-			if !direct {
-				detail = "indirect or aliased"
+			if integrationDBAliases[identifier.Name] && selector.Sel.Name == "DownOneAtExactHeadForFixture" {
+				if direct && boundedFixtureRollbackAllowed(relative, functionName, args) {
+					return true
+				}
+				detail := "unauthorized"
+				if !direct {
+					detail = "indirect or aliased"
+				}
+				violations = append(violations, fmt.Sprintf("%s: %s integrationdb.%s", relative, detail, selector.Sel.Name))
 			}
-			violations = append(violations, fmt.Sprintf("%s: %s goose.%s", relative, detail, selector.Sel.Name))
 			return true
 		})
 		return nil
@@ -278,23 +315,25 @@ func TestGooseSelectorGateRejectsProviderConstruction(t *testing.T) {
 	}
 }
 
-func gooseEntrypointAllowed(path, selector string, args []ast.Expr) bool {
+func gooseEntrypointAllowed(path, function, selector string, args []ast.Expr) bool {
 	type allowance struct {
 		path           string
+		function       string
 		selector       string
 		maximumVersion int64
 		reason         string
 	}
 	allowlist := []allowance{
-		{"internal/databasemigrate/migrate.go", "UpContext", cutoverVersion, "production migration authority"},
-		{"internal/databasemigrate/migrate.go", "UpToContext", cutoverVersion, "accepted-boundary fixture authority"},
-		{"internal/authstepup/security_event_integration_test.go", "UpTo", 202606290058, "pre-cutover stale-event fixture"},
-		{"internal/fulfilmentwindows/store_integration_test.go", "UpTo", 39, "explicit baseline-plus-V2-071 consumer fixture"},
-		{"internal/fulfilmentwindows/store_integration_test.go", "Down", 39, "single-step V2-071 consumer rollback fixture"},
-		{"internal/storepayments/store_postgres_test.go", "Down", cutoverVersion, "destructive-down refusal probe"},
+		{"internal/databasemigrate/migrate.go", "migrate", "UpContext", cutoverVersion, "production migration authority"},
+		{"internal/databasemigrate/migrate.go", "migrate", "UpToContext", cutoverVersion, "production bounded migration authority"},
+		{"internal/databasemigrate/migrate.go", "PrepareLegacyBaselineForFixture", "UpToContext", cutoverVersion, "accepted-boundary fixture authority"},
+		{"internal/testsupport/integrationdb/postgres.go", "DownOneAtExactHeadForFixture", "DownContext", cutoverVersion, "audited exact-head fixture rollback seam"},
+		{"internal/authstepup/security_event_integration_test.go", "TestSecurityEventIntegrationMigration057RepairsStalePayloadBeforeSafeConstraint", "UpTo", 202606290058, "pre-cutover stale-event fixture"},
+		{"internal/fulfilmentwindows/store_integration_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", "UpTo", 39, "explicit baseline-plus-V2-071 consumer fixture"},
+		{"internal/fulfilmentwindows/store_integration_test.go", "openV2071IntegrationDatabase", "UpTo", 39, "explicit baseline-plus-V2-071 consumer fixture setup"},
 	}
 	for _, allowed := range allowlist {
-		if allowed.path != path || allowed.selector != selector || allowed.reason == "" || allowed.maximumVersion <= 0 || allowed.maximumVersion > cutoverVersion {
+		if allowed.path != path || allowed.function != function || allowed.selector != selector || allowed.reason == "" || allowed.maximumVersion <= 0 || allowed.maximumVersion > cutoverVersion {
 			continue
 		}
 		switch {
@@ -307,6 +346,56 @@ func gooseEntrypointAllowed(path, selector string, args []ast.Expr) bool {
 		}
 	}
 	return false
+}
+
+func boundedFixtureRollbackAllowed(path, function string, args []ast.Expr) bool {
+	type allowance struct {
+		path           string
+		function       string
+		maximumVersion int64
+		reason         string
+	}
+	for _, allowed := range []allowance{
+		{"internal/fulfilmentwindows/store_integration_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", 38, "negative exact-head mismatch probe that must not roll back"},
+		{"internal/fulfilmentwindows/store_integration_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", 39, "single-step V2-071 consumer rollback fixture"},
+	} {
+		if allowed.path == path && allowed.function == function && allowed.reason != "" && allowed.maximumVersion > 0 && allowed.maximumVersion <= cutoverVersion {
+			if exactGooseVersion(args, allowed.maximumVersion) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func TestBoundedFixtureRollbackGateRequiresExactCallerAndLiteralHead(t *testing.T) {
+	literal := func(value string) []ast.Expr { return []ast.Expr{&ast.BasicLit{Kind: token.INT, Value: value}} }
+	if !gooseEntrypointAllowed("internal/testsupport/integrationdb/postgres.go", "DownOneAtExactHeadForFixture", "DownContext", nil) {
+		t.Fatal("audited rollback seam cannot call goose.DownContext")
+	}
+	if gooseEntrypointAllowed("internal/testsupport/integrationdb/postgres.go", "anotherHelper", "DownContext", nil) {
+		t.Fatal("raw goose.DownContext escaped the audited helper")
+	}
+	if gooseEntrypointAllowed("internal/fulfilmentwindows/store_integration_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", "DownContext", nil) {
+		t.Fatal("product fixture can call raw goose.DownContext")
+	}
+	if !boundedFixtureRollbackAllowed("internal/fulfilmentwindows/store_integration_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", literal("39")) {
+		t.Fatal("reviewed bounded rollback literal was rejected")
+	}
+	for _, test := range []struct {
+		path     string
+		function string
+		args     []ast.Expr
+	}{
+		{"internal/fulfilmentwindows/store_integration_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", literal("37")},
+		{"internal/fulfilmentwindows/store_integration_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", []ast.Expr{ast.NewIdent("head")}},
+		{"internal/fulfilmentwindows/store_integration_test.go", "anotherTest", literal("39")},
+		{"internal/unlisted/store_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", literal("39")},
+	} {
+		if boundedFixtureRollbackAllowed(test.path, test.function, test.args) {
+			t.Fatalf("unauthorized bounded rollback accepted for %s", test.path)
+		}
+	}
 }
 
 func exactGooseVersion(args []ast.Expr, accepted int64) bool {

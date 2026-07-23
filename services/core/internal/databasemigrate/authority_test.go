@@ -1,12 +1,47 @@
 package databasemigrate
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestNewSCRAMVerifierDoesNotExposePlaintext(t *testing.T) {
+	password := `plain-text-'quoted'-migration-password`
+	verifier, err := newSCRAMVerifier(password, 4096, bytes.NewReader(bytes.Repeat([]byte{0x2a}, 16)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(verifier, password) || !strings.HasPrefix(verifier, "SCRAM-SHA-256$4096:") {
+		t.Fatalf("unsafe SCRAM verifier format: %q", verifier)
+	}
+	if strings.Count(verifier, "$") != 2 || strings.Count(verifier, ":") != 2 {
+		t.Fatalf("unexpected SCRAM verifier shape: %q", verifier)
+	}
+}
+
+func TestValidateRelationOwnershipTransition(t *testing.T) {
+	before := map[string]string{"public.legacy": "application"}
+	if err := validateRelationOwnershipTransition(before, map[string]string{
+		"public.legacy": "application", "public.added": ownerRole,
+	}); err != nil {
+		t.Fatalf("safe additive owner rejected: %v", err)
+	}
+	for name, after := range map[string]map[string]string{
+		"legacy changed": {"public.legacy": ownerRole},
+		"legacy dropped": {},
+		"migrator added": {"public.legacy": "application", "public.added": migratorRole},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := validateRelationOwnershipTransition(before, after); err == nil {
+				t.Fatal("unsafe relation ownership transition accepted")
+			}
+		})
+	}
+}
 
 func TestValidateMigrationSnapshotRejectsContractDrift(t *testing.T) {
 	base := validMigrationSnapshot()
@@ -76,11 +111,14 @@ func TestValidateMigrationSnapshotRejectsContractDrift(t *testing.T) {
 		{"source acl", func(s *migrationSnapshot) {
 			s.StockACL = append(s.StockACL, aclState{Grantee: runtimeRole, Privilege: "DELETE"})
 		}},
+		{"grantable source acl", func(s *migrationSnapshot) { s.StockACL[0].Grantable = true }},
 		{"goose acl", func(s *migrationSnapshot) {
 			s.GooseACL = append(s.GooseACL, aclState{Grantee: runtimeRole, Privilege: "UPDATE"})
 		}},
 		{"source RLS disabled", func(s *migrationSnapshot) { s.StockRLSEnabled = false }},
 		{"source FORCE RLS disabled", func(s *migrationSnapshot) { s.StockRLSForced = false }},
+		{"source policy widened", func(s *migrationSnapshot) { s.StockPolicy.Using = "true" }},
+		{"migrator owned object", func(s *migrationSnapshot) { s.MigratorOwnedObjectCount = 1 }},
 		{"bypass security definer", func(s *migrationSnapshot) { s.SecurityDefiners[0].OwnerBypassRLS = true }},
 		{"function inventory", func(s *migrationSnapshot) { s.FunctionInventorySHA256 = strings.Repeat("f", 64) }},
 		{"search path", func(s *migrationSnapshot) { s.SearchPath = "public, pg_catalog" }},
@@ -261,10 +299,19 @@ func TestWriteEvidenceAtomicallyEmitsOnlyTheExactSchema(t *testing.T) {
 	if err := writeEvidence(path, evidence); err != nil {
 		t.Fatal(err)
 	}
-	replacement := evidence
-	replacement.CandidateSHA = strings.Repeat("c", 40)
-	if err := writeEvidence(path, replacement); err == nil {
-		t.Fatal("write-once evidence was replaced")
+	failureClass := "postflight_failed"
+	retry := evidence
+	retry.StartedAt = "2026-07-22T00:00:02Z"
+	retry.EndedAt = "2026-07-22T00:00:03Z"
+	retry.ExitCode = 1
+	retry.ErrorClass = &failureClass
+	if err := writeEvidence(path, retry); err != nil {
+		t.Fatalf("same-identity retry evidence was not atomically re-emitted: %v", err)
+	}
+	unrelated := retry
+	unrelated.CandidateSHA = strings.Repeat("c", 40)
+	if err := writeEvidence(path, unrelated); err == nil {
+		t.Fatal("unrelated evidence was replaced")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -274,7 +321,7 @@ func TestWriteEvidenceAtomicallyEmitsOnlyTheExactSchema(t *testing.T) {
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if len(decoded) != 16 || decoded["candidate_sha"] != evidence.CandidateSHA || decoded["command_kind"] != "migration_up" {
+	if len(decoded) != 16 || decoded["candidate_sha"] != evidence.CandidateSHA || decoded["command_kind"] != "migration_up" || decoded["exit_code"] != float64(1) {
 		t.Fatalf("unexpected evidence schema: %#v", decoded)
 	}
 	serialized := string(data)
@@ -302,6 +349,10 @@ func validMigrationSnapshot() migrationSnapshot {
 		GooseACL:        []aclState{{Grantee: runtimeRole, Privilege: "SELECT"}},
 		StockRLSEnabled: true,
 		StockRLSForced:  true,
+		StockPolicy: policyState{
+			Name: "stock_snapshot_tenant_isolation", Command: "*", Permissive: true, PublicOnly: true,
+			Using: expectedStockPolicyExpression, WithCheck: expectedStockPolicyExpression,
+		},
 		ReferenceACL: map[string][]aclState{
 			"store": {{Grantee: ownerRole, Privilege: "REFERENCES"}}, "outlet": {{Grantee: ownerRole, Privilege: "REFERENCES"}}, "listing": {{Grantee: ownerRole, Privilege: "REFERENCES"}},
 		},

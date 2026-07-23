@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 
-import { assertImplementationArtifact, buildChildEnvironment, parseArgs, runIntegration, writeJSONOnce } from "./migration-authority-integration.mjs";
+import { assertImplementationArtifact, buildChildEnvironment, normalizeRG, parseArgs, runIntegration, writeJSONOnce } from "./migration-authority-integration.mjs";
+
+const cleanCandidateStatus = async () => "";
 
 function implementationArtifact(overrides = {}) {
   return {
@@ -47,6 +49,7 @@ test("foundation runner is serial, secret-safe, and always tears down", async ()
   const dependencies = {
     candidateSHA: "a".repeat(40),
     gitSHA: async () => "a".repeat(40),
+    gitCandidateStatus: cleanCandidateStatus,
     startPostgres: async () => ({ clusterURL: "postgres://admin:fixture-secret@127.0.0.1/db", secrets: ["fixture-secret"], stop: async () => { stopped += 1; } }),
     runCommand: async (argv) => {
       calls.push(argv.join(" "));
@@ -59,12 +62,12 @@ test("foundation runner is serial, secret-safe, and always tears down", async ()
   const report = JSON.parse(await readFile(reportPath, "utf8"));
   assert.equal(stopped, 1);
   assert.ok(calls.length > 1);
-	for (const selector of [
-		"TestV2033ImportParserPrivileges",
-		"TestV2033ImportParserPrivilegesFunctionACLInventory",
-		"TestV2033ImportParserRawExecutor",
-		"TestV2033ImportParserMaintenance",
-	]) assert.match(calls.join("\n"), new RegExp(selector));
+  for (const selector of [
+    "TestV2033ImportParserPrivileges",
+    "TestV2033ImportParserPrivilegesFunctionACLInventory",
+    "TestV2033ImportParserRawExecutor",
+    "TestV2033ImportParserMaintenance",
+  ]) assert.match(calls.join("\n"), new RegExp(selector));
   assert.equal(report.result, "failed");
   assert.doesNotMatch(JSON.stringify(report), /fixture-secret|postgres:\/\//);
   await rm(directory, { recursive: true, force: true });
@@ -78,6 +81,7 @@ test("command failure is blocking and still records a bounded report", async () 
   const dependencies = {
     candidateSHA: "b".repeat(40),
     gitSHA: async () => "b".repeat(40),
+    gitCandidateStatus: cleanCandidateStatus,
     startPostgres: async () => ({ clusterURL: "postgres://admin:do-not-record@127.0.0.1/db", secrets: ["do-not-record"], stop: async () => { stopped += 1; } }),
     runCommand: async () => {
       calls += 1;
@@ -98,8 +102,82 @@ test("command failure is blocking and still records a bounded report", async () 
 test("orderroot and all remain blocked until the consumer owns them", async () => {
   for (const suite of ["orderroot", "all"]) {
     await assert.rejects(runIntegration({ suite, reportPath: join(tmpdir(), `v2-004-${suite}-${Date.now()}.json`) }, {
-      candidateSHA: "c".repeat(40), gitSHA: async () => "", startPostgres: async () => { throw new Error("must not start"); },
+      candidateSHA: "c".repeat(40), gitSHA: async () => "", gitCandidateStatus: cleanCandidateStatus,
+      startPostgres: async () => { throw new Error("must not start"); },
     }), /consumer suite is unavailable/);
+  }
+});
+
+test("candidate SHA must match the checked-out HEAD before infrastructure starts", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "v2-004-candidate-binding-"));
+  const reportPath = join(directory, "integration.json");
+  let starts = 0;
+  await assert.rejects(runIntegration({ suite: "foundation", reportPath }, {
+    candidateSHA: "a".repeat(40),
+    gitSHA: async () => "b".repeat(40),
+    gitCandidateStatus: cleanCandidateStatus,
+    startPostgres: async () => { starts += 1; throw new Error("must not start"); },
+  }), /does not match checked-out HEAD/);
+  assert.equal(starts, 0);
+  await assert.rejects(readFile(reportPath), /ENOENT/);
+  await rm(directory, { recursive: true, force: true });
+});
+
+test("malformed checkout or asserted candidate SHA fails without side effects", async () => {
+  for (const fixture of [
+    { checkout: "not-a-sha", candidate: undefined, message: /checked-out HEAD SHA is invalid/ },
+    { checkout: "a".repeat(40), candidate: "not-a-sha", message: /candidate SHA is invalid/ },
+  ]) {
+    const directory = await mkdtemp(join(tmpdir(), "v2-004-invalid-binding-"));
+    const reportPath = join(directory, "integration.json");
+    let starts = 0;
+    await assert.rejects(runIntegration({ suite: "foundation", reportPath }, {
+      candidateSHA: fixture.candidate,
+      gitSHA: async () => fixture.checkout,
+      gitCandidateStatus: cleanCandidateStatus,
+      startPostgres: async () => { starts += 1; throw new Error("must not start"); },
+    }), fixture.message);
+    assert.equal(starts, 0);
+    await assert.rejects(readFile(reportPath), /ENOENT/);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("foundation runner derives candidate SHA from the checkout when no assertion is supplied", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "v2-004-checkout-binding-"));
+  const reportPath = join(directory, "integration.json");
+  const checkoutSHA = "e".repeat(40);
+  await assert.rejects(runIntegration({ suite: "foundation", reportPath }, {
+    gitSHA: async () => checkoutSHA,
+    gitCandidateStatus: cleanCandidateStatus,
+    startPostgres: async () => ({ clusterURL: "postgres://dedicated", secrets: [], stop: async () => {} }),
+    runCommand: async () => ({ exitCode: 9, stdout: "", stderr: "" }),
+    writeDiagnostic: () => {},
+  }), /failed with exit code 9/);
+  assert.equal(JSON.parse(await readFile(reportPath, "utf8")).candidate_sha, checkoutSHA);
+  await rm(directory, { recursive: true, force: true });
+});
+
+test("tracked or untracked checkout changes fail before infrastructure and report creation", async () => {
+  for (const status of [
+    " M services/core/internal/databasemigrate/authority.go\n",
+    "?? services/core/internal/databasemigrate/untracked_test.go\n",
+  ]) {
+    const directory = await mkdtemp(join(tmpdir(), "v2-004-dirty-checkout-"));
+    const reportPath = join(directory, "integration.json");
+    let starts = 0;
+    let commands = 0;
+    await assert.rejects(runIntegration({ suite: "foundation", reportPath }, {
+      candidateSHA: "a".repeat(40),
+      gitSHA: async () => "a".repeat(40),
+      gitCandidateStatus: async () => status,
+      startPostgres: async () => { starts += 1; throw new Error("must not start"); },
+      runCommand: async () => { commands += 1; throw new Error("must not run"); },
+    }), /candidate checkout has source changes/);
+    assert.equal(starts, 0);
+    assert.equal(commands, 0);
+    await assert.rejects(readFile(reportPath), /ENOENT/);
+    await rm(directory, { recursive: true, force: true });
   }
 });
 
@@ -113,6 +191,30 @@ test("child commands receive only toolchain state and the dedicated authority in
   });
 });
 
+test("Goose discovery retains every migration selector and bounded rollback maximum", () => {
+  const fixture = [
+    "services/core/a.go:1:goose.Down(database, directory)",
+    "services/core/a.go:2:goose.DownContext(ctx, database, directory)",
+    "services/core/a.go:3:goose.DownTo(database, directory, 12)",
+    "services/core/a.go:4:goose.Redo(database, directory)",
+    "services/core/a.go:5:goose.Reset(database, directory)",
+    "services/core/a.go:6:goose.UpByOne(database, directory)",
+    "services/core/a.go:7:goose.RunWithOptions(command, database, directory); goose.Reset(database, directory)",
+    "services/core/internal/fulfilmentwindows/store_integration_test.go:8:integrationdb.DownOneAtExactHeadForFixture(ctx, database, directory, 39)",
+  ].join("\n");
+  assert.deepEqual(normalizeRG(fixture), [
+    { path: "services/core/a.go", line: 1, selector: "Down" },
+    { path: "services/core/a.go", line: 2, selector: "DownContext" },
+    { path: "services/core/a.go", line: 3, selector: "DownTo" },
+    { path: "services/core/a.go", line: 4, selector: "Redo" },
+    { path: "services/core/a.go", line: 5, selector: "Reset" },
+    { path: "services/core/a.go", line: 6, selector: "UpByOne" },
+    { path: "services/core/a.go", line: 7, selector: "Reset" },
+    { path: "services/core/a.go", line: 7, selector: "RunWithOptions" },
+    { path: "services/core/internal/fulfilmentwindows/store_integration_test.go", line: 8, selector: "DownOneAtExactHeadForFixture", maximum_version: 39 },
+  ]);
+});
+
 test("report publication failure still tears down PostgreSQL", async () => {
   const directory = await mkdtemp(join(tmpdir(), "v2-004-runner-teardown-"));
   const reportPath = join(directory, "integration.json");
@@ -121,6 +223,7 @@ test("report publication failure still tears down PostgreSQL", async () => {
   await assert.rejects(runIntegration({ suite: "foundation", reportPath }, {
     candidateSHA: "f".repeat(40),
     gitSHA: async () => "f".repeat(40),
+    gitCandidateStatus: cleanCandidateStatus,
     startPostgres: async () => ({ clusterURL: "postgres://dedicated", secrets: [], stop: async () => { stopped += 1; } }),
     runCommand: async () => ({ exitCode: 9, stdout: "", stderr: "" }),
     writeDiagnostic: () => {},

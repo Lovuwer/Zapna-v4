@@ -30,7 +30,7 @@
 - Modify `services/core/internal/testsupport/integrationdb/postgres.go` and create `postgres_test.go`
 - Modify `services/core/cmd/core-migrate/main.go` and `main_test.go`
 - Create `services/core/cmd/core-db-authority/main.go` and `main_test.go`
-- Modify `services/core/internal/db/v2_033_privilege_test_helpers_test.go` and `rls_integration_test.go`
+- Modify `services/core/internal/db/v2_033_privilege_test_helpers_test.go`, `rls_integration_test.go`, and `v2_033_privileges_integration_test.go`; the latter is an approved fixture-only dependency limited to replacing BYPASS migrator-pool fixture access with the NOBYPASS baseline fixture pool without changing production behavior or privilege assertions.
 - Modify `services/core/internal/importparser/enqueue_postgres_integration_test.go`
 - Modify `services/core/cmd/core/parse_run_runtime_integration_test.go`
 - Modify `services/core/cmd/core/upload_public_postgres_integration_test.go`
@@ -46,6 +46,7 @@
 - Modify `services/core/internal/sourcetruth/store_integration_test.go`
 - Modify `services/core/internal/jobs/jobs_test.go`
 - Modify `services/core/internal/fulfilmentwindows/store_integration_test.go` as an approved transitive Plan 08 fixture dependency, limited to replacing direct full-head Goose calls with a private version-bounded baseline-plus-V2-071 fixture that cannot discover V2-068 or any other later product migration.
+- Modify `services/core/internal/storepayments/store_postgres_test.go` as an approved transitive AST-gate fixture dependency, limited to removing its unsafe direct Goose rollback and explicitly isolating its PostgreSQL tests from the V2-004 foundation allocator until V2-012 owns a private exact-head fixture. The V2-004 foundation allocator intentionally stops before V2-012; no V2-012 migration or product behavior changes are authorized.
 - Create `scripts/v2-004/migration-authority-integration.mjs` and `migration-authority-integration.test.mjs`
 - Modify `infra/v2-029-upload-evidence/core.Dockerfile`, `compose.yaml`, `compose.test.yaml`, `postgres/init/01-create-test-role.sh`, `run-core-migrate.sh`, and `lib/core-runtime-environment.lib`
 - Modify `scripts/v2-029/upload-rc-contract.ts` and `upload-rc-stack.test.mjs`
@@ -67,7 +68,7 @@ No product table/migration, tenant registry/manifest, generic maintenance functi
 | `zapna_import_parser_raw_executor` / `zapna_import_parser_maintenance` | `NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT` | none here | Existing V2-033 precondition groups; created/reconciled without granting them to the application login. |
 | unprivileged verification login | `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT` | none | Negative tests only. |
 
-No role may be a member of `zapna_core_migrator`; no principal other than the migrator may have membership in `zapna_core_owner`. The admin cutover removes stale membership edges and role/database `SET` options before adding the exact edges above.
+No role may be a member of `zapna_core_migrator`; no principal other than the migrator may have membership in `zapna_core_owner`. Before mutation, the admin cutover rejects every unexpected membership edge and every role/database `SET` option. It may add a missing exact owner-to-migrator edge for an older accepted baseline, but never silently repairs privilege drift.
 
 The bounded existing-database cutover, in one admin transaction behind advisory lock `202607140029` and with zero other application/migration sessions, is exact:
 
@@ -148,7 +149,7 @@ A cross-tenant consumer migration must, in its one Goose transaction: preflight 
 
 ### Task 2: Existing-database cutover
 
-- [ ] RED an actual pre-cutover PostgreSQL 16.8 database at `202607190050`: application owns database/schema/Goose/V2-024; runtime publish/read works; roles include stale hostile memberships/settings. Prove the current state cannot satisfy migrator preflight.
+- [ ] RED an actual pre-cutover PostgreSQL 16.8 database at `202607190050`: application owns database/schema/Goose/V2-024 and runtime publish/read works. Separately inject stale hostile memberships/settings and prove cutover rejects them before mutation with the catalog unchanged.
 - [ ] GREEN `core-db-authority cutover` with exact roles, membership options, focused ownership/ACL changes, active-session rejection, and atomic evidence. Re-run it to prove idempotency.
 - [ ] Prove runtime V2-024 publish/read still works for tenant A/B, missing/cross-tenant access fails, runtime cannot create schema objects or alter cut-over/new objects or SET ROLE, `PUBLIC` has neither schema `USAGE` nor `CREATE`, migrator has direct schema `USAGE` but not `CREATE`, migrator cannot own/call a bypass security definer, every legacy function owner/body/config/security/ACL and live V2-033 invocation is unchanged, and all unrelated relation owners/ACLs remain unchanged.
 - [ ] Inject failure after each mutation class and prove the entire cutover rolls back. Retry each case to green.
@@ -209,5 +210,5 @@ Every command must exit `0`. The install runs only in the fresh detached candida
 - V2-068 remains blocked until the V2-004 spec amendment and Plans 08/09 implementation/review are merged into the accepted reconciled trunk and the external dependency router owner records that fact.
 - Candidate ancestry containing `202607200068` is not accepted-trunk merge. V2-068 may amend its final bytes in a new commit only after a fresh ref and persistent/shared/deployable environment audit proves it is still unmerged/unapplied. Otherwise it must reserve a fresh forward repair.
 - The V2-068 harness consumes the merged Testcontainers runner and exact roles. Its fixture uses runtime plus `WithTenant`; only the migration transaction enters the bounded bypass block. The admin URL never reaches product tests or runtime.
-- After Plans 08/09 merge, V2-068 alone owns and runs `--suite orderroot`; only its later combined consumer gate may run `--suite all`. Plan 08/09 neither edits nor approves unmerged V2-012, V2-068, or V2-071 files.
+- After Plans 08/09 merge, V2-068 alone owns and runs `--suite orderroot`; only its later combined consumer gate may run `--suite all`. Plan 08/09 neither edits nor approves V2-012, V2-068, or V2-071 migration/product behavior; the exact fixture-only test dependencies listed in the owned-file section are the only exceptions.
 - V2-012 and V2-071 owners must add exact runtime ACLs and run their real store tests before their migrations enter a deployable candidate. That later consumer gate does not block the bounded V2-004→V2-068 authority prerequisite and cannot use blanket/default grants.
