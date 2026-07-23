@@ -1,0 +1,215 @@
+{
+  "schema_version": "v2-004.migration-authority-integration.v1",
+  "candidate_sha": "550c89828f9361c1546d7db154b6934468af4258",
+  "suite": "foundation",
+  "started_at": "2026-07-23T02:02:32.852Z",
+  "ended_at": "2026-07-23T02:06:10.677Z",
+  "duration_ms": 217825,
+  "result": "passed",
+  "failure_class": null,
+  "postgres": {
+    "image": "postgres:16.8-alpine@sha256:b0193ab17e40d8292932955de12d15f065ac9520ac382f6e661a52068e4c27b1",
+    "port_exposure": "loopback_only"
+  },
+  "goose_entrypoint_rg": [
+    {
+      "path": "services/core/internal/authstepup/security_event_integration_test.go",
+      "line": 490,
+      "selector": "UpTo"
+    },
+    {
+      "path": "services/core/internal/authstepup/security_event_integration_test.go",
+      "line": 491,
+      "selector": "Up"
+    },
+    {
+      "path": "services/core/internal/databasemigrate/migrate.go",
+      "line": 172,
+      "selector": "UpToContext"
+    },
+    {
+      "path": "services/core/internal/databasemigrate/migrate.go",
+      "line": 322,
+      "selector": "UpContext"
+    },
+    {
+      "path": "services/core/internal/databasemigrate/migrate.go",
+      "line": 324,
+      "selector": "UpToContext"
+    },
+    {
+      "path": "services/core/internal/fulfilmentwindows/store_integration_test.go",
+      "line": 205,
+      "selector": "UpTo"
+    },
+    {
+      "path": "services/core/internal/fulfilmentwindows/store_integration_test.go",
+      "line": 699,
+      "selector": "UpTo"
+    }
+  ],
+  "commands": [
+    {
+      "id": "goose-entrypoint-discovery",
+      "argv": [
+        "rg",
+        "-n",
+        "goose\\.(Up|UpTo|Run|NewProvider|Provider)",
+        "services/core",
+        "--glob",
+        "*.go"
+      ],
+      "selectors": [],
+      "exit_code": 0,
+      "duration_ms": 22
+    },
+    {
+      "id": "goose-entrypoint-gate",
+      "argv": [
+        "go",
+        "test",
+        "-p=1",
+        "./internal/databasemigrate",
+        "-run",
+        "^TestGooseEntrypointsUseMigrationAuthority$",
+        "-count=1"
+      ],
+      "selectors": [
+        "TestGooseEntrypointsUseMigrationAuthority"
+      ],
+      "exit_code": 0,
+      "duration_ms": 1631
+    },
+    {
+      "id": "authority-unit",
+      "argv": [
+        "go",
+        "test",
+        "-p=1",
+        "./internal/databasemigrate",
+        "./cmd/core-migrate",
+        "./cmd/core-db-authority",
+        "-count=1"
+      ],
+      "selectors": [],
+      "exit_code": 0,
+      "duration_ms": 2204
+    },
+    {
+      "id": "authority-integration",
+      "argv": [
+        "go",
+        "test",
+        "-tags=integration",
+        "-p=1",
+        "./internal/databasemigrate",
+        "-run",
+        "^(TestAuthorityCutoverUpgradesHostileBaselineAndIsIdempotent|TestAuthorityCutoverRollsBackEveryMutationClassAndRetries|TestAuthorityCutoverRejectsHostilePreflightWithoutMutation|TestAuthorityCutoverPreservesLiveV2033FunctionInvocation|TestMigrationAuthoritySerializesConcurrentJobs|TestMigrationAuthorityEvidenceArtifacts|TestMigrationAuthorityAllowsOwnerOwnedAdditiveFunctionAndRetries|TestBoundedGlobalMigrationAuthorityCompatibility)$",
+        "-count=1"
+      ],
+      "selectors": [
+        "TestAuthorityCutoverUpgradesHostileBaselineAndIsIdempotent",
+        "TestAuthorityCutoverRollsBackEveryMutationClassAndRetries",
+        "TestAuthorityCutoverRejectsHostilePreflightWithoutMutation",
+        "TestAuthorityCutoverPreservesLiveV2033FunctionInvocation",
+        "TestMigrationAuthoritySerializesConcurrentJobs",
+        "TestMigrationAuthorityEvidenceArtifacts",
+        "TestMigrationAuthorityAllowsOwnerOwnedAdditiveFunctionAndRetries",
+        "TestBoundedGlobalMigrationAuthorityCompatibility"
+      ],
+      "exit_code": 0,
+      "duration_ms": 64323
+    },
+    {
+      "id": "allocator-integration",
+      "argv": [
+        "go",
+        "test",
+        "-tags=integration",
+        "-p=1",
+        "./internal/testsupport/integrationdb",
+        "-run",
+        "^TestOpenMigratedAllocatesDedicatedPublicDatabase$",
+        "-count=1"
+      ],
+      "selectors": [
+        "TestOpenMigratedAllocatesDedicatedPublicDatabase"
+      ],
+      "exit_code": 0,
+      "duration_ms": 3629
+    },
+    {
+      "id": "modified-callers-integration",
+      "argv": [
+        "go",
+        "test",
+        "-tags=integration",
+        "-p=1",
+        "./internal/apiversioning",
+        "./internal/authstepup",
+        "./internal/catalog",
+        "./internal/db",
+        "./internal/fulfilmentwindows",
+        "./internal/idempotency",
+        "./internal/importparser",
+        "./internal/jobs",
+        "./internal/sourcetruth",
+        "./internal/uploads",
+        "./internal/webhooks",
+        "./cmd/core",
+        "-run",
+        "^(TestRegistryStoreMigrationSeedsAndConstraints|TestStoreIntegrationTenantRLSAndPlatformCasePath|TestCatalogPublishPostgresAdapterAppliesThroughModuleInterface|TestRLSTenantIsolation|TestPostgresIdempotencyStoreAndAuditIntegration|TestParseRunPostgresAtomicRiverAndTenantIsolation|TestWorkerUnitPostgresFinalizationUsesTenantTransaction|TestPostgresGuardrailEventStore|TestPostgresReceiptStorePersistsReceiptsAndDuplicateSemantics|TestV2004IdempotencyCleanupRuntimeStorePurgesExpiredTenantRowsAndRespectsHolds|TestProductionImportParseWorkerRuntimeBuildsSharedClientAndStopsBeforeClose|TestV2029UploadCreateConcurrentResourceRefreshPostgres|TestUploadProcessConcurrentPostgresUsesDurableClaimAndWorkerFoundation|TestV2033ImportParserPrivileges|TestV2033ImportParserPrivilegesFunctionACLInventory|TestV2033ImportParserRawExecutor|TestV2033ImportParserMaintenance)$",
+        "-count=1"
+      ],
+      "selectors": [
+        "TestRegistryStoreMigrationSeedsAndConstraints",
+        "TestStoreIntegrationTenantRLSAndPlatformCasePath",
+        "TestCatalogPublishPostgresAdapterAppliesThroughModuleInterface",
+        "TestRLSTenantIsolation",
+        "TestPostgresIdempotencyStoreAndAuditIntegration",
+        "TestParseRunPostgresAtomicRiverAndTenantIsolation",
+        "TestWorkerUnitPostgresFinalizationUsesTenantTransaction",
+        "TestPostgresGuardrailEventStore",
+        "TestPostgresReceiptStorePersistsReceiptsAndDuplicateSemantics",
+        "TestV2004IdempotencyCleanupRuntimeStorePurgesExpiredTenantRowsAndRespectsHolds",
+        "TestProductionImportParseWorkerRuntimeBuildsSharedClientAndStopsBeforeClose",
+        "TestV2029UploadCreateConcurrentResourceRefreshPostgres",
+        "TestUploadProcessConcurrentPostgresUsesDurableClaimAndWorkerFoundation",
+        "TestV2033ImportParserPrivileges",
+        "TestV2033ImportParserPrivilegesFunctionACLInventory",
+        "TestV2033ImportParserRawExecutor",
+        "TestV2033ImportParserMaintenance"
+      ],
+      "exit_code": 0,
+      "duration_ms": 121842
+    },
+    {
+      "id": "modified-callers-compile",
+      "argv": [
+        "go",
+        "test",
+        "-tags=integration",
+        "-p=1",
+        "./internal/apiversioning",
+        "./internal/authstepup",
+        "./internal/catalog",
+        "./internal/db",
+        "./internal/fulfilmentwindows",
+        "./internal/idempotency",
+        "./internal/importparser",
+        "./internal/jobs",
+        "./internal/sourcetruth",
+        "./internal/storepayments",
+        "./internal/uploads",
+        "./internal/webhooks",
+        "./cmd/core",
+        "-run",
+        "^$",
+        "-count=1"
+      ],
+      "selectors": [],
+      "exit_code": 0,
+      "duration_ms": 20946
+    }
+  ]
+}
