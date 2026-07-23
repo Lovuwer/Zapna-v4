@@ -1,10 +1,10 @@
 {
   "schema_version": "v2-004.migration-authority-integration.v1",
-  "candidate_sha": "03f50e5f92a50f7474e97625bec91c6963b665c2",
+  "candidate_sha": "9d0543bc4baeff09943bc53225805ba41f5e3970",
   "suite": "foundation",
-  "started_at": "2026-07-22T23:34:16.708Z",
-  "ended_at": "2026-07-22T23:37:15.805Z",
-  "duration_ms": 179097,
+  "started_at": "2026-07-23T00:41:08.219Z",
+  "ended_at": "2026-07-23T00:44:30.938Z",
+  "duration_ms": 202719,
   "result": "passed",
   "failure_class": null,
   "postgres": {
@@ -15,7 +15,7 @@
     {
       "path": "services/core/internal/authstepup/security_event_integration_test.go",
       "line": 490,
-      "selector": "Up"
+      "selector": "UpTo"
     },
     {
       "path": "services/core/internal/authstepup/security_event_integration_test.go",
@@ -25,27 +25,27 @@
     {
       "path": "services/core/internal/databasemigrate/migrate.go",
       "line": 135,
-      "selector": "Up"
+      "selector": "UpToContext"
     },
     {
       "path": "services/core/internal/databasemigrate/migrate.go",
-      "line": 281,
-      "selector": "Up"
+      "line": 285,
+      "selector": "UpContext"
     },
     {
       "path": "services/core/internal/databasemigrate/migrate.go",
-      "line": 283,
-      "selector": "Up"
+      "line": 287,
+      "selector": "UpToContext"
     },
     {
       "path": "services/core/internal/fulfilmentwindows/store_integration_test.go",
       "line": 205,
-      "selector": "Up"
+      "selector": "UpTo"
     },
     {
       "path": "services/core/internal/fulfilmentwindows/store_integration_test.go",
       "line": 699,
-      "selector": "Up"
+      "selector": "UpTo"
     }
   ],
   "commands": [
@@ -61,7 +61,7 @@
       ],
       "selectors": [],
       "exit_code": 0,
-      "duration_ms": 20
+      "duration_ms": 73
     },
     {
       "id": "goose-entrypoint-gate",
@@ -78,7 +78,7 @@
         "TestGooseEntrypointsUseMigrationAuthority"
       ],
       "exit_code": 0,
-      "duration_ms": 1353
+      "duration_ms": 1599
     },
     {
       "id": "authority-unit",
@@ -93,7 +93,7 @@
       ],
       "selectors": [],
       "exit_code": 0,
-      "duration_ms": 2114
+      "duration_ms": 2313
     },
     {
       "id": "authority-integration",
@@ -117,7 +117,7 @@
         "TestBoundedGlobalMigrationAuthorityCompatibility"
       ],
       "exit_code": 0,
-      "duration_ms": 52139
+      "duration_ms": 58746
     },
     {
       "id": "allocator-integration",
@@ -135,7 +135,7 @@
         "TestOpenMigratedAllocatesDedicatedPublicDatabase"
       ],
       "exit_code": 0,
-      "duration_ms": 3395
+      "duration_ms": 3448
     },
     {
       "id": "modified-callers-integration",
@@ -157,7 +157,7 @@
         "./internal/webhooks",
         "./cmd/core",
         "-run",
-        "^(TestRegistryStoreMigrationSeedsAndConstraints|TestStoreIntegrationTenantRLSAndPlatformCasePath|TestCatalogPublishPostgresAdapterAppliesThroughModuleInterface|TestRLSTenantIsolation|TestPostgresIdempotencyStoreAndAuditIntegration|TestParseRunPostgresAtomicRiverAndTenantIsolation|TestWorkerUnitPostgresFinalizationUsesTenantTransaction|TestPostgresGuardrailEventStore|TestPostgresReceiptStorePersistsReceiptsAndDuplicateSemantics|TestV2004IdempotencyCleanupRuntimeStorePurgesExpiredTenantRowsAndRespectsHolds|TestProductionImportParseWorkerRuntimeBuildsSharedClientAndStopsBeforeClose|TestV2029UploadCreateConcurrentResourceRefreshPostgres|TestUploadProcessConcurrentPostgresUsesDurableClaimAndWorkerFoundation|TestV2071MigrationFixtureIsBounded)$",
+        "^(TestRegistryStoreMigrationSeedsAndConstraints|TestStoreIntegrationTenantRLSAndPlatformCasePath|TestCatalogPublishPostgresAdapterAppliesThroughModuleInterface|TestRLSTenantIsolation|TestPostgresIdempotencyStoreAndAuditIntegration|TestParseRunPostgresAtomicRiverAndTenantIsolation|TestWorkerUnitPostgresFinalizationUsesTenantTransaction|TestPostgresGuardrailEventStore|TestPostgresReceiptStorePersistsReceiptsAndDuplicateSemantics|TestV2004IdempotencyCleanupRuntimeStorePurgesExpiredTenantRowsAndRespectsHolds|TestProductionImportParseWorkerRuntimeBuildsSharedClientAndStopsBeforeClose|TestV2029UploadCreateConcurrentResourceRefreshPostgres|TestUploadProcessConcurrentPostgresUsesDurableClaimAndWorkerFoundation)$",
         "-count=1"
       ],
       "selectors": [
@@ -173,11 +173,10 @@
         "TestV2004IdempotencyCleanupRuntimeStorePurgesExpiredTenantRowsAndRespectsHolds",
         "TestProductionImportParseWorkerRuntimeBuildsSharedClientAndStopsBeforeClose",
         "TestV2029UploadCreateConcurrentResourceRefreshPostgres",
-        "TestUploadProcessConcurrentPostgresUsesDurableClaimAndWorkerFoundation",
-        "TestV2071MigrationFixtureIsBounded"
+        "TestUploadProcessConcurrentPostgresUsesDurableClaimAndWorkerFoundation"
       ],
       "exit_code": 0,
-      "duration_ms": 96411
+      "duration_ms": 115858
     },
     {
       "id": "modified-callers-compile",
@@ -205,7 +204,7 @@
       ],
       "selectors": [],
       "exit_code": 0,
-      "duration_ms": 20880
+      "duration_ms": 17740
     }
   ]
 }
