@@ -88,30 +88,118 @@ func TestMigrationPreflightUsesOneCatalogQuery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	queryCalls := 0
+	var function *ast.FuncDecl
+	var queryObject *ast.Object
 	for _, declaration := range parsed.Decls {
-		function, ok := declaration.(*ast.FuncDecl)
-		if !ok || function.Name.Name != "loadMigrationSnapshot" {
+		candidate, ok := declaration.(*ast.FuncDecl)
+		if ok && candidate.Recv == nil && candidate.Name.Name == "loadMigrationSnapshot" {
+			if function != nil {
+				t.Fatal("multiple top-level loadMigrationSnapshot declarations")
+			}
+			function = candidate
 			continue
 		}
-		ast.Inspect(function.Body, func(node ast.Node) bool {
-			call, ok := node.(*ast.CallExpr)
+		general, ok := declaration.(*ast.GenDecl)
+		if !ok || general.Tok != token.CONST {
+			continue
+		}
+		for _, specification := range general.Specs {
+			value, ok := specification.(*ast.ValueSpec)
 			if !ok {
-				return true
+				continue
 			}
-			selector, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
+			for _, name := range value.Names {
+				if name.Name == "migrationSnapshotQuery" {
+					queryObject = name.Obj
+				}
 			}
-			identifier, identifierOK := selector.X.(*ast.Ident)
-			if identifierOK && identifier.Name == "database" && (selector.Sel.Name == "QueryRowContext" || selector.Sel.Name == "QueryContext") {
-				queryCalls++
-			}
-			return true
-		})
+		}
 	}
+	if function == nil || queryObject == nil {
+		t.Fatal("exact snapshot function/query declarations are missing from authority.go")
+	}
+	var contextObject, databaseObject *ast.Object
+	for _, field := range function.Type.Params.List {
+		if len(field.Names) != 1 {
+			continue
+		}
+		name := field.Names[0]
+		switch parameterType := field.Type.(type) {
+		case *ast.Ident:
+			if name.Name == "database" && parameterType.Name == "catalogQuerier" {
+				databaseObject = name.Obj
+			}
+		case *ast.SelectorExpr:
+			packageName, ok := parameterType.X.(*ast.Ident)
+			if name.Name == "ctx" && ok && packageName.Name == "context" && parameterType.Sel.Name == "Context" {
+				contextObject = name.Obj
+			}
+		}
+	}
+	if contextObject == nil || databaseObject == nil {
+		t.Fatal("loadMigrationSnapshot must declare ctx context.Context and database catalogQuerier")
+	}
+	allowedDatabaseUses := make(map[token.Pos]bool)
+	queryCalls := 0
+	var queryCallPosition token.Pos
+	ast.Inspect(function.Body, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		selector, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		receiver, ok := selector.X.(*ast.Ident)
+		if !ok || receiver.Obj != databaseObject {
+			return true
+		}
+		allowedDatabaseUses[receiver.Pos()] = true
+		queryCalls++
+		queryCallPosition = call.Pos()
+		if selector.Sel.Name != "QueryRowContext" || len(call.Args) != 2 {
+			t.Fatalf("loadMigrationSnapshot database receiver used by %s", selector.Sel.Name)
+		}
+		contextArgument, contextOK := call.Args[0].(*ast.Ident)
+		queryArgument, queryOK := call.Args[1].(*ast.Ident)
+		if !contextOK || contextArgument.Obj != contextObject || !queryOK || queryArgument.Obj != queryObject {
+			t.Fatal("loadMigrationSnapshot must execute QueryRowContext(ctx, migrationSnapshotQuery)")
+		}
+		return true
+	})
+	ast.Inspect(function.Body, func(node ast.Node) bool {
+		identifier, ok := node.(*ast.Ident)
+		if ok && identifier.Obj == databaseObject && !allowedDatabaseUses[identifier.Pos()] {
+			t.Fatalf("loadMigrationSnapshot database parameter escapes at offset %d", identifier.Pos())
+		}
+		return true
+	})
 	if queryCalls != 1 {
 		t.Fatalf("loadMigrationSnapshot catalog round trips = %d, want exactly one", queryCalls)
+	}
+	var queryStatement ast.Stmt
+	for _, statement := range function.Body.List {
+		if statement.Pos() <= queryCallPosition && queryCallPosition < statement.End() {
+			queryStatement = statement
+			break
+		}
+	}
+	if queryStatement == nil {
+		t.Fatal("loadMigrationSnapshot query is not in the function body")
+	}
+	if _, ok := queryStatement.(*ast.AssignStmt); !ok {
+		t.Fatalf("loadMigrationSnapshot query must execute in an unconditional top-level assignment, got %T", queryStatement)
+	}
+	containsClosure := false
+	ast.Inspect(queryStatement, func(node ast.Node) bool {
+		if _, ok := node.(*ast.FuncLit); ok {
+			containsClosure = true
+		}
+		return true
+	})
+	if containsClosure {
+		t.Fatal("loadMigrationSnapshot query must not be enclosed in a closure")
 	}
 	if strings.Count(migrationSnapshotQuery, "pg_catalog.") < 40 {
 		t.Fatal("single snapshot query does not keep catalog references explicitly qualified")

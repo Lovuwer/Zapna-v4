@@ -969,6 +969,17 @@ WITH application_roles AS (
 	FROM pg_catalog.pg_class AS class
 	JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
 	WHERE namespace.nspname = 'public'
+), user_relations AS (
+	SELECT pg_catalog.format('%I.%I', namespace.nspname, class.relname) AS identity,
+		pg_catalog.pg_get_userbyid(class.relowner) AS owner
+	FROM pg_catalog.pg_class AS class
+	JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
+	WHERE class.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+		AND namespace.nspname <> 'pg_catalog'
+		AND namespace.nspname <> 'information_schema'
+		AND namespace.nspname !~ '^pg_toast'
+		AND namespace.nspname !~ '^pg_temp_'
+	ORDER BY identity
 ), user_functions AS (
 	SELECT namespace.nspname AS namespace,
 		pg_catalog.format('%I.%I(%s)', namespace.nspname, procedure.proname, pg_catalog.pg_get_function_identity_arguments(procedure.oid)) AS identity,
@@ -1110,6 +1121,20 @@ SELECT pg_catalog.pg_backend_pid(), session_user, current_user,
 			'Identity', identity, 'Owner', owner, 'OwnerBypassRLS', owner_bypass_rls
 		) ORDER BY identity) FROM user_security_definers
 	), '[]'::jsonb)::text,
+	COALESCE((
+		SELECT pg_catalog.jsonb_object_agg(identity, owner ORDER BY identity)
+		FROM user_relations
+	), '{}'::jsonb)::text,
+	COALESCE((
+		SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+			'Name', policy.polname, 'Command', policy.polcmd,
+			'Permissive', policy.polpermissive, 'PublicOnly', policy.polroles = ARRAY[0::oid],
+			'Using', pg_catalog.pg_get_expr(policy.polqual, policy.polrelid),
+			'WithCheck', pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid)
+		) ORDER BY policy.polname)
+		FROM pg_catalog.pg_policy AS policy
+		WHERE policy.polrelid = 'public.stock_snapshot'::pg_catalog.regclass
+	), '[]'::jsonb)::text,
 	(SELECT pg_catalog.count(*)
 	 FROM pg_catalog.pg_shdepend AS dependency
 	 WHERE dependency.refclassid = 'pg_catalog.pg_authid'::pg_catalog.regclass
@@ -1122,13 +1147,15 @@ func loadMigrationSnapshot(ctx context.Context, database catalogQuerier) (migrat
 	var applicationJSON, rolesJSON, settingsJSON, membershipsJSON string
 	var databaseACLJSON, schemaACLJSON, stockACLJSON, gooseACLJSON string
 	var storeACLJSON, outletACLJSON, listingACLJSON, functionsJSON, securityDefinersJSON string
+	var relationOwnersJSON, stockPoliciesJSON string
 	var databaseOwner, schemaOwner, gooseOwner, gooseSequenceOwner, stockOwner string
 	err := database.QueryRowContext(ctx, migrationSnapshotQuery).Scan(
 		&snapshot.BackendPID, &snapshot.SessionUser, &snapshot.CurrentUser, &snapshot.SearchPath, &snapshot.RowSecurity, &snapshot.TransactionIsolation,
 		&applicationJSON, &rolesJSON, &settingsJSON, &membershipsJSON,
 		&databaseOwner, &schemaOwner, &gooseOwner, &gooseSequenceOwner, &stockOwner,
 		&databaseACLJSON, &schemaACLJSON, &stockACLJSON, &gooseACLJSON, &storeACLJSON, &outletACLJSON, &listingACLJSON,
-		&snapshot.StockRLSEnabled, &snapshot.StockRLSForced, &functionsJSON, &securityDefinersJSON, &snapshot.MigratorOwnedObjectCount,
+		&snapshot.StockRLSEnabled, &snapshot.StockRLSForced, &functionsJSON, &securityDefinersJSON,
+		&relationOwnersJSON, &stockPoliciesJSON, &snapshot.MigratorOwnedObjectCount,
 	)
 	if err != nil {
 		return snapshot, fmt.Errorf("inspect migration catalog: %w", err)
@@ -1187,14 +1214,17 @@ func loadMigrationSnapshot(ctx context.Context, database catalogQuerier) (migrat
 	}
 	snapshot.SecurityDefiners = securityDefiners
 	snapshot.FunctionInventorySHA256 = hashFunctionInventory(functions, snapshot.ApplicationRole)
-	snapshot.RelationOwners, err = loadRelationOwners(ctx, database)
-	if err != nil {
+	if err := decodeCatalogJSON(relationOwnersJSON, &snapshot.RelationOwners); err != nil {
 		return snapshot, err
 	}
-	snapshot.StockPolicy, err = loadStockPolicy(ctx, database)
-	if err != nil {
+	var stockPolicies []policyState
+	if err := decodeCatalogJSON(stockPoliciesJSON, &stockPolicies); err != nil {
 		return snapshot, err
 	}
+	if len(stockPolicies) != 1 {
+		return snapshot, errors.New("stock snapshot policy count drifted")
+	}
+	snapshot.StockPolicy = stockPolicies[0]
 	return snapshot, nil
 }
 
@@ -1238,36 +1268,6 @@ func validateStockPolicy(policy policyState) error {
 		return errors.New("stock snapshot policy contract failed")
 	}
 	return nil
-}
-
-func loadRelationOwners(ctx context.Context, database catalogQuerier) (map[string]string, error) {
-	rows, err := database.QueryContext(ctx, `
-		SELECT pg_catalog.format('%I.%I', namespace.nspname, class.relname), pg_catalog.pg_get_userbyid(class.relowner)
-		FROM pg_catalog.pg_class AS class
-		JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
-		WHERE class.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
-			AND namespace.nspname <> 'pg_catalog'
-			AND namespace.nspname <> 'information_schema'
-			AND namespace.nspname !~ '^pg_toast'
-			AND namespace.nspname !~ '^pg_temp_'
-		ORDER BY 1
-	`)
-	if err != nil {
-		return nil, fmt.Errorf("inspect relation owners: %w", err)
-	}
-	defer rows.Close()
-	owners := make(map[string]string)
-	for rows.Next() {
-		var identity, owner string
-		if err := rows.Scan(&identity, &owner); err != nil {
-			return nil, err
-		}
-		owners[identity] = owner
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return owners, nil
 }
 
 func decodeCatalogJSON(raw string, destination any) error {
