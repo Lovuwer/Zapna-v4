@@ -18,6 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 	"github.com/zapna/core/internal/databasemigrate"
 )
@@ -45,6 +46,88 @@ func DownOneAtExactHeadForFixture(ctx context.Context, database *sql.DB, migrati
 		return fmt.Errorf("integrationdb: roll back exact fixture head: %w", err)
 	}
 	return nil
+}
+
+// OpenDedicatedPreCutoverFixture allocates one empty database owned by a
+// unique NOBYPASS login for a bounded legacy migration replay. It never opens
+// or mutates a caller-supplied database.
+func OpenDedicatedPreCutoverFixture(ctx context.Context) (resultDB *sql.DB, cleanupFn func(context.Context) error, resultErr error) {
+	clusterURL := strings.TrimSpace(os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL"))
+	if clusterURL == "" {
+		return nil, nil, errors.New("integrationdb: ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
+	}
+	clusterConfig, err := pgx.ParseConfig(clusterURL)
+	if err != nil {
+		return nil, nil, fmt.Errorf("integrationdb: parse authority cluster: %w", err)
+	}
+	admin, err := pgx.ConnectConfig(ctx, clusterConfig)
+	if err != nil {
+		return nil, nil, fmt.Errorf("integrationdb: connect authority cluster: %w", err)
+	}
+	defer admin.Close(ctx) //nolint:errcheck -- setup error is authoritative
+	suffix, err := randomHex(16)
+	if err != nil {
+		return nil, nil, err
+	}
+	databaseName := "zapna_legacy_" + suffix
+	applicationRole := "zapna_legacy_app_" + suffix[:24]
+	applicationPassword, err := randomHex(24)
+	if err != nil {
+		return nil, nil, err
+	}
+	createdRole := false
+	createdDatabase := false
+	cleanup := func(cleanupContext context.Context) error {
+		var cleanupErrors []error
+		if resultDB != nil {
+			if closeErr := resultDB.Close(); closeErr != nil {
+				cleanupErrors = append(cleanupErrors, fmt.Errorf("close pre-cutover fixture: %w", closeErr))
+			}
+		}
+		cleanupAdmin, connectErr := pgx.ConnectConfig(cleanupContext, clusterConfig)
+		if connectErr != nil {
+			return errors.Join(append(cleanupErrors, connectErr)...)
+		}
+		defer cleanupAdmin.Close(cleanupContext) //nolint:errcheck -- cleanup result is authoritative
+		if createdDatabase {
+			if _, dropErr := cleanupAdmin.Exec(cleanupContext, "DROP DATABASE IF EXISTS "+quoteIdentifier(databaseName)+" WITH (FORCE)"); dropErr != nil {
+				cleanupErrors = append(cleanupErrors, fmt.Errorf("drop pre-cutover database: %w", dropErr))
+			}
+		}
+		if createdRole {
+			if _, dropErr := cleanupAdmin.Exec(cleanupContext, "DROP ROLE IF EXISTS "+quoteIdentifier(applicationRole)); dropErr != nil {
+				cleanupErrors = append(cleanupErrors, fmt.Errorf("drop pre-cutover role: %w", dropErr))
+			}
+		}
+		return errors.Join(cleanupErrors...)
+	}
+	setupFailed := true
+	defer func() {
+		if setupFailed {
+			resultErr = errors.Join(resultErr, cleanup(context.Background()))
+		}
+	}()
+	if _, err := admin.Exec(ctx, "CREATE ROLE "+quoteIdentifier(applicationRole)+
+		" LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION INHERIT PASSWORD "+quoteLiteral(applicationPassword)); err != nil {
+		return nil, nil, fmt.Errorf("integrationdb: create pre-cutover role: %w", err)
+	}
+	createdRole = true
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+quoteIdentifier(databaseName)+" OWNER "+quoteIdentifier(applicationRole)); err != nil {
+		return nil, nil, fmt.Errorf("integrationdb: create pre-cutover database: %w", err)
+	}
+	createdDatabase = true
+	targetConfig := clusterConfig.Copy()
+	targetConfig.Database = databaseName
+	targetConfig.User = applicationRole
+	targetConfig.Password = applicationPassword
+	resultDB = stdlib.OpenDB(*targetConfig)
+	resultDB.SetMaxOpenConns(1)
+	resultDB.SetMaxIdleConns(1)
+	if err := resultDB.PingContext(ctx); err != nil {
+		return nil, nil, fmt.Errorf("integrationdb: connect pre-cutover fixture: %w", err)
+	}
+	setupFailed = false
+	return resultDB, cleanup, nil
 }
 
 // V2033PrivilegeFixture exposes only the four NOBYPASS pools required by the

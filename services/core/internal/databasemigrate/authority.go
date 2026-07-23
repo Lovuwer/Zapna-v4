@@ -180,6 +180,9 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 	if err := validateLegacyPrivilegeState(ctx, transaction, config.ApplicationRole, legacy.Owners["database"] == ownerRole); err != nil {
 		return prior, nil, false, err
 	}
+	if err := validateMigratorHasNoPermanentRelationAuthority(ctx, transaction); err != nil {
+		return prior, nil, false, err
+	}
 	if err := reconcileRoles(ctx, transaction, config); err != nil {
 		return prior, nil, false, fmt.Errorf("%w: %w", errDatabaseOperation, err)
 	}
@@ -472,6 +475,57 @@ func validateLegacyPrivilegeState(ctx context.Context, database catalogQuerier, 
 	return nil
 }
 
+const migratorPermanentRelationAuthorityQuery = `
+	WITH migrator AS (
+		SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'zapna_core_migrator'
+	), user_relations AS (
+		SELECT class.relacl, class.relkind, class.relowner, namespace.oid AS namespace_oid
+		FROM pg_catalog.pg_class AS class
+		JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
+		WHERE class.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+			AND namespace.nspname <> 'pg_catalog'
+			AND namespace.nspname <> 'information_schema'
+			AND namespace.nspname !~ '^pg_toast'
+			AND namespace.nspname !~ '^pg_temp_'
+	), relation_authority AS (
+		SELECT 1
+		FROM user_relations AS relation
+		CROSS JOIN migrator
+		CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(relation.relacl, pg_catalog.acldefault(
+			CASE WHEN relation.relkind = 'S' THEN 's'::"char" ELSE 'r'::"char" END, relation.relowner
+		))) AS acl
+		WHERE acl.grantee = migrator.oid
+			OR (acl.grantee = 0 AND pg_catalog.has_schema_privilege(migrator.oid, relation.namespace_oid, 'USAGE'))
+	), default_authority AS (
+		SELECT 1
+		FROM pg_catalog.pg_default_acl AS defaults
+		CROSS JOIN migrator
+		CROSS JOIN LATERAL pg_catalog.aclexplode(defaults.defaclacl) AS acl
+		WHERE acl.grantee = migrator.oid
+			OR (
+				acl.grantee = 0
+				AND defaults.defaclobjtype IN ('r', 'S')
+				AND (
+					defaults.defaclnamespace = 0
+					OR pg_catalog.has_schema_privilege(migrator.oid, defaults.defaclnamespace, 'USAGE')
+				)
+			)
+	)
+	SELECT (SELECT pg_catalog.count(*) FROM relation_authority) +
+		(SELECT pg_catalog.count(*) FROM default_authority)
+`
+
+func validateMigratorHasNoPermanentRelationAuthority(ctx context.Context, database catalogQuerier) error {
+	var count int64
+	if err := database.QueryRowContext(ctx, migratorPermanentRelationAuthorityQuery).Scan(&count); err != nil {
+		return fmt.Errorf("inspect permanent migrator relation authority: %w", err)
+	}
+	if count != 0 {
+		return errors.New("permanent migrator relation authority detected")
+	}
+	return nil
+}
+
 func loadUnrelatedRelationInventory(ctx context.Context, database catalogQuerier) (map[string]string, error) {
 	rows, err := database.QueryContext(ctx, `
 		SELECT pg_catalog.format('%I.%I', namespace.nspname, class.relname), class.relkind,
@@ -753,30 +807,31 @@ type functionInventoryState struct {
 }
 
 type migrationSnapshot struct {
-	BackendPID               int
-	SessionUser              string
-	CurrentUser              string
-	SearchPath               string
-	RowSecurity              string
-	TransactionIsolation     string
-	Roles                    map[string]roleState
-	DatabaseSettings         []string
-	ApplicationRole          string
-	Memberships              []membershipState
-	Owners                   map[string]string
-	DatabaseACL              []aclState
-	SchemaACL                []aclState
-	StockACL                 []aclState
-	GooseACL                 []aclState
-	ReferenceACL             map[string][]aclState
-	StockRLSEnabled          bool
-	StockRLSForced           bool
-	StockPolicy              policyState
-	SecurityDefiners         []functionState
-	Functions                []functionInventoryState
-	RelationOwners           map[string]string
-	MigratorOwnedObjectCount int64
-	FunctionInventorySHA256  string
+	BackendPID                int
+	SessionUser               string
+	CurrentUser               string
+	SearchPath                string
+	RowSecurity               string
+	TransactionIsolation      string
+	Roles                     map[string]roleState
+	DatabaseSettings          []string
+	ApplicationRole           string
+	Memberships               []membershipState
+	Owners                    map[string]string
+	DatabaseACL               []aclState
+	SchemaACL                 []aclState
+	StockACL                  []aclState
+	GooseACL                  []aclState
+	ReferenceACL              map[string][]aclState
+	StockRLSEnabled           bool
+	StockRLSForced            bool
+	StockPolicy               policyState
+	SecurityDefiners          []functionState
+	Functions                 []functionInventoryState
+	RelationOwners            map[string]string
+	MigratorOwnedObjectCount  int64
+	MigratorPermanentACLCount int64
+	FunctionInventorySHA256   string
 }
 
 type catalogQuerier interface {
@@ -838,6 +893,9 @@ func validateMigratorOwnsNoObjects(snapshot migrationSnapshot) error {
 		if function.Owner == migratorRole {
 			return fmt.Errorf("migrator owns function %s", function.Identity)
 		}
+	}
+	if snapshot.MigratorPermanentACLCount != 0 {
+		return errors.New("migrator has permanent relation authority")
 	}
 	return nil
 }
@@ -980,6 +1038,39 @@ WITH application_roles AS (
 		AND namespace.nspname !~ '^pg_toast'
 		AND namespace.nspname !~ '^pg_temp_'
 	ORDER BY identity
+), migrator AS (
+	SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'zapna_core_migrator'
+), migrator_relation_authority AS (
+	SELECT 1
+	FROM pg_catalog.pg_class AS class
+	JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
+	CROSS JOIN migrator
+	CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(class.relacl, pg_catalog.acldefault(
+		CASE WHEN class.relkind = 'S' THEN 's'::"char" ELSE 'r'::"char" END, class.relowner
+	))) AS acl
+	WHERE class.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+		AND namespace.nspname <> 'pg_catalog'
+		AND namespace.nspname <> 'information_schema'
+		AND namespace.nspname !~ '^pg_toast'
+		AND namespace.nspname !~ '^pg_temp_'
+		AND (
+			acl.grantee = migrator.oid
+			OR (acl.grantee = 0 AND pg_catalog.has_schema_privilege(migrator.oid, namespace.oid, 'USAGE'))
+		)
+), migrator_default_authority AS (
+	SELECT 1
+	FROM pg_catalog.pg_default_acl AS defaults
+	CROSS JOIN migrator
+	CROSS JOIN LATERAL pg_catalog.aclexplode(defaults.defaclacl) AS acl
+	WHERE acl.grantee = migrator.oid
+		OR (
+			acl.grantee = 0
+			AND defaults.defaclobjtype IN ('r', 'S')
+			AND (
+				defaults.defaclnamespace = 0
+				OR pg_catalog.has_schema_privilege(migrator.oid, defaults.defaclnamespace, 'USAGE')
+			)
+		)
 ), user_functions AS (
 	SELECT namespace.nspname AS namespace,
 		pg_catalog.format('%I.%I(%s)', namespace.nspname, procedure.proname, pg_catalog.pg_get_function_identity_arguments(procedure.oid)) AS identity,
@@ -1139,7 +1230,9 @@ SELECT pg_catalog.pg_backend_pid(), session_user, current_user,
 	 FROM pg_catalog.pg_shdepend AS dependency
 	 WHERE dependency.refclassid = 'pg_catalog.pg_authid'::pg_catalog.regclass
 	   AND dependency.refobjid = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'zapna_core_migrator')
-	   AND dependency.deptype = 'o')
+	   AND dependency.deptype = 'o'),
+	(SELECT pg_catalog.count(*) FROM migrator_relation_authority) +
+		(SELECT pg_catalog.count(*) FROM migrator_default_authority)
 `
 
 func loadMigrationSnapshot(ctx context.Context, database catalogQuerier) (migrationSnapshot, error) {
@@ -1155,7 +1248,7 @@ func loadMigrationSnapshot(ctx context.Context, database catalogQuerier) (migrat
 		&databaseOwner, &schemaOwner, &gooseOwner, &gooseSequenceOwner, &stockOwner,
 		&databaseACLJSON, &schemaACLJSON, &stockACLJSON, &gooseACLJSON, &storeACLJSON, &outletACLJSON, &listingACLJSON,
 		&snapshot.StockRLSEnabled, &snapshot.StockRLSForced, &functionsJSON, &securityDefinersJSON,
-		&relationOwnersJSON, &stockPoliciesJSON, &snapshot.MigratorOwnedObjectCount,
+		&relationOwnersJSON, &stockPoliciesJSON, &snapshot.MigratorOwnedObjectCount, &snapshot.MigratorPermanentACLCount,
 	)
 	if err != nil {
 		return snapshot, fmt.Errorf("inspect migration catalog: %w", err)

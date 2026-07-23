@@ -145,6 +145,7 @@ function foundationCommands() {
     "TestMigrationAuthorityAllowsOwnerOwnedAdditiveFunctionAndRetries",
     "TestMigrationAuthorityRejectsMigratorOwnedAdditiveRelation",
     "TestMigrationAuthorityRejectsMigratorOwnedNonRelationObject",
+    "TestMigrationAuthorityRejectsPermanentMigratorRelationAuthority",
     "TestExistingBaselineVerificationDoesNotRepairMissingRiverState",
     "TestExistingBaselineVerificationIsInventoryIdentical",
     "TestBoundedGlobalMigrationAuthorityCompatibility",
@@ -152,6 +153,7 @@ function foundationCommands() {
   const callerSelectors = [
     "TestRegistryStoreMigrationSeedsAndConstraints",
     "TestStoreIntegrationTenantRLSAndPlatformCasePath",
+    "TestSecurityEventIntegrationMigration057RepairsStalePayloadBeforeSafeConstraint",
     "TestCatalogPublishPostgresAdapterAppliesThroughModuleInterface",
     "TestRLSTenantIsolation",
     "TestPostgresIdempotencyStoreAndAuditIntegration",

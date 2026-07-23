@@ -2,9 +2,7 @@ package authstepup
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +11,7 @@ import (
 	"github.com/pressly/goose/v3"
 	"github.com/zapna/core/internal/audit"
 	"github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
 
 func TestSecurityEventIntegrationAppendOnlyAndTenantRLS(t *testing.T) {
@@ -404,24 +403,25 @@ func TestSecurityEventIntegrationRejectsWritesOutsideMatchingRLSContext(t *testi
 }
 
 func TestSecurityEventIntegrationMigration057RepairsStalePayloadBeforeSafeConstraint(t *testing.T) {
-	ctx, pool := authStoreIntegrationPool(t)
+	ctx := context.Background()
 	runID := time.Now().UTC().UnixNano()
 	schema := fmt.Sprintf("v2026_stale_%x", runID&0xffffffff)
 
-	dsn := os.Getenv("ZAPNA_TEST_DATABASE_URL")
-	sqlDB, err := sql.Open("pgx", dsn)
+	sqlDB, cleanup, err := integrationdb.OpenDedicatedPreCutoverFixture(ctx)
 	if err != nil {
-		t.Fatalf("sql.Open: %v", err)
+		t.Fatalf("allocate stale-migration database: %v", err)
 	}
-	sqlDB.SetMaxOpenConns(1)
-	sqlDB.SetMaxIdleConns(1)
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	t.Cleanup(func() {
+		if err := cleanup(context.Background()); err != nil {
+			t.Errorf("clean stale-migration database: %v", err)
+		}
+	})
 
 	if _, err := sqlDB.ExecContext(ctx, "CREATE SCHEMA "+quoteIdentifier(schema)); err != nil {
 		t.Fatalf("create stale schema: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+quoteIdentifier(schema)+" CASCADE")
+		_, _ = sqlDB.ExecContext(context.Background(), "DROP SCHEMA IF EXISTS "+quoteIdentifier(schema)+" CASCADE")
 	})
 	if _, err := sqlDB.ExecContext(ctx, "SET search_path = "+quoteIdentifier(schema)+", public"); err != nil {
 		t.Fatalf("set stale schema search path: %v", err)

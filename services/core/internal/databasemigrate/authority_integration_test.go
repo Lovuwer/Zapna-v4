@@ -228,6 +228,22 @@ func TestAuthorityCutoverRejectsHostilePreflightWithoutMutation(t *testing.T) {
 			`)
 			return func() {}
 		}},
+		{"permanent_migrator_grant", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `GRANT SELECT ON TABLE public.api_route_version TO zapna_core_migrator`)
+			return func() {}
+		}},
+		{"effective_public_grant", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `GRANT SELECT ON TABLE public.api_route_version TO PUBLIC`)
+			return func() {}
+		}},
+		{"migrator_default_grant", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `ALTER DEFAULT PRIVILEGES FOR ROLE `+quoteIdentifier(harness.applicationRole)+` IN SCHEMA public GRANT SELECT ON TABLES TO zapna_core_migrator`)
+			return func() {}
+		}},
+		{"effective_public_default_grant", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `ALTER DEFAULT PRIVILEGES FOR ROLE `+quoteIdentifier(harness.applicationRole)+` GRANT SELECT ON TABLES TO PUBLIC`)
+			return func() {}
+		}},
 		{"function_owner", func(t *testing.T, harness *authorityIntegrationHarness) func() {
 			execAuthorityAdmin(t, harness, `ALTER FUNCTION public.api_add_business_days(timestamp with time zone, integer) OWNER TO postgres`)
 			return func() {}
@@ -266,6 +282,41 @@ func TestAuthorityCutoverRejectsHostilePreflightWithoutMutation(t *testing.T) {
 			after := authorityStateFingerprint(t, harness)
 			if after != before {
 				t.Fatal("preflight rejection mutated catalog state")
+			}
+		})
+	}
+}
+
+func TestMigrationAuthorityRejectsPermanentMigratorRelationAuthority(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		statement func(*authorityIntegrationHarness) string
+	}{
+		{"direct_grant", func(*authorityIntegrationHarness) string {
+			return `GRANT SELECT ON TABLE public.api_route_version TO zapna_core_migrator`
+		}},
+		{"public_grant", func(*authorityIntegrationHarness) string {
+			return `GRANT SELECT ON TABLE public.api_route_version TO PUBLIC`
+		}},
+		{"migrator_default_grant", func(harness *authorityIntegrationHarness) string {
+			return `ALTER DEFAULT PRIVILEGES FOR ROLE ` + quoteIdentifier(harness.applicationRole) + ` IN SCHEMA public GRANT SELECT ON TABLES TO zapna_core_migrator`
+		}},
+		{"public_default_grant", func(harness *authorityIntegrationHarness) string {
+			return `ALTER DEFAULT PRIVILEGES FOR ROLE ` + quoteIdentifier(harness.applicationRole) + ` GRANT SELECT ON TABLES TO PUBLIC`
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			harness := newAuthorityIntegrationHarness(t, false)
+			if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+				t.Fatalf("establish cut-over fixture: %v", err)
+			}
+			execAuthorityAdmin(t, harness, test.statement(harness))
+			before := authorityStateFingerprint(t, harness)
+			if err := UpToForFixture(context.Background(), harness.migratorURL(), harness.migrationDirectory, cutoverVersion); err == nil {
+				t.Fatal("migration authority accepted permanent relation authority")
+			}
+			if after := authorityStateFingerprint(t, harness); after != before {
+				t.Fatal("migration preflight rejection mutated catalog state")
 			}
 		})
 	}
@@ -1244,6 +1295,14 @@ func authorityStateFingerprint(t *testing.T, harness *authorityIntegrationHarnes
 				WHERE role.rolname IN ('zapna_core_owner', 'zapna_core_migrator', 'zapna_core_runtime',
 					'zapna_import_parser_raw_executor', 'zapna_import_parser_maintenance', $1)
 					OR target.datname = pg_catalog.current_database()
+			),
+			'default_acl', (
+				SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(
+					owner.rolname, COALESCE(namespace.nspname, ''), defaults.defaclobjtype, defaults.defaclacl::text
+				) ORDER BY owner.rolname, COALESCE(namespace.nspname, ''), defaults.defaclobjtype), '[]'::jsonb)
+				FROM pg_catalog.pg_default_acl AS defaults
+				JOIN pg_catalog.pg_roles AS owner ON owner.oid = defaults.defaclrole
+				LEFT JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = defaults.defaclnamespace
 			),
 			'relations', (
 				SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(
