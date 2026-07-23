@@ -118,6 +118,15 @@ func TestMigrationPreflightUsesOneCatalogQuery(t *testing.T) {
 	if function == nil || queryObject == nil {
 		t.Fatal("exact snapshot function/query declarations are missing from authority.go")
 	}
+	if function.Type.TypeParams != nil || len(function.Type.Params.List) != 2 || function.Type.Results == nil || len(function.Type.Results.List) != 2 {
+		t.Fatal("loadMigrationSnapshot must retain its exact two-parameter, two-result signature")
+	}
+	snapshotResult, snapshotResultOK := function.Type.Results.List[0].Type.(*ast.Ident)
+	errorResult, errorResultOK := function.Type.Results.List[1].Type.(*ast.Ident)
+	if len(function.Type.Results.List[0].Names) != 0 || len(function.Type.Results.List[1].Names) != 0 ||
+		!snapshotResultOK || snapshotResult.Name != "migrationSnapshot" || !errorResultOK || errorResult.Name != "error" {
+		t.Fatal("loadMigrationSnapshot must return (migrationSnapshot, error)")
+	}
 	var contextObject, databaseObject *ast.Object
 	for _, field := range function.Type.Params.List {
 		if len(field.Names) != 1 {
@@ -142,6 +151,7 @@ func TestMigrationPreflightUsesOneCatalogQuery(t *testing.T) {
 	allowedDatabaseUses := make(map[token.Pos]bool)
 	queryCalls := 0
 	var queryCallPosition token.Pos
+	var allowedQuerySelector *ast.SelectorExpr
 	ast.Inspect(function.Body, func(node ast.Node) bool {
 		call, ok := node.(*ast.CallExpr)
 		if !ok {
@@ -158,6 +168,7 @@ func TestMigrationPreflightUsesOneCatalogQuery(t *testing.T) {
 		allowedDatabaseUses[receiver.Pos()] = true
 		queryCalls++
 		queryCallPosition = call.Pos()
+		allowedQuerySelector = selector
 		if selector.Sel.Name != "QueryRowContext" || len(call.Args) != 2 {
 			t.Fatalf("loadMigrationSnapshot database receiver used by %s", selector.Sel.Name)
 		}
@@ -178,6 +189,13 @@ func TestMigrationPreflightUsesOneCatalogQuery(t *testing.T) {
 	if queryCalls != 1 {
 		t.Fatalf("loadMigrationSnapshot catalog round trips = %d, want exactly one", queryCalls)
 	}
+	ast.Inspect(function.Body, func(node ast.Node) bool {
+		selector, ok := node.(*ast.SelectorExpr)
+		if ok && (selector.Sel.Name == "QueryContext" || selector.Sel.Name == "QueryRowContext") && selector != allowedQuerySelector {
+			t.Fatalf("loadMigrationSnapshot contains an additional %s selector", selector.Sel.Name)
+		}
+		return true
+	})
 	var queryStatement ast.Stmt
 	for _, statement := range function.Body.List {
 		if statement.Pos() <= queryCallPosition && queryCallPosition < statement.End() {
