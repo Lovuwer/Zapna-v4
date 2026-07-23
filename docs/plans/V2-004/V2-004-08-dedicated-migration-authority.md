@@ -189,7 +189,7 @@ go test ./internal/databasemigrate ./cmd/core-migrate ./cmd/core-db-authority -c
 $code=$LASTEXITCODE
 Pop-Location
 if ($code -ne 0) { exit $code }
-node --test scripts/v2-004/migration-authority-integration.test.mjs scripts/v2-029/upload-rc-stack.test.mjs scripts/v2-029/upload-rc-preflight.test.mjs
+node --experimental-strip-types --test scripts/v2-004/migration-authority-integration.test.mjs scripts/v2-029/upload-rc-stack.test.mjs scripts/v2-029/upload-rc-preflight.test.mjs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 node scripts/v2-004/migration-authority-integration.mjs --suite foundation --report docs/release/production-readiness/v2-004/evidence/migration-authority/implementation/integration.json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
